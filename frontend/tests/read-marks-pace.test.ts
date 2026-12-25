@@ -6,7 +6,7 @@ mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
 
 const nothing = () => undefined
 const at = { left: 0, top: 60, right: 390, bottom: 760 }
-const element = { parentElement: null, style: { zIndex: 'auto', visibility: 'visible' }, contains: () => false, closest: () => ({}), getBoundingClientRect: () => at }
+const element = { parentElement: null, style: { zIndex: 'auto', visibility: 'visible' }, contains: () => false, closest: () => ({}), querySelectorAll: () => [], getBoundingClientRect: () => at }
 const lines = () => element as unknown as HTMLElement
 let covers: (typeof element)[] = []
 const page = Object.assign(new EventTarget(), { visibilityState: 'visible', fullscreenElement: null, querySelectorAll: () => covers })

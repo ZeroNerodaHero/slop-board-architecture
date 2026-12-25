@@ -8,7 +8,7 @@ const nothing = () => undefined
 const SEEN = { left: 0, top: 60, right: 390, bottom: 760 }
 const GONE = { left: 0, top: 900, right: 390, bottom: 1600 }
 let place = SEEN
-const element = { parentElement: null, style: { zIndex: 'auto', visibility: 'visible' }, contains: () => false, closest: () => ({}), getBoundingClientRect: () => place }
+const element = { parentElement: null, style: { zIndex: 'auto', visibility: 'visible' }, contains: () => false, closest: () => ({}), querySelectorAll: () => [], getBoundingClientRect: () => place }
 const lines = () => element as unknown as HTMLElement
 let covers: (typeof element)[] = []
 const page = Object.assign(new EventTarget(), { visibilityState: 'visible', fullscreenElement: null, querySelectorAll: () => covers })
