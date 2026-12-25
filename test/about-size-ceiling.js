@@ -454,6 +454,48 @@ async function enterInDeepMarks(browser, phone) {
   }
 }
 
+const twoLines = (marks) => `${nest(marks, 'cat **bold** and [link](https://x.example)')}\n${nest(marks, 'second line')}`;
+const NESTED = [4, 5, 8, 16, 32].flatMap((n) => [
+  twoLines(Array(n).fill('xl')),
+  twoLines(Array.from({ length: n }, (_, i) => ['2xl', 'sm', 'xl', 'xs', 'lg'][i % 5])),
+  `one ${nest(Array(n - 1).fill('lg'), `two **{xl|three}** four`)} five\n**${nest(Array(n).fill('lg'), 'six')}**`
+]);
+
+async function linesApart(browser, phone, textSize, place) {
+  const { context, page } = await open(browser, phone, textSize, NESTED.map((md, i) => ({ ...block(md, i), col: 1, row: 1 + 10 * i, w: 16, h: 10 })));
+  try {
+    const root = await PLACES[place](page, block('', NESTED.length - 1).id);
+    await page.evaluate(() => document.fonts.ready);
+    const seen = await page.evaluate((where) => {
+      const pen = document.createElement('canvas').getContext('2d');
+      return [...document.querySelectorAll(`${where} .about-md`)].map((el) => {
+        const parts = [];
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+          if (!t.data.trim()) continue;
+          const { fontStyle, fontWeight, fontSize, fontFamily } = getComputedStyle(t.parentElement);
+          pen.font = `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
+          const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = pen.measureText('x');
+          range.selectNodeContents(t);
+          for (const { width, height, top, bottom } of range.getClientRects()) if (width > 0.5) parts.push({ base: top + (height * up) / (up + down), top, bottom });
+        }
+        const lines = [];
+        for (const part of parts.sort((a, b) => a.base - b.base)) {
+          const line = lines.at(-1);
+          if (line && part.base - line.base < 3) Object.assign(line, { top: Math.min(line.top, part.top), bottom: Math.max(line.bottom, part.bottom) });
+          else lines.push(part);
+        }
+        return { lines: lines.length, over: Math.max(0, ...lines.slice(1).map((line, i) => lines[i].bottom - line.top)) };
+      });
+    }, root);
+    expect(seen.length === NESTED.length, `${seen.length} nested texts drawn`);
+    seen.forEach((t, i) => expect(t.lines > 1 && t.over <= 1, `nested text ${i} has ${t.lines} lines, one lies ${Math.round(t.over)}px over the next`));
+  } finally {
+    await context.close();
+  }
+}
+
 (async () => {
   const browser = await playwright[ENGINE].launch();
   let failed = 0;
@@ -484,6 +526,18 @@ async function enterInDeepMarks(browser, phone) {
           }
           await context.close();
         }
+  for (const phone of [true, false])
+    for (const textSize of [100, 125])
+      for (const place of Object.keys(PLACES)) {
+        const name = `${ENGINE} ${phone ? 'phone' : 'desktop'} text ${textSize} ${place}: lines of nested sizes stay apart`;
+        try {
+          await linesApart(browser, phone, textSize, place);
+          console.log(`ok   ${name}`);
+        } catch (err) {
+          failed += 1;
+          console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+        }
+      }
   for (const phone of [true, false]) {
     const name = `${ENGINE} ${phone ? 'phone' : 'desktop'}: enter inside deep marks starts a line`;
     try {

@@ -8,6 +8,7 @@ import { cn } from '@/utils/cn';
 import { drawCheaply } from './cheap-drawing.ts';
 import { tooDear, weightOf } from './drawing-cost.ts';
 import { useRoom } from './room';
+import { boxWords, deepSizes } from './size-boxes.ts';
 
 export const FROM = 'posted on this profile.';
 
@@ -103,6 +104,7 @@ export function HtmlView({ html, className, plain = false, site = false, from = 
     if (!html) return [];
     const doc = new DOMParser().parseFromString(html, 'text/html');
     if (cheap) drawCheaply(doc.body, weightOf(html), cheap);
+    if (deepSizes(html)) boxWords(doc.body);
     return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), { plain, site, from }));
   }, [html, plain, site, from, cheap]);
   return <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, className)}>{nodes}</div>;

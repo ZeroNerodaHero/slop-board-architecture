@@ -12,6 +12,7 @@ import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, typ
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
 import { useRoom } from './room';
+import { boxWords, deepSizes } from './size-boxes.ts';
 import {
   atEdge,
   breakBefore,
@@ -480,7 +481,8 @@ export function RichText({
     const mended = kit === 'marks' ? mendMarks(md) : md;
     const html = kit === 'marks' ? boldHeadsHtml(editable ? mended : md) : markdownToHtml(md);
     const cheap = !editable && tooDear(weightOf(html), room);
-    const how = cheap ? `${room.wide} ${room.share} ${room.parts} ${room.rare}` : editable || mended === md ? '' : 'raw';
+    const deep = !editable && deepSizes(html);
+    const how = cheap ? `${room.wide} ${room.share} ${room.parts} ${room.rare}` : deep ? 'deep' : editable || mended === md ? '' : 'raw';
     if (last.current === md && drawn.current === how) return;
     last.current = md;
     drawn.current = how;
@@ -489,6 +491,7 @@ export function RichText({
     half.current = null;
     el.innerHTML = html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
+    if (deep) boxWords(el);
     good.current = el.innerHTML;
   }, [md, kit, editable, room]);
 
