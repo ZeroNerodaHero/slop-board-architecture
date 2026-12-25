@@ -153,7 +153,7 @@ function hooksFor(group: string): SealHooks {
       const place = mediaPlace(group);
       return {
         picture: (file, onProgress) => mediaMod().then((m) => m.sealPicture(file, place, onProgress)),
-        video: (file, onProgress) => mediaMod().then((m) => m.sealVideo(file, place, onProgress)),
+        video: (file, onProgress, gone) => mediaMod().then((m) => m.sealVideo(file, place, onProgress, gone)),
         voice: (blob, durationMs, peaks, onProgress) => mediaMod().then((m) => m.sealVoice(blob, durationMs, peaks, place, onProgress))
       };
     }

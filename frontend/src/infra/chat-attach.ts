@@ -1,6 +1,7 @@
 import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
 import { api, messageOf } from '@/infra/api';
+import { accountAtom } from '@/infra/atoms/auth-atoms';
 import { type ChatAudio, markPlayed, MAX_AUDIO_BYTES, peaksOf } from '@/infra/chat-audio';
 import { type ChatVideo, readVideo, videoOf } from '@/infra/chat-video';
 import { isHeic } from '@/infra/heic';
@@ -70,13 +71,13 @@ export interface Attached {
 
 export interface Sealing {
   picture: (file: Blob, onProgress: (sent: number) => void) => Promise<unknown>;
-  video: (file: File, onProgress: (sent: number) => void) => Promise<unknown>;
+  video: (file: File, onProgress: (sent: number) => void, gone: AbortSignal) => Promise<unknown>;
   voice: (blob: Blob, durationMs: number, peaks: number[] | undefined, onProgress: (sent: number) => void) => Promise<unknown>;
 }
 
-export async function uploadVideo(file: File, kind: UploadKind, onProgress: (sent: number) => void): Promise<ChatVideo> {
+export async function uploadVideo(file: File, kind: UploadKind, onProgress: (sent: number) => void, gone?: AbortSignal): Promise<ChatVideo> {
   await readVideo(file);
-  const saved = await api.uploadChatVideo(file, kind, onProgress);
+  const saved = await api.uploadChatVideo(file, kind, onProgress, gone);
   return videoOf(saved) ?? { id: saved.id, poster: saved.poster };
 }
 
@@ -261,8 +262,8 @@ export class Attachments {
 
   carry(keys: ReadonlySet<string>): Attached {
     const held = this.pick(keys);
-    this.lift(held);
     this.away.add(held);
+    this.lift(held);
     return held;
   }
 
@@ -360,22 +361,22 @@ export class Attachments {
     if (!clip || clip.key !== key) return;
     this.choose(
       key,
-      (sealing) => (sealing ? this.sealVideo(key, clip, sealing) : this.plainVideo(key, clip)),
+      (sealing) => this.whileHeld(key, (gone) => (sealing ? this.sealVideo(key, clip, sealing, gone) : this.plainVideo(key, clip, gone))),
       (error) => this.patchVideo(key, { status: 'error', error: wordsOf(error) })
     );
   }
 
-  private sealVideo(key: string, clip: PendingClip, sealing: Sealing): Promise<void> {
+  private sealVideo(key: string, clip: PendingClip, sealing: Sealing, gone: AbortSignal): Promise<void> {
     return sealing
-      .video(clip.file, (progress) => this.patchVideo(key, { progress }))
+      .video(clip.file, (progress) => this.patchVideo(key, { progress }), gone)
       .then(
         (sealed) => this.patchVideo(key, { status: 'ready', sealed, progress: 1, error: undefined }),
         (err: unknown) => this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) })
       );
   }
 
-  private plainVideo(key: string, clip: PendingClip): Promise<void> {
-    return uploadVideo(clip.file, this.kind(), (progress) => this.patchVideo(key, { progress })).then(
+  private plainVideo(key: string, clip: PendingClip, gone: AbortSignal): Promise<void> {
+    return uploadVideo(clip.file, this.kind(), (progress) => this.patchVideo(key, { progress }), gone).then(
       (video) => this.patchVideo(key, { status: 'ready', video, progress: 1, error: undefined }),
       (err: unknown) => (isVpn(err) && !this.heldWith(key) ? this.dropVideo(key) : this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) }))
     );
@@ -422,6 +423,15 @@ export class Attachments {
     } catch (err) {
       refuse(messageOf(err));
     }
+  }
+
+  private async whileHeld(key: string, run: (gone: AbortSignal) => Promise<void>): Promise<void> {
+    const gone = new AbortController();
+    const look = () => {
+      if (!this.holds(key)) gone.abort();
+    };
+    const offs = [store.sub(this.videoAtom, look), store.sub(accountAtom, () => gone.abort())];
+    await run(gone.signal).finally(() => offs.forEach((off) => off()));
   }
 
   private holds(key: string): boolean {

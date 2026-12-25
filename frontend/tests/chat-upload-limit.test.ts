@@ -26,6 +26,9 @@ class Xhr {
   onload?: () => void
   onerror?: () => void
   onprogress?: () => void
+  onreadystatechange?: () => void
+  readyState = 0
+  account: string | undefined
   path = ''
   cut = false
   body = new Blob([])
@@ -35,7 +38,9 @@ class Xhr {
   open(_: string, path: string) {
     this.path = path.split('?')[0]!
   }
-  setRequestHeader() {}
+  setRequestHeader(name: string, value: string) {
+    if (name === 'x-page-account') this.account = value
+  }
   getResponseHeader(name?: string) {
     return name === 'x-late' ? (this.late ? '1' : null) : this.type
   }
@@ -55,6 +60,18 @@ class Xhr {
     this.onload?.()
     await settle()
   }
+  starts() {
+    this.late = true
+    this.readyState = 2
+    this.onreadystatechange?.()
+    this.onprogress?.()
+  }
+  async drops() {
+    Object.assign(this, { late: false, readyState: 4 })
+    this.onreadystatechange?.()
+    this.onerror?.()
+    await settle()
+  }
 }
 
 Object.assign(globalThis, { XMLHttpRequest: Xhr, __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/' } })
@@ -68,6 +85,8 @@ globalThis.fetch = ((path: string, { body }: { body: Blob }) =>
   })) as unknown as typeof fetch
 
 const { Attachments, attachError } = await import('../src/infra/chat-attach.ts')
+const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { store } = await import('../src/infra/store.ts')
 const { sealPicture, sealVideo, sealVoice } = await import('../src/infra/shield/media.ts')
 
 const settle = async () => {
@@ -87,7 +106,7 @@ const until = async (count: number) => {
 const PLACE = 'dm:bob'
 const sealing = {
   picture: (file: Blob, onProgress: (sent: number) => void) => sealPicture(file, PLACE, onProgress),
-  video: (file: File, onProgress: (sent: number) => void) => sealVideo(file, PLACE, onProgress),
+  video: (file: File, onProgress: (sent: number) => void, gone: AbortSignal) => sealVideo(file, PLACE, onProgress, gone),
   voice: (blob: Blob, durationMs: number, peaks: number[] | undefined, onProgress: (sent: number) => void) => sealVoice(blob, durationMs, peaks, PLACE, onProgress)
 }
 const BYTES = new Uint8Array(8)
@@ -334,15 +353,165 @@ for (const sealed of [false, true]) {
   })
 }
 
-test('a video whose late answer is cut short says so in words and can be sent again', async () => {
+const CUTS = {
+  'the connection drops': (upload: Xhr) => upload.drops(),
+  'the answer ends': (upload: Xhr) => upload.answer(new Response(' '))
+}
+const cutOff = async (upload: Xhr, how: (upload: Xhr) => Promise<void> = CUTS['the connection drops']) => {
+  upload.take()
+  upload.starts()
+  await how(upload)
+}
+const LOST = { false: 'could not send the video', true: 'could not reach the server' }
+
+for (const sealed of [false, true]) {
+  const video = `${sealed ? 'sealed ' : ''}video`
+  const taken = async (upload: Xhr) => {
+    await upload.answer(sealed ? checked('video') : Response.json({ ...ID, id: 'second' }, { status: 201 }))
+    if (sealed) for (const n of [3, 4]) await (await until(n)).answer(new Response(null, { status: 204 }))
+  }
+
+  for (const [when, how] of Object.entries(CUTS)) {
+    test(`a ${video} goes up once more by itself when ${when} while it converts, and the box still says converting`, async () => {
+      const box = made(sealed)
+      KINDS.video.add(box)
+      const first = await until(1)
+      const send = waiting(box)
+      const seen: unknown[] = []
+      const stop = store.sub(box.videoAtom, () => seen.push([box.video()?.status, box.video()?.progress]))
+      await cutOff(first, how)
+      const second = await until(2)
+      assert.deepEqual([second.path, second.body, send.over], [first.path, first.body, false])
+      second.take(0.2)
+      second.take()
+      await settle()
+      assert.deepEqual(seen, [['uploading', 1]])
+      await taken(second)
+      stop()
+      assert.deepEqual([box.video()?.status, send.over, attachError(box.now())], ['ready', true, null])
+      if (!sealed) assert.equal(box.video()?.video?.id, 'second')
+      await pass(600)
+      assert.equal(requests.length, sealed ? 4 : 2)
+    })
+  }
+
+  test(`a ${video} cut short twice says so and goes up again only on retry`, async () => {
+    const box = made(sealed)
+    KINDS.video.add(box)
+    await cutOff(await until(1))
+    await cutOff(await until(2))
+    assert.deepEqual([box.video()?.status, attachError(box.now())], ['error', LOST[`${sealed}`]])
+    await pass(600)
+    assert.equal(requests.length, 2)
+    box.retryVideo()
+    await until(3)
+  })
+
+  test(`a ${video} the server never answers the second time ends after 180 seconds`, async () => {
+    const box = made(sealed)
+    KINDS.video.add(box)
+    await cutOff(await until(1))
+    const second = await until(2)
+    second.take()
+    await pass(179)
+    assert.equal(box.video()?.status, 'uploading')
+    await pass(1)
+    assert.deepEqual([box.video()?.status, second.cut], ['error', true])
+    await pass(600)
+    assert.equal(requests.length, 2)
+  })
+
+  const ENDS: Record<string, (upload: Xhr) => Promise<void>> = {
+    'the line is lost before any answer': (upload) => upload.drops(),
+    'cloudflare gives up': (upload) => upload.answer(new Response(null, { status: 524 })),
+    'the server cannot be reached': (upload) => upload.answer(new Response(null, { status: 502 })),
+    'the server says late that it could not save it': (upload) => {
+      upload.starts()
+      return upload.answer(new Response(' {"status":502,"type":"application/json"}\n{"error":"could not save the video"}'))
+    },
+    'the server goes silent after it began to answer': async (upload) => {
+      upload.starts()
+      await pass(180)
+      assert.equal(upload.cut, true)
+    }
+  }
+  for (const [when, end] of Object.entries(ENDS)) {
+    test(`a ${video} is not sent again by itself when ${when}`, async () => {
+      const box = made(sealed)
+      KINDS.video.add(box)
+      const upload = await until(1)
+      upload.take()
+      await end(upload)
+      assert.equal(box.video()?.status, 'error')
+      await pass(600)
+      assert.equal(requests.length, 1)
+    })
+  }
+
+  const LEAVES: Record<string, (box: Box) => void> = {
+    'taken out': (box) => box.removeVideo(),
+    'left with its chat': (box) => box.clear(),
+    'left behind by a log out': () => store.set(meAtom, null),
+    'left behind by another account': () => store.set(meAtom, 'cat'),
+    'left behind while the page asks who is signed in': () => store.set(meAtom, undefined)
+  }
+  for (const [what, leave] of Object.entries(LEAVES)) {
+    test(`a ${video} ${what} is not sent again, and a second try under way stops`, async () => {
+      store.set(meAtom, 'ann')
+      const early = made(sealed)
+      KINDS.video.add(early)
+      const only = await until(1)
+      leave(early)
+      await cutOff(only)
+      await pass(60)
+      assert.equal(requests.length, 1)
+
+      requests.length = 0
+      store.set(meAtom, 'ann')
+      const box = made(sealed)
+      KINDS.video.add(box)
+      await cutOff(await until(1))
+      const second = await until(2)
+      second.take()
+      assert.equal(second.cut, false)
+      leave(box)
+      await settle()
+      assert.equal(second.cut, true)
+      assert.notEqual(box.video()?.status, 'uploading')
+      await second.answer(sealed ? checked('video') : Response.json(ID, { status: 201 }))
+      assert.notEqual(box.video()?.status, 'ready')
+      assert.deepEqual(requests.map((one) => one.account), ['ann', 'ann'])
+    })
+  }
+
+  test(`a ${video} sent before its chat was left goes up once more, but not for another account`, async () => {
+    for (const other of [false, true]) {
+      requests.length = 0
+      store.set(meAtom, 'ann')
+      const box = made(sealed)
+      KINDS.video.add(box)
+      const first = await until(1)
+      const held = box.carry(new Set([box.video()!.key]))
+      box.clear()
+      await cutOff(first)
+      const second = await until(2)
+      if (other) store.set(meAtom, 'cat')
+      await settle()
+      assert.equal(second.cut, other)
+      if (!other) await taken(second)
+      assert.equal(held.video?.status, other ? 'error' : 'ready')
+    }
+  })
+}
+
+test('a second try refused because another tab changed the account is not sent again', async () => {
+  store.set(meAtom, 'ann')
+  const account = store.get(accountAtom)
   const box = made(false)
   KINDS.video.add(box)
-  const upload = await until(1)
-  upload.take()
-  upload.late = true
-  await upload.answer(new Response('      '))
-  assert.deepEqual([box.video()?.status, attachError(box.now())], ['error', 'could not send the video'])
-  box.retryVideo()
-  await (await until(2)).answer(Response.json(ID, { status: 201 }))
-  assert.equal(box.video()?.status, 'ready')
+  await cutOff(await until(1))
+  await (await until(2)).answer(Response.json({ error: 'who you post as changed', code: 'post_as_changed' }, { status: 409 }))
+  assert.deepEqual([box.video()?.status, attachError(box.now()), store.get(accountAtom)], ['error', 'who you post as changed', account])
+  await pass(600)
+  assert.equal(requests.length, 2)
 })

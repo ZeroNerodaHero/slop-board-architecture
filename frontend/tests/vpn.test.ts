@@ -100,13 +100,13 @@ test('uploads say where they are going', () => {
   assert.equal(withKind('/api/chat-audio?peaks=0.1,0.2', 'dm'), '/api/chat-audio?peaks=0.1,0.2&kind=dm');
   const api = src('infra/api.ts');
   assert.match(api, /uploadChatImage: \(picture: Blob, kind: UploadKind,[\s\S]{0,200}withKind\('\/api\/chat-images', kind\)/);
-  assert.match(api, /uploadChatVideo: \(video: Blob, kind: UploadKind,[\s\S]{0,250}withKind\('\/api\/chat-videos', kind\)/);
+  assert.match(api, /uploadChatVideo: \(video: Blob, kind: UploadKind,[\s\S]{0,290}withKind\('\/api\/chat-videos', kind\)/);
   assert.match(api, /uploadChatAudio: \(audio: Blob, peaks: readonly number\[\] \| undefined, kind: UploadKind,[\s\S]{0,200}withKind\(`\/api\/chat-audio\$\{peaksQuery\(peaks\)\}`, kind\)/);
   const attach = src('infra/chat-attach.ts');
   assert.match(attach, /api\.uploadChatImage\(blob, this\.kind\(\),/);
   assert.match(attach, /uploadVideo\(clip\.file, this\.kind\(\),/);
   assert.match(attach, /uploadVoice\(voice\.blob, voice\.peaks, this\.kind\(\),/);
-  assert.match(attach, /api\.uploadChatVideo\(file, kind, onProgress\)/);
+  assert.match(attach, /api\.uploadChatVideo\(file, kind, onProgress, gone\)/);
   assert.match(attach, /api\.uploadChatAudio\(blob, peaks, kind, onProgress\)/);
   const chat = src('infra/atoms/chat-atoms.ts');
   assert.match(chat, /new Attachments\(\s*\(\) => 'group',/, 'group chat is group');
