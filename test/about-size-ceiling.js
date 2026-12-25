@@ -366,13 +366,13 @@ const HEAVY = {
   'balinese letters with two marks': [fill('\u1b13\u1b44\u1b44'), 6, 2500],
   'javanese marks alone': [fill('\ua9c0'), 6, 2500],
   'closing signs': [fill('\uff60', 5000), 6, 2500],
-  'latin letters with full-width spaces': [fill('W\u3000', 4900), 60, 2500],
+  'latin letters with full-width spaces': [fill('W\u3000'), 60],
   'words with full-width spaces': [fill('music\u3000and\u3000art\u3000', 4900), 60, 2500],
   'hebrew and latin words with commas': [fill('שלום, hello, עולם, world, '), 60, 2500],
   'arabic and latin letters with commas': [fill('ب, a, '), 60, 2500],
   'one glued list with spaces': [fill(`${fill('tree=עץ,', 500)} `), 1, 1000],
   'hebrew hyphens in chinese text': [fill('字־', 4900), 60, 2500],
-  'thai and hebrew letters': [fill('กא '), 60, 2500],
+  'thai and hebrew letters': [fill('กא '), 60],
   'glued hebrew and latin lists with spaces': [fill(`${glued(60, (i) => PAIRS[i % 5])} `), 6, 2500],
   'glued arabic and latin runs with spaces': [fill(`${'سa'.repeat(100)} `), 6, 2500],
   'tibetan dots': [fill('\u0f0b'), 40, 2500]
@@ -403,6 +403,7 @@ async function freezes(browser, phone) {
         }
       });
       const ms = Math.round(await page.evaluate(() => window.frozen));
+      console.log(`time ${ENGINE} ${phone ? 'phone' : 'desktop'} public: ${what}: ${ms} ms, limit ${most} ms`);
       expect(ms < most, `${what} freeze the page for ${ms} ms`);
     } finally {
       await context.close();
