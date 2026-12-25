@@ -133,3 +133,85 @@ test('mixed editor marks survive a markdown round trip', () => {
     assert.equal(markdownToHtml(md), `<p>${want}</p>`, md);
   }
 });
+
+const WORN: readonly [string, readonly string[], (words: string) => string][] = [
+  ['font-weight: 600', ['b', 'strong'], (w) => `**${w}**`],
+  ['font-style: italic', ['i', 'em'], (w) => `*${w}*`],
+  ['text-decoration: line-through', ['s', 'strike', 'del'], (w) => `~~${w}~~`]
+];
+const AROUND: readonly [string, string][] = [
+  ['', ''],
+  ['one ', ' two'],
+  ['q', 'z']
+];
+
+test('a look inside the same look as a style is saved once', () => {
+  const link = '(https://x.example/a)';
+  for (const [style, tags, mark] of WORN)
+    for (const [before, after] of AROUND) {
+      const saves = (html: string, md: string) => assert.equal(htmlToMarkdown(`<p>${before}${html}${after}</p>`), `${before}${md}${after}`, html);
+      const a = (inner: string) => `<a style="${style}" href="https://x.example/a">${inner}</a>`;
+      const sized = `<span data-size="sm" style="${style}">x</span>`;
+      saves(a(`${sized}y`), mark(`[{sm|x}y]${link}`));
+      saves(`<span data-size="lg" style="${style}">y${sized}</span>`, mark('{lg|y{sm|x}}'));
+      for (const tag of tags) {
+        const styled = `<${tag} style="${style}">shop</${tag}>`;
+        saves(a(`the <${tag}>shop</${tag}> now`), mark(`[the shop now]${link}`));
+        saves(a(`<u><${tag}>shop</${tag}></u> now`), mark(`[__shop__ now]${link}`));
+        saves(a(`the ${styled} now`), mark(`[the shop now]${link}`));
+        saves(`<${tag} style="${style}">the ${styled} now</${tag}>`, mark('the shop now'));
+        saves(`<${tag} style="${style}">the <${tag}>shop</${tag}> now</${tag}>`, mark('the shop now'));
+        saves(`<${tag}>the ${styled} now</${tag}>`, mark('the shop now'));
+        saves(`<${tag}>the ${a(`<${tag}>shop</${tag}>`)} now</${tag}>`, mark(`the [shop]${link} now`));
+        saves(`<u style="${style}">the <${tag}>shop</${tag}></u> <${tag}>now</${tag}>`, `${mark('__the shop__')} ${mark('now')}`);
+      }
+    }
+});
+
+test('all three looks inside the same three as a style are saved once', () => {
+  const style = WORN.map(([look]) => look).join('; ');
+  const link = (inner: string) => `<a href="https://x.example/a" style="${style}">${inner}</a>`;
+  const want = '~~***[the shop now](https://x.example/a)***~~';
+  for (const shop of ['<b><i><s>shop</s></i></b>', '<del><em><strong>shop</strong></em></del>', `<b style="${style}">shop</b>`]) assert.equal(htmlToMarkdown(`<p>${link(`the ${shop} now`)}</p>`), want, shop);
+});
+
+const letterLooks = (html: string): string => {
+  const open: { tag: string; looks: string }[] = [];
+  let out = '';
+  for (const [, end, tag = '', attrs = '', text = ''] of html.matchAll(/<(\/?)([a-z0-9]+)([^>]*)>|([^<]+)/g)) {
+    const looks = open.map((o) => o.looks).join('');
+    if (text) for (const c of text.replace(/\s/g, '')) out += `${c}${['b', 'i', 's', 'u', 'a'].filter((l) => looks.includes(l)).join('')} `;
+    else if (end) open.length = open.map((o) => o.tag).lastIndexOf(tag);
+    else {
+      const own = WORN.map(([style, tags], i) => (tags.includes(tag) || attrs.includes(style) ? 'bis'[i] : '')).join('');
+      open.push({ tag, looks: own + (tag === 'u' || tag === 'a' ? tag : '') });
+    }
+  }
+  return out;
+};
+
+test('random styled words show every letter as the html did', () => {
+  let seed = 7;
+  const pick = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const words = (depth: number, tagged: string, linked: boolean): string =>
+    Array.from({ length: 1 + pick(3) }, () => {
+      const word = 'abcdefgh'.slice(pick(4), 5 + pick(3));
+      if (depth > 3 || !pick(3)) return word;
+      const kind = pick(linked ? 5 : 6);
+      const style = WORN.filter(() => !pick(3)).map(([look]) => look);
+      const attrs = style.length ? ` style="${style.join('; ')}"` : '';
+      if (kind < 3) {
+        const [look, tags] = WORN[kind]!;
+        if (tagged.includes(String(kind)) && !style.includes(look)) return word;
+        const tag = tags[pick(tags.length)];
+        return `<${tag}${attrs}>${words(depth + 1, tagged + kind, linked)}</${tag}>`;
+      }
+      if (kind === 5) return `<a href="https://x.example/a"${attrs}>${words(depth + 1, tagged, true)}</a>`;
+      return `<span data-size="${['sm', 'lg'][pick(2)]}"${attrs}>${words(depth + 1, tagged, linked)}</span>`;
+    }).join(' ');
+  for (let i = 0; i < 1000; i += 1) {
+    const html = `<p>${words(0, '', false)}</p>`;
+    const md = htmlToMarkdown(html);
+    assert.equal(letterLooks(markdownToHtml(md)), letterLooks(html), `${html}\n${md}`);
+  }
+});
