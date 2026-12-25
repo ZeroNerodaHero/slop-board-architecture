@@ -18,7 +18,7 @@ const VIDEO_HOSTS: [&str; 10] = [
     "streamable.com",
     "tiktok.com",
 ];
-const TWITCH_PAGES: [&str; 18] = [
+const TWITCH_PAGES: [&str; 19] = [
     "directory",
     "downloads",
     "jobs",
@@ -37,7 +37,9 @@ const TWITCH_PAGES: [&str; 18] = [
     "signup",
     "videos",
     "drops",
+    "activate",
 ];
+const STREAMABLE_PAGES: [&str; 3] = ["login", "privacy", "terms"];
 const STOPS: &str = "\u{3001}\u{3002}\u{ff0c}\u{ff0e}\u{ff01}\u{ff1f}\u{ff1a}\u{ff1b}\u{2026}\u{2014}\u{201c}\u{201d}\u{ff08}\u{ff09}\u{300c}\u{300d}\u{300e}\u{300f}\u{3010}\u{3011}\u{300a}\u{300b}\u{3008}\u{3009}\u{ff3b}\u{ff3d}\u{ff5b}\u{ff5d}";
 const TRAIL: &str = ".,;:!?'\"\u{00bb}\u{201d}\u{2019}";
 const BRACKETS: [(char, char); 4] = [('(', ')'), ('[', ']'), ('{', '}'), ('<', '>')];
@@ -450,7 +452,7 @@ pub(crate) fn poster(url: &Url) -> Option<Poster> {
             Some("shorts" | "live" | "embed") => youtube_poster(segs.get(1).copied()),
             _ => None,
         },
-        "vimeo.com" | "player.vimeo.com" => page(segs.iter().any(digits)),
+        "vimeo.com" | "player.vimeo.com" => page(vimeo_video(&segs)),
         "clips.twitch.tv" => page(matches!(segs[..], [slug] if twitch_clip(slug))),
         "twitch.tv" => page(match segs[..] {
             [channel] => twitch_channel(channel),
@@ -467,6 +469,22 @@ pub(crate) fn poster(url: &Url) -> Option<Poster> {
     }
 }
 
+fn vimeo_video(segs: &[&str]) -> bool {
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    matches!(
+        segs,
+        [id, ..]
+            | ["video", id, ..]
+            | ["manage", "videos", id, ..]
+            | ["progressive_redirect", "playback", id, ..]
+            | ["channels" | "ondemand", _, id, ..]
+            | ["groups" | "event", _, "videos", id, ..]
+            | ["album" | "showcase", _, "video", id, ..]
+            | [_, "review", id, ..]
+            if digits(id)
+    )
+}
+
 fn twitch_channel(name: &str) -> bool {
     (3..=25).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && !TWITCH_PAGES.contains(&name.to_ascii_lowercase().as_str())
 }
@@ -476,7 +494,7 @@ fn twitch_clip(slug: &str) -> bool {
 }
 
 fn streamable_id(id: &str) -> bool {
-    (2..=12).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
+    (2..=12).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric()) && !STREAMABLE_PAGES.contains(&id.to_ascii_lowercase().as_str())
 }
 
 fn youtube_poster(id: Option<&str>) -> Option<Poster> {
@@ -706,5 +724,17 @@ mod tests {
         ] {
             assert_eq!(of(raw), None, "{raw}");
         }
+    }
+
+    #[test]
+    fn a_played_link_is_the_one_the_page_plays() {
+        #[derive(Deserialize)]
+        struct Case {
+            link: String,
+            player: Option<String>,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../../frontend/tests/video-link-cases.json")).unwrap();
+        let wrong: Vec<&str> = cases.iter().filter(|c| poster(&Url::parse(&c.link).unwrap()).is_some() != c.player.is_some()).map(|c| c.link.as_str()).collect();
+        assert_eq!(wrong, Vec::<&str>::new());
     }
 }

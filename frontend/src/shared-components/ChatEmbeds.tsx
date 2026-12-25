@@ -42,8 +42,12 @@ const TWITCH_PAGES = new Set([
   'login',
   'signup',
   'videos',
-  'drops'
+  'drops',
+  'activate'
 ]);
+const STREAMABLE_PAGES = new Set(['login', 'privacy', 'terms']);
+const VIMEO_VIDEO =
+  /^(?:video\/|manage\/videos\/|progressive_redirect\/playback\/|(?:channels|ondemand)\/[^/]+\/|(?:groups|event)\/[^/]+\/videos\/|(?:album|showcase)\/[^/]+\/video\/|[^/]+\/review\/)?(\d+)(?:\/([^/]+))?(?:\/|$)/;
 
 export function startOf(t: string | null): number {
   if (!t) return 0;
@@ -80,10 +84,10 @@ export function embedOf(href: string): Embed | null {
   }
 
   if (host === 'vimeo.com' || host === 'player.vimeo.com') {
-    const at = segs.findIndex((s) => /^\d+$/.test(s));
-    if (at < 0) return null;
-    const hash = q.get('h') ?? (/^[0-9a-f]{6,}$/i.test(segs[at + 1] ?? '') ? segs[at + 1] : null);
-    return { provider: 'vimeo', href, player: `${PLAYERS.vimeo}/video/${segs[at]}?autoplay=1&dnt=1${hash ? `&h=${hash}` : ''}`, tall: false };
+    const video = VIMEO_VIDEO.exec(segs.join('/'));
+    if (!video) return null;
+    const hash = q.get('h') ?? (/^[0-9a-f]{6,}$/i.test(video[2] ?? '') ? video[2] : null);
+    return { provider: 'vimeo', href, player: `${PLAYERS.vimeo}/video/${video[1]}?autoplay=1&dnt=1${hash ? `&h=${hash}` : ''}`, tall: false };
   }
 
   if (host === 'twitch.tv' || host === 'clips.twitch.tv') {
@@ -104,7 +108,7 @@ export function embedOf(href: string): Embed | null {
 
   if (host === 'streamable.com') {
     const id = segs[0] === 'e' || segs[0] === 'o' ? segs[1] : segs[0];
-    if (!id || !/^[a-z0-9]{2,12}$/i.test(id) || segs.length > 2) return null;
+    if (!id || !/^[a-z0-9]{2,12}$/i.test(id) || segs.length > 2 || STREAMABLE_PAGES.has(id.toLowerCase())) return null;
     return { provider: 'streamable', href, player: `${PLAYERS.streamable}/e/${id}?autoplay=1`, tall: false };
   }
 
