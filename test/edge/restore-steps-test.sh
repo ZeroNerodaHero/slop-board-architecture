@@ -423,8 +423,8 @@ storage "$N-old"
 "$REAL" exec "$N-old" sh -c 'head -c 79000 /dev/urandom > /tmp/p && curl -fsS -o /dev/null -F file=@/tmp/p http://127.0.0.1:8888/seed/'
 fill "$N-old" "blog nodentity" 1 20
 is_eq "the pictures are in the old storage" "$(same "$N-old" 1 20)" 40
-videos() { "$REAL" exec "$1" sh -c "for i in \$(seq $2 $3); do head -c 5000000 /dev/urandom > /tmp/v && curl -fsS -o /dev/null -F \"file=@/tmp/v;filename=\$i.mp4\" http://127.0.0.1:8888/buckets/nodentity/video/; done"; }
-video_sums() { "$REAL" exec "$1" sh -c "for i in \$(seq $2 $3); do curl -fsS http://127.0.0.1:8888/buckets/nodentity/video/\$i.mp4 | cksum; done" 2>&1 || true; }
+videos() { "$REAL" exec "$1" sh -c "for i in \$(seq $2 $3); do head -c 5000000 /dev/urandom > /tmp/v && curl -fsS -o /dev/null -F \"file=@/tmp/v;filename=\$i.mp4\" http://127.0.0.1:8888/buckets/nodentity/clips/; done"; }
+video_sums() { "$REAL" exec "$1" sh -c "for i in \$(seq $2 $3); do curl -fsS http://127.0.0.1:8888/buckets/nodentity/clips/\$i.mp4 | cksum; done" 2>&1 || true; }
 rm -rf "$D/nightly/backups"
 videos "$N-old" 1 6
 "$REAL" exec "$N-old" tar -C /data -cf - . > "$D/night.tar"
