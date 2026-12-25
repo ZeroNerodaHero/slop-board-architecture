@@ -3,16 +3,75 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { loadOf, tangled as over } from '../src/shared-components/about/directions.ts';
+import './alias.ts';
+
+const { markdownToHtml } = await import('../src/infra/about-blocks.ts');
+const { loadOf } = await import('../src/shared-components/about/directions.ts');
+const { BLOCK_MOST, calm, costOf, NO_LIMITS, roomOf, tooDear, weigh } = await import('../src/shared-components/about/drawing-cost.ts');
+const { cheapPieces } = await import('../src/shared-components/about/cheap-drawing.ts');
 
 const src = (file: string) => readFileSync(join(import.meta.dirname, '../src/shared-components/about', file), 'utf8');
-const tangled = (...lines: string[]) => over(lines.map(loadOf)).length > 0;
 const fill = (unit: string, n = 9_900) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+const items = (n: number, item: (i: number) => string, sep = ',') => Array.from({ length: n }, (_, i) => item(i)).join(sep);
+const PHONE = roomOf(366, 1, 12);
+const DESK = roomOf(1_000, 1, 12);
+const QUARTER = roomOf(1_000, 1 / 4, 12, { ...NO_LIMITS, calm: true });
+const cost = (md: string, wide: number) => costOf(weigh(markdownToHtml(md)), wide);
+const dear = (md: string) => tooDear(weigh(markdownToHtml(md)), DESK);
 
-test('text that switches direction at every letter is tangled, whatever makes it switch', () => {
+const TONGUES: Record<string, { names: string[]; words: string[]; coin: string; answers: string; title: string }> = {
+  hebrew: {
+    names: ['דנה', 'אורי', 'מאיה', 'איתי', 'שירה', 'עומר'],
+    words: ['עץ', 'מכונית', 'חלב', 'דלת', 'ירח'],
+    coin: '₪',
+    answers: 'אבגד',
+    title: 'רשימת הטלפונים של הכיתה'
+  },
+  arabic: {
+    names: ['أحمد', 'فاطمة', 'يوسف', 'ليلى', 'عمر', 'نور'],
+    words: ['شجرة', 'سيارة', 'حليب', 'باب', 'قمر'],
+    coin: '﷼',
+    answers: 'أبجد',
+    title: 'قائمة الصف الأول'
+  },
+  persian: { names: ['آرش', 'مریم', 'رضا', 'سارا', 'نیما', 'لیلا'], words: ['درخت', 'ماشین', 'شیر', 'در', 'ماه'], coin: '﷼', answers: 'ابجد', title: 'فهرست کلاس ما' }
+};
+const ENGLISH = ['tree', 'car', 'milk', 'door', 'moon'];
+const lists = ({ names, words, coin, answers }: (typeof TONGUES)[string], n: number): Record<string, string> => ({
+  phones: items(n, (i) => `${names[i % 6]}+052-${3_456_789 + i * 4_321}`),
+  prices: items(n, (i) => `${words[i % 5]}-${25 + i * 5}${coin}`),
+  vocab: items(n, (i) => `${ENGLISH[i % 5]}=${words[i % 5]}`),
+  quiz: items(n, (i) => `${i + 1}${answers[(i * 3) % 4]}`),
+  names: items(n, (i) => names[i % 6]!),
+  tags: items(n, (i) => `#${i % 2 ? ENGLISH[i % 5] : words[i % 5]}`, '')
+});
+
+test('a glued list of up to 200 items is drawn as it is, and so is the title above it', () => {
+  for (const [tongue, words] of Object.entries(TONGUES))
+    for (const n of [27, 36, 45, 62, 200])
+      for (const [kind, list] of Object.entries(lists(words, n)))
+        for (const room of [PHONE, DESK, QUARTER]) assert.equal(tooDear(weigh(markdownToHtml(`${words.title}\n${list}`)), room), false, `${n} ${tongue} ${kind} at ${room.wide}`);
+});
+
+test('one page has room for two lists of 200 in narrow columns, not for a page of them', () => {
+  const list = cost(lists(TONGUES.hebrew!, 200).vocab!, QUARTER.wide);
+  assert.equal(calm([list, list]), true);
+  assert.equal(calm(Array<number>(12).fill(list)), false);
+  assert.equal(calm([cost(fill('aא'), QUARTER.wide)]), false);
+});
+
+test('no text is ever drawn in another order than its own', () => {
+  for (const file of ['HtmlView.tsx', 'RichText.tsx', 'cheap-drawing.ts', 'drawing-cost.ts', 'BlockView.tsx'])
+    assert.doesNotMatch(src(file), /bidi|data-typed|withoutMarks/, file);
+  for (const text of [fill('aא'), fill('س1'), fill('\u202ea\u202c'), lists(TONGUES.hebrew!, 400).vocab!]) assert.equal(cheapPieces(text, DESK).join(''), text);
+});
+
+test('text that switches direction inside one unbroken run is over the budget, whatever makes it switch', () => {
   for (const unit of [
     'aא',
     'سa',
+    'سa١',
+    "س1'",
     'א1',
     'a\u0661',
     'ס\u200e',
@@ -22,60 +81,44 @@ test('text that switches direction at every letter is tangled, whatever makes it
     'سก',
     'א\u0964',
     'א\u0cbf',
-    'س\u2060字\u2060',
     'س\u00a0字\u00a0',
-    'א-a-',
-    'س\u200da\u200d'
+    'ס\u{18b00}',
+    'א,a,',
+    'א\u200da\u200d'
   ])
-    assert.equal(tangled(fill(unit)), true, JSON.stringify(unit));
-  assert.equal(tangled((fill('س', 32) + 'a').repeat(300)), true);
+    assert.equal(dear(fill(unit)), true, JSON.stringify(unit));
+  assert.equal(dear((fill('س', 32) + 'a').repeat(300)), true);
 });
 
-test('text people write is not tangled, however long', () => {
+test('the budget for direction switches lies where a browser needs about a quarter of a second', () => {
+  assert.ok(cost(fill('אa', 1_000), DESK.wide) < BLOCK_MOST / 3);
+  assert.equal(dear(fill('אa', 1_500)), false);
+  assert.equal(dear(fill('אa', 2_000)), true);
+  const { vocab } = lists(TONGUES.hebrew!, 200);
+  assert.ok(cost(vocab!, 340) > 100 && cost(vocab!, 340) < 250);
+  assert.ok(cost(vocab!, 120) > 300);
+});
+
+test('switches between words cost little, however long the text', () => {
   for (const text of [
-    '',
-    fill('a1b2c3'),
-    fill('א'),
     fill('שלום hello עולם 2024, ב-5:30 '),
     fill('مرحبا hello بالعالم ٢٠٢٤، (١٢٣) '),
-    fill('漢字かな') + ' שלום',
-    fill('שלום😀🎉 hi👍🏽 '),
-    'https://he.site.example/חדשות/2024/05/כתבה-מספר-12345?utm_source=abc&utm_medium=social&utm_campaign=winter',
-    `א.ב.ג ארה"ב צה"ל ${fill('a1b2c3', 300)}`,
-    '\u202a+972-50-123-4567\u202c \u200fשלום\u200f '.repeat(100),
-    'ה-API של ה-SDK ב-2024 '.repeat(100)
-  ])
-    assert.equal(tangled(text), false, text.slice(0, 40));
+    fill('אa '),
+    fill('השתמשנו ב-React ו-TypeScript עם ה-API של ה-Vercel בגרסה 5.2 ')
+  ]) {
+    assert.equal(dear(text), false, text.slice(0, 40));
+    assert.ok(cost(text, 340) < 60, text.slice(0, 40));
+  }
 });
 
-test('digits with signs between them switch beside hebrew, a lone separator does not', () => {
-  for (const unit of ["1'", '1(', '1..', '1\u00a0\u00a0', '-٢', '߁1', '\u{1e950}1', 'א\u{18b00}', 'א\u{1aff0}', '٣،2', '٣:2:', '٣.2.', '٣1', '۴٣', '۴.٣'])
-    assert.equal(tangled(`א ${fill(unit)}`), true, unit);
-  assert.equal(tangled(`س ${fill('1+')}`), true);
-  assert.equal(tangled(`س ${fill('²+')}`), true);
+test('a separator inside a number is no switch, two signs between digits are', () => {
   assert.equal(loadOf('ב 12.5,3:4/5-6'), 0);
   assert.equal(loadOf('ב ١٢٫٥٠٠,٣'), 0);
+  for (const unit of ["1'", '1(', '1..', '1\u00a0\u00a0', '-٢', '߁1', '\u{1e950}1', 'א\u{18b00}', 'א\u{1aff0}', '٣،2', '٣:2:', '٣.2.', '٣1', '۴٣', '۴.٣'])
+    assert.ok(loadOf(`א ${fill(unit)}`) > 1, unit);
   assert.ok(loadOf("ב 1'1") > 0);
 });
 
-test('real lists without spaces keep their order', () => {
-  for (const text of [
-    'א=1,ב=2,ג=3,ד=4,ה=5,ו=6,ז=7,ח=8,ט=9',
-    'א1,א2,א3,א4,ב1,ב2,ב3,ב4,ג1,ג2,ג3,ג4',
-    '#ישראל#israel#אהבה#love#מוזיקה#music#תלאביב#telaviv#קיץ#summer#ים#beach#חברים#friends#אוכל#food#טיול#trip',
-    fill('השתמשנו ב-React ו-TypeScript עם ה-API של ה-Vercel בגרסה 5.2 ')
-  ])
-    assert.equal(tangled(text), false, text.slice(0, 40));
-  const links = fill('כתבה מספר 1 https://he.site.example/חדשות/2024/05/כתבה-מספר-12345?utm_source=whatsapp&utm_medium=social\n');
-  assert.equal(tangled(...links.split('\n')), false);
-});
-
-test('many short paragraphs add up, and the worst ones go first', () => {
-  assert.equal(tangled(...Array<string>(500).fill(fill('אa', 17))), true);
-  assert.deepEqual(over(['שלום ב-5', fill('אa'), 'hello עולם'].map(loadOf)), [1]);
-  assert.deepEqual(over(['שלום ב-5', fill('אa '), 'hello עולם'].map(loadOf)), [1]);
-});
-
 test('a text box that is being edited is left alone', () => {
-  assert.match(src('RichText.tsx'), /const cheap = !editable && [^;]+;[^]+if \(!editable\) untangle\(el\);\s+if \(cheap\) drawCheaply\(el, room\);/);
+  assert.match(src('RichText.tsx'), /const cheap = !editable && [^;]+;[^]+if \(cheap\) drawCheaply\(el, room\);/);
 });

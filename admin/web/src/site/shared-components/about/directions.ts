@@ -13,7 +13,6 @@ const DIGIT =
 const SIGN_LETTER =
   /[\p{L}\p{Mc}\p{Nl}\u2336-\u237a\u2395\u249c-\u24e9\u26ac\u2800-\u28ff\u{1f110}-\u{1f12e}\u{1f130}-\u{1f169}\u{1f170}-\u{1f1ac}\u{1f1e6}-\u{1f202}\u{1f210}-\u{1f23b}\u{1f240}-\u{1f248}\u{1f250}\u{1f251}]/u;
 const SIGN = /[ -\u02ff\u0370-\u0385\u2000-\u2bff\u2e00-\u303f\ufe10-\ufe6f\uff00-\uffff\u{1f000}-\u{1fbff}]/u;
-const BLOCKS = 'p,div,li,ul,ol,h2,h3,blockquote';
 
 const ARABIC = /(?=\p{L}|\u061c)[\u0600-\u07bf\u0860-\u08ff\ufb50-\ufdff\ufe70-\ufefc]/u;
 const JOINT = /^[,./:\u00a0\u060c\u202f\u2044]$/;
@@ -38,12 +37,39 @@ export function withoutMarks(text: string): string {
   return text.replace(MARKS, '');
 }
 
-export function switchesOf(line: string): { load: number; turns: number } {
-  if (!MIXES.test(line)) return { load: 0, turns: 0 };
+export function turnReader(): { read: (c: string) => number; end: () => void } {
   let arabic = false;
   let last: Side = '';
-  let before = '';
   let between = '';
+  return {
+    end: () => {
+      last = '';
+      between = '';
+    },
+    read: (c) => {
+      const plain = sideOf(c, last);
+      const side = plain === 'digit' && arabic ? 'number' : plain;
+      if (side === '') {
+        if (between.length < 2) between += c;
+        return 0;
+      }
+      let turns = 0;
+      if (last !== '' && (side !== last || side === 'mark')) turns = 1;
+      else if ((side === 'digit' || side === 'number') && between !== '' && !JOINT.test(between) && !(side === 'digit' && PLUS.test(between))) turns = 2;
+      if (side === 'left' || side === 'right' || side === 'mark') arabic = ARABIC.test(c);
+      last = side;
+      between = '';
+      return turns;
+    }
+  };
+}
+
+export const mixes = (text: string): boolean => MIXES.test(text);
+
+export function loadOf(line: string): number {
+  if (!mixes(line)) return 0;
+  const reader = turnReader();
+  let before = '';
   let letters = 0;
   let turns = 0;
   let lineTurns = 0;
@@ -53,8 +79,7 @@ export function switchesOf(line: string): { load: number; turns: number } {
     lineTurns += turns;
     lineLetters += turns * letters;
     load += (turns * letters ** 2) / RUN_MOST;
-    last = '';
-    between = '';
+    reader.end();
     letters = 0;
     turns = 0;
   };
@@ -64,62 +89,8 @@ export function switchesOf(line: string): { load: number; turns: number } {
     before = c;
     if (space) continue;
     letters += 1;
-    const plain = sideOf(c, last);
-    const side = plain === 'digit' && arabic ? 'number' : plain;
-    if (side === '') {
-      if (between.length < 2) between += c;
-      continue;
-    }
-    if (last !== '' && (side !== last || side === 'mark')) turns += 1;
-    else if ((side === 'digit' || side === 'number') && between !== '' && !JOINT.test(between) && !(side === 'digit' && PLUS.test(between))) turns += 2;
-    if (side === 'left' || side === 'right' || side === 'mark') arabic = ARABIC.test(c);
-    last = side;
-    between = '';
+    turns += reader.read(c);
   }
   end();
-  return { load: load + (lineTurns * lineLetters) / LINE_MOST + lineTurns / TEXT_TURNS, turns: lineTurns };
-}
-
-export const loadOf = (line: string): number => switchesOf(line).load;
-
-export function tangled(loads: readonly number[]): number[] {
-  const order = loads.map((_, i) => i).sort((a, b) => loads[a]! - loads[b]!);
-  let sum = 0;
-  const first = order.findIndex((i) => (sum += loads[i]!) > 1);
-  return first < 0 ? [] : order.slice(first);
-}
-
-export function untangle(root: Element): void {
-  if (!MIXES.test(root.textContent ?? '')) return;
-  const loads = new Map<Element, number>();
-  let owner = root;
-  let line = '';
-  const end = (next: Element) => {
-    const load = loadOf(line);
-    if (load) loads.set(owner, load + (loads.get(owner) ?? 0));
-    owner = next;
-    line = '';
-  };
-  const walk = (el: Element, block: Element) => {
-    for (const node of el.childNodes) {
-      if (node.nodeType === Node.TEXT_NODE) line += node.textContent ?? '';
-      else if (node instanceof Element) {
-        if (node.matches(BLOCKS)) {
-          end(node);
-          walk(node, node);
-          end(block);
-        } else if (node.tagName === 'BR') end(block);
-        else walk(node, block);
-      }
-    }
-  };
-  walk(root, root);
-  end(root);
-  const blocks = [...loads.keys()];
-  for (const i of tangled([...loads.values()])) {
-    const block = blocks[i]!;
-    block.setAttribute('data-typed', '');
-    const texts = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-    for (let text = texts.nextNode(); text; text = texts.nextNode()) text.nodeValue = withoutMarks(text.nodeValue ?? '');
-  }
+  return load + (lineTurns * lineLetters) / LINE_MOST + lineTurns / TEXT_TURNS;
 }

@@ -5,7 +5,7 @@ import { cn } from '@/utils/cn';
 
 import { cellStyle, GridFrame, PHONE_AT } from './AboutGrid';
 import { BlockView, type PageMeta } from './BlockView';
-import { costOf, heaviestOf, type Limits, limitsOf, plainWeight, type Room, roomOf, tallOf, tooDear, tooMuch, type Weight, weightOf } from './drawing-cost.ts';
+import { calm, costOf, heaviestOf, type Limits, limitsOf, plainWeight, type Room, roomOf, tallOf, tooDear, tooMuch, type Weight, weightOf } from './drawing-cost.ts';
 import { CellRoom } from './room';
 import { useSteadyWidth } from './useBarShift';
 
@@ -62,7 +62,7 @@ function weightFor(b: AboutBlock): Weight {
 
 function waitingHeights(blocks: readonly AboutBlock[], roomFor: (b: AboutBlock) => Room): Map<AboutBlock, number> {
   const texts = blocks.map((b) => ({ b, room: roomFor(b), weight: weightFor(b) }));
-  const dear = texts.filter(({ weight, room }) => tooDear(weight, room));
+  const dear = texts.filter(({ weight, room }) => tooDear(weight, { ...room, calm: false }));
   const rest = texts.filter((text) => !dear.includes(text));
   const late = tooMuch(rest.map(({ weight, room }) => costOf(weight, room.wide))).map((i) => rest[i]!);
   return new Map([...dear, ...late].map(({ b, room, weight }) => [b, tallOf(weight, room.wide) + 2 * b.pad]));
@@ -76,7 +76,11 @@ export function PageView({ blocks, cols, meta, name, id }: { blocks: readonly Ab
   const room = width || Math.min(window.innerWidth, 1000);
   const stack = room < PHONE_AT;
   const wide = Math.floor(room / 20) * 20;
-  const limits = useMemo(() => limitsOf(shown.map(weightFor)), [shown]);
+  const limits = useMemo(() => {
+    const weights = shown.map(weightFor);
+    const costs = weights.map((weight, i) => costOf(weight, roomOf(wide, stack ? 1 : shown[i]!.w / cols, sideOf(shown[i]!)).wide));
+    return { ...limitsOf(weights), calm: calm(costs) };
+  }, [shown, wide, stack, cols]);
   const waits = useMemo(() => waitingHeights(shown, (b) => roomOf(wide, stack ? 1 : b.w / cols, sideOf(b), limits)), [shown, wide, stack, cols, limits]);
   return (
     <div ref={setFrame} data-stack={stack || undefined}>

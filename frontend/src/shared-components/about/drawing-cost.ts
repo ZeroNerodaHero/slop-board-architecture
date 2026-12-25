@@ -1,6 +1,6 @@
 import { NEVER_FIRST, plainLetter } from '@/infra/about-letters.ts';
 
-import { switchesOf, tangled, TEXT_TURNS } from './directions.ts';
+import { mixes, turnReader } from './directions.ts';
 
 const PARTS = /<(\/?)([a-z0-9]+)([^>]*)>|[^<]+/gi;
 const SIGN = /&(?:lt|gt|quot|#39|amp);/g;
@@ -13,7 +13,7 @@ const MARK = /[\p{M}\p{EMod}]/u;
 const JOINS = /[\u00a0\u2007\u200c\u2011\u202f\u2060\ufeff]|\u034f|\u200d/;
 const TILE = /[\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Emoji_Presentation}\p{RI}]/u;
 const STAYS =
-  /[\u1100-\u11ff\u23e9-\u23f3\u25fd\u25fe\u2600-\u27bf\u2b1b\u2b1c\u2b50\u2b55\u3164\ua960-\ua97c\ud7b0-\ud7fb\uffa0\u{1aff0}-\u{1affe}\u{1f18e}\u{1f191}-\u{1f19a}\u{1f3b5}\u{1f3b6}\u{1f3bc}\u{1f4a0}\u{1f4a2}\u{1f4a4}\u{1f4af}\u{1f4b1}\u{1f4b2}\u{1f500}-\u{1f506}\u{1f517}-\u{1f524}\u{1f532}-\u{1f53d}]/u;
+  /[\u1100-\u11ff\u23e9-\u23f3\u25fd\u25fe\u2600-\u27bf\u2b1b\u2b1c\u2b50\u2b55\u3164\ua960-\ua97c\ud7b0-\ud7fb\uffa0\u{18b00}-\u{18cff}\u{1aff0}-\u{1affe}\u{1f18e}\u{1f191}-\u{1f19a}\u{1f3b5}\u{1f3b6}\u{1f3bc}\u{1f4a0}\u{1f4a2}\u{1f4a4}\u{1f4af}\u{1f4b1}\u{1f4b2}\u{1f500}-\u{1f506}\u{1f517}-\u{1f524}\u{1f532}-\u{1f53d}]/u;
 const QUOTE = /["'\p{Pi}\p{Pf}\u275b-\u2760\u{1f676}-\u{1f678}]/u;
 const HOLDS =
   /["'\p{Pi}\p{Pf}\u275b-\u2760\u{1f676}-\u{1f678}\p{Sc}\p{Cf}+\\%\u00b0\u00b1\u00b4\u02c8\u02cc\u02df\u0f01-\u0f12\u0fd0-\u0fda\u17db\u1806\u1ffd\u2030-\u2037\u2103\u2109\u2116\u2212\u2213\u2e00-\u2e0b\u2e18\u3028\u3030-\u303d\ufe69\uff05]/u;
@@ -29,8 +29,9 @@ const LAO = /\p{Script=Lao}/u;
 const BARE = /(?!\p{M})\p{Script=Myanmar}/u;
 const JOINED = /[\u0600-\u07bf\u0860-\u08ff\ufb50-\ufdff\ufe70-\ufefc]/;
 const SIMPLE = /[\u00a1-\u02af\u0370-\u052f\u05be\u05d0-\u05ea\u2000-\u206f\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
-const GIANT = /[\ufdfa-\ufdfd\u{12000}-\u{1254f}\u{13000}-\u{1345f}]/u;
+const GIANT = /[\ufdfa\ufdfb\ufdfd\u{12000}-\u{1254f}\u{13000}-\u{1345f}]/u;
 
+export const DESIGN_WIDTH = 800;
 export const FONT = 15.5;
 const TALLEST = 8.5;
 const ROW = 23;
@@ -42,8 +43,9 @@ const WIDE = 12;
 const PART_MS = 0.009;
 const PARTS_FREE_MS = 18;
 export const INLINE = 2;
-const TURN_MS = 0.005;
-const LOAD_MS = 150;
+export const TURN_MS = 0.006;
+const TURN_NS = 5;
+const DIRECTION_MS = 0.05;
 const BARE_NS = 300;
 const BOX_NS = 80;
 const DEEP_MS = 0.0012;
@@ -68,6 +70,7 @@ interface Letter {
   face: number;
   bare: boolean;
   gap: boolean;
+  space: boolean;
   mark: boolean;
   joins: boolean;
   tile: boolean;
@@ -76,6 +79,8 @@ interface Letter {
   quote: boolean;
   holds: boolean;
   wide: boolean;
+  hyphen: boolean;
+  word: boolean;
   rare: number;
 }
 interface Run {
@@ -83,6 +88,7 @@ interface Run {
   ems: number;
   boxes: number;
   bare: number;
+  turns: number;
   kind: Kind;
 }
 export interface Weight {
@@ -94,9 +100,9 @@ export interface Weight {
   directions: number;
   signs: number;
   rare: ReadonlySet<string>;
-  tangled: boolean;
 }
 
+const DIRECTION_MARK = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 const LATIN_FACE = 3;
 function faceOf(c: string): number {
   if (c < '\u00a1') return LATIN_FACE;
@@ -121,6 +127,7 @@ export function letterOf(c: string): Letter {
     face: faceOf(c),
     bare: BARE.test(c),
     gap: GAP.test(c),
+    space: /[ \t\n\r\f]/.test(c),
     mark,
     joins,
     tile: !mark && !joins && TILE.test(c) && !STAYS.test(c),
@@ -129,6 +136,8 @@ export function letterOf(c: string): Letter {
     quote: QUOTE.test(c),
     holds: HOLDS.test(c),
     wide: c > '\u2fff',
+    hyphen: c === '-',
+    word: /[0-9a-z]/i.test(c),
     rare: rareMs(c)
   };
   known.set(c, letter);
@@ -144,31 +153,43 @@ function rareMs(c: string): number {
 
 export function lineBreaks(): (next: Letter) => boolean {
   let last: Letter | undefined;
+  let word = false;
+  let marked = false;
   let gap = false;
+  let space = false;
   return (next) => {
     if (next.gap) {
       gap = true;
+      space = next.space;
       return false;
     }
     const before = last;
     const spaced = gap;
-    if (next.mark && !spaced) return false;
+    if (next.mark && !spaced) {
+      marked = true;
+      return false;
+    }
+    const bare = !marked;
+    marked = next.mark;
+    const hyphened = word;
+    word = before?.word === true && bare && !spaced;
     last = next;
     gap = false;
     if (!before || before.opens || next.closes) return false;
+    if (next.hyphen && !(spaced && space)) return false;
     if (spaced) return !(before.quote && next.opens);
     if (before.holds || next.holds || before.joins || next.joins) return false;
+    if (before.hyphen && next.word) return hyphened && bare;
     return next.tile || before.tile || (before.wide && before.closes && next.wide && next.opens);
   };
 }
 
-const emptyRun = (): Run => ({ letters: 0, ems: 0, boxes: 0, bare: 0, kind: 'plain' });
+const emptyRun = (): Run => ({ letters: 0, ems: 0, boxes: 0, bare: 0, turns: 0, kind: 'plain' });
 const matters = (run: Run) => run.letters > (run.kind === 'plain' ? 8 : 1) || run.boxes > 2;
 
 export function weigh(html: string): Weight {
   const runs: Run[] = [];
   const rows: Weight['rows'] = [];
-  const loads: number[] = [];
   const sizes: number[] = [];
   let odd = 0;
   let swaps = 0;
@@ -180,27 +201,26 @@ export function weigh(html: string): Weight {
   let directions = 0;
   let size = 1;
   let tallest = 0;
-  let line = '';
   let ems = 0;
   let run = emptyRun();
   let last: Letter | undefined;
   let breaks = lineBreaks();
+  let inked = false;
+  const reader = mixes(html) ? turnReader() : undefined;
   const rare = new Set<string>();
   const endRun = () => {
     if (matters(run)) runs.push(run);
     if (run.letters > 0) run = emptyRun();
+    reader?.end();
   };
   const endLine = () => {
     endRun();
     run.boxes = 0;
     last = undefined;
     breaks = lineBreaks();
-    if (line === '') return;
-    const { load, turns } = switchesOf(line);
-    loads.push(load);
-    directions += Math.max(0, load - turns / TEXT_TURNS) * LOAD_MS + turns * TURN_MS;
+    if (!inked) return;
     rows.push({ ems, size: tallest, deep });
-    line = '';
+    inked = false;
     ems = 0;
     tallest = 0;
     deep = 0;
@@ -226,7 +246,7 @@ export function weigh(html: string): Weight {
       continue;
     }
     const text = part.includes('&') ? part.replace(SIGN, (sign) => SIGNS[sign] ?? sign) : part;
-    line += text;
+    inked ||= text !== '';
     tallest = Math.max(tallest, size);
     deep = Math.max(deep, open);
     for (const c of text) {
@@ -244,6 +264,11 @@ export function weigh(html: string): Weight {
         continue;
       }
       run.letters += 1;
+      if (reader) {
+        const turns = reader.read(c);
+        run.turns += turns;
+        directions += turns * TURN_MS + (DIRECTION_MARK.test(c) ? DIRECTION_MS : 0);
+      }
       if (letter.kind !== 'plain') odd += 1;
       run.ems += letter.ems * size;
       if (letter.bare && last?.bare) run.bare += 1;
@@ -252,10 +277,10 @@ export function weigh(html: string): Weight {
     }
   }
   endLine();
-  return { runs, rows, odd, swaps, parts, directions, signs, rare, tangled: tangled(loads).length > 0 };
+  return { runs, rows, odd, swaps, parts, directions, signs, rare };
 }
 
-function runMs({ letters, ems, boxes, bare, kind }: Run, wide: number): number {
+function runMs({ letters, ems, boxes, bare, turns, kind }: Run, wide: number): number {
   const lines = Math.min(letters, (ems * FONT) / wide);
   const drawn = kind === 'joined' ? Math.min(letters, lines * JOINED_WIDER) : lines;
   const marks = kind === 'other' && lines <= 1 ? letters ** 2 * 5 : 0;
@@ -263,7 +288,7 @@ function runMs({ letters, ems, boxes, bare, kind }: Run, wide: number): number {
   const fits = letters / lines;
   const blink = LINE_NS[kind] * drawn + (LETTER_NS[kind] + (BARE_NS * bare) / letters) * letters * drawn;
   const webkit = kind === 'joined' || kind === 'lao' ? 2 * letters * fits ** 2 : kind === 'other' ? 100 * letters * fits : 0;
-  return (Math.max(blink, webkit) + BOX_NS * boxes * lines) / 1e6;
+  return (Math.max(blink, webkit + TURN_NS * turns * letters * lines) + BOX_NS * boxes * lines) / 1e6;
 }
 
 export const swapMs = (wide: number): number => SWAP_MS * (1 + 80 / (wide + 8));
@@ -295,12 +320,13 @@ export interface Limits {
   parts: number;
   pieces: number;
   rare: number;
+  calm: boolean;
 }
 export interface Room extends Limits {
   wide: number;
   share: number;
 }
-export const NO_LIMITS: Limits = { parts: Infinity, pieces: Infinity, rare: Infinity };
+export const NO_LIMITS: Limits = { parts: Infinity, pieces: Infinity, rare: Infinity, calm: false };
 
 export const CHEAP_MOST = 1_000;
 export const PARTS_MOST = 92_500;
@@ -339,7 +365,7 @@ export function limitsOf(weights: readonly Weight[]): Limits {
           RARE_MOST
         )
       : Infinity;
-  return { parts, pieces: PARTS_MOST / Math.max(1, weights.length), rare };
+  return { parts, pieces: PARTS_MOST / Math.max(1, weights.length), rare, calm: false };
 }
 
 const SAFE: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;' };
@@ -356,6 +382,8 @@ export function tooMuch(costs: readonly number[]): number[] {
   return first < 0 ? [] : order.slice(first);
 }
 
-export function tooDear(weight: Weight, { wide, share, parts, rare }: Room): boolean {
-  return weight.tangled || weight.parts > parts || rareOf([weight]) > rare || costOf(weight, wide) > Math.min(BLOCK_MOST, ROW_MOST * share);
+export const calm = (costs: readonly number[]): boolean => costs.reduce((sum, cost) => sum + cost, 0) <= PAGE_MOST;
+
+export function tooDear(weight: Weight, { wide, share, parts, rare, calm }: Room): boolean {
+  return weight.parts > parts || rareOf([weight]) > rare || (!calm && costOf(weight, wide) > Math.min(BLOCK_MOST, ROW_MOST * share));
 }
