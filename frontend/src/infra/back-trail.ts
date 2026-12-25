@@ -143,7 +143,8 @@ export function usePhoneBack(): PhoneBack {
   const navigate = useNavigate();
   const thread = boardOfThread(location.pathname);
   const board = boardOfPage(location.pathname);
-  const trail = walked.has(location.key) ? trails.get(location.key) : undefined;
+  const kept = trails.get(location.key);
+  const trail = kept && (walked.has(location.key) || (thread !== null && leadsToBoard(kept.origin, thread))) ? kept : undefined;
   if (trail && thread !== null && !leadsToBoard(trail.origin, thread)) {
     const to = `/board/${thread}`;
     return { to, label: phoneBackLabel(to), replace: true };
