@@ -5,8 +5,11 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { finishUpload, forgetUploads, hasUpload, startUpload, subscribeUploads, uploadMoved, uploadWord, wentUnanswered } = await import('../src/app/board/upload-once.ts')
+const { finishUpload, forgetUploads, hasUpload, leaveUpload, startUpload, subscribeUploads, uploadMoved, uploadWord, wentUnanswered } = await import('../src/app/board/upload-once.ts')
+const { ApiError, CutShort } = await import('../src/infra/api.ts')
 const { NoAnswer } = await import('../src/infra/ask-beside.ts')
+const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { store } = await import('../src/infra/store.ts')
 
 const compose = readFileSync(join(import.meta.dirname, '../src/app/board/compose.tsx'), 'utf8')
 
@@ -72,6 +75,97 @@ test('an upload that never got an answer is not sent again until send is pressed
   assert.equal(hasUpload('g'), false)
   assert.equal(await finishUpload('g', run), 'id-2')
   assert.equal(wentUnanswered('g'), false)
+})
+
+const settled = () => new Promise((done) => setTimeout(done, 5))
+
+function line() {
+  const tries: { again?: AbortSignal; done: (id: string) => void; fail: (err: Error) => void }[] = []
+  const run = (again?: AbortSignal) =>
+    new Promise<string>((done, fail) => {
+      tries.push({ again, done, fail })
+      if (!again) uploadMoved('cut', 1)
+    })
+  return { tries, run, cut: () => tries.at(-1)!.fail(new CutShort('could not reach the server')) }
+}
+
+const starts = { 'while writing': startUpload, 'by post': finishUpload }
+for (const [when, begin] of Object.entries(starts)) {
+  test(`an upload started ${when} and cut short goes up once more and still says converting`, async () => {
+    const { tries, run, cut } = line()
+    const words = new Set<string | null>()
+    const made = begin('cut', run)
+    const stop = subscribeUploads(() => words.add(uploadWord('cut')))
+    assert.equal(uploadWord('cut'), 'converting...')
+    cut()
+    await settled()
+    assert.equal(tries.length, 2)
+    assert.equal(uploadWord('cut'), 'converting...')
+    assert.deepEqual([...words], [])
+    const waiting = finishUpload('cut', run)
+    tries[1]!.done('id')
+    assert.deepEqual(await Promise.all([made, waiting]), ['id', 'id'])
+    assert.equal(tries.length, 2)
+    assert.equal(uploadWord('cut'), null)
+    stop()
+    forgetUploads(['cut'])
+  })
+
+  for (const [what, err] of Object.entries({ 'is cut too': new CutShort('gone'), 'is refused': new ApiError('busy', 503), 'gets no answer': new NoAnswer() })) {
+    test(`an upload started ${when} whose second try ${what} is not sent a third time`, async () => {
+      const { tries, run, cut } = line()
+      const made = begin('cut', run)
+      const waiting = finishUpload('cut', run)
+      cut()
+      await settled()
+      tries.at(-1)!.fail(err)
+      await assert.rejects(made, err)
+      await assert.rejects(waiting, err)
+      assert.equal(tries.length, 2)
+      assert.equal(wentUnanswered('cut'), true)
+      const pressed = finishUpload('cut', run)
+      tries[2]!.done('id')
+      assert.equal(await pressed, 'id')
+      forgetUploads(['cut'])
+    })
+  }
+
+  for (const [what, stop] of Object.entries({ 'the file is taken out': () => leaveUpload('cut'), 'the account changes': () => store.set(meAtom, `someone ${Math.random()}`) })) {
+    test(`an upload started ${when} is not sent again once ${what}`, async () => {
+      const { tries, run, cut } = line()
+      const made = begin('cut', run)
+      const waiting = finishUpload('cut', run)
+      stop()
+      cut()
+      await assert.rejects(made, CutShort)
+      await assert.rejects(waiting, CutShort)
+      assert.equal(tries.length, 1)
+    })
+
+    test(`the second try of an upload started ${when} is stopped when ${what}`, async () => {
+      const { tries, run, cut } = line()
+      const made = begin('cut', run)
+      cut()
+      await settled()
+      assert.equal(tries[1]!.again?.aborted, false)
+      stop()
+      assert.equal(tries[1]!.again?.aborted, true)
+      tries[1]!.fail(new NoAnswer())
+      await assert.rejects(made, NoAnswer)
+    })
+  }
+}
+
+test('a waiting post that already sent the file again does not do so for a cut as well', async () => {
+  const { tries, run, cut } = line()
+  startUpload('cut', run).catch(() => undefined)
+  const waiting = finishUpload('cut', run)
+  tries[0]!.fail(new ApiError('busy', 503))
+  await settled()
+  assert.equal(tries.length, 2)
+  cut()
+  await assert.rejects(waiting, CutShort)
+  assert.equal(tries.length, 2)
 })
 
 test('a forgotten upload starts over', async () => {

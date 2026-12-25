@@ -1,4 +1,5 @@
 import { readDrafts, subscribeDrafts } from '@/app/board/drafts'
+import { leaveUpload } from '@/app/board/upload-once'
 import type { RecordedClip } from '@/shared-components/useVoiceRecorder'
 
 interface HeldFile {
@@ -19,7 +20,11 @@ function sweep() {
   for (const id of clips.keys()) if (!drafts.some((draft) => draft.id === id)) clips.delete(id)
   const wanted = new Set([...holders.values()].flat())
   for (const draft of drafts) for (const item of draft.media) wanted.add(item.key)
-  for (const key of kept.keys()) if (!wanted.has(key)) kept.delete(key)
+  for (const key of kept.keys()) {
+    if (wanted.has(key)) continue
+    kept.delete(key)
+    leaveUpload(key)
+  }
 }
 
 function sweepSoon() {

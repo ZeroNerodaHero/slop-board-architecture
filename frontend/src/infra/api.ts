@@ -713,6 +713,7 @@ function uploadWithProgress<T>(
   failed = 'could not reach the server',
   { headers = {}, limited = false, gone }: { headers?: Record<string, string>; limited?: boolean; gone?: AbortSignal } = {}
 ): Promise<T> {
+  if (gone?.aborted) return Promise.reject(new NoAnswer());
   const answer = new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let late = false;
@@ -772,8 +773,8 @@ function uploadWithProgress<T>(
   return tellingEdits(method, path, answer);
 }
 
-export function uploadInTime<T>(path: string, body: Blob, headers: Record<string, string>, onProgress?: Progress): Promise<T> {
-  return uploadWithProgress<T>('POST', path, body, onProgress, null, undefined, { headers, limited: true });
+export function uploadInTime<T>(path: string, body: Blob, headers: Record<string, string>, onProgress?: Progress, gone?: AbortSignal): Promise<T> {
+  return uploadWithProgress<T>('POST', path, body, onProgress, null, undefined, { headers, limited: true, gone });
 }
 
 function uploadToChat<T>(path: string, body: Blob, onProgress: Progress, tooBig: string | null = null, failed = 'could not reach the server', headers: Record<string, string> = {}, gone?: AbortSignal): Promise<T> {
