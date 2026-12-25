@@ -2972,7 +2972,7 @@
     fbtn.append(icon, el('span', null, 'filter'), fcount);
     const menu = el('div', 'fmenu afmenu');
     menu.setAttribute('role', 'menu');
-    menu.setAttribute('aria-label', 'filter the architecture');
+    menu.setAttribute('aria-label', 'filter the live graph');
     menu.hidden = true;
     const mList = el('div', 'afgrp');
     const tList = el('div', 'afgrp');
@@ -3476,7 +3476,7 @@
     const drawSparks = () => requestAnimationFrame(() => { for (const c of charts) if (side.contains(c.canvas)) draw(c); });
     const captionText = () => {
       const hits = filterOn(sel.af) ? data.nodes.filter((n) => filterHit(sel.af, n)).length : null;
-      caption.textContent = `architecture (${containers} containers on ${machines.length} machine${machines.length === 1 ? '' : 's'}, ${data.edges.length} connections${hits === null ? '' : `, ${hits} chosen`})`;
+      caption.textContent = `live graph (${containers} containers on ${machines.length} machine${machines.length === 1 ? '' : 's'}, ${data.edges.length} connections${hits === null ? '' : `, ${hits} chosen`})`;
     };
     captionText();
     const built2 = { key, shell, panel, pkeyNow, pkey: [], health: (w) => { if (healthNow && healthNow.node.isConnected) healthNow.node = part(healthNow.node, 'health', () => healthBlock(healthNow.f(w), w)); }, sparks: sparkList, error, barParts: [caption, nets], unwatch: graph.unwatch, now, refilter: () => { captionText(); graph.refilter(); panel(built2.now); } };
@@ -4055,7 +4055,7 @@
     const mid = 'm-all';
     const wrap = el('div', 'arch-wrap');
     wrap.tabIndex = 0;
-    wrap.setAttribute('aria-label', 'architecture, + and - zoom, 0 fits');
+    wrap.setAttribute('aria-label', 'live graph, + and - zoom, 0 fits');
     const tipBox = el('div', 'tip');
     tipBox.hidden = true;
     const readout = el('span', 'zr');
@@ -8404,8 +8404,8 @@
       Object.assign(archCache.get(ALL), { data: normArch(d), error: null });
       problems.delete('arch');
     } catch (e) {
-      Object.assign(archCache.get(ALL), { at: 0, error: `could not load the architecture: ${e.message}` });
-      problems.set('arch', `could not load the architecture: ${e.message}`);
+      Object.assign(archCache.get(ALL), { at: 0, error: `could not load the live graph: ${e.message}` });
+      problems.set('arch', `could not load the live graph: ${e.message}`);
     }
     return true;
   }

@@ -14,8 +14,8 @@
 # ssh, like ship.sh's --to. docker must answer for your ssh user there (./scripts/deploy.sh puts
 # you in the docker group).
 #
-#   ./scripts/manage.sh --to billy@1.2.3.4 --redis         the repo is ~/slop-stream-architecture there
-#   ./scripts/manage.sh --to gcloud:test-machine --db      or --dir <path> to say where it is
+#   ./scripts/manage.sh --to you@1.2.3.4 --redis         the repo is ~/slop-stream-architecture there
+#   ./scripts/manage.sh --to gcloud:<vm> --db                or --dir <path> to say where it is
 #
 # the screen is python3's curses, run here, not on the box. keys: ↑↓ move, pgup pgdn page,
 # ←→ scroll the columns, enter opens, / filters, r asks again, q goes back, ? says this.

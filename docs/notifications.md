@@ -9,7 +9,7 @@ sequenceDiagram
   participant API as api
   participant D as postgres
   participant R as redis · events
-  participant G as gateway · /events
+  participant G as gateway · /rt
   participant B as billy's tabs and phone
 
   A->>API: POST /api/users/billy/follow

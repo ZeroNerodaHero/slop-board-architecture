@@ -52,10 +52,10 @@
       <p><code>./scripts/deploy.sh --build</code> compiles on the machine it runs on. an hour and 4 GB of ram on a small box. a few minutes on a laptop.</p>
       <p>changes not pushed yet, but you want them on the box:</p>
       <p>on the laptop: build, send over ssh, print a tag.</p>
-      <pre><code>./scripts/ship.sh --to gcloud:test-machine</code></pre>
+      <pre><code>./scripts/ship.sh --to gcloud:&lt;vm&gt;</code></pre>
       <p>on the box: start them. pull nothing.</p>
       <pre><code>./scripts/deploy.sh --images &lt;that tag&gt;</code></pre>
-      <p><code>--to billy@1.2.3.4</code> for any other box.</p>
+      <p><code>--to you@1.2.3.4</code> for any other box.</p>
     </section>
 
     <section>

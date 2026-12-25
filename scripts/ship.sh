@@ -2,10 +2,10 @@
 #
 # ship.sh — build the images on this machine and get them to the box, so the box builds nothing.
 #
-#   ./scripts/ship.sh --to gcloud:test-machine     build for linux/amd64, send straight to that vm over ssh (docker save | docker load).
+#   ./scripts/ship.sh --to gcloud:<vm>               build for linux/amd64, send straight to that vm over ssh (docker save | docker load).
 #                                          no registry, no account, nothing public. the way to go for one box
-#   ./scripts/ship.sh --to billy@1.2.3.4           same, over plain ssh (anything `ssh` accepts: user@host, an ssh config alias)
-#   ./scripts/ship.sh --to gcloud:test-machine api voice     only these images
+#   ./scripts/ship.sh --to you@1.2.3.4               same, over plain ssh (anything `ssh` accepts: user@host, an ssh config alias)
+#   ./scripts/ship.sh --to gcloud:<vm> api voice     only these images
 #   ./scripts/ship.sh                              build and push to a registry instead (ghcr.io/<owner of the git remote>/ by default,
 #                                          IMAGES=ghcr.io/you/ to change). for several boxes, or ci later. needs a docker login
 #   ./scripts/ship.sh --local                      build for this machine and keep them here, no send, no push (TAG=local)

@@ -15,10 +15,10 @@ Shield (end-to-end encrypted DMs and private groups) only means something if the
 |---|---|---|
 | `script-src` | `'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com https://static.cloudflareinsights.com` | our bundles, WebAssembly compile (RNNoise), Turnstile, Cloudflare Web Analytics beacon |
 | `style-src` | `'self' 'unsafe-inline'` | the inlined shell css and React style attributes |
-| `img-src` | `'self' data: blob:` + Twitch and Kick emote hosts + `i.ytimg.com` | chat emotes, YouTube posters |
+| `img-src` | `'self' data: blob:` | our own pictures and emotes. a picture from another site does not load, YouTube's posters (`i.ytimg.com`) included |
 | `media-src` | `'self' blob: https:` | linked `.mp4/.webm/.mov` play inline from any host |
 | `connect-src` | `'self' wss://nodentity.xyz https://cloudflareinsights.com data: blob:` | api, sockets (older Safari needs the explicit `wss:`), Web Analytics beacon posts, local object URLs |
-| `frame-src` | Turnstile + the inline players (youtube-nocookie, vimeo, twitch player and clips, streamable, dailymotion, tiktok) | |
+| `frame-src` | `https://challenges.cloudflare.com` | Turnstile only. the players in `ChatEmbeds.tsx` (youtube-nocookie, vimeo, twitch, streamable, dailymotion, tiktok) are not in it, so the browser blocks them |
 | `worker-src` / `child-src` | `'self' blob:` | Vite workers, SharedWorker, AudioWorklets |
 | `object-src` / `base-uri` | `'none'` | |
 | `form-action` / `frame-ancestors` | `'self'` | |
@@ -37,13 +37,13 @@ The three inline scripts that used to sit in `frontend/index.html` are now `fron
 csp report report script-src-elem blocked inline on /groups/abc
 ```
 
-Only the blocked URL's origin (or keyword like `inline`, `eval`, `data`) and the page path are kept. Query strings, the `script-sample` and anything else in the report are dropped, and every field is reduced to a safe character set so a report can't forge log lines. To read them on eve: `docker logs api 2>&1 | grep 'csp report'`.
+Only the blocked URL's origin (or keyword like `inline`, `eval`, `data`) and the page path are kept. Query strings, the `script-sample` and anything else in the report are dropped, and every field is reduced to a safe character set so a report can't forge log lines. To read them on the home machine: `docker logs api 2>&1 | grep 'csp report'`.
 
 ## Moving to enforce
 
 1. Report-only runs in prod for 7 days with no `script-src` report from our own pages; every other report is explained (an extension) or fixed.
 2. The Cloudflare features in `docs/cloudflare-cache-rules.md` ("CSP") are off.
-3. Every page loads, Turnstile renders, a YouTube embed plays, workers start, WASM runs, and `/events`, `/rt`, `/chat` and `/voice` connect, with the header enforced.
+3. Every page loads, Turnstile renders, workers start, WASM runs, and `/events`, `/rt`, `/chat` and `/voice` connect, with the header enforced.
 4. The desktop app loads.
 
 Enforced in prod on 2026-12-09 after a clean report-only probe (webkit and chromium, `/`, `/groups/*`, `/people`, `/explore`, the 404 shell, settings, DMs), with the Cloudflare Web Analytics beacon allowed.
