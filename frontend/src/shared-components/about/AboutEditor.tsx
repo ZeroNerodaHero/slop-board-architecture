@@ -62,7 +62,7 @@ import {
 } from '@/infra/about-blocks';
 import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
 import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
-import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, PRESS_AGAIN, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
+import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
@@ -326,7 +326,7 @@ export function AboutEditor({
           differed.current = desk.changed;
           if (wish.current?.desk === desk && !desk.unsaved && !desk.sending && !desk.finishing) {
             wish.current = null;
-            if (desk.changed) setRefusal(PRESS_AGAIN);
+            if (desk.changed) setRefusal(NOT_PUBLISHED);
           }
           setSending(desk.sending);
           setPublishing(desk.finishing);
@@ -642,7 +642,7 @@ export function AboutEditor({
     if (desk.unsaved || desk.sending) wish.current = { desk, login };
     else {
       setStatus('');
-      setRefusal(PRESS_AGAIN);
+      setRefusal(NOT_PUBLISHED);
     }
   };
   const carryFile = (kind: FileKind, id: string, file: File) =>
@@ -1707,7 +1707,8 @@ export function AboutEditor({
   );
   const retrying = bar !== null && unsaved && !(publishing && finishes);
   const off = !unsaved && !publishing && finger.held;
-  const told = (status !== NOT_SAVED && status) || refusal || status;
+  const refused = compact && refusal === NOT_PUBLISHED ? '' : refusal;
+  const told = (status !== NOT_SAVED && status) || refused || status;
   const unpublished = told !== '' && told === refusal;
   const sayNow = unsaved && !unpublished ? NOT_SAVED : told || (cut ? TOO_LONG : changed ? 'draft' : '');
   const retryButton = unsaved && (
@@ -2003,7 +2004,7 @@ export function AboutEditor({
       {compact && told !== NOT_SAVED && (
         <TextNotice
           id="about-status-notice"
-          text={told === PRESS_AGAIN && modal !== null ? '' : told}
+          text={told}
           onClose={() => {
             setStatus('');
             setRefusal('');

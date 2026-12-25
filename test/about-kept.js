@@ -558,16 +558,50 @@ const retryFails = failedPress(async ({ api, page, retry, says }) => {
   api.refuses = true;
   await retry();
   await until(async () => (await says()).startsWith('not published: '), 'the reason');
-  same([(await says()).includes('press publish'), api.live, api.md, await page.locator('#about-done').innerText()], [false, 'start', 'start mine', 'publish'], 'the reason, public, draft and the button');
+  same([(await says()).length > 'not published: '.length, api.live, api.md, await page.locator('#about-done').innerText()], [true, 'start', 'start mine', 'publish'], 'the reason, public, draft and the button');
 });
+const staysWhole = async (page) => {
+  const other = await page.context().newPage();
+  await other.goto(`${BASE}/robots.txt`);
+  const cuts = [];
+  for (const shape of ['block', 'bubble'])
+    for (const size of [100, 125]) {
+      await other.evaluate(([round, text]) => {
+        localStorage.setItem('settings.shape', JSON.stringify(round));
+        localStorage.setItem('settings.textSize', text);
+      }, [shape, String(size)]);
+      await until(() => page.evaluate((text) => Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize)) === (16 * text) / 100, size), `text at ${size}`);
+      for (const width of [768, 775, 776, 800, 900, 960, 961, 1024, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await wait(60);
+        const seen = await page.evaluate(() => {
+          const el = document.querySelector('#about-draft');
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return { text: el.textContent, room: el.getBoundingClientRect().width, words: range.getBoundingClientRect().width, cut: el.scrollWidth > el.clientWidth };
+        });
+        if (process.env.SAYS) console.log(`NOTE ${shape} ${size} ${width}: ${seen.words.toFixed(1)} of ${seen.room.toFixed(1)}`);
+        if (seen.text !== 'not published' || seen.cut || seen.words > seen.room + 0.01) cuts.push([shape, size, width, seen]);
+      }
+    }
+  same(cuts, [], 'the words are whole');
+  await other.close();
+};
+const noSheet = async (page) => same(await page.locator('#about-status-notice').count(), 0, 'sheets');
 const landsAlone = failedPress(async ({ api, page, cut, says, phone }) => {
   api.sent.length = 0;
   await cut(false);
   await until(() => api.sent.length > 0, 'the page saved by itself');
-  await until(async () => (await says()) === 'not published: press publish', 'the reason');
+  await until(async () => (await says()) === (phone ? 'draft' : 'not published'), 'the words');
   await wait(1500);
-  same([api.published, await says(), await page.locator('#about-done').innerText()], [[], 'not published: press publish', 'publish'], 'published, the reason and the button');
-  if (phone) await page.locator('#about-status-notice button', { hasText: 'ok' }).click();
+  same([api.published, await says(), await page.locator('#about-done').innerText()], [[], phone ? 'draft' : 'not published', 'publish'], 'published, the words and the button');
+  await noSheet(page);
+  if (!phone) {
+    await page.locator('#about-draft').hover();
+    await page.locator('[role="tooltip"]', { hasText: 'not published' }).waitFor();
+    same(await page.locator('[role="tooltip"]').allInnerTexts(), ['not published'], 'the tooltip');
+    await staysWhole(page);
+  }
   await page.locator('#about-done').click();
   await closed(page);
   same(api.published, ['start mine'], 'published by the next press');
@@ -575,13 +609,16 @@ const landsAlone = failedPress(async ({ api, page, cut, says, phone }) => {
 const typingGoesOn = failedPress(async ({ api, page, cut, says, shut, phone }) => {
   await type(page, ' and');
   await cut(false);
-  await until(async () => (await says()) === 'not published: press publish', 'the reason');
+  await until(async () => (await says()) === (phone ? 'draft' : 'not published'), 'the words');
   await wait(300);
   await page.keyboard.type(' on');
-  same([(await seen(page)).text, await page.locator('#about-status-notice').isVisible()], ['start mine and on', false], 'typing goes on');
+  same((await seen(page)).text, 'start mine and on', 'typing goes on');
+  await noSheet(page);
   await shut();
-  if (phone) await page.locator('#about-status-notice', { hasText: 'press publish' }).waitFor();
   await until(() => api.md === 'start mine and on', 'the words saved');
+  await wait(300);
+  same(await says(), phone ? 'draft' : 'not published', 'the words after typing');
+  await noSheet(page);
   same(api.published, [], 'published');
 });
 const plainRetry = failedPress(
@@ -803,8 +840,8 @@ const CASES = {
   'a retry after a failed press on publish publishes the page of the retry': retryPublishes,
   'two fast presses on retry after a failed press on publish publish once': retryTwice,
   'a retry that saves and cannot publish says why': retryFails,
-  'a save that lands by itself after a failed press on publish publishes nothing and says so': landsAlone,
-  'the reason of a failed press waits until the words are typed': typingGoesOn,
+  'a save that lands by itself after a failed press on publish publishes nothing and says only not published': landsAlone,
+  'a failed press on publish whose save lands while words are typed opens no sheet': typingGoesOn,
   'a retry after a plain failed save does not publish': plainRetry,
   'a retry after a failed press on done does not publish': doneRetry,
   ...Object.fromEntries(Object.entries(DROPS).map(([name, run]) => [`${name} drops the wish of a failed press on publish`, failedPress(run)])),
