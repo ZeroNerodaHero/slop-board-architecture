@@ -139,6 +139,17 @@ pub(crate) async fn publish_status<C: AsyncCommands>(r: &mut C, name: &str, stat
     publish(r, &[("type", "status".into()), ("name", name.into()), ("status", status.as_str().into())]).await;
 }
 
+pub(crate) async fn last_told<C: AsyncCommands>(r: &mut C) -> Option<String> {
+    let last: Result<redis::streams::StreamRangeReply, redis::RedisError> = r.xrevrange_count(EVENTS_KEY, "+", "-", 1).await;
+    match last {
+        Ok(last) => last.ids.into_iter().next().map(|entry| entry.id),
+        Err(e) => {
+            log::warn!("events: cannot read the last one: {e}");
+            None
+        }
+    }
+}
+
 pub(crate) const LOGINS_ENDED: &str = "logins_ended";
 
 pub(crate) async fn publish_logins_ended<C: AsyncCommands>(r: &mut C, account: uuid::Uuid) {

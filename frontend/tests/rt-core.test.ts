@@ -314,6 +314,23 @@ test('a fill after the history lands names only its topic, from the id the tab h
   assert.deepEqual(again.lastSub()!.since, { 'chat:g/one': '1-0', 'chat:g/two': '2-0' }, 'every channel of a group in one set');
 });
 
+test('a fill for a group asks once and its answer reaches only the tabs there; a reconnect does not ask again', () => {
+  const { clock, tab, up } = rig();
+  const a = tab();
+  const b = tab();
+  const s = up();
+  a.send({ kind: 'set', topics: ['group:g', 'chat:g/*'] });
+  b.send({ kind: 'set', topics: ['group:other'] });
+  a.send({ kind: 'fill', since: { 'group:g': '7-0' } });
+  assert.deepEqual(s.lastSub()!.since, { 'group:g': '7-0' });
+  s.hear({ type: 'told', topic: 'group:g', id: '7-0', to: null, all: true });
+  assert.deepEqual([a, b].map((t) => t.frames().filter((f) => f.type === 'told').length), [1, 0]);
+  s.serverClose(1006);
+  clock.advance(250);
+  const again = up();
+  assert.deepEqual([again.lastSub()!.topics, again.lastSub()!.since], [['chat:g/*', 'group:g', 'group:other'], undefined]);
+});
+
 test('reconnect gap fill: the first set after ready carries since; behind sends it again', () => {
   const { clock, tab, up, sockets } = rig();
   const a = tab();

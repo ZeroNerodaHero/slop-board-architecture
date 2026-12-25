@@ -2,13 +2,13 @@ import { learnSlugs } from '@/infra/group-slugs';
 import { atom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 
-import { api, type Channel, type GroupLines, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf } from '@/infra/api';
+import { api, type Channel, type GroupLines, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf, type Told } from '@/infra/api';
 import { askAgain, SLOW_MS } from '@/infra/ask-again';
 import { accountAtom, mayRecover, meAtom, onOwnRename, sameAccount, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import { type AskedAt, type ChatLine, findServerChat, linesAskedNow, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
 import { renameCallChannel } from '@/infra/atoms/voice-pip-atoms';
-import { holdPresence, onEvents, releasePresence, unwatchPresence, watchPresence } from '@/infra/events';
+import { eventsPhaseAtom, holdPresence, onEvents, releasePresence, unwatchPresence, watchPresence } from '@/infra/events';
 import { type GroupChange, groupTopic } from '@/infra/frames';
 import type { Late } from '@/infra/late-changes';
 import { lastLogin } from '@/infra/login-mark';
@@ -30,6 +30,7 @@ import {
   withPin
 } from '@/infra/room-changes';
 import { sortMembers } from '@/infra/member-list';
+import { listenTopic, rtFill } from '@/infra/rt/client';
 import type { ServerWaits } from '@/infra/send-waits';
 import { store } from '@/infra/store';
 import { ensureContrast, fromHex, hex, isHex } from '@/infra/theme';
@@ -96,6 +97,8 @@ export function enterRoom(server: string): void {
   if (open) unwatchPresence(groupTopic(open));
   open = server;
   attempt++;
+  unheard = null;
+  dropTold();
   roomAgain.stop();
   linesAgain.stop();
   lastRename = '';
@@ -121,11 +124,45 @@ const linesKey = (server: string, limit: number) => `group-lines:${server}?limit
 interface RoomAnswer {
   got: GroupRoom;
   askedAt: number;
+  shutAt: number | null;
 }
 
-async function askRoom(server: string, roster: number, again = false): Promise<RoomAnswer> {
+let linkOpens = 0;
+
+async function askRoom(server: string, roster: number, again = false, seen?: string): Promise<RoomAnswer> {
   const askedAt = marksNow();
-  return { got: await api.group(server, roster, again), askedAt };
+  const shutAt = store.get(eventsPhaseAtom) === 'open' ? null : linkOpens;
+  return { got: await api.group(server, roster, again, seen), askedAt, shutAt };
+}
+
+const TOLD_MS = 2_000;
+let unheard: { told: Told; shutAt: number } | null = null;
+let stopAsking: (() => void) | null = null;
+
+function dropTold(): void {
+  stopAsking?.();
+  stopAsking = null;
+}
+
+function askMissed(): void {
+  dropTold();
+  if (!unheard || linkOpens !== unheard.shutAt + 1) return void loadRoom();
+  const { told } = unheard;
+  const topic = groupTopic(open);
+  const end = (all: boolean) => {
+    dropTold();
+    if (all && told.to === (store.get(meAtom) ?? null)) roomNeeded = Math.min(roomNeeded, roomLanded);
+    else void loadRoom([], false, told.id);
+  };
+  const unlisten = listenTopic(topic, (frame) => {
+    if (frame.type === 'told' && frame.id === told.id) end(frame.all === true && frame.to === told.to);
+  });
+  const late = setTimeout(() => end(false), TOLD_MS);
+  stopAsking = () => {
+    unlisten();
+    clearTimeout(late);
+  };
+  rtFill({ [topic]: told.id });
 }
 
 onPrefetch('group', (server) => {
@@ -146,6 +183,8 @@ export function leaveRoom(): void {
   unwatchPresence(groupTopic(open));
   open = '';
   attempt++;
+  unheard = null;
+  dropTold();
   roomAgain.stop();
   linesAgain.stop();
   chatHold?.();
@@ -381,7 +420,7 @@ function linesAfterMiss(room: GroupRoom): void {
   } else linesAgain.returned();
 }
 
-async function loadRoom(carried: GroupChange[] = [], retry = false): Promise<void> {
+async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: string): Promise<void> {
   const server = open;
   const mine = attempt;
   const account = store.get(accountAtom);
@@ -406,12 +445,13 @@ async function loadRoom(carried: GroupChange[] = [], retry = false): Promise<voi
   }, SLOW_MS);
   try {
     const roster = Math.min(MAX_PAGE, Math.max(pageFor(MEMBER_ROW_PX), shown));
-    const { got, askedAt } = await (takePrefetched<RoomAnswer>(roomKey(server, roster))?.answer ?? askRoom(server, roster, missed));
+    const { got, askedAt, shutAt } = await (takePrefetched<RoomAnswer>(roomKey(server, roster))?.answer ?? askRoom(server, roster, missed, seen));
     if (stale()) return;
     if ((missed || load.slow) && (login !== lastLogin() || !viewerSure())) return void (load.slow || roomAgain.missed(null));
     const before = store.get(roomAtom);
     if (load.crossed) return load.slow ? undefined : loadRoom(before ? [] : load.heard.filter((change) => change.what === 'access' || joinsMe(change)));
     roomLanded = ask;
+    unheard = got.told && shutAt !== null ? { told: got.told, shutAt } : null;
     if (!newerMissed()) roomAgain.stop();
     const { room: replayed, asks } = replayChanges(got, load.heard, store.get(meAtom) ?? null, early);
     if (before?.name === server) for (const c of before.channels ?? []) if (takenByAnother(replayed.channels, c.name, c.uid)) dropMark(server, c.name);
@@ -441,7 +481,8 @@ async function loadRoom(carried: GroupChange[] = [], retry = false): Promise<voi
       catchUpLines(room, load.heard);
       if (missed) linesAfterMiss(room);
     }
-    if (linkReturned || (before ? asks.has('roster') : asks.size > 0)) void loadRoom();
+    if (before ? asks.has('roster') : asks.size > 0) void loadRoom();
+    else if (linkReturned) askMissed();
   } catch (err) {
     if (stale() || (load.slow && mayRecover(err))) return;
     if (statusOf(err) === 404) roomLanded = ask;
@@ -701,11 +742,15 @@ store.sub(roomAtom, () => {
 });
 
 onEvents((event) => {
+  if (event.type === 'link') {
+    if (event.phase === 'open') linkOpens++;
+    else dropTold();
+  }
   if (!open) return;
   if (event.type === 'group') {
     if (event.group === open) apply(event);
   } else if (event.type === 'link' && event.phase === 'open') {
-    if (store.get(roomAtom)) void loadRoom();
+    if (store.get(roomAtom)) askMissed();
     else {
       linkReturned = true;
       roomNeeded = roomAsk + 1;

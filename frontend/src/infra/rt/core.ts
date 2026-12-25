@@ -558,7 +558,7 @@ export class RtCore {
     for (const [raw, id] of Object.entries(since)) {
       const topic = normalTopic(raw);
       if (!isLineId(id) || !covers(held, topic)) continue;
-      this.saw(topic, id);
+      if (isChatTopic(topic)) this.saw(topic, id);
       asked[topic] = id;
     }
     if (Object.keys(asked).length > 0) this.sendSub(false, asked);

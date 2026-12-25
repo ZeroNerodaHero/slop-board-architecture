@@ -5527,6 +5527,75 @@ mod tests {
         assert!(again.iter().any(|f| f["type"] == "subbed" && f["topics"] == serde_json::json!([topic])), "{again:?}");
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn the_live_link_says_whether_a_group_changed_since_its_page_was_read() {
+        use futures_util::SinkExt;
+        use serde_json::json;
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as Sent};
+        let rig = rig().await;
+        let server = format!("tsa{}", std::process::id());
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'TSA', '#5865f2')").bind(&server).execute(&rig.pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, home) VALUES ($1, 'general', true), ($1, 'staff', false)").bind(&server).execute(&rig.pool).await.unwrap();
+        let role: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'staff', '#ffffff') RETURNING id").bind(&server).fetch_one(&rig.pool).await.unwrap();
+        sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2)").bind(&server).bind(role).execute(&rig.pool).await.unwrap();
+        let (owner, own) = talker(&rig.pool, &server, "tso").await;
+        sqlx::query("UPDATE memberships SET owner = true WHERE user_id = $1").bind(owner).execute(&rig.pool).await.unwrap();
+        let (member, ann) = talker(&rig.pool, &server, "tsm").await;
+        let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(member).fetch_one(&rig.pool).await.unwrap();
+        let api = crate::router(crate::test_state(rig.pool.clone(), crate::shield::Config::from_vars(|_| None)).await);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api/groups/{server}", listener.local_addr().unwrap());
+        let up = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+        let read = async |cookie: &str| -> serde_json::Value { reqwest::Client::new().get(&base).header("cookie", cookie).send().await.unwrap().json::<serde_json::Value>().await.unwrap()["told"].clone() };
+        let topic = format!("group:{server}");
+        let link = async |cookie: &str, since: &serde_json::Value| -> serde_json::Value {
+            let mut open = format!("ws://{}/rt", rig.addr).into_client_request().unwrap();
+            open.headers_mut().insert("cookie", cookie.parse().unwrap());
+            let (mut ws, _) = tokio_tungstenite::connect_async(open).await.unwrap();
+            for frame in [json!({ "type": "hello" }), json!({ "type": "sub", "rev": 1, "topics": [topic] }), json!({ "type": "sub", "rev": 2, "topics": [topic], "since": { &topic: since } })] {
+                ws.send(Sent::text(frame.to_string())).await.unwrap();
+            }
+            let said = heard_until(&mut ws, "an answer to since", |f| f["type"] == "told").await.pop().unwrap();
+            assert_eq!((&said["topic"], &said["id"]), (&json!(topic), since));
+            json!([said["to"], said["all"]])
+        };
+        crate::presence::publish(&mut rig.redis.clone(), &[("type", "seen".into()), ("name", "someone".into()), ("here", "1".into())]).await;
+
+        let mut wrong = Vec::new();
+        for (what, method, path, body, who, whole) in [
+            ("nothing", "", String::new(), json!({}), &ann, true),
+            ("nothing, signed out", "", String::new(), json!({}), &String::new(), true),
+            ("a new name", "PUT", "/name".into(), json!({ "name": format!("{server}-new") }), &ann, false),
+            ("new words, signed out", "PUT", "/about".into(), json!({ "about": "new words" }), &String::new(), false),
+            ("a new channel", "POST", "/channels".into(), json!({ "name": "fresh" }), &ann, false),
+            ("a role change", "PUT", format!("/roles/{role}"), json!({ "name": "crew", "color": "#000000" }), &ann, false),
+            ("a role given", "POST", format!("/roles/{role}/members"), json!({ "name": name }), &ann, false),
+            ("a role taken", "DELETE", format!("/roles/{role}/members/{name}"), json!({}), &ann, false),
+            ("a channel only the staff see", "PUT", "/channels/staff".into(), json!({ "about": "hush" }), &ann, true),
+            ("a channel the owner sees", "PUT", "/channels/staff".into(), json!({ "about": "hush hush" }), &own, false),
+            ("the group turned private", "PUT", "/access".into(), json!({ "public": false }), &ann, false),
+            ("private, signed out", "", String::new(), json!({}), &String::new(), false),
+            ("a kick", "POST", "/kick".into(), json!({ "name": name }), &ann, false),
+        ] {
+            let told = read(who).await;
+            let to = if who.is_empty() { json!(null) } else if who == &ann { json!(name) } else { told["to"].clone() };
+            assert_eq!(told["to"], to, "{what}");
+            if !method.is_empty() {
+                let done = reqwest::Client::new().request(method.parse().unwrap(), format!("{base}{path}")).header("cookie", &own).json(&body).send().await.unwrap();
+                assert!(done.status().is_success(), "{what}: {} {}", done.status(), done.text().await.unwrap());
+            }
+            let got = link(who, &told["id"]).await;
+            if got != json!([to, whole]) {
+                wrong.push(format!("{what}: {got}, not {whole}"));
+            }
+        }
+        up.abort();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![owner, member]).execute(&rig.pool).await.unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     async fn rt_ask(rig: &Rig, room: &str, cookie: &str, ask: serde_json::Value) -> serde_json::Value {
         rt_tell(&mut rt_open(rig, room, cookie).await, room, ask).await
     }

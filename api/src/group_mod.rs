@@ -498,6 +498,7 @@ async fn room_row<'e>(db: impl sqlx::PgExecutor<'e>, slug: &str) -> Result<Optio
 pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Query(q): Query<RoomQuery>, Me(me): Me) -> ApiResult {
     let user = me.as_ref().map(|a| a.id);
     let asked = groups::group_name(&group)?;
+    let told = crate::presence::last_told(&mut s.redis.clone()).await.map(|id| json!({ "id": id, "to": me.as_ref().map(|a| &a.name) }));
     let mut db = s.db.acquire().await?;
     let RoomRow {
         name: group, slug, badge, badge_changed_at, color, text_color, about, members, icon, banner, public, title, tab_title, renamed_at, tag, member_order, owner_role, adult, adult_locked, shield,
@@ -565,6 +566,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "ban_count": bans,
         "shield": shield,
         "join": join,
+        "told": told,
     })))
 }
 

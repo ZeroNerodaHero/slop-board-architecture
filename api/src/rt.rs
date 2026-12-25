@@ -45,6 +45,7 @@ pub(crate) const NO_SUCH_GROUP: &str = "no such group";
 pub(crate) const TOO_MANY: &str = "too many topics";
 pub(crate) const SLOW: &str = "slow down";
 const BUSY: &str = "chat is busy, try again";
+const TOLD_GROUPS: usize = 4;
 const NOT_JOINED: &str = "subscribe to the topic first";
 const TOO_MANY_TABS: &str = "too many tabs";
 const BAD_TICKET: &str = "bad ticket";
@@ -115,6 +116,14 @@ impl Topic {
             _ => None,
         }
     }
+}
+
+fn groups_since(since: &HashMap<String, String>) -> Vec<(String, &str)> {
+    let groups = since.iter().filter_map(|(raw, id)| match Topic::parse(raw) {
+        Some(Topic::Group(group)) if chat::is_stream_id(id) => Some((group, id.as_str())),
+        _ => None,
+    });
+    groups.take(TOLD_GROUPS).collect()
 }
 
 pub(crate) fn chat_topic(room: &str) -> String {
@@ -195,6 +204,12 @@ pub(crate) enum RtOut<'a> {
         topic: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
         missed: Option<u64>,
+    },
+    Told {
+        topic: &'a str,
+        id: &'a str,
+        to: Option<&'a str>,
+        all: bool,
     },
     Newest {
         topic: &'a str,
@@ -1043,6 +1058,11 @@ impl Conn {
     }
 
     async fn replay(&mut self, socket: &mut WebSocket, since: &HashMap<String, String>, refused: &mut Vec<Refusal>) -> Result<(), Broken> {
+        for (group, id) in groups_since(since) {
+            let all = self.s.gateway.told_all(&self.seat, &group, id).await;
+            let to = self.account().map(|a| a.name.as_str());
+            send(socket, &RtOut::Told { topic: &Topic::Group(group).key(), id, to, all }).await.map_err(|_| ())?;
+        }
         let (viewer, _) = self.viewer();
         for (raw, id) in since {
             let Some(room) = Topic::parse(raw).and_then(|t| t.room()) else { continue };
