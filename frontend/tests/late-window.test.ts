@@ -6,7 +6,10 @@ import { event, go, leave, link, openPage, pass, release, says, setStage, settle
 const KIDS = ({ children }: { children: unknown }) => children
 await setStage(
   [
-    [/\/(PageFrame|EmptyBand|SwipeDrawer|SaveTip|Tooltip|UploadProgress)\.tsx$/, ['PageFrame', 'EmptyBand', 'SwipeDrawer', 'SaveTip', 'Tooltip', 'UploadProgress'].map((name) => `export const ${name} = ${KIDS}`).join(';')],
+    [/\/(PageFrame|EmptyBand|SwipeDrawer|SaveTip|Tooltip)\.tsx$/, ['PageFrame', 'EmptyBand', 'SwipeDrawer', 'SaveTip', 'Tooltip'].map((name) => `export const ${name} = ${KIDS}`).join(';')],
+    [/UploadProgress\.tsx$/, "export const UploadProgress = ({ state, children }) => { shows(state?.phase === 'fail' ? state.error : null); return children }"],
+    [/PicturePick\.tsx$/, 'export const PicturePick = ({ id, onPick }) => { globalThis.picks[id] = onPick; return null }'],
+    [/crop-atoms\.ts$/, 'export const cropPicture = async (file) => file'],
     [/user-modal\/parts\.tsx$/, `export const Section = ${KIDS}; export const SECTION_TITLE = ''`],
     [/lazy-part\.tsx$/, 'import { lazy } from "react"; export const lazyPart = lazy'],
     [/Reorderable\.tsx$/, 'export const useReorder = ({ keys }) => ({ order: keys, list: {}, item: () => ({}), handle: () => ({}) }); export const movedTo = () => []'],
@@ -44,7 +47,28 @@ interface Fiber {
 }
 let nodes: Node[] = []
 const yes: Record<string, () => void> = {}
-Object.assign(globalThis, { yes, history: { state: null } })
+const picks: Record<string, (file: File) => void> = {}
+const uploads: Upload[] = []
+class Upload {
+  status = 0
+  responseText = ''
+  path = ''
+  upload: { onprogress?: (e: object) => void } = {}
+  onload?: () => void
+  open(_: string, path: string) {
+    this.path = path
+  }
+  setRequestHeader() {}
+  getResponseHeader() {
+    return null
+  }
+  abort() {}
+  send() {
+    uploads.push(this)
+    this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 1 })
+  }
+}
+Object.assign(globalThis, { XMLHttpRequest: Upload, yes, picks, history: { state: null } })
 const own = (node: Node, what: string) => node[Object.keys(node).find((key) => key.startsWith(what)) ?? '']
 const propsOf = (node: Node) => own(node, '__reactProps$') as Props | undefined
 const make = document.createElement.bind(document) as unknown as (name: string) => Node
@@ -163,6 +187,7 @@ const move = async (to: string) => {
 beforeEach(() => {
   nodes = []
   said.length = 0
+  uploads.length = 0
   owned = []
   cap = 2
   room = roomOf('slop')
@@ -434,4 +459,26 @@ test('a saved channel or role still closes', async () => {
   await submit('role-name')
   await pass(300)
   assert.equal(has('role-name'), false)
+})
+
+test('a group picture that is never answered says so, and make it sends it again without a second group', async () => {
+  await arrive('/groups')
+  await press('groups-empty-create')
+  type('groups-make-name', 'new')
+  type('groups-make-badge', 'nw')
+  picks['groups-make-icon-pick']!(new File(['x'], 'a.png', { type: 'image/png' }))
+  await settle()
+  await submit('groups-make-name')
+  await pass(500)
+  assert.deepEqual([uploads.map((one) => one.path), propsAt('groups-make-submit').disabled], [['/api/groups/new/icon'], true])
+  await pass(181_000)
+  assert.deepEqual(stage.shown, ['could not reach the server'])
+  assert.deepEqual([at, has('groups-make'), propsAt('groups-make-submit').disabled, has('groups-empty-create')], ['/groups', true, false, false])
+  await submit('groups-make-name')
+  await pass(500)
+  assert.deepEqual([uploads.length, stage.shown], [2, []])
+  Object.assign(uploads[1]!, { status: 200, responseText: '{"icon":1}' }).onload!()
+  await pass(3_000)
+  assert.equal(at, '/groups/new')
+  assert.equal(said.filter((ask) => ask === 'POST /api/groups').length, 1)
 })

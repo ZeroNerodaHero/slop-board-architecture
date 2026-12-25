@@ -777,10 +777,16 @@ export function uploadInTime<T>(path: string, body: Blob, headers: Record<string
   return uploadWithProgress<T>('POST', path, body, onProgress, null, undefined, { headers, limited: true, gone });
 }
 
+const lostAs = (failed: string) => (err: unknown) => {
+  throw err instanceof NoAnswer ? new ApiError(failed, 0) : err;
+};
+
+function uploadPicture<T>(method: 'PUT' | 'POST', path: string, body: Blob | FormData, onProgress: Progress): Promise<T> {
+  return uploadWithProgress<T>(method, path, body, onProgress, null, undefined, { limited: true }).catch(lostAs('could not reach the server'));
+}
+
 function uploadToChat<T>(path: string, body: Blob, onProgress: Progress, tooBig: string | null = null, failed = 'could not reach the server', headers: Record<string, string> = {}, gone?: AbortSignal): Promise<T> {
-  return uploadWithProgress<T>('POST', path, body, onProgress, tooBig, failed, { headers, limited: true, gone }).catch((err: unknown) => {
-    throw err instanceof NoAnswer ? new ApiError(failed, 0) : err;
-  });
+  return uploadWithProgress<T>('POST', path, body, onProgress, tooBig, failed, { headers, limited: true, gone }).catch(lostAs(failed));
 }
 
 async function answerOf<T>(method: string, path: string, response: Promise<Response>, options: RequestOptions = {}): Promise<T> {
@@ -970,15 +976,15 @@ export const api = {
   liftGroupAdultLock: (name: string) => request<{ adult: boolean; locked: boolean }>('DELETE', `/api/groups/${encodeURIComponent(name)}/adult/lock`),
   setMemberOrder: (name: string, order: 'name' | 'newest' | 'oldest') => request<{ order: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/order`, { order }),
   saveGroupIcon: (name: string, jpeg: Blob, onProgress?: Progress) =>
-    uploadWithProgress<{ icon: number }>('PUT', `/api/groups/${encodeURIComponent(name)}/icon`, jpeg, onProgress),
+    uploadPicture<{ icon: number }>('PUT', `/api/groups/${encodeURIComponent(name)}/icon`, jpeg, onProgress),
   saveGroupBanner: (name: string, jpeg: Blob, onProgress?: Progress) =>
-    uploadWithProgress<{ banner: number }>('PUT', `/api/groups/${encodeURIComponent(name)}/banner`, jpeg, onProgress),
+    uploadPicture<{ banner: number }>('PUT', `/api/groups/${encodeURIComponent(name)}/banner`, jpeg, onProgress),
   groupEmotes: (group: string) => request<{ emotes: GroupEmote[]; max: number; manage: boolean }>('GET', `/api/groups/${encodeURIComponent(group)}/emotes`),
   uploadEmote: (group: string, picture: Blob, name: string, onProgress?: Progress) => {
     const form = new FormData();
     form.set('name', name);
     form.set('image', picture, 'emote');
-    return uploadWithProgress<GroupEmote>('POST', `/api/groups/${encodeURIComponent(group)}/emotes`, form, onProgress);
+    return uploadPicture<GroupEmote>('POST', `/api/groups/${encodeURIComponent(group)}/emotes`, form, onProgress);
   },
   renameEmote: (group: string, id: string, name: string) =>
     request<GroupEmote>('PATCH', `/api/groups/${encodeURIComponent(group)}/emotes/${encodeURIComponent(id)}`, { name }),
@@ -1134,7 +1140,7 @@ export const api = {
   saveAboutFile: (name: string, type: 'image' | 'video', file: Blob, onProgress?: Progress) =>
     uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/users/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),
   saveAvatar: (name: string, jpeg: Blob, onProgress?: Progress) =>
-    uploadWithProgress<{ name: string; avatar: number }>('PUT', `/api/users/${name}/avatar`, jpeg, onProgress),
+    uploadPicture<{ name: string; avatar: number }>('PUT', `/api/users/${name}/avatar`, jpeg, onProgress),
   avatarInUse: (name: string, again = false) => request<AvatarInUse>('GET', `/api/users/${name}/avatar/use`, undefined, quietly(again)),
   useAvatar: (name: string, pick: AvatarPick) => request<AvatarInUse>('PUT', `/api/users/${name}/avatar/use`, { use: pick }),
   saveSocials: (name: string, socials: Socials) => request<{ name: string; socials: Socials }>('PUT', `/api/users/${name}/socials`, socials),

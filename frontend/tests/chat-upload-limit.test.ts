@@ -295,6 +295,24 @@ for (const [name, { kind, path, lost, add, now, retry, remove }] of Object.entri
     assert.equal(requests.length, 2)
   })
 
+  for (const late of [false, true])
+    test(`a sealed ${name} whose ${late ? 'late ' : ''}answer the browser hands over empty fails`, async () => {
+      const box = made(true)
+      add(box)
+      const check = await until(1)
+      const send = waiting(box)
+      check.take()
+      Object.assign(check, { status: 200, response: null, late })
+      check.onload?.()
+      await settle()
+      if (requests.length === 2) {
+        Object.assign(requests[1]!, { status: 200, response: null, late })
+        requests[1]!.onload?.()
+        await settle()
+      }
+      assert.deepEqual([now(box)?.status, send.over, attachError(box.now())], ['error', true, late ? 'could not reach the server' : "media couldn't be checked"])
+    })
+
   test(`a sealed ${name} goes up locked and ends ready`, async () => {
     const box = made(true)
     add(box)

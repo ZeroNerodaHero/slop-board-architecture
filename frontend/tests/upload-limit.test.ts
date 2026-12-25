@@ -172,6 +172,44 @@ test('a chat picture cloudflare gives up on reads as a lost connection', async (
   await assert.rejects(sent, (err: unknown) => err instanceof ApiError && err.status === 0 && err.message === 'could not reach the server')
 })
 
+const UNREACHED = (err: unknown) => err instanceof ApiError && err.status === 0 && err.message === 'could not reach the server'
+for (const [name, send] of [
+  ['group picture', () => api.saveGroupIcon('club', file)],
+  ['group banner', () => api.saveGroupBanner('club', file)],
+  ['custom emote', () => api.uploadEmote('club', file, 'smile')],
+  ['profile picture', () => api.saveAvatar('ann', file)]
+] as const) {
+  test(`a ${name} the server takes and never answers reads as a lost connection after 180 seconds`, async () => {
+    const sent = send()
+    const end = endOf(sent as Promise<{ id: string }>)
+    requests[0]!.take(SIZE)
+    await pass(179)
+    assert.equal(end.now, 'sending')
+    await pass(1)
+    assert.deepEqual([end.now, requests[0]!.cut, requests.length], ['lost', true, 1])
+    await assert.rejects(sent, UNREACHED)
+  })
+
+  test(`a ${name} that stops halfway reads as a lost connection after 45 seconds`, async () => {
+    const sent = send()
+    const end = endOf(sent as Promise<{ id: string }>)
+    requests[0]!.take(SIZE / 2)
+    await pass(45)
+    assert.equal(end.now, 'lost')
+    await assert.rejects(sent, UNREACHED)
+  })
+
+  test(`a ${name} answered after 125 seconds is kept`, async () => {
+    const end = endOf(send() as Promise<{ id: string }>)
+    requests[0]!.take(SIZE)
+    await pass(125)
+    requests[0]!.answer('late')
+    await settle()
+    await pass(300)
+    assert.deepEqual([end.now, requests[0]!.cut], ['late', false])
+  })
+}
+
 test('an upload that stops halfway fails after 45 seconds', async () => {
   const { end, server } = picture()
   server.take(SIZE / 2)

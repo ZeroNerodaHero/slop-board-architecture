@@ -121,6 +121,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
     const sent = await Promise.all([send(iconUp, 'icon', group, icon), send(bannerUp, 'banner', group, banner)]);
     if (sent.includes(false)) {
       setSending(false);
+      void qc.invalidateQueries({ queryKey: ['explore'] });
       return;
     }
     if (uploads) await new Promise((done) => setTimeout(done, HOLD_MS + FADE_MS));

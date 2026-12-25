@@ -91,8 +91,8 @@ page side is `ChatImages` (ChatPanel.tsx) and `ChatVideoPlayer.tsx`.
 
 When moderation is on, any failure of the check refuses the upload (fail closed). The pages
 already show the api's `error` words where an upload fails: the avatar status line, the about page status, the group picture errors, the emote
-dialog, and the chat notice. One gap: MakeGroupDialog drops a failed icon or banner on purpose.
-The group is still made, and its room offers the picture again, with the words shown there.
+dialog, the pictures of MakeGroupDialog and the chat notice. That dialog stays open with the group already made,
+and its room offers the picture again too.
 
 ### OpenAI's own rate limits
 
