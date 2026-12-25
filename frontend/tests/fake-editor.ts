@@ -1,0 +1,636 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+import ts from 'typescript';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (!specifier.startsWith('.') || !context.parentURL?.includes('/frontend/src/')) return next(specifier, context);
+    const base = new URL(specifier, context.parentURL).href;
+    return next([`${base}.ts`, `${base}.tsx`].find((href) => existsSync(fileURLToPath(href))) ?? base, context);
+  },
+  load(url, context, next) {
+    if (!url.endsWith('.tsx')) return next(url, context);
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext };
+    return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true };
+  }
+});
+await import('./alias.ts');
+
+type Heard = { type: string; run: (e: object) => void; capture: boolean };
+type Kid = FakeNode | string;
+type Point = [FakeNode, number];
+export type Spot = [line: number, letters: number];
+
+const SIGNS: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\u00a0': '&nbsp;', '"': '&quot;' };
+const escaped = (text: string, signs: RegExp) => text.replace(signs, (c) => SIGNS[c]!);
+const plain = (text: string) => text.replace(/&(?:amp|lt|gt|nbsp|quot);/g, (sign) => Object.keys(SIGNS).find((c) => SIGNS[c] === sign)!);
+
+class FakeNode {
+  static TEXT_NODE = 3;
+  static ELEMENT_NODE = 1;
+  static DOCUMENT_POSITION_FOLLOWING = 4;
+  parentNode: FakeNode | null = null;
+  childNodes: FakeNode[] = [];
+  nodeType: number;
+  nodeName: string;
+  constructor(nodeType: number, nodeName: string) {
+    this.nodeType = nodeType;
+    this.nodeName = nodeName;
+  }
+  get ownerDocument() {
+    return page;
+  }
+  get parentElement(): FakeElement | null {
+    return this.parentNode instanceof FakeElement ? this.parentNode : null;
+  }
+  get firstChild(): FakeNode | null {
+    return this.childNodes[0] ?? null;
+  }
+  get lastChild(): FakeNode | null {
+    return this.childNodes.at(-1) ?? null;
+  }
+  get nextSibling(): FakeNode | null {
+    return this.parentNode?.childNodes[this.spot + 1] ?? null;
+  }
+  get spot(): number {
+    return this.parentNode?.childNodes.indexOf(this) ?? -1;
+  }
+  get size(): number {
+    return this.childNodes.length;
+  }
+  get isConnected() {
+    return page.body.contains(this);
+  }
+  get textContent(): string {
+    return this.childNodes.map((kid) => (kid.nodeType === 8 ? '' : kid.textContent)).join('');
+  }
+  set textContent(text: string) {
+    this.replaceChildren(...(text ? [text] : []));
+  }
+  get all(): FakeNode[] {
+    return this.childNodes.flatMap((kid) => [kid, ...kid.all]);
+  }
+  get html(): string {
+    return this.childNodes.map((kid) => kid.html).join('');
+  }
+  contains(node: FakeNode | null): boolean {
+    for (let at = node; at; at = at.parentNode) if (at === this) return true;
+    return false;
+  }
+  insertBefore(node: FakeNode, next: FakeNode | null) {
+    for (const kid of node.nodeType === 11 ? [...node.childNodes] : [node]) {
+      kid.remove();
+      this.childNodes.splice(next ? next.spot : this.size, 0, kid);
+      kid.parentNode = this;
+    }
+    return node;
+  }
+  appendChild(node: FakeNode) {
+    return this.insertBefore(node, null);
+  }
+  append(...kids: Kid[]) {
+    for (const kid of kids) this.appendChild(typeof kid === 'string' ? new FakeText(kid) : kid);
+  }
+  replaceChildren(...kids: Kid[]) {
+    for (const kid of this.childNodes.slice()) kid.remove();
+    this.append(...kids);
+  }
+  removeChild(node: FakeNode) {
+    node.remove();
+    return node;
+  }
+  remove() {
+    this.parentNode?.childNodes.splice(this.spot, 1);
+    this.parentNode = null;
+  }
+  after(...kids: Kid[]) {
+    const box = this.parentNode!;
+    const next = this.nextSibling;
+    for (const kid of kids) box.insertBefore(typeof kid === 'string' ? new FakeText(kid) : kid, next);
+  }
+  replaceWith(...kids: Kid[]) {
+    this.after(...kids);
+    this.remove();
+  }
+  copy(): FakeNode {
+    return new FakeNode(this.nodeType, this.nodeName);
+  }
+  cloneNode(deep = false): FakeNode {
+    const twin = this.copy();
+    if (deep) twin.append(...this.childNodes.map((kid) => kid.cloneNode(true)));
+    return twin;
+  }
+  compareDocumentPosition(other: FakeNode) {
+    return compare([this, 0], [other, 0]) < 0 ? 4 : 2;
+  }
+}
+
+class FakeText extends FakeNode {
+  data: string;
+  constructor(data: string) {
+    super(3, '#text');
+    this.data = data;
+  }
+  get length() {
+    return this.data.length;
+  }
+  override get size() {
+    return this.data.length;
+  }
+  override get textContent() {
+    return this.data;
+  }
+  override set textContent(text: string) {
+    this.data = text;
+  }
+  override get html() {
+    return escaped(this.data, /[&<>\u00a0]/g);
+  }
+  override copy() {
+    return new FakeText(this.data);
+  }
+  splitText(at: number) {
+    const tail = new FakeText(this.data.slice(at));
+    this.data = this.data.slice(0, at);
+    this.after(tail);
+    return tail;
+  }
+}
+
+class FakeComment extends FakeText {
+  constructor(data: string) {
+    super(data);
+    this.nodeType = 8;
+    this.nodeName = '#comment';
+  }
+  override get html() {
+    return `<!--${this.data}-->`;
+  }
+  override copy() {
+    return new FakeComment(this.data);
+  }
+}
+
+class FakeElement extends FakeNode {
+  namespaceURI = 'http://www.w3.org/1999/xhtml';
+  names = new Map<string, string>();
+  heard: Heard[] = [];
+  style = { setProperty: () => undefined };
+  dataset = new Proxy({} as Record<string, string>, {
+    get: (_, name: string) => this.names.get(`data-${name}`),
+    set: (_, name: string, value: string) => Boolean(this.names.set(`data-${name}`, value))
+  });
+  constructor(name: string) {
+    super(1, name.toUpperCase());
+  }
+  get tagName() {
+    return this.nodeName;
+  }
+  get children() {
+    return this.childNodes.filter((kid) => kid instanceof FakeElement);
+  }
+  get previousElementSibling(): FakeElement | null {
+    return this.parentNode?.childNodes.slice(0, this.spot).findLast((kid) => kid instanceof FakeElement) ?? null;
+  }
+  get nextElementSibling(): FakeElement | null {
+    return this.parentNode?.childNodes.slice(this.spot + 1).find((kid) => kid instanceof FakeElement) ?? null;
+  }
+  get innerHTML() {
+    return super.html;
+  }
+  set innerHTML(html: string) {
+    this.replaceChildren(...parsed(html).childNodes);
+  }
+  override get html(): string {
+    const name = this.nodeName.toLowerCase();
+    const open = `<${name}${[...this.names].map(([key, value]) => ` ${key}="${escaped(value, /[&"\u00a0]/g)}"`).join('')}>`;
+    return name === 'br' ? open : `${open}${super.html}</${name}>`;
+  }
+  override copy() {
+    const twin = new FakeElement(this.nodeName);
+    for (const [key, value] of this.names) twin.names.set(key, value);
+    return twin;
+  }
+  getAttribute(name: string) {
+    return this.names.get(name) ?? null;
+  }
+  setAttribute(name: string, value: string) {
+    this.names.set(name, String(value));
+  }
+  removeAttribute(name: string) {
+    this.names.delete(name);
+  }
+  matches(what: string): boolean {
+    return what.split(',').some((one) => {
+      const [, name = '', key] = /^([a-z0-9]*)(?:\[([a-z-]+)\])?$/.exec(one.trim()) ?? assertKnown(one);
+      return (!name || name.toUpperCase() === this.nodeName) && (!key || this.names.has(key));
+    });
+  }
+  closest(what: string): FakeElement | null {
+    return this.matches(what) ? this : (this.parentElement?.closest(what) ?? null);
+  }
+  querySelectorAll(what: string) {
+    return this.all.filter((node): node is FakeElement => node instanceof FakeElement && node.matches(what));
+  }
+  querySelector(what: string) {
+    return this.querySelectorAll(what)[0] ?? null;
+  }
+  focus() {}
+  addEventListener(type: string, run: Heard['run'], how?: boolean | { capture?: boolean }) {
+    this.heard.push({ type, run, capture: typeof how === 'object' ? Boolean(how.capture) : Boolean(how) });
+  }
+  removeEventListener(type: string, run: Heard['run']) {
+    this.heard = this.heard.filter((one) => one.type !== type || one.run !== run);
+  }
+}
+
+class FakeFragment extends FakeElement {
+  constructor() {
+    super('#fragment');
+    this.nodeType = 11;
+  }
+}
+
+function assertKnown(what: string): never {
+  throw new Error(`the fake page can not look for ${what}`);
+}
+
+function parsed(html: string): FakeFragment {
+  const top = new FakeFragment();
+  let at: FakeNode = top;
+  for (const [part, note, close, name, names = ''] of html.matchAll(/<!--(.*?)-->|<(\/?)([a-z0-9]+)([^>]*)>|[^<]+/g)) {
+    if (note !== undefined) at.append(new FakeComment(note));
+    else if (!name) at.append(plain(part));
+    else if (close) at = at.parentNode!;
+    else {
+      const el = new FakeElement(name);
+      for (const [, key = '', value = ''] of names.matchAll(/([a-z-]+)(?:="([^"]*)")?/g)) el.names.set(key, plain(value));
+      at.append(el);
+      if (name !== 'br') at = el;
+    }
+  }
+  return top;
+}
+
+const pathOf = (node: FakeNode): number[] => (node.parentNode ? [...pathOf(node.parentNode), node.spot] : []);
+
+function compare(a: Point, b: Point): number {
+  const one = [...pathOf(a[0]), a[1]];
+  const two = [...pathOf(b[0]), b[1]];
+  for (let i = 0; i < Math.min(one.length, two.length); i++) if (one[i] !== two[i]) return one[i]! - two[i]!;
+  return one.length - two.length;
+}
+
+class FakeRange {
+  from: Point = [page.body, 0];
+  to: Point = [page.body, 0];
+  get startContainer() {
+    return this.from[0];
+  }
+  get startOffset() {
+    return this.from[1];
+  }
+  get endContainer() {
+    return this.to[0];
+  }
+  get endOffset() {
+    return this.to[1];
+  }
+  get collapsed() {
+    return this.from[0] === this.to[0] && this.from[1] === this.to[1];
+  }
+  get commonAncestorContainer() {
+    let box = this.from[0];
+    while (!box.contains(this.to[0])) box = box.parentNode!;
+    return box;
+  }
+  setStart(node: FakeNode, offset: number) {
+    const moved = !topOf(node).contains(this.to[0]) || compare([node, offset], this.to) > 0;
+    this.from = [node, offset];
+    if (moved) this.to = this.from;
+  }
+  setEnd(node: FakeNode, offset: number) {
+    const moved = !topOf(node).contains(this.from[0]) || compare([node, offset], this.from) < 0;
+    this.to = [node, offset];
+    if (moved) this.from = this.to;
+  }
+  setStartAfter(node: FakeNode) {
+    this.setStart(node.parentNode!, node.spot + 1);
+  }
+  setEndBefore(node: FakeNode) {
+    this.setEnd(node.parentNode!, node.spot);
+  }
+  selectNodeContents(node: FakeNode) {
+    this.from = [node, 0];
+    this.to = [node, node.size];
+  }
+  collapse(start = false) {
+    if (start) this.to = this.from;
+    else this.from = this.to;
+  }
+  cloneRange() {
+    const twin = new FakeRange();
+    twin.from = this.from;
+    twin.to = this.to;
+    return twin;
+  }
+  comparePoint(node: FakeNode, offset: number) {
+    return compare([node, offset], this.from) < 0 ? -1 : compare([node, offset], this.to) > 0 ? 1 : 0;
+  }
+  intersectsNode(node: FakeNode) {
+    return compare([node.parentNode!, node.spot], this.to) < 0 && compare([node.parentNode!, node.spot + 1], this.from) > 0;
+  }
+  part(node: FakeNode): FakeNode | null {
+    if (!this.intersectsNode(node)) return null;
+    const twin = node.cloneNode();
+    if (node instanceof FakeText) (twin as FakeText).data = node.data.slice(node === this.from[0] ? this.from[1] : 0, node === this.to[0] ? this.to[1] : node.length);
+    else twin.append(...node.childNodes.flatMap((kid) => this.part(kid) ?? []));
+    return twin;
+  }
+  cloneContents() {
+    const out = new FakeFragment();
+    const box = this.commonAncestorContainer;
+    out.append(...(box instanceof FakeText ? [box] : box.childNodes).flatMap((kid) => this.part(kid) ?? []));
+    return out;
+  }
+  deleteContents() {
+    const box = this.commonAncestorContainer;
+    const inside = (box instanceof FakeText ? [box] : box.all).filter((node) => this.intersectsNode(node));
+    const [[first, start], [last, end]] = [this.from, this.to];
+    const whole = inside.filter(
+      (node) => node !== first && node !== last && this.comparePoint(node.parentNode!, node.spot) === 0 && this.comparePoint(node.parentNode!, node.spot + 1) === 0
+    );
+    if (first === last && first instanceof FakeText) first.data = first.data.slice(0, start) + first.data.slice(end);
+    else {
+      if (first instanceof FakeText) first.data = first.data.slice(0, start);
+      if (last instanceof FakeText) last.data = last.data.slice(end);
+    }
+    for (const node of whole) node.remove();
+    this.to = this.from;
+  }
+  insertNode(node: FakeNode) {
+    const [box, offset] = this.from;
+    if (!(box instanceof FakeText)) box.insertBefore(node, box.childNodes[offset] ?? null);
+    else box.parentNode!.insertBefore(node, offset < box.length ? box.splitText(offset) : box.nextSibling);
+  }
+  toString() {
+    return this.cloneContents().textContent;
+  }
+}
+
+const topOf = (node: FakeNode): FakeNode => (node.parentNode ? topOf(node.parentNode) : node);
+
+const selection = {
+  range: null as FakeRange | null,
+  get rangeCount() {
+    return this.range ? 1 : 0;
+  },
+  get isCollapsed() {
+    return this.range?.collapsed ?? true;
+  },
+  get anchorNode() {
+    return this.range?.startContainer ?? null;
+  },
+  get anchorOffset() {
+    return this.range?.startOffset ?? 0;
+  },
+  getRangeAt() {
+    return this.range!;
+  },
+  removeAllRanges() {
+    this.range = null;
+  },
+  addRange(range: FakeRange) {
+    this.range = range;
+  },
+  collapse(node: FakeNode, offset: number) {
+    this.setBaseAndExtent(node, offset, node, offset);
+  },
+  setBaseAndExtent(...[from, start, to, end]: [FakeNode, number, FakeNode, number]) {
+    this.range = new FakeRange();
+    this.range.from = [from, start];
+    this.range.to = [to, end];
+  }
+};
+
+const page = Object.assign(new FakeElement('#document'), {
+  nodeType: 9,
+  activeElement: null,
+  body: new FakeElement('body'),
+  createElement: (name: string) => new FakeElement(name),
+  createTextNode: (text: string) => new FakeText(text),
+  createComment: (text: string) => new FakeComment(text),
+  createRange: () => new FakeRange(),
+  createTreeWalker(root: FakeNode, show: number) {
+    const nodes = root.all.filter((node) => (node.nodeType === 3 && show & 4) || (node.nodeType === 1 && show & 1));
+    return {
+      currentNode: root,
+      nextNode() {
+        const next = nodes.shift() ?? null;
+        if (next) this.currentNode = next;
+        return next;
+      }
+    };
+  },
+  queryCommandState: () => false,
+  execCommand: (name: string, _?: boolean, value = '') => command(name, value)
+});
+
+const frames: (() => void)[] = [];
+Object.assign(globalThis, {
+  window: globalThis,
+  document: page,
+  Node: FakeNode,
+  Text: FakeText,
+  Element: FakeElement,
+  HTMLElement: FakeElement,
+  HTMLIFrameElement: class {},
+  NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4 },
+  CompositionEvent: class {},
+  TextEvent: class {},
+  getSelection: () => selection,
+  requestAnimationFrame: (run: () => void) => frames.push(run),
+  addEventListener: () => undefined,
+  removeEventListener: () => undefined
+});
+
+const { createElement } = await import('react');
+const { createRoot } = await import('react-dom/client');
+const { flushSync } = await import('react-dom');
+const { RichText } = await import('../src/shared-components/about/RichText.tsx');
+const { SIZE_EVENT } = await import('../src/shared-components/about/format.ts');
+
+const host = new FakeElement('div');
+page.body.append(host);
+let root = createRoot(host as unknown as Element);
+let shown = { md: '', editable: true };
+let past: { was: string; now: string }[] = [];
+let ahead: { was: string; now: string }[] = [];
+let after: Spot[] = [[0, 0]];
+
+export const box = () => host.children[0] as FakeElement;
+export const html = () => box().innerHTML;
+export const text = () => shown.md;
+
+export function show(md: string, editable = true) {
+  shown = { md, editable };
+  const onChange = (next: string) => (shown = { ...shown, md: next });
+  flushSync(() => root.render(createElement(RichText, { id: 'box', label: 'text', placeholder: '', bar: false, kit: 'marks', md, editable, onChange })));
+}
+
+export function open(md: string) {
+  flushSync(() => root.unmount());
+  root = createRoot(host as unknown as Element);
+  [past, ahead] = [[], []];
+  selection.range = null;
+  show(md);
+}
+
+const linesOf = () => box().querySelectorAll('p,li,blockquote');
+
+function pointAt([line, letters]: Spot): Point {
+  const at = linesOf()[line]!;
+  let left = letters;
+  for (const node of at.all) {
+    if (!(node instanceof FakeText)) continue;
+    if (left <= node.length) return [node, left];
+    left -= node.length;
+  }
+  return [at, 0];
+}
+
+function spotOf([node, offset]: Point): Spot {
+  const line = linesOf().findIndex((one) => one.contains(node));
+  const part = new FakeRange();
+  part.from = [linesOf()[line] ?? box(), 0];
+  part.to = [node, offset];
+  return [line, part.toString().length];
+}
+
+export function pick(from: Spot, to = from) {
+  selection.setBaseAndExtent(...pointAt(from), ...pointAt(to));
+}
+
+export const picked = () => [spotOf(selection.range!.from), spotOf(selection.range!.to)];
+
+function fire(type: string, about: object): boolean {
+  let stopped = false;
+  let prevented = false;
+  const e = {
+    type,
+    target: box(),
+    bubbles: true,
+    cancelable: true,
+    timeStamp: 1,
+    preventDefault: () => (prevented = true),
+    stopPropagation: () => (stopped = true),
+    ...about
+  };
+  const path: FakeElement[] = [];
+  for (let at: FakeElement | null = box(); at; at = at.parentElement) path.push(at);
+  for (const [capture, way] of [
+    [true, path.toReversed()],
+    [false, path]
+  ] as const)
+    for (const el of way) for (const one of el.heard) if (!stopped && one.type === type && one.capture === capture) one.run(e);
+  return !prevented;
+}
+
+const input = (inputType: string, data: string | null = null) => fire('input', { inputType, data });
+
+function edit(change: () => void) {
+  const was = html();
+  change();
+  past.push({ was, now: html() });
+  ahead = [];
+}
+
+function clear() {
+  const at = selection.range!;
+  const lines = linesOf();
+  const [first, last] = [at.startContainer, at.endContainer].map((node) => lines.find((one) => one.contains(node)));
+  at.deleteContents();
+  if (!first || !last || first === last) return at;
+  first.append(...last.childNodes);
+  for (const line of lines.slice(lines.indexOf(first) + 1, lines.indexOf(last) + 1)) line.remove();
+  return at;
+}
+
+function put(words: string) {
+  const part = parsed(words);
+  const last = part.lastChild;
+  clear().insertNode(part);
+  if (last) selection.collapse(last instanceof FakeText ? last : last.parentNode!, last instanceof FakeText ? last.length : last.spot + 1);
+}
+
+function breakLine() {
+  const at = clear();
+  const line = linesOf().find((one) => one.contains(at.startContainer))!;
+  const rest = new FakeRange();
+  rest.from = at.from;
+  rest.to = [line, line.size];
+  const second = line.cloneNode() as FakeElement;
+  second.append(rest.cloneContents());
+  rest.deleteContents();
+  line.after(second);
+  for (const one of [line, second]) if (!one.textContent) one.replaceChildren(new FakeElement('br'));
+  selection.collapse(second.textContent ? second.all.find((node) => node instanceof FakeText)! : second, 0);
+}
+
+function step(back: boolean) {
+  const one = (back ? past : ahead).pop();
+  if (!one) return;
+  (back ? ahead : past).push(one);
+  box().innerHTML = back ? one.was : one.now;
+  pick(after[0]!, after[1]);
+  input(back ? 'historyUndo' : 'historyRedo');
+}
+
+function command(name: string, value: string) {
+  if (name === 'undo' || name === 'redo') step(name === 'undo');
+  else if (name === 'insertHTML') edit(() => put(value));
+  else if (name === 'insertText') edit(() => put(escaped(value, /[&<>]/g)));
+  else if (name === 'insertParagraph') edit(breakLine);
+  else return false;
+  if (!['undo', 'redo'].includes(name)) input(name);
+  return true;
+}
+
+export function press(inputType: string, data: string | null = null): boolean {
+  const own = fire('beforeinput', { inputType, data, getTargetRanges: () => [selection.range!.cloneRange()] });
+  if (own && inputType.startsWith('insert')) command(inputType, data ?? '');
+  show(text());
+  return own;
+}
+
+export function undo(...left: Spot[]) {
+  after = left;
+  step(true);
+  while (frames.length) frames.shift()!();
+  show(text());
+}
+
+export function redo(...left: Spot[]) {
+  after = left;
+  step(false);
+  while (frames.length) frames.shift()!();
+  show(text());
+}
+
+export function compose(words: string, left: string, caret: Spot) {
+  fire('compositionstart', { data: '' });
+  edit(() => {
+    box().innerHTML = left;
+    pick(caret);
+  });
+  input('insertCompositionText', words);
+  fire('compositionend', { data: words });
+  show(text());
+}
+
+export function resize(level: number) {
+  for (const one of box().heard) if (one.type === SIZE_EVENT) one.run(new CustomEvent(SIZE_EVENT, { detail: level }));
+  show(text());
+}
