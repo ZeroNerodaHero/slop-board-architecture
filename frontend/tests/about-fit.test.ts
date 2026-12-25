@@ -362,6 +362,7 @@ for (const [what, h, rows, over, from = 16, to = 8] of [
   ['a text with a margin of 16', 5, 4, { md: BREAD, pad: 16 }],
   ['a georgian text', 7, 6, { md: 'მე ვხატავ პატარა კომიქსებს ჩემს კატაზე და ბაღზე, და თითქმის ყოველ კვირას აქ ახალს ვაქვეყნებ. შაბათ-კვირას ვაცხობ პურს.' }],
   ['a very long plain text from the large grid', 16, 6, { md: COMICS }, 32],
+  ['a text of the largest size from the large grid to the normal one', 40, 32, { md: `${'{2xl|'.repeat(4)}hi there cat${'}'.repeat(4)}` }, 32, 16],
   ['a long plain text from the large grid to the normal one', 24, 13, { md: `my cat and the garden, and most weeks ${COMICS.slice(0, 225)}` }, 32, 16]
 ] as [string, number, number, Partial<AboutBlock>, number?, number?][])
   test(`${what} that showed every word in some window gets the rows it needs there, at text 100 and 125`, () => {
@@ -435,7 +436,9 @@ for (const [what, h, rows, md] of [
   ['the gap between two parts', 6, 4, times(8, 'one line', '\n\n')],
   ['a heading in a text at the size it is drawn', 8, 8, times(6, '## watercolours and commissions', '\n')],
   ['the bold letters of a heading in a text', 8, 8, times(4, '## new drawings every friday', '\n')],
-  ['a size mark in a size mark only up to the largest size', 10, 8, `${'{2xl|'.repeat(4)}hi${'}'.repeat(4)}`],
+  ['a size mark in a size mark only up to the largest size', 10, 9, `${'{2xl|'.repeat(4)}hi${'}'.repeat(4)}`],
+  ['a word in nested sizes between small ones', 20, 15, `some words ${'{2xl|'.repeat(4)}big${'}'.repeat(4)} and more words here for the cat`],
+  ['size marks more than 32 deep as the letters the page shows', 12, 12, `${'{xl|'.repeat(35)}hi${'}'.repeat(35)}`],
   ['chinese that wraps at any letter', 3, 3, `hi ${'漢字かなはい今日は猫と庭の絵を描きました'.repeat(3).slice(0, 30)}`],
   ['the words of a link and not its address', 6, 3, times(2, '[my shop](https://example.com/a/very/long/address/of/a/page)', ' and ')],
   ['a text of more than sixty lines to its end', 16, 13, times(30, saying(85), ' ')]
