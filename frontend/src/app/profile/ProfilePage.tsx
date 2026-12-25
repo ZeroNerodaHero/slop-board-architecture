@@ -28,7 +28,7 @@ import { cn } from '@/utils/cn';
 
 type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'gone' } | { kind: 'failed' };
 
-const shownOf = (page: AboutPage) => JSON.stringify({ ...page, changed: undefined, version: undefined, owner: undefined });
+const shownOf = (page: AboutPage) => JSON.stringify({ ...page, changed: undefined, cut: undefined, version: undefined, owner: undefined });
 
 function usePage(name: string) {
   const [load, setLoad] = useState<Load>(isValidName(name) ? { kind: 'loading' } : { kind: 'gone' });

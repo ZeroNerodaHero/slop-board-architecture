@@ -313,6 +313,7 @@ export interface AboutPage {
   followers?: number;
   joined?: string | null;
   changed?: boolean;
+  cut?: boolean;
   version?: string | null;
   age?: number | null;
   now?: number | null;

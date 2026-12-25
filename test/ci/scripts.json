@@ -81,6 +81,7 @@
     { "script": "thread-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 110 },
     { "script": "video-links", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "words-fit", "on": "dev", "engines": ["chromium"], "mac": ["chromium"], "seconds": 45 },
+    { "script": "about-cut", "on": "stack", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "about-words", "on": "stack", "engines": ["chromium", "webkit"], "seconds": 40, "env": { "LANES": "2" } },
     { "script": "auth", "on": "stack", "engines": ["chromium"], "seconds": 125 },
     { "script": "dms", "on": "stack", "engines": ["chromium"], "seconds": 25 },

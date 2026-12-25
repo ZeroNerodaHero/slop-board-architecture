@@ -1,0 +1,125 @@
+const playwright = require('./browser');
+const BASE = (process.env.BASE_URL || 'https://127.0.0.1').replace(/\/$/, '');
+const ENGINE = process.env.ENGINE || 'chromium';
+const ONLY = new RegExp(process.env.ONLY || '');
+const SHOTS = process.env.SHOTS || '';
+const FULL = 10000;
+const PAGE_BYTES = 300000;
+const TAGS = '<p></p>'.length;
+const SAID = 'too long: visitors see part';
+const LETTER = 'あ';
+const BLOCKS = 10;
+const FITS = Math.floor((PAGE_BYTES - (BLOCKS - 1) * (FULL * 3 + TAGS) - TAGS) / 3);
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const block = (n, md) => ({
+  id: `b${n}`, kind: 'text', col: 1 + (n % 4) * 4, row: 1 + Math.floor(n / 4) * 4, w: 4, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
+  font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md, file: 0, bg: 0
+});
+const page = (last) => ({ blocks: Array.from({ length: BLOCKS }, (_, n) => block(n, LETTER.repeat(n === BLOCKS - 1 ? last : FULL))), cols: 16 });
+
+async function run(browser, shape, phone, nth) {
+  const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce', ignoreHTTPSErrors: true });
+  context.setDefaultTimeout(60000);
+  await context.addInitScript((s) => localStorage.setItem('settings.shape', JSON.stringify(s)), shape);
+  await context.route((url) => url.host !== new URL(BASE).host, (route) => route.abort());
+  try {
+    const name = `c${Date.now().toString(36).slice(-7)}${nth}`;
+    const about = `${BASE}/api/users/${name}/about-blocks`;
+    const call = async (method, url, data) => {
+      const res = await context.request.fetch(url, { method, data });
+      expect(res.ok(), `${method} ${url}: ${res.status()}`);
+      return res.json();
+    };
+    await call('POST', `${BASE}/api/signup`, { name, password: 'test-pass-1!' });
+    const fine = await call('PUT', about, page(FITS));
+    expect(fine.cut === false, `a page at the limit says cut ${fine.cut}`);
+    const tab = await context.newPage();
+    const press = (id) => (phone ? tab.locator(id).tap() : tab.locator(id).click());
+    const answers = [];
+    tab.on('response', async (res) => {
+      if (res.url() === about && res.request().method() === 'PUT' && res.ok()) answers.push((await res.json()).cut);
+    });
+    await tab.goto(`${BASE}/profile/${name}`, { waitUntil: 'domcontentloaded' });
+    await press('#about-edit');
+    await tab.locator('#about-undo').waitFor();
+    const note = tab.getByText(SAID, { exact: true });
+    const seen = () => note.evaluateAll((all) => all.some((e) => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().width > 40 && e.scrollWidth <= e.clientWidth + 1));
+    const boxes = () =>
+      tab.evaluate(() =>
+        ['#phone-back', '#profile-picture', '#profile-title', '#notifications', '#about-undo', '#about-redo', '#about-preview', '#about-more', '#about-done', '#about-save-preset', '#about-canvas', ...Array.from({ length: 9 }, (_, n) => `#about-canvas [data-block="b${n}"]`)]
+          .map((s) => {
+            const r = document.querySelector(s)?.getBoundingClientRect();
+            return r ? [s, r.x, r.y, r.width, r.height].join(' ') : `${s} none`;
+          })
+          .join('\n')
+      );
+    await tab.waitForTimeout(1000);
+    expect(!(await seen()), 'the notice shows on a page that fits');
+    const before = await boxes();
+    await tab.locator(`#about-canvas [data-block="b${BLOCKS - 1}"] > [role=button]`).focus();
+    await tab.keyboard.press('Enter');
+    const ink = tab.locator(`#about-modal-ink-b${BLOCKS - 1}-md`);
+    await ink.focus();
+    await tab.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
+    await tab.keyboard.insertText(LETTER);
+    await press('#about-modal-close');
+    const until = async (cond, what) => {
+      for (let i = 0; i < 300; i += 1) {
+        if (await cond()) return;
+        await tab.waitForTimeout(100);
+      }
+      throw new Error(`never: ${what}`);
+    };
+    await until(async () => answers.at(-1) === true && (await seen()), `the notice, the saves said ${answers}`);
+    await tab.evaluate(() => scrollTo(0, 0));
+    expect((await boxes()) === before, 'something moved when the notice came');
+    if (SHOTS) await tab.screenshot({ path: `${SHOTS}/notice-${shape}-${phone ? 'phone' : '1280'}-${ENGINE}.png` });
+    await press('#about-undo');
+    await until(async () => answers.at(-1) === false && !(await seen()), `the notice going away, the saves said ${answers}`);
+    expect((await boxes()) === before, 'something moved when the notice went');
+    await press('#about-redo');
+    await until(async () => answers.at(-1) === true && (await seen()), 'the notice coming back');
+    await press('#about-done');
+    await tab.locator('#about-edit').waitFor();
+    const live = await call('GET', about);
+    expect(!('cut' in live), 'the public answer has the new field');
+    const texts = live.blocks.map((b) => b.html);
+    expect(texts.every((html) => /^<p>あ+(…)?<\/p>$/.test(html)) && texts.some((html) => html.endsWith('…</p>')), 'the cut text has no dots');
+    await tab.goto(`${BASE}/about-me/${name}`, { waitUntil: 'domcontentloaded' });
+    const words = tab.locator(`#about-${name}-b0 .about-md`);
+    await words.waitFor();
+    expect((await words.innerText()).trim().endsWith('あ…'), 'the visitor sees no dots');
+    if (SHOTS) {
+      await words.evaluate((e) => scrollTo(0, scrollY + e.getBoundingClientRect().bottom - innerHeight * 0.6));
+      await tab.screenshot({ path: `${SHOTS}/visitor-${shape}-${phone ? 'phone' : '1280'}-${ENGINE}.png` });
+    }
+  } finally {
+    await context.close();
+  }
+}
+
+(async () => {
+  const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
+  let failed = 0;
+  let nth = 0;
+  try {
+    for (const shape of ['bubble', 'block'])
+      for (const phone of [false, true]) {
+        const name = `${shape} ${phone ? 'phone' : 'desktop'}: a page too long says so to its owner and ends in dots`;
+        nth += 1;
+        if (!ONLY.test(name)) continue;
+        try {
+          await run(browser, shape, phone, nth);
+          console.log(`ok   ${ENGINE} ${name}`);
+        } catch (err) {
+          failed += 1;
+          console.log(`FAIL ${ENGINE} ${name}: ${err.message.split('\n')[0]}`);
+        }
+      }
+  } finally {
+    await browser.close();
+  }
+  process.exit(failed ? 1 : 0);
+})();

@@ -887,14 +887,17 @@ fn pages(l: &Loaded) -> (Page, Page) {
     (draft, published)
 }
 
-fn shown(blocks: &[Block]) -> Vec<Shown<'_>> {
-    blocks.iter().zip(render_page(blocks.iter().map(|b| b.md.as_str()))).map(|(block, html)| Shown { block, html }).collect()
+fn shown(blocks: &[Block]) -> (Vec<Shown<'_>>, bool) {
+    let texts = render_page(blocks.iter().map(|b| b.md.as_str()));
+    let cut = texts.iter().any(|text| text.cut);
+    (blocks.iter().zip(texts).map(|(block, text)| Shown { block, html: text.html }).collect(), cut)
 }
 
-async fn answer(s: &AppState, name: &str, l: &Loaded, page: &Page) -> Result<Value, ApiError> {
+async fn answer(s: &AppState, name: &str, l: &Loaded, page: &Page) -> Result<(Value, bool), ApiError> {
     let followers = crate::follows::stats(&s.db, name, None).await?.followers;
     let socials = serde_json::from_value::<crate::profile::Socials>(l.socials.clone()).unwrap_or_default();
-    Ok(json!({ "blocks": shown(&page.blocks), "cols": page.cols, "pcols": page.pcols, "followers": followers, "joined": l.joined, "avatar": l.avatar, "socials": socials }))
+    let (blocks, cut) = shown(&page.blocks);
+    Ok((json!({ "blocks": blocks, "cols": page.cols, "pcols": page.pcols, "followers": followers, "joined": l.joined, "avatar": l.avatar, "socials": socials }), cut))
 }
 
 pub(crate) fn blank(b: &Block, socials: usize) -> bool {
@@ -963,12 +966,13 @@ async fn get_published(State(s): State<AppState>, Name(name): Name) -> ApiResult
         return Err(ApiError::no_such_user());
     }
     let (_, published) = pages(&l);
-    Ok(Json(answer(&s, &name, &l, &published).await?))
+    Ok(Json(answer(&s, &name, &l, &published).await?.0))
 }
 
 async fn draft_answer(s: &AppState, name: &str, l: &Loaded) -> ApiResult {
     let (draft, published) = pages(l);
-    let mut out = answer(s, name, l, &draft).await?;
+    let (mut out, cut) = answer(s, name, l, &draft).await?;
+    out["cut"] = json!(cut);
     out["changed"] = json!(draft != published);
     out["version"] = json!(l.version.as_ref().map(|v| &v.stamp));
     out["age"] = json!(l.version.as_ref().map(|v| v.age_ms));
@@ -1249,6 +1253,7 @@ async fn drop_objects(s: &AppState, name: &str, row: uuid::Uuid, stale: Stale) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::about_files::PAGE_HTML_MAX;
 
     #[tokio::test]
     #[ignore]
@@ -1616,7 +1621,7 @@ mod tests {
     }
 
     fn same(page: &[Block], want: &str) {
-        let got = letters(&shown(page)[0].html);
+        let got = letters(&shown(page).0[0].html);
         let start: String = want.chars().take(12).collect();
         assert!(got == want, "{start:?}: visitors get {} of {} letters", got.chars().count(), want.chars().count());
     }
@@ -1636,7 +1641,7 @@ mod tests {
         let page = texts(&[filled(&link)]);
         same(&page, &page[0].md);
         let ten = texts(&vec![filled("д"); 10]);
-        assert!(shown(&ten).iter().all(|b| letters(&b.html).chars().count() == MD_MAX));
+        assert!(shown(&ten).0.iter().all(|b| letters(&b.html).chars().count() == MD_MAX));
     }
 
     #[test]
@@ -1644,11 +1649,11 @@ mod tests {
         for unit in ["a\n\n", "*a* ", "あ", "**あ** _い_ ", "https://a.example/b ", "&"] {
             for n in [12, 30, 60] {
                 let page = texts(&vec![filled(unit); n]);
-                let html: Vec<String> = shown(&page).into_iter().map(|b| b.html).collect();
+                let html: Vec<String> = shown(&page).0.into_iter().map(|b| b.html).collect();
                 let bytes: usize = html.iter().map(String::len).sum();
                 assert!(bytes <= 300_000.max(n * 10_000) + n * 100, "{unit} {n} {bytes}");
                 for one in &html {
-                    assert!(one.len() >= 10_000, "{unit} {n}");
+                    assert!(one.len() >= 9_900, "{unit} {n}");
                     assert!(!letters(one).is_empty());
                     assert_eq!(one.matches("</").count(), one.matches('<').count() / 2, "{unit} {n}");
                 }
@@ -1656,7 +1661,41 @@ mod tests {
         }
         let mut mixed = texts(&vec![filled("あ"); 40]);
         mixed.extend(texts(&["short".to_owned()]));
-        assert_eq!(shown(&mixed)[40].html, "<p>short</p>");
+        assert_eq!(shown(&mixed).0[40].html, "<p>short</p>");
+    }
+
+    #[test]
+    fn a_page_says_when_visitors_get_a_part() {
+        for letter in ["あ", "д", "🐺", "a"] {
+            let tags = "<p></p>".len();
+            let full = MD_MAX * letter.len() + tags;
+            let blocks = PAGE_HTML_MAX.div_ceil(full);
+            let used = (blocks - 1) * full + tags;
+            let fits = (PAGE_HTML_MAX - used) / letter.len();
+            let page = |last: usize| {
+                let mut mds = vec![letter.repeat(MD_MAX); blocks - 1];
+                mds.push(letter.repeat(last));
+                texts(&mds)
+            };
+            for last in [fits - 1, fits] {
+                let page = page(last);
+                let (blocks, cut) = shown(&page);
+                assert!(!cut, "{letter} {last}");
+                assert!(blocks.iter().all(|b| b.html == format!("<p>{}</p>", b.block.md)), "{letter} {last}");
+            }
+            let over = page(fits + 1);
+            let (blocks, cut) = shown(&over);
+            assert!(cut, "{letter}");
+            assert!(blocks.iter().any(|b| b.html.ends_with("…</p>")), "{letter}");
+            for b in &blocks {
+                let got = letters(&b.html);
+                let whole = got == b.block.md;
+                assert!(whole || b.block.md.starts_with(got.strip_suffix('…').unwrap()), "{letter}");
+            }
+        }
+        let nameless = texts(&[filled("[](https://ru.wikipedia.org/wiki/Привет) ")]);
+        let (blocks, cut) = shown(&nameless);
+        assert!(cut && blocks[0].html.ends_with("</a>…</p>"));
     }
 
     #[test]
