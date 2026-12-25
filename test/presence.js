@@ -1,4 +1,4 @@
-const { chromium, request } = require('playwright');
+const { chromium, request } = require('./browser');
 const { execSync } = require('child_process');
 const BASE = (process.env.BASE_URL || 'https://127.0.0.1').replace(/\/$/, '');
 const LOCAL = process.env.LOCAL === '1';
@@ -84,7 +84,7 @@ async function pollUntil(fn, until, { timeout, interval = 300, label }) {
     await page.waitForSelector('#inspector-panel[open]', { timeout: 5000 });
   };
 
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED, args: ARGS });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
   const ctxA = await browser.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, permissions: ['camera', 'microphone'] });
   const ctxB = await browser.newContext({ ignoreHTTPSErrors: true });
   const a = await ctxA.newPage();

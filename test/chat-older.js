@@ -1,4 +1,4 @@
-const { chromium, webkit } = require('playwright');
+const { chromium, webkit } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const NAME = 'older';
 const PAGE = 50;
@@ -822,7 +822,7 @@ const SHORT = {
 };
 
 (async () => {
-  const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED });
+  const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
   const runs = [];
   for (const [cases, count, hasty] of [
     [CASES, 262],

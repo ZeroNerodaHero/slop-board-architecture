@@ -1,4 +1,4 @@
-const { chromium } = require('playwright');
+const { chromium } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const NAME = 'jitter';
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
@@ -112,7 +112,7 @@ const frames = (page) => page.evaluate(() => window.__rec.frames.slice());
 const spread = (xs) => (xs.length ? Math.max(...xs) - Math.min(...xs) : 0);
 
 (async () => {
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
   for (const view of ['blocks', 'bubbles', 'log']) {
     for (const [label, mobile] of [
       ['desktop', false],

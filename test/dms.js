@@ -1,4 +1,4 @@
-const { chromium, request } = require('playwright');
+const { chromium, request } = require('./browser');
 const { checkCopy } = require('./copy-check');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const RUN = Date.now().toString(36).slice(-5);
@@ -193,7 +193,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     return `picture ${pictureId.slice(0, 8)} on lines ${line.id} and ${both.id}`;
   };
 
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true, args: ARGS });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const login = async (p, name) => {
     await p.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });

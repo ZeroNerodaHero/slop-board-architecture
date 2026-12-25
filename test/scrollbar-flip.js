@@ -1,4 +1,4 @@
-const { chromium, webkit } = require('playwright');
+const { chromium, webkit } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const UID = '00000000-0000-0000-0000-000000000001';
 const BLOCK = { id: 'tttttttttt1', kind: 'text', col: 1, row: 1, w: 8, h: 3, md: 'hi', html: '<p>hi</p>', phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', file: 0, bg: 0 };
@@ -64,7 +64,7 @@ const flips = (page, ms = 2000) =>
     return { count, width: last };
   }, ms);
 (async () => {
-  const browser = await webkit.launch({ headless: !process.env.HEADED });
+  const browser = await webkit.launch();
   await Promise.all(
     [767, 768, 770, 773, 774].map((width) =>
       step('edit about holds still in webkit, ' + width + 'px', async () => {
@@ -85,12 +85,11 @@ const flips = (page, ms = 2000) =>
       })
     )
   );
-  await browser.close();
   for (const [engine, name, options] of [
     [chromium, 'chromium', { ignoreDefaultArgs: ['--hide-scrollbars'] }],
     [webkit, 'webkit', {}]
   ]) {
-    const other = await engine.launch({ headless: !process.env.HEADED, ...options });
+    const other = await engine.launch(options);
     await Promise.all([
       step('two layouts of unlike height hold still in ' + name, async () => {
         const { context, page } = await open(other, 640, TALL);
@@ -127,6 +126,7 @@ const flips = (page, ms = 2000) =>
     ]);
     await other.close();
   }
+  await browser.close();
   const failed = results.filter((r) => !r).length;
   console.log('\n' + (results.length - failed) + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);

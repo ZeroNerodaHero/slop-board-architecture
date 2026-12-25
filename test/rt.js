@@ -1,4 +1,4 @@
-const { request } = require('playwright');
+const { request } = require('./browser');
 const BASE = (process.env.BASE_URL || 'https://127.0.0.1').replace(/\/$/, '');
 const RT = process.env.RT_URL || `${BASE.replace(/^http/, 'ws')}/rt`;
 const HTTP = RT.replace(/^ws/, 'http');

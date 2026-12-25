@@ -1,4 +1,4 @@
-const { chromium } = require('playwright');
+const { chromium } = require('./browser');
 const crypto = require('crypto');
 
 const expect = (cond, what) => {
@@ -1192,7 +1192,7 @@ if (require.main === module) {
   (async () => {
     const MON = process.env.MONITOR_URL || 'http://127.0.0.1:3002';
     const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
-    const browser = await chromium.launch({ ...opts, headless: true });
+    const browser = await chromium.launch(opts);
     try {
       for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, archZoomPan, pageSurvivesOddAnswers, modTab]) {
         try {

@@ -1,4 +1,4 @@
-const playwright = require('playwright');
+const playwright = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ID = '00000000-0000-0000-0000-000000000001';
 const ENGINE = process.env.ENGINE || 'chromium';
