@@ -1,17 +1,22 @@
 import { type CSSProperties, memo, useMemo, useState } from 'react';
 
-import { type AboutBlock, gridded, readingOrder, shownBlocks, usedRows } from '@/infra/about-blocks';
+import { type AboutBlock, gridded, markdownToHtml, readingOrder, shownBlocks, usedRows } from '@/infra/about-blocks';
 import { cn } from '@/utils/cn';
 
 import { cellStyle, GridFrame, PHONE_AT } from './AboutGrid';
 import { BlockView, type PageMeta } from './BlockView';
+import { costOf, heaviestOf, type Limits, limitsOf, plainWeight, type Room, roomOf, tallOf, tooDear, tooMuch, type Weight, weightOf } from './drawing-cost.ts';
+import { CellRoom } from './room';
 import { useSteadyWidth } from './useBarShift';
-import { guessedHeight, waits } from './waiting';
+
+const SHELL_PAD = 12;
 
 function stackStyle(b: AboutBlock, cols: number): CSSProperties {
   if (b.kind !== 'image') return {};
   return { aspectRatio: String(Math.max(b.w / b.h, 0.75)), width: `${Math.round(Math.max(0.5, b.w / cols) * 100)}%` };
 }
+
+const sideOf = (b: AboutBlock) => (b.kind !== 'text' ? SHELL_PAD : b.fill === 'none' ? 0 : b.pad);
 
 const LAZY = '[content-visibility:auto] focus-within:[content-visibility:visible]';
 
@@ -22,7 +27,9 @@ const PageCell = memo(function PageCell({
   id,
   stack,
   cols,
-  lazy
+  lazy,
+  width,
+  limits
 }: {
   b: AboutBlock;
   meta: PageMeta;
@@ -31,6 +38,8 @@ const PageCell = memo(function PageCell({
   stack: boolean;
   cols: number;
   lazy: number;
+  width: number;
+  limits: Limits;
 }) {
   return (
     <div
@@ -39,31 +48,48 @@ const PageCell = memo(function PageCell({
       style={{ ...(stack ? stackStyle(b, cols) : cellStyle(b)), ...(lazy > 0 && { containIntrinsicHeight: `auto ${lazy}px` }) }}
       className={cn(stack ? 'flex min-w-0 flex-col [&>*]:flex-1' : 'min-w-0', lazy > 0 && LAZY)}
     >
-      <BlockView b={b} name={name} meta={meta} />
+      <CellRoom width={width} share={stack ? 1 : b.w / cols} pad={sideOf(b)} limits={limits}>
+        <BlockView b={b} name={name} meta={meta} />
+      </CellRoom>
     </div>
   );
 });
 
+function weightFor(b: AboutBlock): Weight {
+  const days = b.kind === 'schedule' ? (b.days ?? []).filter((day) => day.trim() !== '') : [];
+  return heaviestOf(days.map(plainWeight)) ?? weightOf(b.html ?? markdownToHtml(b.md));
+}
+
+function waitingHeights(blocks: readonly AboutBlock[], roomFor: (b: AboutBlock) => Room): Map<AboutBlock, number> {
+  const texts = blocks.map((b) => ({ b, room: roomFor(b), weight: weightFor(b) }));
+  const dear = texts.filter(({ weight, room }) => tooDear(weight, room));
+  const rest = texts.filter((text) => !dear.includes(text));
+  const late = tooMuch(rest.map(({ weight, room }) => costOf(weight, room.wide))).map((i) => rest[i]!);
+  return new Map([...dear, ...late].map(({ b, room, weight }) => [b, tallOf(weight, room.wide) + 2 * b.pad]));
+}
+
 export function PageView({ blocks, cols, meta, name, id }: { blocks: readonly AboutBlock[]; cols: number; meta: PageMeta; name: string; id?: string }) {
   const links = meta.socials.links.length;
   const shown = useMemo(() => shownBlocks(gridded(blocks, cols), links), [blocks, cols, links]);
-  const waiting = useMemo(() => new Set(shown.filter(waits)), [shown]);
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const width = useSteadyWidth(frame, true);
-  const stack = width > 0 && width < PHONE_AT;
-  const lazyOf = (b: AboutBlock) => (waiting.has(b) ? guessedHeight(b.md.length, stack ? width : ((width || 1000) * b.w) / cols) : 0);
+  const room = width || Math.min(window.innerWidth, 1000);
+  const stack = room < PHONE_AT;
+  const wide = Math.floor(room / 20) * 20;
+  const limits = useMemo(() => limitsOf(shown.map(weightFor)), [shown]);
+  const waits = useMemo(() => waitingHeights(shown, (b) => roomOf(wide, stack ? 1 : b.w / cols, sideOf(b), limits)), [shown, wide, stack, cols, limits]);
   return (
     <div ref={setFrame} data-stack={stack || undefined}>
       {stack ? (
         <div className="flex flex-col gap-2">
           {readingOrder(shown).map((b) => (
-            <PageCell key={b.id} b={b} meta={meta} name={name} id={id} stack cols={cols} lazy={lazyOf(b)} />
+            <PageCell key={b.id} b={b} meta={meta} name={name} id={id} stack cols={cols} lazy={waits.get(b) ?? 0} width={wide} limits={limits} />
           ))}
         </div>
       ) : (
         <GridFrame rows={usedRows(shown)} cols={cols}>
           {shown.map((b) => (
-            <PageCell key={b.id} b={b} meta={meta} name={name} id={id} stack={false} cols={cols} lazy={lazyOf(b)} />
+            <PageCell key={b.id} b={b} meta={meta} name={name} id={id} stack={false} cols={cols} lazy={waits.get(b) ?? 0} width={wide} limits={limits} />
           ))}
         </GridFrame>
       )}

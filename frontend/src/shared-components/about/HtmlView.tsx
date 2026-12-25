@@ -5,8 +5,10 @@ import { ExternalLink } from '@/shared-components/ExternalLink';
 import { SiteLink } from '@/shared-components/SiteLink';
 import { cn } from '@/utils/cn';
 
-import { untangle } from './directions';
-import { CUT, textRuns } from './long-words';
+import { drawCheaply } from './cheap-drawing.ts';
+import { untangle } from './directions.ts';
+import { tooDear, weightOf } from './drawing-cost.ts';
+import { useRoom } from './room';
 
 export const FROM = 'posted on this profile.';
 
@@ -41,21 +43,12 @@ interface Look {
 }
 
 function render(node: Node, key: string, look: Look): ReactNode {
-  if (node.nodeType === Node.TEXT_NODE) {
-    return textRuns(node.textContent ?? '').map((run, i) =>
-      typeof run === 'string' ? (
-        run
-      ) : (
-        <span key={`${key}.${i}`} data-cut="">
-          {run}
-        </span>
-      )
-    );
-  }
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent;
   if (!(node instanceof Element)) return null;
   const tag = node.tagName.toLowerCase();
   const kids = Array.from(node.childNodes, (child, i) => render(child, `${key}.${i}`, look));
   if (tag === 'br') return <br key={key} />;
+  if (tag === 'wbr') return <wbr key={key} />;
   if (tag === 'a') {
     const raw = node.getAttribute('href') ?? '';
     const path = look.site ? sitePath(raw) : null;
@@ -97,13 +90,17 @@ function render(node: Node, key: string, look: Look): ReactNode {
 }
 
 export function HtmlView({ html, className, plain = false, site = false, from = FROM }: { html: string; className?: string } & Partial<Look>) {
+  const room = useRoom();
+  const dear = useMemo(() => tooDear(weightOf(html), room), [html, room]);
+  const cheap = dear ? room : null;
   const nodes = useMemo(() => {
     if (!html) return [];
     const doc = new DOMParser().parseFromString(html, 'text/html');
     untangle(doc.body);
+    if (cheap) drawCheaply(doc.body, cheap);
     return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), { plain, site, from }));
-  }, [html, plain, site, from]);
+  }, [html, plain, site, from, cheap]);
   return (
-    <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, TYPED, CUT, className)}>{nodes}</div>
+    <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, TYPED, className)}>{nodes}</div>
   );
 }

@@ -38,8 +38,8 @@ export function withoutMarks(text: string): string {
   return text.replace(MARKS, '');
 }
 
-export function loadOf(line: string): number {
-  if (!MIXES.test(line)) return 0;
+export function switchesOf(line: string): { load: number; turns: number } {
+  if (!MIXES.test(line)) return { load: 0, turns: 0 };
   let arabic = false;
   let last: Side = '';
   let before = '';
@@ -77,8 +77,10 @@ export function loadOf(line: string): number {
     between = '';
   }
   end();
-  return load + (lineTurns * lineLetters) / LINE_MOST + lineTurns / TEXT_TURNS;
+  return { load: load + (lineTurns * lineLetters) / LINE_MOST + lineTurns / TEXT_TURNS, turns: lineTurns };
 }
+
+export const loadOf = (line: string): number => switchesOf(line).load;
 
 export function tangled(loads: readonly number[]): number[] {
   const order = loads.map((_, i) => i).sort((a, b) => loads[a]! - loads[b]!);
