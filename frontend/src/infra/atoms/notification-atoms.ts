@@ -4,7 +4,7 @@ import { api, messageOf, type Notification, type NotifySettings, roomOf, statusO
 import { askAgain } from '@/infra/ask-again';
 import { asksChanged, asksChangedSoon, asksStale, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
 import { idOfThisLogin, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
-import { chatChannelAtom } from '@/infra/atoms/chat-atoms';
+import { chatChannelAtom, chatShownAtom } from '@/infra/atoms/chat-atoms';
 import { viewingDm } from '@/infra/atoms/dm-atoms';
 import { catchUpFollowing } from '@/infra/atoms/follow-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
@@ -343,6 +343,7 @@ function channelRenamed(from: string, to: string) {
 }
 
 store.sub(chatChannelAtom, readViewed);
+store.sub(chatShownAtom, readViewed);
 
 let entered = '';
 store.sub(roomAtom, () => {

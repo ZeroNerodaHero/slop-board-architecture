@@ -19,9 +19,9 @@ import { createPortal } from 'react-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { accountAtom, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { CHAT_TIER, type ChatLine, type ChatRoom, chars, MAX_CHAT_CHARS, MAX_CHAT_IMAGES, serverChat } from '@/infra/atoms/chat-atoms';
+import { CHAT_TIER, type ChatLine, type ChatRoom, chars, chatShown, MAX_CHAT_CHARS, MAX_CHAT_IMAGES, serverChat } from '@/infra/atoms/chat-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
-import { roleColorsAtom } from '@/infra/atoms/room-atoms';
+import { roleColorsAtom, roomNameAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { openShieldSetup, openUnlockSheet, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
@@ -1283,6 +1283,9 @@ export function ChatPanel({
   useEffect(() => room.join(), [room, me]);
 
   useEffect(() => room.showChannel(channel), [room, channel]);
+
+  const landed = useAtomValue(roomNameAtom) === name;
+  useEffect(() => (landed ? chatShown(name) : undefined), [landed, name]);
 
   const { cancel } = recorder;
   useEffect(() => store.sub(accountAtom, cancel), [cancel]);

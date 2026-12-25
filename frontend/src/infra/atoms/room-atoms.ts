@@ -35,6 +35,7 @@ import { store } from '@/infra/store';
 import { ensureContrast, fromHex, hex, isHex } from '@/infra/theme';
 
 export const roomAtom = atom<GroupRoom | null>(null);
+export const roomNameAtom = atom((get) => get(roomAtom)?.name);
 export const roomErrorAtom = atom('');
 export const roomGoneAtom = atom(false);
 export const channelRenamedAtom = atom<{ from: string; to: string } | null>(null);
