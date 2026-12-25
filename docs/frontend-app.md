@@ -432,6 +432,8 @@ board's name are one link, with a rule in the board's colour under the row.
   place in history and keeps its trail, so back on the board goes to where the thread was opened from. After a reload or
   a shared link the board takes its place too, so back on the board goes to the boards list and never to the thread. The
   phone's own back is plain history: it goes to where the thread was opened from, before and after the control is used.
+  A thread opened from another keeps that one's way out and counts the steps back to it, two when it was opened from a
+  sheet: the sheet's own history entry stays below the new page (`openedOnSheet` in `infra/sheet-back.ts`).
 - `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row and a fresh visit starts
   at the top. It always sorts by bump and ignores the desktop search and sort; hidden words still apply.
 - `PhoneBoardBar` adds the thread count under the name and holds the only new-thread button on a phone. The archive has none.
