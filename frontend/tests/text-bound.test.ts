@@ -3,7 +3,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { textBound } from '../src/shared-components/text-bound.ts';
+import './alias.ts';
+
+const { textBound, wordsBound, previewBound } = await import('../src/shared-components/text-bound.ts');
+const { closers, markedPieces } = await import('../src/shared-components/direction-marks.ts');
+const { BLOCK_MOST } = await import('../src/shared-components/about/drawing-cost.ts');
 
 const src = (file: string) => readFileSync(join(import.meta.dirname, '../src', file), 'utf8');
 const fill = (unit: string, n = 2_000) => {
@@ -11,6 +15,14 @@ const fill = (unit: string, n = 2_000) => {
   return Array.from({ length: n }, (_, i) => letters[i % letters.length]).join('');
 };
 const BREAK = '\u200b';
+const WORDS = {
+  hebrew: ['tree=עץ', 'car=מכונית', 'milk=חלב', 'door=דלת', 'moon=ירח'],
+  arabic: ['tree=شجرة', 'car=سيارة', 'milk=حليب', 'door=باب', 'moon=قمر'],
+  persian: ['tree=درخت', 'car=ماشین', 'milk=شیر', 'door=در', 'moon=ماه']
+};
+const list = (words: string[], n: number) => Array.from({ length: n }, (_, i) => words[i % words.length]).join(',');
+const LISTS = Object.values(WORDS).flatMap((words) => [27, 45, 62, 200].map((n) => `title\n${list(words, n)}`));
+const HOSTILE = ['aא', 'aب', 'א1', '\u2067a\u2069', 'א\u200e', '\u202ea', '\u202e\u2067aאا\u2066'];
 
 test('posts and chat lines people write are left as they are', () => {
   for (const text of [
@@ -24,6 +36,7 @@ test('posts and chat lines people write are left as they are', () => {
     fill('مرحبا hello بالعالم ٢٠٢٤، (١٢٣) '),
     'ه'.repeat(39),
     fill('नमस्ते दुनिया यह एक परीक्षण है '),
+    fill('\u202a+972-50-123-4567\u202c \u200fשלום\u200f '),
     fill('ကလေးများသည် ကျောင်းသို့ သွားကြသည် ဗုဒ္ဓ '),
     fill('เด็กไทยไปโรงเรียนแต่เช้า ทุกวัน '),
     fill('ក្មេងៗទៅសាលារៀនពីព្រឹក', 400),
@@ -48,13 +61,62 @@ test('a waiting post keeps about the height it will have', () => {
   assert.equal(size(`${'W'.repeat(900)}\nshort\n\nend`), '100vw auto 23lh');
 });
 
-test('text that switches direction at every letter is drawn in the order it was typed', () => {
-  for (const unit of ['aא', 'aب', 'א1', '\u2067a\u2069', 'א\u200e']) {
-    const bound = textBound(fill(unit));
-    assert.match(bound?.className ?? '', /\[unicode-bidi:isolate-override\] \[&_\*\]:\[unicode-bidi:isolate-override\]/, unit);
-    assert.doesNotMatch(bound?.text ?? '', /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/, unit);
+test('a glued list in hebrew, arabic or persian is drawn as it is written, with no more places to break', () => {
+  for (const text of LISTS) {
+    const bound = textBound(text);
+    assert.equal(bound?.text ?? text, text);
+    assert.ok(!bound || bound.className === '[content-visibility:auto]', `${text.length}: ${bound?.className}`);
+    assert.equal(previewBound(text).className, undefined);
+    assert.ok(text.startsWith(previewBound(text).text));
   }
-  assert.equal(textBound(fill('aא'))?.text, fill('aא'));
+  for (const words of Object.values(WORDS)) {
+    for (const n of [27, 45, 62]) assert.equal(wordsBound(list(words, n)), null, `${n} ${words[0]}`);
+    assert.equal(wordsBound(list(words, 200))?.className, '[content-visibility:auto]');
+  }
+});
+
+test('text that switches direction at every letter may break its lines anywhere, with not a letter changed', () => {
+  for (const unit of HOSTILE) {
+    const text = fill(unit);
+    for (const bound of [textBound(text), wordsBound(text)]) {
+      assert.equal(bound?.className, '[content-visibility:auto] [line-break:anywhere]', unit);
+      assert.equal(bound?.text, text, unit);
+    }
+    assert.equal(previewBound(text).className, '[line-break:anywhere]', unit);
+    assert.ok(previewBound(text).text.length < 900, unit);
+  }
+});
+
+test('the letters of a text are never forced into a direction', () => {
+  for (const file of ['text-bound.ts', 'direction-marks.ts', 'BoundText.tsx', 'RowText.tsx', 'LinkedText.tsx', 'ClosedText.tsx'])
+    assert.doesNotMatch(src(`shared-components/${file}`), /unicode-bidi|bdo|withoutMarks/, file);
+  assert.match(src('shared-components/text-bound.ts'), /import \{ BLOCK_MOST, costOf, plainWeight \} from '\.\/about\/drawing-cost\.ts'/);
+  assert.equal(BLOCK_MOST, 250);
+});
+
+test('hundreds of direction marks are drawn in short pieces, every letter of them', () => {
+  for (const unit of ['\u202e\u2067aאا\u2066', '\u2067\u2066', '\u2067ا😀\u2069']) {
+    const text = fill(unit);
+    const pieces = markedPieces(text);
+    assert.ok(Array.isArray(pieces) && pieces.every((piece) => piece.length <= 160), unit);
+    assert.equal(pieces.join(''), text, unit);
+  }
+  for (const text of ['', 'hello', fill('aא'), ...LISTS, '\u202a+972-50-123-4567\u202c \u200fשלום\u200f '.repeat(30)]) assert.equal(markedPieces(text), text);
+});
+
+test('direction marks left open in a text are closed behind it', () => {
+  for (const [text, close] of [
+    ['hello', ''],
+    ['\u200fשלום\u200e', ''],
+    ['\u202a+972\u202c \u2067a\u2069', ''],
+    ['\u202ea', '\u202c'],
+    ['\u2069\u202c\u202ea', '\u202c'],
+    ['\u202e\u2067a', '\u2069\u202c'],
+    ['\u2067\u202ea\u2069', ''],
+    ['\u2067\u202c\u202ea', '\u202c\u2069'],
+    ['\u202ea\nb', '']
+  ])
+    assert.equal(closers(text!), close, JSON.stringify(text));
 });
 
 test('a burmese stack no word has gets places to break, a real one does not', () => {

@@ -75,23 +75,22 @@ const PEOPLE = [
 ]
 const onHome = (text: string) => classifiedThreads([{ color: '#fff', cards: [{ ...card, opText: text } as never] }], [])[0]!
 
-test('a search result that switches direction at every letter waits until it is near and is drawn as typed', () => {
+test('a search result that switches direction at every letter waits until it is near, every letter of it', () => {
   for (const unit of SWITCHING) {
     const text = fill(unit, 1_490)
     const html = result(text)
-    assert.match(html, /<span class="block \[content-visibility:auto\] \[unicode-bidi:isolate-override\][^>]*style="contain-intrinsic-size:100vw auto \d+lh"/, unit)
-    assert.ok(words(html).endsWith(text.replace(/[\u200e\u202e\u2066\u2067]/g, '')), unit)
+    assert.match(html, /<span class="block \[content-visibility:auto\][^>]*style="contain-intrinsic-size:100vw auto \d+lh"/, unit)
+    assert.ok(words(html).endsWith(text), unit)
   }
 })
 
 for (const [place, show] of Object.entries(PREVIEWS)) {
-  test(`${place} that switches direction at every letter is drawn as typed, its start only, with places to break`, () => {
+  test(`${place} that switches direction at every letter is laid out only at its start, and may break anywhere`, () => {
     for (const unit of SWITCHING) {
       const html = show(fill(unit, 2_000))
-      assert.match(html, /class="[^"]*\[unicode-bidi:isolate-override\]/, unit)
-      assert.ok(run(html) <= 40, `${unit}: ${run(html)} letters without a place to break`)
+      assert.match(html, /class="[^"]*\[line-break:anywhere\]/, unit)
       assert.ok(words(html).length < 900, `${unit}: ${words(html).length} letters`)
-      assert.doesNotMatch(words(html), /[\u200e\u202e\u2066\u2067]/, unit)
+      assert.ok(words(html).replaceAll('\u200b', '').includes(fill(unit, 700)), unit)
     }
     for (const unit of ['ا', 'ᠠ']) assert.ok(run(show(fill(unit, 2_000))) <= 40, unit)
   })
@@ -101,7 +100,7 @@ test('the same places draw what people write as before, every letter of it', () 
   for (const [place, show] of Object.entries({ 'a search result': result, ...PREVIEWS }))
     for (const text of REAL) {
       const html = show(text)
-      assert.doesNotMatch(html, /isolate-override|content-visibility/, `${place}: ${text.slice(0, 30)}`)
+      assert.doesNotMatch(html, /unicode-bidi|line-break|content-visibility/, `${place}: ${text.slice(0, 30)}`)
       if (!text.includes('  ')) assert.ok(words(html).includes(text.trim()), `${place}: ${text.slice(0, 30)}`)
     }
 })
@@ -114,18 +113,18 @@ test('pins and the lines in a member card pass their text through the bound', ()
 test('a search result keeps a costly text people write in place behind the name', () => {
   for (const text of PEOPLE) {
     const html = result(text)
-    assert.doesNotMatch(html, /isolate-override|content-visibility/, text.slice(0, 30))
+    assert.doesNotMatch(html, /unicode-bidi|line-break|content-visibility/, text.slice(0, 30))
     assert.ok(words(html).endsWith(`: ${text}`), text.slice(0, 30))
   }
   for (const unit of ['ا', 'ᠠ', '\u0e40']) assert.match(result(fill(unit, 1_490)), /content-visibility:auto/, unit)
 })
 
-test('a home card lays out only the start of a text that switches direction at every letter, as typed', () => {
+test('a home card lays out only the start of a text that switches direction at every letter, in its own order', () => {
   for (const unit of SWITCHING) {
     const item = onHome(fill(unit, 2_000))
-    assert.match(item.typed ?? '', /\[unicode-bidi:isolate-override\]/, unit)
+    assert.equal(item.breaks, '[line-break:anywhere]', unit)
     assert.ok(item.lines.join('').length < 900, `${unit}: ${item.lines.join('').length} letters`)
-    assert.ok(run(item.lines.join(' ')) <= 40, unit)
+    assert.ok(item.lines.join('').replaceAll('\u200b', '').startsWith(fill(unit, 700)), unit)
   }
   for (const unit of ['ا', 'ᠠ', '\u0e40']) assert.ok(run(onHome(fill(unit, 2_000)).lines.join(' ')) <= 40, unit)
 })
@@ -133,18 +132,18 @@ test('a home card lays out only the start of a text that switches direction at e
 test('a home card keeps every letter people write, and its size', () => {
   for (const text of [...REAL, ...PEOPLE]) {
     const item = onHome(text)
-    assert.equal(item.typed, undefined, text.slice(0, 30))
+    assert.equal(item.breaks, undefined, text.slice(0, 30))
     assert.equal(item.lines.join('\n'), text.replace(/ +/g, ' ').trim(), text.slice(0, 30))
   }
   const size = (text: string) => (({ rows, chars, size }) => ({ rows, chars, size }))(onHome(text))
   assert.deepEqual(size(fill('aא', 2_000)), size(fill('ab', 2_000)))
 })
 
-test('every look of the home page draws such a card as typed', () => {
-  assert.match(src('app/home/phone-bulletin.tsx'), /<Text lines=\{lines\} typed=\{item\.typed\}/)
+test('every look of the home page lets such a card break anywhere', () => {
+  assert.match(src('app/home/phone-bulletin.tsx'), /<Text lines=\{lines\} breaks=\{item\.breaks\}/)
   for (const file of ['app/home/bulletin-classifieds.tsx', 'app/home/bulletin-terminal.tsx']) {
-    assert.match(src(file), /<Words lines=\{body\.own\}[^>]* typed=\{(?:item\.)?typed\} \/>/, file)
-    assert.match(src(file), /className=\{cn\(\w+, (?:item\.)?typed\)\}/, file)
+    assert.match(src(file), /<Words lines=\{body\.own\}[^>]* breaks=\{(?:item\.)?breaks\} \/>/, file)
+    assert.match(src(file), /className=\{cn\(\w+, (?:item\.)?breaks\)\}/, file)
   }
 })
 
@@ -153,12 +152,12 @@ test('in safari a row cut with dots draws right-to-left text in short pieces, ev
   for (const text of [...REAL, ...PEOPLE]) {
     const html = row(text)
     assert.equal(words(html), text, text.slice(0, 30))
-    assert.doesNotMatch(html, /isolate-override/, text.slice(0, 30))
+    assert.doesNotMatch(html, /line-break/, text.slice(0, 30))
   }
   for (const text of [REAL[2]!, REAL[4]!]) for (const piece of row(text).split(/<[^>]*>/)) assert.ok(piece.trim().split(/\s+/).length <= 5, piece)
   assert.equal(row('plain words, nothing else in here at all'), 'plain words, nothing else in here at all')
   assert.ok(run(row(fill('ا', 280))) <= 40)
-  assert.match(row(fill('aאا', 280)), /isolate-override/)
+  assert.equal(words(row(fill('aאا', 280))), fill('aאا', 280))
 })
 
 test('the new posts, the replies in a card and a thread without a subject on a phone are such rows', () => {

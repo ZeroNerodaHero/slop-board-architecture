@@ -6,6 +6,8 @@ import { hasCode, splitCode } from '@/infra/code-text';
 import { onlyEmotes, plainEmotes, splitEmotes, useEmotes } from '@/infra/emotes';
 import { splitMentions } from '@/infra/mention-text';
 import { CodeBlock, InlineCode } from '@/shared-components/ChatCode';
+import { ClosedText } from '@/shared-components/ClosedText';
+import { markedPieces } from '@/shared-components/direction-marks';
 import { Emote } from '@/shared-components/Emote';
 import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
 import { Mention } from '@/shared-components/Mention';
@@ -71,7 +73,12 @@ export function splitLinks(text: string): Part[] {
 
 export function LinkedText({ text, mentions }: { text: string; mentions?: readonly string[] }) {
   const bound = useMemo(() => textBound(text), [text]);
-  if (!bound) return <LineText text={text} mentions={mentions} />;
+  if (!bound)
+    return (
+      <ClosedText text={text}>
+        <LineText text={text} mentions={mentions} />
+      </ClosedText>
+    );
   return (
     <span className={cn('block', bound.className)} style={bound.style}>
       <LineText text={bound.text} mentions={mentions} />
@@ -119,7 +126,7 @@ function Links({ text, mentions }: { text: string; mentions?: readonly string[] 
         ) : mentions && mentions.length > 0 ? (
           <Mentioned key={i} text={part} mentions={mentions} />
         ) : (
-          <Fragment key={i}>{part}</Fragment>
+          <Fragment key={i}>{markedPieces(part)}</Fragment>
         )
       )}
     </>
@@ -128,7 +135,11 @@ function Links({ text, mentions }: { text: string; mentions?: readonly string[] 
 
 function Mentioned({ text, mentions }: { text: string; mentions: readonly string[] }) {
   const parts = splitMentions(text, mentions);
-  return <>{parts.map((part, i) => (typeof part === 'string' ? <Fragment key={i}>{part}</Fragment> : <Mention key={i} name={part.mention} text={part.text} />))}</>;
+  return (
+    <>
+      {parts.map((part, i) => (typeof part === 'string' ? <Fragment key={i}>{markedPieces(part)}</Fragment> : <Mention key={i} name={part.mention} text={part.text} />))}
+    </>
+  );
 }
 
 function TalkLink({ text, href }: { text: string; href: string }) {
@@ -136,13 +147,13 @@ function TalkLink({ text, href }: { text: string; href: string }) {
     const url = new URL(href);
     return (
       <Link to={url.pathname + url.search + url.hash} className={LINK}>
-        {text}
+        {markedPieces(text)}
       </Link>
     );
   }
   return (
     <ExternalLink href={href} from={TALK_FROM} title={siteOf(href)} data-site={siteOf(href)} className={LINK}>
-      {text}
+      {markedPieces(text)}
     </ExternalLink>
   );
 }

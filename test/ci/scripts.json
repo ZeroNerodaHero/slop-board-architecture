@@ -76,7 +76,7 @@
     { "script": "sheet-keeps-page", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40 },
     { "script": "sheets-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 80 },
     { "script": "silent-sound", "on": "build", "engines": ["chromium", "webkit"], "seconds": 10 },
-    { "script": "switching-lists", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
+    { "script": "switching-lists", "on": "build", "engines": ["chromium", "webkit"], "seconds": 75 },
     { "script": "sidebar-mouse", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
     { "script": "thread-keyboard", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "thread-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 110 },

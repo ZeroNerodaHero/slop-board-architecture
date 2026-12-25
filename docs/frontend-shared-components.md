@@ -477,8 +477,11 @@ board posts, direct messages and group channels. Three things:
   the letters in each unbroken run, plus a fixed cost for each letter outside latin, greek and
   cyrillic, plus one for each line. Runs up to 40 letters cost nothing, nor do runs up to 400 in thai, lao,
   khmer or burmese, which have no spaces between words. An address of 700 letters stays under it.
-- A text that switches direction at every letter is drawn in the order it was typed, without its
-  direction marks (`loadOf` in `about/directions.ts`, docs/about.md).
+- A text that switches between left-to-right and right-to-left inside one unbroken run costs Safari the most. Its cost is
+  the estimate of the about pages (`costOf` in `about/drawing-cost.ts`, docs/about.md) for a column of 300 px. Over
+  `NEAR_MOST` the text waits like the others. Over `BLOCK_MOST` its lines may also break anywhere (`line-break: anywhere`),
+  which makes it cheap. A glued list of 200 items in hebrew, arabic or persian stays under that and keeps its lines. The order
+  of the letters is never changed, and nothing is added to the text, so a copy of it is what was written.
 - 30 burmese letters stacked on one another (no word stacks more than a few) are followed by a zero width space.
   Chromium takes 300 ms to lay out 2 000 of them without a place to break, 2 ms with.
 
@@ -486,13 +489,23 @@ No text is cut into pieces here: a post has 2 000 letters at most, under the `RU
 
 `export function wordsBound`: the same for a place that shows a whole text inside a row of other words. A text of
 latin letters alone is left to flow there, since a long run of them costs next to nothing. `BoundText.tsx` draws it: search
-results of both chats, pinned messages, and the messages in a member's window.
+results of both chats, pinned messages, and the messages in a member's window. A run that switches direction is judged by the
+estimate alone (`ROW_MOST`), so a list of 62 items stays behind the name.
 
 `export function previewBound`: the same for a place that shows a few lines of a text, the board's list on a computer
 (`thread-row.tsx`) and on a phone (`OpText` in `catalog.tsx`). A line clamp hides the rest of a text but the browser
 still lays all of it out, so a text over the bound gives only its first 800 letters, with a zero width space after every 40 letters
 without a gap: Safari takes seconds to break a run with arabic letters into wide lines, and next to nothing with
-places to break.
+places to break. A start that still switches direction for more than `PREVIEW_MOST` may break anywhere too.
+
+## `frontend/src/shared-components/direction-marks.ts`
+
+`export function markedPieces`: A text with more than 200 direction marks (the invisible override and isolate characters) in
+pieces of 40 to 80 letters, any other text as it is. React draws the pieces as text nodes side by side: Safari takes half a
+second for 2 000 letters with such marks in one node, 1 ms in pieces, and a copy has the same letters.
+
+`export function closers`: The marks that close what a text leaves open in its last line. `ClosedText.tsx` puts them behind the text as
+css content, which is never copied, so an override in one text cannot turn the words behind it.
 
 ## `frontend/src/shared-components/MakeGroupDialog.tsx`
 

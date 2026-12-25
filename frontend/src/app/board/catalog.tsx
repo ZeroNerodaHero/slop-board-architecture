@@ -12,6 +12,7 @@ import { TOP_VIEW } from '@/infra/page-snap'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
+import { markedPieces } from '@/shared-components/direction-marks'
 import { SearchBox } from '@/shared-components/SearchBox'
 import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -41,7 +42,7 @@ export function OpText({ text }: { text: string }) {
     <>
       {lines.map((line, i) => (
         <span key={i} className={cn('block', greenLine(line) && 'text-increase', bound.className)}>
-          {line}
+          {markedPieces(line)}
         </span>
       ))}
     </>

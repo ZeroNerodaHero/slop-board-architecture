@@ -9,6 +9,7 @@ import { ReplyText } from '@/app/home/bulletin-replies'
 import { bodyOf, type BulletinItem, type CardBody, gallery, isStill, type Placement, posterHeight, replyGap } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
+import { markedPieces } from '@/shared-components/direction-marks'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -19,10 +20,10 @@ const GAP = 6
 const BOX =
   'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-none border border-primaryStroke bg-backgroundSecondary outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
 
-function Words({ lines, lineH, typed }: { lines: string[]; lineH: number; typed?: string }) {
+function Words({ lines, lineH, breaks }: { lines: string[]; lineH: number; breaks?: string }) {
   return lines.map((line, i) => (
-    <span key={i} className={cn('block', greenLine(line) && 'text-increase', typed)} style={{ minHeight: lineH }}>
-      {line || '\u00a0'}
+    <span key={i} className={cn('block', greenLine(line) && 'text-increase', breaks)} style={{ minHeight: lineH }}>
+      {markedPieces(line) || '\u00a0'}
     </span>
   ))
 }
@@ -59,9 +60,9 @@ function Lines({ lines, lineH, className }: { lines: string[]; lineH: number; cl
   )
 }
 
-function BodyText({ body, typed, lineH, className }: { body: CardBody; typed?: string; lineH: number; className: string }) {
-  if (!body.replies.length) return <Lines lines={body.own} lineH={lineH} className={cn(className, typed)} />
-  return <ReplyText own={body.own.length ? <Words lines={body.own} lineH={lineH} typed={typed} /> : null} replies={body.replies} line={lineH} className={className} />
+function BodyText({ body, breaks, lineH, className }: { body: CardBody; breaks?: string; lineH: number; className: string }) {
+  if (!body.replies.length) return <Lines lines={body.own} lineH={lineH} className={cn(className, breaks)} />
+  return <ReplyText own={body.own.length ? <Words lines={body.own} lineH={lineH} breaks={breaks} /> : null} replies={body.replies} line={lineH} className={className} />
 }
 
 function Pic({ src, className, style, lead = false, video = false }: { src: string; className?: string; style?: CSSProperties; lead?: boolean; video?: boolean }) {
@@ -131,7 +132,7 @@ const Display = memo(function Display({ item, place, w, h }: { item: BulletinIte
         <span className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <span className="line-clamp-2 shrink-0 text-lg font-bold uppercase leading-6 tracking-tight text-textPrimary">{item.subject}</span>
           <span className="mt-1 flex min-h-0 flex-1 flex-col">
-            <BodyText body={body} typed={item.typed} lineH={17} className="text-xs leading-[17px] text-textSecondary" />
+            <BodyText body={body} breaks={item.breaks} lineH={17} className="text-xs leading-[17px] text-textSecondary" />
           </span>
         </span>
       </span>
@@ -177,7 +178,7 @@ const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; 
   const gridCount = Math.max(2, Math.min(pics.length, Math.floor((w - pad) / 90)))
   const posterCount = posterH < (w - pad) * 0.55 ? (wide ? 3 : 2) : 1
   const lead = pics[0]
-  const text = textH >= lineH && count(textW) ? <BodyText body={body} typed={item.typed} lineH={lineH} className={cn('text-textSecondary', phone ? 'text-xs leading-[16px]' : 'text-[11px] leading-[15px]')} /> : null
+  const text = textH >= lineH && count(textW) ? <BodyText body={body} breaks={item.breaks} lineH={lineH} className={cn('text-textSecondary', phone ? 'text-xs leading-[16px]' : 'text-[11px] leading-[15px]')} /> : null
   return (
     <Link to={'/board/' + item.board + '/' + item.slug} className={cn(BOX, 'p-1.5')} data-size={place.size}>
       {item.subject ? <span className={cn('line-clamp-2 shrink-0 font-bold leading-4 text-textPrimary', wide && !phone ? 'text-[13px]' : 'text-xs')}>{item.subject}</span> : null}

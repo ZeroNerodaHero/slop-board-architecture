@@ -1,10 +1,6 @@
 const RTL = /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
 const MIXES = /[\u0590-\u08ff\u200e\u200f\u202a-\u202e\u2066-\u2069\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
-const SPACE = /[ \t\n\r]/;
-const PLAIN = /(?![\u0080-\u00ff])\p{L}/u;
-const TILE = /(?=\p{L})(?![\u{18b00}-\u{18cff}\u{1aff0}-\u{1afff}])[\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const MARK = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
-const MARKS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const JOINED_LETTER = /[\u0cbf\u0cc6\u214f\u{110bd}\u{110cd}\u{11a07}\u{11a08}\u{11c3f}\u{13430}-\u{1343f}]/u;
 const NEUTRAL = /[\p{Mn}\p{Me}\p{Cf}\p{Cc}\u0606-\u060a\u060c\u060e\u060f\u066a\u06de\u06e9\ufd3e\ufd3f]/u;
 const RTL_NUMBER = /[\u0660-\u0669\u{10d30}-\u{10d39}\u0600-\u0605\u066b\u066c\u06dd\u0890\u0891\u08e2\u{10e60}-\u{10e7e}]/u;
@@ -18,10 +14,6 @@ const ARABIC = /(?=\p{L}|\u061c)[\u0600-\u07bf\u0860-\u08ff\ufb50-\ufdff\ufe70-\
 const JOINT = /^[,./:\u00a0\u060c\u202f\u2044]$/;
 const PLUS = /^[+-]$/;
 
-export const RUN_MOST = 10_000_000;
-export const LINE_MOST = 10_000_000;
-export const TEXT_TURNS = 3_000;
-
 type Side = '' | 'left' | 'right' | 'digit' | 'number' | 'mark';
 
 function sideOf(c: string, last: Side): Side {
@@ -31,10 +23,6 @@ function sideOf(c: string, last: Side): Side {
   if (JOINED_LETTER.test(c)) return 'left';
   if (NEUTRAL.test(c) || (SIGN.test(c) && !SIGN_LETTER.test(c))) return '';
   return 'left';
-}
-
-export function withoutMarks(text: string): string {
-  return text.replace(MARKS, '');
 }
 
 export function turnReader(): { read: (c: string) => number; end: () => void } {
@@ -65,32 +53,3 @@ export function turnReader(): { read: (c: string) => number; end: () => void } {
 }
 
 export const mixes = (text: string): boolean => MIXES.test(text);
-
-export function loadOf(line: string): number {
-  if (!mixes(line)) return 0;
-  const reader = turnReader();
-  let before = '';
-  let letters = 0;
-  let turns = 0;
-  let lineTurns = 0;
-  let lineLetters = 0;
-  let load = 0;
-  const end = () => {
-    lineTurns += turns;
-    lineLetters += turns * letters;
-    load += (turns * letters ** 2) / RUN_MOST;
-    reader.end();
-    letters = 0;
-    turns = 0;
-  };
-  for (const c of line) {
-    const space = SPACE.test(c);
-    if (space || (TILE.test(c) && PLAIN.test(before)) || (TILE.test(before) && PLAIN.test(c))) end();
-    before = c;
-    if (space) continue;
-    letters += 1;
-    turns += reader.read(c);
-  }
-  end();
-  return load + (lineTurns * lineLetters) / LINE_MOST + lineTurns / TEXT_TURNS;
-}

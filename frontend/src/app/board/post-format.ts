@@ -1,5 +1,7 @@
 import { createElement, type ReactNode } from 'react'
 
+import { markedPieces } from '../../shared-components/direction-marks.ts'
+
 export type Inline =
   | { kind: 'text'; text: string }
   | { kind: 'bare'; text: string }
@@ -553,7 +555,7 @@ export function renderInline(parts: Inline[], with_: FormatParts, key = ''): Rea
     const k = `${key}${i}`
     switch (part.kind) {
       case 'text':
-        return part.text
+        return markedPieces(part.text)
       case 'bare':
         return with_.bare ? with_.bare(part.text, k) : part.text
       case 'quote':
