@@ -445,8 +445,8 @@ a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by s
   the text size setting, and the loading boxes use the same sum as a card. The count and the rank mix the group's colour into the text
   colour, with less of it when it would not reach 4.5:1 (`group-card-ink.ts`). Banners are asked for once the page comes into view
   (`page-shown.ts`), and one that fails to load gives way to the bury wall. A group with no banner or icon gets the bury wall and bury mark of its name.
-- `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 52px: the four words, 44px kept free for
-  the search button (`data-search-place`), and the viewer's picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
+- `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 52px: the four words, the 44px
+  search button, and the viewer's picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
   loading (empty for up to 400ms, then a grey circle, so a quick answer never flashes one), and holds a log in button when nobody is signed in: it
   opens the same page, which then has sign up, log in, search and settings. The cell is `PhoneYou`
   (`src/shared-components/PhoneYou.tsx`), one part for every phone header that shows it: home, boards, the archive, threads
@@ -454,6 +454,9 @@ a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by s
   people), where it takes the place of the menu button. It is always 56px square in the top right corner (over the home header's 52px it hangs 4px out, so the picture is where every other page has it), and its picture is
   drawn in the first frame (`ready` on `Face`), so it neither moves nor blinks from page to page. Group chat, dms, profiles and
   settings keep their own buttons there.
+- The round search button left of the picture (`phone-search.tsx`) turns the header into a field, as on a phone board, and
+  puts the results over the pages, which stay where they were. The words, the last answer and the scroll place are kept
+  while you open a result and come back; the arrow, escape and phone back close it and forget them. See `site-search.md`.
 - `railAt` in `front-page.ts` places the blue block under the words from the scroll position, so it follows the finger. It
   rests under a word and is longer between two.
 - The words sit together at the left, on the edge of the page under them. Their size and the gap between them come from the

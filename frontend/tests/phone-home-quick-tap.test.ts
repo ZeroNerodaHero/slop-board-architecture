@@ -15,7 +15,9 @@ const PROBES: Record<string, string> = {
   '/phone-boards.tsx': link('PhoneBoards', 'board', '/board/random'),
   '/phone-bulletin.tsx': link('PhoneBulletin', 'story', '/board/random/first'),
   '/phone-groups.tsx': `${link('PhoneGroups', 'group', '/groups/cats')}; export const usePhoneGroups = () => ({})`,
-  '/phone-profile-tab.tsx': `import { createElement } from 'react'; import { Link } from 'react-router-dom'; export const PhoneProfileTab = ({ near }) => createElement(Link, { id: 'mine', to: '/board/random', 'data-near': String(near) })`
+  '/phone-profile-tab.tsx': `import { createElement } from 'react'; import { Link } from 'react-router-dom'; export const PhoneProfileTab = ({ near }) => createElement(Link, { id: 'mine', to: '/board/random', 'data-near': String(near) })`,
+  '/PhoneSearch.tsx': 'export const PhoneSearchButton = () => null',
+  '/phone-search.tsx': "const none = () => null; export const HOME_SEARCH_OPENER = 'home-search-open'; export const PhoneHomeFound = none; export const PhoneHomeSearch = none; export const useHomeSearch = () => ({ on: false, open: none })"
 }
 
 registerHooks({
