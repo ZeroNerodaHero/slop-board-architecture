@@ -157,7 +157,7 @@ const STEPS = [
     await press(page, PREVIEW);
     await press(page, TILE);
     expect(await page.locator(FORM).isVisible(), 'closing the player closed the form');
-    await page.click(`${TILE} button[aria-label="play video"]`, { position: { x: 20, y: 50 } });
+    await page.click(`${TILE} button[aria-label="play video"]`, { position: { x: 50, y: 50 } });
     await plays(page, 'blob:');
     await shot(page, `${engine}-1280-player`);
     await page.keyboard.press('Escape');
@@ -177,7 +177,7 @@ const STEPS = [
     await shot(page, `${engine}-390-tiles`);
     await press(page, TILE);
     expect(await page.locator(FORM).isVisible(), 'closing the player closed the form');
-    await page.click(`${TILE} button[aria-label="play video"]`, { position: { x: 20, y: 50 } });
+    await page.click(`${TILE} button[aria-label="play video"]`, { position: { x: 50, y: 50 } });
     await plays(page, 'blob:');
     await shot(page, `${engine}-390-player`);
     await page.goBack();
@@ -246,7 +246,7 @@ const STEPS = [
   ['it stops when the form goes or the draft changes', async (browser) => {
     const { context, page } = await open(browser, '/board/random');
     await pickThread(page);
-    await page.click(`${TILE} button[aria-label="play video"]`, { position: { x: 20, y: 50 } });
+    await page.click(`${TILE} button[aria-label="play video"]`, { position: { x: 50, y: 50 } });
     await plays(page, 'blob:');
     await page.evaluate(() => {
       history.pushState(null, '', '/');
@@ -259,7 +259,7 @@ const STEPS = [
     await page.click('#board-new-thread');
     await page.click('#thread-blank');
     await page.setInputFiles('#thread-video-file', CLIP);
-    await page.click(`${TILE} button[aria-label="play video"]`, { position: { x: 20, y: 50 } });
+    await page.click(`${TILE} button[aria-label="play video"]`, { position: { x: 50, y: 50 } });
     await plays(page, 'blob:');
     await page.evaluate(() => document.querySelector('#thread-tab-drafts').click());
     await page.evaluate(() => document.querySelector('#thread-blank').click());

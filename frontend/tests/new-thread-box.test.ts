@@ -13,6 +13,7 @@ const compose = read('app/board/compose.tsx')
 const preview = read('app/board/thread-preview.tsx')
 const notices = read('app/board/new-thread.ts')
 const page = read('app/board/stage.tsx')
+const menu = read('app/board/media-menu.tsx')
 const dialog = compose.slice(compose.indexOf('export function NewThreadDialog'), compose.indexOf('export function ReplyComposer'))
 
 test('the footer reserves the human check and the notice from the first frame', () => {
@@ -44,7 +45,7 @@ test('a vpn refusal shows in the footer instead of the popup', () => {
 test('voice is cancelled, never sent through stopThen', () => {
   assert.match(compose, /recorder\.cancel\(\)/)
   assert.doesNotMatch(compose, /stopThen\(/)
-  assert.match(dialog, /disabled=\{recorder\.phase === 'asking'\}/)
+  assert.match(dialog, /const clipTaken = !!doc \|\| recorder\.phase !== 'idle'/)
   assert.match(dialog, /if \(noSubject \|\| !hasLead \|\| taking\) \{/)
   assert.match(dialog, /const voiceOn = recorder\.phase === 'recording' \|\| recorder\.phase === 'stopped'/)
 })
@@ -68,15 +69,28 @@ test('the page hands the box its title and post limit', () => {
 
 test('new thread copy is lowercase and short', () => {
   const words = [
-    'new thread', 'subject', 'post', 'media', 'drop or paste anywhere', 'add media', 'add more', 'image', 'video', 'file', 'voice',
-    'up to ', ' images', 'one file or voice clip', 'stop recording', 'clear media', 'back', 'play', 'pause', 'remove', 'post as', 'anon', 'preview',
+    'new thread', 'subject', 'post', 'media', 'add media', 'image', 'video', 'file', 'voice',
+    'one file or voice clip', 'stop recording', 'clear media', 'play', 'pause', 'remove', 'post as', 'anon', 'preview',
     'anonymous', 'just now', 'post goes here', 'subject needed', 'image or video needed', 'stop recording first', 'cancel', 'start thread', 'drop to attach'
   ]
   for (const w of words) {
-    assert.ok(compose.includes(w) || preview.includes(w) || notices.includes(w), w)
+    assert.ok(compose.includes(w) || menu.includes(w) || preview.includes(w) || notices.includes(w), w)
     assert.equal(w, w.toLowerCase())
     assert.ok(w.split(' ').length <= 8, w)
   }
+})
+
+test('the media box is one + with a menu and never says more than it needs', () => {
+  for (const gone of ['drop or paste anywhere', 'add more', 'up to ${', '1 file or clip']) assert.ok(!dialog.includes(gone), gone)
+  assert.match(compose, /const MEDIA_AREA = 'relative flex h-\[108px\] shrink-0/)
+  assert.match(menu, /useStackedWindow\(pop, 'media-menu', shown\)/)
+  assert.doesNotMatch(menu, /z-\[|z-\d|zIndex|shadow-/)
+  assert.match(menu, /aria-disabled=\{row\.off \|\| undefined\}/)
+  assert.match(menu, /max-md:h-11/)
+  assert.deepEqual([...dialog.matchAll(/label: '(\w+)', icon/g)].map((hit) => hit[1]), ['image', 'video', 'file', 'voice'])
+  const box = dialog.slice(dialog.indexOf('id="thread-tray"'))
+  assert.ok(box.indexOf('<MediaMenu') < box.indexOf('{...strip.list}'), 'the + stays left of the tiles')
+  assert.match(box, /\{!full && <MediaMenu /)
 })
 
 test('a pdf or txt dragged over the box is taken by the box, not the board behind it', () => {

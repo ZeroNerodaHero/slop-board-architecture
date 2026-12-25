@@ -9,6 +9,7 @@ export const STACK_IDS = [
   'ring',
   'perf',
   'attach',
+  'media-menu',
   'shield-unlock',
   'shield-toast',
   'about-block',

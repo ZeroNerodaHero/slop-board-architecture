@@ -36,6 +36,14 @@ export function movedIn<T extends StripItem>(items: readonly T[], key: string, t
   return leadFirst(rest);
 }
 
+export function arranged<T extends StripItem>(items: readonly T[], key: string, to: number): T[] {
+  const item = items.find((one) => one.key === key);
+  if (!item) return leadFirst(items);
+  const rest = items.filter((one) => one !== item);
+  rest.splice(Math.max(0, Math.min(rest.length, to)), 0, item);
+  return leadFirst(rest);
+}
+
 export function removedFrom<T extends StripItem>(items: readonly T[], key: string): T[] {
   return leadFirst(items.filter((one) => one.key !== key));
 }
