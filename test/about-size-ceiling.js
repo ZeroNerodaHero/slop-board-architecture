@@ -370,6 +370,7 @@ const HEAVY = {
   'words with full-width spaces': [fill('music\u3000and\u3000art\u3000', 4900), 60, 2500],
   'hebrew and latin words with commas': [fill('שלום, hello, עולם, world, '), 60, 2500],
   'arabic and latin letters with commas': [fill('ب, a, '), 60, 2500],
+  'one glued list with spaces': [fill(`${fill('tree=עץ,', 500)} `), 1, 1000],
   'hebrew hyphens in chinese text': [fill('字־', 4900), 60, 2500],
   'thai and hebrew letters': [fill('กא '), 60, 2500],
   'tibetan dots': [fill('\u0f0b'), 40, 2500]
