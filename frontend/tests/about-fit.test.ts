@@ -683,6 +683,47 @@ test('on a page with room for some of the rows the texts need they get those', (
   assert.deepEqual(regridded(saved, 16, 8).slice(1).map((b) => [b.row, b.h]), [[61, 4], [61, 4], [61, 4], [65, 16]]);
 });
 
+const SHOP = 'my cat and the garden and the little shop by the river where I sell bread every friday until ten, and';
+const longPage = (large: string, plain: string, high = 10) => {
+  let row = 1;
+  return Array.from({ length: 12 }, (_, i) => {
+    const h = i === 5 ? 4 : high;
+    row += h;
+    return rowOf([5, 5, 6]).map((b, j) => ({ ...b, id: `l${i}x${j}`, row: row - h, h, pad: 12, md: i !== 5 ? large : j === 1 ? plain : 'A few words.' }));
+  }).flat();
+};
+
+test('on a page too long for every window the narrowest windows go without rows first, so each text keeps the rows a wider one needs', () => {
+  const small = regridded(longPage(`{2xl|${SHOP}}`, BREAD.slice(0, 112).trim()), 16, 8);
+  assert.deepEqual([...new Set(small.filter((b) => b.w === 2 && b.row < 70 && b.id !== 'l5x1').map((b) => b.h))], [7]);
+  assert.ok(small.every((b) => b.row + b.h - 1 <= 80));
+});
+
+test('rows that are left on a long page are handed out evenly', () => {
+  const small = regridded(longPage(`{2xl|${BREAD.slice(0, 92).trim()}}`, BREAD.slice(0, 112).trim(), 11), 16, 8);
+  assert.deepEqual([...new Set(small.filter((b) => b.w === 2 && b.row < 70 && b.id !== 'l5x1').map((b) => b.h))], [7]);
+});
+
+test('a text far too long for its place at the end of the page takes no rows from the texts above', () => {
+  const page = (end: number) => {
+    const top = rowOf([5, 5, 6]).map((b) => ({ ...b, h: 10, pad: 12, md: saying(250) }));
+    const last = { ...block('end', 1, 157, 16, 4), pad: 12, md: BREAD.repeat(20).slice(0, end) };
+    return regridded([...top, { ...block('line', 1, 11, 16, 2), pad: 12, md: 'A few words.' }, last], 16, 8);
+  };
+  assert.deepEqual(page(2000).map((b) => b.h), page(60).map((b) => b.h));
+});
+
+test('on a long page of the large grid each row still gets the row its words need beside the wider gaps of the normal grid', () => {
+  const large = Array.from({ length: 20 }, (_, i) => rowOf([10, 10, 12]).map((b, j) => ({ ...b, id: `l${i}x${j}`, row: 1 + i * 14, h: 14, pad: 12, md: saying(160) }))).flat();
+  assert.deepEqual(regridded(large, 32, 16).slice(0, -3).map((b) => b.h), large.slice(3).map(() => 8));
+});
+
+test('a list whole only at the smallest text size gets the rows it needs there', () => {
+  const list = Array.from({ length: 14 }, (_, i) => `- ${BREAD.split(' ').slice((i * 3) % 18, ((i * 3) % 18) + 4 + (i % 3)).join(' ')}`).join('\n');
+  const row = rowOf([3, 3, 3, 7]).map((b, i) => ({ ...b, h: 3, pad: 12, md: i === 0 ? list : 'A few words.' }));
+  assert.equal(regridded([...row, block('under', 1, 6, 16, 2)], 16, 8)[0]!.h, 3);
+});
+
 const BAKED = ['bread on friday', 'soup in winter', 'lemon cake', 'rye loaves', 'plum jam', 'honey', 'oat cookies', 'butter buns', 'apple pie', 'cold milk', 'warm tea', 'pumpkin pie'];
 
 for (const [name, between] of [['line', '\u2028'], ['paragraph', '\u2029']] as const) {
