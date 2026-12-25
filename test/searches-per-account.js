@@ -169,7 +169,7 @@ const logIn = async (page, name) => {
   await wait(700);
 };
 const type = async (page, box) => {
-  if (!(await shown(page, box.field))) await box.reach(page);
+  if (!(await shown(page, box.field))) await (box.reach ? box.reach(page) : page.locator(box.field).last().waitFor());
   await page.locator(box.field).last().fill(WORD);
   await wait(400);
   expect((await typed(page)).length > 0, 'the word was not typed');
