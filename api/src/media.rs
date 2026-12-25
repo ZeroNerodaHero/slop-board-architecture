@@ -257,16 +257,36 @@ pub(crate) async fn access(db: &PgPool, kind: Kind, id: Uuid, viewer: Option<Uui
     Ok(Some(if viewer.is_some() { Access::Refused } else { Access::LogIn }))
 }
 
-pub(crate) async fn line_deleted(tx: &mut sqlx::PgConnection, group: &str, room: &str, media: &[(Kind, &str)]) -> Result<(), sqlx::Error> {
+fn set_aside_sql(kind: Kind) -> String {
+    let live = "c.server = $2 AND c.kind = 'text'";
+    let since = "x.created_at - interval '1 minute'";
+    let on_a_kept_card = match kind {
+        Kind::Image => format!(
+            "AND NOT EXISTS (SELECT 1 FROM channels c JOIN chat_embeds e ON e.channel = c.server || '/' || c.name
+                             WHERE {live} AND (e.channel, e.line_id) <> ($4, $5) AND e.created_at >= {since} AND e.embed->'image'->>'id' = x.id::text)"
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "UPDATE {} x SET posted_channel = $3 WHERE x.id = $1 AND x.posted_kind = 'group' AND x.posted_group = $2
+         AND NOT EXISTS (SELECT 1 FROM channels c JOIN chat_lines l ON l.channel = c.server || '/' || c.name
+                         WHERE {live} AND (l.channel, l.id) <> ($4, $5) AND l.at >= {since}
+                           AND strpos(concat_ws(',', l.image, l.video, l.audio), x.id::text) > 0)
+         {on_a_kept_card}",
+        kind.table()
+    )
+}
+
+pub(crate) async fn line_deleted(tx: &mut sqlx::PgConnection, group: &str, room: &str, line: &str, media: &[(Kind, &str)]) -> Result<(), sqlx::Error> {
     let gone = crate::set_aside::aside(room, Uuid::from_u128(rand::random()));
+    let card: Option<String> = sqlx::query_scalar("SELECT embed->'image'->>'id' FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(room).bind(line).fetch_optional(&mut *tx).await?.flatten();
+    let named = media.iter().copied().chain(card.as_deref().map(|id| (Kind::Image, id)));
+    let mut media: Vec<(Kind, Uuid)> = named.filter_map(|(kind, id)| Some((kind, Uuid::parse_str(id).ok()?))).collect();
+    media.sort_by_key(|(kind, id)| (kind.table(), *id));
+    media.dedup();
     for (kind, id) in media {
-        let Ok(id) = Uuid::parse_str(id) else { continue };
-        sqlx::query(&format!("UPDATE {} SET posted_channel = $3 WHERE id = $1 AND posted_kind = 'group' AND posted_group = $2", kind.table()))
-            .bind(id)
-            .bind(group)
-            .bind(&gone)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(&format!("SELECT 1 FROM {} WHERE id = $1 FOR NO KEY UPDATE", kind.table())).bind(id).execute(&mut *tx).await?;
+        sqlx::query(&set_aside_sql(kind)).bind(id).bind(group).bind(&gone).bind(room).bind(line).execute(&mut *tx).await?;
     }
     Ok(())
 }
@@ -604,6 +624,36 @@ mod tests {
             id
         }
 
+        async fn line(&self, channel: &str, line: &str, kind: Kind, id: Uuid) {
+            let id = id.to_string();
+            let (video, audio) = (format!("{id},{}", Uuid::nil()), format!("{id},1000"));
+            let (image, video, audio) = match kind {
+                Kind::Image => (Some(id.as_str()), None, None),
+                Kind::Video => (None, Some(video.as_str()), None),
+                _ => (None, None, Some(audio.as_str())),
+            };
+            crate::history::store(&self.db, &format!("{}/{channel}", self.group), line, ("x", None), "hi", image, (video, audio), false, &[], None, &[]).await.unwrap();
+        }
+
+        async fn card(&self, channel: &str, line: &str, picture: Uuid) {
+            sqlx::query("INSERT INTO chat_embeds (channel, line_id, embed) VALUES ($1, $2, $3)")
+                .bind(format!("{}/{channel}", self.group))
+                .bind(line)
+                .bind(serde_json::json!({ "url": "https://example.com", "image": { "id": picture.to_string(), "width": 1, "height": 1 } }))
+                .execute(&self.db)
+                .await
+                .unwrap();
+        }
+
+        async fn delete(&self, channel: &str, line: &str, media: &[(Kind, &str)]) {
+            let room = format!("{}/{channel}", self.group);
+            let mut tx = self.db.begin().await.unwrap();
+            line_deleted(&mut tx, &self.group, &room, line, media).await.unwrap();
+            sqlx::query("DELETE FROM chat_lines WHERE channel = $1 AND id = $2").bind(&room).bind(line).execute(&mut *tx).await.unwrap();
+            sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(&room).bind(line).execute(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+
         async fn see(&self, kind: Kind, id: Uuid, who: &str) -> Access {
             access(&self.db, kind, id, self.people.get(who).copied(), who == "admin").await.unwrap().expect("a row")
         }
@@ -715,7 +765,7 @@ mod tests {
 
             let deleted = t.posted(kind, "shots").await;
             let mut tx = t.db.begin().await.unwrap();
-            line_deleted(&mut tx, &t.group, &room("shots"), &[(kind, &deleted.to_string())]).await.unwrap();
+            line_deleted(&mut tx, &t.group, &room("shots"), "1-0", &[(kind, &deleted.to_string())]).await.unwrap();
             tx.commit().await.unwrap();
             t.check("its line is deleted", kind, deleted, to_members()).await;
             t.check("another line is not", kind, id, to_everyone()).await;
@@ -726,6 +776,82 @@ mod tests {
             t.run("DELETE FROM channels WHERE server = $1 AND name = 'shots'").await;
             t.check("the channel is deleted", kind, id, to_members()).await;
         }
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn deleting_a_line_closes_its_link_card_picture() {
+        let t = town("dlc").await;
+        t.card("clips", "1-0", t.posted(Kind::Image, "clips").await).await;
+        let card = t.posted(Kind::Image, "clips").await;
+        t.card("clips", "2-0", card).await;
+        t.check("a link card", Kind::Image, card, to_everyone()).await;
+        t.delete("clips", "2-0", &[]).await;
+        t.check("the line of the link card is deleted", Kind::Image, card, to_members()).await;
+
+        let shared = t.posted(Kind::Image, "clips").await;
+        t.card("clips", "3-0", shared).await;
+        t.card("general", "4-0", shared).await;
+        t.delete("clips", "3-0", &[]).await;
+        t.check("another link card names it", Kind::Image, shared, to_everyone()).await;
+        t.delete("general", "4-0", &[]).await;
+        t.check("no link card names it", Kind::Image, shared, to_members()).await;
+
+        let hidden = t.posted(Kind::Image, "clips").await;
+        t.card("clips", "5-0", hidden).await;
+        t.card(&crate::set_aside::aside("clips", Uuid::from_u128(1)), "6-0", hidden).await;
+        t.delete("clips", "5-0", &[]).await;
+        t.check("only a link card set aside names it", Kind::Image, hidden, to_members()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn deleting_one_of_two_lines_leaves_what_they_share_open() {
+        let t = town("two").await;
+        let now = chrono::Utc::now().timestamp_millis();
+        for (i, kind) in KINDS.into_iter().enumerate() {
+            let id = t.posted(kind, "clips").await;
+            let line = |n: usize| format!("{now}-{}", i * 10 + n);
+            t.line("clips", &line(0), kind, id).await;
+            t.line("clips", &line(1), kind, id).await;
+            t.line(&crate::set_aside::aside("clips", Uuid::from_u128(1)), &line(2), kind, id).await;
+            t.delete("clips", &line(0), &[(kind, &id.to_string())]).await;
+            t.check("the other line names it", kind, id, to_everyone()).await;
+            t.delete("clips", &line(1), &[(kind, &id.to_string())]).await;
+            t.check("only a line set aside names it", kind, id, to_members()).await;
+        }
+        let both = t.posted(Kind::Image, "clips").await;
+        let (line, card) = (format!("{now}-90"), format!("{now}-91"));
+        t.line("clips", &line, Kind::Image, both).await;
+        t.card("clips", &card, both).await;
+        t.delete("clips", &card, &[]).await;
+        t.check("a line names what a deleted link card did", Kind::Image, both, to_everyone()).await;
+        t.card("clips", &card, both).await;
+        t.delete("clips", &line, &[(Kind::Image, &both.to_string())]).await;
+        t.check("a link card names what a deleted line did", Kind::Image, both, to_everyone()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn deleting_both_lines_at_once_closes_what_they_share() {
+        let t = town("bth").await;
+        let shared = t.posted(Kind::Image, "clips").await;
+        t.card("clips", "1-0", shared).await;
+        t.card("clips", "2-0", shared).await;
+        let room = format!("{}/clips", t.group);
+        let mut first = t.db.begin().await.unwrap();
+        line_deleted(&mut first, &t.group, &room, "1-0", &[]).await.unwrap();
+        let second = t.delete("clips", "2-0", &[]);
+        let finish = async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = '1-0'").bind(&room).execute(&mut *first).await.unwrap();
+            first.commit().await.unwrap();
+        };
+        tokio::join!(second, finish);
+        t.check("both are deleted", Kind::Image, shared, to_members()).await;
         t.done().await;
     }
 
