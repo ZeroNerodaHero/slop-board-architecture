@@ -464,6 +464,24 @@ opens in a new tab through `ExternalLink`, which while the links setting asks fo
 says which site you are leaving for. The chat's lines and a direct message's are drawn
 through this.
 
+## `frontend/src/shared-components/text-bound.ts`
+
+`export function textBound`: What a text needs so that drawing it cannot freeze the reader, or null for the texts people
+write, which are drawn as ever. `PostText` (`quotes.tsx`) and `LinkedText` each ask it once, so it covers
+board posts, direct messages and group channels. Three things:
+
+- A text that costs a lot is laid out only when it comes near the screen
+  (`content-visibility: auto`), its height a guess in lines until then. The cost (`runCost`) is the square of
+  the letters in each unbroken run, plus a fixed cost for each letter outside latin, greek and
+  cyrillic, plus one for each line. Runs up to 40 letters cost nothing, nor do runs up to 400 in thai, lao,
+  khmer or burmese, which have no spaces between words. An address of 700 letters stays under it.
+- A text that switches direction at every letter is drawn in the order it was typed, without its
+  direction marks (`loadOf` in `about/directions.ts`, docs/about.md).
+- 30 burmese letters stacked on one another (no word stacks more than a few) are followed by a zero width space.
+  Chromium takes 300 ms to lay out 2 000 of them without a place to break, 2 ms with.
+
+No text is cut into pieces here: a post has 2 000 letters at most, under the `RUN_MAX` of the about pages.
+
 ## `frontend/src/shared-components/MakeGroupDialog.tsx`
 
 `export function MakeGroupDialog`: The dialog that makes a group (docs/groups.md): the name, the word on the badge, a colour,

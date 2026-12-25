@@ -8,6 +8,7 @@ import { clock, stamp } from '@/shared-components/ChatLine'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { ExternalLink } from '@/shared-components/ExternalLink'
 import { Face } from '@/shared-components/Face'
+import { textBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
@@ -49,20 +50,28 @@ export function PostText({
 }) {
   const [hover, setHover] = useState<{ id: number; top: number; left: number } | null>(null)
   const [sheet, setSheet] = useState<number | null>(null)
-  const paras = useMemo(() => parsePost(text, location.origin), [text])
+  const bound = useMemo(() => textBound(text), [text])
+  const paras = useMemo(() => parsePost(bound?.text ?? text, location.origin), [bound, text])
   const quote = (id: number, key: string) => <QuoteLink key={key} id={id} known={known} onJump={onJump} setHover={setHover} setSheet={setSheet} />
   const link = (href: string, label: string, key: string, host: string | null) => <PostLink key={key} href={href} label={label} host={host} />
+  const words = paras.map((para, i) => (
+    <p key={i} className="whitespace-pre-wrap">
+      {para.map((line, j) => (
+        <span key={j} className={cn('block', lineClass(line))}>
+          {renderInline(line.parts, { link, quote })}
+        </span>
+      ))}
+    </p>
+  ))
   return (
     <>
-      {paras.map((para, i) => (
-        <p key={i} className="whitespace-pre-wrap">
-          {para.map((line, j) => (
-            <span key={j} className={cn('block', lineClass(line))}>
-              {renderInline(line.parts, { link, quote })}
-            </span>
-          ))}
-        </p>
-      ))}
+      {bound ? (
+        <div className={cn('flex flex-col gap-[0.5lh]', bound.className)} style={bound.style}>
+          {words}
+        </div>
+      ) : (
+        words
+      )}
       {hover &&
         createPortal(
           <div
