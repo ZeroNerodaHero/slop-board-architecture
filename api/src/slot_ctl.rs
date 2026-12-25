@@ -2253,7 +2253,7 @@ mod tests {
         let root = sleepy_root("missed", "0");
         let base = listen(runner_router("runner-token-0123456789abcdef0123".into(), root.clone())).await;
         for (said, want) in [("the main deploy is done but cache admin did not deploy", "the main deploy is done but cache admin did not deploy"), ("ssh: password=hunter2", "runner refused")] {
-            std::fs::write(root.join("scripts").join("slot-apply.sh"), format!("#!/bin/sh\necho 'building' >&2\necho '{said}' >&2\nexit 1\n")).unwrap();
+            script_run::write_script(&root.join("scripts").join("slot-apply.sh"), &format!("#!/bin/sh\necho 'building' >&2\necho '{said}' >&2\nexit 1\n"));
             let (status, body) = post_json(&base, "/", Some("runner-token-0123456789abcdef0123"), json!({ "op": "promote", "slot": "main", "version": "v902", "services": ["cache"] })).await;
             assert_eq!((status, body["error"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some(want)));
         }
@@ -2591,9 +2591,7 @@ mod tests {
         let root = test_dir(name);
         std::fs::create_dir_all(root.join("scripts")).unwrap();
         let script = root.join("scripts").join("slot-apply.sh");
-        std::fs::write(&script, format!("#!/bin/sh\necho \"$1 $2 $3\" >> \"$(dirname \"$0\")/../ran\"\nsleep {secs}\n")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script_run::write_script(&script, &format!("#!/bin/sh\necho \"$1 $2 $3\" >> \"$(dirname \"$0\")/../ran\"\nsleep {secs}\n"));
         root
     }
 
@@ -2630,7 +2628,7 @@ mod tests {
     async fn a_hung_script_is_stopped_with_its_children_and_the_next_plan_runs() {
         let root = sleepy_root("hung", "0");
         let hung = "#!/bin/bash\necho \"$1 $2 $3\" >> ran\n[ \"$3\" = v12 ] || exit 0\necho $$ >> pids\nbash -c 'set -m; sleep 25 & echo $! >> pids; echo $$ >> pids; wait'\necho \"$3 went on\" >> ran\n";
-        std::fs::write(root.join("scripts").join("slot-apply.sh"), hung).unwrap();
+        script_run::write_script(&root.join("scripts").join("slot-apply.sh"), hung);
         let base = listen(runner_router_within("runner-token-0123456789abcdef0123".into(), root.clone(), Duration::from_secs(3))).await;
         let send = |version: &'static str| {
             let base = base.clone();
@@ -3555,9 +3553,7 @@ mod tests {
         let root = test_dir("live-runner");
         std::fs::create_dir_all(root.join("scripts")).unwrap();
         let script = root.join("scripts").join("slot-apply.sh");
-        std::fs::write(&script, "#!/bin/sh\necho \"$1 $2 $3 from=$SLOT_FROM rollback=$SLOT_ROLLBACK by=$SLOP_DEPLOYER\" >> \"$(dirname \"$0\")/../ran\"\n[ -e \"$(dirname \"$0\")/../locked\" ] && exit 75\nexit 0\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script_run::write_script(&script, "#!/bin/sh\necho \"$1 $2 $3 from=$SLOT_FROM rollback=$SLOT_ROLLBACK by=$SLOP_DEPLOYER\" >> \"$(dirname \"$0\")/../ran\"\n[ -e \"$(dirname \"$0\")/../locked\" ] && exit 75\nexit 0\n");
         let base = listen(runner_router("runner-token-0123456789abcdef0123".into(), root.clone())).await;
         let send = |body: Value| {
             let base = base.clone();
@@ -3584,10 +3580,8 @@ mod tests {
     }
 
     fn tag_with_script(work: &std::path::Path, tag: &str) {
-        use std::os::unix::fs::PermissionsExt;
         let script = work.join("scripts").join("slot-apply.sh");
-        std::fs::write(&script, format!("#!/bin/sh\necho \"{tag} $3 lock=$DEPLOY_LOCK_HELD\" >> \"$(dirname \"$0\")/../ran\"\n")).unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script_run::write_script(&script, &format!("#!/bin/sh\necho \"{tag} $3 lock=$DEPLOY_LOCK_HELD\" >> \"$(dirname \"$0\")/../ran\"\n"));
         git(work, &["add", "-A"]);
         git(work, &["commit", "-q", "-m", tag]);
         git(work, &["tag", tag]);

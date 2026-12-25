@@ -426,9 +426,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("stats-follow-{name}-{}", crate::github_gate::random_hex()));
         std::fs::create_dir_all(root.join("scripts")).unwrap();
         let script = root.join("scripts").join("stats-follow.sh");
-        std::fs::write(&script, format!("#!/bin/sh\necho \"$1 $2 $3 $DEPLOY_LOCK_HELD\" >> \"$(dirname \"$0\")/../ran\"\n[ \"$1\" = swap ] && exit {swap_exit}\nexit 0\n")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script_run::write_script(&script, &format!("#!/bin/sh\necho \"$1 $2 $3 $DEPLOY_LOCK_HELD\" >> \"$(dirname \"$0\")/../ran\"\n[ \"$1\" = swap ] && exit {swap_exit}\nexit 0\n"));
         root
     }
 
@@ -453,7 +451,7 @@ mod tests {
 
     fn hung_root(name: &str, script: &str) -> PathBuf {
         let root = fake_root(name, 0);
-        std::fs::write(root.join("scripts").join("stats-follow.sh"), format!("#!/bin/bash\necho \"$1 $2 $3\" >> ran\n{script}\n")).unwrap();
+        script_run::write_script(&root.join("scripts").join("stats-follow.sh"), &format!("#!/bin/bash\necho \"$1 $2 $3\" >> ran\n{script}\n"));
         root
     }
 
@@ -600,7 +598,7 @@ mod tests {
         assert!(!root.join("ran").exists(), "nothing ran while the lock was held");
         drop(held);
         let slow = fake_root("slow", 0);
-        std::fs::write(slow.join("scripts").join("stats-follow.sh"), "#!/bin/sh\necho \"$1\" >> \"$(dirname \"$0\")/../ran\"\nsleep 1\n").unwrap();
+        script_run::write_script(&slow.join("scripts").join("stats-follow.sh"), "#!/bin/sh\necho \"$1\" >> \"$(dirname \"$0\")/../ran\"\nsleep 1\n");
         let base = runner_at(&slow, &monitor_health(Arc::new(Mutex::new("v901"))).await).await;
         assert_eq!(ask_runner(&base).await.0, 202);
         tokio::time::sleep(Duration::from_millis(200)).await;

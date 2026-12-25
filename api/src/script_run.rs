@@ -151,6 +151,12 @@ pub(crate) fn run(cmd: &mut Command, limit: Duration, grace: Duration) -> std::i
 }
 
 #[cfg(test)]
+pub(crate) fn write_script(path: &std::path::Path, body: &str) {
+    let wrote = Command::new("sh").args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"]).arg(path).arg(body).status().unwrap();
+    assert!(wrote.success(), "{} was not written", path.display());
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
