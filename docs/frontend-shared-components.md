@@ -870,13 +870,22 @@ words are typed back. The words are new on every open and cannot be copied or pa
 the yes takes reading them. Mounted = asked, portalled onto the page like ConfirmDialog: a
 modal inside a modal closes the outer one with it.
 
+## `frontend/src/shared-components/PhoneTabs.tsx`
+
+The tabs of settings and of a group's manage dialog on a phone, one look for both; nothing in it scrolls sideways.
+`PhoneHead` is the 52px header: the title on the list, or back, the open tab's name and the x, which stays in one place.
+`PhoneTabList` is the page of rows, `PhoneRail` the column of icons beside an open tab, and `PhoneTabSheet` the sheet of
+all tabs the name opens (tiles, or `rows` when there are many). `danger` adds delete group to each. The phone's back
+closes the sheet, then goes from a tab to the list, then closes the dialog; a tab opened straight from elsewhere
+(edit profile, the gear on notifications) closes with one back.
+
 ## `frontend/src/shared-components/UserModal.tsx`
 
 `export function UserModal`: The user modal: who you are and how this browser shows things, the way discord does its
 settings. A rail of tabs down the left (the account: profile, groups, security,
 notifications; this browser: appearance, chat, voice, sidebar, advanced; a phone has no advanced,
-`tabsFor`), the open one's pane on the right. Under 640px the tabs are a grid of four across beside the x, each an
-icon over its name, so all of them show at once and nothing scrolls sideways. Mounted by the Shell; it renders nothing until `openUserModal`, and the page
+`tabsFor`), the open one's pane on the right. A phone (under 768px) opens on a list of the tabs, and a tab picked
+there leaves its icons as a 52px rail beside the pane (`PhoneTabs.tsx`). Mounted by the Shell; it renders nothing until `openUserModal`, and the page
 behind follows every change at once, so the layout and theme cards are their own preview.
 A native <dialog>: the browser keeps focus in it, closes it on escape and hands focus back
 to what opened it; a click on the backdrop closes it too.

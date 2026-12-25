@@ -17,6 +17,7 @@ export function tabsFor(mobile: boolean): readonly UserTab[] {
 }
 
 export const userModalOpenAtom = atom(false);
+export const userPlaceAtom = atom<'list' | 'tab' | 'direct'>('list');
 export const userModalOverAtom = atom<string | null>(null);
 
 const storedUserTabAtom = storedAtom<unknown>('settings.userTab.v1', DEFAULT_TAB);
@@ -28,6 +29,7 @@ export const userTabAtom = atom((get) => {
 
 export function openUserModal(tab?: UserTab) {
   if (tab) store.set(storedUserTabAtom, tab);
+  store.set(userPlaceAtom, tab ? 'direct' : 'list');
   store.set(userModalOpenAtom, true);
 }
 
@@ -48,4 +50,9 @@ export function leaveUserModal() {
 
 export function pickTab(tab: UserTab) {
   store.set(storedUserTabAtom, tab);
+  if (store.get(userPlaceAtom) === 'list') store.set(userPlaceAtom, 'tab');
+}
+
+export function openTabList() {
+  store.set(userPlaceAtom, 'list');
 }

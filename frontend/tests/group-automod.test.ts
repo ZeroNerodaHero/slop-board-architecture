@@ -12,7 +12,7 @@ test('the filter is a mod tab for anyone who kicks or bans', () => {
   assert.match(room, /type ManageTab = [^;]*'automod'/);
   assert.match(
     room,
-    /id: 'automod',\s*label: 'filter',\s*group: 'mod',\s*icon: <RiRobot2Line aria-hidden size=\{18\} \/>,\s*shown: \(room\) => room\.perms\.kick \|\| room\.perms\.ban/
+    /id: 'automod',\s*label: 'filter',\s*group: 'mod',\s*icon: RiRobot2Line,\s*shown: \(room\) => room\.perms\.kick \|\| room\.perms\.ban/
   );
   assert.ok(room.indexOf("id: 'automod'") > room.indexOf("id: 'bans'"));
   assert.match(room, /\{tab === 'automod' && <AutomodSection server=\{server\} \/>\}/);
