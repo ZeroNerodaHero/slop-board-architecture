@@ -54,12 +54,17 @@ fresh() {
   B="$C/backups"
   DATA="$C/data"
   LAST=
+  SECOND=
   mkdir -p "$C/state" "$C/status" "$B" "$DATA/filerldb2/00"
   head -c 6000000 /dev/urandom > "$DATA/nodentity_1.dat"
   head -c 5000000 /dev/urandom > "$DATA/blog_2.dat"
   head -c 40000 /dev/urandom > "$DATA/nodentity_1.idx"
   head -c 3000 /dev/urandom > "$DATA/filerldb2/00/000001.log"
   : > "$DATA/empty"
+}
+a_new_second() {
+  while [ "$(date +%Y%m%d-%H%M%S)" = "$SECOND" ]; do "$REAL_SLEEP" 0.1; done
+  SECOND="$(date +%Y%m%d-%H%M%S)"
 }
 old_night() {
   mkdir -m 0700 "$B/$1"
@@ -69,7 +74,7 @@ old_night() {
 }
 settings() { ${VIA:-} env FAKE="$1" FAKE_DATA="$DATA" FAKE_STATE="$C/state" PATH="${TOOLS:-$D/bin:$PATH}" SLOP_BACKUP_DIR="$B" SLOP_BACKUP_STATUS_DIR="$C/status" SLOP_BACKUP_LIMIT="${LIMIT:-5m}" "${@:2}"; }
 night() {
-  [ -z "$LAST" ] || while [ "$(date +%Y%m%d-%H%M%S)" = "${LAST##*/}" ]; do "$REAL_SLEEP" 0.1; done
+  a_new_second
   CODE=0
   OUT="$(settings "$1" "$BASH" "$SCRIPT" 2>&1)" || CODE=$?
   LAST="$(readlink "$B/latest" || true)"
@@ -179,6 +184,7 @@ for how in dropped cut-in-a-file cut-at-the-end nothing full-disk; do
   is_eq "$how: the last good night is as it was" "$(sums "$good")" "$good_sums"
 done
 rm -f "$C/state/hangs"
+a_new_second
 set -m
 VIA=exec settings hang "$BASH" "$SCRIPT" > "$C/log" 2>&1 &
 pid=$!
