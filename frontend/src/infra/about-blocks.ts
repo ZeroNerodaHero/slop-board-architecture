@@ -1105,7 +1105,22 @@ function closeOpen(open: Open): string {
   return `<${open.kind}>${open.lines.map((l) => `<li>${l}</li>`).join('')}</${open.kind}>`;
 }
 
-export function markdownToHtml(md: string): string {
+function pageHead(marks: string, words: string): string {
+  const tag = marks.length <= 2 ? 'h2' : 'h3';
+  return `<${tag}>${inline(words)}</${tag}>`;
+}
+
+function boldHead(marks: string, words: string): string {
+  const inner = inline(words);
+  const plain = !inner.includes('<') && inline(`**${words}**`) === `<strong>${inner}</strong>`;
+  return `<p><strong${plain ? '' : ` data-head="${marks.length}"`}>${inner}</strong></p>`;
+}
+
+export function boldHeadsHtml(md: string): string {
+  return markdownToHtml(md, boldHead);
+}
+
+export function markdownToHtml(md: string, headHtml = pageHead): string {
   if (!md.trim()) return '';
   let out = '';
   let open: Open = null;
@@ -1129,8 +1144,7 @@ export function markdownToHtml(md: string): string {
     if (head && head[2]?.trim()) {
       out += closeOpen(open);
       open = null;
-      const tag = (head[1] ?? '').length <= 2 ? 'h2' : 'h3';
-      out += `<${tag}>${inline(head[2].trim())}</${tag}>`;
+      out += headHtml(head[1] ?? '', head[2].trim());
       continue;
     }
     const quote = /^> ?(.*)$/.exec(line);
@@ -1208,7 +1222,7 @@ export function blockWord(b: AboutBlock): string {
   return word ? `${kindWord(b.kind)} · ${word.slice(0, 40)}` : kindWord(b.kind);
 }
 
-type HNode = string | { tag: string; href: string; size: TextSize | null; kids: HNode[] };
+type HNode = string | { tag: string; href: string; size: TextSize | null; head: number; kids: HNode[] };
 type HEl = Exclude<HNode, string>;
 
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'meta', 'link', 'input', 'wbr']);
@@ -1249,7 +1263,7 @@ function decodeEntities(s: string): string {
 }
 
 function parseHtml(html: string): HNode[] {
-  const root: HEl = { tag: '#root', href: '', size: null, kids: [] };
+  const root: HEl = { tag: '#root', href: '', size: null, head: -1, kids: [] };
   const stack: HEl[] = [root];
   let skip = 0;
   const re = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>|([^<]+|<)/g;
@@ -1273,14 +1287,21 @@ function parseHtml(html: string): HNode[] {
     }
     const href = /href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[3] ?? '');
     const size = tag === 'span' ? /(?:^|\s)data-size\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>/]+))/i.exec(m[3] ?? '') : null;
-    const el: HEl = { tag, href: decodeEntities(href?.[1] ?? href?.[2] ?? href?.[3] ?? ''), size: textSize(size?.[1] ?? size?.[2] ?? size?.[3]), kids: [] };
+    const head = tag === 'strong' || tag === 'span' ? /(?:^|\s)data-head="([0-6])"/.exec(m[3] ?? '') : null;
+    const el: HEl = {
+      tag,
+      href: decodeEntities(href?.[1] ?? href?.[2] ?? href?.[3] ?? ''),
+      size: textSize(size?.[1] ?? size?.[2] ?? size?.[3]),
+      head: Number(head?.[1] ?? -1),
+      kids: []
+    };
     top.kids.push(el);
     if (!VOID_TAGS.has(tag) && !/\/\s*$/.test(m[3] ?? '')) stack.push(el);
   }
   return root.kids;
 }
 
-const MD_MARKS: Record<string, string> = { b: '**', strong: '**', i: '*', em: '*', u: '__', s: '~~', strike: '~~', del: '~~' };
+const MD_MARKS: Record<string, string> = { i: '*', em: '*', u: '__', s: '~~', strike: '~~', del: '~~' };
 
 function wrapMark(mark: string, inner: string, end = mark): string {
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner);
@@ -1288,7 +1309,29 @@ function wrapMark(mark: string, inner: string, end = mark): string {
   return `${m[1]}${mark}${m[2]}${end}${m[3]}`;
 }
 
-function inlineMd(nodes: HNode[], sized = false): string {
+type Bold = 'line' | 'mark' | 'done';
+
+const isBold = (n: HEl) => n.tag === 'b' || n.tag === 'strong';
+
+function headLevel(nodes: HNode[]): number {
+  let level = -1;
+  const allBold = (list: HNode[], bold: boolean, head: number): boolean =>
+    list.every((n) => {
+      if (typeof n !== 'string') return allBold(n.kids, bold || isBold(n), Math.max(head, n.head));
+      if (!n.replace(/\u200b/g, '').trim()) return true;
+      if (level < 0) level = head;
+      return bold;
+    });
+  return allBold(nodes, false, 0) ? Math.max(0, level) : 0;
+}
+
+function boldMd(n: HEl, sized: boolean, bold: Bold): string {
+  if (bold === 'line') return inlineMd(n.kids, sized, 'mark');
+  if (bold === 'done') return inlineMd(n.kids, sized, 'done');
+  return wrapMark('**', inlineMd(n.kids, sized, n.head < 0 ? 'mark' : 'done'));
+}
+
+function inlineMd(nodes: HNode[], sized = false, bold: Bold = 'mark'): string {
   let out = '';
   for (const n of nodes) {
     if (typeof n === 'string') {
@@ -1304,7 +1347,11 @@ function inlineMd(nodes: HNode[], sized = false): string {
       out += '\n';
       continue;
     }
-    const inner = inlineMd(n.kids, sized || (n.tag === 'span' && n.size !== null));
+    if (isBold(n)) {
+      out += boldMd(n, sized, bold);
+      continue;
+    }
+    const inner = inlineMd(n.kids, sized || (n.tag === 'span' && n.size !== null), bold);
     const mark = MD_MARKS[n.tag];
     if (mark) out += wrapMark(mark, inner);
     else if (n.tag === 'span' && n.size) out += wrapMark(`{${n.size}|`, inner, '}');
@@ -1351,8 +1398,9 @@ function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
       if (lines.length) out.push({ kind: 'quote', lines });
     } else if (n.kids.some((k) => typeof k !== 'string' && BLOCK_TAGS.has(k.tag))) mdBlocks(n.kids, out);
     else {
-      const lines = linesOf(inlineMd(n.kids));
-      if (lines.length) out.push({ kind: 'p', lines });
+      const level = headLevel(n.kids);
+      const lines = linesOf(inlineMd(n.kids, false, level ? 'line' : 'mark'));
+      if (lines.length) out.push({ kind: 'p', lines: level ? lines.map((l, i) => (i && !l.includes('**') ? `**${l}**` : `${'#'.repeat(level)} ${l}`)) : lines });
     }
   }
   flush();
@@ -1370,24 +1418,6 @@ export function htmlToMarkdown(html: string): string {
       return b.lines.join('\n');
     })
     .join('\n\n');
-}
-
-export function boldHeads(md: string): string {
-  const out: string[] = [];
-  for (const raw of md.replace(/\r\n?/g, '\n').split('\n')) {
-    const head = /^\s*#{1,6} +(.*\S)\s*$/.exec(raw);
-    if (!head) {
-      out.push(raw);
-      continue;
-    }
-    const text = (head[1] ?? '').replace(/^\*\*(.+)\*\*$/, '$1');
-    if (out.length && out[out.length - 1]?.trim()) out.push('');
-    out.push(`**${text}**`, '');
-  }
-  return out
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .replace(/^\n+|\n+$/g, '');
 }
 
 export function capLines(s: string, max: number): string {

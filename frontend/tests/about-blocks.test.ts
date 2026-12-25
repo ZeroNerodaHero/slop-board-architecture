@@ -15,7 +15,7 @@ import {
   shownBlocks,
   isVideo,
   pickCols,
-  boldHeads,
+  boldHeadsHtml,
   htmlToMarkdown,
   BLOCK_KINDS,
   GRID_PRESETS,
@@ -606,13 +606,11 @@ test('text rich text never passes raw html through', () => {
   assert.doesNotMatch(aboutSrc('HtmlView.tsx') + aboutSrc('BlockView.tsx'), /dangerouslySetInnerHTML/);
 });
 
-test('legacy text titles become a bold first line', () => {
-  assert.equal(boldHeads('### hi\na few words about you.'), '**hi**\n\na few words about you.');
-  assert.equal(boldHeads('## big\n\nbody\n### next'), '**big**\n\nbody\n\n**next**');
-  assert.equal(boldHeads('### **already**'), '**already**');
-  assert.equal(boldHeads('plain **text**'), 'plain **text**');
-  assert.equal(markdownToHtml(boldHeads('### hi\na few words about you.')), '<p><strong>hi</strong></p><p>a few words about you.</p>');
-  assert.equal(htmlToMarkdown(markdownToHtml(boldHeads('### hi\nbody'))), '**hi**\n\nbody');
+test('a heading without marks is drawn as a bold line', () => {
+  assert.equal(boldHeadsHtml('### hi\na few words about you.'), '<p><strong>hi</strong></p><p>a few words about you.</p>');
+  assert.equal(boldHeadsHtml('## big\n\nbody\n### next'), '<p><strong>big</strong></p><p>body</p><p><strong>next</strong></p>');
+  assert.equal(boldHeadsHtml('plain **text**'), markdownToHtml('plain **text**'));
+  assert.equal(htmlToMarkdown(boldHeadsHtml('### hi\nbody')), '**hi**\n\nbody');
 });
 
 test('new text blocks start empty for the placeholder', () => {
