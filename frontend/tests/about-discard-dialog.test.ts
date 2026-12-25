@@ -583,7 +583,7 @@ test('the two reads of a discard share one time limit', async (t) => {
   assert.ok(limits[1]! <= 3000 && limits[1]! > 0, `a discard on a dead connection waits ${12 + limits[1]! / 1000} s before it says so`);
 });
 
-const AGAIN = 'not published: press publish again';
+const AGAIN = 'not published: press publish';
 const publishes = () => asks.filter((ask) => ask.what === 'publish');
 const until = async (check: () => boolean, what: string) => {
   for (let i = 0; i < 400; i++) {
@@ -639,7 +639,7 @@ for (const compact of [false, true]) {
       await until(() => !desk.unsaved, 'the save landed');
       await settle();
       assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, AGAIN, 'publish'], by);
-      if (compact) assert.equal(at('about-status-notice')!.textContent, 'not publishedpress publish againok');
+      if (compact) assert.equal(at('about-status-notice')!.textContent, 'not publishedpress publishok');
       quit();
       quit = nothing;
       asks = [];

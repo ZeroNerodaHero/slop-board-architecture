@@ -558,15 +558,15 @@ const retryFails = failedPress(async ({ api, page, retry, says }) => {
   api.refuses = true;
   await retry();
   await until(async () => (await says()).startsWith('not published: '), 'the reason');
-  same([(await says()).includes('press publish again'), api.live, api.md, await page.locator('#about-done').innerText()], [false, 'start', 'start mine', 'publish'], 'the reason, public, draft and the button');
+  same([(await says()).includes('press publish'), api.live, api.md, await page.locator('#about-done').innerText()], [false, 'start', 'start mine', 'publish'], 'the reason, public, draft and the button');
 });
 const landsAlone = failedPress(async ({ api, page, cut, says, phone }) => {
   api.sent.length = 0;
   await cut(false);
   await until(() => api.sent.length > 0, 'the page saved by itself');
-  await until(async () => (await says()) === 'not published: press publish again', 'the reason');
+  await until(async () => (await says()) === 'not published: press publish', 'the reason');
   await wait(1500);
-  same([api.published, await says(), await page.locator('#about-done').innerText()], [[], 'not published: press publish again', 'publish'], 'published, the reason and the button');
+  same([api.published, await says(), await page.locator('#about-done').innerText()], [[], 'not published: press publish', 'publish'], 'published, the reason and the button');
   if (phone) await page.locator('#about-status-notice button', { hasText: 'ok' }).click();
   await page.locator('#about-done').click();
   await closed(page);
@@ -575,12 +575,12 @@ const landsAlone = failedPress(async ({ api, page, cut, says, phone }) => {
 const typingGoesOn = failedPress(async ({ api, page, cut, says, shut, phone }) => {
   await type(page, ' and');
   await cut(false);
-  await until(async () => (await says()) === 'not published: press publish again', 'the reason');
+  await until(async () => (await says()) === 'not published: press publish', 'the reason');
   await wait(300);
   await page.keyboard.type(' on');
   same([(await seen(page)).text, await page.locator('#about-status-notice').isVisible()], ['start mine and on', false], 'typing goes on');
   await shut();
-  if (phone) await page.locator('#about-status-notice', { hasText: 'press publish again' }).waitFor();
+  if (phone) await page.locator('#about-status-notice', { hasText: 'press publish' }).waitFor();
   await until(() => api.md === 'start mine and on', 'the words saved');
   same(api.published, [], 'published');
 });
