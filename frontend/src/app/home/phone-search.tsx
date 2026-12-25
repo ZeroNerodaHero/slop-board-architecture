@@ -5,7 +5,7 @@ import { failureOf } from '@/app/board/failure'
 import { Failed } from '@/app/home/phone-lists'
 import { SearchResults } from '@/app/search/SearchResults'
 import { SEARCH_LETTERS, useSiteSearch } from '@/infra/site-search'
-import { useSheetBack } from '@/shared-components/MobileSheet'
+import { UNDER_SHEETS, useSheetBack } from '@/shared-components/MobileSheet'
 import { PhoneSearchRow } from '@/shared-components/PhoneSearch'
 import { SearchBox } from '@/shared-components/SearchBox'
 import { cn } from '@/utils/cn'
@@ -40,7 +40,7 @@ export function useHomeSearch() {
     flushSync(() => setAsked(true))
     focus(FIELD)
   }
-  useSheetBack(close, on, true)
+  useSheetBack(close, on, true, UNDER_SHEETS)
   return { on, words, type, open, close }
 }
 

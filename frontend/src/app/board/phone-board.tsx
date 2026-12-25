@@ -13,7 +13,7 @@ import { useFilters } from '@/app/board/prefs'
 import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
-import { useSheetBack } from '@/shared-components/MobileSheet'
+import { UNDER_SHEETS, useSheetBack } from '@/shared-components/MobileSheet'
 import { BAR_BUTTON, PhoneBar } from '@/shared-components/PhoneBar'
 import { PhoneSearchButton, PhoneSearchRow } from '@/shared-components/PhoneSearch'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
@@ -53,7 +53,7 @@ function useSearching(slug: string) {
     flushSync(() => setAsked(true))
     focus(FIELD)
   }
-  useSheetBack(close, searching, true)
+  useSheetBack(close, searching, true, UNDER_SHEETS)
   return { searching, open, close }
 }
 

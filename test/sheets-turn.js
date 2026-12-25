@@ -22,6 +22,7 @@ const group = {
 const members = ['ann', 'fo3', 'pal1'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1700000000000, roles: [], timeout: null }));
 const room = { ...group, owner: true, owner_role: 'owner', perms, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
 const line = (i) => ({ id: `m${10 + i}`, from: ['fo3', 'pal1'][i % 2], text: `words number ${i}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: NOW + i * 1000, images: [], channel: 'general', reactions: [] });
+const tech = { slug: 'tech', title: 'tech', hue: 120, slots: 100, threads: 0, posts: 0, images: 0, archived: 0, category: 'main' };
 const dm = (id, from, to, text) => ({ id, from, to, text, at: NOW + id, images: [] });
 
 function answer(p, me) {
@@ -40,14 +41,18 @@ function answer(p, me) {
   if (p === '/api/news') return { posts: [] };
   if (p === '/api/oauth/providers') return { providers: [] };
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
-  if (p === '/api/boards') return { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
+  if (p === '/api/boards') return { boards: [tech], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
+  if (p === '/api/boards/tech/threads') return { board: tech, threads: [], next: null };
+  if (p === '/api/board-threads') return { boards: [{ slug: 'tech', threads: [], next: null }] };
+  if (p === '/api/search/all') return Object.fromEntries(['boards', 'threads', 'replies', 'groups', 'people'].map((kind) => [kind, { items: [], more: false }]));
+  if (p === '/api/me/board-filters') return { words: [] };
   const user = p.match(/^\/api\/users\/(\w+)$/);
   if (user) return { ...person(user[1]), followers: 3, joined_at: '2026-12-02T00:00:00Z', badge: null, socials: { layout: 'row', size: 'medium', links: [] } };
   if (p.endsWith('/about-blocks')) return { cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, blocks: [] };
   return undefined;
 }
 
-const LAYERS = { login: '#auth-dialog', person: '#profile-popup', settings: '#user-modal', note: '#friends-note', bell: '#notifications-panel', chat: '#friend-chat', account: '#user-drawer', group: '#group-drawer', pins: '#pin-sheet', channel: '#channel-make', window: '#inspector-panel', timings: '#timings-panel' };
+const LAYERS = { search: '#home-search, #phone-board-search', login: '#auth-dialog', person: '#profile-popup', settings: '#user-modal', note: '#friends-note', bell: '#notifications-panel', chat: '#friend-chat', account: '#user-drawer', group: '#group-drawer', pins: '#pin-sheet', channel: '#channel-make', window: '#inspector-panel', timings: '#timings-panel' };
 
 async function open(browser, engine, { path, out = false, windows = '', size }) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
@@ -300,6 +305,28 @@ const CASES = {
         }
       }
     ]))
+  ),
+  ...Object.fromEntries(
+    [['the phone home', '/', '#home-search-open'], ['a phone board', '/board/tech', '#board-search-open']].flatMap(([where, path, opener]) =>
+      [['account'], ['account', 'bell'], ['account', 'chat']].flatMap((over) => [0, 1, 3].map((turns) => [
+        `the search of ${where} under ${over.join(' and ')}: ${turns} turns`,
+        {
+          path,
+          run: async (at) => {
+            await at.tap(opener);
+            await at.shows(['search'], 'the search opens');
+            await at.page.keyboard.type('hello');
+            await steps.account(at);
+            await at.shows(['search', 'account'], 'the account page opens');
+            if (over.includes('bell')) await at.tap('#notifications-new');
+            if (over.includes('chat')) await steps.chat(at);
+            await at.shows(['search', ...over], 'all are open');
+            for (let i = 0; i < turns; i += 1) await at.turn(400);
+            await at.closes(...[...over].reverse(), 'search');
+          }
+        }
+      ]))
+    )
   ),
   'the group drawer lies over the account page': {
     ...CLUB,
