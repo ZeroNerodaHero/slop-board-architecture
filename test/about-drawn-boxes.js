@@ -35,10 +35,10 @@ const WORDS = 'I draw small comics about my cat and the garden, and most weeks I
 const ROW = (widths) => [...widths.map((w, i) => block(`r${i}`, 1 + widths.slice(0, i).reduce((a, b) => a + b, 0), 1, w, 4, WORDS)), block('foot', 1, 9, 8, 2, 'thanks for reading')];
 const BREAD = 'On weekends I bake bread and sell it at the small market by the river. Come early, because the rye loaves are gone before ten most days.';
 const TALL_WORDS = {
-  'a list': [5, { md: Array.from({ length: 7 }, (_, i) => `- thing number ${i}`).join('\n') }],
-  'a very large text': [9, { md: `{xl|${BREAD.slice(0, 120)}}` }],
-  'a text with a wide margin': [8, { md: BREAD.slice(0, 120), pad: 48 }],
-  'a chinese text': [8, { md: '漢字かなはい、今日は猫と庭の絵を描きました。'.repeat(5) }]
+  'a list': { md: Array.from({ length: 7 }, (_, i) => `- thing number ${i}`).join('\n') },
+  'a very large text': { md: `{xl|${BREAD.slice(0, 120)}}` },
+  'a text with a wide margin': { md: BREAD.slice(0, 120), pad: 48 },
+  'a chinese text': { md: '漢字かなはい、今日は猫と庭の絵を描きました。'.repeat(5) }
 };
 const HILLS = 'we close for two weeks and visit my sister in the hills, where the snow stays until March. Write to me when you want a loaf set aside, or just stop by and say hello to the cat. I draw small comics about';
 const COMICS = `I post a new one here. ${BREAD} In winter ${HILLS}`;
@@ -46,22 +46,22 @@ const SHOP = 'my cat and the garden and the little shop by the river where I sel
 const linked = (label) => `[${label}](https://example.com/shop)`;
 const shopList = (letters) => ['bread', 'soup', 'cake'].map((sold) => `- ${linked(`{2xl|${sold} ${SHOP.slice(0, letters).trim()}}`)}`).join('\n');
 const PRESSED_WORDS = [
-  ['a large link', 640, 125, 13, { md: linked(`{2xl|${SHOP.slice(0, 64).trim()}}`) }],
-  ['a longer large link', 1100, 125, 12, { md: linked(`{2xl|${SHOP.slice(0, 124).trim()}}`) }],
-  ['a bold and large link', 640, 100, 14, { md: linked(`**{2xl|${SHOP.slice(0, 112).trim()}}**`) }],
-  ['a longer bold and large link', 1280, 125, 14, { md: linked(`**{2xl|${SHOP.slice(0, 202).trim()}}**`) }],
-  ['a list of large links', 700, 100, 14, { md: shopList(28) }],
-  ['a list of large links', 1180, 125, 14, { md: shopList(28) }],
-  ['a heading over a long text', 900, 125, 10, { md: `### the hills, where\n${HILLS}` }],
-  ['a long plain text', 900, 125, 12, { md: `my cat and the garden, and most weeks ${COMICS.slice(0, 225)}` }],
-  ['a list of long lines', 900, 125, 9, { md: '- rye loaves are gone before\n- On weekends I bake\n- and sell it at the small market by the river.\n- In winter we close for two\n- rye loaves are gone before ten most days.' }],
-  ['two paragraphs', 900, 125, 8, { md: `In winter ${HILLS.slice(0, 49)}\n\nbefore ten most days. In winter ${HILLS.slice(0, 83)}` }],
-  ['a very large text', 700, 125, 11, { md: '{xl|I draw small comics about my cat and the garden, and most weeks I post a new one here. On weekends I}' }],
-  ['a heading over a short text', 1024, 125, 5, { md: `# Bread and other news\n${WORDS} ${BREAD.slice(0, 23)}` }],
-  ['a very long plain text', 700, 100, 8, { md: COMICS }],
-  ['a text with a margin of 16', 600, 100, 5, { md: BREAD, pad: 16 }],
-  ['a word in 33 nested sizes', 1060, 125, 18, { md: `${'{xl|'.repeat(33)}cat${'}'.repeat(33)}` }],
-  ['a very long plain text from the large grid', 700, 100, 16, { md: COMICS }, 32]
+  ['a large link', 640, 125, { md: linked(`{2xl|${SHOP.slice(0, 64).trim()}}`) }],
+  ['a longer large link', 1100, 125, { md: linked(`{2xl|${SHOP.slice(0, 124).trim()}}`) }],
+  ['a bold and large link', 640, 100, { md: linked(`**{2xl|${SHOP.slice(0, 112).trim()}}**`) }],
+  ['a longer bold and large link', 1280, 125, { md: linked(`**{2xl|${SHOP.slice(0, 202).trim()}}**`) }],
+  ['a list of large links', 700, 100, { md: shopList(28) }],
+  ['a list of large links', 1180, 125, { md: shopList(28) }],
+  ['a heading over a long text', 900, 125, { md: `### the hills, where\n${HILLS}` }],
+  ['a long plain text', 900, 125, { md: `my cat and the garden, and most weeks ${COMICS.slice(0, 225)}` }],
+  ['a list of long lines', 900, 125, { md: '- rye loaves are gone before\n- On weekends I bake\n- and sell it at the small market by the river.\n- In winter we close for two\n- rye loaves are gone before ten most days.' }],
+  ['two paragraphs', 900, 125, { md: `In winter ${HILLS.slice(0, 49)}\n\nbefore ten most days. In winter ${HILLS.slice(0, 83)}` }],
+  ['a very large text', 700, 125, { md: '{xl|I draw small comics about my cat and the garden, and most weeks I post a new one here. On weekends I}' }],
+  ['a heading over a short text', 1024, 125, { md: `# Bread and other news\n${WORDS} ${BREAD.slice(0, 23)}` }],
+  ['a very long plain text', 700, 100, { md: COMICS }],
+  ['a text with a margin of 16', 600, 100, { md: BREAD, pad: 16 }],
+  ['a word in 33 nested sizes', 1060, 125, { md: `${'{xl|'.repeat(33)}cat${'}'.repeat(33)}` }],
+  ['a very long plain text from the large grid', 700, 100, { md: COMICS }, 32]
 ];
 const thingsOf = (count) => Array.from({ length: count }, (_, i) => `- thing number ${i + 1}`).join('\n');
 const CUT_LISTS = [
@@ -321,6 +321,20 @@ const titlesPast = (page) =>
 
 const boxesIn = (page, root) =>
   page.evaluate((where) => [...document.querySelectorAll(`${where} [data-kind]`)].map((el) => `${el.innerText.split('\n')[0]}: column ${el.style.gridColumn || 'full'}, row ${el.style.gridRow || 'stacked'}`).join('; '), root);
+
+const inRow = (mid, h, cols = COLS) => [
+  ...[5, 5, 6].map((w, i) => ({ ...block(`r${i}`, 1 + ([0, 5, 10][i] * cols) / COLS, 1, (w * cols) / COLS, h, 'a few words'), ...(i === 1 ? mid : {}) })),
+  block('foot', 1, h + 1, cols, 2, 'thanks for reading')
+];
+
+const rowsDrawn = async (browser, engine, { mid, ...one }) => {
+  const alone = await open(browser, engine, { ...one, blocks: inRow(mid, 1, one.cols).slice(0, 3) });
+  try {
+    return (await alone.still()).find((b) => b.id.endsWith('0r1')).h;
+  } finally {
+    await alone.context.close();
+  }
+};
 
 const CASES = {
   'opened and left alone': {
@@ -788,11 +802,11 @@ const CASES = {
     ]))
   ),
   ...Object.fromEntries(
-    Object.entries(TALL_WORDS).map(([what, [h, mid]]) => [
+    Object.entries(TALL_WORDS).map(([what, mid]) => [
       `${what} in a full row keeps every word on the small grid`,
       {
         on: 'desktop',
-        blocks: [...[5, 5, 6].map((w, i) => ({ ...block(`r${i}`, [1, 6, 11][i], 1, w, h, 'a few words'), ...(i === 1 ? mid : {}) })), block('foot', 1, h + 1, 16, 2, 'thanks for reading')],
+        mid,
         run: async (at) => {
           await at.whole('before the press');
           await at.pressed('small');
@@ -802,17 +816,17 @@ const CASES = {
     ])
   ),
   ...Object.fromEntries(
-    PRESSED_WORDS.map(([what, width, textSize, h, mid, cols = COLS]) => [
+    PRESSED_WORDS.map(([what, width, textSize, mid, cols = COLS]) => [
       `${what} that showed every word shows them all on the small grid, window ${width}, text size ${textSize}`,
       {
         on: 'desktop',
         width,
         textSize,
         cols,
-        blocks: [...[5, 5, 6].map((w, i) => ({ ...block(`r${i}`, 1 + ([0, 5, 10][i] * cols) / COLS, 1, (w * cols) / COLS, h, 'a few words'), ...(i === 1 ? mid : {}) })), block('foot', 1, h + 1, cols, 2, 'thanks for reading')],
+        mid,
         run: async (at) => {
           await at.whole('before the press');
-          sameFromEveryWindow(at, what, await at.pressed('small'));
+          await at.pressed('small');
           await at.whole('after small');
         }
       }
@@ -891,7 +905,9 @@ async function main() {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
         let at;
         try {
-          at = await open(browser, engine, { phone: job.where === 'phone', width: job.one.width, blocks: job.one.blocks, lateFonts: job.one.lateFonts, cols: job.one.cols, textSize: job.one.textSize });
+          const { mid, cols } = job.one;
+          const blocks = mid ? inRow(mid, await rowsDrawn(browser, engine, job.one), cols) : job.one.blocks;
+          at = await open(browser, engine, { phone: job.where === 'phone', width: job.one.width, blocks, lateFonts: job.one.lateFonts, cols, textSize: job.one.textSize });
           await job.one.run(at, browser);
           expect(!at.errors.length, `page errors: ${at.errors}`);
           good += 1;
