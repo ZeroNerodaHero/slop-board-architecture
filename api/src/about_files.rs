@@ -793,6 +793,45 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_keeps_joined_signs_whole() {
+        let joined = ["🇫🇮", "1️⃣", "👍🏽", "กำ", "ที่", "நி", "கொ", "কি", "ক্ষ", "क्ष", "स्त्री"];
+        for letter in joined {
+            assert!(letter.chars().count() > 1);
+            let raw = format!("<p>x{letter}{letter}y</p>");
+            let tags = "<p></p>".len();
+            for max in tags + 1..raw.len() {
+                let wholes = (max - tags - 1) / letter.len();
+                let got = cut_to(sanitize_html(&raw), max);
+                assert_eq!(got.html, format!("<p>x{}…</p>", letter.repeat(wholes)), "{letter} {max}");
+            }
+            let long = format!("<p>{}{letter}</p>", "a".repeat(TEXT_MAX - 1));
+            assert_eq!(sanitized(&long).html, format!("<p>{}…</p>", "a".repeat(TEXT_MAX - 1)), "{letter}");
+        }
+    }
+
+    #[test]
+    fn a_cut_heading_quote_or_size_is_closed() {
+        let marks = [
+            ("<h2>", "</h2>"),
+            ("<h3>", "</h3>"),
+            ("<blockquote>", "</blockquote>"),
+            ("<p><span data-size=\"2xl\">", "</span></p>"),
+            ("<h2><span data-size=\"lg\"><strong>", "</strong></span></h2>"),
+        ];
+        for (open, close) in marks {
+            let raw = format!("{open}abcd{close}");
+            assert_eq!(sanitize_html(&raw), raw);
+            for kept in 1..4 {
+                let got = cut_to(raw.clone(), raw.len() - 4 + kept);
+                assert_eq!((got.html, got.cut), (format!("{open}{}…{close}", &"abcd"[..kept]), true));
+            }
+            let long = |n: usize| format!("{open}{}{close}", "a".repeat(n));
+            let got = sanitized(&long(TEXT_MAX + 1));
+            assert_eq!(got.html, long(TEXT_MAX).replace(close, &format!("…{close}")));
+        }
+    }
+
+    #[test]
     fn a_text_that_ends_at_the_limit_has_no_dots() {
         for raw in ["<p>one</p>", "<p>one</p><p>two</p>", "<ul><li><em>ab</em></li></ul>", "<p>字</p>", "<p>👨‍👩‍👧</p>"] {
             for max in [raw.len(), PAGE_HTML_MAX] {
