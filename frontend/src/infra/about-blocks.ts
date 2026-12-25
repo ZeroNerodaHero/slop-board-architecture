@@ -1,6 +1,6 @@
 import { longestTitleWord } from './about-letters.ts';
 import { fitInsert } from './composer-text.ts';
-import { escapeAll, httpUrl, MD_MAX, textSize, type TextSize } from './markdown.ts';
+import { escapeAll, httpUrl, inline, MD_MAX, textSize, type TextSize } from './markdown.ts';
 import type { Socials } from './socials.ts';
 
 export {
@@ -971,7 +971,7 @@ function parseHtml(html: string): HNode[] {
 
 const MD_MARKS: Record<string, string> = { i: '*', em: '*', u: '__', s: '~~', strike: '~~', del: '~~' };
 
-function wrapMark(mark: string, inner: string, end = mark): string {
+export function wrapMark(mark: string, inner: string, end = mark): string {
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner);
   if (!m || !m[2]) return inner;
   return `${m[1]}${mark}${m[2]}${end}${m[3]}`;
@@ -1041,10 +1041,29 @@ function linesOf(s: string): string[] {
     .filter(Boolean);
 }
 
+function splitAtBreaks(nodes: HNode[]): HNode[][] {
+  let line: HNode[] = [];
+  const lines = [line];
+  for (const n of nodes) {
+    if (typeof n === 'string') {
+      line.push(n);
+      continue;
+    }
+    const parts = n.tag === 'br' ? [null, null] : splitAtBreaks(n.kids).map((kids) => ({ ...n, kids }));
+    parts.forEach((part, i) => {
+      if (i) lines.push((line = []));
+      if (part) line.push(part);
+    });
+  }
+  return lines;
+}
+
+const textLines = (nodes: HNode[], bold: Bold = 'mark') => splitAtBreaks(nodes).flatMap((line) => linesOf(inlineMd(line, false, bold)));
+
 function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
   let run: HNode[] = [];
   const flush = () => {
-    const lines = linesOf(inlineMd(run));
+    const lines = textLines(run);
     if (lines.length) out.push({ kind: 'p', lines });
     run = [];
   };
@@ -1062,13 +1081,13 @@ function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
       const text = linesOf(inlineMd(n.kids)).join(' ');
       if (text) out.push({ kind: Number(n.tag[1]) <= 2 ? 'h2' : 'h3', lines: [text] });
     } else if (n.tag === 'blockquote') {
-      const lines = linesOf(inlineMd(n.kids));
+      const lines = textLines(n.kids);
       if (lines.length) out.push({ kind: 'quote', lines });
     } else if (n.kids.some((k) => typeof k !== 'string' && BLOCK_TAGS.has(k.tag))) mdBlocks(n.kids, out);
     else {
       const level = headLevel(n.kids);
-      const lines = linesOf(inlineMd(n.kids, false, level ? 'line' : 'mark'));
-      if (lines.length) out.push({ kind: 'p', lines: level ? lines.map((l, i) => (i && !l.includes('**') ? `**${l}**` : `${'#'.repeat(level)} ${l}`)) : lines });
+      const lines = textLines(n.kids, level ? 'line' : 'mark');
+      if (lines.length) out.push({ kind: 'p', lines: level ? lines.map((l, i) => (i && !inline(l).includes('<') ? `**${l}**` : `${'#'.repeat(level)} ${l}`)) : lines });
     }
   }
   flush();

@@ -300,6 +300,11 @@ function markAt(scan: Scan, i: number, c: string): [string, number] | null {
   return c === '*' || c === '_' || c === '~' ? emphasis(scan, i) : null;
 }
 
+export function markFinder(s: string, depth = 0): (i: number) => [string, number] | null {
+  const scan: Scan = { s, links: true, site: false, depth, spots: new Map(), word: [0, 0] };
+  return (i) => markAt(scan, i, s[i] ?? '');
+}
+
 export function inline(s: string, links = true, depth = 0, site = false): string {
   const scan: Scan = { s, links, site, depth, spots: new Map(), word: [0, 0] };
   let out = '';
