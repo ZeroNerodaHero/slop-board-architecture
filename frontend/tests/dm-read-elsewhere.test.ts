@@ -86,6 +86,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   const who = cookie
   if (path.includes('/rt/ticket')) return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
   if (path === '/api/me') return Response.json({ name: who })
+  if (path === '/api/notifications') return Response.json({ settings: {}, items: [] })
   if (path === '/api/dms') {
     if (!holding) return Response.json(rowsOf(who!))
     return new Promise<Response>((done, refuse) =>
@@ -123,6 +124,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
 const { store } = await import('../src/infra/store.ts')
 const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { closeAllDms, dmsAtom, dmsShown, dmThreadsAtom, hideDms, loadDms, openDmWith, sendMascot } = await import('../src/infra/atoms/dm-atoms.ts')
+const { loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { startEvents } = await import('../src/infra/events.ts')
 
 const settle = (ms = 15) => new Promise<void>((done) => setTimeout(done, ms))
@@ -535,4 +537,34 @@ test('lines drawn from an answer the link opened during are read, the ones after
   await second.open()
   assert.deepEqual(puts.map((put) => put.id), [4, 5])
   assert.equal(unread(), 0)
+})
+
+test('a message counts under the bell unless its chat is drawn, loaded and open', async () => {
+  let id = 100
+  const rowRead = () => {
+    id += 1
+    sockets.at(-1)!.hear({ type: 'notification', to: 'ann', id, kind: 'dm', name: 'bob', actor: 'id-bob', verified: true, avatar: null, at: id, text: 'words', session: null })
+    const row = store.get(notificationsAtom)?.find((n) => n.id === id)
+    assert.ok(row)
+    return row.read
+  }
+  await loadNotifications()
+  dmsShown()()
+  assert.equal(rowRead(), false)
+  openDmWith('bob')
+  await until(loaded)
+  assert.equal(rowRead(), false)
+  const hide = dmsShown()
+  assert.equal(rowRead(), true)
+  hide()
+  assert.equal(rowRead(), false)
+  hideDms()
+  dmsShown()
+  assert.equal(rowRead(), false)
+  be('ann')
+  await loadDms()
+  threadFails = true
+  openDmWith('bob')
+  await until(() => store.get(dmThreadsAtom).bob?.failed === true)
+  assert.equal(rowRead(), false)
 })

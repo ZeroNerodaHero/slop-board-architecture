@@ -1710,7 +1710,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
 
 pub(crate) fn media_on(line: &Line) -> Vec<(crate::media::Kind, &str)> {
     use crate::media::Kind;
-    let pictures = line.image.iter().chain(&line.images).chain(line.video.iter().map(|v| &v.poster)).map(|id| (Kind::Image, id.as_str()));
+    let pictures = line.image.iter().chain(&line.images).chain(line.video.iter().map(|v| &v.poster)).chain(line.embed.iter().filter_map(|e| e.image.as_ref()).map(|i| &i.id)).map(|id| (Kind::Image, id.as_str()));
     let video = line.video.iter().map(|v| (Kind::Video, v.id.as_str()));
     let audio = line.audio.iter().map(|a| (Kind::Audio, a.id.as_str()));
     pictures.chain(video).chain(audio).collect()
