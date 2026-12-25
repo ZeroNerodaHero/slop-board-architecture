@@ -480,7 +480,7 @@
       "group": "boards",
       "name": "view menu",
       "what": "Changes how a board is shown, sorted and filtered.",
-      "where": "any board on a computer, the view options button left of \"new thread\"",
+      "where": "any board on a computer, the view options button left of the +",
       "date": "2026-12-18",
       "pr": 1089,
       "how": [
@@ -688,7 +688,7 @@
       "group": "posting",
       "name": "new thread box",
       "what": "Opens a form to start a thread.",
-      "where": "any board, the \"new thread\" button",
+      "where": "any board, the round +",
       "date": "2026-12-18",
       "pr": 934,
       "how": [

@@ -5,13 +5,13 @@ import { boardColor, useArchive, useThreads } from '@/app/board/data'
 import { BoardError } from '@/app/board/failure'
 import { boardKind, refusalOf } from '@/app/board/files'
 import { imageLoads } from '@/app/board/image'
+import { NewThreadButton } from '@/app/board/new-thread-button'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { ThreadRow } from '@/app/board/thread-row'
 import { arrange, useViewPrefs } from '@/app/board/view-prefs'
 import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
-import { Button } from '@/shared-components/Button'
 import { useFileDrop } from '@/shared-components/FileDrop'
 import { MediaView } from '@/shared-components/MediaView'
 import { cn } from '@/utils/cn'
@@ -141,15 +141,7 @@ export function BoardColumn({
         <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-2.5 max-md:py-2.5">
           <BoardSearchBox board={slug} />
           {tools}
-          <Button
-            id="board-new-thread"
-            size="sm"
-            variant="outline"
-            onClick={() => onCompose(null)}
-            className={cn('w-[102px] shrink-0 whitespace-nowrap px-0 py-0', ROW_HEIGHT, drop.over && 'border-primaryBlue text-primaryBlue')}
-          >
-            {drop.over ? 'drop file' : 'new thread'}
-          </Button>
+          <NewThreadButton dropping={drop.over} onClick={() => onCompose(null)} className={cn('w-[34px] max-md:w-11', ROW_HEIGHT)} />
         </div>
       )}
       {listView ? <BoardList cards={shown} color={color} total={threads.failure ? null : threads.cards.length} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}

@@ -226,8 +226,8 @@ A picture uploaded by the send itself still asks to be added again after a reloa
 keeps the upload id and a hash of the file (`sent`). When the same file is added again and the words
 were not touched, `redo.ts` gives it its old place back, so the send uses the first id and key.
 
-`export function NewThreadDialog`: the new thread box, opened from a board's `new thread` button or
-a file dropped on the board. A native `<dialog>` (a bottom sheet on phones). From 1024px it is
+`export function NewThreadDialog`: the new thread box, opened from a board's + (`new-thread-button.tsx`, shared by
+the desktop toolbar and the phone bar) or a file dropped on the board. A native `<dialog>` (a bottom sheet on phones). From 1024px it is
 880px wide and split in two: subject, post, the media tray with its four buttons (add image, add
 file, record voice, clear media) and post as on the left; a live op card on the right
 (`thread-preview.tsx`). Under 1024px it is one column with no preview, 520px wide or the phone
