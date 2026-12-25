@@ -161,6 +161,7 @@ JSON. The browser calls these on the frontend origin. The frontend container for
 | POST | `/api/users/:name/follow`, `/unfollow` | 204, also when already / not. 401 nobody, 400 `that is you`, 403 past 500 follows, 429 past 120 changes an hour. a free name gets a bare row. see `follows.md` |
 | GET | `/api/following` | the login's follows with each one's `presence`. 401 nobody |
 | GET | `/api/search?q=` | names holding the letters, the exact first, 20 at most, with `following` for the login. works for nobody. `/groups` asks it 200ms after the last letter and lists the people above the group squares |
+| GET | `/api/search/all?q=` | `{ boards, threads, replies, groups, people }`, each `{ items, more }`, 5 items at most. works for nobody. see `site-search.md` |
 | POST | `/api/chat-images` | a chat picture, png, jpeg, gif or webp, 10 mb at most as sent (4 mb for an animation), kept at its full size and stored as a webp of 1 mb at most (quality 82, softer until it fits, down to 40). 201 `{ id }`. 401 `log in to send a picture`, 400 `not a picture`, 413 `picture too big. 10 mb at most`, `picture too big. 1 mb at most once it is a webp`, 429 `slow down` past 30 in ten minutes, 503 `too many pictures right now, try again` when the line for encoding is full (`api-source-chat-groups.md`, `encoding.rs`). see `chat.md` |
 | GET | `/api/chat-images/:id` | the bytes, `image/webp` or `image/jpeg`, cached a day. 404 `no such picture` |
 | GET | `/api/people` | everyone with a row, online first, 100 at most. works for nobody |

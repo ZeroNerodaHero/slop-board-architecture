@@ -6,7 +6,9 @@ import { useKeptTop } from '@/app/home/kept-top'
 import { PhoneBoards } from '@/app/home/phone-boards'
 import { PhoneBulletin } from '@/app/home/phone-bulletin'
 import { PhoneGroups, usePhoneGroups } from '@/app/home/phone-groups'
+import { HOME_SEARCH_OPENER, PhoneHomeFound, PhoneHomeSearch, useHomeSearch } from '@/app/home/phone-search'
 import { PHONE_SHELL } from '@/infra/mobile'
+import { PhoneSearchButton } from '@/shared-components/PhoneSearch'
 import { PhoneTop } from '@/shared-components/PhoneTop'
 import { cn } from '@/utils/cn'
 import { HIDE_BARS } from '@/utils/hide-bars'
@@ -128,6 +130,7 @@ export function PhoneHome() {
   const arrived = useNavigationType()
   const [restore] = useState(arrived === 'POP' || named)
   const groups = usePhoneGroups()
+  const search = useHomeSearch()
 
   const onKey = (e: KeyboardEvent) => {
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
@@ -141,7 +144,7 @@ export function PhoneHome() {
   return (
     <main className={PHONE_SHELL}>
       <PhoneTop>
-        <div ref={tabs} role="tablist" aria-label="home pages" onKeyDown={onKey} className="flex min-w-0 flex-1">
+        <div ref={tabs} role="tablist" aria-label="home pages" onKeyDown={onKey} inert={search.on} className={cn('flex min-w-0 flex-1', search.on && 'invisible')}>
           {HOME_VIEWS.map((view, i) => (
             <button
               key={view}
@@ -163,22 +166,29 @@ export function PhoneHome() {
             </button>
           ))}
         </div>
+        <div className={cn('flex h-14 shrink-0 items-center', search.on && 'invisible')}>
+          <PhoneSearchButton id={HOME_SEARCH_OPENER} onClick={search.open} />
+        </div>
         <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1.5">
           <span className="absolute inset-x-0 bottom-0 h-px bg-secondaryStroke" />
-          <span ref={fill} className="absolute bottom-0 left-0 h-px bg-primaryBlue" />
-          <span ref={bar} className="absolute bottom-0 left-0 h-1.5 bg-primaryBlue will-change-transform" />
+          <span ref={fill} className={cn('absolute bottom-0 left-0 h-px bg-primaryBlue', search.on && 'invisible')} />
+          <span ref={bar} className={cn('absolute bottom-0 left-0 h-1.5 bg-primaryBlue will-change-transform', search.on && 'invisible')} />
         </div>
+        {search.on && <PhoneHomeSearch {...search} />}
       </PhoneTop>
-      <div ref={pages} id="home-pages" className={cn('flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain', HIDE_BARS)}>
-        <Page at={0} name="bulletin" restore={restore}>
-          <PhoneBulletin />
-        </Page>
-        <Page at={1} name="boards" restore={restore} className="flex min-h-full flex-col pb-[max(0.25rem,env(safe-area-inset-bottom))]">
-          <PhoneBoards />
-        </Page>
-        <Page at={2} name="groups" restore={restore}>
-          <PhoneGroups {...groups} />
-        </Page>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={pages} id="home-pages" inert={search.on} className={cn(search.on && 'invisible', 'flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain', HIDE_BARS)}>
+          <Page at={0} name="bulletin" restore={restore}>
+            <PhoneBulletin />
+          </Page>
+          <Page at={1} name="boards" restore={restore} className="flex min-h-full flex-col pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+            <PhoneBoards />
+          </Page>
+          <Page at={2} name="groups" restore={restore}>
+            <PhoneGroups {...groups} />
+          </Page>
+        </div>
+        {search.on && <PhoneHomeFound words={search.words} />}
       </div>
     </main>
   )

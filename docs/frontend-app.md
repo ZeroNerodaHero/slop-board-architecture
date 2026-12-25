@@ -449,6 +449,9 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   people), where it takes the place of the menu button. It is always 56px square in the top right corner, and its picture is
   drawn in the first frame (`ready` on `Face`), so it neither moves nor blinks from page to page. Group chat, dms, profiles and
   settings keep their own buttons there.
+- The round search button left of the picture (`phone-search.tsx`) turns the header into a field, as on a phone board, and
+  puts the results over the pages, which stay where they were. The words, the last answer and the scroll place are kept
+  while you open a result and come back; the arrow, escape and phone back close it and forget them. See `site-search.md`.
 - `railAt` in `front-page.ts` places the blue block under the words from the scroll position, so it follows the finger. It
   rests under a word and is longer between two.
 

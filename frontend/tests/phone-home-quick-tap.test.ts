@@ -14,7 +14,8 @@ const PROBES: Record<string, string> = {
   '/PhoneTop.tsx': 'export const PhoneTop = ({ children }) => children',
   '/phone-boards.tsx': link('PhoneBoards', 'board', '/board/random'),
   '/phone-bulletin.tsx': link('PhoneBulletin', 'story', '/board/random/first'),
-  '/phone-groups.tsx': `${link('PhoneGroups', 'group', '/groups/cats')}; export const usePhoneGroups = () => ({})`
+  '/phone-groups.tsx': `${link('PhoneGroups', 'group', '/groups/cats')}; export const usePhoneGroups = () => ({})`,
+  '/phone-search.tsx': "const none = () => null; export const HOME_SEARCH_OPENER = 'home-search-open'; export const PhoneHomeFound = none; export const PhoneHomeSearch = none; export const useHomeSearch = () => ({ on: false, open: none })"
 }
 
 registerHooks({

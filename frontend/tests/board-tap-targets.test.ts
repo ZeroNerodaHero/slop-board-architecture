@@ -28,8 +28,10 @@ test('banner archive keeps a 28px look with a 44px reach on phones, search left 
 test('the board row is search, view, new thread, all one height', () => {
   assert.match(catalog, /export const ROW_HEIGHT = 'h-\[34px\] max-md:h-11'/)
   const box = between(catalog, 'export function BoardSearchBox', 'export function BoardHead')
-  assert.match(box, /'relative min-w-0 flex-1', ROW_HEIGHT/)
-  assert.match(box, /placeholder="search"/)
+  assert.match(box, /<SearchBox .*className=\{ROW_HEIGHT\}/)
+  const shared = read('shared-components/SearchBox.tsx')
+  assert.match(shared, /'relative min-w-0 flex-1', className/)
+  assert.match(shared, /placeholder="search"/)
   assert.match(page, /<BoardSearchBox board=\{slug\} \/>\n\s*\{tools\}\n\s*<NewThreadButton dropping=\{drop\.over\} /)
   assert.match(page, /'w-\[34px\] max-md:w-11', ROW_HEIGHT/)
   assert.match(viewMenu, /'h-\[34px\] max-md:h-11 max-md:w-11'/)

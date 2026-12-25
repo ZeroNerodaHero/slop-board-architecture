@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { enoughToSearch, foundPieces } from '../src/utils/found-words.ts'
+
+const marked = (text: string, query: string) =>
+  foundPieces(text, query)
+    .map((piece) => (piece.found ? `[${piece.text}]` : piece.text))
+    .join('')
+
+test('every found word is marked, whatever its case', () => {
+  assert.equal(marked('Cats and cat food', 'cat FOOD'), '[Cat]s and [cat] [food]')
+  assert.equal(marked('concatenate', 'cat'), 'con[cat]enate')
+  assert.equal(marked('nothing here', 'cat'), 'nothing here')
+  assert.equal(marked('', 'cat'), '')
+  assert.equal(marked('text', ''), 'text')
+})
+
+test('one or two letters only count at the start of a word, as on the server', () => {
+  assert.equal(marked('the cheese he ate', 'he'), 'the cheese [he] ate')
+  assert.equal(marked('hehe', 'he'), '[he]he')
+  assert.equal(marked('/tech/ _tea', 'te'), '/[te]ch/ _[te]a')
+})
+
+test('signs are letters, not patterns', () => {
+  assert.equal(marked('a.c abc 50% (x)', 'a.c'), '[a.c] abc 50% (x)')
+  assert.equal(marked('100%_[a-b]\\', '100%_[a-b]\\'), '[100%_[a-b]\\]')
+  assert.equal(marked('c++ and c', 'c++'), '[c++] and c')
+})
+
+test('the longer word wins where two start together', () => {
+  assert.equal(marked('category', 'cat category'), '[category]')
+})
+
+test('a search starts at a word of two letters', () => {
+  for (const query of ['', ' ', 'a', 'a b', '\u{1f600}']) assert.equal(enoughToSearch(query), false, query)
+  for (const query of ['ab', ' a bc ', '\u65e5\u672c']) assert.equal(enoughToSearch(query), true, query)
+})

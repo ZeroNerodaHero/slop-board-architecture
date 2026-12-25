@@ -3827,14 +3827,13 @@
       "group": "search",
       "name": "search threads on a board",
       "what": "Finds threads on the board you have open as you type.",
-      "where": "any board on a computer, the \"search\" box",
+      "where": "any board, the \"search\" box; on a phone, the round search button",
       "date": "2026-12-17",
       "pr": 914,
       "how": [
         "It looks in the subject and about the first 140 characters of the first post.",
         "It does not look in replies or other boards.",
-        "\"no threads match\" means nothing was found, and Escape clears the box.",
-        "It is not on the phone board page."
+        "\"no threads match\" means nothing was found, and Escape clears the box."
       ],
       "also": [
         "find thread",
@@ -3859,6 +3858,31 @@
         "side search",
         "magnifier",
         "thread list search"
+      ]
+    },
+    {
+      "id": "phone-home-search",
+      "group": "search",
+      "name": "search the whole site on a phone",
+      "what": "Finds boards, threads, replies, groups and people in one box.",
+      "where": "home page on a phone, the round search button next to your picture",
+      "link": "https://nodentity.xyz/",
+      "date": "2026-12-25",
+      "how": [
+        "Results come while you type, from two letters on.",
+        "Each kind shows up to 5, and a + after the number means there are more.",
+        "Archived threads count too and say archive.",
+        "A reply opens its thread at that reply.",
+        "Private and nsfw groups only show for their members.",
+        "It never looks in private messages or group chats.",
+        "Threads and replies with one of your hidden words stay hidden."
+      ],
+      "also": [
+        "global search",
+        "site search",
+        "find a post",
+        "find a reply",
+        "search everything"
       ]
     },
     {

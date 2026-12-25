@@ -21,8 +21,8 @@ const CHURN_PER_HOUR: i64 = 120;
 const CHURN_WINDOW_SECS: i64 = 3600;
 const SEARCH_LIMIT: i64 = 20;
 const SEARCH_ANYWHERE_FROM: usize = 3;
-const SEARCH_PER_MINUTE: i64 = 180;
-const SEARCH_WINDOW_SECS: i64 = 60;
+pub(crate) const SEARCH_PER_MINUTE: i64 = 180;
+pub(crate) const SEARCH_WINDOW_SECS: i64 = 60;
 const PEOPLE_SCAN: i64 = 300;
 const PEOPLE_LIMIT: usize = 100;
 const PAGE_HEADER: &str = "x-page";
@@ -268,7 +268,7 @@ fn search_pattern(q: &str) -> String {
 
 type HitRow = (String, bool, Option<i64>, String, bool, String, bool, bool);
 
-async fn search_rows(db: &PgPool, q: &str, me: Option<Uuid>) -> Result<Vec<HitRow>, sqlx::Error> {
+pub(crate) async fn search_rows(db: impl sqlx::PgExecutor<'_>, q: &str, me: Option<Uuid>, limit: i64) -> Result<Vec<HitRow>, sqlx::Error> {
     sqlx::query_as(concat!(
         "SELECT u.name, u.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, u.bio,
                 EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followed_id = u.id), u.status, ",
@@ -284,7 +284,7 @@ async fn search_rows(db: &PgPool, q: &str, me: Option<Uuid>) -> Result<Vec<HitRo
     ))
     .bind(q)
     .bind(me)
-    .bind(SEARCH_LIMIT)
+    .bind(limit)
     .bind(search_pattern(q))
     .fetch_all(db)
     .await
@@ -314,7 +314,7 @@ async fn search(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Re
         return Ok(Json(json!([])));
     }
     crate::auth::limit(&s, &format!("rl:search:ip:{}", counted_ip(&headers)), SEARCH_WINDOW_SECS, SEARCH_PER_MINUTE, "too many searches. wait a minute").await?;
-    let rows = search_rows(&s.db, &q, me.as_ref().map(|a| a.id)).await?;
+    let rows = search_rows(&s.db, &q, me.as_ref().map(|a| a.id), SEARCH_LIMIT).await?;
     let people: Vec<(String, Status)> = rows.iter().map(|r| choice(&r.0, &r.5)).collect();
     let words = words(&s, &people).await?;
     let out = rows.into_iter().map(|(name, verified, avatar, bio, following, _, oauth_verified, has_page)| {
@@ -368,12 +368,12 @@ mod tests {
         let member = row(&pool, &name, Some("h")).await;
         let fan = row(&pool, &format!("nsfan{run}"), Some("h")).await;
         assert!(crate::groups::add_member(&pool, member, &group).await.unwrap().joined);
-        let found = search_rows(&pool, &name, Some(fan)).await.unwrap();
+        let found = search_rows(&pool, &name, Some(fan), SEARCH_LIMIT).await.unwrap();
         assert!(found.iter().any(|r| r.0 == name), "user search still finds them");
         let people = people_rows(&pool, Some(fan)).await.unwrap();
         assert!(people.iter().any(|r| r.0 == name), "the people list still lists them");
         sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2)").bind(fan).bind(member).execute(&pool).await.unwrap();
-        let followed = search_rows(&pool, &name, Some(fan)).await.unwrap();
+        let followed = search_rows(&pool, &name, Some(fan), SEARCH_LIMIT).await.unwrap();
         assert!(followed.iter().any(|r| r.0 == name && r.4), "following them still works");
         assert!(crate::groups::badge_of(&pool, &name).await.unwrap().is_none(), "only the nsfw group's badge stays off their card");
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
