@@ -7,6 +7,7 @@ const UID = '00000000-0000-0000-0000-000000000001';
 const API_MS = 100;
 const LANES = Number(process.env.LANES || 4);
 const LIMIT_MS = 250;
+const FOLLOWS_WAIT_MS = [400, 10000];
 const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 1, posts: 1, images: 0, archived: 0, postMax: 2000 };
 const POST = { id: 1, text: 'first', at: 1765000000000, op: true, images: [], audio: null, file: null, reply: null };
 const FRIEND = { name: 'bob', verified: false, oauth_verified: false, avatar: null, presence: 'online' };
@@ -152,13 +153,23 @@ async function visit(page, url) {
   }
   await step('logged in: people you follow never show as not followed', async () => {
     const { context, page } = await open(browser, base, { login: true });
+    await page.addInitScript(([usual, long]) => {
+      const real = window.setTimeout;
+      window.__stretched = 0;
+      window.setTimeout = (fn, ms, ...rest) => {
+        if (ms !== usual) return real(fn, ms, ...rest);
+        window.__stretched += 1;
+        return real(fn, long, ...rest);
+      };
+    }, FOLLOWS_WAIT_MS);
     await watch(page, '#person-follow-bob[data-following="false"]');
     await page.goto(base + '/people');
     await page.goto(base + '/people');
     await page.waitForSelector('#person-follow-bob[data-following="true"]');
-    const seen = await page.evaluate(() => window.__seen);
+    const seen = await page.evaluate(() => ({ follow: window.__seen, stretched: window.__stretched }));
     await context.close();
-    expect(!seen, 'the button said follow before it said following');
+    expect(seen.stretched > 0, `the page has no wait of ${FOLLOWS_WAIT_MS[0]} ms any more, the test cannot make it longer`);
+    expect(!seen.follow, 'the button said follow before it said following');
   });
   await browser.close();
   site.close();

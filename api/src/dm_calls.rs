@@ -1104,7 +1104,12 @@ mod tests {
                 after(&s, 20).await;
             }
             assert!(load(&s, &room).await.unwrap().is_none(), "the caller is not left alone");
-            after(&s, 400).await;
+            for _ in 0..500 {
+                if said(&s, &id).await.iter().any(|what| what == "ended") {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
             assert_eq!(said(&s, &id).await, ["ringing", "accepted", "ended"]);
             get_up(&s, &a).await;
             forget(&s, &a, &b).await;

@@ -143,7 +143,9 @@ const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 
 const realTimeout = setTimeout
-const wait = (ms: number) => new Promise((next) => realTimeout(next, ms))
+const wait = async (ms: number) => {
+  for (let left = ms; left > 0; left -= 10) await new Promise((next) => realTimeout(next, 10))
+}
 const until = async (done: () => boolean) => {
   for (let i = 0; i < 300 && !done(); i += 1) await wait(10)
   assert.ok(done(), 'timed out')
