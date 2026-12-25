@@ -153,6 +153,91 @@ for (const phone of [false, true])
         }
       ]);
 
+const LINK = '(https://x.example/a)';
+const SAME = [(w) => `{lg|${w}}`, (w) => `{lg|{lg|${w}}}`, (w) => `{2xl|{sm|{lg|${w}}}}`, (w) => `{lg|**${w}**}`, (w) => `{lg|[${w}]${LINK}}`];
+const PAIRS = [...SAME.map((mark) => [mark, mark]), [(w) => `{lg|${w}}`, (w) => `{sm|${w}}`], [(w) => w, (w) => `{xl|**${w}**}`]];
+const WORD_BACK = `${process.platform === 'darwin' ? 'Alt' : 'Control'}+Backspace`;
+const JOINS = [
+  ['a word deleted back over the break', (a, b) => `${a}\n\n${b}`, 0, WORD_BACK],
+  ['a picked break deleted', (a, b) => `${a}\n\n${b}`, 7, 'Backspace'],
+  ['a letter typed over a picked break', (a, b) => `${a}\n\n${b}`, 7, 'Q'],
+  ['backspace after a list', (a, b) => `- ${a}\n\n${b}`, 0, 'Backspace'],
+  ['delete before a list', (a, b) => `${a}\n\n- ${b}\n- three`, 0, 'Delete']
+];
+for (const [what, text, picked, key] of JOINS)
+  for (const [a, b] of PAIRS) {
+    const md = text(a('one two'), b('six ten'));
+    CASES.push([
+      `${what} in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        await edit(browser, user, false, md, async ({ page, caret }) => {
+          if (picked) await caret('two', 1);
+          else if (key === 'Delete') await caret('two');
+          else await caret('six', 0);
+          for (let i = 0; i < picked; i += 1) await page.keyboard.press('Shift+ArrowRight');
+          await page.keyboard.press(key);
+          const line = (await page.locator(`${INK} > :first-child`).innerText()).replace(/\u00a0/g, ' ').trim();
+          const right = picked ? 'ten' : 'six ten';
+          expect(line.startsWith('one ') && line.endsWith(right), `the line is ${JSON.stringify(line)}`);
+          const left = `${line.slice(0, -right.length)}s`;
+          await page.keyboard.type('s');
+          const joined = a === b ? a(left + right) : a(left) + b(right);
+          if (key === 'Delete') return `${joined}\n\n- three`;
+          return text === JOINS[3][1] ? `- ${joined}` : joined;
+        });
+      }
+    ]);
+  }
+const PICKED = '{lg|one two}\n\n{lg|six ten}';
+const over = async ({ page, caret }, from, count, ...keys) => {
+  await caret(from, 1);
+  for (let i = 0; i < count; i += 1) await page.keyboard.press('Shift+ArrowRight');
+  for (const key of keys) await page.keyboard.press(key);
+};
+const selected = (page) => page.evaluate(() => getSelection().toString().replace(/\s+/g, ' '));
+for (const [what, md, act] of [
+  [
+    'one undo after a picked break is deleted or split picks it again',
+    PICKED,
+    async (box) => {
+      for (const key of ['Backspace', 'Enter']) {
+        await over(box, 'two', 7, key, 'ControlOrMeta+z');
+        expect((await selected(box.page)) === 'wo six ', `after ${key} picked ${JSON.stringify(await selected(box.page))}`);
+      }
+      return PICKED;
+    }
+  ],
+  [
+    'typing after a join is undone and redone goes in at the join',
+    PICKED,
+    async (box) => {
+      await over(box, 'two', 7, 'Backspace', 'ControlOrMeta+z', 'ControlOrMeta+Shift+z', 's');
+      return '{lg|one tsten}';
+    }
+  ],
+  [
+    'an undo of something later keeps its own selection',
+    PICKED,
+    async (box) => {
+      await over(box, 'two', 7, 'Backspace', 'ControlOrMeta+z');
+      await over(box, 'one', 2, 'ControlOrMeta+b', 'ControlOrMeta+z');
+      expect((await selected(box.page)) === 'ne', `picked ${JSON.stringify(await selected(box.page))}`);
+      return PICKED;
+    }
+  ],
+  [
+    'a letter typed over a whole link is no link',
+    `one [two]${LINK}\n\n{lg|six ten}`,
+    async (box) => {
+      await box.caret('two', 0);
+      for (let i = 0; i < 8; i += 1) await box.page.keyboard.press('Shift+ArrowRight');
+      await box.page.keyboard.type('Qs');
+      return 'one Qs{lg|ten}';
+    }
+  ]
+])
+  CASES.push([what, async (browser, user) => void (await edit(browser, user, false, md, act))]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
   const todo = CASES.filter(([name]) => ONLY.test(name));
