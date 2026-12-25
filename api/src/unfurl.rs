@@ -491,15 +491,20 @@ pub(crate) fn from_row(embed: Option<serde_json::Value>, hidden: bool) -> Option
     embed.and_then(|v| serde_json::from_value(v).ok())
 }
 
-pub(crate) async fn hide_line(Held { mut tx, room, slot, .. }: Held, r: &mut Redis, id: &str) -> Result<(), crate::ApiError> {
-    sqlx::query(
+pub(crate) async fn hide_line(Held { mut tx, room, slot, .. }: Held, r: &mut Redis, group: &str, id: &str) -> Result<(), crate::ApiError> {
+    let picture: Option<String> = sqlx::query_scalar(
         "INSERT INTO chat_embeds (channel, line_id, embed, hidden) VALUES ($1, $2, NULL, true)
-         ON CONFLICT (channel, line_id) DO UPDATE SET hidden = true, embed = NULL",
+         ON CONFLICT (channel, line_id) DO UPDATE SET hidden = true
+         RETURNING embed->'image'->>'id'",
     )
     .bind(&room)
     .bind(id)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
+    sqlx::query("UPDATE chat_embeds SET embed = NULL WHERE channel = $1 AND line_id = $2").bind(&room).bind(id).execute(&mut *tx).await?;
+    if let Some(picture) = picture {
+        crate::media::card_hidden(&mut tx, group, &room, &picture).await?;
+    }
     tx.commit().await?;
     drop(slot);
     crate::chat::publish_embed(r, &room, id, None).await?;
