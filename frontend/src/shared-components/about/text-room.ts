@@ -23,6 +23,8 @@ export function lineAt(root: HTMLElement, node: Node): HTMLElement | null {
   return line?.querySelector(LINES) ? null : line;
 }
 
+export const linesOf = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(LINES)].filter((el) => !el.querySelector(LINES));
+
 function partOf(line: HTMLElement, at: Range, before: boolean): DocumentFragment {
   const part = document.createRange();
   part.selectNodeContents(line);
@@ -44,6 +46,13 @@ export function lineSpot(line: HTMLElement, at?: Range): number {
   while (walk.nextNode()) if ((walk.currentNode as Text).length) last = walk.currentNode as Text;
   const closing = !at && breaks.length > 0 && !(last && (breaks[breaks.length - 1] as Node).compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING);
   return (part.textContent ?? '').length + breaks.length - (closing ? 1 : 0);
+}
+
+export function spotsAfter(line: HTMLElement, at?: Range): number {
+  const text = line.textContent ?? '';
+  let end = text.length;
+  while (end > 0 && ' \n'.includes(text[end - 1] ?? '')) end -= 1;
+  return Math.max(0, lineSpot(line) - (at ? lineSpot(line, at) : 0) - (text.length - end));
 }
 
 export function nodeAt(line: HTMLElement, spot: number): [Node, number] {

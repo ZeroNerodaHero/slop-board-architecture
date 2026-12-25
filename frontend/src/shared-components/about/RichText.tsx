@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
-import { joinedLine, pickedLine } from '@/infra/about-lines';
+import { drawnLine, joinedLine, pickedLine } from '@/infra/about-lines';
 import { mendMarks } from '@/infra/about-mend';
 import { fitInsert } from '@/infra/composer-text';
 import { cn } from '@/utils/cn';
@@ -12,7 +12,7 @@ import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, typ
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
 import { useRoom } from './room';
-import { atEdge, GAP, gapAt, keptSpot, lineAt, lineSpot, nodeAt, pickOver, placeCaret, spotIn } from './text-room';
+import { atEdge, GAP, gapAt, keptSpot, lineAt, lineSpot, linesOf, nodeAt, pickOver, placeCaret, spotIn, spotsAfter } from './text-room';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
 
@@ -154,7 +154,7 @@ function cutCommit(root: HTMLElement, text: string) {
   document.execCommand('insertText', false, cut);
 }
 
-type Split = { first: string; second: string; whole: string; at: number };
+type Split = { first: string; second: string; whole: string; after: number };
 
 const wordsOf = (...lines: HTMLElement[]) =>
   lines
@@ -168,33 +168,14 @@ function splitAt(root: HTMLElement): (() => Split | null) | null {
   if (!at || !line) return null;
   const whole = line.innerHTML;
   const words = wordsOf(line);
-  const spot = lineSpot(line, at);
+  const after = spotsAfter(line, at);
   return () => {
     const now = spotIn(root);
     const second = now && lineAt(root, now.startContainer);
     const first = second?.previousElementSibling;
     if (!second || !(first instanceof HTMLElement) || wordsOf(first, second) !== words) return null;
-    return { first: first.innerHTML, second: second.innerHTML, whole, at: spot };
+    return { first: first.innerHTML, second: second.innerHTML, whole, after };
   };
-}
-
-function joinLines(root: HTMLElement, splits: Split[], back: boolean): boolean {
-  const at = spotIn(root);
-  const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
-  const other = back ? line?.previousElementSibling : line?.nextElementSibling;
-  if (!at || !line || !(other instanceof HTMLElement) || other.tagName !== line.tagName || lineAt(root, other) !== other || !atEdge(line, at, back)) return false;
-  const [first, second] = back ? [other, line] : [line, other];
-  if (wordsOf(first) && !wordsOf(second)) return false;
-  const known = splits.findLast((s) => s.first === first.innerHTML && s.second === second.innerHTML);
-  const spot = known?.at ?? lineSpot(first);
-  const html = known?.whole ?? joinedLine(first.innerHTML, second.innerHTML);
-  window.getSelection()?.setBaseAndExtent(first, 0, second, second.childNodes.length);
-  splits.push({ first: first.innerHTML, second: second.innerHTML, whole: html, at: spot });
-  document.execCommand('insertHTML', false, html);
-  const now = spotIn(root);
-  const joined = now && lineAt(root, now.startContainer);
-  if (joined) placeCaret(joined, spot);
-  return true;
 }
 
 function dropPick(root: HTMLElement, splits: readonly Split[]) {
@@ -218,13 +199,40 @@ const spotOf = (root: HTMLElement, node: Node, offset: number): [number, number]
   return line ? [linesOf(root).indexOf(line), lineSpot(line, at)] : [-1, 0];
 };
 
-const linesOf = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('*')].filter((el) => lineAt(root, el) === el);
-
 function pickSpots(root: HTMLElement, from: [number, number], to: [number, number]) {
   const lines = linesOf(root);
   const first = lines[from[0]];
   const last = lines[to[0]];
   if (first && last) window.getSelection()?.setBaseAndExtent(...nodeAt(first, from[1]), ...nodeAt(last, to[1]));
+}
+
+function writeLine(root: HTMLElement, picks: Pick[], at: Range, first: HTMLElement, last: HTMLElement, html: string, after: number): HTMLElement | null {
+  const was = root.innerHTML;
+  const from = spotOf(root, at.startContainer, at.startOffset);
+  const to = spotOf(root, at.endContainer, at.endOffset);
+  window.getSelection()?.setBaseAndExtent(first, 0, last, last.childNodes.length);
+  document.execCommand('insertHTML', false, html);
+  const now = spotIn(root);
+  const joined = now && lineAt(root, now.startContainer);
+  if (joined) placeCaret(joined, Math.max(0, lineSpot(joined) - after));
+  const caret = spotIn(root);
+  picks.push({ was, joined: root.innerHTML, tip: root.innerHTML, split: '', from, to, at: caret ? spotOf(root, caret.startContainer, caret.startOffset) : from });
+  return joined;
+}
+
+function joinLines(root: HTMLElement, splits: Split[], picks: Pick[], back: boolean): boolean {
+  const at = spotIn(root);
+  const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
+  const other = back ? line?.previousElementSibling : line?.nextElementSibling;
+  if (!at || !line || !(other instanceof HTMLElement) || other.tagName !== line.tagName || lineAt(root, other) !== other || !atEdge(line, at, back)) return false;
+  const [first, second] = back ? [other, line] : [line, other];
+  if (wordsOf(first) && !wordsOf(second)) return false;
+  const known = splits.findLast((s) => s.first === first.innerHTML && s.second === second.innerHTML);
+  const html = drawnLine(known?.whole ?? joinedLine(first.innerHTML, second.innerHTML));
+  const moved = wordsOf(first) ? [] : splits.filter((s) => s.second === second.innerHTML);
+  const joined = writeLine(root, picks, at, first, second, html, known?.after ?? spotsAfter(second));
+  if (joined) splits.push(...moved.map((s) => ({ ...s, second: joined.innerHTML })));
+  return true;
 }
 
 function joinPicked(root: HTMLElement, picks: Pick[], spot: Parameters<typeof pickOver>[1], text: string): boolean {
@@ -234,16 +242,7 @@ function joinPicked(root: HTMLElement, picks: Pick[], spot: Parameters<typeof pi
   const { first, last, before, after } = picked;
   const html = pickedLine(before.innerHTML, after.innerHTML, text);
   if (html === null || (!wordsOf(before) && last.matches(KINDS) && !first.matches(KINDS))) return false;
-  const was = root.innerHTML;
-  const from = spotOf(root, at.startContainer, at.startOffset);
-  const to = spotOf(root, at.endContainer, at.endOffset);
-  window.getSelection()?.setBaseAndExtent(first, 0, last, last.childNodes.length);
-  document.execCommand('insertHTML', false, html);
-  const now = spotIn(root);
-  const joined = now && lineAt(root, now.startContainer);
-  if (joined) placeCaret(joined, lineSpot(joined) - lineSpot(after));
-  const caret = spotIn(root);
-  picks.push({ was, joined: root.innerHTML, tip: root.innerHTML, split: '', from, to, at: caret ? spotOf(root, caret.startContainer, caret.startOffset) : from });
+  writeLine(root, picks, at, first, last, html, lineSpot(after));
   return true;
 }
 
@@ -391,7 +390,7 @@ export function RichText({
       if (joining.current) return;
       split.current = e.inputType === 'insertParagraph' ? splitAt(el) : null;
       const back = e.inputType === 'deleteContentBackward';
-      if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && whole(() => joinLines(el, splits.current, back)))
+      if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && whole(() => joinLines(el, splits.current, picks.current, back)))
         return e.preventDefault();
       const over = e.cancelable && !composing.current ? e.getTargetRanges()[0] : undefined;
       if (over && DELETES.test(e.inputType) && whole(() => joinPicked(el, picks.current, over, ''))) return e.preventDefault();
