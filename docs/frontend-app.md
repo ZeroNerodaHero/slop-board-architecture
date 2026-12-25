@@ -398,13 +398,13 @@ formatter.
 ## The home page on a phone
 
 Under the phone breakpoint `HomePage` draws `PhoneHome` (`src/app/home/PhoneHome.tsx`) instead of the desktop columns. It is
-a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by side that swipe and snap.
+a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by side that swipe and snap: bulletin, boards, groups and profile.
 
-- The address says which page is open: `/` is the bulletin, `/?view=boards` and `/?view=groups` the others. A swipe or a tap
+- The address says which page is open: `/` is the bulletin, `/?view=boards`, `/?view=groups` and `/?view=profile` the others. A swipe or a tap
   replaces the address once it settles, or at once when a link on the page is pressed, so back from a board or a thread
   lands on the page it was opened from. Once the address has left `/`, nothing here replaces it any more. A back
   control that wants the boards list links to `/?view=boards`.
-- Each page scrolls by itself, so the window's scroll memory does not see it. `kept-top.ts` keeps the three positions for
+- Each page scrolls by itself, so the window's scroll memory does not see it. `kept-top.ts` keeps the four positions for
   the tab and restores them on back, on reload and on an address with `view`.
 - `front-page.ts` picks the place of each story by rank: one lead, two halves, then small ads in threes. The last row is
   widened so that no cell is left empty.
@@ -444,17 +444,28 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   the text size setting, and the loading boxes use the same sum as a card. The count and the rank mix the group's colour into the text
   colour, with less of it when it would not reach 4.5:1 (`group-card-ink.ts`). Banners are asked for once the page comes into view
   (`page-shown.ts`), and one that fails to load gives way to the bury wall. A group with no banner or icon gets the bury wall and bury mark of its name.
-- `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 56px: the three words, and the viewer's
-  picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
+- `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 52px: the four words, 44px kept free for
+  the search button (`data-search-place`), and the viewer's picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
   loading (empty for up to 400ms, then a grey circle, so a quick answer never flashes one), and holds a log in button when nobody is signed in: it
   opens the same page, which then has sign up, log in, search and settings. The cell is `PhoneYou`
   (`src/shared-components/PhoneYou.tsx`), one part for every phone header that shows it: home, boards, the archive, threads
   (`PhoneBar`), a site news post, and the pages that ask `PageFrame` for it with `phoneYou` (site news, the board list, groups,
-  people), where it takes the place of the menu button. It is always 56px square in the top right corner, and its picture is
+  people), where it takes the place of the menu button. It is always 56px square in the top right corner (over the home header's 52px it hangs 4px out, so the picture is where every other page has it), and its picture is
   drawn in the first frame (`ready` on `Face`), so it neither moves nor blinks from page to page. Group chat, dms, profiles and
   settings keep their own buttons there.
 - `railAt` in `front-page.ts` places the blue block under the words from the scroll position, so it follows the finger. It
   rests under a word and is longer between two.
+- The words sit together at the left, on the edge of the page under them. Their size and the gap between them come from the
+  width of their row (`WORD_SIZES` in `PhoneHome.tsx`): 17px and 16px from 390 up, 13.5px and 7.5px at 320. Where 13px still
+  does not fit (320 with text size 125) the row scrolls sideways: `rowAt` keeps the picked word whole, and a word that is not
+  whole is not drawn. The press area of a word is the full height of the row and reaches half way to its neighbours. The focus
+  ring is round the word and only shows for the keyboard: a press puts it away until the next tab, arrow, enter or space.
+- The profile page (`phone-profile-tab.tsx`) is `ProfileTab` of `ProfilePage.tsx`, the viewer's own `/profile/<name>` with no
+  `PageFrame`: the bar's picture, name, bell and edit are the first row of the page and scroll with it. Its file and its answers
+  are asked for once the groups page is reached, never with the bulletin or the boards. Edit about opens `/profile/<name>` in the
+  editor (`state.edit`, taken out of the history entry at once), because the editor needs the whole screen; back returns to the
+  tab. Signed out it has sign up and log in, and an account that has no name yet has `pick a name`. Rows on it that scroll
+  sideways keep their swipe and do not hand it on to the pages.
 
 ## `frontend/src/app/home/NewsLog.tsx`
 

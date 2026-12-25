@@ -19,7 +19,7 @@ export function smallStories(count: number): number {
   return Math.max(0, count - BIG_STORIES)
 }
 
-export const HOME_VIEWS = ['bulletin', 'boards', 'groups'] as const
+export const HOME_VIEWS = ['bulletin', 'boards', 'groups', 'profile'] as const
 
 export type HomeView = (typeof HOME_VIEWS)[number]
 
@@ -34,6 +34,22 @@ export function homePath(at: number): string {
 export interface RailMark {
   x: number
   w: number
+}
+
+export function rowAt(marks: readonly RailMark[], part: number, room: number, pad: number): number {
+  const rest = (at: number) => {
+    const mark = marks[at]
+    if (!mark) return 0
+    const least = mark.x + mark.w + pad - room
+    return least <= 0 ? 0 : Math.max(0, (marks.find((one) => one.x - pad >= least) ?? mark).x - pad)
+  }
+  const near = Math.max(0, Math.min(marks.length - 1, part))
+  const from = rest(Math.floor(near))
+  return from + (rest(Math.ceil(near)) - from) * (near % 1)
+}
+
+export function wordShows(mark: RailMark, left: number, room: number): boolean {
+  return mark.x - left >= -1 && mark.x + mark.w - left <= room + 1
 }
 
 export function railAt(marks: readonly RailMark[], part: number): RailMark {
