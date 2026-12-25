@@ -45,6 +45,8 @@ const BROKEN: readonly [string, string][] = [
   ['~~summer\nholidays~~', '~~summer~~\n~~holidays~~'],
   ['我们**夏天\n假期**很好', '我们**夏天**\n**假期**很好'],
   [`[summer\nholidays](${A})`, `[summer](${A})\n[holidays](${A})`],
+  [`[summer\nholidays](${A}_(b))`, `[summer](${A}_(b))\n[holidays](${A}_(b))`],
+  [`[summer\nholidays](${A}](${A}))`, `[summer](${A}](${A}))\n[holidays](${A}](${A}))`],
   [`[summer\nholidays]([${A}](${A}))`, `[summer](${A})\n[holidays](${A})`],
   ['{xl|a **b\nc** d}', '{xl|a **b**}\n{xl|**c** d}'],
   ['***a\nb***', '***a***\n***b***'],

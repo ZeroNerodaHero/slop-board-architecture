@@ -162,5 +162,6 @@
   {"md":"[x](https://x.example/a_(b_(c))) [y](https://x.example/a_(b c))","html":"<p><a href=\"https://x.example/a_(b_(c))\">x</a> <a href=\"https://x.example/a_(b%20c)\">y</a></p>"},
   {"md":"[x](https://x.example/(b) and (c))","html":"<p><a href=\"https://x.example/(b\">x</a> and (c))</p>"},
   {"md":"[x](https://x.example/(b)[y](https://x.example/c)","html":"<p><a href=\"https://x.example/(b\">x</a><a href=\"https://x.example/c\">y</a></p>"},
-  {"md":"**https://x.example/a_(b)** {lg|https://x.example/a_(b)}","html":"<p><strong><a href=\"https://x.example/a_(b)\">https://x.example/a_(b)</a></strong> <span data-size=\"lg\"><a href=\"https://x.example/a_(b)\">https://x.example/a_(b)</a></span></p>"}
+  {"md":"**https://x.example/a_(b)** {lg|https://x.example/a_(b)}","html":"<p><strong><a href=\"https://x.example/a_(b)\">https://x.example/a_(b)</a></strong> <span data-size=\"lg\"><a href=\"https://x.example/a_(b)\">https://x.example/a_(b)</a></span></p>"},
+  {"md":"[a)b](https://x.example/a%29b(c)) ([w](https://x.example/a%28))","html":"<p><a href=\"https://x.example/a%29b(c)\">a)b</a> (<a href=\"https://x.example/a%28\">w</a>)</p>"}
 ]

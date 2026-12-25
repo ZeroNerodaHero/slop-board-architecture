@@ -1,6 +1,6 @@
 import { longestTitleWord } from './about-letters.ts';
 import { fitInsert } from './composer-text.ts';
-import { escapeAll, httpUrl, inline, MD_MAX, textSize, type TextSize } from './markdown.ts';
+import { escapeAll, httpUrl, inline, LINK_MAX, MD_MAX, textSize, type TextSize } from './markdown.ts';
 import type { Socials } from './socials.ts';
 
 export {
@@ -1008,6 +1008,18 @@ function boldMd(n: HEl, sized: boolean, bold: Bold): string {
   return wrapMark(BOLD_ON, markedMd(n.kids, sized, n.head < 0 ? 'mark' : 'done'), BOLD_OFF);
 }
 
+function pairedAddress(href: string): string {
+  const open: number[] = [];
+  const lone = new Set<number>();
+  for (const { 0: c, index } of href.matchAll(/[()]/g)) {
+    if (c === '(') open.push(index);
+    else if (open.pop() === undefined) lone.add(index);
+  }
+  for (const at of open) lone.add(at);
+  const out = href.replace(/[()]/g, (c, at: number) => (!lone.has(at) ? c : c === '(' ? '%28' : '%29'));
+  return out.length <= LINK_MAX ? out : href;
+}
+
 function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
   let out = '';
   for (const n of nodes) {
@@ -1036,7 +1048,7 @@ function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
     else if (n.tag === 'span' && n.size) out += wrapMark(`{${n.size}|`, inner, '}');
     else if (n.tag === 'a') {
       const href = httpUrl(n.href);
-      out += href && inner.trim() ? `[${inner.trim()}](${href})` : inner;
+      out += href && inner.trim() ? `[${inner.trim()}](${pairedAddress(href)})` : inner;
     } else if (BLOCK_TAGS.has(n.tag)) out += ` ${inner} `;
     else out += inner;
   }
