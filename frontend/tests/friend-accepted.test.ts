@@ -715,3 +715,51 @@ for (const [what, tell] of [['the link is back', relink], ['a request ends', () 
         assert.equal(manage ?? 0, mine)
       })
 }
+
+for (const { what, press, refused } of PRESSES) {
+  for (const to of ['cat', null, 'ann'] as const) {
+    const then = to ? `signing in as ${to}` : 'signing out'
+    for (const [how, failure] of [['lost answer', down], ['refusal', () => says(429, { error: 'too many changes' })]] as const)
+      test(`${what}: a ${how} that comes after ${then} shows no line`, async () => {
+        lost = failure
+        stage.holds = /follow$/
+        const held = hold()
+        const pressed = press()
+        await pass(100)
+        await become(null)
+        if (to) await become(to)
+        await release(held)
+        assert.equal(await pressed, false)
+        assert.equal(note(), '')
+        await pass(10_000)
+        assert.equal(note(), '')
+      })
+
+    test(`${what}: a line on screen goes with ${then}`, async () => {
+      lost = () => says(429, { error: 'too many changes' })
+      await press()
+      assert.equal(note(), `${refused}too many changes`)
+      await become(null)
+      if (to) await become(to)
+      assert.equal(note(), '')
+    })
+  }
+}
+
+test('a newer line stays when an older press fails late', async () => {
+  lost = down
+  stage.holds = /follow$/
+  const held = hold()
+  const pressed = follow('dan')
+  await pass(100)
+  await become('cat')
+  stage.line = null
+  lost = () => says(429, { error: 'too many changes' })
+  await unfollow('catpal')
+  assert.equal(note(), 'not removed: too many changes')
+  lost = down
+  await release(held)
+  await pressed
+  await pass(10_000)
+  assert.equal(note(), 'not removed: too many changes')
+})

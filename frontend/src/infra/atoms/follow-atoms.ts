@@ -59,6 +59,7 @@ let catchingUp = false;
 onViewerChange(() => {
   viewer += 1;
   catchingUp = false;
+  clearLine();
   peeking.clear();
   dropFollowingAsk();
   searchStay?.end();
@@ -257,19 +258,26 @@ interface LostPress {
 const lostPresses = new Map<string, LostPress>();
 let noted: LostPress | null = null;
 
-function startPress(name: string) {
+function clearLine() {
   store.set(followNoteAtom, '');
   noted = null;
+}
+
+function startPress(name: string) {
+  clearLine();
   lostPresses.delete(name);
 }
 
-function pressFailed(me: string, name: string, adds: boolean, err: unknown) {
-  store.set(followNoteAtom, `not ${adds ? 'added' : 'removed'}: ${messageOf(err)}`);
-  noted = null;
+function pressFailed(from: number, me: string, name: string, adds: boolean, err: unknown) {
+  if (from === viewer) {
+    clearLine();
+    store.set(followNoteAtom, `not ${adds ? 'added' : 'removed'}: ${messageOf(err)}`);
+  }
   const status = statusOf(err) ?? 0;
   if ((status >= 400 && status < 500) || store.get(meAtom) !== me) return;
-  noted = { me, adds, until: Date.now() + LATE_FRAME_MS };
-  lostPresses.set(name, noted);
+  const press = { me, adds, until: Date.now() + LATE_FRAME_MS };
+  if (from === viewer) noted = press;
+  lostPresses.set(name, press);
   void catchUpFollowing();
 }
 
@@ -295,10 +303,11 @@ export async function follow(name: string): Promise<boolean> {
     store.set(followNoteAtom, `not added: ${UNREACHED}`);
     return false;
   }
+  const from = viewer;
   try {
     await api.follow(name);
   } catch (err) {
-    pressFailed(me, name, true, err);
+    pressFailed(from, me, name, true, err);
     return false;
   }
   if (store.get(meAtom) !== me) return true;
@@ -325,10 +334,11 @@ export async function unfollow(name: string): Promise<boolean> {
     store.set(followNoteAtom, `not removed: ${UNREACHED}`);
     return false;
   }
+  const from = viewer;
   try {
     await api.unfollow(name);
   } catch (err) {
-    pressFailed(me, name, false, err);
+    pressFailed(from, me, name, false, err);
     return false;
   }
   if (store.get(meAtom) !== me) return true;
