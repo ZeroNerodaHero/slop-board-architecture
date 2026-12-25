@@ -59,7 +59,7 @@ import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
 import { StarButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
 import { ThreadPreview } from '@/app/board/thread-preview'
-import { finishUpload, forgetUploads, hasUpload, startUpload } from '@/app/board/upload-once'
+import { finishUpload, forgetUploads, hasUpload, startUpload, wentUnanswered } from '@/app/board/upload-once'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
@@ -545,7 +545,7 @@ function useDraft({
     if (typeof store.get(meAtom) !== 'string') return
     const saved = findDraft(savedId)
     for (const item of list) {
-      if (item.id || item.gone || !isFile(item.file)) continue
+      if (item.id || item.gone || !isFile(item.file) || wentUnanswered(item.key)) continue
       if (saved?.media.find((one) => one.key === item.key)?.id) continue
       const file = item.file
       void startUpload(item.key, () => uploadHeld(item.kind, file))

@@ -6,13 +6,11 @@ import { after, beforeEach, test } from 'node:test'
 
 await import('./alias.ts')
 
-const { uploadAudio, uploadFile, uploadImage } = await import('../src/contracts/board-uploads.ts')
 const { openThread } = await import('../src/contracts/open-thread.ts')
 const { postReply } = await import('../src/contracts/post-reply.ts')
 const { ApiError } = await import('../src/infra/api.ts')
 
 const SHORT_MS = 150
-const LATE_MS = SHORT_MS * 3
 const HUNG_MS = SHORT_MS * 6
 
 let answer: (res: ServerResponse) => void = () => {}
@@ -50,7 +48,6 @@ const cutShort = (res: ServerResponse) => {
   res.writeHead(201, { 'content-type': 'application/json' })
   res.write(made.slice(0, 10))
 }
-const late = (res: ServerResponse) => void setTimeout(() => res.writeHead(201, { 'content-type': 'application/json' }).end(made), LATE_MS)
 
 const sends = {
   reply: () => postReply('tech', 'fan', { text: 'hi', imageIds: [] }, 'key-1'),
@@ -86,12 +83,4 @@ test('an error that is no server answer reads as a lost connection', () => {
   const failure = readFileSync(new URL('../src/app/board/failure.tsx', import.meta.url), 'utf8')
   assert.match(failure, /const OFFLINE = 'could not reach the server'/)
   assert.match(failure, /return err instanceof ApiError && [^\n]+ \? BROKE : OFFLINE\n/)
-})
-
-test('a slow upload has no time limit', async () => {
-  answer = late
-  const file = new File(['x'], 'clip.mp4', { type: 'video/mp4' })
-  const ends = await Promise.all([uploadImage(file), uploadFile(file), uploadAudio(file, [1])].map(endOf))
-  assert.deepEqual(ends, ['sent', 'sent', 'sent'])
-  assert.deepEqual(limits, [])
 })

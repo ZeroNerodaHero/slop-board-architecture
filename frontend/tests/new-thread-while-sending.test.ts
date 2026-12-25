@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { afterEach, beforeEach, test } from 'node:test'
+import { afterEach, beforeEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { ReactNode } from 'react'
@@ -26,6 +26,7 @@ registerHooks({
   }
 })
 await import('./alias.ts')
+await import('./fetch-xhr.ts')
 
 const nothing = () => undefined
 type Props = Record<string, unknown>
@@ -126,7 +127,8 @@ const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 
-const wait = (ms: number) => new Promise((next) => setTimeout(next, ms))
+const realTimeout = setTimeout
+const wait = (ms: number) => new Promise((next) => realTimeout(next, ms))
 const until = async (done: () => boolean) => {
   for (let i = 0; i < 300 && !done(); i += 1) await wait(10)
   assert.ok(done(), 'timed out')
@@ -136,6 +138,7 @@ const until = async (done: () => boolean) => {
 const board = { shown: false, path: '', show: nothing as (open: boolean) => void }
 let leave: () => void = nothing
 let uploads = 0
+let asked = 0
 const posted: Record<string, unknown>[] = []
 const keys: (string | null)[] = []
 const voices: string[] = []
@@ -145,7 +148,10 @@ let holdUpload: Promise<void> | null = null
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
-  if (!String(input).endsWith('/threads')) await holdUpload
+  if (!String(input).endsWith('/threads')) {
+    if (String(input).includes('/board-images')) asked += 1
+    await holdUpload
+  }
   if (String(input).includes('/board-audio')) {
     const heard = await new Response(init?.body).text()
     voices.push(heard)
@@ -232,6 +238,7 @@ beforeEach(() => {
   keys.length = 0
   voices.length = 0
   uploads = 0
+  asked = 0
   holdUpload = null
   refusal = { error: 'slow down' }
   store.set(meAtom, 'ann')
@@ -239,6 +246,7 @@ beforeEach(() => {
   open()
 })
 afterEach(() => {
+  mock.timers.reset()
   leave()
   made.length = 0
   queryClient.clear()
@@ -896,4 +904,122 @@ test('a thread keeps its key when another draft is opened while it sends', async
   answer(false)
   await wait(50)
   assert.equal(readDrafts().find((draft) => draft.id === 'other')?.sendKey, undefined)
+})
+
+const pass = async (seconds: number) => {
+  for (let i = 0; i < seconds; i += 1) mock.timers.tick(1000)
+  await wait(30)
+}
+const tiles = () => (globalThis as unknown as { preview: { tiles: { key: string }[] } }).preview.tiles
+const sending = () => live('thread-send').disabled
+async function hang(autosaved = false) {
+  let land: () => void = nothing
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  holdUpload = new Promise((done) => (land = done))
+  await fill()
+  if (autosaved) await pass(1)
+  assert.equal(asked, autosaved ? 1 : 0)
+  press('thread-send')
+  await wait(30)
+  assert.equal(asked, 1)
+  assert.equal(sending(), true)
+  return async () => {
+    holdUpload = null
+    land()
+    await wait(30)
+  }
+}
+
+for (const autosaved of [false, true]) {
+  test(`a picture that never gets an answer lets the thread be sent again, ${autosaved ? 'after' : 'before'} the autosave`, async () => {
+    const landLate = await hang(autosaved)
+    await pass(125)
+    assert.equal(sending(), true)
+    await pass(60)
+    assert.equal(sending(), false)
+    assert.equal(notice(), 'could not reach the server')
+    type('thread-text', 'first and more')
+    await pass(5)
+    assert.equal(asked, 1)
+    await landLate()
+    assert.equal(readDrafts()[0]!.media[0]!.id, null)
+    assert.equal(tiles().length, 1)
+    assert.deepEqual(posted, [])
+    await start()
+    assert.equal(asked, 2)
+    assert.deepEqual(posted[0]?.imageIds, ['up-2'])
+    answer(true)
+    await pass(1)
+    assert.equal(board.path, '/board/tech/made')
+    assert.deepEqual(drafts(), [])
+  })
+}
+
+test('a picture answered after 125 seconds goes out with its thread', async () => {
+  const landLate = await hang()
+  await pass(125)
+  await landLate()
+  assert.deepEqual(posted[0]?.imageIds, ['up-1'])
+  answer(true)
+  await wait(50)
+  assert.equal(asked, 1)
+})
+
+test('a picture taken out while it hangs does not come back', async () => {
+  const landLate = await hang(true)
+  const remove = made.findLast((node) => String(propsOf(node)?.['aria-label']).startsWith('remove'))
+  const onClick = remove && propsOf(remove)?.onClick
+  assert.ok(typeof onClick === 'function')
+  flushSync(() => onClick())
+  await pass(185)
+  await landLate()
+  await pass(2)
+  assert.equal(sending(), false)
+  assert.deepEqual(tiles(), [])
+  assert.deepEqual(readDrafts()[0]!.media, [])
+  assert.deepEqual([asked, posted.length], [1, 0])
+})
+
+test('a form closed while its picture hangs keeps the draft and sends nothing by itself', async () => {
+  const landLate = await hang(true)
+  press('new-thread-close')
+  await pass(1)
+  assert.equal(board.shown, false)
+  await pass(185)
+  await landLate()
+  assert.deepEqual(drafts(), [['hello', 'first']])
+  assert.equal(readDrafts()[0]!.media[0]!.id, null)
+  assert.deepEqual([asked, posted.length, board.path], [1, 0, '/board/tech'])
+  board.show(true)
+  press('thread-resume')
+  await start()
+  assert.deepEqual(posted[0]?.imageIds, ['up-2'])
+  answer(false)
+  await wait(30)
+})
+
+test('a form opened again while its picture hangs waits for the same upload', async () => {
+  const landLate = await hang(true)
+  press('new-thread-close')
+  await pass(100)
+  board.show(true)
+  press('thread-resume')
+  press('thread-send')
+  await wait(30)
+  assert.equal(sending(), true)
+  await pass(85)
+  assert.equal(sending(), false)
+  await landLate()
+  assert.deepEqual([asked, posted.length], [1, 0])
+})
+
+test('a picture that hangs over a change of account is never posted by the next one', async () => {
+  const landLate = await hang()
+  store.set(meAtom, null)
+  await pass(1)
+  store.set(meAtom, 'bob')
+  await pass(185)
+  await landLate()
+  await pass(5)
+  assert.deepEqual([asked, posted.length], [1, 0])
 })

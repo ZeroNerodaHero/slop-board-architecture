@@ -170,7 +170,9 @@ again at the moments of `picture-moments.ts`, with the same wait while it is out
 
 The board's two composers over one private hook, `useDraft`: the text, the held files, the voice
 take, post as, the flash and the send (upload each file with a fresh human token, then the clip,
-then `onSend`; a stale upload id is sent again once). `BoardComposer` is the reply bar under a
+then `onSend`; a stale upload id is sent again once). An upload the server never answers is given up
+(`infra/upload-limit.ts`), shows the same failure as a lost connection, and goes up again only when
+send is pressed, not with the next autosave. `BoardComposer` is the reply bar under a
 thread, the group composer with the attach menu. Its + menu has a `format` row under file and
 voice message that opens the format dialog (`format-help.tsx`); the bar itself has no format
 button, so it keeps its height.
