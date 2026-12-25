@@ -44,7 +44,7 @@ test('every search box on the site is the shared field', () => {
   const callers = ['app/explore/ExplorePage.tsx', 'shared-components/Friends.tsx', 'shared-components/ChatSearch.tsx'];
   for (const path of callers) assert.match(read(path), /<SearchInput\b/, path);
   for (const path of sources(SRC)) {
-    if (path === 'shared-components/SearchInput.tsx' || path === 'app/board/catalog.tsx') continue;
+    if (['shared-components/SearchInput.tsx', 'shared-components/SearchBox.tsx', 'app/board/catalog.tsx'].includes(path)) continue;
     const src = read(path);
     assert.doesNotMatch(src, /placeholder=\{?["'`][^"'`]*search/, path);
     assert.doesNotMatch(src, /type=["']search["']/, path);

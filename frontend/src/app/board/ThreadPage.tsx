@@ -1,6 +1,6 @@
 import { RiUserAddLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type FocusEvent as ReactFocusEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
@@ -20,6 +20,7 @@ import { ApiError } from '@/infra/api'
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
 import { type RowSpot, rowSpotIn, showRowSpot } from '@/infra/keep-place'
+import { forgetScroll, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
 import { mediaKey, stepIn } from '@/infra/media-gallery'
 import { isWriterChanged } from '@/infra/page-account'
@@ -41,6 +42,14 @@ const PEEK_MS = 200
 const MORE_PX = 400
 const TRAY_ROOM = 220
 const END_PX = 40
+const AT_END_PX = 2
+const GLIDE_MS = 600
+
+type Pin = 'end' | { post: number } | { edge: number }
+
+function waits(pin: Pin | null): boolean {
+  return typeof pin === 'object' && pin !== null && 'edge' in pin
+}
 
 function labelOf(post: { author?: Author }): string {
   return post.author?.name ?? 'anonymous'
@@ -251,7 +260,7 @@ export function ThreadPage({
   const [quoteAt, setQuoteAt] = useState<{ id: number; n: number } | null>(null)
   const shape = useAtomValue(chatStyleAtom)
   const me = useAtomValue(meAtom)
-  const { thread: found, missing, failure, retry, more, loadMore, loadToEnd } = useThreadPosts(board, slug)
+  const { thread: found, missing, failure, retry, more, rest, loadMore, loadToEnd } = useThreadPosts(board, slug)
   const mine = useMine(board, slug)
   useThreadView(board, slug)
   const asked = askedPosts(useAsks().data, board, slug)
@@ -304,14 +313,45 @@ export function ThreadPage({
     showRowSpot(el, posts.current, spot.current)
     held.current = settled.current = el.scrollTop
   }, [])
+  const pin = useRef<Pin | null>(null)
+  const aim = useRef<number | null>(null)
+  const typing = useRef(false)
+  const pinnedAt = useRef(-GLIDE_MS)
+  const live = useRef({ phone, rest })
+  useLayoutEffect(() => {
+    live.current = { phone, rest }
+  })
+  const holdPin = useCallback(() => {
+    const el = scroller.current
+    const now = pin.current
+    if (!el || !posts.current || now === null) return false
+    if (now === 'end') el.scrollTop = el.scrollHeight
+    else if ('edge' in now) el.scrollTop = now.edge - el.clientHeight
+    else {
+      const post = document.getElementById(`p${now.post}`)
+      const room = parseFloat(getComputedStyle(posts.current).paddingBottom) || 0
+      if (post) el.scrollTop += post.getBoundingClientRect().bottom + room - el.getBoundingClientRect().bottom
+    }
+    held.current = el.scrollTop
+    return true
+  }, [])
+  const heedPin = () => {
+    const el = scroller.current
+    if (!phone || !el || el.scrollTop === held.current) return
+    const byHand = pressing(el) || userScrolling(el)
+    if (!byHand && performance.now() - pinnedAt.current < GLIDE_MS) return
+    if (toEnd.current > (byHand ? AT_END_PX : END_PX)) pin.current = null
+    else if (pin.current || typing.current) pin.current = 'end'
+  }
   const sentPost = () => (sent.current === null ? null : document.getElementById(`p${sent.current}`))
   const follow = useCallback(() => {
+    if (holdPin()) return
     const el = scroller.current
     const post = sentPost()
     if (!el || !post || away.current) return
     post.scrollIntoView({ block: 'nearest' })
     held.current = el.scrollTop
-  }, [])
+  }, [holdPin])
   const heed = () => {
     const el = scroller.current
     if (!el || el.clientWidth !== wide.current || el.scrollTop === held.current) return
@@ -352,8 +392,22 @@ export function ThreadPage({
       }
     }
   })
+  const setPin = useCallback((next: Pin, pressed: boolean) => {
+    pin.current = next
+    pinnedAt.current = pressed ? performance.now() : -GLIDE_MS
+    if (scroller.current) forgetScroll(scroller.current)
+  }, [])
+  const pinPost = useCallback(
+    (id: number) => {
+      if (!phone) return
+      setPin({ post: id }, true)
+      aim.current = typing.current ? null : id
+    },
+    [phone, setPin]
+  )
   const onReply = useCallback(
-    (item: Post) =>
+    (item: Post) => {
+      pinPost(item.id)
       setReply({
         id: item.id,
         name: labelOf(item),
@@ -361,11 +415,19 @@ export function ThreadPage({
         images: item.images.length,
         file: !!item.file,
         audio: !!item.audio
-      }),
-    []
+      })
+    },
+    [pinPost]
   )
-  const onQuote = useCallback((id: number) => setQuoteAt({ id, n: Date.now() }), [])
+  const onQuote = useCallback(
+    (id: number) => {
+      pinPost(id)
+      setQuoteAt({ id, n: Date.now() })
+    },
+    [pinPost]
+  )
   const jump = useCallback((id: number) => {
+    pin.current = null
     setLit(id)
     document.getElementById(`p${id}`)?.scrollIntoView({ block: 'center' })
   }, [])
@@ -376,11 +438,23 @@ export function ThreadPage({
     sent.current = null
     spot.current = null
     settled.current = -1
+    pin.current = null
+    aim.current = null
+    typing.current = false
   }, [board, slug])
 
   useLayoutEffect(() => {
     if (wide.current) wide.current = -1
+    pin.current = null
+    aim.current = null
   }, [phone])
+
+  const shown = !!found
+  useEffect(() => {
+    const el = scroller.current
+    if (!phone || !shown || !el) return
+    return watchScrollIntent(el, () => pin.current === 'end')
+  }, [phone, shown])
 
   useLayoutEffect(() => {
     const paneEl = pane.current
@@ -424,7 +498,44 @@ export function ThreadPage({
     window.dispatchEvent(new Event('resize'))
   }, [tray, pinned, follow])
 
-  useLayoutEffect(follow, [tail, follow])
+  useLayoutEffect(() => {
+    if (!rest && waits(pin.current)) pin.current = 'end'
+    follow()
+  }, [tail, rest, reply, quoteAt, follow])
+
+  const pinEnd = (pressed: boolean) => {
+    const el = scroller.current
+    if (!live.current.phone || !el) return
+    setPin(live.current.rest ? { edge: el.scrollTop + el.clientHeight } : 'end', pressed)
+    follow()
+  }
+
+  const loadRest = async () => {
+    const hold = pin.current
+    const err = await loadToEnd()
+    if (err && hold && pin.current === hold) {
+      pin.current = 'end'
+      follow()
+    }
+    return err
+  }
+
+  const onType = (e: ReactFocusEvent) => {
+    if (e.target.id !== 'reply-text' || typing.current) return
+    typing.current = true
+    const aimed = aim.current !== null
+    aim.current = null
+    if (!phone || aimed) return
+    pinEnd(true)
+    if (!rest) return
+    void loadRest().then((err) => {
+      if (err) setMoreFailed(failureOf(err))
+    })
+  }
+
+  const onTyped = (e: ReactFocusEvent) => {
+    if (e.target.id === 'reply-text' && document.activeElement !== e.target) typing.current = false
+  }
 
   const loadOn = () =>
     void loadMore().then((err) => {
@@ -434,6 +545,7 @@ export function ThreadPage({
   const onScroll = () => {
     note()
     keepSpot()
+    heedPin()
     heed()
     loadNear()
   }
@@ -441,7 +553,7 @@ export function ThreadPage({
   const loadNear = () => {
     note()
     const el = scroller.current
-    if (!el || !more || moreFailed || el.scrollHeight - el.scrollTop - el.clientHeight > MORE_PX) return
+    if (!el || !more || moreFailed || waits(pin.current) || el.scrollHeight - el.scrollTop - el.clientHeight > MORE_PX) return
     loadOn()
   }
 
@@ -462,6 +574,7 @@ export function ThreadPage({
     const target = document.getElementById(id)
     if (target) {
       sought.current = key
+      pin.current = null
       target.scrollIntoView({ block: 'center' })
       return
     }
@@ -518,7 +631,7 @@ export function ThreadPage({
               className={cn('isolate min-h-0 text-sm', phone ? 'px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'px-1', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
             >
               {phone && <PhoneThreadHead subject={thread.subject} />}
-              <div ref={posts} className={cn(!closed && 'pb-9')}>
+              <div ref={posts} className={cn(!closed && (phone && !reply ? 'pb-1.5' : 'pb-9'))}>
               {thread.posts.map((post) => (
                 <OpenMediaContext.Provider key={post.id} value={openFrom(post)}>
                   {phone ? (
@@ -555,6 +668,8 @@ export function ThreadPage({
             <div
               ref={dock}
               data-dock={!closed || undefined}
+              onFocus={onType}
+              onBlur={onTyped}
               className={cn('relative shrink-0 border-t border-primaryStroke px-2 py-1.5', phone && 'bg-backgroundSecondary py-2', !closed && [!phone && 'bubble:border-transparent', COMPOSER_BOTTOM], tray && !closed && ['flex min-h-0 shrink flex-col', !phone && 'border-transparent'])}
             >
               <div id="reply-human-slot" aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
@@ -580,9 +695,10 @@ export function ThreadPage({
                   }}
                   onSent={(id) => {
                     sent.current = id
-                    follow()
+                    if (live.current.phone && !away.current) pinEnd(false)
+                    else follow()
                     setReply((now) => (now === reply ? null : now))
-                    return loadToEnd()
+                    return loadRest()
                   }}
                 />
               )}

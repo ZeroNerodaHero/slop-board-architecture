@@ -298,7 +298,7 @@ newest of them, so no channel is read whole.
 clause per thing asked, each bound in the order returned, and the limit last. `simple`: the
 words as written, not stems; websearch so a quoted phrase stays a phrase. `has:image` and
 `has:link` are the partial indexes of 0001-baseline.sql; `has:video` is a regex over the linked
-lines; the dates are the room index; `from:` is the index of 0013-chat-lines-speaker-index.sql, and the account's own.
+lines; the dates are the room index; `from:` is the index of 0014-chat-lines-speaker-index.sql, and the account's own.
 
 `async fn older`: Lines strictly older than `id`, oldest first, one page.
 A full page from redis is still inside the window, and postgres is not asked.
