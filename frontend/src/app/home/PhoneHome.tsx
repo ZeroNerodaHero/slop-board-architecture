@@ -77,7 +77,8 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
       void navigate(homePath(here.current), { replace: true, preventScrollReset: true })
     }
     const onScroll = () => {
-      draw()
+      if (width === el.clientWidth) draw()
+      else measure()
       window.clearTimeout(timer)
       timer = window.setTimeout(settle, SETTLE_MS)
     }
