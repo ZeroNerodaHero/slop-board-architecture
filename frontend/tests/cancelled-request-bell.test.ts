@@ -113,6 +113,13 @@ test('a refresh that fails is made again', async () => {
   assert.deepEqual(rows(), [{ id: ASKED, read: false }])
 })
 
+test('a row that gives its place to an older one shows as that one', async () => {
+  cancelled()
+  askedAgain({ id: ASKED + 1, read: false })
+  await pass(100)
+  assert.deepEqual([rows(), store.get(unreadNotificationsAtom), asks()], [[{ id: ASKED + 1, read: false }], 1, 1])
+})
+
 test("one of another account's asks for nothing", async () => {
   askedAgain({ id: 77, read: false }, 'cat')
   await pass(1_000)

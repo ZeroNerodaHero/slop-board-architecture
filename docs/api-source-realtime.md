@@ -406,6 +406,12 @@ gone by then.
 
 `async fn drop_dms`: The rows about these lines of `from` to `to` go, read or not, inside the transaction that deletes the lines
 (called while they are locked and still there). A row without a line id goes when only these lines fit its words and time.
+When the unread row goes, `older_dm` writes the one of the newest older line that is still unread, from `since_line` on.
+
+`async fn hold_inbox`: The account row of the person written to, first of all locks, for the writer and the delete alike.
+
+`async fn tell_dropped_dms`: After the commit: what a read at the same moment covered goes, then `notify_removed` for the
+rows that went and `notify_back` for the one that came back.
 
 `async fn dm_row`, `async fn mention_rows`: Hold the account rows of the people written to (`FOR NO KEY UPDATE`,
 by id), so two writes to one inbox take turns. Not `FOR UPDATE`: a row of `notifications` points at both

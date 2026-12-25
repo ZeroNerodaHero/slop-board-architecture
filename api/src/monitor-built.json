@@ -3811,7 +3811,7 @@
       "how": [
         "The row goes away on your other devices too.",
         "It can not be brought back.",
-        "A row also goes away when the message it is about is deleted."
+        "A row also goes away when the message it is about is deleted. If a friend's older message is still unread, its row takes that place, without a sound."
       ],
       "also": [
         "dismiss",

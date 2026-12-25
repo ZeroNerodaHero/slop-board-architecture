@@ -481,11 +481,16 @@ pub(crate) async fn messaged_sealed(s: &AppState, to: &Account, from: &Account, 
     })
 }
 
+pub(crate) async fn hold_inbox(tx: &mut PgConnection, owner: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(owner).execute(tx).await?;
+    Ok(())
+}
+
 async fn dm_row(s: &AppState, to: &Account, from: &Account, line: Option<i64>, text: &str, sealed: bool) -> Result<bool, ApiError> {
     let Some(actor) = actor_by_id(&s.db, from.id).await? else { return Ok(false) };
     let words: String = text.chars().take(TEXT_CHARS).collect();
     let mut tx = s.db.begin().await?;
-    let _held: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(to.id).fetch_optional(&mut *tx).await?;
+    hold_inbox(&mut tx, to.id).await?;
     if let Some(id) = line {
         let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM dms WHERE id = $1 FOR KEY SHARE").bind(id).fetch_optional(&mut *tx).await?;
         if there.is_none() {
@@ -503,6 +508,16 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, line: Option<i64>, t
             SELECT 1 FROM notifications WHERE user_id = $1 AND kind = 'dm' AND actor_id = $2 AND read_at IS NULL
               AND CASE kind WHEN 'dm' THEN line_id::bigint END > $5
          ),
+         reaches AS (
+            UPDATE notifications SET since_line = $5 WHERE user_id = $1 AND kind = 'dm' AND actor_id = $2 AND read_at IS NULL
+              AND CASE kind WHEN 'dm' THEN LEAST(since_line, line_id::bigint) END > $5
+              AND EXISTS (SELECT 1 FROM locked)
+              AND NOT EXISTS (SELECT 1 FROM seen)
+              AND EXISTS (
+                SELECT 1 FROM users u
+                WHERE u.id = $1 AND COALESCE((u.notify->>'dm')::boolean, true)
+              )
+         ),
          gone AS (
             DELETE FROM notifications WHERE user_id = $1 AND kind = 'dm' AND actor_id = $2 AND read_at IS NULL
               AND EXISTS (SELECT 1 FROM locked)
@@ -512,9 +527,10 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, line: Option<i64>, t
                 SELECT 1 FROM users u
                 WHERE u.id = $1 AND COALESCE((u.notify->>'dm')::boolean, true)
               )
+            RETURNING CASE kind WHEN 'dm' THEN LEAST(since_line, line_id::bigint) END AS since
          )
-         INSERT INTO notifications (user_id, kind, actor_id, text, sealed, line_id, read_at)
-         SELECT u.id, 'dm', $2, $3, $4, $5::bigint::text, CASE WHEN EXISTS (SELECT 1 FROM seen) THEN now() END FROM users u
+         INSERT INTO notifications (user_id, kind, actor_id, text, sealed, line_id, since_line, read_at)
+         SELECT u.id, 'dm', $2, $3, $4, $5::bigint::text, LEAST($5, (SELECT min(since) FROM gone)), CASE WHEN EXISTS (SELECT 1 FROM seen) THEN now() END FROM users u
          WHERE u.id = $1 AND COALESCE((u.notify->>'dm')::boolean, true)
            AND EXISTS (SELECT 1 FROM locked)
            AND NOT EXISTS (SELECT 1 FROM newer)
@@ -562,7 +578,7 @@ const DM_NOTE_BEHIND: &str = "user_id = $1 AND kind = 'dm' AND actor_id = $2 AND
                AND u.id > COALESCE((SELECT r.last_read_id FROM dm_reads r WHERE r.reader_id = $1 AND r.peer_id = $2), 0)
            )";
 
-pub(crate) async fn dm_unsaid(db: &PgPool, to: Uuid, from: Uuid) -> Result<(), sqlx::Error> {
+async fn dm_unsaid(db: &PgPool, to: Uuid, from: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(&format!("DELETE FROM notifications WHERE {DM_NOTE_BEHIND}")).bind(to).bind(from).execute(db).await?;
     Ok(())
 }
@@ -572,8 +588,21 @@ pub(crate) async fn dm_seen(db: &PgPool, reader: Uuid, peer: Uuid) -> Result<boo
     Ok(done.rows_affected() > 0)
 }
 
-pub(crate) async fn drop_dms(tx: &mut PgConnection, to: Uuid, from: Uuid, ids: &[i64]) -> Result<Gone, sqlx::Error> {
-    let rows: Vec<(String, i64)> = sqlx::query_as(
+pub(crate) struct DroppedDms {
+    gone: Gone,
+    back: Option<BackRow>,
+}
+
+struct BackRow {
+    owner: String,
+    id: i64,
+    line: i64,
+}
+
+type DroppedRow = (String, i64, Option<i64>, Option<i64>);
+
+pub(crate) async fn drop_dms(tx: &mut PgConnection, to: Uuid, from: Uuid, ids: &[i64]) -> Result<DroppedDms, sqlx::Error> {
+    let rows: Vec<DroppedRow> = sqlx::query_as(
         "WITH held AS (
             SELECT n.id FROM notifications n
             WHERE n.user_id = $1 AND n.kind = 'dm' AND n.actor_id = $2 AND (n.line_id = ANY($3::bigint[]::text[]) OR (n.line_id IS NULL AND NOT n.sealed AND EXISTS (
@@ -588,15 +617,64 @@ pub(crate) async fn drop_dms(tx: &mut PgConnection, to: Uuid, from: Uuid, ids: &
             ORDER BY n.id FOR UPDATE
          )
          DELETE FROM notifications n USING held, users u WHERE n.id = held.id AND u.id = n.user_id
-         RETURNING u.name, n.id",
+         RETURNING u.name, n.id, CASE WHEN n.read_at IS NULL THEN n.since_line END, CASE WHEN n.read_at IS NULL THEN n.line_id::bigint END",
     )
     .bind(to)
     .bind(from)
     .bind(ids)
     .bind(TEXT_CHARS as i32)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
-    Ok(gone_of(rows))
+    let unread = rows.iter().find_map(|(owner, _, since, line)| Some((owner.clone(), (*since)?, (*line)?)));
+    let back = match unread {
+        Some((owner, since, line)) => older_dm(tx, (to, from), (since, line), ids).await?.map(|(id, line)| BackRow { owner, id, line }),
+        None => None,
+    };
+    Ok(DroppedDms { gone: gone_of(rows.into_iter().map(|(name, id, _, _)| (name, id)).collect()), back })
+}
+
+async fn older_dm(tx: &mut PgConnection, (to, from): (Uuid, Uuid), (since, line): (i64, i64), ids: &[i64]) -> Result<Option<(i64, i64)>, sqlx::Error> {
+    let read: Option<i64> = sqlx::query_scalar("SELECT last_read_id FROM dm_reads WHERE reader_id = $1 AND peer_id = $2 FOR SHARE").bind(to).bind(from).fetch_optional(&mut *tx).await?;
+    sqlx::query_as(
+        "INSERT INTO notifications (user_id, kind, actor_id, text, sealed, line_id, since_line, at)
+         SELECT u.id, 'dm', $2, CASE WHEN d.notice IS NOT NULL THEN $8 WHEN d.sealed IS NOT NULL THEN '' ELSE left(d.text, $7) END,
+                d.sealed IS NOT NULL, d.id::text, $3, d.sent_at
+         FROM dms d JOIN users u ON u.id = d.to_id
+         WHERE d.from_id = $2 AND d.to_id = $1 AND d.id >= $3 AND d.id < $4 AND d.id > $5 AND d.id <> ALL($6)
+           AND d.call IS NULL AND (d.notice IS NULL OR d.notice = 'shield_nudge')
+           AND COALESCE((u.notify->>'dm')::boolean, true)
+           AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = $1 AND n.kind = 'dm' AND n.actor_id = $2 AND n.read_at IS NULL)
+         ORDER BY d.id DESC
+         LIMIT 1
+         RETURNING id, line_id::bigint",
+    )
+    .bind(to)
+    .bind(from)
+    .bind(since)
+    .bind(line)
+    .bind(read.unwrap_or(0))
+    .bind(ids)
+    .bind(TEXT_CHARS as i32)
+    .bind(crate::dms::NUDGE_WORDS)
+    .fetch_optional(tx)
+    .await
+}
+
+pub(crate) async fn tell_dropped_dms(db: &PgPool, redis: &Redis, (to, from): (Uuid, Uuid), dropped: &DroppedDms) {
+    let settled = async {
+        dm_unsaid(db, to, from).await?;
+        if let Some(back) = &dropped.back {
+            dm_seen_to(db, to, from, back.line, Some(back.id)).await?;
+        }
+        Ok::<_, sqlx::Error>(())
+    };
+    if let Err(e) = settled.await {
+        log::warn!("notify: clear the dm notices of {to} from {from}: {e}");
+    }
+    tell_gone(redis, &dropped.gone).await;
+    if let Some(back) = &dropped.back {
+        presence::publish_notify_back(&mut redis.clone(), &back.owner, back.id).await;
+    }
 }
 
 pub(crate) fn room_of(server: &str, channel: &str) -> String {

@@ -815,6 +815,7 @@ fn files_in(image: Option<String>, video: Option<&str>, audio: Option<&str>) -> 
 
 async fn unsay(db: &PgPool, r: &mut crate::timings::Redis, me: &Account, other: &Account, id: i64) -> Result<Unsaid, ApiError> {
     let mut tx = db.begin().await?;
+    notify::hold_inbox(&mut tx, other.id).await?;
     sqlx::query("SELECT 1 FROM dms WHERE id = $1 AND from_id = $2 AND to_id = $3 FOR UPDATE").bind(id).bind(me.id).bind(other.id).execute(&mut *tx).await?;
     let told = notify::drop_dms(&mut tx, other.id, me.id, &[id]).await?;
     let gone: Option<(Option<String>, Option<String>, Option<String>, Vec<Uuid>)> = sqlx::query_as(
@@ -838,10 +839,7 @@ async fn unsay(db: &PgPool, r: &mut crate::timings::Redis, me: &Account, other: 
         return Err(if theirs { ApiError::new(StatusCode::FORBIDDEN, NOT_YOUR_LINE) } else { ApiError::new(StatusCode::NOT_FOUND, NO_SUCH_LINE) });
     };
     tx.commit().await?;
-    if let Err(e) = notify::dm_unsaid(db, other.id, me.id).await {
-        log::warn!("{}: clear the dm notice to {}: {e}", me.name, other.name);
-    }
-    notify::tell_gone(r, &told).await;
+    notify::tell_dropped_dms(db, r, (other.id, me.id), &told).await;
     presence::publish_dm_delete(r, &me.name, &other.name, id).await;
     Ok(Unsaid { files: files_in(image, video.as_deref(), audio.as_deref()), blobs })
 }
@@ -868,6 +866,7 @@ const DMPURGE_PER_HOUR: i64 = 5;
 
 async fn unsay_plaintext(db: &PgPool, r: &mut crate::timings::Redis, me: &Account, other: &Account) -> Result<(Vec<i64>, Unsaid), ApiError> {
     let mut tx = db.begin().await?;
+    notify::hold_inbox(&mut tx, other.id).await?;
     let picked: Vec<i64> = sqlx::query_scalar(
         "SELECT id FROM dms WHERE from_id = $1 AND to_id = $2 AND sealed IS NULL AND notice IS NULL AND call IS NULL ORDER BY id LIMIT $3 FOR UPDATE",
     )
@@ -884,9 +883,6 @@ async fn unsay_plaintext(db: &PgPool, r: &mut crate::timings::Redis, me: &Accoun
     let gone: Vec<(i64, Option<String>, Option<String>, Option<String>)> =
         sqlx::query_as("DELETE FROM dms WHERE id = ANY($1) RETURNING id, image, video, audio").bind(&picked).fetch_all(&mut *tx).await?;
     tx.commit().await?;
-    if let Err(e) = notify::dm_unsaid(db, other.id, me.id).await {
-        log::warn!("{}: clear the dm notice to {}: {e}", me.name, other.name);
-    }
     let mut ids = Vec::with_capacity(gone.len());
     let mut unsaid = Unsaid::default();
     for (id, image, video, audio) in gone {
@@ -894,7 +890,7 @@ async fn unsay_plaintext(db: &PgPool, r: &mut crate::timings::Redis, me: &Accoun
         unsaid.files.extend(files_in(image, video.as_deref(), audio.as_deref()));
     }
     ids.sort_unstable();
-    notify::tell_gone(r, &told).await;
+    notify::tell_dropped_dms(db, r, (other.id, me.id), &told).await;
     presence::publish_dm_delete_many(r, &me.name, &other.name, &ids).await;
     Ok((ids, unsaid))
 }
@@ -1105,7 +1101,7 @@ pub(crate) const DMSHIELD_PER_HOUR: i64 = 30;
 pub(crate) const HOUR_SECS: i64 = 60 * 60;
 const NUDGE_SECS: i64 = 24 * 60 * 60;
 const SHIELD_FIRST: &str = "turn the shield on first";
-const NUDGE_WORDS: &str = "wants to chat privately";
+pub(crate) const NUDGE_WORDS: &str = "wants to chat privately";
 
 pub(crate) async fn friend_of(s: &AppState, me: &Account, name: String) -> Result<Account, ApiError> {
     let other = peer(&s.db, me, name).await?;
@@ -2384,7 +2380,7 @@ mod tests {
         let row = notes_of(&s, &bob).await[0].0;
         takes_back(&s, &ann, &bob, second).await;
         let (left, heard) = (notes_of(&s, &bob).await, told().await);
-        if !left.is_empty() || heard != vec![vec![row], vec![row], vec![]] {
+        if words(&left) != ["first"] || left[0].0 == row || heard != vec![vec![row], vec![row], vec![]] {
             wrong.push(format!("the newest of two unread: {left:?}, told {heard:?}"));
         }
 
@@ -2438,12 +2434,254 @@ mod tests {
         })
         .await
         .unwrap();
-        takes_back(&s, &ann, &bob, id).await;
+        let taken = tokio::spawn({
+            let (s, ann, bob) = (s.clone(), ann.clone(), bob.clone());
+            async move { takes_back(&s, &ann, &bob, id).await }
+        });
         held.commit().await.unwrap();
         sent.await.unwrap().unwrap();
+        taken.await.unwrap();
+        notify::messaged_line(&s, &bob, &ann, id, "too late").await;
         let left = notes_of(&s, &bob).await;
         forget(&s, &[&ann, &bob]).await;
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[derive(Debug, PartialEq, sqlx::FromRow)]
+    struct Unread {
+        id: i64,
+        text: String,
+        line: Option<i64>,
+        at: i64,
+        sealed: bool,
+    }
+
+    async fn unread_of(s: &AppState, me: &Account) -> Vec<Unread> {
+        sqlx::query_as(
+            "SELECT id, text, line_id::bigint AS line, (EXTRACT(EPOCH FROM at) * 1000)::bigint AS at, sealed
+             FROM notifications WHERE user_id = $1 AND kind = 'dm' AND read_at IS NULL ORDER BY id",
+        )
+        .bind(me.id)
+        .fetch_all(&s.db)
+        .await
+        .unwrap()
+    }
+
+    async fn sent_at(s: &AppState, line: i64) -> i64 {
+        sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM sent_at) * 1000)::bigint FROM dms WHERE id = $1").bind(line).fetch_one(&s.db).await.unwrap()
+    }
+
+    async fn sealed_line(s: &AppState, from: &Account, to: &Account, env: &Value) -> i64 {
+        let (id, _) = insert_sealed(&s.db, from.id, to.id, env, &rand::random::<[u8; 16]>(), None).await.ok().unwrap();
+        notify::messaged_sealed(s, to, from, id).await;
+        id
+    }
+
+    async fn empties(s: &AppState, ann: &Account, bob: &Account) {
+        sqlx::query("DELETE FROM dms WHERE from_id = $1 OR to_id = $1").bind(ann.id).execute(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM notifications WHERE user_id = $1").bind(bob.id).execute(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM dm_reads WHERE reader_id = $1").bind(bob.id).execute(&s.db).await.unwrap();
+        sqlx::query("UPDATE users SET notify = '{}' WHERE id = $1").bind(bob.id).execute(&s.db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_older_unread_line_has_its_notice_again_when_the_newest_is_taken_back() {
+        let (s, ann, bob) = sending("nf").await;
+        let envelope = sealing(&s, &ann, &bob).await;
+        let mut ears = crate::events::tests::Ears::of(&[&bob.name, &ann.name]).await;
+        let mut heard = async || ears.heard_all(&["notification", "notify_removed", "notify_back"]).await;
+        let says = async |text: &str| dm(&s, &ann, &bob, None, json!({ "text": text })).await.unwrap()["id"].as_i64().unwrap();
+        let reads = async |id: i64| read(State(s.clone()), Name(ann.name.clone()), Me(Some(bob.clone())), Ok(Json(IdBody { id }))).await.ok().unwrap();
+        let about = async |line: i64, text: &str, sealed: bool| vec![(text.to_owned(), Some(line), sent_at(&s, line).await, sealed)];
+        let shape = |rows: &[Unread]| rows.iter().map(|r| (r.text.clone(), r.line, r.at, r.sealed)).collect::<Vec<_>>();
+        let mut wrong: Vec<String> = Vec::new();
+        let mut check = |what: &str, left: &[Unread], want: Vec<(String, Option<i64>, i64, bool)>| {
+            if shape(left) != want {
+                wrong.push(format!("{what}: {left:?}, not {want:?}"));
+            }
+        };
+
+        let long = "é".repeat(200);
+        let (first, second, third) = (says(&long).await, says("second").await, says("third").await);
+        let was = unread_of(&s, &bob).await[0].id;
+        heard().await;
+        takes_back(&s, &ann, &bob, third).await;
+        let left = unread_of(&s, &bob).await;
+        check("one of three", &left, about(second, "second", false).await);
+        let told = heard().await;
+        let quiet = vec![vec![("notify_removed".to_owned(), was), ("notify_back".to_owned(), left[0].id)], vec![]];
+        takes_back(&s, &ann, &bob, second).await;
+        check("two of three, one after the other", &unread_of(&s, &bob).await, about(first, &"é".repeat(140), false).await);
+        heard().await;
+        takes_back(&s, &ann, &bob, first).await;
+        check("the only one left", &unread_of(&s, &bob).await, vec![]);
+        let last = heard().await;
+
+        empties(&s, &ann, &bob).await;
+        let (first, second) = (says("first").await, says("second").await);
+        let before = unread_of(&s, &bob).await;
+        heard().await;
+        takes_back(&s, &ann, &bob, first).await;
+        let (same, silent) = (unread_of(&s, &bob).await == before, heard().await);
+        check("an older one", &before, vec![("second".to_owned(), Some(second), before[0].at, false)]);
+
+        empties(&s, &ann, &bob).await;
+        let (first, second) = (says("first").await, says("second").await);
+        reads(first).await;
+        takes_back(&s, &ann, &bob, second).await;
+        check("the older one was read in the chat", &unread_of(&s, &bob).await, vec![]);
+
+        empties(&s, &ann, &bob).await;
+        says("first").await;
+        notify::reads_all(&s, &bob, i64::MAX).await;
+        let second = says("second").await;
+        takes_back(&s, &ann, &bob, second).await;
+        check("the older one was read in the bell", &unread_of(&s, &bob).await, vec![]);
+        sqlx::query("DELETE FROM notifications WHERE user_id = $1").bind(bob.id).execute(&s.db).await.unwrap();
+        let (third, fourth) = (says("third").await, says("fourth").await);
+        takes_back(&s, &ann, &bob, fourth).await;
+        check("two after a cleared one", &unread_of(&s, &bob).await, about(third, "third", false).await);
+        takes_back(&s, &ann, &bob, third).await;
+        check("the older one was cleared", &unread_of(&s, &bob).await, vec![]);
+
+        empties(&s, &ann, &bob).await;
+        let sealed = sealed_line(&s, &ann, &bob, &envelope()).await;
+        let second = says("second").await;
+        takes_back(&s, &ann, &bob, second).await;
+        check("a private one", &unread_of(&s, &bob).await, about(sealed, "", true).await);
+
+        let nudge = nudged(&s, &ann, &bob, json!({})).await;
+        call_line(&s, &ann, &bob, "missed", &json!({ "outcome": "missed", "secs": 0 })).await.unwrap();
+        insert_sealed(&s.db, ann.id, bob.id, &envelope(), &rand::random::<[u8; 16]>(), Some("shield_on")).await.ok().unwrap();
+        let second = says("second").await;
+        takes_back(&s, &ann, &bob, second).await;
+        check("past a call and a change of private chat", &unread_of(&s, &bob).await, about(nudge, NUDGE_WORDS, false).await);
+
+        empties(&s, &ann, &bob).await;
+        says("first").await;
+        let second = says("second").await;
+        sqlx::query("UPDATE users SET notify = '{\"dm\": false}' WHERE id = $1").bind(bob.id).execute(&s.db).await.unwrap();
+        takes_back(&s, &ann, &bob, second).await;
+        check("switched off", &unread_of(&s, &bob).await, vec![]);
+        says("third").await;
+        sqlx::query("UPDATE users SET notify = '{}' WHERE id = $1").bind(bob.id).execute(&s.db).await.unwrap();
+        let fourth = says("fourth").await;
+        takes_back(&s, &ann, &bob, fourth).await;
+        check("written while it was off", &unread_of(&s, &bob).await, vec![]);
+
+        empties(&s, &ann, &bob).await;
+        let line = async |text: &str| insert(&s.db, ann.id, bob.id, text, None, None, (None, None), &[]).await.unwrap().0;
+        let (first, second) = (line("first").await, line("second").await);
+        notify::messaged_line(&s, &bob, &ann, second, "second").await;
+        notify::messaged_line(&s, &bob, &ann, first, "first").await;
+        takes_back(&s, &ann, &bob, second).await;
+        check("one whose notice came late", &unread_of(&s, &bob).await, about(first, "first", false).await);
+
+        let older = "UPDATE notifications SET since_line = NULL WHERE user_id = $1";
+        sqlx::query(older).bind(bob.id).execute(&s.db).await.unwrap();
+        let second = says("second").await;
+        takes_back(&s, &ann, &bob, second).await;
+        check("one from an older version", &unread_of(&s, &bob).await, about(first, "first", false).await);
+        let second = says("second").await;
+        sqlx::query(older).bind(bob.id).execute(&s.db).await.unwrap();
+        takes_back(&s, &ann, &bob, second).await;
+        check("the newest from an older version", &unread_of(&s, &bob).await, vec![]);
+
+        forget(&s, &[&ann, &bob]).await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert_eq!(told, quiet, "the open pages hear it without a ring");
+        assert_eq!(last.iter().map(|f| f.iter().map(|(kind, _)| kind.as_str()).collect()).collect::<Vec<Vec<_>>>(), [vec!["notify_removed"], vec![]]);
+        assert!(same, "a row about another line stays as it is");
+        assert_eq!(silent, vec![Vec::<(String, i64)>::new(); 2]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn deleting_all_old_messages_leaves_the_notice_of_what_is_really_left() {
+        let (s, ann, bob) = sending("nw").await;
+        let envelope = sealing(&s, &ann, &bob).await;
+        let mut ears = crate::events::tests::Ears::of(&[&bob.name]).await;
+        let fill = async || {
+            sqlx::query("INSERT INTO dms (from_id, to_id, text) SELECT $1, $2, 'line ' || n FROM generate_series(1, 700) n").bind(ann.id).bind(bob.id).execute(&s.db).await.unwrap();
+        };
+        let says = async |text: &str| dm(&s, &ann, &bob, None, json!({ "text": text })).await.unwrap()["id"].as_i64().unwrap();
+        let purge = async || delete_plaintext(State(s.clone()), Name(bob.name.clone()), Me(Some(ann.clone()))).await.ok().unwrap().0["deleted"].as_i64().unwrap();
+        let mut seen = Vec::new();
+        for after in [false, true] {
+            let sealed = sealed_line(&s, &ann, &bob, &envelope()).await;
+            fill().await;
+            says("newest").await;
+            if after {
+                fill().await;
+            }
+            let was = unread_of(&s, &bob).await[0].id;
+            ears.heard_all(&["notification"]).await;
+            let gone = purge().await;
+            let told = ears.heard_all(&["notification", "notify_removed", "notify_back"]).await.remove(0);
+            let left = unread_of(&s, &bob).await;
+            let right = left.len() == 1 && left[0].line == Some(sealed) && left[0].sealed && told == [("notify_removed".to_owned(), was), ("notify_back".to_owned(), left[0].id)];
+            seen.push((gone, right, left, told));
+            empties(&s, &ann, &bob).await;
+        }
+        says("one").await;
+        says("two").await;
+        purge().await;
+        let none = unread_of(&s, &bob).await;
+        forget(&s, &[&ann, &bob]).await;
+        assert_eq!(seen.iter().map(|(gone, right, ..)| (*gone, *right)).collect::<Vec<_>>(), [(701, true), (1401, true)], "{seen:?}");
+        assert!(none.is_empty(), "{none:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_line_taken_back_beside_a_new_one_a_read_or_another_delete_leaves_one_true_notice() {
+        let (s, ann, bob) = sending("nr").await;
+        let says = async |text: &str| {
+            let (id, _) = insert(&s.db, ann.id, bob.id, text, None, None, (None, None), &[]).await.unwrap();
+            notify::messaged_line(&s, &bob, &ann, id, text).await;
+            id
+        };
+        let gone = async |id: i64| unsay(&s.db, &mut s.redis.clone(), &ann, &bob, id).await.map(|_| ()).map_err(|e| e.message().to_owned());
+        let lines = |rows: &[Unread]| rows.iter().map(|r| r.line).collect::<Vec<_>>();
+        let mut wrong: Vec<String> = Vec::new();
+        for round in 0..24 {
+            let turn = async |first: bool| {
+                if (round % 2 == 0) != first {
+                    tokio::time::sleep(std::time::Duration::from_millis(round / 4)).await;
+                }
+            };
+            let (first, second) = (says("first").await, says("second").await);
+            let (deleted, third) = tokio::join!(async { turn(true).await; gone(second).await }, async { turn(false).await; says("third").await });
+            let beside = unread_of(&s, &bob).await;
+            let after = gone(third).await;
+            let left = unread_of(&s, &bob).await;
+            if deleted.is_err() || after.is_err() || lines(&beside) != [Some(third)] || lines(&left) != [Some(first)] {
+                wrong.push(format!("round {round}, a new line: {deleted:?} {beside:?}, then {after:?} {left:?}"));
+            }
+
+            let second = says("second").await;
+            let (deleted, read) = tokio::join!(async { turn(true).await; gone(second).await }, async { turn(false).await; read_upto(&s.db, bob.id, ann.id, first).await });
+            let left = unread_of(&s, &bob).await;
+            if deleted.is_err() || read.is_err() || !left.is_empty() {
+                wrong.push(format!("round {round}, a read: {deleted:?} {read:?} {left:?}"));
+            }
+
+            empties(&s, &ann, &bob).await;
+            let (first, second, third) = (says("first").await, says("second").await, says("third").await);
+            let both = tokio::join!(async { turn(true).await; gone(third).await }, async { turn(false).await; gone(second).await });
+            let left = unread_of(&s, &bob).await;
+            if both != (Ok(()), Ok(())) || lines(&left) != [Some(first)] {
+                wrong.push(format!("round {round}, two deletes: {both:?} {left:?}"));
+            }
+            if round % 3 == 0 {
+                empties(&s, &ann, &bob).await;
+            } else {
+                read_upto(&s.db, bob.id, ann.id, first).await.unwrap();
+            }
+        }
+        forget(&s, &[&ann, &bob]).await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[tokio::test]
