@@ -1476,7 +1476,7 @@
       "how": [
         "An iPhone video comes out upright and in normal colours. It keeps its size on screen, its frame rate and its sound.",
         "It is made smaller when that saves 15% or more and the picture looks the same.",
-        "It says \"converting...\" until it is ready, and a post waits for it.",
+        "It says \"converting...\" until it is ready, and a post waits for it. In a chat, a video cut off by a site update is sent once more by itself.",
         "Two videos are converted at once and the others wait. Videos posted before stay as they were."
       ],
       "also": [

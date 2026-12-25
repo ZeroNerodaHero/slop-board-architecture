@@ -10,7 +10,7 @@ import type { Emote, GroupEmote, MineAnswer } from '@/infra/emotes';
 import type { Slugged } from '@/infra/group-slug-map';
 import { groupImage } from '@/infra/group-image';
 import { learnSlugs } from '@/infra/group-slugs';
-import { answerText, CUT_SHORT, LATE_OK } from '@/infra/late-answer';
+import { answerText, CUT_SHORT, isLate, LATE_OK } from '@/infra/late-answer';
 import type { LinkEmbed } from '@/infra/link-embed';
 import type { Mascot } from '@/infra/mascot';
 import { fromPage, pageAccount, writerChanged } from '@/infra/page-account';
@@ -36,6 +36,19 @@ export class ApiError extends Error {
     this.status = status;
     this.data = data;
   }
+}
+
+export class CutShort extends ApiError {
+  constructor(message: string) {
+    super(message, CUT_SHORT);
+  }
+}
+
+export function againIfCut<T>(send: (again?: AbortSignal) => Promise<T>, gone?: AbortSignal): Promise<T> {
+  return send().catch((err: unknown) => {
+    if (!(err instanceof CutShort) || !gone || gone.aborted) throw err;
+    return send(gone);
+  });
 }
 
 interface OAuthVerified {
@@ -698,17 +711,18 @@ function uploadWithProgress<T>(
   onProgress: Progress,
   tooBig: string | null = null,
   failed = 'could not reach the server',
-  { headers = {}, limited = false }: { headers?: Record<string, string>; limited?: boolean } = {}
+  { headers = {}, limited = false, gone }: { headers?: Record<string, string>; limited?: boolean; gone?: AbortSignal } = {}
 ): Promise<T> {
   const answer = new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const limit = limited
-      ? uploadLimit(() => {
-          limit?.end();
-          reject(new NoAnswer());
-          xhr.abort();
-        })
-      : null;
+    let late = false;
+    const giveUp = () => {
+      limit?.end();
+      reject(new NoAnswer());
+      xhr.abort();
+    };
+    const limit = limited ? uploadLimit(giveUp) : null;
+    gone?.addEventListener('abort', giveUp, { once: true });
     xhr.open(method, path);
     if (body instanceof Blob && body.type) xhr.setRequestHeader('content-type', body.type);
     for (const [name, value] of Object.entries({ ...pageAccount(method), ...headers })) xhr.setRequestHeader(name, value);
@@ -716,10 +730,17 @@ function uploadWithProgress<T>(
       limit?.moved(e.lengthComputable && e.loaded >= e.total);
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
     };
+    xhr.onreadystatechange = () => {
+      if (xhr.readyState === 2) late = isLate(xhr);
+    };
     xhr.onprogress = () => limit?.moved(true);
     xhr.onload = () => {
       limit?.end();
-      const { status, body: text } = answerText(xhr, xhr.responseText);
+      const { status, body: text, cut } = answerText(xhr, xhr.responseText);
+      if (cut) {
+        reject(new CutShort(failed));
+        return;
+      }
       let data: unknown = null;
       try {
         data = text ? JSON.parse(text) : null;
@@ -744,7 +765,7 @@ function uploadWithProgress<T>(
     };
     xhr.onerror = () => {
       limit?.end();
-      reject(new ApiError(failed, 0));
+      reject(late ? new CutShort(failed) : new ApiError(failed, 0));
     };
     xhr.send(body);
   });
@@ -755,8 +776,8 @@ export function uploadInTime<T>(path: string, body: Blob, headers: Record<string
   return uploadWithProgress<T>('POST', path, body, onProgress, null, undefined, { headers, limited: true });
 }
 
-function uploadToChat<T>(path: string, body: Blob, onProgress: Progress, tooBig: string | null = null, failed = 'could not reach the server', headers: Record<string, string> = {}): Promise<T> {
-  return uploadWithProgress<T>('POST', path, body, onProgress, tooBig, failed, { headers, limited: true }).catch((err: unknown) => {
+function uploadToChat<T>(path: string, body: Blob, onProgress: Progress, tooBig: string | null = null, failed = 'could not reach the server', headers: Record<string, string> = {}, gone?: AbortSignal): Promise<T> {
+  return uploadWithProgress<T>('POST', path, body, onProgress, tooBig, failed, { headers, limited: true, gone }).catch((err: unknown) => {
     throw err instanceof NoAnswer ? new ApiError(failed, 0) : err;
   });
 }
@@ -1020,14 +1041,19 @@ export const api = {
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
   uploadChatImage: (picture: Blob, kind: UploadKind, onProgress?: Progress) =>
     uploadToChat<{ id: string; width?: number | null; height?: number | null }>(withKind('/api/chat-images', kind), picture, onProgress),
-  uploadChatVideo: (video: Blob, kind: UploadKind, onProgress?: Progress) =>
-    uploadToChat<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>(
-      withKind('/api/chat-videos', kind),
-      video,
-      onProgress,
-      'video too big. 10 mb at most',
-      'could not send the video',
-      LATE_OK
+  uploadChatVideo: (video: Blob, kind: UploadKind, onProgress?: Progress, gone?: AbortSignal) =>
+    againIfCut(
+      (again) =>
+        uploadToChat<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>(
+          withKind('/api/chat-videos', kind),
+          video,
+          again ? undefined : onProgress,
+          'video too big. 10 mb at most',
+          'could not send the video',
+          LATE_OK,
+          again
+        ),
+      gone
     ),
   uploadChatAudio: (audio: Blob, peaks: readonly number[] | undefined, kind: UploadKind, onProgress?: Progress) =>
     uploadToChat<{ id: string; duration_ms: number; peaks?: number[] | null }>(

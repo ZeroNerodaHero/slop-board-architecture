@@ -66,7 +66,12 @@ pub(crate) async fn answer(asked: &HeaderMap, head: HeaderMap, work: impl Future
     });
     let mut res = Response::new(Body::from_stream(futures_util::StreamExt::chain(beats, rest)));
     *res.headers_mut() = head;
-    let set = [(header::CONTENT_TYPE.as_str(), "application/octet-stream"), (header::CACHE_CONTROL.as_str(), "private, no-store, no-transform"), (LATE, "1")];
+    let set = [
+        (header::CONTENT_TYPE.as_str(), "application/octet-stream"),
+        (header::X_CONTENT_TYPE_OPTIONS.as_str(), "nosniff"),
+        (header::CACHE_CONTROL.as_str(), "private, no-store, no-transform"),
+        (LATE, "1"),
+    ];
     for (name, value) in set {
         res.headers_mut().insert(name, HeaderValue::from_static(value));
     }
@@ -103,6 +108,7 @@ mod tests {
         let late = answer(&asks(), cookie, slow(200)).await;
         assert_eq!((late.status(), from.elapsed()), (StatusCode::OK, SOON));
         assert_eq!((late.headers()[LATE].as_bytes(), late.headers()[header::SET_COOKIE].as_bytes()), (b"1".as_slice(), b"poster=1".as_slice()));
+        assert_eq!(late.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff", "chrome shows a page nothing of an answer whose kind it still guesses");
         let mut said = Vec::new();
         let mut heard = tokio::time::Instant::now();
         let mut parts = late.into_body().into_data_stream();

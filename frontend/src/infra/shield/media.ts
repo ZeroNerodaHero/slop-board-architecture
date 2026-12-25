@@ -1,8 +1,8 @@
-import { ApiError, TOOK_TOO_LONG } from '@/infra/api';
+import { againIfCut, ApiError, CutShort, TOOK_TOO_LONG } from '@/infra/api';
 import { shieldConfigAtom } from '@/infra/atoms/shield-state';
 import { readVideo } from '@/infra/chat-video';
 import { pageAccount, writerChanged } from '@/infra/page-account';
-import { answerBytes, LATE_OK } from '@/infra/late-answer';
+import { answerBytes, isLate, LATE_OK } from '@/infra/late-answer';
 import { compressChatImage } from '@/infra/picture';
 import { measurePicture } from '@/infra/picture-size';
 import type { SealedOpen } from '@/infra/sealed-urls';
@@ -39,17 +39,20 @@ async function post(path: string, body: string): Promise<Response> {
   }
 }
 
-function put(path: string, body: Blob, onProgress?: Progress): Promise<Response> {
+function put(path: string, body: Blob, onProgress?: Progress, gone?: AbortSignal): Promise<Response> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    let late = false;
     const end = () => {
       limit.end();
       reject(new ApiError(OFFLINE, 0));
     };
-    const limit = uploadLimit(() => {
+    const giveUp = () => {
       end();
       xhr.abort();
-    });
+    };
+    const limit = uploadLimit(giveUp);
+    gone?.addEventListener('abort', giveUp, { once: true });
     xhr.open('POST', path);
     xhr.responseType = 'arraybuffer';
     for (const [name, value] of Object.entries({ 'content-type': body.type || 'application/octet-stream', ...LATE_OK, ...pageAccount('POST') })) xhr.setRequestHeader(name, value);
@@ -57,14 +60,21 @@ function put(path: string, body: Blob, onProgress?: Progress): Promise<Response>
       limit.moved(e.lengthComputable && e.loaded >= e.total);
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
     };
+    xhr.onreadystatechange = () => {
+      if (xhr.readyState === 2) late = isLate(xhr);
+    };
     xhr.onprogress = () => limit.moved(true);
     xhr.onload = () => {
       if (xhr.status === TOOK_TOO_LONG) return end();
       limit.end();
-      const { status, type, body: said } = answerBytes(xhr, xhr.response as ArrayBuffer);
-      resolve(new Response(said.byteLength > 0 ? said : null, { status, headers: { 'content-type': type } }));
+      const { status, type, body: said, cut } = answerBytes(xhr, xhr.response as ArrayBuffer);
+      if (cut) reject(new CutShort(OFFLINE));
+      else resolve(new Response(said.byteLength > 0 ? said : null, { status, headers: { 'content-type': type } }));
     };
-    xhr.onerror = end;
+    xhr.onerror = () => {
+      if (late) reject(new CutShort(OFFLINE));
+      end();
+    };
     xhr.send(body);
   });
 }
@@ -88,9 +98,9 @@ async function partOf(form: FormData, file: string, token: string): Promise<Part
   return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: blob.type.split(';')[0]!.trim(), token: tok };
 }
 
-async function check(kind: 'image' | 'video' | 'audio' | 'preview', body: Blob, place: string, onProgress?: Progress): Promise<Checked> {
+async function check(kind: 'image' | 'video' | 'audio' | 'preview', body: Blob, place: string, onProgress?: Progress, gone?: AbortSignal): Promise<Checked> {
   const path = kind === 'video' ? `/api/shield/media/check/video?${placeQuery(place)}` : `/api/shield/media/check?kind=${kind}&${placeQuery(place)}`;
-  const res = await put(path, body, onProgress);
+  const res = await put(path, body, onProgress, gone);
   if (!res.ok) return failOf(res);
   const form = await res.formData().catch(() => null);
   const file = form && (await partOf(form, 'file', 'token'));
@@ -129,9 +139,9 @@ export async function sealPicture(file: Blob, place: string, onProgress?: Progre
   return sealPart(got, 'image', measured ? { w: Math.round(measured[0]), h: Math.round(measured[1]) } : got.meta, onProgress);
 }
 
-export async function sealVideo(file: File, place: string, onProgress?: Progress): Promise<NonNullable<Inner['video']>> {
+export async function sealVideo(file: File, place: string, onProgress?: Progress, gone?: AbortSignal): Promise<NonNullable<Inner['video']>> {
   const { durationMs } = await readVideo(file);
-  const got = await check('video', file, place, onProgress);
+  const got = await againIfCut((again) => check('video', file, place, again ? undefined : onProgress, again), gone);
   const poster = await sealPart(got.poster!, 'poster', {});
   const ref = await sealPart(got, 'video', got.meta);
   return { ...ref, poster, duration_ms: got.meta.duration_ms ?? Math.round(durationMs), w: got.meta.w ?? 0, h: got.meta.h ?? 0 };
