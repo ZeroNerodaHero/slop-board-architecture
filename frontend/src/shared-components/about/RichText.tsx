@@ -12,6 +12,7 @@ import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, typ
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
 import { useRoom } from './room';
+import { sizeSteps } from './size-steps';
 import { boxWords, deepSizes, wayOf } from './size-boxes.ts';
 import {
   atEdge,
@@ -128,16 +129,7 @@ function dropHeads(heads: Element[]) {
 
 function resize(root: HTMLElement, level: number): boolean {
   const before = root.innerHTML;
-  const restore = keptSpot(root);
-  const at = spotIn(root);
-  const from = at ? spotOf(root, at.startContainer, at.startOffset) : null;
-  const to = at ? spotOf(root, at.endContainer, at.endOffset) : null;
-  if (!applySize(root, levelSize(level))) return false;
-  if (sizedCount(root) <= SPANS_MAX && htmlToMarkdown(root.innerHTML).length <= MD_MAX) return true;
-  root.innerHTML = before;
-  restore();
-  if (from && to) pickSpots(root, from, to);
-  return false;
+  return applySize(root, levelSize(level)) && root.innerHTML !== before && sizedCount(root) <= SPANS_MAX && htmlToMarkdown(root.innerHTML).length <= MD_MAX;
 }
 
 function takeBack(root: HTMLElement, html: string, further: boolean) {
@@ -418,6 +410,7 @@ export function RichText({
   const held = useRef<Held | null>(null);
   const inserting = useRef(false);
   const half = useRef<{ html: string; back: boolean } | null>(null);
+  const sizes = useRef<ReturnType<typeof sizeSteps> | null>(null);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
   const tooLong = (next: string) => next.length > Math.max(MD_MAX, htmlToMarkdown(good.current).length);
@@ -466,6 +459,15 @@ export function RichText({
     if (el.innerHTML === step.html) document.execCommand(step.back ? 'undo' : 'redo');
     if (!half.current) emit();
   };
+  const sizeTo = (el: HTMLElement, level: number) => {
+    sizes.current ??= sizeSteps(el, () => latest.current());
+    if (sizes.current.press(() => resize(el, level))) emit();
+  };
+  const latest = useRef(emit);
+  useLayoutEffect(() => {
+    latest.current = emit;
+  });
+  useEffect(() => () => sizes.current?.forget(), []);
   const link = useLinkEdit(() => emit());
   const whole = (join: () => boolean) => {
     joining.current = true;
@@ -490,6 +492,7 @@ export function RichText({
     composing.current = false;
     held.current = null;
     half.current = null;
+    sizes.current?.forget();
     el.innerHTML = html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
     if (deep) boxWords(el, wayOf(html));
@@ -547,7 +550,7 @@ export function RichText({
     const el = ref.current;
     if (!el || !editable || kit !== 'marks') return;
     const size = (e: Event) => {
-      if (e instanceof CustomEvent && typeof e.detail === 'number' && resize(el, e.detail)) emit();
+      if (e instanceof CustomEvent && typeof e.detail === 'number') sizeTo(el, e.detail);
     };
     el.addEventListener(SIZE_EVENT, size);
     return () => el.removeEventListener(SIZE_EVENT, size);
@@ -647,7 +650,7 @@ export function RichText({
           const by = e.code === 'Period' || k === '>' ? 1 : e.code === 'Comma' || k === '<' ? -1 : 0;
           if (kit === 'marks' && mod && e.shiftKey && by) {
             e.preventDefault();
-            if (resize(e.currentTarget, steppedSize(e.currentTarget, by))) emit();
+            sizeTo(e.currentTarget, steppedSize(e.currentTarget, by));
             return;
           }
           if (kit === 'marks' && mod && (k === 'u' || k === 'k')) {

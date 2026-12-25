@@ -680,6 +680,84 @@ if (ENGINE === 'chromium')
       });
     }
   ]);
+const LESS = '#about-set-format-size-less';
+const HOLIDAYS = [
+  ['{lg|summer holidays}', 'summer'],
+  ['{lg|summer holidays}', 'summer', 0],
+  ['{lg|summer holidays}', 'holidays'],
+  ['{lg|summer holidays}\n\n{sm|at the sea}', 'summer'],
+  ['# {lg|summer holidays}', 'summer'],
+  ['- {lg|summer holidays}\n- two', 'summer'],
+  ['> {lg|summer holidays}', 'summer'],
+  ['our **{lg|summer}** *holidays*', 'sum']
+];
+const screen = (page) =>
+  page.locator(INK).evaluate((el) => {
+    const s = getSelection();
+    const spot = (node, offset) => {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      r.setEnd(node, offset);
+      return r.toString().length;
+    };
+    return { html: el.innerHTML.replaceAll('&nbsp;', ' '), at: `${spot(s.anchorNode, s.anchorOffset)}-${spot(s.focusNode, s.focusOffset)}`, held: document.activeElement === el };
+  });
+for (const phone of [false, true])
+  for (const [md, word, from] of phone ? HOLIDAYS.slice(0, 2) : HOLIDAYS)
+    for (const [what, keys] of [
+      ['enter and size', ['Enter', MORE]],
+      ['enter, two sizes, a letter and two backspaces', ['Enter', MORE, LESS, 'q', 'Backspace', 'Backspace']],
+      ['enter, a pick, size by key and a letter over it', ['Enter', 'Shift+ArrowRight', 'Shift+ArrowRight', 'ControlOrMeta+Shift+Period', 'q']]
+    ])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: ${what}, each step undone and redone from ${from ?? 'the end'} of ${word} in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          await edit(browser, user, phone, md, async ({ page, caret }) => {
+            await caret(word, from);
+            const press = async (key) => {
+              if (key.startsWith('#')) await page.locator(key).click();
+              else await page.keyboard.press(key);
+              return screen(page);
+            };
+            const steps = [await screen(page)];
+            for (const key of keys) {
+              const now = await press(key);
+              if (now.html === steps.at(-1).html) {
+                steps.at(-1).at = now.at;
+                continue;
+              }
+              steps.push({ ...now, sized: key === MORE || key === LESS || key.endsWith('Period') });
+              if (ENGINE === 'webkit') for (const step of [UNDO, REDO]) await press(step);
+            }
+            const last = steps.length - 1;
+            for (const [key, by, end] of [[UNDO, -1, 0], [REDO, 1, last], [UNDO, -1, 0], [REDO, 1, last]])
+              for (let at = last - end; at !== end;) {
+                const now = await press(key);
+                at += by;
+                expect(now.held, `${key} leaves the text`);
+                expect(steps[at].html === now.html, `${key} to step ${at} gives ${now.html}, not ${steps[at].html}`);
+                if (steps[by < 0 ? at + 1 : at].sized) expect(steps[at].at === now.at, `${key} to step ${at} puts the caret at ${now.at}, not ${steps[at].at}`);
+              }
+            for (let i = 0; i < last; i += 1) await press(UNDO);
+            return md;
+          });
+        }
+      ]);
+CASES.push([
+  'a size that is over the limit leaves the steps before it',
+  async (browser, user) => {
+    await edit(browser, user, false, LONG, async ({ page, caret }) => {
+      await caret('summer');
+      await page.keyboard.press('Enter');
+      const split = await screen(page);
+      await page.locator(MORE).click();
+      expect((await screen(page)).html === split.html, 'the size changed');
+      await page.keyboard.press(UNDO);
+      expect((await linesIn(page)) === LONG, `undo gives ${(await linesIn(page)).slice(0, 60)}`);
+      return LONG;
+    });
+  }
+]);
 
 const JAPANESE = ['n', 'に', 'にほ', '日本'];
 const compose = async (page, steps = JAPANESE) => {
