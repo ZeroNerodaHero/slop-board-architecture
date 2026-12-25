@@ -467,8 +467,43 @@ test('a link that would run past the end of a large size does not keep the size 
   assert.equal(besideTwo(`{xl|[a](b}c) ${rest}`).h, besideTwo(`{xl|a}bcd ${rest}`).h);
 });
 
+for (const [what, h, rows, md] of [
+  ['a large size', 8, 5, '[{xl|my cat and the garden and the little shop by the river}](https://e.co/shop)'],
+  ['bold in a large size', 14, 13, `[{2xl|**${'my cat and the garden and the little shop by the river '.repeat(2).trim()}**}](https://e.co/shop)`],
+  ['a large size in a list', 10, 10, ['bread', 'soup', 'cake'].map((sold) => `- [{xl|${sold} from the oven}](https://e.co/shop) on friday`).join('\n')],
+  ['bold words', 8, 5, `[**${'my cat and the garden and the little shop by the river where I sell bread every friday until ten'.slice(0, 92).trim()}**](https://e.co/shop)`],
+  ['no words, so the address', 4, 3, '[](https://example.com/a/very/long/address/of/a/page/with/bread)']
+] as const)
+  test(`a link with ${what} gets rows for what the page draws`, () => {
+    assert.equal(regridded([...rowOf([5, 5, 6]).map((b, i) => ({ ...b, h, pad: 12, md: i === 1 ? md : 'hi' })), block('under', 1, h + 1, 16, 2)], 16, 8)[1]!.h, rows);
+  });
+
+test('a link takes the same rows as its words alone, whatever marks they have', () => {
+  const words = times(3, 'my cat and the garden and the little shop by the river', ' ');
+  for (const label of [`{xl|${words.slice(0, 90)}}`, `**${words}**`, `*${words}*`, `__${words}__`, `~~${words}~~`, `**{lg|${words}}** and more`, `${'{xl|'.repeat(20)}cat${'}'.repeat(20)}`]) {
+    const alone = besideTwo(label).h;
+    assert.ok(alone > besideTwo('hi').h, label);
+    assert.equal(besideTwo(`[${label}](https://e.co/shop)`).h, alone, label);
+  }
+});
+
+test('a size mark around only a space counts as the letters it is shown as', () => {
+  assert.equal(besideTwo('{2xl| } '.repeat(30)).h, besideTwo('\\{2xl| \\} '.repeat(30)).h);
+  assert.ok(besideTwo('{2xl| } '.repeat(30)).h > besideTwo('hi').h);
+});
+
+test('a large panel title in wide capitals gets the row it needs', () => {
+  const saved = [...rowOf([5, 5, 6]).map((b, i) => ({ ...b, h: 5, pad: 12, md: 'hi', ...(i === 1 ? { kind: 'panel' as const, file: 0, fill: 'accent' as const, title: 'from the lemon field for friends', md: '' } : {}) })), block('under', 1, 6, 16, 2)];
+  assert.equal(regridded(saved, 16, 8)[1]!.h, 4);
+});
+
+test('an ampersand counts as the one letter it is', () => {
+  const saved = [...rowOf([5, 5, 6]).map((b, i) => ({ ...b, h: 6, pad: 12, md: i === 1 ? times(3, 'bread & jam &', ' ') : 'hi' })), block('under', 1, 7, 16, 2)];
+  assert.equal(regridded(saved, 16, 8)[1]!.h, 3);
+});
+
 test('a press takes no longer than the length of a text asks for', () => {
-  const pieces = ['#', '>', '- ', '1. ', '*', '_', '~', '{', '}', '{xl|', '{xl|a}', '|', '[', ']', '](', '[a](', '(', ')', '\\', ' ', '\t', '\u00a0', '\u2028', '\u2029', '\n', 'a', '漢'];
+  const pieces = ['#', '>', '- ', '1. ', '*', '_', '~', '{', '}', '{xl|', '{xl|a}', '|', '[', ']', '](', '[a](', '[a](b)', '[](b)', 'https:// ', '(', ')', '\\', ' ', '\t', '\u00a0', '\u2028', '\u2029', '\n', 'a', '漢'];
   for (const first of ['', '# '])
     for (const piece of pieces)
       for (const last of ['', 'a\u2028b']) {
