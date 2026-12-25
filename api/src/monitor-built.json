@@ -4009,14 +4009,12 @@
       "date": "2026-12-22",
       "pr": 1193,
       "how": [
-        "The first story is marked \"hottest\".",
         "The top line of each card shows the board, the number, the writer and the age.",
         "The two after it are half width, and the rest sit under \"classifieds\".",
         "Tap one to open the thread."
       ],
       "also": [
         "mobile bulletin",
-        "hottest",
         "stories",
         "front page phone"
       ]
@@ -6932,6 +6930,13 @@
     }
   ],
   "removed": [
+    {
+      "id": "phone-bulletin-hottest",
+      "name": "\"hottest\" label on the phone bulletin",
+      "what": "A small flame and the word on the first story. The first story is still the big one.",
+      "date": "2026-12-25",
+      "pr": 2032
+    },
     {
       "id": "phone-bulletin-replies",
       "name": "reply and view counts on the phone bulletin",
