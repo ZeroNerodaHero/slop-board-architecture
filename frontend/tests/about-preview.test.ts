@@ -11,7 +11,7 @@ test('preview opens a stacked modal instead of swapping the editor', () => {
   const editor = src('shared-components/about/AboutEditor.tsx');
   assert.doesNotMatch(editor, /about-preview-page/);
   assert.match(editor, /onClick=\{\(\) => setPreview\(true\)\}/);
-  assert.match(editor, /onPublish=\{\(e\) => \{\s*if \(finger\.take\(e, 1\) === 'go'\) void done\(word\);/);
+  assert.match(editor, /onPublish=\{\(e\) => \{\s*const means = finger\.take\(e, 1\);\s*if \(means === 'retry'\) retry\(\);\s*else if \(means === 'go'\) void done\(word\);/);
   const modal = src('shared-components/about/AboutPreview.tsx');
   assert.ok(STACK_IDS.includes('about-preview'));
   assert.match(modal, /useStackedWindow\(root, 'about-preview'\)/);
@@ -22,8 +22,14 @@ test('the quiet second after a retry holds back publish only', () => {
   const editor = src('shared-components/about/AboutEditor.tsx');
   assert.match(editor, /busy=\{publishing \|\| unsaved\}\s*held=\{finger\.held\}/);
   const modal = src('shared-components/about/AboutPreview.tsx');
-  assert.match(modal, /const blocked = nothing \|\| busy \|\| held;/);
+  assert.match(modal, /const blocked = !failed && \(nothing \|\| busy \|\| held\);/);
   assert.match(modal, /disabled=\{busy \|\| !changed\}/);
+});
+
+test('a failed publish is said in the footer of the preview, in a slot that is always there', () => {
+  const modal = src('shared-components/about/AboutPreview.tsx');
+  assert.match(modal, /\/>\s*<FailNote\s*text=\{note\}\s*sending=\{sending\}\s*className=\{cn\('h-8', small \? 'absolute left-3 top-2 w-\[5\.5rem\]' : 'flex-1 justify-end'/);
+  assert.match(modal, /\{failed \? 'retry' : nothing \? 'publish' : publishWord\}/);
 });
 
 test('preview shows the draft through the real about and profile parts', () => {

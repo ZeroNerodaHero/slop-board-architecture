@@ -1,4 +1,5 @@
 import { RiCheckLine, RiCloseLine, RiExternalLinkLine, RiFileCopyLine, RiGlobalLine } from '@remixicon/react';
+import { useAtomValue } from 'jotai';
 import { type KeyboardEvent, type MouseEvent, type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -6,6 +7,7 @@ import { ProfileEmpty } from '@/app/profile/PhoneProfile';
 import { PhoneBarSample, PhoneCardSample } from '@/app/profile/PhoneProfileSample';
 import { type AboutBlock, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import type { PresetSlots } from '@/infra/about-presets';
+import { textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { copyText } from '@/infra/copy-text';
 import { useIsMobile } from '@/infra/mobile';
 import { About } from '@/shared-components/About';
@@ -98,7 +100,24 @@ function ProfileView({ name, peek, avatar }: { name: string; peek: ProfilePeek; 
   );
 }
 
-function LinkPill({ name }: { name: string }) {
+function FailNote({ text, sending, className }: { text: string; sending: boolean; className: string }) {
+  return (
+    <div className={cn('flex min-w-0 items-center', className)}>
+      <Tooltip content={text || null} className="max-w-xs whitespace-normal [overflow-wrap:anywhere]">
+        <span id="about-preview-note" role="status" className="min-w-0 truncate font-code text-[11px] text-decrease">
+          {text}
+        </span>
+      </Tooltip>
+      {sending && (
+        <span aria-hidden className="shrink-0 font-code text-[11px] text-textTertiary">
+          saving…
+        </span>
+      )}
+    </div>
+  );
+}
+
+function LinkPill({ name, className }: { name: string; className?: string }) {
   const url = aboutMeUrl(name);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -107,7 +126,7 @@ function LinkPill({ name }: { name: string }) {
     return () => window.clearTimeout(t);
   }, [copied]);
   return (
-    <div id="about-preview-link" className="flex min-w-[5.5rem] max-w-[380px] flex-1 bubble:min-w-[5.75rem]">
+    <div id="about-preview-link" className={cn('flex min-w-[5.5rem] max-w-[380px] flex-1 bubble:min-w-[5.75rem] md:w-[380px] md:flex-initial', className)}>
       <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-l-control border border-primaryStroke bg-backgroundSecondary pl-2.5 pr-3 bubble:pl-3">
         <RiGlobalLine size={14} aria-hidden className="shrink-0 text-textTertiary" />
         <span id="about-preview-link-text" className="min-w-0 truncate text-xs text-textSecondary">
@@ -152,6 +171,9 @@ export function AboutPreview({
   changed,
   busy,
   held,
+  failed,
+  note,
+  sending,
   publishWord,
   presets,
   onSavePreset,
@@ -167,6 +189,9 @@ export function AboutPreview({
   changed: boolean;
   busy: boolean;
   held: boolean;
+  failed: boolean;
+  note: string;
+  sending: boolean;
   publishWord: string;
   presets: PresetSlots;
   onSavePreset: (i: number) => void;
@@ -179,6 +204,7 @@ export function AboutPreview({
   const box = useRef<HTMLElement>(null);
   const [view, setView] = useState<PreviewView>('profile');
   const small = useIsMobile();
+  const tight = useAtomValue(textSizeAtom) > 100;
   const peek = useProfileCard(name);
   const doc = useMemo(() => ({ blocks, cols, meta }), [blocks, cols, meta]);
   useStackedWindow(root, 'about-preview');
@@ -213,14 +239,14 @@ export function AboutPreview({
     }
   };
 
-  const nothing = !changed;
-  const blocked = nothing || busy || held;
+  const nothing = !changed && !failed;
+  const blocked = !failed && (nothing || busy || held);
   const publish = (
     <button
       id="about-preview-publish"
       type="button"
       aria-disabled={blocked}
-      aria-busy={(busy || held) && changed}
+      aria-busy={blocked && changed}
       {...press}
       onClick={(e) => {
         if (!nothing) onPublish(e);
@@ -234,7 +260,7 @@ export function AboutPreview({
         'l'
       )}
     >
-      {nothing ? 'publish' : publishWord}
+      {failed ? 'retry' : nothing ? 'publish' : publishWord}
     </button>
   );
   const discard = (
@@ -299,9 +325,14 @@ export function AboutPreview({
         </AboutDoc.Provider>
         <footer
           id="about-preview-footer"
-          className="flex shrink-0 flex-wrap items-center gap-2 border-t border-primaryStroke px-3 py-2 max-md:pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+          className="relative flex shrink-0 flex-wrap items-center gap-2 border-t border-primaryStroke px-3 py-2 max-md:pb-[max(0.5rem,env(safe-area-inset-bottom))]"
         >
-          <LinkPill name={name} />
+          <LinkPill name={name} className={cn((note || sending) && (small ? 'invisible' : tight && 'max-[863px]:invisible'))} />
+          <FailNote
+            text={note}
+            sending={sending}
+            className={cn('h-8', small ? 'absolute left-3 top-2 w-[5.5rem]' : 'flex-1 justify-end', !small && tight && 'max-[863px]:absolute max-[863px]:left-3 max-[863px]:top-2 max-[863px]:w-[380px] max-[863px]:justify-start')}
+          />
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {discard}
             <SplitPublish id="about-preview-save-preset" slots={presets} onSave={onSavePreset} name={name} meta={meta}>

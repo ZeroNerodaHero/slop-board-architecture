@@ -23,7 +23,7 @@ async function until(check, what) {
 }
 
 function server() {
-  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, why: 'down', between: null, answers: true, late: null, who: { id: ID, name: 'ann' } };
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, why: 'down', broken: false, between: null, answers: true, late: null, who: { id: ID, name: 'ann' } };
   api.now = () => Date.now() + api.shift;
   api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
@@ -45,6 +45,7 @@ function server() {
       api.tried += 1;
       if (!api.up) return route.abort();
       if (api.who.name && api.who.name !== decodeURIComponent(req.headers()['x-page-account'] ?? api.who.name)) return json({ error: 'who you post as changed', code: 'post_as_changed' }, 409);
+      if (api.broken) return json({ error: 'refused' }, 400);
       api.first?.();
       api.first = null;
       const { blocks, stamp, over } = req.postDataJSON();
@@ -923,6 +924,52 @@ const longReason = async ({ api, open }) => {
   }
 };
 
+const failsInPreview = async ({ api, open, phone }) => {
+  const page = await open();
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !history.state?.mobileSheet);
+  if (phone) await page.locator('#about-more').click();
+  await page.locator('#about-preview').click();
+  const publish = page.locator('#about-preview-publish');
+  await publish.waitFor();
+  const footer = () =>
+    page.evaluate(() =>
+      ['footer', 'link', 'discard', 'publish', 'save-preset'].map((part) => {
+        const r = document.querySelector(`#about-preview-${part}`).getBoundingClientRect();
+        return [part, r.x, r.y, r.width, r.height].join(' ');
+      })
+    );
+  const reads = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('#about-preview-note');
+      const r = el?.getBoundingClientRect();
+      return r?.width && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) ? el.textContent : '';
+    });
+  const before = await footer();
+  same(await reads(), '', 'words before a press');
+  api.refuses = true;
+  await publish.click();
+  if (phone) {
+    await page.locator('#about-status-notice', { hasText: /not published\W*down/ }).waitFor();
+    await page.locator('#about-status-notice button', { hasText: 'ok' }).click();
+    await page.locator('#about-status-notice').waitFor({ state: 'detached' });
+  } else await until(async () => (await reads()) === 'not published: down', 'the reason in the preview');
+  same([await publish.innerText(), await footer()], ['publish', before], 'the button and the footer after a refused publish');
+  api.refuses = false;
+  api.broken = true;
+  await publish.click();
+  await until(async () => (await reads()) === 'not saved', 'not saved in the preview');
+  same([await publish.innerText(), await footer()], ['retry', before], 'the button and the footer after a failed save');
+  api.published.length = 0;
+  api.broken = false;
+  await publish.click();
+  await page.locator('#about-undo').waitFor({ state: 'detached' });
+  same([api.published, api.live], [['start mine'], 'start mine'], 'published and public after retry');
+};
+
 const asleep = (theirs) => async ({ api, context, open }) => {
   await context.addInitScript(() => {
     const day = Date.now.bind(Date);
@@ -993,6 +1040,7 @@ const CASES = {
   'a retry after a failed press on done does not publish': doneRetry,
   ...Object.fromEntries(Object.entries(DROPS).map(([name, run]) => [`${name} drops the wish of a failed press on publish`, failedPress(run)])),
   'a long reason ends in whole dots and its tooltip stays in the window': Object.assign(longReason, { scale: SHARP, views: ['computer'] }),
+  'a publish pressed in the preview that fails says so there, and retry publishes': failsInPreview,
   'after a sleep the words saved last in another tab stay': asleep(false),
   'after a sleep a text another device saved past waits for a press': asleep(true),
   'the last words are saved before a log out': leaves(false),

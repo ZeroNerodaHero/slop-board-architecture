@@ -3436,7 +3436,8 @@
       "pr": 743,
       "how": [
         "You can switch between the \"profile\" and \"mobile\" views.",
-        "The same window has your about link to copy or open, and the publish and discard buttons."
+        "The same window has your about link to copy or open, and the publish and discard buttons.",
+        "If publishing fails there, it says so beside the button."
       ],
       "also": [
         "preview modal",
