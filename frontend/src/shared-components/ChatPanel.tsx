@@ -1256,6 +1256,20 @@ export function ChatPanel({
   const scrollTick = useAtomValue(room.scrollAtom);
   const shake = useAtomValue(room.shakeAtom);
   const wait = useCountdown(useAtomValue(room.waitAtom));
+  const awaiting = useAtomValue(room.awaitingAnswerAtom);
+  const dockRef = useRef<HTMLElement | null>(null);
+  const dockHeight = useRef(0);
+  useLayoutEffect(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    dock.style.minHeight = awaiting ? `${dockHeight.current}px` : '';
+    if (awaiting) return;
+    const seen = new ResizeObserver(() => {
+      dockHeight.current = dock.offsetHeight;
+    });
+    seen.observe(dock);
+    return () => seen.disconnect();
+  }, [awaiting]);
   const emotes = useEmoteComplete({ value: draft, onChange: (next, edit) => room.setDraft(next, edit), input: textRef, id: 'chat-emotes', group: name });
   const mentions = useMentionComplete({
     value: draft,
@@ -1439,7 +1453,7 @@ export function ChatPanel({
         )}
       </div>
 
-      <footer data-dock className="border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]">
+      <footer ref={dockRef} data-dock className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', awaiting && 'flex flex-col justify-end')}>
         <label htmlFor="chat-text" className="sr-only">
           your message
         </label>

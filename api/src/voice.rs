@@ -291,7 +291,7 @@ fn is_admin(s: &AppState, user: Uuid) -> bool {
 
 async fn may_talk(s: &AppState, user: Uuid, server: &str, channel: &str) -> Result<i32, ApiError> {
     if !member(&s.db, user, server).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
     }
     if !may_see(&s.db, server, channel, Some(user), is_admin(s, user)).await? {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));

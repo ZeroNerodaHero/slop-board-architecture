@@ -1053,7 +1053,7 @@ fn changed_roles(was: &[uuid::Uuid], now: &[uuid::Uuid]) -> Vec<uuid::Uuid> {
 
 async fn channel_keeper(db: &mut sqlx::PgConnection, s: &AppState, who: uuid::Uuid, group: &str) -> Result<Shaper, ApiError> {
     if owns(db, group, who).await?.is_none() {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
     }
     let held = held(db, who, group).await?;
     let admin = s.admins.iter().any(|a| a.id == who);
@@ -4318,7 +4318,7 @@ mod tests {
             ("delete", GONE, no_power),
             ("delete", LESS, past_reach),
             ("keep", LET_GO, (StatusCode::FORBIDDEN, "you can't say who sees a channel")),
-            ("keep", GONE, (StatusCode::FORBIDDEN, "join the server first")),
+            ("keep", GONE, (StatusCode::FORBIDDEN, "join the group first")),
             ("keep", LESS, past_reach),
         ]
         .into_iter()

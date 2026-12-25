@@ -86,6 +86,9 @@ export const MAX_CHAT_CHARS = 1500;
 export { MAX_CHAT_IMAGES };
 const KEEP_LINES = 500;
 const FAILED_SHOWN_MS = 6000;
+const HELD_BACK_MS = 500;
+const JOIN_FIRST = 'join the group first';
+const UNANSWERED = new Set(['no answer', 'chat is down']);
 const RETRY_SEND_MS = 5000;
 const OLDER_PAGE = 50;
 const NEWEST_PAGE = 100;
@@ -157,7 +160,7 @@ const NOTICE_WORDS: Record<string, string> = {
   [CHANNEL_COOLDOWN]: 'this channel has a cooldown between lines',
   'timed out': 'you are timed out here',
   'no such line': 'that line is gone, reply not sent',
-  'subscribe to the topic first': 'join the server first',
+  'subscribe to the topic first': JOIN_FIRST,
   'you are banned from this chat': 'you are banned from this chat'
 };
 const REACT_WORDS: Record<string, string> = {
@@ -292,6 +295,7 @@ export class ChatRoom {
   );
   seal: SealHooks | null = null;
   openToAll: boolean | null = null;
+  private outsider: string | null = null;
   private wasTyped: TypedWords[] = [];
   readonly sealHoldAtom: PrimitiveAtom<SealHold | null> = atom<SealHold | null>(null);
   readonly sealedAtom: PrimitiveAtom<boolean> = atom(false);
@@ -312,6 +316,8 @@ export class ChatRoom {
   readonly pausedAtom: PrimitiveAtom<boolean> = atom(false);
   readonly scrollAtom: PrimitiveAtom<number> = atom(0);
   readonly pendingAtom: PrimitiveAtom<ChatLine[]> = atom<ChatLine[]>([]);
+  private readonly heldBackAtom: PrimitiveAtom<ReadonlySet<string>> = atom<ReadonlySet<string>>(new Set<string>());
+  readonly awaitingAnswerAtom: Atom<boolean> = atom((get) => get(this.heldBackAtom).size > 0);
   readonly channelAtom: PrimitiveAtom<string> = atom('');
   readonly replyAtom: PrimitiveAtom<ChatLine | null> = atom<ChatLine | null>(null);
   readonly flashAtom: PrimitiveAtom<string | null> = atom<string | null>(null);
@@ -395,11 +401,13 @@ export class ChatRoom {
     this.bucket = { tokens: CHAT_TIER.burst, at: Date.now() };
     const lines = this.linesAtom;
     const pending = this.pendingAtom;
+    const heldBack = this.heldBackAtom;
     const shownChannel = this.channelAtom;
     this.visibleLinesAtom = atom((get) => {
       const shown = get(lines);
       const here = get(shownChannel);
-      const mine = get(pending).filter((line) => (line.channel ?? this.channel) === here);
+      const unseen = get(heldBack);
+      const mine = get(pending).filter((line) => (line.channel ?? this.channel) === here && !unseen.has(line.id));
       return mine.length > 0 ? [...shown, ...mine] : shown;
     });
     const draft = this.draftAtom;
@@ -482,13 +490,13 @@ export class ChatRoom {
     else this.reconnect();
   }
 
-  private hangUp(keepPlace = false): boolean {
+  private hangUp(keepPlace = false, error: string | null = null): boolean {
     this.dropRt();
     const reached = new Set(this.acked.values());
     this.acked.clear();
     for (const sent of this.inFlight.splice(0)) {
       if (!reached.has(sent.key)) {
-        this.restore(sent, null);
+        this.restore(sent, error);
         continue;
       }
       releaseAttached(sent);
@@ -507,6 +515,7 @@ export class ChatRoom {
   private close() {
     boxCloses(this.key, this.typedWords());
     this.openToAll = null;
+    this.outsider = null;
     this.wasTyped = [];
     this.unbox();
     this.unpark(store.get(meAtom) ?? null);
@@ -526,6 +535,7 @@ export class ChatRoom {
     this.clearNotice();
     store.set(this.waitsAtom, NO_WAITS);
     store.set(this.pendingAtom, []);
+    store.set(this.heldBackAtom, new Set<string>());
     this.me = null;
     this.tails = new Map();
     this.seams.clear();
@@ -767,6 +777,7 @@ export class ChatRoom {
   async send(whenOpen = false) {
     if (store.get(this.sendingAtom)) return;
     if (!store.get(this.draftAtom).trim() && !this.attach.any()) return;
+    if (this.outside()) return this.showNotice(JOIN_FIRST);
     const again = this.pressed !== null;
     const out = this.press();
     let sealed: (() => Promise<void>) | void;
@@ -831,6 +842,7 @@ export class ChatRoom {
       const me = store.get(meAtom);
       if (out.who && me !== out.who && !(out.asking && me === undefined)) return this.setAside(out);
       const box = this.pressedBox(out);
+      if (this.outside()) return this.notSent(out, JOIN_FIRST);
       const error = attachError(box);
       if (error) return this.notSent(out, error);
       if (!trimBlankLines(box.text) && !anyAttached(box)) return;
@@ -1001,9 +1013,10 @@ export class ChatRoom {
       channel: out.channel,
       pending: 'sending'
     };
+    store.set(this.heldBackAtom, new Set(store.get(this.heldBackAtom)).add(key));
     store.set(this.pendingAtom, [...store.get(this.pendingAtom), line]);
     this.inFlight.push(sent);
-    if (out.channel === this.channel) this.toLatest();
+    setTimeout(() => this.drawPending(key), HELD_BACK_MS);
   }
 
   private get every(): string {
@@ -1021,6 +1034,7 @@ export class ChatRoom {
   askAccess() {
     this.wasTyped = this.typedWords();
     this.openToAll = null;
+    this.outsider = null;
   }
 
   typedWords(): TypedWords[] {
@@ -1221,6 +1235,7 @@ export class ChatRoom {
     const seen = store.get(this.linesAtom).some((line) => line.id === id) || [...this.tails.values()].some((lines) => lines.some((line) => line.id === id));
     if (!seen && !again) {
       this.acked.set(id, key);
+      this.drawPending(key);
       return;
     }
     const echoed = this.inFlight.splice(at, 1)[0]!;
@@ -1561,7 +1576,7 @@ export class ChatRoom {
       const lost = this.inFlight.shift();
       if (lost) this.restore(lost, error);
     }
-    if (gone) this.hangUp();
+    if (gone) this.hangUp(false, error);
     if (refused && me)
       void signOutIfGone().then((ended) => {
         if (!ended && store.get(meAtom) === me) rtIdentify();
@@ -1574,6 +1589,19 @@ export class ChatRoom {
     store.set(this.pendingAtom, store.get(this.pendingAtom).map((line) => (line.id === sent.key ? { ...line, text } : line)));
   }
 
+  private showPending(key: string): boolean {
+    const heldBack = new Set(store.get(this.heldBackAtom));
+    if (!heldBack.delete(key)) return false;
+    store.set(this.heldBackAtom, heldBack);
+    return true;
+  }
+
+  private drawPending(key: string) {
+    if (!this.showPending(key)) return;
+    const line = store.get(this.pendingAtom).find((one) => one.id === key);
+    if (line && (line.channel ?? this.channel) === this.channel) this.toLatest();
+  }
+
   private dropPending(key: string) {
     const pending = store.get(this.pendingAtom);
     if (pending.some((line) => line.id === key))
@@ -1581,9 +1609,11 @@ export class ChatRoom {
         this.pendingAtom,
         pending.filter((line) => line.id !== key)
       );
+    this.showPending(key);
   }
 
   private failPending(key: string) {
+    this.drawPending(key);
     store.set(
       this.pendingAtom,
       store.get(this.pendingAtom).map((line) => (line.id === key ? { ...line, pending: 'failed' as const } : line))
@@ -1598,7 +1628,8 @@ export class ChatRoom {
   }
 
   private restore(lost: InFlight, error: string | null) {
-    this.failPending(lost.key);
+    if (error === null || UNANSWERED.has(error)) this.failPending(lost.key);
+    else this.dropPending(lost.key);
     this.giveBack(lost, error);
   }
 
@@ -1803,6 +1834,14 @@ export class ChatRoom {
     this.filed.set(name, ++asks);
     this.renameAwaited(name, null);
     store.set(this.waitsAtom, movedWait(store.get(this.waitsAtom), this.placeOf(name), null));
+  }
+
+  maySay(on: boolean) {
+    this.outsider = on ? null : (store.get(meAtom) ?? null);
+  }
+
+  private outside(): boolean {
+    return this.outsider !== null && this.outsider === store.get(meAtom);
   }
 
   mayRead(on: boolean) {
