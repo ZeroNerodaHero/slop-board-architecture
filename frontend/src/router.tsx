@@ -22,6 +22,7 @@ import { useIsMobile } from '@/infra/mobile';
 import { onBackOnline, pageBusy, pageShown, pageWaits, retryPages, stepsBackTo, subscribePages, trackHeldPages } from '@/infra/lazy-load';
 import { cleanName } from '@/infra/names';
 import { loadHomePage, loadServerPage } from '@/infra/prefetch';
+import { pressOnce } from '@/infra/press-once';
 import { trackBackTrails } from '@/infra/back-trail';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
 import { trackSheetPages, watchSheetPages } from '@/infra/sheet-back';
@@ -190,6 +191,7 @@ function HeldPage() {
   useEffect(() => {
     if (pageShown()) settled.current = here;
   }, [here, shown]);
+  useLayoutEffect(() => pressOnce(router, here), [here]);
   useEffect(() => (on ? onBackOnline(retryPages) : undefined), [on]);
   if (!on) return null;
   const close = () => {

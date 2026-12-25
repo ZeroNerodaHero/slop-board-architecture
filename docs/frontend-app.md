@@ -157,6 +157,12 @@ the scroll alone. The landing is redone every frame, before paint, until the roo
 skeleton) has held still for a few frames or the person scrolls, taps or types, so the room never
 jumps when the real group replaces the skeleton.
 
+A page whose code still loads already has its address and its place in history, while the old page stays on
+screen (`PageGap` in `router.tsx`). A plain press on a link to that same address does nothing more
+(`infra/press-once.ts`), so one back returns to the old page. Any other press works as usual: a key held, the
+middle button, another address or hash, and every press once the page failed to load offline. A `<Link state>`
+names its state's keys in `data-brings`, so a press that brings something else still counts.
+
 ## `frontend/src/app/board/banner-wait.ts`
 
 A board and its thread sidebar open scrolled just past the banner, which is a full-size picture. While

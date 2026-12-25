@@ -214,7 +214,7 @@ function Groups({ rows: fit }: { rows: number }) {
         >
           <RiCompass3Line aria-hidden size={32} className="text-textTertiary" />
           <p className="text-textSecondary">no groups yet</p>
-          <Link id="home-groups-make" to={{ pathname: '/groups' }} state={{ make: true }} className={buttonClassName('primary', 'mt-2')}>
+          <Link id="home-groups-make" to={{ pathname: '/groups' }} state={{ make: true }} data-brings="make" className={buttonClassName('primary', 'mt-2')}>
             make a group
           </Link>
         </div>
