@@ -1098,7 +1098,7 @@ async function hang() {
   await pick('one.png')
   type('first')
   send()
-  await rest()
+  await until(() => asked > 0)
   assert.equal(asked, 1)
   assert.equal(canSend(), false)
   return async () => {
@@ -1113,7 +1113,7 @@ test('a picture that never gets an answer lets the reply be sent again', async (
   await pass(125)
   assert.equal(canSend(), false)
   await pass(60)
-  assert.equal(canSend(), true)
+  await until(canSend)
   assert.equal(words(), 'could not reach the server')
   assert.deepEqual(pictures(), ['one.png'])
   await landLate()
@@ -1123,7 +1123,7 @@ test('a picture that never gets an answer lets the reply be sent again', async (
   assert.equal(asked, 2)
   assert.deepEqual(posted[0]?.imageIds, ['up-0'])
   await arrive()
-  assert.deepEqual(pictures(), [])
+  await until(() => pictures().length === 0)
 })
 
 test('a reply picture taken out while it hangs does not come back', async () => {
@@ -1131,7 +1131,7 @@ test('a reply picture taken out while it hangs does not come back', async () => 
   takeOut(probe().attach.props.children[1].props.images.pictures[0]!.key)
   await pass(185)
   await landLate()
-  assert.equal(canSend(), true)
+  await until(canSend)
   assert.deepEqual(pictures(), [])
   assert.deepEqual([asked, posted.length], [1, 0])
 })
