@@ -150,3 +150,50 @@ test('a thread opened from another without a sheet still steps over both', async
   assert.equal(await arrow(), '/board/tech');
   assert.equal(await back(), '/news');
 });
+
+test('after a reload in a thread the arrow steps back to its board, so one more back leaves the board', async () => {
+  for (const board of ['/board/tech', '/board/tech/archive']) {
+    await visit('/?view=boards', board, '/board/tech/one');
+    leave();
+    const { arrow, back } = await open();
+    assert.equal(await arrow(), board);
+    assert.equal(await back(), '/?view=boards');
+    leave();
+  }
+});
+
+test('after a reload a thread opened from a sheet over another still steps back to the board under both', async () => {
+  const { fromSheet } = await visit('/?view=boards', '/board/tech', '/board/tech/one');
+  await fromSheet('/board/tech/two');
+  leave();
+  const { arrow, back } = await open();
+  assert.equal(await arrow(), '/board/tech');
+  assert.equal(await back(), '/?view=boards');
+});
+
+test('after a reload a thread opened from anywhere else gives its place to its board, which never leads back to it', async () => {
+  for (const from of ['/groups/club', '/profile/ann', '/board/soc', '/board/soc/three']) {
+    await visit('/news', from, '/board/tech/one');
+    leave();
+    const { arrow, back } = await open();
+    assert.equal(await arrow(), '/board/tech', from);
+    assert.equal(await back(), from);
+    leave();
+  }
+});
+
+test('a thread opened straight from its link gives its place to its board, also after a reload', async () => {
+  for (const reloaded of [false, true]) {
+    on = tab([null]);
+    on.history.replaceState(null, '', '/board/tech/one');
+    let shown = await open();
+    if (reloaded) {
+      leave();
+      shown = await open();
+    }
+    assert.equal(await shown.arrow(), '/board/tech');
+    assert.equal(await shown.arrow(), '/?view=boards');
+    assert.equal(await shown.back(), '/board/tech');
+    leave();
+  }
+});
