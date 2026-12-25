@@ -631,7 +631,7 @@ export interface DraftTurn {
 export const quietly = (again: boolean): RequestOptions => (again ? { report: false, untilSilent: true } : {});
 const askedAgain = (again: boolean): RequestOptions => (again ? { ...quietly(true), cache: 'no-store' } : {});
 export const TOOK_TOO_LONG = 524;
-const TIMED_OUT = ['TimeoutError', 'AbortError'];
+export const TIMED_OUT = ['TimeoutError', 'AbortError'];
 
 export interface LinesWait {
   signal: AbortSignal;

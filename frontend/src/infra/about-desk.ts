@@ -4,7 +4,7 @@ import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/i
 import { dayNow, hear, isAfter, type Order, orderNow, orderOf, rightNow, serverTime, type Span, type When, type Written } from '@/infra/about-clock';
 import { pushed, stepped } from '@/infra/about-presets';
 import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lastMarks, lyingBeside, type MadeOn, marksOf, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteUnsure, type Pressed, readKept, savedAfter, savedPast, type Seen, sentBefore, sentFrom, type Source, stampOf, unprint, writeKept } from '@/infra/about-kept';
-import { api, ApiError, type DraftTurn } from '@/infra/api';
+import { api, ApiError, type DraftTurn, TIMED_OUT } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
 import { idOfThisLogin, mayRecover, meAtom, myIdAtom, onLeaving, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
@@ -44,7 +44,6 @@ const LAND_TRIES = 5;
 const LAST_TRIES = 5;
 const FIRST_LOOK_MS = 3000;
 const LOOK_TRIES = 10;
-const NO_ANSWER = 'TimeoutError';
 const OVER_TRIES = 3;
 const PRINT = 'p:';
 
@@ -917,7 +916,7 @@ export class AboutDesk {
         this.keep(false);
         this.tell();
       }
-      throw err instanceof Error && err.name === NO_ANSWER ? new Error('no answer') : err;
+      throw err instanceof Error && TIMED_OUT.includes(err.name) ? new Error('no answer') : err;
     }
   }
 

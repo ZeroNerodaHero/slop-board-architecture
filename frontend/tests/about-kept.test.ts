@@ -1304,7 +1304,7 @@ test('text the server cleans reads the same as what was sent', async () => {
 });
 
 const endless = AbortSignal.timeout;
-async function hung(run: (timeUp: () => void) => Promise<void>) {
+async function hung(run: (timeUp: (name?: string) => void) => Promise<void>) {
   hanging = 0;
   let limits: AbortController[] = [];
   AbortSignal.timeout = (asked) => {
@@ -1313,11 +1313,11 @@ async function hung(run: (timeUp: () => void) => Promise<void>) {
     limits.push(limit);
     return limit.signal;
   };
-  const timeUp = () => {
+  const timeUp = (name = 'TimeoutError') => {
     assert.equal(hanging, 1, 'one request has no answer yet');
     const over = limits;
     limits = [];
-    over.forEach((limit) => limit.abort(new DOMException('no answer in time', 'TimeoutError')));
+    over.forEach((limit) => limit.abort(new DOMException('no answer in time', name)));
     assert.equal(hanging, 0, 'a request that never answers has a time limit');
   };
   try {
@@ -3145,24 +3145,25 @@ test('an edit made while publish runs is saved when the publish fails, and publi
   assert.deepEqual(idsOf(live), ['a', 'ready', 'more']);
 });
 
-test('a publish that never answers ends after its time and the edit is saved', () =>
-  hung(async (timeUp) => {
-    const e = await (await openTab()).edit();
-    e.set(true, 'a', 'ready');
-    await wait(5);
-    publish = 'hang';
-    calls = [];
-    const pressed = pressPublish(e.desk);
-    await settle();
-    e.set(true, 'a', 'ready', 'more');
-    await wait(5);
-    assert.deepEqual([idsOf(draft), keptIds().length], [['a', 'ready'], 1]);
-    timeUp();
-    const seen = await pressed;
-    await settle();
-    assert.equal(seen.status, 'not published: no answer');
-    assert.deepEqual([idsOf(draft), keptIds().length], [['a', 'ready', 'more'], 0]);
-  }));
+for (const name of ['TimeoutError', 'AbortError'])
+  test(`a publish that never answers ends after its time, called ${name}, and the edit is saved`, () =>
+    hung(async (timeUp) => {
+      const e = await (await openTab()).edit();
+      e.set(true, 'a', 'ready');
+      await wait(5);
+      publish = 'hang';
+      calls = [];
+      const pressed = pressPublish(e.desk);
+      await settle();
+      e.set(true, 'a', 'ready', 'more');
+      await wait(5);
+      assert.deepEqual([idsOf(draft), keptIds().length], [['a', 'ready'], 1]);
+      timeUp(name);
+      const seen = await pressed;
+      await settle();
+      assert.equal(seen.status, 'not published: no answer');
+      assert.deepEqual([idsOf(draft), keptIds().length], [['a', 'ready', 'more'], 0]);
+    }));
 
 test('leaving or hiding the page while publish runs does not lose the edit', async () => {
   for (const way of ['leave', 'hide'] as const) {
