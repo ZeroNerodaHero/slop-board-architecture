@@ -1,9 +1,11 @@
+import { shortPieces } from './short-pieces.ts';
+
 const MARKS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const MARKS_MOST = 200;
 const PIECE = /[^]{40,79}?(?=[\s!-~\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069])|[^]{80}|[^]+/gu;
 
 export function markedPieces(text: string): string | string[] {
-  if (text.length <= MARKS_MOST || (text.match(MARKS)?.length ?? 0) <= MARKS_MOST) return text;
+  if (text.length <= MARKS_MOST || (text.match(MARKS)?.length ?? 0) <= MARKS_MOST) return shortPieces(text);
   return text.match(PIECE) ?? text;
 }
 

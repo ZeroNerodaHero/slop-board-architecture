@@ -104,6 +104,38 @@ test('hundreds of direction marks are drawn in short pieces, every letter of the
   for (const text of ['', 'hello', fill('aא'), ...LISTS, '\u202a+972-50-123-4567\u202c \u200fשלום\u200f '.repeat(30)]) assert.equal(markedPieces(text), text);
 });
 
+test('a row of marks is drawn in short pieces in every script, words with marks are not', () => {
+  const pieces = (text: string) => [markedPieces(text)].flat();
+  for (const code of [0x102b, 0x1063, 0x1087, 0x11046, 0x1134d, 0x1a61, 0x1b44, 0x1bf2, 0xa9c0, 0xaa7d]) {
+    const mark = String.fromCodePoint(code);
+    for (const unit of [mark, `\u1b13${mark}${mark}`, `${mark}a`]) {
+      const text = fill(unit, 1_000);
+      for (const words of [text, `hello ${text} there`]) {
+        assert.equal(pieces(words).join(''), words, unit);
+        assert.ok(pieces(words).length > 10 && pieces(words).every((piece) => piece.length <= 90), unit);
+      }
+      assert.equal(pieces(`hello ${text} there`)[0], 'hello ', unit);
+    }
+  }
+  for (const words of ['ᬲ᭄ᬯᬲ᭄ᬢ᭄ᬬᬲ᭄ᬢᬸ', 'ꦱꦸꦒꦼꦁꦫꦮꦸꦃ', 'ကလေးများသည်ကျောင်းသို့', 'क्षत्रिय,', 'பள்ளி,', 'བཀྲ་ཤིས་', 'گَرمِی', 'שָׁלוֹם', 'z̷̢̛̈́̓a̶̡̛̾̏', '1️⃣', 'か\u3099', '👨‍👩‍👧', 'e\u0301'])
+    assert.equal(markedPieces(fill(words, 1_000)), fill(words, 1_000), words);
+});
+
+test('no piece starts inside a letter', () => {
+  for (const letter of ['\u1000\u102b\u102b', '\u{11315}\u{1134d}\u{1134d}', '\u0915\u094d\u0937\u093e\u093e']) {
+    const found = markedPieces(fill(letter, 1_200));
+    assert.ok(Array.isArray(found));
+    for (const piece of found.slice(1)) assert.match(piece, /^\p{L}/u, letter);
+  }
+});
+
+test('ordinary words of two directions are not weighed letter by letter', async () => {
+  const { fewTurns } = await import('../src/shared-components/few-turns.ts');
+  const weighed = (text: string) => !fewTurns(text);
+  for (const words of ['مرحبا hello بالعالم، رقمي (GitHub) 😀 شكرا! ', 'שלום hello עולם 2024, ב-5:30 ', 'هَذَا نص with some English words. ']) assert.equal(weighed(fill(words)), false, words);
+  for (const unit of [...HOSTILE, 'ب', 'א ', 'בָּ', '\u0661a', 'ب\u064e\u064e', '( ( ב', 'ﷺ ']) assert.equal(weighed(fill(unit)), true, unit);
+});
+
 test('direction marks left open in a text are closed behind it', () => {
   for (const [text, close] of [
     ['hello', ''],

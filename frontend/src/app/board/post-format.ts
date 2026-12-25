@@ -557,7 +557,7 @@ export function renderInline(parts: Inline[], with_: FormatParts, key = ''): Rea
       case 'text':
         return markedPieces(part.text)
       case 'bare':
-        return with_.bare ? with_.bare(part.text, k) : part.text
+        return with_.bare ? with_.bare(part.text, k) : markedPieces(part.text)
       case 'quote':
         return with_.quote ? with_.quote(part.id, k) : part.text
       case 'link':

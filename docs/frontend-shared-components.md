@@ -470,7 +470,7 @@ through this.
 
 `export function textBound`: What a text needs so that drawing it cannot freeze the reader, or null for the texts people
 write, which are drawn as ever. `PostText` (`quotes.tsx`) and `LinkedText` each ask it once, so it covers
-board posts, direct messages and group channels. Three things:
+board posts, direct messages and group channels. Four things:
 
 - A text that costs a lot is laid out only when it comes near the screen
   (`content-visibility: auto`), its height a guess in lines until then. The cost (`runCost`) is the square of
@@ -482,10 +482,11 @@ board posts, direct messages and group channels. Three things:
   `NEAR_MOST` the text waits like the others. Over `BLOCK_MOST` its lines may also break anywhere (`line-break: anywhere`),
   which makes it cheap. A glued list of 200 items in hebrew, arabic or persian stays under that and keeps its lines. The order
   of the letters is never changed, and nothing is added to the text, so a copy of it is what was written.
+- An ordinary text of words in two directions is not estimated at all (`few-turns.ts`).
 - 30 burmese letters stacked on one another (no word stacks more than a few) are followed by a zero width space.
   Chromium takes 300 ms to lay out 2 000 of them without a place to break, 2 ms with.
 
-No text is cut into pieces here: a post has 2 000 letters at most, under the `RUN_MAX` of the about pages.
+No text is cut into pieces here (`markedPieces` does that when it is drawn): a post has 2 000 letters at most, under the `RUN_MAX` of the about pages.
 
 `export function wordsBound`: the same for a place that shows a whole text inside a row of other words. A text of
 latin letters alone is left to flow there, since a long run of them costs next to nothing. `BoundText.tsx` draws it: search
@@ -501,11 +502,24 @@ places to break. A start that still switches direction for more than `PREVIEW_MO
 ## `frontend/src/shared-components/direction-marks.ts`
 
 `export function markedPieces`: A text with more than 200 direction marks (the invisible override and isolate characters) in
-pieces of 40 to 80 letters, any other text as it is. React draws the pieces as text nodes side by side: Safari takes half a
-second for 2 000 letters with such marks in one node, 1 ms in pieces, and a copy has the same letters.
+pieces of 40 to 80 letters, any other text as `shortPieces` gives it. React draws the pieces as text nodes side by side: Safari takes half a
+second for 2 000 letters with such marks in one node, 1 ms in pieces, and a copy has the same letters. Long posts, chats, search results, quotes and news go through this.
 
 `export function closers`: The marks that close what a text leaves open in its last line. `ClosedText.tsx` puts them behind the text as
 css content, which is never copied, so an override in one text cannot turn the words behind it.
+
+## `frontend/src/shared-components/short-pieces.ts`
+
+`export function shortPieces`: A text whose long unbroken stretches cost a browser a lot, in text nodes of 32 to 64 letters
+side by side, any other text as it is. A stretch counts from 90 letters without a place to break, in any script. Its letters,
+marks and changes of script are added up with the weight the engine gives them, Safari's more than Chromium's, and from `MOST`
+it is cut between whole letters. Nothing is added: no new place for a line to end, and a copy has the same letters. Thai, lao,
+khmer and burmese words are left alone while the browser's word list knows them.
+
+## `frontend/src/shared-components/few-turns.ts`
+
+`export function fewTurns`: A quick yes for an ordinary text in two directions, so `textBound` does not weigh it letter by letter.
+It may only say yes when the estimate would stay under the limit; any doubt is a no.
 
 ## `frontend/src/shared-components/MakeGroupDialog.tsx`
 
