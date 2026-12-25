@@ -183,6 +183,10 @@ is added and shrinks back when the last goes. In a long thread it grows upward a
 keeps the last post right above it for a reader at the end; a reader further up keeps their scroll
 place. In a short window the row gives way first, so the typing line and send stay in view.
 
+Words are saved 600 ms after the last key, and at once when the page goes away or is hidden
+(`pagehide` and `visibilitychange` in `useDraft`). Only what still waits is written then, so a draft
+that was sent, deleted or changed in another tab stays as it is there.
+
 Attached files live in the tab's memory in `kept-files.ts`, because a saved draft can only store
 their names and thumbs. A file is let go as soon as no open composer shows it and no saved draft
 lists it: after it is removed, refused or posted, or after its draft is deleted.
