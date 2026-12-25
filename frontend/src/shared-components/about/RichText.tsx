@@ -372,7 +372,7 @@ export function RichText({
     drawn.current = how;
     composing.current = false;
     el.innerHTML = html;
-    if (cheap) drawCheaply(el, room);
+    if (cheap) drawCheaply(el, room, true);
     good.current = el.innerHTML;
   }, [md, kit, editable, room]);
 

@@ -156,7 +156,7 @@ const drawn = (page, root) =>
     return [...document.querySelectorAll(`${where} .about-md`)].map((el) => {
       const parts = [...el.querySelectorAll('p,h2,h3,li,blockquote')];
       const typed = parts.filter((part) => getComputedStyle(part).unicodeBidi === 'isolate-override').length;
-      const cuts = el.querySelectorAll('wbr').length;
+      const cuts = el.querySelectorAll('wbr').length + el.textContent.split('\u200b').length - 1;
       if (typed) return { typed, cuts, same: false };
       const before = order(el);
       const plain = el.cloneNode(true);
@@ -201,7 +201,7 @@ async function longRuns(browser, phone, place) {
       return [...document.querySelectorAll(`${where} .about-md`)].map((el) => {
         const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
         let texts = 0;
-        while (walk.nextNode()) texts += 1;
+        while (walk.nextNode()) texts += walk.currentNode.data.split('\u200b').length;
         const cut = el.cloneNode(true);
         for (const part of cut.querySelectorAll('wbr')) part.remove();
         cut.normalize();
