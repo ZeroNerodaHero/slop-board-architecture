@@ -81,7 +81,7 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
 
 const { startEvents } = await import('../src/infra/events.ts')
 const { meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { catchUpFollowing, follow, followingAtom, followingFailedAtom, forgetFollowing, loadFollowing, searchResultsAtom, setSearchQuery } = await import('../src/infra/atoms/follow-atoms.ts')
+const { catchUpFollowing, follow, followingAtom, followingFailedAtom, forgetFollowing, loadFollowing, retryFollowing, searchResultsAtom, setSearchQuery } = await import('../src/infra/atoms/follow-atoms.ts')
 const { closeAllDms, dmActiveAtom, dmOpenAtom } = await import('../src/infra/atoms/dm-atoms.ts')
 const { acceptRequest } = await import('../src/infra/friend-asks.ts')
 const { tellLogin } = await import('../src/infra/login-mark.ts')
@@ -205,6 +205,96 @@ test('a silent list says "could not load" after 10 seconds as before, one that i
   void loadFollowing()
   await pass(12_000)
   assert.equal(store.get(followingFailedAtom), false)
+})
+
+for (const [what, before, silent, cuts] of [
+  ['the first ask', [], 11_000, 1],
+  ['the first ask and the one beside it', [], 25_000, 2],
+  ['a repeated ask', ['down'], 15_000, 1]
+] as [string, Fate[], number, number][]) {
+  test(`"try again" ends ${what} when silent and asks at once, with its tries counted anew`, async () => {
+    fate = (nth) => before[nth] ?? 'never'
+    void loadFollowing()
+    await pass(silent)
+    const had = before.length + cuts
+    assert.equal(sent.length, had)
+    assert.equal(store.get(followingFailedAtom), true)
+    void retryFollowing()
+    await settle()
+    assert.equal(sent.length, had + 1)
+    assert.ok(sent.slice(before.length, had).every((ask) => ask.cut))
+    assert.equal(sent[had]!.cut, false)
+    assert.equal(store.get(followingFailedAtom), false)
+    await pass(9_000)
+    assert.equal(store.get(followingFailedAtom), false)
+    await pass(2_000)
+    assert.equal(store.get(followingFailedAtom), true)
+    fate = () => 'down'
+    await pass(100_000)
+    assert.equal(sent.length, had + 6)
+  })
+
+  test(`opening the list again joins ${what} when silent`, async () => {
+    fate = (nth) => before[nth] ?? 'never'
+    void loadFollowing()
+    await pass(silent)
+    void loadFollowing()
+    await settle()
+    assert.equal(sent.length, before.length + cuts)
+    assert.ok(sent.slice(before.length).every((ask) => !ask.cut))
+  })
+}
+
+test('"try again" shows the list at once when the connection is back meanwhile', async () => {
+  fate = () => 'never'
+  void loadFollowing()
+  await pass(11_000)
+  fate = () => AT_ONCE
+  void retryFollowing()
+  await pass(100)
+  assert.deepEqual(friends(), MANY)
+  await pass(60_000)
+  assert.equal(sent.length, 2)
+})
+
+for (const [what, before] of [
+  ['first', []],
+  ['repeated', ['down']]
+] as [string, Fate[]][]) {
+  test(`"try again" never cuts the ${what} list that is arriving`, async () => {
+    fate = (nth) => before[nth] ?? SLOW
+    void loadFollowing()
+    await pass(5_000)
+    void retryFollowing()
+    await pass(60_000)
+    assert.equal(sent.length, before.length + 1)
+    assert.equal(sent.at(-1)!.cut, false)
+    assert.deepEqual(friends(), MANY)
+  })
+
+  test(`"could not load" goes when the ${what} list starts to arrive late`, async () => {
+    fate = (nth) => before[nth] ?? { ...SLOW, first: 12_000 }
+    void loadFollowing()
+    await pass(11_000)
+    assert.equal(store.get(followingFailedAtom), true)
+    await pass(6_000)
+    assert.equal(friends(), undefined)
+    assert.equal(store.get(followingFailedAtom), false)
+    await pass(30_000)
+    assert.equal(sent.length, before.length + 1)
+    assert.deepEqual(friends(), MANY)
+  })
+}
+
+test('"could not load" stays up while repeated asks are refused', async () => {
+  fate = () => 'down'
+  await loadFollowing()
+  const seen: boolean[] = []
+  const stop = store.sub(followingFailedAtom, () => seen.push(store.get(followingFailedAtom)))
+  await pass(20_000)
+  stop()
+  assert.equal(sent.length, 5)
+  assert.deepEqual(seen, [])
 })
 
 test('a silent search says "could not load" after its first ask ended, and still shows an answer that comes later', async () => {
@@ -338,6 +428,43 @@ for (const [what, next, sees] of [
     look.stop()
     assert.deepEqual(friends(), next ? undefined : [])
     assert.deepEqual(look.seen(), [])
+  })
+}
+
+for (const [what, leave, sees] of [
+  ['signing out', () => become(null), []],
+  ['switching accounts', () => become('bob'), ['dan']],
+  ['a follow', () => void follow('eve'), [...MANY, 'eve']]
+] as [string, () => void, string[]][]) {
+  const begin = async () => {
+    fate = (nth) => (nth === 0 ? 'down' : 'never')
+    void loadFollowing()
+    await pass(5_000)
+    assert.deepEqual(sent.map((ask) => ask.cut), [false, false])
+  }
+
+  test(`${what} ends a silent repeated ask at once and nothing says "could not load"`, async () => {
+    await begin()
+    fate = () => SLOW
+    leave()
+    await settle()
+    assert.equal(sent[1]!.cut, true)
+    assert.equal(store.get(followingFailedAtom), false)
+    const seen: boolean[] = []
+    const stop = store.sub(followingFailedAtom, () => seen.push(store.get(followingFailedAtom)))
+    await pass(60_000)
+    stop()
+    assert.deepEqual(seen, [])
+    assert.deepEqual(friends(), sees)
+    assert.equal(sent.length, what === 'signing out' ? 2 : 3)
+  })
+
+  test(`${what} during a silent repeated ask counts no miss for it`, async () => {
+    await begin()
+    fate = () => 'down'
+    leave()
+    await pass(100_000)
+    assert.equal(sent.length, what === 'signing out' ? 2 : 7)
   })
 }
 

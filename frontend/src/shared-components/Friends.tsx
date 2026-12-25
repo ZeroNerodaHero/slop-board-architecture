@@ -8,7 +8,7 @@ import { type Followed, groupMatches, groupWords, type Server } from '@/infra/ap
 import { openFriendManager } from '@/infra/atoms/ask-atoms';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
-import { followNoteAtom, followingAtom, followingFailedAtom, loadFollowing, searchQueryAtom, searchResultsAtom, setSearchQuery, unfollow } from '@/infra/atoms/follow-atoms';
+import { followNoteAtom, followingAtom, followingFailedAtom, loadFollowing, retryFollowing, searchQueryAtom, searchResultsAtom, setSearchQuery, unfollow } from '@/infra/atoms/follow-atoms';
 import { loadMyServers, loadServers, myServersAtom, publicServersAtom, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms';
 import { type Presence, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { dmUnreadAtom, groupUnreadAtom } from '@/infra/atoms/unread-atoms';
@@ -788,13 +788,13 @@ export function Friends({ open, side, onPick }: FriendsProps) {
             {open ? (
               <>
                 <p className="text-sm text-textSecondary">could not load</p>
-                <Button id="friends-retry" size="sm" onClick={() => void loadFollowing()}>
+                <Button id="friends-retry" size="sm" onClick={() => void retryFollowing()}>
                   try again
                 </Button>
               </>
             ) : (
               <Tooltip content="try again">
-                <button id="friends-retry" type="button" aria-label="try again" onClick={() => void loadFollowing()} className={cn(ICON_BUTTON, 'hover:text-textPrimary')}>
+                <button id="friends-retry" type="button" aria-label="try again" onClick={() => void retryFollowing()} className={cn(ICON_BUTTON, 'hover:text-textPrimary')}>
                   <RiRefreshLine aria-hidden size={18} />
                 </button>
               </Tooltip>

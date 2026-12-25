@@ -137,7 +137,9 @@ all with growing waits, never from a hidden page, for letters that changed or fo
 left, and once more when the connection, the network or the focus is back. Until the list is known a
 phone profile keeps the loading shape of its two buttons, and a search says `searching`, then
 `could not load` with `try again` when the tries ran out, an ask ended in silence or the api said to wait. The list
-says so after 10 s without an answer (`SLOW_MS`), while its ask goes on. A list asked for
+says so after 10 s without an answer (`SLOW_MS`), while its ask goes on, and stops saying so when an answer starts
+to arrive. `try again` there (`retryFollowing`) ends an ask that has had no answer yet and asks anew at once; one that
+is arriving is kept. Everything else (`loadFollowing`) joins the ask under way. A list asked for
 before the login changed, in this tab or another, is dropped. A guest
 follows too, in this browser alone (the last part of this file): the names are kept here,
 localstorage like the nick, and told to nobody, and how each of them is comes from that

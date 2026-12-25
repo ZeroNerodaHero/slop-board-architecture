@@ -620,9 +620,10 @@ export interface LinesWait {
   heard: () => void;
 }
 
-export async function linesInTime<T>(ask: (wait: LinesWait) => Promise<T>, wanted: () => boolean = () => true): Promise<T> {
+export async function linesInTime<T>(ask: (wait: LinesWait) => Promise<T>, wanted: () => boolean = () => true, stay?: Stay): Promise<T> {
   const cut = new AbortController();
   const giveUp = () => cut.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+  if (stay) stay.cut = giveUp;
   let limit = setTimeout(giveUp, SILENCE_MS);
   const heard = () => {
     clearTimeout(limit);

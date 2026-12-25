@@ -7,7 +7,7 @@ import { type Followed, groupWords, type Server } from '@/infra/api';
 import { openOverAccount } from '@/infra/atoms/account-over';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { openDmWith } from '@/infra/atoms/dm-atoms';
-import { followingAtom, followingFailedAtom, followNoteAtom, loadFollowing, searchQueryAtom } from '@/infra/atoms/follow-atoms';
+import { followingAtom, followingFailedAtom, followNoteAtom, loadFollowing, retryFollowing, searchQueryAtom } from '@/infra/atoms/follow-atoms';
 import { loadMyServers, loadServers, myServersAtom, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms';
 import { PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { setSidebarFolded, sidebarFoldsAtom, type SidebarList, sidebarListsAtom } from '@/infra/atoms/settings-atoms';
@@ -206,7 +206,7 @@ export function PhoneFriends({ open, onPick }: { open: boolean; onPick: () => vo
     body = (
       <div id="friends-failed" className="flex flex-col items-center justify-center gap-3 px-3 py-12 text-center">
         <p className="text-sm text-textSecondary">could not load</p>
-        <Button id="friends-retry" size="sm" onClick={() => void loadFollowing()}>
+        <Button id="friends-retry" size="sm" onClick={() => void retryFollowing()}>
           try again
         </Button>
       </div>

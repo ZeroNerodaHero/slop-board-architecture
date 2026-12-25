@@ -66,6 +66,7 @@ onViewerChange(() => {
 
 let asking: Promise<void> | null = null;
 let followingStay: Stay | null = null;
+let silentAsk: Stay | null = null;
 const followingAgain = askAgain(
   () => void askFollowing(),
   () => !!store.get(meAtom) && viewerSure(),
@@ -86,6 +87,7 @@ function dropFollowingAsk() {
   asking = null;
   followingStay?.end();
   followingStay = null;
+  silentAsk = null;
 }
 
 let linkWasOpen = false;
@@ -111,6 +113,11 @@ export function loadFollowing(): Promise<void> {
   return askFollowing();
 }
 
+export function retryFollowing(): Promise<void> {
+  if (silentAsk) dropFollowingAsk();
+  return loadFollowing();
+}
+
 function askFollowing(): Promise<void> {
   const me = store.get(meAtom);
   const login = lastLogin();
@@ -120,11 +127,19 @@ function askFollowing(): Promise<void> {
   const slow = setTimeout(() => {
     if (wanted()) store.set(followingFailedAtom, true);
   }, SLOW_MS);
-  const answered = () => clearTimeout(slow);
+  const heard = () => {
+    clearTimeout(slow);
+    if (silentAsk === stay) silentAsk = null;
+  };
+  const answered = (res: Response) => {
+    heard();
+    if (res.ok && wanted()) store.set(followingFailedAtom, false);
+  };
   const stay = new Stay(wanted);
   followingStay = stay;
+  silentAsk = stay;
   followingAgain.asking();
-  const answer = again ? linesInTime((wait) => api.following({ ...wait, answered, report: false }), wanted) : api.following({ beside: stay, answered });
+  const answer = again ? linesInTime((wait) => api.following({ ...wait, answered, report: false }), wanted, stay) : api.following({ beside: stay, answered });
   const promise: Promise<void> = answer
     .then((list) => {
       if (asking !== promise || store.get(meAtom) !== me) return;
@@ -140,7 +155,7 @@ function askFollowing(): Promise<void> {
       else if (link !== linksOpened) followingAgain.returned();
     })
     .finally(() => {
-      clearTimeout(slow);
+      heard();
       if (asking === promise) asking = null;
     });
   asking = promise;

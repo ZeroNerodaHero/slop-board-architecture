@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { type AskRequest, incomingAsks, leftWords, outgoingAsks } from '@/contracts/ask';
 import { messageOf } from '@/infra/api';
 import { chatsFirstAtom, hideDms } from '@/infra/atoms/dm-atoms';
-import { followingAtom, followingFailedAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
+import { followingAtom, followingFailedAtom, retryFollowing } from '@/infra/atoms/follow-atoms';
 import { acceptRequest, cancelRequest, declineRequest } from '@/infra/friend-asks';
 import { useAsks } from '@/infra/use-asks';
 import { Button } from '@/shared-components/Button';
@@ -100,7 +100,7 @@ export function ChatList() {
     ) : following === undefined && failed ? (
       <div id="friend-chat-pick-failed" className="flex flex-col items-center gap-3 p-6">
         <p className="text-sm text-textSecondary">could not load</p>
-        <Button id="friend-chat-pick-retry" size="sm" onClick={() => void loadFollowing()}>
+        <Button id="friend-chat-pick-retry" size="sm" onClick={() => void retryFollowing()}>
           try again
         </Button>
       </div>
