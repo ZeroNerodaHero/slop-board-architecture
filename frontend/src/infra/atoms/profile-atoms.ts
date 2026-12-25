@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { api, messageOf, quietly } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
-import { askWhoAfresh, meAtom, nameChanged, onNameBack, onViewerChange, signOutOnceGone, viewerChanged, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { askWhoAfresh, meAtom, nameChanged, onAccountLeft, onNameBack, onViewerChange, sameAccount, signOutOnceGone, viewerChanged, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { refaceLines } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
@@ -39,21 +39,30 @@ const profileAgain = askAgain(
   () => !!store.get(meAtom) && viewerSure()
 );
 onViewerChange(profileAgain.stop);
+onAccountLeft(() => {
+  generation += 1;
+  store.set(profileBioAtom, '');
+  showProfileOf('');
+});
 store.sub(viewerUnsureAtom, () => {
   if (viewerSure()) profileAgain.returned();
 });
+
+function showProfileOf(name: string) {
+  store.set(profileBioStatusAtom, '');
+  store.set(profileAvatarStatusAtom, '');
+  store.set(profileAvatarAtom, null);
+  store.set(profileCustomAvatarAtom, null);
+  store.set(profileForAtom, name);
+  store.set(loadedBioAtom, '');
+}
 
 export async function loadMyProfile(): Promise<void> {
   const name = store.get(myNameAtom);
   const mine = ++generation;
   if (store.get(profileForAtom) !== name) {
     if (store.get(profileBioAtom).trim() === store.get(loadedBioAtom)) store.set(profileBioAtom, '');
-    store.set(profileBioStatusAtom, '');
-    store.set(profileAvatarStatusAtom, '');
-    store.set(profileAvatarAtom, null);
-    store.set(profileCustomAvatarAtom, null);
-    store.set(profileForAtom, name);
-    store.set(loadedBioAtom, '');
+    showProfileOf(name);
   }
   if (!isValidName(name)) return;
   const saved = saves;
@@ -94,16 +103,17 @@ export async function saveMyBio(): Promise<void> {
   }
   store.set(profileBioStatusAtom, '');
   const typed = store.get(profileBioAtom);
+  const same = sameAccount();
   try {
     const saved = await api.saveBio(name, typed.trim());
     saves += 1;
     patchMyCard(name, { bio: saved.bio });
-    if (store.get(profileForAtom) === name) {
+    if (same() && store.get(profileForAtom) === name) {
       store.set(loadedBioAtom, saved.bio);
       if (store.get(profileBioAtom) === typed) store.set(profileBioAtom, saved.bio);
     }
   } catch (err) {
-    store.set(profileBioStatusAtom, `not saved: ${messageOf(err)}`);
+    if (same()) store.set(profileBioStatusAtom, `not saved: ${messageOf(err)}`);
   }
 }
 
@@ -115,10 +125,13 @@ export async function saveMyAvatar(picture: Blob, onProgress?: (sent: number) =>
   const name = store.get(myNameAtom);
   if (!isValidName(name)) throw new Error('pick a name first');
   store.set(profileAvatarStatusAtom, '');
+  const same = sameAccount();
   const saved = await api.saveAvatar(name, picture, onProgress);
   saves += 1;
-  store.set(profileAvatarAtom, saved.avatar);
-  store.set(profileCustomAvatarAtom, saved.avatar);
+  if (same()) {
+    store.set(profileAvatarAtom, saved.avatar);
+    store.set(profileCustomAvatarAtom, saved.avatar);
+  }
   patchMyCard(name, { avatar: saved.avatar });
   refaceLines(name, saved.avatar);
 }
@@ -127,16 +140,19 @@ export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
   const name = store.get(myNameAtom);
   if (!isValidName(name)) return false;
   store.set(profileAvatarStatusAtom, '');
+  const same = sameAccount();
   try {
     const now = await api.useAvatar(name, pick);
     saves += 1;
-    store.set(profileAvatarAtom, now.avatar);
-    store.set(profileCustomAvatarAtom, now.custom_avatar);
+    if (same()) {
+      store.set(profileAvatarAtom, now.avatar);
+      store.set(profileCustomAvatarAtom, now.custom_avatar);
+    }
     patchMyCard(name, { avatar: now.avatar });
     refaceLines(name, now.avatar);
     return true;
   } catch (err) {
-    store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
+    if (same()) store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
     return false;
   }
 }

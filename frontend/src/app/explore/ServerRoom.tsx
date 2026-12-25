@@ -71,7 +71,7 @@ import {
   type PinnedLine,
   VOICE_CHANNEL_CAP
 } from '@/infra/api';
-import { accountAtom, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { accountAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, searchRoom, serverChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -241,7 +241,10 @@ function managesChannels(room: GroupRoom): boolean {
 }
 
 function togglePin(server: string, channel: string, id: string, on: boolean): void {
-  setPinned(server, channel, id, on).catch((err: unknown) => serverChat(server).showNotice(messageOf(err)));
+  const same = sameAccount();
+  setPinned(server, channel, id, on).catch((err: unknown) => {
+    if (same()) serverChat(server).showNotice(messageOf(err));
+  });
 }
 
 function PinMark() {
@@ -626,8 +629,13 @@ export function ServerPage({ server }: { server: string }) {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
+  const tellError = (text: string) => {
+    if (store.get(accountAtom) === account) setActionError(text);
+  };
   const iconUp = useUpload();
   const bannerUp = useUpload();
+  const clearIcon = iconUp.clear;
+  const clearBanner = bannerUp.clear;
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState('');
   const leaveUp = useWindowUp(leaving);
@@ -669,6 +677,16 @@ export function ServerPage({ server }: { server: string }) {
   useLayoutEffect(() => {
     if (chatShown) return () => serverChat(server).keepSpot(null);
   }, [server, chatShown]);
+
+  useLayoutEffect(
+    () =>
+      onAccountLeft(() => {
+        setActionError('');
+        clearIcon();
+        clearBanner();
+      }),
+    [clearIcon, clearBanner]
+  );
 
   useEffect(() => {
     if (!ok || me === undefined) return;
@@ -762,13 +780,14 @@ export function ServerPage({ server }: { server: string }) {
   async function join() {
     setBusy(true);
     setActionError('');
+    const same = sameAccount();
     try {
       await api.joinGroup(server);
       reconnectChat();
       void loadMyEmotes();
       await reloadRoom();
     } catch (err) {
-      if (!showIpBan(err, server)) setActionError(messageOf(err));
+      if (same() && !showIpBan(err, server)) setActionError(messageOf(err));
     } finally {
       setBusy(false);
     }
@@ -781,7 +800,7 @@ export function ServerPage({ server }: { server: string }) {
       await groupApi.cancel(server);
       await reloadRoom();
     } catch (err) {
-      setActionError(messageOf(err));
+      tellError(messageOf(err));
     } finally {
       setBusy(false);
     }
@@ -791,6 +810,7 @@ export function ServerPage({ server }: { server: string }) {
     const lastOne = (room?.members ?? 0) <= 1;
     setBusy(true);
     setLeaveError('');
+    const same = sameAccount();
     try {
       await api.leaveGroup(server);
       reconnectChat();
@@ -802,6 +822,7 @@ export function ServerPage({ server }: { server: string }) {
       await reloadRoom();
       setLeaving(false);
     } catch (err) {
+      if (!same()) return;
       if (leaveUp.current) setLeaveError(messageOf(err));
       else setActionError(`not left: ${messageOf(err)}`);
     } finally {
@@ -994,7 +1015,7 @@ export function ServerPage({ server }: { server: string }) {
       boxed={!mobile}
       onAdd={() => setAdding('text')}
       onEdit={setEditing}
-      onError={setActionError}
+      onError={tellError}
     />
   );
   const mobileTitle = (
@@ -1173,7 +1194,7 @@ export function ServerPage({ server }: { server: string }) {
       {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
       {adding && (
-        <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} place={channelPlace} onClose={() => setAdding(null)} onLateError={setActionError} />
+        <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} place={channelPlace} onClose={() => setAdding(null)} onLateError={tellError} />
       )}
       {editing && (
         <ChannelDialog
@@ -1182,7 +1203,7 @@ export function ServerPage({ server }: { server: string }) {
           editing={editing}
           place={channelPlace}
           onClose={() => setEditing(null)}
-          onLateError={setActionError}
+          onLateError={tellError}
         />
       )}
       {manageStays && (
@@ -1192,7 +1213,7 @@ export function ServerPage({ server }: { server: string }) {
           room={room}
           me={me ?? null}
           onClose={() => setManaging(false)}
-          onLateError={setActionError}
+          onLateError={tellError}
           onDeleted={() => here.current && navigate('/groups')}
         />
       )}

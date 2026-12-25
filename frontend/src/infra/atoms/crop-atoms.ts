@@ -1,6 +1,7 @@
 import { atom } from 'jotai';
 
 import { isAnimatedFile } from '@/infra/animated';
+import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import type { PictureSpec } from '@/infra/picture';
 import { store } from '@/infra/store';
 
@@ -26,7 +27,10 @@ const keepsAnimation = async (file: File, spec: PictureSpec) => spec.animates ==
 
 export async function cropPicture(file: File, spec: PictureSpec): Promise<Blob | null> {
   store.get(cropRequestAtom)?.resolve(null);
-  if (await keepsAnimation(file, spec)) {
+  const same = sameAccount();
+  const animated = await keepsAnimation(file, spec);
+  if (!same()) return null;
+  if (animated) {
     store.set(cropRequestAtom, null);
     return file;
   }
@@ -59,3 +63,5 @@ export function dropCrop() {
   const request = store.get(cropRequestAtom);
   if (request) answerCrop(request.id, null);
 }
+
+onAccountLeft(dropCrop);

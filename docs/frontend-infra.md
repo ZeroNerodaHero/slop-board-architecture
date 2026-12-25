@@ -119,7 +119,7 @@ The crop dialog's one request: the file somebody picked and what the upload want
 `cropPicture` is the whole exchange for the actions that save a picture: it opens the dialog
 (CropDialog.tsx, mounted by the Shell) and answers with the bytes to send, or null when the
 dialog was closed without. The action sets its own `saving` after that, so the status line
-stays quiet while the dialog is open.
+stays quiet while the dialog is open. It answers null too when the account changes (`onAccountLeft`).
 
 ## `atoms/dm-atoms.ts`
 
@@ -425,7 +425,9 @@ the next account's alone.
 A new name is not a new account. `accountAtom` in `auth-atoms.ts` counts account changes only: it moves when
 someone signs in, signs out or another account answers, and stays put when the same account is renamed, here or in
 another tab. The group page and the recorder follow it, so a rename keeps the open group, the words typed and a voice
-message half recorded, while another account starts afresh. A tab takes the new name from the `renamed` event itself, so
+message half recorded, while another account starts afresh. `onAccountLeft` runs when an account is left: it closes the
+picture windows and empties the status text and the notices of the group pages. What is answered later speaks only to
+the account that asked (`sameAccount`). A tab takes the new name from the `renamed` event itself, so
 a failed `/api/me` right after it never looks like a sign-out. The open group and the open direct message chats are asked
 for again behind the page (`onOwnRename`), and the lines already on screen take the new name at once.
 

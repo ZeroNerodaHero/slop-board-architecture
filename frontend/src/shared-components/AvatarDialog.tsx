@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 
 import { type AvatarChoice, avatarSaveOf, firstChoice } from '@/infra/avatar-pick';
 import { messageOf } from '@/infra/api';
+import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropAvatar, pickMyAvatar, profileAvatarStatusAtom, saveMyAvatar } from '@/infra/atoms/profile-atoms';
 import { store } from '@/infra/store';
 import { FADE_MS, HOLD_MS, useUpload } from '@/infra/upload';
@@ -70,6 +71,8 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
     };
   }, []);
 
+  useLayoutEffect(() => onAccountLeft(onClose), [onClose]);
+
   useEffect(() => {
     if (!fresh) return;
     return () => URL.revokeObjectURL(fresh.url);
@@ -98,11 +101,12 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
   }
 
   async function sendAvatar(picture: Blob): Promise<boolean> {
+    const same = sameAccount();
     const sent = await up.run(null, (onProgress) =>
       saveMyAvatar(picture, onProgress).then(
         () => true,
         (err: unknown) => {
-          if (!here.current) store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
+          if (!here.current && same()) store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
           throw err;
         }
       )

@@ -4,7 +4,7 @@ import { favoritesFirst, favoritesInOrder } from '@/app/home/arrange';
 import { askAgain, SLOW_MS } from '@/infra/ask-again';
 import { Stay } from '@/infra/ask-beside';
 import { api, type Explore, type Group, type NewGroup, type Server, messageOf, onGroupEdit } from '@/infra/api';
-import { mayRecover, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { mayRecover, meAtom, onAccountLeft, onViewerChange, sameAccount, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
@@ -562,6 +562,7 @@ export function forgetMyServers() {
 }
 
 async function act(doing: string, call: () => Promise<unknown>, wearing: boolean): Promise<boolean> {
+  const same = sameAccount();
   store.set(groupsBusyAtom, true);
   store.set(groupsStatusAtom, '');
   try {
@@ -574,7 +575,7 @@ async function act(doing: string, call: () => Promise<unknown>, wearing: boolean
     }
     return true;
   } catch (err) {
-    store.set(groupsStatusAtom, `not ${doing}: ${messageOf(err)}`);
+    if (same()) store.set(groupsStatusAtom, `not ${doing}: ${messageOf(err)}`);
     return false;
   } finally {
     store.set(groupsBusyAtom, false);
@@ -601,6 +602,7 @@ export function setGroupListed(name: string, isPublic: boolean): Promise<boolean
 }
 
 export async function joinGroup(name: string): Promise<{ pending: boolean } | null> {
+  const same = sameAccount();
   store.set(joinErrorAtom, '');
   let pending = false;
   let banned = false;
@@ -610,13 +612,13 @@ export async function joinGroup(name: string): Promise<{ pending: boolean } | nu
       try {
         pending = (await api.joinGroup(name))?.pending === true;
       } catch (err) {
-        if (!showIpBan(err, name)) throw err;
+        if (!same() || !showIpBan(err, name)) throw err;
         banned = true;
       }
     },
     true
   );
-  if (!ok) store.set(joinErrorAtom, store.get(groupsStatusAtom));
+  if (!ok && same()) store.set(joinErrorAtom, store.get(groupsStatusAtom));
   return ok && !banned ? { pending } : null;
 }
 
@@ -646,3 +648,8 @@ export function deleteGroup(name: string, mine: boolean): Promise<boolean> {
 export function clearGroupsStatus() {
   store.set(groupsStatusAtom, '');
 }
+
+onAccountLeft(() => {
+  clearGroupsStatus();
+  store.set(joinErrorAtom, '');
+});

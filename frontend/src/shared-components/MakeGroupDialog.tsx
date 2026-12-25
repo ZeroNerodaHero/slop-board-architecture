@@ -4,8 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Mous
 import { useNavigate } from 'react-router-dom';
 
 import { api } from '@/infra/api';
-import { onAccountLeft } from '@/infra/atoms/auth-atoms';
-import { cropPicture, dropCrop } from '@/infra/atoms/crop-atoms';
+import { sameAccount } from '@/infra/atoms/auth-atoms';
+import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { clearGroupsStatus, createGroup, groupsBusyAtom, groupsStatusAtom } from '@/infra/atoms/groups-atoms';
 import { previewGroupName } from '@/infra/group-defaults';
 import { cleanName, isValidName } from '@/infra/names';
@@ -74,8 +74,6 @@ export function MakeGroupDialog({ onClose, onLateError, initialName = '' }: { on
     };
   }, []);
 
-  useLayoutEffect(() => onAccountLeft(dropCrop), []);
-
   useEffect(() => {
     if (!icon) return;
     return () => URL.revokeObjectURL(icon.url);
@@ -116,8 +114,10 @@ export function MakeGroupDialog({ onClose, onLateError, initialName = '' }: { on
     if (!ok || busy || sending) return;
     setSpoke(true);
     setSending(true);
+    const same = sameAccount();
     if (made.current === null) {
       const group = await createGroup({ name: clean, badge: badge.trim(), color, text_color: ink, about: about.trim(), public: isPublic });
+      if (!same()) return;
       if (!group) {
         if (!here.current) {
           onLateError(store.get(groupsStatusAtom));
@@ -132,7 +132,7 @@ export function MakeGroupDialog({ onClose, onLateError, initialName = '' }: { on
     const uploads = (icon !== null && !saved.current.icon) || (banner !== null && !saved.current.banner);
     const sent = await Promise.all([send(iconUp, 'icon', group, icon), send(bannerUp, 'banner', group, banner)]);
     if (sent.includes(false)) {
-      if (!here.current) onLateError(`${sent[0] ? 'banner' : sent[1] ? 'picture' : 'pictures'} not saved: ${why.current}`);
+      if (!here.current && same()) onLateError(`${sent[0] ? 'banner' : sent[1] ? 'picture' : 'pictures'} not saved: ${why.current}`);
       setSending(false);
       void qc.invalidateQueries({ queryKey: ['explore'] });
       return;

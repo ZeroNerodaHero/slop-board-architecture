@@ -67,16 +67,22 @@ async function open(browser, size, me, path) {
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const server = { me, down: false, told: 0, held: null, nobody: false, making: null };
+  const server = { me, down: false, told: 0, held: null, nobody: false, making: null, refuses: null, answered: null, open: false, sent: [] };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const p = new URL(route.request().url()).pathname;
     if (p === '/api/me') server.told += 1;
     if (p === '/api/me' && server.down) return route.abort('internetdisconnected').catch(() => undefined);
     if (p === '/api/search') await server.held;
+    const asks = `${route.request().method()} ${p}`;
+    if (!asks.startsWith('GET ')) server.sent.push(asks);
+    if (server.refuses?.test(asks)) {
+      await server.answered;
+      return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"not now"}' }).catch(() => undefined);
+    }
     if (p === '/api/login') server.me = route.request().postDataJSON().name;
     const makes = p === '/api/groups' && route.request().method() === 'POST';
     const refused = makes && (await server.making) === 'refused';
-    const body = p === '/api/login' ? { name: server.me } : refused ? { error: 'not now' } : makes ? groupOf(GROUP) : p === '/api/search' && server.nobody ? [] : answer(p, server.me);
+    const body = p === '/api/login' ? { name: server.me } : refused ? { error: 'not now' } : makes ? groupOf(GROUP) : p === '/api/search' && server.nobody ? [] : p === '/api/explore' && server.open ? { yours: groups, discover: [{ ...groupOf('open'), mine: false, members: 9 }], groups_per_owner: 2 } : answer(p, server.me);
     const status = refused ? 409 : p === '/api/me' && !server.me ? 401 : body === undefined ? 404 : 200;
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
   });
@@ -363,12 +369,124 @@ for (const end of ['made', 'refused'])
     await elsewhere(page, 'bob');
     await formGone(page, 'another account');
     answerNow(end);
-    if (end === 'refused') await page.locator('#groups-join-error').waitFor();
     await wait(1500);
+    expect((await page.locator('#groups-join-error').count()) === 0, 'the next account is told of it');
     expect(new URL(page.url()).pathname === '/groups', `the page is ${page.url()}`);
     expect(faults.length === 0, faults[0]);
     await formGone(page, 'after the answer');
   };
+
+const FILE = { name: 'a.png', mimeType: 'image/png', buffer: PIXEL };
+const HOME = { size: DESK, path: '/news' };
+const CLUB = { size: DESK, path: '/groups/club' };
+const settings = async (page) => {
+  if (page.viewportSize().width === PHONE.width) await click(page, '#user-drawer-open');
+  await click(page, '#settings');
+  await page.locator('#user-modal').waitFor();
+  await wait(500);
+  if (!(await shown(page, '#profile-bio'))) await click(page, '#tab-profile');
+  await page.locator('#profile-bio').waitFor();
+  await wait(400);
+};
+const cropAvatar = async (page) => {
+  await settings(page);
+  await click(page, '#profile-avatar-open');
+  await page.locator('#avatar-dialog-file').setInputFiles(FILE);
+  await page.locator('#crop').waitFor();
+};
+const useCrop = async (page) => {
+  await page.locator('#crop-use:not([disabled]):not([aria-disabled=true])').click();
+  await page.locator('#crop').waitFor({ state: 'detached' });
+};
+const pickAvatar = async (page) => {
+  await cropAvatar(page);
+  await useCrop(page);
+  await page.waitForFunction(() => document.querySelector('#avatar-dialog img[src^="blob:"]'));
+};
+const cropGroup = async (page) => {
+  await presses(MANAGE)(page);
+  if (!(await page.locator('#manage-icon-pick').count())) await presses('#manage-tab-about')(page);
+  await page.locator('#manage-icon-pick').setInputFiles(FILE);
+  await page.locator('#crop').waitFor();
+};
+const failBio = async (page) => {
+  page.server.refuses = /^PUT \/api\/users\/\w+$/;
+  await settings(page);
+  await page.locator('#profile-bio').fill(WORD);
+  await page.waitForFunction(() => document.querySelector('#profile-bio-status')?.textContent.includes('not saved'));
+};
+const windows = (page) => page.evaluate(() => ['avatar-dialog', 'crop'].filter((id) => document.getElementById(id)).join(' '));
+const bioIs = (page) => page.evaluate(() => document.querySelector('#profile-bio')?.value ?? null);
+const LEFT_OPEN = {
+  'a picture being cropped': [HOME, cropAvatar, windows, 'avatar-dialog crop'],
+  'a picture that was picked': [HOME, pickAvatar, windows, 'avatar-dialog'],
+  'a picture that was picked on a phone': [{ ...HOME, size: PHONE }, pickAvatar, windows, 'avatar-dialog'],
+  'a group picture being cropped': [CLUB, cropGroup, windows, 'crop'],
+  'a status text that was not saved': [HOME, failBio, bioIs, WORD]
+};
+for (const [name, [box, start, look, open]] of Object.entries(LEFT_OPEN)) {
+  for (const [next, who] of [
+    ['bob', 'another account'],
+    [null, 'a log out']
+  ])
+    TESTS[`${name}: gone after ${who}`] = async (begin) => {
+      const page = await begin('ann', box);
+      await start(page);
+      expect((await look(page)) === open, `it starts with ${await look(page)}`);
+      page.server.sent.length = 0;
+      await elsewhere(page, next);
+      const left = await look(page);
+      expect(left !== open && !left?.includes('crop') && !left?.includes('avatar'), `${who}: still there: ${left}`);
+      page.server.refuses = null;
+      if (next && look === bioIs) {
+        if (!(await shown(page, '#profile-bio'))) await settings(page);
+        await page.locator('#profile-bio').click();
+        await page.locator('#profile-bio').blur();
+        await wait(1200);
+        expect((await bioIs(page)) === 'a few words', `the status is ${await bioIs(page)}`);
+      }
+      const writes = page.server.sent.filter((one) => /^(PUT|POST) \/api\/(users|groups)\//.test(one));
+      expect(writes.length === 0, `the page saved by itself: ${writes}`);
+    };
+  TESTS[`${name}: stays for the same account and without an answer`] = async (begin) => {
+    const page = await begin('ann', box);
+    await start(page);
+    const { server } = page;
+    server.down = true;
+    await elsewhere(page, 'ann');
+    expect((await look(page)) === open, 'it is gone without an answer');
+    await answered(server);
+    expect((await look(page)) === open, 'it is gone for the same account');
+  };
+}
+const REFUSED = {
+  'joining a group': [{ size: DESK, path: '/groups' }, /\/join$/, '#groups-join-error', presses('#featured-join')],
+  'kicking a member': [CLUB, /\/kick$/, '#group-action-error', presses(MANAGE, '#manage-tab-members', '[aria-label="kick fo3"]')]
+};
+for (const [name, [box, path, notice, press]] of Object.entries(REFUSED))
+  for (const [next, who] of [
+    ['ann', 'the same account'],
+    ['bob', 'another account'],
+    [null, 'nobody']
+  ])
+    TESTS[`${name}, refused late: ${who} is ${next === 'ann' ? '' : 'not '}told`] = async (begin) => {
+      const page = await begin('ann', box);
+      const { server } = page;
+      let answerNow;
+      Object.assign(server, { open: true, refuses: path, answered: new Promise((done) => (answerNow = done)) });
+      if (name === 'joining a group') {
+        await page.reload();
+        await page.locator('#featured-join').waitFor();
+      }
+      const asked = page.waitForRequest((r) => r.method() === 'POST' && path.test(r.url()));
+      await press(page);
+      await asked;
+      if (next !== 'ann') await elsewhere(page, next);
+      else if (name === 'kicking a member') await presses('#group-manage-close')(page);
+      answerNow();
+      await wait(1500);
+      expect((await page.locator(notice).count()) === (next === 'ann' ? 1 : 0), next === 'ann' ? 'nothing is said' : 'the notice is there');
+    };
 
 (async () => {
   let failed = 0;

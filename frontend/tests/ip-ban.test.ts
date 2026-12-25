@@ -59,11 +59,11 @@ test('other refusals are not an ip ban and open nothing', async () => {
 
 test('every join path sends an ip ban to the modal instead of an inline line', () => {
   const room = ['app/explore/ServerRoom.tsx', 'app/explore/ManageSections.tsx', 'app/explore/room-parts.tsx'].map(src).join('\n');
-  assert.match(room, /await api\.joinGroup\(server\);[\s\S]{0,200}catch \(err\) \{\s*if \(!showIpBan\(err, server\)\) setActionError\(messageOf\(err\)\);/);
+  assert.match(room, /await api\.joinGroup\(server\);[\s\S]{0,200}catch \(err\) \{\s*if \(same\(\) && !showIpBan\(err, server\)\) setActionError\(messageOf\(err\)\);/);
   const invite = src('app/join/JoinPage.tsx');
-  assert.match(invite, /catch \(err\) \{\s*if \(!showIpBan\(err, preview\.group\)\) setError\(messageOf\(err\)\);/);
+  assert.match(invite, /catch \(err\) \{\s*if \(same\(\) && !showIpBan\(err, preview\.group\)\) setError\(messageOf\(err\)\);/);
   const atoms = src('infra/atoms/groups-atoms.ts');
-  assert.match(atoms, /if \(!showIpBan\(err, name\)\) throw err;\s*banned = true;/);
+  assert.match(atoms, /if \(!same\(\) \|\| !showIpBan\(err, name\)\) throw err;\s*banned = true;/);
   assert.match(atoms, /return ok && !banned \? \{ pending \} : null;/, 'a banned join does not navigate');
 });
 
