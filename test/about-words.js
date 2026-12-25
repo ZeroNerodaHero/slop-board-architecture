@@ -458,21 +458,143 @@ if (ENGINE === 'chromium')
         await page.keyboard.type('x');
         return '{lg|one}\n\n{lg|xtwo}';
       }
-    ],
-    [
-      'composing over a picked break and one undo keep every letter',
-      PICKED,
-      async (box) => {
-        await over(box, 'two', 7);
-        await (await compose(box.page)).send('Input.insertText', { text: '日本' });
-        const line = (await box.page.locator(INK).innerText()).trim();
-        expect(line === 'one t日本ten', `the line is ${JSON.stringify(line)}`);
-        await box.page.keyboard.press(UNDO);
-        return PICKED;
-      }
     ]
   ])
     CASES.push([what, async (browser, user) => void (await edit(browser, user, false, md, act))]);
+
+const MARKED = [
+  ...SAME,
+  (w) => `{sm|${w}}`,
+  (w) => `**${w}**`,
+  (w) => `*${w}*`,
+  (w) => `~~${w}~~`,
+  (w) => `[${w}]${LINK}`,
+  (w) => `{lg|***~~${w}~~***}`
+];
+const CHINESE = ['n', 'ni', 'ni h', '你好'];
+const KOREAN = ['ㅎ', '하', '한'];
+const plain = (html) => html.replaceAll('&nbsp;', ' ');
+const presses = async (page, ...keys) => {
+  for (const key of keys) await page.keyboard.press(key);
+};
+const wordsIn = (page) => page.locator(INK).evaluate((el) => el.innerHTML);
+const commit = async (session, text) => session.send('Input.insertText', { text });
+const enterKey = { key: 'Process', code: 'Enter', windowsVirtualKeyCode: 229 };
+const ENDS = {
+  'a commit': commit,
+  'the enter key': async (session, text) => {
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...enterKey });
+    await commit(session, text);
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enterKey });
+  }
+};
+const composeOver = async (box, count, steps = JAPANESE, end = ENDS['a commit']) => {
+  await over(box, 'two', count);
+  const session = await compose(box.page, steps);
+  await end(session, steps.at(-1));
+};
+if (ENGINE === 'chromium') {
+  for (const [i, mark] of MARKED.entries())
+    for (const phone of i < 2 ? [false, true] : [false]) {
+      const steps = [JAPANESE, CHINESE, KOREAN][i % 3];
+      const md = `${mark('one two')}\n\n${mark('six ten')}`;
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: composing ${steps.at(-1)} over a picked break in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          await edit(browser, user, phone, md, async (box) => {
+            const was = await wordsIn(box.page);
+            await composeOver(box, 7, steps);
+            const now = await wordsIn(box.page);
+            await box.page.keyboard.press(UNDO);
+            expect((await wordsIn(box.page)) === was, `one undo leaves ${await wordsIn(box.page)}`);
+            await box.page.keyboard.press(REDO);
+            expect(plain(await wordsIn(box.page)) === plain(now), `redo leaves ${await wordsIn(box.page)}`);
+            await box.page.keyboard.type('s');
+            return mark(`one t${steps.at(-1)}sten`);
+          });
+        }
+      ]);
+    }
+  for (const [what, md, count, want] of [
+    ['three lines', '{lg|one two}\n\nmid\n\n{lg|six ten}', 11, '{lg|one t日本sten}'],
+    ['two headings', '# {lg|one two}\n\n# {lg|six ten}', 7, '# {lg|one t日本sten}'],
+    ['a heading and a line', '# {lg|one two}\n\n{lg|six ten}', 7, '**{lg|one t日本s}**{lg|ten}'],
+    ['two list lines', '- {lg|one two}\n- {lg|six ten}\n- three', 7, '- {lg|one t日本sten}\n- three'],
+    ['a list line and a line', '- **one two**\n\n**six ten**', 7, '- **one t日本sten**'],
+    ['two sizes', '{lg|one two}\n\n{sm|six ten}', 7, '{lg|one t日本s}{sm|ten}'],
+    ['a line without a mark', 'one two\n\n{xl|**six ten**}', 7, 'one t日本s{xl|**ten**}']
+  ])
+    CASES.push([
+      `composing over ${what} in ${JSON.stringify(md)}`,
+      async (browser, user) =>
+        void (await edit(browser, user, false, md, async (box) => {
+          await composeOver(box, count, JAPANESE, ENDS['the enter key']);
+          await box.page.keyboard.type('s');
+          return want;
+        }))
+    ]);
+  for (const [what, act, want] of [
+    ['ended by the enter key makes no new line', async (box) => composeOver(box, 7, JAPANESE, ENDS['the enter key']), '{lg|one t日本ten}'],
+    ['and then enter splits the line once', async (box) => (await composeOver(box, 7), await box.page.keyboard.press('Enter')), '{lg|one t日本}\n\n{lg|ten}'],
+    ['ended by a space keeps the space', async (box) => (await composeOver(box, 7, KOREAN), await box.page.keyboard.press('Space')), '{lg|one t한 ten}'],
+    ['ended by leaving the text', async (box) => (await over(box, 'two', 7), await compose(box.page), await box.page.locator(INK).blur()), '{lg|one t日本ten}'],
+    ['ended by closing the box', async (box) => (await over(box, 'two', 7), await compose(box.page)), '{lg|one t日本ten}'],
+    ['with a letter taken back', async (box) => composeOver(box, 7, ['n', 'に', 'にほ', 'に', '日']), '{lg|one t日ten}'],
+    ['given up is the picked words deleted', async (box) => (await over(box, 'two', 7), await compose(box.page, [...JAPANESE, ''])), '{lg|one tten}'],
+    ['twice with two undos and two redos', async (box) => (await composeOver(box, 7), await commit(await compose(box.page, CHINESE), '你好'), await presses(box.page, UNDO, UNDO, REDO, REDO)), '{lg|one t日本你好ten}']
+  ])
+    CASES.push([
+      `composing over a picked break ${what}`,
+      async (browser, user) => void (await edit(browser, user, false, PICKED, async (box) => (await act(box), want)))
+    ]);
+  CASES.push([
+    'nothing is written while composing over a picked break',
+    async (browser, user) =>
+      void (await edit(browser, user, false, PICKED, async (box) => {
+        await box.page.locator(INK).evaluate((el) => {
+          window.kinds = [];
+          for (const kind of ['compositionstart', 'input', 'compositionend']) el.addEventListener(kind, (e) => window.kinds.push(e.inputType ?? e.type), true);
+        });
+        await composeOver(box, 7);
+        const kinds = await box.page.evaluate(() => window.kinds);
+        const during = kinds.slice(kinds.indexOf('compositionstart') + 1, kinds.indexOf('compositionend'));
+        expect(during.length > 3 && during.every((kind) => kind === 'insertCompositionText'), `the events are ${kinds}`);
+        return '{lg|one t日本ten}';
+      }))
+  ]);
+}
+const FULL = `{lg|**[one two]${LINK}**}\n\n{sm|[six ten](https://x.example/b)}\n\n`;
+if (ENGINE === 'chromium')
+  CASES.push([
+    'composing over a picked break in a full text keeps the composed words',
+    async (browser, user) => {
+      const rest = 'words'.repeat(2000).slice(0, 10000 - FULL.length);
+      await edit(browser, user, false, FULL + rest, async (box) => {
+        await composeOver(box, 7);
+        const line = (await box.page.locator(`${INK} > :first-child`).innerText()).trim();
+        expect(line === 'one t日本ten', `the line is ${JSON.stringify(line)}`);
+        return `{lg|**[one t]${LINK}日本**}[ten](https://x.example/b)\n\n${rest}`;
+      });
+    }
+  ]);
+for (const text of ['日本', ''])
+  CASES.push([
+    `made up composing events that ${text ? 'write' : 'give up'} over a picked break keep the size`,
+    async (browser, user) =>
+      void (await edit(browser, user, false, PICKED, async (box) => {
+        await over(box, 'two', 7);
+        await box.page.locator(INK).evaluate((el, data) => {
+          const tell = (type, words) => el.dispatchEvent(new CompositionEvent(type, { data: words, bubbles: true }));
+          tell('compositionstart', getSelection().toString());
+          el.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertCompositionText', data, bubbles: true }));
+          document.execCommand(data ? 'insertText' : 'delete', false, data);
+          tell('compositionend', data);
+        }, text);
+        await presses(box.page, UNDO, REDO);
+        await box.page.keyboard.type('s');
+        return `{lg|one t${text}sten}`;
+      }))
+  ]);
 
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});

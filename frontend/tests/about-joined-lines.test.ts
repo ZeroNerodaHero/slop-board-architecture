@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { htmlToMarkdown } from '../src/infra/about-blocks.ts';
-import { drawnLine, joinedLine, pickedLine } from '../src/infra/about-lines.ts';
+import { composedLine, drawnLine, joinedLine, pickedLine } from '../src/infra/about-lines.ts';
 
 type Case = { engine: string; md: string; first: string; second: string; left: string };
 const CASES = JSON.parse(readFileSync(new URL('./about-joined-lines.json', import.meta.url), 'utf8')) as Case[];
@@ -93,4 +93,11 @@ test('a line of many spaces or breaks is read once', () => {
   assert.equal(drawnLine(`a${' '.repeat(50000)}b`).length, 50002);
   assert.equal(drawnLine(`a${'<br>'.repeat(50000)}b`).length, 200002);
   assert.ok(performance.now() - began < 1000);
+});
+
+test('composed words over the break keep the marks after it, with or without a size', () => {
+  assert.equal(line(composedLine('<em>one t</em>', '<em>ten</em>', '日本')), '*one t日本ten*');
+  assert.equal(line(composedLine('<strong>one t</strong>', '<strong>ten</strong>', '한 ')), '**one t한 ten**');
+  assert.equal(line(composedLine('one t', '<s>ten</s>', '')), 'one t~~ten~~');
+  assert.equal(line(composedLine('<span data-size="lg">one t</span>', '<span data-size="sm"><strong>ten</strong></span>', '你好')), '{lg|one t你好}{sm|**ten**}');
 });
