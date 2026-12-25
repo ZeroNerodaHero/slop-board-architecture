@@ -49,6 +49,7 @@ const silent = (type) => {
 module.exports = {
   chromium: silent(playwright.chromium),
   webkit: silent(playwright.webkit),
+  firefox: silent(playwright.firefox),
   devices: playwright.devices,
   request: playwright.request
 };

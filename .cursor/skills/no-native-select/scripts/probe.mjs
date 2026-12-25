@@ -10,7 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '..', '..', '..', '..');
 const frontend = join(repo, 'frontend');
 const harness = join(here, 'harness.tsx');
-const playwright = createRequire(import.meta.url)(join(repo, 'test', 'node_modules', 'playwright'));
+const playwright = createRequire(import.meta.url)(join(repo, 'test', 'browser'));
 const { createServer } = await import(pathToFileURL(join(frontend, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href);
 
 const ENGINES = ['chromium', 'webkit', 'firefox'];
@@ -471,26 +471,26 @@ try {
   for (const engine of engines) {
     let browser;
     try {
-      browser = await playwright[engine].launch({ headless: !process.env.HEADED, ...(engine === 'chromium' && { ignoreDefaultArgs: ['--hide-scrollbars'] }) });
+      browser = await playwright[engine].launch(engine === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
     } catch (e) {
       results.push('fail');
       console.log(`FAIL  ${engine.padEnd(9)} could not start. cd test && npx playwright install ${engine}\n      ${String(e.message).split('\n')[0]}`);
       continue;
     }
     try {
-      const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+      const page = await (await browser.newContext({ viewport: { width: 900, height: 700 } })).newPage();
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
       page.on('console', (m) => {
         if (m.type() === 'error') errors.push(m.text());
       });
-      await page.goto(base + PAGE, { waitUntil: 'load' });
+      await page.goto(base + PAGE, { waitUntil: 'load', timeout: 30000 });
       await page.waitForSelector('#plain', { timeout: 30000 });
       await probe(engine, page, errors);
       const phone = await (await browser.newContext({ viewport: { width: 360, height: 700 }, hasTouch: true })).newPage();
       phone.setDefaultTimeout(5000);
-      await phone.goto(base + PAGE, { waitUntil: 'load' });
+      await phone.goto(base + PAGE, { waitUntil: 'load', timeout: 30000 });
       await phone.waitForSelector('#plain', { timeout: 30000 });
       await finger(engine, phone);
     } catch (e) {
