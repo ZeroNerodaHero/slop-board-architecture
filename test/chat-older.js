@@ -653,8 +653,8 @@ const HASTY = {
   }
 };
 
-const watchPull = (page, ms, moving = false) =>
-  page.evaluate(
+const watchPull = (page, ms, moving = false) => {
+  const pull = page.evaluate(
     ([ms, moving]) =>
       new Promise((done) => {
         const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
@@ -678,6 +678,9 @@ const watchPull = (page, ms, moving = false) =>
       }),
     [ms, moving]
   );
+  pull.catch(() => {});
+  return pull;
+};
 
 const AWAY = {
   'a wheel away over new lines after a jump is not pulled back': async ({ page }) => {
