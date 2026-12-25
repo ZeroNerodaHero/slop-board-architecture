@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 
 import { TOOL } from '@/shared-components/about/tool';
 import { focusOnOpen, MODAL_BODY, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
-import { useWindowHold } from '@/shared-components/window-hold';
+import { useEscapeHold, useWindowHold } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 interface LinkDialogProps {
@@ -33,6 +33,7 @@ function LinkBox({ id, title, busy = false, onClose, children }: LinkDialogProps
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBackdrop = useRef(false);
   const held = useWindowHold(busy);
+  useEscapeHold(dialogRef, held);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
