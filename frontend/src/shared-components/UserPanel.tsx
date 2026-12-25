@@ -355,7 +355,9 @@ export function UserPanel() {
         hovered.current = false;
         leaveSoon();
       }}
-      onFocusCapture={stayOpen}
+      onFocusCapture={(e) => {
+        if (hovered.current || e.target.matches(':focus-visible')) stayOpen();
+      }}
       onBlurCapture={(e) => {
         if (e.target instanceof HTMLElement && e.target.id === 'you' && e.relatedTarget) parked.current = false;
         if (!e.currentTarget.contains(e.relatedTarget as Node | null) && !hovered.current) leaveSoon();

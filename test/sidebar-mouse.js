@@ -21,6 +21,7 @@ const ANSWERS = {
   '/api/boards': { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW },
   '/api/groups': [],
   '/api/following': [{ ...ann, followed_at: '2026-12-02T00:00:00Z', mutual: true }],
+  '/api/anon-requests': { requests: [] },
   '/api/dms': [],
   '/api/news': { posts: [] }
 };
@@ -98,6 +99,35 @@ async function moves(page) {
 
 const SETTINGS = ['#settings', '#user-modal[open]'];
 const LOGIN = ['#login-link', '#auth-dialog[open]'];
+const FRIENDS = ['#friends-manage', '#friend-manager[open]'];
+
+async function friendsWindow(page) {
+  await page.mouse.move(...STRIP);
+  await opens(page, 'under the mouse');
+  await page.click(FRIENDS[0]);
+  await page.locator(FRIENDS[1]).waitFor();
+  await page.mouse.move(...AWAY);
+  await shuts(page, 'under the window');
+}
+
+async function goneBack(page, engine, byKeys) {
+  await page.waitForFunction((s) => !document.querySelector(s), FRIENDS[1]);
+  await wait(400);
+  if (engine === 'webkit' && !byKeys) return;
+  const at = await page.evaluate(() => document.activeElement?.id);
+  expect(at === 'friends-manage', `the focus went to ${at || 'nothing'}`);
+}
+
+async function staysForKeys(page) {
+  await opens(page, 'with the keyboard in it');
+  await page.mouse.move(...NUDGED);
+  await page.mouse.move(...AWAY);
+  await wait(400);
+  expect(await isOpen(page), 'the sidebar shut with the keyboard in it');
+  await page.keyboard.press('Shift+Tab');
+  await wait(400);
+  expect(await isOpen(page), 'the sidebar shut on a tab inside it');
+}
 
 const CASES = {
   'settings closed by escape': [
@@ -130,6 +160,47 @@ const CASES = {
       await moves(page);
     }
   ],
+  'the friends window closed by a press on done': [
+    {},
+    async (page, engine) => {
+      await friendsWindow(page);
+      await page.click('#friend-manager-ok');
+      await goneBack(page, engine, false);
+      expect(!(await isOpen(page)), 'the sidebar opened with the mouse outside it');
+      await page.mouse.move(600, 100);
+      await wait(400);
+      expect(!(await isOpen(page)), 'the sidebar opened over the page');
+      await moves(page);
+    }
+  ],
+  'the friends window closed by a press beside it': [
+    {},
+    async (page, engine) => {
+      await friendsWindow(page);
+      await page.mouse.click(1100, 120);
+      await goneBack(page, engine, false);
+      expect(!(await isOpen(page)), 'the sidebar opened with the mouse outside it');
+      await moves(page);
+    }
+  ],
+  ...Object.fromEntries(
+    ['Escape', 'Enter'].map((key) => [
+      `the friends window opened and closed by keys, ${key}`,
+      [
+        {},
+        async (page, engine) => {
+          await page.locator('#friends-search').focus();
+          await opens(page, 'with the keyboard in it');
+          for (let i = 0; i < 20 && (await page.evaluate(() => document.activeElement?.id)) !== 'friends-manage'; i += 1) await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+          await page.keyboard.press('Enter');
+          await page.locator(FRIENDS[1]).waitFor();
+          await page.keyboard.press(key);
+          await goneBack(page, engine, true);
+          await staysForKeys(page);
+        }
+      ]
+    ])
+  ),
   'escape inside the sidebar keeps it shut': [
     {},
     async (page) => {
