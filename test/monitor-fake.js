@@ -2,6 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
+const MAP = path.join(__dirname, '..', 'api', 'src', 'architecture.json');
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const RANGES = { '1h': [3600, 15], '24h': [86400, 300], '7d': [604800, 3600] };
 const TIMING_BUCKET = { '1h': 60, '24h': 900, '7d': 3600 };
@@ -50,6 +51,7 @@ function startFake(opts = {}) {
     f.slotOn = {};
     f.live = { slot: 'main', on: false, status: '', version: '', from: '', at: '', error: '', failed: false, held_version: '', held_reason: '', last: { action: '', version: '', from: '', at: '', error: '', services: [] } };
     f.follow = { slot: 'beta', on: true, status: 'current v698', version: 'v698', at: '', failed: false, error: '', deploy: { version: 'v698', status: 'ok', error: '', at: '' }, waiting_for_images: '' };
+    f.map = null;
     f.sample = { metrics: 0, machines: 0, architecture: 0 };
     f.cpu = { hub: 23.4, 'test-machine': 41.2, 'eve-thinkpad-t490': 12.8 };
     f.ctrCpu = {};
@@ -180,7 +182,7 @@ function startFake(opts = {}) {
       for (const c of containersOf(m, 'arch')) {
         if (c.name.startsWith('slot-')) continue;
         nodes.push({
-          id: `${m}/${c.name}`, name: c.name, machine: m, service: c.service, project: c.project, image: c.image, state: c.state, health: c.health, exit_code: null,
+          id: `${m}/${c.name}`, map: { caddy: 'frontend', 'api-2': 'api', agent: m === 'hub' ? 'edge-agent' : 'agent' }[c.name] || c.name, name: c.name, machine: m, service: c.service, project: c.project, image: c.image, state: c.state, health: c.health, exit_code: null,
           tier: 2, description: null, networks: c.networks, ports: c.ports, cpu_pct: c.cpu_pct, mem_bytes: c.mem_bytes, mem_limit: c.mem_limit, rx_bps: c.rx_bps, tx_bps: c.tx_bps,
           restarts: c.restarts, up_since: c.up_since, outside: false, check: c.check, api: c.api || null, tag: ['caddy', 'pages'].includes(c.name) ? 'edge' : ['database', 'redis'].includes(c.name) ? 'data' : ['voice', 'video'].includes(c.name) ? 'media' : ['monitor', 'agent'].includes(c.name) ? 'ops' : 'app',
           role: null, instance: null, revision: '30302f9d3342e0a4c2bfe132a16473e9e2fb7346', release: 'v700', image_id: null, at: a,
@@ -335,6 +337,7 @@ function startFake(opts = {}) {
     }
     if (p === '/api/monitor/machines') return machines();
     if (p === '/api/monitor/architecture') return architecture();
+    if (p === '/api/monitor/architecture/map') return f.map || JSON.parse(fs.readFileSync(MAP, 'utf8'));
     if (p === '/api/monitor/timings') return timings(q.get('range') || '1h');
     if (p === '/api/monitor/timings/series') return timingSeries(q.get('range') || '1h');
     if (p === '/api/monitor/timings/errors') return timingErrors(q.get('range') || '1h');

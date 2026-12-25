@@ -115,6 +115,7 @@ const TABS = [
   ['machines', '#tab=containers', '.fcard .fctr', /^\/api\/monitor\/machines$/],
   ['table', '#tab=containers&view=table', 'tr.ctr', /^\/api\/monitor\/metrics$/],
   ['arch', '#tab=containers&view=arch', 'svg.arch g.node', /^\/api\/monitor\/architecture$/],
+  ['map', '#tab=containers&view=map', '.mapv .mtile.s-ok', /^\/api\/monitor\/architecture$/],
   ['endpoints', '#tab=endpoints', 'table.eps tr.ep', /^\/api\/monitor\/timings$/],
   ['calls', '#tab=calls', 'table.eps tr.ep', /^\/api\/monitor\/timings$/],
   ['deploys', '#tab=deploys', 'table.dps tr.pick', /^\/api\/monitor\/deploys$/],
@@ -623,7 +624,7 @@ async function toolbarHolds(browser) {
       const h = await page.evaluate(() => document.querySelector('header.top').getBoundingClientRect().height);
       expect(h === 40, `${me}: the header is ${h}px at 1280`);
       if (slow === '/api/monitor/me') {
-        const views = [['host', '#views button[data-id="host"]'], ['containers', '#views button[data-id="containers"]'], ['table', 'button[aria-pressed]:has-text("table and graphs")'], ['arch', 'button[aria-pressed]:has-text("architecture")'], ['endpoints', '#views button[data-id="endpoints"]'], ['calls', '#views button[data-id="calls"]'], ['deploys', '#views button[data-id="deploys"]'], ['mod', '#views button[data-id="mod"]'], ['settings', '#views button[data-id="settings"]'], ['host again', '#views button[data-id="host"]']];
+        const views = [['host', '#views button[data-id="host"]'], ['containers', '#views button[data-id="containers"]'], ['table', 'button[aria-pressed]:has-text("table and graphs")'], ['arch', 'button[aria-pressed]:has-text("live graph")'], ['map', 'button[aria-pressed]:has-text("architecture")'], ['endpoints', '#views button[data-id="endpoints"]'], ['calls', '#views button[data-id="calls"]'], ['deploys', '#views button[data-id="deploys"]'], ['mod', '#views button[data-id="mod"]'], ['settings', '#views button[data-id="settings"]'], ['host again', '#views button[data-id="host"]']];
         const xs = [];
         for (const [name, sel] of views) {
           await page.click(sel);
@@ -1307,6 +1308,7 @@ const VIEWS = [
   ['machines', '#tab=containers', '.fcard .fctr'],
   ['table', '#tab=containers&view=table', 'tr.ctr'],
   ['arch', '#tab=containers&view=arch&node=hub%2Fapi', '.np-head'],
+  ['map', '#tab=containers&view=map&see=box%3Aapi', '.mapv .np-head'],
   ['endpoints', '#tab=endpoints', 'table.eps tr.ep'],
   ['calls', '#tab=calls', 'table.eps tr.ep'],
   ['deploys', '#tab=deploys', 'table.dps tr.pick'],
@@ -1515,7 +1517,7 @@ async function copyIsShortAndLowercase(browser) {
   FAKE.reset({ me: 'readonly' });
   const got = await eachView(browser, (page) => page.evaluate(() => {
     const out = [];
-    const skip = (e) => !!e.closest('td, pre, .mono, svg, .evlist, .dr-name, .spick-subj, .fmsg, .hout, .np-head .name, .name, .mname, .fn, #mod-summary b + span, .notices .no, .tnotes, .ksum, .s-rel, .s-meta, .s-foot, .kv span, .desc, .afnote, .spick-sub');
+    const skip = (e) => !!e.closest('td, pre, .mono, svg, .evlist, .dr-name, .spick-subj, .fmsg, .hout, .np-head .name, .name, .mname, .fn, #mod-summary b + span, .notices .no, .tnotes, .ksum, .s-rel, .s-meta, .s-foot, .kv span, .desc, .afnote, .spick-sub, .mapc, .mapv > .side p, .mapv > .side .links');
     const walk = document.createTreeWalker(document.getElementById('app'), NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       const p = n.parentElement;
@@ -1553,13 +1555,13 @@ async function copyIsShortAndLowercase(browser) {
   return `every fixed string on ${got.length} views is 8 words or fewer and lowercase`;
 }
 
-const BOX_GROUPS = '.views, .dpside, .tl, .seg, .fmenu, .links, .card, th, .azoom, .scard-wrap, .spick, .setopts, .setnav, .agrp';
+const BOX_GROUPS = '.views, .mtiles, .dpside, .tl, .seg, .fmenu, .links, .card, th, .azoom, .scard-wrap, .spick, .setopts, .setnav, .agrp';
 async function buttonsAreBoxed(browser) {
   FAKE.reset({ me: 'readonly' });
   const got = await eachView(browser, (page, name) => page.evaluate(([groups, view]) => {
     const loose = [...document.querySelectorAll('button')].filter((b) => !b.classList.contains('btn') && !b.closest(groups) && !b.matches('.setopt, .setitem')).map((b) => `${b.className || b.textContent}`);
     const rest = [];
-    const want = view === 'calls' ? ['#box > button'] : view === 'machines' ? ['.fcard .btn.name'] : view === 'endpoints' ? ['button.grp-head', '.card .c-line button'] : view === 'arch' ? ['.np-head .npx'] : [];
+    const want = view === 'calls' ? ['#box > button'] : view === 'machines' ? ['.fcard .btn.name'] : view === 'endpoints' ? ['button.grp-head', '.card .c-line button'] : view === 'arch' || view === 'map' ? ['.np-head .npx'] : [];
     for (const s of want) {
       const e = document.querySelector(s);
       if (!e) { rest.push(`${s} missing`); continue; }
@@ -1949,6 +1951,9 @@ const TOUCH_STATES = [
   ['machines', '#tab=containers', '.fcard .fctr', null],
   ['table', '#tab=containers&view=table', 'tr.ctr', null],
   ['arch', '#tab=containers&view=arch&node=hub%2Fapi', '.np-head', null],
+  ['map', '#tab=containers&view=map', '.mapv .mtile', null],
+  ['map box', '#tab=containers&view=map&see=box%3Aapi', '.mapv .np-head', null],
+  ['map path', '#tab=containers&view=map&see=path%3Apost', '.mapv .np-head', null],
   ['arch menu', '#tab=containers&view=arch', '.afbtn', async (p) => { await p.click('.afbtn'); }],
   ['endpoints drawer', '#tab=endpoints', 'table.eps tr.ep', async (p) => { await p.evaluate(() => document.querySelector('table.eps tr.ep').click()); await p.waitForSelector('.drawer.on .dr-nav', { timeout: 10000 }); }],
   ['endpoints menu', '#tab=endpoints', '.tbar .fbtn', async (p) => { await p.click('.tbar .fbtn'); }],
@@ -2005,10 +2010,23 @@ async function touchTargetsKeepApart(browser) {
           const label = (e) => `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}.${String(e.className).split(' ').slice(0, 2).join('.')} "${(e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 18)}"`;
           const rects = ctls.map((e) => { const r = e.getBoundingClientRect(); const x = area(e); return { e, r, a: x || r, big: !!x }; });
           const meet = (x, y) => x.left < y.right - 0.5 && y.left < x.right - 0.5 && x.top < y.bottom - 0.5 && y.top < x.bottom - 0.5;
+          const clipped = (e, a) => {
+            const v = { left: a.left, top: a.top, right: a.right, bottom: a.bottom };
+            const free = (c) => c.matches('dialog[open], :popover-open') || getComputedStyle(c).position === 'fixed';
+            for (let c = e; c && c !== document.body && !free(c); c = c.parentElement) {
+              if (c === e) continue;
+              const cs = getComputedStyle(c);
+              if (!/(auto|scroll|hidden|clip)/.test(cs.overflowX + cs.overflowY)) continue;
+              const q = c.getBoundingClientRect();
+              v.left = Math.max(v.left, q.left); v.top = Math.max(v.top, q.top); v.right = Math.min(v.right, q.right); v.bottom = Math.min(v.bottom, q.bottom);
+            }
+            return v;
+          };
+          const cut = (e, x, y) => { const v = clipped(e, { left: 0, top: 0, right: innerWidth, bottom: innerHeight }); return x < v.left || x >= v.right || y < v.top || y >= v.bottom; };
           for (const { e, r } of rects) {
             for (const fx of [0.2, 0.5, 0.8]) for (const fy of [0.2, 0.5, 0.8]) {
               const x = r.left + r.width * fx, y = r.top + r.height * fy;
-              if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+              if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || cut(e, x, y)) continue;
               const hit = own(document.elementFromPoint(x, y));
               if (hit && hit !== e && !e.contains(hit) && !hit.contains(e) && rects.some((o) => o.e === hit)) { out.push(`${label(hit)} takes a tap inside ${label(e)}`); break; }
             }
@@ -2027,7 +2045,7 @@ async function touchTargetsKeepApart(browser) {
             const A = rects[i], B = rects[j];
             if (A.e.contains(B.e) || B.e.contains(A.e)) continue;
             if (!A.big && !B.big) continue;
-            if (meet(A.a, B.a)) out.push(`the areas of ${label(A.e)} and ${label(B.e)} overlap`);
+            if (meet(clipped(A.e, A.a), clipped(B.e, B.a))) out.push(`the areas of ${label(A.e)} and ${label(B.e)} overlap`);
           }
           for (const { e, r, a } of rects) {
             if (!e.classList.contains('btn') || e.closest('dialog') || (r.width >= 44 && r.height >= 44)) continue;
@@ -3793,6 +3811,195 @@ async function staleAfterLateFailure(browser) {
   }
 }
 
+const MAP_FILE = require('../api/src/architecture.json');
+const MAP_READY = '.mapv .mtile.s-ok';
+const mapAt = (see = '') => `#tab=containers&view=map${see ? `&see=${encodeURIComponent(see)}` : ''}`;
+const mapNow = (page) => page.evaluate(() => ({
+  tiles: [...document.querySelectorAll('.mtile')].map((t) => t.dataset.id).sort(),
+  arrows: [...document.querySelectorAll('.mline')].map((a) => a.dataset.id).sort(),
+  hot: [...document.querySelectorAll('.mtile.hot')].map((t) => t.dataset.id).sort(),
+  lit: [...document.querySelectorAll('.mline.hot')].map((a) => a.dataset.id).sort(),
+  picked: [...document.querySelectorAll('.mtile.picked')].map((t) => t.dataset.id),
+  steps: [...document.querySelectorAll('.mstep text')].map((t) => t.textContent),
+  side: document.querySelector('.mapv > .side').textContent,
+  see: new URLSearchParams(location.hash.slice(1)).get('see') || '',
+}));
+const sorted = (xs) => [...new Set(xs)].sort();
+
+async function mapShowsEveryBoxAndArrow(browser) {
+  const { context, page, errors } = await open(browser, mapAt());
+  try {
+    await page.waitForSelector(MAP_READY, { timeout: 20000 });
+    const ids = Object.keys(MAP_FILE.services);
+    const all = await mapNow(page);
+    expect(same(all.tiles, sorted(ids)), `the tiles are not the file's boxes: ${all.tiles.length} of ${ids.length}`);
+    expect(same(all.arrows, sorted(MAP_FILE.edges.map((e) => `${e.from}>${e.to}`))), 'the arrows are not the file\'s');
+    expect(!all.lit.length && !all.hot.length, 'something is lit before a click');
+    for (const s of MAP_FILE.slots) expect(all.side.includes(s.name) && all.side.includes(s.about), `the copy ${s.name} is not explained`);
+    for (const id of ids) {
+      const b = MAP_FILE.services[id], near = MAP_FILE.edges.filter((e) => e.from === id || e.to === id);
+      await page.click(`.mtile[data-id="${id}"]`);
+      const m = await mapNow(page);
+      expect(same(m.picked, [id]) && m.see === `box:${id}`, `a click on ${id} picked ${m.picked}`);
+      for (const w of [b.name, b.description, b.down, b.used.join(', '), ...near.map((e) => e.what)]) expect(m.side.includes(w), `${id} does not say "${w}"`);
+      expect(same(m.lit, sorted(near.map((e) => `${e.from}>${e.to}`))), `${id} lit ${m.lit.length} arrows of ${near.length}`);
+      expect(same(m.hot, sorted([id, ...near.flatMap((e) => [e.from, e.to])])), `${id} lit the wrong boxes`);
+    }
+    await page.click('.mapv .npx');
+    expect((await mapNow(page)).see === '', 'the close button did not close');
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `${ids.length} boxes say what they do, what breaks and what they talk to; ${MAP_FILE.edges.length} arrows drawn`;
+  } finally {
+    await context.close();
+  }
+}
+
+async function mapArrowsAndPaths(browser) {
+  const { context, page, errors } = await open(browser, mapAt());
+  try {
+    await page.waitForSelector(MAP_READY, { timeout: 20000 });
+    const spot = await page.evaluate(() => {
+      for (const g of document.querySelectorAll('.mline')) {
+        const hit = g.querySelector('.mhit'), len = hit.getTotalLength(), m = hit.getScreenCTM();
+        for (const f of [0.5, 0.4, 0.6, 0.3, 0.7]) {
+          const p = hit.getPointAtLength(len * f).matrixTransform(m);
+          if (document.elementFromPoint(p.x, p.y) === hit) return { id: g.dataset.id, x: p.x, y: p.y };
+        }
+      }
+      return null;
+    });
+    expect(spot, 'no arrow can be clicked');
+    await page.mouse.click(spot.x, spot.y);
+    expect((await mapNow(page)).see === `arrow:${spot.id}`, `a click on the arrow ${spot.id} did not pick it`);
+    for (const e of MAP_FILE.edges) {
+      const id = `${e.from}>${e.to}`;
+      await page.evaluate((h) => { location.hash = h; }, mapAt(`arrow:${id}`));
+      await page.waitForFunction((w) => document.querySelector('.mapv > .side').textContent.includes(w), e.about, { timeout: 5000 });
+      const m = await mapNow(page);
+      expect(same(m.lit, [id]) && same(m.hot, sorted([e.from, e.to])), `the arrow ${id} lit ${m.lit}`);
+      for (const w of [e.down, e.used.join(', ')]) expect(m.side.includes(w), `the arrow ${id} does not say "${w}"`);
+    }
+    for (const p of MAP_FILE.paths) {
+      await page.click(`.mbar [data-path="${p.id}"]`);
+      const m = await mapNow(page);
+      const drawn = p.steps.map((s) => MAP_FILE.edges.some((e) => e.from === s.from && e.to === s.to) ? `${s.from}>${s.to}` : `${s.to}>${s.from}`);
+      expect(same(m.lit, sorted(drawn)), `the path ${p.id} lit ${m.lit}`);
+      expect(same(m.hot, sorted(p.steps.flatMap((s) => [s.from, s.to]))), `the path ${p.id} lit the wrong boxes`);
+      expect(same(m.steps, p.steps.map((_, i) => String(i + 1))), `the path ${p.id} numbers ${m.steps}`);
+      for (const s of p.steps) expect(m.side.includes(s.say), `the path ${p.id} does not say "${s.say}"`);
+      const heads = await page.evaluate((d) => d.map(([from, id]) => { const w = document.querySelector(`.mline[data-id="${id}"] .mwire`); return w.hasAttribute(from ? 'marker-end' : 'marker-start'); }), p.steps.map((s, i) => [drawn[i].startsWith(`${s.from}>`), drawn[i]]));
+      expect(heads.every(Boolean), `the path ${p.id} has an arrow pointing the wrong way`);
+    }
+    const last = MAP_FILE.paths[MAP_FILE.paths.length - 1];
+    await page.click('.mapv .links.steps button >> nth=1');
+    const dim = await page.evaluate(() => document.querySelectorAll('.mstep.dimmed').length);
+    expect(dim === last.steps.length - 1, `one step picked dimmed ${dim} of ${last.steps.length - 1}`);
+    await page.click(`.mbar [data-path="${last.id}"]`);
+    const off = await mapNow(page);
+    expect(!off.lit.length && !off.steps.length && off.see === '', 'a second click did not put the path out');
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `an arrow opens by click, ${MAP_FILE.edges.length} arrows explain themselves, ${MAP_FILE.paths.length} paths light up in order`;
+  } finally {
+    await context.close();
+  }
+}
+
+async function mapHoldsStill(browser) {
+  FAKE.reset({ clock: 'live', machines: 2 });
+  const { context, page, errors } = await open(browser, mapAt('box:api'));
+  try {
+    await page.waitForSelector(MAP_READY, { timeout: 20000 });
+    await frames(page, 3);
+    await help(page);
+    await page.evaluate(() => { window.__shell = document.querySelector('.mapv'); window.__at = [...document.querySelectorAll('.mtile')].map((t) => { const r = t.getBoundingClientRect(); return `${r.x} ${r.y} ${r.width} ${r.height}`; }).join(); });
+    await watch(page, 'map', '.mapv', SUB);
+    FAKE.newSample('architecture', { node: 'hub/api', cpu: 71.5 });
+    await polls(page, '/api/monitor/architecture', 1);
+    const after = await page.evaluate(() => ({ same: document.querySelector('.mapv') === window.__shell, still: window.__at === [...document.querySelectorAll('.mtile')].map((t) => { const r = t.getBoundingClientRect(); return `${r.x} ${r.y} ${r.width} ${r.height}`; }).join() }));
+    const r = await read(page, 'map');
+    expect(after.same && after.still, 'a poll moved the map');
+    expect(r.n === 0, `a poll changed the map: ${r.what.join(', ')}`);
+    await page.click('.mapv .links button:has-text("on hub")');
+    await page.waitForSelector('svg.arch g.node.pinned', { timeout: 10000 });
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'a new sample moves and rewrites nothing; a running copy opens in the live graph';
+  } finally {
+    await context.close();
+  }
+}
+
+async function mapSaysWhenChecked(browser) {
+  const said = [];
+  const n = Number(MAP_FILE.checked.version.slice(1));
+  const cases = [
+    [MAP_FILE, new RegExp(`^checked [a-z]{3} \\d+ at v${n}`), null],
+    [{ ...MAP_FILE, checked: { on: '2020-01-02', version: 'v1' } }, /^checked jan 2 at v1( · \d+ versions? ago)?$/, true],
+    [{ ...MAP_FILE, checked: {} }, /^never checked$/, true],
+  ];
+  for (const [map, want, old] of cases) {
+    FAKE.reset({});
+    FAKE.map = map;
+    const { context, page } = await open(browser, mapAt());
+    try {
+      await page.waitForSelector('.mchecked:not(:empty)', { timeout: 20000 });
+      const c = await page.evaluate(() => { const e = document.querySelector('.mchecked'); return { text: e.textContent, old: e.classList.contains('old') }; });
+      expect(want.test(c.text), `it says "${c.text}"`);
+      if (old !== null) expect(c.old === old, `"${c.text}" is ${c.old ? '' : 'not '}marked old`);
+      said.push(c.text);
+    } finally {
+      await context.close();
+    }
+  }
+  return said.join('; ');
+}
+
+async function mapSurvivesOddAnswers(browser) {
+  const odd = [
+    {},
+    [200, []],
+    { services: null, edges: 'x', places: [null], paths: [{}], slots: 3 },
+    { places: [{ id: 'a', name: 'a' }], groups: null, services: { x: { place: 'a' }, y: null, z: 4 }, edges: [{ from: 'x', to: 'gone' }, null], paths: [{ id: 'p', name: 'p', steps: [{ from: 'x', to: 'gone' }] }], slots: [{ id: 's', boxes: ['gone'] }] },
+  ];
+  for (const [i, map] of odd.entries()) {
+    FAKE.reset({});
+    FAKE.map = map;
+    const { context, page, errors } = await open(browser, mapAt('box:gone'));
+    try {
+      await page.waitForSelector('.mapv', { timeout: 20000 });
+      for (const b of await page.$$('.mbar button, .mtile, .mapv .side .links button')) if (await b.isVisible()) await b.click();
+      expect(!errors.length, `odd answer ${i}: ${errors.join(' | ')}`);
+    } finally {
+      await context.close();
+    }
+  }
+  return `${odd.length} odd answers, no page error`;
+}
+
+async function mapFits(browser) {
+  const notes = [];
+  for (const [width, height] of [[1280, 800], [390, 844]]) {
+    const { context, page } = await open(browser, mapAt('box:redis'), { viewport: { width, height } });
+    try {
+      await page.waitForSelector(MAP_READY, { timeout: 20000 });
+      await frames(page, 3);
+      const look = () => page.evaluate(() => {
+        const w = document.querySelector('.mapw').getBoundingClientRect(), t = document.querySelector('.mtile.picked').getBoundingClientRect();
+        const cut = [...document.querySelectorAll('.mtile')].filter((e) => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight).map((e) => e.dataset.id);
+        return { doc: document.documentElement.scrollWidth, wide: document.querySelector('.mapw').scrollWidth - document.querySelector('.mapw').clientWidth, seen: t.top >= w.top && t.bottom <= w.bottom, cut };
+      });
+      const l = await look();
+      expect(l.doc <= width && l.wide <= 0, `at ${width} the page is ${l.doc} wide, the map ${l.wide} too wide`);
+      expect(l.seen, `at ${width} the picked box is out of view`);
+      expect(!l.cut.length, `at ${width} words are cut in ${l.cut.join(', ')}`);
+      await page.click('.mapv .links button:has-text("main server")');
+      notes.push(`${width}: no sideways scroll, the picked box in view`);
+    } finally {
+      await context.close();
+    }
+  }
+  return notes.join('; ');
+}
+
 const NEW = [
   { name: 'hostHoldsStill', fn: hostHoldsStill },
   { name: 'errorRowsByKeyboard', fn: errorRowsByKeyboard },
@@ -3866,6 +4073,12 @@ const NEW = [
   { name: 'gripDragDropsHint', fn: gripDragDropsHint },
   { name: 'escapedHintStaysShut', fn: escapedHintStaysShut },
   { name: 'staleAfterLateFailure', fn: staleAfterLateFailure },
+  { name: 'mapShowsEveryBoxAndArrow', fn: mapShowsEveryBoxAndArrow, setup: { machines: 2 } },
+  { name: 'mapArrowsAndPaths', fn: mapArrowsAndPaths, setup: { machines: 2 } },
+  { name: 'mapHoldsStill', fn: mapHoldsStill, setup: { machines: 2 } },
+  { name: 'mapSaysWhenChecked', fn: mapSaysWhenChecked, setup: { machines: 2 } },
+  { name: 'mapSurvivesOddAnswers', fn: mapSurvivesOddAnswers },
+  { name: 'mapFits', fn: mapFits, setup: { machines: 2 } },
 ];
 
 async function main() {

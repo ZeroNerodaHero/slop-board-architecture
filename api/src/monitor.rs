@@ -3655,6 +3655,10 @@ async fn architecture(State(app): State<App>, Query(q): Query<ArchQuery>) -> Res
     Json(out).into_response()
 }
 
+async fn architecture_map() -> Response {
+    ([(axum::http::header::CONTENT_TYPE, "application/json")], crate::architecture::map_file()).into_response()
+}
+
 async fn every_architecture(app: &App) -> Response {
     let targets = app.targets();
     let hub = app.cfg.targets.first().map(|t| t.name.clone());
@@ -4153,6 +4157,7 @@ fn router(app: App) -> Router {
         .route("/api/monitor/timings/series", get(timing_series))
         .route("/api/monitor/timings/errors", get(timing_faults))
         .route("/api/monitor/architecture", get(architecture))
+        .route("/api/monitor/architecture/map", get(architecture_map))
         .route("/api/monitor/machines", get(machines))
         .route("/api/monitor/deploys", get(deploys))
         .route("/api/monitor/me", get(me))
