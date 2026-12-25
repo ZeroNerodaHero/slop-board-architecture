@@ -878,10 +878,10 @@ modal inside a modal closes the outer one with it.
 
 The tabs of settings and of a group's manage dialog on a phone, one look for both; nothing in it scrolls sideways.
 `PhoneHead` is the 52px header: the title on the list, or back, the open tab's name and the x, which stays in one place.
-`PhoneTabList` is the page of rows, `PhoneRail` the column of icons beside an open tab, and `PhoneTabSheet` the sheet of
-all tabs the name opens (tiles, or `rows` when there are many). `danger` adds delete group to each. The phone's back
-closes the sheet, then goes from a tab to the list, then closes the dialog; a tab opened straight from elsewhere
-(edit profile, the gear on notifications) closes with one back.
+The name is a plain heading, not a button; it takes the focus when a tab opens from the list.
+`PhoneTabList` is the page of rows and `PhoneRail` the column of icons beside an open tab: the two ways to change tabs.
+`danger` adds delete group at the bottom of both. The phone's back goes from a tab to the list, then closes the dialog;
+a tab opened straight from elsewhere (edit profile, the gear on notifications) closes with one back.
 
 ## `frontend/src/shared-components/UserModal.tsx`
 

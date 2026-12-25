@@ -35,3 +35,39 @@ export function joinedLine(before: string, after: string): string {
   const closed = first.slice(words.length).match(/<[^>]*>/g) ?? [];
   return words + closed.slice(0, closed.length - same).join('') + tail.slice(next.slice(0, same).join('').length);
 }
+
+const textOf = (html: string) => html.replace(/<[^>]*>/g, '');
+
+const hasWords = (text: string) => /\S/.test(text.replace(/&nbsp;|\u200b/g, ''));
+
+function sizedWords(html: string): boolean {
+  let at = 0;
+  for (const { 0: tag, index } of html.matchAll(TAG)) {
+    if (hasWords(html.slice(at, index)) && openAt(html.slice(0, at)).some((el) => el.includes('data-size'))) return true;
+    at = index + tag.length;
+  }
+  return false;
+}
+
+const EMPTY = /<([a-z][a-z0-9]*)[^>]*><\/\1>/g;
+
+function typedAfter(before: string, typed: string, after: string): string {
+  const words = before.replace(CLOSERS, '');
+  const ends = before.slice(words.length);
+  const open = openAt(words);
+  const link = open.find((el) => el.startsWith('<a '));
+  const text = typed.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/ $/, '&nbsp;');
+  if (!link || (OPENERS.exec(after)?.[0] ?? '').includes(link)) return words + text + ends;
+  const marks = open.filter((el) => el !== link);
+  return words + ends + marks.join('') + text + ends.replace('</a>', '');
+}
+
+export function pickedLine(before: string, after: string, typed: string): string | null {
+  if (!sizedWords(after)) return null;
+  let head = typed ? typedAfter(before, typed, after) : before;
+  for (let last = ''; last !== head;) {
+    last = head;
+    head = head.replace(EMPTY, '');
+  }
+  return joinedLine(head, /(?:^|[ \n])$/.test(textOf(head)) ? after.replace(/^((?:<[^>]*>)*) /, '$1&nbsp;') : after);
+}

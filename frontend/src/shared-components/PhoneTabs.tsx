@@ -1,9 +1,7 @@
-import { type RemixiconComponentType, RiArrowDownSLine, RiArrowLeftLine, RiArrowRightSLine, RiCloseLine, RiDeleteBinLine } from '@remixicon/react';
-import { Fragment, type ReactNode, useLayoutEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { type RemixiconComponentType, RiArrowLeftLine, RiArrowRightSLine, RiCloseLine, RiDeleteBinLine } from '@remixicon/react';
+import { Fragment, type ReactNode } from 'react';
 
 import { Button } from '@/shared-components/Button';
-import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { roveTabs } from '@/utils/tabs';
@@ -23,8 +21,6 @@ interface Danger {
 
 const HEAD_BUTTON =
   'flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary transition-colors duration-150 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none';
-const LIFT = 'hover:border-secondaryStroke focus-visible:border-primaryBlue focus-visible:bg-backgroundTertiary focus-visible:outline-none';
-const PICKED = 'border-primaryBlue text-textPrimary hover:border-primaryBlue';
 
 export const PHONE_PANE = 'px-3.5 pt-4 pb-[max(2rem,env(safe-area-inset-bottom))] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden';
 
@@ -44,13 +40,11 @@ interface PhoneHeadProps {
   title: string;
   tag?: string;
   open: string | null;
-  picking: boolean;
   onBack: () => void;
-  onPick: () => void;
   onClose: () => void;
 }
 
-export function PhoneHead({ id, mark, title, tag, open, picking, onBack, onPick, onClose }: PhoneHeadProps) {
+export function PhoneHead({ id, mark, title, tag, open, onBack, onClose }: PhoneHeadProps) {
   return (
     <header className="flex h-[52px] shrink-0 items-center border-b border-primaryStroke bg-background">
       <div className="flex w-[52px] shrink-0 items-center justify-center">
@@ -65,41 +59,13 @@ export function PhoneHead({ id, mark, title, tag, open, picking, onBack, onPick,
         )}
       </div>
       <h2 id={`${id}-title`} tabIndex={-1} className="flex min-w-0 flex-1 items-center pl-1.5 font-semibold leading-tight outline-none">
-        {open === null ? (
-          <>
-            <span className="truncate pl-0.5 text-[17px]">{title}</span>
-            {tag && <span className="ml-2 shrink-0 font-code text-xs font-normal text-textTertiary">{tag}</span>}
-          </>
-        ) : (
-          <button
-            id={`${id}-pick`}
-            type="button"
-            aria-haspopup="dialog"
-            aria-expanded={picking}
-            onClick={onPick}
-            className={cn(
-              'flex h-11 min-w-0 items-center gap-2 rounded-control border bg-backgroundSecondary pl-4 pr-3 text-base transition-colors duration-150 focus-visible:border-primaryBlue focus-visible:outline-none',
-              picking ? 'border-primaryBlue' : 'border-primaryStroke hover:border-secondaryStroke'
-            )}
-          >
-            <span className="truncate">{open}</span>
-            <RiArrowDownSLine aria-hidden size={18} className={cn('shrink-0', picking ? 'rotate-180 text-primaryBlue' : 'text-textSecondary')} />
-          </button>
-        )}
+        <span className="truncate pl-0.5 text-[17px]">{open ?? title}</span>
+        {open === null && tag && <span className="ml-2 shrink-0 font-code text-xs font-normal text-textTertiary">{tag}</span>}
       </h2>
       <button id={`${id}-close`} type="button" aria-label="close" aria-keyshortcuts="Escape" onClick={onClose} className={cn(HEAD_BUTTON, 'mr-1.5')}>
         <RiCloseLine aria-hidden size={20} />
       </button>
     </header>
-  );
-}
-
-function DangerButton({ danger, suffix, className }: { danger: Danger; suffix: string; className?: string }) {
-  return (
-    <Button id={`${danger.id}${suffix}`} size="sm" variant="outline-danger" className={cn('h-11 w-full shrink-0 gap-2', className)} onClick={danger.onClick}>
-      <RiDeleteBinLine aria-hidden size={18} />
-      {danger.label}
-    </Button>
   );
 }
 
@@ -133,7 +99,12 @@ export function PhoneTabList<T extends string>({ prefix, tabs, danger, onPick }:
           ))}
         </div>
       ))}
-      {danger && <DangerButton danger={danger} suffix="" />}
+      {danger && (
+        <Button id={danger.id} size="sm" variant="outline-danger" className="h-11 w-full shrink-0 gap-2" onClick={danger.onClick}>
+          <RiDeleteBinLine aria-hidden size={18} />
+          {danger.label}
+        </Button>
+      )}
     </nav>
   );
 }
@@ -192,109 +163,5 @@ export function PhoneRail<T extends string>({ id, prefix, panel, tabs, tab, dang
         </div>
       )}
     </div>
-  );
-}
-
-interface PhoneTabSheetProps<T extends string> extends PhoneTabsProps<T> {
-  id: string;
-  label: string;
-  tab: T | null;
-  rows?: boolean;
-  onClose: () => void;
-}
-
-export function PhoneTabSheet<T extends string>(props: PhoneTabSheetProps<T>) {
-  return createPortal(<TabSheet {...props} />, document.body);
-}
-
-const SHEET_STEP: Record<string, number | undefined> = { ArrowRight: 1, ArrowLeft: -1 };
-const TILES = 4;
-
-function TabSheet<T extends string>({ id, label, prefix, tabs, tab, danger, rows = false, onPick, onClose }: PhoneTabSheetProps<T>) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const pressedBackdrop = useRef(false);
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || dialog.open) return;
-    dialog.showModal();
-    dialog.querySelector<HTMLElement>('[aria-current="true"]')?.focus({ preventScroll: true });
-    return () => {
-      if (dialog.open) dialog.close();
-    };
-  }, []);
-
-  const close = () => dialogRef.current?.close();
-  useSheetBack(close);
-
-  return (
-    <dialog
-      ref={dialogRef}
-      id={id}
-      data-sheet=""
-      aria-label={label}
-      onPointerDown={(e) => {
-        pressedBackdrop.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        if (pressedBackdrop.current && e.target === e.currentTarget) close();
-      }}
-      onClose={(e) => {
-        e.stopPropagation();
-        onClose();
-      }}
-      className={cn('overflow-x-hidden border border-secondaryStroke bg-backgroundSecondary px-3 text-base text-textPrimary backdrop:bg-black/60', SHEET_DIALOG)}
-    >
-      <SheetGrab onDismiss={close} className="pb-3.5 pt-2.5 [&>span]:w-9 [&>span]:bg-secondaryStroke" />
-      <div
-        className={rows ? 'flex flex-col gap-1' : 'grid grid-cols-4 gap-2'}
-        onKeyDown={(e) => {
-          const step = SHEET_STEP[e.key] ?? (e.key === 'ArrowDown' ? (rows ? 1 : TILES) : e.key === 'ArrowUp' ? (rows ? -1 : -TILES) : 0);
-          const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button'));
-          const i = buttons.indexOf(e.target as HTMLButtonElement);
-          if (!step || i < 0) return;
-          e.preventDefault();
-          buttons[(i + step + buttons.length) % buttons.length]?.focus({ preventScroll: true });
-        }}
-      >
-        {tabs.map(({ id: own, label: name, icon: Icon }) => {
-          const on = own === tab;
-          return (
-            <button
-              key={own}
-              id={`${prefix}${own}`}
-              type="button"
-              aria-current={on ? 'true' : undefined}
-              onClick={() => {
-                onPick(own);
-                close();
-              }}
-              className={cn(
-                'flex min-w-0 items-center rounded-card border-2 bg-background font-medium transition-colors duration-150',
-                rows ? 'h-12 gap-3.5 px-3.5 text-left text-[15px] leading-tight' : 'h-20 flex-col justify-center gap-2 text-[11px] leading-[15px]',
-                LIFT,
-                on ? PICKED : cn('border-background', !rows && 'text-textSecondary hover:text-textPrimary')
-              )}
-            >
-              <Icon aria-hidden size={rows ? 20 : 28} className={cn('shrink-0', on ? 'text-primaryBlue' : rows && 'text-textSecondary')} />
-              <span className="max-w-full truncate">{name}</span>
-            </button>
-          );
-        })}
-      </div>
-      {danger && (
-        <DangerButton
-          danger={{
-            ...danger,
-            onClick: () => {
-              close();
-              danger.onClick();
-            }
-          }}
-          suffix="-sheet"
-          className="mt-3"
-        />
-      )}
-    </dialog>
   );
 }

@@ -12,9 +12,9 @@ const check = (name, ok, info = '') => {
   if (!ok) failed += 1;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${info}`);
 };
-async function open(browser, count) {
+async function open(browser, count, width = 1440) {
   const host = new URL(BASE).host;
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => delete window.SharedWorker);
   const sockets = [];
   await context.routeWebSocket(/.*/, (ws) => {
@@ -127,12 +127,51 @@ async function few(browser, engine) {
   check(`${engine}: 3 posts keep ${ROWS} rows and do not scroll`, same(seen, [3, 2, 1, 0, 0, 0, 0, 0]) && still, `${seen}`);
   await context.close();
 }
+async function noBar(browser, engine, width) {
+  const { context, page, answer } = await open(browser, HELD, width);
+  answer();
+  await landed(page, HELD);
+  const at = await page.evaluate(() => {
+    const feed = document.querySelector('#home-feed');
+    const edge = feed.closest('section').getBoundingClientRect().right;
+    const ends = [feed.firstElementChild, feed.firstElementChild.lastElementChild, feed.querySelector('li'), feed.querySelector('li a').lastElementChild];
+    const css = getComputedStyle(feed);
+    return { bar: feed.offsetWidth - feed.clientWidth, css: css.scrollbarWidth, flow: css.overflowY, over: feed.scrollHeight > feed.clientHeight, gaps: ends.map((el) => edge - el.getBoundingClientRect().right) };
+  });
+  check(`${engine}: no scroll bar at ${width}px`, at.bar === 0 && (at.css ?? 'none') === 'none' && at.flow === 'auto' && at.over, JSON.stringify(at));
+  check(`${engine}: age ends at the right edge at ${width}px`, at.gaps.every((gap) => Math.abs(gap) < 0.5), at.gaps.join(', '));
+  const place = () => page.evaluate(() => document.querySelector('#home-feed').scrollTop);
+  const rests = async (from) => {
+    let last = -1;
+    for (let i = 0; i < 100; i++) {
+      const now = await place();
+      if (now > from && now === last && now % 24 === 0) return now;
+      last = now;
+      await page.waitForTimeout(100);
+    }
+    return 0;
+  };
+  await page.locator('#home-feed li a').first().focus();
+  await page.keyboard.press('PageDown');
+  const paged = await rests(0);
+  check(`${engine}: page down scrolls the list at ${width}px`, paged > 0, `${paged}`);
+  await page.evaluate(() => (document.querySelector('#home-feed').scrollTop = 0));
+  await page.locator('#home-feed li a').first().focus();
+  for (let i = 0; i < 12; i++) await page.keyboard.press(engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+  const tabbed = await page.evaluate(() => {
+    const box = document.querySelector('#home-feed').getBoundingClientRect();
+    const row = document.activeElement.getBoundingClientRect();
+    return { id: Number(document.activeElement.hash?.slice(2)), shown: row.top >= box.top && row.bottom <= box.bottom + 0.5 };
+  });
+  check(`${engine}: tab brings later rows into view at ${width}px`, tabbed.id === HELD - 12 && tabbed.shown && (await place()) > 0, JSON.stringify(tabbed));
+  await context.close();
+}
 (async () => {
   await Promise.all(
     [chromium, webkit].map(async (type) => {
-      const browser = await type.launch();
+      const browser = await type.launch(type.name() === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
       try {
-        await Promise.all([full(browser, type.name()), few(browser, type.name())]);
+        await Promise.all([full(browser, type.name()), few(browser, type.name()), noBar(browser, type.name(), 768), noBar(browser, type.name(), 1280)]);
       } catch (e) {
         check(`${type.name()}: ran to the end`, false, e.message);
       }

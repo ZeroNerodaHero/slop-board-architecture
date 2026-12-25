@@ -46,19 +46,53 @@ export function lineSpot(line: HTMLElement, at?: Range): number {
   return (part.textContent ?? '').length + breaks.length - (closing ? 1 : 0);
 }
 
-export function placeCaret(line: HTMLElement, spot: number) {
+export function nodeAt(line: HTMLElement, spot: number): [Node, number] {
   const walk = document.createTreeWalker(line, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
   let left = spot;
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     if (n instanceof Text) {
-      if (left <= n.length) return window.getSelection()?.collapse(n, left);
+      if (left <= n.length) return [n, left];
       left -= n.length;
-    } else if (n.nodeName === 'BR') {
-      if (left <= 0) return window.getSelection()?.collapse(n.parentNode, [...(n.parentNode?.childNodes ?? [])].indexOf(n as ChildNode));
+    } else if (n.nodeName === 'BR' && n.parentNode) {
+      if (left <= 0) return [n.parentNode, [...n.parentNode.childNodes].indexOf(n as ChildNode)];
       left -= 1;
     }
   }
-  return window.getSelection()?.collapse(line, line.childNodes.length);
+  return [line, line.childNodes.length];
+}
+
+export function placeCaret(line: HTMLElement, spot: number) {
+  window.getSelection()?.collapse(...nodeAt(line, spot));
+}
+
+export type Picked = { first: HTMLElement; last: HTMLElement; before: HTMLElement; after: HTMLElement };
+
+function trimmed(part: HTMLElement, end: boolean): HTMLElement {
+  const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+  let text: Text | null = null;
+  while (walk.nextNode()) {
+    if (!(walk.currentNode as Text).length) continue;
+    text = walk.currentNode as Text;
+    if (!end) break;
+  }
+  if (text) text.data = text.data.replace(end ? /[ \n]+$/ : /^[ \n]+/, '');
+  return part;
+}
+
+const boxed = (part: Node) => inside(document.createElement('div'), part) as HTMLElement;
+
+export function pickOver(root: HTMLElement, spot: Spot): Picked | null {
+  const first = lineAt(root, spot.startContainer);
+  const last = lineAt(root, spot.endContainer);
+  if (!first || !last || first === last) return null;
+  const at = document.createRange();
+  at.setStart(spot.startContainer, spot.startOffset);
+  const before = boxed(partOf(first, at, true));
+  if (atEdge(first, at, false)) trimmed(before, true);
+  at.setStart(spot.endContainer, spot.endOffset);
+  const after = boxed(partOf(last, at, false));
+  if (atEdge(last, at, true)) trimmed(after, false);
+  return { first, last, before, after };
 }
 
 function inside(outer: Node, inner: Node): Node {

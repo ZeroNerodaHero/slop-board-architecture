@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
-import { joinedLine } from '@/infra/about-lines';
+import { joinedLine, pickedLine } from '@/infra/about-lines';
 import { fitInsert } from '@/infra/composer-text';
 import { cn } from '@/utils/cn';
 
@@ -12,7 +12,7 @@ import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, typ
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED, TYPED } from './HtmlView';
 import { useRoom } from './room';
-import { atEdge, GAP, gapAt, keptSpot, lineAt, lineSpot, placeCaret, spotIn } from './text-room';
+import { atEdge, GAP, gapAt, keptSpot, lineAt, lineSpot, nodeAt, pickOver, placeCaret, spotIn } from './text-room';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED} ${TYPED}`;
 
@@ -199,6 +199,60 @@ function dropPick(root: HTMLElement, splits: readonly Split[]) {
   if (splits.some((s) => s.first === first.innerHTML && s.second === second.innerHTML)) placeCaret(second, 0);
 }
 
+type Pick = { was: string; joined: string; tip: string; split: string; from: [number, number]; to: [number, number]; at: [number, number] };
+
+const DELETES = /^delete(Content|Word|SoftLine|HardLine)(Back|For)ward$|^deleteByCut$/;
+
+const KINDS = 'li,blockquote';
+
+const spotOf = (root: HTMLElement, node: Node, offset: number): [number, number] => {
+  const line = lineAt(root, node);
+  const at = document.createRange();
+  at.setStart(node, offset);
+  return line ? [linesOf(root).indexOf(line), lineSpot(line, at)] : [-1, 0];
+};
+
+const linesOf = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('*')].filter((el) => lineAt(root, el) === el);
+
+function pickSpots(root: HTMLElement, from: [number, number], to: [number, number]) {
+  const lines = linesOf(root);
+  const first = lines[from[0]];
+  const last = lines[to[0]];
+  if (first && last) window.getSelection()?.setBaseAndExtent(...nodeAt(first, from[1]), ...nodeAt(last, to[1]));
+}
+
+function joinPicked(root: HTMLElement, picks: Pick[], spot: Parameters<typeof pickOver>[1], text: string): boolean {
+  const picked = pickOver(root, spot);
+  const at = spotIn(root);
+  if (!picked || !at) return false;
+  const { first, last, before, after } = picked;
+  const html = pickedLine(before.innerHTML, after.innerHTML, text);
+  if (html === null || (!wordsOf(before) && last.matches(KINDS) && !first.matches(KINDS))) return false;
+  const was = root.innerHTML;
+  const from = spotOf(root, at.startContainer, at.startOffset);
+  const to = spotOf(root, at.endContainer, at.endOffset);
+  window.getSelection()?.setBaseAndExtent(first, 0, last, last.childNodes.length);
+  document.execCommand('insertHTML', false, html);
+  const now = spotIn(root);
+  const joined = now && lineAt(root, now.startContainer);
+  if (joined) placeCaret(joined, lineSpot(joined) - lineSpot(after));
+  const caret = spotIn(root);
+  picks.push({ was, joined: root.innerHTML, tip: root.innerHTML, split: '', from, to, at: caret ? spotOf(root, caret.startContainer, caret.startOffset) : from });
+  return true;
+}
+
+function stepPick(root: HTMLElement, picks: readonly Pick[], before: string, back: boolean): boolean {
+  const now = root.innerHTML;
+  const pick = picks.findLast((p) =>
+    back ? (p.was === now && [p.joined, p.tip, p.split].includes(before)) || (p.joined === now && p.split === before) : p.was === before && p.joined === now
+  );
+  if (!pick) return false;
+  if (back && now === pick.was) pickSpots(root, pick.from, pick.to);
+  else if (pick.split) document.execCommand(back ? 'undo' : 'redo');
+  else pickSpots(root, pick.at, pick.at);
+  return true;
+}
+
 type Spot = { x: number; y: number; min: number; max: number };
 
 function FormatBar({ spot, state, link, onChange, kit }: { spot: Spot; state: ToolState; link: ReturnType<typeof useLinkEdit>; onChange: () => void; kit: Kit }) {
@@ -255,6 +309,8 @@ export function RichText({
   const undoing = useRef(false);
   const splits = useRef<Split[]>([]);
   const split = useRef<ReturnType<typeof splitAt>>(null);
+  const picks = useRef<Pick[]>([]);
+  const joining = useRef(false);
   const inserting = useRef(false);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
@@ -317,17 +373,42 @@ export function RichText({
   useEffect(() => {
     const el = ref.current;
     if (!el || !editable) return;
+    const whole = (join: () => boolean) => {
+      joining.current = true;
+      try {
+        return join();
+      } finally {
+        joining.current = false;
+      }
+    };
     const cap = (e: InputEvent) => {
+      if (joining.current) return;
       split.current = e.inputType === 'insertParagraph' ? splitAt(el) : null;
       const back = e.inputType === 'deleteContentBackward';
-      if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && joinLines(el, splits.current, back)) e.preventDefault();
+      if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && whole(() => joinLines(el, splits.current, back)))
+        return e.preventDefault();
+      const over = e.cancelable && !composing.current ? e.getTargetRanges()[0] : undefined;
+      if (over && DELETES.test(e.inputType) && whole(() => joinPicked(el, picks.current, over, ''))) return e.preventDefault();
       if (!e.inputType.startsWith('insert') || !e.cancelable) return;
       if (composing.current && e.inputType === 'insertFromComposition') return;
       const breaks = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak';
       const data = breaks ? '\n' : (e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
       const spot = e.getTargetRanges()[0] ?? spotIn(el);
       if (!data || !spot) return;
+      if (over && breaks && whole(() => joinPicked(el, picks.current, over, ''))) {
+        e.preventDefault();
+        split.current = splitAt(el);
+        document.execCommand(e.inputType);
+        const pick = picks.current.at(-1);
+        if (pick) pick.split = pick.tip = el.innerHTML;
+        return;
+      }
       const cut = fitText(el, spot, data);
+      if (over && e.inputType === 'insertText' && cut && whole(() => joinPicked(el, picks.current, over, cut))) {
+        e.preventDefault();
+        if (KIT_KEYS[kit].includes(cut) && inlineShortcut(kit)) emit();
+        return;
+      }
       if (cut === data) return;
       e.preventDefault();
       if (!cut) return;
@@ -391,7 +472,11 @@ export function RichText({
           else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
           const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
           if (made) splits.current.push(made);
-          if (native.inputType === 'historyUndo') dropPick(e.currentTarget, splits.current);
+          const back = native.inputType === 'historyUndo';
+          const stepped = (back || native.inputType === 'historyRedo') && stepPick(e.currentTarget, picks.current, good.current, back);
+          if (back && !stepped) dropPick(e.currentTarget, splits.current);
+          const pick = picks.current.at(-1);
+          if (pick && native.inputType === 'insertText' && pick.tip === good.current) pick.tip = e.currentTarget.innerHTML;
           emit(true, native.inputType === 'historyUndo');
         }}
         onCompositionStart={() => {
