@@ -1,16 +1,37 @@
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
-use crate::about_files::{http_url, sanitize_within, Cleaned, PAGE_HTML_MAX, SIZES, TEXT_HTML_LEAST};
+use crate::about_files::{cut_to, http_url, sanitized, Cleaned, PAGE_HTML_MAX, SIZES, TEXT_HTML_LEAST};
 
 pub(crate) fn render_page<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<Cleaned> {
-    let raw: Vec<String> = texts.map(to_html).collect();
-    let whole: Vec<Cleaned> = raw.iter().map(|html| sanitize_within(html, PAGE_HTML_MAX)).collect();
-    let bytes: usize = whole.iter().map(|one| one.html.len() - if one.cut { '…'.len_utf8() } else { 0 }).sum();
-    if bytes <= PAGE_HTML_MAX {
-        return whole;
+    let mut page: Vec<Cleaned> = texts.map(|md| sanitized(&to_html(md))).collect();
+    let sizes: Vec<usize> = page.iter().map(bytes_of).collect();
+    if sizes.iter().sum::<usize>() <= PAGE_HTML_MAX {
+        return page;
     }
-    let share = PAGE_HTML_MAX / whole.iter().filter(|one| !one.html.is_empty()).count();
-    raw.iter().map(|html| sanitize_within(html, share.max(TEXT_HTML_LEAST))).collect()
+    let most = most_of(sizes);
+    for text in page.iter_mut().filter(|text| bytes_of(text) > most) {
+        let part = cut_to(std::mem::take(&mut text.html), most);
+        text.html = part.html;
+        text.cut |= part.cut;
+    }
+    page
+}
+
+fn bytes_of(text: &Cleaned) -> usize {
+    text.html.len() - if text.cut { '…'.len_utf8() } else { 0 }
+}
+
+fn most_of(mut sizes: Vec<usize>) -> usize {
+    sizes.sort_unstable();
+    let mut room = PAGE_HTML_MAX;
+    for (at, size) in sizes.iter().enumerate() {
+        let even = room / (sizes.len() - at);
+        if *size > even {
+            return even.max(TEXT_HTML_LEAST);
+        }
+        room -= size;
+    }
+    PAGE_HTML_MAX
 }
 
 enum Open {
@@ -580,7 +601,57 @@ mod tests {
 
         let over = page(&format!("{fits}b"));
         assert!(over[longs].cut && over[longs].html.ends_with("…</p>"));
-        assert!(over[longs].html.len() < fits.len());
+        assert!(over[..longs].iter().all(|text| text.html == dotted));
+        assert_eq!(over.iter().map(bytes_of).sum::<usize>(), PAGE_HTML_MAX);
+    }
+
+    #[test]
+    fn room_that_short_texts_leave_goes_to_the_long_one() {
+        let served = |texts: &[Cleaned]| texts.iter().map(bytes_of).sum::<usize>();
+        for (long, letter, letters) in [("あ", "あ", 2_200), ("д", "д", 3_000), ("🐺", "🐺", 2_200), ("*a* ", "a", 5_500)] {
+            let long = long.repeat(10_000 / long.chars().count());
+            let short = letter.repeat(letters);
+            let page = |shorts: usize, last: usize| {
+                let last = letter.repeat(last);
+                render_page([long.as_str()].into_iter().chain(std::iter::repeat_n(short.as_str(), shorts)).chain([last.as_str()]))
+            };
+            let whole = page(0, 0).remove(0).html;
+            let shorts = (PAGE_HTML_MAX - whole.len()) / (short.len() + "<p></p>".len());
+            let last = (PAGE_HTML_MAX - served(&page(shorts, 1))) / letter.len() + 1;
+            assert!(shorts < 58 && last > 1);
+
+            for last in [last - 1, last] {
+                let texts = page(shorts, last);
+                assert!(texts.iter().all(|text| !text.cut), "{letter} {last}");
+                assert_eq!(texts[0].html, whole);
+                assert!(served(&texts) + letter.len() * 2 > PAGE_HTML_MAX, "{letter} {last}");
+            }
+            for more in [1, 2, 200] {
+                let texts = page(shorts, last + more);
+                assert!(texts[0].cut && texts[1..].iter().all(|text| !text.cut), "{letter} {more}");
+                assert_eq!(texts[1].html, format!("<p>{short}</p>"));
+                let kept = texts[0].html.strip_suffix("…</p>").or(texts[0].html.strip_suffix("…</em></p>")).unwrap();
+                assert!(whole.starts_with(kept), "{letter} {more}");
+                assert!(whole.len() - kept.len() < more * letter.len() + 40, "{letter} {more} {}", whole.len() - kept.len());
+                assert!((PAGE_HTML_MAX - 40..=PAGE_HTML_MAX).contains(&served(&texts)), "{letter} {more}");
+                let again = page(shorts, last + more);
+                assert!(texts.iter().zip(&again).all(|(a, b)| a.html == b.html));
+            }
+        }
+    }
+
+    #[test]
+    fn long_texts_share_the_room_that_is_left() {
+        assert_eq!(most_of(vec![200_000, 200_000]), 150_000);
+        assert_eq!(most_of(vec![250_000, 10, 100_000]), 199_990);
+        assert_eq!(most_of(vec![20_000, 140_000, 0, 141_000]), 140_000);
+        assert_eq!(most_of(vec![30_000; 60]), TEXT_HTML_LEAST);
+        let (long, middle) = ("あ".repeat(10_000), "あ".repeat(9_000));
+        let texts = render_page(std::iter::repeat_n(long.as_str(), 10).chain(["あ", middle.as_str()]));
+        assert!(texts[..10].iter().all(|text| text.cut && text.html == texts[0].html));
+        assert!(!texts[10].cut && !texts[11].cut);
+        let served: usize = texts.iter().map(bytes_of).sum();
+        assert!((PAGE_HTML_MAX - 40..=PAGE_HTML_MAX).contains(&served), "{served}");
     }
 
     #[test]

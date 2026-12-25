@@ -3321,7 +3321,7 @@
         "It knows # headings, lists, > quotes, **bold**, *italic*, __underline__, ~~strike~~ and [words](address).",
         "Your own html, scripts and styles do not work.",
         "The limit is 10,000 characters for one text.",
-        "On a very full page visitors see the start of each long text, ending in three dots."
+        "On a very full page only the longest texts end early, in three dots."
       ],
       "also": [
         "markdown",
