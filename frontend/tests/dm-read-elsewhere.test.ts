@@ -539,6 +539,25 @@ test('lines drawn from an answer the link opened during are read, the ones after
   assert.equal(unread(), 0)
 })
 
+for (const [what, leave] of [
+  ['closed', () => hideDms()],
+  ['left for another', () => openDmWith('eve')]
+] as const)
+  test(`a chat ${what} before an answer the link opened during is not marked by it`, async () => {
+    dmsShown()
+    const [first, second] = [gate(), gate()]
+    threadGate = first.wait
+    openDmWith('bob')
+    await settle()
+    await drop(() => undefined)
+    threadGate = second.wait
+    leave()
+    await first.open()
+    assert.deepEqual([puts, unread()], [[], 4])
+    await second.open()
+    assert.deepEqual([puts, unread(), rowsOf('ann')[0]!.unread], [[], 4, 4])
+  })
+
 test('a message counts under the bell unless its chat is drawn, loaded and open', async () => {
   let id = 100
   const rowRead = () => {
