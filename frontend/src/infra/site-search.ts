@@ -20,6 +20,7 @@ export interface FoundThread {
   archived: boolean;
   at: number;
   line: string | null;
+  excerpt?: string | null;
 }
 
 export interface FoundReply extends FoundThread {
