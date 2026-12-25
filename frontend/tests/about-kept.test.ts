@@ -1666,6 +1666,7 @@ const pressedThenTyped = async (after: (e: Awaited<ReturnType<Awaited<ReturnType
   assert.equal(await saved, true);
   return { tab, e };
 };
+const SLOW_LOGIN_MS = 900;
 const goesOut = () => calls.filter((c) => !c.refused && (c.method === 'PUT' || c.url.endsWith('/publish'))).map((c) => `${c.method} ${c.blocks.join()}`);
 
 test('what is typed after a press on publish is saved as the draft and not published', async () => {
@@ -1788,6 +1789,75 @@ test('what was typed after the press is not sent under another login', async () 
   e.close();
   await settle();
   assert.deepEqual(sentTo(), []);
+});
+
+test('a login check slower than the save wait still publishes the page of the press, and what was typed after it is saved behind it', async () => {
+  const { e } = await pressedThenTyped();
+  const { answer, free } = once();
+  const pressed = e.desk.goLive(apiPublish);
+  await wait(SLOW_LOGIN_MS);
+  await settle();
+  assert.deepEqual([goesOut(), idsOf(live), keptIds().map(([, ids]) => ids)], [['PUT a,b'], ['a'], [['a', 'b', 'typed']]]);
+  answer();
+  await pressed;
+  free();
+  e.close();
+  await settle();
+  assert.deepEqual(goesOut(), ['PUT a,b', 'POST a,b', 'PUT a,b,typed']);
+  assert.deepEqual([idsOf(live), idsOf(draft), keptIds().length], [['a', 'b'], ['a', 'b', 'typed'], 0]);
+  const back = await (await openTab()).edit();
+  assert.deepEqual([shows(back.desk), back.desk.changed], [['a', 'b', 'typed'], true]);
+});
+
+test('words typed during a slow login check are saved behind the publish and are not in it', async () => {
+  const { e } = await pressedThenTyped();
+  const { answer, free } = once();
+  const pressed = e.desk.goLive(apiPublish);
+  await settle();
+  e.set(false, 'a', 'b', 'typed', 'more');
+  await wait(SLOW_LOGIN_MS);
+  await settle();
+  assert.deepEqual(goesOut(), ['PUT a,b']);
+  answer();
+  await pressed;
+  free();
+  e.close();
+  await settle();
+  assert.deepEqual(goesOut(), ['PUT a,b', 'POST a,b', 'PUT a,b,typed,more']);
+});
+
+test('a slow login check that is never answered publishes nothing and saves what was typed after the press', async () => {
+  const { e } = await pressedThenTyped();
+  let end = (): void => undefined;
+  const free = askedWho((nth) => (nth === 1 ? new Promise((_, no) => (end = () => no(new DOMException('late', 'TimeoutError')))) : Promise.resolve(null)));
+  const pressed = assert.rejects(e.desk.goLive(apiPublish), /no answer/);
+  await wait(SLOW_LOGIN_MS);
+  assert.deepEqual(goesOut(), ['PUT a,b']);
+  end();
+  await pressed;
+  free();
+  e.desk.stop('not published: no answer');
+  await wait(SLOW_LOGIN_MS);
+  await settle();
+  assert.deepEqual([goesOut(), idsOf(live), idsOf(draft)], [['PUT a,b', 'PUT a,b,typed'], ['a'], ['a', 'b', 'typed']]);
+});
+
+test('when the device runs out of room during a slow login check nothing goes live and what was typed is saved', async () => {
+  const { e } = await pressedThenTyped();
+  const { answer, free } = once();
+  const pressed = assert.rejects(e.desk.goLive(apiPublish), /the draft changed since/);
+  await settle();
+  full = true;
+  e.set(false, 'a', 'b', 'typed', 'more');
+  await wait(SLOW_LOGIN_MS);
+  answer();
+  await pressed;
+  free();
+  e.desk.stop('not published: the draft changed since');
+  await wait(SLOW_LOGIN_MS);
+  await settle();
+  full = false;
+  assert.deepEqual([goesOut(), idsOf(live), idsOf(draft)], [['PUT a,b', 'PUT a,b,typed,more'], ['a'], ['a', 'b', 'typed', 'more']]);
 });
 
 test('a pressed log out whose answer was never heard still clears the edit', async () => {
