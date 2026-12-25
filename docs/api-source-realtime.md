@@ -162,6 +162,10 @@ name it has now when the edge is new; None when it was there already.
 first, then the account a held name became: a bare row left under a held name can still be unfollowed.
 Not held: the same name once more, for a rename onto it that finished while the first try waited.
 
+`async fn tell_own_pages`: A `follows_changed` fact for the follower, after a follow that is new or an unfollow that
+took something away, so their other open pages read the list again. It carries the number the page sent as
+`x-page`, by which that page knows its own press and does not read twice. The person unfollowed is told nothing.
+
 `async fn following`: `GET /api/following`: the login's, by how they are, then newest follow first.
 `mutual` is the other edge: they follow this login too. Nothing stores "friends"; the join is the list.
 

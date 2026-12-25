@@ -12,7 +12,7 @@ import { groupImage } from '@/infra/group-image';
 import { learnSlugs } from '@/infra/group-slugs';
 import type { LinkEmbed } from '@/infra/link-embed';
 import type { Mascot } from '@/infra/mascot';
-import { pageAccount, writerChanged } from '@/infra/page-account';
+import { fromPage, pageAccount, writerChanged } from '@/infra/page-account';
 import type { PictureSizes } from '@/infra/picture-size';
 import type { NotificationKind, Presence, PresenceChoice } from '@/infra/frames';
 import { report } from '@/infra/report';
@@ -1010,8 +1010,8 @@ export const api = {
   removeSiteJanny: (who: string) => request<null>('DELETE', `/api/jannies/${encodeURIComponent(who)}`),
   user: (name: string, options?: RequestOptions) => request<UserCard>('GET', `/api/users/${name}`, undefined, options),
   following: (options?: RequestOptions) => request<Followed[]>('GET', '/api/following', undefined, options),
-  follow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/follow`),
-  unfollow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/unfollow`),
+  follow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/follow`, undefined, fromPage),
+  unfollow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/unfollow`, undefined, fromPage),
   search: (q: string, options?: RequestOptions) => request<SearchHit[]>('GET', `/api/search?q=${encodeURIComponent(q)}`, undefined, options),
   mentions: (ctx: string, q: string, limit: number, signal?: AbortSignal) =>
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),

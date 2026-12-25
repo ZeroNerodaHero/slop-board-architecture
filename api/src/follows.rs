@@ -25,6 +25,7 @@ const SEARCH_PER_MINUTE: i64 = 180;
 const SEARCH_WINDOW_SECS: i64 = 60;
 const PEOPLE_SCAN: i64 = 300;
 const PEOPLE_LIMIT: usize = 100;
+const PAGE_HEADER: &str = "x-page";
 
 fn not_logged_in() -> ApiError {
     ApiError::new(StatusCode::UNAUTHORIZED, "not logged in")
@@ -98,11 +99,17 @@ fn rank(word: Presence) -> u8 {
 
 type FollowedRow = (String, bool, Option<i64>, String, DateTime<Utc>, bool, String, bool, bool);
 
-async fn follow(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Result<StatusCode, ApiError> {
+async fn tell_own_pages(s: &AppState, me: &auth::Account, headers: &HeaderMap) {
+    let page = headers.get(PAGE_HEADER).and_then(|page| page.to_str().ok()).and_then(|page| page.parse().ok());
+    presence::publish_follows_changed(&mut s.redis.clone(), &me.name, page).await;
+}
+
+async fn follow(State(s): State<AppState>, Name(name): Name, Me(me): Me, headers: HeaderMap) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     crate::auth::limit(&s, &format!("rl:follow:name:{}", me.name), CHURN_WINDOW_SECS, CHURN_PER_HOUR, "too many changes. wait an hour").await?;
     if let Some((followed, followed_name)) = follow_as(&s.db, me.id, &me.name, name).await? {
         notify::followed(&s, followed, &followed_name, &me).await;
+        tell_own_pages(&s, &me, &headers).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -178,15 +185,17 @@ pub(crate) async fn befriend(tx: &mut PgConnection, a: Uuid, b: Uuid) -> Result<
     Ok((follow_once(tx, a, b).await?, follow_once(tx, b, a).await?))
 }
 
-async fn unfollow(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Result<StatusCode, ApiError> {
+async fn unfollow(State(s): State<AppState>, Name(name): Name, Me(me): Me, headers: HeaderMap) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     crate::auth::limit(&s, &format!("rl:follow:name:{}", me.name), CHURN_WINDOW_SECS, CHURN_PER_HOUR, "too many changes. wait an hour").await?;
     if unfollow_named(&s.db, me.id, &name).await? {
         log::info!("{}: unfollows {name}", me.name);
+        tell_own_pages(&s, &me, &headers).await;
     } else {
         let now = auth::renamed_to(&s.db, &name).await?.unwrap_or(name);
         if unfollow_named(&s.db, me.id, &now).await? {
             log::info!("{}: unfollows {now}", me.name);
+            tell_own_pages(&s, &me, &headers).await;
         }
     }
     Ok(StatusCode::NO_CONTENT)
@@ -457,11 +466,11 @@ mod tests {
         let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
         let me = || Me(Some(auth::Account { id: fan, name: fan_name.clone() }));
 
-        assert_eq!(unfollow(State(s.clone()), Name(old.clone()), me()).await.expect("an unfollow"), StatusCode::NO_CONTENT);
+        assert_eq!(unfollow(State(s.clone()), Name(old.clone()), me(), HeaderMap::new()).await.expect("an unfollow"), StatusCode::NO_CONTENT);
         let followed: Vec<Uuid> = edges_of(&pool, fan).await.into_iter().map(|(id, _)| id).collect();
         assert_eq!(followed, vec![alice], "the leftover goes and the real follow stays");
 
-        assert_eq!(unfollow(State(s), Name(old), me()).await.expect("an unfollow"), StatusCode::NO_CONTENT);
+        assert_eq!(unfollow(State(s), Name(old), me(), HeaderMap::new()).await.expect("an unfollow"), StatusCode::NO_CONTENT);
         assert_eq!(edges_of(&pool, fan).await, vec![], "with no leftover the old name still means the renamed account");
     }
 
@@ -480,7 +489,7 @@ mod tests {
             let count = |kind: &str| after.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some(kind) && e.map.values().any(|v| redis::from_redis_value_ref::<String>(v).is_ok_and(|v| v.contains(&star)))).count();
             (count("follows_changed"), count("notify"))
         };
-        let press = || follow(State(s.clone()), Name(star.clone()), Me(Some(fan.clone())));
+        let press = || follow(State(s.clone()), Name(star.clone()), Me(Some(fan.clone())), HeaderMap::new());
         press().await.unwrap();
         let first = told().await;
         press().await.unwrap();
@@ -497,6 +506,44 @@ mod tests {
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![fan.id, star_id]).execute(&s.db).await.unwrap();
         assert_eq!([first, again, older_notice, switched_off], [(1, 1), (1, 1), (2, 1), (3, 1)]);
         assert_eq!(rows, 0);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_follow_and_an_unfollow_are_told_to_the_followers_own_pages() {
+        let s = crate::test_state(test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let ann = auth::Account { id: row(&s.db, &format!("fown{run}-ann"), Some("h")).await, name: format!("fown{run}-ann") };
+        let ben = format!("fown{run}-ben");
+        let ben_id = row(&s.db, &ben, Some("h")).await;
+        let cookie = format!("login={}", auth::open_login(&s.db, &ann).await.unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let app = crate::router(s.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let last = || async {
+            let last: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut s.redis.clone(), presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+            last.ids.first().map_or("0-0".to_owned(), |e| e.id.clone())
+        };
+        let mut told = Vec::new();
+        for (what, page) in [("follow", Some("7")), ("follow", Some("7")), ("unfollow", Some("7")), ("unfollow", Some("7")), ("follow", None), ("unfollow", Some("not a page"))] {
+            let since = last().await;
+            let ask = reqwest::Client::new().post(format!("{base}/api/users/{ben}/{what}")).header("cookie", &cookie).header("x-forwarded-for", format!("test-{run}"));
+            let res = page.map_or(ask.try_clone().unwrap(), |page| ask.header("x-page", page)).send().await.unwrap();
+            assert_eq!(res.status().as_u16(), 204);
+            let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut s.redis.clone(), presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+            let changed = after.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some("follows_changed"));
+            let mine = changed.filter_map(|e| {
+                let name: String = e.get("name")?;
+                let who = if name == ann.name { "ann" } else if name == ben { "ben" } else { return None };
+                Some((who, e.get::<u64>("by")))
+            });
+            told.push(mine.collect::<Vec<_>>());
+        }
+        sqlx::query("DELETE FROM notifications WHERE user_id = $1").bind(ben_id).execute(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM logins WHERE user_id = $1").bind(ann.id).execute(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![ann.id, ben_id]).execute(&s.db).await.unwrap();
+        assert_eq!(told, [vec![("ben", None), ("ann", Some(7))], vec![], vec![("ann", Some(7))], vec![], vec![("ben", None), ("ann", None)], vec![("ann", None)]]);
     }
 
     #[test]

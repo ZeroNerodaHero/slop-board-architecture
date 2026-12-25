@@ -12,6 +12,7 @@ export interface Ask {
   path: string
   at: number
   signal: AbortSignal | null
+  headers: Headers
 }
 
 const nothing = () => undefined
@@ -150,7 +151,7 @@ export async function setStage(stubs: [RegExp, string][], at: string, real: RegE
   }
   globalThis.fetch = (async (input: string, init?: RequestInit) => {
     const { pathname, searchParams } = new URL(String(input), 'http://local/')
-    stage.asks.push({ path: pathname, at: Date.now(), signal: init?.signal ?? null })
+    stage.asks.push({ path: pathname, at: Date.now(), signal: init?.signal ?? null, headers: new Headers(init?.headers) })
     const answer = stage.answer(pathname, searchParams)
     const line = stage.holds.test(pathname) ? stage.line : null
     if (stage.hangs) await new Promise((_, stop) => init?.signal?.addEventListener('abort', () => stop(init.signal!.reason)))
