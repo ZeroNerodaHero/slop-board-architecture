@@ -34,11 +34,11 @@ test('home news cards show the body through the markdown renderer, never html', 
   assert.match(feed, /to=\{newsPath\(item\)\}/)
   assert.match(feed, /no news yet/)
   const list = read('app/home/NewsPage.tsx')
-  assert.match(list, /<NewsCard[\s\S]*body=\{item\.body\}/)
+  assert.match(list, /<NewsRow[\s\S]*post=\{post\}/)
   assert.match(list, /no news yet/)
   const text = read('app/home/news-text.tsx')
   assert.match(text, /siteMarkdownToHtml/)
-  for (const file of ['app/home/news-text.tsx', 'app/home/NewsPostPage.tsx', 'app/home/NewsPage.tsx', 'app/home/boards-feed.tsx']) {
+  for (const file of ['app/home/news-text.tsx', 'app/home/NewsLog.tsx', 'app/home/NewsPostPage.tsx', 'app/home/NewsPage.tsx', 'app/home/boards-feed.tsx']) {
     assert.doesNotMatch(read(file), /dangerouslySetInnerHTML|innerHTML/)
   }
   assert.match(read('router.tsx'), /path: '\/news\/:slug'/)
