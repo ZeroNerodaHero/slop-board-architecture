@@ -7,7 +7,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::auth::Me;
-use crate::chat::{with_faces, Line};
+use crate::chat::{with_faces, Line, Reply};
 use crate::group_mod::{allows, CHANNELS};
 use crate::groups::{channel_room, may_see_text, tell_channel};
 use crate::{history, ApiError, ApiResult, AppState};
@@ -56,6 +56,18 @@ pub(crate) async fn pinned_ids<'e>(db: impl sqlx::PgExecutor<'e>, server: &str, 
         }
     }
     Ok(out)
+}
+
+pub(crate) async fn unquote(db: impl sqlx::PgExecutor<'_>, room: &str, id: &str) -> Result<(), sqlx::Error> {
+    let Some((server, channel)) = room.split_once('/') else { return Ok(()) };
+    sqlx::query("UPDATE channel_pins SET line = jsonb_set(line, '{reply}', $4) WHERE server = $1 AND channel = $2 AND line->'reply'->>'id' = $3")
+        .bind(server)
+        .bind(channel)
+        .bind(id)
+        .bind(json!(Reply::gone(id)))
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 type PinRow = (Value, Option<Uuid>, Option<String>, i64);

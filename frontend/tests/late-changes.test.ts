@@ -8,7 +8,7 @@ registerHooks({
 await import('./alias.ts')
 
 type Frame = Record<string, unknown>
-type Row = { id: number; reactions?: Frame[]; embed?: Frame | null; reply?: number }
+type Row = { id: number; reactions?: Frame[]; embed?: Frame | null; reply?: number; gone?: boolean }
 
 const rooms = new Map<string, Row[]>()
 let mail: Row[] = []
@@ -19,7 +19,7 @@ const sockets: Socket[] = []
 
 const range = (from: number, to: number): Row[] => Array.from({ length: to - from + 1 }, (_, i) => ({ id: from + i }))
 const card = { url: 'https://a.test/', title: 'a page', description: '', site: 'a', image: null }
-const lineOf = ({ id, reply, ...rest }: Row) => ({
+const lineOf = ({ id, reply, gone, ...rest }: Row) => ({
   id: `${id}-0`,
   from: 'ann',
   text: `line ${id}`,
@@ -30,7 +30,7 @@ const lineOf = ({ id, reply, ...rest }: Row) => ({
   image: null,
   images: [],
   reactions: [],
-  ...(reply ? { reply: { id: `${reply}-0`, from: 'ann', text: 'said' } } : {}),
+  ...(reply ? { reply: gone ? { id: `${reply}-0`, gone } : { id: `${reply}-0`, from: 'ann', text: 'said' } } : {}),
   ...rest
 })
 const dmOf = ({ id, reply, ...rest }: Row) => ({ id, from: 'bob', to: 'ann', text: `line ${id}`, at: id, images: [], reactions: [], reply: reply ? { id: reply, from: 'bob', text: 'said' } : null, ...rest })
@@ -109,7 +109,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
 const { store } = await import('../src/infra/store.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { closeAllDms, dmResultsAtom, dmsAtom, dmThreadsAtom, hideDms, loadDms, loadOlderDm, openDmWith, pickDm, searchDm } = await import('../src/infra/atoms/dm-atoms.ts')
-const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { lineKey, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 type ChatLine = import('../src/infra/atoms/chat-atoms.ts').ChatLine
 const { enterRoom, leaveRoom, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
 await import('../src/infra/atoms/shield-group-atoms.ts')
@@ -340,6 +340,48 @@ test('group: a line whose delete is refused is still shown', async () => {
   const line = lineIn(chat, 3)!
   await during(gap, () => chat.deleteOwn(line))
   assert.deepEqual(shown(chat), [1, 2, 3, 4, 5])
+})
+
+const quoteGone = (chat: Chat, id: number, channel = 'talk') => store.get(chat.deletedAtom).has(lineKey(channel, `${id}-0`))
+
+test('group: a quote is of a deleted line once the delete is heard, in that channel only', async () => {
+  const chat = await enter([...range(1, 5), { id: 6, reply: 3 }])
+  assert.equal(quoteGone(chat, 3), false)
+  unsay(3)
+  assert.equal(quoteGone(chat, 3), true)
+  assert.equal(quoteGone(chat, 3, 'side'), false)
+  unsay(2, 'side')
+  assert.deepEqual([quoteGone(chat, 2), quoteGone(chat, 2, 'side')], [false, true])
+  chat.moveChannelLines('talk', 'chatter')
+  assert.deepEqual([quoteGone(chat, 3), quoteGone(chat, 3, 'chatter')], [false, true])
+})
+
+test('group: a quote is of a deleted line while the delete is on its way, and again whole when it is refused', async () => {
+  const chat = await enter([...range(1, 5), { id: 6, reply: 3 }])
+  const line = lineIn(chat, 3)!
+  chat.deleteOwn(line)
+  assert.equal(quoteGone(chat, 3), true)
+  await until(() => shown(chat).includes(3))
+  assert.equal(quoteGone(chat, 3), false)
+  assert.equal(lineIn(chat, 6)?.reply?.text, 'said')
+  chat.deleteOwn(line)
+  unsay(3)
+  await settle()
+  assert.equal(quoteGone(chat, 3), true)
+})
+
+test('group: a line only missing from the answer is not called deleted, one the answer calls deleted is', async () => {
+  const chat = await enter([...range(1, 5), { id: 6, reply: 3 }, { id: 7, reply: 2 }])
+  rowsNow((rows) => rows.filter((row) => row.id !== 2 && row.id !== 3).map((row) => (row.id === 6 ? { ...row, gone: true } : row)))
+  await during(relink, () => undefined)
+  await until(() => !shown(chat).includes(3))
+  assert.deepEqual([quoteGone(chat, 3), quoteGone(chat, 2)], [true, false])
+})
+
+test('group: the first page tells which quotes are of deleted lines', async () => {
+  const chat = await enter([{ id: 4 }, { id: 5, reply: 3, gone: true }, { id: 6, reply: 4 }])
+  assert.deepEqual(lineIn(chat, 5)?.reply, { id: '3-0', gone: true })
+  assert.equal(lineIn(chat, 6)?.reply?.text, 'said')
 })
 
 test('group: a shielded line deleted while the first shielded lines load is not shown', async () => {

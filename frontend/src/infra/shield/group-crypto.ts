@@ -297,8 +297,16 @@ async function openQuoted(group: string, o: Open, { id, quotes, channel }: ChatL
   if (line) await openOne(group, o, line);
 }
 
-export async function openLines(group: string, lines: ChatLine[]): Promise<void> {
+export async function openLines(group: string, lines: ChatLine[], page = false): Promise<void> {
   const chat = serverChat(group);
+  const there = new Set(lines.map((line) => rowOf(line.id)));
+  const [first, last] = [Math.min(...there), Math.max(...there)];
+  const markMissing = ({ id, channel }: ChatLine) => {
+    const quoted = store.get(chat.linesAtom).find((l) => l.id === id)?.reply?.id;
+    if (!page || !quoted || !channel) return;
+    const row = rowOf(quoted);
+    if (row >= first && row <= last && !there.has(row)) chat.markDeleted(channel, [quoted]);
+  };
   for (const line of [...lines].reverse()) {
     if (!line.sealed) continue;
     const o = open;
@@ -311,6 +319,7 @@ export async function openLines(group: string, lines: ChatLine[]): Promise<void>
       continue;
     }
     if (!opening.has(`${group}:${line.id}`)) await openShut(group, o, line);
+    markMissing(line);
   }
 }
 

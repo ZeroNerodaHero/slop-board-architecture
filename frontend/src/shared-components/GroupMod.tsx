@@ -17,7 +17,7 @@ import { createPortal } from 'react-dom';
 
 import { api, type GroupMember, type GroupRoom, type MemberLine, messageOf } from '@/infra/api';
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
-import { type ChatLine, serverChat } from '@/infra/atoms/chat-atoms';
+import { type ChatLine, lineKey, serverChat } from '@/infra/atoms/chat-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { memberRoles, type Pending, settled } from '@/infra/member-roles';
 import { type ModPowers, modPowers, NONE, readsLog } from '@/infra/mod-powers';
@@ -25,7 +25,7 @@ import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
 import { BoundText } from '@/shared-components/BoundText';
 import { Button } from '@/shared-components/Button';
-import { type LineMenuItem, quoteWords, when } from '@/shared-components/ChatLine';
+import { DeletedMessage, type LineMenuItem, quoteWords, when } from '@/shared-components/ChatLine';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { INPUT } from '@/shared-components/input';
@@ -510,7 +510,7 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
       {logs && (
         <ol id="member-info-lines" aria-label="messages" className="flex min-h-40 flex-1 flex-col overflow-y-auto overscroll-contain">
           {lines.map((line) => (
-            <LogLine key={`${line.channel}/${line.id}`} line={line} />
+            <LogLine key={lineKey(line.channel, line.id)} server={server} line={line} />
           ))}
           {lines.length === 0 && next !== undefined && !busy && <li className="p-4 text-sm text-textTertiary">no messages</li>}
           <li ref={end} aria-hidden className="h-px shrink-0" />
@@ -526,7 +526,8 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
   );
 }
 
-function LogLine({ line }: { line: MemberLine }) {
+function LogLine({ server, line }: { server: string; line: MemberLine }) {
+  const deleted = useAtomValue(serverChat(server).deletedAtom);
   const words = plainEmotes(line.text) || quoteWords({ text: '', images: line.images?.length ?? 0, video: !!line.video, audio: !!line.audio });
   return (
     <li data-id={line.id} data-channel={line.channel} className="flex flex-col gap-0.5 border-b border-primaryStroke/60 px-4 py-2 text-sm">
@@ -538,11 +539,17 @@ function LogLine({ line }: { line: MemberLine }) {
       </span>
       {line.reply && (
         <span data-reply-quote className="flex min-w-0 items-center gap-1 border-l-2 border-primaryStroke pl-1.5 text-xs leading-4">
-          <Face name={line.reply.from} version={line.reply.avatar ?? null} className="h-4 w-4 shrink-0 text-[9px]" />
-          <span className="shrink-0 font-semibold text-textPrimary">{line.reply.from}</span>
-          <span className="min-w-0 truncate text-textSecondary">
-            {quoteWords({ text: line.reply.text, images: line.reply.images ?? 0, video: line.reply.video, audio: line.reply.audio })}
-          </span>
+          {line.reply.gone || deleted.has(lineKey(line.channel, line.reply.id)) ? (
+            <DeletedMessage />
+          ) : (
+            <>
+              <Face name={line.reply.from ?? ''} version={line.reply.avatar ?? null} className="h-4 w-4 shrink-0 text-[9px]" />
+              <span className="shrink-0 font-semibold text-textPrimary">{line.reply.from}</span>
+              <span className="min-w-0 truncate text-textSecondary">
+                {quoteWords({ text: line.reply.text ?? '', images: line.reply.images ?? 0, video: line.reply.video, audio: line.reply.audio })}
+              </span>
+            </>
+          )}
         </span>
       )}
       <span className="whitespace-pre-wrap break-words">

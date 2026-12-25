@@ -6,7 +6,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::{sleep, timeout_at, Instant};
 use uuid::Uuid;
 
-use crate::chat::{react_key, room_key};
+use crate::chat::{gone_key, react_key, room_key};
 use crate::timings::Redis;
 use crate::ApiError;
 
@@ -159,7 +159,8 @@ async fn move_key(redis: &Redis, from: &str, to: &str) -> Result<(), ApiError> {
 }
 
 pub(crate) async fn move_stream(redis: &Redis, from: &str, to: &str) -> Result<(), ApiError> {
-    move_key(redis, &room_key(from), &room_key(to)).await
+    move_key(redis, &room_key(from), &room_key(to)).await?;
+    move_key(redis, &gone_key(from), &gone_key(to)).await
 }
 
 pub(crate) async fn move_stream_back(redis: &Redis, from: &str, to: &str) {
@@ -170,7 +171,7 @@ pub(crate) async fn move_stream_back(redis: &Redis, from: &str, to: &str) {
 
 pub(crate) async fn free_streams(redis: &Redis, room: &str) -> Result<(), ApiError> {
     let uid = Uuid::from_u128(rand::random());
-    for key in [room_key(room), react_key(room)] {
+    for key in [room_key(room), react_key(room), gone_key(room)] {
         move_key(redis, &key, &aside_key(&key, uid)).await?;
     }
     Ok(())

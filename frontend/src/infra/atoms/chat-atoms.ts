@@ -72,8 +72,9 @@ export interface SealHooks {
 
 export interface ChatReply {
   id: string;
-  from: string;
-  text: string;
+  from?: string;
+  text?: string;
+  gone?: boolean;
   verified?: boolean;
   avatar?: number | null;
   images?: number;
@@ -275,6 +276,8 @@ export function serverChat(server: string): ChatRoom {
   return room;
 }
 
+export const lineKey = (channel: string, id: string) => `${channel}/${id}`;
+
 const shutLine = (line: ChatLine): ChatLine => {
   const shut = lockedLine(line);
   return shut !== line && line.reply ? { ...shut, quotes: line.reply.id } : shut;
@@ -326,6 +329,8 @@ export class ChatRoom {
   readonly awaitingAnswerAtom: Atom<boolean> = atom((get) => get(this.heldBackAtom).size > 0);
   readonly channelAtom: PrimitiveAtom<string> = atom('');
   readonly replyAtom: PrimitiveAtom<ChatLine | null> = atom<ChatLine | null>(null);
+  readonly deletedAtom: PrimitiveAtom<ReadonlySet<string>> = atom<ReadonlySet<string>>(new Set<string>());
+  private readonly deleting = new Set<string>();
   readonly flashAtom: PrimitiveAtom<string | null> = atom<string | null>(null);
   readonly droppedAtom: PrimitiveAtom<number> = atom(0);
   readonly late = new LateChanges<ChatLine>();
@@ -706,7 +711,10 @@ export class ChatRoom {
     const results = store.get(this.resultsAtom);
     const hit = results?.findIndex((l) => l.id === line.id) ?? -1;
     this.takeOff(line.id, channel);
+    this.markDeleted(channel, [line.id]);
+    this.deleting.add(line.id);
     api.deleteGroupMessage(this.server, channel, line.id).catch((err: unknown) => {
+      if (this.deleting.delete(line.id)) this.unmarkDeleted(line.id);
       if (!same()) return;
       const now = store.get(this.linesAtom);
       if (at >= 0 && !now.some((l) => l.id === line.id)) {
@@ -721,6 +729,26 @@ export class ChatRoom {
   }
 
   removeLine(id: string, channel: string | null = null) {
+    this.deleting.delete(id);
+    this.markDeleted(channel ?? this.channel, [id]);
+    this.loseLine(id, channel);
+  }
+
+  markDeleted(channel: string, ids: string[]) {
+    const known = store.get(this.deletedAtom);
+    const keys = ids.map((id) => lineKey(channel, id)).filter((key) => !known.has(key));
+    if (keys.length > 0) store.set(this.deletedAtom, new Set([...known, ...keys]));
+  }
+
+  private unmarkDeleted(id: string) {
+    store.set(this.deletedAtom, new Set([...store.get(this.deletedAtom)].filter((key) => !key.endsWith(`/${id}`))));
+  }
+
+  private markQuotes(channel: string, page: ChatLine[]) {
+    this.markDeleted(channel, page.flatMap(({ reply }) => (reply?.gone ? [reply.id] : [])));
+  }
+
+  private loseLine(id: string, channel: string | null) {
     this.hear(channel, (lines) => withoutLine(lines, id));
     this.takeOff(id, channel);
   }
@@ -1386,6 +1414,7 @@ export class ChatRoom {
         if (outgrown) continue;
         if (asked.late.crossed() && !this.outdone(asked.order)) continue;
         if (asked.order === this.freshAsk) this.freshAgain.stop();
+        for (const [name, page] of Object.entries(pages)) if (Array.isArray(page)) this.markQuotes(name, page);
         return asked.late.crossed() ? null : { pages, first, ...asked };
       } catch (err) {
         if (!passed() && asked.order === this.freshAsk && (this.outdone(asked.order) || !this.freshAgain.missed(err))) this.freshAgain.stop();
@@ -1486,7 +1515,7 @@ export class ChatRoom {
 
   private dropLines(channel: string, gone: string[]) {
     if (channel === this.channel && store.get(this.linesAtom).some((line) => gone.includes(line.id))) store.set(this.droppedAtom, store.get(this.droppedAtom) + 1);
-    for (const id of gone) this.removeLine(id, channel);
+    for (const id of gone) this.loseLine(id, channel);
   }
 
   private dropDoubts() {
@@ -1533,6 +1562,7 @@ export class ChatRoom {
   }
 
   private settleDoubts(channel: string, { lines, keptFrom }: ChatPage) {
+    this.markQuotes(channel, lines);
     const doubts = this.doubts.get(channel);
     if (!doubts) return;
     const there = new Set(lines.map((line) => line.id));
@@ -1898,6 +1928,8 @@ export class ChatRoom {
     this.tails.delete(from);
     const renamed = (lines: ChatLine[]) => (lines.some((l) => l.channel === from) ? lines.map((l) => (l.channel === from ? { ...l, channel: to } : l)) : lines);
     if (tail) this.tails.set(to, renamed(tail));
+    const moved = (key: string) => (key.startsWith(lineKey(from, '')) ? lineKey(to, key.slice(from.length + 1)) : key);
+    store.set(this.deletedAtom, new Set([...store.get(this.deletedAtom)].map(moved)));
     if (this.savedTail) this.savedTail = renamed(this.savedTail);
     store.set(this.linesAtom, renamed(store.get(this.linesAtom)));
     store.set(this.pendingAtom, renamed(store.get(this.pendingAtom)));

@@ -2115,9 +2115,11 @@ async fn member_messages(State(s): State<AppState>, Path((group, name)): Path<(S
     for room in &rooms {
         pipe.cmd("XREVRANGE").arg(crate::chat::room_key(room)).arg("+").arg("-").arg("COUNT").arg(LOG_REDIS_SCAN);
     }
-    let tails: Vec<redis::streams::StreamRangeReply> = pipe.query_async(&mut s.redis.clone()).await?;
+    let mut r = s.redis.clone();
+    let tails: Vec<redis::streams::StreamRangeReply> = pipe.query_async(&mut r).await?;
+    let tails = crate::chat::pages_from(&mut r, rooms.iter().map(String::as_str).zip(tails.into_iter().map(|tail| tail.ids)).collect()).await?;
     for ((room, channel), tail) in rooms.iter().zip(&channels).zip(tails) {
-        for line in tail.ids.into_iter().filter_map(crate::chat::line_from) {
+        for line in tail {
             if line.user_id != Some(user) || !line.verified {
                 continue;
             }

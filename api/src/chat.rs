@@ -512,7 +512,14 @@ const REPLY_QUOTE_CHARS: usize = 120;
 pub(crate) const NO_SUCH_LINE: &str = "no such line";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub(crate) struct Reply {
+#[serde(untagged)]
+pub(crate) enum Reply {
+    Said(Quote),
+    Gone { id: String, gone: bool },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct Quote {
     pub(crate) id: String,
     pub(crate) from: String,
     pub(crate) text: String,
@@ -530,7 +537,7 @@ pub(crate) struct Reply {
 
 impl Reply {
     pub(crate) fn of(line: &Line) -> Reply {
-        Reply {
+        Reply::Said(Quote {
             id: line.id.clone(),
             from: line.from.clone(),
             text: line.text.chars().take(REPLY_QUOTE_CHARS).collect(),
@@ -539,6 +546,17 @@ impl Reply {
             images: line.images.len(),
             video: line.video.is_some(),
             audio: line.audio.is_some(),
+        })
+    }
+
+    pub(crate) fn gone(id: &str) -> Reply {
+        Reply::Gone { id: id.to_owned(), gone: true }
+    }
+
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Reply::Said(quote) => &quote.id,
+            Reply::Gone { id, .. } => id,
         }
     }
 }
@@ -1685,6 +1703,8 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
         .atomic()
         .xadd_maxlen(&key, StreamMaxlen::Approx(KEEP_LINES), "*", &fields)
         .expire(&key, ROOM_TTL_SECS)
+        .expire(gone_key(room), ROOM_TTL_SECS)
+        .ignore()
         .query_async(&mut r)
         .await;
     if let Err(e) = tx.rollback().await {
@@ -1741,11 +1761,23 @@ pub(crate) async fn was_deleted(r: &Redis, channel: Uuid, id: &str) -> Result<bo
 pub(crate) async fn remove_line(Held { uid, mut tx, room, key, slot }: Held, r: &mut Redis, id: &str) -> Result<(), crate::ApiError> {
     let room = room.as_str();
     reactions::lock_line(&mut tx, &format!("{key} {id}")).await?;
-    let _: ((), i64) = redis::pipe().atomic().set_ex(deleted_key(uid, id), 1, DELETED_SECS).xdel(room_key(room), &[id]).query_async(r).await?;
+    let oldest: StreamRangeReply = r.xrange_count(room_key(room), "-", "+", 1).await?;
+    let unquoted = oldest.ids.first().map_or(0, |line| id_parts(&line.id).0).saturating_sub(DELETED_SECS * 1000);
+    let _: () = redis::pipe()
+        .atomic()
+        .set_ex(deleted_key(uid, id), 1, DELETED_SECS)
+        .zrembyscore(gone_key(room), "-inf", unquoted)
+        .zadd(gone_key(room), id, chrono::Utc::now().timestamp_millis())
+        .expire(gone_key(room), ROOM_TTL_SECS)
+        .xdel(room_key(room), &[id])
+        .query_async(r)
+        .await?;
     let gone = crate::notify::drop_line(&mut tx, room, &key, uid, id).await?;
     if !crate::slots::is_preview() {
+        history::unquote(&mut tx, &key, id).await?;
         sqlx::query("DELETE FROM chat_lines WHERE channel = $1 AND id = $2").bind(&key).bind(id).execute(&mut *tx).await?;
     }
+    crate::pins::unquote(&mut tx, room, id).await?;
     sqlx::query("DELETE FROM chat_reactions WHERE channel = $1 AND line_id = $2").bind(&key).bind(id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(&key).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -2001,9 +2033,12 @@ pub(crate) fn is_stream_id(id: &str) -> bool {
 pub(crate) async fn after(s: &ChatState, room: &str, id: &str, viewer: Option<Uuid>) -> Vec<Line> {
     let mut r = s.redis.clone();
     let reply: Result<StreamRangeReply, _> = r.xrange_count(room_key(room), format!("({id}"), "+", FILL_LIMIT).await;
-    match reply {
-        Ok(reply) => {
-            let mut lines: Vec<Line> = reply.ids.into_iter().filter_map(line_from).collect();
+    let lines = match reply {
+        Ok(reply) => lines_from(&mut r, room, reply.ids).await,
+        Err(e) => Err(e),
+    };
+    match lines {
+        Ok(mut lines) => {
             with_faces(&s.db, &mut lines).await;
             reactions::with_reactions(&s.db, viewer, lines.iter_mut().map(|l| (room, l))).await;
             crate::unfurl::with_embeds(&s.db, lines.iter_mut().map(|l| (room, l))).await;
@@ -2258,10 +2293,17 @@ fn remember(s: &ChatState, (room, channel): (&str, Uuid), id: &str, w: &Who, tex
         let (image, video, audio, groups, reply, mentions) = (&image, &video, &audio, &groups, &reply, &mentions);
         let insert = || async move {
             let crate::set_aside::Begun { mut tx, key, .. } = crate::set_aside::begin_in(db, room, channel).await?;
+            if let Some(reply) = reply {
+                reactions::lock_line(&mut tx, &format!("{key} {}", reply.id())).await?;
+            }
             reactions::lock_line(&mut tx, &format!("{key} {id}")).await?;
             if was_deleted(redis, channel, id).await? {
                 return Ok(());
             }
+            let reply = &match reply {
+                Some(reply) if was_deleted(redis, channel, reply.id()).await? => Some(Reply::gone(reply.id())),
+                reply => reply.clone(),
+            };
             history::store(&mut *tx, &key, id, (speaker, Some(user_id)), text, image.as_deref(), (video.as_deref(), audio.as_deref()), true, groups, reply.as_ref(), mentions).await?;
             Ok(tx.commit().await?)
         };
@@ -2296,6 +2338,7 @@ async fn last_id<C: AsyncCommands>(r: &mut C, key: &str) -> Option<String> {
 async fn reader(client: redis::Client, rooms: Rooms, name: String, start: Option<String>, react_start: Option<String>, tx: broadcast::Sender<Event>) {
     let key = crate::slots::key(&room_key(&name)).into_owned();
     let rkey = crate::slots::key(&react_key(&name)).into_owned();
+    let gkey = crate::slots::key(&gone_key(&name)).into_owned();
     let topic = crate::rt::chat_topic(&name);
     let config = crate::socket::blocking_config(READ_BLOCK_MS);
     let mut con = loop {
@@ -2333,6 +2376,18 @@ async fn reader(client: redis::Client, rooms: Rooms, name: String, start: Option
             }
         };
         let Some(reply) = reply else { continue };
+        let quoted = reply.keys.iter().filter(|stream| stream.key == key).flat_map(|stream| &stream.ids).filter_map(quoted_in).collect();
+        let gone = match gone_of(&mut con, &[(gkey.as_str(), quoted)]).await {
+            Ok(gone) => gone,
+            Err(e) => {
+                log::warn!("{name}: cannot tell which quoted lines are deleted: {e}");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if let Ok(fresh) = client.get_multiplexed_async_connection_with_config(&config).await {
+                    con = fresh;
+                }
+                continue;
+            }
+        };
         for stream in reply.keys {
             let reactions = stream.key == rkey;
             for entry in stream.ids {
@@ -2351,7 +2406,8 @@ async fn reader(client: redis::Client, rooms: Rooms, name: String, start: Option
                     continue;
                 }
                 last = entry.id.clone();
-                if let Some(line) = line_from(entry) {
+                if let Some(mut line) = line_from(entry) {
+                    unquote(&mut line, &gone[0]);
                     let _ = tx.send(Event::line(line, &topic));
                 }
             }
@@ -2367,7 +2423,7 @@ pub(crate) fn viewer_of(who: &Option<Who>) -> Option<Uuid> {
 pub(crate) async fn latest(s: &ChatState, name: &str) -> Result<Vec<Line>, redis::RedisError> {
     let mut r = s.redis.clone();
     let reply: StreamRangeReply = r.xrevrange_count(room_key(name), "+", "-", HISTORY_LINES).await?;
-    let mut lines: Vec<Line> = reply.ids.into_iter().filter_map(line_from).collect();
+    let mut lines = lines_from(&mut r, name, reply.ids).await?;
     lines.reverse();
     with_faces(&s.db, &mut lines).await;
     Ok(lines)
@@ -2433,7 +2489,54 @@ pub(crate) fn split_pictures(raw: Option<String>) -> Vec<String> {
     raw.split(',').map(|part| part.trim().to_string()).filter(|part| !part.is_empty()).collect()
 }
 
-pub(crate) fn line_from(entry: StreamId) -> Option<Line> {
+fn quoted_in(entry: &StreamId) -> Option<String> {
+    match serde_json::from_str(&entry.get::<String>("r")?).ok()? {
+        Reply::Said(quote) => Some(quote.id),
+        Reply::Gone { .. } => None,
+    }
+}
+
+async fn gone_of(redis: &mut impl AsyncCommands, asked: &[(&str, Vec<String>)]) -> Result<Vec<HashSet<String>>, redis::RedisError> {
+    let mut pipe = redis::pipe();
+    for (key, ids) in asked.iter().filter(|(_, ids)| !ids.is_empty()) {
+        pipe.zscore_multiple(key, ids);
+    }
+    if pipe.is_empty() {
+        return Ok(vec![HashSet::new(); asked.len()]);
+    }
+    let mut scores = pipe.query_async::<Vec<Vec<Option<f64>>>>(redis).await?.into_iter();
+    let found = |ids: &Vec<String>| {
+        let scores = if ids.is_empty() { Vec::new() } else { scores.next().unwrap_or_default() };
+        ids.iter().zip(scores).filter(|(_, score)| score.is_some()).map(|(id, _)| id.clone()).collect()
+    };
+    Ok(asked.iter().map(|(_, ids)| ids).map(found).collect())
+}
+
+fn unquote(line: &mut Line, gone: &HashSet<String>) {
+    if let Some(reply) = &mut line.reply {
+        if gone.contains(reply.id()) {
+            *reply = Reply::gone(reply.id());
+        }
+    }
+}
+
+pub(crate) async fn pages_from(redis: &mut Redis, pages: Vec<(&str, Vec<StreamId>)>) -> Result<Vec<Vec<Line>>, redis::RedisError> {
+    let keys: Vec<String> = pages.iter().map(|(room, _)| gone_key(room)).collect();
+    let asked: Vec<(&str, Vec<String>)> = keys.iter().zip(&pages).map(|(key, (_, entries))| (key.as_str(), entries.iter().filter_map(quoted_in).collect())).collect();
+    let gone = gone_of(redis, &asked).await?;
+    let lines = pages.into_iter().zip(gone).map(|((_, entries), gone)| {
+        let mut lines: Vec<Line> = entries.into_iter().filter_map(line_from).collect();
+        lines.iter_mut().for_each(|line| unquote(line, &gone));
+        lines
+    });
+    Ok(lines.collect())
+}
+
+pub(crate) async fn lines_from(redis: &mut Redis, room: &str, entries: Vec<StreamId>) -> Result<Vec<Line>, redis::RedisError> {
+    Ok(pages_from(redis, vec![(room, entries)]).await?.pop().unwrap_or_default())
+}
+
+fn line_from(entry: StreamId) -> Option<Line> {
     let from: String = entry.get("from")?;
     let text: String = entry.get("text")?;
     let verified: String = entry.get("v").unwrap_or_else(|| "0".to_owned());
@@ -2491,6 +2594,10 @@ pub(crate) async fn in_stream(redis: &mut Redis, room: &str, id: &str) -> Result
 
 pub(crate) fn react_key(name: &str) -> String {
     format!("chatr:{name}")
+}
+
+pub(crate) fn gone_key(name: &str) -> String {
+    format!("chatg:{name}")
 }
 
 const KEEP_REACTS: usize = 200;
@@ -2657,17 +2764,21 @@ mod tests {
             embed: None,
             sizes: Sizes::new(),
         };
-        let quote = Reply::of(&line);
+        let reply = Reply::of(&line);
+        let Reply::Said(quote) = &reply else { panic!("words") };
         assert_eq!(quote.text.chars().count(), REPLY_QUOTE_CHARS);
         assert_eq!((quote.id.as_str(), quote.from.as_str(), quote.images, quote.avatar), ("1729000000000-0", "ann", 1, Some(1700000000)));
-        let answer = Line { id: "1729000000001-0".into(), text: "yes".into(), reply: Some(quote.clone()), ..line.clone() };
+        let answer = Line { id: "1729000000001-0".into(), text: "yes".into(), reply: Some(reply.clone()), ..line.clone() };
         let frame: serde_json::Value = serde_json::to_value(&answer).unwrap();
         assert_eq!(frame["reply"]["id"], "1729000000000-0");
         assert_eq!(frame["reply"]["from"], "ann");
         let plain: serde_json::Value = serde_json::to_value(&line).unwrap();
         assert!(plain.get("reply").is_none(), "a line that answers nothing has no reply key");
         let back: Line = serde_json::from_value(frame).unwrap();
-        assert_eq!(back.reply, Some(quote));
+        assert_eq!(back.reply, Some(reply));
+        let gone = serde_json::json!({ "id": "1729000000000-0", "gone": true });
+        assert_eq!(serde_json::from_value::<Reply>(gone.clone()).unwrap(), Reply::gone("1729000000000-0"));
+        assert_eq!(serde_json::to_value(Reply::gone("1729000000000-0")).unwrap(), gone);
         let old: Line = serde_json::from_str(r#"{"id":"1-0","from":"bob","text":"hi","verified":false,"groups":[],"avatar":null,"oauth_verified":false,"at":1}"#).unwrap();
         assert!(old.reply.is_none());
         match serde_json::from_str::<In>(r#"{"type":"say","text":"yes","reply":"1729000000000-0"}"#).unwrap() {
@@ -3005,7 +3116,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(line.audio.as_ref(), Some(&a));
-        assert!(Reply::of(&line).audio, "a quote says it answers a voice message");
+        assert!(matches!(Reply::of(&line), Reply::Said(Quote { audio: true, .. })), "a quote says it answers a voice message");
         let kept: Line = serde_json::from_value(serde_json::json!({
             "id": "1-0", "from": "al", "text": "hi", "verified": true, "groups": [],
             "avatar": null, "oauth_verified": false, "at": 0
@@ -4885,6 +4996,14 @@ mod tests {
             id
         }
 
+        async fn until_saved(&self, id: &str) {
+            let until = tokio::time::Instant::now() + PATIENCE;
+            while self.rows(id).await.is_empty() {
+                assert!(tokio::time::Instant::now() < until, "{id} is not saved");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+
         async fn rows(&self, id: &str) -> Vec<String> {
             self.kept_in("chat_lines l", "l.id", id).await
         }
@@ -4931,6 +5050,129 @@ mod tests {
 
     fn all(id: &str) -> [Vec<String>; 4] {
         std::array::from_fn(|_| vec![id.to_owned()])
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_reply_to_a_deleted_line_keeps_none_of_its_words() {
+        use serde_json::{json, Value};
+
+        const WORDS: &str = "marmalade";
+        let desk = Desk::open("rdl").await;
+        let general = desk.room("general");
+        let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(desk.user).fetch_one(&desk.rig.pool).await.unwrap();
+        let shot = desk.picture().await.to_string();
+        let answer_to = async |id: &str, text: &str| {
+            let said = rt_ask(&desk.rig, &general, &desk.cookie, json!({ "type": "say", "text": text, "reply": id })).await;
+            assert_eq!(said["type"], "ack", "{said}");
+            let id = said["id"].as_str().unwrap().to_owned();
+            desk.until_saved(&id).await;
+            id
+        };
+        let said = rt_ask(&desk.rig, &general, &desk.cookie, json!({ "type": "say", "text": WORDS, "images": [shot] })).await;
+        let doomed = said["id"].as_str().unwrap().to_owned();
+        let stays = desk.say("general", "pumpkin").await;
+        let answer = answer_to(&doomed, "found an answer").await;
+        let second = answer_to(&doomed, "found a second answer").await;
+        let other = answer_to(&stays, "found another").await;
+        let last = desk.say("general", "found the last").await;
+        assert_eq!(desk.ask(reqwest::Method::POST, &format!("channels/general/pins/{answer}"), json!({})).await, 200);
+
+        let get = async |url: String, cookie: Option<&str>| -> String {
+            let ask = reqwest::Client::new().get(url);
+            let ask = if let Some(cookie) = cookie { ask.header("cookie", cookie) } else { ask };
+            ask.send().await.unwrap().text().await.unwrap()
+        };
+        let reads = async || {
+            let (chat, group) = (format!("http://{}/chat/{general}", desk.rig.addr), format!("{}/{}", desk.api, desk.server));
+            let mut all: Vec<(String, String)> = Vec::new();
+            for cookie in [None, Some(desk.cookie.as_str())] {
+                for path in ["before".to_owned(), format!("before?id={last}"), format!("around/{answer}"), "search?q=found".to_owned()] {
+                    all.push((format!("{path} {}", cookie.is_some()), get(format!("{chat}/{path}"), cookie).await));
+                }
+                for path in ["messages".to_owned(), format!("messages?channel=general&before={last}"), "channels/general/pins".to_owned()] {
+                    all.push((format!("{path} {}", cookie.is_some()), get(format!("{group}/{path}"), cookie).await));
+                }
+            }
+            all.push(("a member's messages".into(), get(format!("{group}/members/{name}/messages"), Some(&desk.cookie)).await));
+            let mut ws = socket(&desk.rig, &general, json!({ "type": "hello", "since": stays })).await;
+            let filled = heard_until(&mut ws, "the lines since", |f| f["id"] == last.as_str()).await;
+            all.push(("a socket's since".into(), json!({ "lines": filled }).to_string()));
+            all
+        };
+        let quote_in = |body: &str, id: &str| -> Option<Value> {
+            let body: Value = serde_json::from_str(body).unwrap();
+            let lines = ["lines", "general", "pins"].iter().find_map(|key| body[key].as_array()).unwrap_or_else(|| panic!("{body}"));
+            lines.iter().find(|line| line["id"] == id).map(|line| line["reply"].clone())
+        };
+
+        let before = reads().await;
+        for (read, body) in &before {
+            assert_eq!(quote_in(body, &answer).unwrap()["text"], WORDS, "{read}");
+            assert_eq!(quote_in(body, &answer).unwrap()["images"], 1, "{read}");
+        }
+        let mut open = rt_open(&desk.rig, &general, &desk.cookie).await;
+        heard_until(&mut open, "the topic", |f| f["type"] == "subbed").await;
+        assert_eq!(desk.ask(reqwest::Method::DELETE, &format!("channels/general/messages/{doomed}"), json!({})).await, 204);
+        heard_until(&mut open, "the delete", |f| f["type"] == "delete" && f["id"] == doomed.as_str()).await;
+
+        let gone = json!({ "id": doomed, "gone": true });
+        let clean = async |stage: &str| {
+            for ((read, body), (_, was)) in reads().await.iter().zip(&before) {
+                assert_eq!(quote_in(body, &answer), Some(gone.clone()), "{stage}: {read}");
+                assert!(!body.contains(WORDS), "{stage}: {read}: {body}");
+                assert_eq!(quote_in(body, &second), quote_in(was, &second).map(|_| gone.clone()), "{stage}: {read}: every reply to it");
+                assert_eq!(quote_in(body, &other), quote_in(was, &other), "{stage}: {read}: a quote of a line that is there");
+            }
+        };
+        clean("while redis has the lines").await;
+
+        assert_eq!(rt_ask(&desk.rig, &general, &desk.cookie, json!({ "type": "say", "text": "too late", "reply": doomed })).await["error"], NO_SUCH_LINE);
+        let late = json!({ "id": doomed, "from": name, "text": WORDS, "verified": true, "images": 1 }).to_string();
+        let crossed = say_in(&desk.rig.redis, &general, &[("from", "someone"), ("text", "crossed it"), ("v", "0"), ("r", &late)]).await;
+        let frames = heard_until(&mut open, "the reply that crossed the delete", |f| f["id"] == crossed.as_str()).await;
+        assert_eq!(frames.last().unwrap()["reply"], gone);
+        let rooms = rooms_of(&desk.rig.pool, &desk.server).await;
+        crate::saved_lines::copy_rooms(&desk.rig.pool, &desk.rig.redis, &rooms, &mut Default::default()).await.ok().unwrap();
+        let (state, _stop) = state_on(desk.rig.pool.clone()).await;
+        let slow = "9999999999000-0";
+        remember(&state, (&general, desk.uid("general").await), slow, &account_who(&name, desk.user), "saved late", &[], (None, None), serde_json::from_str(&late).unwrap(), Vec::new());
+        desk.until_saved(slow).await;
+
+        let _: () = desk.rig.redis.clone().del(&[room_key(&general), gone_key(&general)]).await.unwrap();
+        let kept: Vec<(String, Option<Value>)> = sqlx::query_as("SELECT id, reply FROM chat_lines WHERE channel = $1 AND reply IS NOT NULL ORDER BY at").bind(desk.key("general").await).fetch_all(&desk.rig.pool).await.unwrap();
+        let quotes: Vec<(&str, &Value)> = kept.iter().map(|(id, reply)| (id.as_str(), reply.as_ref().unwrap())).collect();
+        assert_eq!(quotes.iter().filter(|(_, reply)| **reply == gone).map(|(id, _)| *id).collect::<Vec<_>>(), [answer.as_str(), &second, &crossed, slow]);
+        assert_eq!(quotes.iter().find(|(id, _)| *id == other).unwrap().1["text"], "pumpkin");
+        let page = get(format!("http://{}/chat/{general}/before", desk.rig.addr), None).await;
+        assert_eq!((quote_in(&page, &answer), page.contains(WORDS)), (Some(gone.clone()), false), "from the database alone");
+        desk.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_quote_stays_deleted_through_a_rename_and_no_longer_than_its_lines() {
+        let desk = Desk::with("rdr", false).await;
+        assert_eq!(desk.add("plans", "text").await, 201);
+        let first = desk.line_there("plans", "marmalade", false).await;
+        let quote = serde_json::json!({ "id": first, "from": "someone", "text": "marmalade", "verified": true, "images": 0 }).to_string();
+        let answer = say_in(&desk.rig.redis, &desk.room("plans"), &[("from", "someone"), ("text", "yes"), ("v", "0"), ("r", &quote)]).await;
+        let mut r = desk.rig.redis.clone();
+        remove_line(held_by_name(&desk.rig.pool, &desk.room("plans")).await, &mut r, &first).await.unwrap();
+        let shown = async |channel: &str| latest_of(&desk.rig, &format!("/chat/{}/before", desk.room(channel)), None).await.2["lines"][0]["reply"].clone();
+        let gone = serde_json::json!({ "id": first, "gone": true });
+        assert_eq!(shown("plans").await, gone);
+        assert_eq!(desk.rename("plans", "ideas").await, 200);
+        assert_eq!(shown("ideas").await, gone);
+
+        let ideas = desk.room("ideas");
+        let _: i64 = r.xdel(room_key(&ideas), &[&answer]).await.unwrap();
+        let _: f64 = r.zincr(gone_key(&ideas), &first, -1000.0 * 2.0 * DELETED_SECS as f64).await.unwrap();
+        let next = desk.line_there("ideas", "next", false).await;
+        remove_line(held_by_name(&desk.rig.pool, &ideas).await, &mut r, &next).await.unwrap();
+        let known: Vec<String> = r.zrange(gone_key(&ideas), 0, -1).await.unwrap();
+        assert_eq!(known, [next], "no line that is left can quote the first one");
+        desk.close().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

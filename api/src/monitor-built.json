@@ -1358,7 +1358,8 @@
       "how": [
         "The quote shows the first 120 characters.",
         "Click the quote to jump to the message it answers.",
-        "The x on the reply bar (cancel reply) drops it."
+        "The x on the reply bar (cancel reply) drops it.",
+        "If that message is deleted, the quote says \"deleted message\"."
       ],
       "also": [
         "quote",

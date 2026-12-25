@@ -14,7 +14,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::auth::{Account, Me};
-use crate::chat::{clean_text, line_from, room_key, with_faces, Line};
+use crate::chat::{clean_text, pages_from, room_key, with_faces, Line};
 use crate::notify;
 use crate::presence;
 use crate::send_once::{self, Saved};
@@ -1919,14 +1919,16 @@ async fn messages(State(s): State<AppState>, Path(group): Path<String>, Query(q)
     for channel in &channels {
         pipe.cmd("XREVRANGE").arg(room_key(&format!("{server}/{channel}"))).arg(&top).arg("-").arg("COUNT").arg(limit);
     }
-    let replies: Vec<StreamRangeReply> = pipe.query_async(&mut s.redis.clone()).await?;
-    let mut pages: Vec<(String, Vec<Line>)> = channels
-        .iter()
-        .zip(replies)
-        .map(|(channel, reply)| {
-            let mut lines: Vec<Line> = reply.ids.into_iter().filter_map(line_from).collect();
+    let mut r = s.redis.clone();
+    let replies: Vec<StreamRangeReply> = pipe.query_async(&mut r).await?;
+    let rooms: Vec<String> = channels.iter().map(|channel| format!("{server}/{channel}")).collect();
+    let found = pages_from(&mut r, rooms.iter().map(String::as_str).zip(replies.into_iter().map(|reply| reply.ids)).collect()).await?;
+    let mut pages: Vec<(String, Vec<Line>)> = rooms
+        .into_iter()
+        .zip(found)
+        .map(|(room, mut lines)| {
             lines.reverse();
-            (format!("{server}/{channel}"), lines)
+            (room, lines)
         })
         .collect();
     if crate::history::enabled() {

@@ -19,7 +19,7 @@ import { createPortal } from 'react-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { accountAtom, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { CHAT_TIER, type ChatLine, type ChatRoom, chars, chatShown, MAX_CHAT_CHARS, MAX_CHAT_IMAGES, serverChat } from '@/infra/atoms/chat-atoms';
+import { CHAT_TIER, type ChatLine, type ChatReply, type ChatRoom, chars, chatShown, lineKey, MAX_CHAT_CHARS, MAX_CHAT_IMAGES, serverChat } from '@/infra/atoms/chat-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { roleColorsAtom, roomNameAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
@@ -41,7 +41,7 @@ import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
 import { ChatMediaRow } from '@/shared-components/ChatMediaRow';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { MediaView } from '@/shared-components/MediaView';
-import { ChatLineShape, LineActions, type LineMenuItem, placeOf, quoteWords, ReplyQuote } from '@/shared-components/ChatLine';
+import { ChatLineShape, DeletedMessage, LineActions, type LineMenuItem, placeOf, quoteWords, ReplyQuote } from '@/shared-components/ChatLine';
 import { ReactionChips } from '@/shared-components/Reactions';
 import { SearchHit, SearchResults } from '@/shared-components/ChatSearch';
 import { ChatLatestButton, ChatPausedBar, isEndKey, FOLLOW_PX, smoothOnPhone, smoothResume, useSettledPause } from '@/shared-components/ChatPausedBar';
@@ -377,6 +377,13 @@ interface ChatRowProps {
   firstInList?: boolean;
 }
 
+function LineQuote({ room, shape, channel, reply, color, onJump }: { room: ChatRoom; shape: ChatStyle; channel?: string; reply: ChatReply; color?: string; onJump?: () => void }) {
+  const shown = useAtomValue(room.channelAtom);
+  const gone = useAtomValue(room.deletedAtom).has(lineKey(channel ?? shown, reply.id)) || reply.gone;
+  const quote = { from: reply.from ?? '', text: reply.text ?? '', avatar: reply.avatar ?? null, images: reply.images ?? 0, video: reply.video, audio: reply.audio, gone };
+  return <ReplyQuote shape={shape} quote={quote} color={color} onJump={onJump} />;
+}
+
 const ChatRow = memo(function ChatRow({
   line,
   room,
@@ -504,19 +511,7 @@ const ChatRow = memo(function ChatRow({
       }
       quote={
         line.reply && (
-          <ReplyQuote
-            shape={shape}
-            quote={{
-              from: line.reply.from,
-              text: line.reply.text,
-              avatar: line.reply.avatar ?? null,
-              images: line.reply.images ?? 0,
-              video: line.reply.video,
-              audio: line.reply.audio
-            }}
-            color={replyColor}
-            onJump={jumps ? () => void room.jumpToReply(line.reply!.id) : undefined}
-          />
+          <LineQuote room={room} shape={shape} channel={line.channel} reply={line.reply} color={replyColor} onJump={jumps ? () => void room.jumpToReply(line.reply!.id) : undefined} />
         )
       }
       flash={flashed}
@@ -593,7 +588,7 @@ function rowNode(lines: readonly ChatLine[], i: number, ctx: RowCtx): ReactNode 
       bucket={place.bucket}
       last={!next || placeOf(next.at, line.at, samePrev(lines, i + 1)).first}
       flashed={ctx.flash === line.id}
-      replyColor={line.reply?.verified ? ctx.roleColor(line.reply.from) : undefined}
+      replyColor={line.reply?.verified && line.reply.from ? ctx.roleColor(line.reply.from) : undefined}
       replies={ctx.replies}
       reacts={ctx.reacts}
       jumps={ctx.jumps}
@@ -1302,6 +1297,7 @@ export function ChatPanel({
   const replyTo = useAtomValue(room.replyAtom);
   const replied = replyTo?.sealed ? (lines.find((l) => l.id === replyTo.id) ?? replyTo) : replyTo;
   const replyColor = useRoleColors(room)(replyTo?.verified ? replyTo.from : '');
+  const deleted = useAtomValue(room.deletedAtom);
   const notice = useAtomValue(room.noticeAtom);
   const sealHold = useAtomValue(room.sealHoldAtom);
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
@@ -1549,10 +1545,16 @@ export function ChatPanel({
           >
             <span className="min-w-0 flex-1 truncate text-textSecondary">
               replying to{' '}
-              <span className={cn('font-semibold', !replyColor && 'text-textPrimary')} style={replyColor ? { color: replyColor } : undefined}>
-                {replyTo.from}
-              </span>
-              <span className="sr-only">: {quoteWords({ text: replied.text, images: replied.images.length, video: !!replied.video, audio: !!replied.audio })}</span>
+              {deleted.has(lineKey(channel, replyTo.id)) ? (
+                <DeletedMessage />
+              ) : (
+                <>
+                  <span className={cn('font-semibold', !replyColor && 'text-textPrimary')} style={replyColor ? { color: replyColor } : undefined}>
+                    {replyTo.from}
+                  </span>
+                  <span className="sr-only">: {quoteWords({ text: replied.text, images: replied.images.length, video: !!replied.video, audio: !!replied.audio })}</span>
+                </>
+              )}
             </span>
             <Tooltip content="cancel reply">
               <button
