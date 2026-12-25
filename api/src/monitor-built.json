@@ -2546,7 +2546,8 @@
       "how": [
         "Up to 20 text and 4 voice channels.",
         "You can add, rename, reorder by dragging and delete them. The last voice channel stays.",
-        "Owners and roles with the channels power can do it."
+        "Owners and roles with the channels power can do it.",
+        "Renaming or deleting one is quick, however many messages it has. A renamed one keeps them."
       ],
       "also": [
         "rooms",

@@ -5,6 +5,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::chat::Line;
+use crate::set_aside::{key_sql, named_sql};
 
 pub(crate) const EMOJIS: [&str; 32] = [
     "👍", "❤️", "😂", "😮", "😢", "🔥", "🎉", "👏",
@@ -79,15 +80,15 @@ pub(crate) async fn lock_line(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, li
     Ok(())
 }
 
-pub(crate) async fn lock_lines(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, room: &str, ids: &[String]) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2 || ' ' || id)) FROM unnest($3::text[]) AS id").bind(LOCK_CLASS).bind(room).bind(ids).execute(&mut **tx).await?;
+pub(crate) async fn lock_lines(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, key: &str, ids: &[String]) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2 || ' ' || id)) FROM unnest($3::text[]) AS id").bind(LOCK_CLASS).bind(key).bind(ids).execute(&mut **tx).await?;
     Ok(())
 }
 
-pub(crate) async fn set_line_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, room: &str, line: &str, user: Uuid, emoji: &str, on: bool) -> Result<Set, sqlx::Error> {
+pub(crate) async fn set_line_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, key: &str, line: &str, user: Uuid, emoji: &str, on: bool) -> Result<Set, sqlx::Error> {
     if !on {
         let gone = sqlx::query("DELETE FROM chat_reactions WHERE channel = $1 AND line_id = $2 AND emoji = $3 AND user_id = $4")
-            .bind(room)
+            .bind(key)
             .bind(line)
             .bind(emoji)
             .bind(user)
@@ -95,7 +96,7 @@ pub(crate) async fn set_line_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, 
             .await?;
         return Ok(if gone.rows_affected() > 0 { Set::Changed } else { Set::Same });
     }
-    lock_line(tx, &format!("{room} {line}")).await?;
+    lock_line(tx, &format!("{key} {line}")).await?;
     let added = sqlx::query(
         "INSERT INTO chat_reactions (channel, line_id, emoji, user_id)
          SELECT $1, $2, $3, $4
@@ -103,7 +104,7 @@ pub(crate) async fn set_line_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, 
              OR (SELECT count(DISTINCT emoji) FROM chat_reactions WHERE channel = $1 AND line_id = $2) < $5
          ON CONFLICT DO NOTHING",
     )
-    .bind(room)
+    .bind(key)
     .bind(line)
     .bind(emoji)
     .bind(user)
@@ -114,7 +115,7 @@ pub(crate) async fn set_line_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, 
         return Ok(Set::Changed);
     }
     let mine: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chat_reactions WHERE channel = $1 AND line_id = $2 AND emoji = $3 AND user_id = $4)")
-        .bind(room)
+        .bind(key)
         .bind(line)
         .bind(emoji)
         .bind(user)
@@ -180,14 +181,18 @@ pub(crate) async fn with_reactions<'a>(db: &PgPool, viewer: Option<Uuid>, lines:
     let ids: Vec<String> = lines.iter().map(|(_, line)| line.id.clone()).collect();
     let rows: Vec<ReactionRow> = match tokio::time::timeout(
         Duration::from_secs(2),
-        sqlx::query_as(
-            "SELECT r.channel, r.line_id, r.emoji, count(*), ((array_agg(u.name ORDER BY r.at, u.name))[1:$3])::text[],
+        sqlx::query_as(concat!(
+            "SELECT a.room, a.id, r.emoji, count(*), ((array_agg(u.name ORDER BY r.at, u.name))[1:$3])::text[],
                     COALESCE(bool_or(r.user_id = $4), false)
-             FROM chat_reactions r JOIN users u ON u.id = r.user_id
-             WHERE (r.channel, r.line_id) IN (SELECT * FROM unnest($1::text[], $2::text[]))
-             GROUP BY r.channel, r.line_id, r.emoji
-             ORDER BY min(r.at), r.emoji",
-        )
+             FROM (SELECT DISTINCT * FROM unnest($1::text[], $2::text[])) a(room, id)
+             JOIN channels c ON ",
+            named_sql!("c", "a.room"),
+            " JOIN chat_reactions r ON r.channel = ",
+            key_sql!("c"),
+            " AND r.line_id = a.id JOIN users u ON u.id = r.user_id
+             GROUP BY a.room, a.id, r.emoji
+             ORDER BY min(r.at), r.emoji"
+        ))
         .bind(&rooms)
         .bind(&ids)
         .bind(NAMES_SHOWN)
@@ -263,7 +268,8 @@ mod tests {
 
         let pool = test_db().await;
         let run = std::process::id();
-        let room = format!("react-{run}");
+        let room = format!("react-{run}/talk");
+        crate::set_aside::tests::open_room(&pool, &room).await;
         let alice_name = format!("alice9-{run}");
         let bob_name = format!("bob9-{run}");
         let alice = row(&pool, &alice_name, Some("alice-hash")).await;

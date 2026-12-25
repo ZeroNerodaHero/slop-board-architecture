@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::chat::{line_from, room_key, with_faces, ChatState, Line, Reply, HISTORY_LINES, KEEP_LINES, ROOM_TTL_SECS};
 use crate::groups::Badge;
 use crate::reactions::with_reactions;
+use crate::set_aside::{key_sql, named_sql};
 use crate::{valid_name, ApiError};
 
 use axum::http::StatusCode;
@@ -30,7 +31,7 @@ pub(crate) const VIDEO_LINK: &str = r"(^|[^[:alnum:]])(https?://|www\.)[^[:space
 
 const LINE_COLUMNS: &str = concat!(
     "l.id, l.at, l.speaker, l.user_id, l.\"text\", l.verified, l.badges, l.image,
-     (EXTRACT(EPOCH FROM u.avatar_at))::bigint, l.channel, (",
+     (EXTRACT(EPOCH FROM u.avatar_at))::bigint, l.room, (",
     crate::oauth::linked_sql!("u"),
     "), l.reply, l.video, l.mentions, l.audio, CASE WHEN u.id IS NOT NULL THEN ",
     crate::about_blocks::has_page_sql!("u"),
@@ -41,9 +42,23 @@ const LINE_SPEAKER: &str = "LEFT JOIN users u ON l.verified AND u.id = l.user_id
 
 fn lines_sql(wanted: &str, order: &str, limit: &str) -> String {
     format!(
-        "SELECT {LINE_COLUMNS} FROM (SELECT * FROM chat_lines l WHERE {wanted} ORDER BY {order} LIMIT {limit}) l
+        "SELECT {LINE_COLUMNS} FROM (SELECT l.* FROM {ROOMS}
+           CROSS JOIN LATERAL (SELECT l.*, k.room FROM chat_lines l WHERE l.channel = k.key{wanted} ORDER BY l.at DESC, l.seq DESC LIMIT {limit}) l
+           ORDER BY {order} LIMIT {limit}) l
          {LINE_SPEAKER} ORDER BY {order}"
     )
+}
+
+const ROOMS: &str = concat!(
+    "(SELECT r.room, ",
+    key_sql!("c"),
+    " AS key FROM unnest($1::text[]) r(room) JOIN channels c ON ",
+    named_sql!("c", "r.room"),
+    ") k"
+);
+
+fn one_line_sql() -> String {
+    format!("SELECT {LINE_COLUMNS} FROM (SELECT l.*, k.room FROM {ROOMS} JOIN chat_lines l ON l.channel = k.key AND l.id = $2) l {LINE_SPEAKER}")
 }
 
 pub(crate) fn routes() -> Router<ChatState> {
@@ -162,7 +177,7 @@ fn flag_on(raw: Option<&str>) -> bool {
 
 pub(crate) async fn store(
     db: impl sqlx::PgExecutor<'_>,
-    room: &str,
+    key: &str,
     id: &str,
     (speaker, user_id): (&str, Option<Uuid>),
     text: &str,
@@ -174,7 +189,7 @@ pub(crate) async fn store(
     mentions: &[String],
 ) -> Result<(), sqlx::Error> {
     let Some((at, seq)) = at_seq(id) else {
-        log::warn!("{room}: history id {id} is not a redis stream id");
+        log::warn!("{key}: history id {id} is not a redis stream id");
         return Ok(());
     };
     let user_id = user_id.filter(|_| verified);
@@ -185,7 +200,7 @@ pub(crate) async fn store(
          VALUES ($1, $2, $3, $4, $5, (SELECT u.id FROM users u WHERE u.id = $6), $7, $8, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (channel, id) DO NOTHING",
     )
-    .bind(room)
+    .bind(key)
     .bind(id)
     .bind(at)
     .bind(seq)
@@ -394,11 +409,7 @@ fn search_sql(search: &Search, account: Option<Uuid>) -> (String, Vec<Bind>) {
         clauses.push(format!("l.at >= {at}"));
     }
     let limit = binds.len() + 2;
-    let mut wanted = String::from("l.channel = ANY($1)");
-    for clause in &clauses {
-        wanted.push_str(" AND ");
-        wanted.push_str(clause);
-    }
+    let wanted: String = clauses.iter().map(|clause| format!(" AND {clause}")).collect();
     (lines_sql(&wanted, "l.at DESC, l.seq DESC", &format!("${limit}")), binds)
 }
 
@@ -413,8 +424,7 @@ async fn window(s: &ChatState, room: &str, id: &str, viewer: Option<Uuid>) -> Re
         Some(line) => line,
         None if !s.persist => return Err(not_searched()),
         None => {
-            let sql = format!("SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER} WHERE l.channel = $1 AND l.id = $2");
-            let row: Option<LineRow> = sqlx::query_as(&sql).bind(room).bind(&id).fetch_optional(&s.db).await?;
+            let row: Option<LineRow> = sqlx::query_as(&one_line_sql()).bind([room].as_slice()).bind(&id).fetch_optional(&s.db).await?;
             line_of(row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such line"))?)
         }
     };
@@ -467,9 +477,11 @@ pub(crate) async fn fill_pages(db: &PgPool, pages: &mut [(String, Vec<Line>)], b
     }
     let sql = format!(
         "SELECT {LINE_COLUMNS} FROM unnest($1::text[], $2::timestamptz[], $3::bigint[], $4::bigint[]) AS asked(room, at, seq, most)
-         CROSS JOIN LATERAL (SELECT * FROM chat_lines c WHERE c.channel = asked.room AND (c.at, c.seq) < (asked.at, asked.seq)
+         JOIN channels k ON {} CROSS JOIN LATERAL (SELECT c.*, asked.room FROM chat_lines c WHERE c.channel = {} AND (c.at, c.seq) < (asked.at, asked.seq)
                              ORDER BY c.at DESC, c.seq DESC LIMIT asked.most) l
-         {LINE_SPEAKER} ORDER BY l.at, l.seq"
+         {LINE_SPEAKER} ORDER BY l.at, l.seq",
+        named_sql!("k", "asked.room"),
+        key_sql!("k")
     );
     let rows: Vec<LineRow> = sqlx::query_as(&sql).bind(&asked.0).bind(&asked.1).bind(&asked.2).bind(&asked.3).fetch_all(db).await?;
     let mut saved: HashMap<String, Vec<Line>> = HashMap::new();
@@ -523,16 +535,15 @@ pub(crate) async fn line_at(db: impl sqlx::PgExecutor<'_>, redis: &mut crate::ti
     if let Some(line) = hit.ids.into_iter().find_map(line_from) {
         return Ok(Some(line));
     }
-    let sql = format!("SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER} WHERE l.channel = $1 AND l.id = $2");
-    let row: Option<LineRow> = sqlx::query_as(&sql).bind(room).bind(&id).fetch_optional(db).await?;
+    let row: Option<LineRow> = sqlx::query_as(&one_line_sql()).bind([room].as_slice()).bind(&id).fetch_optional(db).await?;
     Ok(row.map(line_of))
 }
 
 pub(crate) async fn by_account(db: &PgPool, rooms: &[String], user: Uuid, before: Option<(i64, i64, &str)>, limit: i64) -> Result<Vec<(String, Line)>, sqlx::Error> {
     let sql = lines_sql(
-        "l.channel = ANY($1) AND l.user_id = $2 AND l.verified
-           AND (NOT $3 OR ((EXTRACT(EPOCH FROM l.at) * 1000)::bigint, l.seq, l.channel) < ($4, $5, $6))",
-        "l.at DESC, l.seq DESC, l.channel DESC",
+        " AND l.user_id = $2 AND l.verified
+           AND (NOT $3 OR ((EXTRACT(EPOCH FROM l.at) * 1000)::bigint, l.seq, k.room) < ($4, $5, $6))",
+        "l.at DESC, l.seq DESC, l.room DESC",
         "$7",
     );
     let rows: Vec<LineRow> = sqlx::query_as(&sql)
@@ -549,8 +560,12 @@ pub(crate) async fn by_account(db: &PgPool, rooms: &[String], user: Uuid, before
 }
 
 async fn pg_newer(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64) -> Result<Vec<Line>, sqlx::Error> {
-    let sql = lines_sql("l.channel = $1 AND (l.at, l.seq) > ($2, $3)", "l.at, l.seq", "$4");
-    let rows: Vec<LineRow> = sqlx::query_as(&sql).bind(room).bind(at).bind(seq).bind(WINDOW as i64).fetch_all(db).await?;
+    let sql = format!(
+        "SELECT {LINE_COLUMNS} FROM {ROOMS} CROSS JOIN LATERAL (SELECT c.*, k.room FROM chat_lines c WHERE c.channel = k.key AND (c.at, c.seq) > ($2, $3)
+                                                                ORDER BY c.at, c.seq LIMIT $4) l
+         {LINE_SPEAKER} ORDER BY l.at, l.seq"
+    );
+    let rows: Vec<LineRow> = sqlx::query_as(&sql).bind([room].as_slice()).bind(at).bind(seq).bind(WINDOW as i64).fetch_all(db).await?;
     Ok(rows.into_iter().map(line_of).collect())
 }
 
@@ -756,7 +771,8 @@ mod tests {
         let id = Uuid::nil();
         let s = parse_search("from:bob has:video hello before:2026-10-30").unwrap();
         let (sql, binds) = search_sql(&s, Some(id));
-        assert!(sql.starts_with(&format!("SELECT {LINE_COLUMNS} FROM (SELECT * FROM chat_lines l WHERE l.channel = ANY($1)")), "the rooms are one array, a server's channels");
+        assert!(sql.starts_with(&format!("SELECT {LINE_COLUMNS} FROM (SELECT l.* FROM {ROOMS}")), "the rooms are one array, a server's channels");
+        assert!(sql.contains("WHERE l.channel = k.key AND l.search"), "each channel's own newest lines");
         assert!(sql.contains("l.search @@ websearch_to_tsquery('simple', $2)"));
         assert!(sql.contains("(lower(l.speaker) = $3 OR l.user_id = $4)"));
         assert!(sql.contains("(l.video IS NOT NULL OR (l.has_link AND l.\"text\" ~* $5))"), "an uploaded video, or a link to one");
@@ -841,7 +857,8 @@ mod tests {
 
         let pool = test_db().await;
         let run = std::process::id();
-        let room = format!("room6-{run}");
+        let room = format!("room6-{run}/talk");
+        crate::set_aside::tests::open_room(&pool, &room).await;
         let alice_name = format!("alice6-{run}");
         let alice = row(&pool, &alice_name, Some("alice-hash")).await;
         sqlx::query("UPDATE users SET avatar_at = to_timestamp(1690000000) WHERE id = $1").bind(alice).execute(&pool).await.unwrap();
@@ -886,6 +903,9 @@ mod tests {
         let run = std::process::id();
         let g = format!("modlog{run}");
         let (general, clips, hidden) = (format!("{g}/general"), format!("{g}/clips"), format!("{g}/hidden"));
+        for room in [&general, &clips, &hidden] {
+            crate::set_aside::tests::open_room(&pool, room).await;
+        }
         let al_name = format!("al{run}");
         let al = row(&pool, &al_name, Some("h")).await;
         let bo = row(&pool, &format!("bo{run}"), Some("h")).await;
@@ -910,6 +930,42 @@ mod tests {
         assert_eq!(rest.iter().map(|(_, l)| l.text.as_str()).collect::<Vec<_>>(), vec!["two", "one"]);
         let last = by_account(&pool, &rooms, al, Some((1729000000001, 0, general.as_str())), 50).await.unwrap();
         assert!(last.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_search_reads_no_whole_channel() {
+        use crate::auth::tests::test_db;
+
+        let pool = test_db().await;
+        let room = format!("room8-{}/talk", std::process::id());
+        crate::set_aside::tests::open_room(&pool, &room).await;
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("INSERT INTO chat_lines (channel, id, at, seq, speaker, text, verified) SELECT $1, n || '-0', to_timestamp(n), 0, 'someone' || n % 200, 'words', false FROM generate_series(1, 20000) n")
+            .bind(&room)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("ANALYZE chat_lines").execute(&mut *tx).await.unwrap();
+        for (q, account, index) in [
+            ("from:nobody", None, "chat_lines_speaker_idx"),
+            ("from:someone7", None, "chat_lines_speaker_idx"),
+            ("from:nobody", Some(Uuid::nil()), "chat_lines_speaker_idx"),
+            ("before:2026-10-30", None, "chat_lines_channel_idx"),
+        ] {
+            let (sql, binds) = search_sql(&parse_search(q).unwrap(), account);
+            let mut query = sqlx::query_scalar::<_, String>(Box::leak(format!("EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) {sql}").into_boxed_str())).bind(vec![room.clone()]);
+            for bind in binds {
+                query = match bind {
+                    Bind::Text(text) => query.bind(text),
+                    Bind::Id(id) => query.bind(id),
+                    Bind::At(at) => query.bind(at),
+                };
+            }
+            let plan = query.bind(SEARCH_LIMIT).fetch_all(&mut *tx).await.unwrap().join("\n");
+            assert!(plan.contains(index) && !plan.contains("Seq Scan on chat_lines"), "{q}: {plan}");
+            assert!(!plan.contains("rows=20000"), "{q} reads the whole channel: {plan}");
+        }
     }
 
     async fn found(pool: &PgPool, room: &str, q: &str) -> Vec<String> {
@@ -938,7 +994,8 @@ mod tests {
 
         let pool = test_db().await;
         let run = std::process::id();
-        let room = format!("room7-{run}");
+        let room = format!("room7-{run}/talk");
+        crate::set_aside::tests::open_room(&pool, &room).await;
         let ann_name = format!("ann7-{run}");
         let ann = row(&pool, &ann_name, Some("ann-hash")).await;
         let oct29 = 1_793_232_000_000u64;

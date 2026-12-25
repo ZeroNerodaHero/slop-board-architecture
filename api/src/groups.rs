@@ -18,7 +18,7 @@ use crate::chat::{clean_text, line_from, room_key, with_faces, Line};
 use crate::notify;
 use crate::presence;
 use crate::send_once::{self, Saved};
-use crate::set_aside::{aside, free_name, move_rows, move_stream, move_stream_back};
+use crate::set_aside::{free_streams, move_stream, move_stream_back, RENAME_KEEPS_KEY};
 use crate::timings::Redis;
 use crate::{valid_name, ApiError, ApiResult, AppState};
 
@@ -753,12 +753,12 @@ pub(crate) async fn make_group(
                 ON CONFLICT (name) DO NOTHING RETURNING name
              ),
              c AS (
-                INSERT INTO channels (server, name, about, created_by_id, home)
-                SELECT name, $11, '', $6, true FROM g RETURNING server
+                INSERT INTO channels (server, name, about, created_by_id, home, uid, lines_key)
+                SELECT g.name, $11::text, '', $6, true, u.id, g.name || '/' || $11::text || '~' || u.id FROM g, gen_random_uuid() u(id) RETURNING server
              ),
              v AS (
-                INSERT INTO channels (server, name, about, created_by_id, position, kind)
-                SELECT name, $10, '', $6, 1, 'voice' FROM g
+                INSERT INTO channels (server, name, about, created_by_id, position, kind, uid, lines_key)
+                SELECT g.name, $10::text, '', $6, 1, 'voice', u.id, g.name || '/' || $10::text || '~' || u.id FROM g, gen_random_uuid() u(id)
              )
              INSERT INTO memberships (name, group_name, user_id, owner)
              SELECT $5, g.name, $6, true FROM g JOIN c ON c.server = g.name RETURNING group_name",
@@ -778,7 +778,7 @@ pub(crate) async fn make_group(
         .await?;
         if made.is_some() {
             for channel in [GENERAL, VOICE_CHANNEL] {
-                free_name(&mut tx, redis, &format!("{slug}/{channel}")).await?;
+                free_streams(redis, &format!("{slug}/{channel}")).await?;
             }
             tx.commit().await?;
             return Ok((slug, tag));
@@ -1494,8 +1494,9 @@ async fn add_channel(db: &PgPool, redis: &Redis, server: &str, channel: &str, ab
         return Err(ApiError::new(StatusCode::FORBIDDEN, full));
     }
     let added: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO channels (server, name, about, created_by_id, position, kind)
-         SELECT $1, $2, $3, $4, COALESCE(max(position), -1) + 1, $5 FROM channels WHERE server = $1
+        "INSERT INTO channels (server, name, about, created_by_id, position, kind, uid, lines_key)
+         SELECT $1, $2, $3, $4, (SELECT COALESCE(max(position), -1) + 1 FROM channels WHERE server = $1), $5, u.id, $1::text || '/' || $2::text || '~' || u.id
+         FROM gen_random_uuid() u(id)
          ON CONFLICT DO NOTHING RETURNING uid",
     )
     .bind(server)
@@ -1510,7 +1511,7 @@ async fn add_channel(db: &PgPool, redis: &Redis, server: &str, channel: &str, ab
     };
     let room = format!("{server}/{channel}");
     let gone = notify::drop_rooms(&mut tx, std::slice::from_ref(&room)).await?;
-    free_name(&mut tx, redis, &room).await?;
+    free_streams(redis, &room).await?;
     tx.commit().await?;
     notify::tell_gone(redis, &gone).await;
     Ok(uid)
@@ -1683,7 +1684,7 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
         hold_channels(&mut tx, &server, &[&channel, &name]).await?;
     }
     let done: Result<Option<String>, sqlx::Error> =
-        sqlx::query_scalar("UPDATE channels SET name = $3, about = COALESCE($4, about) WHERE server = $1 AND name = $2 AND uid = $5 RETURNING about")
+        sqlx::query_scalar(&format!("UPDATE channels SET name = $3, about = COALESCE($4, about){} WHERE server = $1 AND name = $2 AND uid = $5 RETURNING about", if renaming { format!(", {RENAME_KEEPS_KEY}") } else { String::new() }))
             .bind(&server)
             .bind(&channel)
             .bind(&name)
@@ -1700,8 +1701,7 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
     let mut gone = notify::Gone::new();
     if renaming {
         gone = notify::rename_room(&mut tx, &old_room, &new_room).await?;
-        free_name(&mut tx, &s.redis, &new_room).await?;
-        move_rows(&mut tx, &old_room, &new_room).await?;
+        free_streams(&s.redis, &new_room).await?;
     }
     let voice = renaming && kind == CHANNEL_KINDS[1];
     if voice {
@@ -1788,7 +1788,6 @@ async fn delete_channel_and_tell(s: AppState, server: String, channel: String, (
         return Err(ApiError::new(StatusCode::FORBIDDEN, "the last voice channel stays"));
     };
     let room = format!("{server}/{channel}");
-    move_rows(&mut tx, &room, &aside(&room, uid)).await?;
     let gone = notify::drop_rooms(&mut tx, std::slice::from_ref(&room)).await?;
     tx.commit().await?;
     notify::tell_gone(&s.redis, &gone).await;
@@ -3580,7 +3579,7 @@ mod tests {
         }
         let (slug, _) = make_group(&pool, maker, &title, &title, "T", "#ffffff", "", true, 5).await.expect("made");
         let count = |sql: &'static str| sqlx::query_scalar::<_, i64>(sql).bind(&slug).fetch_one(&pool);
-        let open = count("SELECT count(*) FROM chat_lines WHERE channel IN ($1 || '/general', $1 || '/voice')").await.unwrap();
+        let open = count(concat!("SELECT count(*) FROM channels c JOIN chat_lines l ON l.channel = ", crate::set_aside::key_sql!("c"), " WHERE c.server = $1")).await.unwrap();
         let kept = count("SELECT count(*) FROM chat_lines WHERE starts_with(channel, $1 || '/')").await.unwrap();
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(maker).execute(&pool).await.unwrap();

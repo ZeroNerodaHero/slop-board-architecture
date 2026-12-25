@@ -585,7 +585,8 @@ mod tests {
         assert_eq!(resolve(&pool, &text).await, vec![n("a")]);
         assert_eq!(resolve(&pool, "no at sign here").await, Vec::<String>::new());
 
-        let room = n("room");
+        let room = format!("{}/talk", n("room"));
+        crate::set_aside::tests::open_room(&pool, &room).await;
         let mentions = resolve(&pool, &format!("hey @{} and @{}", n("a"), n("u"))).await;
         crate::history::store(&pool, &room, "1729000000000-0", (&n("c"), Some(me)), &text, None, (None, None), true, &[], None, &mentions).await.unwrap();
         crate::history::store(&pool, &room, "1729000000001-0", (&n("c"), Some(me)), "plain", None, (None, None), true, &[], None, &[]).await.unwrap();
