@@ -3,7 +3,7 @@ import { atom } from 'jotai';
 import { api, cleanSearch, type Followed, isMissingPage, linesInTime, messageOf, nameMatches, quietly, type RequestOptions, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, statusOf, type UserCard } from '@/infra/api';
 import { askAgain, SLOW_MS } from '@/infra/ask-again';
 import { NoAnswer, Stay } from '@/infra/ask-beside';
-import { loadMe, meAtom, onViewerChange, refusedForMs, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { accountAtom, loadMe, meAtom, onOwnRename, onViewerChange, refusedForMs, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { PRESENCE_RANK } from '@/infra/atoms/presence-atoms';
 import { onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
@@ -59,10 +59,17 @@ let catchingUp = false;
 onViewerChange(() => {
   viewer += 1;
   catchingUp = false;
-  clearLine();
   peeking.clear();
   dropFollowingAsk();
   searchStay?.end();
+});
+let lineOf = store.get(meAtom);
+store.sub(accountAtom, () => {
+  if (lineOf !== undefined) clearLine();
+  lineOf = store.get(meAtom);
+});
+onOwnRename((was, now) => {
+  for (const press of lostPresses.values()) if (press.me === was) press.me = now;
 });
 
 let asking: Promise<void> | null = null;
@@ -223,7 +230,7 @@ function markSearch(name: string, following: boolean) {
 function markPeek(name: string, following: boolean) {
   const peeks = store.get(peeksAtom);
   const had = peeks[name];
-  if (!had) return;
+  if (!had || had.card.following === following) return;
   const followers = typeof had.card.followers === 'number' ? Math.max(0, had.card.followers + (following ? 1 : -1)) : had.card.followers;
   store.set(peeksAtom, { ...peeks, [name]: { ...had, card: { ...had.card, followers, following } } });
 }
@@ -268,15 +275,21 @@ function startPress(name: string) {
   lostPresses.delete(name);
 }
 
-function pressFailed(from: number, me: string, name: string, adds: boolean, err: unknown) {
-  if (from === viewer) {
+function stillShown(from: number, me: string): boolean {
+  return from === store.get(accountAtom) || store.get(meAtom) === me;
+}
+
+function pressFailed(from: number, was: string, name: string, adds: boolean, err: unknown) {
+  const same = from === store.get(accountAtom);
+  if (same) {
     clearLine();
     store.set(followNoteAtom, `not ${adds ? 'added' : 'removed'}: ${messageOf(err)}`);
   }
   const status = statusOf(err) ?? 0;
-  if ((status >= 400 && status < 500) || store.get(meAtom) !== me) return;
+  const me = store.get(meAtom);
+  if ((status >= 400 && status < 500) || !me || !stillShown(from, was)) return;
   const press = { me, adds, until: Date.now() + LATE_FRAME_MS };
-  if (from === viewer) noted = press;
+  if (same) noted = press;
   lostPresses.set(name, press);
   void catchUpFollowing();
 }
@@ -303,14 +316,14 @@ export async function follow(name: string): Promise<boolean> {
     store.set(followNoteAtom, `not added: ${UNREACHED}`);
     return false;
   }
-  const from = viewer;
+  const from = store.get(accountAtom);
   try {
     await api.follow(name);
   } catch (err) {
     pressFailed(from, me, name, true, err);
     return false;
   }
-  if (store.get(meAtom) !== me) return true;
+  if (!stillShown(from, me)) return true;
   const list = store.get(loginFollowingAtom);
   if (!list) store.set(pressedAtom, [...store.get(pressedAtom), name]);
   else if (!list.some((f) => f.name === name)) {
@@ -334,14 +347,14 @@ export async function unfollow(name: string): Promise<boolean> {
     store.set(followNoteAtom, `not removed: ${UNREACHED}`);
     return false;
   }
-  const from = viewer;
+  const from = store.get(accountAtom);
   try {
     await api.unfollow(name);
   } catch (err) {
     pressFailed(from, me, name, false, err);
     return false;
   }
-  if (store.get(meAtom) !== me) return true;
+  if (!stillShown(from, me)) return true;
   store.set(
     loginFollowingAtom,
     store.get(loginFollowingAtom)?.filter((f) => f.name !== name)

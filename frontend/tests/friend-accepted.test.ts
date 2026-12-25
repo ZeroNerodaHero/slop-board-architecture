@@ -15,8 +15,8 @@ await setStage(
 const { createElement, useLayoutEffect } = await import('react')
 const { startEvents } = await import('../src/infra/events.ts')
 const { asksChanged } = await import('../src/infra/atoms/ask-atoms.ts')
-const { reloadMe, meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { followingAtom, followingFailedAtom, follow, followNoteAtom, forgetFollowing, loadFollowing, unfollow } = await import('../src/infra/atoms/follow-atoms.ts')
+const { nameChanged, reloadMe, meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { followingAtom, followingFailedAtom, follow, followNoteAtom, forgetFollowing, loadFollowing, peeksAtom, searchResultsAtom, unfollow } = await import('../src/infra/atoms/follow-atoms.ts')
 const { forgetNotifications, loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { addedYouWords } = await import('../src/infra/friend-words.ts')
 const { tellLogin } = await import('../src/infra/login-mark.ts')
@@ -45,7 +45,7 @@ let known: string | null = null
 let manage: number | undefined
 let waits: number | undefined
 const row = (name: string, mutual: boolean) => ({ name, verified: true, avatar: null, bio: '', presence: 'online', followed_at: new Date(START - 60_000).toISOString(), mutual })
-const lists = () => (who === 'ann' ? [...(removed ? [] : [row('bob', accepted)]), ...(added ? [row('dan', false)] : [])] : who ? [row(`${who}pal`, true)] : [])
+const lists = () => (who === 'ann' || who === 'anna' ? [...(removed ? [] : [row('bob', accepted)]), ...(added ? [row('dan', false)] : [])] : who ? [row(`${who}pal`, true)] : [])
 stage.answer = (path) => {
   if (path === '/api/me') return says(200, { name: who, account: true, ...(known && { id: known }) })
   if (path === FOLLOWING) return failing ?? says(200, lists())
@@ -101,6 +101,15 @@ const become = async (name: string | null) => {
     void loadFollowing()
     void loadNotifications()
   }
+  await pass(50)
+}
+const rename = async () => {
+  who = 'anna'
+  void nameChanged('anna')
+  forgetFollowing()
+  forgetNotifications()
+  void loadFollowing()
+  void loadNotifications()
   await pass(50)
 }
 
@@ -763,3 +772,92 @@ test('a newer line stays when an older press fails late', async () => {
   await pass(10_000)
   assert.equal(note(), 'not removed: too many changes')
 })
+
+for (const { what, press, path, after, refused } of PRESSES) {
+  const lands = () => {
+    if (what === 'add') added = true
+    else removed = true
+  }
+  const pressAround = async (when: 'before' | 'after', answered = () => undefined as void) => {
+    reaches = false
+    stage.holds = /follow$/
+    const held = hold()
+    const pressed = press()
+    await pass(100)
+    if (when === 'after') await rename()
+    answered()
+    await release(held)
+    const done = await pressed
+    if (when === 'before') await rename()
+    return done
+  }
+
+  for (const when of ['before', 'after'] as const) {
+    test(`${what}: a refusal ${when} a new name of the same account keeps its line`, async () => {
+      lost = () => says(429, { error: 'too many changes' })
+      assert.equal(await pressAround(when), false)
+      assert.equal(note(), `${refused}too many changes`)
+      await pass(10_000)
+      assert.equal(note(), `${refused}too many changes`)
+      assert.equal(count(FOLLOWING), 1)
+      await become('cat')
+      assert.equal(note(), '')
+    })
+
+    test(`${what}: an answer lost ${when} a new name keeps its line until the press is seen to go through`, async () => {
+      lost = down
+      assert.equal(await pressAround(when), false)
+      assert.equal(note(), `${refused}down`)
+      await pass(10_000)
+      assert.equal(note(), `${refused}down`)
+      assert.deepEqual(names(), ['bob false'])
+      const reads = count(FOLLOWING)
+      lands()
+      changed('anna', undefined, pageOf(path)[0])
+      await pass(10_000)
+      assert.equal(count(FOLLOWING), reads + 1)
+      assert.deepEqual(names(), after)
+      assert.equal(note(), '')
+    })
+  }
+
+  test(`${what}: an answer lost after a new name and then another account shows no line`, async () => {
+    lost = down
+    stage.holds = /follow$/
+    const held = hold()
+    const pressed = press()
+    await pass(100)
+    await rename()
+    await become('cat')
+    await release(held)
+    await pressed
+    await pass(10_000)
+    assert.equal(note(), '')
+    assert.deepEqual(names(), ['catpal true'])
+  })
+
+  for (const card of ['older', 'newer'] as const)
+    test(`${what}: a press that succeeds after a new name ends right with a card ${card} than the press`, async () => {
+      const name = what === 'add' ? 'dan' : 'bob'
+      const adds = what === 'add'
+      const were = adds ? 3 : 4
+      const are = adds ? 4 : 3
+      const done = await pressAround('after', () => {
+        const following = card === 'newer' ? adds : !adds
+        store.set(peeksAtom, { [name]: { card: { name, bio: '', verified: true, avatar: null, presence: 'online', followers: card === 'newer' ? are : were, following }, at: Date.now() } })
+        store.set(searchResultsAtom, { hits: [{ name, bio: '', verified: true, avatar: null, presence: 'online', following: !adds }], settled: true })
+        lands()
+      })
+      assert.equal(done, true)
+      const right = () => {
+        assert.deepEqual(names(), after)
+        assert.equal(store.get(searchResultsAtom).hits[0]?.following, adds)
+        assert.deepEqual([store.get(peeksAtom)[name]?.card.following, store.get(peeksAtom)[name]?.card.followers], [adds, are])
+        assert.equal(note(), '')
+      }
+      await pass(100)
+      right()
+      await pass(10_000)
+      right()
+    })
+}
