@@ -499,12 +499,12 @@ fn attr_of(attrs: &str, key: &str) -> Option<String> {
         let rest = rest[1..].trim_start();
         let value = if let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') {
             let end = rest[1..].find(q)?;
-            rest[1..1 + end].to_owned()
+            &rest[1..1 + end]
         } else {
             let end = rest.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(rest.len());
-            rest[..end].to_owned()
+            &rest[..end]
         };
-        return Some(value);
+        return Some(decode_entities(value));
     }
     None
 }
@@ -644,6 +644,33 @@ mod tests {
         );
         assert_eq!(sanitize_html("<a href=\"javascript:alert(1)\">x</a>"), "x");
         assert_eq!(sanitize_html("<a href=\"https://user:pw@evil.example/\">x</a>"), "x");
+    }
+
+    #[test]
+    fn an_address_is_decoded_once_and_escaped_once() {
+        let link = |href: &str| format!("<a href=\"{href}\">x</a>");
+        for same in [
+            "https://x.example/?a=1&amp;b=2",
+            "https://x.example/?a=1&amp;amp;b=2",
+            "https://x.example/?a=&amp;quot;&amp;lt;&amp;#34;",
+            "https://x.example/&amp;#x&amp;y",
+        ] {
+            assert_eq!(sanitize_html(&link(same)), link(same));
+        }
+        for (raw, kept) in [
+            ("https://x.example/?a=1&b=2", "https://x.example/?a=1&amp;b=2"),
+            ("https://x.example/&quot;onclick=&quot;y", "https://x.example/%22onclick=%22y"),
+            ("https://x.example/?q=&#34;&gt;&lt;script&gt;", "https://x.example/?q=%22%3E%3Cscript%3E"),
+            ("https://x.example/#&quot;&gt;&lt;b&gt;", "https://x.example/#%22%3E%3Cb%3E"),
+            ("&#104;ttps://x.example/&#10;a", "https://x.example/a"),
+        ] {
+            assert_eq!(sanitize_html(&link(raw)), link(kept), "{raw}");
+        }
+        for bad in ["java&#115;cript:alert(1)", "javascript&#x3a;alert(1)", "&#1;javascript:alert(1)", "data&#58;text/html,x", "https://user&#58;pw&#64;x.example/", "https://x.example&lt;b/"] {
+            assert_eq!(sanitize_html(&link(bad)), "x", "{bad}");
+        }
+        let near = format!("https://x.example/?{}", "a&".repeat(200));
+        assert_eq!(sanitize_html(&link(&near.replace('&', "&amp;"))), link(&near.replace('&', "&amp;")));
     }
 
     #[test]
