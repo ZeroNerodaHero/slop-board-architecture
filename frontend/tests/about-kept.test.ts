@@ -4583,6 +4583,29 @@ test('a text nobody has seen outlives typing on, also when a picture lands in it
   assert.deepEqual([shows(last.desk), last.desk.unsaved, idsOf(draft)], [['a', 'last'], true, ['a', 'more']]);
 });
 
+for (const [key, v] of Object.entries(olderKeeps))
+  test(`a text typed last in an older page that nobody has seen is offered after a discard, kept under ${key}`, async () => {
+    const e = await (await openTab()).edit();
+    save = 'cut';
+    await typed(e, 'a', 'mine');
+    e.close();
+    await settle();
+    await wait(5);
+    disk.set(key, inForm(v, pageCopy(Date.now(), 'a', 'last')));
+    await wait(5);
+    save = 'ok';
+    const back = await (await openTab()).edit();
+    assert.deepEqual([shows(back.desk), idsOf(draft)], [['a', 'mine'], ['a', 'mine']]);
+    await discard(back);
+    await wait(5);
+    await settle();
+    assert.deepEqual([shows(back.desk), idsOf(draft)], [['a'], ['a']]);
+    back.close();
+    await settle();
+    const next = await (await openTab()).edit();
+    assert.deepEqual([shows(next.desk), next.desk.unsaved, idsOf(draft)], [['a', 'last'], true, ['a']]);
+  });
+
 test('an older page whose own slow save lands last keeps what was typed after it', async () => {
   for (const saved of [true, false]) {
     disk.clear();
@@ -5228,6 +5251,70 @@ test('an old text of a closed page never replaces a newer one by itself once the
   } finally {
     Date.now = real;
   }
+});
+
+test('an old text retry was pressed on never replaces a newer one by itself once the server clock went back', async () => {
+  const real = Date.now;
+  const goOn = (ms: number) => {
+    Date.now = () => real() + ms;
+    serverNow = () => realNow() + ms - 15_000;
+  };
+  try {
+    for (const later of [21_000, 3_600_000]) {
+      disk.clear();
+      draft = null;
+      Date.now = real;
+      serverNow = realNow;
+      const { e: left } = await failedEdit('a', 'phone');
+      save = 'cut';
+      assert.equal(await left.desk.flush(), false);
+      left.close();
+      await settle();
+      assert.ok(JSON.parse(disk.get('about-edit:id-ann:3')!).pressed);
+      goOn(5000);
+      draft = doc('a', 'computer');
+      version();
+      goOn(later);
+      save = 'ok';
+      calls = [];
+      for (let visit = 0; visit < 2; visit++) {
+        const e = await (await openTab()).edit();
+        assert.deepEqual([later, shows(e.desk), e.desk.unsaved, idsOf(draft)], [later, ['a', 'phone'], true, ['a', 'computer']]);
+        e.close();
+        await settle();
+      }
+      assert.deepEqual(sentNow(), []);
+    }
+  } finally {
+    Date.now = real;
+  }
+});
+
+test('a text a visit found undecidable is still offered when the clock put right shows the other device saved later', async () => {
+  const e = await (await openTab()).edit();
+  save = 'cut';
+  await typed(e, 'a', 'mine');
+  await wait(5);
+  e.close();
+  await settle();
+  serverNow = () => realNow() - 60_000;
+  draft = doc('a', 'theirs');
+  version();
+  save = 'ok';
+  const first = await (await openTab()).edit();
+  assert.deepEqual([shows(first.desk), first.desk.unsaved], [['a', 'mine'], true]);
+  first.close();
+  await settle();
+  serverNow = realNow;
+  mark.at = realNow();
+  calls = [];
+  for (let visit = 0; visit < 2; visit++) {
+    const back = await (await openTab()).edit();
+    assert.deepEqual([shows(back.desk), back.desk.unsaved, idsOf(draft)], [['a', 'mine'], true, ['a', 'theirs']]);
+    back.close();
+    await settle();
+  }
+  assert.deepEqual(sentNow(), []);
 });
 
 for (const clock of ['run ahead', 'been put right'] as const)

@@ -3,9 +3,9 @@ const playwright = require('playwright');
 const SILENT = { path: join(__dirname, 'silent.js') };
 const running = new Map();
 
-const silent = (type) => ({
-  name: () => type.name(),
-  launch: async (options = {}) => {
+const silent = (type) => {
+  const own = { name: () => type.name() };
+  own.launch = async (options = {}) => {
     const wanted = { ...options, headless: true };
     const key = JSON.stringify([type.name(), wanted]);
     if (!running.has(key)) running.set(key, { users: 0, started: type.launch(wanted) });
@@ -38,10 +38,13 @@ const silent = (type) => ({
         await context.addInitScript(SILENT);
         return context;
       },
+      newBrowserCDPSession: () => browser.newBrowserCDPSession(),
+      browserType: () => own,
       close: () => (closing ??= close())
     };
-  }
-});
+  };
+  return own;
+};
 
 module.exports = {
   chromium: silent(playwright.chromium),

@@ -21,9 +21,9 @@ const BIG_LINE = 21
 const TILE =
   'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary font-code outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
 
-function Words({ lines }: { lines: string[] }) {
+function Words({ lines, typed }: { lines: string[]; typed?: string }) {
   return lines.map((line, i) => (
-    <span key={i} className={cn('block', greenLine(line) && 'text-increase')} style={{ minHeight: LINE }}>
+    <span key={i} className={cn('block', greenLine(line) && 'text-increase', typed)} style={{ minHeight: LINE }}>
       {line.split(/(>>\d+)/g).map((part, j) =>
         /^>>\d+$/.test(part) ? (
           <span key={j} className="text-primaryBlue">
@@ -139,13 +139,13 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
             </span>
           ) : null}
           {clamp > 0 && body.replies.length ? (
-            <ReplyText own={body.own.length ? <Words lines={body.own} /> : null} replies={body.replies} line={LINE} round className={cn('whitespace-pre-wrap', textClass)} />
+            <ReplyText own={body.own.length ? <Words lines={body.own} typed={item.typed} /> : null} replies={body.replies} line={LINE} round className={cn('whitespace-pre-wrap', textClass)} />
           ) : clamp > 0 && body.own.length ? (
             <span className={cn('min-h-0 min-w-0 overflow-hidden', mode === 'side' ? 'flex-1' : 'shrink-0')}>
               <Lines
                 lines={body.own}
                 clamp={mode === 'stack' ? Math.max(0, Math.floor((avail - Math.round(avail * 0.5) - 6) / LINE)) : clamp}
-                className={textClass}
+                className={cn(textClass, item.typed)}
               />
             </span>
           ) : mode === 'side' ? (
