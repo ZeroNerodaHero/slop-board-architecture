@@ -1149,3 +1149,23 @@ for (const [what, go] of ways) {
     assert.deepEqual(drafts(), [['', 'and more']])
   })
 }
+
+test('pressing a picture makes it the primary one, and no star is drawn', async () => {
+  for (const name of ['one.png', 'two.png']) await pick(name)
+  const tiles = () => {
+    const shown = new Map<unknown, string>()
+    for (const node of made) {
+      const props = propsOf(node)
+      if (String(props?.id).startsWith('thread-primary-')) shown.set(props?.id, String(props?.['aria-label']))
+    }
+    return shown
+  }
+  const [first, second] = [...tiles().keys()].map(String)
+  assert.ok(first && second)
+  assert.deepEqual([...tiles().values()], ['image 1, primary', 'image 2, make primary'])
+  assert.equal(live(second).type, 'button')
+  press(second)
+  assert.equal(tiles().get(second), 'image 1, primary')
+  assert.equal(tiles().get(first), 'image 2, make primary')
+  assert.equal(made.some((node) => /star/.test(String(propsOf(node)?.id)) || propsOf(node)?.['data-star'] !== undefined), false)
+})

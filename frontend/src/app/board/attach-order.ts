@@ -18,7 +18,7 @@ export function leadFirst<T extends StripItem>(items: readonly T[]): T[] {
   return [items[at] as T, ...items.slice(0, at), ...items.slice(at + 1)];
 }
 
-export function starred<T extends StripItem>(items: readonly T[], key: string): T[] {
+export function withPrimary<T extends StripItem>(items: readonly T[], key: string): T[] {
   const item = items.find((one) => one.key === key);
   if (!item || !isImage(item)) return leadFirst(items);
   return [item, ...items.filter((one) => one !== item)];

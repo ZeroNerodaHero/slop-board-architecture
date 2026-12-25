@@ -362,14 +362,14 @@ const CARDS = [
     }
   ],
   [
-    'the star, the drag handle and its keys still work',
+    'pressing a picture, the drag handle and its keys still work',
     async (page) => {
       await attach(page, pictures(3));
       const names = async () => (await look(page)).cards.map((card) => card.name.text).join(' ');
-      await page.locator('[id^="reply-star-"]').nth(1).evaluate((el) => el.click());
+      await page.locator('[id^="reply-primary-"]').nth(1).click();
       await calm(page);
-      expect((await names()) === 'p1.png p0.png p2.png', `after the star: ${await names()}`);
-      expect((await look(page)).cards[0].primary, 'the starred picture is not the main one');
+      expect((await names()) === 'p1.png p0.png p2.png', `after the press: ${await names()}`);
+      expect((await look(page)).cards[0].primary, 'the pressed picture is not the main one');
       await page.locator('[id^="reply-drag-"]').first().focus();
       for (const key of [' ', 'ArrowRight', ' ']) await page.keyboard.press(key);
       await calm(page);
