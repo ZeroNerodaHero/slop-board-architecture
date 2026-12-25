@@ -53,7 +53,8 @@ import { useMediaFlush, useMediaPending, useOpenMedia } from '@/shared-component
 import { MediaBox, SKELETON } from '@/shared-components/MediaBox';
 import { MediaGallery } from '@/shared-components/MediaGallery';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
-import { type AttachHandle, AttachMenu } from '@/shared-components/AttachMenu';
+import { type AttachHandle, type AttachImages, AttachMenu, type AttachVoice } from '@/shared-components/AttachMenu';
+import { AttachPanel } from '@/shared-components/AttachViews';
 import { fitPictures } from '@/infra/attach-menu';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { Face } from '@/shared-components/Face';
@@ -1341,7 +1342,6 @@ export function ChatPanel({
     const fit = fitPictures(pictures.length, still.length, MAX_CHAT_IMAGES);
     if (fit.over) showAttachError(`${MAX_CHAT_IMAGES} pictures at most`);
     room.addPictures(still.slice(0, fit.take));
-    if (clip || fit.take > 0) attachRef.current?.show('image');
   }
 
   const composerState: ComposerState =
@@ -1352,13 +1352,32 @@ export function ChatPanel({
         : READY;
   const stopped = fieldDisabled(composerState);
   const left = MAX_CHAT_CHARS - chars(trimBlankLines(draft));
-  const canUpload = !stopped && !recording;
+  const canUpload = !stopped;
   const takeDropped = (files: File[]) => {
     textRef.current?.focus();
     pickFiles(files);
   };
   const deferred = useOfferDrop(takeDropped, canUpload);
   const drop = useFileDrop(canUpload && !deferred ? takeDropped : null);
+  const images: AttachImages = {
+    pictures,
+    video,
+    max: MAX_CHAT_IMAGES,
+    input: fileRef,
+    onRemovePicture: (key) => room.removePicture(key),
+    onRetryPicture: (key) => room.attach.retryPicture(key),
+    onMovePicture: (key, to) => room.attach.movePicture(key, to),
+    onRemoveVideo: () => room.removeVideo(),
+    onRetryVideo: () => room.attach.retryVideo()
+  };
+  const voiceNote: AttachVoice = {
+    recorder,
+    pending: voice,
+    onStart: pickVoice,
+    onSend: sendVoice,
+    onRemove: () => room.attach.removeVoice(),
+    onRetry: () => room.attach.retryVoice()
+  };
 
   return (
     <aside
@@ -1453,7 +1472,7 @@ export function ChatPanel({
         )}
       </div>
 
-      <footer ref={dockRef} data-dock className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', awaiting && 'flex flex-col justify-end')}>
+      <footer ref={dockRef} data-dock data-attach-dock="" className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', awaiting && 'flex flex-col justify-end')}>
         <label htmlFor="chat-text" className="sr-only">
           your message
         </label>
@@ -1486,6 +1505,14 @@ export function ChatPanel({
             </Tooltip>
           </div>
         )}
+        <AttachPanel
+          id="chat-picture"
+          images={images}
+          voice={voiceNote}
+          over={drop.over}
+          locked={stopped}
+          onEmotes={me ? () => attachRef.current?.show('emotes') : undefined}
+        />
         <ComposerSlot
           id="chat"
           state={composerState}
@@ -1514,28 +1541,10 @@ export function ChatPanel({
               id="chat-picture"
               handle={attachRef}
               className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-              images={{
-                pictures,
-                video,
-                max: MAX_CHAT_IMAGES,
-                input: fileRef,
-                onRemovePicture: (key) => room.removePicture(key),
-                onRetryPicture: (key) => room.attach.retryPicture(key),
-                onMovePicture: (key, to) => room.attach.movePicture(key, to),
-                onRemoveVideo: () => room.removeVideo(),
-                onRetryVideo: () => room.attach.retryVideo()
-              }}
-              voice={{
-                recorder,
-                pending: voice,
-                onStart: pickVoice,
-                onSend: sendVoice,
-                onRemove: () => room.attach.removeVoice(),
-                onRetry: () => room.attach.retryVoice()
-              }}
+              images={images}
+              voice={voiceNote}
               composer={textRef}
               group={name}
-              over={drop.over}
               error={attachError}
               onError={setAttachError}
             />

@@ -88,7 +88,7 @@ import {
   shieldMediaAtom,
   showDmNotice
 } from '@/infra/atoms/dm-atoms';
-import { type ComposerAction, type ComposerFlash, type ComposerState, DM_PROMPT_WORDS, type DmPrompt, dmShieldPrompt, READY } from '@/infra/composer-state';
+import { type ComposerAction, type ComposerFlash, type ComposerState, fieldDisabled, DM_PROMPT_WORDS, type DmPrompt, dmShieldPrompt, READY } from '@/infra/composer-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atoms/dm-call-atoms';
 import { followingAtom, followingFailedAtom, retryFollowing } from '@/infra/atoms/follow-atoms';
@@ -115,7 +115,8 @@ import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { MediaGallery } from '@/shared-components/MediaGallery';
-import { type AttachHandle, AttachMenu } from '@/shared-components/AttachMenu';
+import { type AttachHandle, type AttachImages, AttachMenu, type AttachVoice } from '@/shared-components/AttachMenu';
+import { AttachPanel, attachPicked } from '@/shared-components/AttachViews';
 import { fitPictures } from '@/infra/attach-menu';
 import { ChatImages } from '@/shared-components/ChatPanel';
 import { SearchField, SearchFilters, SearchHit, SearchResults, useChatSearch } from '@/shared-components/ChatSearch';
@@ -1379,7 +1380,7 @@ export function FriendChat() {
     [name]
   );
 
-  const drop = useFileDrop(open && name && !recording && !noMedia ? pickFiles : null);
+  const drop = useFileDrop(open && name && !noMedia ? pickFiles : null);
 
   if (!open) return null;
 
@@ -1415,7 +1416,6 @@ export function FriendChat() {
     into.addPictures(still.slice(0, fit.take));
     if (!clip && fit.take === 0) return;
     input.current?.focus();
-    attachRef.current?.show('image');
   }
 
   function sendVoice(clip: RecordedClip, pressed = nextTurn()) {
@@ -1657,6 +1657,29 @@ export function FriendChat() {
   const headerIcon = mobile ? 20 : 16;
   const inCall = !!name && dmCall?.peer === name && !briefPhase(dmCall.phase);
   const tabbed = Boolean(name) && !mobile;
+  const images: AttachImages | undefined = noMedia
+    ? undefined
+    : {
+        pictures,
+        video,
+        max: MAX_CHAT_IMAGES,
+        input: fileRef,
+        onRemovePicture: (key) => attach.removePicture(key),
+        onRetryPicture: (key) => attach.retryPicture(key),
+        onRemoveVideo: () => attach.removeVideo(),
+        onRetryVideo: () => attach.retryVideo()
+      };
+  const voiceNote: AttachVoice | undefined = noMedia
+    ? undefined
+    : {
+        recorder,
+        pending: voice,
+        onStart: recorder.start,
+        onSend: sendVoice,
+        onRemove: () => attach.removeVoice(),
+        onRetry: () => attach.retryVoice()
+      };
+  const picked = attachPicked(images, voiceNote);
   const shieldPrompt = dmShieldPrompt({
     shown: shieldGate && shieldState !== 'unsupported' && !!thread?.shield,
     on: !!shieldOn,
@@ -1938,6 +1961,7 @@ export function FriendChat() {
               onPaste={(e) => pasteFiles(e, pickFiles)}
               className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', mobile && cn('shrink-0', COMPOSER_BOTTOM))}
               data-dock={mobile || undefined}
+              data-attach-dock=""
             >
               {replyTo && replied && (
                 <div
@@ -1967,6 +1991,14 @@ export function FriendChat() {
                   </Tooltip>
                 </div>
               )}
+              <AttachPanel
+                id="friend-chat-picture"
+                images={images}
+                voice={voiceNote}
+                over={drop.over}
+                locked={fieldDisabled(composerState)}
+                onEmotes={me ? () => attachRef.current?.show('emotes') : undefined}
+              />
               <ComposerSlot
                 id="friend-chat"
                 state={composerState}
@@ -2003,35 +2035,10 @@ export function FriendChat() {
                     handle={attachRef}
                     iconSize={18}
                     className={cn(SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-                    images={
-                      noMedia
-                        ? undefined
-                        : {
-                            pictures,
-                            video,
-                            max: MAX_CHAT_IMAGES,
-                            input: fileRef,
-                            onRemovePicture: (key) => attach.removePicture(key),
-                            onRetryPicture: (key) => attach.retryPicture(key),
-                            onRemoveVideo: () => attach.removeVideo(),
-                            onRetryVideo: () => attach.retryVideo()
-                          }
-                    }
-                    voice={
-                      noMedia
-                        ? undefined
-                        : {
-                            recorder,
-                            pending: voice,
-                            onStart: recorder.start,
-                            onSend: sendVoice,
-                            onRemove: () => attach.removeVoice(),
-                            onRetry: () => attach.retryVoice()
-                          }
-                    }
+                    images={images}
+                    voice={voiceNote}
                     composer={input}
                     mood={me ? { me, onPick: (picked) => void sendMascot(name, picked), Grid: MoodGrid } : undefined}
-                    over={drop.over}
                     error={attachError}
                     onError={setAttachError}
                   />
@@ -2059,6 +2066,7 @@ export function FriendChat() {
                       if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
                         e.stopPropagation();
                         if (replyTo) setReply(null);
+                        else if (picked) e.preventDefault();
                         else hideDms();
                         return;
                       }
@@ -2086,7 +2094,7 @@ export function FriendChat() {
                       onPointerDown={keepFocus}
                       variant="primary"
                       className={sendSquare}
-                      disabled={(!draft.trim() && pictures.length === 0 && !video && !voice) || left < 0 || sending}
+                      disabled={(!draft.trim() && pictures.length === 0 && !video && !voice && recorder.phase !== 'recording' && recorder.phase !== 'stopped') || left < 0 || sending}
                       aria-busy={sending || undefined}
                     >
                       {sending ? (
@@ -2130,7 +2138,7 @@ export function FriendChat() {
       aria-label={name ? `chat with ${name}` : 'chat'}
       data-with={name}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent) && !e.defaultPrevented && !tipShown() && !document.querySelector('dialog:modal')) hideDms();
+        if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent) && !e.defaultPrevented && !tipShown() && !picked && !document.querySelector('dialog:modal')) hideDms();
       }}
       style={style}
       className={panelClassName(

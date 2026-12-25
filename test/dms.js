@@ -347,7 +347,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     expect(((await annPage.textContent(`#friend-chat-log p[data-id="${pushed.id}"]`)) || '').includes('look'), 'the words stand with the picture');
     expect(!(await annPage.$(`#friend-chat-unread-${BEN}`)), 'a picture line on screen must not count as new');
     expect(await annPage.isDisabled('#friend-chat-send'), 'send must be off with nothing typed and no picture');
-    const strip = '#friend-chat-picture-image-view [data-picture]';
+    const strip = '#friend-chat-picture-panel [data-picture]';
     const goesUp = annPage.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/chat-images', { timeout: 15000 });
     await annPage.setInputFiles('#friend-chat-picture-file', { name: 'square.png', mimeType: 'image/png', buffer: PNG });
     await annPage.waitForSelector(`${strip} img`, { timeout: 15000 });
@@ -362,7 +362,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     expect((await anon.get(`/api/chat-images/${annsPicture}`)).status() === 401, 'an upload not posted yet is not for nobody');
     expect(bytes.status() === 200 && /^image\/(webp|jpeg)$/.test(bytes.headers()['content-type'] || ''), `the picked picture reads back ${bytes.status()} ${bytes.headers()['content-type']}`);
     await annPage.press('#friend-chat-text', 'Enter');
-    await annPage.waitForFunction(() => !document.querySelector('#friend-chat-picture-image-view') && !document.querySelector('#friend-chat-picture[data-attached]'), null, { timeout: 10000 });
+    await annPage.waitForFunction(() => !document.querySelector('#friend-chat-picture-panel') && !document.querySelector('#friend-chat-picture[data-attached]'), null, { timeout: 10000 });
     await annPage.waitForFunction(
       (id) => [...document.querySelectorAll('#friend-chat-log p[data-mine] img')].some((img) => (img.getAttribute('src') || '').endsWith(`/api/chat-images/${id}`)),
       annsPicture,

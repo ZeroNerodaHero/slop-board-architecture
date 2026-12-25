@@ -8,6 +8,7 @@ import ts from 'typescript'
 
 const PROBES: Record<string, string> = {
   '/AttachMenu.tsx': 'export const AttachMenu = () => null',
+  '/AttachViews.tsx': 'export const AttachPanel = () => null; export const AttachAdd = () => null; export const VoiceTiles = () => null; export const AttachTile = () => null; export const tileClass = () => ""; export const attachPicked = () => false',
   '/Tooltip.tsx': 'export const TIP_CARD = ""; export const Tooltip = ({ children }) => children',
   '/thread-preview.tsx': 'export const ThreadPreview = () => null'
 }

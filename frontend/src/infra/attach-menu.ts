@@ -1,7 +1,7 @@
 import { clockOf, MAX_AUDIO_MS } from './chat-audio.ts';
 import type { Emote, MineSection } from './emote-text.ts';
 
-export type AttachView = 'menu' | 'image' | 'voice' | 'emotes' | 'mood';
+export type AttachView = 'menu' | 'emotes' | 'mood';
 export type AttachFocus = 'trigger' | Exclude<AttachView, 'menu'> | null;
 
 export interface AttachNav {
@@ -12,29 +12,23 @@ export interface AttachNav {
 export const ATTACH_CLOSED: AttachNav = { open: false, view: 'menu' };
 
 export const ATTACH_TITLES: Record<Exclude<AttachView, 'menu'>, string> = {
-  image: 'image',
-  voice: 'voice message',
   emotes: 'emotes',
   mood: 'mood'
 };
 
 export const ROW_KEYS: readonly string[] = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
 
-export function attachOpen(busyVoice: boolean): AttachNav {
-  return { open: true, view: busyVoice ? 'voice' : 'menu' };
-}
-
-export function attachToggle(nav: AttachNav, busyVoice: boolean): AttachNav {
-  return nav.open ? ATTACH_CLOSED : attachOpen(busyVoice);
+export function attachToggle(nav: AttachNav): AttachNav {
+  return nav.open ? ATTACH_CLOSED : attachPick('menu');
 }
 
 export function attachPick(view: AttachView): AttachNav {
   return { open: true, view };
 }
 
-export function attachEscape(nav: AttachNav): { nav: AttachNav; focus: AttachFocus } {
+export function attachBack(nav: AttachNav, picked: boolean): { nav: AttachNav; focus: AttachFocus } {
   if (!nav.open) return { nav, focus: null };
-  if (nav.view !== 'menu') return { nav: { open: true, view: 'menu' }, focus: nav.view };
+  if (nav.view !== 'menu' && !picked) return { nav: attachPick('menu'), focus: nav.view };
   return { nav: ATTACH_CLOSED, focus: 'trigger' };
 }
 
@@ -90,13 +84,6 @@ export interface AttachCounts {
 
 export function attachCount({ pictures, video, voice }: AttachCounts): number {
   return pictures + (video ? 1 : 0) + (voice ? 1 : 0);
-}
-
-export type ImageState = 'empty' | 'picked' | 'uploading';
-
-export function imageState(statuses: readonly string[]): ImageState {
-  if (statuses.length === 0) return 'empty';
-  return statuses.some((s) => s === 'uploading') ? 'uploading' : 'picked';
 }
 
 export type VoiceState = 'idle' | 'asking' | 'recording' | 'recorded' | 'uploading' | 'failed';

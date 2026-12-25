@@ -1,6 +1,7 @@
 import { RiDraggable } from '@remixicon/react';
 import { type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { nearestTo } from '@/infra/media-row';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -22,6 +23,8 @@ function settle<K>(draft: readonly K[], keys: readonly K[]): K[] {
 interface Box {
   start: number;
   end: number;
+  x: number;
+  y: number;
 }
 
 export const HOLD_SLOP_PX = 8;
@@ -39,6 +42,7 @@ interface Grab<K> {
   start: K[];
   now: K[];
   pointerId: number | null;
+  x: number;
   y: number;
   boxes: Map<K, Box>;
 }
@@ -51,7 +55,7 @@ export interface ReorderOptions<K extends string> {
   keyedByIndex?: boolean;
   onPickUp?: (key: K) => void;
   hold?: number;
-  axis?: 'x' | 'y';
+  axis?: 'x' | 'y' | 'wrap';
 }
 
 export function useReorder<K extends string>({ keys, name, onMove, live = false, keyedByIndex = false, onPickUp, hold = 0, axis = 'y' }: ReorderOptions<K>) {
@@ -137,23 +141,25 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
   });
   useEffect(() => () => stopWaitRef.current(), []);
 
-  const pickUp = (key: K, pointer: { id: number; y: number; boxes: Map<K, Box> } | null) => {
-    grab.current = { key, start: order, now: order, pointerId: pointer?.id ?? null, y: pointer?.y ?? 0, boxes: pointer?.boxes ?? new Map() };
+  const pickUp = (key: K, pointer: { id: number; x: number; y: number; boxes: Map<K, Box> } | null) => {
+    grab.current = { key, start: order, now: order, pointerId: pointer?.id ?? null, x: pointer?.x ?? 0, y: pointer?.y ?? 0, boxes: pointer?.boxes ?? new Map() };
     setHeld(key);
     setByPointer(!!pointer);
     setMessage(`picked up ${place(key, order)}`);
     latest.current.onPickUp?.(key);
   };
 
-  const along = (e: { clientX: number; clientY: number }) => (axis === 'x' ? e.clientX : e.clientY);
-
-  const begin = (key: K, pointerId: number, y: number) => {
+  const begin = (key: K, pointerId: number, x: number, y: number) => {
     const el = listEl.current;
     if (!el || grab.current) return;
     const boxes = new Map<K, Box>();
     for (const row of Array.from(el.querySelectorAll<HTMLElement>(':scope > [data-reorder-item]'))) {
       const r = row.getBoundingClientRect();
-      boxes.set(row.dataset.reorderItem as K, axis === 'x' ? { start: r.left, end: r.right } : { start: r.top, end: r.bottom });
+      boxes.set(row.dataset.reorderItem as K, {
+        ...(axis === 'y' ? { start: r.top, end: r.bottom } : { start: r.left, end: r.right }),
+        x: (r.left + r.right) / 2,
+        y: (r.top + r.bottom) / 2
+      });
     }
     if (!boxes.has(key)) return;
     try {
@@ -161,7 +167,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     } catch {
       return;
     }
-    pickUp(key, { id: pointerId, y, boxes });
+    pickUp(key, { id: pointerId, x, y, boxes });
   };
   const beginRef = useRef(begin);
   useLayoutEffect(() => {
@@ -173,7 +179,6 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     if (hold > 0 && e.pointerType === 'touch') {
       stopWait();
       const { pointerId, clientX: x, clientY: y } = e;
-      const at = along(e);
       wait.current = {
         key,
         pointerId,
@@ -181,13 +186,13 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
         y,
         timer: setTimeout(() => {
           wait.current = null;
-          beginRef.current(key, pointerId, at);
+          beginRef.current(key, pointerId, x, y);
         }, hold)
       };
       return;
     }
     e.preventDefault();
-    begin(key, e.pointerId, along(e));
+    begin(key, e.pointerId, e.clientX, e.clientY);
   };
 
   const onPointerMove = (e: PointerEvent<HTMLElement>) => {
@@ -197,7 +202,14 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     if (!g || e.pointerId !== g.pointerId) return;
     const own = g.boxes.get(g.key);
     if (!own) return;
-    const mid = (own.start + own.end) / 2 + along(e) - g.y;
+    const byX = e.clientX - g.x;
+    const byY = e.clientY - g.y;
+    if (axis === 'wrap') {
+      const near = [...g.boxes.keys()][nearestTo([...g.boxes.values()], own.x + byX, own.y + byY)] ?? g.key;
+      step(g, movedTo(g.start, g.key, g.start.indexOf(near)));
+      return;
+    }
+    const mid = (own.start + own.end) / 2 + (axis === 'x' ? byX : byY);
     const from = g.start.indexOf(g.key);
     let to = from;
     g.start.forEach((key, i) => {
@@ -225,7 +237,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
       return;
     }
     if (!g || g.pointerId !== null || g.key !== key) return;
-    const [back, ahead] = axis === 'x' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+    const [back, ahead] = axis !== 'y' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
     if (e.key === back || e.key === ahead) {
       e.preventDefault();
       const to = g.now.indexOf(key) + (e.key === back ? -1 : 1);
@@ -266,7 +278,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
       label: name(key),
       held: held === key,
       hold: hold > 0,
-      axis,
+      axis: axis === 'y' ? ('y' as const) : ('x' as const),
       handleRef: (el: HTMLButtonElement | null) => {
         if (el) handles.current.set(key, el);
         else handles.current.delete(key);

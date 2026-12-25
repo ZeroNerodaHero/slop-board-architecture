@@ -10,7 +10,7 @@ import ts from 'typescript'
 const PROBES: Record<string, string> = {
   '/ComposerSlot.tsx': 'export function ComposerSlot(props) { globalThis.composer = props; return null }',
   '/AttachMenu.tsx': 'export const AttachMenu = () => null',
-  '/AttachViews.tsx': 'export const AttachTile = () => null; export const tileClass = () => ""'
+  '/AttachViews.tsx': 'export const AttachPanel = () => null; export const AttachAdd = () => null; export const VoiceTiles = () => null; export const AttachTile = () => null; export const tileClass = () => ""; export const attachPicked = () => false'
 }
 
 registerHooks({

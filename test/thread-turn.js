@@ -296,13 +296,9 @@ const CASES = {
   'a voice message goes on recording, stays, and is let go with the thread': async ({ page }, [from, to]) => {
     await page.locator('#reply-attach').click();
     await page.locator('#reply-attach-voice').click();
-    await page.locator('#reply-attach-voice-record').click();
     await page.locator('#reply-attach-voice-stop').waitFor();
     await turn(page, to);
-    if (!(await page.locator('#reply-attach-voice-stop').isVisible())) {
-      await page.locator('#reply-attach').click();
-      if (await page.locator('#reply-attach-voice').isVisible()) await page.locator('#reply-attach-voice').click();
-    }
+    same(await page.locator('#reply-attach-voice-stop').isVisible(), true, 'the recording after a turn');
     await wait(700);
     await page.locator('#reply-attach-voice-stop').click();
     await page.waitForFunction(() => document.querySelector('#reply-attach-count')?.textContent.startsWith('1'));

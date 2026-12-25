@@ -35,3 +35,8 @@ export function rowTiles(images: readonly string[] | null | undefined, video: Ch
   if (video) tiles.push({ kind: 'video', video, size: video.width && video.height ? [video.width, video.height] : null });
   return tiles;
 }
+
+export function nearestTo(boxes: readonly { x: number; y: number }[], x: number, y: number): number {
+  const far = boxes.map((box) => Math.hypot(box.x - x, box.y - y));
+  return far.indexOf(Math.min(...far));
+}
