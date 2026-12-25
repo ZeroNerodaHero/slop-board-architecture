@@ -14,9 +14,9 @@ import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar'
 import { RowText } from '@/shared-components/RowText'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { cn } from '@/utils/cn'
-import { compactCount } from '@/utils/count'
 
 const MONO = 'font-code text-[10.5px] leading-[14px]'
+const FITS = 'flex h-3.5 min-w-0 flex-wrap overflow-hidden'
 const STORY = 'flex h-full min-w-0 rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue'
 const SPAN: Record<StoryPlace, string> = {
   lead: 'col-span-6 bg-background',
@@ -32,19 +32,30 @@ function wordsOf(item: BulletinItem): { head: string; lines: string[] } {
   return { head: lines[0] ?? `no.${item.opNum}`, lines: lines.slice(1) }
 }
 
-function Kick({ item, hot = false }: { item: BulletinItem; hot?: boolean }) {
+function Kick({ item, place }: { item: BulletinItem; place: StoryPlace }) {
+  const narrow = place === 'ad'
   return (
-    <span className={cn('flex min-w-0 shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap', MONO)}>
-      <span className="shrink-0 font-semibold" style={{ color: item.color }}>
-        /{item.board}/
+    <span data-kick className={cn('flex h-3.5 min-w-0 shrink-0 gap-1 whitespace-nowrap text-textTertiary', MONO)}>
+      <span className={FITS}>
+        <span className="max-w-full truncate font-semibold" style={{ color: item.color }}>
+          /{item.board}/
+        </span>
+        <span className={cn('max-w-max grow basis-[5ch] truncate', narrow ? 'ml-px min-[430px]:ml-[3px]' : 'ml-1')}>no.{item.opNum}</span>
       </span>
-      <span className="truncate text-textTertiary">no.{item.opNum}</span>
-      {hot && (
-        <span className="ml-auto inline-flex shrink-0 items-center gap-[3px] text-caution">
+      {place === 'lead' && (
+        <span className="inline-flex shrink-0 items-center gap-[3px] text-caution">
           <RiFireFill aria-hidden size={10} />
           hottest
         </span>
       )}
+      <span className={cn(FITS, "-ml-1 flex-1 justify-end before:h-3.5 before:w-0 before:content-['']")}>
+        {!item.by && <GeneratedAvatar name={`no.${item.opNum}`} className="ml-1 h-3.5 w-3.5 border-0" />}
+        <span className="ml-1 flex min-w-0 max-w-max grow basis-[7ch]">
+          <span className="truncate">{item.by ?? 'anon'}</span>
+          <span className="shrink-0 whitespace-pre"> ·</span>
+        </span>
+      </span>
+      <Ago brief at={item.at} className={cn('shrink-0 whitespace-pre text-right', !narrow && 'min-w-[3ch]')} />
     </span>
   )
 }
@@ -71,32 +82,6 @@ function Text({ lines, typed, className }: { lines: string[]; typed?: string; cl
   )
 }
 
-function Writer({ item, named }: { item: BulletinItem; named: boolean }) {
-  return (
-    <>
-      {!item.by && <GeneratedAvatar name={`no.${item.opNum}`} className="h-[18px] w-[18px] border-0" />}
-      {named && (
-        <span className="truncate">
-          {item.by ?? 'anon'} · <Ago short at={item.at} />
-        </span>
-      )}
-    </>
-  )
-}
-
-function Foot({ item, place }: { item: BulletinItem; place: StoryPlace }) {
-  const lead = place === 'lead'
-  return (
-    <span className={cn('mt-auto flex min-h-[18px] min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap text-textTertiary', MONO)}>
-      <Writer item={item} named={place === 'lead' || place === 'half'} />
-      <span className="ml-auto shrink-0 text-textSecondary">
-        <b className="font-semibold text-textPrimary">{compactCount(item.replies)}</b> {lead ? (item.replies === 1 ? 'reply' : 'replies') : 're'}
-        {lead && ` · ${compactCount(item.views)} views`}
-      </span>
-    </span>
-  )
-}
-
 const HEAD = 'line-clamp-3 font-bold tracking-[-0.02em] text-textPrimary [overflow-wrap:anywhere]'
 
 function body(item: BulletinItem, place: StoryPlace): ReactNode {
@@ -105,22 +90,20 @@ function body(item: BulletinItem, place: StoryPlace): ReactNode {
   if (place === 'lead') {
     return (
       <>
-        <Kick item={item} hot />
+        <Kick item={item} place={place} />
         <Picture item={item} eager className="h-[156px] w-full" />
         <span className={cn(HEAD, 'text-[28px] leading-[1.1] tracking-[-0.035em]', headTyped)}>{head}</span>
         <Text lines={lines} typed={item.typed} className="block h-[60px] columns-2 gap-3.5 text-sm leading-5 [column-rule:1px_solid_rgb(var(--primary-stroke))]" />
-        <Foot item={item} place={place} />
       </>
     )
   }
   if (place === 'half') {
     return (
       <>
-        <Kick item={item} />
+        <Kick item={item} place={place} />
         <Picture item={item} eager className="h-[86px] w-full" />
         <span className={cn(HEAD, 'text-[17px] leading-[1.15]', headTyped)}>{head}</span>
         <Text lines={lines} typed={item.typed} className="line-clamp-5 text-[13px] leading-[1.42]" />
-        <Foot item={item} place={place} />
       </>
     )
   }
@@ -135,13 +118,10 @@ function body(item: BulletinItem, place: StoryPlace): ReactNode {
           </span>
         )}
         <span className="flex min-w-0 flex-1 flex-col gap-1">
-          <Kick item={item} />
+          <Kick item={item} place={place} />
           <span className={cn('truncate text-sm font-semibold leading-tight text-textPrimary', headTyped)}>
             <RowText text={head} />
           </span>
-        </span>
-        <span className={cn('shrink-0 whitespace-nowrap text-textSecondary', MONO)}>
-          <b className="font-semibold text-textPrimary">{compactCount(item.replies)}</b> re
         </span>
       </>
     )
@@ -150,9 +130,8 @@ function body(item: BulletinItem, place: StoryPlace): ReactNode {
     <>
       <Picture item={item} small className="h-[52px] w-full rounded-none border-0 border-b border-primaryStroke" />
       <span className="flex min-h-0 flex-1 flex-col gap-[5px] px-2 pb-2 pt-[7px]">
-        <Kick item={item} />
+        <Kick item={item} place={place} />
         <span className={cn(HEAD, 'text-[13px] font-semibold leading-tight tracking-[-0.005em]', headTyped)}>{head}</span>
-        <Foot item={item} place={place} />
       </span>
     </>
   )
@@ -177,22 +156,47 @@ const Story = memo(function Story({ item, place }: { item: BulletinItem; place: 
   )
 })
 
+function KickBones() {
+  return (
+    <span className="flex shrink-0 justify-between">
+      <Bone className="h-3.5 w-1/2" />
+      <Bone className="h-3.5 w-1/4" />
+    </span>
+  )
+}
+
 function FrontBones() {
   return (
-    <Skeleton id="bulletin-loading" className="flex flex-col gap-2 pt-2.5">
-      <Bone className="h-3.5 w-28" />
-      <Bone className="h-[156px] w-full rounded-card" />
-      <Bone className="h-8 w-4/5" />
-      <Bone className="h-[60px] w-full" />
-      <Bone className="h-[18px] w-full" />
-      <div className="grid grid-cols-2 gap-2">
-        <Bone className="h-[186px] rounded-card" />
-        <Bone className="h-[186px] rounded-card" />
+    <Skeleton id="bulletin-loading" className="flex flex-col gap-px">
+      <div className={cn('flex', INNER.lead)}>
+        <KickBones />
+        <Bone className="h-[156px] rounded-card" />
+        <Bone className="h-[31px] w-4/5" />
+        <Bone className="h-[60px]" />
       </div>
-      <div className="grid grid-cols-3 gap-2">
-        <Bone className="h-36 rounded-card" />
-        <Bone className="h-36 rounded-card" />
-        <Bone className="h-36 rounded-card" />
+      <div className="grid grid-cols-2 gap-px">
+        {[0, 1].map((at) => (
+          <div key={at} className={cn('flex', INNER.half)}>
+            <KickBones />
+            <Bone className="h-[86px] rounded-card" />
+            <Bone className="h-[39px]" />
+            <Bone className="h-[92px]" />
+          </div>
+        ))}
+      </div>
+      <div className="flex h-[34px] flex-col justify-center">
+        <Bone className="h-px" />
+      </div>
+      <div className="grid grid-cols-3 gap-px">
+        {[0, 1, 2].map((at) => (
+          <div key={at} className="flex flex-col pt-[3px]">
+            <Bone className="h-[52px] rounded-none" />
+            <div className="flex flex-col gap-[5px] px-2 pb-2 pt-[7px]">
+              <KickBones />
+              <Bone className="h-[33px]" />
+            </div>
+          </div>
+        ))}
       </div>
     </Skeleton>
   )

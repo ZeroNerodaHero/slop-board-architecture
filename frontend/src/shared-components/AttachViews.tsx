@@ -4,10 +4,8 @@ import {
   RiArrowUpLine,
   RiCloseLine,
   RiDeleteBinLine,
-  RiEmotionHappyLine,
   RiEmotionUnhappyLine,
   RiLoader4Line,
-  RiMicLine,
   RiPlayFill,
   RiRefreshLine,
   RiStarFill,
@@ -52,13 +50,6 @@ export interface AttachVoice {
   onSend: (clip: RecordedClip) => void;
   onRemove: () => void;
   onRetry: () => void;
-}
-
-export interface AttachAction {
-  key: string;
-  label: string;
-  icon: ReactNode;
-  onPick: () => void;
 }
 
 export function attachPicked(images?: AttachImages, voice?: AttachVoice): boolean {
@@ -242,57 +233,19 @@ function VideoTile({ id, images }: { id: string; images: AttachImages }) {
   );
 }
 
-export function AttachAdd({
-  id,
-  images,
-  voice,
-  extras = [],
-  over = false,
-  className
-}: {
-  id: string;
-  images?: AttachImages;
-  voice?: AttachVoice;
-  extras?: AttachAction[];
-  over?: boolean;
-  className?: string;
-}) {
-  const slim: AttachAction[] = [
-    ...(voice && !voice.pending && voice.recorder.phase === 'idle'
-      ? [{ key: 'voice', label: 'record voice message', icon: <RiMicLine aria-hidden size={20} />, onPick: voice.onStart }]
-      : []),
-    ...extras
-  ];
+export function AttachAdd({ id, images, over = false, className }: { id: string; images: AttachImages; over?: boolean; className?: string }) {
   return (
-    <>
-      {images && (
-        <Tooltip content="add more">
-          <button
-            type="button"
-            id={`${id}-add`}
-            aria-label="add more"
-            onClick={() => images.input.current?.click()}
-            className={cn(tileClass(), ADD_TILE, over && 'text-primaryBlue', className)}
-          >
-            <RiAddLine aria-hidden size={22} />
-          </button>
-        </Tooltip>
-      )}
-      {slim.map(({ key, label, icon, onPick }) => (
-        <Tooltip key={key} content={label}>
-          <button
-            type="button"
-            id={`${id}-add-${key}`}
-            aria-label={label}
-            data-attach-opens={key}
-            onClick={onPick}
-            className={cn(tileClass(), ADD_TILE, 'w-10 max-md:w-11', className)}
-          >
-            {icon}
-          </button>
-        </Tooltip>
-      ))}
-    </>
+    <Tooltip content="add file">
+      <button
+        type="button"
+        id={`${id}-add`}
+        aria-label="add file"
+        onClick={() => images.input.current?.click()}
+        className={cn(tileClass(), ADD_TILE, over && 'text-primaryBlue', className)}
+      >
+        <RiAddLine aria-hidden size={22} />
+      </button>
+    </Tooltip>
   );
 }
 
@@ -300,14 +253,12 @@ export function AttachPanel({
   id,
   images,
   voice,
-  onEmotes,
   over = false,
   locked = false
 }: {
   id: string;
   images?: AttachImages;
   voice?: AttachVoice;
-  onEmotes?: () => void;
   over?: boolean;
   locked?: boolean;
 }) {
@@ -404,15 +355,7 @@ export function AttachPanel({
           ))}
       {images?.onMovePicture && <VideoTile id={id} images={images} />}
       {voice && !live && <VoiceTiles id={id} voice={voice} />}
-      {!locked && (
-        <AttachAdd
-          id={id}
-          images={images}
-          voice={voice}
-          extras={onEmotes ? [{ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={20} />, onPick: onEmotes }] : []}
-          over={over}
-        />
-      )}
+      {images && !locked && <AttachAdd id={id} images={images} over={over} />}
       {voice && live && <VoiceTiles id={id} voice={voice} />}
       {movable && reorder.status}
     </div>

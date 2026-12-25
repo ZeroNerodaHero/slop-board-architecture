@@ -15,7 +15,7 @@ import { queryClient } from '@/infra/query-client';
 import { installReporting, report } from '@/infra/report';
 import { installSheetBack } from '@/infra/sheet-back';
 import { inTauri } from '@/infra/update-check';
-import { router } from '@/router';
+import { loadFirstParts, router } from '@/router';
 import { installSaveShortcut } from '@/shared-components/useSaveShortcut';
 
 import '@/infra/atoms/home-atoms';
@@ -84,6 +84,7 @@ const render = () =>
     </QueryClientProvider>
   );
 
+loadFirstParts();
 const waits = [loadFirstPage(), window.__bootCss].filter((wait) => wait !== null && wait !== undefined);
 if (waits.length > 0) void Promise.allSettled(waits).then(render);
 else render();

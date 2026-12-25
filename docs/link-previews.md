@@ -13,7 +13,7 @@ A chat line (a group channel, a DM) whose text has an `http(s)` link gets a prev
 6. The card is stored and sent live:
    - a room line: a row in `chat_embeds (channel, line_id, embed, hidden)`, then an entry `emb=<id>, e=<json>` on the room's `chatr:<room>` stream, which the chat reader turns into an `embed` frame (`{ type: "embed", id, embed }`, with `channel` on a group socket and `topic` on rt).
    - a DM: `dms.embed`, then a `dm_embed` fact to both (`{ type: "dm_embed", id, from, to, embed }`).
-   The newest lines live in the redis stream and `chat_lines` is written only with `CHAT_PERSIST`, so a room line's card sits beside it in its own table, as reactions do (`chat_reactions`); every place that hands out lines with reactions hands out their cards too (`unfurl::with_embeds`: pages, history, search, the fill after a reconnect, pins).
+   The newest lines live in the redis stream and `chat_lines` is written a moment later, so a room line's card sits beside it in its own table, as reactions do (`chat_reactions`); every place that hands out lines with reactions hands out their cards too (`unfurl::with_embeds`: pages, history, search, the fill after a reconnect, pins).
 
 ## a video's picture
 

@@ -285,16 +285,11 @@ test('the format dialog is one closable ok dialog with the five rows', async () 
   )
 })
 
-test('the reply box gets format in its + menu, not a new button', () => {
+test('the reply box has no format, only one square + after the picked things', () => {
   const reply = compose.slice(compose.indexOf('function BoardComposer'), compose.indexOf('const LABEL ='))
-  assert.match(reply, /const format: AttachAction = \{ key: 'format', label: 'format', icon: <RiText aria-hidden size=\{18\} \/>, onPick: \(\) => setFormatOpen\(true\) \}/)
-  assert.match(reply, /actions=\{\[format\]\}/)
-  assert.match(reply, /<AttachAdd [^\n]*extras=\{\[format\]\}/)
-  assert.match(reply, /\{formatOpen && <FormatDialog id=\{`\$\{id\}-format-dialog`\} onClose=\{\(\) => setFormatOpen\(false\)\} \/>\}/)
-  assert.doesNotMatch(reply, /FormatButton/)
-  const menu = read('shared-components/AttachMenu.tsx')
-  assert.ok(menu.indexOf('for (const action of actions)') > menu.indexOf("key: 'voice'"), 'actions come after file and voice message')
-  assert.match(menu, /close\(true\);\s*action\.onPick\(\);/)
+  assert.doesNotMatch(reply, /format/i)
+  assert.match(reply, /<VoiceTiles [^\n]*\/>\s*<AttachAdd [^\n]*className="aspect-square h-full w-auto max-md:h-full max-md:w-auto" \/>/)
+  assert.match(reply, /<AttachMenu\b[\s\S]*?voice=\{voice\}/)
 })
 
 test('the new words are lowercase and short', () => {

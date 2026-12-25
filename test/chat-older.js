@@ -378,6 +378,25 @@ const CASES = {
     expect(await wheelUntil(page, atLine(page, 0)), `stopped at line ${await firstSeen(page)}`);
     return `line ${was}, then ${now}`;
   },
+  'a typed search shows its hits and one opens its line': async ({ page }) => {
+    const phone = (await page.viewportSize()).width < 768;
+    if (phone) await page.locator('#group-drawer-open').tap();
+    const box = page.locator('#group-search');
+    await box.fill('rev match');
+    await box.press('Enter');
+    const first = page.locator('#chat-results [data-id]').first();
+    await first.waitFor({ timeout: 5000 });
+    await page.waitForFunction(() => {
+      const hit = document.querySelector('#chat-results [data-id]');
+      const { left, top, width, height } = hit.getBoundingClientRect();
+      return hit.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    }, null, { timeout: 5000 });
+    const wanted = numberOf(await first.getAttribute('data-id'));
+    await first.click();
+    await page.waitForTimeout(700);
+    expect(await atLine(page, wanted)(), `line ${await firstSeen(page)} is on screen, not ${wanted}`);
+    return `line ${wanted}`;
+  },
   'a failed page is not asked for in a loop': async ({ page, net }) => {
     net.fail = true;
     const asked = net.older.length;

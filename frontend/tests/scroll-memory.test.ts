@@ -72,8 +72,12 @@ test('channels, replaces and hashes leave the scroll alone', () => {
 });
 
 test('home to a group and back: the group lands at its room once the room is final, home at the top', () => {
+  page.scrollY = 40;
   noteScroll(at('/', 'home'), 'POP');
   landScroll('home');
+  assert.equal(page.scrollY, 40, 'the first page settles for a frame before it is scrolled');
+  tick();
+  assert.equal(page.scrollY, 0);
   page.scrollY = 1500;
 
   const marks: ({ y: number; final: boolean } | null)[] = [null, null, { y: 308, final: false }, { y: 308, final: false }, { y: 329, final: true }];

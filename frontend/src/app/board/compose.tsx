@@ -13,7 +13,6 @@ import {
   RiMicLine,
   RiPauseFill,
   RiPlayFill,
-  RiText,
   RiUpload2Line,
   RiUserLine,
   RiVideoOnLine
@@ -58,7 +57,7 @@ import { MediaMenu } from '@/app/board/media-menu'
 import { PickedPlayer, PlayButton, ShotFace } from '@/app/board/picked-shot'
 import { lookAt, lookedAt, shotOf, toLookAt } from '@/app/board/picked-video'
 import { plainPost } from '@/app/board/post-format'
-import { FormatButton, FormatDialog } from '@/app/board/format-help'
+import { FormatButton } from '@/app/board/format-help'
 import { PrimaryButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
 import { ThreadPreview } from '@/app/board/thread-preview'
 import { finishUpload, forgetUploads, hasUpload, startUpload, wentUnanswered } from '@/app/board/upload-once'
@@ -78,7 +77,7 @@ import { identityChanged, myAvatarVersionAtom } from '@/infra/atoms/profile-atom
 import { queryClient } from '@/infra/query-client'
 import type { ChatVideo } from '@/infra/chat-video'
 import { MAX_CHAT_IMAGES, type PendingPicture } from '@/infra/chat-attach'
-import { type AttachAction, type AttachImages, AttachMenu, type AttachVoice } from '@/shared-components/AttachMenu'
+import { type AttachImages, AttachMenu, type AttachVoice } from '@/shared-components/AttachMenu'
 import { AttachAdd, VoiceTiles } from '@/shared-components/AttachViews'
 import { Button } from '@/shared-components/Button'
 import { quoteWords } from '@/shared-components/ChatLine'
@@ -748,6 +747,7 @@ function useDraft({
     const made = await finishUpload(item.key, async () => uploadHeld(item.kind, file, await take()))
     const print = await printing
     if (print) setDraftMediaSent(saveId, item.key, { id: made, print })
+    setDraftMediaId(saveId, item.key, made)
     setFiles((prev) => prev.map((held) => (held.key === item.key ? { ...held, id: made } : held)))
     return made
   }
@@ -985,8 +985,6 @@ function BoardComposer({
   }, [reply])
 
   const [quoted, setQuoted] = useState(quoteAt)
-  const [formatOpen, setFormatOpen] = useState(false)
-  const format: AttachAction = { key: 'format', label: 'format', icon: <RiText aria-hidden size={18} />, onPick: () => setFormatOpen(true) }
   const replyWords = useMemo(() => (reply ? plainPost(reply.text) : ''), [reply])
   if (quoted !== quoteAt) {
     setQuoted(quoteAt)
@@ -1044,7 +1042,7 @@ function BoardComposer({
         )
       })}
       <VoiceTiles id={`${id}-attach`} voice={voice} className="h-full max-md:h-full" />
-      <AttachAdd id={`${id}-attach`} images={images} voice={voice} extras={[format]} over={over} className="h-full max-md:h-full" />
+      <AttachAdd id={`${id}-attach`} images={images} over={over} className="aspect-square h-full w-auto max-md:h-full max-md:w-auto" />
       {strip.status}
     </div>
   )
@@ -1121,9 +1119,7 @@ function BoardComposer({
               picked={trayOpen}
               error={null}
               onError={fail}
-              actions={[format]}
             />
-            {formatOpen && <FormatDialog id={`${id}-format-dialog`} onClose={() => setFormatOpen(false)} />}
             </>
           }
           field={(slot) => (

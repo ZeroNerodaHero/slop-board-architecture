@@ -4,7 +4,7 @@ import { lastPostAt } from '@/app/board/last-post'
 import type { ThreadCard } from '@/contracts/model'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
-import { ago, agoShort, postedParts } from '@/utils/since'
+import { ago, agoBrief, agoShort, postedParts } from '@/utils/since'
 
 const TICK_MS = 30000
 
@@ -43,12 +43,12 @@ export function useNow(stepMs = 30000): number {
   return now
 }
 
-export function Ago({ at, className, short = false }: { at: string | number | Date; className?: string; short?: boolean }) {
+export function Ago({ at, className, short = false, brief = false }: { at: string | number | Date; className?: string; short?: boolean; brief?: boolean }) {
   const now = useSyncExternalStore(subscribeTick, readTick, readTick)
   const iso = new Date(at).toISOString()
   return (
     <time dateTime={iso} className={className}>
-      {short ? agoShort(iso, now) : ago(iso, now)}
+      {brief ? agoBrief(iso, now) : short ? agoShort(iso, now) : ago(iso, now)}
     </time>
   )
 }

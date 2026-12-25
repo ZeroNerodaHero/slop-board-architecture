@@ -16,7 +16,7 @@ flowchart LR
 | who may read | anyone, including the history | the two of them |
 | who may write | a login that has joined the group | a login, and only a friend (each follows the other) |
 | how a line goes out | one websocket for the whole server, the line naming its channel | `POST`, then the events socket tells both sides |
-| kept | the last 500 in redis; older ones in postgres only with `CHAT_PERSIST` | every line, in postgres |
+| kept | every line, in postgres; the last 500 in redis too | every line, in postgres |
 | what is new | nothing counted in the room (the header tells a screen reader how many sockets are in it); the newest line in each channel is a row under each other member's bell, unless they muted the channel | a count per thread, on the sidebar, and a row under the bell |
 | the deep file | `groups.md`, and `chat.md` for the socket | `dms.md` |
 
@@ -24,7 +24,7 @@ flowchart LR
 
 built. a group is a server (`groups.md`). it starts with one channel, `general`. a member can add more, 20 at most, and `general` cannot be deleted. each channel is its own chat room: one panel, one redis key shape, one set of limits, the speaker's badges. the room is `server/channel`; a single channel's socket is `wss://<host>/chat/<server>/<channel>`, and the room page opens `wss://<host>/chat/<server>/*`, every channel of the server on one socket, each line tagged with its channel (`chat.md`). the page loads the room and the last 100 lines of every channel once, from the api, and then follows the events socket; changing channels asks nothing of anyone.
 
-the last 500 lines of a channel live in a redis stream, one key per room, gone a week after the last line. with `CHAT_PERSIST` the older ones stay in postgres and the room can be searched and scrolled to one line. off, search says `history is not kept`.
+the last 500 lines of a channel live in a redis stream, one key per room, gone a week after the last line. every line is also saved in postgres for good, so the room can be searched, scrolled to its first line and opened after a quiet month (`chat.md`, "kept lines").
 
 reading a public group is open: a guest, and a login that has not joined, sees the lines, the history, and the pictures, videos, voice messages and link cards in them (`chat.md`, "who sees a picture or a video"). a private group's are for its members (`groups.md`). a line is accepted only from a login that has joined that server; anyone else hears `join the group first` and the line is not kept. a channel that is not there says `no such channel` and the panel stops. the words `before`, `search`, `by` and `around` are not channel names, because those are the history routes.
 
