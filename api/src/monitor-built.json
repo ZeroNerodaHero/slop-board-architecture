@@ -3781,7 +3781,8 @@
       "pr": 109,
       "how": [
         "The row goes away on your other devices too.",
-        "It can not be brought back."
+        "It can not be brought back.",
+        "A row also goes away when its group message is deleted."
       ],
       "also": [
         "dismiss",

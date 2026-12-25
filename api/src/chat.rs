@@ -1714,7 +1714,9 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
             crate::unfurl::enqueue(&mut r, &job).await;
         }
     }
-    notify_line(s, server, room, w.user_id, text, named);
+    if let Some(id) = &id {
+        notify_line(s, server, room, crate::notify::Line::Said { channel: channel_uid, id: id.clone() }, w.user_id, text, named);
+    }
     Ok(Said { id, censored: censored.then_some(settled), again: false })
 }
 
@@ -1732,10 +1734,15 @@ fn deleted_key(channel: Uuid, id: &str) -> String {
     format!("deleted:{channel}:{id}")
 }
 
+pub(crate) async fn was_deleted(r: &Redis, channel: Uuid, id: &str) -> Result<bool, redis::RedisError> {
+    r.clone().exists(deleted_key(channel, id)).await
+}
+
 pub(crate) async fn remove_line(Held { uid, mut tx, room, key, slot }: Held, r: &mut Redis, id: &str) -> Result<(), crate::ApiError> {
     let room = room.as_str();
     reactions::lock_line(&mut tx, &format!("{key} {id}")).await?;
     let _: ((), i64) = redis::pipe().atomic().set_ex(deleted_key(uid, id), 1, DELETED_SECS).xdel(room_key(room), &[id]).query_async(r).await?;
+    let gone = crate::notify::drop_line(&mut tx, room, &key, uid, id).await?;
     if !crate::slots::is_preview() {
         sqlx::query("DELETE FROM chat_lines WHERE channel = $1 AND id = $2").bind(&key).bind(id).execute(&mut *tx).await?;
     }
@@ -1743,6 +1750,7 @@ pub(crate) async fn remove_line(Held { uid, mut tx, room, key, slot }: Held, r: 
     sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(&key).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     drop(slot);
+    crate::notify::tell_gone(r, &gone).await;
     let key = react_key(room);
     let _: (Option<String>, bool) = redis::pipe()
         .atomic()
@@ -1889,7 +1897,7 @@ pub(crate) async fn react(s: &ChatState, room: &str, server: &str, w: &Who, id: 
 
 const NOTIFY_LIMIT: Duration = crate::notify::CHAT_ROWS_LIMIT.saturating_add(Duration::from_secs(2));
 
-fn notify_line(s: &ChatState, server: &str, room: &str, actor: Uuid, text: &str, mentions: Vec<String>) {
+fn notify_line(s: &ChatState, server: &str, room: &str, line: crate::notify::Line, actor: Uuid, text: &str, mentions: Vec<String>) {
     let Some(channel) = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')) else { return };
     let db = s.db.clone();
     let redis = s.redis.clone();
@@ -1902,7 +1910,7 @@ fn notify_line(s: &ChatState, server: &str, room: &str, actor: Uuid, text: &str,
         let told = if mentions.is_empty() {
             Vec::new()
         } else {
-            match tokio::time::timeout(NOTIFY_LIMIT, crate::notify::mentioned(&db, &redis, (&server, &channel), actor, &text, &mentions, &admins)).await {
+            match tokio::time::timeout(NOTIFY_LIMIT, crate::notify::mentioned(&db, &redis, (&server, &channel), &line, actor, &text, &mentions, &admins)).await {
                 Ok(told) => told,
                 Err(_) => {
                     log::warn!("{room}: the mention rows for a line timed out");
@@ -1910,7 +1918,7 @@ fn notify_line(s: &ChatState, server: &str, room: &str, actor: Uuid, text: &str,
                 }
             }
         };
-        if tokio::time::timeout(NOTIFY_LIMIT, crate::notify::channel_line(&db, &redis, &server, &channel, actor, &text, &admins, &told)).await.is_err() {
+        if tokio::time::timeout(NOTIFY_LIMIT, crate::notify::channel_line(&db, &redis, &server, &channel, &line, actor, &text, &admins, &told)).await.is_err() {
             log::warn!("{server}/{channel}: the inbox rows for a line timed out");
         }
     });
@@ -2251,8 +2259,7 @@ fn remember(s: &ChatState, (room, channel): (&str, Uuid), id: &str, w: &Who, tex
         let insert = || async move {
             let crate::set_aside::Begun { mut tx, key, .. } = crate::set_aside::begin_in(db, room, channel).await?;
             reactions::lock_line(&mut tx, &format!("{key} {id}")).await?;
-            let deleted: bool = redis.clone().exists(deleted_key(channel, id)).await?;
-            if deleted {
+            if was_deleted(redis, channel, id).await? {
                 return Ok(());
             }
             history::store(&mut *tx, &key, id, (speaker, Some(user_id)), text, image.as_deref(), (video.as_deref(), audio.as_deref()), true, groups, reply.as_ref(), mentions).await?;
@@ -5690,9 +5697,11 @@ mod tests {
         assert_eq!(desk.add("busy", "text").await, 201);
         let (reader, _) = talker(&desk.rig.pool, &desk.server, "bcq").await;
         let (pool, redis, server, actor) = (desk.rig.pool.clone(), desk.rig.redis.clone(), desk.server.clone(), desk.user);
+        let uid = desk.uid("busy").await;
         let tell = |n: usize| {
             let (pool, redis, server) = (pool.clone(), redis.clone(), server.clone());
-            tokio::spawn(async move { crate::notify::channel_line(&pool, &redis, &server, "busy", actor, &format!("line {n}"), &[], &[]).await })
+            let line = crate::notify::Line::Said { channel: uid, id: format!("{n}-0") };
+            tokio::spawn(async move { crate::notify::channel_line(&pool, &redis, &server, "busy", &line, actor, &format!("line {n}"), &[], &[]).await })
         };
         let mut free = false;
         for _ in 0..TRIES {
@@ -5720,6 +5729,164 @@ mod tests {
         assert!(free, "inbox rows that wait took every connection");
         assert_eq!(desk.inbox(reader).await, [(desk.room("busy"), "line 11".to_owned())]);
         desk.close_with(&[reader]).await;
+    }
+
+    impl Desk {
+        async fn notices(&self, user: Uuid) -> Vec<(String, String)> {
+            sqlx::query_as("SELECT kind, text FROM notifications WHERE user_id = $1 ORDER BY id").bind(user).fetch_all(&self.rig.pool).await.unwrap()
+        }
+
+        async fn notice_ids(&self, user: Uuid, text: &str) -> Vec<i64> {
+            sqlx::query_scalar("SELECT id FROM notifications WHERE user_id = $1 AND text = $2 ORDER BY id").bind(user).bind(text).fetch_all(&self.rig.pool).await.unwrap()
+        }
+
+        async fn name_of(&self, user: Uuid) -> String {
+            sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_one(&self.rig.pool).await.unwrap()
+        }
+
+        async fn until_noticed(&self, user: Uuid, kind: &str, text: &str) {
+            let until = tokio::time::Instant::now() + PATIENCE;
+            while !self.notices(user).await.iter().any(|(k, t)| k == kind && t == text) {
+                assert!(tokio::time::Instant::now() < until, "no {kind} row for {text}");
+                real_pause(20).await;
+            }
+        }
+
+        async fn told_gone(&self, name: &str) -> Vec<i64> {
+            let news: StreamRangeReply = self.rig.redis.clone().xrevrange_count(crate::presence::EVENTS_KEY, "+", "-", 1000).await.unwrap();
+            let gone = news.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some("notify_removed")).filter_map(|e| e.get::<String>("to"));
+            let mut ids: Vec<i64> = gone.flat_map(|to| serde_json::from_str::<HashMap<String, Vec<i64>>>(&to).unwrap().remove(name).unwrap_or_default()).collect();
+            ids.sort();
+            ids
+        }
+
+        async fn old_notice(&self, user: Uuid, kind: &str, text: &str, channel: &str, after_secs: f64) {
+            sqlx::query("INSERT INTO notifications (user_id, kind, actor_id, text, channel, at) VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))")
+                .bind(user)
+                .bind(kind)
+                .bind(self.user)
+                .bind(text)
+                .bind(self.room(channel))
+                .bind(after_secs)
+                .execute(&self.rig.pool)
+                .await
+                .unwrap();
+        }
+    }
+
+    fn rows_of(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+        rows.iter().map(|(kind, text)| ((*kind).to_owned(), (*text).to_owned())).collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn line_rows_go_with_the_line_they_are_about() {
+        let desk = Desk::wide("lra").await;
+        for channel in ["plans", "other"] {
+            assert_eq!(desk.add(channel, "text").await, 201);
+        }
+        let (named, _) = talker(&desk.rig.pool, &desk.server, "lrn").await;
+        let (left, _) = talker(&desk.rig.pool, &desk.server, "lrl").await;
+        let (named_as, left_as) = (desk.name_of(named).await, desk.name_of(left).await);
+        let first = desk.say("plans", "stays").await;
+        desk.until_noticed(left, "chat", "stays").await;
+        desk.until_noticed(named, "chat", "stays").await;
+        sqlx::query("UPDATE notifications SET read_at = now() WHERE user_id = ANY($1)").bind(vec![named, left]).execute(&desk.rig.pool).await.unwrap();
+        let words = format!("@{named_as} goes");
+        let second = desk.say("plans", &words).await;
+        desk.until_noticed(named, "mention", &words).await;
+        desk.until_noticed(left, "chat", &words).await;
+        desk.say("other", &words).await;
+        let until = tokio::time::Instant::now() + PATIENCE;
+        while desk.notices(left).await.len() < 3 {
+            assert!(tokio::time::Instant::now() < until, "no row from the other channel");
+            real_pause(20).await;
+        }
+        let (theirs, lefts) = (desk.notice_ids(named, &words).await, desk.notice_ids(left, &words).await);
+        sqlx::query("DELETE FROM memberships WHERE user_id = $1").bind(left).execute(&desk.rig.pool).await.unwrap();
+        assert_eq!(desk.rename("plans", "ideas").await, 200);
+
+        assert_eq!(desk.delete(format!("channels/ideas/messages/{second}")).await, 204);
+        let after = (desk.notices(named).await, desk.notices(left).await);
+        let told = (desk.told_gone(&named_as).await, desk.told_gone(&left_as).await);
+        assert_eq!(desk.delete(format!("channels/ideas/messages/{first}")).await, 204);
+        let last = desk.notices(left).await;
+        desk.close_with(&[named, left]).await;
+        let elsewhere = after.0.last().cloned().unwrap_or_default().0;
+        assert_eq!(after.0, rows_of(&[("chat", "stays"), (&elsewhere, &words)]), "only the row from the other channel is left of the words");
+        assert_eq!(after.1, rows_of(&[("chat", "stays"), ("chat", &words)]), "also for someone who left the group");
+        assert_eq!(told, (vec![theirs[0]], vec![lefts[0]]), "open pages hear which rows are gone");
+        assert_eq!(last, rows_of(&[("chat", &words)]), "a read row goes too");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn line_rows_are_not_written_for_a_line_that_is_gone_already() {
+        let desk = Desk::wide("lrb").await;
+        assert_eq!(desk.add("busy", "text").await, 201);
+        let (named, _) = talker(&desk.rig.pool, &desk.server, "lrm").await;
+        let (other, _) = talker(&desk.rig.pool, &desk.server, "lro").await;
+        let words = format!("@{} hello", desk.name_of(named).await);
+
+        let mut slow = Lock::on(&format!("users WHERE id = '{named}' FOR UPDATE")).await;
+        let id = desk.say_plain("busy", &words).await;
+        slow.until_waited_for("the mention rows do not wait for the reader").await;
+        let gone = desk.delete(format!("channels/busy/messages/{id}"));
+        let let_go = async {
+            soon().await;
+            slow.let_go().await;
+        };
+        let (gone, ()) = tokio::join!(gone, let_go);
+        assert_eq!(gone, 204);
+
+        let mut slow = Lock::on(&format!("channels WHERE server = '{}' AND name = 'busy' FOR NO KEY UPDATE", desk.server)).await;
+        let id = desk.say_plain("busy", "quick").await;
+        slow.until_waited_for("the chat rows do not wait for the channel").await;
+        let quick = desk.delete(format!("channels/busy/messages/{id}")).await;
+        slow.let_go().await;
+        assert_eq!(quick, 204);
+        for _ in 0..3 {
+            soon().await;
+        }
+        let left = (desk.notices(named).await, desk.notices(other).await);
+        desk.close_with(&[named, other]).await;
+        assert_eq!(left, (vec![], vec![]));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn line_rows_from_before_go_only_when_it_is_certain() {
+        let desk = Desk::wide("lrc").await;
+        assert_eq!(desk.add("plans", "text").await, 201);
+        let (reader, _) = talker(&desk.rig.pool, &desk.server, "lrr").await;
+        let long = "é".repeat(200);
+        let cut = |chars: usize| long.chars().take(chars).collect::<String>();
+        let mut ids = Vec::new();
+        for text in [long.as_str(), "twice", "twice", "slow"] {
+            ids.push(desk.line_there("plans", text, true).await);
+        }
+        for (kind, text, channel, after) in [
+            ("chat", cut(140), "plans", 0.5),
+            ("mention", cut(120), "plans", 0.5),
+            ("chat", cut(140), "general", 0.5),
+            ("chat", "twice".to_owned(), "plans", 1.0),
+            ("chat", "slow".to_owned(), "plans", 3600.0),
+        ] {
+            desk.old_notice(reader, kind, &text, channel, after).await;
+        }
+        let mut steps = Vec::new();
+        for id in &ids {
+            assert_eq!(desk.delete(format!("channels/plans/messages/{id}")).await, 204);
+            steps.push(desk.notices(reader).await);
+        }
+        desk.close_with(&[reader]).await;
+        let elsewhere = cut(140);
+        let both = rows_of(&[("chat", &elsewhere), ("chat", "twice"), ("chat", "slow")]);
+        let one = rows_of(&[("chat", &elsewhere), ("chat", "slow")]);
+        assert_eq!(steps[0], both, "the words, the writer, the channel and the moment fit");
+        assert_eq!(steps[1], both, "another line with the same words is still there");
+        assert_eq!(steps[2], one, "the last line with those words is gone");
+        assert_eq!(steps[3], one, "a row from another moment is about another line");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

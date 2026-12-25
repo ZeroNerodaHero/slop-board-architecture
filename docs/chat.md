@@ -221,7 +221,7 @@ a channel starts empty, whatever its name was used for before, as its key is new
 
 ## moderation
 
-a group's owners and roles moderate its channels (`groups.md`). a delete takes a line out of redis and postgres and every socket in the room hears `{"type":"delete","id"}` (a server socket's with `channel`).
+a group's owners and roles moderate its channels (`groups.md`). a delete takes a line out of redis and postgres, with its rows in the bell (`notifications.md`), and every socket in the room hears `{"type":"delete","id"}` (a server socket's with `channel`).
 
 ## the panel
 

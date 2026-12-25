@@ -16,6 +16,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0012-search-indexes", include_str!("../migrations/0012-search-indexes.sql")),
     ("0013-channel-lines-key", include_str!("../migrations/0013-channel-lines-key.sql")),
     ("0014-chat-lines-speaker-index", include_str!("../migrations/0014-chat-lines-speaker-index.sql")),
+    ("0015-notification-line", include_str!("../migrations/0015-notification-line.sql")),
 ];
 
 const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
@@ -25,6 +26,7 @@ const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
     "0012-search-indexes",
     "0013-channel-lines-key",
     "0014-chat-lines-speaker-index",
+    "0015-notification-line",
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
