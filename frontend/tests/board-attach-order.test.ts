@@ -5,8 +5,9 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { arranged, leadFirst, movedIn, orderBody, primaryOf, removedFrom, rowOf, withPrimary } = await import('../src/app/board/attach-order.ts')
+const { orderBody, primaryOf, rowOf, withPrimary } = await import('../src/app/board/attach-order.ts')
 const { postLead } = await import('../src/app/board/lead.ts')
+const { moveKeyed } = await import('../src/infra/media-row.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -15,68 +16,45 @@ const vid = { key: 'v', kind: 'video' }
 const pdf = { key: 'f', kind: 'pdf' }
 const keys = (items: readonly { key: string }[]) => items.map((item) => item.key)
 
-test('the first image is the primary by default and leads the strip', () => {
-  assert.deepEqual(keys(leadFirst([vid, img('a'), img('b')])), ['a', 'v', 'b'])
-  assert.equal(primaryOf(leadFirst([vid, img('a'), img('b')])), 'a')
-  assert.deepEqual(keys(leadFirst([img('a'), vid, img('b')])), ['a', 'v', 'b'])
-  assert.deepEqual(keys(leadFirst([pdf, vid])), ['f', 'v'])
+test('the primary is the first picture or video in the row', () => {
+  assert.equal(primaryOf([img('a'), vid, img('b')]), 'a')
+  assert.equal(primaryOf([vid, img('a')]), 'v')
+  assert.equal(primaryOf([pdf, img('a'), vid]), 'a', 'a pdf in front is passed over')
+  assert.equal(primaryOf([vid]), 'v')
+  assert.equal(primaryOf([pdf]), null)
+  assert.equal(primaryOf([]), null)
 })
 
-test('choosing an image moves it to the front and makes it primary', () => {
+test('choosing a picture or a video moves it to the front', () => {
   const strip = [img('a'), vid, img('b'), img('c')]
-  const next = withPrimary(strip, 'c')
-  assert.deepEqual(keys(next), ['c', 'a', 'v', 'b'])
-  assert.equal(primaryOf(next), 'c')
-  assert.deepEqual(keys(withPrimary(strip, 'v')), ['a', 'v', 'b', 'c'], 'a video cannot be the primary')
+  assert.deepEqual(keys(withPrimary(strip, 'c')), ['c', 'a', 'v', 'b'])
+  assert.deepEqual(keys(withPrimary(strip, 'v')), ['v', 'a', 'b', 'c'])
   assert.deepEqual(keys(withPrimary(strip, 'a')), ['a', 'v', 'b', 'c'])
+  assert.deepEqual(keys(withPrimary([img('a'), pdf], 'f')), ['a', 'f'], 'a pdf cannot be the primary')
 })
 
-test('a drag in front of the primary lands right after it', () => {
-  const strip = [img('a'), img('b'), vid, img('c')]
-  assert.deepEqual(keys(movedIn(strip, 'c', 0)), ['a', 'c', 'b', 'v'])
-  assert.deepEqual(keys(movedIn(strip, 'v', 0)), ['a', 'v', 'b', 'c'])
-  assert.deepEqual(keys(movedIn(strip, 'b', 3)), ['a', 'v', 'c', 'b'])
-  assert.deepEqual(keys(movedIn(strip, 'v', 1)), ['a', 'v', 'b', 'c'])
-  assert.deepEqual(keys(movedIn(strip, 'a', 2)), ['a', 'b', 'v', 'c'], 'the primary stays first')
-  assert.equal(primaryOf(movedIn(strip, 'c', 0)), 'a')
+test('every tile stays where it is dropped, whatever it is', () => {
+  for (const strip of [[img('a'), vid], [img('a'), img('b'), img('c'), vid], [pdf, img('a')]])
+    for (const { key } of strip)
+      for (let to = 0; to < strip.length; to += 1) {
+        const moved = moveKeyed(strip, key, to)
+        assert.equal(moved[to]?.key, key)
+        assert.deepEqual(keys(moved).filter((one) => one !== key), keys(strip).filter((one) => one !== key))
+        assert.equal(primaryOf(moved), moved.find((item) => item.kind !== 'pdf')?.key)
+      }
 })
 
-test('in the new thread box every tile moves and the first image is the primary', () => {
-  const strip = [img('a'), img('b'), vid, img('c')]
-  assert.deepEqual(keys(arranged(strip, 'a', 2)), ['b', 'v', 'a', 'c'])
-  assert.equal(primaryOf(arranged(strip, 'a', 2)), 'b')
-  assert.deepEqual(keys(arranged(strip, 'c', 0)), ['c', 'a', 'b', 'v'])
-  assert.deepEqual(keys(arranged(strip, 'v', 0)), ['a', 'v', 'b', 'c'], 'a video never leads the images')
-  assert.deepEqual(keys(arranged(strip, 'b', 9)), ['a', 'v', 'c', 'b'])
-  assert.deepEqual(keys(arranged(strip, 'gone', 1)), ['a', 'b', 'v', 'c'])
-})
-
-test('removing the primary falls back to the first remaining image', () => {
-  const strip = [img('a'), vid, img('b'), img('c')]
-  const next = removedFrom(strip, 'a')
-  assert.deepEqual(keys(next), ['b', 'v', 'c'])
-  assert.equal(primaryOf(next), 'b')
-  assert.deepEqual(keys(removedFrom([img('a'), vid], 'a')), ['v'])
-  assert.equal(primaryOf(removedFrom([img('a'), vid], 'a')), null)
-})
-
-test('a video alone has no primary and leads the strip', () => {
-  assert.equal(primaryOf([vid]), null)
-  assert.deepEqual(keys(movedIn([vid], 'v', 3)), ['v'])
-  assert.deepEqual(keys(movedIn([pdf, vid], 'v', 0)), ['v', 'f'])
-})
-
-test('the send body keeps the strip order and names the primary', () => {
+test('the send body keeps the strip order', () => {
   assert.deepEqual(
     orderBody([
-      { kind: 'image', id: 'i2' },
       { kind: 'video', id: 'v1' },
+      { kind: 'image', id: 'i2' },
       { kind: 'image', id: 'i1' }
     ]),
-    { imageIds: ['i2', 'i1'], fileId: 'v1', order: ['i2', 'v1', 'i1'], primary: 'i2' }
+    { imageIds: ['i2', 'i1'], fileId: 'v1', order: ['v1', 'i2', 'i1'] }
   )
   assert.deepEqual(orderBody([{ kind: 'video', id: 'v1' }]), { imageIds: [], fileId: 'v1', order: ['v1'] })
-  assert.deepEqual(orderBody([{ kind: 'image', id: 'i1' }]), { imageIds: ['i1'], order: ['i1'], primary: 'i1' })
+  assert.deepEqual(orderBody([{ kind: 'image', id: 'i1' }]), { imageIds: ['i1'], order: ['i1'] })
   assert.deepEqual(orderBody([]), { imageIds: [], order: [] })
 })
 
@@ -91,29 +69,35 @@ test('a post row puts the file at fileAt among the images and voice last', () =>
   assert.deepEqual(kinds(rowOf({ images, file: clip, fileAt: 3 })), ['a', 'b', 'c', 'file'])
   assert.deepEqual(kinds(rowOf({ images, file: clip, fileAt: null })), ['a', 'b', 'c', 'file'], 'old posts put the file after the images')
   assert.deepEqual(kinds(rowOf({ images, file: clip })), ['a', 'b', 'c', 'file'])
-  assert.deepEqual(kinds(rowOf({ images, file: clip, fileAt: 0 })), ['a', 'file', 'b', 'c'], 'the primary image stays first')
+  assert.deepEqual(kinds(rowOf({ images, file: clip, fileAt: 0 })), ['file', 'a', 'b', 'c'], 'a file can stand first')
   assert.deepEqual(kinds(rowOf({ images, file: clip, fileAt: 9 })), ['a', 'b', 'c', 'file'])
   assert.deepEqual(kinds(rowOf({ images: [], file: clip, fileAt: 0, audio: voice })), ['file', 'voice'])
   assert.deepEqual(kinds(rowOf({ images: [], file: null, audio: null })), [])
 })
 
-test('the lead is still the primary image, else the video poster', () => {
-  assert.deepEqual(postLead({ images: [image('a'), image('b')], file: clip }), { thumb: '/api/chat-images/a', video: false })
-  assert.deepEqual(postLead({ images: [], file: clip }), { thumb: clip.poster, video: true })
+test('the lead is the first picture or video of the row', () => {
+  const images = [image('a'), image('b')]
+  const still = { thumb: clip.poster, video: true }
+  const first = { thumb: '/api/chat-images/a', video: false }
+  assert.deepEqual(postLead({ images, file: clip, fileAt: 0 }), still)
+  assert.deepEqual(postLead({ images, file: clip, fileAt: 1 }), first)
+  assert.deepEqual(postLead({ images, file: clip }), first, 'an old post has no place for its video')
+  assert.deepEqual(postLead({ images, file: { ...clip, kind: 'pdf' }, fileAt: 0 }), first)
+  assert.deepEqual(postLead({ images, file: { ...clip, poster: undefined }, fileAt: 0 }), first, 'a video with no still leaves the picture as the lead')
+  assert.deepEqual(postLead({ images: [], file: clip }), still)
 })
 
 test('both strips reorder sideways by a handle and pick the primary by its image', () => {
   const compose = read('app/board/compose.tsx')
   const strip = read('app/board/strip.tsx')
-  assert.match(strip, /useReorder\(\{ keys: items\.map\(\(item\) => item\.key\), name: \(key\) => stripName\(items, key\), onMove, axis: 'x', hold: STRIP_HOLD_MS \}\)/)
+  assert.match(strip, /useReorder\(\{ keys: items\.map\(\(item\) => item\.key\), name: \(key\) => stripName\(items, key\), onMove, axis: 'x', hold: STRIP_HOLD_MS, glide: true \}\)/)
   assert.match(strip, /aria-label=\{primary \? `\$\{name\}, primary` : `\$\{name\}, make primary`\}/)
   assert.equal(compose.match(/const strip = useStrip\(files, /g)?.length, 2)
-  assert.equal(compose.match(/<DragHandle id=\{`[^`]+`\} \{\.\.\.strip\.handle\(item\.key\)\} className=\{(?:TILE_HANDLE|MEDIA_HANDLE)\} \/>/g)?.length, 2)
+  assert.equal(compose.match(/<DragHandle id=\{`[^`]+`\} \{\.\.\.strip\.handle\(item\.key\)\} className=\{(?:TILE_HANDLE|MEDIA_HANDLE)\} \/>/g)?.length, 3)
+  assert.equal(compose.match(/\{\.\.\.strip\.tile\(item\.key\)\}/g)?.length, 3)
   assert.equal(compose.match(/<PrimaryButton /g)?.length, 2)
   assert.equal(compose.match(/\{strip\.status\}/g)?.length, 2)
   assert.match(compose, /\.\.\.orderBody\(made\)/)
-  assert.match(compose, /return leadFirst\(\[\.\.\.kept, \.\.\.fits\]\)/)
-  assert.match(compose, /return leadFirst\(media\)\.map\(/)
   assert.equal(compose.match(/strip\.primary === item\.key && 'border-primaryBlue'/g)?.length, 2)
   assert.doesNotMatch(`${compose}${strip}`, /RiStar/)
   assert.doesNotMatch(`${compose}${strip}`, /move (left|right)|RiArrowLeftSLine|RiArrowRightSLine/)

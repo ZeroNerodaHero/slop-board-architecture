@@ -136,6 +136,10 @@ The feed and the thread return images as an array. `aspect` is present only so t
 { "id": "uuid", "src": "/api/chat-images/uuid", "alt": "", "aspect": 1.778 }
 ```
 
+A post keeps its pictures and its one file (a video, pdf, zip or text) in the order they were sent. `order` in the body lists every picked id once, pictures and file together, and any of them can stand anywhere, a video at place 0 too. The pictures are in `board_post_images.position`, and `board_post_files.position` counts how many pictures stand before the file. The read sends that as `fileAt`. A file with no stored place (an old post) goes after the pictures. A voice note is always last. `primary` is read only when no `order` came: it moves that one to the front.
+
+The lead of a post, the primary in the box, is its first picture or video. A pdf, zip or text file never leads, and a video leads by its poster. `lead_of` in `boards.rs` picks it when a thread is written and keeps it in `thumb_image_id`, `last_replies` picks the same one for the newest replies on a card, and `postLead` in `frontend/src/app/board/lead.ts` for a post already on the page. A card carries `video: true` when its picture is a video's poster, and the page draws the play mark on it.
+
 A voice note on the post:
 
 ```json
@@ -229,7 +233,7 @@ A thread sinks when its board has `auto_archive = false` and a reply brings `bum
 | no | integer not null | position in the thread, starting at 1. unique with `thread_id` |
 | body | text not null | length limited by the board's `post_max` |
 | as_account | boolean not null default false | public author object only when true |
-| image_id | uuid null | first image, fk `chat_images(id)` on delete restrict. the opening post is refused without one. every image also has a `board_post_images` row |
+| image_id | uuid null | the lead: the first image, or the poster of a video put before it, fk `chat_images(id)` on delete restrict. the opening post is refused without one. every image also has a `board_post_images` row |
 | audio_id | uuid null | optional voice note, fk `chat_audio(id)` on delete restrict. one per post |
 | reply_to | bigint null | fk `board_posts(public_id)` on delete set null. same thread only. opening posts leave it null |
 | created_at | timestamptz not null | |
@@ -586,6 +590,8 @@ Auth poster. Turnstile required when Turnstile is configured, same as signup: mi
   "subject": "linux fan curve",
   "text": "the fan sits at zero until 70c",
   "imageIds": ["uuid", "uuid"],
+  "fileId": "uuid",
+  "order": ["file uuid", "image uuid", "image uuid"],
   "audioId": "uuid",
   "asAccount": true,
   "continues": "/board/soc/who-wants-to-hang-3104",

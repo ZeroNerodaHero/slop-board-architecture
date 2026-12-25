@@ -6,7 +6,7 @@ import { greenLine } from '@/app/board/catalog'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { BulletinGrid, BulletinOutline, placeStyle } from '@/app/home/bulletin-frame'
 import { ReplyText } from '@/app/home/bulletin-replies'
-import { bodyOf, type BulletinItem, type CardBody, gallery, leadIsVideo, type Placement, posterHeight, replyGap } from '@/app/home/bulletin-service'
+import { bodyOf, type BulletinItem, type CardBody, gallery, isStill, type Placement, posterHeight, replyGap } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
@@ -92,12 +92,12 @@ function Counts({ item, className }: { item: BulletinItem; className?: string })
   )
 }
 
-function Strip({ pics, video = false, count, className, style }: { pics: string[]; video?: boolean; count: number; className?: string; style?: CSSProperties }) {
+function Strip({ item, pics, count, className, style }: { item: BulletinItem; pics: string[]; count: number; className?: string; style?: CSSProperties }) {
   const shown = pics.slice(0, Math.max(1, count))
   return (
     <span className={cn('grid min-h-0 min-w-0 gap-1.5 overflow-hidden', className)} style={{ ...style, gridTemplateColumns: 'repeat(' + shown.length + ', minmax(0, 1fr))' }}>
       {shown.map((pic, i) => (
-        <Pic key={pic} src={pic} lead={i === 0} video={video && i === 0} className="h-full w-full" />
+        <Pic key={pic} src={pic} lead={i === 0} video={isStill(item, pic)} className="h-full w-full" />
       ))}
     </span>
   )
@@ -120,11 +120,11 @@ const Display = memo(function Display({ item, place, w, h }: { item: BulletinIte
         <span style={{ color: item.color }}>/{item.board}/</span>
       </span>
       <span className={cn('flex min-h-0 flex-1 gap-3 overflow-hidden p-2', tall ? 'flex-col' : 'flex-row')}>
-        {pics.length && tall ? <Strip pics={pics} video={leadIsVideo(item)} count={topCount} className="w-full shrink-0" style={{ height: topH }} /> : null}
+        {pics.length && tall ? <Strip item={item} pics={pics} count={topCount} className="w-full shrink-0" style={{ height: topH }} /> : null}
         {pics.length && !tall ? (
           <span className="grid h-full w-[40%] shrink-0 gap-1.5 overflow-hidden" style={{ gridTemplateRows: 'repeat(' + sideCount + ', minmax(0, 1fr))' }}>
             {pics.slice(0, sideCount).map((pic, i) => (
-              <Pic key={pic} src={pic} lead={i === 0} video={i === 0 && leadIsVideo(item)} className="h-full w-full" />
+              <Pic key={pic} src={pic} lead={i === 0} video={isStill(item, pic)} className="h-full w-full" />
             ))}
           </span>
         ) : null}
@@ -182,17 +182,17 @@ const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; 
     <Link to={'/board/' + item.board + '/' + item.slug} className={cn(BOX, 'p-1.5')} data-size={place.size}>
       {item.subject ? <span className={cn('line-clamp-2 shrink-0 font-bold leading-4 text-textPrimary', wide && !phone ? 'text-[13px]' : 'text-xs')}>{item.subject}</span> : null}
       {mode === 'grid' ? (
-        <Strip pics={pics} video={leadIsVideo(item)} count={gridCount} className="mt-1 flex-1" />
+        <Strip item={item} pics={pics} count={gridCount} className="mt-1 flex-1" />
       ) : (
         <span className={cn('mt-0.5 flex min-h-0 flex-1 gap-2 overflow-hidden', mode === 'side' ? 'flex-row' : 'flex-col')}>
-          {mode === 'stack' ? <Strip pics={pics} video={leadIsVideo(item)} count={Math.min(pics.length, 2)} className="w-full shrink-0" style={{ height: stackH }} /> : null}
+          {mode === 'stack' ? <Strip item={item} pics={pics} count={Math.min(pics.length, 2)} className="w-full shrink-0" style={{ height: stackH }} /> : null}
           {text ? <span className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{text}</span> : mode === 'side' ? <span className="flex-1" /> : null}
           {mode === 'side' && lead ? (
             <span className="block h-full shrink-0" style={{ width: sideW }}>
-              <Pic src={lead} lead video={leadIsVideo(item)} className="h-full w-full" />
+              <Pic src={lead} lead video={isStill(item, lead)} className="h-full w-full" />
             </span>
           ) : null}
-          {mode === 'poster' ? <Strip pics={pics} video={leadIsVideo(item)} count={posterCount} className="w-full shrink-0" style={{ height: posterH }} /> : null}
+          {mode === 'poster' ? <Strip item={item} pics={pics} count={posterCount} className="w-full shrink-0" style={{ height: posterH }} /> : null}
         </span>
       )}
       <Counts item={item} className="mt-auto pt-0.5" />

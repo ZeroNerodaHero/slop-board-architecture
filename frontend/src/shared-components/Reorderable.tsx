@@ -1,5 +1,5 @@
 import { RiDraggable } from '@remixicon/react';
-import { type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { nearestTo } from '@/infra/media-row';
 import { shouldIgnore } from '@/infra/save-shortcut';
@@ -28,13 +28,42 @@ interface Box {
 }
 
 export const HOLD_SLOP_PX = 8;
+export const DRAG_SLOP_PX = 4;
+export const GRIP_HOLD_MS = 300;
+export const TILE_HELD = 'z-[1] cursor-grabbing outline outline-1 outline-textPrimary';
+const GLIDE_MS = 160;
+const EDGE_PX = 36;
+const EDGE_STEP = 5;
+
+const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const rowsOf = (list: HTMLElement) => Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-reorder-item]'));
+
+const within = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
+
+function swallowClick() {
+  const off = new AbortController();
+  const listen = { capture: true, signal: off.signal };
+  window.addEventListener(
+    'click',
+    (e) => {
+      if (e.detail === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      off.abort();
+    },
+    listen
+  );
+  window.addEventListener('pointerdown', () => off.abort(), listen);
+}
 
 interface Wait<K> {
   key: K;
   pointerId: number;
   x: number;
   y: number;
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | null;
+  off: AbortController;
 }
 
 interface Grab<K> {
@@ -44,7 +73,17 @@ interface Grab<K> {
   pointerId: number | null;
   x: number;
   y: number;
+  toX: number;
+  toY: number;
+  left: number;
+  top: number;
+  spot: Spot;
   boxes: Map<K, Box>;
+}
+
+interface Spot {
+  x: number;
+  y: number;
 }
 
 export interface ReorderOptions<K extends string> {
@@ -56,9 +95,10 @@ export interface ReorderOptions<K extends string> {
   onPickUp?: (key: K) => void;
   hold?: number;
   axis?: 'x' | 'y' | 'wrap';
+  glide?: boolean;
 }
 
-export function useReorder<K extends string>({ keys, name, onMove, live = false, keyedByIndex = false, onPickUp, hold = 0, axis = 'y' }: ReorderOptions<K>) {
+export function useReorder<K extends string>({ keys, name, onMove, live = false, keyedByIndex = false, onPickUp, hold = 0, axis = 'y', glide = false }: ReorderOptions<K>) {
   const [draft, setDraft] = useState<K[] | null>(null);
   const [held, setHeld] = useState<K | null>(null);
   const [byPointer, setByPointer] = useState(false);
@@ -68,6 +108,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
   const grab = useRef<Grab<K> | null>(null);
   const wait = useRef<Wait<K> | null>(null);
   const refocus = useRef<{ key: K; at: number } | null>(null);
+  const before = useRef<Map<K, Spot> | null>(null);
   const latest = useRef({ keys, name, onMove, live, keyedByIndex, onPickUp });
   useLayoutEffect(() => {
     latest.current = { keys, name, onMove, live, keyedByIndex, onPickUp };
@@ -83,11 +124,53 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     if (key !== undefined) handles.current.get(key)?.focus();
   });
 
+  const scrolled = (g: Grab<K>) => ({ x: g.toX - g.x + (listEl.current?.scrollLeft ?? 0) - g.left, y: g.toY - g.y + (listEl.current?.scrollTop ?? 0) - g.top });
+
+  const carry = (g: Grab<K>) => {
+    const rows = glide && listEl.current ? rowsOf(listEl.current) : [];
+    const row = rows.find((one) => one.dataset.reorderItem === g.key);
+    if (!row) return;
+    const by = scrolled(g);
+    const lefts = rows.map((one) => one.offsetLeft);
+    const tops = rows.map((one) => one.offsetTop);
+    const x = within(g.spot.x + by.x, Math.min(...lefts), Math.max(...rows.map((one) => one.offsetLeft + one.offsetWidth)) - row.offsetWidth);
+    const y = axis === 'wrap' ? within(g.spot.y + by.y, Math.min(...tops), Math.max(...tops)) : row.offsetTop;
+    row.style.translate = `${x - row.offsetLeft}px ${y - row.offsetTop}px`;
+  };
+
+  const noteSpots = () => {
+    if (!glide || !listEl.current) return;
+    before.current = new Map(
+      rowsOf(listEl.current).map((row) => {
+        const [x = 0, y = 0] = row.style.translate.split(' ').map((part) => parseFloat(part) || 0);
+        return [row.dataset.reorderItem as K, { x: row.offsetLeft + x, y: row.offsetTop + y }];
+      })
+    );
+  };
+
+  useLayoutEffect(() => {
+    if (!glide || !listEl.current) return;
+    const g = grab.current;
+    const was = before.current;
+    before.current = null;
+    if (was && !still())
+      for (const row of rowsOf(listEl.current)) {
+        const key = row.dataset.reorderItem as K;
+        const from = was.get(key);
+        if (!from || (g && g.pointerId !== null && g.key === key)) continue;
+        const x = from.x - row.offsetLeft;
+        const y = from.y - row.offsetTop;
+        if (x || y) row.animate([{ translate: `${x}px ${y}px` }, { translate: '0px 0px' }], { duration: GLIDE_MS, easing: 'ease-out' });
+      }
+    if (g && g.pointerId !== null) carry(g);
+  });
+
   const place = (key: K, list: readonly K[]) => `${latest.current.name(key)}, position ${list.indexOf(key) + 1} of ${list.length}`;
 
   const step = (g: Grab<K>, next: K[]) => {
     if (next.every((key, i) => key === g.now[i])) return;
     g.now = next;
+    noteSpots();
     setDraft(next);
     setMessage(place(g.key, next));
     if (latest.current.live) latest.current.onMove(g.key, next.indexOf(g.key));
@@ -97,6 +180,8 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     const g = grab.current;
     if (!g) return;
     grab.current = null;
+    noteSpots();
+    if (glide && listEl.current) for (const row of rowsOf(listEl.current)) row.style.translate = '';
     setHeld(null);
     setByPointer(false);
     setDraft(null);
@@ -120,19 +205,13 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
       e.stopPropagation();
       finishRef.current(false);
     };
-    const onTouch = (e: TouchEvent) => {
-      if (e.cancelable) e.preventDefault();
-    };
     window.addEventListener('keydown', onKey, true);
-    window.addEventListener('touchmove', onTouch, { passive: false });
-    return () => {
-      window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('touchmove', onTouch);
-    };
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [byPointer]);
 
   const stopWait = () => {
-    if (wait.current) clearTimeout(wait.current.timer);
+    if (wait.current?.timer) clearTimeout(wait.current.timer);
+    wait.current?.off.abort();
     wait.current = null;
   };
   const stopWaitRef = useRef(stopWait);
@@ -141,8 +220,9 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
   });
   useEffect(() => () => stopWaitRef.current(), []);
 
-  const pickUp = (key: K, pointer: { id: number; x: number; y: number; boxes: Map<K, Box> } | null) => {
-    grab.current = { key, start: order, now: order, pointerId: pointer?.id ?? null, x: pointer?.x ?? 0, y: pointer?.y ?? 0, boxes: pointer?.boxes ?? new Map() };
+  const pickUp = (key: K, pointer: { id: number; x: number; y: number; spot: Spot; boxes: Map<K, Box> } | null) => {
+    const { x, y, spot, boxes } = pointer ?? { x: 0, y: 0, spot: { x: 0, y: 0 }, boxes: new Map<K, Box>() };
+    grab.current = { key, start: order, now: order, pointerId: pointer?.id ?? null, x, y, toX: x, toY: y, left: listEl.current?.scrollLeft ?? 0, top: listEl.current?.scrollTop ?? 0, spot, boxes };
     setHeld(key);
     setByPointer(!!pointer);
     setMessage(`picked up ${place(key, order)}`);
@@ -153,7 +233,9 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     const el = listEl.current;
     if (!el || grab.current) return;
     const boxes = new Map<K, Box>();
-    for (const row of Array.from(el.querySelectorAll<HTMLElement>(':scope > [data-reorder-item]'))) {
+    const spot = { x: 0, y: 0 };
+    for (const row of rowsOf(el)) {
+      if (row.dataset.reorderItem === key) Object.assign(spot, { x: row.offsetLeft, y: row.offsetTop });
       const r = row.getBoundingClientRect();
       boxes.set(row.dataset.reorderItem as K, {
         ...(axis === 'y' ? { start: r.top, end: r.bottom } : { start: r.left, end: r.right }),
@@ -167,62 +249,107 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     } catch {
       return;
     }
-    pickUp(key, { id: pointerId, x, y, boxes });
+    swallowClick();
+    pickUp(key, { id: pointerId, x, y, spot, boxes });
   };
-  const beginRef = useRef(begin);
+
+  const follow = (g: Grab<K>) => {
+    const own = g.boxes.get(g.key);
+    if (!own) return;
+    const by = scrolled(g);
+    if (axis === 'wrap') {
+      const near = [...g.boxes.keys()][nearestTo([...g.boxes.values()], own.x + by.x, own.y + by.y)] ?? g.key;
+      step(g, movedTo(g.start, g.key, g.start.indexOf(near)));
+    } else {
+      const mid = (own.start + own.end) / 2 + (axis === 'x' ? by.x : by.y);
+      const from = g.start.indexOf(g.key);
+      let to = from;
+      g.start.forEach((key, i) => {
+        const box = g.boxes.get(key);
+        if (!box || i === from) return;
+        if (i < from && mid < box.end) to -= 1;
+        if (i > from && mid > box.start) to += 1;
+      });
+      step(g, movedTo(g.start, g.key, to));
+    }
+    carry(g);
+  };
+
+  const hands = useRef({ begin, follow });
   useLayoutEffect(() => {
-    beginRef.current = begin;
+    hands.current = { begin, follow };
   });
+
+  useEffect(() => {
+    if (!byPointer || axis !== 'x') return;
+    let frame = 0;
+    const nudge = () => {
+      frame = requestAnimationFrame(nudge);
+      const g = grab.current;
+      const el = listEl.current;
+      if (!g || !el) return;
+      const { left, right } = el.getBoundingClientRect();
+      const by = g.toX < Math.min(g.x, left + EDGE_PX) ? -EDGE_STEP : g.toX > Math.max(g.x, right - EDGE_PX) ? EDGE_STEP : 0;
+      if (!by) return;
+      const was = el.scrollLeft;
+      el.scrollLeft = was + by;
+      if (el.scrollLeft !== was) hands.current.follow(g);
+    };
+    frame = requestAnimationFrame(nudge);
+    return () => cancelAnimationFrame(frame);
+  }, [byPointer, axis]);
+
+  const startWait = (key: K, e: PointerEvent<HTMLElement>, ms: number | null) => {
+    stopWait();
+    const { pointerId, clientX: x, clientY: y } = e;
+    const off = new AbortController();
+    const listen = { capture: true, signal: off.signal };
+    const lift = () => {
+      stopWait();
+      hands.current.begin(key, pointerId, x, y);
+    };
+    wait.current = { key, pointerId, x, y, timer: ms === null ? null : setTimeout(lift, ms), off };
+    window.addEventListener(
+      'pointermove',
+      (to) => {
+        const far = Math.hypot(to.clientX - x, to.clientY - y);
+        if (to.pointerId !== pointerId || far <= (ms === null ? DRAG_SLOP_PX : HOLD_SLOP_PX)) return;
+        if (ms === null) lift();
+        else stopWait();
+      },
+      listen
+    );
+    const end = (to: globalThis.PointerEvent) => {
+      if (to.pointerId === pointerId) stopWait();
+    };
+    window.addEventListener('pointerup', end, listen);
+    window.addEventListener('pointercancel', end, listen);
+  };
 
   const onPointerDown = (e: PointerEvent<HTMLButtonElement>, key: K) => {
     if (e.button !== 0 || grab.current || !listEl.current) return;
     if (hold > 0 && e.pointerType === 'touch') {
-      stopWait();
-      const { pointerId, clientX: x, clientY: y } = e;
-      wait.current = {
-        key,
-        pointerId,
-        x,
-        y,
-        timer: setTimeout(() => {
-          wait.current = null;
-          beginRef.current(key, pointerId, x, y);
-        }, hold)
-      };
+      startWait(key, e, hold);
       return;
     }
     e.preventDefault();
     begin(key, e.pointerId, e.clientX, e.clientY);
   };
 
+  const onGripDown = (e: PointerEvent<HTMLElement>, key: K) => {
+    if (e.button !== 0 || e.ctrlKey || grab.current || wait.current?.pointerId === e.pointerId || !listEl.current) return;
+    startWait(key, e, e.pointerType === 'mouse' ? null : hold || GRIP_HOLD_MS);
+  };
+
   const onPointerMove = (e: PointerEvent<HTMLElement>) => {
-    const w = wait.current;
-    if (w && e.pointerId === w.pointerId && Math.hypot(e.clientX - w.x, e.clientY - w.y) > HOLD_SLOP_PX) stopWait();
     const g = grab.current;
     if (!g || e.pointerId !== g.pointerId) return;
-    const own = g.boxes.get(g.key);
-    if (!own) return;
-    const byX = e.clientX - g.x;
-    const byY = e.clientY - g.y;
-    if (axis === 'wrap') {
-      const near = [...g.boxes.keys()][nearestTo([...g.boxes.values()], own.x + byX, own.y + byY)] ?? g.key;
-      step(g, movedTo(g.start, g.key, g.start.indexOf(near)));
-      return;
-    }
-    const mid = (own.start + own.end) / 2 + (axis === 'x' ? byX : byY);
-    const from = g.start.indexOf(g.key);
-    let to = from;
-    g.start.forEach((key, i) => {
-      const box = g.boxes.get(key);
-      if (!box || i === from) return;
-      if (i < from && mid < box.end) to -= 1;
-      if (i > from && mid > box.start) to += 1;
-    });
-    step(g, movedTo(g.start, g.key, to));
+    g.toX = e.clientX;
+    g.toY = e.clientY;
+    follow(g);
   };
 
   const onPointerEnd = (e: PointerEvent<HTMLElement>) => {
-    if (wait.current?.pointerId === e.pointerId) stopWait();
     const g = grab.current;
     if (!g || e.pointerId !== g.pointerId) return;
     finish(true);
@@ -257,9 +384,17 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     finish(true);
   };
 
-  const setList = useCallback((el: HTMLElement | null) => {
-    listEl.current = el;
-  }, []);
+  const [onTouch] = useState(() => (e: TouchEvent) => {
+    if (grab.current && grab.current.pointerId !== null && e.cancelable) e.preventDefault();
+  });
+  const setList = useCallback(
+    (el: HTMLElement | null) => {
+      listEl.current?.removeEventListener('touchmove', onTouch);
+      listEl.current = el;
+      el?.addEventListener('touchmove', onTouch, { passive: false });
+    },
+    [onTouch]
+  );
 
   return {
     order,
@@ -274,6 +409,16 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
       }
     },
     item: (key: K) => ({ 'data-reorder-item': key }),
+    grip: (key: K) =>
+      keys.length > 1
+        ? {
+            onPointerDown: (e: PointerEvent<HTMLElement>) => onGripDown(e, key),
+            onDragStart: (e: DragEvent<HTMLElement>) => e.preventDefault(),
+            onContextMenu: (e: MouseEvent<HTMLElement>) => {
+              if (grab.current) e.preventDefault();
+            }
+          }
+        : {},
     handle: (key: K) => ({
       label: name(key),
       held: held === key,

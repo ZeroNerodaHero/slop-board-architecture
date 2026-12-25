@@ -108,7 +108,7 @@ function Thumb({ src, video = false, size, onOpen }: { src: string | null; video
 function Reply({ reply, opAt, onOpen }: { reply: LastReply; opAt: number; onOpen: (src: string) => void }) {
   return (
     <div className="flex min-w-0 gap-2 rounded-card border border-primaryStroke bg-background px-2 py-1">
-      {reply.thumb && <Thumb src={reply.thumb} size="mt-0.5 h-10 w-10" onOpen={onOpen} />}
+      {(reply.thumb || reply.video) && <Thumb src={reply.thumb} video={reply.video} size="mt-0.5 h-10 w-10" onOpen={onOpen} />}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 text-xs leading-4 max-md:gap-x-1.5">
           <Name name={reply.name} />

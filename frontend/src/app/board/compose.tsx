@@ -50,11 +50,11 @@ import { BOARD_ACCEPT, boardKind, type BoardKind, DOC_ACCEPT, fileSize, PICTURE_
 import { Ago } from '@/app/board/clock'
 import { type BoxWords, dropDraft, dropSent, type DraftMedia, findDraft, landInBox, readDrafts, replyDraftId, resumeLater, resumeShown, resumeWaiting, type SavedDraft, saveDraft, sendStarts, type SentDraft, type SentFile, setDraftKey, setDraftMediaId, setDraftMediaSent, subscribeDrafts, subscribeSent, thumbOf, typedOn, typeInBox, unlessSent, unsentFiles, updateDraft, withoutLanded, wordsLeft } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
-import { arranged, leadFirst, movedIn, orderBody, removedFrom, withPrimary } from '@/app/board/attach-order'
+import { canLead, orderBody, withPrimary } from '@/app/board/attach-order'
 import { dropClip, holdFiles, keepClip, keptClip, keptFile, releaseFiles } from '@/app/board/kept-files'
 import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
 import { MediaMenu } from '@/app/board/media-menu'
-import { PickedPlayer, ShotTile } from '@/app/board/picked-shot'
+import { PickedPlayer, PlayButton, ShotFace } from '@/app/board/picked-shot'
 import { lookAt, lookedAt, shotOf, toLookAt } from '@/app/board/picked-video'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton } from '@/app/board/format-help'
@@ -98,6 +98,7 @@ import { useVoiceRecorder, type RecordedClip, type VoiceRecorder } from '@/share
 import { useEscapeHold } from '@/shared-components/window-hold'
 import { WaveBars } from '@/shared-components/ChatAudioPlayer'
 import { barsOf, clockOf } from '@/infra/chat-audio'
+import { moveKeyed } from '@/infra/media-row'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import { HUMAN_GONE, HumanCheck, useHumanTokens } from '@/app/board/human'
 import { cn } from '@/utils/cn'
@@ -240,7 +241,7 @@ const isFile = (file: Held['file']): file is File => file instanceof File
 const uploadHeld = async (kind: BoardKind, file: File, token?: string) => (await (kind === 'image' ? uploadImage(file, token) : uploadFile(file, token))).id
 
 function heldOf(media: readonly DraftMedia[]): Held[] {
-  return leadFirst(media).map((item) => {
+  return media.map((item) => {
     const file = keptFile(item.key)
     if (file) return { key: item.key, file, kind: item.kind, url: URL.createObjectURL(file), id: item.id, thumb: item.thumb }
     return { key: item.key, file: { name: item.name }, kind: item.kind, url: item.thumb ?? '', id: item.id, thumb: item.thumb, gone: !item.id, sent: item.sent }
@@ -279,7 +280,7 @@ function refreshed(media: readonly DraftMedia[], files: readonly Held[]): DraftM
   })
 }
 
-type Draft = Pick<WriteBody, 'text' | 'imageIds' | 'fileId' | 'audioId' | 'order' | 'primary'>
+type Draft = Pick<WriteBody, 'text' | 'imageIds' | 'fileId' | 'audioId' | 'order'>
 
 type TakeToken = () => Promise<string | undefined>
 
@@ -467,7 +468,7 @@ function useDraft({
       if (pictures.length > room) setFlash({ kind: 'error', words: `${images} pictures at most`, at: Date.now() })
       else if (refused) setFlash({ kind: 'error', words: ONE_CLIP, at: Date.now() })
       else if (clear) setFlash(null)
-      return leadFirst([...kept, ...fits])
+      return [...kept, ...fits]
     })
     settle()
   }, [images, single, settle])
@@ -693,7 +694,7 @@ function useDraft({
 
   const letGo = useCallback((sent: SentDraft) => {
     for (const item of filesRef.current) if (sent.files.has(item.key)) URL.revokeObjectURL(item.url)
-    setFiles((prev) => leadFirst(unsentFiles(prev, sent)))
+    setFiles((prev) => unsentFiles(prev, sent))
     if (composing.current) setInBox((prev) => landInBox(prev, sent))
     else takeWords(sent)
     setSubject?.((prev) => unlessSent(prev, sent.subject))
@@ -866,14 +867,14 @@ function useDraft({
     setFiles((prev) => {
       const gone = prev.find((item) => item.key === key)
       if (gone) URL.revokeObjectURL(gone.url)
-      return removedFrom(prev, key)
+      return prev.filter((item) => item.key !== key)
     })
     settle()
   }
 
   const makePrimary = (key: string) => setFiles((prev) => withPrimary(prev, key))
 
-  const moveFile = (key: string, to: number) => setFiles((prev) => (mode === 'thread' ? arranged : movedIn)(prev, key, to))
+  const moveFile = (key: string, to: number) => setFiles((prev) => moveKeyed(prev, key, to))
 
   const pictures: PendingPicture[] = files.flatMap((item) => (isFile(item.file) ? [{ key: item.key, file: item.file, previewUrl: item.url, status: 'ready' as const }] : []))
 
@@ -1008,20 +1009,21 @@ function BoardComposer({
         const item = files.find((one) => one.key === key)
         if (!item) return []
         return (
-          <div key={item.key} {...strip.item(item.key)} data-attach-tile="" data-media={item.kind} data-primary={strip.primary === item.key || undefined} className={cn(CARD, strip.primary === item.key && 'border-primaryBlue')}>
+          <div key={item.key} {...strip.tile(item.key)} data-attach-tile="" data-media={item.kind} data-primary={strip.primary === item.key || undefined} className={cn(CARD, strip.primary === item.key && 'border-primaryBlue', strip.look(item.key))}>
             <div className="relative min-h-0 flex-1 rounded-t-[inherit] bg-backgroundTertiary">
               {item.kind === 'image' && item.url ? (
                 <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
               ) : item.kind === 'video' ? (
-                <ShotTile id={`${id}-play-${item.key}`} shot={shotOf(item)} onPlay={() => play(item.key)} />
+                <ShotFace shot={shotOf(item)} mark="sm" className="h-full w-full" />
               ) : (
                 <span aria-hidden className="flex h-full w-full items-center justify-center text-textSecondary">
                   <KindIcon kind={item.kind} />
                 </span>
               )}
               {item.gone && item.kind !== 'video' && <GoneMark />}
-              {item.kind === 'image' && <PrimaryButton id={`${id}-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} onPrimary={() => makePrimary(item.key)} />}
-              {strip.movable(item.key) && <DragHandle id={`${id}-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
+              {canLead(item) && <PrimaryButton id={`${id}-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} held={strip.held !== null} onPrimary={() => makePrimary(item.key)} />}
+              {item.kind === 'video' && <PlayButton id={`${id}-play-${item.key}`} shot={shotOf(item)} onPlay={() => play(item.key)} />}
+              {strip.movable && <DragHandle id={`${id}-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
               <Tooltip content="remove">
                 <button
                   type="button"
@@ -1168,7 +1170,7 @@ const MEDIA_AREA = 'relative flex h-[108px] shrink-0 items-center overflow-hidde
 const MEDIA_TILE = 'relative h-[72px] shrink-0 rounded-card bg-backgroundTertiary max-md:h-16'
 const MEDIA_THUMB = cn(MEDIA_TILE, 'w-[72px] border-2 border-transparent max-md:w-16')
 const MEDIA_CHIP = cn(MEDIA_TILE, 'w-[148px] overflow-hidden border border-primaryStroke max-md:w-auto max-md:min-w-16 max-md:max-w-[142px] max-md:flex-1')
-const MEDIA_LIFT = 'z-[1] -translate-y-2 scale-[1.06] outline outline-1 outline-textPrimary'
+const MEDIA_LIFT = '-translate-y-2 scale-[1.06]'
 const MEDIA_HANDLE = 'absolute bottom-0.5 left-0.5 h-[18px] w-[18px] bg-background/85 p-0 text-textPrimary after:absolute after:-inset-[4px] max-md:after:-bottom-[22px] max-md:after:-left-1 max-md:after:-right-1.5 max-md:after:-top-1 [&_svg]:h-3.5 [&_svg]:w-3.5'
 const THUMB_REMOVE = 'max-md:after:-bottom-1 max-md:after:-left-1.5 max-md:after:-right-1 max-md:after:-top-[22px]'
 const CHIP_REMOVE = 'max-md:after:-bottom-6 max-md:after:-left-6 max-md:after:-right-1 max-md:after:-top-1'
@@ -1868,26 +1870,27 @@ function ThreadMedia({
               {strip.order.flatMap((key) => {
                 const item = files.find((one) => one.key === key)
                 if (!item) return []
-                return item.kind === 'image' || item.kind === 'video' ? (
+                return canLead(item) ? (
                   <div
                     key={item.key}
-                    {...strip.item(item.key)}
+                    {...strip.tile(item.key)}
                     data-media={item.kind}
                     data-primary={strip.primary === item.key || undefined}
-                    className={cn(MEDIA_THUMB, strip.primary === item.key && 'border-primaryBlue', strip.held === item.key && MEDIA_LIFT)}
+                    className={cn(MEDIA_THUMB, strip.primary === item.key && 'border-primaryBlue', strip.look(item.key), strip.held === item.key && MEDIA_LIFT)}
                   >
                     <span className="absolute inset-0 overflow-hidden rounded-[inherit]">
                       {item.kind === 'image' && <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />}
-                      {item.kind === 'video' && <ShotTile id={`thread-play-${item.key}`} shot={shotOf(item)} onPlay={() => onPlay(item.key)} />}
+                      {item.kind === 'video' && <ShotFace shot={shotOf(item)} mark="sm" className="h-full w-full" />}
                       {item.kind === 'video' && shotOf(item).play && !shotOf(item).word && <ClipTime src={shotOf(item).play?.id ?? ''} />}
                       {item.gone && item.kind === 'image' && <GoneMark />}
                     </span>
-                    {item.kind === 'image' && <PrimaryButton id={`thread-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} onPrimary={() => onPrimary(item.key)} />}
-                    <DragHandle id={`thread-drag-${item.key}`} {...strip.handle(item.key)} className={MEDIA_HANDLE} />
+                    <PrimaryButton id={`thread-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} held={strip.held !== null} onPrimary={() => onPrimary(item.key)} />
+                    {item.kind === 'video' && <PlayButton id={`thread-play-${item.key}`} shot={shotOf(item)} onPlay={() => onPlay(item.key)} />}
+                    {strip.movable && <DragHandle id={`thread-drag-${item.key}`} {...strip.handle(item.key)} className={MEDIA_HANDLE} />}
                     <TileRemove onRemove={() => onRemove(item.key)} className={THUMB_REMOVE} />
                   </div>
                 ) : (
-                  <div key={item.key} {...strip.item(item.key)} data-media={item.kind} className={cn(MEDIA_CHIP, 'flex flex-col justify-end pb-1.5 pl-[26px] pr-2')}>
+                  <div key={item.key} {...strip.tile(item.key)} data-media={item.kind} className={cn(MEDIA_CHIP, 'flex flex-col justify-end pb-1.5 pl-[26px] pr-2', strip.look(item.key), strip.held === item.key && MEDIA_LIFT)}>
                     <RiFileLine aria-hidden size={16} className="absolute left-2 top-2 text-textSecondary" />
                     <Tooltip content={item.file.name}>
                       <span className="truncate text-xs leading-4">{item.file.name}</span>
@@ -1895,6 +1898,7 @@ function ThreadMedia({
                     <span className={cn('truncate font-code text-[11px] leading-[14px]', item.gone ? 'text-decrease' : 'text-textTertiary')}>
                       {item.gone ? 're-add' : isFile(item.file) ? fileSize(item.file.size) : item.kind}
                     </span>
+                    {strip.movable && <DragHandle id={`thread-drag-${item.key}`} {...strip.handle(item.key)} className={MEDIA_HANDLE} />}
                     <TileRemove onRemove={() => onRemove(item.key)} className={CHIP_REMOVE} />
                   </div>
                 )

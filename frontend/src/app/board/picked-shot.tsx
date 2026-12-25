@@ -40,22 +40,18 @@ export function ShotFace({ shot, mark, className }: { shot: Shot; mark: LeadMark
   )
 }
 
-export function ShotTile({ id, shot, onPlay }: { id: string; shot: Shot; onPlay: () => void }) {
+export function PlayButton({ id, shot, onPlay }: { id: string; shot: Shot; onPlay: () => void }) {
+  if (!shot.play) return null
   return (
-    <>
-      <ShotFace shot={shot} mark="sm" className="h-full w-full" />
-      {shot.play && (
-        <Tooltip content="play video">
-          <button
-            id={id}
-            type="button"
-            aria-label="play video"
-            onClick={onPlay}
-            className="absolute inset-0 rounded-[inherit] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue"
-          />
-        </Tooltip>
-      )}
-    </>
+    <Tooltip content="play video">
+      <button
+        id={id}
+        type="button"
+        aria-label="play video"
+        onClick={onPlay}
+        className="absolute left-1/2 top-1/2 h-8 w-8 -translate-x-1/2 -translate-y-1/2 rounded-control focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:h-10 max-md:w-10"
+      />
+    </Tooltip>
   )
 }
 

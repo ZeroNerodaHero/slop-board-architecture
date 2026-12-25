@@ -135,14 +135,14 @@ test('the notice says nothing when there is nothing to say', () => {
   assert.match(chip, /notice\?\.tone === 'bad' && <RiAlertLine/)
 })
 
-test('the preview shows every attachment in one row, the first image first, voice last', () => {
+test('the preview shows every attachment in one row, in the order of the box, voice last', () => {
   const pdf = { key: 'pdf', kind: 'pdf', url: 'blob:pdf', file: { name: 'pricing.pdf' } }
   const txt = { key: 'txt', kind: 'text', url: 'blob:txt', file: { name: 'notes.txt' } }
   const png = { key: 'png', kind: 'image', url: 'blob:png', file: { name: 'ram.png' } }
   const second = { ...png, key: 'second', url: 'blob:second' }
   assert.deepEqual(previewRow([pdf, png], null), [
-    { key: 'png', kind: 'image', url: 'blob:png' },
-    { key: 'pdf', kind: 'chip', chip: 'pdf', name: 'pricing.pdf', meta: 'pdf' }
+    { key: 'pdf', kind: 'chip', chip: 'pdf', name: 'pricing.pdf', meta: 'pdf' },
+    { key: 'png', kind: 'image', url: 'blob:png' }
   ])
   assert.deepEqual(
     previewRow([png, txt, second], '0:03').map((tile) => tile.key),
@@ -167,7 +167,7 @@ test('a video alone starts a thread and leads the preview', () => {
   assert.deepEqual(previewRow([{ ...mp4, file: picked, key: 'mp4' }], null), [{ key: 'mp4', kind: 'video', shot: { frame: null, play: { id: 'blob:mp4', poster: '' }, word: null } }])
   assert.deepEqual(
     previewRow([{ ...mp4, key: 'mp4' }, { ...png, key: 'png' }], null).map((tile) => tile.kind),
-    ['image', 'video']
+    ['video', 'image']
   )
   const base = { vpn: false, failed: null, subject: 'a subject', recording: false, tried: true, vpnWords: 'x' }
   assert.equal(noticeOf({ ...base, hasLead: leadsThread([mp4]) }), null, 'no image needed with a video attached')

@@ -22,7 +22,7 @@ import { Button } from '@/shared-components/Button';
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
 import { LiveBars } from '@/shared-components/ChatVoice';
-import { DragHandle, useReorder } from '@/shared-components/Reorderable';
+import { DragHandle, TILE_HELD, useReorder } from '@/shared-components/Reorderable';
 import { EMOTE_TIP, EmoteCard, EmotePicture } from '@/shared-components/EmoteCard';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { SearchInput } from '@/shared-components/SearchInput';
@@ -273,7 +273,8 @@ export function AttachPanel({
     keys: pictures.map((p) => p.key),
     name: (key) => `image ${pictures.findIndex((p) => p.key === key) + 1}`,
     onMove: (key, to) => images?.onMovePicture?.(key, to),
-    axis: 'wrap'
+    axis: 'wrap',
+    glide: true
   });
   const { ref: listRef, ...listPointer } = reorder.list;
   const held = [...pictures.map((p) => p.key), images?.video?.key, voice?.pending?.key, voice?.recorder.phase].join(' ');
@@ -336,8 +337,14 @@ export function AttachPanel({
         reorder.order
           .flatMap((key) => byKey.get(key) ?? [])
           .map((picture, i) => (
-            <AttachTile key={picture.key} {...(movable ? reorder.item(picture.key) : {})} data-picture={picture.key} data-status={picture.status}>
-              <img src={picture.previewUrl} alt="" className="h-full w-full object-cover" />
+            <AttachTile
+              key={picture.key}
+              {...(movable ? { ...reorder.item(picture.key), ...reorder.grip(picture.key) } : {})}
+              data-picture={picture.key}
+              data-status={picture.status}
+              className={cn(movable && 'cursor-grab select-none [-webkit-touch-callout:none]', reorder.held === picture.key && TILE_HELD)}
+            >
+              <img src={picture.previewUrl} alt="" draggable={false} className="h-full w-full object-cover" />
               {picture.status === 'uploading' && <Uploading percent={uploadPercent(picture.sent)} label="image sent" />}
               {picture.status === 'error' && <Failed onRetry={() => images.onRetryPicture(picture.key)} />}
               {movable && (

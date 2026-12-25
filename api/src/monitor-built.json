@@ -812,13 +812,15 @@
       "id": "primary-picture",
       "group": "posting",
       "name": "primary picture",
-      "what": "Lets you choose which picture stands for the thread.",
-      "where": "the new thread box, press a picture you added",
+      "what": "Lets you choose which picture or video stands for the thread.",
+      "where": "the new thread box or the reply box, press a picture you added",
       "date": "2026-12-19",
       "pr": 1165,
       "how": [
-        "The primary picture has a blue outline, goes first, and is the one shown on the board.",
-        "Drag the pictures and the video to change their order, and the picture you drag to the front becomes the primary."
+        "The primary is the first picture or video in the row. It has a blue outline and is the one shown on the board.",
+        "Press a picture, or a video beside its play mark, to put it first.",
+        "Drag any file to any place, the video and a pdf too. It stays where you drop it, also after you send.",
+        "On a phone, hold a file for a moment and then drag it."
       ],
       "also": [
         "cover",
@@ -933,7 +935,7 @@
       "date": "2026-12-24",
       "pr": 1663,
       "how": [
-        "Remove or reorder them there before you send.",
+        "Remove them there, or drag them into the order you want, before you send.",
         "With more files than fit, the row scrolls sideways."
       ],
       "also": [
@@ -1425,7 +1427,7 @@
       "where": "message box, the attach (+) button, image; or paste or drop a picture",
       "date": "2026-10-27",
       "how": [
-        "Up to 10 pictures in one message, 10 mb each.",
+        "Up to 10 pictures in one message, 10 mb each. In a group, drag them into the order you want.",
         "Pictures are made smaller and saved as webp, up to 1 mb.",
         "iPhone heic photos are turned into a normal picture first.",
         "A picture that the check calls sensitive is covered until you press show sensitive picture, and some are refused."
