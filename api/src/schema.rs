@@ -17,6 +17,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0013-channel-lines-key", include_str!("../migrations/0013-channel-lines-key.sql")),
     ("0014-chat-lines-speaker-index", include_str!("../migrations/0014-chat-lines-speaker-index.sql")),
     ("0015-notification-line", include_str!("../migrations/0015-notification-line.sql")),
+    ("0016-deleted-channels", include_str!("../migrations/0016-deleted-channels.sql")),
 ];
 
 const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
@@ -335,6 +336,8 @@ mod tests {
         assert_eq!(refused(&[*stamps]), None);
         let ask_posts = MIGRATIONS.iter().find(|(n, _)| *n == "0011-ask-posts").unwrap();
         assert_eq!(refused(&[*ask_posts]), None);
+        let deleted = MIGRATIONS.iter().find(|(n, _)| *n == "0016-deleted-channels").unwrap();
+        assert_eq!(refused(&[*deleted]), None);
     }
 
     #[test]

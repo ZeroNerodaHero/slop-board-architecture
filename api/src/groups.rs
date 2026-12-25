@@ -976,7 +976,7 @@ async fn clear_primary(State(s): State<AppState>, Path(group): Path<String>, Me(
     Ok(StatusCode::NO_CONTENT)
 }
 
-struct Emptied {
+pub(crate) struct Emptied {
     members: Vec<String>,
     emotes: Vec<(Uuid, String)>,
     banner: Option<i64>,
@@ -988,7 +988,7 @@ async fn delete_empty_in(tx: &mut sqlx::PgConnection, group: &str) -> Result<Opt
     delete_in(tx, group, true).await
 }
 
-async fn delete_in(tx: &mut sqlx::PgConnection, group: &str, only_empty: bool) -> Result<Option<Emptied>, sqlx::Error> {
+pub(crate) async fn delete_in(tx: &mut sqlx::PgConnection, group: &str, only_empty: bool) -> Result<Option<Emptied>, sqlx::Error> {
     crate::db_pool::allow_big_change(tx).await?;
     let found: Option<(bool, bool, Option<i64>)> =
         sqlx::query_as("SELECT public, adult_content, (EXTRACT(EPOCH FROM banner_at))::bigint FROM groups WHERE name = $1 FOR UPDATE").bind(group).fetch_optional(&mut *tx).await?;
@@ -1000,6 +1000,7 @@ async fn delete_in(tx: &mut sqlx::PgConnection, group: &str, only_empty: bool) -
     let emotes = sqlx::query_as("SELECT id, key FROM group_emotes WHERE group_name = $1").bind(group).fetch_all(&mut *tx).await?;
     let channels: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 ORDER BY uid FOR UPDATE").bind(group).fetch_all(&mut *tx).await?;
     sqlx::query("DELETE FROM groups WHERE name = $1").bind(group).execute(&mut *tx).await?;
+    crate::set_aside::group_deleted(&mut *tx, group).await?;
     let rooms: Vec<String> = channels.iter().map(|channel| notify::room_of(group, channel)).collect();
     let gone = notify::drop_rooms(&mut *tx, &rooms).await?;
     Ok(Some(Emptied { members, emotes, banner, open: crate::moderate::roster_public(public, adult), gone }))
@@ -1759,7 +1760,7 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn delete_channel_and_tell(s: AppState, server: String, channel: String, (uid, kind): (Uuid, String), by: String) -> Result<(), ApiError> {
+pub(crate) async fn delete_channel_and_tell(s: AppState, server: String, channel: String, (uid, kind): (Uuid, String), by: String) -> Result<(), ApiError> {
     let mut tx = s.db.begin().await?;
     crate::db_pool::allow_big_change(&mut tx).await?;
     if kind == CHANNEL_KINDS[1] {
@@ -1775,18 +1776,20 @@ async fn delete_channel_and_tell(s: AppState, server: String, channel: String, (
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     }
     let roles: Vec<Uuid> = sqlx::query_scalar("DELETE FROM channel_roles WHERE server = $1 AND channel = $2 RETURNING role_id").bind(&server).bind(&channel).fetch_all(&mut *tx).await?;
-    let deleted: Option<Uuid> = sqlx::query_scalar(
+    let deleted: Option<(Uuid, String)> = sqlx::query_as(concat!(
         "DELETE FROM channels c WHERE c.server = $1 AND c.name = $2
          AND (c.kind <> 'voice' OR EXISTS (SELECT 1 FROM channels o WHERE o.server = $1 AND o.name <> $2 AND o.kind = 'voice'))
-         RETURNING c.uid",
-    )
+         RETURNING c.uid, ",
+        crate::set_aside::key_sql!("c"),
+    ))
     .bind(&server)
     .bind(&channel)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(uid) = deleted else {
+    let Some((uid, key)) = deleted else {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "the last voice channel stays"));
     };
+    crate::set_aside::channel_deleted(&mut tx, &server, &key, !roles.is_empty()).await?;
     let room = format!("{server}/{channel}");
     let gone = notify::drop_rooms(&mut tx, std::slice::from_ref(&room)).await?;
     tx.commit().await?;
