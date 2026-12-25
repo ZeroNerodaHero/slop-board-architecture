@@ -11,7 +11,7 @@ browser tests, playwright. do not run the js files by hand unless you know the e
 needs node and google chrome. a fake camera is used.
 
 every script opens its browser with `require('./browser')`, never `playwright` itself: it is always headless, and each page gets `browser/silent.js`, so no test opens the sound device (a muted audio element or a call's stream would).
-`node test/browser/check.mjs` fails on a script that opens a browser on its own, and `silent-sound.js` checks the silence in chromium and webkit.
+`node test/browser/check.mjs` fails on a script anywhere in the repo that opens a browser on its own, and `silent-sound.js` checks the silence in chromium and webkit.
 
 the default suite is listed in `scripts/test.sh`: auth, groups, follows, dms, notifications, errors, presence, socials, rt, voice (`VOICE=1` for its voice server part). a local docker stack also runs monitor.
 

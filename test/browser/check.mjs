@@ -1,9 +1,10 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const TESTS = process.argv[2] || fileURLToPath(new URL('..', import.meta.url));
-const SKIPPED = new Set(['node_modules', 'browser', 'package.json', 'package-lock.json']);
+const REPO = process.argv[2] || fileURLToPath(new URL('../..', import.meta.url));
+const SCRIPT = /\.([cm]?[jt]sx?|py|sh|ya?ml)$|(^|\/)[^./]+$/;
 const LOUD = [
   /['"`/](@playwright\/test|(playwright|puppeteer)(-core|-extra)?)(\/[^'"`]*)?['"`]/,
   /^\s*(from|import)\s+(playwright|pyppeteer|selenium)\b/m,
@@ -11,13 +12,12 @@ const LOUD = [
   /--headless|--remote-debugging-p|chrome-headless-shell|Google Chrome\.app|google-chrome|selenium-webdriver/
 ];
 
-const files = readdirSync(TESTS, { recursive: true, withFileTypes: true })
-  .filter((entry) => entry.isFile() && !entry.name.endsWith('.md'))
-  .map((entry) => relative(TESTS, join(entry.parentPath, entry.name)))
-  .filter((file) => !SKIPPED.has(file.split('/')[0]) && !file.includes('node_modules/'));
+const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: REPO, encoding: 'utf8', maxBuffer: 1e8 })
+  .split('\0')
+  .filter((file) => SCRIPT.test(file) && !file.startsWith('test/browser/') && existsSync(join(REPO, file)));
 const loud = files.flatMap((file) => {
-  const text = readFileSync(join(TESTS, file), 'utf8');
-  return LOUD.flatMap((sign) => sign.exec(text)?.[0].trim() ?? []).map((what) => `FAIL  test/${file} opens a browser on its own (${what}): use require('./browser')`);
+  const text = readFileSync(join(REPO, file), 'utf8');
+  return LOUD.flatMap((sign) => sign.exec(text)?.[0].trim() ?? []).map((what) => `FAIL  ${file} opens a browser on its own (${what}): use test/browser`);
 });
-console.log(loud.join('\n') || `PASS  ${files.length} files under test/, every browser comes from test/browser`);
+console.log(loud.join('\n') || `PASS  ${files.length} scripts in the repo, every browser comes from test/browser`);
 process.exit(loud.length ? 1 : 0);

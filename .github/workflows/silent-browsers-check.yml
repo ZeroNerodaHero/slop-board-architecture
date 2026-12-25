@@ -3,13 +3,27 @@ name: silent-browsers-check
 on:
   pull_request:
     paths:
+      - '**.js'
+      - '**.mjs'
+      - '**.cjs'
+      - '**.ts'
+      - '**.py'
+      - '**.sh'
+      - '**.yml'
       - 'test/**'
-      - '.github/workflows/silent-browsers-check.yml'
+      - '.cursor/**'
   push:
     branches: [main]
     paths:
+      - '**.js'
+      - '**.mjs'
+      - '**.cjs'
+      - '**.ts'
+      - '**.py'
+      - '**.sh'
+      - '**.yml'
       - 'test/**'
-      - '.github/workflows/silent-browsers-check.yml'
+      - '.cursor/**'
 
 concurrency:
   group: silent-browsers-check-${{ github.ref }}
