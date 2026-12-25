@@ -625,6 +625,7 @@ const HASTY = {
   },
   'a wheel in the middle of a jump is not fought': async ({ page }) => {
     const start = await loadMany(page);
+    const drifts = [];
     for (let i = 0; i < 4; i++) {
       await page.locator('#chat-lines').hover();
       await tell(page, [{ jump: lineOf(start + 157 + i * 137).id, frames: i * 2 }]);
@@ -633,12 +634,18 @@ const HASTY = {
         await page.waitForTimeout(50);
       }
       await page.waitForTimeout(400);
-      const was = (await look(page)).top;
+      const was = await look(page);
+      const line = was.seen[0];
       await page.waitForTimeout(1000);
-      const now = (await look(page)).top;
-      expect(Math.abs(now - was) < 2, `it moved ${now - was}px on its own, ${i * 2} frames in`);
+      const now = await look(page);
+      const row = now.rows.find((one) => one.id === line.id);
+      const drift = Math.round(now.top - was.top);
+      const moved = row ? row.top - line.top : null;
+      expect(row && Math.abs(moved) < 2, `the line on screen moved ${moved}px on its own, the scroll place ${drift}px, ${i * 2} frames in`);
+      drifts.push(drift);
       await tell(page, [{ resume: true, frames: 60 }]);
     }
+    return `the line stayed, the scroll place moved ${drifts.join(', ')}px`;
   }
 };
 

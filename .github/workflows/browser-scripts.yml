@@ -60,6 +60,8 @@ jobs:
       - run: |
           gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" || true
           sleep 120
+          echo "the run was passed over but could not be cancelled"
+          exit 1
 
   frontend:
     needs: plan

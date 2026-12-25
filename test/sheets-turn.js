@@ -129,7 +129,12 @@ async function open(browser, engine, { path, out = false, windows = '', size }) 
 }
 
 const NAME = (name) => `#chat-lines [data-from="${name}"][role=button]`;
-const byScript = (at, sel) => at.page.locator(sel).last().evaluate((e) => e.click());
+const byScript = (at, sel) =>
+  at.page.waitForFunction((sel) => {
+    const found = [...document.querySelectorAll(sel)].at(-1);
+    found?.click();
+    return found !== undefined;
+  }, sel);
 const steps = {
   account: (at) => at.tap('#user-drawer-open'),
   login: (at) => at.tap('#account-login'),
