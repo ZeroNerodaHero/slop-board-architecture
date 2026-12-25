@@ -6,7 +6,7 @@ import { asksChanged, asksChangedSoon, asksStale, sentAsksChangedSoon } from '@/
 import { idOfThisLogin, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom, chatShownAtom } from '@/infra/atoms/chat-atoms';
 import { dmSheetAtom, viewingDm } from '@/infra/atoms/dm-atoms';
-import { catchUpFollowing } from '@/infra/atoms/follow-atoms';
+import { awaitsLostPress, catchUpFollowing } from '@/infra/atoms/follow-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { linkTookOver, onEvents } from '@/infra/events';
 import type { NotificationKind } from '@/infra/frames';
@@ -539,7 +539,7 @@ onEvents((event) => {
   } else if (event.type === 'notify_read') readElsewhere(event);
   else if (event.type === 'notify_removed') removedElsewhere(event);
   else if (event.type === 'follows_changed') {
-    if (event.by !== PAGE && forThisLogin(event)) followsChanged();
+    if ((event.by !== PAGE || awaitsLostPress()) && forThisLogin(event)) followsChanged();
   } else if (event.type === 'dm_read') dmReadElsewhere(event);
   else if (event.type === 'chat_read') chatReadElsewhere(event);
   else if (event.type === 'group') {

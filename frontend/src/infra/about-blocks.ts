@@ -1,6 +1,26 @@
 import { longestTitleWord } from './about-letters.ts';
 import { fitInsert } from './composer-text.ts';
+import { escapeAll, httpUrl, MD_MAX, textSize, type TextSize } from './markdown.ts';
 import type { Socials } from './socials.ts';
+
+export {
+  boldHeadsHtml,
+  httpUrl,
+  inline,
+  levelSize,
+  LINK_MAX,
+  markdownToHtml,
+  MD_MAX,
+  sameSize,
+  SIZE_BASE,
+  SIZE_LEVELS,
+  SIZE_WORDS,
+  sizeLevel,
+  SPANS_MAX,
+  TEXT_SIZES,
+  textSize,
+  type TextSize
+} from './markdown.ts';
 
 export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
@@ -166,8 +186,6 @@ const TIGHT_GAP = 4;
 export const BLOCKS_MAX = 60;
 export const TITLE_MAX = 80;
 export const SUB_MAX = 160;
-export const MD_MAX = 10_000;
-export const LINK_MAX = 500;
 
 export const GRID_PRESET_NAMES = Object.keys(GRID_PRESETS) as GridPreset[];
 
@@ -778,18 +796,6 @@ export function starterBlock(kind: BlockKind, cols: number): AboutBlock {
   return blankBlock(kind, { w: cols, ...starterParts(kind) });
 }
 
-export function httpUrl(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > LINK_MAX) return null;
-  try {
-    const url = new URL(trimmed);
-    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname || url.username || url.password) return null;
-    return url.href.length <= LINK_MAX ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
 export function cleanLink(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return '';
@@ -826,345 +832,6 @@ export function fileSrc(name: string, id: number): string {
 
 export function filesOf(blocks: readonly AboutBlock[]): number[] {
   return blocks.flatMap((b) => [b.file, b.bg, ...(b.items ?? []).map((i) => i.file)]).filter((id) => id > 0);
-}
-
-function escapeText(c: string): string {
-  if (c === '&') return '&amp;';
-  if (c === '<') return '&lt;';
-  if (c === '>') return '&gt;';
-  if (c === '"') return '&quot;';
-  return c;
-}
-
-function escapeAll(s: string): string {
-  let out = '';
-  for (const c of s) out += escapeText(c);
-  return out;
-}
-
-const PUNCT = '\\`*_{}[]()#+-.!~>|<&"\'';
-
-const DEPTH_MAX = 32;
-const STAR = 42;
-const SLASH = 92;
-const OPEN = 123;
-const CLOSE = 125;
-
-type Spots = Int32Array;
-
-function spots(s: string, step: (i: number, next: Spots) => number): Spots {
-  const out = new Int32Array(s.length + 2).fill(-1);
-  for (let i = s.length - 1; i >= 0; i -= 1) out[i] = step(i, out);
-  return out;
-}
-
-function markSpots(s: string, mark: string): Spots {
-  const first = mark.charCodeAt(0);
-  const single = mark.length === 1;
-  return spots(s, (i, next) => {
-    const c = s.charCodeAt(i);
-    if (c === SLASH) return next[i + 2]!;
-    if (c !== first) return next[i + 1]!;
-    const twice = s.charCodeAt(i + 1) === first;
-    if (single) return twice ? next[i + 2]! : i;
-    return twice ? i : next[i + 1]!;
-  });
-}
-
-function braceSpots(s: string): Spots {
-  return spots(s, (i, next) => {
-    const c = s.charCodeAt(i);
-    if (c === SLASH) return next[i + 2]!;
-    if (c === CLOSE) return i;
-    if (c !== OPEN) return next[i + 1]!;
-    const inner = next[i + 1]!;
-    return inner < 0 ? -1 : next[inner + 1]!;
-  });
-}
-
-function starSpots(s: string, strong: boolean): Spots {
-  const want = strong ? 2 : 1;
-  return spots(s, (i, next) => {
-    const c = s.charCodeAt(i);
-    if (c === SLASH) return next[i + 2]!;
-    if (c !== STAR) return next[i + 1]!;
-    const n = starRun(s, i);
-    if (n === 3) return (i << 2) | 2;
-    if (n === want) return i << 2;
-    const after = next[i + n]!;
-    return after < 0 ? -1 : after ^ 1;
-  });
-}
-
-interface Scan {
-  s: string;
-  links: boolean;
-  depth: number;
-  spots: Map<string, Spots>;
-  word: [number, number];
-}
-
-function spotAt(scan: Scan, i: number, key: string, make: (s: string) => Spots): number {
-  let found = scan.spots.get(key);
-  if (!found) scan.spots.set(key, (found = make(scan.s)));
-  return found[i]!;
-}
-
-function findClose(scan: Scan, from: number, mark: string): number {
-  return spotAt(scan, from, mark, (s) => markSpots(s, mark));
-}
-
-function innerHtml(scan: Scan, from: number, to: number, links = scan.links): string {
-  return inline(scan.s.slice(from, to), links, scan.depth + 1);
-}
-
-const WORD = /[\p{L}\p{N}]/u;
-const isWord = (c: string | undefined) => c !== undefined && WORD.test(c);
-
-const MARKS: readonly [string, string][] = [
-  ['__', 'u'],
-  ['~~', 's'],
-  ['_', 'em']
-];
-
-function starRun(s: string, i: number): number {
-  let n = 0;
-  while (n < 3 && s.charCodeAt(i + n) === STAR) n += 1;
-  return n;
-}
-
-function starClose(scan: Scan, from: number, strong: boolean): [number, boolean] | null {
-  const found = spotAt(scan, from, strong ? '**' : '*', (s) => starSpots(s, strong));
-  if (found < 0) return null;
-  const i = found >> 2;
-  const other = (found & 1) !== 0;
-  if (!(found & 2)) return [i, !other];
-  return [other ? i + (strong ? 1 : 2) : i, true];
-}
-
-function padded(inner: string): boolean {
-  return !inner || /^\s/u.test(inner) || inner.trimEnd().length < inner.length;
-}
-
-interface StarSpan {
-  strong: boolean;
-  end: number;
-  even: boolean;
-}
-
-function starSpan(scan: Scan, i: number, strong: boolean): StarSpan | null {
-  const start = i + (strong ? 2 : 1);
-  const hit = starClose(scan, start, strong);
-  if (!hit || padded(scan.s.slice(start, hit[0]))) return null;
-  return { strong, end: hit[0], even: hit[1] };
-}
-
-function stars(scan: Scan, i: number): [string, number] | null {
-  const n = starRun(scan.s, i);
-  let pick: StarSpan | null = null;
-  for (const strong of n === 3 ? [true, false] : [n === 2]) {
-    const hit = starSpan(scan, i, strong);
-    if (hit?.even) {
-      pick = hit;
-      break;
-    }
-    pick ??= hit;
-  }
-  if (!pick) return null;
-  const [tag, len] = pick.strong ? ['strong', 2] : ['em', 1];
-  return [`<${tag}>${innerHtml(scan, i + len, pick.end)}</${tag}>`, pick.end + len];
-}
-
-function emphasis(scan: Scan, i: number): [string, number] | null {
-  const { s } = scan;
-  if (s[i] === '*') return stars(scan, i);
-  for (const [mark, tag] of MARKS) {
-    if (!s.startsWith(mark, i)) continue;
-    const start = i + mark.length;
-    if (mark === '_' && isWord(s[i - 1])) return null;
-    const end = findClose(scan, start, mark);
-    if (end < 0 || padded(s.slice(start, end))) return null;
-    const after = end + mark.length;
-    if (mark === '_' && isWord(s[after])) return null;
-    return [`<${tag}>${innerHtml(scan, start, end)}</${tag}>`, after];
-  }
-  return null;
-}
-
-export const TEXT_SIZES = ['xs', 'sm', 'lg', 'xl', '2xl'] as const;
-export type TextSize = (typeof TEXT_SIZES)[number];
-export const SIZE_LEVELS = ['xs', 'sm', '', 'lg', 'xl', '2xl'] as const;
-export const SIZE_BASE = SIZE_LEVELS.indexOf('');
-export const SPANS_MAX = 200;
-
-export const SIZE_WORDS = ['xs', 'sm', 'md', 'lg', 'xl', '2xl'] as const;
-
-export function textSize(raw: string | null | undefined): TextSize | null {
-  return TEXT_SIZES.find((s) => s === raw) ?? null;
-}
-
-export function sizeLevel(size: TextSize | null): number {
-  return size ? SIZE_LEVELS.indexOf(size) : SIZE_BASE;
-}
-
-export function levelSize(level: number): TextSize | null {
-  return textSize(SIZE_LEVELS[Math.min(SIZE_LEVELS.length - 1, Math.max(0, Math.round(level)))]);
-}
-
-export function sameSize(sizes: readonly (TextSize | null)[]): TextSize | null {
-  const first = sizes[0] ?? null;
-  return sizes.every((s) => s === first) ? first : null;
-}
-
-function sizeHead(s: string): TextSize | null {
-  return TEXT_SIZES.find((size) => s.startsWith(`${size}|`)) ?? null;
-}
-
-function sized(scan: Scan, i: number): [string, number] | null {
-  const { s } = scan;
-  const size = sizeHead(s.slice(i + 1, i + 5));
-  if (!size) return null;
-  const start = i + size.length + 2;
-  const end = spotAt(scan, start, '}', braceSpots);
-  if (end < 0 || !s.slice(start, end).trim()) return null;
-  return [`<span data-size="${size}">${innerHtml(scan, start, end)}</span>`, end + 1];
-}
-
-function bracketLink(scan: Scan, i: number): [string, number] | null {
-  const { s } = scan;
-  const close = findClose(scan, i + 1, ']');
-  if (close < 0 || s[close + 1] !== '(') return null;
-  const end = spotAt(scan, close + 1, ')', () => spots(s, (at, next) => (s[at] === ')' ? at : next[at + 1]!)));
-  if (end < 0) return null;
-  const target = s.slice(close + 2, end).trim();
-  const label = innerHtml(scan, i + 1, close, false);
-  const href = scan.links ? httpUrl(target) : null;
-  if (!href) return [label, end + 1];
-  return [`<a href="${escapeAll(href)}">${label || escapeAll(href)}</a>`, end + 1];
-}
-
-function wordEnd(scan: Scan, i: number): number {
-  if (i < scan.word[0]) return scan.word[1];
-  const rest = scan.s.slice(i);
-  let end = rest.search(/[\s<>"]/u);
-  if (end < 0) end = rest.length;
-  const stop = i + end;
-  while (end > 0 && ".,;:!?)'*_~".includes(rest[end - 1] ?? '')) end -= 1;
-  scan.word = [stop, i + end];
-  return i + end;
-}
-
-function bareLink(scan: Scan, i: number): [string, number] | null {
-  const { s } = scan;
-  if (!s.startsWith('https://', i) && !s.startsWith('http://', i)) return null;
-  if (isWord(s[i - 1])) return null;
-  const end = wordEnd(scan, i);
-  const words = s.slice(i, end);
-  const href = httpUrl(words);
-  if (!href) return null;
-  return [`<a href="${escapeAll(href)}">${escapeAll(words)}</a>`, end];
-}
-
-function markAt(scan: Scan, i: number, c: string): [string, number] | null {
-  if (c === 'h') return scan.links ? bareLink(scan, i) : null;
-  if (scan.depth >= DEPTH_MAX) return null;
-  if (c === '[') return bracketLink(scan, i);
-  if (c === '{') return sized(scan, i);
-  return c === '*' || c === '_' || c === '~' ? emphasis(scan, i) : null;
-}
-
-export function inline(s: string, links = true, depth = 0): string {
-  const scan: Scan = { s, links, depth, spots: new Map(), word: [0, 0] };
-  let out = '';
-  let i = 0;
-  while (i < s.length) {
-    const c = s[i] ?? '';
-    if (c === '\\' && i + 1 < s.length && PUNCT.includes(s[i + 1] ?? '')) {
-      out += escapeText(s[i + 1] ?? '');
-      i += 2;
-      continue;
-    }
-    const hit = markAt(scan, i, c);
-    if (hit) {
-      out += hit[0];
-      i = hit[1];
-      continue;
-    }
-    out += escapeText(c);
-    i += 1;
-  }
-  return out;
-}
-
-type Open = { kind: 'p' | 'blockquote'; lines: string[] } | { kind: 'ul' | 'ol'; lines: string[] } | null;
-
-function closeOpen(open: Open): string {
-  if (!open) return '';
-  if (open.kind === 'p') return `<p>${open.lines.join('<br>')}</p>`;
-  if (open.kind === 'blockquote') return `<blockquote>${open.lines.join('<br>')}</blockquote>`;
-  return `<${open.kind}>${open.lines.map((l) => `<li>${l}</li>`).join('')}</${open.kind}>`;
-}
-
-function pageHead(marks: string, words: string): string {
-  const tag = marks.length <= 2 ? 'h2' : 'h3';
-  return `<${tag}>${inline(words)}</${tag}>`;
-}
-
-function boldHead(marks: string, words: string): string {
-  const inner = inline(words);
-  const plain = !inner.includes('<') && inline(`**${words}**`) === `<strong>${inner}</strong>`;
-  return `<p><strong${plain ? '' : ` data-head="${marks.length}"`}>${inner}</strong></p>`;
-}
-
-export function boldHeadsHtml(md: string): string {
-  return markdownToHtml(md, boldHead);
-}
-
-export function markdownToHtml(md: string, headHtml = pageHead): string {
-  if (!md.trim()) return '';
-  let out = '';
-  let open: Open = null;
-  const push = (kind: 'p' | 'blockquote' | 'ul' | 'ol', line: string) => {
-    const cur: Open = open;
-    if (cur && cur.kind === kind) {
-      cur.lines.push(line);
-      return;
-    }
-    out += closeOpen(cur);
-    open = { kind, lines: [line] };
-  };
-  for (const raw of md.replace(/\r\n?/g, '\n').split('\n')) {
-    const line = raw.trim();
-    if (!line) {
-      out += closeOpen(open);
-      open = null;
-      continue;
-    }
-    const head = /^(#{1,6}) +(.*)$/.exec(line);
-    if (head && head[2]?.trim()) {
-      out += closeOpen(open);
-      open = null;
-      out += headHtml(head[1] ?? '', head[2].trim());
-      continue;
-    }
-    const quote = /^> ?(.*)$/.exec(line);
-    if (quote && quote[1]?.trim()) {
-      push('blockquote', inline(quote[1].trim()));
-      continue;
-    }
-    const bullet = /^[-*+] (.*)$/.exec(line);
-    if (bullet && bullet[1]?.trim()) {
-      push('ul', inline(bullet[1].trim()));
-      continue;
-    }
-    const numbered = /^\d{1,3}[.)] (.*)$/.exec(line);
-    if (numbered && numbered[1]?.trim()) {
-      push('ol', inline(numbered[1].trim()));
-      continue;
-    }
-    push('p', inline(line));
-  }
-  return out + closeOpen(open);
 }
 
 export function moved<T>(list: readonly T[], from: number, to: number): T[] {

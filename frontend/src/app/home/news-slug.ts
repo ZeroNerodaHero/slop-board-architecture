@@ -14,15 +14,6 @@ export function newsPath(post: { id: string; slug: string }): string {
   return `/news/${encodeURIComponent(newsSlug(post.slug) || post.id)}`
 }
 
-export function newsLinkShown(href: string): string {
-  if (href.startsWith('/')) return href
-  try {
-    return new URL(href).hostname.replace(/^www\./, '')
-  } catch {
-    return href
-  }
-}
-
 export function findNews<T extends { id: string; slug: string }>(posts: T[], wanted: string): T | undefined {
   const clean = newsSlug(wanted)
   return posts.find((p) => p.id === wanted || p.slug === wanted) ?? posts.find((p) => clean !== '' && newsSlug(p.slug) === clean)

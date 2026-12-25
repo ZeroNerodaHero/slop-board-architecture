@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { api, cleanSearch, type Followed, isMissingPage, linesInTime, messageOf, nameMatches, quietly, type RequestOptions, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
+import { api, cleanSearch, type Followed, isMissingPage, linesInTime, messageOf, nameMatches, quietly, type RequestOptions, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, statusOf, type UserCard } from '@/infra/api';
 import { askAgain, SLOW_MS } from '@/infra/ask-again';
 import { NoAnswer, Stay } from '@/infra/ask-beside';
 import { loadMe, meAtom, onViewerChange, refusedForMs, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
@@ -147,6 +147,7 @@ function askFollowing(): Promise<void> {
       followingAgain.stop();
       store.set(followingFailedAtom, false);
       store.set(loginFollowingAtom, list);
+      settleLost(me, list);
     })
     .catch((err: unknown) => {
       if (asking !== promise || store.get(meAtom) !== me) return;
@@ -245,9 +246,48 @@ export async function catchUpFollowing(): Promise<void> {
 }
 
 const UNREACHED = 'could not reach the server';
+const LATE_FRAME_MS = 120_000;
+
+interface LostPress {
+  me: string;
+  adds: boolean;
+  until: number;
+}
+
+const lostPresses = new Map<string, LostPress>();
+let noted: LostPress | null = null;
+
+function startPress(name: string) {
+  store.set(followNoteAtom, '');
+  noted = null;
+  lostPresses.delete(name);
+}
+
+function pressFailed(me: string, name: string, adds: boolean, err: unknown) {
+  store.set(followNoteAtom, `not ${adds ? 'added' : 'removed'}: ${messageOf(err)}`);
+  noted = null;
+  const status = statusOf(err) ?? 0;
+  if ((status >= 400 && status < 500) || store.get(meAtom) !== me) return;
+  noted = { me, adds, until: Date.now() + LATE_FRAME_MS };
+  lostPresses.set(name, noted);
+  void catchUpFollowing();
+}
+
+function settleLost(me: string | null | undefined, list: Followed[]) {
+  for (const [name, press] of lostPresses) {
+    if (press.me !== me || list.some((f) => f.name === name) !== press.adds) continue;
+    lostPresses.delete(name);
+    if (noted === press) store.set(followNoteAtom, '');
+  }
+}
+
+export function awaitsLostPress(): boolean {
+  const me = store.get(meAtom);
+  return [...lostPresses.values()].some((press) => press.me === me && Date.now() < press.until);
+}
 
 export async function follow(name: string): Promise<boolean> {
-  store.set(followNoteAtom, '');
+  startPress(name);
   await loadMe();
   const me = store.get(meAtom);
   if (me === null) return followAsGuest(name);
@@ -258,7 +298,7 @@ export async function follow(name: string): Promise<boolean> {
   try {
     await api.follow(name);
   } catch (err) {
-    store.set(followNoteAtom, `not added: ${messageOf(err)}`);
+    pressFailed(me, name, true, err);
     return false;
   }
   if (store.get(meAtom) !== me) return true;
@@ -277,7 +317,7 @@ export async function follow(name: string): Promise<boolean> {
 }
 
 export async function unfollow(name: string): Promise<boolean> {
-  store.set(followNoteAtom, '');
+  startPress(name);
   await loadMe();
   const me = store.get(meAtom);
   if (me === null) return unfollowAsGuest(name);
@@ -288,7 +328,7 @@ export async function unfollow(name: string): Promise<boolean> {
   try {
     await api.unfollow(name);
   } catch (err) {
-    store.set(followNoteAtom, `not removed: ${messageOf(err)}`);
+    pressFailed(me, name, false, err);
     return false;
   }
   if (store.get(meAtom) !== me) return true;

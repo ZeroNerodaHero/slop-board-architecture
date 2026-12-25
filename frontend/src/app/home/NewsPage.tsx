@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { Ago } from '@/app/board/clock'
 import { useSiteNews } from '@/app/home/boards-feed'
 import { newsPath } from '@/app/home/news-slug'
-import { NewsLinkMark, NewsPreview } from '@/app/home/news-text'
+import { NewsCard } from '@/app/home/news-text'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { Button } from '@/shared-components/Button'
 import { PageFrame } from '@/shared-components/PageFrame'
@@ -13,8 +13,8 @@ import { Tooltip } from '@/shared-components/Tooltip'
 
 const SLOT = 'flex flex-col items-center justify-center gap-3 py-16 text-center'
 const ROW = 'border-b border-primaryStroke last:border-b-0'
-const CARD =
-  'flex flex-col gap-1 rounded-card px-3 py-3 outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
+const TITLE =
+  'outline-none after:absolute after:inset-0 after:rounded-card focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-primaryBlue'
 
 export function NewsPage() {
   useTabTitle('site news')
@@ -48,20 +48,21 @@ export function NewsPage() {
         <ul id="news-list">
           {posts.map((item) => (
             <li key={item.id} className={ROW}>
-              <Link to={newsPath(item)} className={CARD}>
-                <span className="flex items-baseline gap-3">
-                  <span className="min-w-0 flex-1 truncate text-base font-semibold text-textPrimary">{item.title}</span>
-                  <Tooltip content={new Date(item.publishedAt).toLocaleString()}>
-                    <Ago at={item.publishedAt} className="shrink-0 text-xs text-textTertiary" />
-                  </Tooltip>
-                </span>
-                <NewsPreview body={item.body} className="line-clamp-3 text-sm leading-5" />
-                {item.href && (
-                  <span className="flex text-xs">
-                    <NewsLinkMark href={item.href} />
-                  </span>
-                )}
-              </Link>
+              <div className="rounded-card hover:bg-backgroundTertiary">
+                <NewsCard
+                  heading={
+                    <Link to={newsPath(item)} className={TITLE}>
+                      {item.title}
+                    </Link>
+                  }
+                  age={
+                    <Tooltip content={new Date(item.publishedAt).toLocaleString()}>
+                      <Ago at={item.publishedAt} />
+                    </Tooltip>
+                  }
+                  body={item.body}
+                />
+              </div>
             </li>
           ))}
         </ul>

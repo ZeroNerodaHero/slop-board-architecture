@@ -11,7 +11,7 @@ import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
 import { allows } from '@/contracts/board-filters'
 import { newsSlot } from '@/app/home/news-slot'
 import { newsPath } from '@/app/home/news-slug'
-import { NewsPreview } from '@/app/home/news-text'
+import { NewsWords } from '@/app/home/news-words'
 import { getSiteNews } from '@/contracts/get-site-news'
 import type { FeedPost } from '@/contracts/model'
 import { loadOptions, comesBack, useFirstLoad } from '@/infra/first-load'
@@ -201,7 +201,7 @@ export function SiteNews() {
                     <Link to={newsPath(item)} className={cn(ROW_LINK, NEWS_COLS)}>
                       <span className={cn(CELL, 'font-semibold text-textPrimary')}>{item.title}</span>
                       <span className={CELL}>
-                        <NewsPreview inline body={item.body} className="truncate" />
+                        <NewsWords body={item.body} />
                       </span>
                       <span className={cn(CELL, AGE)}>
                         <Tooltip content={new Date(item.publishedAt).toLocaleString()}>

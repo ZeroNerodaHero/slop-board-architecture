@@ -179,7 +179,7 @@ The stats mod tab's writes append `mod.allow.add`, `mod.allow.remove` and `mod.i
 ## boards
 
 The `boards` page (edit level only) has four tabs: `boards` (`new board`, edit, order, archive,
-threads and posts), `news` (write, publish, edit, delete), `bans` (ban, lift) and `uploads` (every
+threads and posts), `news` (write, publish, edit, delete; below), `bans` (ban, lift) and `uploads` (every
 file posted to the boards, newest first, with a link to its post, and `take down` behind a confirm
 that names the post).
 
@@ -188,6 +188,13 @@ the upload to `media_removed` (and a board video's clip and poster with it), pur
 the edge cache, and keeps the row and the stored file. A removed upload answers 410 `removed` on
 `/api/chat-images`, `/api/chat-audio`, `/api/board-files` and `/api/chat-videos`, and its row says
 `taken down`. Asking again is a 204 that changes nothing.
+
+The news editor has the markdown box on the left and a live preview on the right, under the box on a
+phone. The preview is the `/news` page's own component (`NewsCard` in `news-text.tsx`) in the site's
+default dark colors. `admin/web/src/site/` holds exact copies of the files it needs from
+`frontend/src/`, imported as `@/...` like there; only `ExternalLink.tsx`, `SiteLink.tsx` and `cn.ts`
+are admin's own. After a change to one of the copied files run
+`node frontend/scripts/news-to-admin.mjs`; `frontend/tests/news-markdown.test.ts` fails until then.
 
 The browser calls `/api/boards-admin/<tail>` on admin-api, which forwards to
 `${API_URL}/api/admin/<tail>` with `Authorization: Bearer ${OPS_TOKEN}` and `x-admin-actor`

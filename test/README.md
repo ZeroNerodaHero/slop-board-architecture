@@ -44,6 +44,7 @@ these need no server stack, only `frontend/` at `BASE_URL` (default http://local
 - `account-notifications.js`: on a phone, notifications and settings open over the account sheet and close back to it, and the links in settings lead to their page (`ENGINE`, `ONLY`, `LANES`).
 - `leave-sheet.js`: the phone's leaving window shows the address in full, stays or leaves as pressed, and fits every phone (`ENGINE`, `ONLY`, `LANES`).
 - `offline-press.js`: a part pressed while offline opens once the network is back, with no reload and the typed words kept (`ENGINE`, `ONLY`, `LANES`).
+- `news-markdown.js`: site news draws its markdown on `/news` and in a post, only safe links are links, the separate link is gone, and home shows one plain row (`ENGINE`, `SHOTS=<folder>` keeps pictures of `/news`).
 - `switching-lists.js`: text that switches direction at every letter does not freeze a thread, a chat, the board's list, the search results, the pins or a member's messages, and real hebrew and arabic keep their order there (`ENGINE`, `ONLY`, `LANES`, `MEASURE=1` prints the longest stop of each instead of judging).
 - `sidebar-mouse.js`: the sidebar opens on the first mouse move inside it after a window closed over a resting mouse, stays shut while the mouse rests, after escape in it and after a picked row, and a tap does what it did (`ENGINE`, `ONLY`, `LANES`).
 - `press-twice.js`: a link pressed again while its page loads adds that page to history once, by mouse, touch, key and double click, and any other press works as before (`ENGINE`, `ONLY`, `LANES`).

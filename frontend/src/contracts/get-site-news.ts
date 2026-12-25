@@ -5,7 +5,6 @@ export interface SiteNewsPost {
   slug: string
   title: string
   body: string
-  href: string | null
   publishedAt: number
 }
 
