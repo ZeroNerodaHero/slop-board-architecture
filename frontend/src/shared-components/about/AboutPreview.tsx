@@ -259,7 +259,7 @@ export function AboutPreview({
       onKeyDown={onKey}
       className={cn('fixed inset-0 flex justify-center', small ? 'items-stretch' : 'items-center p-4')}
     >
-      <div id="about-preview-backdrop" aria-hidden onClick={onClose} className="absolute inset-0 bg-black/60" />
+      <div id="about-preview-backdrop" aria-hidden onClick={onClose} className="absolute inset-0 select-none bg-black/60" />
       <section
         ref={box}
         role="dialog"
