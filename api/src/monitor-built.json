@@ -4169,7 +4169,7 @@
       "date": "2026-12-25",
       "pr": 1854,
       "how": [
-        "Pick a tab and the others stay beside it as a row of icons.",
+        "Pick a tab and the others stay beside it as a row of icons. On a turned phone every tab shows its name, and the column scrolls.",
         "The top shows the tab's name and a back arrow to the list.",
         "Rows, sliders, pickers and buttons are slim and one size in every settings tab.",
         "The phone's back button goes to the list first, then closes. Turning the phone keeps the group's window and what you typed in it."

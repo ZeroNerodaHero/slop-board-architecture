@@ -1,6 +1,6 @@
 import { RiCloseLine } from '@remixicon/react';
 import { useAtom, useAtomValue } from 'jotai';
-import { Fragment, type KeyboardEvent, Suspense, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, type KeyboardEvent, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { groupsLoadedAtom, myGroupsAtom } from '@/infra/atoms/groups-atoms';
@@ -52,7 +52,7 @@ const GATE_FILL = 'flex-1 max-w-[760px] has-[#account-gate]:flex has-[#account-g
 
 const GROUP_LABEL = 'px-3 pb-1 pt-3 text-xs font-semibold text-textTertiary first:pt-0';
 const SIDE_TAB = cn(
-  'flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm font-semibold leading-tight transition-colors duration-150',
+  'flex shrink-0 scroll-my-8 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm font-semibold leading-tight transition-colors duration-150',
   'w-full rounded-control border-l-2 bubble:border-transparent',
   'focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue'
 );
@@ -197,6 +197,16 @@ function Rail({ tab, tabs }: { tab: UserTab; tabs: readonly UserTab[] }) {
   const name = useAtomValue(myNameAtom);
   const avatar = useAtomValue(myAvatarVersionAtom);
   const presence = useAtomValue(myPresenceAtom);
+  const column = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = column.current;
+    if (!el) return;
+    const fit = () => el.toggleAttribute('data-low', el.scrollHeight > el.clientHeight);
+    if (fit()) el.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+    const sized = new ResizeObserver(fit);
+    sized.observe(el);
+    return () => sized.disconnect();
+  }, [tab]);
   return (
     <div className="flex w-56 shrink-0 flex-col border-r border-primaryStroke bg-background bubble:m-2 bubble:mr-0 bubble:rounded-panel bubble:border-transparent">
       <div className="flex items-center gap-3 border-b border-primaryStroke px-3 py-3 bubble:border-transparent">
@@ -210,7 +220,15 @@ function Rail({ tab, tabs }: { tab: UserTab; tabs: readonly UserTab[] }) {
         </span>
       </div>
 
-      <div id="user-tabs" role="tablist" aria-orientation="vertical" aria-label="sections" onKeyDown={(e) => roveTabs(e, tabs)} className="flex flex-col p-2">
+      <div
+        ref={column}
+        id="user-tabs"
+        role="tablist"
+        aria-orientation="vertical"
+        aria-label="sections"
+        onKeyDown={(e) => roveTabs(e, tabs)}
+        className="flex min-h-0 flex-1 flex-col p-2 data-[low]:overflow-y-auto data-[low]:overflow-x-hidden"
+      >
         {tabs.map((t, i) => {
           const { label, group } = TABS[t];
           const Icon = TAB_ICONS[t];
