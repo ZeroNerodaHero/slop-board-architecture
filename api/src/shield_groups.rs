@@ -1663,8 +1663,9 @@ async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Acc
     let ids = [id];
     let line = crate::db_pool::follow_up(|| sealed_lines_by_id(&s.db, Some(me.id), &at.server, &ids)).await?.into_iter().next().ok_or_else(|| err(StatusCode::NOT_FOUND, "no such line"))?;
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
-    let told = crate::notify::mentioned_sealed(&s.db, &s.redis, (&at.server, &at.channel), me.id, &mentions, &admins).await;
-    crate::notify::channel_line_sealed(&s.db, &s.redis, &at.server, &at.channel, me.id, &admins, &told).await;
+    let noted = crate::notify::Line::Sealed(id);
+    let told = crate::notify::mentioned(&s.db, &s.redis, (&at.server, &at.channel), &noted, me.id, "", &mentions, &admins).await;
+    crate::notify::channel_line(&s.db, &s.redis, &at.server, &at.channel, &noted, me.id, "", &admins, &told).await;
     groups::tell_channel(&s, &at.server, &at.channel, "sealed", json!({ "channel": at.channel, "line": line })).await;
     log::info!("{}: sealed line in {}/{} ({} blobs)", me.name, at.server, at.channel, blobs.len());
     Ok(no_store(StatusCode::CREATED, line))
@@ -1827,7 +1828,9 @@ pub(crate) async fn unsay(s: &AppState, at: &SealedAt) -> Result<(), ApiError> {
     let Some(blobs) = blobs else { return Err(ApiError::new(StatusCode::NOT_FOUND, crate::chat::NO_SUCH_LINE)) };
     let sid = format!("s{}", at.id);
     let unpinned = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3").bind(&at.server).bind(&at.channel).bind(&sid).execute(&mut *tx).await?;
+    let gone = crate::notify::drop_sealed_line(&mut tx, &crate::notify::room_of(&at.server, &at.channel), at.id).await?;
     tx.commit().await?;
+    crate::notify::tell_gone(&s.redis, &gone).await;
     if unpinned.rows_affected() > 0 {
         groups::tell_channel(s, &at.server, &at.channel, "unpin", json!({ "channel": at.channel, "id": sid })).await;
     }
@@ -2674,6 +2677,30 @@ mod tests {
             assert_eq!(kept, 1);
             assert_eq!(sent.map(|r| r.status()).map_err(|e| e.status()), Ok(StatusCode::CREATED));
             assert_eq!(told, 1);
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn line_rows_go_with_a_sealed_line() {
+            let r = room("n").await;
+            let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));
+            flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
+            let cid: Uuid = sqlx::query_scalar("INSERT INTO channels (server, name) VALUES ($1, 'talk') RETURNING uid").bind(&r.group).fetch_one(&r.pool).await.unwrap();
+            let s = crate::test_state(r.pool.clone(), shield::Config::from_vars(|k| k.starts_with("SHIELD_").then(|| "1".to_owned()))).await;
+            let rows = || sqlx::query_scalar::<_, String>("SELECT kind FROM notifications WHERE user_id = $1 AND channel IS NOT NULL ORDER BY id").bind(r.bob.id).fetch_all(&r.pool);
+            let mut seen = Vec::new();
+            for mentions in [vec![], vec![r.names[1].clone()]] {
+                let body: SealedBody = serde_json::from_value(json!({ "sealed": envelope(sid, cid, &r.owner), "mentions": mentions })).unwrap();
+                let sent = send_sealed(State(s.clone()), Path((r.group.clone(), "talk".into())), Me(Some(r.account(0, &r.owner))), HeaderMap::new(), Ok(Json(body))).await;
+                assert_eq!(sent.map(|r| r.status()).map_err(|e| e.status()), Ok(StatusCode::CREATED));
+                seen.push(rows().await.unwrap());
+                let id: i64 = sqlx::query_scalar("SELECT max(id) FROM sealed_lines WHERE server = $1").bind(&r.group).fetch_one(&r.pool).await.unwrap();
+                unsay(&s, &SealedAt { server: r.group.clone(), channel: "talk".into(), id }).await.unwrap();
+                seen.push(rows().await.unwrap());
+            }
+            r.drop().await;
+            let none = Vec::<String>::new();
+            assert_eq!(seen, [vec!["chat".to_owned()], none.clone(), vec!["mention".to_owned()], none]);
         }
 
         #[tokio::test]
