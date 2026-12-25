@@ -1544,6 +1544,46 @@ const CASES = {
     await wait(500);
     same(reads, ['club/general'], 'the channels marked read once it is on the screen');
   },
+  'a friend card leaves the row and its button free when a chat picked by its tab does not load': async (start) => {
+    const live = { id: 4, from: 'pal1', to: 'ann', text: 'line 4', at: NOW };
+    const { page, net } = await start('/news', [], undefined, false, {
+      '/api/dms': ['pal2', 'pal1', 'fo3'].map((name, i) => ({ id: name, ...person(name), last: { ...lines[0], from: name, at: NOW - i * 60000 }, unread: 0 })),
+      '/api/dm/pal1': { name: 'pal1', friends: true, lines: [...lines, live] }
+    }, { wide: true });
+    await page.locator('#friend-pal2').hover();
+    await page.locator('#friend-chat-pal2').click();
+    await page.locator('#friend-chat-tab-fo3').hover();
+    await page.locator('#friend-chat-peek-fo3').waitFor();
+    let down = true;
+    await page.route('**/api/dm/pal1', (route) => (down ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' }) : route.fallback()));
+    await page.locator('#friend-chat-tab-pal1').click();
+    await page.locator('#friend-chat-peek-pal1').waitFor();
+    tell(net, { type: 'dm', ...live });
+    await page.locator('#friend-chat-older-failed').waitFor();
+    const free = () =>
+      page.evaluate(() =>
+        ['#friend-chat-older-failed span', '#friend-chat-older-retry'].map((id) => {
+          const el = document.querySelector(id);
+          const { left, right, top, bottom } = el.getBoundingClientRect();
+          return [0.05, 0.5, 0.95].every((x) => [0.2, 0.8].every((y) => el.contains(document.elementFromPoint(left + (right - left) * x, top + (bottom - top) * y))));
+        })
+      );
+    await wait(600);
+    same(await free(), [true, true], 'the words and the button free with the mouse on the tab');
+    await page.locator('#friend-chat-tab-pal2').hover();
+    await wait(800);
+    same(await free(), [true, true], 'the words and the button free with the mouse on another tab');
+    await page.locator('#friend-chat-tab-pal1').hover();
+    await wait(800);
+    down = false;
+    const spot = await page.locator('#friend-chat-older-retry').boundingBox();
+    await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2, { steps: 12 });
+    await page.mouse.down();
+    await page.mouse.up();
+    await settled(() => drawnLines(page), [1, 2, 3, 4], 'the messages after a press');
+    await page.locator('#friend-chat-tab-pal1').hover();
+    await page.locator('#friend-chat-peek-pal1').waitFor();
+  },
   'a message that comes while its chat is on its way counts under the bell': async (start) => {
     const { page, files, net, box } = await withUnread(start);
     const bell = () => page.evaluate(() => document.querySelector('#notifications-new span').textContent);

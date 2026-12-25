@@ -233,10 +233,11 @@ interface TabProps {
   selected: boolean;
   reachable: boolean;
   side: PanelSide;
+  bare: boolean;
   onKey: (e: KeyboardEvent<HTMLButtonElement>) => void;
 }
 
-function Tab({ dm, selected, reachable, side, onKey }: TabProps) {
+function Tab({ dm, selected, reachable, side, bare, onKey }: TabProps) {
   const peek = usePeek(PEEK_MS);
   const profile = useShowProfile();
   const prefetch = usePrefetchOnPointerDown(selected && !profile.popup ? profilePath(dm.name) : null);
@@ -247,7 +248,7 @@ function Tab({ dm, selected, reachable, side, onKey }: TabProps) {
       onPointerLeave={(e) => peek.leave(e.currentTarget)}
       onFocus={(e) => peek.focus(e, e.currentTarget.closest('#friend-chat-rail'))}
       onBlur={peek.blur}
-      onKeyDown={peek.keyDown}
+      onKeyDown={bare ? undefined : peek.keyDown}
     >
       <button
         id={tabId(dm.name)}
@@ -306,12 +307,12 @@ function Tab({ dm, selected, reachable, side, onKey }: TabProps) {
           <RiCloseLine aria-hidden size={10} />
         </button>
       </Tooltip>
-      {peek.at && <PersonCard id={`friend-chat-peek-${dm.name}`} person={dm} at={peek.at} side={side} hold={peek.hold} />}
+      {peek.at && !bare && <PersonCard id={`friend-chat-peek-${dm.name}`} person={dm} at={peek.at} side={side} hold={peek.hold} />}
     </span>
   );
 }
 
-function Rail({ dms, active, side }: { dms: Dm[]; active: string | null; side: PanelSide }) {
+function Rail({ dms, active, side, bare }: { dms: Dm[]; active: string | null; side: PanelSide; bare: boolean }) {
   function onKey(e: KeyboardEvent<HTMLButtonElement>, at: number) {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
@@ -330,7 +331,7 @@ function Rail({ dms, active, side }: { dms: Dm[]; active: string | null; side: P
     >
       <div id="friend-chat-tabs" role="tablist" aria-orientation="vertical" aria-label="open chats" className="flex flex-col gap-2">
         {dms.map((d, i) => (
-          <Tab key={d.name} dm={d} selected={d.name === active} reachable={d.name === active || (active === null && i === 0)} side={side} onKey={(e) => onKey(e, i)} />
+          <Tab key={d.name} dm={d} selected={d.name === active} reachable={d.name === active || (active === null && i === 0)} side={side} bare={bare} onKey={(e) => onKey(e, i)} />
         ))}
       </div>
       <Tooltip content="new chat: pick a friend">
@@ -999,6 +1000,7 @@ export function FriendChat() {
   const thread = name ? threads[name] : undefined;
   const lines = thread?.lines ?? [];
   const waiting = !thread?.loaded && (lines.length === 0 || !thread?.drawn);
+  const olderFailed = waiting && lines.length > 0 && !!thread?.failed;
   const [lowered, setLowered] = useState<string | null>(null);
   const low = name && open && (lowered === name || (waiting && lines.length > 0)) ? name : null;
   if (low !== lowered) setLowered(low);
@@ -1691,7 +1693,7 @@ export function FriendChat() {
   }
 
   const style: CSSProperties | undefined = box ? { left: box.x, top: box.y, width: box.w, height: box.h } : undefined;
-  const rail = <Rail dms={people} active={name ?? null} side={side} />;
+  const rail = <Rail dms={people} active={name ?? null} side={side} bare={olderFailed} />;
   const left = MAX_CHARS - [...trimBlankLines(draft)].length;
   const headerButton = mobile ? cn(HEADER_BUTTON, 'flex h-11 w-11 items-center justify-center p-0') : HEADER_BUTTON;
   const headerIcon = mobile ? 20 : 16;
