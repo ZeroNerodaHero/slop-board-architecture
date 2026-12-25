@@ -319,10 +319,27 @@ names they are the whole archive. A piece that is the same in the backup before 
 again, and every night is still complete by itself. The storage keeps pictures and videos in a few big `.dat` files that
 grow at the end, so a night costs what was added, and the last piece of each file that changed. When the storage cleans up a
 `.dat` file after many deletes, that file costs its full size once. The whole archive still comes over the tunnel every
-night. How safe it is:
+night.
+
+Once a week a night is written fresh and links nothing, so one bad piece can never reach every night. `s3/fresh` holds the time
+(in seconds since 1970) of the last fresh night, and every night that shares takes it over from `latest`. When it is six and a
+half days old or more, missing, not a time or in the future, the night is fresh. So a missed night only moves it to the next
+one that runs, and more runs on one day do not bring it forward. With 14 days kept and a run every night, the nights on the
+disk always come from three fresh ones: what the site still had on the newest fresh night and already had on the one before is
+there at least twice, independently. What was added since then is there once, until the next fresh night, and so is a file that
+was there for less than a week. All nights together take about three full copies of the uploaded files, plus what changed,
+and four while a fresh night is being made, before the oldest nights go. Eight or more nights missed in a row can leave one.
+
+A fresh night may not leave less than a tenth of the disk free, because the edge serves the site too. The script looks before
+it starts, with the size of the night before, and again before every piece. When it gets tight, the rest of the night shares as
+before. It is whole, the log says `no room for the weekly fresh copy`, stats is told (below), and the next night tries
+again.
+
+How safe it is:
 
 - Every piece is made anew from what the node sent. Only when the old piece holds exactly the same bytes is it linked. A
-  piece that is damaged, cut off or gone in the backup before is written again, and the log says `is damaged`. The nights
+  piece that is damaged, cut off or gone in the backup before is written again, the log says `is damaged` and stats is told
+  (below). A fresh night checks the night before too. Only the night before is checked, not the ones further back. The nights
   that share the damaged piece stay damaged: the script never writes into an older backup.
 - `s3/cksum` is the checksum of the tar as it came in. The pieces are read back and must give the same one, and the tar must
   have its end. Otherwise the run fails.
@@ -341,7 +358,7 @@ or the service is stopped) still exits non-zero, and leaves the dumps it finishe
 `latest` never points there, and a partial run never prunes a complete backup. Only the newest partial folder is kept,
 so failing every night cannot fill the disk: a run removes the older one as soon as its own dumps are verified, before it
 copies the s3 data. When the main dump itself fails, the older partial folder stays. A run killed outright (`kill -9`,
-power loss) leaves a hidden `.<date>.part` instead, which nothing removes.
+power loss) leaves a hidden `.<date>.part` instead, which nothing removes. From a fresh night that can be a full copy.
 `test/edge/backup-partial-test.sh` checks this.
 
 `admin-audit.tar.gz` is the admin log, the `admin_admin-audit` volume (`docs/admin.md`), read with `tar` inside the running
@@ -361,15 +378,19 @@ repo. `test/fleet/backup-limit-test.sh` checks this.
 Once a backup is whole and in place, the script writes the time to `/srv/backup-status/last-ok`
 (`SLOP_BACKUP_STATUS_DIR`; with another `SLOP_BACKUP_DIR` and that unset it writes none), one line such as `2026-12-22T09:21:07Z` and nothing else. A failed, partial or
 stopped run leaves it alone. When the folder cannot be written, the backup still counts and the script says so in its log.
+When a night found a damaged piece in the night before, or had no room for the weekly fresh copy, the script also writes
+`/srv/backup-status/trouble`: the time and one word, `damaged` or `no-room`. The night itself is whole and `last-ok` moves.
 Stats mounts that one folder read-only (`monitor/beside-app.yml`, `STATS_BACKUP_STATUS_DIR` to move it), never
 `/srv/backups`, and shows it in `https://stats.nodentity.xyz/health` as `backup`:
 
 - `status`: `ok`, `old` when the last whole backup is more than 26 hours ago, or `unknown` when the folder or file is
-  missing, unreadable, not a time, or in the future. `last_ok` is the time, `null` when unknown.
+  missing, unreadable, not a time, or in the future. `last_ok` is the time, `null` when unknown. For 26 hours after a night
+  that wrote `trouble`, an `ok` reads `damaged` or `no-room` instead.
 - `ok` never depends on it, so an old backup or a missing folder never stops stats from starting or updating.
 - With `STATS_ALERT_WEBHOOK` set, stats posts `nightly backup OLD: …` once when it turns old, not again after a restart,
   and again only after a newer backup has turned old. A webhook that never took it in about an hour gets it anew. Stats remembers the last time it read (`backup-last-ok` in its data
-  folder), so a file that disappears later still ends in that post. `unknown` from the start posts nothing.
+  folder), so a file that disappears later still ends in that post. `unknown` from the start posts nothing. Each `trouble` is
+  posted once too: `nightly backup of <time> DAMAGED: …` or `… NO ROOM …`.
 
 The folder has to belong to the login the backup runs as: as that login, `sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0755 /srv/backup-status`. When it is missing,
 docker makes it as root on the first start, stats runs, and the script cannot write to it until that command is run. Do not
