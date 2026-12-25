@@ -4429,8 +4429,8 @@
       "how": [
         "You type the current one and the new one twice, and small checks show what is still missing.",
         "On a phone it is one row that opens a sheet, one step at a time, with a done page at the end.",
-        "All your other devices are logged out after it.",
-        "If you only log in with another site, you can set a first password here."
+        "All your other devices are logged out after it. If you only log in with another site, you can set a first password here.",
+        "If the connection drops while it saves, it checks by itself whether the new password already works."
       ],
       "also": [
         "new password",

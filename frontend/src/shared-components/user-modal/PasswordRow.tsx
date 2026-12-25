@@ -4,7 +4,7 @@ import { type FormEvent, type MouseEvent, type PointerEvent, type ReactNode, typ
 import { createPortal, flushSync } from 'react-dom';
 
 import { ApiError } from '@/infra/api';
-import { askPassword, clearPasswordStatus, hasPasswordAtom, passwordBusyAtom, passwordStatusAtom } from '@/infra/atoms/auth-atoms';
+import { askPassword, clearPasswordStatus, hasPasswordAtom, isWrongPassword, passwordBusyAtom, passwordStatusAtom } from '@/infra/atoms/auth-atoms';
 import { passwordChecks, passwordOk } from '@/infra/password';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -29,7 +29,6 @@ const EMPTY: Record<FieldKey, string> = { old: '', new: '', again: '' };
 const ICON_BUTTON =
   'flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textPrimary transition-colors duration-150 hover:bg-backgroundTertiary focus-visible:border-primaryBlue focus-visible:outline-none';
 
-const isWrong = (err: unknown) => err instanceof ApiError && err.status === 403 && err.message === 'wrong password';
 const notChanged = (err: unknown) => `not changed: ${err instanceof ApiError ? err.message : 'no connection'}`;
 
 export function PasswordRow({ me }: { me: string }) {
@@ -92,6 +91,7 @@ function PasswordSheet({ me, hasPassword, onSaved, onClose }: PasswordSheetProps
   const inputs = useRef<Partial<Record<FieldKey, HTMLInputElement | null>>>({});
   const doneRef = useRef<HTMLDivElement | null>(null);
   const pressedBackdrop = useRef(false);
+  const unsure = useRef(false);
   const held = useWindowHold(busy);
   const here = useWindowUp();
 
@@ -132,13 +132,15 @@ function PasswordSheet({ me, hasPassword, onSaved, onClose }: PasswordSheetProps
   }
 
   function type(key: FieldKey, value: string) {
+    if (key === 'new') unsure.current = false;
     setTyped((now) => ({ ...now, [key]: value }));
     setFailed((now) => (now?.at === key ? null : now));
   }
 
   async function send() {
     setFailed(null);
-    const answer = await askPassword(had ? typed.old : '', typed.new);
+    const answer = await askPassword(had ? typed.old : '', typed.new, unsure.current);
+    unsure.current = !answer.ok && answer.unsure;
     if (answer.ok) {
       onSaved(had ? 'changed' : 'set');
       if (!here.current) return;
@@ -150,7 +152,7 @@ function PasswordSheet({ me, hasPassword, onSaved, onClose }: PasswordSheetProps
       store.set(passwordStatusAtom, notChanged(answer.err));
       return;
     }
-    if (had && isWrong(answer.err)) {
+    if (had && isWrongPassword(answer.err)) {
       setTyped((now) => ({ ...now, old: '' }));
       setFailed({ at: 'old', text: 'wrong password' });
       goTo(0);

@@ -539,26 +539,45 @@ export function closeAuthDialog() {
 export const passwordBusyAtom = atom(false);
 export const passwordStatusAtom = atom('');
 
-export type PasswordAnswer = { ok: true } | { ok: false; err: unknown };
+export type PasswordAnswer = { ok: true } | { ok: false; err: unknown; unsure: boolean };
 
-export async function askPassword(old: string, next: string): Promise<PasswordAnswer> {
-  store.set(passwordBusyAtom, true);
-  store.set(passwordStatusAtom, '');
+export const isWrongPassword = (err: unknown): boolean => err instanceof ApiError && err.status === 403 && err.message === 'wrong password';
+
+const hasNoAnswer = (err: unknown): boolean => !(err instanceof ApiError) || err.status === 502 || err.status === 504 || err.status >= 520;
+
+const isPasswordNow = (password: string): Promise<boolean | null> =>
+  api.changePassword(password, password, WHO_WAIT_MS).then(
+    () => true,
+    (err: unknown) => (isWrongPassword(err) ? false : null)
+  );
+
+async function savePassword(old: string, next: string, unsure: boolean): Promise<PasswordAnswer> {
+  const account = store.get(accountAtom);
   try {
     await api.changePassword(old, next);
-    store.set(hasPasswordAtom, true);
     return { ok: true };
   } catch (err) {
-    return { ok: false, err };
-  } finally {
-    store.set(passwordBusyAtom, false);
+    const lost = hasNoAnswer(err);
+    const ask = lost || (unsure && isWrongPassword(err));
+    if (!ask || account !== store.get(accountAtom)) return { ok: false, err, unsure: unsure || lost };
+    const saved = await isPasswordNow(next);
+    return saved ? { ok: true } : { ok: false, err, unsure: lost || saved === null };
   }
 }
 
-export async function changePassword(old: string, next: string): Promise<boolean> {
-  const answer = await askPassword(old, next);
+export async function askPassword(old: string, next: string, unsure: boolean): Promise<PasswordAnswer> {
+  store.set(passwordBusyAtom, true);
+  store.set(passwordStatusAtom, '');
+  const answer = await savePassword(old, next, unsure);
+  if (answer.ok) store.set(hasPasswordAtom, true);
+  store.set(passwordBusyAtom, false);
+  return answer;
+}
+
+export async function changePassword(old: string, next: string, unsure: boolean): Promise<PasswordAnswer> {
+  const answer = await askPassword(old, next, unsure);
   if (!answer.ok) store.set(passwordStatusAtom, `not changed: ${messageOf(answer.err)}`);
-  return answer.ok;
+  return answer;
 }
 
 export function clearPasswordStatus() {
