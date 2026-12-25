@@ -412,8 +412,9 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   name without a picture, because a thread card carries no avatar version.
 - A story's header is one line: board and number on the left, writer and short age on the right (`Kick` in
   `phone-bulletin.tsx`). There is no row under the words and no reply or view count. When the line is too narrow the writer's
-  name goes first, then the face, then the number, then the end of the board name. The age always shows whole and minutes and
-  hours take three characters, so a tick moves nothing. `FrontBones` uses the same paddings and heights as the cards.
+  name goes first, then the face, then the number, then the end of the board name. A name is cut with dots while four letters of
+  it fit, and dropped below that. The age always shows whole; one that gets longer pushes the writer to the left and never
+  changes a card's height. `FrontBones` uses the same paddings and heights as the cards.
 - The boards page (`phone-boards.tsx`) is the desktop treemap: `fit` in `treemap.ts` with the `PHONE` frame, which keeps
   every tile at least 44px and grows the map when it has to. `DESK`, the default frame, is what the desktop column draws.
   A tile's faint picture is the newest one among that board's thread cards, already loaded for the bulletin; a board with
