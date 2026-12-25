@@ -2176,6 +2176,7 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
   const { finish, NOT_PUBLISHED, NOT_SAVED } = await import('../src/infra/about-finish.ts');
   const { wireBlock } = await import('../src/infra/about-blocks.ts');
   const { api } = (await import(new URL(`../src/infra/api.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/api.ts');
+  const { draftMoved } = (await import(new URL(`../src/infra/about-desk.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/about-desk.ts');
   const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
   const part = (name: string) => text.match(new RegExp(`  const ${name} = async \\([^)]*\\) => \\{\\n[\\s\\S]*?\\n {2}\\};`))?.[0] ?? '';
   const seen = { closed: null as AboutPage | null, draft: false, status: '' };
@@ -2194,6 +2195,7 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     setStatus: () => undefined,
     wish: { current: null as unknown },
     lastLogin: () => '',
+    draftMoved,
     NOT_PUBLISHED,
     setFinishes: () => undefined,
     onClose: (page: AboutPage | null, left: boolean) => Object.assign(seen, { closed: page, draft: left })

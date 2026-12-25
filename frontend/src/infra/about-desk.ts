@@ -125,6 +125,8 @@ function movedTo(err: unknown, asked = rightNow()): Other | null {
   return code === 'draft_moved' && typeof version === 'string' ? { version, ...writtenAt(asked, age, now) } : null;
 }
 
+export const draftMoved = (err: unknown): boolean => movedTo(err) !== null;
+
 async function readDraft(name: string, timeoutMs?: number): Promise<{ draft: AboutPage; written: Written | null }> {
   const asked = rightNow();
   const draft = await api.aboutDraft(name, timeoutMs);
