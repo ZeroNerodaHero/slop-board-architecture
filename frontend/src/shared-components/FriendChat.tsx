@@ -143,6 +143,7 @@ import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-component
 import { ComposerSlot } from '@/shared-components/ComposerSlot';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
+import { type RetryFocus, useRetryFocus } from '@/shared-components/useRetryFocus';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
@@ -781,31 +782,43 @@ function WaveHello({ name }: { name: string }) {
   );
 }
 
-function ThreadFailed({ name }: { name: string }) {
+function TryAgain({ id, name, focus, className }: { id: string; name: string; focus: RetryFocus; className?: string }) {
+  const button = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => focus.returned(button.current), [focus]);
+  return (
+    <Button
+      ref={button}
+      id={id}
+      size="sm"
+      className={className}
+      {...focus.hand}
+      onClick={() => {
+        focus.pressed();
+        void loadThread(name);
+      }}
+    >
+      try again
+    </Button>
+  );
+}
+
+function ThreadFailed({ name, focus }: { name: string; focus: RetryFocus }) {
   return (
     <div id="friend-chat-failed" className="m-auto flex flex-col items-center gap-3 p-4 text-center">
       <RiChatOffLine aria-hidden size={32} className="text-textTertiary" />
       <p className="text-textSecondary">could not load</p>
-      <Button
-        id="friend-chat-retry"
-        size="sm"
-        onClick={() => void loadThread(name)}
-      >
-        try again
-      </Button>
+      <TryAgain id="friend-chat-retry" name={name} focus={focus} />
     </div>
   );
 }
 
 const OLDER_ROW = 'min-h-[calc(2rem+2px)] max-md:min-h-11';
 
-function OlderFailed({ name }: { name: string }) {
+function OlderFailed({ name, focus }: { name: string; focus: RetryFocus }) {
   return (
     <div id="friend-chat-older-failed" className={cn('mb-auto flex shrink-0 items-center justify-center gap-2 text-xs text-textTertiary', OLDER_ROW)}>
       <span className="min-w-0 truncate">older messages did not load</span>
-      <Button id="friend-chat-older-retry" size="sm" className="shrink-0" onClick={() => void loadThread(name)}>
-        try again
-      </Button>
+      <TryAgain id="friend-chat-older-retry" name={name} focus={focus} className="shrink-0" />
     </div>
   );
 }
@@ -1343,6 +1356,7 @@ export function FriendChat() {
   }, [reading]);
 
   const touch = useTouchChat();
+  const retryFocus = useRetryFocus(input, log, touch);
   const logGap = useCallback(() => {
     const el = log.current;
     return el ? el.scrollHeight - el.scrollTop - el.clientHeight : null;
@@ -1912,7 +1926,7 @@ export function FriendChat() {
                 className={cn('isolate flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-sm', shape === 'log' ? 'gap-1' : 'gap-0.5', low && cn('overflow-y-scroll', shape === 'bubbles' && '[&>[data-id]]:min-h-6 [&>[data-id]]:shrink-0'), hits && 'invisible')}
               >
                 {waiting && !thread?.failed && <ChatSkeleton shape={shape} above={lines.length > 0} className={cn(lines.length > 0 && OLDER_ROW)} />}
-                {waiting && thread?.failed && (lines.length === 0 ? <ThreadFailed name={name} /> : <OlderFailed name={name} />)}
+                {waiting && thread?.failed && (lines.length === 0 ? <ThreadFailed name={name} focus={retryFocus} /> : <OlderFailed name={name} focus={retryFocus} />)}
                 {thread?.loaded && lines.length === 0 && <WaveHello name={name} />}
                 {low && !waiting && lines.length > 0 && <div ref={spacer} aria-hidden className={cn('mt-auto shrink-0', shape === 'log' ? '-mb-1' : '-mb-0.5')} />}
                 {lines.map((line, i) => {

@@ -18,11 +18,11 @@ test('a dm thread that fails to load is marked failed, and a new load clears it'
 
 test('a failed dm thread offers a retry instead of a skeleton forever', () => {
   assert.ok(friend.includes('{waiting && !thread?.failed && <ChatSkeleton'));
-  assert.ok(friend.includes('{waiting && thread?.failed && (lines.length === 0 ? <ThreadFailed name={name} /> : <OlderFailed name={name} />)}'));
-  const failed = friend.slice(friend.indexOf('function ThreadFailed'), friend.indexOf('function MascotWords'));
+  assert.ok(friend.includes('{waiting && thread?.failed && (lines.length === 0 ? <ThreadFailed name={name} focus={retryFocus} /> : <OlderFailed name={name} focus={retryFocus} />)}'));
+  const failed = friend.slice(friend.indexOf('function TryAgain'), friend.indexOf('function MascotWords'));
   assert.ok(failed.includes('could not load'));
   assert.ok(failed.includes('try again'));
-  assert.ok(failed.includes('onClick={() => void loadThread(name)}'));
+  assert.ok(failed.includes('void loadThread(name);'));
   assert.ok(!failed.includes('busy'));
 });
 

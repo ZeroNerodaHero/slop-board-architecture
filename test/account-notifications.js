@@ -310,7 +310,7 @@ async function pressChat(page) {
   await thread;
   await wait(150);
 }
-async function liveInSlowChat(start, history = lines) {
+async function liveInSlowChat(start, history = lines, withLive = true) {
   const got = await withUnread(start);
   const { page, net, box } = got;
   const live = (id) => {
@@ -325,10 +325,10 @@ async function liveInSlowChat(start, history = lines) {
   });
   cutOff(got.files);
   box.lines = history;
-  live(100);
-  await page.waitForFunction(() => document.querySelector('#friend-pal1').lastElementChild.textContent === '3 new');
+  if (withLive) live(100);
+  await page.waitForFunction((n) => document.querySelector('#friend-pal1').lastElementChild.textContent === `${n} new`, withLive ? 3 : 2);
   await page.locator('#friend-pal1').tap();
-  await page.locator('#friend-chat-log [data-id="100"]').waitFor();
+  await page.locator(withLive ? '#friend-chat-log [data-id="100"]' : '#chat-loading').waitFor();
   await wait(600);
   const view = () =>
     page.evaluate(() => {
@@ -957,6 +957,110 @@ const CASES = {
     same(await page.locator('#friend-chat-log [data-id="1"]').count(), 1, 'the first message drawn');
     same(asks.length, 2, 'the asks in the end');
   },
+  ...Object.fromEntries(
+    [
+      ['a chat with a live message', true, '#friend-chat-older-retry'],
+      ['a chat with no message drawn', false, '#friend-chat-retry']
+    ].flatMap(([name, withLive, retry]) => {
+      const failing = async (start) => {
+        const got = await liveInSlowChat(start, lines, withLive);
+        const { page, asks } = got;
+        const failed = async () => {
+          asks.at(-1)('fail');
+          await page.locator(retry).waitFor();
+          await wait(300);
+        };
+        await failed();
+        const on = () => page.evaluate(() => document.activeElement.id);
+        const loads = async () => {
+          await page.locator('#chat-loading').waitFor();
+          await wait(200);
+        };
+        const loaded = async () => {
+          asks.at(-1)();
+          await page.locator('#friend-chat-log [data-id="3"]').waitFor();
+          await wait(300);
+        };
+        const words = () => page.evaluate(() => document.querySelector('#friend-chat-text').textContent.trim());
+        return { ...got, failed, on, loads, loaded, words, button: page.locator(retry) };
+      };
+      return [
+        [
+          `${name}: try again pressed by key leads to the message field, and back when it fails`,
+          async (start) => {
+            const { page, asks, failed, on, loads, loaded, words, button } = await failing(start);
+            await page.locator('#friend-chat-text').focus();
+            await page.keyboard.type('ab');
+            for (const key of ['Enter', 'Space']) {
+              const before = asks.length;
+              await button.focus();
+              await page.keyboard.down(key);
+              await page.waitForFunction((k) => k === 'Space' || !!document.querySelector('#chat-loading'), key);
+              if (key === 'Enter') await page.keyboard.down(key);
+              await page.keyboard.up(key);
+              await loads();
+              same([await on(), await words(), asks.length], ['friend-chat-text', 'ab', before + 1], `the focus, the words and the asks after ${key}`);
+              await failed();
+              same(await on(), await button.getAttribute('id'), `the focus once it failed again after ${key}`);
+            }
+            await page.keyboard.press('Enter');
+            await loads();
+            await page.keyboard.type('cd');
+            const typed = await words();
+            expect(typed.length === 4 && /c.?d|cd/.test(typed), `the words typed on: ${typed}`);
+            await failed();
+            same(await on(), 'friend-chat-text', 'the focus of one who types on');
+            await button.focus();
+            await page.keyboard.press('Enter');
+            await loaded();
+            same([await on(), await words()], ['friend-chat-text', typed], 'the focus and the words once loaded');
+          }
+        ],
+        [
+          `${name}: try again pressed by finger raises no keyboard and rests on the messages`,
+          async (start) => {
+            const { page, failed, on, loads, loaded, button } = await failing(start);
+            await page.evaluate(() => {
+              window.fields = [];
+              document.addEventListener('focusin', (e) => e.target.matches('input, textarea, [contenteditable]') && window.fields.push(e.target.id));
+            });
+            const room = () => page.evaluate(() => [visualViewport.height, document.querySelector('#friend-chat').getBoundingClientRect().top, window.fields]);
+            const was = await room();
+            await button.tap();
+            await loads();
+            same([await on(), await room()], ['friend-chat-log', was], 'the focus and the room after a tap');
+            same(await page.evaluate(() => [document.activeElement.matches(':focus-visible'), getComputedStyle(document.activeElement).outlineStyle]), [false, 'none'], 'the ring on the messages');
+            await failed();
+            same(await on(), 'friend-chat-log', 'the focus once it failed again');
+            await button.tap();
+            await loaded();
+            same([await on(), await room()], ['friend-chat-log', was], 'the focus and the room once loaded');
+            await page.locator('#friend-chat-text').focus();
+            same(await page.evaluate(() => [document.querySelector('#friend-chat-log').hasAttribute('tabindex'), document.querySelector('#friend-chat-log').style.outline]), [false, ''], 'the messages once the focus left');
+          }
+        ],
+        [
+          `${name}: focus moved while try again loads is left alone`,
+          async (start) => {
+            const { page, failed, on, loads, button } = await failing(start);
+            await button.click();
+            await loads();
+            same(await on(), 'friend-chat-text', 'the focus after a mouse press');
+            await failed();
+            same(await on(), 'friend-chat-text', 'the focus once it failed again after a mouse press');
+            await button.focus();
+            await page.keyboard.press('Enter');
+            await loads();
+            same(await on(), 'friend-chat-text', 'the focus after the press');
+            await page.locator('#friend-chat-search-open').tap();
+            await page.waitForFunction(() => document.activeElement.id === 'friend-chat-search');
+            await failed();
+            same(await on(), 'friend-chat-search', 'the focus in the search once it failed again');
+          }
+        ]
+      ];
+    })
+  ),
   'a loaded chat that loads again once the link is back shows no skeleton and no row': async (start) => {
     const { page, net, files } = await withUnread(start);
     cutOff(files);

@@ -100,7 +100,7 @@ export function usePinnedPage(on: boolean) {
 
 const NOT_TYPED = new Set(['checkbox', 'radio', 'range', 'file', 'color', 'button', 'submit', 'reset', 'image', 'hidden']);
 
-function typedIn(el: Element | null): el is HTMLElement {
+export function typedIn(el: Element | null): el is HTMLElement {
   if (!(el instanceof HTMLElement)) return false;
   if (el.isContentEditable) return true;
   if (el instanceof HTMLTextAreaElement) return !el.readOnly && !el.disabled;
