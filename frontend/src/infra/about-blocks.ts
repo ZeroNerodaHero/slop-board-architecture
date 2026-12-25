@@ -930,6 +930,22 @@ function decodeEntities(s: string): string {
   });
 }
 
+const STYLED: readonly [string, ReadonlySet<string>, RegExp][] = [
+  ['b', new Set(['b', 'strong']), /(?:^|;)\s*font-weight\s*:\s*(?:bold|[6-9]00)/i],
+  ['i', new Set(['i', 'em']), /(?:^|;)\s*font-style\s*:\s*italic/i],
+  ['s', new Set(['s', 'strike', 'del']), /(?:^|;)\s*text-decoration(?:-line)?\s*:[^;]*line-through/i]
+];
+const STYLED_TAGS = new Set(['a', 'u', ...STYLED.flatMap(([, tags]) => [...tags])]);
+
+function inStyle(el: HEl, attrs: string, open: readonly HEl[]): HEl {
+  const style = el.size || STYLED_TAGS.has(el.tag) ? /(?:^|\s)style="([^"]*)"/i.exec(attrs)?.[1] : null;
+  if (!style) return el;
+  return STYLED.reduce(
+    (kid, [tag, tags, on]) => (on.test(style) && ![...open, el].some((n) => tags.has(n.tag)) ? { tag, href: '', size: null, head: -1, kids: [kid] } : kid),
+    el
+  );
+}
+
 function parseHtml(html: string): HNode[] {
   const root: HEl = { tag: '#root', href: '', size: null, head: -1, kids: [] };
   const stack: HEl[] = [root];
@@ -963,7 +979,7 @@ function parseHtml(html: string): HNode[] {
       head: Number(head?.[1] ?? -1),
       kids: []
     };
-    top.kids.push(el);
+    top.kids.push(inStyle(el, m[3] ?? '', stack));
     if (!VOID_TAGS.has(tag) && !/\/\s*$/.test(m[3] ?? '')) stack.push(el);
   }
   return root.kids;
