@@ -890,7 +890,7 @@ export function blockWord(b: AboutBlock): string {
   return word ? `${kindWord(b.kind)} · ${word.slice(0, 40)}` : kindWord(b.kind);
 }
 
-type HNode = string | { tag: string; href: string; size: TextSize | null; head: number; kids: HNode[] };
+type HNode = string | { tag: string; href: string; size: TextSize | null; head: number; kids: HNode[]; worn?: readonly string[] };
 type HEl = Exclude<HNode, string>;
 
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'meta', 'link', 'input', 'wbr']);
@@ -939,10 +939,14 @@ const STYLED_TAGS = new Set(['a', 'u', ...STYLED.flatMap(([, tags]) => [...tags]
 
 function inStyle(el: HEl, attrs: string, open: readonly HEl[]): HEl {
   const style = el.size || STYLED_TAGS.has(el.tag) ? /(?:^|\s)style="([^"]*)"/i.exec(attrs)?.[1] : null;
-  if (!style) return el;
-  return STYLED.reduce(
-    (kid, [tag, tags, on]) => (on.test(style) && ![...open, el].some((n) => tags.has(n.tag)) ? { tag, href: '', size: null, head: -1, kids: [kid] } : kid),
-    el
+  const above = open[open.length - 1]?.worn ?? [];
+  const own = STYLED.filter(([, , on]) => style && on.test(style));
+  el.worn = [...above, ...own.map(([tag]) => tag)];
+  const lit = ([tag, tags]: (typeof STYLED)[number]) => above.includes(tag) || open.some((n) => tags.has(n.tag));
+  const again = STYLED.some((look) => look[1].has(el.tag) && (above.includes(look[0]) || (own.includes(look) && lit(look))));
+  return own.reduce<HEl>(
+    (kid, look) => (lit(look) || look[1].has(el.tag) ? kid : { tag: look[0], href: '', size: null, head: -1, kids: [kid] }),
+    again ? { ...el, tag: 'span' } : el
   );
 }
 
