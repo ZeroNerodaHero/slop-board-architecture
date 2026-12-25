@@ -31,6 +31,10 @@ export const followingNamesAtom = atom((get) => {
 export const friendsOpenAtom = atom(false);
 export const followNoteAtom = atom('');
 export const followingFailedAtom = atom(false);
+export const followsSettledAtom = atom((get) => {
+  const me = get(meAtom);
+  return me === null || (!!me && (get(loginFollowingAtom) !== undefined || get(followingFailedAtom)));
+});
 
 export const searchQueryAtom = atom('');
 export interface SearchAnswer {

@@ -27,9 +27,9 @@ import { trackBackTrails } from '@/infra/back-trail';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
 import { trackSheetPages, watchSheetPages } from '@/infra/sheet-back';
 import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
-import { lazyPage, lazyPart, OfflineDialog } from '@/shared-components/lazy-part';
+import { lazyPage, lazyPart, OfflineDialog, PartGate } from '@/shared-components/lazy-part';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
-import { UserPanel } from '@/shared-components/UserPanel';
+import { loadFriends, UserPanel } from '@/shared-components/UserPanel';
 import { FriendManager } from '@/shared-components/FriendManager';
 import { VpnDialog } from '@/shared-components/VpnDialog';
 import { WhenUsed } from '@/shared-components/WhenUsed';
@@ -215,9 +215,9 @@ function PageGap() {
 function Pages() {
   return (
     <>
-      <Suspense fallback={<PageGap />}>
+      <PartGate fallback={<PageGap />}>
         <Outlet />
-      </Suspense>
+      </PartGate>
       <HeldPage />
     </>
   );
@@ -238,9 +238,9 @@ function Shell() {
       >
         <UserPanel />
         <div id="page" className="relative min-w-0 flex-1">
-          <Suspense fallback={<PageGap />}>
+          <PartGate fallback={<PageGap />}>
             <Outlet />
-          </Suspense>
+          </PartGate>
         </div>
         <FriendChatWhenUsed />
         <NotificationsWhenUsed />
@@ -321,24 +321,28 @@ export const router = createBrowserRouter([
     children: [
       {
         path: '/fleet',
+        handle: FleetPage.load,
         errorElement: <CrashPage />,
         element: <FleetPage />
       },
       {
         path: '/about-me/:name',
+        handle: AboutMePage.load,
         errorElement: <CrashPage />,
         element: <AboutMePage />
       },
       {
+        handle: loadFriends,
         element: <Shell />,
         errorElement: <CrashPage />,
         children: [
-          { path: '/', element: <HomePage /> },
-          { path: '/news', element: <NewsPage /> },
-          { path: '/news/:slug', element: <NewsPostPage /> },
-          { path: '/board', element: <BoardIndex /> },
+          { path: '/', handle: HomePage.load, element: <HomePage /> },
+          { path: '/news', handle: NewsPage.load, element: <NewsPage /> },
+          { path: '/news/:slug', handle: NewsPostPage.load, element: <NewsPostPage /> },
+          { path: '/board', handle: BoardIndex.load, element: <BoardIndex /> },
           {
             path: '/board/:board',
+            handle: BoardStage.load,
             element: <BoardRoute />,
             children: [
               { index: true, element: null },
@@ -346,16 +350,16 @@ export const router = createBrowserRouter([
               { path: ':slug', element: null }
             ]
           },
-          { path: '/groups', element: <ExplorePage /> },
-          { path: '/groups/:server/:channel?', element: <ServerRoute /> },
-          { path: '/login', element: <AuthPage mode="login" /> },
-          { path: '/signup', element: <AuthPage mode="signup" /> },
-          { path: '/oauth', element: <OAuthPage /> },
-          { path: '/people', element: <PeoplePage /> },
-          { path: '/profile/:name', element: <ProfilePage /> },
-          { path: '/join/:code', element: <JoinPage /> },
-          { path: '/link', element: <LinkPage /> },
-          { path: '/admin', element: <AdminPage /> },
+          { path: '/groups', handle: ExplorePage.load, element: <ExplorePage /> },
+          { path: '/groups/:server/:channel?', handle: ServerPage.load, element: <ServerRoute /> },
+          { path: '/login', handle: AuthPage.load, element: <AuthPage mode="login" /> },
+          { path: '/signup', handle: AuthPage.load, element: <AuthPage mode="signup" /> },
+          { path: '/oauth', handle: OAuthPage.load, element: <OAuthPage /> },
+          { path: '/people', handle: PeoplePage.load, element: <PeoplePage /> },
+          { path: '/profile/:name', handle: ProfilePage.load, element: <ProfilePage /> },
+          { path: '/join/:code', handle: JoinPage.load, element: <JoinPage /> },
+          { path: '/link', handle: LinkPage.load, element: <LinkPage /> },
+          { path: '/admin', handle: AdminPage.load, element: <AdminPage /> },
           { path: '*', element: <NotFoundPage /> }
         ]
       }
@@ -370,3 +374,7 @@ let arrival = router.state;
 router.subscribe((state) => {
   if (state.location.key !== arrival.location.key) arrival = state;
 });
+
+export function loadFirstParts(): void {
+  for (const { route } of router.state.matches) (route.handle as (() => Promise<unknown>) | undefined)?.().catch(() => undefined);
+}

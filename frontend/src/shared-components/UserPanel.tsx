@@ -1,6 +1,6 @@
 import { RiLoginBoxLine, RiLogoutBoxRLine, RiMenuLine, RiSettings3Line, RiUserAddLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { Suspense, useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { accountAtom, loadMe, loadOAuthProviders, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
@@ -12,7 +12,7 @@ import { myPresenceAtom, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { loadMyProfile, myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
 import { panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
-import { useIsMobile } from '@/infra/mobile';
+import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { isValidName } from '@/infra/names';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
@@ -20,8 +20,8 @@ import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { FriendsSkeleton, RAIL_FACE } from '@/shared-components/FriendsSkeleton';
-import { lazyPart } from '@/shared-components/lazy-part';
-import { PhoneAccount } from '@/shared-components/PhoneAccount';
+import { lazyPart, PartGate } from '@/shared-components/lazy-part';
+import { loadPhoneFriends, PhoneAccount } from '@/shared-components/PhoneAccount';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
@@ -54,6 +54,8 @@ const ICON = 14;
 const YOU =
   "relative inline-flex shrink-0 rounded-avatar border border-transparent transition-colors duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:absolute max-md:after:-inset-[2px] max-md:after:content-['']";
 const Friends = lazyPart(() => import('@/shared-components/Friends').then((m) => ({ default: m.Friends })));
+
+export const loadFriends = () => (window.matchMedia(MOBILE_QUERY).matches ? loadPhoneFriends() : Friends.load());
 
 function SettingsOpener() {
   return (
@@ -373,9 +375,9 @@ export function UserPanel() {
     >
       <div className={cn(panelClass(side), WIDEN, friendsOpen ? EXPANDED : COLLAPSED, side === 'left' && 'sidebar-edge-shadow')}>
         <div className="flex min-h-0 flex-1 flex-col">
-          <Suspense fallback={<FriendsSkeleton side={side} open={friendsOpen} />}>
+          <PartGate fallback={<FriendsSkeleton side={side} open={friendsOpen} />}>
             <Friends open={friendsOpen} side={side} onPick={closeFriends} />
-          </Suspense>
+          </PartGate>
         </div>
         {youRow}
       </div>

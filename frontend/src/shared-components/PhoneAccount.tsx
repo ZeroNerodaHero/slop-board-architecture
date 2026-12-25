@@ -1,6 +1,6 @@
 import { RiArrowLeftSLine, RiArrowRightSLine, RiLogoutBoxRLine, RiNotification3Line, RiSettings3Line } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Link } from 'react-router-dom';
 
@@ -20,13 +20,15 @@ import { useAsks } from '@/infra/use-asks';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { FollowingSkeleton } from '@/shared-components/FriendsSkeleton';
-import { lazyPart } from '@/shared-components/lazy-part';
+import { lazyPart, PartGate } from '@/shared-components/lazy-part';
 import { SearchInput } from '@/shared-components/SearchInput';
 import { useLogout } from '@/shared-components/useLogout';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 
 const PhoneFriends = lazyPart(() => import('@/shared-components/PhoneFriends').then((m) => ({ default: m.PhoneFriends })));
+
+export const loadPhoneFriends = PhoneFriends.load;
 
 const CELL =
   'rounded-card outline-none active:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
@@ -450,9 +452,9 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
           />
         </div>
         <div ref={list}>
-          <Suspense fallback={<FollowingSkeleton side="left" open />}>
+          <PartGate fallback={<FollowingSkeleton side="left" open />}>
             <PhoneFriends open={shown} onPick={onClose} />
-          </Suspense>
+          </PartGate>
         </div>
       </div>
       {!me && <GuestRequests />}

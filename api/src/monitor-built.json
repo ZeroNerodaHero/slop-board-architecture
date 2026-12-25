@@ -355,6 +355,25 @@
       ]
     },
     {
+      "id": "pages-show-at-once",
+      "group": "home",
+      "name": "pages show at once",
+      "what": "A page you open again is on screen right away instead of staying empty for half a second.",
+      "where": "every page, when you come back or reload",
+      "date": "2026-12-25",
+      "pr": 1286,
+      "how": [
+        "The page, the friends list and what was asked for load side by side.",
+        "On a phone the spot for your pfp stays empty for a moment until the site knows who you are."
+      ],
+      "also": [
+        "fast reload",
+        "blank page",
+        "white screen",
+        "loading speed"
+      ]
+    },
+    {
       "id": "offline-window",
       "group": "home",
       "name": "offline window",
