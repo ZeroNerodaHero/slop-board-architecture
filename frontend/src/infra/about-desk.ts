@@ -800,7 +800,8 @@ export class AboutDesk {
     this.letGo();
     if (over) throw movedOn();
     const screen = pressed ?? this.now();
-    const typings = pressed ? 0 : this.typings;
+    const from = this.typings;
+    const typings = pressed ? 0 : from;
     let turn: DraftTurn = {} as DraftTurn;
     const ask = async (left: number): Promise<AboutPage> => {
       turn = this.turn(screen, true, false, typed);
@@ -808,7 +809,7 @@ export class AboutDesk {
       if (pressed && !this.stored) throw movedOn();
       this.asking = true;
       await this.sure().finally(() => (this.asking = false));
-      if (this.since(turn.stamp) > 0) throw movedOn();
+      if (this.since(turn.stamp) > 0 || (!this.stored && this.typings !== from)) throw movedOn();
       this.went = true;
       try {
         return await send(screen, turn, timeFor(sizeOf(screen.blocks.map(wireBlock))));
