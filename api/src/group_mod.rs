@@ -2097,6 +2097,9 @@ async fn removable(s: &AppState, who: &crate::auth::Account, group: &str, channe
     let Some(line) = crate::history::line_at(&s.db, &mut r, &room, &id).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, crate::chat::NO_SUCH_LINE));
     };
+    if crate::slots::is_preview() && !crate::chat::in_stream(&mut r, &room, &id).await? {
+        return Err(ApiError::new(StatusCode::CONFLICT, "only the live site can change this"));
+    }
     let author = line.user_id.filter(|_| line.verified);
     let author_owner = match author {
         Some(a) => is_owner(&s.db, a, &group).await?,

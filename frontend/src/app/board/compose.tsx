@@ -747,6 +747,7 @@ function useDraft({
     const made = await finishUpload(item.key, async () => uploadHeld(item.kind, file, await take()))
     const print = await printing
     if (print) setDraftMediaSent(saveId, item.key, { id: made, print })
+    setDraftMediaId(saveId, item.key, made)
     setFiles((prev) => prev.map((held) => (held.key === item.key ? { ...held, id: made } : held)))
     return made
   }

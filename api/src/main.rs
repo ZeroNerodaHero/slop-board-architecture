@@ -89,6 +89,7 @@ mod release;
 mod rt;
 mod runner_follow;
 mod s3;
+mod saved_lines;
 mod script_run;
 mod sending;
 mod slot_ctl;

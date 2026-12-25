@@ -31,7 +31,7 @@ One websocket per reader at `/chat/<server>/<channel>`, the room `server/channel
 Messages live in a redis stream per room (`chat:<room>`, last 500 kept). One task per
 room with sockets tails that stream with XREAD BLOCK and pushes new lines to every
 socket in the room; sending is just XADD, so everyone sees the same order.
-`CHAT_PERSIST` also inserts each line into postgres (history.rs): the scroll
+Each line is also saved in postgres (history.rs, saved_lines.rs): the scroll
 past this window, the search, and the jump to one line.
 Anyone may read a channel. Speaking takes a login that has joined the server. The room
 page opens `/chat/<server>/*` instead: every channel of the server on one socket,

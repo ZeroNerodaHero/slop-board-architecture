@@ -79,6 +79,11 @@ pub(crate) async fn lock_line(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, li
     Ok(())
 }
 
+pub(crate) async fn lock_lines(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, room: &str, ids: &[String]) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2 || ' ' || id)) FROM unnest($3::text[]) AS id").bind(LOCK_CLASS).bind(room).bind(ids).execute(&mut **tx).await?;
+    Ok(())
+}
+
 pub(crate) async fn set_line_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, room: &str, line: &str, user: Uuid, emoji: &str, on: bool) -> Result<Set, sqlx::Error> {
     if !on {
         let gone = sqlx::query("DELETE FROM chat_reactions WHERE channel = $1 AND line_id = $2 AND emoji = $3 AND user_id = $4")

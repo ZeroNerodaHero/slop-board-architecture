@@ -175,7 +175,7 @@ flowchart LR
 2. Cloudflare passes it on.
 3. The front door passes it to chat.
 4. Chat checks who you are and whether you may talk here.
-5. The message goes into the short memory. On live that is the only place it is kept.
+5. The message goes into the short memory, and is saved for good in the permanent store right after.
 6. Every copy of chat reads it back, in the same order.
 7. It goes out to everybody in the channel, you too.
 
