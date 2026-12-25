@@ -320,6 +320,15 @@ export function onViewerChange(then: (was: string | null) => void): () => void {
   });
 }
 
+export function onAccountLeft(then: () => void): () => void {
+  let was = store.get(meAtom);
+  return store.sub(accountAtom, () => {
+    const left = typeof was === 'string';
+    was = store.get(meAtom);
+    if (left) then();
+  });
+}
+
 export const viewerIs = (name: string | null | undefined): boolean => name !== undefined && store.get(meAtom) === name && !store.get(viewerUnsureAtom);
 
 export async function viewerChanged(): Promise<boolean | null> {

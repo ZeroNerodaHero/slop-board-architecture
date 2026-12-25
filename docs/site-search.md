@@ -63,4 +63,5 @@ statements with a plan for any word.
 - `useSiteSearch` (`frontend/src/infra/site-search.ts`) asks 200 ms after the last letter. each answer is stored under its
   words, so a late one never replaces a newer one, and the last answer stays on screen until the next is there.
 - the found words are marked by `foundPieces` (`frontend/src/utils/found-words.ts`), with the server's rule for short words.
-- answers are dropped when the account changes.
+- answers are dropped when the account changes, and the phone home's search starts empty for each account
+  (`onAccountLeft`). a new name for the same account and a visitor who logs in keep the words.
