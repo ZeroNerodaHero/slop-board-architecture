@@ -193,10 +193,10 @@ test('every full row of four to six stays in reading order on straight rows', ()
   }
 });
 
-test('a very long text does not blow up the row it is in, and is measured fast', () => {
+test('a very long text gets no more rows than it was drawn with, and is measured fast', () => {
   const long = 'a\n'.repeat(5000);
   const small = regridded(rowOf([3, 3, 3, 3, 4]).map((b, i) => (i === 0 ? { ...b, md: long } : b)), 16, 8);
-  assert.ok(small.every((b) => b.h <= 5), small.map((b) => b.h).join());
+  assert.deepEqual(small.map((b) => b.h), [16, 2, 2, 2, 2]);
   const page = Array.from({ length: 56 }, (_, i) => ({ ...block(`l${i}`, 1 + (i % 14) * 2, 1 + Math.floor(i / 14) * 6, 2, 4), kind: 'heading' as const, title: long, md: long }));
   const before = performance.now();
   regridded(page, 32, 16);
@@ -259,8 +259,8 @@ for (const [what, kind, puts, small] of [
   test(`a press counts ${what}`, () => assert.equal(boxes(regridded(wordy(kind, puts), 16, 8)), small));
 
 test('the boxes of one new row are as tall as the tallest of them', () => {
-  const saved = wordy('text', [[1, 1, 9, 1, 16], [10, 1, 3, 1, 80], [13, 1, 1, 1, 72], [14, 1, 3, 1, 152]]);
-  assert.equal(boxes(regridded(saved, 16, 8)), '1.1.5.2 6.1.3.2 1.3.4.1 5.3.4.1');
+  const saved = wordy('text', [[1, 1, 9, 1, 16], [10, 1, 3, 1, 80], [13, 1, 1, 1, 24], [14, 1, 3, 1, 152]]);
+  assert.equal(boxes(regridded(saved, 16, 8)), '1.1.5.3 6.1.3.3 1.4.2.1 3.4.6.1');
 });
 
 test('of two blocks that would land on each other one moves a row down', () => {
@@ -319,36 +319,80 @@ for (const [what, h, rows, mid] of [
     assert.equal(small[3]!.row, small[1]!.h + 1);
   });
 
-const rowsAt800 = (px: number) => Math.ceil((px + 21) / 72.4);
+const NARROWEST_CELL = 67.05;
+const rowsAtNarrowest = (px: number) => Math.ceil((px + 18) / NARROWEST_CELL);
 const CYRILLIC = 'Я рисую небольшие комиксы о моей кошке и саде, почти каждую неделю выкладываю новый. Если хотите напечатать, напишите мне.';
 const GREEK = 'Σχεδιάζω μικρά κόμικς για τη γάτα μου και τον κήπο, και κάθε εβδομάδα ανεβάζω ένα καινούργιο εδώ.';
 const GEORGIAN = 'ჩვენ ვაცხობთ პურს სახლში და შაბათობით ვყიდით მას პატარა ბაზარში მდინარის პირას. მოდით ადრე, რადგან პური მალე იყიდება. ';
 const things = (count: number) => Array.from({ length: count }, (_, i) => `- thing number ${i}`).join('\n');
 
 for (const [what, over, two, three] of [
-  ['a list', { md: things(7) }, 313.9, 154.7],
-  ['a large text', { md: `{lg|${BREAD.repeat(2).slice(0, 160).trim()}}` }, 392.7, 222.1],
-  ['the largest text', { md: `{2xl|${BREAD.slice(0, 88).trim()}}` }, 627.9, 309.4],
-  ['a text with a margin of 32', { md: BREAD, pad: 32 }, 359.5, 154.7],
-  ['a text with a margin of 48', { md: BREAD.slice(0, 120).trim(), pad: 48 }, 518.7, 177.4],
-  ['a text in capitals', { md: BREAD.repeat(2).slice(0, 150).toUpperCase() }, 268.4, 177.4],
-  ['a typewriter text', { md: BREAD, font: 'mono' }, 266.7, 153],
-  ['a chinese text', { md: HAIKU.repeat(5) }, 359.3, 200.2],
-  ['a russian text', { md: CYRILLIC }, 245.7, 132],
-  ['a greek text', { md: GREEK }, 154.7, 86.5],
-  ['a georgian text', { md: GEORGIAN.repeat(2) }, 450.5, 268.5],
-  ['a text with no margin', { md: BREAD.repeat(4), pad: 0 }, 671.5, 398.5]
+  ['a list', { md: things(7) }, 568.8, 199.1],
+  ['a large text', { md: `{lg|${BREAD.repeat(2).slice(0, 160).trim()}}` }, 782, 391],
+  ['the largest text', { md: `{2xl|${BREAD.slice(0, 88).trim()}}` }, 910, 625.6],
+  ['a text with a margin of 32', { md: BREAD, pad: 32 }, 682.5, 284.4],
+  ['a text with a margin of 48', { md: BREAD.slice(0, 120).trim(), pad: 48 }, 1194.4, 341.3],
+  ['a text in capitals', { md: BREAD.repeat(2).slice(0, 150).toUpperCase() }, 540.3, 284.4],
+  ['a typewriter text', { md: BREAD, font: 'mono' }, 540.3, 255.9],
+  ['a chinese text', { md: HAIKU.repeat(5) }, 654.1, 369.7],
+  ['a russian text', { md: CYRILLIC }, 426.6, 255.9],
+  ['a greek text', { md: GREEK }, 312.8, 170.6],
+  ['a georgian text', { md: GEORGIAN.repeat(2) }, 853.1, 455],
+  ['a text with no margin', { md: BREAD.repeat(4), pad: 0 }, 1137.5, 739.4]
 ] as [string, Partial<AboutBlock>, number, number][])
-  test(`${what} in a box made narrower gets at most one row more than browsers need for it`, () => {
+  test(`${what} in a box made narrower gets at most one row more than browsers need at text 125 in the narrowest window`, () => {
     for (const widths of [[5, 5, 6], [4, 4, 4, 4], [3, 5, 3, 5]])
       for (let h = 1; h <= 16; h += 1) {
         const row = rowOf(widths).map((b, i) => ({ ...b, h, pad: 12, md: 'A few words.', ...(i === 1 ? over : {}) }));
         const now = regridded([...row, block('under', 1, h + 1, 16, 2)], 16, 8)[1]!;
         assert.ok(now.w === 2 || now.w === 3, `${widths}: ${now.w} wide`);
-        const need = rowsAt800(now.w === 2 ? two : three);
+        const need = rowsAtNarrowest(now.w === 2 ? two : three);
         assert.ok(now.h <= Math.max(Math.ceil(h / 2), need + 1), `${widths}, ${h} high: ${now.h} rows, ${need} needed`);
       }
   });
+
+const HILLS = 'we close for two weeks and visit my sister in the hills, where the snow stays until March. Write to me when you want a loaf set aside, or just stop by and say hello to the cat. I draw small comics about';
+const COMICS = `I post a new one here. ${BREAD}In winter ${HILLS}`;
+
+for (const [what, h, rows, over, from = 16, to = 8] of [
+  ['a heading over a long text', 10, 8, { md: `### the hills, where\n${HILLS}` }],
+  ['a long plain text', 12, 9, { md: `my cat and the garden, and most weeks ${COMICS.slice(0, 225)}` }],
+  ['a list of long lines', 9, 7, { md: '- rye loaves are gone before\n- On weekends I bake\n- and sell it at the small market by the river.\n- In winter we close for two\n- rye loaves are gone before ten most days.' }],
+  ['a very long plain text', 8, 6, { md: COMICS }],
+  ['a text with a margin of 16', 5, 4, { md: BREAD, pad: 16 }],
+  ['a georgian text', 7, 6, { md: 'მე ვხატავ პატარა კომიქსებს ჩემს კატაზე და ბაღზე, და თითქმის ყოველ კვირას აქ ახალს ვაქვეყნებ. შაბათ-კვირას ვაცხობ პურს.' }],
+  ['a very long plain text from the large grid', 16, 6, { md: COMICS }, 32],
+  ['a long plain text from the large grid to the normal one', 24, 13, { md: `my cat and the garden, and most weeks ${COMICS.slice(0, 225)}` }, 32, 16]
+] as [string, number, number, Partial<AboutBlock>, number?, number?][])
+  test(`${what} that showed every word in some window gets the rows it needs there, at text 100 and 125`, () => {
+    const saved = [...rowOf([5, 5, 6]).map((b, i) => ({ ...b, col: ((b.col - 1) * from) / 16 + 1, w: (b.w * from) / 16, h, pad: 12, md: i === 1 ? '' : 'A few words.', ...(i === 1 ? over : {}) })), block('under', 1, h + 1, from, 2)];
+    const now = regridded(saved, from, to)[1]!;
+    assert.equal(now.w, (2 * to) / 8 + (to === 16 ? 1 : 0));
+    assert.ok(now.h >= rows, `${now.h} rows, not ${rows}`);
+  });
+
+test('a list that just fits a box of the large grid gets the rows it needs beside the wider gaps of the normal grid', () => {
+  const md = Array.from({ length: 10 }, (_, i) => `- thing number ${i + 1}`).join('\n');
+  const saved = [...rowOf([4, 4, 4, 4]).map((b) => ({ ...b, col: (b.col - 1) * 2 + 1, w: 8, h: 16, pad: 12, md })), block('under', 1, 17, 32, 4)];
+  const now = regridded(saved, 32, 16);
+  assert.deepEqual(now.map((b) => b.w), [4, 4, 4, 4, 16]);
+  assert.ok(now[0]!.h >= 13, `${now[0]!.h} rows`);
+});
+
+test('a block that has another under it only after the press gets the rows its words need', () => {
+  const words = `${BREAD}${BREAD.slice(0, 60)}`;
+  const saved = [{ ...block('m', 5, 1, 4, 4), pad: 12, md: words }, { ...block('c', 9, 5, 3, 4), pad: 12, md: 'hi' }, { ...block('d', 12, 5, 5, 4), pad: 12, md: 'hi' }];
+  const [m, c] = regridded(saved, 16, 8);
+  assert.ok(c!.col < m!.col + m!.w && c!.row >= m!.row + 6, boxes([m!, c!]));
+  const row = [...rowOf([3, 3, 3, 3, 4]).map((b, i) => ({ ...b, h: 1, pad: 12, md: i === 2 ? BREAD.slice(0, 120) : 'hi' })), block('under', 1, 2, 3, 6)];
+  assert.ok(regridded(row, 16, 8)[2]!.h >= 3);
+});
+
+test('a free row that words stood in is not rounded away', () => {
+  const words = 'I draw small comics about my cat and the garden, and most weeks I post a new one here. On weekends I bake bread.';
+  const saved = [block('top', 1, 1, 16, 1), { ...block('a', 1, 2, 8, 2), pad: 12, md: words }, { ...block('b', 9, 2, 8, 2), pad: 12, md: words }, block('under', 1, 5, 16, 2)];
+  assert.equal(boxes(regridded(saved, 16, 8)), '1.1.8.1 1.2.4.1 5.2.4.1 1.4.8.1');
+});
 
 test('a little more margin or other letters do not double the rows of a box', () => {
   const rows = (over: Partial<AboutBlock>) =>
@@ -370,15 +414,17 @@ const times = (count: number, text: string, between: string) => Array.from({ len
 for (const [what, h, rows, md] of [
   ['the indent of a numbered list', 6, 5, Array.from({ length: 4 }, (_, i) => `${i + 1}. draw the cat and the garden`).join('\n')],
   ['the indent of a quoted line', 6, 5, times(4, '> draw the cat and the garden', '\n')],
-  ['the wide letters of korean', 6, 5, times(5, '안녕하세요 저는 고양이와 정원을 그립니다', ' ')],
-  ['the widths of cyrillic letters', 6, 5, CYRILLIC],
+  ['the wide letters of korean', 6, 5, '주말에는 빵을 구워 강가의 작은 시장에서 팝니다. 호밀빵은 보통 열 시 전에 다 팔리니 일찍 오세요. 고양이와 정원 그림도 그립니다.'],
+  ['the widths of cyrillic letters', 12, 10, 'Я рисую маленькие комиксы о моей кошке и саде, и почти каждую неделю выкладываю здесь новый. По выходным я пеку хлеб и продаю его на рынке.'.toUpperCase()],
+  ['the widths of greek letters', 10, 8, 'Ζωγραφίζω μικρά κόμικς για τη γάτα μου και τον κήπο, και σχεδόν κάθε εβδομάδα ανεβάζω ένα καινούργιο εδώ. Τα σαββατοκύριακα ψήνω ψωμί.'],
   ['an empty line as the small gap it is drawn with', 6, 3, times(5, 'one line', '\n\n')],
   ['the gap between two parts', 6, 4, times(8, 'one line', '\n\n')],
-  ['a heading in a text by its own size', 8, 7, times(6, '## watercolours and commissions', '\n')],
-  ['a size mark in a size mark only up to the largest size', 6, 3, `${'{2xl|'.repeat(4)}hi${'}'.repeat(4)}`],
-  ['chinese that wraps at any letter', 3, 2, `hi ${'漢字かなはい今日は猫と庭の絵を描きました'.repeat(3).slice(0, 30)}`],
+  ['a heading in a text at the size it is drawn', 8, 5, times(6, '## watercolours and commissions', '\n')],
+  ['the bold letters of a heading in a text', 8, 8, times(4, '## new drawings every friday', '\n')],
+  ['a size mark in a size mark only up to the largest size', 10, 8, `${'{2xl|'.repeat(4)}hi${'}'.repeat(4)}`],
+  ['chinese that wraps at any letter', 3, 3, `hi ${'漢字かなはい今日は猫と庭の絵を描きました'.repeat(3).slice(0, 30)}`],
   ['the words of a link and not its address', 6, 3, times(2, '[my shop](https://example.com/a/very/long/address/of/a/page)', ' and ')],
-  ['a text of more than sixty lines to its end', 20, 14, times(30, saying(85), ' ')]
+  ['a text of more than sixty lines to its end', 20, 15, times(30, saying(85), ' ')]
 ] as const)
   test(`a box made narrower counts ${what}`, () => {
     const row = rowOf([5, 5, 6]).map((b, i) => ({ ...b, h, pad: 12, md: i === 1 ? md : 'A few words.' }));
