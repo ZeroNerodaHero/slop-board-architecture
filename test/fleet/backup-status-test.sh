@@ -20,7 +20,7 @@ case "$cmd" in
   *'-Fc nodentity'*) printf PGDMP-main ;;
   *'-Fc debug'*) printf PGDMP-debug ;;
   *'-Fc blog'*) printf PGDMP-blog ;;
-  *'s3 tar'*) printf tarbytes; [ -z "${FAKE_FAIL:-}" ] || exit 1 ;;
+  *'s3 tar'*) printf tarbytes; [ -z "${FAKE_FAIL:-}" ] || exit 1; head -c 1024 /dev/zero ;;
   *'docker volume ls -q'*) echo end-of-list ;;
   *) echo "unexpected: $cmd" >&2; exit 9 ;;
 esac
@@ -40,7 +40,7 @@ backup() {
 a_time() { grep -Eqx '20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z' "$1/last-ok" 2>/dev/null; }
 only_the_time() { a_time "$1" && [ "$(wc -c < "$1/last-ok" | tr -d ' ')" = 21 ] && [ "$(ls -A "$1")" = last-ok ]; }
 anyone_reads() { [ -n "$(find "$1" -prune -type d -perm -055)" ] && [ -n "$(find "$1/last-ok" -perm -044 2>/dev/null)" ]; }
-whole() { [ -s "$dir/backups/latest/nodentity.dump" ] && gzip -t "$dir/backups/latest/s3.tar.gz"; }
+whole() { [ -s "$dir/backups/latest/nodentity.dump" ] && cat "$dir/backups/latest/s3"/*.gz | gzip -t; }
 pruned() { [ ! -e "$dir/backups/20200101-000000" ]; }
 
 new_case whole

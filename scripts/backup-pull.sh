@@ -73,10 +73,105 @@ keep_finished() {
     rm -rf "$part"
     return
   fi
+  rm -rf "$part"/unfinished-* || true
   mv "$part" "$DIR/partial-$stamp"
-  rm -f "$DIR/partial-$stamp"/unfinished-* || true
   drop_older_partials
   printf 'backup-pull: this backup is not complete, the finished dumps are in %s\n' "$DIR/partial-$stamp" >&2 || true
+}
+
+CUT="$(cat <<'PERL'
+use strict;
+use warnings;
+$SIG{PIPE} = 'IGNORE';
+my ($to, $before) = @ARGV;
+my $size = 1 << 20;
+my $zeros = "\0" x 1024;
+my ($n, $linked, $end, $held) = (0, 0, '', '');
+my %old;
+if (opendir my $d, $before) {
+  for (readdir $d) { $old{$1} = "$before/$_" if /^[0-9]+-([0-9a-f]{16}-[0-9]+)\.gz$/ && !-l "$before/$_" }
+}
+sub stop { print STDERR "backup-pull: $_[0]\n"; exit 1 }
+sub slurp {
+  open my $f, '<:raw', $_[0] or return '';
+  local $/;
+  my $all = readline $f;
+  return defined $all ? $all : '';
+}
+sub take {
+  my $want = shift;
+  my $got = '';
+  while (length $got < $want) {
+    my $more = sysread STDIN, $got, $want - length $got, length $got;
+    stop("reading the files failed: $!") unless defined $more;
+    last unless $more;
+  }
+  print STDOUT $got or stop("passing the files on failed: $!");
+  $end = substr $end . $got, -1024 if length $got;
+  return $got;
+}
+sub keep {
+  my $new = "$to/new";
+  open my $gz, '|-', 'sh', '-c', 'exec gzip -n -1 > "$1"', 'sh', $new or stop("gzip did not start: $!");
+  binmode $gz;
+  my $sent = print $gz $_[0];
+  stop('writing a piece of the files failed') unless close $gz and $sent;
+  my $bytes = slurp($new);
+  stop('a piece of the files is broken') if length $bytes < 18;
+  my $key = unpack('H16', substr $bytes, -8) . '-' . length $bytes;
+  my $name = sprintf '%s/%08d-%s.gz', $to, ++$n, $key;
+  my $was = $old{$key};
+  if (defined $was && link $was, $name) {
+    if (slurp($name) eq $bytes) {
+      $linked++;
+      unlink $new or stop("removing a spare piece failed: $!");
+      return;
+    }
+    print STDERR "backup-pull: $was is damaged, this backup has its own copy\n";
+  }
+  rename $new, $name or stop("naming a piece of the files failed: $!");
+}
+binmode STDIN;
+binmode STDOUT;
+while (length(my $head = take(512))) {
+  $held .= $head;
+  my $left = length $head == 512 && substr($head, 124, 12) =~ /^ *([0-7]+)/ ? int((oct($1) + 511) / 512) * 512 : 0;
+  my $big = $left >= $size;
+  if ($big) {
+    keep($held);
+    $held = '';
+  }
+  while ($left > 0) {
+    my $part = take($left < $size ? $left : $size);
+    stop('the files end too early') unless length $part;
+    $left -= length $part;
+    if ($big) { keep($part) } else { $held .= $part }
+  }
+  if (length $held >= $size) {
+    keep($held);
+    $held = '';
+  }
+}
+keep($held) if length $held;
+stop('the files end too early') unless $end eq $zeros;
+close STDOUT or stop("passing the files on failed: $!");
+print STDERR "backup-pull: the files are $n pieces, $linked of them shared with the backup before\n";
+PERL
+)"
+
+pull_files() {
+  local to="$part/unfinished-s3"
+  mkdir "$to"
+  "${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | perl -e "$CUT" "$to" "$DIR/latest/s3" | cksum > "$to/cksum" || die "copying the s3 data failed"
+  (cd "$to" && find . -name '*.gz' | sort | xargs cat) | gzip -dc | cksum | cmp -s - "$to/cksum" || die "the s3 data is broken"
+  mv "$to" "$part/s3"
+}
+
+pull_files_in_one() {
+  printf 'backup-pull: no perl here, so the files are one full copy\n' >&2
+  "${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | gzip -1 > "$part/unfinished-s3.tar.gz" || die "copying the s3 data failed"
+  gzip -t "$part/unfinished-s3.tar.gz" || die "s3.tar.gz is broken"
+  mv "$part/unfinished-s3.tar.gz" "$part/s3.tar.gz"
 }
 
 mark_whole() (
@@ -121,9 +216,7 @@ pull_dump nodentity
 if has_db debug; then pull_dump debug; fi
 if has_db blog; then pull_dump blog; fi
 drop_older_partials
-"${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | gzip -1 > "$part/unfinished-s3.tar.gz" || die "copying the s3 data failed"
-gzip -t "$part/unfinished-s3.tar.gz" || die "s3.tar.gz is broken"
-mv "$part/unfinished-s3.tar.gz" "$part/s3.tar.gz"
+if command -v perl >/dev/null 2>&1; then pull_files; else pull_files_in_one; fi
 
 trap '' TERM INT HUP
 trap - EXIT

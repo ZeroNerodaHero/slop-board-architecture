@@ -51,7 +51,7 @@ case "$*" in
   "docker exec database psql -U nodentity -d nodentity -tAc SELECT "*" FROM pg_database WHERE datname = 'debug'") question debug ;;
   "docker exec database psql -U nodentity -d nodentity -tAc SELECT "*" FROM pg_database WHERE datname = 'blog'") question blog ;;
   "docker exec database pg_dump -U nodentity -Fc "*) dump "$sql" ;;
-  "docker exec s3 tar -C /data -cf - .") printf 'files' ;;
+  "docker exec s3 tar -C /data -cf - .") printf 'files'; head -c 1024 /dev/zero ;;
   "docker volume ls -q") ;;
   *) echo "unexpected command on the node: $*" >&2; exit 99 ;;
 esac
@@ -66,7 +66,7 @@ chmod +x "$D/bin/ssh" "$D/bin/sudo" "$D/bin/sleep"
 held() {
   local f
   for f in "$D/backups/latest"/*; do
-    if [ "${f##*.}" = gz ]; then printf '%s=%s ' "${f##*/}" "$(gunzip -c "$f")"; else printf '%s=%s ' "${f##*/}" "$(cat "$f")"; fi
+    if [ -d "$f" ]; then printf '%s=%s ' "${f##*/}" "$(cat "$f"/*.gz | gunzip -c | tr -d '\0')"; else printf '%s=%s ' "${f##*/}" "$(cat "$f")"; fi
   done
 }
 
@@ -102,7 +102,7 @@ stops() {
   is_eq "$1: no half backup is left" "$LEFT" 0
 }
 
-MAIN="nodentity.dump=PGDMP-nodentity s3.tar.gz=files "
+MAIN="nodentity.dump=PGDMP-nodentity s3=files "
 DEBUG="debug.dump=PGDMP-debug "
 BLOG="blog.dump=PGDMP-blog "
 

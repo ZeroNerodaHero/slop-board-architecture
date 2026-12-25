@@ -137,6 +137,27 @@ SH
 chmod +x "$D/bin"/*
 
 pack() { tar -C "$D/old" -cf - . | gzip -1 > "$D/backups/20260101-000000/s3.tar.gz"; }
+nightly() {
+  local d="$D/nightly"
+  mkdir -p "$d/bin" "$d/backups"
+  cat > "$d/bin/ssh" <<'SH'
+#!/usr/bin/env bash
+case "${*: -1}" in
+  *"pg_dump -U nodentity -Fc "*) printf 'PGDMP-night' ;;
+  *"datname = "*) echo 0 ;;
+  *"docker exec s3 tar -C /data -cf - .") cat "$NODE_TAR" ;;
+  *"docker volume ls -q"*) echo end-of-list ;;
+  *) exit 99 ;;
+esac
+SH
+  chmod +x "$d/bin/ssh"
+  while [ -e "$d/backups/$(date +%Y%m%d-%H%M%S)" ]; do sleep 0.1; done
+  NODE_TAR="$1" PATH="$d/bin:$PATH" SLOP_BACKUP_DIR="$d/backups" SLOP_BACKUP_STATUS_DIR="$d/status" bash "$ROOT/scripts/backup-pull.sh" 2>/dev/null | cut -d' ' -f1
+}
+take_night() {
+  rm -rf "$D/backups/20260101-000000/s3.tar.gz" "$D/backups/20260101-000000/s3" "$D/backups/keep-20260101-000000"
+  cp -Rp "$1/s3" "$D/backups/20260101-000000/s3"
+}
 steps() {
   {
     sed "s|<date>|20260101-000000|; s|/srv/backups|$D/backups|" <<< "$PICK"
@@ -213,6 +234,41 @@ for broken in cut short empty missing; do
   restore "$broken"
   is_eq "a $broken archive: the node is never asked" "$(did)" ""
   is_eq "a $broken archive: it is not called complete" "$(grep -c 'archive is complete' <<< "$OUT" || true)" 0
+done
+
+echo "the pictures from pieces"
+head -c 3000000 /dev/urandom > "$D/old/nodentity_3.dat"
+tar -C "$D/old" -cf - . > "$D/night.tar"
+one="$(nightly "$D/night.tar")"
+head -c 1500000 /dev/urandom >> "$D/old/nodentity_3.dat"
+rm "$D/old/blog_2.dat"
+head -c 2000000 /dev/urandom > "$D/old/blog_4.dat"
+tar -C "$D/old" -cf - . > "$D/night.tar"
+two="$(nightly "$D/night.tar")"
+three="$(nightly "$D/night.tar")"
+is_eq "the second and third night share pieces" "$([ -n "$(find "$two/s3" -name '*.gz' -links +2)" ] && echo yes)" yes
+for night in "$two" "$three"; do
+  take_night "$night"
+  restore "pieces-${night##*-}"
+  has "a later night: it is called complete" "$(tr -s ' ' <<< "$OUT")" "the archive is complete, it needs $(wc -c < "$D/night.tar" | tr -d ' ') bytes"
+  has "a later night: it says so" "$OUT" "the pictures are in"
+  is_eq "a later night: only the backup is in the storage" "$(now)" "./blog_4.dat ./filerldb2/list ./nodentity_3.dat "
+  is_eq "a later night: every byte is back" "$(cat "$C/data/blog_4.dat" "$C/data/nodentity_3.dat" | cksum)" "$(cat "$D/old/blog_4.dat" "$D/old/nodentity_3.dat" | cksum)"
+done
+take_night "$one"
+restore pieces-first
+has "the first night has the deleted file" "$(now)" "./blog_2.dat "
+for broken in gone changed no-sum; do
+  take_night "$three"
+  piece="$(find "$D/backups/20260101-000000/s3" -name '*.gz' | sort | sed -n 3p)"
+  case "$broken" in
+    gone) rm "$piece" ;;
+    changed) printf 'damage' | dd of="$piece" bs=1 seek=5000 conv=notrunc 2>/dev/null ;;
+    no-sum) rm "$D/backups/20260101-000000/s3/cksum" ;;
+  esac
+  restore "pieces-$broken"
+  is_eq "a piece or the sum is $broken: the node is never asked" "$(did)" ""
+  is_eq "a piece or the sum is $broken: it is not called complete" "$(grep -c 'archive is complete' <<< "$OUT" || true)" 0
 done
 
 from() {
@@ -367,7 +423,21 @@ storage "$N-old"
 "$REAL" exec "$N-old" sh -c 'head -c 79000 /dev/urandom > /tmp/p && curl -fsS -o /dev/null -F file=@/tmp/p http://127.0.0.1:8888/seed/'
 fill "$N-old" "blog nodentity" 1 20
 is_eq "the pictures are in the old storage" "$(same "$N-old" 1 20)" 40
-"$REAL" exec "$N-old" tar -C /data -cf - . | gzip -1 > "$D/backups/20260101-000000/s3.tar.gz"
+videos() { "$REAL" exec "$1" sh -c "for i in \$(seq $2 $3); do head -c 5000000 /dev/urandom > /tmp/v && curl -fsS -o /dev/null -F \"file=@/tmp/v;filename=\$i.mp4\" http://127.0.0.1:8888/buckets/nodentity/video/; done"; }
+video_sums() { "$REAL" exec "$1" sh -c "for i in \$(seq $2 $3); do curl -fsS http://127.0.0.1:8888/buckets/nodentity/video/\$i.mp4 | cksum; done" 2>&1 || true; }
+rm -rf "$D/nightly/backups"
+videos "$N-old" 1 6
+"$REAL" exec "$N-old" tar -C /data -cf - . > "$D/night.tar"
+one="$(nightly "$D/night.tar")"
+full="$(du -sk "$D/nightly/backups" | cut -f1)"
+videos "$N-old" 7 7
+"$REAL" exec "$N-old" tar -C /data -cf - . > "$D/night.tar"
+two="$(nightly "$D/night.tar")"
+more=$(($(du -sk "$D/nightly/backups" | cut -f1) - full))
+echo "  a real storage: the first night takes $full kB, the second with one new video of 4883 kB takes $more kB more"
+is_eq "one more video costs less than half of a full copy" "$([ "$full" -gt 25000 ] && [ "$more" -lt $((full / 2)) ] && echo yes)" yes
+VIDEOS="$(video_sums "$N-old" 1 7)"
+take_night "$two"
 "$REAL" rm -f "$N-old" >/dev/null
 storage "$N-s3"
 fill "$N-s3" "nodentity blog" 901 902
@@ -388,6 +458,7 @@ for again in "the first start" "a restart" "another restart"; do
     sleep 0.5
   done
   is_eq "$again: every picture is back" "$got" 40
+  is_eq "$again: every video is back" "$(video_sums "$N-s3" 1 7)" "$VIDEOS"
 done
 printf '%s\n' "$READ_BACK" > "$D/read-back"
 OUT="$(PATH="$D/bin:$PATH" bash "$D/read-back" 2>&1)" || true

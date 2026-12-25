@@ -35,7 +35,8 @@ case "${*: -1}" in
     case "$FAKE" in
       tar) echo "tar: ./filer/000123.ldb: No such file or directory" >&2; exit 1 ;;
       stop) : > "$FAKE_COPYING"; exec "$REAL_SLEEP" 5 ;;
-    esac ;;
+    esac
+    head -c 1024 /dev/zero ;;
   *"docker volume ls -q"*) echo end-of-list ;;
   *) echo "unexpected ssh: ${*: -1}" >&2; exit 99 ;;
 esac
@@ -43,7 +44,7 @@ exit 0
 SH
 cat > "$D/bin/gzip" <<'SH'
 #!/usr/bin/env bash
-if [ "$FAKE" = badgzip ] && [ "$1" = -t ]; then exit 1; fi
+if [ "$FAKE" = badgzip ] && [ "$1" = -dc ]; then exit 1; fi
 exec "$REAL_GZIP" "$@"
 SH
 cat > "$D/bin/rm" <<'SH'
@@ -83,7 +84,7 @@ held() {
   local f
   [ -n "$1" ] || { echo "no folder"; return; }
   for f in "$1"/*; do
-    case "$f" in *.gz) printf '%s=%s ' "${f##*/}" "$(gunzip -c "$f")" ;; *) printf '%s=%s ' "${f##*/}" "$(cat "$f")" ;; esac
+    case "$f" in */s3) printf 's3=%s ' "$(cat "$f"/*.gz | gunzip -c | tr -d '\0')" ;; *) printf '%s=%s ' "${f##*/}" "$(cat "$f")" ;; esac
   done
 }
 
@@ -189,7 +190,7 @@ folder partial-20260108-031700 10
 folder partial-notes 90
 pull ok
 is_eq "it succeeds" "$CODE" 0
-is_eq "it holds everything" "$(held "$(readlink "$B/latest")")" "$BLOG$DEBUG${MAIN}s3.tar.gz=files "
+is_eq "it holds everything" "$(held "$(readlink "$B/latest")")" "$BLOG$DEBUG${MAIN}s3=files "
 is_eq "the older partial folder is gone before the files are copied" "$(grep -c partial-2026 "$FAKE_COPYING.saw" || true)" 0
 is_eq "complete backups of 20 and 40 days go" "$(there 20260101-031700) $(there 20251212-031700)" "no no"
 is_eq "a complete backup of 10 days stays" "$(there 20260110-031700)" yes
@@ -201,7 +202,7 @@ fresh stuck
 folder partial-20260108-031700 10
 pull stuck
 is_eq "it does not fail a complete backup" "$CODE" 0
-is_eq "the complete backup holds everything" "$(held "$(readlink "$B/latest")")" "$BLOG$DEBUG${MAIN}s3.tar.gz=files "
+is_eq "the complete backup holds everything" "$(held "$(readlink "$B/latest")")" "$BLOG$DEBUG${MAIN}s3=files "
 
 echo "the number of days"
 fresh days

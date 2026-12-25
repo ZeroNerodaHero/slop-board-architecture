@@ -57,6 +57,8 @@ jobs:
 
       - run: bash test/edge/backup-audit-test.sh
 
+      - run: bash test/edge/backup-pieces-test.sh
+
       - run: bash test/edge/restore-steps-test.sh
 
       - run: bash test/edge/edge-config-test.sh
