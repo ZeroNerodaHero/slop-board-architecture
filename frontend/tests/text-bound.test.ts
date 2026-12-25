@@ -114,7 +114,10 @@ test('direction marks left open in a text are closed behind it', () => {
     ['\u202e\u2067a', '\u2069\u202c'],
     ['\u2067\u202ea\u2069', ''],
     ['\u2067\u202c\u202ea', '\u202c\u2069'],
-    ['\u202ea\nb', '']
+    ['\u202ea\nb', '\u202c'],
+    ['\u202ea\u202c\nb', ''],
+    ['\u2067a\n\u202eb', '\u202c\u2069'],
+    ['\u2067a\n\u202eb\u2069', '\u202c']
   ])
     assert.equal(closers(text!), close, JSON.stringify(text));
 });
