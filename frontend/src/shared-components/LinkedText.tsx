@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 
 import { isSameOrigin, linkHref } from '@/infra/about';
@@ -9,6 +9,8 @@ import { CodeBlock, InlineCode } from '@/shared-components/ChatCode';
 import { Emote } from '@/shared-components/Emote';
 import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
 import { Mention } from '@/shared-components/Mention';
+import { textBound } from '@/shared-components/text-bound';
+import { cn } from '@/utils/cn';
 
 const LINK_RE =
   /(^|[^\p{L}\p{N}])((?:https?:\/\/|www\.)[^\s\u3001\u3002\uff0c\uff0e\uff01\uff1f\uff1a\uff1b\u2026\u2014\u201c\u201d\uff08\uff09\u300c\u300d\u300e\u300f\u3010\u3011\u300a\u300b\u3008\u3009\uff3b\uff3d\uff5b\uff5d]+)/giu;
@@ -68,6 +70,16 @@ export function splitLinks(text: string): Part[] {
 }
 
 export function LinkedText({ text, mentions }: { text: string; mentions?: readonly string[] }) {
+  const bound = useMemo(() => textBound(text), [text]);
+  if (!bound) return <LineText text={text} mentions={mentions} />;
+  return (
+    <span className={cn('block', bound.className)} style={bound.style}>
+      <LineText text={bound.text} mentions={mentions} />
+    </span>
+  );
+}
+
+function LineText({ text, mentions }: { text: string; mentions?: readonly string[] }) {
   const pieces = splitCode(text);
   const coded = hasCode(pieces);
   const words = pieces.map((piece) => (typeof piece === 'string' ? splitEmotes(piece) : null));

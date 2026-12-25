@@ -34,6 +34,10 @@ function sideOf(c: string, last: Side): Side {
   return 'left';
 }
 
+export function withoutMarks(text: string): string {
+  return text.replace(MARKS, '');
+}
+
 export function loadOf(line: string): number {
   if (!MIXES.test(line)) return 0;
   let arabic = false;
@@ -114,6 +118,6 @@ export function untangle(root: Element): void {
     const block = blocks[i]!;
     block.setAttribute('data-typed', '');
     const texts = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-    for (let text = texts.nextNode(); text; text = texts.nextNode()) text.nodeValue = (text.nodeValue ?? '').replace(MARKS, '');
+    for (let text = texts.nextNode(); text; text = texts.nextNode()) text.nodeValue = withoutMarks(text.nodeValue ?? '');
   }
 }
