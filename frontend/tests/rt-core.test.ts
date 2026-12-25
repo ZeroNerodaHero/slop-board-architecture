@@ -323,7 +323,10 @@ test('a fill for a group asks once and its answer reaches only the tabs there; a
   b.send({ kind: 'set', topics: ['group:other'] });
   a.send({ kind: 'fill', since: { 'group:g': '7-0' } });
   assert.deepEqual(s.lastSub()!.since, { 'group:g': '7-0' });
-  s.hear({ type: 'told', topic: 'group:g', id: '7-0', to: null, all: true });
+  const mark = 'pX3_-q'.repeat(14);
+  a.send({ kind: 'fill', since: { 'group:g': mark, 'chat:g/one': mark } });
+  assert.deepEqual(s.lastSub()!.since, { 'group:g': mark }, 'a mark is no line of a chat');
+  s.hear({ type: 'told', topic: 'group:g', id: mark, to: null, all: true });
   assert.deepEqual([a, b].map((t) => t.frames().filter((f) => f.type === 'told').length), [1, 0]);
   s.serverClose(1006);
   clock.advance(250);

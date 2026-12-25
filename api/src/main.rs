@@ -105,6 +105,7 @@ mod stats_sessions;
 mod timings;
 mod trending;
 mod turnstile;
+mod visit_mark;
 mod unfurl;
 mod unix_http;
 mod video_convert;

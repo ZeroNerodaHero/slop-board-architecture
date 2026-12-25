@@ -120,7 +120,7 @@ impl Topic {
 
 fn groups_since(since: &HashMap<String, String>) -> Vec<(String, &str)> {
     let groups = since.iter().filter_map(|(raw, id)| match Topic::parse(raw) {
-        Some(Topic::Group(group)) if chat::is_stream_id(id) => Some((group, id.as_str())),
+        Some(Topic::Group(group)) if id.len() <= crate::visit_mark::LONGEST => Some((group, id.as_str())),
         _ => None,
     });
     groups.take(TOLD_GROUPS).collect()

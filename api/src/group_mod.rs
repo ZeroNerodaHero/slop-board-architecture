@@ -498,7 +498,7 @@ async fn room_row<'e>(db: impl sqlx::PgExecutor<'e>, slug: &str) -> Result<Optio
 pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Query(q): Query<RoomQuery>, Me(me): Me) -> ApiResult {
     let user = me.as_ref().map(|a| a.id);
     let asked = groups::group_name(&group)?;
-    let told = crate::presence::last_told(&mut s.redis.clone()).await.map(|id| json!({ "id": id, "to": me.as_ref().map(|a| &a.name) }));
+    let newest = crate::visit_mark::newest(&mut s.redis.clone()).await;
     let mut db = s.db.acquire().await?;
     let RoomRow {
         name: group, slug, badge, badge_changed_at, color, text_color, about, members, icon, banner, public, title, tab_title, renamed_at, tag, member_order, owner_role, adult, adult_locked, shield,
@@ -566,7 +566,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "ban_count": bans,
         "shield": shield,
         "join": join,
-        "told": told,
+        "told": newest.map(|newest| json!({ "id": newest.sealed(&group, user), "to": me.as_ref().map(|a| &a.name) })),
     })))
 }
 
@@ -3480,6 +3480,39 @@ mod tests {
             }
         }
         s.db.close().await;
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_mark_of_a_visit_is_opaque_and_new_in_every_answer() {
+        let k = keeps("mrk").await;
+        let mut wrong = Vec::new();
+        for who in ["member", "nobody"] {
+            let mark = async || k.ask("GET", who, "").send().await.unwrap().json::<Value>().await.unwrap()["told"]["id"].as_str().unwrap().to_owned();
+            let happens = async || crate::presence::publish(&mut k.redis.clone(), &[("type", "seen".into()), ("name", "someone".into()), ("here", "1".into())]).await;
+            happens().await;
+            let first = [mark().await, mark().await];
+            happens().await;
+            let later = [mark().await, mark().await];
+            let all: Vec<&String> = first.iter().chain(&later).collect();
+            if all.iter().collect::<std::collections::HashSet<_>>().len() != all.len() {
+                wrong.push(format!("{who}: two answers carry the same mark: {all:?}"));
+            }
+            if all.iter().any(|one| one.len() != all[0].len()) {
+                wrong.push(format!("{who}: not all as long: {all:?}"));
+            }
+            let raw: Vec<Vec<u8>> = all.iter().map(|one| base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, one).unwrap_or_default()).collect();
+            let alike = |a: &[u8], b: &[u8]| a.windows(4).any(|part| b.windows(4).any(|other| part == other));
+            if raw.iter().enumerate().any(|(n, a)| a.is_empty() || raw[n + 1..].iter().any(|b| alike(a, b))) {
+                wrong.push(format!("{who}: the marks have a part in common, or are plain text: {all:?}"));
+            }
+            let clock = &crate::presence::now_ms().to_string()[..7];
+            if all.iter().any(|one| one.contains(clock)) {
+                wrong.push(format!("{who}: the mark can be read: {all:?}"));
+            }
+        }
         k.done().await;
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }

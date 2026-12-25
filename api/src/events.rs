@@ -34,7 +34,7 @@ pub(crate) const OUT_QUEUE: usize = 1024;
 const MAX_WATCHES: usize = 1000;
 const MAX_WATCH_FRAMES_PER_MIN: u32 = 2000;
 const GROUP_TOPIC: &str = "group:";
-const TOLD_LOOK: usize = 200;
+const TOLD_LOOK: usize = 2 * EVENTS_KEEP;
 
 fn group_topic(watch: &str) -> Option<&str> {
     watch.strip_prefix(GROUP_TOPIC).filter(|name| valid_name(name))
@@ -86,10 +86,28 @@ fn nothing_missed(news: &[StreamId], group: &str, since: &str, name: Option<&str
     read.id == since && news.len() < TOLD_LOOK && !after.iter().any(|entry| concerns(entry, group, name, account))
 }
 
+fn renamed_to(news: &[StreamId]) -> Vec<String> {
+    news.iter().filter(|entry| entry.get::<String>("type").as_deref() == Some("renamed")).filter_map(|entry| entry.get("to")).collect()
+}
+
+async fn shown_in(db: &PgPool, group: &str, names: &[String]) -> Result<bool, sqlx::Error> {
+    if names.is_empty() {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users u WHERE u.name = ANY($2)
+           AND (EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = $1 AND m.user_id = u.id)
+             OR EXISTS (SELECT 1 FROM channels c WHERE c.server = $1 AND c.created_by_id = u.id)))",
+    )
+    .bind(group)
+    .bind(names)
+    .fetch_one(db)
+    .await
+}
+
 fn concerns(entry: &StreamId, group: &str, name: Option<&str>, account: Option<Uuid>) -> bool {
     let about = entry.get::<String>("name").as_deref() == Some(group);
     match entry.get::<String>("type").as_deref() {
-        Some("renamed") => true,
         Some("group") => about && Audience::of(entry.get("only"), entry.get("except")).has(account),
         Some("group_tell") => {
             let to: Vec<String> = entry.get::<String>("to").and_then(|to| serde_json::from_str(&to).ok()).unwrap_or_default();
@@ -593,19 +611,22 @@ impl Gateway {
         self.registry.lock().watchers.get(key).is_some_and(|set| set.contains(&seat.id))
     }
 
-    pub(crate) async fn told_all(&self, seat: &Seat, group: &str, since: &str) -> bool {
+    pub(crate) async fn told_all(&self, seat: &Seat, group: &str, mark: &str) -> bool {
+        self.missed_nothing(seat, group, mark).await.unwrap_or_else(|e| {
+            log::warn!("events: cannot read what {group} was told: {e}");
+            false
+        })
+    }
+
+    async fn missed_nothing(&self, seat: &Seat, group: &str, mark: &str) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
         if !self.admitted(seat, &format!("{GROUP_TOPIC}{group}")) {
-            return false;
+            return Ok(false);
         }
-        let Some((name, account)) = self.registry.lock().by_id.get(&seat.id).map(|e| (e.name.clone(), e.account)) else { return false };
-        let news: Result<StreamRangeReply, redis::RedisError> = self.redis.clone().xrange_count(EVENTS_KEY, since, "+", TOLD_LOOK).await;
-        match news {
-            Ok(news) => nothing_missed(&news.ids, group, since, name.as_deref(), account),
-            Err(e) => {
-                log::warn!("events: cannot read what {group} was told since {since}: {e}");
-                false
-            }
-        }
+        let Some((name, account)) = self.registry.lock().by_id.get(&seat.id).map(|e| (e.name.clone(), e.account)) else { return Ok(false) };
+        let mut r = self.redis.clone();
+        let Some(since) = crate::visit_mark::open(&mut r, mark, group, account).await? else { return Ok(false) };
+        let news: StreamRangeReply = r.xrange_count(EVENTS_KEY, &since, "+", TOLD_LOOK).await?;
+        Ok(nothing_missed(&news.ids, group, &since, name.as_deref(), account) && !shown_in(&self.db, group, &renamed_to(&news.ids)).await?)
     }
 
     pub(crate) fn refreshes(&self) -> Arc<Notify> {
@@ -1644,7 +1665,7 @@ pub(crate) mod tests {
             ("a fact told to me apart", true, vec![("type", "group"), ("name", "club"), ("what", "channel_order"), ("except", &mine)]),
             ("a word to me", false, vec![("type", "group_tell"), ("name", "club"), ("what", "left"), ("to", r#"["ann"]"#)]),
             ("a word to someone else", true, vec![("type", "group_tell"), ("name", "club"), ("what", "left"), ("to", r#"["bob"]"#)]),
-            ("someone's new name", false, vec![("type", "renamed"), ("name", "bob"), ("to", "rob")]),
+            ("someone's new name, looked up apart", true, vec![("type", "renamed"), ("name", "bob"), ("to", "rob")]),
             ("someone coming", true, vec![("type", "seen"), ("name", "club"), ("here", "1")]),
         ] {
             assert_eq!(sees(vec![entry("6-0", &fields)]), whole, "{why}");
