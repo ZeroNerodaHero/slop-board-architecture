@@ -29,7 +29,7 @@ registerHooks({
   }
 })
 await import('./alias.ts')
-const { pass, startClock } = await import('./clock.ts')
+const { pass, passSeconds, startClock } = await import('./clock.ts')
 
 const nothing = () => undefined
 type Props = Record<string, unknown>
@@ -133,22 +133,23 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   return Response.json({ id: keys.length, from: 'ann', to: 'bob', text: 'ok', at: 1, images: [], reply: null }, { status: 201 })
 }) as typeof fetch
 
-const uploads: { finish: (id: string) => void; fail: () => void }[] = []
+const uploads: { finish: (id: string) => void; fail: () => void; take: () => void }[] = []
 Object.assign(globalThis, {
   XMLHttpRequest: class {
-    upload = {}
+    upload: { onprogress?: (e: object) => void } = {}
     status = 0
     responseText = ''
     onload = nothing
     open = nothing
     setRequestHeader = nothing
+    abort = nothing
     send() {
       const answer = (status: number, body: object) => {
         this.status = status
         this.responseText = JSON.stringify(body)
         this.onload()
       }
-      uploads.push({ finish: (id) => answer(201, { id, duration_ms: 1000 }), fail: () => answer(413, { error: 'upload broke' }) })
+      uploads.push({ finish: (id) => answer(201, { id, duration_ms: 1000 }), fail: () => answer(413, { error: 'upload broke' }), take: () => this.upload.onprogress?.({ lengthComputable: true, loaded: 5, total: 5 }) })
     }
   }
 })
@@ -602,6 +603,55 @@ async function speaking(text: string) {
   return uploads[0]!
 }
 const sentOut = () => bodies.map((body, i) => [peers[i], body.text, body.audio ?? null])
+
+test('a voice message to a friend that never gets an answer frees send, stays in the box and goes out once when send is pressed', async () => {
+  const upload = await speaking('with a voice')
+  upload.take()
+  await passSeconds(170)
+  assert.equal(idle(), false)
+  await passSeconds(11)
+  assert.equal(idle(), true)
+  assert.equal(store.get(dmNoticeAtom)?.words, 'could not send the voice message')
+  assert.deepEqual([box().value, voice()?.status], ['with a voice', 'error'])
+  upload.finish('late')
+  await pass(900)
+  assert.deepEqual([keys.length, uploads.length], [0, 1])
+  dmAttach('bob').retryVoice()
+  await until(() => uploads.length === 2)
+  uploads[1]!.finish('v1')
+  await until(() => voice()?.status === 'ready')
+  await press()
+  assert.deepEqual(sentOut(), [['bob', 'with a voice', 'v1']])
+  assert.deepEqual([box().value, voice()], ['', null])
+})
+
+test('taking out a file that never gets an answer sends the words to a friend at once', async () => {
+  const upload = await speaking('only words')
+  dmAttach('bob').removeVoice()
+  await until(() => keys.length === 1 && idle())
+  type('more')
+  await press()
+  upload.finish('late')
+  await pass(900)
+  assert.deepEqual(sentOut(), [
+    ['bob', 'only words', null],
+    ['bob', 'more', null]
+  ])
+  assert.deepEqual([box().value, voice()], ['', null])
+})
+
+test('taking out a voice message sent alone that never gets an answer sends nothing and says nothing', async () => {
+  await speaking('')
+  flushSync(() => store.set(dmNoticeAtom, null))
+  assert.equal(idle(), false)
+  dmAttach('bob').removeVoice()
+  await until(idle)
+  await pass(900)
+  assert.deepEqual([keys.length, store.get(dmNoticeAtom)], [0, null])
+  type('more')
+  await press()
+  assert.deepEqual(sentOut(), [['bob', 'more', null]])
+})
 
 test('a direct message still uploading goes to the friend it was written to', async () => {
   const upload = await speaking('for bob')

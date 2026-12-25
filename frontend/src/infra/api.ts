@@ -614,7 +614,7 @@ export interface DraftTurn {
 
 export const quietly = (again: boolean): RequestOptions => (again ? { report: false, untilSilent: true } : {});
 const askedAgain = (again: boolean): RequestOptions => (again ? { ...quietly(true), cache: 'no-store' } : {});
-const TOOK_TOO_LONG = 524;
+export const TOOK_TOO_LONG = 524;
 const TIMED_OUT = ['TimeoutError', 'AbortError'];
 
 export interface LinesWait {
@@ -750,6 +750,12 @@ function uploadWithProgress<T>(
 
 export function uploadInTime<T>(path: string, body: Blob, headers: Record<string, string>): Promise<T> {
   return uploadWithProgress<T>('POST', path, body, undefined, null, undefined, { headers, limited: true });
+}
+
+function uploadToChat<T>(path: string, body: Blob, onProgress: Progress, tooBig: string | null = null, failed = 'could not reach the server'): Promise<T> {
+  return uploadWithProgress<T>('POST', path, body, onProgress, tooBig, failed, { limited: true }).catch((err: unknown) => {
+    throw err instanceof NoAnswer ? new ApiError(failed, 0) : err;
+  });
 }
 
 async function answerOf<T>(method: string, path: string, response: Promise<Response>, options: RequestOptions = {}): Promise<T> {
@@ -1010,10 +1016,9 @@ export const api = {
   mentions: (ctx: string, q: string, limit: number, signal?: AbortSignal) =>
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
   uploadChatImage: (picture: Blob, kind: UploadKind, onProgress?: Progress) =>
-    uploadWithProgress<{ id: string; width?: number | null; height?: number | null }>('POST', withKind('/api/chat-images', kind), picture, onProgress),
+    uploadToChat<{ id: string; width?: number | null; height?: number | null }>(withKind('/api/chat-images', kind), picture, onProgress),
   uploadChatVideo: (video: Blob, kind: UploadKind, onProgress?: Progress) =>
-    uploadWithProgress<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>(
-      'POST',
+    uploadToChat<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>(
       withKind('/api/chat-videos', kind),
       video,
       onProgress,
@@ -1021,8 +1026,7 @@ export const api = {
       'could not send the video'
     ),
   uploadChatAudio: (audio: Blob, peaks: readonly number[] | undefined, kind: UploadKind, onProgress?: Progress) =>
-    uploadWithProgress<{ id: string; duration_ms: number; peaks?: number[] | null }>(
-      'POST',
+    uploadToChat<{ id: string; duration_ms: number; peaks?: number[] | null }>(
       withKind(`/api/chat-audio${peaksQuery(peaks)}`, kind),
       audio,
       onProgress,

@@ -33,6 +33,8 @@ function sound(): FormData {
 class Xhr {
   status = 0
   responseText = ''
+  response: ArrayBuffer = new ArrayBuffer(0)
+  type: string | null = null
   upload: Record<string, unknown> = {}
   onload: (() => void) | null = null
   onerror: (() => void) | null = null
@@ -46,13 +48,15 @@ class Xhr {
     this.headers[name] = value
   }
   getResponseHeader() {
-    return null
+    return this.type
   }
   abort() {}
-  send() {
+  async send() {
     const [status, body] = answer(this.method, this.path, this.headers['x-page-account'])
+    const res = status === 200 && this.path.includes('/media/check') ? new Response(sound()) : Response.json(body, { status })
+    const response = await res.arrayBuffer()
     setTimeout(() => {
-      Object.assign(this, { status, responseText: JSON.stringify(body) })
+      Object.assign(this, { status, response, responseText: JSON.stringify(body), type: res.headers.get('content-type') })
       this.onload?.()
     }, 1)
   }
@@ -85,7 +89,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     return Response.json([])
   }
   const [status, body] = answer(method, path, page)
-  return status === 200 && path.includes('/media/check') ? new Response(sound()) : Response.json(body, { status })
+  return Response.json(body, { status })
 }) as typeof fetch
 
 const { api, request } = await import('../src/infra/api.ts')

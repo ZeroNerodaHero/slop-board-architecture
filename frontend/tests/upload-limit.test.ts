@@ -160,10 +160,10 @@ for (const status of [429, 500, 502, 503, 504, 520, 522, 523]) {
   })
 }
 
-test('a chat picture answered with 524 keeps that status', async () => {
+test('a chat picture cloudflare gives up on reads as a lost connection', async () => {
   const sent = api.uploadChatImage(file, 'dm')
   requests[0]!.fail(524)
-  await assert.rejects(sent, (err: unknown) => err instanceof ApiError && err.status === 524 && err.message === 'http 524')
+  await assert.rejects(sent, (err: unknown) => err instanceof ApiError && err.status === 0 && err.message === 'could not reach the server')
 })
 
 test('an upload that stops halfway fails after 45 seconds', async () => {

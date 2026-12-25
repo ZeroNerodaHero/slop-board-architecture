@@ -824,6 +824,7 @@ export class ChatRoom {
       const box = this.pressedBox(out);
       const error = attachError(box);
       if (error) return this.notSent(out, error);
+      if (!trimBlankLines(box.text) && !anyAttached(box)) return;
       const long = chars(trimBlankLines(box.text)) > MAX_CHAT_CHARS;
       const seal = this.seal ?? out.seal;
       if (seal) {

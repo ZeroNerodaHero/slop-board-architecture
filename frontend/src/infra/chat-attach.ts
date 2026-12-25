@@ -126,6 +126,7 @@ export class Attachments {
   readonly anyAtom: Atom<boolean>;
 
   private uploads = new Map<string, Promise<void>>();
+  private leaving = new Map<string, () => void>();
   private away = new Set<Attached>();
   private notice: (text: string) => void;
   private sealing: () => Sealing | null | Promise<Sealing | null>;
@@ -174,7 +175,7 @@ export class Attachments {
     const gone = now.find((p) => p.key === key);
     if (!gone) return;
     URL.revokeObjectURL(gone.previewUrl);
-    this.uploads.delete(key);
+    this.leave(key);
     store.set(
       this.picturesAtom,
       now.filter((p) => p.key !== key)
@@ -213,7 +214,7 @@ export class Attachments {
     const clip = this.video();
     if (!clip) return;
     URL.revokeObjectURL(clip.previewUrl);
-    this.uploads.delete(clip.key);
+    this.leave(clip.key);
     store.set(this.videoAtom, null);
   }
 
@@ -235,7 +236,7 @@ export class Attachments {
     const voice = this.voice();
     if (!voice) return;
     URL.revokeObjectURL(voice.previewUrl);
-    this.uploads.delete(voice.key);
+    this.leave(voice.key);
     store.set(this.voiceAtom, null);
   }
 
@@ -316,7 +317,10 @@ export class Attachments {
   clear() {
     const gone = this.take();
     releaseAttached(gone);
-    for (const key of attachedKeys(gone)) this.uploads.delete(key);
+    for (const key of attachedKeys(gone)) {
+      this.uploads.delete(key);
+      this.leaving.delete(key);
+    }
   }
 
   private startUpload(key: string) {
@@ -433,10 +437,19 @@ export class Attachments {
   }
 
   private track(key: string, work: Promise<void>) {
-    const run = work.finally(() => {
-      if (this.uploads.get(key) === run) this.uploads.delete(key);
+    const left = new Promise<void>((leave) => this.leaving.set(key, leave));
+    const run = Promise.race([work, left]).finally(() => {
+      if (this.uploads.get(key) !== run) return;
+      this.uploads.delete(key);
+      this.leaving.delete(key);
     });
     this.uploads.set(key, run);
+  }
+
+  private leave(key: string) {
+    this.leaving.get(key)?.();
+    this.leaving.delete(key);
+    this.uploads.delete(key);
   }
 
   private heldWith(key: string): Attached | undefined {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 
 await import('./alias.ts')
-const { pass, passUntil, startClock } = await import('./clock.ts')
+const { pass, passSeconds, passUntil, startClock } = await import('./clock.ts')
 
 type Frame = Record<string, unknown>
 type Kept = { id: string; key: unknown; from: string; text: unknown; images: unknown; topic: unknown }
@@ -89,6 +89,7 @@ class Upload {
   getResponseHeader() {
     return null
   }
+  abort() {}
   send() {
     uploads.push(this)
   }
@@ -1437,5 +1438,72 @@ test('an unsent photo waiting in another channel stays with its account, also af
   store.set(meAtom, 'ann')
   again()
   home()
+  leave()
+})
+
+test('a voice message that never gets an answer frees send, stays in the box and goes out once when send is pressed', async () => {
+  const { room, leave } = await enter()
+  uploads.length = 0
+  const upload = await speak(room)
+  const going = say(room, 'with a voice')
+  upload.upload.onprogress!({ lengthComputable: true, loaded: 5, total: 5 })
+  await passSeconds(170)
+  assert.equal(store.get(room.sendingAtom), true)
+  await passSeconds(11)
+  assert.equal(store.get(room.sendingAtom), false)
+  await going
+  assert.equal(store.get(room.noticeAtom)?.words, 'could not send the voice message')
+  assert.deepEqual([store.get(room.draftAtom), store.get(room.voiceAtom)?.status], ['with a voice', 'error'])
+  upload.finish('late')
+  await settle()
+  assert.deepEqual([heard(), uploads.length], [[], 1])
+  room.attach.retryVoice()
+  await until(() => uploads.length === 2)
+  uploads[1]!.finish('v1')
+  await until(() => voiceIn(room) === 'v1')
+  await ready(room)
+  await room.send()
+  assert.deepEqual(heard(), [{ to: 'general', text: 'with a voice', audio: 'v1' }])
+  assert.deepEqual(box(room), EMPTY)
+  leave()
+})
+
+test('taking out a file that never gets an answer sends the words at once and frees the box', async () => {
+  const { room, leave } = await enter()
+  const upload = await speak(room)
+  const going = say(room, 'only words')
+  await settle(1000)
+  assert.deepEqual([store.get(room.sendingAtom), heard()], [true, []])
+  room.attach.removeVoice()
+  await settle()
+  assert.equal(store.get(room.sendingAtom), false)
+  await going
+  await say(room, 'more')
+  upload.finish('late')
+  await settle()
+  assert.deepEqual(heard(), [
+    { to: 'general', text: 'only words', audio: null },
+    { to: 'general', text: 'more', audio: null }
+  ])
+  assert.equal(store.get(room.voiceAtom), null)
+  leave()
+})
+
+test('taking out an encrypted voice message sent alone that never gets an answer sends nothing and says nothing', async () => {
+  const { room, leave } = await enter()
+  const made: ((sealed: unknown) => void)[] = []
+  const sent: unknown[][] = []
+  room.seal = sealing(made, sent, () => null)
+  room.attach.addVoice(new Blob(['voice']), 1000)
+  const going = room.send()
+  await settle(1000)
+  assert.equal(store.get(room.sendingAtom), true)
+  room.attach.removeVoice()
+  await settle()
+  assert.equal(store.get(room.sendingAtom), false)
+  await going
+  made[0]!('sealed voice')
+  await settle()
+  assert.deepEqual([sent, heard(), store.get(room.noticeAtom)], [[], [], null])
   leave()
 })

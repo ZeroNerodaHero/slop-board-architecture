@@ -11,6 +11,13 @@ export async function pass(ms: number) {
   }
 }
 
+export async function passSeconds(seconds: number) {
+  for (let i = 0; i < seconds; i += 1) {
+    mock.timers.tick(1000)
+    for (let turn = 0; turn < 4; turn += 1) await new Promise((next) => setImmediate(next))
+  }
+}
+
 export async function passUntil(work: Promise<unknown>) {
   let done = false
   const over = () => void (done = true)

@@ -30,17 +30,22 @@ of them is left (`join`).
 
 ## `upload-limit.ts`
 
-When a board upload (`uploadInTime` in api.ts: pictures, files and voice messages) is given up. While it is
-being sent, 45 s without progress end it: the api drops an upload after 30 s of silence. After the last byte it
-waits 180 s for the answer: Cloudflare gives up at 125 s, and a browser says "all sent" some seconds before the
-bytes are out. "All sent" is read from the progress itself, since Firefox fires the upload's own `load` only with
-the answer. Progress of one upload also counts for the others in the tab, which may be queued behind it on the
-same line. A timer that fires more than 5 s late means the device slept, so the wait starts again. An upload that
-is given up is aborted and ends with `NoAnswer`. The server may still have saved it, so nothing sends it again
-until the person does (`upload-once.ts`). A 524 ends it the same way, and is still reported: Cloudflare says with it
-that the server took the request and did not answer in time. Every other error may be sent again: 522 and 523 (and a
-504 from caddy) mean the server was not reached, 520 that the connection broke or the answer made no sense, like any
-lost connection. Uploads in chat have no limit, and a 524 there stays an `ApiError`.
+When an upload is given up: on the board (`uploadInTime` in api.ts: pictures, files and voice messages) and in chat
+(`uploadToChat`: pictures, videos and voice messages; in a private chat `put` in `shield/media.ts`, for the check and
+for the locked file). While it is being sent, 45 s without progress end it: the api drops an upload after 30 s of
+silence. After the last byte it waits 180 s for the answer: Cloudflare gives up at 125 s, and a browser says "all
+sent" some seconds before the bytes are out. "All sent" is read from the progress itself, since Firefox fires the
+upload's own `load` only with the answer. Progress of one upload also counts for the others in the tab, which may be
+queued behind it on the same line. A timer that fires more than 5 s late means the device slept, so the wait starts
+again. An upload that is given up is aborted and ends with `NoAnswer`. The server may still have saved it, so nothing
+sends it again until the person does (`upload-once.ts`). A 524 ends it the same way, and is still reported:
+Cloudflare says with it that the server took the request and did not answer in time. Every other error may be sent
+again: 522 and 523 (and a 504 from caddy) mean the server was not reached, 520 that the connection broke or the
+answer made no sense, like any lost connection.
+
+In chat both end as a failed upload, with the words and the retry of a lost connection, and a private file never goes
+up unlocked instead. Taking a file out of the box ends the wait of a send that was pressed with it: what is left goes
+out at once.
 
 ## `ask-until-answered.ts`
 
