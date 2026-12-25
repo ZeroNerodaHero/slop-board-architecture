@@ -330,7 +330,11 @@ export function ThreadPage({
     else {
       const post = document.getElementById(`p${now.post}`)
       const room = parseFloat(getComputedStyle(posts.current).paddingBottom) || 0
-      if (post) el.scrollTop += post.getBoundingClientRect().bottom + room - el.getBoundingClientRect().bottom
+      if (post) {
+        const want = el.scrollTop + post.getBoundingClientRect().bottom + room - el.getBoundingClientRect().bottom
+        el.scrollTop = want
+        if (want - el.scrollTop >= 0.5) el.scrollTop = Math.ceil(want)
+      }
     }
     held.current = el.scrollTop
     return true

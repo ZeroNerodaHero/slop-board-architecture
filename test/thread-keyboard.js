@@ -194,6 +194,26 @@ const CASES = {
     await wait(200);
     await lands(page, 'a picture');
   },
+  'lines typed slowly keep the last post above the box': async ({ page }) => {
+    await middle(page);
+    await press(page);
+    await wait(700);
+    for (const word of ['one', 'two', 'three', 'four', 'five']) {
+      for (const letter of word) {
+        await page.keyboard.type(letter);
+        await wait(60);
+        await lands(page, `typing ${word}`);
+      }
+      await page.keyboard.press('Shift+Enter');
+      await wait(60);
+      await lands(page, `a line after ${word}`);
+    }
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press('Backspace');
+      await wait(60);
+      await lands(page, `backspace ${i + 1}`);
+    }
+  },
   'a long thread goes to its real last post in one step': using({ posts: 120, pageSize: 40, slow: 250 }, async ({ page, asked }) => {
     await page.evaluate(() => window.watch());
     await press(page);

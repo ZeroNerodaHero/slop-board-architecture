@@ -544,7 +544,10 @@ board's name are one link, with a rule in the board's colour under the row.
 - On a phone `ThreadPage` holds one of three places while the pane changes size (`pin`): the end, the bottom of one post, or
   the bottom edge the reader had. A press in the comment box holds the end. When posts are still to load it holds the
   reader's edge until the last page is in, then goes to the end once. `reply` and a post number hold that post. A scroll away
-  lets go, a scroll back to the end while typing holds it again. The room under the last post is 6px, and 36px while the reply line is up.
+  lets go, a scroll back to the end while typing holds it again. `ChatTextBox` empties its height to measure
+  itself, and Safari pulls a list at its end back when that makes the list taller for a moment, which looks like a scroll away.
+  So the comment box passes `holdRow`: its row keeps its height while it measures. Safari also cuts a scroll place
+  to a whole pixel where Chrome rounds it, so holding a post rounds up a place that lost half a pixel or more. The room under the last post is 6px, and 36px while the reply line is up.
 - An open thread is one `ThreadPage` on both sides of 768px: `stage.tsx` gives it the key `thread` in both layouts and
   `PageFrame` wraps `fit` content in one box in both. So a turned phone keeps the comment box with its words, files, reply
   target, voice clip and running uploads. `ThreadPage` keeps the reading place (`rowSpotIn` in `infra/keep-place.ts`) and
