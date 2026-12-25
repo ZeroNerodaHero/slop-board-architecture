@@ -3682,7 +3682,8 @@
       "how": [
         "The number goes up to \"99+\".",
         "Press it to open the list, and press outside or escape to close it.",
-        "When you are logged out it asks you to sign in."
+        "When you are logged out it asks you to sign in.",
+        "A message in an open chat still counts while a menu, search results or a window hides the chat."
       ],
       "also": [
         "notification bell",

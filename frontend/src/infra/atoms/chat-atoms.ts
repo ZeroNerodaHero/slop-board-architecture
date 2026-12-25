@@ -22,6 +22,7 @@ import { noticeVpn, VPN_WORDS } from '@/infra/vpn';
 import { fromWire } from '@/infra/chat-wire';
 import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } from '@/infra/composer-state';
 import { type Late, LateChanges } from '@/infra/late-changes';
+import { type Lines, linesCovered } from '@/infra/lines-covered';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
 import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, leftVoicesAtom, markEdit, type Marked, moveFailed, nextTurn, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
@@ -148,10 +149,15 @@ const EVERY_CHANNEL = '*';
 export const chatChannelAtom = atom('');
 export const chatShownAtom = atom('');
 
-export function chatShown(server: string): () => void {
+let shownLines: Lines = () => null;
+
+export function chatShown(server: string, lines: Lines = () => null): () => void {
+  shownLines = lines;
   store.set(chatShownAtom, server);
   return () => store.set(chatShownAtom, '');
 }
+
+export const chatCovered = () => linesCovered(shownLines);
 
 export const CHAT_TIER = { burst: 3, window: 10_000, words: '3 lines in 10 seconds' };
 

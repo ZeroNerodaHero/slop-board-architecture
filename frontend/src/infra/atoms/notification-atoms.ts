@@ -4,12 +4,13 @@ import { api, messageOf, type Notification, type NotifySettings, roomOf, statusO
 import { askAgain } from '@/infra/ask-again';
 import { asksChanged, asksChangedSoon, asksStale, receivedAsksChangedSoon, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
 import { idOfThisLogin, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
-import { chatChannelAtom, chatShownAtom } from '@/infra/atoms/chat-atoms';
+import { chatChannelAtom, chatCovered, chatShownAtom } from '@/infra/atoms/chat-atoms';
 import { dmSheetAtom, viewingDm } from '@/infra/atoms/dm-atoms';
 import { awaitsLostPress, catchUpFollowing } from '@/infra/atoms/follow-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { linkTookOver, onEvents } from '@/infra/events';
 import type { NotificationKind } from '@/infra/frames';
+import { lookAgain } from '@/infra/lines-covered';
 import { lastLogin } from '@/infra/login-mark';
 import { PAGE } from '@/infra/page-account';
 import { store } from '@/infra/store';
@@ -301,8 +302,10 @@ function viewedRoom(): { server: string; channel: string } | null {
 
 function viewingRoom(n: Pick<Notification, 'kind' | 'channel'>): boolean {
   const viewed = viewedRoom();
-  return viewed !== null && inRoom(n) && n.channel === `${viewed.server}/${viewed.channel}`;
+  return viewed !== null && inRoom(n) && n.channel === `${viewed.server}/${viewed.channel}` && !chatCovered();
 }
+
+const readOnceUncovered = lookAgain(readViewed);
 
 function readChannelNotifications(server: string, channel: string) {
   if (!store.get(meAtom)) return;
@@ -310,6 +313,10 @@ function readChannelNotifications(server: string, channel: string) {
   const room = `${server}/${channel}`;
   const hit = (n: Notification) => inRoom(n) && n.channel === room && !n.read;
   if (!list?.some(hit)) return;
+  if (chatCovered()) {
+    readOnceUncovered();
+    return;
+  }
   const ids = new Set(list.filter(hit).map((n) => n.id));
   store.set(
     notificationsAtom,
@@ -425,6 +432,7 @@ function arrived(frame: {
   if (asking && !pending.some((n) => n.id === row.id)) pending.push(row);
   store.set(notificationsAtom, place(list, row));
   if (store.get(notificationsOpenAtom)) markNotificationsRead();
+  if (!row.read) readViewed();
 }
 
 export const SEALED_NOTE = 'new private message';

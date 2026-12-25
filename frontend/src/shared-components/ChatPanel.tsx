@@ -1365,7 +1365,7 @@ export function ChatPanel({
   useEffect(() => room.showChannel(channel), [room, channel]);
 
   const landed = useAtomValue(roomNameAtom) === name;
-  useEffect(() => (landed && !store.get(room.waitingAtom) ? chatShown(name) : undefined), [landed, name, room, channel, waiting]);
+  useEffect(() => (landed && !store.get(room.waitingAtom) ? chatShown(name, () => linesRef.current) : undefined), [landed, name, room, channel, waiting]);
 
   const { cancel } = recorder;
   useEffect(() => store.sub(accountAtom, cancel), [cancel]);

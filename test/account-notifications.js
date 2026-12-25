@@ -377,6 +377,46 @@ async function readsNothing(page, net, reads) {
   await newLine(page, net);
   same(reads, [], 'the channels marked read while the chat is not shown');
 }
+const DESK = [1280, 800];
+const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const gone = (selector) => async (page) => {
+  await page.keyboard.press('Escape');
+  await page.waitForFunction((one) => !document.querySelector(one), selector);
+};
+const search = async (page) => {
+  await page.locator('#group-search').fill('words');
+  await page.locator('#group-search').press('Enter');
+  await page.locator('#chat-results').waitFor();
+};
+const noHits = (page) => page.locator('#chat-results-close').click();
+const drawer = async (page) => {
+  await page.locator('#group-drawer-open').tap();
+  await page.locator('#group-drawer #group-manage-open').waitFor();
+};
+const COVERS = {
+  nothing: { seen: true, cover: async () => undefined, uncover: async () => undefined },
+  'search results': { cover: async (page) => (await drawer(page), search(page)), uncover: noHits },
+  'the group drawer': { cover: drawer, uncover: (page) => page.touchscreen.tap(8, 400) },
+  'the menu': { cover: account, uncover: (page) => page.touchscreen.tap(8, 400) },
+  'the picture viewer': { cover: async (page) => (await page.getByLabel('open image').tap(), page.locator('#chat-picture-view').waitFor()), uncover: back },
+  settings: { cover: async (page) => (await account(page), page.locator('#settings').tap(), page.locator('#user-modal').waitFor()), uncover: async (page) => (await back(page), await wait(300), await back(page)) },
+  'the password sheet': {
+    cover: async (page) => (await account(page), await page.locator('#settings').tap(), await page.locator('#tab-security').tap(), await page.locator('#sec-password').tap(), page.locator('#sec-password-sheet').waitFor()),
+    uncover: async (page) => {
+      for (let i = 0; i < 4; i += 1) await (back(page), wait(300));
+    }
+  },
+  'a small sheet over the group drawer': {
+    cover: async (page) => (await drawer(page), await page.locator('#room-leave').tap(), page.locator('#room-leave-confirm').waitFor()),
+    uncover: async (page) => (await back(page), await wait(300), await back(page))
+  },
+  'group manage': {
+    cover: async (page) => (await drawer(page), await page.locator('#group-manage-open').tap(), page.locator('#group-manage').waitFor()),
+    uncover: async (page) => (await back(page), await wait(300), await back(page))
+  },
+  'search results on a computer': { size: DESK, cover: search, uncover: noHits },
+  'a small window on a computer': { size: DESK, seen: true, cover: async (page) => (await page.locator('#room-leave').click(), page.locator('#room-leave-confirm').waitFor()), uncover: gone('#room-leave-confirm') }
+};
 const groupUnread = (page, name) => page.evaluate((id) => Number(document.querySelector(id).ariaLabel.match(/(\d+) unread/)?.[1] ?? 0), `#sidebar-group-${name}`);
 const focused = (page) => page.evaluate(() => ({ id: document.activeElement.id, ring: document.activeElement.matches(':focus-visible') }));
 
@@ -843,7 +883,7 @@ const CASES = {
     await account(page);
     same(await groupUnread(page, 'club'), 2, 'the unread number');
   },
-  'a group line that comes under a chat stays unread until the chat is closed': async (start) => {
+  'a group line that comes under a chat stays unread until the chat and the sheet under it are closed': async (start) => {
     const { page, net } = await start('/groups/club', [], undefined, false, withGroups());
     await page.getByText('words in club').first().waitFor();
     await account(page);
@@ -853,8 +893,59 @@ const CASES = {
     await readsNothing(page, net, reads);
     await back(page);
     await shows(page, 'account', 'the chat closed');
-    await wait(300);
-    same(reads, ['club/general'], 'the channels marked read once it is closed');
+    await wait(500);
+    same(reads, [], 'the channels marked read under the account sheet');
+    await back(page);
+    await shows(page, '', 'the account sheet closed');
+    await wait(500);
+    same(reads, ['club/general'], 'the channels marked read once both are closed');
+  },
+  ...Object.fromEntries(
+    Object.entries(COVERS).map(([what, { size = [390, 844], cover, uncover, seen = false }]) => [
+      `a group line that comes under ${what} ${seen ? 'is read at once' : 'stays unread until it is gone, and is then read once'}`,
+      async (start) => {
+        const own = withGroups();
+        own['/api/groups/club/messages'].general[0].images = ['p1'];
+        const { page, net, context } = await start('/groups/club', [], undefined, false, own);
+        await context.route('**/api/chat-images/p1*', (route) => route.fulfill({ contentType: 'image/png', body: PICTURE }));
+        await context.route('**/chat/club/general/search*', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ lines: [word(NOW - 60000, 'general', 'words in club')] }) }));
+        await page.setViewportSize({ width: size[0], height: size[1] });
+        await page.reload();
+        await page.getByText('words in club').first().waitFor();
+        await wait(500);
+        const reads = readsOf(page);
+        await cover(page);
+        await wait(500);
+        await newLine(page, net);
+        await wait(500);
+        same(reads, seen ? ['club/general'] : [], 'the channels marked read under it');
+        await shot(page, `cover-${what.replaceAll(/\W+/g, '-')}`);
+        await uncover(page);
+        await wait(900);
+        same(reads, ['club/general'], 'the channels marked read once it is gone');
+      }
+    ])
+  ),
+  'a message that comes behind the search hits of its chat stays unread until they are closed': async (start) => {
+    const { page, context, net, files, box } = await withUnread(start);
+    cutOff(files);
+    await context.route('**/api/dm/pal1/search*', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ lines }) }));
+    await page.locator('#friend-pal1').tap();
+    await page.locator('#friend-chat').getByText('line 3').first().waitFor();
+    await wait(400);
+    same([box.puts, box.read], [1, 3], 'marked read once it opened');
+    await page.locator('#friend-chat-search-open').tap();
+    await page.locator('#friend-chat-search').fill('line');
+    await page.locator('#friend-chat-search').press('Enter');
+    await page.locator('#friend-chat-results').waitFor();
+    const live = { id: 4, from: 'pal1', to: 'ann', text: 'line 4', at: NOW };
+    box.lines = [...lines, live];
+    tell(net, { type: 'dm', ...live });
+    await wait(900);
+    same([box.puts, (await unread(page))[1]], [1, '1 new'], 'the marks and the unread number behind the hits');
+    await page.locator('#friend-chat-results-close').tap();
+    await wait(900);
+    same([box.puts, box.read, (await unread(page))[1]], [2, 4, 'dm'], 'the marks, the line read and the number once they are closed');
   },
   ...Object.fromEntries(
     ['slow', 'failing'].map((line) => [

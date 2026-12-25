@@ -754,6 +754,7 @@ function CallBar({ room, channel, open, dm = null }: { room: GroupRoom; channel:
             <div
               ref={panelRef}
               id="voice-sheet"
+              data-covers=""
               role="region"
               aria-label={`call: ${title}`}
               onKeyDown={(e) => {

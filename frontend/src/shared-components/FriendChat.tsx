@@ -954,7 +954,7 @@ export function FriendChat() {
     const kept = keptDmBox();
     return kept && fitted(kept);
   });
-  useLayoutEffect(() => (open ? dmsShown() : undefined), [open]);
+  useLayoutEffect(() => (open ? dmsShown(() => log.current) : undefined), [open]);
   const ref = useRef<HTMLElement | null>(null);
   useStackedWindow(ref, 'dm', open && !mobile);
   useLayoutEffect(() => {

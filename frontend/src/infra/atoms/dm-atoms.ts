@@ -18,6 +18,7 @@ import { callMarkOf } from '@/infra/dm-call';
 import { encodeEmotes } from '@/infra/emotes';
 import { isMyPlaintext, isNotice, lockedLine, lockedLines, NO_MEDIA, pendingFromFrame, plainHere, type SealedState, sendRoute, type ShieldReqFrame, UNLOCK_FIRST, withoutLines } from '@/infra/shield/dm-logic';
 import { LateChanges } from '@/infra/late-changes';
+import { type Lines, linesCovered, lookAgain } from '@/infra/lines-covered';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { eventsSteady, linkTookOver, onEvents } from '@/infra/events';
@@ -179,13 +180,22 @@ function personFor(name: string): Person {
 }
 
 let shown = false;
+let shownLines: Lines = () => null;
 let readOwed: number | null = null;
 let readGoing: { id: number } | null = null;
 const readAgain = askAgain(
-  () => markRead(store.get(dmActiveAtom)!),
-  () => viewerSure() && viewingDm(store.get(dmActiveAtom) ?? ''),
+  () => {
+    const name = store.get(dmActiveAtom)!;
+    if (viewingDm(name)) markRead(name);
+    else readUpTo(name, readGoing?.id);
+  },
+  () => viewerSure() && drawn(store.get(dmActiveAtom) ?? ''),
   READ_TRIES
 );
+const readOnceUncovered = lookAgain(() => {
+  const name = store.get(dmActiveAtom);
+  if (name && find(name)?.unread && drawn(name)) markRead(name);
+});
 
 function stopReadAgain() {
   readGoing = null;
@@ -196,12 +206,13 @@ store.sub(viewerUnsureAtom, () => {
   if (viewerSure()) readAgain.returned();
 });
 
-export function dmsShown(): () => void {
+export function dmsShown(lines: Lines = () => null): () => void {
   shown = true;
+  shownLines = lines;
   const active = store.get(dmActiveAtom);
   const owed = readOwed === store.get(accountAtom);
   readOwed = null;
-  if (owed && active && viewingDm(active)) markRead(active);
+  if (owed && active && drawn(active)) markRead(active);
   return () => {
     shown = false;
     stopReadAgain();
@@ -212,8 +223,12 @@ function onScreen(name: string): boolean {
   return shown && store.get(dmOpenAtom) && store.get(dmActiveAtom) === name && document.visibilityState === 'visible';
 }
 
-export function viewingDm(name: string): boolean {
+function drawn(name: string): boolean {
   return onScreen(name) && !!store.get(dmThreadsAtom)[name]?.loaded;
+}
+
+export function viewingDm(name: string): boolean {
+  return drawn(name) && !linesCovered(shownLines);
 }
 
 export function openDm(person: Person) {
@@ -246,7 +261,7 @@ export function removeDm(name: string) {
     store.set(dmActiveAtom, next);
     if (next) {
       void loadThread(next);
-      if (viewingDm(next)) markRead(next);
+      if (drawn(next)) markRead(next);
     }
   }
   if (store.get(dmResultsAtom)?.name === name) clearDmResults();
@@ -375,7 +390,7 @@ export async function loadDms(): Promise<void> {
   store.set(dmsAtom, [...fresh, ...have.filter((d) => !names.has(d.name))]);
   if (restoredFor !== me) restoreDmWindow(me);
   const active = store.get(dmActiveAtom);
-  if (active && viewingDm(active) && find(active)?.unread) markRead(active);
+  if (active && drawn(active) && find(active)?.unread) markRead(active);
   for (const d of fresh) if (d.last?.sealed) openLast(d.name, d.last);
   if (gone) void loadDms();
   else if (mine.again) askListAgain(mine);
@@ -620,8 +635,8 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
     for (const id of held) if (!there.has(id) && (whole || id >= lines[0]!.id)) hearGone(name, id);
     if (answer.keys) void checkPeerKey(name, answer.keys.them);
     openThread(name);
-    if (viewingDm(name)) markRead(name);
-    else if (early && onScreen(name)) readUpTo(name, lines.at(-1)?.id);
+    if (drawn(name)) markRead(name);
+    else if (early && onScreen(name) && !linesCovered(shownLines)) readUpTo(name, lines.at(-1)?.id);
   } catch (err) {
     if (passed()) return;
     load.error = err;
@@ -1122,8 +1137,9 @@ export function markRead(name: string) {
     return;
   }
   const thread = store.get(dmThreadsAtom)[name];
-  if (!thread?.loaded || (find(name)?.unread === 0 && !viewingDm(name))) return;
-  readUpTo(name, thread.lines.at(-1)?.id);
+  if (!thread?.loaded || (find(name)?.unread === 0 && !drawn(name))) return;
+  if (drawn(name) && !viewingDm(name)) readOnceUncovered();
+  else readUpTo(name, thread.lines.at(-1)?.id);
 }
 
 function readUpTo(name: string, id: number | undefined) {
@@ -1489,6 +1505,7 @@ function arrived(frame: {
   else {
     const dm = find(peer);
     if (dm && line.id > (dm.last?.id ?? 0)) setUnread(peer, dm.unread + 1);
+    if (drawn(peer)) markRead(peer);
   }
 }
 
