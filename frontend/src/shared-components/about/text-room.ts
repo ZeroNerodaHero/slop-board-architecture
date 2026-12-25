@@ -18,6 +18,49 @@ function closest(node: Node, what: string, root: HTMLElement): HTMLElement | nul
   return el && el !== root && root.contains(el) ? el : null;
 }
 
+export function lineAt(root: HTMLElement, node: Node): HTMLElement | null {
+  const line = closest(node, LINES, root);
+  return line?.querySelector(LINES) ? null : line;
+}
+
+function partOf(line: HTMLElement, at: Range, before: boolean): DocumentFragment {
+  const part = document.createRange();
+  part.selectNodeContents(line);
+  if (before) part.setEnd(at.startContainer, at.startOffset);
+  else part.setStart(at.startContainer, at.startOffset);
+  return part.cloneContents();
+}
+
+export function atEdge(line: HTMLElement, at: Range, start: boolean): boolean {
+  const part = partOf(line, at, start);
+  return !/[^ \n\u200b]/.test(part.textContent ?? '') && part.querySelectorAll('br').length <= (start ? 0 : 1);
+}
+
+export function lineSpot(line: HTMLElement, at?: Range): number {
+  const part = at ? partOf(line, at, true) : line;
+  const breaks = [...part.querySelectorAll('br')];
+  const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  let last: Text | null = null;
+  while (walk.nextNode()) if ((walk.currentNode as Text).length) last = walk.currentNode as Text;
+  const closing = !at && breaks.length > 0 && !(last && (breaks[breaks.length - 1] as Node).compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING);
+  return (part.textContent ?? '').length + breaks.length - (closing ? 1 : 0);
+}
+
+export function placeCaret(line: HTMLElement, spot: number) {
+  const walk = document.createTreeWalker(line, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  let left = spot;
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (n instanceof Text) {
+      if (left <= n.length) return window.getSelection()?.collapse(n, left);
+      left -= n.length;
+    } else if (n.nodeName === 'BR') {
+      if (left <= 0) return window.getSelection()?.collapse(n.parentNode, [...(n.parentNode?.childNodes ?? [])].indexOf(n as ChildNode));
+      left -= 1;
+    }
+  }
+  return window.getSelection()?.collapse(line, line.childNodes.length);
+}
+
 function inside(outer: Node, inner: Node): Node {
   outer.appendChild(inner);
   return outer;

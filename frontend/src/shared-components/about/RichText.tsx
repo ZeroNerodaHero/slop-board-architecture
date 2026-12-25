@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
+import { joinedLine } from '@/infra/about-lines';
 import { fitInsert } from '@/infra/composer-text';
 import { cn } from '@/utils/cn';
 
@@ -9,7 +10,7 @@ import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, typ
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED, TYPED } from './HtmlView';
 import { CUT, splitLongWords } from './long-words';
-import { GAP, gapAt, keptSpot, spotIn } from './text-room';
+import { atEdge, GAP, gapAt, keptSpot, lineAt, lineSpot, placeCaret, spotIn } from './text-room';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED} ${TYPED} ${CUT}`;
 
@@ -145,6 +146,57 @@ function cutCommit(root: HTMLElement, text: string) {
   document.execCommand('insertText', false, cut);
 }
 
+type Split = { first: string; second: string; whole: string; at: number };
+
+const wordsOf = (...lines: HTMLElement[]) =>
+  lines
+    .map((line) => line.textContent ?? '')
+    .join('')
+    .replace(/[\s\u200b]+/g, '');
+
+function splitAt(root: HTMLElement): (() => Split | null) | null {
+  const at = spotIn(root);
+  const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
+  if (!at || !line) return null;
+  const whole = line.innerHTML;
+  const words = wordsOf(line);
+  const spot = lineSpot(line, at);
+  return () => {
+    const now = spotIn(root);
+    const second = now && lineAt(root, now.startContainer);
+    const first = second?.previousElementSibling;
+    if (!second || !(first instanceof HTMLElement) || wordsOf(first, second) !== words) return null;
+    return { first: first.innerHTML, second: second.innerHTML, whole, at: spot };
+  };
+}
+
+function joinLines(root: HTMLElement, splits: Split[], back: boolean): boolean {
+  const at = spotIn(root);
+  const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
+  const other = back ? line?.previousElementSibling : line?.nextElementSibling;
+  if (!at || !line || !(other instanceof HTMLElement) || other.tagName !== line.tagName || lineAt(root, other) !== other || !atEdge(line, at, back)) return false;
+  const [first, second] = back ? [other, line] : [line, other];
+  if (wordsOf(first) && !wordsOf(second)) return false;
+  const known = splits.findLast((s) => s.first === first.innerHTML && s.second === second.innerHTML);
+  const spot = known?.at ?? lineSpot(first);
+  const html = known?.whole ?? joinedLine(first.innerHTML, second.innerHTML);
+  window.getSelection()?.setBaseAndExtent(first, 0, second, second.childNodes.length);
+  splits.push({ first: first.innerHTML, second: second.innerHTML, whole: html, at: spot });
+  document.execCommand('insertHTML', false, html);
+  const now = spotIn(root);
+  const joined = now && lineAt(root, now.startContainer);
+  if (joined) placeCaret(joined, spot);
+  return true;
+}
+
+function dropPick(root: HTMLElement, splits: readonly Split[]) {
+  const at = spotIn(root);
+  const first = at && !at.collapsed ? lineAt(root, at.startContainer) : null;
+  const second = first?.nextElementSibling;
+  if (!at || !first || !(second instanceof HTMLElement) || lineAt(root, at.endContainer) !== second) return;
+  if (splits.some((s) => s.first === first.innerHTML && s.second === second.innerHTML)) placeCaret(second, 0);
+}
+
 type Spot = { x: number; y: number; min: number; max: number };
 
 function FormatBar({ spot, state, link, onChange, kit }: { spot: Spot; state: ToolState; link: ReturnType<typeof useLinkEdit>; onChange: () => void; kit: Kit }) {
@@ -197,6 +249,8 @@ export function RichText({
   const good = useRef('');
   const composing = useRef(false);
   const undoing = useRef(false);
+  const splits = useRef<Split[]>([]);
+  const split = useRef<ReturnType<typeof splitAt>>(null);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
   const tooLong = (next: string) => next.length > Math.max(MD_MAX, htmlToMarkdown(good.current).length);
@@ -243,6 +297,9 @@ export function RichText({
     const el = ref.current;
     if (!el || !editable) return;
     const cap = (e: InputEvent) => {
+      split.current = e.inputType === 'insertParagraph' ? splitAt(el) : null;
+      const back = e.inputType === 'deleteContentBackward';
+      if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && joinLines(el, splits.current, back)) e.preventDefault();
       if (!e.inputType.startsWith('insert') || !e.cancelable) return;
       if (composing.current && e.inputType === 'insertFromComposition') return;
       const breaks = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak';
@@ -311,6 +368,9 @@ export function RichText({
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertText' && native.data && KIT_KEYS[kit].includes(native.data)) inlineShortcut(kit);
           else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
+          const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
+          if (made) splits.current.push(made);
+          if (native.inputType === 'historyUndo') dropPick(e.currentTarget, splits.current);
           emit(true, native.inputType === 'historyUndo');
         }}
         onCompositionStart={() => {
