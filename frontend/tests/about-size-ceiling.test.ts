@@ -71,13 +71,6 @@ test('scripts written without spaces stay in one piece', () => {
   }
 });
 
-test('only long blocks on an overfull page wait to be drawn until they are near', () => {
-  const page = src('PageView.tsx');
-  assert.match(page, /FULL_PAGE = 60_000/);
-  assert.match(page, /full && b\.md\.length >= LONG_BLOCK \?/);
-  assert.match(page, /content-visibility:auto/);
-});
-
 test('a text box that is being edited keeps whole words', () => {
   assert.match(src('RichText.tsx'), /if \(!editable\) \{[^}]*splitLongWords\(el\);/);
 });

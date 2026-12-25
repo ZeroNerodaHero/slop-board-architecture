@@ -16,6 +16,8 @@ const BLINK = typeof navigator !== 'undefined' && 'userAgentData' in navigator;
 
 export const CUT = '[&_[data-cut]]:[font-variant-ligatures:none]';
 
+export const hasLongRun = (text: string) => text.length > RUN_MAX && RUNS.test(text);
+
 export function textRuns(text: string, slow = BLINK): (string | string[])[] {
   if (!slow || text.length <= RUN_MAX) return [text];
   return text
