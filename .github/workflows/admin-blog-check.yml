@@ -2,16 +2,16 @@ name: admin-blog-check
 
 on:
   pull_request:
-    paths:
+    paths: &paths
       - 'admin/**'
       - 'blog/**'
+      - 'docker-compose.yml'
+      - 'Cargo.toml'
+      - 'test/ci/check-paths.test.mjs'
       - '.github/workflows/admin-blog-check.yml'
   push:
     branches: [main]
-    paths:
-      - 'admin/**'
-      - 'blog/**'
-      - '.github/workflows/admin-blog-check.yml'
+    paths: *paths
 
 concurrency:
   group: admin-blog-check-${{ github.ref }}
@@ -45,6 +45,10 @@ jobs:
       - run: npm run build
 
       - run: npm test --if-present
+
+      - name: every file the tests read starts this check
+        if: (success() || failure()) && matrix.app == 'blog'
+        run: node ../../test/ci/check-paths.test.mjs admin-blog-check
 
   api:
     strategy:
