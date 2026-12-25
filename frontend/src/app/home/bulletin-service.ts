@@ -10,6 +10,7 @@ interface BulletinReply {
   text: string
   green: boolean
   image: string | null
+  video: boolean
 }
 
 export interface ReplyRow {
@@ -122,7 +123,10 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
   const tail = replies
     .filter((post) => post.text.trim() || postLead(post).thumb)
     .slice(0, 6)
-    .map((post) => ({ id: post.postId, ...replyWords(opLines(post.text, 280)), image: postLead(post).thumb }))
+    .map((post) => {
+      const { thumb, video } = postLead(post)
+      return { id: post.postId, ...replyWords(opLines(post.text, 280)), image: thumb, video }
+    })
   return {
     id: `${card.board}/${card.slug}`,
     board: card.board,
@@ -203,8 +207,8 @@ export function replyFit({ box, own, ownLine, line, count }: { box: number; own:
   return { rows: Math.max(0, Math.min(count, Math.floor((room + 0.5) / line))), ownMax: null }
 }
 
-export function leadIsVideo(item: BulletinItem): boolean {
-  return item.video && item.image !== null
+export function isStill(item: BulletinItem, pic: string): boolean {
+  return [item, ...item.tail].some((one) => one.video && one.image === pic)
 }
 
 export function gallery(item: BulletinItem): string[] {

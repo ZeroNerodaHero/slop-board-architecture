@@ -2,6 +2,8 @@
 
 a plan, not a build. a login writes a short post, with a picture or without, and everyone who follows them has it on screen the moment it lands. a reply is a post pointing at another. the posts are rows in postgres; the moment is one fact on the `events` stream, the way `status` already travels.
 
+this is about the short posts on a profile. what a board post does with its pictures and video, the order they are in and which one is the primary, is in [boards-backend-design.md](boards-backend-design.md) ("Images and voice").
+
 ```mermaid
 flowchart LR
   alice[alice's tab] -->|"POST /api/posts · text, a jpeg"| api[api]

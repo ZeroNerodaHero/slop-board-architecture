@@ -744,6 +744,12 @@ The list holds the pointer, not the handle: a dragged row is taken out of the do
 put back by the reorder, and the browser lets go of a node that leaves. The drag ends with
 the capture, whatever ends it. One drag at a time, by the pointer that began it.
 
+`grip(key)`, spread on a tile, makes the whole tile draggable beside its handle: a mouse after 4px of
+movement, a finger after a 300ms still hold, so a press still presses and a swipe still scrolls. The click that
+would follow a drag is swallowed. With `glide` the held tile follows the pointer and the others slide to their places, and on
+release it slides from under the pointer into the place it shows (no slide with reduced motion). A sideways list
+(`axis: 'x'`) scrolls by itself while the pointer is at its edge.
+
 `export function DragHandle`: The handle at a reorderable row's left end (reorder.mdc): `useReorder`'s `handle(key)`, spread on.
 
 ## `frontend/src/shared-components/SearchInput.tsx`
