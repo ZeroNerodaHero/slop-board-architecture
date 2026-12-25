@@ -1159,11 +1159,9 @@
       "pr": 914,
       "how": [
         "The pictures button goes through every picture and video of the thread.",
-        "It sits beside the bell, or beside your picture on a phone.",
         "A press on a picture goes only through the ones of that post.",
         "Swipe on a phone, or use the arrows, the arrow keys or the mouse wheel.",
-        "The download button saves a picture as png, jpg, webp or the original.",
-        "Press beside it or press Escape to close."
+        "The download button saves a picture as png, jpg, webp or the original."
       ],
       "also": [
         "lightbox",
