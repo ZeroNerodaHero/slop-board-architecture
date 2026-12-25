@@ -1774,10 +1774,10 @@ pub(crate) async fn remove_line(Held { uid, mut tx, room, key, slot }: Held, r: 
         .await?;
     let gone = crate::notify::drop_line(&mut tx, room, &key, uid, id).await?;
     if !crate::slots::is_preview() {
-        history::unquote(&mut tx, &key, id).await?;
+        history::unquote(&mut *tx, &key, id).await?;
         sqlx::query("DELETE FROM chat_lines WHERE channel = $1 AND id = $2").bind(&key).bind(id).execute(&mut *tx).await?;
     }
-    crate::pins::unquote(&mut tx, room, id).await?;
+    crate::pins::unquote(&mut *tx, room, id).await?;
     sqlx::query("DELETE FROM chat_reactions WHERE channel = $1 AND line_id = $2").bind(&key).bind(id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(&key).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
