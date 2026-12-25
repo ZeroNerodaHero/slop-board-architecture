@@ -398,7 +398,7 @@ fn eat_tag(s: &str, out: &mut String, stack: &mut Vec<&'static str>, spans: &mut
         return consumed;
     }
     if tag == "a" {
-        let Some(href) = href_of(attrs).and_then(|h| http_url(&h)) else {
+        let Some(href) = href_of(attrs).and_then(|h| http_url(&unescaped(&h))) else {
             return consumed;
         };
         out.push_str("<a href=\"");
@@ -507,6 +507,10 @@ fn attr_of(attrs: &str, key: &str) -> Option<String> {
         return Some(value);
     }
     None
+}
+
+fn unescaped(value: &str) -> String {
+    value.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
 }
 
 pub(crate) fn http_url(raw: &str) -> Option<String> {
@@ -644,6 +648,73 @@ mod tests {
         );
         assert_eq!(sanitize_html("<a href=\"javascript:alert(1)\">x</a>"), "x");
         assert_eq!(sanitize_html("<a href=\"https://user:pw@evil.example/\">x</a>"), "x");
+    }
+
+    #[test]
+    fn a_link_keeps_its_address() {
+        let https = |rest: &str| format!("<a href=\"https://x.example/{rest}\">x</a>");
+        for kept in ["?a=1&amp;b=2&amp;c=3", "?a=1&amp;amp;b=2", "?a=1&amp;lt;b", "?a=1&amp;quot;b", "?a=1&amp;#106;b", "?a=1&amp;copy=2"] {
+            assert_eq!(sanitize_html(&https(kept)), https(kept));
+        }
+        assert_eq!(sanitize_html(&https("?a=&quot;&lt;b&gt;")), https("?a=%22%3Cb%3E"));
+        let start = "https://x.example/?".len();
+        let full = format!("?{}", "&amp;".repeat(500 - start));
+        assert_eq!(sanitize_html(&https(&full)), https(&full));
+        assert_eq!(sanitize_html(&https(&format!("{full}&amp;"))), "x");
+    }
+
+    #[test]
+    fn a_hostile_address_is_refused_after_decoding() {
+        let schemes = ["javascript:", "JavaScript:", "data:text/html,", "vbscript:", "blob:https://x.example/", "file:///", "//x.example/", "/", "?", "\\\\x.example/", ""];
+        let written = |scheme: &str| {
+            [
+                scheme.to_owned(),
+                scheme.replace(':', "&#58;"),
+                scheme.replace(':', "&colon;"),
+                scheme.replace(':', "&amp;colon;"),
+                scheme.replacen('a', "&#97;", 1),
+                scheme.replacen('a', "&#x61;", 1),
+                scheme.replacen('a', "&amp;#97;", 1),
+                scheme.replacen('a', "&amp;amp;#97;", 1),
+                scheme.replacen('a', "a\t", 1),
+                scheme.replacen('a', "a\n", 1),
+                scheme.replacen('a', "a&#9;", 1),
+                scheme.replacen('a', "a&Tab;", 1),
+                scheme.replacen('a', "a\u{200b}", 1),
+                scheme.replacen(':', "&amp;:", 1),
+                scheme.replacen(':', "&quot;:", 1),
+                scheme.replacen(':', "&lt;:", 1),
+                format!("&quot;{scheme}"),
+                format!("&amp;{scheme}"),
+                format!("\u{1}{scheme}"),
+            ]
+        };
+        for scheme in schemes {
+            for scheme in written(scheme) {
+                let html = format!("<a href=\"{scheme}alert(1)&amp;b=2\">x</a>");
+                assert_eq!(sanitize_html(&html), "x", "{html}");
+            }
+        }
+        for address in [
+            "https://ann@x.example/?a&amp;b",
+            "https://ann:pw@x.example/?a&amp;b",
+            "https://x.example&amp;@y.example/",
+            "https://x.example&amp;amp;@y.example/",
+            "https://x.example&lt;.y.example/",
+            "https://x y.example/?a&amp;b",
+            "h&#116;tps://x.example/",
+            "h&amp;#116;tps://x.example/",
+            "h&#9;ttps://x.example/",
+            "https&#58;//x.example/",
+            "https&amp;://x.example/",
+        ] {
+            assert_eq!(sanitize_html(&format!("<a href=\"{address}\">x</a>")), "x", "{address}");
+        }
+        assert_eq!(sanitize_html("<a href=\"https://x&quot;y.example/\">x</a>"), "<a href=\"https://x&quot;y.example/\">x</a>");
+        assert_eq!(
+            sanitize_html("<a href=\"https://x.example/?a&quot; onclick=&quot;alert(1)&amp;b c\">x</a>"),
+            "<a href=\"https://x.example/?a%22%20onclick=%22alert(1)&amp;b%20c\">x</a>"
+        );
     }
 
     #[test]

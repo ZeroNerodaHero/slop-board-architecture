@@ -355,7 +355,11 @@ impl<'a> Scan<'a> {
                 let mut out = String::from("<a href=\"");
                 push_href(&mut out, &href);
                 out.push_str("\">");
-                out.push_str(if label.is_empty() { &href } else { &label });
+                if label.is_empty() {
+                    push_href(&mut out, &href);
+                } else {
+                    out.push_str(&label);
+                }
                 out.push_str("</a>");
                 Some((out, end + 1))
             }
