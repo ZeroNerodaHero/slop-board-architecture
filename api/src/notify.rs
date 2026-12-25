@@ -800,8 +800,10 @@ async fn mention_notes(db: &PgPool, redis: &Redis, (server, channel): (&str, &st
 fn seen_channel_sql(user: &str, admin: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM channels c WHERE c.server = split_part(n.channel, '/', 1) AND c.name = split_part(n.channel, '/', 2)
-           AND (NOT EXISTS (SELECT 1 FROM channel_roles k WHERE k.server = c.server AND k.channel = c.name) OR {}))",
-        crate::groups::sees_sql(user, admin)
+           AND (NOT EXISTS (SELECT 1 FROM channel_roles k WHERE k.server = c.server AND k.channel = c.name) OR {})
+           AND {})",
+        crate::groups::sees_sql(user, admin),
+        crate::groups::shield_sql(user, admin)
     )
 }
 
@@ -950,7 +952,17 @@ pub(crate) async fn requests_shown(db: &PgPool, me: Uuid) -> Vec<(String, String
 
 #[cfg(test)]
 pub(crate) async fn ids_shown(db: &PgPool, me: Uuid) -> Vec<i64> {
-    item_rows(db, me, false).await.unwrap().into_iter().map(|r| r.0).collect()
+    item_ids(db, me, false).await
+}
+
+#[cfg(test)]
+pub(crate) async fn item_ids(db: &PgPool, me: Uuid, admin: bool) -> Vec<i64> {
+    item_rows(db, me, admin).await.unwrap().into_iter().map(|r| r.0).collect()
+}
+
+#[cfg(test)]
+pub(crate) async fn reads_all(s: &AppState, me: &Account, newest: i64) {
+    read(State(s.clone()), Me(Some(me.clone())), Ok(Json(IdBody { id: newest }))).await.ok().unwrap();
 }
 
 fn item((id, kind, name, verified, avatar, at, read, text, actor, channel, sealed): ItemRow, badges: &HashMap<String, crate::groups::Badge>) -> Value {
@@ -980,17 +992,20 @@ struct IdBody {
     id: i64,
 }
 
-pub(crate) async fn inbox_read(db: &PgPool, reader: Uuid, newest: i64) -> Result<bool, sqlx::Error> {
-    let done = sqlx::query(&format!(
+pub(crate) async fn inbox_read(db: &PgPool, reader: Uuid, admin: bool, newest: i64) -> Result<bool, sqlx::Error> {
+    let sql = format!(
         "UPDATE notifications SET read_at = now() WHERE id IN (
-            SELECT n.id FROM notifications n WHERE n.user_id = $1 AND n.id <= $2 AND n.read_at IS NULL AND NOT {}
+            SELECT n.id FROM notifications n WHERE n.user_id = $1 AND n.id <= $2 AND n.read_at IS NULL AND NOT {} AND (n.channel IS NULL OR {})
             ORDER BY n.id FOR NO KEY UPDATE OF n
          )",
-        ask_over_sql("$3")
-    ))
+        ask_over_sql("$3"),
+        seen_channel_sql("$1", "$4")
+    );
+    let done = sqlx::query(&sql)
         .bind(reader)
         .bind(newest)
         .bind(crate::boards::ASK_DAYS as i32)
+        .bind(admin)
         .execute(db)
         .await?;
     Ok(done.rows_affected() > 0)
@@ -999,7 +1014,7 @@ pub(crate) async fn inbox_read(db: &PgPool, reader: Uuid, newest: i64) -> Result
 async fn read(State(s): State<AppState>, Me(me): Me, body: Result<Json<IdBody>, JsonRejection>) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
-    if inbox_read(&s.db, me.id, body.id).await? {
+    if inbox_read(&s.db, me.id, s.admins.iter().any(|a| a.id == me.id), body.id).await? {
         presence::publish_notify_read(&mut s.redis.clone(), &me.name, body.id).await;
     }
     Ok(StatusCode::NO_CONTENT)

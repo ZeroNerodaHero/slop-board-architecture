@@ -549,12 +549,12 @@ mod tests {
 
         undo(&fan, &star).await.unwrap();
         assert_eq!((bell().await, heard().await), (vec![], told("notify_removed", id)), "the row goes with the request");
-        assert!(!notify::inbox_read(&s.db, star.id, i64::MAX).await.unwrap(), "a row nobody can see is not read");
+        assert!(!notify::inbox_read(&s.db, star.id, false, i64::MAX).await.unwrap(), "a row nobody can see is not read");
 
         press(&fan, &star).await.unwrap();
         assert_eq!((bell().await, heard().await), (vec![(id, false)], told("notify_back", id)), "asked again: the same row, still new, without a ring");
         assert_eq!(ears.heard("notify_back").await, [vec![json!({ "type": "notify_back", "name": star.name, "id": id })], vec![]], "only the one who was asked hears it");
-        assert!(notify::inbox_read(&s.db, star.id, i64::MAX).await.unwrap());
+        assert!(notify::inbox_read(&s.db, star.id, false, i64::MAX).await.unwrap());
 
         for round in 0..5 {
             undo(&fan, &star).await.unwrap();

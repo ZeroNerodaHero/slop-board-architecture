@@ -2373,6 +2373,75 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn the_inbox_lists_a_groups_rows_for_who_the_chat_answers() {
+        let mut wrong: Vec<String> = Vec::new();
+        for public in [false, true] {
+            let it = Inbox::new(if public { "irp" } else { "irq" }).await;
+            sqlx::query("UPDATE groups SET public = $2 WHERE name = $1").bind(&it.group).bind(public).execute(&it.s.db).await.unwrap();
+            let role: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'crew', '#ffffff') RETURNING id").bind(&it.group).fetch_one(&it.s.db).await.unwrap();
+            for who in [&it.friend, &it.gone] {
+                sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2)").bind(it.owner.id).bind(who.id).execute(&it.s.db).await.unwrap();
+                sqlx::query("INSERT INTO notifications (user_id, kind, actor_id) VALUES ($1, 'follow', $2)").bind(who.id).bind(it.owner.id).execute(&it.s.db).await.unwrap();
+            }
+            it.says("general", "hello").await;
+            it.says("memes", "hello").await;
+            for who in [&it.friend, &it.gone] {
+                it.names("general", who).await;
+            }
+            let rows = async |who: &Account, only: &str| -> Vec<i64> {
+                sqlx::query_scalar(&format!("SELECT id FROM notifications WHERE user_id = $1 AND {only} ORDER BY id DESC")).bind(who.id).fetch_all(&it.s.db).await.unwrap()
+            };
+            let check = async |step: &str, who: &Account, rooms: &[&str]| {
+                let mut seen = Vec::new();
+                for channel in ["general", "memes"] {
+                    if may_see_text(&it.s.db, &it.group, channel, Some(who.id), false).await.unwrap() {
+                        seen.push(channel);
+                    }
+                }
+                let kept: Vec<String> = seen.iter().map(|channel| format!("'{}/{channel}'", it.group)).collect();
+                let want = rows(who, &format!("(channel IS NULL OR channel IN ({}))", if kept.is_empty() { "''".to_owned() } else { kept.join(", ") })).await;
+                let got = notify::ids_shown(&it.s.db, who.id).await;
+                (seen != rooms || got != want).then(|| format!("public {public}, {step}: the chat answers {seen:?}, listed {got:?}, not {want:?}"))
+            };
+            let both: &[&str] = &["general", "memes"];
+            let outside: &[&str] = if public { both } else { &[] };
+            wrong.extend(check("a member", &it.friend, both).await);
+
+            sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'memes', $2)").bind(&it.group).bind(role).execute(&it.s.db).await.unwrap();
+            wrong.extend(check("a channel kept to a role", &it.friend, &["general"]).await);
+            sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2)").bind(role).bind(it.friend.id).execute(&it.s.db).await.unwrap();
+            wrong.extend(check("with that role", &it.friend, both).await);
+            sqlx::query("DELETE FROM roles WHERE id = $1").bind(role).execute(&it.s.db).await.unwrap();
+
+            leave(State(it.s.clone()), Path(it.group.clone()), Me(Some(it.friend.clone()))).await.ok().unwrap();
+            wrong.extend(check("after leaving", &it.friend, outside).await);
+            assert!(crate::group_mod::put_ban(&it.s.db, &it.s.redis, &it.group, (it.gone.id, &it.gone.name), None, "").await.unwrap());
+            wrong.extend(check("after a ban", &it.gone, outside).await);
+            let all = rows(&it.friend, "true").await;
+            if notify::item_ids(&it.s.db, it.friend.id, true).await != all {
+                wrong.push(format!("public {public}: a site admin misses some"));
+            }
+
+            notify::reads_all(&it.s, &it.friend, all[0]).await;
+            let unread = rows(&it.friend, "read_at IS NULL").await;
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&it.friend.name).bind(&it.group).bind(it.friend.id).execute(&it.s.db).await.unwrap();
+            wrong.extend(check("back again", &it.friend, both).await);
+            let hidden = if public { Vec::new() } else { rows(&it.friend, "channel IS NOT NULL").await };
+            if unread != hidden {
+                wrong.push(format!("public {public}: read all leaves {unread:?} unread, not {hidden:?}"));
+            }
+            notify::reads_all(&it.s, &it.friend, all[0]).await;
+            let unread = rows(&it.friend, "read_at IS NULL").await;
+            if !unread.is_empty() {
+                wrong.push(format!("public {public}: read all by a member leaves {unread:?}"));
+            }
+            it.end().await;
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn a_deleted_channel_leaves_no_inbox_row_and_a_new_one_starts_clean() {
         let it = Inbox::new("inb").await;
         it.says("memes", "first").await;
@@ -2462,7 +2531,7 @@ mod tests {
                         let it = it.clone();
                         tokio::spawn(async move {
                             let room = notify::room_of(&it.group, "memes");
-                            if whole { notify::inbox_read(&it.s.db, it.friend.id, high).await } else { notify::channel_read(&it.s.db, it.friend.id, false, &room).await }.map(|_| ()).map_err(|e| e.to_string())
+                            if whole { notify::inbox_read(&it.s.db, it.friend.id, false, high).await } else { notify::channel_read(&it.s.db, it.friend.id, false, &room).await }.map(|_| ()).map_err(|e| e.to_string())
                         })
                     };
                     let goes = || {

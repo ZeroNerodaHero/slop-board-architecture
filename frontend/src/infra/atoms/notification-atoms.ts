@@ -9,7 +9,7 @@ import { dmSheetAtom, viewingDm } from '@/infra/atoms/dm-atoms';
 import { awaitsLostPress, catchUpFollowing } from '@/infra/atoms/follow-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { linkTookOver, onEvents } from '@/infra/events';
-import type { NotificationKind } from '@/infra/frames';
+import type { GroupChange, NotificationKind } from '@/infra/frames';
 import { lookAgain } from '@/infra/lines-covered';
 import { lastLogin } from '@/infra/login-mark';
 import { PAGE } from '@/infra/page-account';
@@ -350,6 +350,33 @@ function channelRenamed(from: string, to: string) {
   readViewed();
 }
 
+function changesWhatIsSeen(event: GroupChange & { group: string }): boolean {
+  switch (event.what) {
+    case 'joined':
+    case 'left':
+    case 'banned':
+    case 'held':
+    case 'unheld':
+    case 'owner':
+      return event.who === store.get(meAtom);
+    case 'role':
+      if (event.channels_changed === false) return false;
+      break;
+    case 'access':
+    case 'unrole':
+      break;
+    default:
+      return false;
+  }
+  return !!asking || !!store.get(notificationsAtom)?.some((n) => inRoom(n) && n.channel?.startsWith(`${event.group}/`));
+}
+
+function groupChanged(event: GroupChange & { group: string }) {
+  if (!store.get(meAtom) || !changesWhatIsSeen(event)) return;
+  if (asking) asking.crossed = true;
+  else void loadNotifications();
+}
+
 store.sub(chatChannelAtom, readViewed);
 store.sub(chatShownAtom, readViewed);
 store.sub(dmSheetAtom, readViewed);
@@ -561,6 +588,7 @@ onEvents((event) => {
   else if (event.type === 'chat_read') chatReadElsewhere(event);
   else if (event.type === 'group') {
     if (event.what === 'channel_renamed') channelRenamed(`${event.group}/${event.channel}`, `${event.group}/${event.name}`);
+    else groupChanged(event);
   } else if (event.type === 'link') {
     if (event.phase !== 'open') return;
     if (linkWasOpen) receivedAsksChangedSoon();
