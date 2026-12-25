@@ -1,14 +1,14 @@
 import { RiAddLine, RiArrowRightLine, RiGroupLine, RiHashtag, RiSortAsc, RiSortDesc, RiStarFill, RiVolumeUpLine, type RemixiconComponentType } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
 import { useAtomValue, useSetAtom } from 'jotai';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { createAs, privateOwned, shownSections } from '@/app/explore/empty-states';
 import { EmptyBand } from '@/app/explore/EmptyBand';
 import { featuredGroup, GROUP_SORTS, type GroupSort, sortGroups } from '@/app/home/arrange';
 import { api, groupBanner, groupMatches, groupWords, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
-import { meAtom, openAuthDialog, viewerSure } from '@/infra/atoms/auth-atoms';
+import { meAtom, onAccountLeft, openAuthDialog, viewerSure } from '@/infra/atoms/auth-atoms';
 import { joinErrorAtom, joinGroup, loadExplore } from '@/infra/atoms/groups-atoms';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
@@ -60,6 +60,12 @@ export function ExplorePage() {
     const t = window.setTimeout(() => setQ(text.trim().toLowerCase()), 200);
     return () => window.clearTimeout(t);
   }, [text]);
+
+  const clearSearch = useCallback(() => {
+    setText('');
+    setQ('');
+  }, []);
+  useLayoutEffect(() => onAccountLeft(clearSearch), [clearSearch]);
 
   const [searched, setSearched] = useState(q);
   if (searched !== q) {
@@ -125,10 +131,6 @@ export function ExplorePage() {
     void navigate('.', { replace: true, state: null });
   }, [turnedDown, location.key, navigate]);
   const ownPrivate = query.data ? privateOwned(query.data.yours) : null;
-  const clearSearch = () => {
-    setText('');
-    setQ('');
-  };
   const findOne = () => {
     if (listed.length > 0) document.getElementById('public')?.scrollIntoView({ block: 'start' });
     else document.getElementById('groups-search')?.focus();

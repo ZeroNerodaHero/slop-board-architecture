@@ -1,0 +1,301 @@
+const playwright = require('./browser');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 3);
+const NOW = Date.now();
+const WORD = 'zebra';
+const PHONE = { width: 390, height: 844 };
+const TABLET = { width: 900, height: 860 };
+const DESK = { width: 1280, height: 860 };
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (good, what) => {
+  if (!good) throw new Error(what);
+};
+
+const none = { items: [], more: false };
+const tech = { slug: 'tech', title: 'tech', hue: 120, slots: 100, threads: 12, posts: 12, images: 0, archived: 0, category: 'main' };
+const card = (i) => ({ slug: `t${i}`, board: 'tech', subject: i % 3 ? `thread ${i}` : `${WORD} ${i}`, opNum: i + 1, opName: null, createdAt: NOW - i * 60000, bumpedAt: NOW - i * 60000, lastPostAt: NOW - i * 60000, replies: 4, images: 0, views: 9, sticky: false, sunk: false, excerpt: 'a few words', opText: 'a few words', thumb: null, last: [] });
+const cards = Array.from({ length: 12 }, (_, i) => card(i));
+const post = (i) => ({ id: i + 1, text: `post ${i}`, at: NOW - 9e6 + i * 60000, op: i === 0, images: [], audio: null, file: null, reply: null });
+const perms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
+const groupOf = (name) => ({ name, slug: name, title: name, tag: 100, badge: 'club', color: '#4f8bff', text_color: null, about: 'words', icon: null, banner: null, public: true, members: 3, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [], channels: [{ name: 'general', about: 'talk', home: true, can_delete: false, can_edit: true }] });
+const groups = ['club', 'zebras'].map(groupOf);
+const members = ['ann', 'fo3', 'pal1'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1700000000, roles: [], timeout: null }));
+const room = { ...groups[0], owner: true, owner_role: 'owner', perms, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+const line = (i) => ({ id: `m${10 + i}`, from: ['fo3', 'pal1'][i % 2], text: `words number ${i}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: NOW + i * 1000, images: [], channel: 'general', reactions: [] });
+const dm = { id: 1, from: 'fo3', to: 'ann', text: 'hello', at: NOW, images: [] };
+const person = (name) => ({ name, bio: 'a few words', verified: true, oauth_verified: false, avatar: null, presence: 'online', following: true, followers: 3, joined_at: '2026-12-02T00:00:00Z', badge: null, socials: { layout: 'row', size: 'medium', links: [] } });
+
+function answer(p, me) {
+  if (p === '/api/me') return me ? { id: `id-${me}`, name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true } : undefined;
+  if (p === '/api/boards') return { boards: [tech], totals: { threads: 12, posts: 12, images: 0, archived: 0 }, at: NOW };
+  if (p === '/api/boards/tech/threads') return { board: tech, threads: cards, next: null };
+  if (/^\/api\/boards\/tech\/threads\/t[13]$/.test(p)) return { board: tech, thread: { subject: 'thread 1', archived: false, closed: false, replies: 4, views: 9, posts: Array.from({ length: 5 }, (_, i) => post(i)), hasMoreAfter: false } };
+  if (p === '/api/board-threads') return { boards: [{ slug: 'tech', threads: cards, next: null }] };
+  if (p === '/api/search/all') return { boards: none, threads: none, replies: none, groups: none, people: none };
+  if (p === '/api/groups/trending') return { updated_at: NOW / 1000, groups };
+  if (p === '/api/explore') return { yours: groups, discover: [], groups_per_owner: 2 };
+  if (p === '/api/groups/club') return room;
+  if (p === '/api/groups/club/messages') return { general: Array.from({ length: 12 }, (_, i) => line(i)) };
+  if (p === '/api/groups/club/members') return { members, next: null };
+  if (p === '/api/groups/club/timeouts') return { timeouts: [], next: null };
+  if (p === '/api/groups/club/emotes') return { emotes: [], max: 50, manage: true };
+  if (p.endsWith('/pins')) return { pins: [] };
+  if (p.endsWith('/before')) return { lines: [], next: null };
+  if (p === '/api/groups') return groups;
+  if (p === '/api/news' || p === '/api/feed') return { posts: [] };
+  if (p === '/api/notifications') return { settings: {}, items: [] };
+  if (p === '/api/me/board-filters') return { words: [] };
+  if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
+  if (p === '/api/oauth/providers') return { providers: [] };
+  if (p === '/api/following') return me ? [{ ...person('fo3'), followed_at: '2026-12-02T00:00:00Z', mutual: true }] : [];
+  if (p === '/api/search') return [person('quinn')];
+  if (p === '/api/dms') return me ? [{ id: 'd1', name: 'fo3', verified: true, avatar: null, bio: '', presence: 'online', last: dm, unread: 0 }] : [];
+  if (p === '/api/dm/fo3') return { name: 'fo3', friends: true, lines: [dm] };
+  if (/^\/api\/users\/\w+$/.test(p)) return person(p.split('/').pop());
+  return undefined;
+}
+
+async function open(browser, size, me, path) {
+  const context = await browser.newContext({ viewport: size, hasTouch: size === PHONE, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  await context.routeWebSocket(/.*/, () => {});
+  const host = new URL(BASE).host;
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const server = { me, down: false, told: 0, held: null };
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const p = new URL(route.request().url()).pathname;
+    if (p === '/api/me') server.told += 1;
+    if (p === '/api/me' && server.down) return route.abort('internetdisconnected').catch(() => undefined);
+    if (p === '/api/search') await server.held;
+    if (p === '/api/login') server.me = route.request().postDataJSON().name;
+    const body = p === '/api/login' ? { name: server.me } : answer(p, server.me);
+    const status = p === '/api/me' && !server.me ? 401 : body === undefined ? 404 : 200;
+    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
+  });
+  await context.route(`${BASE}/other-tab`, (route) => route.fulfill({ contentType: 'text/html', body: '<title>other</title>' }));
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  page.server = server;
+  await page.goto(BASE + path);
+  await page.locator(size === PHONE ? '#user-drawer-open' : '#user-panel').waitFor({ state: 'attached' });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await wait(400);
+  return page;
+}
+
+async function elsewhere(page, name) {
+  const { server } = page;
+  const told = server.told;
+  const other = await page.context().newPage();
+  await other.goto(`${BASE}/other-tab`);
+  server.me = name;
+  await other.evaluate((left) => {
+    const [came, gone] = (localStorage.getItem('login-mark') ?? '0 0').split(' ');
+    const now = `${Date.now()}.other`;
+    localStorage.setItem('login-mark', left ? `${came} ${now}` : `${now} ${gone}`);
+  }, name === null);
+  await other.close();
+  for (const end = Date.now() + 8000; Date.now() < end && server.told === told; ) await wait(40);
+  expect(server.told > told, 'the page never asked who is logged in');
+  await wait(700);
+}
+
+const click = (page, sel) =>
+  page.waitForFunction((sel) => {
+    const found = [...document.querySelectorAll(sel)].find((el) => el.getBoundingClientRect().width > 0);
+    found?.click();
+    return found !== undefined;
+  }, sel);
+const shown = (page, sel) => page.evaluate((sel) => [...document.querySelectorAll(sel)].some((el) => el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility !== 'hidden'), sel);
+const typed = (page) => page.evaluate((word) => [...document.querySelectorAll('input, textarea, [contenteditable=true]')].filter((el) => (el.value ?? el.textContent).includes(word)).map((el) => el.id), WORD);
+const presses = (...steps) => async (page) => {
+  for (const step of steps) {
+    await click(page, step);
+    await wait(350);
+  }
+};
+const MANAGE = '#group-manage-open, #group-manage-button, [aria-label="manage group"]';
+const panel = async (page) => {
+  await page.mouse.move(700, 400);
+  await page.mouse.move(20, 300, { steps: 4 });
+  await page.waitForFunction(() => document.querySelector('#friends-search')?.getBoundingClientRect().width > 0);
+  await wait(400);
+};
+const chat = (...steps) => (page) => panel(page).then(() => presses(CHAT, ...steps)(page));
+const CHAT = '[aria-label="chat with fo3"]';
+
+const FAULTY = {
+  'a board': { size: DESK, path: '/board/tech', field: '#board-search' },
+  'the thread list beside a thread': { size: DESK, path: '/board/tech/t1', field: '#board-search-side-bar', reach: presses('#board-side [aria-label="search"], nav [aria-label="search"]') },
+  'the groups page': { size: DESK, path: '/groups', field: '#groups-search' },
+  'a board on a phone': { size: PHONE, path: '/board/tech', field: '#phone-board-search', reach: presses('#board-search-open') },
+  'the thread list on a tablet': { size: TABLET, path: '/board/tech/t1', field: '#thread-list-sheet-search', reach: presses('#thread-list-open') },
+  'the groups of the phone home': { size: PHONE, path: '/?view=groups', field: '#home-groups-search' },
+  'the groups page on a phone': { size: PHONE, path: '/groups', field: '#groups-search' }
+};
+const FINE = {
+  'a group chat': { size: DESK, path: '/groups/club', field: '#group-search' },
+  'the emotes of a group chat': { size: DESK, path: '/groups/club', field: '#chat-picture-emotes-search', reach: presses('#chat-picture', '#chat-picture-emotes') },
+  'a private chat': { size: DESK, path: '/news', field: '#friend-chat-search', reach: chat('#friend-chat-search-open') },
+  'the emotes of a private chat': { size: DESK, path: '/news', field: '#friend-chat-picture-emotes-search', reach: chat('#friend-chat-picture', '#friend-chat-picture-emotes') },
+  'the members of a group': { size: DESK, path: '/groups/club', field: '#manage-members-search', reach: presses(MANAGE, '#manage-tab-members') },
+  'the timeouts of a group': { size: DESK, path: '/groups/club', field: '#timeouts-search', reach: presses(MANAGE, '#manage-tab-timeouts') },
+  'the side panel': { size: DESK, path: '/news', field: '#friends-search', reach: panel },
+  'the account page on a phone': { size: PHONE, path: '/news', field: '#friends-search', reach: presses('#user-drawer-open') }
+};
+const answered = async (server) => {
+  const { told } = server;
+  server.down = false;
+  for (const end = Date.now() + 8000; Date.now() < end && server.told === told; ) await wait(40);
+  expect(server.told > told, 'the page never asked again');
+  await wait(1200);
+};
+const logIn = async (page, name) => {
+  if (page.viewportSize().width === PHONE.width) await click(page, '#user-drawer-open');
+  await page.locator('#login-link, #account-login').first().waitFor({ state: 'attached' });
+  await page.evaluate(() => document.querySelector('#login-link, #account-login').click());
+  await page.locator('#auth-name').fill(name);
+  await page.locator('#auth-password').fill('correct horse battery 9!');
+  await click(page, '#auth-submit');
+  await page.locator('#auth-dialog').waitFor({ state: 'detached' });
+  await wait(700);
+};
+const type = async (page, box) => {
+  if (!(await shown(page, box.field))) await box.reach(page);
+  await page.locator(box.field).last().fill(WORD);
+  await wait(400);
+  expect((await typed(page)).length > 0, 'the word was not typed');
+};
+const starts = async (page, box, who) => {
+  const left = await typed(page);
+  expect(left.length === 0, `${who}: the word is still in ${left}`);
+  if (await shown(page, box.field)) return;
+  if (!box.reach || !page.server.me) return;
+  await box.reach(page);
+  expect((await typed(page)).length === 0, `${who}: the word is back when the search opens again`);
+};
+const cardsOf = (page) => page.evaluate(() => new Set([...document.querySelectorAll('a[href^="/board/tech/t"]')].filter((el) => el.getBoundingClientRect().width > 0).map((el) => el.getAttribute('href'))).size);
+const hits = (page) => page.evaluate(() => document.querySelectorAll('#people li').length);
+
+const TESTS = {};
+for (const [name, box] of Object.entries({ ...FAULTY, ...FINE }))
+  TESTS[`${name}: empty for another account and after a log out`] = async (start) => {
+    const page = await start('ann', box);
+    await type(page, box);
+    await elsewhere(page, 'bob');
+    await starts(page, box, 'another account');
+    await type(page, box);
+    await elsewhere(page, null);
+    await starts(page, box, 'a log out');
+  };
+for (const [name, box] of Object.entries(FAULTY))
+  TESTS[`${name}: a visitor who logs in keeps the word`] = async (start) => {
+    const page = await start(null, box);
+    await type(page, box);
+    await logIn(page, 'ann');
+    expect((await typed(page)).length > 0, 'the word is gone');
+  };
+for (const [name, box] of Object.entries(FAULTY))
+  TESTS[`${name}: the word waits for a late answer and leaves with the account`] = async (start) => {
+    const page = await start('ann', box);
+    await type(page, box);
+    const { server } = page;
+    server.down = true;
+    await elsewhere(page, 'ann');
+    expect((await typed(page)).length > 0, 'the word is gone without an answer');
+    await answered(server);
+    expect((await typed(page)).length > 0, 'the word is gone for the same account');
+    server.down = true;
+    await elsewhere(page, 'bob');
+    await answered(server);
+    await starts(page, box, 'another account after a failed ask');
+  };
+TESTS['a board lists all its threads again for another account'] = async (start) => {
+  const page = await start('ann', FAULTY['a board']);
+  expect((await cardsOf(page)) === 12, `${await cardsOf(page)} threads at first`);
+  await type(page, FAULTY['a board']);
+  expect((await cardsOf(page)) === 4, `${await cardsOf(page)} threads for the word`);
+  await elsewhere(page, 'bob');
+  expect((await cardsOf(page)) === 12, `${await cardsOf(page)} threads for another account`);
+};
+TESTS['a board left for a thread: the word comes back for the same account only'] = async (start) => {
+  const box = FAULTY['a board on a phone'];
+  for (const name of ['ann', 'bob']) {
+    const page = await start('ann', box);
+    await type(page, box);
+    await click(page, 'a[href="/board/tech/t3"]');
+    await page.waitForURL(/\/board\/tech\/t3$/);
+    await page.locator('#thread-title').waitFor({ state: 'attached' });
+    await wait(400);
+    await elsewhere(page, name);
+    expect(page.url().endsWith('/t3'), 'the thread did not stay');
+    await page.goBack();
+    await page.waitForURL(/\/board\/tech$/);
+    await wait(700);
+    if (name === 'ann') expect((await typed(page)).length > 0 && (await cardsOf(page)) === 4, 'the word is gone for the same account');
+    else {
+      await starts(page, box, 'another account');
+      expect((await cardsOf(page)) === 12, `${await cardsOf(page)} threads for another account`);
+    }
+  }
+};
+TESTS['the groups page: an answer still on its way is not shown to another account'] = async (start) => {
+  const page = await start('ann', FAULTY['the groups page']);
+  let answerNow;
+  page.server.held = new Promise((done) => (answerNow = done));
+  const asked = page.waitForRequest(/\/api\/search\?/);
+  await type(page, FAULTY['the groups page']);
+  await asked;
+  await elsewhere(page, 'bob');
+  answerNow();
+  await wait(500);
+  expect((await hits(page)) === 0, 'the people of the old search are listed');
+  await starts(page, FAULTY['the groups page'], 'another account');
+};
+TESTS['the groups page: the people it found leave with the word'] = async (start) => {
+  const page = await start('ann', FAULTY['the groups page']);
+  await type(page, FAULTY['the groups page']);
+  await page.locator('#people li').first().waitFor();
+  await elsewhere(page, null);
+  expect((await hits(page)) === 0, 'the people of the old search are listed');
+};
+
+(async () => {
+  let failed = 0;
+  await Promise.all(
+    ENGINES.map(async (engine) => {
+      const browser = await playwright[engine].launch();
+      const jobs = Object.entries(TESTS).filter(([name]) => ONLY.test(name));
+      await Promise.all(
+        Array.from({ length: LANES }, async () => {
+          for (let job = jobs.shift(); job; job = jobs.shift()) {
+            const [name, run] = job;
+            const pages = [];
+            try {
+              await run(async (me, box) => {
+                const page = await open(browser, box.size, me, box.path);
+                pages.push(page);
+                return page;
+              });
+              console.log(`PASS  ${engine}: ${name}`);
+            } catch (e) {
+              failed += 1;
+              console.log(`FAIL  ${engine}: ${name}  ${e.message.split('\n')[0]}`);
+            }
+            await Promise.all(pages.map((page) => page.context().close()));
+          }
+        })
+      );
+      await browser.close();
+    })
+  );
+  console.log(failed ? `${failed} FAILED` : 'ALL PASS');
+  process.exit(failed ? 1 : 0);
+})();
+
+
