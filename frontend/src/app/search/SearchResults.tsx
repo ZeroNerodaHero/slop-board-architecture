@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 
 import { Ago } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
-import { plainPost } from '@/app/board/post-format'
+import { plainPost, plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { allows, type BoardFilters } from '@/contracts/board-filters'
 import { groupWords } from '@/infra/api'
@@ -86,7 +86,7 @@ function Post({ post, words, line, to }: { post: FoundThread; words: string; lin
 const flat = (line: string) => plainPost(line).replace(/\s+/g, ' ').trim()
 
 function allowed<T extends FoundThread>(kind: FoundKind<T>, filters: BoardFilters): FoundKind<T> {
-  return { ...kind, items: kind.items.filter((post) => allows(filters, `${post.subject} ${post.line ?? ''}`)) }
+  return { ...kind, items: kind.items.filter((post) => allows(filters, `${post.subject} ${post.line ?? ''} ${plainSnippet(post.excerpt ?? '', 140)}`)) }
 }
 
 export function SearchResults({ found }: { found: SiteAnswer }) {

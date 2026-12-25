@@ -268,6 +268,15 @@ const TESTS = {
     await visit(page);
     await start(page, 'apple');
     await until(page, (now) => now.kinds === 'threads1', 'the hidden word');
+  },
+  'a hidden word in the first text keeps a thread out, found by its title or its text': async (open) => {
+    const texts = { t1: 'a **rotten** core', t2: null, t3: 'rotten words, long before the line', t4: 'a good core' };
+    const threads = [1, 2, 3, 4].map((i) => ({ ...thread(i), excerpt: texts[`t${i}`] }));
+    const page = await open('ann', { found: () => ({ ...none, threads: kind(threads) }) });
+    await visit(page);
+    await start(page, 'apple');
+    const { rows } = await until(page, (now) => now.kinds === 'threads2', 'the hidden word');
+    expect(rows.join(' ') === `/board/tech/t2 /board/tech/t4`, `the rows are ${rows}`);
   }
 };
 

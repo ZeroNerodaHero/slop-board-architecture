@@ -150,9 +150,10 @@ struct ThreadHit {
     archived: bool,
     at: DateTime<Utc>,
     body: String,
+    excerpt: Option<String>,
 }
 
-const THREAD_COLS: &str = "b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, t.created_at AS at, p.body";
+const THREAD_COLS: &str = "b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, t.created_at AS at, p.body, CASE WHEN t.archived_at IS NULL THEN t.op_excerpt END AS excerpt";
 
 async fn threads(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Error> {
     let titled = asked.held_in("t.subject", 3);
@@ -180,6 +181,7 @@ async fn threads(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Er
         json!({
             "board": row.board, "hue": row.hue, "slug": row.slug, "subject": row.subject, "archived": row.archived,
             "at": row.at.timestamp_millis(), "line": if titled { None } else { Some(asked.line(&row.body)) },
+            "excerpt": row.excerpt,
         })
     }))
 }
@@ -381,13 +383,14 @@ mod tests {
         async fn thread(&self, board: Uuid, subject: &str, body: &str, archived: bool) -> (Uuid, String) {
             let slug = crate::boards::fresh_id().simple().to_string();
             let id: Uuid = sqlx::query_scalar(
-                "INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, archived_at, archive_reason)
-                 VALUES ($1, $2, $3, '\\x01', 300, true, CASE WHEN $4 THEN now() END, CASE WHEN $4 THEN 'end' END) RETURNING id",
+                "INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, archived_at, archive_reason, op_excerpt)
+                 VALUES ($1, $2, $3, '\\x01', 300, true, CASE WHEN $4 THEN now() END, CASE WHEN $4 THEN 'end' END, $5) RETURNING id",
             )
             .bind(board)
             .bind(&slug)
             .bind(subject)
             .bind(archived)
+            .bind(body.chars().take(140).collect::<String>())
             .fetch_one(&self.db)
             .await
             .unwrap();
@@ -505,6 +508,23 @@ mod tests {
         assert_eq!(all(&signed_out, "people", "name"), [format!("{mark}ann"), format!("{mark}ben")]);
         assert!(!signed_out.to_string().contains("secretanon"));
         assert_eq!(lines, nothing(), "no chat line and no private message");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_thread_comes_with_the_words_its_board_checks() {
+        let at = Place::new().await;
+        let mark = at.mark.clone();
+        let far = format!("rotten {}{mark}", "some words ".repeat(40));
+        at.thread(at.shelf, "found by its text", &far, false).await;
+        at.thread(at.shelf, &format!("{mark} in the archive"), "rotten too", true).await;
+        let (open, _) = at.thread(at.shelf, &format!("{mark} in the title"), "a rotten text", false).await;
+        at.post(open, &format!("a reply with {mark}"), None).await;
+        let found = at.find(&mark, None).await;
+        at.clear().await;
+        assert_eq!(all(&found, "threads", "excerpt"), ["a rotten text".to_owned(), "null".to_owned(), far.chars().take(140).collect()], "the board list checks the first words, the archive only the title");
+        assert!(!all(&found, "threads", "line")[2].contains("rotten"), "the line alone does not tell");
+        assert!(found["replies"]["items"][0].get("excerpt").is_none());
     }
 
     #[tokio::test]
