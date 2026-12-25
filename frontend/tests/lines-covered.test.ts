@@ -20,6 +20,22 @@ for (const [what, cover, lines, want] of [
   ['settings over a narrow chat', box(160, 60, 1120, 740), DESK, true]
 ] as const) test(`${what} ${want ? 'hides' : 'leaves'} the lines`, () => assert.equal(hides(cover, lines), want))
 
+const WIDE = box(384, 480, 723, 818)
+const NARROW = box(384, 280, 723, 618)
+const SETTINGS = box(240, 110, 1200, 790)
+const FRIENDS = box(272, 95.5, 752, 604.5)
+for (const [what, cover, lines, want] of [
+  ['settings at 1440x900, 28 px short of the last line', SETTINGS, WIDE, true],
+  ['the friends window at 1024x700, 13.5 px short of it', FRIENDS, NARROW, true],
+  ['a window a tenth short, half above and half below', box(300, 497, 800, 801), WIDE, true],
+  ['settings at 1920x1080, a third short', box(480, 200, 1440, 880), box(384, 660, 723, 998), false],
+  ['a window more than a tenth short, above and below together', box(300, 500, 800, 798), WIDE, false],
+  ['the friends window at 1440x900, a third free beside it', box(480, 195.5, 960, 704.5), WIDE, false]
+] as const) {
+  test(`${what}, ${want ? 'hides' : 'leaves'} the lines when it blocks the page`, () => assert.equal(hides(cover, lines, true), want))
+  test(`${what}, leaves the lines when the page can still be used`, () => assert.equal(hides(cover, lines), false))
+}
+
 interface Fake {
   at: ReturnType<typeof box>
   z?: string
@@ -78,6 +94,13 @@ test('a window over the one the lines are in covers them', () => {
   assert.equal(covered(lines, [element({ at: ALL, z: '52' })]), true)
   assert.equal(covered(lines, [element({ at: ALL, z: '51' })]), true)
   assert.equal(covered(lines, [element({ at: ALL, modal: true })]), true)
+})
+
+test('a strip of the lines past a window counts as covered only when the window blocks the page', () => {
+  const lines = element({ at: PHONE, z: '51' })
+  const short = { at: box(0, 0, 390, 700), z: '52' }
+  assert.equal(covered(lines, [element({ ...short, modal: true })]), true)
+  assert.equal(covered(lines, [element(short)]), false)
 })
 
 test('only the part of the lines inside the page counts', () => {
