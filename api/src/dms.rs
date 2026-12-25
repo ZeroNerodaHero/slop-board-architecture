@@ -443,6 +443,8 @@ struct TextBody {
     wrote_as: Option<String>,
     #[serde(default)]
     viewing: Option<bool>,
+    #[serde(default)]
+    seen: Option<i64>,
 }
 
 fn asked_mascot(body: &TextBody) -> Result<Option<Mascot>, &'static str> {
@@ -515,7 +517,7 @@ async fn mood_turn(redis: &crate::timings::Redis, name: &str) -> Result<(), ApiE
     Ok(())
 }
 
-async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot, viewing: Option<bool>, saved: &Saved) -> Result<(StatusCode, Json<Value>), ApiError> {
+async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot, view: (Option<bool>, Option<i64>), saved: &Saved) -> Result<(StatusCode, Json<Value>), ApiError> {
     let other = peer(&s.db, me, name).await?;
     if !follows::friends(&s.db, me.id, other.id).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, NOT_FRIENDS));
@@ -527,7 +529,7 @@ async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot, v
     let (id, at) = insert_mascot(&s.db, me.id, other.id, mascot).await?.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, MASCOT_FIRST))?;
     saved.keep(&json!(id)).await;
     let text = mascot.words();
-    let passed = read_viewed(&s.db, viewing, me.id, other.id, id).await;
+    let passed = read_viewed(&s.db, view, me.id, other.id, id).await;
     notify::messaged_line(s, &other, me, id, text).await;
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &me.name, &other.name, id, text, (&[], &Default::default()), (None, None), at, &me.id.to_string(), None, &[], None, Some(mascot.name())).await;
@@ -568,7 +570,7 @@ async fn post_dm(s: AppState, name: String, me: Option<Account>, body: Result<Js
         return send_sealed(&s, me, name, body, &saved).await;
     }
     if let Some(mascot) = asked_mascot(&body).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))? {
-        return send_mascot(&s, &me, name, mascot, body.viewing, &saved).await;
+        return send_mascot(&s, &me, name, mascot, (body.viewing, body.seen), &saved).await;
     }
     let text = clean_lines(&body.text);
     let images = picture_ids(body.image, body.images).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
@@ -629,7 +631,7 @@ async fn post_dm(s: AppState, name: String, me: Option<Account>, body: Result<Js
     let image = if images.is_empty() { None } else { Some(images.join(",")) };
     let (id, at) = insert(&s.db, me.id, other.id, &text, image.as_deref(), body.reply, (video.as_ref(), audio.as_ref()), &mentions).await?;
     saved.keep(&json!(id)).await;
-    let passed = read_viewed(&s.db, body.viewing, me.id, other.id, id).await;
+    let passed = read_viewed(&s.db, (body.viewing, body.seen), me.id, other.id, id).await;
     notify::messaged_line(&s, &other, &me, id, &text).await;
     let sizes = if images.is_empty() { Default::default() } else { crate::chat_images::sizes(&s.db, &images.iter().map(String::as_str).collect::<Vec<_>>()).await };
     let mut r = s.redis.clone();
@@ -969,11 +971,12 @@ async fn read_own(db: &PgPool, me: Uuid, peer: Uuid, id: i64) -> Option<i64> {
     }
 }
 
-async fn read_viewed(db: &PgPool, viewing: Option<bool>, me: Uuid, peer: Uuid, id: i64) -> Option<i64> {
-    if viewing == Some(false) {
+async fn read_viewed(db: &PgPool, (viewing, seen): (Option<bool>, Option<i64>), me: Uuid, peer: Uuid, id: i64) -> Option<i64> {
+    let upto = seen.unwrap_or(id).min(id);
+    if viewing == Some(false) || upto <= 0 {
         return None;
     }
-    read_own(db, me, peer, id).await
+    read_own(db, me, peer, upto).await
 }
 
 async fn tell_own_read(r: &mut crate::timings::Redis, me: &Account, other: &Account, passed: Option<i64>) {
@@ -997,11 +1000,8 @@ async fn mark_read(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<Opt
     .bind(id)
     .fetch_optional(db)
     .await?;
-    if passed.is_some() {
-        crate::db_pool::follow_up(|| notify::dm_read(db, reader, peer)).await?;
-        return Ok(passed);
-    }
-    Ok(notify::dm_seen(db, reader, peer).await?.then_some(false))
+    let cleared = crate::db_pool::follow_up(|| notify::dm_seen(db, reader, peer)).await?;
+    Ok(passed.or(cleared.then_some(false)))
 }
 
 async fn read_upto(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<Option<i64>, sqlx::Error> {
@@ -1118,6 +1118,8 @@ pub(crate) struct ShieldBody {
     sealed: Value,
     #[serde(default)]
     viewing: Option<bool>,
+    #[serde(default)]
+    seen: Option<i64>,
 }
 
 pub(crate) const DMSHIELD_PER_HOUR: i64 = 30;
@@ -1166,7 +1168,7 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody, sa
     let other = friend_of(s, &me, name).await?;
     crate::auth::limit(s, &format!("rl:dm:name:{}", me.name), RATE_WINDOW_SECS, RATE_PER_MINUTE, "slow down").await?;
     let blobs = crate::shield_media::blob_ids(body.blobs.as_deref().unwrap_or_default())?;
-    let viewing = body.viewing;
+    let view = (body.viewing, body.seen);
     let env = body.sealed.ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad envelope"))?;
     let (Some(mine), Some(theirs)) = (shield::current_key(&s.db, me.id).await?, shield::current_key(&s.db, other.id).await?) else {
         return Err(ApiError::new(StatusCode::CONFLICT, SHIELD_FIRST));
@@ -1182,7 +1184,7 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody, sa
     crate::shield_media::attach_dm(&mut tx, &blobs, me.id, other.id, id).await?;
     tx.commit().await?;
     saved.keep(&json!(id)).await;
-    let passed = read_viewed(&s.db, viewing, me.id, other.id, id).await;
+    let passed = read_viewed(&s.db, view, me.id, other.id, id).await;
     notify::messaged_sealed(s, &other, &me, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&env), None).await;
@@ -1245,7 +1247,7 @@ pub(crate) async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(m
             Flipped::KeysMoved => return keys_moved(&s.db, me.id, other.id).await,
         }
     };
-    let passed = read_viewed(&s.db, body.viewing, me.id, other.id, id).await;
+    let passed = read_viewed(&s.db, (body.viewing, body.seen), me.id, other.id, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&body.sealed), Some(notice)).await;
     tell_own_read(&mut r, &me, &other, passed).await;
@@ -1718,6 +1720,61 @@ mod tests {
         assert_eq!(cleared, ((0, 0), vec![vec![theirs], vec![theirs], vec![]]), "looking at the chat clears it on both of my devices");
         assert_eq!(again, nobody, "and says so once");
         assert_eq!(next, ((1, 1), nobody), "a line past the mark keeps its notice");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_send_reads_only_the_lines_its_page_has_drawn() {
+        let (s, me, friend) = sending("sd").await;
+        let envelope = sealing(&s, &me, &friend).await;
+        let mut ears = crate::events::tests::Ears::of(&[&me.name, &friend.name]).await;
+        let mut told = async || ears.heard("dm_read").await.iter().map(|frames| frames.iter().map(|f| f["id"].as_i64().unwrap()).collect()).collect::<Vec<Vec<i64>>>();
+        let theirs = async || dm(&s, &friend, &me, None, json!({ "kind": "plain", "text": "theirs" })).await.unwrap()["id"].as_i64().unwrap();
+        let nobody: Vec<Vec<i64>> = vec![vec![], vec![]];
+        let mut wrong = Vec::new();
+
+        for what in ["text", "mascot", "sealed", "shield"] {
+            for (case, news, drawn, on) in [("up to date", 1, 1, false), ("one of two", 2, 1, true), ("none of two", 2, 0, false)] {
+                let mut ids = vec![0];
+                for _ in 0..news {
+                    ids.push(theirs().await);
+                }
+                told().await;
+                let seen = ids[drawn];
+                let () = redis::cmd("DEL").arg(format!("rl:dmmood:name:{}", me.name)).query_async(&mut s.redis.clone()).await.unwrap();
+                let mine = if what == "shield" {
+                    let body = json!({ "on": on, "sealed": envelope(), "viewing": true, "seen": seen });
+                    let (_, Json(now)) = set_shield(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Json(serde_json::from_value(body).unwrap()))).await.unwrap();
+                    now["id"].as_i64().unwrap()
+                } else {
+                    let mut words = match what {
+                        "text" => json!({ "text": "mine" }),
+                        "mascot" => json!({ "kind": "mascot", "mascot": "heart" }),
+                        _ => json!({ "kind": "sealed", "sealed": envelope() }),
+                    };
+                    words["viewing"] = json!(true);
+                    words["seen"] = json!(seen);
+                    dm(&s, &me, &friend, None, words).await.unwrap()["id"].as_i64().unwrap()
+                };
+                let (heard, now) = (told().await, unseen(&s, &me, &friend).await);
+                let left = (news - drawn) as i64;
+                let want = (if drawn == 0 { nobody.clone() } else { vec![vec![seen], vec![]] }, (left, left.min(1)));
+                if (heard.clone(), now) != want {
+                    wrong.push(format!("{what} {case}: told {heard:?}, left {now:?}, wanted {want:?}"));
+                }
+                read(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Json(IdBody { id: mine }))).await.unwrap();
+                told().await;
+                assert_eq!(unseen(&s, &me, &friend).await, (0, 0), "{what} {case}: all read before the next");
+            }
+            if what == "mascot" {
+                let body = json!({ "on": true, "sealed": envelope() });
+                set_shield(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Json(serde_json::from_value(body).unwrap()))).await.unwrap();
+                told().await;
+            }
+        }
+
+        forget(&s, &[&me, &friend]).await;
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[tokio::test]

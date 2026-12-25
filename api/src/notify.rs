@@ -537,15 +537,6 @@ pub(crate) async fn drop_dms(tx: &mut PgConnection, to: Uuid, from: Uuid, ids: &
     Ok(gone_of(rows))
 }
 
-pub(crate) async fn dm_read(db: &PgPool, reader: Uuid, peer: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE notifications SET read_at = now() WHERE user_id = $1 AND kind = 'dm' AND actor_id = $2 AND read_at IS NULL")
-        .bind(reader)
-        .bind(peer)
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
 pub(crate) fn room_of(server: &str, channel: &str) -> String {
     format!("{server}/{channel}")
 }

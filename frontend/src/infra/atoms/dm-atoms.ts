@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, type DmThread, messageOf, type ShieldKey } from '@/infra/api';
+import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, type DmThread, type DmView, messageOf, type ShieldKey } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
 import { accountAtom, loginRefused, meAtom, onOwnRename, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldDmsAtom, shieldLocksAtom, shieldStateAtom, shieldStill, unlockSheetAtom, untilShieldStill } from '@/infra/atoms/shield-state';
@@ -231,6 +231,10 @@ function drawn(name: string): boolean {
 
 export function viewingDm(name: string): boolean {
   return drawn(name) && !linesCovered(shownLines);
+}
+
+export function viewOf(name: string): DmView {
+  return viewingDm(name) ? { viewing: true, seen: store.get(dmThreadsAtom)[name]?.heard ?? 0 } : { viewing: false };
 }
 
 export function openDm(person: Person) {
@@ -707,7 +711,7 @@ export async function sendMascot(name: string, mascot: Mascot): Promise<string |
   const me = store.get(meAtom);
   const sending = sendKey(`mood:${name}`, [me, mascot], NO_DRAFT_KEPT_MS);
   try {
-    const line = await api.mascotDm(name, mascot, sending.key, me ?? '', viewingDm(name));
+    const line = await api.mascotDm(name, mascot, sending.key, me ?? '', viewOf(name));
     sending.sent();
     if (same()) append(name, lineOf(line));
     return null;
@@ -892,7 +896,7 @@ export async function sendDm(
     return failed;
   }
   try {
-    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed', sending.key, as, viewingDm(name));
+    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed', sending.key, as, viewOf(name));
     sending.sent();
     sentHere.add(line.id);
     if (store.get(accountAtom) === account) append(name, { ...lineOf(line), from: store.get(meAtom) ?? line.from });
@@ -1141,7 +1145,7 @@ export function markRead(name: string) {
   const thread = store.get(dmThreadsAtom)[name];
   if (!thread || !whole(thread) || (find(name)?.unread === 0 && !drawn(name))) return;
   if (drawn(name) && !viewingDm(name)) readOnceUncovered();
-  else readUpTo(name, thread.lines.at(-1)?.id);
+  else readUpTo(name, thread.heard);
 }
 
 function readUpTo(name: string, id: number | undefined) {
