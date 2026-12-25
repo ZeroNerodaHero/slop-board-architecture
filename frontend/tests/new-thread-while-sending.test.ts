@@ -188,8 +188,9 @@ const pick = async (name: string) => {
   const input = made.findLast((node) => propsOf(node)?.type === 'file')
   assert.ok(input)
   const change = propsOf(input)?.onChange as (e: unknown) => void
+  const before = tiles().length
   change({ target: { files: [new File(['x'], name, { type: 'image/png' })], value: '' } })
-  await wait(60)
+  await until(() => tiles().length > before)
 }
 const saveOther = () => saveDraft({ id: 'other', mode: 'thread', board: 'tech', boardTitle: 'tech', subject: 'other', text: 'theirs', media: [], at: 1 })
 const resume = (id: string) => {
@@ -926,15 +927,20 @@ const pass = async (seconds: number) => {
 }
 const tiles = () => (globalThis as unknown as { preview: { tiles: { key: string }[] } }).preview.tiles
 const sending = () => live('thread-send').disabled
+const passUntil = (done: () => boolean) =>
+  until(() => {
+    if (!done()) mock.timers.tick(10)
+    return done()
+  })
 async function hang(autosaved = false) {
   let land: () => void = nothing
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   holdUpload = new Promise((done) => (land = done))
   await fill()
-  if (autosaved) await pass(1)
+  if (autosaved) await passUntil(() => asked === 1)
   assert.equal(asked, autosaved ? 1 : 0)
   press('thread-send')
-  await wait(30)
+  await until(() => asked > 0)
   assert.equal(asked, 1)
   assert.equal(sending(), true)
   return async () => {
@@ -950,7 +956,7 @@ for (const autosaved of [false, true]) {
     await pass(125)
     assert.equal(sending(), true)
     await pass(60)
-    assert.equal(sending(), false)
+    await until(() => !sending())
     assert.equal(notice(), 'could not reach the server')
     type('thread-text', 'first and more')
     await pass(5)
@@ -963,8 +969,7 @@ for (const autosaved of [false, true]) {
     assert.equal(asked, 2)
     assert.deepEqual(posted[0]?.imageIds, ['up-2'])
     answer(true)
-    await pass(1)
-    assert.equal(board.path, '/board/tech/made')
+    await until(() => board.path === '/board/tech/made')
     assert.deepEqual(drafts(), [])
   })
 }
@@ -973,6 +978,7 @@ test('a picture answered after 125 seconds goes out with its thread', async () =
   const landLate = await hang()
   await pass(125)
   await landLate()
+  await until(() => posted.length === 1)
   assert.deepEqual(posted[0]?.imageIds, ['up-1'])
   answer(true)
   await wait(50)
@@ -987,18 +993,15 @@ test('a picture taken out while it hangs does not come back', async () => {
   flushSync(() => onClick())
   await pass(185)
   await landLate()
-  await pass(2)
-  assert.equal(sending(), false)
+  await passUntil(() => !sending() && readDrafts()[0]!.media.length === 0)
   assert.deepEqual(tiles(), [])
-  assert.deepEqual(readDrafts()[0]!.media, [])
   assert.deepEqual([asked, posted.length], [1, 0])
 })
 
 test('a form closed while its picture hangs keeps the draft and sends nothing by itself', async () => {
   const landLate = await hang(true)
   press('new-thread-close')
-  await pass(1)
-  assert.equal(board.shown, false)
+  await passUntil(() => !board.shown)
   await pass(185)
   await landLate()
   assert.deepEqual(drafts(), [['hello', 'first']])
@@ -1015,6 +1018,7 @@ test('a form closed while its picture hangs keeps the draft and sends nothing by
 test('a form opened again while its picture hangs waits for the same upload', async () => {
   const landLate = await hang(true)
   press('new-thread-close')
+  await passUntil(() => !board.shown)
   await pass(100)
   board.show(true)
   press('thread-resume')
@@ -1022,7 +1026,7 @@ test('a form opened again while its picture hangs waits for the same upload', as
   await wait(30)
   assert.equal(sending(), true)
   await pass(85)
-  assert.equal(sending(), false)
+  await until(() => !sending())
   await landLate()
   assert.deepEqual([asked, posted.length], [1, 0])
 })
@@ -1043,8 +1047,8 @@ test('a picture cloudflare gives up on goes up once and again only when send is 
   const answered = await hang(true)
   await pass(125)
   await answered()
+  await until(() => !sending())
   assert.equal(asked, 1)
-  assert.equal(sending(), false)
   assert.equal(notice(), 'could not reach the server')
   assert.deepEqual(reports, ['POST /api/board-images: http 524'])
   type('thread-text', 'first and more')
@@ -1063,7 +1067,7 @@ test('the autosave after a picture cloudflare gave up on does not send it again'
   uploadStatuses = [524]
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   await fill()
-  await pass(1)
+  await passUntil(() => asked === 1 && uploadStatuses.length === 0)
   assert.equal(asked, 1)
   type('thread-text', 'first and more')
   await pass(5)
@@ -1076,6 +1080,7 @@ for (const status of [429, 503, 504, 520, 522, 523]) {
     uploadStatuses = [status]
     const answered = await hang(true)
     await answered()
+    await until(() => posted.length === 1)
     assert.equal(asked, 2)
     assert.deepEqual(posted[0]?.imageIds, ['up-1'])
     answer(false)
