@@ -1511,7 +1511,7 @@ function arrived(frame: {
   if (viewingDm(peer)) markRead(peer);
   else {
     const dm = find(peer);
-    if (dm && line.id > (dm.last?.id ?? 0)) setUnread(peer, dm.unread + 1);
+    if (dm && line.id > Math.max(dm.last?.id ?? 0, reads.get(peer)?.id ?? 0)) setUnread(peer, dm.unread + 1);
     if (drawn(peer)) markRead(peer);
   }
 }

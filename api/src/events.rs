@@ -1775,6 +1775,15 @@ pub(crate) mod tests {
         }
 
         pub(crate) async fn heard(&mut self, kind: &str) -> Vec<Vec<Value>> {
+            self.heard_of(&[kind]).await
+        }
+
+        pub(crate) async fn heard_all(&mut self, kinds: &[&str]) -> Vec<Vec<(String, i64)>> {
+            let named = |f: &Value| (f["type"].as_str().unwrap().to_owned(), f["id"].as_i64().unwrap());
+            self.heard_of(kinds).await.iter().map(|frames| frames.iter().map(named).collect()).collect()
+        }
+
+        async fn heard_of(&mut self, kinds: &[&str]) -> Vec<Vec<Value>> {
             self.asked -= 1;
             for name in self.names.iter().collect::<HashSet<_>>() {
                 presence::publish_notify_read(&mut self.redis, name, self.asked).await;
@@ -1788,7 +1797,7 @@ pub(crate) mod tests {
                     if frame["type"] == "notify_read" && frame["id"] == self.asked {
                         break;
                     }
-                    if frame["type"] == kind {
+                    if kinds.iter().any(|kind| frame["type"] == *kind) {
                         frames.push(frame);
                     }
                 }

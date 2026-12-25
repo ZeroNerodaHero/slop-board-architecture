@@ -438,27 +438,29 @@ pub(crate) async fn messaged(s: &AppState, to: &Account, from: &Account, text: &
     }
 }
 
-pub(crate) async fn messaged_line(s: &AppState, to: &Account, from: &Account, id: i64, text: &str) {
-    if let Err(e) = dm_row(s, to, from, Some(id), text, false).await {
+pub(crate) async fn messaged_line(s: &AppState, to: &Account, from: &Account, id: i64, text: &str) -> bool {
+    dm_row(s, to, from, Some(id), text, false).await.unwrap_or_else(|e| {
         log::warn!("notify: {} wrote to {}: {}", from.name, to.name, e.message());
-    }
+        false
+    })
 }
 
-pub(crate) async fn messaged_sealed(s: &AppState, to: &Account, from: &Account, id: i64) {
-    if let Err(e) = dm_row(s, to, from, Some(id), "", true).await {
+pub(crate) async fn messaged_sealed(s: &AppState, to: &Account, from: &Account, id: i64) -> bool {
+    dm_row(s, to, from, Some(id), "", true).await.unwrap_or_else(|e| {
         log::warn!("notify: {} wrote to {}: {}", from.name, to.name, e.message());
-    }
+        false
+    })
 }
 
-async fn dm_row(s: &AppState, to: &Account, from: &Account, line: Option<i64>, text: &str, sealed: bool) -> Result<(), ApiError> {
-    let Some(actor) = actor_by_id(&s.db, from.id).await? else { return Ok(()) };
+async fn dm_row(s: &AppState, to: &Account, from: &Account, line: Option<i64>, text: &str, sealed: bool) -> Result<bool, ApiError> {
+    let Some(actor) = actor_by_id(&s.db, from.id).await? else { return Ok(false) };
     let words: String = text.chars().take(TEXT_CHARS).collect();
     let mut tx = s.db.begin().await?;
     let _held: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(to.id).fetch_optional(&mut *tx).await?;
     if let Some(id) = line {
         let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM dms WHERE id = $1 FOR KEY SHARE").bind(id).fetch_optional(&mut *tx).await?;
         if there.is_none() {
-            return Ok(());
+            return Ok(false);
         }
     }
     let row: Option<(i64, i64)> = sqlx::query_as(
@@ -487,11 +489,31 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, line: Option<i64>, t
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
-    let Some((id, at_ms)) = row else { return Ok(()) };
-    clip(&s.db, &[to.id]).await;
+    if row.is_some() {
+        clip(&s.db, &[to.id]).await;
+    }
+    if let Some(line) = line {
+        if dm_seen_to(&s.db, to.id, from.id, line).await? {
+            return Ok(true);
+        }
+    }
+    let Some((id, at_ms)) = row else { return Ok(false) };
     let made = Made { to: HashMap::from([(to.name.clone(), id)]), at_ms, text: words, channel: None, sealed };
     tell(&s.redis, Kind::Dm, &actor, &made).await;
-    Ok(())
+    Ok(false)
+}
+
+async fn dm_seen_to(db: &PgPool, reader: Uuid, peer: Uuid, line: i64) -> Result<bool, sqlx::Error> {
+    let seen: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dm_reads WHERE reader_id = $1 AND peer_id = $2 AND last_read_id >= $3)")
+        .bind(reader)
+        .bind(peer)
+        .bind(line)
+        .fetch_one(db)
+        .await?;
+    if seen {
+        dm_seen(db, reader, peer).await?;
+    }
+    Ok(seen)
 }
 
 const DM_NOTE_BEHIND: &str = "user_id = $1 AND kind = 'dm' AND actor_id = $2 AND read_at IS NULL
@@ -1395,7 +1417,7 @@ mod tests {
                 let (s, me, to) = (s.clone(), people[from].clone(), people[1 - from].clone());
                 writes.push(tokio::spawn(async move {
                     match way {
-                        "dm" => dm_row(&s, &to, &me, None, "new", false).await,
+                        "dm" => dm_row(&s, &to, &me, None, "new", false).await.map(|_| ()),
                         _ => mention_rows(&s.db, &s.redis, uid, &a_line(uid), me.id, "new", &[to.id]).await.map(|_| ()),
                     }
                 }));
@@ -1491,7 +1513,7 @@ mod tests {
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![from.id, to.id]).execute(&pool).await.unwrap();
         assert_eq!(told, ["chat", "dm", "mention"]);
         let words = |e: ApiError| e.message().to_owned();
-        assert_eq!((dm.map_err(words), chat.map_err(words), mention.map_err(words)), (Ok(()), Ok(()), Ok(vec![to.id])));
+        assert_eq!((dm.map_err(words), chat.map_err(words), mention.map_err(words)), (Ok(false), Ok(()), Ok(vec![to.id])));
     }
 
     #[tokio::test]

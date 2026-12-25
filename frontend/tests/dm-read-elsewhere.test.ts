@@ -543,6 +543,16 @@ test('a send says the last line it was told of, not the ones it never drew, and 
   assert.deepEqual(said.slice(2).map(({ viewing, seen }) => [viewing, seen]), [[true, 7], [false, undefined]])
 })
 
+test('a line that was read on another device before it was heard here is not new', async () => {
+  send(5)
+  readAway(5, true)
+  hear(5)
+  assert.equal(unread(), 0)
+  send(6)
+  hear(6)
+  assert.equal(unread(), 1)
+})
+
 test('lines drawn from an answer the link opened during are read, the ones after them are not', async () => {
   dmsShown()
   const [first, second] = [gate(), gate()]

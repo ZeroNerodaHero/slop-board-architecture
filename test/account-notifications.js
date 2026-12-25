@@ -1402,6 +1402,23 @@ const CASES = {
       ])
     )
   ),
+  ...Object.fromEntries(
+    BOTH_SIZES.map(([size, wide]) => [
+      `a message read on another device before it is heard here is not new, on ${size}`,
+      async (start) => {
+        const box = { read: 3, lines };
+        const { page, net, fresh } = await besideList(start, wide, box);
+        same(await fresh(), 0, 'the number before');
+        const live = (id) => ({ id, from: 'pal1', to: 'ann', text: `line ${id}`, at: NOW + id });
+        tell(net, { type: 'dm_read', name: 'ann', peer: 'pal1', id: 4 });
+        tell(net, { type: 'dm', ...live(4) });
+        await wait(400);
+        same(await fresh(), 0, 'the number after a message read elsewhere');
+        tell(net, { type: 'dm', ...live(5) });
+        await settled(fresh, 1, 'the number after the next message');
+      }
+    ])
+  ),
   'a message that comes while its chat is on its way counts under the bell': async (start) => {
     const { page, files, net, box } = await withUnread(start);
     const bell = () => page.evaluate(() => document.querySelector('#notifications-new span').textContent);
