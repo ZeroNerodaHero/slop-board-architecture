@@ -3785,7 +3785,7 @@
       "how": [
         "The row goes away on your other devices too.",
         "It can not be brought back.",
-        "A row also goes away when its group message is deleted."
+        "A row also goes away when the message it is about is deleted."
       ],
       "also": [
         "dismiss",

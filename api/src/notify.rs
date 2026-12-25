@@ -433,22 +433,34 @@ async fn shield_row(s: &AppState, me: &Account, text: &str) -> Result<(), ApiErr
 }
 
 pub(crate) async fn messaged(s: &AppState, to: &Account, from: &Account, text: &str) {
-    if let Err(e) = dm_row(s, to, from, text, false).await {
+    if let Err(e) = dm_row(s, to, from, None, text, false).await {
         log::warn!("notify: {} wrote to {}: {}", from.name, to.name, e.message());
     }
 }
 
-pub(crate) async fn messaged_sealed(s: &AppState, to: &Account, from: &Account) {
-    if let Err(e) = dm_row(s, to, from, "", true).await {
+pub(crate) async fn messaged_line(s: &AppState, to: &Account, from: &Account, id: i64, text: &str) {
+    if let Err(e) = dm_row(s, to, from, Some(id), text, false).await {
         log::warn!("notify: {} wrote to {}: {}", from.name, to.name, e.message());
     }
 }
 
-async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str, sealed: bool) -> Result<(), ApiError> {
+pub(crate) async fn messaged_sealed(s: &AppState, to: &Account, from: &Account, id: i64) {
+    if let Err(e) = dm_row(s, to, from, Some(id), "", true).await {
+        log::warn!("notify: {} wrote to {}: {}", from.name, to.name, e.message());
+    }
+}
+
+async fn dm_row(s: &AppState, to: &Account, from: &Account, line: Option<i64>, text: &str, sealed: bool) -> Result<(), ApiError> {
     let Some(actor) = actor_by_id(&s.db, from.id).await? else { return Ok(()) };
     let words: String = text.chars().take(TEXT_CHARS).collect();
     let mut tx = s.db.begin().await?;
     let _held: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(to.id).fetch_optional(&mut *tx).await?;
+    if let Some(id) = line {
+        let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM dms WHERE id = $1 FOR KEY SHARE").bind(id).fetch_optional(&mut *tx).await?;
+        if there.is_none() {
+            return Ok(());
+        }
+    }
     let row: Option<(i64, i64)> = sqlx::query_as(
         "WITH locked AS (
             SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
@@ -461,8 +473,8 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str, sealed: 
                 WHERE u.id = $1 AND COALESCE((u.notify->>'dm')::boolean, true)
               )
          )
-         INSERT INTO notifications (user_id, kind, actor_id, text, sealed)
-         SELECT u.id, 'dm', $2, $3, $4 FROM users u
+         INSERT INTO notifications (user_id, kind, actor_id, text, sealed, line_id)
+         SELECT u.id, 'dm', $2, $3, $4, $5 FROM users u
          WHERE u.id = $1 AND COALESCE((u.notify->>'dm')::boolean, true)
            AND EXISTS (SELECT 1 FROM locked)
          RETURNING id, (EXTRACT(EPOCH FROM at) * 1000)::bigint",
@@ -471,6 +483,7 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str, sealed: 
     .bind(actor.id)
     .bind(&words)
     .bind(sealed)
+    .bind(line.map(|id| id.to_string()))
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -495,6 +508,33 @@ pub(crate) async fn dm_unsaid(db: &PgPool, to: Uuid, from: Uuid) -> Result<(), s
 pub(crate) async fn dm_seen(db: &PgPool, reader: Uuid, peer: Uuid) -> Result<bool, sqlx::Error> {
     let done = sqlx::query(&format!("UPDATE notifications SET read_at = now() WHERE {DM_NOTE_BEHIND}")).bind(reader).bind(peer).execute(db).await?;
     Ok(done.rows_affected() > 0)
+}
+
+pub(crate) async fn drop_dms(tx: &mut PgConnection, to: Uuid, from: Uuid, ids: &[i64]) -> Result<Gone, sqlx::Error> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "WITH held AS (
+            SELECT n.id FROM notifications n
+            WHERE n.user_id = $1 AND n.kind = 'dm' AND n.actor_id = $2 AND (n.line_id = ANY($3::bigint[]::text[]) OR (n.line_id IS NULL AND NOT n.sealed AND EXISTS (
+                SELECT 1 FROM dms s
+                WHERE s.id = ANY($3) AND s.from_id = $2 AND s.to_id = $1 AND s.sent_at BETWEEN n.at - interval '30 seconds' AND n.at + interval '5 seconds'
+                  AND left(s.text, $4) = n.text
+            ) AND NOT EXISTS (
+                SELECT 1 FROM dms o
+                WHERE o.id <> ALL($3) AND o.from_id = $2 AND o.to_id = $1 AND o.sent_at BETWEEN n.at - interval '30 seconds' AND n.at + interval '5 seconds'
+                  AND left(o.text, $4) = n.text
+            )))
+            ORDER BY n.id FOR UPDATE
+         )
+         DELETE FROM notifications n USING held, users u WHERE n.id = held.id AND u.id = n.user_id
+         RETURNING u.name, n.id",
+    )
+    .bind(to)
+    .bind(from)
+    .bind(ids)
+    .bind(TEXT_CHARS as i32)
+    .fetch_all(tx)
+    .await?;
+    Ok(gone_of(rows))
 }
 
 pub(crate) async fn dm_read(db: &PgPool, reader: Uuid, peer: Uuid) -> Result<(), sqlx::Error> {
@@ -1342,7 +1382,7 @@ mod tests {
                 let (s, me, to) = (s.clone(), people[from].clone(), people[1 - from].clone());
                 writes.push(tokio::spawn(async move {
                     match way {
-                        "dm" => dm_row(&s, &to, &me, "new", false).await,
+                        "dm" => dm_row(&s, &to, &me, None, "new", false).await,
                         _ => mention_rows(&s.db, &s.redis, uid, &a_line(uid), me.id, "new", &[to.id]).await.map(|_| ()),
                     }
                 }));
@@ -1425,7 +1465,7 @@ mod tests {
         let since = last.ids.first().map_or("0-0".to_owned(), |e| e.id.clone());
         let held = hold_rows(&pool, &run, "DELETE ON notifications", &format!("OLD.kind = 'follow' AND OLD.user_id = '{}'", to.id)).await;
         let (dm, chat, mention, ()) = tokio::join!(
-            dm_row(&s, to, from, "hi", false),
+            dm_row(&s, to, from, None, "hi", false),
             chat_rows(&s.db, &s.redis, &run, "general", &line, from.id, "hi", &[], &[]),
             mention_notes(&s.db, &s.redis, (&run, "general"), &line, from.id, "hi", std::slice::from_ref(&to.name), &[]),
             let_go_after_a_cut(held),

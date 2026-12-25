@@ -394,6 +394,12 @@ is the one unread row from them, so a conversation is one line of the list that 
 they said last, not thirty. An unread row from them goes as the new one comes, including
 when two messages land at once; a read one stays, it is history.
 
+`async fn messaged_line`, `async fn messaged_sealed`: The same for a line with an id: the row keeps it, and none is saved for a line that is
+gone by then.
+
+`async fn drop_dms`: The rows about these lines of `from` to `to` go, read or not, inside the transaction that deletes the lines
+(called while they are locked and still there). A row without a line id goes when only these lines fit its words and time.
+
 `async fn dm_row`, `async fn mention_rows`: Hold the account rows of the people written to (`FOR NO KEY UPDATE`,
 by id), so two writes to one inbox take turns. Not `FOR UPDATE`: a row of `notifications` points at both
 accounts, so two people writing to each other would each wait for the other, and a ban would wait too.
