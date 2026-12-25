@@ -471,6 +471,29 @@ hands `##` on as `###`, which keeps the small mono heading apart from the big on
 On the list a press in the rail scrolls to the post and keeps it marked until the reader scrolls by hand. On a
 post page the rail, `newer` and `older` come from the same list, asked for once the post is there.
 
+## `frontend/src/app/board/thread-gallery.tsx`
+
+The pictures button (`#thread-pictures`) is left of the bell on a desktop and left of the picture on a phone. It is there
+once a loaded post of the thread has a picture or a video, and takes no space before that. It opens `MediaView` with
+every picture and video of the thread in order (`threadMedia` in `post-media.ts`), from the first one that is on screen
+or below it (`firstInView`), else the first of the thread. A press on a picture inside a post still opens only that post's.
+
+- `stage.tsx` holds it, beside the page and not in it, so a turned phone keeps the picture that is open.
+- A step is a place in the thread, not a picture id, so the same picture in two posts counts twice. It does not go round
+  at the ends.
+- Within five of the last loaded one it asks for the next page of posts, until the thread is whole. Until then the count
+  ends in `+`. A press on next at the last loaded one is kept and goes on when the page lands. A page that fails is
+  asked for again by next at the last one, and only that failure shows a window.
+- A picture that arrives live joins at the end. When the post of the open one is removed the next one takes its place, and the
+  viewer closes when none is left.
+- Nothing counts as already shown, so a picture that has to be asked for shows its `sensitive` box here too.
+
+`infra/media-steps.ts` gives every `MediaView` with more than one item its swipe and wheel: one step for a swipe, and one
+for a flick with its whole tail (`wheelSteps`). A second flick over the tail, a turn back, or a notch after a short rest steps
+again. Both keep the event from the page, a touch that starts at the screen's edge too, so neither goes back a page. With
+two fingers or a zoomed page they do nothing. The viewer loads only the next and the previous one ahead, a video's
+poster and not the video.
+
 ## `frontend/src/app/board/phone-board.tsx` and `phone-thread.tsx`
 
 Under 768px a board and a thread are pages of their own, drawn by `stage.tsx` inside `PageFrame`'s `phoneBar`
@@ -498,7 +521,7 @@ board's name are one link, with a rule in the board's colour under the row.
   history entry and words, so the whole list and the results each have their own place, and back from a thread opens the results
   again. As on the desktop only loaded threads are searched: a board has all of its threads, the archive loads on while the results do
   not fill the screen.
-- `PhoneThreadBar` has the name and the picture only. A thread's counts are on its row in the board list.
+- `PhoneThreadBar` has the name, the pictures button and the picture. A thread's counts are on its row in the board list.
 - `PhonePost` floats a lone picture or clip beside the text; several files keep the attachment row. Anonymous
   posts draw no face, since a bury would name the account.
 - `ThreadPage` takes `phone`: the reply dock is always at the foot, everything else is shared with desktop.

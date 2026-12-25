@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+
+await import('./alias.ts')
+const { threadMedia } = await import('../src/app/board/post-media.ts')
+const { swipeStep, wheelSteps } = await import('../src/infra/media-steps.ts')
+
+const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')
+const post = (id: number, pictures: string[], over: object = {}) => ({ id, text: '', at: id, op: id === 1, images: pictures.map((name) => ({ id: name, src: `/${name}` })), audio: null, file: null, reply: null, ...over })
+const clip = { id: 'f1', kind: 'video', name: 'clip.mp4', size: 9, src: '/f1', videoId: 'v1', posterId: 'v1p' }
+const pdf = { id: 'f2', kind: 'pdf', name: 'a.pdf', size: 9, src: '/f2' }
+const roll = (deltas: number[], every = 16, from = 0, steps = wheelSteps()) => deltas.map((delta, i) => steps(delta, from + i * every)).filter(Boolean)
+const FLICK = [1, 3, 9, 24, 48, 80, 96, 90, 84, 77, 70, 63, 57, 51, 46, 41, 37, 33, 29, 26, 23, 20, 18, 16, 14, 12, 11, 9, 8, 7, 6, 5, 4, 4, 3, 3, 2, 2, 1, 1, 1, 1]
+
+test('the whole thread, in order, with a video in the middle and several in one post', () => {
+  const shots = threadMedia([post(1, ['a']), post(2, []), post(3, ['b', 'c'], { file: clip, fileAt: 1 }), post(4, [], { file: pdf }), post(5, ['a'])] as never)
+  assert.deepEqual(shots.map((shot) => (shot.item.kind === 'picture' ? shot.item.id : shot.item.video.id)), ['a', 'b', 'v1', 'c', 'a'])
+  assert.deepEqual(shots.map((shot) => shot.key), ['1:0', '3:0', '3:1', '3:2', '5:0'])
+  assert.deepEqual(threadMedia([post(1, [])] as never), [])
+})
+
+test('one trackpad flick is one step, tail and all', () => {
+  assert.deepEqual(roll(FLICK), [1])
+  assert.deepEqual(roll(FLICK.map((delta) => -delta)), [-1])
+  assert.deepEqual(roll([...FLICK, ...Array(20).fill(1)], 40), [1])
+})
+
+test('a second flick over the tail of the first steps again', () => {
+  const steps = wheelSteps()
+  assert.deepEqual(roll(FLICK.slice(0, 30), 16, 0, steps), [1])
+  assert.deepEqual(roll(FLICK, 16, 30 * 16, steps), [1])
+})
+
+test('turning back steps back at once', () => {
+  const steps = wheelSteps()
+  assert.deepEqual(roll(FLICK.slice(0, 12), 16, 0, steps), [1])
+  assert.deepEqual(roll(FLICK.map((delta) => -delta), 16, 12 * 16, steps), [-1])
+})
+
+test('each slow notch of a wheel is a step, small or big, and a fast spin is one', () => {
+  assert.deepEqual(roll([100, 100, 100], 200), [1, 1, 1])
+  assert.deepEqual(roll([4.000244140625, 4.000244140625], 300), [1, 1])
+  assert.deepEqual(roll([100, 100, 100, 100, 100, 100], 60), [1])
+})
+
+test('a swipe steps by its length or its speed, a wobble does not', () => {
+  assert.equal(swipeStep(-120, 400), 1)
+  assert.equal(swipeStep(120, 400), -1)
+  assert.equal(swipeStep(-30, 60), 1)
+  assert.equal(swipeStep(-30, 400), 0)
+  assert.equal(swipeStep(12, 10), 0)
+})
+
+test('both headers get the button, only on a thread with pictures', () => {
+  const stage = read('app/board/stage.tsx')
+  assert.match(stage, /const pictures = shots\.length > 0 && <PicturesButton/)
+  assert.match(stage, /<PhoneThreadBar board=\{board\}>\{pictures\}<\/PhoneThreadBar>/)
+  assert.match(stage, /aside=\{pictures \|\| undefined\}/)
+})

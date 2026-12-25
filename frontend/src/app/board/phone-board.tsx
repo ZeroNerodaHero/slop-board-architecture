@@ -16,7 +16,7 @@ import { usePhoneBack } from '@/infra/back-trail'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import { Button } from '@/shared-components/Button'
 import { useSheetBack } from '@/shared-components/MobileSheet'
-import { PhoneBar } from '@/shared-components/PhoneBar'
+import { BAR_BUTTON, PhoneBar } from '@/shared-components/PhoneBar'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { shortCount } from '@/utils/count'
@@ -35,7 +35,6 @@ function park(place: string, top: number) {
   if (tops.size > KEEP && oldest !== undefined) tops.delete(oldest)
 }
 
-const ROUND = "relative mx-1 mb-[5px] size-9 shrink-0 px-0 py-0 after:absolute after:-inset-[5px] after:content-[''] max-md:min-h-9"
 const FIELD = 'phone-board-search'
 const OPENER = 'board-search-open'
 
@@ -96,12 +95,12 @@ export function PhoneBoardBar({ slug, board, archive, onCompose }: { slug: strin
       search={board && searching ? <SearchRow board={board} onClose={close} /> : undefined}
     >
       <Tooltip content="search" hideOnPress>
-        <Button id={OPENER} size="sm" aria-label="search" disabled={!board} onClick={open} className={ROUND}>
+        <Button id={OPENER} size="sm" aria-label="search" disabled={!board} onClick={open} className={BAR_BUTTON}>
           <RiSearchLine aria-hidden size={18} />
         </Button>
       </Tooltip>
       {!archive && (
-        <NewThreadButton disabled={!board} onClick={onCompose} className={ROUND} />
+        <NewThreadButton disabled={!board} onClick={onCompose} className={BAR_BUTTON} />
       )}
     </PhoneBar>
   )

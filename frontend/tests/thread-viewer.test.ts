@@ -89,7 +89,7 @@ test('a picture label counts only its own post', () => {
   assert.deepEqual(labels(several), ['open image 1 of 3', 'open video 2 of 3', 'open image 3 of 3'])
 })
 
-test('the thread page opens the viewer from one post, never the whole thread', () => {
+test('a press on a picture opens only its post, never the whole thread', () => {
   const page = read('app/board/ThreadPage.tsx')
   assert.match(page, /<OpenMediaContext\.Provider key=\{post\.id\} value=\{openFrom\(post\)\}>/)
   assert.match(page, /const shots = viewed \? postMedia\(viewed\) : \[\]/)

@@ -12,7 +12,9 @@ import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { PhoneBoard, PhoneBoardBar, PhoneBoardBones } from '@/app/board/phone-board'
 import { PhoneThreadBar } from '@/app/board/phone-thread'
+import { threadMedia } from '@/app/board/post-media'
 import { BoardSkeleton, PHONE_STAGE, PhoneThreadBones, STAGE } from '@/app/board/skeleton'
+import { firstInView, PicturesButton, ThreadGallery } from '@/app/board/thread-gallery'
 import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { ViewMenu } from '@/app/board/view-menu'
@@ -39,6 +41,11 @@ export function BoardStage() {
   const archived = useArchive(slug, archive)
   const posts = useThreadPosts(slug, thread)
   const subject = posts.thread?.subject
+  const place = `${slug}/${thread}`
+  const [gallery, setGallery] = useState<{ place: string; start: number } | null>(null)
+  if (gallery && gallery.place !== place) setGallery(null)
+  const shots = threadMedia(posts.thread?.posts ?? [])
+  const pictures = shots.length > 0 && <PicturesButton phone={mobile} onOpen={() => setGallery({ place, start: firstInView(shots) })} />
   useBoardEvents(slug, thread)
   const board = listed.board ?? posts.board ?? archived.board
   const listReady = ready && (archive ? archived.settled : active.settled)
@@ -90,6 +97,9 @@ export function BoardStage() {
   const withComposer = (page: ReactNode) => (
     <>
       {page}
+      {gallery?.place === place && (
+        <ThreadGallery key={place} shots={shots} start={gallery.start} rest={!!posts.thread?.hasMoreAfter} more={posts.more} loadMore={posts.loadMore} onClose={() => setGallery(null)} />
+      )}
       {board && composing?.board === slug && (
         <NewThreadDialog key={slug} board={slug} boardTitle={board.title} postMax={board.postMax ?? 2000} initialFile={composing.file} onClose={() => setComposing(null)} />
       )}
@@ -100,7 +110,7 @@ export function BoardStage() {
       <PageFrame
         fit
         titleId={titleId}
-        phoneBar={open ? <PhoneThreadBar board={board} /> : <PhoneBoardBar key={slug} slug={slug} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
+        phoneBar={open ? <PhoneThreadBar board={board}>{pictures}</PhoneThreadBar> : <PhoneBoardBar key={slug} slug={slug} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
       >
         <div className={PHONE_STAGE}>
           {open && board ? (
@@ -165,6 +175,7 @@ export function BoardStage() {
       boardHead
       titleId={titleId}
       title={title}
+      aside={pictures || undefined}
     >
       <div className={STAGE}>
         <BoardColumn
