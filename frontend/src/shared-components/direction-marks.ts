@@ -8,8 +8,14 @@ export function markedPieces(text: string): string | string[] {
 }
 
 export function closers(text: string): string {
+  const all = closersOf(text);
+  const last = closersOf(text.slice(text.lastIndexOf('\n') + 1));
+  return all.startsWith(last) ? all : all + last;
+}
+
+function closersOf(text: string): string {
   const open: string[] = [];
-  for (const [mark] of text.slice(text.lastIndexOf('\n') + 1).matchAll(MARKS)) {
+  for (const [mark] of text.matchAll(MARKS)) {
     if (/[\u202a\u202b\u202d\u202e]/.test(mark)) open.push('\u202c');
     else if (/[\u2066-\u2068]/.test(mark)) open.push('\u2069');
     else if (mark === '\u202c' && open.at(-1) === mark) open.pop();
