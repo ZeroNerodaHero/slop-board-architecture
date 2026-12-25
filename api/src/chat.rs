@@ -5062,20 +5062,28 @@ mod tests {
         let general = desk.room("general");
         let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(desk.user).fetch_one(&desk.rig.pool).await.unwrap();
         let shot = desk.picture().await.to_string();
+        let tell = async |line: Value| loop {
+            let said = rt_ask(&desk.rig, &general, &desk.cookie, line.clone()).await;
+            if said["error"] != SLOW_DOWN {
+                break said;
+            }
+            tokio::time::sleep(Duration::from_millis(said["wait"].as_u64().unwrap())).await;
+        };
         let answer_to = async |id: &str, text: &str| {
-            let said = rt_ask(&desk.rig, &general, &desk.cookie, json!({ "type": "say", "text": text, "reply": id })).await;
+            let said = tell(json!({ "type": "say", "text": text, "reply": id })).await;
             assert_eq!(said["type"], "ack", "{said}");
             let id = said["id"].as_str().unwrap().to_owned();
             desk.until_saved(&id).await;
             id
         };
-        let said = rt_ask(&desk.rig, &general, &desk.cookie, json!({ "type": "say", "text": WORDS, "images": [shot] })).await;
+        let said = tell(json!({ "type": "say", "text": WORDS, "images": [shot] })).await;
         let doomed = said["id"].as_str().unwrap().to_owned();
         let stays = desk.say("general", "pumpkin").await;
         let answer = answer_to(&doomed, "found an answer").await;
         let second = answer_to(&doomed, "found a second answer").await;
         let other = answer_to(&stays, "found another").await;
-        let last = desk.say("general", "found the last").await;
+        let last = tell(json!({ "type": "say", "text": "found the last" })).await["id"].as_str().unwrap().to_owned();
+        desk.until_saved(&last).await;
         assert_eq!(desk.ask(reqwest::Method::POST, &format!("channels/general/pins/{answer}"), json!({})).await, 200);
 
         let get = async |url: String, cookie: Option<&str>| -> String {
@@ -5127,7 +5135,7 @@ mod tests {
         };
         clean("while redis has the lines").await;
 
-        assert_eq!(rt_ask(&desk.rig, &general, &desk.cookie, json!({ "type": "say", "text": "too late", "reply": doomed })).await["error"], NO_SUCH_LINE);
+        assert_eq!(tell(json!({ "type": "say", "text": "too late", "reply": doomed })).await["error"], NO_SUCH_LINE);
         let late = json!({ "id": doomed, "from": name, "text": WORDS, "verified": true, "images": 1 }).to_string();
         let crossed = say_in(&desk.rig.redis, &general, &[("from", "someone"), ("text", "crossed it"), ("v", "0"), ("r", &late)]).await;
         let frames = heard_until(&mut open, "the reply that crossed the delete", |f| f["id"] == crossed.as_str()).await;
