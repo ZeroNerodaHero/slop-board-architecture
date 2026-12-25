@@ -60,7 +60,7 @@ pub(crate) async fn connect(main: &PgPool, url: &str) -> Option<PgPool> {
         return None;
     }
     let pool = crate::db_pool::options()
-        .max_connections(2)
+        .max_connections(1)
         .acquire_timeout(Duration::from_secs(1))
         .connect_lazy(url)
         .map_err(|e| log::warn!("bad DEBUG_DATABASE_URL: {e}"))

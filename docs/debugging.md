@@ -126,7 +126,7 @@ what a report says about a person: the ip, the login name if there was one, the 
 a separate **database**, same postgres container. not a table in `nodentity`, not a schema in it.
 
 - `DEBUG_DATABASE_URL=postgres://nodentity:${POSTGRES_PASSWORD}@database:5432/debug`. the api makes the database at boot when it is missing (`nodentity` is the superuser in this compose, its password is `POSTGRES_PASSWORD` in `.env`, which `deploy.sh` makes, and the api already runs its own schema the same way), then its one table.
-- a lazy pool, 2 connections, 1s to get one. the api never waits for it and never fails because of it. missing, down, full: the report goes to the log and the request still gets its 204.
+- a lazy pool, 1 connection, 1s to get it. the api never waits for it and never fails because of it. missing, down, full: the report goes to the log and the request still gets its 204.
 - peek: `docker compose exec database psql -U nodentity -d debug`. wipe: `docker compose exec database psql -U nodentity -c 'DROP DATABASE debug WITH (FORCE)'`, then `docker compose restart api` and it makes the database again on its way up. `FORCE` because the api's pool keeps a connection open (its healthcheck probes the debug database every 15s); a plain `DROP` says `being accessed by other users`. `pg_dump nodentity` never sees it.
 - rows older than 14 days go, and the table is capped at the newest 20000 rows. housekeeping runs 60s after boot, then hourly.
 - a second postgres container with its own volume is the upgrade if this table ever eats the disk. not needed first. a `docker-entrypoint-initdb.d` script was the other way to make the database; it only runs on an empty volume, so an existing droplet would never get it.

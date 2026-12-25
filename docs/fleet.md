@@ -184,6 +184,38 @@ On the hub, add `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml` to `.env` so `de
 - `MACHINE_NAME` is the node name on a node (from `fleet/node.yml`) and `hub` on the hub (the default). api, chat and events answer every request with `X-Served-By: <machine>`, and their log lines carry it (`[<time> INFO  pc1 api::...]`). The header is public on purpose, so anyone can see which machine served a request: node names show up in it, so pick names you don't mind being public.
 - Client errors the api stores carry the machine that took them (`client_errors.machine`), fault rows carry it too, and the monitor tags each event, fault and error with the machine it was read from. The stats page shows a machine column in the fault groups, the all-faults list, the errors table and the events list.
 
+### database connections
+
+Postgres allows 100 connections, and keeps 3 of them for its superuser, so everything together stays under 97. Live runs three
+each of api, chat and events, and three previews. With every pool full:
+
+| what | connections |
+|---|---|
+| 3 api: 8, 2 for health, 1 for error reports | 33 |
+| 3 chat, 5 each | 15 |
+| 3 events, 2 each | 6 |
+| 3 previews: 4, 2 for health | 18 |
+| fleet 2, admin 5, blog 8 | 15 |
+| **together** | **87** |
+
+A promote adds 2 at most (the migration step of a preview, the step that records the release) and the nightly backup 1. A roll on a
+node adds none: the old container is gone before the new one starts. Only a hub that runs a single api, chat or events itself may start a
+second one for the roll; the live hub runs none of them. The test `every_pool_full_still_leaves_postgres_room` in
+`api/src/main.rs` reads the sizes from the code and adds them up. It cannot see how many servers a machine runs: one more api
+takes 11, one more chat 5, one more events 2, so change its count and this table along with `--replicas`.
+
+Why these sizes are enough: no request holds a connection while it asks for a second one, so a small pool only makes a rush wait.
+A chat server uses at most 2 for `hold` (`HOLDS`) and 2 for inbox rows (`CHAT_ROWS_AT_ONCE`); saved lines share the rest. It has more
+than an events server because every page connects to it (`/rt`, docs/rt.md); no page opens `/events` any more.
+
+Measured on a busy Mac with a debug build: 300 sockets reconnect through a roll of three chat servers while people write 100 lines a
+second in groups of about 200. No line was lost or doubled. With 5 connections nothing timed out while the Mac kept up, and once, while
+it did not, 19 inbox rows were skipped. With 4, sends were clearly slower. This holds for a chat server beside its database, as on live.
+With 30 ms between them, 100 people reconnecting at once got "chat is busy" on more than half of their lines, and with 8 connections on
+none: give a chat server that is far away more connections, and take them from another.
+
+On live on 2026-12-25 each chat server held 2 to 5 connections, each events server none, and 54 to 58 were in use in all.
+
 ## 4. read replicas (PR d)
 
 Replicas are for trusted nodes only, and only ones Billy allowed one: `pair.sh --invite <name> --trusted --replica`, or `sudo slop-fleet-hub replica allow <name>` on the hub for a trusted node already paired (`replica deny` takes it back and drops the replica). A physical replica is a full copy of the database, including `pg_authid` and every account's argon2 hash, so anyone with the node's disk can try to crack them offline. `replica add` refuses any other node. A future option for untrusted nodes is logical replication of just the public tables (a publication without accounts or sessions); it is not built.

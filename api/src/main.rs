@@ -516,10 +516,11 @@ fn routes(state: AppState) -> Router {
 }
 
 fn shared_connections(role: Option<&str>) -> u32 {
-    if role == Some("slot") {
-        4
-    } else {
-        8
+    match role {
+        Some("chat") => 5,
+        Some("slot") => 4,
+        Some("events") => 2,
+        _ => 8,
     }
 }
 
@@ -901,7 +902,8 @@ mod tests {
             let (_, after) = text.split_once(before).unwrap_or_else(|| panic!("{path} has no {before}"));
             after.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap()
         };
-        let (live_apis, previews) = (3, slots::PREVIEW.len() as u32);
+        let (each_live, previews) = (3, slots::PREVIEW.len() as u32);
+        let (promote, backup, spare) = (2, 1, 5);
         let shared = PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
         let health = db_pool::apart(&shared).options().get_max_connections();
         let reports = written("api/src/debug.rs", ".max_connections(");
@@ -910,14 +912,16 @@ mod tests {
         let fleet = written("api/src/fleet.rs", "db_pool::options().max_connections(");
         let admin = written("admin/api/src/main.rs", "serving_pool(url, ") + written("admin/api/src/main.rs", "serving_pool(&rw_url, ");
         let blog = written("blog/api/src/main.rs", "fn serving_pool(url: &str) -> sqlx::PgPool {\n    db_pool::options().max_connections(");
-        let all = live_apis * one_api + shared_connections(Some("chat")) + shared_connections(Some("events")) + previews * one_preview + fleet + admin + blog;
-        assert!(all <= 97, "{all} connections: {live_apis} apis of {one_api}, {previews} previews of {one_preview}, fleet {fleet}, admin {admin}, blog {blog}");
+        let (one_chat, one_events) = (shared_connections(Some("chat")), shared_connections(Some("events")));
+        let all = each_live * (one_api + one_chat + one_events) + previews * one_preview + fleet + admin + blog;
+        let most = 97 - promote - backup - spare;
+        assert!(all <= most, "{all} connections, {most} at most: {each_live} each of api {one_api}, chat {one_chat}, events {one_events}, {previews} previews of {one_preview}, fleet {fleet}, admin {admin}, blog {blog}");
         assert!(read("scripts/slot-up.sh").contains("|DEBUG_DATABASE_URL|"), "a preview has no error reports pool");
     }
 
     #[test]
-    fn only_a_preview_gets_the_small_pool() {
-        for live in [None, Some("chat"), Some("events"), Some("migrate-additive"), Some("release"), Some("passwd"), Some("slots-runner")] {
+    fn an_api_keeps_the_big_pool() {
+        for live in [None, Some("migrate-additive"), Some("release"), Some("passwd"), Some("slots-runner")] {
             assert_eq!(shared_connections(live), 8, "{live:?}");
         }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
