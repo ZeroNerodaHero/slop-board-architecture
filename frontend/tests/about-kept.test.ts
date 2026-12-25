@@ -557,7 +557,7 @@ test('the discard button reads the published page at the press, or says it could
   const { gridded, colsOf } = await import('../src/infra/about-blocks.ts');
   const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
   const body = text.match(/const discard = async \(wanted: \(\) => boolean\) => \{\n([\s\S]*?)\n {2}\};/)?.[1] ?? '';
-  const names = ['desk', 'gridded', 'colsOf', 'letGo', 'record', 'keepSel', 'dropUploads', 'mine', 'wanted', 'published', 'setUnread', 'setStatus', 'NOT_LOADED'];
+  const names = ['desk', 'gridded', 'colsOf', 'letGo', 'record', 'keepSel', 'dropUploads', 'mine', 'wanted', 'published', 'setUnread', 'setStatus', 'setRefusal', 'NOT_LOADED'];
   const press = new Function(...names, `return (async () => {${body}})()`);
   const e = await (await openTab()).edit();
   live = doc('new1', 'new2');
@@ -568,7 +568,7 @@ test('the discard button reads the published page at the press, or says it could
   const none = () => undefined;
   const mine = { current: new Set(['new1']) };
   const shown = { current: null as AboutPage | null };
-  const go = () => press(e.desk, gridded, colsOf, none, none, none, () => e.desk.dropUploads(), mine, () => true, shown, (why: string) => said.push(why), none, 'no page');
+  const go = () => press(e.desk, gridded, colsOf, none, none, none, () => e.desk.dropUploads(), mine, () => true, shown, (why: string) => said.push(why), none, none, 'no page');
   const real = globalThis.fetch;
   globalThis.fetch = (async (url: string, init?: RequestInit) => (url.endsWith('/about-blocks') && init?.method !== 'PUT' ? says({ error: 'down' }, 500) : real(url, init))) as typeof fetch;
   assert.equal(await go(), false);
@@ -2190,6 +2190,7 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     keptPcols: desk.pcols,
     unsaved: desk.unsaved,
     published: { current: null },
+    setRefusal: () => undefined,
     onClose: (page: AboutPage | null, left: boolean) => Object.assign(seen, { closed: page, draft: left })
   };
   const stop = desk.stop.bind(desk);

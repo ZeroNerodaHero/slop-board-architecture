@@ -392,6 +392,67 @@ for (const compact of [false, true])
     assert.match(spoken(), /^not published/);
   });
 
+const refused = async (compact: boolean) => {
+  barred(compact, false);
+  await retyped('pressed');
+  await press('about-done');
+  await asks.at(-1)!.answer({ error: 'down' }, 500);
+  assert.match(spoken(), /^not published: /);
+};
+const readable = () => spoken().startsWith('not published: ') && !/sr-only|opacity-0/.test(at('about-draft')!.attrs.get('class')!);
+
+test('a failed publish stays readable on a wide screen while later words wait, are saved, fail and are saved again', async () => {
+  await refused(false);
+  const why = spoken();
+  let free = nothing;
+  line = new Promise((done) => {
+    free = done as typeof nothing;
+  });
+  await retyped('later');
+  assert.deepEqual([readable(), spoken()], [true, why], 'while the later words are on their way');
+  free();
+  await settle();
+  assert.deepEqual([readable(), spoken()], [true, why], 'once the later words are saved');
+  refuse = true;
+  await retyped('later still');
+  assert.deepEqual([readable(), spoken(), at('about-retry-save')?.textContent], [true, why, 'retry'], 'when their save fails');
+  refuse = false;
+  await press('about-retry-save');
+  assert.deepEqual([readable(), spoken(), at('about-done')?.textContent], [true, why, 'publish'], 'after a press on retry');
+});
+
+test('the next press on publish takes the words of the failed one away', async () => {
+  await refused(false);
+  await press('about-done');
+  assert.equal(asks.at(-1)!.what, 'publish');
+  assert.doesNotMatch(spoken(), /not published/);
+  await asks.at(-1)!.answer({ error: 'down' }, 500);
+  assert.equal(readable(), true);
+});
+
+test('a discard takes the words of a failed publish away', async () => {
+  await typed();
+  await press('about-done');
+  await asks[0]!.answer({ error: 'down' }, 500);
+  await retyped('later');
+  assert.match(spoken(), /^not published: /);
+  asks = [];
+  await press('about-discard');
+  await press(`${DIALOG}-yes`);
+  await draftIs();
+  assert.match(spoken(), /^not published: /);
+  await asks[1]!.answer(doc('old'));
+  assert.equal(words(), 'old');
+  assert.doesNotMatch(spoken(), /not published/);
+});
+
+test('a phone keeps the sheet of a failed publish while later words are saved, until ok', async () => {
+  await refused(true);
+  assert.match(at('about-status-notice')!.textContent, /not published/);
+  await retyped('later');
+  assert.match(at('about-status-notice')!.textContent, /not published/);
+});
+
 for (const compact of [false, true])
   test(`${compact ? 'a phone' : 'a wide screen'} says a failed save also when the page is too long`, async () => {
     barred(compact, true);

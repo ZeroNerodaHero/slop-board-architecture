@@ -173,6 +173,7 @@ export function AboutEditor({
   const [cut, setCut] = useState(desk.cut);
   const [publishing, setPublishing] = useState(desk.finishing);
   const [status, setStatus] = useState('');
+  const [refusal, setRefusal] = useState('');
   const uploads = useUploads();
   const cellUpload = (id: string) => [uploads.states[`${id}:file`], uploads.states[`${id}:bg`]].find(uploadBusy) ?? null;
   const [unsaved, setUnsaved] = useState(desk.unsaved);
@@ -181,6 +182,7 @@ export function AboutEditor({
   const failedPress = finger.setFailed;
   const [asking, setAsking] = useState(false);
   const failed = useRef(desk.unsaved);
+  const differed = useRef(desk.changed);
   const [unread, setUnread] = useState('');
   const [wiping, setWiping] = useState(false);
   const [sheet, setSheet] = useState(false);
@@ -317,6 +319,8 @@ export function AboutEditor({
           setUnsaved(desk.unsaved);
           if (desk.unsaved && !failed.current) setStatus('');
           failed.current = desk.unsaved;
+          if (differed.current && !desk.changed) setRefusal('');
+          differed.current = desk.changed;
           setSending(desk.sending);
           setPublishing(desk.finishing);
         },
@@ -324,7 +328,11 @@ export function AboutEditor({
           setStatus((s) => (keepNotice && s !== NOT_SAVED ? s : ''));
         },
         place: (id, part) => placed.current?.(id, part),
-        stopped: setStatus
+        stopped: (why) => {
+          const refused = why.startsWith(NOT_PUBLISHED);
+          setRefusal(refused ? why : '');
+          setStatus(refused ? '' : why);
+        }
       }),
     [desk, keepNotice]
   );
@@ -510,6 +518,7 @@ export function AboutEditor({
     const back = gridded(page.blocks, page.cols).map((b) => ({ ...b }));
     record();
     if (desk.unsaved) setStatus('');
+    setRefusal('');
     desk.edit(back, colsOf(page.cols), true, now);
     keepSel(back);
     return true;
@@ -585,6 +594,7 @@ export function AboutEditor({
   const heldOn = useRef<FinishWord | null>(null);
   const done = async (meant: FinishWord) => {
     if (desk.finishing || unsaved) return;
+    setRefusal('');
     desk.finish(meant === 'publish' && desk.changed);
     const out = await finish({
       meant,
@@ -1672,8 +1682,9 @@ export function AboutEditor({
   );
   const retrying = bar !== null && unsaved;
   const off = !unsaved && !publishing && finger.held;
-  const unpublished = status.startsWith(NOT_PUBLISHED);
-  const sayNow = unsaved && !unpublished ? NOT_SAVED : status || (cut ? TOO_LONG : changed ? 'draft' : '');
+  const told = (status !== NOT_SAVED && status) || refusal || status;
+  const unpublished = told !== '' && told === refusal;
+  const sayNow = unsaved && !unpublished ? NOT_SAVED : told || (cut ? TOO_LONG : changed ? 'draft' : '');
   const retryButton = unsaved && (
     <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
       retry
@@ -1795,17 +1806,18 @@ export function AboutEditor({
     </span>
   );
   const quiet = sayNow === 'draft' || !sayNow;
+  const saves = quiet || (unsaved && sending && !unpublished);
   const apart = tight || shape === 'bubble';
   const reason = apart && unpublished ? sayNow.slice(NOT_PUBLISHED.length) : '';
   const barNote = (
     <span className={long ? 'relative flex shrink-0' : 'contents'}>
-      {(quiet || unsaved || long) && sending && (
+      {(saves || long) && sending && (
         <span aria-hidden className={cn('shrink-0 font-code text-[11px] text-textTertiary', long && 'pointer-events-none absolute left-0 top-0')}>
           saving…
         </span>
       )}
-      <Tooltip content={quiet || (unsaved && sending) ? null : long ? TOO_LONG_WHY : sayNow}>
-        <span id="about-draft" role="status" className={quiet || (unsaved && sending) ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', long && sending && 'opacity-0', long || (unsaved && !unpublished) ? 'shrink-0' : cn('grow basis-[92.5px]', reason && (tight ? 'flex' : 'max-[775px]:flex')))} aria-label={long ? longLabel : undefined}>
+      <Tooltip content={saves ? null : long ? TOO_LONG_WHY : sayNow}>
+        <span id="about-draft" role="status" className={saves ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', long && sending && 'opacity-0', long || (unsaved && !unpublished) ? 'shrink-0' : cn('grow basis-[92.5px]', reason && (tight ? 'flex' : 'max-[775px]:flex')))} aria-label={long ? longLabel : undefined}>
           {reason ? (
             <>
               <span className="shrink-0">{NOT_PUBLISHED}</span>
@@ -1963,7 +1975,16 @@ export function AboutEditor({
           onNo={() => setWiping(false)}
         />
       )}
-      {compact && status !== NOT_SAVED && <TextNotice id="about-status-notice" text={status} onClose={() => setStatus('')} />}
+      {compact && told !== NOT_SAVED && (
+        <TextNotice
+          id="about-status-notice"
+          text={told}
+          onClose={() => {
+            setStatus('');
+            setRefusal('');
+          }}
+        />
+      )}
       {presetError && <NoticeDialog id="about-preset-error" title={presetError} onClose={() => setPresetError('')} />}
       <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*,video/mp4,video/webm" className="hidden" onChange={(e) => void onPicture(e)} />
     </div>

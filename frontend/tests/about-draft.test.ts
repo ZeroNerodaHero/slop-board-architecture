@@ -32,7 +32,7 @@ test('a phone bar says the draft to screen readers and shows a failed save in re
   const end = editor.slice(editor.indexOf('const barEnd = compact'), editor.indexOf('id="about-editor" className'));
   assert.match(end, /id="about-draft" role="status" className="sr-only"/);
   assert.match(editor, /compact && \(retrying \? 'outline-decrease' : sending && 'outline-caution\/50'\)/);
-  assert.match(editor, /compact && status !== NOT_SAVED && <TextNotice id="about-status-notice"/);
+  assert.match(editor, /compact && told !== NOT_SAVED && \(\s*<TextNotice\s*id="about-status-notice"/);
 });
 
 test('a save that works on a phone says nothing new and leaves an open notice', () => {

@@ -31,7 +31,7 @@ test('only your own profile has edit about, and focus returns to it', () => {
 
 test('a draft in the header is an outline on publish, with its word kept for screen readers', () => {
   assert.match(editor, /\(changed \|\| unsaved\) && 'outline outline-2 outline-offset-2 outline-caution has-\[:focus-visible\]:outline-offset-4'/);
-  assert.match(editor, /id="about-draft" role="status" className=\{quiet \|\| \(unsaved && sending\) \? 'sr-only'/);
+  assert.match(editor, /id="about-draft" role="status" className=\{saves \? 'sr-only'/);
   assert.match(editor, /const barStart = \(\s*<div role="group" aria-label="about tools"[^>]*>\s*\{tools\}/);
 });
 
