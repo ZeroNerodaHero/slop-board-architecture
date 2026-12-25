@@ -528,7 +528,7 @@ export function ProfileTab() {
                 })}
             </p>
             {named && (
-              <div className="mt-1 flex gap-1.5">
+              <div className="mt-1 flex flex-wrap gap-1.5">
                 <Link
                   id="profile-your-page"
                   to={`/profile/${name}`}
