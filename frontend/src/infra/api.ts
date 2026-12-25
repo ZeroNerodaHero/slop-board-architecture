@@ -10,6 +10,7 @@ import type { Emote, GroupEmote, MineAnswer } from '@/infra/emotes';
 import type { Slugged } from '@/infra/group-slug-map';
 import { groupImage } from '@/infra/group-image';
 import { learnSlugs } from '@/infra/group-slugs';
+import { answerText, CUT_SHORT, LATE_OK } from '@/infra/late-answer';
 import type { LinkEmbed } from '@/infra/link-embed';
 import type { Mascot } from '@/infra/mascot';
 import { fromPage, pageAccount, writerChanged } from '@/infra/page-account';
@@ -715,29 +716,31 @@ function uploadWithProgress<T>(
       limit?.moved(e.lengthComputable && e.loaded >= e.total);
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
     };
+    xhr.onprogress = () => limit?.moved(true);
     xhr.onload = () => {
       limit?.end();
+      const { status, body: text } = answerText(xhr, xhr.responseText);
       let data: unknown = null;
       try {
-        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+        data = text ? JSON.parse(text) : null;
       } catch {
         data = null;
       }
-      if (xhr.status >= 200 && xhr.status < 300) {
+      if (status >= 200 && status < 300) {
         resolve(data as T);
         return;
       }
       const said = data && typeof data === 'object' && 'error' in data ? String((data as { error: unknown }).error) : '';
-      if (xhr.status >= 500 && xhr.status !== 502 && xhr.status !== 504) {
-        report('api', `${method} ${new URL(path, location.origin).pathname}: http ${xhr.status}${said ? ` ${said}` : ''}`);
+      if (status >= 500 && status !== 502 && status !== 504) {
+        report('api', `${method} ${new URL(path, location.origin).pathname}: http ${status}${said ? ` ${said}` : ''}`);
       }
-      if (limited && xhr.status === TOOK_TOO_LONG) {
+      if (limited && status === TOOK_TOO_LONG) {
         reject(new NoAnswer());
         return;
       }
       writerChanged(data);
       noticeVpn(data);
-      reject(new ApiError(said || (xhr.status === 413 && tooBig ? tooBig : `http ${xhr.status}`), xhr.status, data));
+      reject(new ApiError(said || (status === 413 && tooBig ? tooBig : limited && status === CUT_SHORT ? failed : `http ${status}`), status, data));
     };
     xhr.onerror = () => {
       limit?.end();
@@ -748,12 +751,12 @@ function uploadWithProgress<T>(
   return tellingEdits(method, path, answer);
 }
 
-export function uploadInTime<T>(path: string, body: Blob, headers: Record<string, string>): Promise<T> {
-  return uploadWithProgress<T>('POST', path, body, undefined, null, undefined, { headers, limited: true });
+export function uploadInTime<T>(path: string, body: Blob, headers: Record<string, string>, onProgress?: Progress): Promise<T> {
+  return uploadWithProgress<T>('POST', path, body, onProgress, null, undefined, { headers, limited: true });
 }
 
-function uploadToChat<T>(path: string, body: Blob, onProgress: Progress, tooBig: string | null = null, failed = 'could not reach the server'): Promise<T> {
-  return uploadWithProgress<T>('POST', path, body, onProgress, tooBig, failed, { limited: true }).catch((err: unknown) => {
+function uploadToChat<T>(path: string, body: Blob, onProgress: Progress, tooBig: string | null = null, failed = 'could not reach the server', headers: Record<string, string> = {}): Promise<T> {
+  return uploadWithProgress<T>('POST', path, body, onProgress, tooBig, failed, { headers, limited: true }).catch((err: unknown) => {
     throw err instanceof NoAnswer ? new ApiError(failed, 0) : err;
   });
 }
@@ -1023,7 +1026,8 @@ export const api = {
       video,
       onProgress,
       'video too big. 10 mb at most',
-      'could not send the video'
+      'could not send the video',
+      LATE_OK
     ),
   uploadChatAudio: (audio: Blob, peaks: readonly number[] | undefined, kind: UploadKind, onProgress?: Progress) =>
     uploadToChat<{ id: string; duration_ms: number; peaks?: number[] | null }>(

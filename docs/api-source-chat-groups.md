@@ -464,25 +464,47 @@ them the answer is 503 `try again`. A file over `SMALL_BYTES` is big.
 else goes before their third, and `OWN_KB` of theirs may wait: two of the biggest files. It is forgotten once they
 have nothing in line. A running job counts as theirs until it is done, also when they leave.
 
+## `api/src/video_convert.rs`
+
+What turns an upload into the mp4 that is kept. See docs/videos.md.
+
+`fn look`: ffprobe's word on the streams and the length, with the demuxer named.
+
+`fn pick`: The video and the sound to keep. `friendly` is an H.264 every browser plays as it is. An iPhone's spatial
+sound track (`apac`) is passed over for the plain one next to it.
+
+`fn keep`: A friendly video is put in a new box (`repack`) and made smaller when that is worth it (`smaller`).
+Anything else is encoded, and has to be: when that fails the upload is refused.
+
+`fn promising`: Two samples of two seconds each, encoded first, so a long video that would not get smaller is not tried whole.
+
+`fn room_for`: The most bits a second an encode may use: twice the upload's busiest second.
+
+`fn light_table`: The colours of an HDR video (HLG or PQ, BT.2020) as normal ones (BT.709), a table for ffmpeg's `lut3d`.
+Debian's ffmpeg has no `zscale`, so the sums are here.
+
+## `api/src/machine_turn.rs`
+
+`fn of`: One of `at_once` turns on this machine, across the apis on it, held in redis (`turn:<machine>:<what>:<n>`). A lease of
+30 seconds, renewed every 10, so an api that dies lets go. With no redis the job runs all the same: each api has its own line too.
+
 ## `api/src/chat_videos.rs`
 
 A short video on a chat line, the pictures' way (chat_images.rs): the page posts the file
 here, the say names the id, and the panel plays it back from the bucket. See docs/chat.md
 "videos".
 
-An mp4 of H.264 (with AAC, or no sound) or a webm of VP8 or VP9 (with Opus, or no sound),
+An mp4 or an iPhone's mov of H.264 or HEVC, or a webm of VP8 or VP9 (docs/videos.md),
 10 mb and 30 seconds at most. The magic bytes say which container, and a walk of its header
 (`probe`) refuses the wrong codecs before anything is run. Then ffprobe reads the file itself
 (`prepare`): its streams' codecs again, and how long it really is, the container's word or its
 packets' last timestamp, whichever is longer. One it cannot tell the length of is refused, as
 is one over 30 seconds; the page's own reading is not asked for.
 
-What the bucket keeps is ffmpeg's copy, not the upload: the first video and sound stream
-remuxed as they are (`-c copy`), every other stream, the metadata and the chapters left out,
-an mp4's index at the front (`+faststart`). Only when that copy fails is it encoded again, an
-H.264/AAC mp4 at modest settings. The poster is a frame ffmpeg draws from that copy (a second
+What the bucket keeps is ffmpeg's copy, not the upload: an H.264/AAC mp4 made by
+video_convert.rs. The poster is a frame ffmpeg draws from that copy (a second
 in, or the first), kept as a chat picture of the uploader's. ffmpeg and ffprobe run on a
-blocking thread, two jobs at most at once, each with a timeout and, on linux, limits on its
+blocking thread, two at most at once on a machine (machine_turn.rs), each with a timeout and, on linux, limits on its
 memory, cpu time and file size, reading only local files (`-protocol_whitelist file`) with the
 demuxer named, never guessed.
 
@@ -496,13 +518,16 @@ who may read them. A site admin may take one down (`take_down`).
 `const RATE_PER_WINDOW`: Videos per login per ten minutes, on top of ratelimit.rs's `VIDEO_UPLOAD`. Stricter than the
 pictures' 30: each is up to forty times the bytes.
 
-`static JOBS`: The videos' line (encoding.rs), across every upload: the box has few cores and the site to serve.
+`static CONVERTS`: The videos' line (encoding.rs), across every upload: the box has few cores and the site to serve.
+A place may be waited for for ten minutes, since the one before it may take minutes.
+
+`static JOBS`: The same for an about page's clip, which is only looked at (`sample_upload`), never converted.
 
 `pub`: The poster of the video `id`, when the api kept one by that id and it still has its poster.
 The say checks this before it keeps a line that names a video, and puts both ids on the line.
 
 `async fn upload`: `POST /api/chat-videos`, the file as the body: 200 `{ id, poster, duration_ms }`, the poster
-a chat picture the api drew. 401 for nobody; 413 `video too big`; 400 `not an mp4 or webm`,
+a chat picture the api drew. 401 for nobody; 413 `video too big`; 400 `not an mp4, mov or webm`,
 the codecs' words, `video too long` or `could not tell how long that video is`; 429 past five
 in ten minutes. A query is not read.
 
@@ -529,28 +554,15 @@ gone, its poster taken down with it, and the lines naming it say "removed". 204;
 
 `struct Scratch`: A directory of one upload's files, gone when this is.
 
-`fn prepare`: The upload made ready to keep, on a blocking thread: probed, its length checked, remuxed
-(or, when that fails, encoded again), and a poster drawn.
+`fn prepare`: The upload made ready to keep, on a blocking thread: probed, its length checked, made an mp4
+everybody can play (video_convert.rs `keep`), and a poster drawn from that.
 
 `fn length_of`: The length to go by: the longer of the container's word and the packets' last timestamp, so
 neither a header that lies short nor one that says nothing lets a long file by.
 
-`fn probe_streams`: ffprobe's word on the streams and the container's length.
-
 `fn packets_end_ms`: The end of the last packet of any stream, in ms: `pts + duration`, read off every packet.
 
 `fn last_packet_ms`: The packets' list as ffprobe writes it, `pts,duration[,…]` a line, `N/A` for one not known.
-
-`fn check_codecs`: The container's codecs, by ffprobe this time: every video stream H.264 (mp4) or VP8/VP9
-(webm), every sound stream AAC or Opus, and at least one video stream. Other streams (an
-iPhone's metadata track, subtitles) are left out of the copy, so they do not matter here.
-
-`fn remux`: The first video and sound stream copied as they are into a fresh file of the same container:
-no other stream, no metadata (the file's or a stream's), no chapters, no encoder's name, and
-an mp4's index at the front so it plays before it has all come.
-
-`fn encode`: The copy's fallback: an H.264/AAC mp4, 1280 on its long side at most, a fast preset at a
-modest quality on two threads, cut at the 30 seconds.
 
 `fn poster`: A frame of the kept file as a jpeg, 640 on its long side at most: a second in, or the first
 frame for a clip shorter than that.
@@ -565,6 +577,8 @@ frame for a clip shorter than that.
 say why, killed past `timeout`. On linux, at a lower priority and with limits on its memory,
 cpu seconds and the size of a file it writes, so one bad file cannot take the box.
 
+`fn run_heavy`: The same for an encode: more memory, more time, the lowest priority, and killed when the sender leaves.
+
 `struct Probe`: What the header says about a file: its type and, when written there, its length.
 
 `fn probe`: The container by its magic bytes (`ftyp` at 4, or the EBML mark), then its header walked for
@@ -574,7 +588,9 @@ the codecs and the length. Anything else is refused.
 the end is cut there and ends the walk (a file is whole here, so that is a broken one).
 
 `fn probe_mp4`: `moov/mvhd` for the length, and each `trak`'s handler and first sample entry for the codecs:
-every video track `avc1`/`avc3`, every sound track `mp4a`, and at least one video track.
+every video track H.264 or HEVC, every sound track one of those an iPhone writes, and at least one video track.
+
+`fn points_elsewhere`: A track whose data reference names another file. ffmpeg is told not to follow one either.
 
 `fn vint`: An EBML variable-length number at the start of `b`: its value and how many bytes it took.
 An id keeps its length mark (`0x1A45DFA3`); a size drops it, and all ones is `None`, unknown.

@@ -98,6 +98,10 @@ impl Line {
         Line::with(what, TRY_AGAIN, AT_ONCE, (WAITING_KB, WAITING_KB - SMALL_ONLY_KB), LONGEST_WAIT)
     }
 
+    pub(crate) const fn patient(what: &'static str, longest: Duration) -> Line {
+        Line::with(what, TRY_AGAIN, AT_ONCE, (WAITING_KB, WAITING_KB - SMALL_ONLY_KB), longest)
+    }
+
     const fn with(what: &'static str, busy: &'static str, at_once: usize, (waiting_kb, waiting_big_kb): (usize, usize), longest: Duration) -> Line {
         Line {
             what,

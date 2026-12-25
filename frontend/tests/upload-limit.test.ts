@@ -53,6 +53,12 @@ class Xhr {
 
   setRequestHeader() {}
 
+  getResponseHeader() {
+
+    return null
+
+  }
+
   abort() {
     if (this.request) this.request.cut = true
   }

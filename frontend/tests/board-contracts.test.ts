@@ -145,6 +145,7 @@ test('uploads send raw bytes with the human token header', async () => {
   const file = await uploadFile(pdf, 'tok2')
   assert.equal(only().url, '/api/board-files?name=my%20notes%20%C3%A9.pdf')
   assert.equal(only().headers['x-turnstile-token'], 'tok2')
+  assert.equal(only().headers['x-late-ok'], '1', 'a file may take minutes to convert')
   assert.equal(only().body, pdf)
   assert.equal(file.id, 'f-1')
 

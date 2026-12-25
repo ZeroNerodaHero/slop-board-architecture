@@ -10,7 +10,7 @@ import { MediaView } from '@/shared-components/MediaView'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
-export function ShotFace({ shot, mark, className }: { shot: Shot; mark: LeadMark; className: string }) {
+export function ShotFace({ shot, mark, busy = null, className }: { shot: Shot; mark: LeadMark; busy?: string | null; className: string }) {
   const [lost, setLost] = useState<string | null>(null)
   const frame = shot.frame === lost ? null : shot.frame
   return (
@@ -24,8 +24,13 @@ export function ShotFace({ shot, mark, className }: { shot: Shot; mark: LeadMark
           <RiVideoOnLine size={24} />
         </span>
       )}
-      {shot.play && <PlayMark mark={mark} />}
-      {shot.word && (
+      {shot.play && !busy && <PlayMark mark={mark} />}
+      {busy && (
+        <span data-shot-word="" role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/60 text-[10px] font-semibold leading-3 text-white">
+          <span className="motion-safe:animate-pulse">{busy}</span>
+        </span>
+      )}
+      {!busy && shot.word && (
         <span
           data-shot-word=""
           className={cn(

@@ -151,6 +151,15 @@ function Uploading({ percent, label }: { percent: number; label: string }) {
   );
 }
 
+function Converting() {
+  return (
+    <span role="status" className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-background/60 text-[10px] font-semibold leading-3 text-white">
+      <RiLoader4Line aria-hidden size={18} className="motion-safe:animate-spin" />
+      converting...
+    </span>
+  );
+}
+
 function Progress({ id, percent, label }: { id?: string; percent: number; label: string }) {
   return (
     <span
@@ -226,7 +235,7 @@ function VideoTile({ id, images }: { id: string; images: AttachImages }) {
           </span>
         </span>
       )}
-      {video.status === 'uploading' && <Uploading percent={uploadPercent(video.progress)} label="video sent" />}
+      {video.status === 'uploading' && (video.progress < 1 ? <Uploading percent={Math.min(99, uploadPercent(video.progress))} label="video sent" /> : <Converting />)}
       {video.status === 'error' && <Failed onRetry={images.onRetryVideo} />}
       <Remove label="remove video" onRemove={images.onRemoveVideo} />
     </AttachTile>

@@ -1,5 +1,6 @@
 import { uploadInTime } from '@/infra/api'
 import { peaksQuery } from '@/infra/chat-audio'
+import { LATE_OK } from '@/infra/late-answer'
 
 export interface Uploaded {
   id: string
@@ -17,6 +18,6 @@ export function uploadAudio(audio: Blob, peaks: readonly number[] | undefined, t
   return uploadInTime<Uploaded>(`/api/board-audio${peaksQuery(peaks)}`, audio, human(token))
 }
 
-export function uploadFile(file: File, token?: string): Promise<Uploaded> {
-  return uploadInTime<Uploaded>(`/api/board-files?name=${encodeURIComponent(file.name)}`, file, human(token))
+export function uploadFile(file: File, token?: string, onProgress?: (sent: number) => void): Promise<Uploaded> {
+  return uploadInTime<Uploaded>(`/api/board-files?name=${encodeURIComponent(file.name)}`, file, { ...human(token), ...LATE_OK }, onProgress)
 }

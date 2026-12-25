@@ -19,7 +19,7 @@ use crate::arriving::Arriving;
 use crate::auth::{Account, Me};
 use crate::moderate::{self, UploadKind};
 use crate::shield::{self, Signer};
-use crate::{chat_audio, chat_images, chat_videos, follows, media, s3, unfurl};
+use crate::{chat_audio, chat_images, chat_videos, follows, late, media, s3, unfurl};
 use crate::{ApiError, AppState};
 
 pub(crate) const MAX_BLOBS: usize = 14;
@@ -435,26 +435,36 @@ async fn check(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Res
         Ok((me, q.place, kind))
     };
     let (me, place, kind) = file.once(allowed).await?;
-    checked(&s, &me, &headers, kind, &place, file).await
+    checked(s, me, &headers, kind, &place, file).await
 }
 
 async fn check_video(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Result<Query<CheckQuery>, QueryRejection>, mut file: Arriving) -> Result<Response, ApiError> {
     let (me, place) = file.once(async { Ok((shield::gate(&s, me, s.shield.media)?, q?.0.place)) }).await?;
-    checked(&s, &me, &headers, BlobKind::Video, &place, file).await
+    checked(s, me, &headers, BlobKind::Video, &place, file).await
 }
 
-async fn checked(s: &AppState, me: &Account, headers: &HeaderMap, kind: BlobKind, place: &str, mut file: Arriving) -> Result<Response, ApiError> {
-    let signer = file.once(async { s.shield.signer.as_ref().ok_or_else(shield::not_found) }).await?;
-    let (file, _place) = file.counted(&me.id.to_string()).await?;
+async fn checked(s: AppState, me: Account, headers: &HeaderMap, kind: BlobKind, place: &str, mut file: Arriving) -> Result<Response, ApiError> {
+    file.once(async { s.shield.signer.as_ref().map(|_| ()).ok_or_else(shield::not_found) }).await?;
+    let (file, room) = file.counted(&me.id.to_string()).await?;
     let body = body_of(kind, file.all().await)?;
-    let len = body.len();
-    let place = resolve_place(s, me, place).await?;
+    let place = resolve_place(&s, &me, place).await?;
     let ip = crate::ratelimit::forwarded_ip(headers);
-    let made = make(s, me, ip.as_deref(), kind, body).await;
+    let work = async move {
+        let answer = signed(&s, &me, ip.as_deref(), kind, &place, body).await.into_response();
+        drop(room);
+        answer
+    };
+    Ok(late::answer(headers, HeaderMap::new(), work).await)
+}
+
+async fn signed(s: &AppState, me: &Account, ip: Option<&str>, kind: BlobKind, place: &Place, body: Bytes) -> Result<Response, ApiError> {
+    let signer = s.shield.signer.as_ref().ok_or_else(shield::not_found)?;
+    let len = body.len();
+    let made = make(s, me, ip, kind, body).await;
     match made {
         Ok((main, poster, meta)) => {
             let mut parts = Vec::with_capacity(5);
-            let token = ticket(s, signer, me.id, &place, &main).await?;
+            let token = ticket(s, signer, me.id, place, &main).await?;
             let verdict = if !main.passed.checked {
                 "unchecked"
             } else if main.passed.nsfw || main.passed.graphic {
@@ -467,7 +477,7 @@ async fn checked(s: &AppState, me: &Account, headers: &HeaderMap, kind: BlobKind
             parts.push(Part { name: "token", mime: None, body: token.into_bytes() });
             parts.push(Part { name: "meta", mime: None, body: meta.to_string().into_bytes() });
             if let Some(poster) = poster {
-                let poster_token = ticket(s, signer, me.id, &place, &poster).await?;
+                let poster_token = ticket(s, signer, me.id, place, &poster).await?;
                 parts.push(Part { name: "poster", mime: Some(poster.mime), body: poster.bytes });
                 parts.push(Part { name: "poster_token", mime: None, body: poster_token.into_bytes() });
             }

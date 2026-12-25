@@ -29,14 +29,15 @@ class Xhr {
   path = ''
   cut = false
   body = new Blob([])
+  late = false
   private type = ''
 
   open(_: string, path: string) {
     this.path = path.split('?')[0]!
   }
   setRequestHeader() {}
-  getResponseHeader() {
-    return this.type
+  getResponseHeader(name?: string) {
+    return name === 'x-late' ? (this.late ? '1' : null) : this.type
   }
   abort() {
     this.cut = true
@@ -313,4 +314,35 @@ test('a refused check says why and is not sent again', async () => {
   await (await until(1)).answer(Response.json({ error: 'slow down' }, { status: 429 }))
   assert.equal(attachError(box.now()), 'slow down')
   assert.equal(requests.length, 1)
+})
+
+for (const sealed of [false, true]) {
+  test(`a ${sealed ? 'sealed ' : ''}video may take ten minutes to convert while the server says it is at it, and its refusal is said`, async () => {
+    const box = made(sealed)
+    KINDS.video.add(box)
+    const upload = await until(1)
+    const send = waiting(box)
+    upload.take()
+    for (let i = 0; i < 60; i += 1) {
+      await pass(10)
+      upload.onprogress?.()
+    }
+    assert.deepEqual([box.video()?.status, box.video()?.progress, send.over, upload.cut], ['uploading', 1, false, false])
+    upload.late = true
+    await upload.answer(new Response('    {"status":400,"type":"application/json"}\n{"error":"video too long. 30 seconds at most"}'))
+    assert.deepEqual([box.video()?.status, send.over, attachError(box.now())], ['error', true, 'video too long. 30 seconds at most'])
+  })
+}
+
+test('a video whose late answer is cut short says so in words and can be sent again', async () => {
+  const box = made(false)
+  KINDS.video.add(box)
+  const upload = await until(1)
+  upload.take()
+  upload.late = true
+  await upload.answer(new Response('      '))
+  assert.deepEqual([box.video()?.status, attachError(box.now())], ['error', 'could not send the video'])
+  box.retryVideo()
+  await (await until(2)).answer(Response.json(ID, { status: 201 }))
+  assert.equal(box.video()?.status, 'ready')
 })

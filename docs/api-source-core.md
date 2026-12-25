@@ -354,6 +354,13 @@ rest of it moves to a task of its own and runs to the end.
   go of the last connection, so an action counted only then could be missed.
   A silent upload doesn't hold up that last request, so this step is reached before docker ends the api.
 
+## `api/src/late.rs`
+
+`fn answer`: An upload's answer that may take minutes. The page asks for it with `x-late-ok: 1`. Up to 5 seconds the answer is
+the plain one. After that it is a 200 with `x-late: 1` whose body is a space every 10 seconds, then a line
+`{"status":400,"type":"application/json"}` and the real body, so neither cloudflare's 100 seconds nor the page's own limit cuts
+it. `infra/late-answer.ts` reads it. The work goes on in a task of its own, and hears when the sender leaves (finish.rs `Caller`).
+
 ## `api/src/heap.rs`
 
 Every role calls `return_big_buffers` on the first line of `main`, before the tokio runtime and any other thread
@@ -840,7 +847,7 @@ non-2xx, an answer that does not parse) is refused like a bad one.
 ### `api/Dockerfile`
 
 - build context is the repo root (compose: context: ., dockerfile: api/Dockerfile) (at `FROM rust:1-bookworm AS build`)
-- ffmpeg and ffprobe: a chat video's real length and codecs, its metadata-free copy and its poster (chat_videos.rs). debian's build, with libx264 for the copy's fallback (at `RUN apt-get update \`)
+- ffmpeg and ffprobe: a chat video's real length and codecs, the mp4 made of it and its poster (chat_videos.rs, video_convert.rs). debian's build, with libx264 (at `RUN apt-get update \`)
 - /data is for `api monitor` (its one json file). owned by app here, so the named volume compose mounts there starts out writable by it (at `RUN useradd -r -u 10001 -s /usr/sbin/nologin app && mkdir /data && chown app:app`)
 - the commit this was built from, reported by /api/health. set by deploy.sh; "dev" by hand. (at `ARG BUILD=dev`)
 

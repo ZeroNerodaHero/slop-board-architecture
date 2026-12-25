@@ -81,6 +81,9 @@ Object.assign(globalThis, {
       this.path = path
     }
     setRequestHeader() {}
+    getResponseHeader() {
+      return null
+    }
     send() {
       uploads.push(this.path)
       setTimeout(() => {
