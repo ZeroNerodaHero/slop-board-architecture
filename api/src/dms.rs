@@ -690,7 +690,6 @@ pub(crate) async fn call_line(s: &AppState, caller: &Account, callee: &Account, 
     .bind(call)
     .fetch_one(&s.db)
     .await?;
-    read_own(&s.db, caller.id, callee.id, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &caller.name, &callee.name, id, text, (&[], &Default::default()), (None, None), at, &caller.id.to_string(), None, &[], Some(call), None).await;
     Ok(())
@@ -1277,7 +1276,6 @@ pub(crate) async fn shield_off(State(s): State<AppState>, Name(name): Name, Me(m
         }
         Flipped::KeysMoved => return shield::keys_changed(&s.db, me.id, other.id).await,
     };
-    read_own(&s.db, me.id, other.id, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&body.sealed), Some("shield_off")).await;
     log::info!("{}: shield off with {} from settings", me.name, other.name);
@@ -1630,6 +1628,56 @@ mod tests {
         move || shield::test_env(&keys[0].0, from, to, &keys[0].1, &keys[1].1, rand::random())
     }
 
+    async fn unseen(s: &AppState, me: &Account, friend: &Account) -> (i64, i64) {
+        sqlx::query_as(
+            "SELECT (SELECT count(*) FROM dms WHERE from_id = $2 AND to_id = $1 AND id > COALESCE((SELECT last_read_id FROM dm_reads WHERE reader_id = $1 AND peer_id = $2), 0)),
+                    (SELECT count(*) FROM notifications WHERE user_id = $1 AND actor_id = $2 AND kind = 'dm' AND read_at IS NULL)",
+        )
+        .bind(me.id)
+        .bind(friend.id)
+        .fetch_one(&s.db)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_finished_call_and_private_messages_off_in_settings_read_nothing() {
+        let (s, me, friend) = sending("cr").await;
+        let envelope = sealing(&s, &me, &friend).await;
+        let mut wrong = Vec::new();
+
+        for (outcome, secs) in [("missed", 0), ("declined", 0), ("ended", 75)] {
+            dm(&s, &friend, &me, None, json!({ "text": "theirs" })).await.unwrap();
+            let before = unseen(&s, &me, &friend).await;
+            call_line(&s, &me, &friend, outcome, &json!({ "outcome": outcome, "secs": secs })).await.unwrap();
+            let after = unseen(&s, &me, &friend).await;
+            if before.0 == 0 || after != before {
+                wrong.push(format!("a call that {outcome}: {before:?}, then {after:?}"));
+            }
+        }
+
+        let on = json!({ "on": true, "sealed": envelope() });
+        let (status, _) = set_shield(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Json(serde_json::from_value(on).unwrap()))).await.unwrap();
+        assert_eq!((status, unseen(&s, &me, &friend).await), (StatusCode::OK, (0, 0)), "turned on in the chat, which reads it");
+        dm(&s, &friend, &me, None, json!({ "kind": "plain", "text": "theirs" })).await.unwrap();
+        let before = unseen(&s, &me, &friend).await;
+        let off = json!({ "sealed": envelope() });
+        let (status, Json(now)) = shield_off(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Json(serde_json::from_value(off).unwrap()))).await.unwrap();
+        assert_eq!((status, &now["on"]), (StatusCode::OK, &json!(false)));
+        let after = unseen(&s, &me, &friend).await;
+        if before != (1, 1) || after != before {
+            wrong.push(format!("private messages off in settings: {before:?}, then {after:?}"));
+        }
+
+        let newest: i64 = sqlx::query_scalar("SELECT max(id) FROM dms WHERE from_id = $1").bind(friend.id).fetch_one(&s.db).await.unwrap();
+        read(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Json(IdBody { id: newest }))).await.unwrap();
+        let seen = unseen(&s, &me, &friend).await;
+        forget(&s, &[&me, &friend]).await;
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert_eq!(seen, (0, 0), "looking at the chat reads them all");
+    }
+
     #[tokio::test]
     #[ignore]
     async fn a_send_from_a_chat_that_is_not_on_screen_reads_nothing() {
@@ -1637,17 +1685,7 @@ mod tests {
         let envelope = sealing(&s, &me, &friend).await;
         let mut ears = crate::events::tests::Ears::of(&[&me.name, &friend.name]).await;
         let mut told = async || ears.heard("dm_read").await.iter().map(|frames| frames.iter().map(|f| f["id"].as_i64().unwrap()).collect()).collect::<Vec<Vec<i64>>>();
-        let left = async || -> (i64, i64) {
-            sqlx::query_as(
-                "SELECT (SELECT count(*) FROM dms WHERE from_id = $2 AND to_id = $1 AND id > COALESCE((SELECT last_read_id FROM dm_reads WHERE reader_id = $1 AND peer_id = $2), 0)),
-                        (SELECT count(*) FROM notifications WHERE user_id = $1 AND actor_id = $2 AND kind = 'dm' AND read_at IS NULL)",
-            )
-            .bind(me.id)
-            .bind(friend.id)
-            .fetch_one(&s.db)
-            .await
-            .unwrap()
-        };
+        let left = async || unseen(&s, &me, &friend).await;
         let turn = async |on: bool, viewing: Option<bool>| {
             let mut body = json!({ "on": on, "sealed": envelope() });
             if let Some(viewing) = viewing {
