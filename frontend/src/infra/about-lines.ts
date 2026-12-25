@@ -81,8 +81,9 @@ function typedAfter(before: string, typed: string, after: string): string {
   return words + ends + marks.join('') + text + ends.replace('</a>', '');
 }
 
-export function pickedLine(before: string, after: string, typed: string): string | null {
-  if (!sizedWords(after)) return null;
+export const pickedLine = (before: string, after: string, typed: string) => (sizedWords(after) ? composedLine(before, after, typed) : null);
+
+export function composedLine(before: string, after: string, typed: string): string {
   let head = typed ? typedAfter(before, typed, after) : before;
   for (let last = ''; last !== head;) {
     last = head;
