@@ -46,7 +46,7 @@ export type Source = Writer & Pick<KeptEdit, 'source'>;
 export type Seen = Pick<KeptEdit, 'by' | 'nth' | 'mark'>;
 
 export type MadeOn = Pick<KeptEdit, 'base' | 'opened' | 'own' | 'sent' | 'whole' | 'prints'>;
-export type KeptCopy = KeptEdit & { key: string; dated: boolean; timed: boolean; lost: boolean };
+export type KeptCopy = KeptEdit & { key: string; dated: boolean; numbered: boolean; timed: boolean; lost: boolean };
 
 type Raw = Record<string, unknown>;
 
@@ -222,7 +222,9 @@ export function sentFrom(id: string): Record<string, number> {
   }
 }
 
-type Sent = [desk: string, n: number, nth: number, numbered?: 1];
+export const stampOf = (desk: string, n: number) => `${desk}-${n.toString(36)}`;
+
+type Sent = [desk: string, n: number, nth: number, numbered?: 1, sentWith?: number];
 
 const isTimed = (row: unknown): row is Sent => Array.isArray(row) && typeof row[0] === 'string' && Number.isSafeInteger(row[1]) && typeof row[2] === 'number';
 
@@ -246,16 +248,21 @@ export function sentBefore(id: string, nth: number, day: number, own: Record<str
   return others.some(([, , typed, numbered]) => typed > (numbered ? nth : Math.min(nth, day))) ? own : mostOf(own, ...others.map(([desk, n]) => ({ [desk]: n })));
 }
 
+export function savedAfter(id: string, version: string, { numbered, nth, pressed }: KeptCopy): boolean {
+  const last = Math.max(nth, pressed?.nth ?? 0);
+  return numbered && sentTimes(id).some(([desk, n, , , sentWith]) => version === stampOf(desk, n) && isMs(sentWith) && sentWith > last);
+}
+
 const pickedIn = (id: string): number => {
   const picked = rawIn(SENT_PREFIX + id)?.picked;
   return Number.isSafeInteger(picked) ? (picked as number) : 0;
 };
 
-export function noteSent(id: string, desk: string, n: number, typed: number): void {
+export function noteSent(id: string, desk: string, n: number, typed: number, sentWith?: number): void {
   try {
     const { [desk]: _, ...rest } = sentFrom(id);
     const own = Object.fromEntries([...Object.entries(rest), [desk, n]].slice(-SENT_DESKS));
-    localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ at: Date.now(), own, times: [...sentTimes(id), [desk, n, typed, 1]].slice(-SENT_TIMES), picked: pickedIn(id) }));
+    localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ at: Date.now(), own, times: [...sentTimes(id), [desk, n, typed, 1, sentWith]].slice(-SENT_TIMES), picked: pickedIn(id) }));
   } catch {}
 }
 
@@ -270,7 +277,7 @@ export function notePress(id: string, desk: string, nth: number): void {
     const raw = rawIn(SENT_PREFIX + id);
     const times = sentTimes(id);
     const last = times.findLastIndex(([key]) => key === desk);
-    if (raw && last >= 0) localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ ...raw, times: times.map((row, i) => (i === last ? [desk, row[1], Math.max(row[2], nth), 1] : row)) }));
+    if (raw && last >= 0) localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ ...raw, times: times.map((row, i) => (i === last ? [desk, row[1], Math.max(row[2], nth), 1, ...row.slice(4)] : row)) }));
   } catch {}
 }
 
@@ -308,7 +315,7 @@ function editIn(key: string): KeptCopy | null {
   const mark = !isMs(raw.at) || newForm ? undefined : hashed(JSON.stringify([raw.by, raw.at, raw.cols, raw.blocks]));
   const pressed = isRaw(raw.pressed) && isMs(raw.pressed.at) ? { at: raw.pressed.at, nth: nthOf(raw.pressed), typed: spanOf(raw.pressed.typed) } : undefined;
   const past = words(raw.past) ? raw.past : undefined;
-  return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), dated: Number.isSafeInteger(raw.nth) || isTime(raw.at), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, nth: nthOf(raw, at), blocks, cols: raw.cols, reset: raw.reset === true, unsure: raw.unsure === true, ...made };
+  return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), dated: Number.isSafeInteger(raw.nth) || isTime(raw.at), numbered: Number.isSafeInteger(raw.nth), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, nth: nthOf(raw, at), blocks, cols: raw.cols, reset: raw.reset === true, unsure: raw.unsure === true, ...made };
 }
 
 export function keptOf(id: string, name: string): KeptCopy[] {

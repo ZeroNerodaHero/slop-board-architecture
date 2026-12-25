@@ -411,8 +411,53 @@ const doneThenPreset = async ({ api, open, context }) => {
   same([(await seen(page)).text, await page.locator('#about-done').innerText()], ['preset', 'publish'], 'the editor stays on the preset');
 };
 
+const asleep = (theirs) => async ({ api, context, open }) => {
+  await context.addInitScript(() => {
+    const day = Date.now.bind(Date);
+    Date.now = () => day() + Number(localStorage.getItem('test-slept') ?? 0);
+  });
+  const first = await open();
+  await first.evaluate(() => localStorage.setItem('test-slept', '600000'));
+  api.shift = 600_000;
+  api.up = false;
+  await type(first, ' one');
+  await until(() => api.tried > 0, 'the save of the first tab tried');
+  const { tried } = api;
+  await first.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await until(() => api.tried > tried, 'the save tried once more when the tab was hidden');
+  await wait(300);
+  api.up = true;
+  const second = await open();
+  await until(() => api.md === 'start one', 'the second tab saved the words of the first');
+  await type(second, ' two');
+  await until(() => api.md === 'start one two', 'the newest text saved');
+  await wait(300);
+  await second.close();
+  await first.goto(`${BASE}/robots.txt`);
+  await first.close();
+  const want = theirs ? { text: 'start one', retry: true } : { text: 'start one two', retry: false };
+  if (theirs) api.save('theirs', 'theirs001');
+  api.sent.length = 0;
+  for (let visit = 0; visit < 2; visit += 1) {
+    const page = await open();
+    await wait(300);
+    same(await seen(page), want, 'the next visit shows');
+    await page.close();
+  }
+  same(api.sent, [], 'sent by opening');
+  const page = await open();
+  if (theirs) await page.locator('#about-retry-save').click();
+  else await type(page, ' more');
+  await until(() => api.md === (theirs ? 'start one' : 'start one two more'), 'typing goes on from the newest text');
+};
+
 const CASES = {
   'a press on done never publishes a preset loaded while a picture uploads': doneThenPreset,
+  'after a sleep the words saved last in another tab stay': asleep(false),
+  'after a sleep a text another device saved past waits for a press': asleep(true),
   'the last words are saved before a log out': leaves(false),
   'the last words are saved by a log out after an outage': leaves(true),
   'words typed after a refused save while an api without stamps is replaced are kept': rollout,
