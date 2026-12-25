@@ -4,6 +4,7 @@ use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat};
 
 use crate::about_blocks::Block;
+use crate::about_md::LinkEnds;
 
 use super::{attr, baseline, data_uri, decode, ellipsize, face, font, medium, semibold, width_in, HEIGHT, WIDTH};
 
@@ -177,15 +178,17 @@ fn weight_of(w: Weight) -> u16 {
 }
 
 pub(crate) fn plain(line: &str) -> String {
+    let ends = LinkEnds::new(line);
     let mut out = String::new();
     let mut rest = line;
     while let Some(open) = rest.find('[') {
         out.push_str(&rest[..open]);
         let after = &rest[open + 1..];
-        match after.find("](").and_then(|mid| after[mid + 2..].find(')').map(|close| (mid, mid + 2 + close))) {
+        let start = line.len() - after.len();
+        match after.find("](").and_then(|mid| ends.of(line, start + mid + 2).map(|close| (mid, close))) {
             Some((mid, close)) => {
                 out.push_str(&after[..mid]);
-                rest = &after[close + 1..];
+                rest = &line[close + 1..];
             }
             None => {
                 out.push('[');

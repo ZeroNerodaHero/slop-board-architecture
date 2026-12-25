@@ -227,8 +227,36 @@ fn brace_spots(s: &str) -> Spots {
     })
 }
 
-fn paren_spots(s: &str) -> Spots {
-    spots(s, |bytes, i, next| if bytes[i] == b')' { i as u32 } else { next[i + 1] })
+pub(crate) struct LinkEnds {
+    first: Spots,
+    pair: Spots,
+}
+
+impl LinkEnds {
+    pub(crate) fn new(s: &str) -> Self {
+        LinkEnds {
+            first: spots(s, |bytes, i, next| if bytes[i] == b')' { i as u32 } else { next[i + 1] }),
+            pair: spots(s, |bytes, i, next| match bytes[i] {
+                b')' => i as u32,
+                0..=b' ' => NONE,
+                b'(' if next[i + 1] == NONE => NONE,
+                b'(' => next[next[i + 1] as usize + 1],
+                _ => next[i + 1],
+            }),
+        }
+    }
+
+    pub(crate) fn of(&self, s: &str, from: usize) -> Option<usize> {
+        let first = at(&self.first, from)?;
+        let mut end = first;
+        for _ in s[from..first].matches('(') {
+            match at(&self.pair, end + 1) {
+                Some(next) => end = next,
+                None => return Some(first),
+            }
+        }
+        Some(end)
+    }
 }
 
 fn star_spots(s: &str, strong: bool) -> Spots {
@@ -252,7 +280,7 @@ struct Scan<'a> {
     marks: [Option<Spots>; 4],
     stars: [Option<Spots>; 2],
     brace: Option<Spots>,
-    paren: Option<Spots>,
+    ends: Option<LinkEnds>,
     word: Option<(usize, usize)>,
 }
 
@@ -282,7 +310,7 @@ fn padded(inner: &str) -> bool {
 
 impl<'a> Scan<'a> {
     fn new(s: &'a str, links: bool, depth: usize) -> Self {
-        Scan { s, links, depth, marks: Default::default(), stars: Default::default(), brace: None, paren: None, word: None }
+        Scan { s, links, depth, marks: Default::default(), stars: Default::default(), brace: None, ends: None, word: None }
     }
 
     fn inner(&self, from: usize, to: usize, links: bool) -> String {
@@ -369,7 +397,7 @@ impl<'a> Scan<'a> {
         if !s[close + 1..].starts_with('(') {
             return None;
         }
-        let end = at(self.paren.get_or_insert_with(|| paren_spots(s)), close + 1)?;
+        let end = self.ends.get_or_insert_with(|| LinkEnds::new(s)).of(s, close + 2)?;
         let target = s[close + 2..end].trim();
         let label = self.inner(i + 1, close, false);
         match http_url(target).filter(|_| self.links) {
@@ -389,15 +417,14 @@ impl<'a> Scan<'a> {
         }
     }
 
-    fn word_end(&mut self, i: usize) -> usize {
-        if let Some((_, end)) = self.word.filter(|(stop, _)| i < *stop) {
-            return end;
+    fn word_end(&mut self, i: usize) -> (usize, usize) {
+        if let Some(word) = self.word.filter(|(stop, _)| i < *stop) {
+            return word;
         }
         let rest = &self.s[i..];
         let stop = rest.find(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '"').unwrap_or(rest.len());
         let end = rest[..stop].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'', '*', '_', '~']).len();
-        self.word = Some((i + stop, i + end));
-        i + end
+        *self.word.insert((i + stop, i + end))
     }
 
     fn bare_link(&mut self, i: usize) -> Option<(String, usize)> {
@@ -408,9 +435,20 @@ impl<'a> Scan<'a> {
         if word_char(s[..i].chars().next_back()) {
             return None;
         }
-        let end = self.word_end(i);
+        let (stop, mut end) = self.word_end(i);
         if end - i > LINK_BYTES_MAX {
             return None;
+        }
+        let mut open = 0usize;
+        for b in s[i..end].bytes() {
+            match b {
+                b'(' => open += 1,
+                b')' => open = open.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if let Some((at, _)) = s[end..stop].match_indices(')').take(open).last() {
+            end += at + 1;
         }
         let href = http_url(&s[i..end])?;
         let mut out = String::from("<a href=\"");
@@ -484,7 +522,7 @@ mod tests {
     #[test]
     fn markdown_links_are_http_or_plain_words() {
         assert_eq!(render("[kit](https://kit.co/wolf)"), "<p><a href=\"https://kit.co/wolf\">kit</a></p>");
-        assert_eq!(render("[bad](javascript:alert(1))"), "<p>bad)</p>");
+        assert_eq!(render("[bad](javascript:alert(1))"), "<p>bad</p>");
         assert_eq!(render("see https://wolfhours.art."), "<p>see <a href=\"https://wolfhours.art/\">https://wolfhours.art</a>.</p>");
         assert_eq!(render("[a [b](https://x.example)](https://y.example)"), "<p><a href=\"https://x.example/\">a [b</a>](<a href=\"https://y.example/\">https://y.example</a>)</p>");
     }

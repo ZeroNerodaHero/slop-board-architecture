@@ -49,6 +49,9 @@ const TICK = 96;
 const TICKS_MAX = 3;
 const OPEN = 123;
 const CLOSE = 125;
+const PAREN = 40;
+const PAREN_END = 41;
+const SPACE = 32;
 
 type Spots = Int32Array;
 
@@ -231,11 +234,36 @@ function sized(scan: Scan, i: number): [string, number] | null {
   return [`<span data-size="${size}">${innerHtml(scan, start, end)}</span>`, end + 1];
 }
 
+function parenSpots(s: string): Spots {
+  return spots(s, (i, next) => (s.charCodeAt(i) === PAREN_END ? i : next[i + 1]!));
+}
+
+function pairSpots(s: string): Spots {
+  return spots(s, (i, next) => {
+    const c = s.charCodeAt(i);
+    if (c === PAREN_END) return i;
+    if (c <= SPACE) return -1;
+    if (c !== PAREN) return next[i + 1]!;
+    const inner = next[i + 1]!;
+    return inner < 0 ? -1 : next[inner + 1]!;
+  });
+}
+
+function addressEnd(scan: Scan, from: number): number {
+  const first = spotAt(scan, from, ')', parenSpots);
+  let end = first;
+  for (let i = scan.s.indexOf('(', from); i >= 0 && i < first; i = scan.s.indexOf('(', i + 1)) {
+    end = spotAt(scan, end + 1, '()', pairSpots);
+    if (end < 0) return first;
+  }
+  return end;
+}
+
 function bracketLink(scan: Scan, i: number): [string, number] | null {
   const { s } = scan;
   const close = findClose(scan, i + 1, ']');
   if (close < 0 || s[close + 1] !== '(') return null;
-  const end = spotAt(scan, close + 1, ')', () => spots(s, (at, next) => (s[at] === ')' ? at : next[at + 1]!)));
+  const end = addressEnd(scan, close + 2);
   if (end < 0) return null;
   const target = s.slice(close + 2, end).trim();
   const label = innerHtml(scan, i + 1, close, false);
@@ -255,11 +283,29 @@ function wordEnd(scan: Scan, i: number): number {
   return i + end;
 }
 
+function bareEnd(scan: Scan, i: number): number {
+  const { s } = scan;
+  let end = wordEnd(scan, i);
+  if (end - i > LINK_MAX) return end;
+  let open = 0;
+  for (let at = i; at < end; at += 1) {
+    const c = s.charCodeAt(at);
+    if (c === PAREN) open += 1;
+    else if (c === PAREN_END && open > 0) open -= 1;
+  }
+  for (let at = end; open > 0 && at < scan.word[0]; at += 1) {
+    if (s.charCodeAt(at) !== PAREN_END) continue;
+    open -= 1;
+    end = at + 1;
+  }
+  return end;
+}
+
 function bareLink(scan: Scan, i: number): [string, number] | null {
   const { s } = scan;
   if (!s.startsWith('https://', i) && !s.startsWith('http://', i)) return null;
   if (isWord(s[i - 1])) return null;
-  const end = wordEnd(scan, i);
+  const end = bareEnd(scan, i);
   const words = s.slice(i, end);
   const href = httpUrl(words);
   if (!href) return null;

@@ -2006,6 +2006,7 @@ mod tests {
     fn markdown_reads_as_plain_lines() {
         assert_eq!(about::plain("**hi** [my site](https://x.y) ~~no~~"), "hi my site no");
         assert_eq!(about::plain("a [b"), "a [b");
+        assert_eq!(about::plain("[mercury](https://x.y/Mercury_(planet)) and [b](https://x.y/(c) (d)"), "mercury and b (d)");
         let lines = about::wrap(medium(), "one two three four five six seven", 14.0, 80.0);
         assert!(lines.len() > 1);
         assert!(lines.iter().all(|l| width_in(medium(), l, 14.0) <= 80.0));
