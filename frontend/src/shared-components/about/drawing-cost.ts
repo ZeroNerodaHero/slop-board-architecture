@@ -33,6 +33,9 @@ const NEAR_HYPHEN = /[147Tfvwxy]/;
 const LATIN = /[a-z]/i;
 const UNSEEN = /[\u00ad\u200b]/;
 const ANYWHERE = /[\u0300-\u036f\ufe00-\ufe0f]/;
+const VARIES = /[\ufe00-\ufe0f]/;
+const DRESSED = /[0-9#*\p{Extended_Pictographic}]/u;
+const FONTLESS = /[\u08d3-\u08ff\u0afa-\u0aff\u0b55\u0c04\u0c3c\u0d00\u0d01\ua8ff]/;
 const DOT = '\u0f0b';
 export const KEYCAP = /^[0-9#*]\ufe0f?\u20e3$/;
 const DOUBLE = '\u0620';
@@ -62,7 +65,10 @@ export const SLIM = 64;
 const SWAP_MS = 0.004;
 const SIGN_MS = 0.003;
 const SIGN_NS = 0.22;
-const STRANGER_NS = 380;
+const STRANGER_NS = 16_000;
+const STRANGER_WIDE = 1.5;
+const STRANGER_MS = 0.06;
+const FONTLESS_TIMES = 4;
 const STACK_NS = 90;
 const STACK_LEAST = 6;
 const DOT_NS = 290;
@@ -88,6 +94,10 @@ interface Letter {
   kind: Kind;
   face: number;
   home: number;
+  varies: boolean;
+  picture: boolean;
+  dressed: boolean;
+  fontless: boolean;
   bare: boolean;
   gap: boolean;
   space: boolean;
@@ -115,6 +125,7 @@ interface Run {
   bare: number;
   turns: number;
   strangers: number;
+  broad: number;
   stacked: number;
   hops: number;
   signs: number;
@@ -131,6 +142,7 @@ export interface Weight {
   reach: number;
   signs: number;
   dots: number;
+  strangers: number;
   rare: ReadonlySet<string>;
 }
 
@@ -159,7 +171,14 @@ function homeOf(c: string): number {
   return code >> 7;
 }
 
-export const strange = (letter: Letter, home: number): boolean => letter.mark && letter.home > 0 && letter.home !== home;
+export function strange(c: string, letter: Letter, base: Letter): boolean {
+  if (!letter.mark) return false;
+  if (letter.fontless) return true;
+  if (base.tile || base.picture) return false;
+  if (letter.varies) return !(c === '\ufe0f' && base.dressed);
+  if (letter.home === 0) return base.face > 0 && base.face !== LATIN_FACE;
+  return letter.home !== base.home;
+}
 const family = (home: number): number => (home === 0xd ? 0xc : home);
 export const looseMark = (c: string, letter: Letter, home: number, before: string, marks: readonly string[]): boolean =>
   letter.home > 0 && ((letter.mark && family(letter.home) !== family(home) && !KEYCAP.test(before + c)) || marks.length >= STACK_LEAST || marks.includes(c));
@@ -222,6 +241,10 @@ export function letterOf(c: string): Letter {
     kind,
     face: faceOf(c),
     home: homeOf(c),
+    varies: VARIES.test(c),
+    picture: c > '\u25ff' && DRESSED.test(c),
+    dressed: DRESSED.test(c),
+    fontless: FONTLESS.test(c),
     bare: BARE.test(c),
     gap: GAP.test(c),
     space: /[ \t\n\r\f]/.test(c),
@@ -281,7 +304,7 @@ export function lineBreaks(): (next: Letter) => boolean {
   };
 }
 
-const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, turns: 0, strangers: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
+const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, turns: 0, strangers: 0, broad: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
 const matters = (run: Run) => run.letters > (run.kind === 'plain' ? 8 : 1) || run.boxes > 2;
 
 export function weigh(html: string): Weight {
@@ -297,8 +320,9 @@ export function weigh(html: string): Weight {
   let swaps = 0;
   let signs = 0;
   let dots = 0;
+  let strangers = 0;
   let stack: readonly string[] = [];
-  let home = 0;
+  let base = letterOf(' ');
   let before = '';
   let apart = 0;
   let inkBefore: string | undefined;
@@ -390,12 +414,17 @@ export function weigh(html: string): Weight {
       if (!letter.mark) inkBefore = c;
       run.letters += c === DOUBLE ? 2 : 1;
       if (letter.mark) {
-        if (looseMark(c, letter, home, before, stack)) run.stacked += 1;
+        if (looseMark(c, letter, base.home, before, stack)) run.stacked += 1;
         stack = withMark(stack, c);
-        if (strange(letter, home) && !KEYCAP.test(before + c)) run.strangers += 1;
+        if (strange(c, letter, base) && !KEYCAP.test(before + c)) {
+          const times = letter.fontless ? FONTLESS_TIMES : 1;
+          run.strangers += times;
+          if (letter.home > 0 || letter.varies) strangers += times;
+          if (letter.home > 0) run.broad += STRANGER_WIDE * size;
+        }
       } else {
         stack = [];
-        home = letter.home;
+        base = letter;
       }
       before = letter.mark && before.length < 4 ? before + c : c;
       if (reader) {
@@ -413,20 +442,21 @@ export function weigh(html: string): Weight {
     }
   }
   endLine();
-  return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, rare };
+  return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, strangers, rare };
 }
 
-function runMs({ letters, ems, boxes, bare, turns, strangers, stacked, hops, signs, kind }: Run, wide: number): number {
+function runMs({ letters, ems, boxes, bare, turns, strangers, broad, stacked, hops, signs, kind }: Run, wide: number): number {
   const lines = Math.min(letters, (ems * FONT) / wide);
   const drawn = kind === 'joined' ? Math.min(letters, lines * JOINED_WIDER) : lines;
   const loose = stacked > STACK_LEAST ? 3 * stacked : 0;
   const marks = STACK_NS * Math.min(letters, loose) * letters + (kind === 'other' && lines <= 1 ? letters ** 2 * 5 : 0);
-  if (lines <= 1) return marks / 1e6;
+  const foreign = ((ems + broad) * FONT) / wide > 1 ? (STRANGER_NS * strangers * letters) / Math.max(1, lines) : 0;
+  if (lines <= 1) return (marks + foreign) / 1e6;
   const fits = letters / lines;
   const blink = LINE_NS[kind] * drawn + (LETTER_NS[kind] + (BARE_NS * bare) / letters) * letters * drawn;
   const hopped = kind === 'plain' ? 0 : HOP_NS * hops * (wide / HOP_WIDE) ** 4;
   const webkit = kind === 'joined' || kind === 'lao' ? 2 * letters * fits ** 2 : kind === 'other' ? 100 * letters * fits : 0;
-  return (Math.max(blink, webkit + hopped + TURN_NS * turns * letters * lines + STRANGER_NS * strangers * fits ** 1.5) + marks + SIGN_NS * signs ** 2 * lines + BOX_NS * boxes * lines) / 1e6;
+  return (Math.max(blink, webkit + hopped + TURN_NS * turns * letters * lines + foreign) + marks + SIGN_NS * signs ** 2 * lines + BOX_NS * boxes * lines) / 1e6;
 }
 
 const mostOf = ({ share }: Room): number => Math.min(BLOCK_MOST, ROW_MOST * share);
@@ -448,14 +478,14 @@ export function heavyRuns(weight: Weight, room: Room): ReadonlySet<number> {
 
 export const swapMs = (wide: number): number => SWAP_MS * (1 + 80 / (wide + 8));
 
-function ownMs({ runs, chains, rows, odd, swaps, parts, directions, signs, dots }: Weight, wide: number): number {
+function ownMs({ runs, chains, rows, odd, swaps, parts, directions, signs, dots, strangers }: Weight, wide: number): number {
   const room = Math.max(8, wide);
   const words = runs.reduce((ms, run) => ms + runMs(run, room), 0);
   const boxes = rows.reduce((ms, { ems, deep, apart }) => ms + ((ems * FONT) / room) * (deep * DEEP_MS + (apart * APART_NS) / 1e6), 0);
   const kerned = chains.reduce((ms, { letters, ems }) => ms + (KERN_NS * letters * ems * FONT) / room / 1e6, 0);
   const marks = parts * PART_MS;
   const row = (dots * DOT_NS * room) / FONT / 1e6;
-  return words + kerned + boxes + row + signs * SIGN_MS + Math.max(directions, swaps * swapMs(room)) + (marks > PARTS_FREE_MS ? marks : 0) + (room < SLIM ? odd * ODD_MS : 0);
+  return words + kerned + boxes + row + signs * SIGN_MS + strangers * STRANGER_MS + Math.max(directions, swaps * swapMs(room)) + (marks > PARTS_FREE_MS ? marks : 0) + (room < SLIM ? odd * ODD_MS : 0);
 }
 
 export const costOf = (weight: Weight, wide: number): number => ownMs(weight, wide) + weight.reach;

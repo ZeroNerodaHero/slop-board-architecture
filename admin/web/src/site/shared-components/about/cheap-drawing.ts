@@ -10,6 +10,7 @@ const CLUSTER = new RegExp(
 const TAG_MS = 0.025;
 const SLIM_TAG_MS = 0.06;
 const STRANGER_MS = 0.018;
+const FONTLESS_MS = 0.7;
 const STACK_MS = 0.02;
 const APART_LEAST = 8;
 const TURNS_LEAST = 60;
@@ -97,9 +98,11 @@ function cutter(weight: Weight, room: Room) {
         letters.forEach(see);
         const turns = letters.reduce((sum, c) => sum + reader.read(c), 0);
         ms += turns * TURN_MS;
-        const { face: next, home, gap, space } = letterOf(letters[0] ?? '');
-        const strangers = KEYCAP.test(cluster) ? 0 : letters.filter((c) => strange(letterOf(c), home)).length;
-        ms += strangers * STRANGER_MS + (letterOf(letters[0] ?? '').mark ? letters.length * STACK_MS : 0);
+        const base = letterOf(letters[0] ?? '');
+        const { face: next, gap, space } = base;
+        const strangers = KEYCAP.test(cluster) ? 0 : letters.filter((c) => strange(c, letterOf(c), base)).length;
+        ms += letters.filter((c) => letterOf(c).fontless).length * FONTLESS_MS;
+        ms += strangers * STRANGER_MS + (base.mark ? letters.length * STACK_MS : 0);
         if (next > 0) {
           if (face > 0 && next !== face) ms += swapMs(wide);
           face = next;
@@ -124,7 +127,7 @@ function cutter(weight: Weight, room: Room) {
         if (!gap) before = first;
         piece += cluster;
         turned += turns;
-        since += cluster.length + 4 * strangers;
+        since += cluster.length + strangers;
       }
       return { pieces: [...pieces, piece], full: false, firm };
     }

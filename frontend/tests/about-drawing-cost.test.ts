@@ -133,6 +133,41 @@ test('a letter with a mark of another script costs what safari takes, a mark of 
   for (const unit of ['a\u0301', 'א\u05b7', 'ก\u0e31', 'क\u093e', '1\ufe0f\u20e3']) assert.ok(cost(fill(unit, 2_000), DESK.wide) < 150, unit);
 });
 
+test('marks of another script cost what safari takes when a separator parts them into rows of one line', () => {
+  const rows = (unit: string, letters: number, gap: string) => fill(unit.repeat(letters / 2) + gap);
+  for (const [unit, letters, gap] of [
+    ['a\u102b', 100, '\u1361'],
+    ['a\u102b', 100, ', '],
+    ['a\u102b', 100, ' '],
+    ['a\u093f', 100, ' '],
+    ['a\u0e31', 200, ' Ж ']
+  ] as const) {
+    const text = rows(unit, letters, gap);
+    assert.ok(cost(text, DESK.wide) > PAGE_MOST, `${unit}${gap}`);
+    assert.ok(cheapPieces(text, DESK).length > 200, `${unit}${gap}`);
+  }
+  for (const unit of ['a\u102b', 'a\ufe0f']) {
+    const text = rows(unit, 20, ' ');
+    assert.ok(cost(text, DESK.wide) > BLOCK_MOST && cost(text, DESK.wide) < PAGE_MOST, unit);
+  }
+});
+
+test('a variation sign or an accent on a letter whose font lacks it counts like a mark of another script', () => {
+  for (const unit of ['a\ufe0f', 'a\ufe0e', 'a\ufe00', 'א\ufe0f', 'ж\ufe0f', '1\ufe00', '©\ufe00', '©\u0711', '™\u102b', 'ж\u0301', 'क\u0301', 'ก\u0300']) {
+    assert.ok(cost(fill(unit), DESK.wide) > PAGE_MOST, unit);
+    assert.ok(cheapPieces(fill(unit), DESK).length > 200, unit);
+  }
+  for (const words of ['❤️ ☀️ ☎️ ', 'love ❤️ call ☎️ me ©️ ', '👍🏽👋🏿', '1️⃣ wake up 2️⃣ eat ', '葛\u{e0100}城市', 'Приве́т, меня́ зову́т А́ня. ', 'Ἐν ἀρχῇ ἦν ὁ λόγος '.normalize('NFD'), 'Tôi yêu tiếng Việt '.normalize('NFD')])
+    assert.ok(cost(fill(words), DESK.wide) < 25 && !dear(fill(words), QUARTER), words);
+});
+
+test('a text of marks that no font has ends in an ellipsis', () => {
+  const kept = (unit: string) => cheapPieces(fill(unit), DESK).join('').length;
+  for (const mark of ['\u0c04', '\u0d00', '\u0afa', '\u08d3']) assert.ok(kept(`a${mark} `) > 1_500 && kept(`a${mark} `) < 6_000, mark);
+  assert.equal(kept('a\u0c02 '), 9_990);
+  assert.ok(cost(fill('బొంౄ\u0c04 '), DESK.wide) > BLOCK_MOST);
+});
+
 test('letters of two scripts in one unbroken run count at each change', () => {
   for (const unit of ['בا', 'בب', 'कক', 'កก']) assert.equal(dear(fill(unit), DESK), true, unit);
   assert.ok(cost('ילדים ' + 'مرحبا ', DESK.wide) < 1);
@@ -187,7 +222,7 @@ test('a separator from another font gets a real break in the canvas of the edito
 
 test('a letter with marks of another script is cut into small pieces', () => {
   const { length } = cheapPieces(fill('a\u1712', 2_000), DESK);
-  assert.ok(length > 100 && length < 400, `${length}`);
+  assert.ok(length > 50 && length < 200, `${length}`);
 });
 
 test('a page of letters nobody uses together is cut, a page in many languages is not', () => {
