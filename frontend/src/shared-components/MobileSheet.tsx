@@ -157,6 +157,8 @@ export function useSheetPlace(open: boolean): RefObject<SheetPlace> {
   return place;
 }
 
+export const UNDER_SHEETS: RefObject<SheetPlace> = { current: { nth: 0, turned: false } };
+
 export function useSheetBack(dismiss: () => void | false, up = true, low = false, held?: RefObject<SheetPlace>) {
   const mobile = useIsMobile();
   const latest = useRef(dismiss);

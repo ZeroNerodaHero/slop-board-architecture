@@ -92,7 +92,7 @@ const { flushSync } = await import('react-dom');
 const { createRoot } = await import('react-dom/client');
 const { useIsMobile } = await import('../src/infra/mobile.ts');
 const sheets = await import('../src/infra/sheet-back.ts');
-const { useSheetBack, useSheetPlace } = await import('../src/shared-components/MobileSheet.tsx');
+const { UNDER_SHEETS, useSheetBack, useSheetPlace } = await import('../src/shared-components/MobileSheet.tsx');
 const { SwipeDrawer } = await import('../src/shared-components/SwipeDrawer.tsx');
 sheets.installSheetBack();
 
@@ -122,6 +122,10 @@ function Window({ name }: { name: string }) {
   useSheetBack(() => close(name), true, true);
   return null;
 }
+function Search() {
+  useSheetBack(() => close('search'), true, true, UNDER_SHEETS);
+  return null;
+}
 function Chat() {
   const mobile = useIsMobile();
   useSheetBack(() => close('chat'), mobile && open.includes('chat'), true);
@@ -136,6 +140,7 @@ function Page() {
     mobile && createElement(Pins, { key: 'pins', place }),
     mobile && createElement(Drawer, { key: 'group', name: 'group' }),
     open.includes('dialog rebuilt') && createElement(Dialog, { key: mobile ? 'narrow' : 'wide', name: 'dialog rebuilt', place: boxPlace }),
+    mobile && open.includes('search') && createElement(Search, { key: 'search' }),
     createElement(Chat, { key: 'chat' }),
     open.includes('window') && createElement(Window, { key: 'window', name: 'window' }),
     ...open.filter((name) => name.startsWith('dialog') && name !== 'dialog rebuilt').map((name) => createElement(Dialog, { key: name, name }))
@@ -244,6 +249,10 @@ const cases: [string, string[], string[]][] = [
   ['a dialog opened after a turn lies over the one that turned', ['group', 'dialog', 'turn', 'turn', 'dialog 2'], ['dialog 2', 'dialog', 'group']],
   ['a dialog opened again after a turn is new', ['dialog', 'turn', 'turn', 'close dialog', 'account', 'dialog', 'window'], ['window', 'dialog', 'account']],
   ['a dialog the turn builds anew lies over a chat', ['chat', 'turn', 'dialog rebuilt', 'turn'], ['dialog rebuilt', 'chat']],
+  ...['account', 'group', 'pins', 'chat', 'window', 'dialog'].flatMap((over): [string, string[], string[]][] => [
+    [`the search of a page lies under ${over}`, ['search', over], [over, 'search']],
+    [`the search of a page the turn builds anew still lies under ${over}`, ['search', over, 'turn', 'turn'], [over, 'search']]
+  ]),
   ['a dialog lies over a drawer and a window', ['window', 'group', 'dialog', 'turn', 'turn'], ['dialog', 'group', 'window']]
 ];
 for (const [what, steps, order] of cases) {
@@ -266,6 +275,8 @@ const written: [string, string, string[]][] = [
   ['the pins sheet is low and keeps the place it is given', 'app/explore/PinSheet.tsx', ['useSheetBack(() => change.current(false), open, true, place);']],
   ['the group page keeps the place of its pins through a turn', 'app/explore/ServerRoom.tsx', ['const pinPlace = useSheetPlace(pinSheet);', 'place={pinPlace}']],
   ['notifications are low, but not over the account page', 'shared-components/Notifications.tsx', ['useSheetBack(closeNotifications, true, !over);']],
+  ['the search of the phone home lies under every sheet', 'app/home/phone-search.tsx', ['useSheetBack(close, on, true, UNDER_SHEETS)']],
+  ['the search of a phone board lies under every sheet', 'app/board/phone-board.tsx', ['useSheetBack(close, searching, true, UNDER_SHEETS)']],
   ['a debug window is low', 'shared-components/debug/DebugPanel.tsx', ['useSheetBack(onClose, true, true);']]
 ];
 for (const [what, path, wanted] of written) {
