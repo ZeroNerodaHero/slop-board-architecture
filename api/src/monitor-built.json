@@ -776,6 +776,7 @@
       "how": [
         "The words of a draft stay, but its uploaded files are only held for 30 minutes.",
         "A file that is gone is marked \"re-add\".",
+        "A picture that finished uploading is not marked, even if the browser drops the page while it sends.",
         "A voice clip in a draft is lost when you close or reload the tab."
       ],
       "also": [
@@ -911,7 +912,7 @@
       "pr": 914,
       "how": [
         "A reply can have words, up to 10 pictures and one file.",
-        "The attach button has pictures, files, voice and formatting help.",
+        "The attach button has files and voice messages. After you pick something, a square + adds more files.",
         "You can also paste or drop files anywhere on the thread.",
         "It is gone on closed threads, which say \"comments closed\"."
       ],
@@ -1033,7 +1034,7 @@
       "group": "posting",
       "name": "format button",
       "what": "Shows examples of what you can type to format a post.",
-      "where": "the new thread box, the \"?format\" button; the reply box, the attach button, \"format\"",
+      "where": "the new thread box, the \"?format\" button",
       "date": "2026-12-18",
       "pr": 983,
       "how": [
@@ -1647,8 +1648,9 @@
       "where": "any chat, scroll up",
       "date": "2026-10-25",
       "how": [
-        "A group channel keeps its newest 500 messages ready.",
-        "A channel nobody wrote in for 7 days opens empty, but search still finds its old messages.",
+        "Group messages are saved for good, and older ones load as you scroll up.",
+        "A channel that was quiet for a long time still opens with its messages.",
+        "A deleted message is gone from the saved ones too.",
         "Direct messages load 50 more at a time as you scroll up."
       ],
       "also": [
@@ -1664,12 +1666,12 @@
       "group": "chat",
       "name": "search the chat",
       "what": "Find old messages by word, person or date.",
-      "where": "a group channel, the search box (search members and every channel); in a DM, search this chat",
+      "where": "a group channel, the search box (on a phone, behind the channels and members button); in a DM, search this chat",
       "date": "2026-10-30",
       "how": [
-        "Filters: from, has (image, video or link), before, after and channel.",
-        "Each filter becomes a chip you can take away.",
-        "It shows up to 50 results. Click one to jump to it.",
+        "Filters: from, has (image, video or link), before, after and channel. Each becomes a chip you can take away.",
+        "In a group it looks through every saved message, however old, in the channels you can see.",
+        "It shows the newest 50 results. Click one to jump to it.",
         "In a private chat your own device looks through the messages, once it is unlocked."
       ],
       "also": [
@@ -1821,8 +1823,8 @@
       "pr": 1850,
       "how": [
         "It goes away when the last file is removed or the message is sent.",
-        "With something picked, the + opens one file picker for everything the chat takes.",
-        "The microphone tile records a voice message."
+        "The square + after the picked files opens one file picker for everything the chat takes.",
+        "The + beside the text field still has voice messages and emotes."
       ],
       "also": [
         "attachments",
@@ -3934,6 +3936,7 @@
       "pr": 1193,
       "how": [
         "The first story is marked \"hottest\".",
+        "The top line of each card shows the board, the number, the writer and the age.",
         "The two after it are half width, and the rest sit under \"classifieds\".",
         "Tap one to open the thread."
       ],
@@ -4355,6 +4358,7 @@
       "pr": 904,
       "how": [
         "You type the current one and the new one twice, and small checks show what is still missing.",
+        "On a phone it is one row that opens a sheet, one step at a time, with a done page at the end.",
         "All your other devices are logged out after it.",
         "If you only log in with another site, you can set a first password here."
       ],
@@ -5530,7 +5534,7 @@
       "link": "https://stats.nodentity.xyz/",
       "date": "2026-10-21",
       "how": [
-        "The tabs are host, containers, endpoints, calls, deploys, mod and settings.",
+        "The tabs are host, containers, endpoints, calls, deploys, what's built, mod and settings.",
         "You sign in with GitHub.",
         "It keeps updating by itself and stops while you are on another browser tab.",
         "The page holds still when new numbers come in."
@@ -6849,6 +6853,13 @@
     }
   ],
   "removed": [
+    {
+      "id": "phone-bulletin-replies",
+      "name": "reply and view counts on the phone bulletin",
+      "what": "A row at the bottom of each card. The writer and the age moved up to the top line.",
+      "date": "2026-12-25",
+      "pr": 1875
+    },
     {
       "id": "phone-tabs-sheet",
       "name": "sheet of all tabs in phone settings",

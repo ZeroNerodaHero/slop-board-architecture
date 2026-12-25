@@ -88,6 +88,7 @@ services:
     environment:
       MACHINE_NAME: ${MACHINE_NAME:-${ENV_NAME:-hub}}
       RATE_LIMITS: ${RATE_LIMITS:-}
+      CHAT_PERSIST: ${CHAT_PERSIST:-}
       DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/nodentity
       DEBUG_DATABASE_URL: postgres://nodentity:${POSTGRES_PASSWORD:-}@database:5432/debug
       REDIS_URL: redis://redis:6379/0

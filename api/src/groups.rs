@@ -1904,21 +1904,25 @@ async fn messages(State(s): State<AppState>, Path(group): Path<String>, Query(q)
         }
         channels = vec![one.clone()];
     }
-    let top = before.map_or_else(|| "+".to_owned(), |id| format!("({id}"));
+    let top = before.as_ref().map_or_else(|| "+".to_owned(), |id| format!("({id}"));
     let mut pipe = redis::pipe();
     for channel in &channels {
         pipe.cmd("XREVRANGE").arg(room_key(&format!("{server}/{channel}"))).arg(&top).arg("-").arg("COUNT").arg(limit);
     }
     let replies: Vec<StreamRangeReply> = pipe.query_async(&mut s.redis.clone()).await?;
     let mut pages: Vec<(String, Vec<Line>)> = channels
-        .into_iter()
+        .iter()
         .zip(replies)
         .map(|(channel, reply)| {
             let mut lines: Vec<Line> = reply.ids.into_iter().filter_map(line_from).collect();
             lines.reverse();
-            (channel, lines)
+            (format!("{server}/{channel}"), lines)
         })
         .collect();
+    if crate::history::enabled() {
+        crate::history::fill_pages(&s.db, &mut pages, before.as_deref(), limit).await?;
+    }
+    let mut pages: Vec<(String, Vec<Line>)> = channels.into_iter().zip(pages.into_iter().map(|(_, lines)| lines)).collect();
     with_faces(&s.db, pages.iter_mut().flat_map(|(_, lines)| lines.iter_mut())).await;
     let rooms: Vec<String> = pages.iter().map(|(channel, _)| format!("{server}/{channel}")).collect();
     let mut all: Vec<(&str, &mut Line)> = Vec::new();

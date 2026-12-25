@@ -24,6 +24,7 @@ import { PASSKEY_WORDS } from '@/infra/shield/passkey';
 import { closeUserModal } from '@/infra/atoms/user-modal-atoms';
 import { store } from '@/infra/store';
 import { providerLabel, rememberReturn } from '@/infra/oauth';
+import { useIsMobile } from '@/infra/mobile';
 import { passwordChecks, passwordOk } from '@/infra/password';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -38,6 +39,8 @@ import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { Block, PasswordInput, Status } from '@/shared-components/user-modal/parts';
+import { CHECKS, type CheckKey } from '@/shared-components/user-modal/password-check-words';
+import { PasswordRow } from '@/shared-components/user-modal/PasswordRow';
 import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
@@ -126,15 +129,6 @@ function Mark({ on }: { on: boolean }) {
   );
 }
 
-type CheckKey = 'length' | 'number' | 'symbol' | 'match';
-
-const CHECKS: { key: CheckKey; word: string }[] = [
-  { key: 'length', word: '8–128' },
-  { key: 'number', word: 'number' },
-  { key: 'symbol', word: 'symbol' },
-  { key: 'match', word: 'match' }
-];
-
 function PasswordChecks({ id, fresh, again }: { id: string; fresh: string; again: string }) {
   const base = passwordChecks(fresh);
   const state: Record<CheckKey, boolean> = { ...base, match: !!again && again === fresh };
@@ -159,25 +153,15 @@ function PasswordChecks({ id, fresh, again }: { id: string; fresh: string; again
   );
 }
 
-function LoggedIn({ me }: { me: string }) {
+function PasswordForm({ me }: { me: string }) {
   const hasPassword = useAtomValue(hasPasswordAtom);
   const busy = useAtomValue(passwordBusyAtom);
   const status = useAtomValue(passwordStatusAtom);
   const [old, setOld] = useState('');
   const [fresh, setFresh] = useState('');
   const [again, setAgain] = useState('');
-  const [sure, setSure] = useState(false);
-  const [leaving, setLeaving] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
-  const warn = useAtomValue(logoutWarningAtom);
-  const warnKind = useAtomValue(logoutWarnKindAtom);
-  const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
   const ready = passwordOk(passwordChecks(fresh)) && again === fresh && (!hasPassword || !!old);
   const changeRef = useSaveShortcut({ dirty: ready, busy, save: change });
-
-  useEffect(() => {
-    clearPasswordStatus();
-  }, []);
 
   async function change() {
     if (!ready || busy) return;
@@ -195,63 +179,81 @@ function LoggedIn({ me }: { me: string }) {
   }
 
   return (
-    <>
-      <Block title="password" note={!hasPassword ? <p className="ml-auto min-w-0 truncate text-xs text-textTertiary">no password yet</p> : undefined}>
-        <form onSubmit={(e) => void submit(e)}>
-          <input type="text" name="username" value={me} autoComplete="username" readOnly tabIndex={-1} aria-hidden className="sr-only" />
-          <div className="flex flex-col gap-2">
-            <div className="flex flex-col gap-1.5 md:flex-row">
-              {hasPassword && (
-                <PasswordInput
-                  id="sec-old"
-                  value={old}
-                  onChange={setOld}
-                  autoComplete="current-password"
-                  placeholder="current"
-                  label="current password"
-                  className="min-w-0 md:flex-1"
-                />
-              )}
+    <Block title="password" note={!hasPassword ? <p className="ml-auto min-w-0 truncate text-xs text-textTertiary">no password yet</p> : undefined}>
+      <form onSubmit={(e) => void submit(e)}>
+        <input type="text" name="username" value={me} autoComplete="username" readOnly tabIndex={-1} aria-hidden className="sr-only" />
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-1.5 md:flex-row">
+            {hasPassword && (
               <PasswordInput
-                id="sec-new"
-                value={fresh}
-                onChange={setFresh}
-                autoComplete="new-password"
-                minLength={8}
-                placeholder="new"
-                label="new password"
-                describedBy="sec-checks"
+                id="sec-old"
+                value={old}
+                onChange={setOld}
+                autoComplete="current-password"
+                placeholder="current"
+                label="current password"
                 className="min-w-0 md:flex-1"
               />
-              <PasswordInput
-                id="sec-again"
-                value={again}
-                onChange={setAgain}
-                autoComplete="new-password"
-                placeholder="again"
-                label="new password again"
-                describedBy="sec-checks"
-                className="min-w-0 md:flex-1"
-              />
-              <SaveTip label={hasPassword ? 'change' : 'set'}>
-                <Button
-                  ref={changeRef}
-                  id="sec-change"
-                  type="submit"
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0 max-md:min-h-10 max-md:self-end"
-                  disabled={busy || !ready}
-                >
-                  {hasPassword ? 'change' : 'set'}
-                </Button>
-              </SaveTip>
-            </div>
-            <PasswordChecks id="sec-checks" fresh={fresh} again={again} />
+            )}
+            <PasswordInput
+              id="sec-new"
+              value={fresh}
+              onChange={setFresh}
+              autoComplete="new-password"
+              minLength={8}
+              placeholder="new"
+              label="new password"
+              describedBy="sec-checks"
+              className="min-w-0 md:flex-1"
+            />
+            <PasswordInput
+              id="sec-again"
+              value={again}
+              onChange={setAgain}
+              autoComplete="new-password"
+              placeholder="again"
+              label="new password again"
+              describedBy="sec-checks"
+              className="min-w-0 md:flex-1"
+            />
+            <SaveTip label={hasPassword ? 'change' : 'set'}>
+              <Button
+                ref={changeRef}
+                id="sec-change"
+                type="submit"
+                size="sm"
+                variant="outline"
+                className="shrink-0 max-md:min-h-10 max-md:self-end"
+                disabled={busy || !ready}
+              >
+                {hasPassword ? 'change' : 'set'}
+              </Button>
+            </SaveTip>
           </div>
-          <Status id="sec-status" text={status} quiet />
-        </form>
-      </Block>
+          <PasswordChecks id="sec-checks" fresh={fresh} again={again} />
+        </div>
+        <Status id="sec-status" text={status} quiet />
+      </form>
+    </Block>
+  );
+}
+
+function LoggedIn({ me }: { me: string }) {
+  const phone = useIsMobile();
+  const [sure, setSure] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const warn = useAtomValue(logoutWarningAtom);
+  const warnKind = useAtomValue(logoutWarnKindAtom);
+  const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
+
+  useEffect(() => {
+    clearPasswordStatus();
+  }, []);
+
+  return (
+    <>
+      {phone ? <PasswordRow me={me} /> : <PasswordForm me={me} />}
 
       <LinkedLogins />
 

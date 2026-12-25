@@ -181,6 +181,18 @@ const strip = async (page, at) => {
   await page.locator(`${at.plus}-panel`).waitFor({ state: 'detached' });
   await calm(page);
 };
+const oneSquare = async (page, panel, plus) => {
+  const got = await page.evaluate(([panel, plus]) => {
+    const add = document.querySelector(`${plus}-add`);
+    const tile = [...document.querySelectorAll(`${panel} [data-attach-tile]`)].at(-1);
+    const { width, height } = add.getBoundingClientRect();
+    const buttons = [...document.querySelectorAll(`${panel} button`)].filter((el) => !el.closest('[data-attach-tile]'));
+    return { width, height, tile: tile.getBoundingClientRect().height, after: buttons.length, label: add.getAttribute('aria-label'), corner: getComputedStyle(add).borderRadius === getComputedStyle(tile).borderRadius };
+  }, [panel, plus]);
+  expect(got.after === 1, `${got.after} buttons after the picked things, not one`);
+  expect(near(got.width, got.height) && near(got.height, got.tile) && got.width >= 44, `the + is ${got.width} by ${got.height} beside a tile ${got.tile} tall`);
+  expect(got.label === 'add file' && got.corner, `the + says ${got.label}, same corner ${got.corner}`);
+};
 const picks = async (page, press) => {
   const [asked] = await Promise.all([page.waitForEvent('filechooser'), press()]);
   return asked;
@@ -218,16 +230,18 @@ const inChat = {
     await page.keyboard.type('hi');
     await page.keyboard.press('Escape');
     expect(await page.locator(`${at.plus}-panel`).isVisible(), 'typing or escape hid the panel');
-    for (const button of [at.plus, `${at.plus}-add`]) {
-      const asked = await picks(page, () => page.locator(button).click());
-      expect(asked.isMultiple(), `${button} takes one file only`);
-      expect(await page.locator(`${at.plus}-panel`).isVisible(), `${button} hid the panel`);
-    }
-    await page.locator(`${at.plus}-add-emotes`).click();
+    const asked = await picks(page, () => page.locator(`${at.plus}-add`).click());
+    expect(asked.isMultiple(), 'the + tile takes one file only');
+    expect(await page.locator(`${at.plus}-panel`).isVisible(), 'the + tile hid the panel');
+    await oneSquare(page, `${at.plus}-panel`, at.plus);
+    await page.locator(at.plus).click();
+    await page.locator(`${at.plus}-emotes`).click();
     await page.locator(`${at.plus}-emotes-view`).waitFor();
     const above = await page.locator(`${at.plus}-menu`).boundingBox();
     now = await look(page, at);
     expect(above.y + above.height <= now.panel.top + 1, 'the emotes cover the panel');
+    await page.keyboard.press('Escape');
+    await page.locator(`${at.plus}-menu [role=menuitem]`).first().waitFor();
     await page.keyboard.press('Escape');
     await page.locator(`${at.plus}-menu`).waitFor({ state: 'detached' });
     await strip(page, at);
@@ -256,7 +270,8 @@ const inChat = {
     await add(page, at, [VIDEO], 3);
     await page.waitForFunction((s) => !document.querySelector(`${s}-video-preview[data-status="uploading"]`), at.plus);
     if (await page.locator(`${at.plus}-error`).count()) await page.locator(`${at.plus}-error button`).last().click();
-    await page.locator(`${at.plus}-add-voice`).click();
+    await page.locator(at.plus).click();
+    await page.locator(`${at.plus}-voice`).click();
     await page.locator(`${at.plus}-voice-stop`).waitFor();
     await calm(page);
     fits(await look(page, at), was, 'recording');
@@ -268,7 +283,11 @@ const inChat = {
     fits(now, was, 'three kinds');
     endSeen(now, 'three kinds');
     expect(now.tiles.length === 4, `${now.tiles.length} tiles, not 4`);
-    expect(!(await page.locator(`${at.plus}-add-voice`).count()), 'a second voice note can be added');
+    await page.locator(at.plus).click();
+    await page.locator(`${at.plus}-image`).waitFor();
+    expect(!(await page.locator(`${at.plus}-voice`).count()), 'a second voice note can be added');
+    await page.keyboard.press('Escape');
+    await page.locator(`${at.plus}-menu`).waitFor({ state: 'detached' });
     expect(await page.locator(at.send).isEnabled(), 'send is off');
     await page.setInputFiles(at.file, pictures(8));
     await count(page, at, 12);
@@ -304,12 +323,41 @@ const inThread = {
     await page.keyboard.press('Escape');
     expect(await page.locator('#reply-tray').isVisible(), 'the picked things are hidden');
     expect((await page.locator('#reply-attach').innerText()).trim() === '', 'the + still has a number');
-    for (const button of ['#reply-attach', '#reply-attach-add']) await picks(page, () => page.locator(button).click());
+    await picks(page, () => page.locator('#reply-attach-add').click());
+    await oneSquare(page, '#reply-tray', '#reply-attach');
+    await page.locator('#reply-attach').click();
+    const rows = (await page.locator('#reply-attach-menu [role=menuitem]').allInnerTexts()).map((row) => row.trim());
+    expect(rows.join() === 'file,voice message', `the + menu has ${rows}`);
+    await picks(page, () => page.locator('#reply-attach-image').click());
     await page.locator('#reply-send').click();
     await page.locator('#reply-tray').waitFor({ state: 'detached' });
     expect(sent.length === 1, `${sent.length} comments went out`);
     const ids = JSON.stringify(sent[0]).match(/0{7}\d-0000-4000-8000-0{12}/g) ?? [];
     expect(new Set(ids).size === 2, `the comment carries ${JSON.stringify(sent[0])}`);
+  },
+  'a recording started beside an image leaves the text field in its place': async (page) => {
+    const top = () => page.locator('#reply-text').evaluate((el) => el.getBoundingClientRect().top);
+    await page.setInputFiles('#reply-image-file', pictures(1));
+    await page.locator('#reply-tray [data-attach-tile]').waitFor();
+    await calm(page);
+    const was = await top();
+    await page.setInputFiles('#reply-image-file', pictures(2).slice(1));
+    await page.waitForFunction(() => document.querySelectorAll('#reply-tray [data-attach-tile]').length === 2);
+    await calm(page);
+    expect(near(await top(), was), `a second image moved the field from ${was} to ${await top()}`);
+    await page.locator('#reply-attach').click();
+    await page.locator('#reply-attach-voice').click();
+    await page.locator('#reply-attach-voice-stop').waitFor();
+    await calm(page);
+    expect(near(await top(), was), `a recording moved the field from ${was} to ${await top()}`);
+    await page.locator('#reply-attach-voice-stop').click();
+    await page.locator('#reply-attach-voice-clip').waitFor();
+    await page.locator('#reply-tray button[aria-label="remove"]').first().click();
+    await calm(page);
+    expect(near(await top(), was), `taking one away moved the field from ${was} to ${await top()}`);
+    await page.locator('#reply-attach').click();
+    await page.locator('#reply-attach-image').waitFor();
+    expect(!(await page.locator('#reply-attach-voice').count()), 'a second voice note can be added');
   },
   'a voice note is picked beside an image': async (page) => {
     await page.locator('#reply-attach').click();

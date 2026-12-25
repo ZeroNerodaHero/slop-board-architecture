@@ -567,6 +567,12 @@ mod tests {
         assert_eq!(wanted("http://localhost:8080/admin"), None);
         assert_eq!(wanted("https://www.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(), Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
         assert_eq!(wanted("https://www.youtube.com/@somebody"), None);
+        for raw in ["https://www.twitch.tv/directory", "https://www.twitch.tv/settings", "https://clips.twitch.tv/has.a.dot", "https://streamable.com/hello_world"] {
+            assert_eq!(wanted(raw), None, "{raw}");
+        }
+        for raw in ["https://www.twitch.tv/somebody", "https://www.twitch.tv/videos/123", "https://clips.twitch.tv/GoodClip", "https://streamable.com/moo"] {
+            assert_eq!(wanted(raw).as_deref(), Some(raw));
+        }
         assert_eq!(wanted("https://example.com/clip.mp4"), None);
         assert_eq!(wanted("just words"), None);
     }

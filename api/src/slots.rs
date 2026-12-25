@@ -188,6 +188,10 @@ pub(crate) fn prefix() -> &'static str {
     }
 }
 
+pub(crate) fn is_preview() -> bool {
+    !prefix().is_empty()
+}
+
 pub(crate) fn key(k: &str) -> Cow<'_, str> {
     let p = prefix();
     if p.is_empty() || k.starts_with(p) {
