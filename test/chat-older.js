@@ -1011,6 +1011,25 @@ const FROZEN = {
   }
 };
 
+const DRAWN = {
+  'a wheel up as the chat is drawn is not pulled back': async ({ page }) => {
+    const gaps = [];
+    for (let i = 0; i < 3; i++) {
+      await page.reload({ waitUntil: 'commit' });
+      await page.waitForFunction(() => document.querySelector('#chat-lines [data-id]'), null, { polling: 'raf' });
+      for (let turn = 0; turn < 3; turn++) await wheel(page, -150);
+      await page.waitForTimeout(1500);
+      const now = await state(page, 261);
+      expect(now.paused && now.gap > 48, `it is ${now.gap.toFixed(1)}px from the end, paused ${now.paused}`);
+      gaps.push(Math.round(now.gap));
+      await tell(page, [{ resume: true }]);
+      await page.waitForTimeout(1300);
+      follows(await state(page, 261), 'back at the bottom');
+    }
+    return `${gaps.join(', ')} px from the end`;
+  }
+};
+
 const SHORT = {
   'a channel too short to scroll asks once': async ({ page, net }) => {
     await wheelUntil(page, () => false, -200, 10);
@@ -1028,6 +1047,7 @@ const SHORT = {
   for (const [cases, count, hasty] of [
     [CASES, 262],
     [LONG, 812],
+    [DRAWN, 262],
     [SHORT, 5],
     [QUOTES, 262],
     [BACK, 262],

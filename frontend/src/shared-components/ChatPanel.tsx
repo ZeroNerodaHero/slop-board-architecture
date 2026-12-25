@@ -697,6 +697,7 @@ const ChatLog = memo(function ChatLog({
   const aim = useRef<string | null>(null);
   const aimTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listAims = useRef(false);
+  const endAimed = useRef(-AIM_MS);
   const hand = useRef(false);
   const landing = useRef(back ? -1 : 0);
   const unplace = useRef<(() => void) | null>(null);
@@ -723,7 +724,10 @@ const ChatLog = memo(function ChatLog({
 
   const toBottom = useCallback(() => {
     const el = scroller.current;
-    if (!el || el.scrollHeight - el.scrollTop - el.clientHeight > el.clientHeight) vref.current?.scrollToIndex({ index: 'LAST', align: 'end' });
+    if (!el || el.scrollHeight - el.scrollTop - el.clientHeight > el.clientHeight) {
+      endAimed.current = performance.now();
+      vref.current?.scrollToIndex({ index: 'LAST', align: 'end' });
+    }
     if (el) el.scrollTop = el.scrollHeight;
   }, []);
 
@@ -852,16 +856,20 @@ const ChatLog = memo(function ChatLog({
     };
   }, [touch, repin, settle]);
 
-  const letGo = useCallback(() => {
-    hand.current = true;
-    aim.current = null;
+  const dropListAim = useCallback(() => {
     const el = scroller.current;
-    if (!el || !listAims.current) return;
+    if (!el) return;
     listAims.current = false;
     el.scrollTo = () => void el.dispatchEvent(Object.assign(new Event('scroll'), { suppressFlushSync: true }));
     vref.current?.scrollToIndex({ index: 0, align: 'start', offset: el.scrollTop, behavior: 'smooth' });
     Reflect.deleteProperty(el, 'scrollTo');
   }, []);
+
+  const letGo = useCallback(() => {
+    hand.current = true;
+    aim.current = null;
+    if (listAims.current) dropListAim();
+  }, [dropListAim]);
 
   const setScroller = useCallback(
     (el: HTMLElement | null) => {
@@ -871,6 +879,7 @@ const ChatLog = memo(function ChatLog({
       unhook.current = null;
       if (!el) return;
       wide.current = el.clientWidth;
+      if (following.current) endAimed.current = performance.now();
       resizer.current = new ResizeObserver((seen) => {
         if (el.clientWidth !== wide.current) {
           wide.current = el.clientWidth;
@@ -1058,10 +1067,11 @@ const ChatLog = memo(function ChatLog({
       if (following.current && !gliding.current && rose && userScrolling(el) && el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX) {
         following.current = false;
         room.setFollowing(false);
+        if (performance.now() - endAimed.current < AIM_MS) dropListAim();
       }
       noteSpot();
     },
-    [room, loadOlder, noteSpot]
+    [room, loadOlder, noteSpot, dropListAim]
   );
 
   useLayoutEffect(() => {
