@@ -6284,6 +6284,15 @@ mod tests {
         backup_check(&app, &hook, Utc::now()).await;
         assert_eq!(posts.lock().unwrap().len(), 3, "a damaged piece is told once");
         assert!(posts.lock().unwrap()[2]["content"].as_str().unwrap().contains(" DAMAGED: "));
+        for (hours, fresh, count, why) in [(9, 1766395265, 4, "no room is told"), (6, 1766395265, 4, "and not every night"), (3, 1767000065, 5, "but again after a fresh night")] {
+            let at = mark(hours);
+            std::fs::write(status.join("trouble"), format!("{at} no-room {fresh}\n")).unwrap();
+            assert_eq!(look().await["backup"], json!({ "status": "no-room", "last_ok": at }));
+            backup_check(&app, &hook, Utc::now()).await;
+            app.follow_alerts = Arc::default();
+            backup_check(&app, &hook, Utc::now()).await;
+            assert_eq!(posts.lock().unwrap().len(), count, "{why}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

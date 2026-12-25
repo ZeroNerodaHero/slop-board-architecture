@@ -6145,7 +6145,8 @@
       "pr": 1224,
       "how": [
         "It sends one alert when the last whole backup is more than 26 hours old.",
-        "It also sends one when a backup finds a broken file in the one before it, or has no room for its weekly fresh copy.",
+        "It also sends one when a backup finds a broken or missing file in the one before it.",
+        "It sends one when there is no room for the weekly fresh copy, and no more until a fresh copy was made.",
         "It is on the health page only, there is no box for it in the tabs."
       ],
       "also": [

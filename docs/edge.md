@@ -331,7 +331,8 @@ was there for less than a week. All nights together take about three full copies
 and four while a fresh night is being made, before the oldest nights go. Eight or more nights missed in a row can leave one.
 
 A fresh night may not leave less than a tenth of the disk free, because the edge serves the site too. The script looks before
-it starts, with the size of the night before, and again before every piece. When it gets tight, the rest of the night shares as
+it starts, with the size of the night before, and again before every piece. When the size cannot be read in full, it goes by
+what `du` did say, or only looks before every piece. When it gets tight, the rest of the night shares as
 before. It is whole, the log says `no room for the weekly fresh copy`, stats is told (below), and the next night tries
 again.
 
@@ -339,7 +340,8 @@ How safe it is:
 
 - Every piece is made anew from what the node sent. Only when the old piece holds exactly the same bytes is it linked. A
   piece that is damaged, cut off or gone in the backup before is written again, the log says `is damaged` and stats is told
-  (below). A fresh night checks the night before too. Only the night before is checked, not the ones further back. The nights
+  (below). `s3/pieces` holds how many pieces a night has, so the last ones or all of them being gone is seen too. In a night
+  from before that file, only a gap in the numbers or no piece at all is seen. A fresh night checks the night before too. Only the night before is checked, not the ones further back. The nights
   that share the damaged piece stay damaged: the script never writes into an older backup.
 - `s3/cksum` is the checksum of the tar as it came in. The pieces are read back and must give the same one, and the tar must
   have its end. Otherwise the run fails.
@@ -379,7 +381,8 @@ Once a backup is whole and in place, the script writes the time to `/srv/backup-
 (`SLOP_BACKUP_STATUS_DIR`; with another `SLOP_BACKUP_DIR` and that unset it writes none), one line such as `2026-12-22T09:21:07Z` and nothing else. A failed, partial or
 stopped run leaves it alone. When the folder cannot be written, the backup still counts and the script says so in its log.
 When a night found a damaged piece in the night before, or had no room for the weekly fresh copy, the script also writes
-`/srv/backup-status/trouble`: the time and one word, `damaged` or `no-room`. The night itself is whole and `last-ok` moves.
+`/srv/backup-status/trouble`: the time and one word, `damaged` or `no-room`. After `no-room` comes the time of the last fresh night, as in `s3/fresh`
+(`0` when it is not known). The night itself is whole and `last-ok` moves.
 Stats mounts that one folder read-only (`monitor/beside-app.yml`, `STATS_BACKUP_STATUS_DIR` to move it), never
 `/srv/backups`, and shows it in `https://stats.nodentity.xyz/health` as `backup`:
 
@@ -389,8 +392,10 @@ Stats mounts that one folder read-only (`monitor/beside-app.yml`, `STATS_BACKUP_
 - `ok` never depends on it, so an old backup or a missing folder never stops stats from starting or updating.
 - With `STATS_ALERT_WEBHOOK` set, stats posts `nightly backup OLD: …` once when it turns old, not again after a restart,
   and again only after a newer backup has turned old. A webhook that never took it in about an hour gets it anew. Stats remembers the last time it read (`backup-last-ok` in its data
-  folder), so a file that disappears later still ends in that post. `unknown` from the start posts nothing. Each `trouble` is
-  posted once too: `nightly backup of <time> DAMAGED: …` or `… NO ROOM …`.
+  folder), so a file that disappears later still ends in that post. `unknown` from the start posts nothing. Each night that
+  finds damage is posted once too: `nightly backup of <time> DAMAGED: …`. `… NO ROOM …` is posted once for all nights
+  without room in a row, and again only after a fresh night was made in between. A `no-room` line without the time of the
+  last fresh night, from an older script, is posted once per night.
 
 The folder has to belong to the login the backup runs as: as that login, `sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0755 /srv/backup-status`. When it is missing,
 docker makes it as root on the first start, stats runs, and the script cannot write to it until that command is run. Do not

@@ -116,16 +116,17 @@ sub share_if_tight {
   $share = 'yes';
   note('no-room', 'no room for the weekly fresh copy, so this backup shares pieces with older ones');
 }
+my ($count, $highest) = (0, 0);
 if (opendir my $d, $before) {
-  my ($count, $highest) = (0, 0);
   for (readdir $d) {
     next unless /^([0-9]+)-([0-9a-f]{16}-[0-9]+)\.gz$/;
     $count++;
     $highest = $1 if $1 > $highest;
     $old{$2} = "$before/$_" unless -l "$before/$_";
   }
-  note('damaged', "$before is damaged, pieces are gone") if $count != $highest && -d $before;
 }
+my $made = slurp("$before/pieces") =~ /^([1-9][0-9]*)$/ ? $1 : $highest;
+note('damaged', "$before is damaged, pieces are gone") if (!$count || $count != $highest || $count != $made) && -d $before;
 share_if_tight($need);
 sub slurp {
   open my $f, '<:raw', $_[0] or return '';
@@ -197,6 +198,10 @@ while (length(my $head = take(512))) {
 keep($held) if length $held;
 stop('the files end too early') unless $end eq $zeros;
 close STDOUT or stop("passing the files on failed: $!");
+if (open my $f, '>', "$to/pieces") {
+  print $f "$n\n";
+  close $f;
+}
 print STDERR "backup-pull: the files are $n pieces, $linked of them shared with the backup before\n";
 PERL
 )"
@@ -209,16 +214,17 @@ pull_files() {
   [[ "$since" =~ ^[1-9][0-9]{9}$ ]] || since=0
   if [ "$since" -gt "$now" ] || [ $((now - since)) -ge "$FRESH_AFTER" ]; then
     share=no
-    [ -z "$before" ] || need="$(du -sk "$before" | cut -f1)"
+    [ -z "$before" ] || need="$(du -sk "$before" | cut -f1)" || true
+    [[ "$need" =~ ^[0-9]+$ ]] || need=0
   fi
   mkdir "$to"
   "${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | perl -e "$CUT" "$to" "$before" "$share" "$need" | cksum > "$to/cksum" || die "copying the s3 data failed"
   (cd "$to" && find . -name '*.gz' | sort | xargs cat) | gzip -dc | cksum | cmp -s - "$to/cksum" || die "the s3 data is broken"
   [ "$share" = yes ] || [ -e "$to/no-room" ] || since="$now"
-  [ ! -e "$to/no-room" ] || trouble=no-room
+  [ ! -e "$to/no-room" ] || trouble="no-room $since"
   [ ! -e "$to/damaged" ] || trouble=damaged
-  rm -f "$to/no-room" "$to/damaged"
-  printf '%s\n' "$since" > "$to/fresh"
+  rm -f "$to/no-room" "$to/damaged" || true
+  printf '%s\n' "$since" > "$to/fresh" || true
   mv "$to" "$part/s3"
 }
 
