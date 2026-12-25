@@ -56,8 +56,8 @@ function answer(p, passkeys) {
   return undefined;
 }
 
-async function open(browser, { width, height = 844, text = 100, shape = 'bubble', theme = 'dark', manage = false, custom = false }) {
-  const phone = width < 768;
+async function open(browser, { width, height = 844, text = 100, shape = 'bubble', theme = 'dark', manage = false, custom = false, touch = false }) {
+  const phone = width < 768 || touch;
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: phone ? 2 : 1, isMobile: phone, hasTouch: phone, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: theme === 'light' ? 'light' : 'dark' });
   await context.addInitScript(
     ([text, shape, theme, custom]) => {
@@ -198,8 +198,18 @@ const inReach = (page, tab) =>
     return [box.top + 1, box.top + box.height / 2, box.bottom - 1].every((y) => el.contains(document.elementFromPoint(box.left + 20, y)));
   }, `#tab-${tab}`);
 
+async function drag(session, x, from, to) {
+  const at = (y) => [{ x, y }];
+  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(from) });
+  for (let y = from - 10; y >= to; y -= 10) {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(y) });
+    await wait(16);
+  }
+  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
 async function low(browser, width, height, how) {
-  const { context, page, errors } = await open(browser, { width, height });
+  const { context, page, errors } = await open(browser, { width, height, touch: how === 'finger' });
   const bad = [];
   const selected = async (tab, by) => {
     await wait(150);
@@ -226,13 +236,17 @@ async function low(browser, width, height, how) {
       await page.mouse.wheel(0, 600);
     } else {
       const session = await context.newCDPSession(page);
-      await session.send('Input.synthesizeScrollGesture', { x: 150, y: 250, yDistance: -200, gestureSourceType: 'touch' });
+      await drag(session, 550, 280, 110);
+      await wait(500);
+      if (!(await page.evaluate(() => document.querySelector('#panel-profile').scrollTop))) bad.push('the finger moves nothing, not even the text beside the tabs');
+      await drag(session, 150, 280, 110);
     }
     await wait(500);
     for (const tab of ['sidebar', 'advanced']) if (!(await inReach(page, tab))) bad.push(`${tab} can not be reached`);
     if (!bad.length) {
       const box = await page.locator('#tab-advanced').boundingBox();
-      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      const at = [box.x + box.width / 2, box.y + box.height / 2];
+      await (how === 'finger' ? page.touchscreen.tap(...at) : page.mouse.click(...at));
       await selected('advanced', 'a press');
     }
   }
