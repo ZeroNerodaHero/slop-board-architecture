@@ -28,6 +28,8 @@ When `fleet/slots.yml` or `slots/Caddyfile` changes the frontend's settings, the
 
 The frontend sits only on its project's own network and proxies to `slot-<slot>-backend` by container name (`slots/Caddyfile`, `{$SLOT}`), never to the service name `backend`: every slot's backend joins the same node network, where `backend` would answer for all three. `test/fleet/slot-upstream-test.sh` fails if two slots can share an upstream name. The backend joins the node's docker network so `database`, `redis` and `s3` resolve. Redis uses a different db index (alpha 1, beta 2, charlie 3) and the key prefix `slot:<slot>:`. Every slot uses the live data: main's `DATABASE_URL` (`nodentity`), the same redis server, the same S3 bucket. A slot differs from main only in its api and frontend code. A slot's own process never migrates; it waits for the schema its build needs. Before it starts, `slot-up.sh` runs `api migrate-additive` from the new image, which applies the waiting migrations to the live database when every one only adds something, and otherwise applies nothing and leaves the slot on its old build (`api/migrations/README.md`). `slot-up.sh` stops if main's database is not `nodentity`, and the slot backend exits on any other database or `SLOT_MIGRATE=1`. `test/fleet/slot-db-test.sh` checks this.
 
+Group chat in a preview: a preview reads the saved lines in the live database but never saves the ones sent there and never deletes a live line, because its redis is its own (`slots::is_preview`; docs/chat.md, "kept lines").
+
 A build with a destructive migration (a drop, a rewrite or a delete of data) must not go on a slot. It would reach production rows. Promote it to main instead, through the usual review.
 
 S3 is the same bucket as production.

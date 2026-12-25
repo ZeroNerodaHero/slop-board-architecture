@@ -5,6 +5,7 @@ import { meAtom } from '@/infra/atoms/auth-atoms';
 import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { store } from '@/infra/store';
+import { useWhoWait } from '@/infra/use-who-wait';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
@@ -19,7 +20,9 @@ function You() {
   const me = useAtomValue(meAtom);
   const avatar = useAtomValue(myAvatarVersionAtom);
   const open = useAtomValue(friendsOpenAtom);
+  const waiting = useWhoWait();
   if (me === undefined) {
+    if (waiting) return null;
     return (
       <Skeleton label="loading who you are">
         <Bone className="h-10 w-10 rounded-avatar" />

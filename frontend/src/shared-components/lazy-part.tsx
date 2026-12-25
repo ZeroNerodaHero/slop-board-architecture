@@ -1,7 +1,7 @@
 import { RiWifiOffLine } from '@remixicon/react';
-import { type ComponentProps, createContext, createElement, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { type ComponentProps, createContext, createElement, type ReactNode, Suspense, useContext, useEffect, useLayoutEffect, useReducer, useState, useSyncExternalStore } from 'react';
 
-import { type AnyComponent, type Load, makePage, makePart, notePageShown, onBackOnline } from '@/infra/lazy-load';
+import { type AnyComponent, arrivalCount, type Load, makePage, makePart, notePageShown, onBackOnline, subscribeArrivals } from '@/infra/lazy-load';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 
@@ -40,7 +40,34 @@ function OfflineHere({ busy, onRetry }: { busy: boolean; onRetry: () => void }) 
   );
 }
 
-export function lazyPart<T extends AnyComponent>(load: Load<T>, close?: 'quiet' | ((props: ComponentProps<T>) => void)): T {
+function OnArrival({ redraw }: { redraw: () => void }) {
+  const [seen] = useState(arrivalCount);
+  useLayoutEffect(() => {
+    if (arrivalCount() !== seen) redraw();
+    return subscribeArrivals(redraw);
+  }, [seen, redraw]);
+  return null;
+}
+
+export function PartGate({ fallback = null, children }: { fallback?: ReactNode; children: ReactNode }) {
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  return (
+    <Suspense
+      fallback={
+        <>
+          <OnArrival redraw={redraw} />
+          {fallback}
+        </>
+      }
+    >
+      {children}
+    </Suspense>
+  );
+}
+
+type Loaded<T> = T & { load: () => Promise<unknown> };
+
+export function lazyPart<T extends AnyComponent>(load: Load<T>, close?: 'quiet' | ((props: ComponentProps<T>) => void)): Loaded<T> {
   const waitingOf = (mine: number) =>
     function Waiting(props: ComponentProps<T>) {
       const on = useContext(InUse);
@@ -69,14 +96,14 @@ export function lazyPart<T extends AnyComponent>(load: Load<T>, close?: 'quiet' 
   function LazyPart(props: ComponentProps<T>) {
     return createElement(useSyncExternalStore(part.subscribe, part.body), props);
   }
-  return LazyPart as unknown as T;
+  return Object.assign(LazyPart as unknown as T, { load: part.load });
 }
 
-export function lazyPage<T extends AnyComponent>(load: Load<T>): T {
+export function lazyPage<T extends AnyComponent>(load: Load<T>): Loaded<T> {
   const body = makePage(load);
   function LazyPage(props: ComponentProps<T>) {
     useLayoutEffect(notePageShown, []);
     return createElement(body(), props);
   }
-  return LazyPage as unknown as T;
+  return Object.assign(LazyPage as unknown as T, { load: body.load });
 }

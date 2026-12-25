@@ -101,8 +101,8 @@ public and adult flags, tab title, icon version, owners, up to 200 members (owne
 primary flag, joined date and group roles), channels (text and voice), roles with member counts,
 up to 100 emotes (`:name:`, drawn from the main site's `/api/emotes/<id>`), and counts: members,
 joined this week, bans, live timeouts. Message stats come from the chat streams in redis
-(`chat:<group>/<channel>`, the newest 500 lines a channel, `chat_lines` is empty while
-`CHAT_PERSIST` is off): per channel lines kept and last line, and for the group lines in the last
+(`chat:<group>/<channel>`, the newest 500 lines a channel, gone 7 days after the last one; every
+line is in `chat_lines`, which these stats do not read): per channel lines kept and last line, and for the group lines in the last
 24 h and 7 d, distinct senders in 7 d, and the last line. Only stream ids (times) and `uid` are
 used; text is dropped and never sent. `messages_capped` says a channel hit 500, so counts are a
 floor. Clicking anywhere on a groups row opens it.

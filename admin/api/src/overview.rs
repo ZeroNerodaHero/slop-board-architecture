@@ -145,7 +145,7 @@ async fn messages(app: &App, w: Window) -> Result<Value, redis::RedisError> {
     }
     let mut pipe = redis::pipe();
     for k in &channels {
-        pipe.cmd("XRANGE").arg(k).arg(w.start * 1000).arg("+").arg("COUNT").arg(KEEP_LINES);
+        pipe.cmd("XREVRANGE").arg(k).arg("+").arg(w.start * 1000).arg("COUNT").arg(KEEP_LINES);
         pipe.cmd("XRANGE").arg(k).arg("-").arg("+").arg("COUNT").arg(1);
         pipe.cmd("XLEN").arg(k);
     }
@@ -309,5 +309,25 @@ mod tests {
     #[test]
     fn running_totals_start_from_the_base() {
         assert_eq!(running(10, &[0, 2, 1]), vec![10, 12, 13]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_busy_channel_counts_its_newest_lines() {
+        let (mut app, dir) = crate::test_app();
+        let url = std::env::var("ADMIN_TEST_REDIS_URL").unwrap();
+        app.redis = redis::aio::ConnectionManager::new(redis::Client::open(url).unwrap()).await.unwrap();
+        let w = window("24h", Utc::now().timestamp(), 0).unwrap();
+        let key = format!("chat:pl-{}/general", crate::github::random_hex());
+        let mut pipe = redis::pipe();
+        for i in 0..560 {
+            let hour = if i < 500 { 1 } else { 20 };
+            pipe.cmd("XADD").arg(&key).arg(format!("{}-0", (w.start + hour * 3600) * 1000 + i)).arg("uid").arg("u").ignore();
+        }
+        let _: () = pipe.query_async(&mut app.redis.clone()).await.unwrap();
+        let got = messages(&app, w).await.unwrap();
+        let _: () = redis::cmd("DEL").arg(&key).query_async(&mut app.redis.clone()).await.unwrap();
+        assert_eq!((got["per"][1].as_i64(), got["per"][20].as_i64()), (Some(440), Some(60)));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

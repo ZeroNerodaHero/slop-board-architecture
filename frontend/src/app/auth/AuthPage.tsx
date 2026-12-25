@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { type AuthMode, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { useTabTitle } from '@/infra/use-tab-title';
+import { useWhoWait } from '@/infra/use-who-wait';
 
 interface AuthPageProps {
   mode: AuthMode;
@@ -23,11 +24,13 @@ export function AuthPage({ mode }: AuthPageProps) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const next = nextFrom(params);
+  const waiting = useWhoWait();
 
   useEffect(() => {
+    if (waiting) return;
     openAuthDialog(mode);
     navigate(next, { replace: true });
-  }, [mode, next, navigate]);
+  }, [waiting, mode, next, navigate]);
 
   return null;
 }

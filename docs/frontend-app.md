@@ -166,7 +166,7 @@ names its state's keys in `data-brings`, so a press that brings something else s
 A sheet has an entry of its own with the same key as its page, so closing one is a `POP` that goes nowhere.
 `PageGap` holds the old page by how the current entry was reached (`arrival`), not by the last history action, so
 such a `POP` keeps it on screen. React draws a `popstate` at once instead of waiting for the page, so the outer
-`Suspense` in `Pages` has to hold too, or the whole shell goes blank. A real step back or forward to a page whose
+`PartGate` in `Pages` has to hold too, or the whole shell goes blank. A real step back or forward to a page whose
 code is not there yet still leaves the old page at once.
 
 A plain press on a link to the page still on screen gives up every page on its way: it steps back to the shown
@@ -442,7 +442,7 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   (`page-shown.ts`), and one that fails to load gives way to the bury wall. A group with no banner or icon gets the bury wall and bury mark of its name.
 - `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 56px: the three words, and the viewer's
   picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
-  loading, and holds a log in button when nobody is signed in: it
+  loading (empty for up to 400ms, then a grey circle, so a quick answer never flashes one), and holds a log in button when nobody is signed in: it
   opens the same page, which then has sign up, log in, search and settings. The cell is `PhoneYou`
   (`src/shared-components/PhoneYou.tsx`), one part for every phone header that shows it: home, boards, the archive, threads
   (`PhoneBar`), a site news post, and the pages that ask `PageFrame` for it with `phoneYou` (site news, the board list, groups,

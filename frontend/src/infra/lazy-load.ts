@@ -45,6 +45,37 @@ function signal() {
   };
 }
 
+const arrivals = signal();
+let arrived = 0;
+export const subscribeArrivals = arrivals.subscribe;
+export const arrivalCount = () => arrived;
+
+function announced<T>(coming: Promise<T>): Promise<T> {
+  coming.then(
+    () => {
+      arrived += 1;
+      arrivals.tell();
+    },
+    () => undefined
+  );
+  return coming;
+}
+
+function makeSource<T>(load: Load<T>) {
+  let here: T | null = null;
+  let asking: Promise<{ default: T } | null> | null = null;
+  const ask = () =>
+    (asking ??= loadOnline(load)
+      .then((found) => {
+        if (found) here = found.default;
+        return found;
+      })
+      .finally(() => {
+        asking = null;
+      }));
+  return { here: () => here, ask };
+}
+
 async function showBusy(tried: Promise<unknown>, set: (busy: boolean) => void): Promise<void> {
   set(true);
   await Promise.race([Promise.all([tried, pause(BUSY_MIN_MS)]), pause(BUSY_MAX_MS)]);
@@ -59,10 +90,12 @@ export interface Part<T> {
   again: () => void;
   fresh: (mine: number) => void;
   subscribe: (run: () => void) => () => void;
+  load: () => Promise<unknown>;
 }
 
 export function makePart<T extends AnyComponent>(load: Load<T>, waitingOf: (turn: number) => T): Part<T> {
   const { tell, subscribe } = signal();
+  const source = makeSource(load);
   let turn = 0;
   let waiting = false;
   let failedAt = 0;
@@ -70,16 +103,17 @@ export function makePart<T extends AnyComponent>(load: Load<T>, waitingOf: (turn
 
   const first = (): T => {
     const mine = ++turn;
-    return lazy(async () => {
-      const found = await loadOnline(load);
+    const bring = async () => {
+      const found = await source.ask();
       if (!found && mine === turn) {
         waiting = true;
         failedAt = Date.now();
       }
       return found ?? { default: waitingOf(mine) };
-    }) as unknown as T;
+    };
+    return lazy(() => announced(bring())) as unknown as T;
   };
-  let body = first();
+  let body: T | null = null;
 
   const show = (next: T) => {
     waiting = false;
@@ -96,7 +130,7 @@ export function makePart<T extends AnyComponent>(load: Load<T>, waitingOf: (turn
     }
   };
   return {
-    body: () => body,
+    body: () => (body ??= source.here() ?? first()),
     waiting: (mine) => waiting && mine === turn,
     stale: () => Date.now() - failedAt > STALE_MS,
     busy: () => busy,
@@ -110,7 +144,8 @@ export function makePart<T extends AnyComponent>(load: Load<T>, waitingOf: (turn
     fresh: (mine) => {
       if (waiting && mine === turn) show(first());
     },
-    subscribe
+    subscribe,
+    load: source.ask
   };
 }
 
@@ -145,10 +180,11 @@ export function retryPages(): void {
   });
 }
 
-export function makePage<T extends AnyComponent>(load: Load<T>): () => T {
-  const first = (): T =>
-    lazy(async () => {
-      const found = await loadOnline(load);
+export function makePage<T extends AnyComponent>(load: Load<T>): (() => T) & { load: () => Promise<unknown> } {
+  const source = makeSource(load);
+  const first = (): T => {
+    const bring = async () => {
+      const found = await source.ask();
       if (found) return found;
       return new Promise<{ default: T }>((done, fail) => {
         const settle = (end: () => void) => {
@@ -172,9 +208,11 @@ export function makePage<T extends AnyComponent>(load: Load<T>): () => T {
         held.add(page);
         pages.tell();
       });
-    }) as unknown as T;
-  let body = first();
-  return () => body;
+    };
+    return lazy(() => announced(bring())) as unknown as T;
+  };
+  let body: T | null = null;
+  return Object.assign(() => (body ??= source.here() ?? first()), { load: source.ask });
 }
 
 interface Place {
