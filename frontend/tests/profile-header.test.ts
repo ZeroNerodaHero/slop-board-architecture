@@ -50,7 +50,12 @@ test('at a text size above 100 the narrow header gives its spare width to the sa
 
 test('not published is never cut to make room for its reason', () => {
   assert.match(editor, /<span className="shrink-0">\{NOT_PUBLISHED\}<\/span>\s*<span className="min-w-0 truncate">\{reason\}<\/span>/);
-  assert.match(editor, /grow basis-\[92\.5px\]/);
+  assert.match(editor, /cn\('grow basis-\[92\.5px\]', reason && tight \? 'min-\[961px\]:flex' : undefined\)/);
+});
+
+test('only the tooltip of a failed publish wraps', () => {
+  assert.match(editor, /className=\{unpublished \? 'max-w-xs whitespace-normal \[overflow-wrap:anywhere\]' : undefined\}/);
+  assert.match(read('shared-components/Tooltip.tsx'), /const TIP = `[^`]*whitespace-nowrap/);
 });
 
 test('the picture outline needs a device that can hover', () => {
