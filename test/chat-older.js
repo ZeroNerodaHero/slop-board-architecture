@@ -552,6 +552,50 @@ const BACK = {
       await tell(page, [{ resume: true }]);
       await page.waitForTimeout(1300);
     }
+  },
+  'a wheel up in the way back to the newest line turns the chat round': async ({ page }) => {
+    const gains = [];
+    for (const wait of [0, 80, 160]) {
+      await tell(page, [{ jump: lineOf(232).id }]);
+      await page.waitForTimeout(1600);
+      await page.locator('#chat-lines').hover();
+      await page.evaluate(() => {
+        const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+        const gap = () => list.scrollHeight - list.scrollTop - list.clientHeight;
+        list.addEventListener('wheel', () => (window.turnedAt = gap()), { once: true, passive: true });
+      });
+      await tell(page, [{ resume: true, frames: 2 }]);
+      await page.waitForTimeout(wait);
+      for (let turn = 0; turn < 5; turn++) {
+        await page.mouse.wheel(0, -100);
+        await page.waitForTimeout(50);
+      }
+      await page.waitForTimeout(1200);
+      const now = await state(page, 261);
+      const gain = now.gap - (await page.evaluate(() => window.turnedAt));
+      gains.push(Math.round(gain));
+      expect(gain > 400 - TICK_LOST && now.paused && now.bar, `five turns of 100px, ${wait} ms in, went ${gain}px up: ${JSON.stringify(now)}`);
+      await tell(page, [{ resume: true }]);
+      await page.waitForTimeout(1300);
+      follows(await state(page, 261), 'back at the bottom');
+    }
+    return `${gains.join(', ')}px up`;
+  },
+  'back to latest pressed as a wheel up still glides ends at the newest line': async ({ page }) => {
+    for (const frames of [0, 0, 1, 1, 2, 2, 3, 3]) {
+      await tell(page, [{ jump: lineOf(232).id }]);
+      await page.waitForTimeout(1600);
+      await page.locator('#chat-lines').hover();
+      await page.evaluate(() => {
+        const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+        window.turned = new Promise((done) => list.addEventListener('wheel', done, { once: true, passive: true }));
+      });
+      await page.mouse.wheel(0, -300);
+      await page.evaluate(() => window.turned);
+      await tell(page, [{ frames }, { resume: true }]);
+      await page.waitForTimeout(1500);
+      follows(await state(page, 261), `pressed ${frames} frames after the wheel`);
+    }
   }
 };
 
