@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool};
 
-use crate::about_md::render;
+use crate::about_md::render_page;
 use crate::about_files::{about_key, ext_of, file_src, http_url, BLOCKS_MAX};
 use crate::auth::Me;
 use crate::chat::clean_text;
@@ -888,7 +888,7 @@ fn pages(l: &Loaded) -> (Page, Page) {
 }
 
 fn shown(blocks: &[Block]) -> Vec<Shown<'_>> {
-    blocks.iter().map(|block| Shown { block, html: render(&block.md) }).collect()
+    blocks.iter().zip(render_page(blocks.iter().map(|b| b.md.as_str()))).map(|(block, html)| Shown { block, html }).collect()
 }
 
 async fn answer(s: &AppState, name: &str, l: &Loaded, page: &Page) -> Result<Value, ApiError> {
@@ -1590,6 +1590,73 @@ mod tests {
         let mut picture = block("image");
         picture.file = 7;
         assert!(!blank(&picture, 0));
+    }
+
+    fn letters(html: &str) -> String {
+        let mut out = String::new();
+        let mut tag = false;
+        for c in html.chars() {
+            match c {
+                '<' => tag = true,
+                '>' if tag => tag = false,
+                _ if !tag => out.push(c),
+                _ => {}
+            }
+        }
+        assert!(!tag, "a tag is cut");
+        out.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    }
+
+    fn texts(mds: &[String]) -> Vec<Block> {
+        mds.iter().map(|md| Block { md: body(md), ..block("text") }).collect()
+    }
+
+    fn filled(unit: &str) -> String {
+        unit.chars().cycle().take(MD_MAX).collect()
+    }
+
+    fn same(page: &[Block], want: &str) {
+        let got = letters(&shown(page)[0].html);
+        let start: String = want.chars().take(12).collect();
+        assert!(got == want, "{start:?}: visitors get {} of {} letters", got.chars().count(), want.chars().count());
+    }
+
+    #[test]
+    fn visitors_get_every_letter_the_editor_takes() {
+        for unit in ["ก", "あ", "д", "a", "&", "🐺", "สวัสดีครับยินดีต้อนรับ"] {
+            let page = texts(&[filled(unit)]);
+            same(&page, &page[0].md);
+        }
+        for unit in ["Hello there, wolf.\n\n", "a\n\n", ">a\nb\n", "- ab\n1. b\n", "こんにちは。\n今日は配信をします。\n\n"] {
+            let page = texts(&[filled(unit)]);
+            let want = page[0].md.lines().map(|l| l.trim_start_matches(['>', '-', ' ']).trim_start_matches("1. ")).collect::<String>();
+            same(&page, &want);
+        }
+        let link = format!("http://b/{} ", "🐺".repeat(40));
+        let page = texts(&[filled(&link)]);
+        same(&page, &page[0].md);
+        let ten = texts(&vec![filled("д"); 10]);
+        assert!(shown(&ten).iter().all(|b| letters(&b.html).chars().count() == MD_MAX));
+    }
+
+    #[test]
+    fn a_stuffed_page_stays_as_light_as_it_was() {
+        for unit in ["a\n\n", "*a* ", "あ", "**あ** _い_ ", "https://a.example/b ", "&"] {
+            for n in [12, 30, 60] {
+                let page = texts(&vec![filled(unit); n]);
+                let html: Vec<String> = shown(&page).into_iter().map(|b| b.html).collect();
+                let bytes: usize = html.iter().map(String::len).sum();
+                assert!(bytes <= 300_000.max(n * 10_000) + n * 100, "{unit} {n} {bytes}");
+                for one in &html {
+                    assert!(one.len() >= 10_000, "{unit} {n}");
+                    assert!(!letters(one).is_empty());
+                    assert_eq!(one.matches("</").count(), one.matches('<').count() / 2, "{unit} {n}");
+                }
+            }
+        }
+        let mut mixed = texts(&vec![filled("あ"); 40]);
+        mixed.extend(texts(&["short".to_owned()]));
+        assert_eq!(shown(&mixed)[40].html, "<p>short</p>");
     }
 
     #[test]

@@ -19,6 +19,8 @@ use crate::{valid_name, ApiError, ApiResult, AppState, Name};
 
 const TEXT_MAX: usize = 10_000;
 pub(crate) const BLOCKS_MAX: usize = 60;
+pub(crate) const PAGE_HTML_MAX: usize = 300_000;
+pub(crate) const TEXT_HTML_LEAST: usize = 10_000;
 pub(crate) const FILES_MAX: usize = 60;
 const FILES_STORED_MAX: i64 = 4 * FILES_MAX as i64;
 const MAX_IMAGE: usize = 2 * 1024 * 1024;
@@ -273,29 +275,33 @@ pub(crate) fn ext_of(mime: &str) -> &'static str {
 }
 
 pub(crate) fn sanitize_html(raw: &str) -> String {
+    sanitize_within(raw, PAGE_HTML_MAX)
+}
+
+pub(crate) fn sanitize_within(raw: &str, bytes_max: usize) -> String {
     let mut out = String::new();
     let mut budget = TEXT_MAX;
     let mut i = 0;
     let mut stack: Vec<&'static str> = Vec::new();
     let mut spans = 0;
-    while i < raw.len() && budget > 0 && out.len() < TEXT_MAX {
+    while i < raw.len() && budget > 0 && out.len() < bytes_max {
         let rest = &raw[i..];
         match rest.find('<') {
             None => {
-                push_text(&mut out, rest, &mut budget);
+                push_text(&mut out, rest, &mut budget, bytes_max);
                 break;
             }
             Some(0) => {
                 let n = eat_tag(rest, &mut out, &mut stack, &mut spans);
                 if n == 0 {
-                    push_text(&mut out, "<", &mut budget);
+                    push_text(&mut out, "<", &mut budget, bytes_max);
                     i += '<'.len_utf8();
                 } else {
                     i += n;
                 }
             }
             Some(rel) => {
-                push_text(&mut out, &rest[..rel], &mut budget);
+                push_text(&mut out, &rest[..rel], &mut budget, bytes_max);
                 i += rel;
             }
         }
@@ -530,9 +536,9 @@ fn push_attr(out: &mut String, value: &str) {
     }
 }
 
-fn push_text(out: &mut String, text: &str, budget: &mut usize) {
+fn push_text(out: &mut String, text: &str, budget: &mut usize, bytes_max: usize) {
     for ch in decode_entities(text).chars() {
-        if *budget == 0 || out.len() >= TEXT_MAX {
+        if *budget == 0 || out.len() >= bytes_max {
             *budget = 0;
             return;
         }
