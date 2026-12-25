@@ -17,6 +17,11 @@ export const followingAtom = atom((get) => {
   if (me) return get(loginFollowingAtom);
   return me === null ? get(guestFollowingAtom) : undefined;
 });
+export const sentRequestsAtom = atom((get) =>
+  get(meAtom)
+    ? (get(loginFollowingAtom) ?? []).filter((f) => !f.mutual).sort((a, b) => Date.parse(b.followed_at) - Date.parse(a.followed_at))
+    : []
+);
 const pressedAtom = atom<string[]>([]);
 export const followingNamesAtom = atom((get) => {
   const me = get(meAtom);

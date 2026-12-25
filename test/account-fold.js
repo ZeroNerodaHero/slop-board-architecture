@@ -166,7 +166,7 @@ const CASES = {
     for (const friends of [3, 40]) {
       const { page } = await start(friends);
       let done = 0;
-      for (const id of ['mutual-list-fold', 'friends-list-fold', 'groups-list-fold']) {
+      for (const id of ['mutual-list-fold', 'groups-list-fold']) {
         for (const when of ['after the fold', 'after the unfold']) {
           const before = await fold(page, id, 150).catch(() => null);
           if (!before) continue;
@@ -177,13 +177,13 @@ const CASES = {
           done += 1;
         }
       }
-      expect(done >= 4, `only ${done} taps were checked`);
+      expect(done >= 3, `only ${done} taps were checked`);
     }
   },
   'a second tap in the same spot folds back and opens nothing': async (start) => {
     for (const gap of [0, 150, 500, 2000]) {
       const { page, size } = await start(6);
-      const id = 'friends-list-fold';
+      const id = 'groups-list-fold';
       await page.locator('#friends-search').tap();
       await keyboard(page, KEYBOARD);
       await wait(100);
@@ -203,7 +203,7 @@ const CASES = {
   'a folded heading is still on the screen once the phone is turned sideways': async (start) => {
     for (const [id, from] of [
       ['groups-list-fold', 120],
-      ['friends-list-fold', 120],
+      ['mutual-list-fold', 120],
       ['groups-list-fold', -1e6]
     ]) {
       const { page, size } = await start(40);
@@ -219,7 +219,7 @@ const CASES = {
     for (const [friends, id, from] of [
       [3, 'groups-list-fold', null],
       [40, 'mutual-list-fold', null],
-      [12, 'friends-list-fold', 0]
+      [12, 'groups-list-fold', 0]
     ]) {
       const { page, size } = await start(friends);
       const before = await fold(page, id, from);

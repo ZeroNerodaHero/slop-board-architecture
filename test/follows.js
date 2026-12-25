@@ -117,13 +117,20 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
   };
   let fanPage;
 
-  await step('the corner: hovering the panel shows who fan follows, online first once star logs in', async () => {
+  await step('the corner: a request sent is in the friends window, not in the sidebar; a friend is in the sidebar, online once star logs in', async () => {
     fanPage = await fresh();
     await login(fanPage, FAN);
     await fanPage.hover('#user-panel');
     await fanPage.waitForSelector('#user-panel[data-open="true"]', { timeout: 10000 });
-    await fanPage.waitForSelector(`#friend-${STAR}`, { timeout: 10000 });
-    await fanPage.waitForSelector(`#friend-${FREE}`, { timeout: 10000 });
+    await fanPage.waitForSelector('#friends-empty', { timeout: 10000 });
+    expect(!(await fanPage.$(`#friend-${STAR}, #friend-${FREE}, #friends-list`)), 'a request sent is a row in the sidebar');
+    await fanPage.click('#friends-manage');
+    await fanPage.click('#friend-tab-outgoing');
+    await fanPage.waitForSelector(`#friend-sent-${STAR}`, { timeout: 10000 });
+    await fanPage.waitForSelector(`#friend-sent-${FREE}`, { timeout: 10000 });
+    await fanPage.click('#friend-manager-ok');
+    await fanPage.waitForSelector('#friend-manager', { state: 'detached', timeout: 5000 });
+    expect((await star.post(`/api/users/${FAN}/follow`)).status() === 204, 'star could not follow back');
     await login(await fresh(), STAR);
     await fanPage.mouse.move(600, 100);
     await fanPage.waitForSelector('#user-panel[data-open="false"]', { timeout: 5000 });
@@ -140,9 +147,9 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
       }
     }
     expect(word === 'online', `star reads ${word}`);
-    const first = await fanPage.$eval('#friends-list li', (el) => el.querySelector('a')?.id || '');
-    expect(first === `friend-${STAR}`, `first in the list is ${first}`);
-    return `${STAR} online, first`;
+    const rows = await fanPage.$$eval('#friends li a', (all) => all.map((a) => a.id));
+    expect(rows.join() === `friend-${STAR}`, `the sidebar holds ${rows.join(' ')}`);
+    return `${STAR} online, the one friend`;
   });
 
   await step('the card: the pointer resting on a row shows the face with the word on it and the name; nothing counted', async () => {
@@ -155,15 +162,10 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     const text = (await fanPage.textContent(`#friends-peek-${STAR}`)) || '';
     expect(text.includes(STAR) && /online/.test(text), `the card says "${text}"`);
     expect(!/follower/.test(text) && !/follows you/.test(text) && !/joined/.test(text), `the card still counts: "${text}"`);
-    await fanPage.hover(`#friend-${FREE}`);
-    await fanPage.waitForSelector(`#friends-peek-${STAR}`, { state: 'detached', timeout: 5000 });
-    await fanPage.waitForSelector(`#friends-peek-${FREE}[data-presence]`, { timeout: 5000 });
-    const free = (await fanPage.textContent(`#friends-peek-${FREE}`)) || '';
-    expect(free.includes(FREE) && !/follower/.test(free) && !/joined/.test(free), `the free name's card says "${free}"`);
     return `"${text}"`;
   });
 
-  await step('the search box: type a few letters, a result with a follow button; following it, the button is the list\'s × and the name joins the list', async () => {
+  await step('the search box: type a few letters, a result with a follow button; following it, the button is an × and the name joins the requests sent', async () => {
     const other = 'pal' + RUN;
     const up = await anon.post('/api/signup', { data: { name: other, password: PW } });
     expect(up.status() === 201, `signup of ${other} got ${up.status()}`);
@@ -180,7 +182,11 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     const list = await body(await fan.get('/api/following'));
     expect(find(list, other), `${other} is not in the list: ${list.map((f) => f.name).join(' ')}`);
     await fanPage.fill('#friends-search', '');
-    await fanPage.waitForSelector(`#friend-${other}`, { timeout: 10000 });
+    await fanPage.click('#friends-manage');
+    await fanPage.click('#friend-tab-outgoing');
+    await fanPage.waitForSelector(`#friend-sent-${other}`, { timeout: 10000 });
+    await fanPage.click('#friend-manager-ok');
+    await fanPage.waitForSelector('#friend-manager', { state: 'detached', timeout: 5000 });
     return `${other} found and followed`;
   });
 
@@ -221,7 +227,7 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     return `${people.length} people, ${pal} ${word}; the search went to /profile/${pal}`;
   });
 
-  await step('a guest follows from the box, in the browser alone: kept over a reload with the word the api gives, the api told nothing, unfollowed from the row', async () => {
+  await step('a guest follows from the box, in the browser alone: kept over a reload, no row in the sidebar, the api told nothing, unfollowed from the result', async () => {
     const p = await fresh();
     await p.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
     await p.hover('#user-panel');
@@ -232,19 +238,19 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     await p.waitForSelector(`#result-unfollow-${STAR}`, { timeout: 10000 });
     expect(!(await p.$('#sec-name')), 'the security tab opened for a follow that needs no account');
     await p.reload({ waitUntil: 'domcontentloaded' });
-    await p.waitForSelector(`#friends-list #friend-${STAR}`, { timeout: 15000 });
     const theirs = await body(await anon.get(`/api/users/${STAR}`));
-    const word = await p.$eval(`#friend-${STAR}`, (el) => el.closest('li')?.dataset.presence || '');
-    expect(word === theirs.presence, `the row reads ${word}, the api says ${theirs.presence}`);
     expect(theirs.followers === 1, `a guest's follow moved the count: ${theirs.followers} followers`);
     await p.hover('#user-panel');
-    await p.waitForSelector(`#friend-unfollow-${STAR}`, { timeout: 10000 });
-    await p.click(`#friend-unfollow-${STAR}`);
-    await p.waitForSelector(`#friend-${STAR}`, { state: 'detached', timeout: 10000 });
+    await p.waitForSelector('#friends-empty', { timeout: 15000 });
+    expect(!(await p.$(`#friend-${STAR}`)), 'the follow is a row in the sidebar');
+    await p.fill('#friends-search', STAR);
+    await p.waitForSelector(`#result-unfollow-${STAR}`, { timeout: 10000 });
+    await p.click(`#result-unfollow-${STAR}`);
+    await p.waitForSelector(`#result-follow-${STAR}`, { timeout: 10000 });
     const kept = await p.evaluate(() => localStorage.getItem('follows'));
     expect(kept === '[]', `the browser still keeps ${kept}`);
     await p.close();
-    return `${STAR} followed in the browser, ${word} after a reload, still 1 follower`;
+    return `${STAR} followed in the browser, still so after a reload, still 1 follower`;
   });
 
   await step('a rename keeps the followers (the edge points at the id): the list says the new name', async () => {
@@ -257,7 +263,7 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     return `${STAR} → ${RENAMED}, still followed`;
   });
 
-  await step('unfollow from the list: 204, gone, 0 followers; twice is 204 too', async () => {
+  await step('unfriend from the list: 204, gone, 0 followers; twice is 204 too', async () => {
     await fanPage.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
     await fanPage.hover('#user-panel');
     await fanPage.waitForSelector(`#friend-unfollow-${RENAMED}`, { timeout: 10000 });

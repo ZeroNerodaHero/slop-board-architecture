@@ -8,8 +8,9 @@ import { ApiError, type Followed } from '@/infra/api';
 import { closeFriendManager, friendManagerAtom, type FriendTab, openFriendManager } from '@/infra/atoms/ask-atoms';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { openChats, openDm } from '@/infra/atoms/dm-atoms';
-import { followingAtom, unfollow } from '@/infra/atoms/follow-atoms';
+import { followingAtom, followingFailedAtom, sentRequestsAtom, unfollow } from '@/infra/atoms/follow-atoms';
 import { acceptRequest, cancelRequest, declineRequest } from '@/infra/friend-asks';
+import { FRIEND_WORDS } from '@/infra/friend-words';
 import { useIsMobile } from '@/infra/mobile';
 import { useAsks } from '@/infra/use-asks';
 import { Button } from '@/shared-components/Button';
@@ -19,6 +20,7 @@ import { Who } from '@/shared-components/PersonRow';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
+import { ago } from '@/utils/since';
 
 const ROW = 'flex min-h-12 items-center gap-3 rounded-control px-2 py-1.5';
 const ICON = 'flex h-9 w-9 shrink-0 items-center justify-center rounded-avatar bg-backgroundTertiary text-textSecondary';
@@ -50,7 +52,10 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
   const me = useAtomValue(meAtom);
   const asks = useAsks();
   const following = useAtomValue(followingAtom);
+  const failed = useAtomValue(followingFailedAtom);
   const friends = me ? (following ?? []).filter((f) => f.mutual) : [];
+  const sent = useAtomValue(sentRequestsAtom);
+  const none = (words: string) => (me && !following ? (failed ? 'could not load' : 'loading') : words);
   const incoming = incomingAsks(asks.data);
   const outgoing = outgoingAsks(asks.data);
   const [busy, setBusy] = useState<string | null>(null);
@@ -68,14 +73,14 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
   const tabs = [
     { value: 'friends' as const, label: `friends ${friends.length}`, id: 'friend-tab-friends' },
     { value: 'incoming' as const, label: `incoming ${incoming.length}`, id: 'friend-tab-incoming' },
-    { value: 'outgoing' as const, label: `outgoing ${outgoing.length}`, id: 'friend-tab-outgoing' }
+    { value: 'outgoing' as const, label: `requests sent ${sent.length + outgoing.length}`, id: 'friend-tab-outgoing' }
   ];
 
   let list: ReactNode;
   if (tab === 'friends') {
     list =
       friends.length === 0 ? (
-        <Empty icon={<RiUserHeartLine aria-hidden size={40} />} words="no friends yet" />
+        <Empty icon={<RiUserHeartLine aria-hidden size={40} />} words={none('no friends yet')} />
       ) : (
         friends.map((f) => <FriendRow key={f.name} person={f} busy={busy === f.name} onRemove={() => act(f.name, () => unfollow(f.name))} />)
       );
@@ -104,23 +109,50 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
       );
   } else {
     list =
-      outgoing.length === 0 ? (
-        <Empty icon={<RiSendPlaneLine aria-hidden size={40} />} words="nothing sent" />
+      sent.length + outgoing.length === 0 ? (
+        <Empty icon={<RiSendPlaneLine aria-hidden size={40} />} words={none('nothing sent')} />
       ) : (
-        outgoing.map((ask) => (
-          <li key={ask.id} id={`friend-out-${ask.id}`} className={ROW}>
-            <span aria-hidden className={ICON}>
-              <RiSendPlaneLine size={18} />
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col leading-tight">
-              <span className="text-sm">anon</span>
-              <span className="truncate text-xs text-textSecondary">{withLeft(`on post ${postWords(ask)}`, ask, now)}</span>
-            </span>
-            <Button id={`friend-out-${ask.id}-cancel`} size="sm" variant="secondary" disabled={busy === ask.id} onClick={() => act(ask.id, () => cancelRequest(ask.id))}>
-              cancel
-            </Button>
-          </li>
-        ))
+        <>
+          {sent.map((f) => (
+            <li key={`to ${f.name}`} id={`friend-sent-${f.name}`} className={ROW}>
+              <Asker from={f} />
+              <span className="flex min-w-0 flex-1 flex-col leading-tight">
+                <AskerName from={f} onPick={closeFriendManager} />
+                <span className="truncate text-xs text-textSecondary">{ago(f.followed_at, now)}</span>
+              </span>
+              <Button
+                id={`friend-sent-${f.name}-cancel`}
+                size="sm"
+                variant="secondary"
+                aria-label={FRIEND_WORDS.sent.about(f.name)}
+                disabled={busy === f.name}
+                onClick={() => act(f.name, () => unfollow(f.name))}
+              >
+                cancel
+              </Button>
+            </li>
+          ))}
+          {outgoing.map((ask) => (
+            <li key={ask.id} id={`friend-out-${ask.id}`} className={ROW}>
+              <span aria-hidden className={ICON}>
+                <RiSendPlaneLine size={18} />
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col leading-tight">
+                <span className="text-sm">anon</span>
+                <span className="truncate text-xs text-textSecondary">{withLeft(`on post ${postWords(ask)}`, ask, now)}</span>
+              </span>
+              <Button
+                id={`friend-out-${ask.id}-cancel`}
+                size="sm"
+                variant="secondary"
+                disabled={busy === ask.id}
+                onClick={() => act(ask.id, () => cancelRequest(ask.id))}
+              >
+                cancel
+              </Button>
+            </li>
+          ))}
+        </>
       );
   }
 
@@ -138,7 +170,7 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
     >
       <div className="flex w-full flex-col gap-3 self-stretch text-left">
         <Segmented id="friend-tabs" label="friend lists" options={tabs} value={tab} onChange={openFriendManager} labeled className="w-full" />
-        <ul id={`friend-list-${tab}`} aria-label={tab} className="flex h-80 flex-col gap-1 overflow-y-auto max-md:h-[50dvh]">
+        <ul id={`friend-list-${tab}`} aria-label={tab === 'outgoing' ? 'requests sent' : tab} className="flex h-80 flex-col gap-1 overflow-y-auto max-md:h-[50dvh]">
           {list}
         </ul>
       </div>

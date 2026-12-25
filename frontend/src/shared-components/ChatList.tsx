@@ -6,8 +6,9 @@ import { Link } from 'react-router-dom';
 import { type AskRequest, incomingAsks, leftWords, outgoingAsks } from '@/contracts/ask';
 import { messageOf } from '@/infra/api';
 import { chatsFirstAtom, hideDms } from '@/infra/atoms/dm-atoms';
-import { followingAtom, followingFailedAtom, retryFollowing } from '@/infra/atoms/follow-atoms';
+import { followingAtom, followingFailedAtom, retryFollowing, sentRequestsAtom, unfollow } from '@/infra/atoms/follow-atoms';
 import { acceptRequest, cancelRequest, declineRequest } from '@/infra/friend-asks';
+import { FRIEND_WORDS } from '@/infra/friend-words';
 import { useAsks } from '@/infra/use-asks';
 import { Button } from '@/shared-components/Button';
 import { postWords } from '@/shared-components/FriendManager';
@@ -15,6 +16,7 @@ import { TextNotice } from '@/shared-components/NoticeDialog';
 import { ChatRow, PhoneFace, PhoneSection, PhoneWords, useChats } from '@/shared-components/PhoneRows';
 import { profilePath } from '@/shared-components/ProfileLink';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
+import { ago } from '@/utils/since';
 
 const ASK_ROW = 'flex h-14 items-center gap-2 px-3';
 const ASK_BUTTON = 'h-11 w-[72px] shrink-0 px-0 text-[13px]';
@@ -22,6 +24,20 @@ const ASK_BUTTON = 'h-11 w-[72px] shrink-0 px-0 text-[13px]';
 function askWords(ask: AskRequest, now: number): string {
   const left = leftWords(ask.expiresAt, now);
   return left ? `${postWords(ask)} · ${left}` : postWords(ask);
+}
+
+function AskLink({ name, avatar, note }: { name: string; avatar: number | null; note: string }) {
+  return (
+    <Link
+      to={profilePath(name)}
+      onClick={hideDms}
+      draggable={false}
+      className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-card border border-transparent outline-none focus-visible:border-primaryBlue"
+    >
+      <PhoneFace name={name} avatar={avatar} />
+      <PhoneWords name={name} note={note} />
+    </Link>
+  );
 }
 
 export function ChatList() {
@@ -32,6 +48,7 @@ export function ChatList() {
   const chats = useChats();
   const incoming = incomingAsks(asks);
   const outgoing = outgoingAsks(asks);
+  const sent = useAtomValue(sentRequestsAtom);
   const friends = chats.length === 0 ? (following ?? []).filter((f) => f.mutual) : [];
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -50,15 +67,7 @@ export function ChatList() {
         {incoming.map((ask) => (
           <li key={ask.id} id={`friend-in-${ask.id}`} className={ASK_ROW}>
             {ask.from ? (
-              <Link
-                to={profilePath(ask.from.name)}
-                onClick={hideDms}
-                draggable={false}
-                className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-card border border-transparent outline-none focus-visible:border-primaryBlue"
-              >
-                <PhoneFace name={ask.from.name} avatar={ask.from.avatar} />
-                <PhoneWords name={ask.from.name} note={askWords(ask, now)} />
-              </Link>
+              <AskLink name={ask.from.name} avatar={ask.from.avatar} note={askWords(ask, now)} />
             ) : (
               <span className="flex min-w-0 flex-1 items-center gap-2">
                 <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-avatar bg-backgroundTertiary text-textSecondary">
@@ -67,7 +76,14 @@ export function ChatList() {
                 <PhoneWords name="someone" note={askWords(ask, now)} />
               </span>
             )}
-            <Button id={`friend-in-${ask.id}-yes`} size="sm" variant="primary" disabled={busy === ask.id} onClick={() => act(ask.id, acceptRequest)} className={ASK_BUTTON}>
+            <Button
+              id={`friend-in-${ask.id}-yes`}
+              size="sm"
+              variant="primary"
+              disabled={busy === ask.id}
+              onClick={() => act(ask.id, acceptRequest)}
+              className={ASK_BUTTON}
+            >
               accept
             </Button>
             <Button id={`friend-in-${ask.id}-no`} size="sm" disabled={busy === ask.id} onClick={() => act(ask.id, declineRequest)} className={ASK_BUTTON}>
@@ -76,8 +92,23 @@ export function ChatList() {
           </li>
         ))}
       </PhoneSection>
-      {outgoing.length > 0 && (
-        <PhoneSection id="friend-list-outgoing" word="sent requests">
+      {sent.length + outgoing.length > 0 && (
+        <PhoneSection id="friend-list-outgoing" word="requests sent">
+          {sent.map((f) => (
+            <li key={`to ${f.name}`} id={`friend-sent-${f.name}`} className={ASK_ROW}>
+              <AskLink name={f.name} avatar={f.avatar} note={ago(f.followed_at, now)} />
+              <Button
+                id={`friend-sent-${f.name}-cancel`}
+                size="sm"
+                aria-label={FRIEND_WORDS.sent.about(f.name)}
+                disabled={busy === f.name}
+                onClick={() => act(f.name, unfollow)}
+                className={ASK_BUTTON}
+              >
+                cancel
+              </Button>
+            </li>
+          ))}
           {outgoing.map((ask) => (
             <li key={ask.id} id={`friend-out-${ask.id}`} className={ASK_ROW}>
               <PhoneWords name="anon" note={askWords(ask, now)} />
@@ -116,7 +147,11 @@ export function ChatList() {
     ) : friends.length > 0 ? (
       <PhoneSection id="friend-chat-friends" word="friends" first={chatsFirst}>
         {friends.map((f) => (
-          <ChatRow key={f.name} id={`friend-chat-pick-${f.name}`} chat={{ id: '', name: f.name, avatar: f.avatar, verified: f.verified, bio: f.bio, presence: f.presence, unread: 0 }} />
+          <ChatRow
+            key={f.name}
+            id={`friend-chat-pick-${f.name}`}
+            chat={{ id: '', name: f.name, avatar: f.avatar, verified: f.verified, bio: f.bio, presence: f.presence, unread: 0 }}
+          />
         ))}
       </PhoneSection>
     ) : (
