@@ -144,7 +144,41 @@ async function run(browser, shape, phone, nth) {
     await tab.unroute(about);
     await press('#about-redo');
     await until(async () => answers.at(-1) === true && (await seen()), 'the notice coming back after the held save');
+    const said = async (what) => (await tab.locator(what).count()) > 0 && (await tab.locator(what).innerText());
+    const down = (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' });
+    const saves = (route) => (route.request().method() === 'PUT' ? down(route) : route.continue());
+    await tab.route(about, saves);
+    await press('#about-undo');
+    await tab.locator('#about-retry-save').waitFor();
+    expect(phone ? await seen() : !(await seen()), 'a failed save says the wrong words');
+    await press('#about-redo');
+    const failed = answers.length;
+    await tab.unroute(about, saves);
+    await tab.evaluate(() => document.querySelector('#about-retry-save')?.click());
+    await until(async () => answers.length > failed && answers.at(-1) === true && (await seen()) && (await tab.locator('#about-retry-save').count()) === 0, 'the notice coming back after a failed save');
+    expect((await boxes()) === before, 'something moved after a failed save');
+    let refusing = true;
+    let go;
+    const gate = new Promise((done) => (go = done));
+    await tab.route(`${about}/publish`, async (route) => {
+      if (refusing) return down(route);
+      await gate;
+      return route.continue();
+    });
     await press('#about-done');
+    if (phone) {
+      await until(async () => /not published/.test(await said('#about-status-notice')), 'the sheet of a failed publish');
+      await press('#about-status-notice-ok');
+      await tab.locator('#about-status-notice').waitFor({ state: 'detached' });
+    } else await until(async () => /^not published/.test(await said('#about-draft')) && !(await seen()), 'the words of a failed publish');
+    refusing = false;
+    const publishing = tab.waitForResponse((res) => res.url() === `${about}/publish` && res.ok());
+    publishing.catch(() => undefined);
+    if (phone) await until(seen, 'the notice after the sheet of a failed publish');
+    await press('#about-done');
+    if (!phone) await until(seen, 'the notice coming back after a failed publish');
+    go();
+    expect((await (await publishing).json()).cut === true, 'the answer of the publish does not say cut');
     await tab.locator('#about-edit').waitFor();
     const live = await call('GET', about);
     expect(!('cut' in live), 'the public answer has the new field');
@@ -162,7 +196,9 @@ async function run(browser, shape, phone, nth) {
     const smalls = Math.floor((PAGE_BYTES - bytes(long)) / bytes(small));
     const over = bytes(long) + (smalls + 1) * bytes(small) - PAGE_BYTES;
     for (const more of [0, 1]) {
-      await call('POST', `${about}/publish`, mixed(smalls + more));
+      const sent = await call('POST', `${about}/publish`, mixed(smalls + more));
+      const draft = await call('GET', `${about}/draft`);
+      expect(sent.cut === (more === 1) && draft.cut === (more === 1), `${more ? over : 0} bytes over, the publish says cut ${sent.cut} and the draft ${draft.cut}`);
       await tab.goto(`${BASE}/about-me/${name}`, { waitUntil: 'domcontentloaded' });
       await words.waitFor();
       const shown = await tab.locator('.about-md').evaluateAll((all) => all.map((e) => e.textContent.trim()));

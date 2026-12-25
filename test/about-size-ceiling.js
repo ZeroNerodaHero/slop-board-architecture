@@ -373,6 +373,8 @@ const HEAVY = {
   'one glued list with spaces': [fill(`${fill('tree=עץ,', 500)} `), 1, 1000],
   'hebrew hyphens in chinese text': [fill('字־', 4900), 60, 2500],
   'thai and hebrew letters': [fill('กא '), 60, 2500],
+  'glued hebrew and latin lists with spaces': [fill(`${glued(60, (i) => PAIRS[i % 5])} `), 6, 2500],
+  'glued arabic and latin runs with spaces': [fill(`${'سa'.repeat(100)} `), 6, 2500],
   'tibetan dots': [fill('\u0f0b'), 40, 2500]
 };
 
