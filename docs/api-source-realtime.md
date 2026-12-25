@@ -189,7 +189,7 @@ first. 100 at most. `following` is for the login.
 
 ## `api/src/history.rs`
 
-Durable chat lines. The chat process, and only when `CHAT_PERSIST` is on.
+Durable chat lines, on unless `CHAT_PERSIST` says no. The saving itself is in saved_lines.rs.
 
 Redis stays the live tail: the last 500, the join history, the fan-out. Postgres
 (`chat_lines`, created by the api process with the other tables) is the record you
@@ -201,7 +201,7 @@ redis. A request older than the oldest id redis still has comes from postgres, s
 older than the id the client sent, so a line kept in both is not returned twice.
 
 `GET /chat/<server>/<channel>/before?id=`  older lines, oldest first. redis, then postgres.
-`GET /chat/<server>/<channel>/search?q=`   matching lines, newest first. off: history is not kept.
+`GET /chat/<server>/<channel>/search?q=`   matching lines, newest first. off: `search is off`.
                                 the box takes filters among the words (`parse_search`): `from:<name>`,
                                 `has:image`, `has:link`, `has:video`, `before:<day>`, `after:<day>`,
                                 `channel:<name>`.
@@ -256,11 +256,12 @@ With the viewer's account, for the lines' reactions (`reactions::Reaction::me`).
 `channel:<name>` names (`no such channel` for one they do not see, like one that is not
 there). The channel in the path must be one they see, as for every read of it.
 
-`pub`: `CHAT_PERSIST=1` (also true, on, yes). Anything else, including unset, is off.
-Read from `chat::run` only, so the api process never turns this on.
+`pub`: On unless `CHAT_PERSIST` is 0, false, off or no. Unset and empty are on.
+The chat process reads it at its start, the api process when it fills a group's first lines.
 
 `pub`: One accepted line, after its XADD. A conflict (the same id twice) is fine.
-The caller logs a failure and does not tell the sender: the line is already in the room.
+The caller tries again (`saved_lines::save_with_tries`) and does not tell the sender: the line is already in the room.
+The account id is dropped when the account is gone.
 
 `pub`: The box as a search: trimmed, at most `SEARCH_CHARS`, its filters taken out from among the
 words (`parse_search`), and asking for something. 400 `too long`, `say what to look for`,
@@ -301,7 +302,8 @@ returned (or older than `id` when redis had none), comes from postgres.
 `async fn redis_older`: Newest first, strictly older than `id`, at most `limit`. Empty when redis has none
 (the id is already past the window, or the room's stream does not have it).
 
-`async fn redis_window`: The window from redis when `id` is still in the stream. None when it has been trimmed.
+`fill_pages`: Fills every page that has fewer lines than asked with the saved lines older than its first one,
+in one query. On a preview the saved lines are merged in between its own.
 
 `pub`: One line of `room` by its id: from redis while the stream has it, else from `chat_lines`
 (asked whatever this process's `CHAT_PERSIST`: the chat process is the one that writes it).

@@ -72,7 +72,7 @@ import {
   VOICE_CHANNEL_CAP
 } from '@/infra/api';
 import { accountAtom, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { type ChatLine, loadChannelPins, reconnectChat, serverChat } from '@/infra/atoms/chat-atoms';
+import { type ChatLine, loadChannelPins, reconnectChat, searchRoom, serverChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
@@ -1156,7 +1156,7 @@ export function ServerPage({ server }: { server: string }) {
                       {channelList}
                     </div>
                     <VoicePanel room={room} onAdd={onAddVoice} addFull={voiceFull} onEdit={setEditing} onOpen={openVoice} flat shown={shown} />
-                    <Roster room={room} flat />
+                    <Roster room={room} flat onSearch={() => setDrawer(false)} />
                   </div>
                 </>
               )}
@@ -1605,7 +1605,7 @@ function useMemberPresences(members: GroupMember[]): ReadonlyMap<string, Presenc
   return useAtomValue(useMemo(() => selectAtom(presencesAtom, selector, samePresences), [selector]));
 }
 
-function Roster({ room, flat = false, fill = false }: { room: GroupRoom; flat?: boolean; fill?: boolean }) {
+function Roster({ room, flat = false, fill = false, onSearch }: { room: GroupRoom; flat?: boolean; fill?: boolean; onSearch?: () => void }) {
   const members = room.roster ?? [];
   const presences = useMemberPresences(members);
   const input = useRef<HTMLInputElement | null>(null);
@@ -1622,7 +1622,11 @@ function Roster({ room, flat = false, fill = false }: { room: GroupRoom; flat?: 
     focusNext.current = focus;
     setMembersOpen(open);
   };
-  const search = useChatSearch(input, undefined, {
+  const ask = (query: string) => {
+    void searchRoom(query);
+    if (query.trim()) onSearch?.();
+  };
+  const search = useChatSearch(input, ask, {
     people: members.map((member) => ({ name: member.name, avatar: member.avatar ?? null })),
     channels: (room.channels ?? []).map((item) => item.name)
   });

@@ -221,7 +221,7 @@
       "place": "home",
       "group": "data",
       "tier": 4,
-      "description": "The permanent store (Postgres): accounts, logins, boards and posts, groups, direct messages, notifications and group settings. A second database in it holds the page errors.",
+      "description": "The permanent store (Postgres): accounts, logins, boards and posts, groups, group chat, direct messages, notifications and group settings. A second database in it holds the page errors.",
       "down": "The whole site stops working.",
       "used": ["everything"],
       "runs": ["docker-compose.yml:database"]
@@ -231,8 +231,8 @@
       "place": "home",
       "group": "data",
       "tier": 4,
-      "description": "A fast store that is never written to disk (Redis). It holds group chat messages, who is online, who is in a call, the limits on how often you can do something, and the news that goes to open pages. On the live site group chat is kept only here: the newest 500 messages of a channel, gone a week after its last one.",
-      "down": "Chat, calls and live updates stop. A restart loses the group chat messages. Accounts, posts and direct messages are safe.",
+      "description": "A fast store that is never written to disk (Redis). It holds the newest 500 messages of each group channel, who is online, who is in a call, the limits on how often you can do something, and the news that goes to open pages. Every group chat message is also saved for good in the permanent store.",
+      "down": "Chat, calls and live updates stop. A restart loses who is online and the limits. Accounts, posts and messages are safe.",
       "used": ["group chat", "who is online", "calls", "live updates", "limits"],
       "runs": ["docker-compose.yml:redis"]
     },
@@ -639,8 +639,8 @@
       "used": ["group chat", "live updates"]
     },
     {
-      "from": "chat", "to": "database", "port": 5432, "what": "who is this, may they talk?", "dir": "inter",
-      "about": "Looks up the account, the group and its rules.",
+      "from": "chat", "to": "database", "port": 5432, "what": "who is this, and saving messages", "dir": "inter",
+      "about": "Looks up the account, the group and its rules, and saves each group chat message for good.",
       "down": "Nobody can send in group chat.",
       "used": ["group chat"]
     },
@@ -1063,7 +1063,7 @@
         {"from": "cloudflare", "to": "frontend", "say": "Cloudflare passes it on."},
         {"from": "frontend", "to": "chat", "say": "The front door passes it to chat."},
         {"from": "chat", "to": "database", "say": "Chat checks who you are and whether you may talk here."},
-        {"from": "chat", "to": "redis", "say": "The message goes into the short memory. On live that is the only place it is kept."},
+        {"from": "chat", "to": "redis", "say": "The message goes into the short memory, and is saved for good in the permanent store right after."},
         {"from": "redis", "to": "chat", "say": "Every copy of chat reads it back, in the same order."},
         {"from": "chat", "to": "frontend", "say": "It goes out to everybody in the channel, you too."}
       ]
