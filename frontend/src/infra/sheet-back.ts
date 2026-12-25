@@ -72,8 +72,9 @@ function onPop() {
   }
   if (marked()) {
     if (stack.length > 0) return;
-    if (fromBelow && stateNow()?.[MORE]) window.history.forward();
-    else window.history.back();
+    if (fromBelow && stateNow()?.[MORE]) return window.history.forward();
+    closing = true;
+    window.history.back();
     return;
   }
   if (closed && stack.length > 0) return mark();

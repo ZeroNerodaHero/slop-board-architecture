@@ -1,8 +1,9 @@
-import { RiLockLine, RiPushpinLine } from '@remixicon/react'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { RiArrowLeftSLine, RiLockLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Link } from 'react-router-dom'
 
-import { NoThreads, OpText } from '@/app/board/catalog'
+import { BoardSearchBox, NoThreads, OpText, setBoardQuery, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { LastPost } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
@@ -12,8 +13,12 @@ import { useFilters } from '@/app/board/prefs'
 import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
+import { shouldIgnore } from '@/infra/save-shortcut'
+import { Button } from '@/shared-components/Button'
+import { useSheetBack } from '@/shared-components/MobileSheet'
 import { PhoneBar } from '@/shared-components/PhoneBar'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
+import { Tooltip } from '@/shared-components/Tooltip'
 import { shortCount } from '@/utils/count'
 
 const MORE_PX = 600
@@ -30,8 +35,57 @@ function park(place: string, top: number) {
   if (tops.size > KEEP && oldest !== undefined) tops.delete(oldest)
 }
 
-export function PhoneBoardBar({ board, archive, onCompose }: { board: Board | null; archive: boolean; onCompose: () => void }) {
+const ROUND = "relative mx-1 mb-[5px] size-9 shrink-0 px-0 py-0 after:absolute after:-inset-[5px] after:content-[''] max-md:min-h-9"
+const FIELD = 'phone-board-search'
+const OPENER = 'board-search-open'
+
+const focus = (id: string) => document.getElementById(id)?.focus({ preventScroll: true })
+
+function useSearching(slug: string) {
+  const words = useBoardQuery(slug)
+  const [asked, setAsked] = useState(false)
+  const searching = asked || words !== ''
+  const close = () => {
+    flushSync(() => {
+      setBoardQuery(slug, '')
+      setAsked(false)
+    })
+    focus(OPENER)
+  }
+  const open = () => {
+    flushSync(() => setAsked(true))
+    focus(FIELD)
+  }
+  useSheetBack(close, searching, true)
+  return { searching, open, close }
+}
+
+function SearchRow({ board, onClose }: { board: Board; onClose: () => void }) {
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (shouldIgnore(e.nativeEvent)) return
+    if (e.key === 'Escape') onClose()
+    if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.target.blur()
+  }
+  return (
+    <div role="search" onKeyDown={onKeyDown} className="relative flex h-full min-w-0 flex-1 items-center pb-[5px] pr-1">
+      <h1 id="board-title" className="sr-only">{`/${board.slug}/`}</h1>
+      <button
+        id="board-search-close"
+        type="button"
+        aria-label="close search"
+        onClick={onClose}
+        className="flex size-11 shrink-0 items-center rounded-control pl-2 text-textTertiary active:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue"
+      >
+        <RiArrowLeftSLine aria-hidden size={20} />
+      </button>
+      <BoardSearchBox board={board.slug} id={FIELD} />
+    </div>
+  )
+}
+
+export function PhoneBoardBar({ slug, board, archive, onCompose }: { slug: string; board: Board | null; archive: boolean; onCompose: () => void }) {
   const back = usePhoneBack()
+  const { searching, open, close } = useSearching(slug)
   return (
     <PhoneBar
       back={back}
@@ -39,13 +93,15 @@ export function PhoneBoardBar({ board, archive, onCompose }: { board: Board | nu
       color={board ? boardColor(board.hue) : undefined}
       titleId="board-title"
       tag={archive ? 'archive' : undefined}
+      search={board && searching ? <SearchRow board={board} onClose={close} /> : undefined}
     >
+      <Tooltip content="search" hideOnPress>
+        <Button id={OPENER} size="sm" aria-label="search" disabled={!board} onClick={open} className={ROUND}>
+          <RiSearchLine aria-hidden size={18} />
+        </Button>
+      </Tooltip>
       {!archive && (
-        <NewThreadButton
-          disabled={!board}
-          onClick={onCompose}
-          className="relative mx-1 mb-[5px] size-9 after:absolute after:-inset-[5px] after:content-[''] max-md:min-h-9"
-        />
+        <NewThreadButton disabled={!board} onClick={onCompose} className={ROUND} />
       )}
     </PhoneBar>
   )
@@ -111,7 +167,8 @@ function Row({ card }: { card: ThreadCard }) {
 }
 
 export function PhoneBoard({
-  place,
+  place: kept,
+  query,
   loading,
   failed,
   cards,
@@ -119,6 +176,7 @@ export function PhoneBoard({
   next
 }: {
   place: string
+  query: string
   loading: boolean
   failed: boolean
   cards: ThreadCard[]
@@ -127,18 +185,18 @@ export function PhoneBoard({
 }) {
   const { filters } = useFilters()
   const scroller = useRef<HTMLDivElement>(null)
-  const shown = cards.filter((card) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`))
+  const place = query ? `${kept}?${query}` : kept
+  const shown = cards.filter((card) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`) && threadMatches(query, card))
   useLayoutEffect(() => {
     const box = scroller.current
-    const top = tops.get(place)
-    if (!loading && box && top) box.scrollTop = top
+    if (!loading && box) box.scrollTop = tops.get(place) ?? 0
   }, [place, loading, failed])
   const loadNext = () => {
     const box = scroller.current
     if (!box || loading || !more || box.scrollHeight - box.scrollTop - box.clientHeight >= MORE_PX) return
     void next()
   }
-  useEffect(loadNext, [loading, more, cards.length])
+  useEffect(loadNext, [loading, more, cards.length, query])
   return (
     <div
       ref={scroller}
