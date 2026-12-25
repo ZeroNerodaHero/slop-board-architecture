@@ -16,7 +16,7 @@ await setStage(
     [/\/board\/human\.tsx$/, 'export const useHumanTokens = () => ({})'],
     [/\/BoardPage\.tsx$/, 'export const BoardColumn = ({ children, onCompose }) => { globalThis.stage.compose = () => onCompose(null); return children }'],
     [/\/ThreadSidebar\.tsx$/, `export const ThreadSidebar = ({ active, catalog, loading }) => shows(loading ? 'loading' : (catalog ? 'list ' : 'side ') + active.map((card) => card.slug).join(' '))`],
-    [/\/board\/catalog\.tsx$/, `export const NoThreads = () => shows('list '); export const threadMatches = () => true; export const useBoardQuery = () => ''; export const OpText = ({ text }) => shows('row ' + text)`],
+    [/\/board\/catalog\.tsx$/, `export const NoThreads = () => shows('list '); export const threadMatches = () => true; export const useBoardQuery = () => ''; export const setBoardQuery = () => {}; export const BoardSearchBox = () => null; export const OpText = ({ text }) => shows('row ' + text)`],
     [/\/board\/prefs\.tsx$/, 'const filters = { words: [] }; export const useFilters = () => ({ filters, ready: true })'],
     [/\/board\/quotes\.tsx$/, `export const backlinkCounts = () => new Map(); export const PostText = ({ text }) => shows('post ' + text)`],
     [/\/board\/clock\.tsx?$/, 'export const useNow = () => 0'],
