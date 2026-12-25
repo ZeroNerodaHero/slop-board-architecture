@@ -281,7 +281,7 @@ let quit = nothing;
 const typed = async () => {
   desk = new AboutDesk('ann', { ...doc('old'), changed: true, version: 'v1' });
   const root = createRoot(body as unknown as Element);
-  flushSync(() => root.render(createElement(AboutEditor, { name: 'ann', desk, meta: doc('old'), onClose: nothing })));
+  flushSync(() => root.render(createElement(AboutEditor, { name: 'ann', desk, meta: doc('old'), onClose: () => void (closed += 1) })));
   quit = () => flushSync(() => root.unmount());
   desk.edit(doc('mine').blocks, 16, true);
   await new Promise((done) => setTimeout(done, 5));
@@ -313,10 +313,14 @@ beforeEach(() => {
   store.set(myIdAtom, 'id-ann');
 });
 afterEach(async () => {
-  asks.forEach((ask) => void ask.answer({}, 500));
-  await settle();
+  const answerAll = async () => {
+    asks.splice(0).forEach((ask) => void ask.answer({}, 500));
+    await settle();
+  };
+  await answerAll();
   quit();
   await settle();
+  while (asks.length) await answerAll();
 });
 after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref());
 
@@ -885,8 +889,176 @@ test('a discard drops the wish of the failed press: retry then only discards', a
   await until(() => desk.unsaved && !desk.sending, 'the save of the discard failed');
   refuse = false;
   asks = [];
+  same = 'old';
   await press('about-retry-save');
+  await (await next('draft')).answer({ ...doc('mine'), changed: true, version: lastSave });
+  await (await next('page')).answer(doc('old'));
+  await until(() => !desk.unsaved && !desk.sending, 'the discard saved');
   await settle();
-  assert.equal(publishes().length, 0);
+  assert.deepEqual([publishes().length, closed, at('about-done')!.textContent], [0, 0, 'done']);
   assert.doesNotMatch(spoken(), /not published/);
+});
+
+test('the words of a failed publish go once the draft is what is published', async () => {
+  barred(false, false);
+  await retyped('pressed');
+  await press('about-done');
+  await publishes()[0]!.answer({ error: 'too many requests' }, 429);
+  await retyped('later');
+  assert.equal(spoken(), 'not published: too many requests');
+  same = 'old';
+  await retyped('old');
+  assert.deepEqual([spoken(), at('about-done')!.textContent], ['', 'done']);
+});
+
+test('saving… never takes the place of the words of a failed publish, also in a retry', async () => {
+  await refused(false);
+  const why = spoken();
+  refuse = true;
+  await retyped('later');
+  refuse = false;
+  const free = holdLine();
+  await press('about-retry-save');
+  const seen = [desk.unsaved, desk.sending, readable(), spoken()];
+  await free();
+  assert.deepEqual(seen, [true, true, true, why]);
+});
+
+test('a retry after a press on done that could not save only saves', async () => {
+  barred(false, false);
+  same = 'pressed';
+  await retyped('pressed');
+  assert.equal(at('about-done')!.textContent, 'done');
+  let land: (part: { file: number; video: boolean }) => void = nothing;
+  void desk.carry('b', () => new Promise((done) => (land = done as typeof land)));
+  await press('about-done');
+  refuse = true;
+  land({ file: 7, video: false });
+  await until(() => desk.unsaved && !desk.finishing, 'the save of the picture failed');
+  await settle();
+  refuse = false;
+  await press('about-retry-save');
+  await until(() => !desk.unsaved && !desk.sending, 'the retry saved');
+  await new Promise((done) => setTimeout(done, 50));
+  assert.deepEqual([publishes().length, closed, at('about-done')!.textContent, spoken()], [0, 0, 'publish', 'draft']);
+});
+
+test('a press on publish whose save lands just as the press ends says not published', async () => {
+  barred(false, false);
+  await retyped('pressed');
+  desk.flush = async () => false;
+  await press('about-done');
+  assert.deepEqual([spoken(), at('about-done')!.textContent, publishes().length], ['not published', 'publish', 0]);
+});
+
+test('a press on publish that ends while a save is still on its way is remembered by retry', async () => {
+  barred(false, false);
+  await retyped('pressed');
+  const { flush } = desk;
+  desk.flush = async () => false;
+  const free = holdLine();
+  desk.edit(doc('later').blocks, 16, true);
+  await until(() => desk.sending, 'the save on its way');
+  desk.unsaved = false;
+  await press('about-done');
+  desk.flush = flush;
+  refuse = true;
+  await free();
+  await until(() => desk.unsaved && !desk.sending, 'that save failed');
+  await settle();
+  refuse = false;
+  await press('about-retry-save');
+  await until(() => publishes().length === 1, 'the retry publishes');
+  assert.equal(publishes()[0]!.sent, 'later');
+});
+
+test('a second press on retry in the same moment saves nothing more', async () => {
+  await failedPress();
+  refuse = false;
+  const free = holdLine();
+  const before = saves.length;
+  let flushes = 0;
+  const { flush } = desk;
+  desk.flush = (...asked) => {
+    flushes += 1;
+    return flush.apply(desk, asked);
+  };
+  const button = at('about-retry-save')!;
+  const { onClick } = button.props;
+  const click = { detail: 1, target: button, currentTarget: button, timeStamp: 0 };
+  onClick!(click);
+  onClick!(click);
+  await settle();
+  const seen = [flushes, saves.length - before];
+  await free();
+  assert.deepEqual(seen, [1, 1]);
+  await until(() => publishes().length === 1, 'the publish sent');
+});
+
+test('ok on the sheet of a failed publish takes its words away for good', async () => {
+  await refused(true);
+  await press('about-status-notice-ok');
+  assert.equal(at('about-status-notice'), null);
+  await retyped('later');
+  assert.deepEqual([at('about-status-notice'), spoken()], [null, 'draft']);
+});
+
+const asksNoMore = async (what: string) => {
+  asks = asks.filter((ask) => ask.what !== 'draft');
+  await new Promise((done) => setTimeout(done, 1500));
+  assert.deepEqual(asks.filter((ask) => ask.what === 'draft'), [], what);
+};
+
+const unheard = async () => {
+  await press('about-done');
+  await (await next('publish')).lose();
+  await (await next('draft')).lose();
+  assert.equal(spoken(), LOST);
+  return next('draft');
+};
+
+test('the next press on publish ends the questions about the one before', async () => {
+  barred(false, false);
+  await retyped('pressed');
+  const look = await unheard();
+  await press('about-done');
+  await look.lose();
+  await asksNoMore('after the next press');
+});
+
+test('a discard ends the questions about a publish without an answer', async () => {
+  await typed();
+  const look = await unheard();
+  await press('about-discard');
+  await press(`${DIALOG}-yes`);
+  await (await next('draft')).answer({ ...doc('mine'), changed: true, version: lastSave });
+  await (await next('page')).answer(doc('old'));
+  assert.equal(words(), 'old');
+  await look.lose();
+  await asksNoMore('after a discard');
+});
+
+test('leaving the editor ends the questions about a publish without an answer', async () => {
+  barred(false, false);
+  await retyped('pressed');
+  const look = await unheard();
+  desk.edit(doc('last words').blocks, 16, false);
+  quit();
+  quit = nothing;
+  await look.lose();
+  asks = [];
+  await until(() => saves.at(-1) === 'last words', 'the last words saved');
+  await settle();
+  assert.deepEqual(asks, []);
+  await asksNoMore('after leaving');
+});
+
+test('a later save asks at once about a publish without an answer', async () => {
+  barred(false, false);
+  await retyped('pressed');
+  await (await unheard()).lose();
+  for (let i = 0; i < 2; i += 1) await (await next('draft')).lose();
+  assert.deepEqual(asks, []);
+  await retyped('later');
+  assert.deepEqual(asks.map((ask) => ask.what), ['draft']);
 });

@@ -1834,6 +1834,36 @@ for (const stuck of ['lands', 'is cut', 'fails'] as const)
     assert.equal(calls.filter((c) => c.url.endsWith('/publish')).length, 1);
   });
 
+for (const stuck of ['lands', 'fails'] as const)
+  test(`a press after a failed save waits for the one sent as the page was hidden and is saved all the same, that one ${stuck}`, async () => {
+    const tab = await openTab();
+    const e = await tab.edit();
+    const line: (() => void)[] = [];
+    held = line;
+    e.set(true, 'a', 'b');
+    await wait(5);
+    e.set(false, 'a', 'b', 'c');
+    save = stuck === 'fails' ? 'fail' : 'ok';
+    await tab.hide();
+    save = 'fail';
+    assert.equal(line.length, 2);
+    held = null;
+    line[0]!();
+    await settle();
+    save = 'ok';
+    assert.deepEqual([e.desk.unsaved, e.desk.sending], [true, false]);
+    neverSpins(e.desk);
+    e.desk.finish(true);
+    e.set(false, 'a', 'b', 'c', 'typed');
+    const saved = e.desk.flush(true);
+    await wait(5);
+    await settle();
+    line[1]!();
+    assert.equal(await saved, true);
+    await e.desk.goLive(apiPublish);
+    assert.deepEqual(idsOf(live), ['a', 'b', 'c']);
+  });
+
 test('on a simulated clock a press during a slow publish of an editor left before waits for it and then publishes its page', async (t) => {
   const tab = await openTab();
   const first = await tab.edit();
