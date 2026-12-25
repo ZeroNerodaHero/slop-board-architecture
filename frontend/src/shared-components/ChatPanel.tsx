@@ -690,6 +690,7 @@ const ChatLog = memo(function ChatLog({
   const kept = useRef<Place | null>(null);
   const lastTop = useRef(0);
   const snapFrame = useRef(0);
+  const glideFrame = useRef(0);
   const touch = useTouchChat();
 
   const firstId = lines[0]?.id;
@@ -728,6 +729,21 @@ const ChatLog = memo(function ChatLog({
       else if (el && el.scrollHeight - el.scrollTop - el.clientHeight > 1) el.scrollTop = el.scrollHeight;
     };
     snapFrame.current = requestAnimationFrame(() => pass(4));
+  }, [toBottom]);
+
+  const endGlide = useCallback(() => {
+    cancelAnimationFrame(glideFrame.current);
+    let calm = 0;
+    let was = 0;
+    const look = () => {
+      const el = scroller.current;
+      if (!el || !following.current || gliding.current || (el.scrollTop < was && userScrolling(el))) return;
+      calm = el.scrollTop === was && !userScrolling(el) ? calm + 1 : 0;
+      was = el.scrollTop;
+      if (calm < CALM_FRAMES) glideFrame.current = requestAnimationFrame(look);
+      else if (el.scrollHeight - was - el.clientHeight > 1) toBottom();
+    };
+    glideFrame.current = requestAnimationFrame(look);
   }, [toBottom]);
 
   const settle = useCallback(() => {
@@ -856,6 +872,7 @@ const ChatLog = memo(function ChatLog({
       const rows = el.querySelector(ROWS);
       if (rows) resizer.current.observe(rows);
       const grab = () => {
+        cancelAnimationFrame(glideFrame.current);
         if (!gliding.current) return;
         stopGlide();
         following.current = false;
@@ -927,11 +944,12 @@ const ChatLog = memo(function ChatLog({
   );
 
   const reachEnd = useCallback(() => {
+    if (gliding.current) endGlide();
     stopGlide();
     if (!following.current) room.keepSpot(null);
     following.current = true;
     room.setFollowing(true);
-  }, [room, stopGlide]);
+  }, [room, stopGlide, endGlide]);
 
   const land = useCallback(
     (id: string) => {
@@ -1154,6 +1172,7 @@ const ChatLog = memo(function ChatLog({
       stopGlide();
       stopLanding();
       cancelAnimationFrame(snapFrame.current);
+      cancelAnimationFrame(glideFrame.current);
       if (aimTimer.current) clearTimeout(aimTimer.current);
     },
     [stopGlide, stopLanding]

@@ -2015,7 +2015,7 @@ export class ChatRoom {
   }
 
   private planKeep() {
-    if (this.scrollPlan === null || typeof this.scrollPlan === 'string') this.scrollPlan = 'keep';
+    if (this.scrollPlan === null || (typeof this.scrollPlan === 'string' && !this.following)) this.scrollPlan = 'keep';
   }
 
   fillShort() {
