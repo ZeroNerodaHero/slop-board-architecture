@@ -58,6 +58,7 @@
     { "script": "question-escape", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "rt-roll", "on": "build", "engines": ["chromium"], "seconds": 25 },
     { "script": "scrollbar-flip", "on": "build", "engines": ["both"], "mac": ["both"], "seconds": 65 },
+    { "script": "sheet-keeps-page", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40 },
     { "script": "sheets-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 80 },
     { "script": "silent-sound", "on": "build", "engines": ["chromium", "webkit"], "seconds": 10 },
     { "script": "switching-lists", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },

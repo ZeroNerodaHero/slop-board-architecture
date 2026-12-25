@@ -163,6 +163,12 @@ screen (`PageGap` in `router.tsx`). A plain press on a link to that same address
 middle button, another address or hash, and every press once the page failed to load offline. A `<Link state>`
 names its state's keys in `data-brings`, so a press that brings something else still counts.
 
+A sheet has an entry of its own with the same key as its page, so closing one is a `POP` that goes nowhere.
+`PageGap` holds the old page by how the current entry was reached (`arrival`), not by the last history action, so
+such a `POP` keeps it on screen. React draws a `popstate` at once instead of waiting for the page, so the outer
+`Suspense` in `Pages` has to hold too, or the whole shell goes blank. A real step back or forward to a page whose
+code is not there yet still leaves the old page at once.
+
 A plain press on a link to the page still on screen gives up every page on its way: it steps back to the shown
 entry (`stepsBackTo`, `stepTo`), so its key, scroll place and back trail stay. `stepTo` shares the `closing` flag
 with the sheets, so a sheet that closes with the press, or a second press, never adds a step. When the shown

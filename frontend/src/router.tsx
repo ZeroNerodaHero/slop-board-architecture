@@ -208,14 +208,14 @@ function HeldPage() {
 const never = new Promise<never>(() => {});
 
 function PageGap() {
-  if (pageShown() && router.state.historyAction !== 'POP') use(never);
+  if (pageShown() && arrival.historyAction !== 'POP') use(never);
   return null;
 }
 
 function Pages() {
   return (
     <>
-      <Suspense fallback={null}>
+      <Suspense fallback={<PageGap />}>
         <Outlet />
       </Suspense>
       <HeldPage />
@@ -366,3 +366,7 @@ trackSheetPages(router);
 trackBackTrails(router);
 trackScroll(router);
 trackHeldPages(router);
+let arrival = router.state;
+router.subscribe((state) => {
+  if (state.location.key !== arrival.location.key) arrival = state;
+});
