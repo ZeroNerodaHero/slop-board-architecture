@@ -1,22 +1,43 @@
-import { type ReactNode, useMemo } from 'react'
+import { memo, type ReactNode, useMemo } from 'react'
 
 import { siteMarkdownToHtml } from '@/infra/markdown'
 import { HtmlView } from '@/shared-components/about/HtmlView'
+import { cn } from '@/utils/cn'
 
-export function NewsBody({ body, className }: { body: string; className?: string }) {
-  const html = useMemo(() => siteMarkdownToHtml(body), [body])
-  if (!html) return null
-  return <HtmlView site html={html} from="posted in site news." className={className} />
+const PART = cn(
+  'gap-0 text-[0.9375rem] leading-6',
+  '[&_h2]:text-[0.9375rem] [&_h2]:font-semibold [&_h2]:leading-6 [&_h3]:font-code [&_h3]:text-xs [&_h3]:font-medium [&_h3]:leading-6 [&_h3]:text-textTertiary',
+  '[&_ul]:list-none [&_ul]:pl-0 [&_ol]:list-none [&_ol]:pl-0 [&_ol]:[counter-reset:n]',
+  '[&_li]:relative [&_li]:pl-6 [&_li]:before:absolute [&_li]:before:left-0 [&_li]:before:font-code [&_li]:before:text-xs [&_li]:before:leading-6 [&_li]:before:text-textTertiary',
+  "[&_ul>li]:before:content-['-'] [&_ol>li]:[counter-increment:n] [&_ol>li]:before:content-[counter(n)_'.']",
+  '[&_strong]:font-semibold [&_a]:rounded-card [&_a:hover]:text-primaryBlueHover'
+)
+
+export function newsParts(body: string): string[] {
+  return body
+    .replace(/\r\n?/g, '\n')
+    .replace(/^([^\S\n]*)##(?= +\S)/gm, '$1###')
+    .split(/\n(?:[^\S\n]*\n)+/)
+    .filter((part) => part.trim())
 }
+
+export const NewsBody = memo(function NewsBody({ id, body }: { id?: string; body: string }) {
+  const parts = useMemo(() => newsParts(body).map(siteMarkdownToHtml), [body])
+  return (
+    <div id={id} className="flex flex-col gap-3">
+      {parts.map((html, i) => (
+        <HtmlView key={i} site html={html} from="posted in site news." className={PART} />
+      ))}
+    </div>
+  )
+})
 
 export function NewsCard({ heading, age, body }: { heading: ReactNode; age: ReactNode; body: string }) {
   return (
-    <article className="relative flex flex-col gap-1 px-3 py-3 text-left">
-      <div className="flex items-baseline gap-3">
-        <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-textPrimary">{heading}</h2>
-        <span className="relative shrink-0 text-xs text-textTertiary">{age}</span>
-      </div>
-      <NewsBody body={body} className="[&_a]:relative" />
+    <article className="relative px-4 pb-4 pt-3 text-left">
+      <div className="font-code text-xs leading-5 text-textTertiary">{age}</div>
+      <h2 className="truncate text-[1.0625rem] font-semibold leading-[44px] text-textPrimary">{heading}</h2>
+      <NewsBody body={body} />
     </article>
   )
 }

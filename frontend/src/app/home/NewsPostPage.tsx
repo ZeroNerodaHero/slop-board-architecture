@@ -5,7 +5,8 @@ import { Link, useParams } from 'react-router-dom'
 import { useNow } from '@/app/board/clock'
 import { newsDayYear } from '@/app/home/news-log'
 import { findNews, newsPath } from '@/app/home/news-slug'
-import { LOG, NEWS_BUTTON, NEWS_PAGE, NewsAgo, NewsBones, NewsEntry, NewsLogBody, NewsRail, NewsToday, NOTE_STRONG, STEP_BUTTON } from '@/app/home/NewsLog'
+import { NewsBody } from '@/app/home/news-text'
+import { LOG, NEWS_BUTTON, NEWS_PAGE, NewsAgo, NewsBones, NewsEntry, NewsRail, NewsToday, NOTE_STRONG, STEP_BUTTON } from '@/app/home/NewsLog'
 import { getNewsPost, getSiteNews, type GetSiteNewsResponse, type SiteNewsPost } from '@/contracts/get-site-news'
 import { ApiError } from '@/infra/api'
 import { NoAnswer } from '@/infra/ask-beside'
@@ -86,7 +87,7 @@ export function NewsPostPage() {
                 <h2 id="news-post-title" className="mb-2 break-words text-2xl font-semibold leading-7 text-textPrimary max-md:mb-2.5 max-md:mt-2 max-md:text-[1.375rem] max-md:leading-7">
                   {post.title}
                 </h2>
-                <NewsLogBody id="news-post-body" body={post.body} />
+                <NewsBody id="news-post-body" body={post.body} />
                 <div className="mt-6 flex gap-2 max-md:mt-5">
                   <Link id="news-post-all" to="/news" className={buttonClassName('secondary', `mr-auto ${NEWS_BUTTON}`, 'sm')}>
                     all news
@@ -110,7 +111,7 @@ export function NewsPostPage() {
           </Skeleton>
         ) : missing ? (
           <div id="news-post-missing">
-            <NewsToday>
+            <NewsToday now={now}>
               <p className={NOTE_STRONG}>no such news</p>
               <Link to="/news" className={buttonClassName('secondary', `mt-2 ${NEWS_BUTTON}`, 'sm')}>
                 all news
@@ -119,7 +120,7 @@ export function NewsPostPage() {
           </div>
         ) : (
           <div id="news-post-failed">
-            <NewsToday node="bad" ago="just now">
+            <NewsToday now={now} node="bad" ago="just now">
               <p className={NOTE_STRONG}>news did not load</p>
               <Button id="news-post-retry" size="sm" className={`mt-2 ${NEWS_BUTTON}`} disabled={query.isFetching && !failure} onClick={() => void retry()}>
                 try again

@@ -5,7 +5,7 @@ import { setStage } from './fake-page.ts'
 
 await setStage(
   [
-    [/\/news-text\.tsx$/, 'export const NewsBody = ({ body }) => body'],
+    [/\/HtmlView\.tsx$/, 'export const HtmlView = ({ html }) => html'],
     [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ children }) => children'],
     [/\/Tooltip\.tsx$/, 'export const Tooltip = ({ children }) => children'],
     [/\/(ExternalLink|lead-thumb|news-words)\.tsx$/, 'const none = () => null; export { none as ExternalLink, none as LeadThumb, none as NewsWords }'],
@@ -14,7 +14,8 @@ await setStage(
   '/news'
 )
 
-const { byMonth, newsAgo, newsDay, newsDayYear, newsMoment, newsParts } = await import('../src/app/home/news-log.ts')
+const { byMonth, newsAgo, newsDay, newsDayYear, newsMoment } = await import('../src/app/home/news-log.ts')
+const { newsParts } = await import('../src/app/home/news-text.tsx')
 const { siteMarkdownToHtml } = await import('../src/infra/markdown.ts')
 const { createElement } = await import('react')
 const { renderToStaticMarkup } = await import('react-dom/server')

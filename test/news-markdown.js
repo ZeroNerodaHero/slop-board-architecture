@@ -52,7 +52,7 @@ async function open(browser, width, path) {
   return page;
 }
 const drawn = (root) => ({
-  tags: ['h2', 'strong', 'em', 'code', 'br', 'ul li', 'ol li', 'blockquote'].filter((tag) => !root.querySelector(`.about-md ${tag}`)),
+  tags: ['h3', 'strong', 'em', 'code', 'br', 'ul li', 'ol li', 'blockquote'].filter((tag) => !root.querySelector(`.about-md ${tag}`)),
   links: [...root.querySelectorAll('.about-md a')].map((a) => a.getAttribute('href')),
   images: root.querySelectorAll('img').length,
   text: root.innerText

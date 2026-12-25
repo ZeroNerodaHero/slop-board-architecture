@@ -33,7 +33,7 @@ export function NewsPage() {
         )}
         {slot === 'failed' && (
           <div id="news-failed">
-            <NewsToday node="bad" ago="just now">
+            <NewsToday now={now} node="bad" ago="just now">
               <p className={NOTE_STRONG}>news did not load</p>
               <Button id="news-retry" size="sm" className={`mt-2 ${NEWS_BUTTON}`} disabled={retrying} onClick={retry}>
                 try again
@@ -43,7 +43,7 @@ export function NewsPage() {
         )}
         {slot === 'empty' && (
           <div id="news-empty">
-            <NewsToday>
+            <NewsToday now={now}>
               <img src="/icon-512.png" alt="" width={64} height={64} className="my-1 block size-16 [image-rendering:pixelated]" />
               <p className={NOTE}>no news yet</p>
             </NewsToday>

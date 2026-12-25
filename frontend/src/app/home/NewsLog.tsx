@@ -1,7 +1,7 @@
-import { memo, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { byMonth, newsAgo, newsDay, newsMoment, newsParts } from '@/app/home/news-log'
+import { byMonth, newsAgo, newsDay, newsMoment } from '@/app/home/news-log'
 import { newsPath } from '@/app/home/news-slug'
 import { NewsBody } from '@/app/home/news-text'
 import type { SiteNewsPost } from '@/contracts/get-site-news'
@@ -30,26 +30,6 @@ export const NOTE = 'text-[0.9375rem] leading-7 text-textSecondary'
 export const NOTE_STRONG = 'text-base font-semibold leading-7 text-textPrimary'
 export const NEWS_BUTTON = 'h-8 text-[0.8125rem] font-medium max-md:h-11 max-md:px-4 max-md:text-sm'
 export const STEP_BUTTON = cn(NEWS_BUTTON, 'border-secondaryStroke bg-transparent text-textSecondary hover:text-textPrimary disabled:opacity-[0.35]')
-
-const PART = cn(
-  'gap-0 text-[0.9375rem] leading-6',
-  '[&_h2]:text-[0.9375rem] [&_h2]:font-semibold [&_h2]:leading-6 [&_h3]:font-code [&_h3]:text-xs [&_h3]:font-medium [&_h3]:leading-6 [&_h3]:text-textTertiary',
-  '[&_ul]:list-none [&_ul]:pl-0 [&_ol]:list-none [&_ol]:pl-0 [&_ol]:[counter-reset:n]',
-  '[&_li]:relative [&_li]:pl-6 [&_li]:before:absolute [&_li]:before:left-0 [&_li]:before:font-code [&_li]:before:text-xs [&_li]:before:leading-6 [&_li]:before:text-textTertiary',
-  "[&_ul>li]:before:content-['-'] [&_ol>li]:[counter-increment:n] [&_ol>li]:before:content-[counter(n)_'.']",
-  '[&_strong]:font-semibold [&_a]:rounded-card hover:[&_a]:text-primaryBlueHover'
-)
-
-export const NewsLogBody = memo(function NewsLogBody({ id, body }: { id?: string; body: string }) {
-  const parts = useMemo(() => newsParts(body), [body])
-  return (
-    <div id={id} className="flex flex-col gap-3">
-      {parts.map((part, i) => (
-        <NewsBody key={i} body={part} className={PART} />
-      ))}
-    </div>
-  )
-})
 
 export function NewsAgo({ at, now }: { at: number; now: number }) {
   return (
@@ -88,7 +68,7 @@ export function NewsRow({ post, first, now }: { post: SiteNewsPost; first: boole
           {post.title}
         </Link>
       </h2>
-      <NewsLogBody body={post.body} />
+      <NewsBody body={post.body} />
     </NewsEntry>
   )
 }
@@ -116,10 +96,10 @@ export function NewsBones({ as, title, last, post = false }: { as?: 'li' | 'div'
   )
 }
 
-export function NewsToday({ node, ago, children }: { node?: keyof typeof NODES; ago?: string; children: ReactNode }) {
+export function NewsToday({ now, node, ago, children }: { now: number; node?: keyof typeof NODES; ago?: string; children: ReactNode }) {
   return (
     <div className={LOG}>
-      <NewsEntry as="div" node={node} date={newsDay(Date.now())} ago={ago}>
+      <NewsEntry as="div" node={node} date={newsDay(now)} ago={ago}>
         {children}
       </NewsEntry>
     </div>

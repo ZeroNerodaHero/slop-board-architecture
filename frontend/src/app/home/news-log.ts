@@ -37,14 +37,6 @@ export function newsAgo(at: number, now: number): string {
   return days === 1 ? 'yesterday' : `${days} days ago`
 }
 
-export function newsParts(body: string): string[] {
-  return body
-    .replace(/\r\n?/g, '\n')
-    .replace(/^([^\S\n]*)##(?= +\S)/gm, '$1###')
-    .split(/\n(?:[^\S\n]*\n)+/)
-    .filter((part) => part.trim())
-}
-
 export function byMonth<T extends { publishedAt: number }>(posts: T[]): { month: string; posts: T[] }[] {
   const groups: { month: string; posts: T[] }[] = []
   for (const post of posts) {
