@@ -238,7 +238,7 @@
       "date": "2026-12-17",
       "pr": 914,
       "how": [
-        "Eight rows show at once, and you scroll inside the list for older ones.",
+        "Eight rows show at once, and you scroll inside the list for older ones, with no scroll bar.",
         "Each row has the board, subject, text, a tiny picture and the age.",
         "Press a row to go to that post in its thread.",
         "Posts with words you hide are left out."

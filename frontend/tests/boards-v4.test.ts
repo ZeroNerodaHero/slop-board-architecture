@@ -381,7 +381,8 @@ test('home news and new posts are dense table rows with slots kept from first pa
 test('new posts is 8 rows tall and scrolls to every older post it holds', () => {
   assert.match(feed, /const NEW_BOX = 'relative h-\[13\.25rem\] [^']*\boverflow-y-auto\b[^']*'/)
   assert.match(feed, /const HEAD = 'grid h-5 /)
-  assert.match(feed, /id="home-feed"\s+className=\{NEW_BOX\}/)
+  assert.match(feed, /id="home-feed"\s+className=\{cn\(NEW_BOX, HIDE_BARS\)\}/)
+  for (const src of [feed, read('app/home/PhoneHome.tsx')]) assert.match(src, /import \{ HIDE_BARS \} from '@\/utils\/hide-bars'/)
   assert.match(feed, /\{shown\.map\(\(post\) =>/)
   assert.doesNotMatch(feed, /\.slice\(0, (NEW_)?ROWS\)|PHONE_NEW_ROWS/)
   assert.match(feed, /if \(el && added > 0 && el\.scrollTop > 0\) el\.scrollTop \+= added \*/)
@@ -391,7 +392,7 @@ test('new posts is 8 rows tall and scrolls to every older post it holds', () => 
 test('site news and new posts share one row size and sit at the bottom of a computer screen', () => {
   assert.doesNotMatch(feed, /NEWS_ROWS = 12|min-h-\[24\.5rem\]/)
   assert.match(feed, /onScrollEnd=/)
-  assert.match(feed, /Math\.round\(el\.scrollTop \/ row\) \* row/)
+  assert.match(feed, /Math\.round\(from \/ row\) \* row/)
   assert.match(home, /<PageFrame wide shell fit fitMin="md:min-h-\[40rem\]">/)
   assert.match(home, /<div className="flex min-h-0 flex-col gap-6 md:h-full">\s*<Bulletin \/>\s*<SiteNews \/>/)
 })
