@@ -935,7 +935,7 @@ const doneRetry = async ({ api, open }) => {
 };
 
 const SHARP = 4;
-const lastDots = async (page) => {
+const endDots = async (page) => {
   const box = await page.locator('#about-draft').boundingBox();
   const shot = await page.screenshot({ clip: { x: box.x - 1, y: box.y, width: box.width + 3, height: box.height } });
   return page.evaluate(
@@ -960,11 +960,13 @@ const lastDots = async (page) => {
         else marks.push((mark = { from: x, to: x, top: inked[0], low: inked.at(-1) }));
       }
       const other = marks.findLastIndex((m) => m.to - m.from >= 2.6 * scale || m.low - m.top >= 2.6 * scale);
-      return marks.length - 1 - other;
+      return marks.slice(other + 1).map((m) => m.to - m.from + 1);
     },
     [shot.toString('base64'), SHARP]
   );
 };
+
+const lastDots = async (page) => (await endDots(page)).length;
 
 const NARROWEST = ENGINE === 'webkit' && process.platform === 'linux' ? 774 : 768;
 const longReason = async ({ api, open }) => {
@@ -1000,6 +1002,49 @@ const longReason = async ({ api, open }) => {
       await tip.waitFor({ state: 'detached' });
     }
   }
+};
+
+const dotsAtEveryWidth = async ({ api, open }) => {
+  const page = await open();
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  const other = await page.context().newPage();
+  await other.goto(`${BASE}/robots.txt`);
+  api.refuses = true;
+  const wrong = [];
+  let alone = 0;
+  for (const why of ['down', 'too many requests. try again in 60s']) {
+    api.why = why;
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('#about-done').click();
+    await until(async () => (await page.locator('#about-draft').textContent()) === `not published: ${why}`, 'the failure is said');
+    for (const shape of ['block', 'bubble']) {
+      await other.evaluate((round) => {
+        localStorage.setItem('settings.shape', JSON.stringify(round));
+        localStorage.setItem('settings.textSize', '125');
+      }, shape);
+      await until(() => page.evaluate(() => Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize)) === 20), 'text at 125');
+      for (let width = 990; width >= 955; width -= 1) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.mouse.move(width / 2, 780);
+        await wait(60);
+        const cut = await page.locator('#about-draft').evaluate((el) => {
+          const [words, reason] = [...el.children].map((part) => part.getBoundingClientRect());
+          if (reason.top >= el.getBoundingClientRect().bottom - 1) return words.right <= el.getBoundingClientRect().right ? 'alone' : 'words cut';
+          return el.scrollWidth > el.clientWidth || el.lastElementChild.scrollWidth > el.lastElementChild.clientWidth;
+        });
+        const dots = await endDots(page);
+        if (cut === 'alone') alone += 1;
+        const right = cut === true ? dots.length === 3 && dots[2] >= dots[0] - 1 : cut !== 'words cut' && dots.length === 0;
+        if (!right) wrong.push([why.length, shape, width, cut, dots].join(' '));
+      }
+    }
+  }
+  same(wrong, [], 'widths where the dots are not whole');
+  same(alone > 0, true, 'widths with no room for a reason were seen');
+  await other.close();
 };
 
 const failsInPreview = async ({ api, open, phone }) => {
@@ -1123,6 +1168,7 @@ const CASES = {
   'a retry after a plain failed save does not publish': plainRetry,
   'a retry after a failed press on done does not publish': doneRetry,
   ...Object.fromEntries(Object.entries(DROPS).map(([name, run]) => [`${name} drops the wish of a failed press on publish`, failedPress(run)])),
+  'a reason ends in whole dots or stays away at every width near 960': Object.assign(dotsAtEveryWidth, { scale: SHARP, views: ['computer'] }),
   'a long reason ends in whole dots and its tooltip stays in the window': Object.assign(longReason, { scale: SHARP, views: ['computer'] }),
   'a publish pressed in the preview that fails says so there, and retry publishes': failsInPreview,
   'after a sleep the words saved last in another tab stay': asleep(false),
