@@ -5,6 +5,8 @@ HOST="${SLOP_BACKUP_HOST:-thinkpad}"
 DIR="${SLOP_BACKUP_DIR:-/srv/backups}"
 LIMIT="${SLOP_BACKUP_LIMIT:-1h}"
 KEEP_DAYS="${SLOP_BACKUP_KEEP_DAYS:-14}"
+FRESH_AFTER=$((6 * 86400 + 43200))
+trouble=
 STATUS_DIR="${SLOP_BACKUP_STATUS_DIR:-}"
 if [ -z "$STATUS_DIR" ] && [ "${DIR%/}" = /srv/backups ]; then STATUS_DIR=/srv/backup-status; fi
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST")
@@ -87,7 +89,7 @@ use strict;
 use warnings;
 no warnings 'portable';
 $SIG{PIPE} = 'IGNORE';
-my ($to, $before) = @ARGV;
+my ($to, $before, $share) = @ARGV;
 my $size = 1 << 20;
 my $zeros = "\0" x 1024;
 my ($n, $linked, $end, $held) = (0, 0, '', '');
@@ -125,13 +127,18 @@ sub keep {
   my $key = unpack('H16', substr $bytes, -8) . '-' . length $bytes;
   my $name = sprintf '%s/%08d-%s.gz', $to, ++$n, $key;
   my $was = $old{$key};
-  if (defined $was && link $was, $name) {
-    if (slurp($name) eq $bytes) {
+  if (defined $was) {
+    my $shared = $share eq 'yes' && link $was, $name;
+    my $same = slurp($shared ? $name : $was) eq $bytes;
+    if ($shared && $same) {
       $linked++;
       unlink $new or stop("removing a spare piece failed: $!");
       return;
     }
-    print STDERR "backup-pull: $was is damaged, this backup has its own copy\n";
+    if (!$same && -e $was) {
+      print STDERR "backup-pull: $was is damaged, this backup has its own copy\n";
+      open my $f, '>', "$to/damaged" or stop("noting a damaged piece failed: $!");
+    }
   }
   rename $new, $name or stop("naming a piece of the files failed: $!");
 }
@@ -167,11 +174,37 @@ print STDERR "backup-pull: the files are $n pieces, $linked of them shared with 
 PERL
 )"
 
+room_for_fresh() {
+  local size all free
+  [ -d "$1" ] || return 0
+  size="$(du -sk "$1" | cut -f1)"
+  read -r all free < <(df -Pk "$DIR" | awk 'END { print $2, $4 }')
+  [ $((free - size)) -ge $((all / 10)) ]
+}
+
 pull_files() {
-  local to="$part/unfinished-s3"
+  local to="$part/unfinished-s3" before now since share=yes
+  before="$(cd -P "$DIR/latest/s3" 2>/dev/null && pwd || true)"
+  now="$(date +%s)"
+  since="$([ -z "$before" ] || cat "$before/fresh" 2>/dev/null || true)"
+  [[ "$since" =~ ^[1-9][0-9]{9}$ ]] || since=0
+  if [ "$since" -gt "$now" ] || [ $((now - since)) -ge "$FRESH_AFTER" ]; then
+    if room_for_fresh "$before"; then
+      share=no
+      since="$now"
+    else
+      trouble=no-room
+      printf 'backup-pull: no room for the weekly fresh copy, so this backup still shares pieces with older ones\n' >&2
+    fi
+  fi
   mkdir "$to"
-  "${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | perl -e "$CUT" "$to" "$DIR/latest/s3" | cksum > "$to/cksum" || die "copying the s3 data failed"
+  "${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | perl -e "$CUT" "$to" "$before" "$share" | cksum > "$to/cksum" || die "copying the s3 data failed"
   (cd "$to" && find . -name '*.gz' | sort | xargs cat) | gzip -dc | cksum | cmp -s - "$to/cksum" || die "the s3 data is broken"
+  if [ -e "$to/damaged" ]; then
+    trouble=damaged
+    rm "$to/damaged"
+  fi
+  printf '%s\n' "$since" > "$to/fresh"
   mv "$to" "$part/s3"
 }
 
@@ -182,15 +215,27 @@ pull_files_in_one() {
   mv "$part/unfinished-s3.tar.gz" "$part/s3.tar.gz"
 }
 
+write_status() {
+  mkdir -p "$STATUS_DIR" &&
+    [ ! -d "$STATUS_DIR/$1" ] &&
+    printf '%s\n' "$2" > "$STATUS_DIR/.$1.new" &&
+    mv -f "$STATUS_DIR/.$1.new" "$STATUS_DIR/$1"
+}
+
+mark_trouble() (
+  trap '' PIPE
+  umask 022
+  [ -n "$trouble" ] && [ -n "$STATUS_DIR" ] || exit 0
+  write_status trouble "$(date -u +%Y-%m-%dT%H:%M:%SZ) $trouble" ||
+    printf 'backup-pull: the trouble (%s) could not be written to %s, so stats does not see it\n' "$trouble" "$STATUS_DIR" >&2
+)
+
 mark_whole() (
   trap '' PIPE
   umask 022
   if [ -z "$STATUS_DIR" ]; then
     printf 'backup-pull: not the usual folder and no SLOP_BACKUP_STATUS_DIR, so stats does not see this backup\n' >&2
-  elif ! { mkdir -p "$STATUS_DIR" &&
-    [ ! -d "$STATUS_DIR/last-ok" ] &&
-    date -u +%Y-%m-%dT%H:%M:%SZ > "$STATUS_DIR/.last-ok.new" &&
-    mv -f "$STATUS_DIR/.last-ok.new" "$STATUS_DIR/last-ok"; }; then
+  elif ! write_status last-ok "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; then
     printf 'backup-pull: this backup is whole, but its time could not be written to %s, so stats does not see it\n' "$STATUS_DIR" >&2
   fi
 )
@@ -230,6 +275,7 @@ trap '' TERM INT HUP
 trap - EXIT
 mv "$part" "$DIR/$stamp"
 ln -sfn "$DIR/$stamp" "$DIR/latest"
+mark_trouble || true
 pruned=yes
 find "$DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' -mtime +"$KEEP_DAYS" -exec rm -rf {} + || pruned=no
 trap : TERM INT HUP

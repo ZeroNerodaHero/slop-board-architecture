@@ -1938,8 +1938,11 @@ async fn follow_alerts_loop(app: App) {
 }
 
 async fn backup_check(app: &App, url: &str, now: DateTime<Utc>) {
-    let Some((key, text)) = crate::monitor_backup::alert(&app.cfg.backup_dir, &app.cfg.data_dir, now).await else { return };
-    if app.follow_alerts.add_until_posted(&app.cfg.data_dir, key, text, now) {
+    let mut due = false;
+    for (key, text) in crate::monitor_backup::alerts(&app.cfg.backup_dir, &app.cfg.data_dir, now).await {
+        due |= app.follow_alerts.add_until_posted(&app.cfg.data_dir, key, text, now);
+    }
+    if due {
         app.follow_alerts.deliver(&app.cfg.data_dir, url).await;
     }
 }
@@ -6271,6 +6274,16 @@ mod tests {
         mark(30);
         backup_check(&app, &hook, Utc::now()).await;
         assert_eq!(posts.lock().unwrap().len(), 2, "a later outage is told again");
+        let at = mark(1);
+        std::fs::write(status.join("trouble"), format!("{at} damaged\n")).unwrap();
+        let v = look().await;
+        assert_eq!((v["ok"].as_bool(), &v["backup"]), (Some(true), &json!({ "status": "damaged", "last_ok": at })), "stats itself stays healthy");
+        assert_eq!(crate::stats_follow::health_ok(&v, "b1", &[]), Ok(()), "and still updates");
+        backup_check(&app, &hook, Utc::now()).await;
+        app.follow_alerts = Arc::default();
+        backup_check(&app, &hook, Utc::now()).await;
+        assert_eq!(posts.lock().unwrap().len(), 3, "a damaged piece is told once");
+        assert!(posts.lock().unwrap()[2]["content"].as_str().unwrap().contains(" DAMAGED: "));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

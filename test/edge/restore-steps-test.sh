@@ -257,7 +257,7 @@ for night in "$two" "$three"; do
 done
 take_night "$three"
 mkdir "$D/broken"
-printf '#!/usr/bin/env bash\n%q "$@" || exit\ncase "$*:$(tail -n 1 "$C/did")" in *.gz:move|*.gz:unpack) exit 1 ;; esac\n' "$(command -v cat)" > "$D/broken/cat"
+printf '#!/usr/bin/env bash\n[ -z "${IN_FAKE_CAT:-}" ] || exec %q "$@"\nexport IN_FAKE_CAT=1\n%q "$@" || exit\ncase "$*:$(%q -n 1 "$C/did")" in *.gz:move|*.gz:unpack) exit 1 ;; esac\n' "$(command -v cat)" "$(command -v cat)" "$(command -v tail)" > "$D/broken/cat"
 chmod +x "$D/broken/cat"
 PATH="$D/broken:$PATH" restore pieces-unreadable
 is_eq "a read error on the way: it had started to unpack" "$(did)" "stop move unpack "
