@@ -8,7 +8,29 @@ const TWICE_LINKED = /^([^[]*\]\()\[([^\]\s]+)\]\(\2\)\)/;
 const LETTER = /[\p{N}\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/u;
 const MARKS: Record<string, string> = { '<strong>': '**', '<em>': '*', '<s>': '~~', '<u>': '__' };
 
+const ENCLOSED = /^(?:\(\)|\[\]|\{\}|<>|«»|»«|‹›|›‹|“”|„[“”]|‘’|‚[‘’]|「」|『』|（）|【】|([^\p{L}\p{M}\p{N}\s*_~])\1)$/u;
+const LONE_STAR = /\p{N}(?:[.,][-–])? ?[\p{Sc}%]?$|(?:^|\s)[:;=]-?$/u;
+const OPENING = '([{（【「『';
+const CLOSING = ')]}）】」』';
+
 type Mark = { open: string; inner: string; close: string };
+
+const unmatched = (words: Iterable<string>, up: string, down: string) => {
+  let left = 0;
+  for (const c of words) left = Math.max(0, left + (up.includes(c) ? 1 : down.includes(c) ? -1 : 0));
+  return left > 0;
+};
+const leftOpen = (words: string) => unmatched(words, OPENING, CLOSING);
+const leftClosed = (words: string) => unmatched([...words].reverse(), CLOSING, OPENING);
+
+function isNote(s: string, from: number, to: number, mark: string, inner: string): boolean {
+  const before = s.slice(s.lastIndexOf('\n', from - 1) + 1, from);
+  const after = s.slice(to).split('\n', 1)[0] ?? '';
+  const [first, last] = [inner.slice(0, inner.indexOf('\n')), inner.slice(inner.lastIndexOf('\n') + 1)];
+  const [open, close] = [(before.at(-1) ?? '') + inner[0], inner.at(-1) + (after[0] ?? '')];
+  if (ENCLOSED.test(open) || ENCLOSED.test(close) || (open.length > 1 && open === close) || (mark === '*' && LONE_STAR.test(last))) return true;
+  return (leftOpen(before) && leftClosed(first)) || (leftClosed(after) && leftOpen(last));
+}
 
 function markOf(s: string, from: number, to: number, html: string): Mark | null {
   const all = s.slice(from, to);
@@ -24,7 +46,7 @@ function markOf(s: string, from: number, to: number, html: string): Mark | null 
   if (beside.some((c) => c === mark[0] || LETTER.test(c))) return null;
   const inner = all.slice(mark.length, -mark.length);
   if (!/^.*[^\s*_~].*\n/.test(inner) || !/\n.*[^\s*_~].*$/.test(inner)) return null;
-  return { open: mark, inner, close: mark };
+  return isNote(s, from, to, mark, inner) ? null : { open: mark, inner, close: mark };
 }
 
 function mended(s: string, depth = 0): string {
