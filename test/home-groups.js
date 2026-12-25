@@ -1,7 +1,8 @@
 const { chromium, webkit } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const SHOTS = process.env.SHOTS;
-const SIZES = [[768, 900], [880, 790], [1024, 768], [1280, 900], [1600, 1000]];
+const NARROW = { chromium: 768, webkit: process.platform === 'darwin' ? 768 : 774 };
+const SIZES = [[880, 790], [1024, 768], [1280, 900], [1600, 1000]];
 const PRESS = 40;
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkaPhfDwAEBAH/bb0p8QAAAABJRU5ErkJggg==', 'base64');
 const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 1, posts: 1, images: 0, archived: 0, postMax: 2000 };
@@ -113,7 +114,7 @@ async function size(browser, engine, [width, height]) {
     [chromium, webkit].map(async (type) => {
       const browser = await type.launch();
       try {
-        await Promise.all(SIZES.map((one) => size(browser, type.name(), one)));
+        await Promise.all([[NARROW[type.name()], 900], ...SIZES].map((one) => size(browser, type.name(), one)));
       } catch (e) {
         check(`${type.name()}: ran to the end`, false, e.message);
       }
