@@ -23,7 +23,7 @@ async function until(check, what) {
 }
 
 function server() {
-  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, who: { id: ID, name: 'ann' } };
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, why: 'down', who: { id: ID, name: 'ann' } };
   api.now = () => Date.now() + api.shift;
   api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
@@ -60,7 +60,7 @@ function server() {
     }
     if (p === '/api/users/ann/about-blocks/publish') {
       api.published.push(req.postDataJSON().blocks[0].md);
-      if (api.refuses) return json({ error: 'down' }, 503);
+      if (api.refuses) return json({ error: api.why }, 503);
       if (api.who.id !== ID) return json({ error: 'the account changed', code: 'post_as_changed' }, 409);
       api.live = api.published.at(-1);
       api.save(api.live, req.postDataJSON().stamp);
@@ -86,8 +86,8 @@ function server() {
   return api;
 }
 
-async function browserOf(browser, { width, height, phone }) {
-  const context = await browser.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
+async function browserOf(browser, { width, height, phone }, scale = 1) {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
@@ -681,6 +681,72 @@ const doneRetry = async ({ api, open }) => {
   same([api.published, api.live], [[], 'start'], 'published and public');
 };
 
+const SHARP = 4;
+const lastDots = async (page) => {
+  const box = await page.locator('#about-draft').boundingBox();
+  const shot = await page.screenshot({ clip: { x: box.x - 1, y: box.y, width: box.width + 3, height: box.height } });
+  return page.evaluate(
+    async ([data, scale]) => {
+      const picture = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
+      const canvas = document.createElement('canvas');
+      canvas.width = picture.width;
+      canvas.height = picture.height;
+      const pen = canvas.getContext('2d');
+      pen.drawImage(picture, 0, 0);
+      const { data: px } = pen.getImageData(0, 0, canvas.width, canvas.height);
+      const marks = [];
+      let mark = null;
+      for (let x = 0; x < canvas.width; x += 1) {
+        const inked = [];
+        for (let y = 0; y < canvas.height; y += 1) {
+          const at = (y * canvas.width + x) * 4;
+          if ([0, 1, 2].reduce((sum, i) => sum + Math.abs(px[at + i] - px[i]), 0) > 90) inked.push(y);
+        }
+        if (!inked.length) mark = null;
+        else if (mark) Object.assign(mark, { to: x, top: Math.min(mark.top, inked[0]), low: Math.max(mark.low, inked.at(-1)) });
+        else marks.push((mark = { from: x, to: x, top: inked[0], low: inked.at(-1) }));
+      }
+      const other = marks.findLastIndex((m) => m.to - m.from >= 2.6 * scale || m.low - m.top >= 2.6 * scale);
+      return marks.length - 1 - other;
+    },
+    [shot.toString('base64'), SHARP]
+  );
+};
+
+const longReason = async ({ api, open }) => {
+  const page = await open();
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  api.refuses = true;
+  const long = 'the page could not be put up right now, '.repeat(8).slice(0, 300);
+  for (const why of ['down', 'too many requests. try again in 60s', long]) {
+    api.why = why;
+    const all = `not published: ${why}`;
+    await page.locator('#about-done').click();
+    await until(async () => (await page.locator('#about-draft').textContent()) === all, 'the failure is said');
+    for (const width of [768, 1280]) {
+      const what = `${why.length} letters at ${width}`;
+      await page.setViewportSize({ width, height: 800 });
+      await page.mouse.move(width / 2, 780);
+      await wait(200);
+      same(await lastDots(page), width === 1280 && why === 'down' ? 0 : 3, `dots at the end, ${what}`);
+      await page.locator('#about-draft').hover();
+      const tip = page.locator('[role="tooltip"]');
+      await tip.waitFor();
+      const seen = await tip.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const inside = r.left >= 0 && r.top >= 0 && r.right <= document.documentElement.clientWidth && r.bottom <= document.documentElement.clientHeight;
+        return [el.textContent, inside && el.scrollWidth <= el.clientWidth];
+      });
+      same(seen, [all, true], `the tooltip and if it is in the window, ${what}`);
+      await page.mouse.move(width / 2, 780);
+      await tip.waitFor({ state: 'detached' });
+    }
+  }
+};
+
 const asleep = (theirs) => async ({ api, context, open }) => {
   await context.addInitScript(() => {
     const day = Date.now.bind(Date);
@@ -742,6 +808,7 @@ const CASES = {
   'a retry after a plain failed save does not publish': plainRetry,
   'a retry after a failed press on done does not publish': doneRetry,
   ...Object.fromEntries(Object.entries(DROPS).map(([name, run]) => [`${name} drops the wish of a failed press on publish`, failedPress(run)])),
+  'a long reason ends in whole dots and its tooltip stays in the window': Object.assign(longReason, { scale: SHARP, views: ['computer'] }),
   'after a sleep the words saved last in another tab stay': asleep(false),
   'after a sleep a text another device saved past waits for a press': asleep(true),
   'the last words are saved before a log out': leaves(false),
@@ -766,12 +833,12 @@ const CASES = {
 (async () => {
   const browser = await playwright[ENGINE].launch();
   let failed = 0;
-  const jobs = Object.keys(VIEWS).flatMap((view) => Object.keys(CASES).map((name) => [`${view}: ${name}`, view, CASES[name]])).filter(([name]) => ONLY.test(name));
+  const jobs = Object.keys(VIEWS).flatMap((view) => Object.keys(CASES).filter((name) => CASES[name].views?.includes(view) ?? true).map((name) => [`${view}: ${name}`, view, CASES[name]])).filter(([name]) => ONLY.test(name));
   const count = jobs.length;
   const next = async () => {
     while (jobs.length) {
       const [name, view, run] = jobs.shift();
-      const at = await browserOf(browser, VIEWS[view]);
+      const at = await browserOf(browser, VIEWS[view], run.scale);
       try {
         await run(at);
         console.log(`ok   ${name}`);

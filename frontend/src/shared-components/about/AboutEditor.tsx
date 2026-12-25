@@ -1841,8 +1841,8 @@ export function AboutEditor({
           saving…
         </span>
       )}
-      <Tooltip content={saves ? null : long ? TOO_LONG_WHY : sayNow}>
-        <span id="about-draft" role="status" className={saves ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', long && sending && 'opacity-0', long || (unsaved && !unpublished) ? 'shrink-0' : cn('grow basis-[92.5px]', reason && (tight ? 'flex' : 'max-[775px]:flex')))} aria-label={long ? longLabel : undefined}>
+      <Tooltip content={saves ? null : long ? TOO_LONG_WHY : sayNow} className={unpublished ? 'max-w-xs whitespace-normal [overflow-wrap:anywhere]' : undefined}>
+        <span id="about-draft" role="status" className={saves ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', long && sending && 'opacity-0', long || (unsaved && !unpublished) ? 'shrink-0' : cn('grow basis-[92.5px]', reason && tight ? 'min-[961px]:flex' : undefined))} aria-label={long ? longLabel : undefined}>
           {reason ? (
             <>
               <span className="shrink-0">{NOT_PUBLISHED}</span>
