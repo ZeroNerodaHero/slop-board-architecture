@@ -49,7 +49,7 @@ these need no server stack, only `frontend/` at `BASE_URL` (default http://local
 - `news-markdown.js`: site news draws its markdown on `/news` and in a post, only safe links are links, the separate link is gone, and home shows one plain row (`ENGINE`, `SHOTS=<folder>` keeps pictures of `/news`).
 - `switching-lists.js`: text that switches direction at every letter does not freeze a thread, a chat, the board's list, the home page, the search results, the pins or a member's messages, and real hebrew and arabic keep their order and place there (`ENGINE`, `ONLY`, `LANES`, `MEASURE=1` prints the longest stop of each instead of judging).
 - `sidebar-mouse.js`: the sidebar opens on the first mouse move inside it after a window closed over a resting mouse, stays shut while the mouse rests, after escape in it and after a picked row, and a tap does what it did (`ENGINE`, `ONLY`, `LANES`).
-- `press-twice.js`: a link pressed again while its page loads adds that page to history once, by mouse, touch, key and double click, and any other press works as before (`ENGINE`, `ONLY`, `LANES`).
+- `press-twice.js`: a link pressed again while its page loads adds that page to history once, and a link to the page still shown gives up the one on its way, by mouse, touch, key and double click, and any other press works as before (`ENGINE`, `ONLY`, `LANES`).
 - `rt-roll.js`: a group's chat loses and doubles no line while the server restarts (start vite with `BACKEND=http://127.0.0.1:5199` to cover the shared worker too).
 
 - `copy-check.js` is not run alone: `dms.js` uses it to check copy in a line's menu.
