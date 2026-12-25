@@ -25,7 +25,12 @@ const REAL = [
   'नमस्ते दुनिया, यह एक परीक्षण है। ภาษาไทยก็มี',
   `a long address https://a.example/${'final-office_flow%20'.repeat(24)}?token=${'f'.repeat(200)}`,
   `key ${'A1b2C3d4'.repeat(170)}`,
-  'plain words, nothing else in here'
+  'plain words, nothing else in here',
+  `😀 https://a.example/one?X-Amz-Signature=${'A1b2C3d4'.repeat(100)}`,
+  `she said \u201clook\u201d https://a.example/one?token=${'f0e1d2c3'.repeat(100)}`,
+  `😀 ${'ه'.repeat(120)}`,
+  'да\n'.repeat(300),
+  'วันนี้อากาศดีมากเราจึงไปเดินเล่นที่สวนสาธารณะกับเพื่อนแล้วก็กินข้าวด้วยกัน'.repeat(10)
 ];
 const TEXTS = {
   letters: (n) => () => fill('aא', n),
@@ -33,6 +38,7 @@ const TEXTS = {
   unbroken: (n) => () => fill('ا', n),
   mongolian: (n) => () => fill('ᠠ', n),
   marks: (n) => () => fill('\u202e\u2067aאا\u2066', n),
+  sentences: (n) => () => fill('مرحبا بالعالم اليوم ', n),
   plain: (n) => () => fill('ab ', n),
   real: () => (i) => REAL[i % REAL.length]
 };
@@ -46,12 +52,14 @@ const members = ['ann', 'fo3'].map((name) => ({ name, owner: name === 'ann', ava
 const room = { ...group, owner: true, owner_role: 'owner', perms: { kick: true, ban: true }, roles: [], favorite: false, tab_title: null, pins: { general: many(50, (i) => `m${100 + i}`) }, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
 const line = (text, i) => ({ id: `m${100 + i}`, from: 'fo3', text, verified: true, oauth_verified: false, groups: [], avatar: null, at: NOW + i * 1000, images: [], channel: 'general', reactions: [], pinned_by: 'ann' });
 const dm = (text, i) => ({ id: 100 + i, from: 'fo3', to: 'ann', text, at: NOW + i * 60000, images: [] });
-const board = { slug: 'tech', title: 'technology', hue: 200, slots: 100, threads: 50, posts: 50, images: 0, archived: 0, category: 'main' };
+const boards = ['tech', 'art', 'food', 'cars'].map((slug, i) => ({ slug, title: slug, hue: 200 + i * 30, slots: 100, threads: 50, posts: 50, images: 0, archived: 0, category: 'main' }));
+const [board] = boards;
 const card = (text, i) => ({
-  slug: `t${i}-g`, board: 'tech', subject: `thread ${i}`, opNum: i + 1, opName: null, createdAt: NOW - i * 60000, bumpedAt: NOW - i * 60000, lastPostAt: NOW - i * 60000, replies: 1, images: 0, views: 3, sticky: false, sunk: false,
+  slug: `t${i}-g`, board: 'tech', subject: i % 2 ? '' : `thread ${i}`, opNum: i + 1, opName: null, createdAt: NOW - i * 60000, bumpedAt: NOW - i * 60000, lastPostAt: NOW - i * 60000, replies: 1, images: 0, views: 3, sticky: false, sunk: false,
   excerpt: text.slice(0, 140), opText: text, thumb: null, last: [{ no: 900 + i, name: 'fo3', at: NOW - i * 60000, text: text.slice(0, 300), thumb: null }]
 });
 
+const news = (text, i) => ({ postId: 5000 + i, board: 'art', slug: `t${i % 50}-art`, subject: `thread ${i}`, kind: 'reply', text: text.slice(0, 280), images: [], reply: null, at: NOW + i * 1000, closed: false, sunk: false });
 const post = (text, i) => ({ id: i + 1, text, at: NOW + i * 60000, op: i === 0, images: [], audio: null, file: null, reply: null });
 
 function answer(p, words) {
@@ -72,8 +80,11 @@ function answer(p, words) {
   if (p === '/api/dms') return [{ id: 'd1', name: 'fo3', verified: true, avatar: null, bio: '', presence: 'online', last: hits(50, dm)[49], unread: 0 }];
   if (p === '/api/dm/fo3') return { name: 'fo3', friends: true, lines: hits(50, dm) };
   if (p === '/api/dm/fo3/search') return { lines: hits(50, dm) };
-  if (p === '/api/boards') return { boards: [board], totals: { threads: 50, posts: 50, images: 0, archived: 0 }, at: NOW };
+  if (p === '/api/boards') return { boards, totals: { threads: 200, posts: 50, images: 0, archived: 0 }, at: NOW };
   if (p === '/api/boards/tech/threads') return { board, threads: hits(50, card), next: null };
+  const other = boards.find(({ slug }) => p === `/api/boards/${slug}/threads`);
+  if (other) return { board: other, threads: hits(50, (text, i) => ({ ...card(text, i), slug: `t${i}-${other.slug}`, board: other.slug })), next: null };
+  if (p === '/api/feed') return { posts: hits(72, news) };
   if (p === '/api/me/board-filters') return { hiddenBoards: [], words: [], hiddenThreads: [] };
   if (p === '/api/boards/tech/threads/one') return { board, thread: { subject: 'a thread', archived: false, closed: false, posts: hits(40, post), hasMoreAfter: false } };
   if (p === '/api/news') return { posts: [] };
@@ -84,13 +95,14 @@ function answer(p, words) {
   return undefined;
 }
 
-async function open(browser, words, { phone = false, theme = 'dark', view = 'list' }) {
+async function open(browser, words, { phone = false, theme = 'dark', view = 'list', shape = 'bubble' }) {
   const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
-  await context.addInitScript(([name, view]) => {
+  await context.addInitScript(([name, view, shape]) => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
     localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name }));
     localStorage.setItem('boards:view', view);
+    localStorage.setItem('settings.shape', JSON.stringify(shape));
     window.gap = 0;
     let last = performance.now();
     const beat = () => {
@@ -100,7 +112,7 @@ async function open(browser, words, { phone = false, theme = 'dark', view = 'lis
       setTimeout(beat, 10);
     };
     beat();
-  }, [theme, view]);
+  }, [theme, view, shape]);
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
@@ -119,6 +131,7 @@ const openChat = async (page) => {
   await page.evaluate(() => document.querySelector('#friends-manage').click());
   await page.locator('#friend-row-fo3-chat').click();
 };
+const home = { n: 2000, path: '/', few: 3, part: true, more: ['unbroken', 'sentences'], go: async () => undefined };
 const club = { n: 1490, path: '/groups/club' };
 const PLACES = {
   thread,
@@ -128,8 +141,12 @@ const PLACES = {
   'private chat': { ...club, path: '/profile/fo3', rows: '#friend-chat [data-id]', ready: '#friends-manage', go: openChat },
   'board list': { ...board50, rows: '#board-list article', go: async () => undefined },
   'board list, phone': { ...board50, phone: true, rows: '#phone-board-list > li', go: async () => undefined },
+  home: { ...home, shape: 'block', rows: '[data-title=bulletin] a[data-size]' },
+  'home, rounded': { ...home, rows: '[data-title=bulletin] a[data-size]' },
+  'home, phone': { ...home, phone: true, rows: '#front-page > li' },
   'group search': {
     ...club,
+    inline: true,
     rows: '#chat-results li',
     ready: '#group-search',
     go: async (page) => {
@@ -138,6 +155,7 @@ const PLACES = {
     }
   },
   'chat search': {
+    inline: true,
     n: 1490,
     path: '/profile/fo3',
     rows: '#friend-chat-results li',
@@ -149,9 +167,10 @@ const PLACES = {
     },
     go: (page) => page.keyboard.press('Enter')
   },
-  'pinned messages': { ...club, rows: '#group-pins-list li', ready: '#group-pins-open', go: (page) => page.locator('#group-pins-open').click() },
+  'pinned messages': { ...club, inline: true, rows: '#group-pins-list li', ready: '#group-pins-open', go: (page) => page.locator('#group-pins-open').click() },
   "a member's messages": {
     ...club,
+    inline: true,
     rows: '#member-info-lines li[data-id]',
     ready: '[data-member=fo3]',
     before: async (page) => {
@@ -163,8 +182,8 @@ const PLACES = {
 };
 
 async function show(browser, place, kind, look = {}) {
-  const { n, path, rows, few = 20, ready, before, go, phone } = PLACES[place];
-  const { context, page } = await open(browser, TEXTS[kind](n), { phone, ...look });
+  const { n, path, rows, few = 20, ready, before, go, phone, shape } = PLACES[place];
+  const { context, page } = await open(browser, TEXTS[kind](n), { phone, shape, ...look });
   await page.goto(`${BASE}${path}`, { waitUntil: 'load' });
   if (ready) {
     await page.locator(ready).waitFor();
@@ -188,19 +207,24 @@ const CASES = Object.fromEntries(
     place,
     async (browser) => {
       const seen = {};
-      for (const kind of (process.env.KINDS || 'plain,letters,arabic,real').split(',')) {
+      const { part, inline, more = [] } = PLACES[place];
+      const kinds = process.env.KINDS ? process.env.KINDS.split(',') : ['plain', 'letters', 'arabic', ...more, 'real'];
+      for (const kind of kinds) {
         const { context, page, rows, gap } = await show(browser, place, kind);
         seen[kind] = gap;
-        const { all, typed } = await page.locator(rows).evaluateAll((found) => ({
+        const { all, typed, waiting } = await page.locator(rows).evaluateAll((found) => ({
           all: found.length,
-          typed: found.filter((row) => [...row.querySelectorAll('*')].some((el) => getComputedStyle(el).unicodeBidi === 'isolate-override')).length
+          typed: found.filter((row) => [...row.querySelectorAll('*')].some((el) => getComputedStyle(el).unicodeBidi === 'isolate-override')).length,
+          waiting: found.filter((row) => [...row.querySelectorAll('*')].some((el) => getComputedStyle(el).contentVisibility === 'auto')).length
         }));
         if (process.env.MEASURE) seen[`${kind} typed`] = typed;
-        else if (kind === 'real') expect(typed === 0, `${typed} rows people write are drawn as typed`);
-        else if (kind !== 'plain') expect(typed === all, `${typed} of ${all} ${kind} rows are drawn as typed`);
+        else if (kind === 'real') {
+          expect(typed === 0, `${typed} rows people write are drawn as typed`);
+          if (inline) expect(waiting === 0, `${waiting} rows people write are not drawn behind the name`);
+        } else if (kind === 'letters' || kind === 'arabic') expect(part ? typed > 0 : typed === all, `${typed} of ${all} ${kind} rows are drawn as typed`);
         await context.close();
       }
-      if (!process.env.MEASURE) for (const kind of ['letters', 'arabic']) expect(seen[kind] < seen.plain + MOST, `${kind} stopped the page for ${seen[kind]} ms, plain words for ${seen.plain}`);
+      if (!process.env.MEASURE) for (const kind of kinds.filter((kind) => kind !== 'plain' && kind !== 'real')) expect(seen[kind] < seen.plain + MOST, `${kind} stopped the page for ${seen[kind]} ms, plain words for ${seen.plain}`);
       return JSON.stringify(seen);
     }
   ])
