@@ -4073,6 +4073,7 @@
       "how": [
         "Pick a tab and the others stay beside it as a row of icons.",
         "The back arrow at the top shows the list again.",
+        "Rows, sliders, pickers and buttons are slim and one size in every tab.",
         "Managing a group on a phone works the same way.",
         "The phone's back button goes to the list first, then closes."
       ],

@@ -876,7 +876,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
               key={member.name}
               data-member={member.name}
               data-owner={member.owner || undefined}
-              className="flex flex-col gap-2 rounded-card border border-primaryStroke p-3 slim:gap-3"
+              className="flex flex-col gap-2 rounded-card border border-primaryStroke p-3 slim:gap-3.5"
             >
               <div className="flex items-center gap-2 slim:flex-wrap slim:gap-y-3">
                 <Face name={member.name} version={member.avatar ?? null} className="h-8 w-8 shrink-0" />

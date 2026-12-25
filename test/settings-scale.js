@@ -154,44 +154,89 @@ const measure = (page, panel) =>
 
 module.exports = { open, show, measure, TABS, MANAGE, BASE };
 
+const SIZES = [
+  { width: 390, text: 100, shape: 'bubble', theme: 'dark' },
+  { width: 320, text: 100, shape: 'soft', theme: 'dark' },
+  { width: 430, text: 100, shape: 'block', theme: 'light' },
+  { width: 390, text: 125, shape: 'soft', theme: 'dark' },
+  { width: 320, text: 125, shape: 'bubble', theme: 'light' }
+];
+const HEIGHTS = {
+  notifications: { 'friend requests': [46, 50], 'someone mentions you': [46, 50], 'sound-notification-choice': [34, 38], 'sound-notification-preview': [34, 38], 'sound-notification-volume': [28, 30] },
+  profile: { 'profile-your-page': [34, 38], 'socials-edit': [34, 38] },
+  security: { 'sec-logout': [34, 38], 'sec-unlink-github': [34, 38] },
+  chat: { 'show-embeds': [46, 50] },
+  voice: { 'voice-input-0': [40, 50], 'voice-test-output': [34, 38], 'voice-mode-activity': [34, 38] },
+  roles: { 'role-row-owner': [40, 50], 'role-add': [34, 38] },
+  channels: { 'channel-open-general': [40, 50], 'manage-channel-add': [34, 38] },
+  bans: { 'bans-unban-rude1': [34, 38] }
+};
+const FIELD = /search$|^group-(name|badge|about|tab-title)$/;
+const KNOWN = /^(extend otto|emote-add)$/;
+
+function faults(tab, m, { width, text }) {
+  const bad = [];
+  if (m.wide.length) bad.push(`wider than the page: ${m.wide.join(', ')}`);
+  for (const f of m.found) if (!FIELD.test(f.label) && !KNOWN.test(f.label) && f.press < 39.5 && !(tab === 'groups' && f.press === 0)) bad.push(`${f.label} takes a press over ${f.press}px only`);
+  if (text !== 100 || width !== 390) return bad;
+  for (const [label, [least, most]] of Object.entries(HEIGHTS[tab] ?? {})) {
+    const f = m.found.find((it) => it.label === label || it.label.startsWith(label));
+    if (!f) bad.push(`${label} is missing`);
+    else if (f.height < least || f.height > most) bad.push(`${label} is ${f.height}px high, not ${least} to ${most}`);
+    else if (f.press < (f.height < 40 ? 43.5 : 39.5)) bad.push(`${label} takes a press over ${f.press}px only`);
+  }
+  if (tab === 'notifications' && m.card > 110) bad.push(`a sound is ${m.card}px high`);
+  return bad;
+}
+
 if (require.main === module) {
   (async () => {
     const browser = await playwright[ENGINE].launch(ENGINE === 'chromium' ? { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] } : {});
-    const out = {};
-    const jobs = [];
-    const widths = (process.env.WIDTHS || '390').split(',').map(Number);
-    const texts = (process.env.TEXTS || '100').split(',').map(Number);
-    const shapes = (process.env.SHAPES || 'bubble').split(',');
-    const themes = (process.env.THEMES || 'dark').split(',');
-    for (const width of widths) for (const text of texts) for (const shape of shapes) for (const theme of themes) for (const manage of [false, true]) jobs.push({ width, text, shape, theme, manage });
+    const jobs = SIZES.flatMap((size) => [false, true].map((manage) => ({ ...size, manage })));
+    let failed = 0;
     await Promise.all(
       Array.from({ length: LANES }, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
           const name = `${job.manage ? 'manage' : 'settings'}-${job.width}-${job.text}-${job.shape}-${job.theme}`;
           if (!ONLY.test(name)) continue;
-          const { context, page, errors } = await open(browser, { ...job, height: job.width < 768 ? 844 : 900 });
+          const { context, page, errors } = await open(browser, job);
           for (const tab of job.manage ? MANAGE : TABS) {
+            if (tab === 'voice' && ENGINE !== 'chromium') continue;
+            const panel = `#${job.manage ? 'manage-' : ''}panel-${tab}`;
             await show(page, tab, job.manage);
-            const m = await measure(page, `#${job.manage ? 'manage-' : ''}panel-${tab}`);
-            out[`${name}-${tab}`] = m;
-            if (SHOTS) {
-              if (job.width < 768) await page.setViewportSize({ width: job.width, height: Math.min(4000, Math.max(844, m.tall + 60)) });
-              await wait(120);
-              await page.screenshot({ path: `${SHOTS}/${name}-${tab}.png` });
-              if (job.width < 768) await page.setViewportSize({ width: job.width, height: 844 });
-            }
+            const m = await measure(page, panel);
+            m.card = await page.evaluate(() => document.querySelector('#sound-notification')?.getBoundingClientRect().height);
+            const bad = faults(tab, m, job);
+            if (bad.length) failed += 1;
+            console.log(`${bad.length ? 'FAIL' : 'PASS'}  ${name} ${tab}${bad.map((it) => `\n      ${it}`).join('')}`);
+            if (PRINT) for (const f of m.found) console.log(`      ${f.label.padEnd(34)} ${f.width}x${f.height} press ${f.press} font ${f.font}`);
+            if (!SHOTS) continue;
+            await page.setViewportSize({ width: job.width, height: Math.min(4000, Math.max(844, m.tall + 60)) });
+            await wait(120);
+            await page.screenshot({ path: `${SHOTS}/${name}-${tab}.png` });
+            await page.setViewportSize({ width: job.width, height: 844 });
           }
-          if (errors.length) console.log(name, 'errors', errors);
+          if (!job.manage && job.width === 390 && job.text === 100) {
+            await show(page, 'notifications', false);
+            await page.locator('#sound-notification-volume').scrollIntoViewIfNeeded();
+            const box = await page.locator('#sound-notification-volume').boundingBox();
+            await page.touchscreen.tap(box.x + box.width * 0.25, box.y - 6);
+            const now = Number(await page.locator('#sound-notification-volume').getAttribute('aria-valuenow'));
+            const ok = Math.abs(now - 25) <= 2;
+            if (!ok) failed += 1;
+            console.log(`${ok ? 'PASS' : 'FAIL'}  a press just above the volume bar moves it: ${now}`);
+          }
+          if (errors.length) {
+            failed += 1;
+            console.log(`FAIL  ${name} page errors: ${errors.join('; ')}`);
+          }
           await context.close();
         }
       })
     );
     await browser.close();
-    if (PRINT)
-      for (const [name, m] of Object.entries(out)) {
-        console.log(`\n${name} tall ${m.tall} wide ${JSON.stringify(m.wide)} cut ${JSON.stringify(m.cut)}`);
-        for (const f of m.found) console.log(`  ${f.label.padEnd(34)} ${f.width}x${f.height} press ${f.press} font ${f.font}`);
-      }
+    console.log(failed ? `${failed} failed` : 'all passed');
+    process.exit(failed ? 1 : 0);
   })().catch((e) => {
     console.error(e);
     process.exit(1);
