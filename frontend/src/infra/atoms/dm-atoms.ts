@@ -190,8 +190,12 @@ export function dmsShown(): () => void {
   };
 }
 
-export function viewingDm(name: string): boolean {
+function onScreen(name: string): boolean {
   return shown && store.get(dmOpenAtom) && store.get(dmActiveAtom) === name && document.visibilityState === 'visible';
+}
+
+export function viewingDm(name: string): boolean {
+  return onScreen(name) && !!store.get(dmThreadsAtom)[name]?.loaded;
 }
 
 export function openDm(person: Person) {
@@ -353,7 +357,7 @@ export async function loadDms(): Promise<void> {
   store.set(dmsAtom, [...fresh, ...have.filter((d) => !names.has(d.name))]);
   if (restoredFor !== me) restoreDmWindow(me);
   const active = store.get(dmActiveAtom);
-  if (active && viewingDm(active) && store.get(dmThreadsAtom)[active]?.loaded && find(active)?.unread) markRead(active);
+  if (active && viewingDm(active) && find(active)?.unread) markRead(active);
   for (const d of fresh) if (d.last?.sealed) openLast(d.name, d.last);
   if (gone) void loadDms();
   else if (mine.again) askListAgain(mine);
@@ -598,6 +602,7 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
     if (answer.keys) void checkPeerKey(name, answer.keys.them);
     openThread(name);
     if (viewingDm(name)) markRead(name);
+    else if (early && onScreen(name)) readUpTo(name, lines.at(-1)?.id);
   } catch (err) {
     if (passed()) return;
     load.error = err;
@@ -1097,13 +1102,17 @@ export function markRead(name: string) {
     readOwed = store.get(accountAtom);
     return;
   }
-  const dm = find(name);
-  const last = store.get(dmThreadsAtom)[name]?.lines.at(-1);
-  if (!dm || !last || (dm.unread === 0 && !viewingDm(name))) return;
-  setUnread(name, 0);
-  const read = { id: last.id, asks: Infinity };
+  const thread = store.get(dmThreadsAtom)[name];
+  if (!thread?.loaded || (find(name)?.unread === 0 && !viewingDm(name))) return;
+  readUpTo(name, thread.lines.at(-1)?.id);
+}
+
+function readUpTo(name: string, id: number | undefined) {
+  if (!find(name) || !id) return;
+  setUnread(name, (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.from === name && l.id > id).length);
+  const read = { id, asks: Infinity };
   reads.set(name, read);
-  api.readDm(name, last.id).then(
+  api.readDm(name, id).then(
     () => void (read.asks = listAsks),
     () => void (reads.get(name) === read && reads.delete(name))
   );
