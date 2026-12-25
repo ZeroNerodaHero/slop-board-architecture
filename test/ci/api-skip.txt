@@ -1,0 +1,4 @@
+api s3::tests::roundtrip_against_a_bucket needs the file store running
+api share::tests::write_sample_cards draws sample pictures to look at, checks nothing
+api share::thread::tests::write_thread_cards draws sample pictures to look at, checks nothing
+api monitor_git::tests::the_real_repo_reads_the_same_over_git_as_with_git_itself needs the address and a full checkout of the real repo

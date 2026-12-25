@@ -1,0 +1,113 @@
+name: api-check
+
+on:
+  pull_request:
+    paths: &paths
+      - 'api/**'
+      - 'admin/api/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'scripts/admin.sh'
+      - 'test/ci/api-tests.sh'
+      - 'test/ci/api-skip.txt'
+      - '.github/workflows/api-check.yml'
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  group: api-check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_TERM_COLOR: never
+
+jobs:
+  api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: rust:1-bookworm
+      options: --init
+    services: &services
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: nodentity
+          POSTGRES_PASSWORD: only-in-this-job
+          POSTGRES_DB: nodentity
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nodentity -d nodentity"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: apt-get update && apt-get install -y --no-install-recommends ffmpeg poppler-utils
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - run: cargo test --locked -p api --no-run
+
+      - name: tests that need nothing
+        run: test/ci/api-tests.sh api plain
+
+      - name: tests with postgres and redis
+        if: success() || failure()
+        env:
+          TEST_DATABASE_URL: postgres://nodentity:only-in-this-job@postgres:5432/nodentity
+          REDIS_URL: redis://redis:6379/15
+          VOICE_SECRET: only-in-this-job
+          VOICE_URL: http://127.0.0.1:17881
+        run: test/ci/api-tests.sh api services
+
+  admin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services: *services
+    env:
+      TEST_DATABASE_URL: postgres://nodentity:only-in-this-job@127.0.0.1:5432/nodentity
+      ADMIN_TEST_OWNER_URL: postgres://nodentity:only-in-this-job@127.0.0.1:5432/nodentity
+      ADMIN_TEST_RO_URL: postgres://admin_ro:onlyInThisJobReads@127.0.0.1:5432/nodentity
+      ADMIN_TEST_RW_URL: postgres://admin_rw:onlyInThisJobWrites@127.0.0.1:5432/nodentity
+      ADMIN_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: tables and roles
+        env:
+          ADMIN_DB_CONTAINER: ${{ job.services.postgres.id }}
+          ENV_FILE: ${{ runner.temp }}/roles
+        run: |
+          set -euo pipefail
+          for file in api/migrations/*.sql; do
+            docker exec -i "$ADMIN_DB_CONTAINER" psql -1 -q -X -v ON_ERROR_STOP=1 -U nodentity -d nodentity < "$file"
+          done
+          printf '%s\n' ADMIN_DB_PASSWORD=onlyInThisJobReads ADMIN_RW_DB_PASSWORD=onlyInThisJobWrites > "$ENV_FILE"
+          bash scripts/admin.sh role
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: admin/api -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - run: test/ci/api-tests.sh admin
