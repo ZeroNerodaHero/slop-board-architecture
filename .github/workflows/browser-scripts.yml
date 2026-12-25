@@ -10,7 +10,7 @@ on:
         default: ''
 
 concurrency:
-  group: browser-scripts
+  group: ${{ github.ref == 'refs/heads/main' && 'browser-scripts-main' || 'browser-scripts' }}
   queue: max
 
 permissions:
