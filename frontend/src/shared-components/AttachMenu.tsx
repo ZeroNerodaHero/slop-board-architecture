@@ -8,14 +8,14 @@ import { ATTACH_CLOSED, ATTACH_TITLES, attachBack, attachCount, type AttachNav, 
 import type { Mood } from '@/infra/mascot';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { shouldIgnore } from '@/infra/save-shortcut';
-import { type AttachAction, AttachHeader, type AttachImages, attachPicked, type AttachVoice, EmotesView } from '@/shared-components/AttachViews';
+import { AttachHeader, type AttachImages, attachPicked, type AttachVoice, EmotesView } from '@/shared-components/AttachViews';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
 import type { MoodGrid } from '@/shared-components/MoodGrid';
 import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
-export type { AttachAction, AttachImages, AttachVoice } from '@/shared-components/AttachViews';
+export type { AttachImages, AttachVoice } from '@/shared-components/AttachViews';
 
 export const ATTACH_GAP = 6;
 const EDGE = 4;
@@ -24,11 +24,15 @@ const ROW =
   'flex h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-sm text-textPrimary transition-[background-color,color,transform] duration-100 hover:bg-backgroundTertiary focus-visible:bg-backgroundTertiary focus-visible:outline-none active:scale-[0.97] motion-reduce:active:scale-100 max-md:h-11';
 
 export interface AttachHandle {
-  show: (view: AttachView) => void;
   close: () => void;
 }
 
-type Row = AttachAction;
+interface Row {
+  key: string;
+  label: string;
+  icon: ReactNode;
+  onPick: () => void;
+}
 
 type Focus = 'first' | 'view' | Exclude<AttachView, 'menu'> | null;
 
@@ -46,8 +50,7 @@ export function AttachMenu({
   onError,
   handle,
   extra,
-  boardFiles = false,
-  actions = []
+  boardFiles = false
 }: {
   id: string;
   className: string;
@@ -63,7 +66,6 @@ export function AttachMenu({
   handle?: RefObject<AttachHandle | null>;
   extra?: ReactNode;
   boardFiles?: boolean;
-  actions?: AttachAction[];
 }) {
   const signedIn = !!useAtomValue(meAtom);
   const [nav, setNav] = useState<AttachNav>(ATTACH_CLOSED);
@@ -96,7 +98,6 @@ export function AttachMenu({
   };
 
   useImperativeHandle(handle, () => ({
-    show: (to: AttachView) => (nav.open && nav.view === to ? close(true) : goTo(to, 'view')),
     close: () => setNav(ATTACH_CLOSED)
   }));
 
@@ -131,7 +132,7 @@ export function AttachMenu({
         images.input.current?.click();
       }
     });
-  if (voice)
+  if (voice && !voice.pending && phase === 'idle')
     rows.push({
       key: 'voice',
       label: 'voice message',
@@ -143,14 +144,6 @@ export function AttachMenu({
     });
   if (mood) rows.push({ key: 'mood', label: 'mood', icon: <RiUserSmileLine aria-hidden size={18} />, onPick: () => goTo('mood', 'view') });
   if (composer && signedIn) rows.push({ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={18} />, onPick: () => goTo('emotes', 'view') });
-  for (const action of actions)
-    rows.push({
-      ...action,
-      onPick: () => {
-        close(true);
-        action.onPick();
-      }
-    });
 
   useLayoutEffect(() => {
     const el = pop.current;
@@ -162,7 +155,7 @@ export function AttachMenu({
       const vh = document.documentElement.clientHeight;
       const phone = window.matchMedia(MOBILE_QUERY).matches;
       const left = phone ? PHONE_INSET : Math.max(EDGE, Math.min(a.left, vw - el.offsetWidth - EDGE));
-      const bottom = (document.getElementById(`${id}-panel`)?.getBoundingClientRect().top ?? a.top) - ATTACH_GAP;
+      const bottom = ((view === 'menu' ? null : document.getElementById(`${id}-panel`))?.getBoundingClientRect().top ?? a.top) - ATTACH_GAP;
       el.style.maxHeight = `${Math.max(0, bottom - EDGE)}px`;
       el.style.left = `${left}px`;
       el.style.bottom = `${vh - bottom}px`;
@@ -180,7 +173,7 @@ export function AttachMenu({
       target instanceof Node &&
       (!!pop.current?.contains(target) ||
         !!button.current?.contains(target) ||
-        (target instanceof Element && !!target.closest(`[id="${id}-error"], [data-attach-opens="${view}"]`)));
+        (target instanceof Element && !!target.closest(`[id="${id}-error"]`)));
     const outside = (e: PointerEvent) => {
       if (kept(e.target)) return;
       close();
@@ -229,7 +222,7 @@ export function AttachMenu({
   }
 
   function back() {
-    const next = attachBack(nav, picked);
+    const next = attachBack(nav);
     if (next.focus === 'trigger') {
       close(true);
       return;
@@ -245,18 +238,13 @@ export function AttachMenu({
         id={id}
         type="button"
         aria-label="attach"
-        aria-haspopup={picked ? undefined : 'menu'}
-        aria-expanded={picked ? undefined : nav.open}
+        aria-haspopup="menu"
+        aria-expanded={nav.open}
         aria-controls={nav.open ? `${id}-menu` : undefined}
         aria-describedby={count > 0 ? `${id}-count` : undefined}
         data-attached={count > 0 ? count : undefined}
         data-recording={phase === 'recording' || undefined}
         onClick={() => {
-          if (picked) {
-            close();
-            images?.input.current?.click();
-            return;
-          }
           const next = attachToggle(nav);
           if (next.open) setHost(hostNow());
           focusNext.current = next.open ? 'first' : null;

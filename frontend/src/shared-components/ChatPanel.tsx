@@ -1511,7 +1511,6 @@ export function ChatPanel({
           voice={voiceNote}
           over={drop.over}
           locked={stopped}
-          onEmotes={me ? () => attachRef.current?.show('emotes') : undefined}
         />
         <ComposerSlot
           id="chat"

@@ -197,12 +197,11 @@ take, post as, the flash and the send (upload each file with a fresh human token
 then `onSend`; a stale upload id is sent again once). An upload the server never answers is given up,
 by the page or by Cloudflare with a 524 (`infra/upload-limit.ts`), shows the same failure as a lost connection, and goes up again only when
 send is pressed, not with the next autosave. `BoardComposer` is the reply bar under a
-thread, the group composer with the attach menu. Its + menu has a `format` row under file and
-voice message that opens the format dialog (`format-help.tsx`); the bar itself has no format
-button, so it keeps its height.
+thread, the group composer with the attach menu. Its + menu has `file` and `voice
+message`, also while something is picked; the bar has no format button.
 
 Pictures and files added to a comment sit inside its box, in one row above the typing line, each a
-card with its file name under it. The row has one fixed height, so the box grows once when the first
+card with its file name under it, then one square + as tall as the cards that opens the file picker. The row has one fixed height, so the box grows once when the first
 is added and shrinks back when the last goes. In a long thread it grows upward and `ThreadPage`
 keeps the last post right above it for a reader at the end; a reader further up keeps their scroll
 place. In a short window the row gives way first, so the typing line and send stay in view.
@@ -392,7 +391,7 @@ time in step with its length (`tests/post-format.test.ts`).
 ## `frontend/src/app/board/format-help.tsx`
 
 `FormatButton` is the `?format` button in the new thread box; `FormatDialog` is the `format`
-dialog it and the reply box's + menu open: a closable `ConfirmDialog` with one `ok` and five
+dialog it opens: a closable `ConfirmDialog` with one `ok` and five
 rows, the typed text in mono on the left and the post's look on the right, drawn by the
 formatter.
 
