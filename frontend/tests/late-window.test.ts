@@ -19,7 +19,7 @@ await setStage(
     [/ChatSearch\.tsx$/, "export const useChatSearch = () => ({ query: '' })"],
     [/useSaveShortcut\.ts$/, 'export const useSaveShortcut = (options) => { if (options.enabled !== false) globalThis.keys.save = options; return null }'],
     [/NoticeDialog\.tsx$/, "export const TextNotice = ({ id, text }) => { shows(text ? `${id}: ${text}` : ''); return null }"],
-    [/ConfirmDialog\.tsx$/, 'export const ConfirmDialog = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }'],
+    [/ConfirmDialog\.tsx$/, 'import { useLayoutEffect } from "react"; export const ConfirmDialog = ({ id, onYes, onNo, stayOpen }) => { globalThis.yes[id] = onYes; globalThis.no[id] = onNo; useLayoutEffect(() => () => { if (stayOpen) onNo() }, []); return null }'],
     [/TypeToConfirm\.tsx$/, 'export const TypeToConfirm = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }']
   ],
   '/groups',
@@ -48,6 +48,7 @@ interface Fiber {
 }
 let nodes: Node[] = []
 const yes: Record<string, () => void> = {}
+const no: Record<string, () => void> = {}
 const picks: Record<string, (file: File) => void> = {}
 const keys: { save?: { dirty: boolean; save: () => Promise<unknown> } } = {}
 const uploads: Upload[] = []
@@ -70,7 +71,7 @@ class Upload {
     this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 1 })
   }
 }
-Object.assign(globalThis, { XMLHttpRequest: Upload, yes, picks, keys, history: { state: null } })
+Object.assign(globalThis, { XMLHttpRequest: Upload, yes, no, picks, keys, history: { state: null } })
 const own = (node: Node, what: string) => node[Object.keys(node).find((key) => key.startsWith(what)) ?? '']
 const propsOf = (node: Node) => own(node, '__reactProps$') as Props | undefined
 const make = document.createElement.bind(document) as unknown as (name: string) => Node
@@ -383,6 +384,84 @@ for (const [what, to, end] of [
     await land()
     assert.equal(at, end)
   })
+
+const askToLeave = async (members = 1) => {
+  room = { ...room, members }
+  await arrive('/groups/slop')
+  await press('room-leave')
+  slow = /\/leave$/
+}
+const lastLeaves = async () => {
+  await askToLeave()
+  say('room-leave-confirm')
+  await settle()
+}
+const told = async (...what: object[]) => {
+  for (const one of what) heard(one)
+  await settle()
+}
+const LEFT = { what: 'left', who: 'ann' }
+const DELETED = { what: 'deleted' }
+
+for (const [what, news] of [
+  ['before the group is heard to be gone', []],
+  ['after the group is heard to be gone', [DELETED]],
+  ['after the leave and then the deletion are heard', [LEFT, DELETED]]
+] as const)
+  test(`the last member who leaves goes to the groups when the answer comes ${what}`, async () => {
+    await lastLeaves()
+    await told(...news)
+    await land()
+    assert.equal(at, '/groups')
+  })
+
+test('the last member who closed the question while it worked still goes to the groups', async () => {
+  await lastLeaves()
+  flushSync(() => no['room-leave-confirm']!())
+  await told(DELETED)
+  await land()
+  assert.equal(at, '/groups')
+})
+
+test('the last member who went elsewhere before the answer stays there', async () => {
+  await lastLeaves()
+  await told(DELETED)
+  await move('/elsewhere')
+  await land()
+  assert.equal(at, '/elsewhere')
+})
+
+test('anyone else on a deleted group keeps its notice, also another tab that asked to leave or was refused', async () => {
+  await arrive('/groups/slop')
+  await told(DELETED)
+  assert.equal(at, '/groups/slop')
+  assert.equal(has('group-gone'), true)
+  leave()
+
+  await askToLeave()
+  await told(LEFT, DELETED)
+  await pass(500)
+  assert.equal(at, '/groups/slop')
+  assert.equal(has('group-gone'), true)
+  leave()
+
+  await lastLeaves()
+  await told(LEFT, DELETED)
+  refused = /\/leave$/
+  await land()
+  assert.equal(at, '/groups/slop')
+  assert.equal(has('group-gone'), true)
+})
+
+test('a member who leaves others behind stays on the page of the group', async () => {
+  await askToLeave(3)
+  say('room-leave-confirm')
+  await settle()
+  await told(LEFT)
+  await land()
+  assert.equal(at, '/groups/slop')
+  assert.equal(has('group-gone'), false)
+})
 
 for (const [what, to, end] of [
   ['takes a reader in it to the first channel', null, '/groups/slop'],
