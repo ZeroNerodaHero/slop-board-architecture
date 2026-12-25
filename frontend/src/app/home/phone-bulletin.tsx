@@ -33,14 +33,13 @@ function wordsOf(item: BulletinItem): { head: string; lines: string[] } {
 }
 
 function Kick({ item, place }: { item: BulletinItem; place: StoryPlace }) {
-  const narrow = place === 'ad'
   return (
     <span data-kick className={cn('flex h-3.5 min-w-0 shrink-0 gap-1 whitespace-nowrap text-textTertiary', MONO)}>
       <span className={FITS}>
         <span className="max-w-full truncate font-semibold" style={{ color: item.color }}>
           /{item.board}/
         </span>
-        <span className={cn('max-w-max grow basis-[5ch] truncate', narrow ? 'ml-px min-[430px]:ml-[3px]' : 'ml-1')}>no.{item.opNum}</span>
+        <span className="ml-1 max-w-max grow basis-[5ch] truncate">no.{item.opNum}</span>
       </span>
       {place === 'lead' && (
         <span className="inline-flex shrink-0 items-center gap-[3px] text-caution">
@@ -50,12 +49,12 @@ function Kick({ item, place }: { item: BulletinItem; place: StoryPlace }) {
       )}
       <span className={cn(FITS, "-ml-1 flex-1 justify-end before:h-3.5 before:w-0 before:content-['']")}>
         {!item.by && <GeneratedAvatar name={`no.${item.opNum}`} className="ml-1 h-3.5 w-3.5 border-0" />}
-        <span className="ml-1 flex min-w-0 max-w-max grow basis-[7ch]">
+        <span className="ml-1 flex min-w-0 max-w-max grow basis-[calc(6ch+4px)] gap-1">
           <span className="truncate">{item.by ?? 'anon'}</span>
-          <span className="shrink-0 whitespace-pre"> ·</span>
+          <span className="shrink-0">·</span>
         </span>
       </span>
-      <Ago brief at={item.at} className={cn('shrink-0 whitespace-pre text-right', !narrow && 'min-w-[3ch]')} />
+      <Ago brief at={item.at} className="shrink-0" />
     </span>
   )
 }
