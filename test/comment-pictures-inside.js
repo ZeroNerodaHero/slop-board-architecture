@@ -379,11 +379,11 @@ const CARDS = [
       await calm(page);
       expect((await names()) === 'p1.png p0.png p2.png', `after the press: ${await names()}`);
       expect((await look(page)).cards[0].primary, 'the pressed picture is not the main one');
-      await page.locator('[id^="reply-drag-"]').first().focus();
+      await page.locator('[id^="reply-drag-"]').nth(1).focus();
       for (const key of [' ', 'ArrowRight', ' ']) await page.keyboard.press(key);
       await calm(page);
       expect((await names()) === 'p1.png p2.png p0.png', `after the keys: ${await names()}`);
-      const handle = await page.locator('[id^="reply-drag-"]').nth(1).boundingBox();
+      const handle = await page.locator('[id^="reply-drag-"]').nth(2).boundingBox();
       const target = (await look(page)).cards[1].box;
       await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
       await page.mouse.down();

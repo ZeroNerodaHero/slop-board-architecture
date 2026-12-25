@@ -44,7 +44,6 @@ const within = (value: number, low: number, high: number) => Math.max(low, Math.
 function swallowClick() {
   const off = new AbortController();
   const listen = { capture: true, signal: off.signal };
-  const later = () => setTimeout(() => off.abort(), 400);
   window.addEventListener(
     'click',
     (e) => {
@@ -55,8 +54,6 @@ function swallowClick() {
     },
     listen
   );
-  window.addEventListener('pointerup', later, listen);
-  window.addEventListener('pointercancel', later, listen);
   window.addEventListener('pointerdown', () => off.abort(), listen);
 }
 
