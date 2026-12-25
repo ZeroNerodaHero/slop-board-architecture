@@ -29,7 +29,7 @@ async function pass({ runs, head = () => HEAD, rerun = () => {}, cancel = () => 
 test('a newest merge that waits, runs or is done is left alone, and this run ends', async () => {
   for (const newest of [run('b', 'pending'), run('b', 'queued'), run('b', 'in_progress'), run('b', 'completed', 'success'), run('b', 'completed', 'failure')]) {
     const got = await pass({ runs: () => [newest] });
-    assert.deepEqual([got.calls, got.said], [['cancel own'], []]);
+    assert.deepEqual([got.calls, got.said], [['cancel own'], ['The run for bbbbbbb covers this one.']]);
   }
 });
 
@@ -48,6 +48,7 @@ test('with no run for the newest merge this run fails and says so', async () => 
   const got = await pass({ runs: () => [] });
   assert.deepEqual(got.calls, []);
   assert.match(got.failed, /not covered: there is no run for bbbbbbb/);
+  assert.deepEqual(got.said, ['Not covered: there is no run for bbbbbbb, the newest commit on main. Run this again.']);
   assert.ok(got.waited < 120_000);
 });
 
@@ -59,10 +60,10 @@ test('an answer or a restart that fails is tried again, then the run fails', asy
   assert.match(never.failed, /not covered: 502/);
 });
 
-test('main put back to the commit of this run is not passed over', async () => {
+test('the run of the newest merge itself is not passed over', async () => {
   const got = await pass({ runs: () => [run('own', 'in_progress')] });
   assert.deepEqual(got.calls, []);
-  assert.match(got.failed, /main is back at/);
+  assert.match(got.failed, /this is the run for bbbbbbb/);
 });
 
 test('a cancel that does not work turns the run red', async () => {

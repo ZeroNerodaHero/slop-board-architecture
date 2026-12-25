@@ -9,27 +9,29 @@ const TRIES = 9;
 async function covered(github, own) {
   const head = await github.head();
   const runs = await github.runs(head);
-  if (runs.some((run) => run.id === own)) throw new Error(`main is back at ${head.slice(0, 7)}, the commit of this run`);
+  if (runs.some((run) => run.id === own)) throw new Error(`this is the run for ${head.slice(0, 7)}, the newest commit on main`);
   if (!runs.length) throw new Error(`there is no run for ${head.slice(0, 7)}, the newest commit on main`);
-  if (runs.some((run) => run.status !== 'completed' || run.conclusion !== 'cancelled')) return '';
+  if (runs.some((run) => run.status !== 'completed' || run.conclusion !== 'cancelled')) return `The run for ${head.slice(0, 7)} covers this one.`;
   await github.rerun(runs[0].id);
-  return `The run for ${head.slice(0, 7)} was dropped before its turn, so it was started again.`;
+  return `The run for ${head.slice(0, 7)} was dropped before its turn, so it was started again and covers this one.`;
 }
 
 export async function passOver({ github, own, wait, say }) {
-  let why;
+  let why = '';
   for (let i = 0; i < TRIES; i++) {
     if (i) await wait(10_000);
     try {
-      const again = await covered(github, own);
-      if (again) say(again);
+      say(await covered(github, own));
       why = '';
       break;
     } catch (e) {
       why = e.message;
     }
   }
-  if (why) return `not covered: ${why}. Run this again.`;
+  if (why) {
+    say(`Not covered: ${why}. Run this again.`);
+    return `not covered: ${why}. Run this again.`;
+  }
   await github.cancel(own).catch(() => {});
   await wait(120_000);
   return 'the run was passed over but could not be cancelled';

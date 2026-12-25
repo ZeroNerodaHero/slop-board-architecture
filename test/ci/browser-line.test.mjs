@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -58,4 +61,29 @@ test('there are two lines, and a run holds five machines at most', () => {
   const kinds = [merge('a'), again('b'), hand('c'), hand('d', 'main'), hand('e', 'fix/e')];
   assert.deepEqual([...new Set(kinds.map((run) => lineOf(run).group))], ['browser-scripts-main', 'browser-scripts']);
   assert.equal(flow.jobs.pages.strategy['max-parallel'] + flow.jobs.stack.strategy['max-parallel'], 5);
+});
+
+test('the newest merge is looked for unless this run is known to be it', () => {
+  const starts = (event_name, newest, stopped = false) => new Function('github', 'needs', 'cancelled', `return ${/^\$\{\{(.*)\}\}$/.exec(flow.jobs['passed-over'].if)[1]}`)({ event_name }, { plan: { outputs: { newest } } }, () => stopped);
+  assert.deepEqual([starts('push', 'no'), starts('push', ''), starts('push', 'yes'), starts('workflow_dispatch', ''), starts('push', 'no', true)], [true, true, false, false, false]);
+});
+
+test('main that cannot be read once is read again', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'browser-line-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const fake = (name, body) => (writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`), chmodSync(join(dir, name), 0o755));
+  fake('sleep', ':');
+  const newest = (git, sha) => {
+    fake('git', git);
+    for (const file of ['asked', 'out', 'summary']) writeFileSync(join(dir, file), '');
+    const got = spawnSync('bash', ['-e', '-c', flow.jobs.plan.steps.find((step) => step.id === 'newest').run], {
+      env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha, GITHUB_OUTPUT: join(dir, 'out'), GITHUB_STEP_SUMMARY: join(dir, 'summary') }
+    });
+    assert.equal(got.status, 0, String(got.stderr));
+    return readFileSync(join(dir, 'out'), 'utf8').trim();
+  };
+  const second = `echo >> "${dir}/asked"; [ "$(wc -l < "${dir}/asked")" -gt 1 ] || exit 128; printf 'bbb\\trefs/heads/main\\n'`;
+  assert.equal(newest(second, 'aaa'), 'newest=no');
+  assert.equal(newest(second, 'bbb'), 'newest=yes');
+  assert.equal(newest('exit 128', 'aaa'), 'newest=yes');
 });
