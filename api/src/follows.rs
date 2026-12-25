@@ -168,8 +168,12 @@ async fn room_for_one(tx: &mut PgConnection, me: Uuid) -> Result<(), ApiError> {
 }
 
 async fn add_follow(tx: &mut PgConnection, me: Uuid, followed: Uuid) -> Result<bool, sqlx::Error> {
-    let done = sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(me).bind(followed).execute(tx).await?;
-    Ok(done.rows_affected() > 0)
+    let done = sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(me).bind(followed).execute(&mut *tx).await?;
+    let made = done.rows_affected() > 0;
+    if made {
+        notify::follow_marks(tx, followed, &[me]).await?;
+    }
+    Ok(made)
 }
 
 async fn follow_once(tx: &mut PgConnection, me: Uuid, them: Uuid) -> Result<bool, ApiError> {
@@ -570,6 +574,70 @@ mod tests {
         assert_eq!((bell().await, heard().await), (vec![], told("notify_removed", id)), "nobody asks for anything any more");
 
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![fan.id, star.id]).execute(&s.db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_friend_request_taken_back_stays_over_when_the_one_asked_adds_them() {
+        let s = crate::test_state(test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let [fan, star] = ["fan", "star"].map(|who| format!("fback{run}-{who}"));
+        let fan = auth::Account { id: row(&s.db, &fan, Some("h")).await, name: fan };
+        let star = auth::Account { id: row(&s.db, &star, Some("h")).await, name: star };
+        let bell = async |of: &auth::Account| -> Vec<(i64, bool)> {
+            let Json(list) = notify::list(State(s.clone()), HeaderMap::new(), Me(Some(of.clone()))).await.unwrap();
+            list["items"].as_array().unwrap().iter().map(|n| (n["id"].as_i64().unwrap(), n["read"].as_bool().unwrap())).collect()
+        };
+        let press = |from: &auth::Account, to: &auth::Account| follow(State(s.clone()), Name(to.name.clone()), Me(Some(from.clone())), HeaderMap::new());
+        let undo = |from: &auth::Account, to: &auth::Account| unfollow(State(s.clone()), Name(to.name.clone()), Me(Some(from.clone())), HeaderMap::new());
+
+        press(&fan, &star).await.unwrap();
+        let [(id, false)] = bell(&star).await[..] else { panic!("one new row") };
+        undo(&fan, &star).await.unwrap();
+        assert_eq!(bell(&star).await, vec![], "the row goes with the request");
+
+        for round in 0..2 {
+            press(&star, &fan).await.unwrap();
+            assert_eq!(bell(&star).await, vec![], "round {round}: only star added somebody");
+            assert_eq!(bell(&fan).await.len(), 1, "round {round}: fan was added");
+            assert!(!notify::inbox_read(&s.db, star.id, false, i64::MAX).await.unwrap(), "round {round}: a row nobody can see is not read");
+            undo(&star, &fan).await.unwrap();
+            assert_eq!((bell(&star).await, bell(&fan).await), (vec![], vec![]), "round {round}");
+        }
+
+        press(&star, &fan).await.unwrap();
+        press(&fan, &star).await.unwrap();
+        assert_eq!(bell(&star).await, vec![(id, false)], "fan added star again: the same row, without a second one");
+        undo(&fan, &star).await.unwrap();
+        assert_eq!(bell(&star).await, vec![(id, false)], "a friend who leaves is not told, the row stays");
+        undo(&star, &fan).await.unwrap();
+        press(&star, &fan).await.unwrap();
+        assert_eq!(bell(&star).await, vec![], "both were gone, and only star came back");
+
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![fan.id, star.id]).execute(&s.db).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn two_who_add_each_other_at_once_both_keep_the_notice() {
+        let pool = test_db().await;
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&url).await.unwrap();
+        let run = std::process::id();
+        let [a_name, b_name] = ["a", "b"].map(|who| format!("fboth{run}-{who}"));
+        let (a, b) = (row(&pool, &a_name, Some("h")).await, row(&pool, &b_name, Some("h")).await);
+        sqlx::query("INSERT INTO notifications (user_id, kind, actor_id) VALUES ($1, 'follow', $2), ($2, 'follow', $1)").bind(a).bind(b).execute(&pool).await.unwrap();
+        for round in 0..60 {
+            sqlx::query("DELETE FROM follows WHERE follower_id = ANY($1)").bind(vec![a, b]).execute(&pool).await.unwrap();
+            let (one, two) = tokio::join!(follow_as(&wide, a, &a_name, b_name.clone()), follow_as(&wide, b, &b_name, a_name.clone()));
+            assert!(one.unwrap().is_some() && two.unwrap().is_some(), "round {round}");
+            for (left, stays) in [(a, b), (b, a)] {
+                sqlx::query("DELETE FROM follows WHERE follower_id = $1").bind(left).execute(&pool).await.unwrap();
+                assert_eq!(notify::ids_shown(&pool, stays).await.len(), 1, "round {round}: a friend who left was a friend");
+                sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2)").bind(left).bind(stays).execute(&pool).await.unwrap();
+            }
+        }
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![a, b]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]

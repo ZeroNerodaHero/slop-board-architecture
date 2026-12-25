@@ -6372,6 +6372,25 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn db_a_follow_that_is_over_goes_with_the_last_ask_though_they_were_added() {
+        for (tag, declined) in [("ovc", false), ("ovd", true)] {
+            let room = AskRoom::new(tag).await;
+            room.follow(&room.asker, &room.target).await;
+            let id = room.ask(room.posts[0]).await;
+            let [(_, row)] = room.notes_of(&room.target).await[..] else { panic!("one row for both") };
+            room.unfriend().await;
+            crate::notify::unfollowed(&room.s, room.asker.id, room.target.id).await;
+            room.follow(&room.target, &room.asker).await;
+            assert_eq!(room.told().await, vec![("follow".to_owned(), String::new())], "{tag}: the ask on the post has no other row");
+            let since = room.last_event().await;
+            if declined { room.decline(id).await } else { room.cancel(id).await }
+            assert_eq!((room.told().await, room.heard(&room.target, &since).await), (vec![], vec![("removed".to_owned(), row)]), "{tag}: open pages drop it too");
+            room.gone().await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn db_a_crossed_friend_ask_stays_away_after_unfriending() {
         let room = AskRoom::new("crs").await;
         let (s, db) = (&room.s, &room.s.db);
