@@ -134,7 +134,7 @@ import { ChatImages, ChatMedia, ChatPanel } from '@/shared-components/ChatPanel'
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { TextNotice } from '@/shared-components/NoticeDialog';
-import { PHONE_PANE, PhoneHead, PhoneRail, PhoneTabList, PhoneTabSheet } from '@/shared-components/PhoneTabs';
+import { PHONE_PANE, PhoneHead, PhoneRail, PhoneTabList } from '@/shared-components/PhoneTabs';
 import { PrefixField } from '@/shared-components/PrefixField';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { MediaGallery } from '@/shared-components/MediaGallery';
@@ -1932,9 +1932,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
   const phone = useIsMobile();
   const [place, setPlace] = useState<'list' | 'tab' | 'direct'>(phone ? 'list' : 'direct');
   if (!phone && place !== 'direct') setPlace('direct');
-  const [picking, setPicking] = useState(false);
   const listed = phone && place === 'list' && tab !== null;
-  if (picking && (!phone || listed || tab === null)) setPicking(false);
   const wasListed = useRef(listed);
   const phoneTabs = useMemo(
     () => MANAGE_TABS.filter((item) => item.shown(room)).map((item) => ({ ...item, group: PHONE_FIRST.has(item.id) ? 'group' : 'people' })),
@@ -1967,8 +1965,8 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
   useLayoutEffect(() => {
     if (wasListed.current === listed) return;
     wasListed.current = listed;
-    dialogRef.current?.querySelector<HTMLElement>(listed ? `#manage-tab-${tab}` : phone ? '#group-manage-pick' : '#group-manage-title')?.focus({ preventScroll: true });
-  }, [listed, phone, tab]);
+    dialogRef.current?.querySelector<HTMLElement>(listed ? `#manage-tab-${tab}` : '#group-manage-title')?.focus({ preventScroll: true });
+  }, [listed, tab]);
 
   const close = () => dialogRef.current?.close();
   const openList = () => setPlace('list');
@@ -2032,9 +2030,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
           title={words.title}
           tag={words.tag ? `#${words.tag}` : undefined}
           open={listed ? null : (tabs.find((item) => item.id === tab)?.label ?? null)}
-          picking={picking}
           onBack={openList}
-          onPick={() => setPicking(true)}
           onClose={close}
         />
       )}
@@ -2144,19 +2140,6 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
         )}
       </div>
       {phone && <TextNotice id="group-manage-error" text={error} onClose={() => setError('')} />}
-      {picking && (
-        <PhoneTabSheet
-          id="manage-tab-sheet"
-          label={words.title}
-          prefix="sheet-manage-tab-"
-          tabs={phoneTabs}
-          tab={tab}
-          danger={danger}
-          rows
-          onPick={pick}
-          onClose={() => setPicking(false)}
-        />
-      )}
       {room.owner && deleting && (
         <TypeToConfirm
           id="room-delete"

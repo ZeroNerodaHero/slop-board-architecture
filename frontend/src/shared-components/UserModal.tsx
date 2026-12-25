@@ -23,7 +23,7 @@ import { Badge } from '@/shared-components/Badge';
 import { Face } from '@/shared-components/Face';
 import { lazyPart } from '@/shared-components/lazy-part';
 import { useSheetBack } from '@/shared-components/MobileSheet';
-import { PHONE_PANE, PhoneHead, PhoneRail, type PhoneTab, PhoneTabList, PhoneTabSheet } from '@/shared-components/PhoneTabs';
+import { PHONE_PANE, PhoneHead, PhoneRail, type PhoneTab, PhoneTabList } from '@/shared-components/PhoneTabs';
 import { HERE } from '@/infra/here';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { TAB_ICONS } from '@/shared-components/user-modal/tab-icons';
@@ -88,9 +88,7 @@ function UserDialog() {
   const tabs = tabsFor(phone);
   const tab = tabs.includes(kept) ? kept : DEFAULT_TAB;
   const [place, setPlace] = useAtom(userPlaceAtom);
-  const [picking, setPicking] = useState(false);
   const listed = phone && place === 'list';
-  if (picking && (!phone || listed)) setPicking(false);
   const wasListed = useRef(listed);
 
   useLayoutEffect(() => {
@@ -111,7 +109,7 @@ function UserDialog() {
     if (wasListed.current === listed) return;
     wasListed.current = listed;
     dialogRef.current
-      ?.querySelector<HTMLElement>(listed ? `#tab-${tab}` : phone ? '#user-modal-pick' : '[role="tab"][aria-selected="true"]')
+      ?.querySelector<HTMLElement>(listed ? `#tab-${tab}` : phone ? '#user-modal-title' : '[role="tab"][aria-selected="true"]')
       ?.focus({ preventScroll: true });
   }, [listed, phone, tab]);
 
@@ -148,9 +146,7 @@ function UserDialog() {
           mark={<img src="/icon-512.png" alt="" width={24} height={24} className="size-6 [image-rendering:pixelated]" />}
           title="settings"
           open={listed ? null : TABS[tab].label}
-          picking={picking}
           onBack={openTabList}
-          onPick={() => setPicking(true)}
           onClose={close}
         />
       )}
@@ -162,9 +158,6 @@ function UserDialog() {
         )}
         {listed ? <PhoneTabList prefix="tab-" tabs={PHONE_TABS} onPick={pickTab} /> : <Pane tab={tab} phone={phone} onClose={close} />}
       </div>
-      {picking && (
-        <PhoneTabSheet id="user-tab-sheet" label="settings" prefix="sheet-tab-" tabs={PHONE_TABS} tab={tab} onPick={pickTab} onClose={() => setPicking(false)} />
-      )}
     </dialog>
   );
 }

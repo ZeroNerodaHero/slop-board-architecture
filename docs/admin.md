@@ -256,7 +256,7 @@ Change the login: set `ADMIN_LOGIN_USER` and `ADMIN_LOGIN_PASSWORD` in the node'
 before keeps them: replace them with a real pair.
 
 Turn editing on: set `ADMIN_GITHUB_CLIENT_ID`, `ADMIN_GITHUB_CLIENT_SECRET` and
-`ADMIN_GITHUB_ALLOWED_IDS` (Billy's GitHub id is `19499098`) in the node's `.env`, then
+`ADMIN_GITHUB_ALLOWED_IDS` (an allowlisted GitHub id may sign in) in the node's `.env`, then
 `./scripts/deploy.sh admin`. Until then admin is read-only (`github-edit.md`).
 
 The edge needs only its caddy reloaded after a pull that changes `frontend/Caddyfile.edge`.

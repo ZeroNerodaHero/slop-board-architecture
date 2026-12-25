@@ -238,7 +238,7 @@
       "date": "2026-12-17",
       "pr": 914,
       "how": [
-        "Eight rows show at once, and you scroll inside the list for older ones.",
+        "Eight rows show at once, and you scroll inside the list for older ones, with no scroll bar.",
         "Each row has the board, subject, text, a tiny picture and the age.",
         "Press a row to go to that post in its thread.",
         "Posts with words you hide are left out."
@@ -480,7 +480,7 @@
       "group": "boards",
       "name": "view menu",
       "what": "Changes how a board is shown, sorted and filtered.",
-      "where": "any board on a computer, the view options button left of \"new thread\"",
+      "where": "any board on a computer, the view options button left of the +",
       "date": "2026-12-18",
       "pr": 1089,
       "how": [
@@ -688,7 +688,7 @@
       "group": "posting",
       "name": "new thread box",
       "what": "Opens a form to start a thread.",
-      "where": "any board, the \"new thread\" button",
+      "where": "any board, the round +",
       "date": "2026-12-18",
       "pr": 934,
       "how": [
@@ -4072,7 +4072,7 @@
       "pr": 1854,
       "how": [
         "Pick a tab and the others stay beside it as a row of icons.",
-        "Press the name at the top for a list of every tab.",
+        "The back arrow at the top shows the list again.",
         "Managing a group on a phone works the same way.",
         "The phone's back button goes to the list first, then closes."
       ],
@@ -6824,6 +6824,13 @@
     }
   ],
   "removed": [
+    {
+      "id": "phone-tabs-sheet",
+      "name": "sheet of all tabs in phone settings",
+      "what": "Pressing the tab's name at the top opened it. The name is now a plain heading.",
+      "date": "2026-12-25",
+      "pr": 1862
+    },
     {
       "id": "following-list",
       "name": "following list in the sidebar",

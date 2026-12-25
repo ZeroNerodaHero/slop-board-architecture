@@ -226,8 +226,8 @@ A picture uploaded by the send itself still asks to be added again after a reloa
 keeps the upload id and a hash of the file (`sent`). When the same file is added again and the words
 were not touched, `redo.ts` gives it its old place back, so the send uses the first id and key.
 
-`export function NewThreadDialog`: the new thread box, opened from a board's `new thread` button or
-a file dropped on the board. A native `<dialog>` (a bottom sheet on phones). From 1024px it is
+`export function NewThreadDialog`: the new thread box, opened from a board's + (`new-thread-button.tsx`, shared by
+the desktop toolbar and the phone bar) or a file dropped on the board. A native `<dialog>` (a bottom sheet on phones). From 1024px it is
 880px wide and split in two: subject, post, the media tray with its four buttons (add image, add
 file, record voice, clear media) and post as on the left; a live op card on the right
 (`thread-preview.tsx`). Under 1024px it is one column with no preview, 520px wide or the phone
@@ -486,7 +486,8 @@ board's name are one link, with a rule in the board's colour under the row.
 - `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row and a fresh visit starts
   at the top. It always sorts by bump and ignores the desktop search and sort; hidden words still apply.
 - `PhoneBar` ends with `PhoneYou`, the picture of the home header. A long board name is cut before it reaches the buttons.
-- `PhoneBoardBar` adds the thread count under the name and the only new-thread button on a phone, a + left of the picture. The archive has none.
+  The arrow, the name and the + sit on the picture's centre line, 25.5px from the top of the row.
+- `PhoneBoardBar` adds the only new-thread button on a phone, a + left of the picture. The archive has none, and has the small word `archive` behind the name.
 - `PhoneThreadBar` has the name and the picture only. A thread's counts are on its row in the board list.
 - `PhonePost` floats a lone picture or clip beside the text; several files keep the attachment row. Anonymous
   posts draw no face, since a bury would name the account.

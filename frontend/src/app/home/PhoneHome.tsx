@@ -9,9 +9,9 @@ import { PhoneGroups, usePhoneGroups } from '@/app/home/phone-groups'
 import { PHONE_SHELL } from '@/infra/mobile'
 import { PhoneTop } from '@/shared-components/PhoneTop'
 import { cn } from '@/utils/cn'
+import { HIDE_BARS } from '@/utils/hide-bars'
 
 const SETTLE_MS = 140
-const HIDE_BARS = '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
 
 function still(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches

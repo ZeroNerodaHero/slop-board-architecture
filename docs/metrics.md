@@ -476,7 +476,7 @@ in the root `.env` (`.env.example` has them all, empty):
 | variable | what it is |
 |---|---|
 | `STATS_GITHUB_CLIENT_ID`, `STATS_GITHUB_CLIENT_SECRET` | the stats GitHub OAuth app (`github-edit.md`); the secret also keys the session file's hmac. empty: nobody signs in |
-| `STATS_GITHUB_ALLOWED_IDS` | numeric GitHub user ids that may sign in, comma separated. Billy's is `19499098`. empty: nobody signs in |
+| `STATS_GITHUB_ALLOWED_IDS` | numeric GitHub user ids, comma separated. an allowlisted GitHub id may sign in. empty: nobody signs in |
 | `STATS_GITHUB_CALLBACK_URL` | empty: `https://stats.nodentity.xyz/api/monitor/github/callback` |
 | `STATS_TARGETS` | the boxes to watch, `name=url` comma separated. empty: this box alone, `<ENV_NAME>=https://frontend`. a url may be an agent alone (`http://10.128.0.3:4300`): its `/health` is the check |
 | `STATS_TARGETS_URL` | not in `.env.example`. a fleet hub's `http://10.66.0.1:4400/stats-targets`: its paired machines are added to `STATS_TARGETS`, re-read every 30 s, at most 20, a static name wins over a fleet one, only `http://<ip in STATS_FLEET_NET>:4300` urls, the last list is kept while fleet is down, a machine leaves after 3 lists without it, and an `offline-expected` or never-online machine is grey, not down (docs/fleet.md, 6) |

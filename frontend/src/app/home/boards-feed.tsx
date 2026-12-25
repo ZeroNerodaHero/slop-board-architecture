@@ -22,9 +22,11 @@ import { RowText } from '@/shared-components/RowText'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
+import { HIDE_BARS } from '@/utils/hide-bars'
 
 const ROWS = 8
 const PHONE_NEWS_ROWS = 4
+const STILL_MS = 120
 const SLOTS = Array.from({ length: ROWS }, (_, i) => i)
 const TABLE = 'overflow-hidden font-code text-[11.5px] max-md:text-[11px]'
 const HEAD = 'grid h-5 items-center border-b border-secondaryStroke text-[10.5px] font-medium tracking-[0.02em] text-textTertiary'
@@ -78,6 +80,7 @@ function NewPosts() {
   const still = useReducedMotion()
   const box = useRef<HTMLDivElement>(null)
   const top = useRef<number | undefined>(undefined)
+  const settling = useRef<number | undefined>(undefined)
   const first = shown[0]?.postId
 
   useLayoutEffect(() => {
@@ -89,17 +92,22 @@ function NewPosts() {
 
   useEffect(() => () => setFeedHover(false), [])
 
+  const settle = (from: number) => {
+    const el = box.current
+    const row = el?.querySelector('li')?.getBoundingClientRect().height
+    if (!el || !row || el.scrollTop !== from) return
+    const top = Math.round(from / row) * row
+    if (Math.abs(top - from) >= 1) el.scrollTo({ top, behavior: still ? 'auto' : 'smooth' })
+  }
+
   return (
     <div
       ref={box}
       id="home-feed"
-      className={NEW_BOX}
+      className={cn(NEW_BOX, HIDE_BARS)}
       onScrollEnd={(e) => {
-        const el = e.currentTarget
-        const row = el.querySelector('li')?.getBoundingClientRect().height
-        if (!row) return
-        const top = Math.round(el.scrollTop / row) * row
-        if (Math.abs(top - el.scrollTop) >= 1) el.scrollTo({ top, behavior: still ? 'auto' : 'smooth' })
+        window.clearTimeout(settling.current)
+        settling.current = window.setTimeout(settle, STILL_MS, e.currentTarget.scrollTop)
       }}
       onPointerEnter={(e) => {
         if (e.pointerType === 'touch') return

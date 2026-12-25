@@ -7,7 +7,7 @@ const NOW = Date.now();
 const LONG = 'a-board-with-a-very-long-name-that-never-fits';
 const WIDTHS = [320, 390, 430];
 const WHO = { 'signed in': 'ann', 'signed out': null, loading: undefined };
-const PAGES = ['/', '/board/tech', `/board/${LONG}`, '/board/tech/archive', '/board/tech/one', `/board/${LONG}/one`, '/news', '/news/hello', '/board', '/groups', '/people'];
+const PAGES = ['/', '/board/tech', `/board/${LONG}`, '/board/tech/archive', `/board/${LONG}/archive`, '/board/tech/one', `/board/${LONG}/one`, '/news', '/news/hello', '/board', '/groups', '/people'];
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -41,7 +41,7 @@ function answer(p, me) {
   return undefined;
 }
 
-async function open(browser, me, width = 390) {
+async function open(browser, me, width = 390, held = false) {
   const { defaultBrowserType, ...phone } = playwright.devices['iPhone 13'];
   const context = await browser.newContext({ ...phone, viewport: { width, height: 760 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
@@ -53,7 +53,7 @@ async function open(browser, me, width = 390) {
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
     const p = new URL(route.request().url()).pathname;
-    if (p === '/api/me' && me === undefined) return undefined;
+    if ((p === '/api/me' && me === undefined) || (held && p.startsWith('/api/boards'))) return undefined;
     if (/avatar/.test(p)) return route.fulfill({ contentType: 'image/svg+xml', headers: { 'cache-control': 'max-age=600' }, body: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#d63"/></svg>' });
     const body = answer(p, me);
     const status = p === '/api/me' && !me ? 401 : body === undefined ? 404 : 200;
@@ -79,6 +79,8 @@ const read = (page) =>
     };
     const you = document.querySelector('#phone-you');
     const name = document.querySelector('#phone-back span.truncate, #phone-back h1');
+    const middle = (el) => (el ? (el.getBoundingClientRect().top + el.getBoundingClientRect().bottom) / 2 : null);
+    const bar = document.querySelector('#phone-board-rule') && document.querySelector('#phone-back');
     const plus = document.querySelector('#board-new-thread');
     const at = box(plus);
     const hits = at && [[-3.5, 0], [0, -3.5], [39.5, 0], [0, 39.5]].every(([x, y]) => plus.contains(document.elementFromPoint(at.left + (x || 18), at.top + (y || 18))));
@@ -92,6 +94,10 @@ const read = (page) =>
       hits,
       name: box(name),
       cut: name && name.scrollWidth > name.clientWidth && getComputedStyle(name).textOverflow === 'ellipsis',
+      line: bar && [you.querySelector('canvas, img') ?? you.querySelector('#user-drawer-open, [aria-hidden]'), bar.querySelector('svg'), name, plus].map(middle).filter((at) => at !== null),
+      back: bar?.textContent,
+      title: document.querySelector('#board-title')?.textContent,
+      said: bar?.getAttribute('aria-label'),
       header: document.querySelector('header').textContent,
       rule: box(document.querySelector('#phone-board-rule')),
       wide: document.documentElement.scrollWidth - innerWidth
@@ -108,7 +114,7 @@ const TESTS = {
           let home;
           for (const path of PAGES) {
             await visit(page, path, me);
-            if (/^\/board\/[^/]+(\/one)?$/.test(path)) await page.locator('#phone-board-rule').waitFor();
+            if (/^\/board\/[^/]+(\/(one|archive))?$/.test(path)) await page.locator('#phone-board-rule').waitFor();
             if (/one$/.test(path)) await page.locator('[data-post]').first().waitFor();
             const now = await read(page);
             home ??= now.you;
@@ -123,6 +129,13 @@ const TESTS = {
               expect(now.hits, `${path}: the + is smaller than 44px`);
               expect(now.plus.right - now.plus.left === 36 && now.plus.bottom - now.plus.top === 36 && now.plus.right === now.left - 4, `${path}: the + is at ${JSON.stringify(now.plus)}`);
               expect(now.name.right <= now.plus.left, `${path}: the name runs into the +`);
+            }
+            if (now.line) {
+              const slug = path.split('/')[2];
+              const archive = path.endsWith('/archive');
+              expect(now.line.length === (board ? 4 : 3) && now.line.every((at) => Math.abs(at - now.line[0]) < 0.3), `${path}: picture, arrow, name and + are centred at ${now.line}`);
+              expect(now.back === `/${slug}/${archive ? 'archive' : ''}`, `${path}: the header says ${now.back}`);
+              expect(now.title === (/one$/.test(path) ? undefined : `/${slug}/`) && now.said.includes(`/${slug}/`), `${path}: the title is ${now.title}, the arrow ${now.said}`);
             }
             if (path.includes(LONG)) expect(now.name.right <= now.left && (now.cut || width > 390), `${path}: the long name is not cut`);
             if (/one$/.test(path)) expect(!/\d+ re|view/.test(now.header) && !(await page.locator('#phone-thread-meta').count()), `the counts are still there: ${now.header}`);
@@ -166,6 +179,14 @@ const TESTS = {
       }
     ])
   ),
+  'a board, its archive and a thread load with one bone on the centre line': async (start) => {
+    const page = await start('ann', 390, true);
+    for (const path of ['/board/tech', '/board/tech/archive', '/board/tech/one']) {
+      await visit(page, path, 'ann');
+      const at = await page.evaluate(() => [...document.querySelectorAll('#user-drawer-open canvas, #phone-back svg, #phone-back .animate-pulse, #board-new-thread')].map((el) => (el.getBoundingClientRect().top + el.getBoundingClientRect().bottom) / 2));
+      expect(at.length === (path === '/board/tech' ? 4 : 3) && at.every((one) => Math.abs(one - at[0]) < 0.3), `${path}: centred at ${at}`);
+    }
+  },
   'the + opens the new thread form': async (start) => {
     const page = await start('ann');
     await visit(page, '/board/tech', 'ann');
@@ -224,8 +245,8 @@ const TESTS = {
           const [name, run] = job;
           const pages = [];
           try {
-            await run(async (me, width) => {
-              const page = await open(browser, me, width);
+            await run(async (me, width, held) => {
+              const page = await open(browser, me, width, held);
               pages.push(page);
               return page;
             });
