@@ -57,6 +57,54 @@ test('quoted words, addresses and long keys stay out of a foreign message', () =
   assert.equal(says('an open "quote that never ends'), 'Error: an open …');
 });
 
+let loads = 0;
+async function foreign(message: string, code = `new Error(${JSON.stringify(message)})`): Promise<string> {
+  const fresh = await import(`../src/infra/report.ts?load=${++loads}`);
+  fresh.report('soft', elsewhere(code));
+  return reports.at(-1)!.message.replace(/^Error: /, '');
+}
+
+test('quotes inside quoted words let none of them out', async () => {
+  const parse = await foreign('', `(() => { try { JSON.parse('say "meet bob at nine" now'); } catch (e) { return e; } })()`);
+  assert.match(parse, /^SyntaxError: Unexpected token …/);
+  assert.doesNotMatch(parse, /say|meet|bob/);
+  assert.equal(await foreign("'my friend isn't at home today' is no name"), '… is no name');
+  assert.equal(await foreign("can't read 'my \"own\" words' or `more` here, don't ask"), "can't read … here, don't ask");
+});
+
+test('every kind of quote mark is known', async () => {
+  for (const [open, close] of ['‘’', '‚‘', '„“', '“”', '””', '«»', '»«', '‹›', '「」', '´´', '``', '""', "''"]) {
+    assert.equal(await foreign(`bad ${open}my words${close} here`), 'bad … here');
+    assert.equal(await foreign(`bad ${open}my words`), 'bad …');
+  }
+  assert.equal(await foreign('can’t go on'), 'can’t go on');
+});
+
+test('short keys stay out', async () => {
+  const keys = ['abcdefghijklmnopqrstuvwx', 'AIzaSyA-12345678901234', 'AKIAIOSFODNN7EXAMPLE', 'JBSWY3DPEHPK3PXP', 'xKqTzWvBnMrLpQsD', '9f86d081884c7d65', 'a1b2-c3d4-e5f6-g7h8'];
+  for (const word of keys) assert.equal(await foreign(`bad ${word} here`), 'bad … here');
+});
+
+test('IP addresses stay out', async () => {
+  const ips = ['192.168.1.20', '10.0.0.1:3000', 'http://10.0.0.1:3000/in', '2001:db8::1', '[::1]:80', '2001:db8:0:0:1:0:0:1', 'fe80::1'];
+  for (const word of ips) assert.equal(await foreign(`bad ${word} here`), 'bad … here');
+});
+
+test('names from code stay', async () => {
+  const names =
+    'ethereum addEventListener getOwnPropertyDescriptor getElementById unhandledrejection lostpointercapture requestAnimationFrame RTCPeerConnection XMLHttpRequest createObjectURL BigUint64Array Uint8ClampedArray WebGL2RenderingContext uniformMatrix3x2fv QUOTA_EXCEEDED_ERR x-requested-with app.js:120:15 131.0.6778.86 -32603';
+  for (const name of names.split(' ')) assert.equal(await foreign(`lost ${name} here`), `lost ${name} here`);
+});
+
+test('a huge foreign message is quick and shows no piece of a cut key', async () => {
+  const began = performance.now();
+  for (const piece of ['"', "'", "a'", 'a', 'aB', '1', '1.', 'a:', '://', 'a://@', ' ', '-']) await foreign(`x${piece.repeat(100_000)}`);
+  const took = performance.now() - began;
+  assert.ok(took < 2000, `${took} ms`);
+  assert.equal(await foreign(`lost https://ann:${'pw'.repeat(400)}@site.example/in and https://site.example/${'in/'.repeat(400)}`), 'lost … and https://site.example');
+  assert.equal(await foreign(`${'k'.repeat(490)} Zq8${'v7'.repeat(20)}`), '… …');
+});
+
 test('a long foreign message is cut', () => {
   const said = rejected(elsewhere(`new Error('so many words '.repeat(5000))`));
   assert.ok(said.startsWith('Error: so many words so many'));

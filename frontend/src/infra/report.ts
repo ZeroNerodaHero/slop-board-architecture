@@ -22,12 +22,20 @@ const SECRET_KEYS = /^(sealed|sealedMedia|env|text|key|iv|token|phrase|seed|ct|p
 
 export const redactShield = (key: string, value: unknown): unknown => (SECRET_KEYS.test(key) ? '…' : value);
 
-const QUOTED = /"[^"]*"?|`[^`]*`?|“[^”]*”?|(^|\W)'[^']*'?/g;
+const MARK = "(?:(?!['’])[`´\\p{QMark}]|\\B['’]|['’]\\B)";
+const QUOTED = new RegExp(`${MARK}(?:[^]*${MARK}|[^]*)`, 'u');
+const IP = /\d{1,3}(?:\.\d{1,3}){3}|(?:[\da-f]{1,4}:){3}|::[\da-f]|[\da-f]::/i;
+const KEY = /[a-z]{19}|[A-Z]{19}|(?:\d-?){8}|(?=[a-z]*\d)[a-z\d]{12}|(?=[A-Z]*\d)[A-Z\d]{12}/;
+
+function hasKey(word: string): boolean {
+  const jumbled = (run: string) => run.match(/[A-Z]?[a-z]+|[A-Z]+|\d+/g)!.length * 3 > run.length;
+  return KEY.test(word) || !!word.match(/[A-Za-z\d][\w-]{11,}/g)?.some(jumbled);
+}
 
 function plainWord(word: string): string {
-  const site = /[a-z][a-z0-9+.-]*:\/\/[^\s/?#]*/i.exec(word)?.[0];
-  if (site) return site.replace(/\/\/.*@/, '//');
-  return /[/\\?#=@%&]|^\W*(?:data|blob):|\S{32}/i.test(word) ? '…' : word;
+  const site = /[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/?#]*/i.exec(word)?.[0].replace(/\/\/.*@/, '//');
+  if (site) return IP.test(site) || site.length > MAX_FOREIGN ? '…' : site;
+  return /[/\\?#=@%&]|^\W*(?:data|blob):|\S{32}/i.test(word) || IP.test(word) || hasKey(word) ? '…' : word;
 }
 
 function foreignOf(err: object): string {
@@ -37,7 +45,12 @@ function foreignOf(err: object): string {
   const said = failure ? name : tag === 'Object' ? made?.name : tag;
   const kind = typeof said === 'string' && /^[\w$]{1,40}$/.test(said) ? said : tag;
   if (!failure || typeof message !== 'string') return kind;
-  const words = message.slice(0, MAX_MESSAGE).replace(QUOTED, (_all, before = '') => `${before}…`).split(/\s+/).filter(Boolean).map(plainWord).join(' ');
+  const words = message
+    .replace(QUOTED, '…')
+    .split(/\s+/, MAX_FOREIGN)
+    .filter(Boolean)
+    .map((word) => plainWord(word.slice(0, MAX_MESSAGE)))
+    .join(' ');
   return words ? `${kind}: ${words.length > MAX_FOREIGN ? `${words.slice(0, MAX_FOREIGN)}…` : words}` : kind;
 }
 
