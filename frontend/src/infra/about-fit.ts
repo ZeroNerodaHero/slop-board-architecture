@@ -89,7 +89,7 @@ const CELL_PX = 71.5;
 const LEAST_CELL_PX = 67;
 const WIDEST_CELL_PX = 135.4;
 const CELL_STEPS = 64;
-const TEXT_SIZES = [1, 1.25];
+const TEXT_SIZES = [0.8, 1, 1.25];
 const EDGE_PX = 2;
 const PAD_PX = 12;
 const leastPad = (b: AboutBlock) => Math.min(4, Math.max(0, padOf(b.pad) - 4));
@@ -127,7 +127,7 @@ const HEADING_LINES = 2;
 const HEADING_LETTERS = 500;
 const MOST_LINES = 60;
 const MOST_GROWTH = 2;
-const MORE_ROWS = [Infinity, 12, 9, 7, 6, 5, 4, 3, 2, 1, 0];
+const SIZE_STEPS = 32;
 type Word = { px: number; letters: number; letter: number; line: number; space: number };
 type Line = { words: Word[]; line: number; indent: number; gap: number; after: number };
 
@@ -431,10 +431,19 @@ function bands(blocks: AboutBlock[]): AboutBlock[][] {
 
 type Spot = { col: number; row: number; w: number; h: number; reach: number; end: number; line: number; full: boolean; was: number };
 
-type Counted = { next: Map<string, number>; views: Map<string, View[]>; rows: Map<string, number> };
-type Straight = { blocks: AboutBlock[]; short: number };
+type Counted = { next: Map<string, number>; views: Map<string, View[][]>; rows: Map<string, number> };
+type Straight = { blocks: AboutBlock[] | null; fits: boolean };
 
-function straight(saved: AboutBlock[], from: number, to: number, rows: Rows, most: number, counted: Counted): Straight | null {
+const LEAST_SIZE = LEAST_CELL_PX / Math.max(...TEXT_SIZES);
+const MOST_SIZE = WIDEST_CELL_PX / Math.min(...TEXT_SIZES);
+const sizeAt = (step: number) => LEAST_SIZE * (MOST_SIZE / LEAST_SIZE) ** (step / SIZE_STEPS);
+
+const seenFrom = (size: number, [whole, ...narrower]: View[]): View[] => {
+  const cell = size * whole!.text;
+  return cell > WIDEST_CELL_PX ? [] : [{ ...whole!, cell: Math.max(whole!.cell, cell) }, ...narrower.filter((view) => view.cell >= cell)];
+};
+
+function straight(saved: AboutBlock[], from: number, to: number, rows: Rows, size: number, more: number, counted: Counted): Straight | null {
   const k = to / from;
   const cols = across(saved, from, to, NEAREST, rows);
   const spots = new Map<string, Spot>(saved.map((b) => [b.id, { ...b, col: 1, w: 1, ...cols.get(b.id), h: sizeIn(b, from, to).h, reach: 0, end: b.row + b.h, line: 0, full: false, was: b.col }]));
@@ -450,27 +459,30 @@ function straight(saved: AboutBlock[], from: number, to: number, rows: Rows, mos
   const nextNow = (b: AboutBlock) => nextRow(b, (c) => crosses(spotOf(b), spotOf(c)));
   const held = (b: AboutBlock) => moved.has(b.id) || nextWas(b) < Infinity || nextNow(b) < Infinity;
   const views = (b: AboutBlock, exact: boolean) => {
-    if (!exact) return [{ cell: CELL_PX, text: 1, part: 1 }];
+    if (!exact) return [[{ cell: CELL_PX, text: 1, part: 1 }]];
     const next = nextWas(b);
-    const list = counted.views.get(b.id) ?? TEXT_SIZES.flatMap((text) => (next < Infinity ? shownIn(b, Math.min(hMax(from), next - b.row), from, text) : [{ cell: LEAST_CELL_PX, text, part: 1 }]));
+    const list = counted.views.get(b.id) ?? TEXT_SIZES.map((text) => (next < Infinity ? shownIn(b, Math.min(hMax(from), next - b.row), from, text) : [{ cell: LEAST_CELL_PX, text, part: 1 }]));
     counted.views.set(b.id, list);
     return list;
   };
-  const counts = (b: AboutBlock, w: number, exact = held(b)) => {
-    const key = `${b.id} ${w} ${exact}`;
-    const rows = counted.rows.get(key) ?? Math.max(...views(b, exact).map((view) => Math.ceil(rowsOfWords(b, w, to, view))));
+  const countsFrom = (size: number, b: AboutBlock, w: number, exact: boolean) => {
+    const key = `${b.id} ${w} ${exact} ${size}`;
+    const rows = counted.rows.get(key) ?? Math.max(...views(b, exact).flatMap((list) => seenFrom(size, list).map((view) => Math.ceil(rowsOfWords(b, w, to, view)))));
     counted.rows.set(key, rows);
     return rows;
   };
-  const wants = (b: AboutBlock, w: number) => Math.min(Math.ceil(b.h * k) + most, counts(b, w));
-  const capped = (b: AboutBlock, w: number) => (nextWas(b) < Infinity ? wants(b, w) : Math.min(wants(b, w), Math.ceil(MOST_GROWTH * b.h * k * Math.max(1, (b.w * k) / w)) + 1));
+  const counts = (b: AboutBlock, w: number, exact = held(b)) => {
+    const rows = countsFrom(size, b, w, exact);
+    return more === 0 ? rows : Math.min(rows + more, countsFrom(LEAST_SIZE, b, w, exact));
+  };
+  const capped = (b: AboutBlock, w: number) => (nextWas(b) < Infinity ? counts(b, w) : Math.min(counts(b, w), Math.ceil(MOST_GROWTH * b.h * k * Math.max(1, (b.w * k) / w)) + 1));
   for (const band of bands(saved)) {
     if (!band.some((b) => cols.get(b.id)?.apart)) continue;
     for (const b of band) moved.add(b.id);
     if (band.some((b) => b.row !== band[0]!.row)) continue;
     const row = [...band].sort((a, b) => a.col - b.col).map((b) => ({ b, w: spotOf(b).w, h: spotOf(b).h }));
     const full = row.reduce((sum, { b }) => sum + b.w, 0) === from;
-    linesOfRow(row, to, full, wants, capped).forEach((list, line) => {
+    linesOfRow(row, to, full, counts, capped).forEach((list, line) => {
       let col = 1;
       for (const { b, w } of list) {
         Object.assign(spotOf(b), { col, w, line, full: true });
@@ -484,10 +496,10 @@ function straight(saved: AboutBlock[], from: number, to: number, rows: Rows, mos
     const { w } = spotOf(b);
     if (w < b.w * k) return true;
     const room = startRow(nextNow(b)) - startRow(b.row);
-    return room < Infinity && (closer || room < (nextWas(b) - b.row) * k) && wants(b, w) > room;
+    return room < Infinity && (closer || room < (nextWas(b) - b.row) * k) && counts(b, w) > room;
   };
   const tighter = saved.filter((b) => moved.has(b.id) || thin(b));
-  if (tighter.length === 0) return null;
+  if (tighter.length === 0) return { blocks: null, fits: true };
   const pad = inRows(2 * PAD_PX, to, CELL_PX);
   const under = (b: AboutBlock) => saved.filter((c) => c.row >= b.row + b.h && crosses(spotOf(b), spotOf(c)));
   const reach = new Map(
@@ -497,7 +509,7 @@ function straight(saved: AboutBlock[], from: number, to: number, rows: Rows, mos
         const { w, h } = spotOf(b);
         const free = Math.min(...under(b).map((c) => c.row)) - b.row;
         const thinner = k * Math.max(1, (b.w * k - pad) / Math.max(0.3, w - pad));
-        const need = held(b) ? wants(b, w) : capped(b, w);
+        const need = held(b) ? counts(b, w) : capped(b, w);
         const share = free * thinner;
         const rows = need === 0 ? (w < b.w * k ? Math.min(share, b.h * thinner) : h) : thin(b) ? need : Math.min(share, need);
         return [b.id, Math.max(h, Math.min(hMax(to), Math.ceil(rows)))];
@@ -529,14 +541,8 @@ function straight(saved: AboutBlock[], from: number, to: number, rows: Rows, mos
       placed.push(s);
     }
   }
-  const roomFor = (s: Spot) => Math.min(rowsMax(to) + 1, ...placed.filter((p) => p.row >= s.row + s.h && crosses(p, s)).map((p) => p.row)) - s.row;
-  const short = saved.reduce((sum, b) => {
-    const room = Math.max(spotOf(b).h, roomFor(spotOf(b)));
-    if (room >= hMax(to)) return sum;
-    const out = Math.min(hMax(to), counts(b, spotOf(b).w, true)) - room;
-    return out > 0 ? sum + out + 1 : sum;
-  }, 0);
-  return { blocks: saved.map((b) => ({ ...b, col: spotOf(b).col, row: spotOf(b).row, w: spotOf(b).w, h: spotOf(b).h })), short };
+  const fits = saved.every((b) => under(b).length > 0 || spotOf(b).row <= startRow(b.row) + 1 || spotOf(b).row + Math.min(hMax(to), counts(b, spotOf(b).w, true)) - 1 <= rowsMax(to));
+  return { blocks: saved.map((b) => ({ ...b, col: spotOf(b).col, row: spotOf(b).row, w: spotOf(b).w, h: spotOf(b).h })), fits };
 }
 
 function fitted(saved: AboutBlock[], from: number, to: number, fits: typeof FITS): AboutBlock[] | null {
@@ -550,11 +556,21 @@ function fitted(saved: AboutBlock[], from: number, to: number, fits: typeof FITS
 
 function straightest(saved: AboutBlock[], from: number, to: number, rows: Rows): AboutBlock[] | null {
   const counted: Counted = { next: new Map(), views: new Map(), rows: new Map() };
-  let best: Straight | null = null;
-  for (const most of MORE_ROWS) {
-    const now = straight(saved, from, to, rows, most, counted);
-    if (now?.short === 0) return now.blocks;
-    if (now && (!best || now.short < best.short)) best = now;
+  const at = (step: number, more = 0) => straight(saved, from, to, rows, sizeAt(step), more, counted);
+  let best = at(0);
+  if (best?.fits) return best.blocks;
+  let [cut, whole] = [0, SIZE_STEPS];
+  while (whole - cut > 1) {
+    const step = Math.floor((whole + cut) / 2);
+    const now = at(step);
+    if (now?.fits || !best) best = now;
+    if (now?.fits) whole = step;
+    else cut = step;
+  }
+  for (let more = 1; best?.fits && more < hMax(to); more += 1) {
+    const now = at(whole, more);
+    if (!now?.fits) break;
+    best = now;
   }
   return best && best.blocks;
 }

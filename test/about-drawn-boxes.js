@@ -63,6 +63,19 @@ const PRESSED_WORDS = [
   ['a word in 33 nested sizes', 1060, 125, { md: `${'{xl|'.repeat(33)}cat${'}'.repeat(33)}` }],
   ['a very long plain text from the large grid', 700, 100, { md: COMICS }, 32]
 ];
+const LARGE_ROWS = 11;
+const longPage = async (rowsOf) => {
+  const large = { md: `{2xl|${SHOP.slice(0, 92).trim()}}` };
+  const plain = { md: BREAD.slice(0, 112).trim() };
+  const rows = Array.from({ length: LARGE_ROWS + 1 }, (_, i) => (i === 5 ? plain : large));
+  const heights = new Map([[large, await rowsOf(large)], [plain, await rowsOf(plain)]]);
+  let row = 1;
+  return rows.flatMap((words, i) => {
+    const h = heights.get(words);
+    row += h;
+    return [5, 5, 6].map((w, j) => ({ ...block(`l${i}x${j}`, 1 + [0, 5, 10][j], row - h, w, h, 'a few words'), ...(words === large || j === 1 ? words : {}) }));
+  });
+};
 const thingsOf = (count) => Array.from({ length: count }, (_, i) => `- thing number ${i + 1}`).join('\n');
 const CUT_LISTS = [
   [15, 8, 800, 100],
@@ -850,6 +863,16 @@ const CASES = {
       }
     ])
   ),
+  'a long page that showed every word shows them all on the small grid': {
+    on: 'desktop',
+    width: 900,
+    blocks: longPage,
+    run: async (at) => {
+      await at.whole('before the press');
+      await at.pressed('small');
+      await at.whole('after small');
+    }
+  },
   'the titles on picture panels are whole for a visitor after small': {
     on: 'desktop',
     width: 900,
@@ -906,7 +929,8 @@ async function main() {
         let at;
         try {
           const { mid, cols } = job.one;
-          const blocks = mid ? inRow(mid, await rowsDrawn(browser, engine, job.one), cols) : job.one.blocks;
+          const rowsOf = (words) => rowsDrawn(browser, engine, { ...job.one, mid: words });
+          const blocks = mid ? inRow(mid, await rowsOf(mid), cols) : typeof job.one.blocks === 'function' ? await job.one.blocks(rowsOf) : job.one.blocks;
           at = await open(browser, engine, { phone: job.where === 'phone', width: job.one.width, blocks, lateFonts: job.one.lateFonts, cols, textSize: job.one.textSize });
           await job.one.run(at, browser);
           expect(!at.errors.length, `page errors: ${at.errors}`);
