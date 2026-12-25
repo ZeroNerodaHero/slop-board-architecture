@@ -18,6 +18,26 @@ const VIDEO_HOSTS: [&str; 10] = [
     "streamable.com",
     "tiktok.com",
 ];
+const TWITCH_PAGES: [&str; 18] = [
+    "directory",
+    "downloads",
+    "jobs",
+    "p",
+    "search",
+    "settings",
+    "subscriptions",
+    "inventory",
+    "wallet",
+    "friends",
+    "messages",
+    "turbo",
+    "prime",
+    "store",
+    "login",
+    "signup",
+    "videos",
+    "drops",
+];
 const STOPS: &str = "\u{3001}\u{3002}\u{ff0c}\u{ff0e}\u{ff01}\u{ff1f}\u{ff1a}\u{ff1b}\u{2026}\u{2014}\u{201c}\u{201d}\u{ff08}\u{ff09}\u{300c}\u{300d}\u{300e}\u{300f}\u{3010}\u{3011}\u{300a}\u{300b}\u{3008}\u{3009}\u{ff3b}\u{ff3d}\u{ff5b}\u{ff5d}";
 const TRAIL: &str = ".,;:!?'\"\u{00bb}\u{201d}\u{2019}";
 const BRACKETS: [(char, char); 4] = [('(', ')'), ('[', ']'), ('{', '}'), ('<', '>')];
@@ -431,12 +451,32 @@ pub(crate) fn poster(url: &Url) -> Option<Poster> {
             _ => None,
         },
         "vimeo.com" | "player.vimeo.com" => page(segs.iter().any(digits)),
-        "clips.twitch.tv" => page(segs.len() == 1 && segs[0] != "embed"),
-        "twitch.tv" => page(segs.len() == 1 || (segs.len() == 2 && segs[0] == "videos" && digits(&segs[1])) || (segs.len() == 3 && segs[1] == "clip")),
-        "streamable.com" => page(matches!(segs.len(), 1 | 2)),
+        "clips.twitch.tv" => page(matches!(segs[..], [slug] if twitch_clip(slug))),
+        "twitch.tv" => page(match segs[..] {
+            [channel] => twitch_channel(channel),
+            ["videos", id] => digits(&id),
+            [_, "clip", slug] => twitch_clip(slug),
+            _ => false,
+        }),
+        "streamable.com" => page(match segs[..] {
+            ["e" | "o", id] | [id] | [id, _] => streamable_id(id),
+            _ => false,
+        }),
         "tiktok.com" => page(segs.iter().position(|s| *s == "video").and_then(|at| segs.get(at + 1)).is_some_and(digits)),
         _ => None,
     }
+}
+
+fn twitch_channel(name: &str) -> bool {
+    (3..=25).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && !TWITCH_PAGES.contains(&name.to_ascii_lowercase().as_str())
+}
+
+fn twitch_clip(slug: &str) -> bool {
+    slug != "embed" && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn streamable_id(id: &str) -> bool {
+    (2..=12).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 fn youtube_poster(id: Option<&str>) -> Option<Poster> {
@@ -631,13 +671,31 @@ mod tests {
             "https://www.twitch.tv/videos/123",
             "https://www.twitch.tv/somebody/clip/GoodClip",
             "https://clips.twitch.tv/GoodClip",
+            "https://clips.twitch.tv/Good_Clip-1",
             "https://streamable.com/moo",
+            "https://streamable.com/e/moo",
+            "https://streamable.com/o/moo",
             "https://www.tiktok.com/@somebody/video/123",
         ] {
             assert_eq!(of(raw), Some(Poster::Page), "{raw}");
         }
         for raw in [
             "https://www.youtube.com/@somebody",
+            "https://www.twitch.tv/directory",
+            "https://www.twitch.tv/Settings",
+            "https://www.twitch.tv/settings",
+            "https://www.twitch.tv/ab",
+            "https://www.twitch.tv/abcdefghijklmnopqrstuvwxyz",
+            "https://www.twitch.tv/some-body",
+            "https://www.twitch.tv/somebody/clip/embed",
+            "https://www.twitch.tv/somebody/clip/has.a.dot",
+            "https://clips.twitch.tv/embed",
+            "https://clips.twitch.tv/has.a.dot",
+            "https://streamable.com/hello_world",
+            "https://streamable.com/e",
+            "https://streamable.com/e/hello_world",
+            "https://streamable.com/abcdefghijklm",
+            "https://streamable.com/e/moo/more",
             "https://www.youtube.com/watch?v=../../etc",
             "https://www.youtube.com/watch",
             "https://vimeo.com/about",
