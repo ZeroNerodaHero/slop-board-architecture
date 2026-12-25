@@ -3198,6 +3198,13 @@ pub(crate) fn unsettled_ask_sql(ask: &str, days: &str) -> String {
     )
 }
 
+pub(crate) fn ask_waits_sql(me: &str, hashes: &str, days: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM board_anon_requests r WHERE (r.to_user = {me} OR (r.to_user IS NULL AND r.to_hash = ANY({hashes}))) AND {})",
+        unsettled_ask_sql("r", days)
+    )
+}
+
 pub(crate) async fn sweep_asks_once(s: &AppState) -> Result<usize, ApiError> {
     let live = live_ask_sql("r", "$1");
     let gone: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(&format!(
@@ -6763,6 +6770,43 @@ mod tests {
             assert!(room.named_in("asks_changed", &since).await.is_empty() && room.heard(&room.target, &since).await.is_empty(), "{tag}: a declined request stays quiet");
             room.gone().await;
         }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_the_notifications_say_whether_a_friend_ask_waits() {
+        let _alone = SWEEPING.lock().await;
+        let room = AskRoom::new("wts").await;
+        let (cookie, guest_post, _) = room.guest().await;
+        let none = HeaderMap::new();
+        let waits = |headers: &HeaderMap, who: &Account| {
+            let (s, headers, who) = (room.s.clone(), headers.clone(), who.clone());
+            async move { crate::notify::list(State(s), headers, Me(Some(who))).await.unwrap().0["asks_wait"].as_bool().unwrap() }
+        };
+        assert!(!waits(&none, &room.target).await);
+        room.follow(&room.asker, &room.target).await;
+        for end in ["decline", "cancel", "expire", "accept"] {
+            let id = room.ask(room.posts[0]).await;
+            assert!(!room.waiting().await.is_empty() && waits(&none, &room.target).await, "{end}: it waits");
+            assert!(!waits(&none, &room.asker).await, "{end}: the asker has none waiting");
+            sqlx::query("DELETE FROM notifications WHERE user_id = $1").bind(room.target.id).execute(&room.s.db).await.unwrap();
+            assert!(waits(&none, &room.target).await, "{end}: also with an empty bell");
+            match end {
+                "decline" => room.decline(id).await,
+                "cancel" => room.cancel(id).await,
+                "expire" => {
+                    room.age(id, 8).await;
+                    assert!(!waits(&none, &room.target).await, "an old one waits no more");
+                    while sweep_asks_once(&room.s).await.unwrap() > 0 {}
+                }
+                _ => drop(room.accept(id).await),
+            }
+            assert!(room.waiting().await.is_empty() && !waits(&none, &room.target).await, "{end}: it is over");
+        }
+        room.ask(guest_post).await;
+        assert!(room.waiting().await.is_empty() && !waits(&none, &room.target).await, "a guest's request is not the account's");
+        assert!(!room.waiting_with(&cookie).await.is_empty() && waits(&cookie, &room.target).await, "the list shows it in the guest's own browser");
+        room.gone().await;
     }
 
     #[tokio::test]

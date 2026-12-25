@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, put};
 use axum::{Json, Router};
 use crate::timings::Redis;
@@ -974,17 +974,24 @@ fn item((id, kind, name, verified, avatar, at, read, text, actor, channel, seale
     item
 }
 
-pub(crate) async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
+pub(crate) async fn list(State(s): State<AppState>, headers: HeaderMap, Me(me): Me) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
-    let doc: Option<Value> = sqlx::query_scalar("SELECT notify FROM users WHERE id = $1").bind(me.id).fetch_optional(&s.db).await?;
-    let settings = doc.as_ref().map(Settings::from_doc).unwrap_or_default();
+    let hashes = crate::boards::viewer_hashes(&headers, Some(&me)).unwrap_or_default();
+    let kept: Option<(Value, bool)> = sqlx::query_as(&format!("SELECT notify, {} FROM users WHERE id = $1", crate::boards::ask_waits_sql("$1", "$2", "$3")))
+        .bind(me.id)
+        .bind(&hashes)
+        .bind(crate::boards::ASK_DAYS as i32)
+        .fetch_optional(&s.db)
+        .await?;
+    let (doc, asks_wait) = kept.unwrap_or_default();
+    let settings = Settings::from_doc(&doc);
     let rows = item_rows(&s.db, me.id, s.admins.iter().any(|a| a.id == me.id)).await?;
     let mut servers: Vec<String> = rows.iter().filter_map(|r| r.9.as_deref()?.split_once('/').map(|(server, _)| server.to_owned())).collect();
     servers.sort();
     servers.dedup();
     let badges: HashMap<String, crate::groups::Badge> = crate::groups::badges_named(&s.db, &servers).await?.into_iter().map(|b| (b.name.clone(), b)).collect();
     let items: Vec<Value> = rows.into_iter().map(|row| item(row, &badges)).collect();
-    Ok(Json(json!({ "settings": settings, "items": items })))
+    Ok(Json(json!({ "settings": settings, "items": items, "asks_wait": asks_wait })))
 }
 
 #[derive(Deserialize)]

@@ -534,7 +534,7 @@ mod tests {
             of_star.collect()
         };
         let bell = async || -> Vec<(i64, bool)> {
-            let Json(list) = notify::list(State(s.clone()), Me(Some(star.clone()))).await.unwrap();
+            let Json(list) = notify::list(State(s.clone()), HeaderMap::new(), Me(Some(star.clone()))).await.unwrap();
             list["items"].as_array().unwrap().iter().map(|n| (n["id"].as_i64().unwrap(), n["read"].as_bool().unwrap())).collect()
         };
         let press = |from: &auth::Account, to: &auth::Account| follow(State(s.clone()), Name(to.name.clone()), Me(Some(from.clone())), HeaderMap::new());
