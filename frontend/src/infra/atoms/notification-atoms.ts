@@ -5,7 +5,7 @@ import { askAgain } from '@/infra/ask-again';
 import { asksChanged, asksChangedSoon, asksStale, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
 import { idOfThisLogin, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom, chatShownAtom } from '@/infra/atoms/chat-atoms';
-import { viewingDm } from '@/infra/atoms/dm-atoms';
+import { dmSheetAtom, viewingDm } from '@/infra/atoms/dm-atoms';
 import { catchUpFollowing } from '@/infra/atoms/follow-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { onEvents } from '@/infra/events';
@@ -294,7 +294,7 @@ export function clearNotifySettingsNote() {
 function viewedRoom(): { server: string; channel: string } | null {
   const room = store.get(roomAtom);
   const channel = store.get(chatChannelAtom);
-  if (!room || !channel || document.visibilityState !== 'visible') return null;
+  if (!room || !channel || store.get(chatShownAtom) !== room.name || store.get(dmSheetAtom) || document.visibilityState !== 'visible') return null;
   return { server: room.name, channel };
 }
 
@@ -344,6 +344,7 @@ function channelRenamed(from: string, to: string) {
 
 store.sub(chatChannelAtom, readViewed);
 store.sub(chatShownAtom, readViewed);
+store.sub(dmSheetAtom, readViewed);
 
 let entered = '';
 store.sub(roomAtom, () => {

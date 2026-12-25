@@ -311,7 +311,7 @@ async function pressChat(page) {
 }
 const word = (id, channel, text) => ({ id: `${id}-0`, from: 'pal1', channel, text, verified: true, groups: [], avatar: null, at: id, images: [] });
 const withGroups = () => {
-  const channels = [group.channels[0], { name: 'memes', about: '', home: false, can_delete: true, can_edit: true }];
+  const channels = [group.channels[0], { name: 'memes', about: '', home: false, can_delete: true, can_edit: true }, { name: 'talk', kind: 'voice', about: '', home: false, can_delete: true, can_edit: true }];
   const [club, den] = ['club', 'den'].map((name) => ({ ...room, name, slug: name, title: name, badge: name, channels }));
   const items = [news(14, 'chat', 'pal1', { text: 'words', channel: 'club/general' }), news(12, 'chat', 'pal1', { text: 'a joke', channel: 'club/memes' })];
   return {
@@ -333,6 +333,14 @@ const readsOf = (page) => {
   });
   return reads;
 };
+const newLine = async (page, net) => {
+  tell(net, { type: 'notification', to: 'ann', ...news(20, 'chat', 'pal1', { text: 'more words', channel: 'club/general' }) });
+  await wait(500);
+};
+async function readsNothing(page, net, reads) {
+  await newLine(page, net);
+  same(reads, [], 'the channels marked read while the chat is not shown');
+}
 const groupUnread = (page, name) => page.evaluate((id) => Number(document.querySelector(id).ariaLabel.match(/(\d+) unread/)?.[1] ?? 0), `#sidebar-group-${name}`);
 const focused = (page) => page.evaluate(() => ({ id: document.activeElement.id, ring: document.activeElement.matches(':focus-visible') }));
 
@@ -759,6 +767,59 @@ const CASES = {
       }
     ])
   ),
+  'a group line that comes while its voice room is shown stays unread until the chat is back': async (start) => {
+    const { page, net } = await start('/groups/club', [], undefined, false, withGroups());
+    await page.getByText('words in club').first().waitFor();
+    await page.locator('#group-drawer-open').tap();
+    await page.locator('#group-voice-talk').first().tap();
+    await page.locator('#voice-room').waitFor();
+    await wait(500);
+    const reads = readsOf(page);
+    await readsNothing(page, net, reads);
+    await account(page);
+    same(await groupUnread(page, 'club'), 2, 'the unread number beside the voice room');
+    await back(page);
+    await wait(400);
+    await back(page);
+    await page.getByText('words in club').first().waitFor();
+    await wait(500);
+    same(reads, ['club/general'], 'the channels marked read once the chat is back');
+  },
+  'a group left before its lines came stays unread': async (start) => {
+    const { page, context } = await start('/news', [], undefined, false, withGroups());
+    let come;
+    const held = new Promise((done) => (come = done));
+    await context.route('**/api/groups/club/messages*', async (route) => {
+      await held;
+      await route.abort().catch(() => undefined);
+    });
+    const reads = readsOf(page);
+    await account(page);
+    await page.locator('#sidebar-group-club').tap();
+    await page.locator('#chat-lines').waitFor();
+    await wait(800);
+    same(await page.getByText('words in club').count(), 0, 'the lines shown');
+    await back(page);
+    await page.waitForURL('**/news');
+    await wait(500);
+    come();
+    same(reads, [], 'the channels marked read');
+    await account(page);
+    same(await groupUnread(page, 'club'), 2, 'the unread number');
+  },
+  'a group line that comes under a chat stays unread until the chat is closed': async (start) => {
+    const { page, net } = await start('/groups/club', [], undefined, false, withGroups());
+    await page.getByText('words in club').first().waitFor();
+    await account(page);
+    await page.locator('#friend-pal1').tap();
+    await shows(page, 'chat account', 'the chat over the group');
+    const reads = readsOf(page);
+    await readsNothing(page, net, reads);
+    await back(page);
+    await shows(page, 'account', 'the chat closed');
+    await wait(300);
+    same(reads, ['club/general'], 'the channels marked read once it is closed');
+  },
   [`notifications and settings by turns ${TIMES} times, no step is left`]: async (start) => {
     const { page } = await start('/news');
     const steps = await page.evaluate(() => history.length);

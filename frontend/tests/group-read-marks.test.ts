@@ -43,6 +43,7 @@ const { store } = await import('../src/infra/store.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { enterRoom, leaveRoom } = await import('../src/infra/atoms/room-atoms.ts')
 const { chatShown, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { dmSheetAtom } = await import('../src/infra/atoms/dm-atoms.ts')
 const { forgetNotifications, loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 
 const settle = () => new Promise((done) => setTimeout(done, 10))
@@ -62,6 +63,10 @@ async function leave() {
   away()
   away = () => undefined
   leaveRoom()
+  await settle()
+}
+const hear = async (id: number, channel: string) => {
+  port.onmessage?.({ data: { kind: 'frame', frame: { type: 'notification', ...row(id, channel) } } })
   await settle()
 }
 async function signIn(name: string | null) {
@@ -106,4 +111,44 @@ test('another account reads only its own rows, signed out nothing', async () => 
   await signIn('bea')
   assert.deepEqual(unread(), ['club/general'])
   assert.deepEqual(puts, [read('den/general')])
+})
+
+test('a line that comes while the voice room is shown in place of the chat stays unread until the chat is back', async () => {
+  await show('club')
+  away()
+  await hear(10, 'club/general')
+  assert.deepEqual(unread(), ['club/general', 'den/memes', 'den/general'])
+  assert.deepEqual(puts, [])
+  away = chatShown('club')
+  assert.deepEqual(unread(), ['den/memes', 'den/general'])
+  assert.deepEqual(puts, [read('club/general')])
+})
+
+test('a group left before its chat is drawn stays unread', async () => {
+  enterRoom('den')
+  await settle()
+  serverChat('den').showChannel('general')
+  await loadNotifications()
+  assert.deepEqual(unread(), ['den/memes', 'den/general'])
+  await leave()
+  assert.deepEqual(unread(), ['den/memes', 'den/general'])
+  assert.deepEqual(puts, [])
+})
+
+test('a line that comes under a direct message sheet stays unread until the sheet is closed', async () => {
+  await show('club')
+  store.set(dmSheetAtom, true)
+  await hear(10, 'club/general')
+  assert.deepEqual(unread(), ['club/general', 'den/memes', 'den/general'])
+  assert.deepEqual(puts, [])
+  store.set(dmSheetAtom, false)
+  assert.deepEqual(unread(), ['den/memes', 'den/general'])
+  assert.deepEqual(puts, [read('club/general')])
+})
+
+test('a line that comes while the chat is shown is read at once', async () => {
+  await show('club')
+  await hear(10, 'club/general')
+  assert.deepEqual(unread(), ['den/memes', 'den/general'])
+  assert.deepEqual(puts, [read('club/general')])
 })
