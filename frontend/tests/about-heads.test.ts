@@ -52,6 +52,17 @@ test('a heading that is no longer all bold is a line with the bold left in it', 
   assert.equal(htmlToMarkdown('<p>My best friends</p>'), 'My best friends');
 });
 
+test('a line made from a heading is bold once and no heading', () => {
+  assert.equal(htmlToMarkdown('<p><strong data-head="0"><strong>two</strong></strong></p>'), '**two**');
+  assert.equal(htmlToMarkdown('<p><strong data-head="0"><span data-size="lg"><strong>two</strong></span></strong></p>'), '**{lg|two}**');
+  assert.equal(htmlToMarkdown('<p><strong data-head="1">My <strong>best</strong> friends<br>two</strong></p>'), '# My **best** friends\n**two**');
+});
+
+test('bold taken off and put back leaves a heading', () => {
+  assert.equal(htmlToMarkdown('<p><span data-head="1"><b>My</b></span><strong data-head="1"> <strong>best</strong> friends</strong></p>'), '# My **best** friends');
+  assert.equal(htmlToMarkdown('<p><span data-head="1">My</span><strong data-head="1"> <strong>best</strong> friends</strong></p>'), 'My **best friends**');
+});
+
 test('a heading between other lines keeps them apart', () => {
   const md = 'one\n\n## a *b*\n\n- c\n- d\n\n> e';
   assert.equal(htmlToMarkdown(boldHeadsHtml('one\n## a *b*\n- c\n- d\n> e')), md);

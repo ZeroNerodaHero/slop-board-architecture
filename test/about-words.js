@@ -93,18 +93,35 @@ for (const phone of [false, true])
         expect(page === html, `the page has ${page}`);
       }
     ]);
-CASES.push([
-  'enter at the end of a heading starts a line that is no heading',
-  async (browser, user) => {
-    const page = await edit(browser, user, false, '# My **best** friends', async ({ page, caret }) => {
-      await caret(' friends');
-      await page.keyboard.press('Enter');
-      await page.keyboard.type('two');
-      return '# My **best** friends\n\n**two**';
-    });
-    expect(page === '<h2>My <strong>best</strong> friends</h2><p><strong>two</strong></p>', `the page has ${page}`);
-  }
-]);
+for (const [md, last, act, want, html] of [
+  ['# My **best** friends', ' friends', 'two', '# My **best** friends\n\n**two**', '<h2>My <strong>best</strong> friends</h2><p><strong>two</strong></p>'],
+  ['# My **best**', 'best', 'two', '# My **best**\n\n**two**', '<h2>My <strong>best</strong></h2><p><strong>two</strong></p>'],
+  ['## **Best friends**', 'friends', 'two', '## **Best friends**\n\n**two**', '<h2><strong>Best friends</strong></h2><p><strong>two</strong></p>']
+])
+  for (const paste of [false, true])
+    CASES.push([
+      `${paste ? 'a line pasted' : 'enter'} at the end of ${md} is no heading`,
+      async (browser, user) => {
+        const page = await edit(browser, user, false, md, async ({ page, caret }) => {
+          await caret(last);
+          if (paste)
+            await page.evaluate(
+              ([where, text]) => {
+                const data = new DataTransfer();
+                data.setData('text/plain', text);
+                document.querySelector(where).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+              },
+              [INK, `\n${act}`]
+            );
+          else {
+            await page.keyboard.press('Enter');
+            await page.keyboard.type(act);
+          }
+          return want;
+        });
+        expect(page === html, `the page has ${page}`);
+      }
+    ]);
 
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});

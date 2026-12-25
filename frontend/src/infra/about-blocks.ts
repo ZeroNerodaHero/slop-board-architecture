@@ -1263,7 +1263,7 @@ function decodeEntities(s: string): string {
 }
 
 function parseHtml(html: string): HNode[] {
-  const root: HEl = { tag: '#root', href: '', size: null, head: 0, kids: [] };
+  const root: HEl = { tag: '#root', href: '', size: null, head: -1, kids: [] };
   const stack: HEl[] = [root];
   let skip = 0;
   const re = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>|([^<]+|<)/g;
@@ -1287,12 +1287,12 @@ function parseHtml(html: string): HNode[] {
     }
     const href = /href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[3] ?? '');
     const size = tag === 'span' ? /(?:^|\s)data-size\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>/]+))/i.exec(m[3] ?? '') : null;
-    const head = tag === 'strong' ? /(?:^|\s)data-head="([1-6])"/.exec(m[3] ?? '') : null;
+    const head = tag === 'strong' || tag === 'span' ? /(?:^|\s)data-head="([0-6])"/.exec(m[3] ?? '') : null;
     const el: HEl = {
       tag,
       href: decodeEntities(href?.[1] ?? href?.[2] ?? href?.[3] ?? ''),
       size: textSize(size?.[1] ?? size?.[2] ?? size?.[3]),
-      head: Number(head?.[1] ?? 0),
+      head: Number(head?.[1] ?? -1),
       kids: []
     };
     top.kids.push(el);
@@ -1317,7 +1317,7 @@ function headLevel(nodes: HNode[]): number {
   let level = -1;
   const allBold = (list: HNode[], bold: boolean, head: number): boolean =>
     list.every((n) => {
-      if (typeof n !== 'string') return allBold(n.kids, bold || isBold(n), head || n.head);
+      if (typeof n !== 'string') return allBold(n.kids, bold || isBold(n), Math.max(head, n.head));
       if (!n.replace(/\u200b/g, '').trim()) return true;
       if (level < 0) level = head;
       return bold;
@@ -1328,7 +1328,7 @@ function headLevel(nodes: HNode[]): number {
 function boldMd(n: HEl, sized: boolean, bold: Bold): string {
   if (bold === 'line') return inlineMd(n.kids, sized, 'mark');
   if (bold === 'done') return inlineMd(n.kids, sized, 'done');
-  return wrapMark('**', inlineMd(n.kids, sized, n.head ? 'done' : 'mark'));
+  return wrapMark('**', inlineMd(n.kids, sized, n.head < 0 ? 'mark' : 'done'));
 }
 
 function inlineMd(nodes: HNode[], sized = false, bold: Bold = 'mark'): string {
@@ -1400,7 +1400,7 @@ function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
     else {
       const level = headLevel(n.kids);
       const lines = linesOf(inlineMd(n.kids, false, level ? 'line' : 'mark'));
-      if (lines.length) out.push({ kind: 'p', lines: level ? lines.map((l) => `${'#'.repeat(level)} ${l}`) : lines });
+      if (lines.length) out.push({ kind: 'p', lines: level ? lines.map((l, i) => (i && !l.includes('**') ? `**${l}**` : `${'#'.repeat(level)} ${l}`)) : lines });
     }
   }
   flush();

@@ -100,8 +100,10 @@ function inlineShortcut(kit: Kit): boolean {
   return false;
 }
 
-function dropEmptyHeads(root: HTMLElement) {
-  for (const el of root.querySelectorAll('strong[data-head]')) if (!el.textContent?.replace(/\u200b/g, '').trim()) el.removeAttribute('data-head');
+const headsIn = (root: HTMLElement) => [...root.querySelectorAll('strong[data-head]')];
+
+function dropHeads(heads: Element[]) {
+  for (const el of heads) el.setAttribute('data-head', '0');
 }
 
 function resize(root: HTMLElement, level: number): boolean {
@@ -308,7 +310,7 @@ export function RichText({
           const native = e.nativeEvent as InputEvent;
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertText' && native.data && KIT_KEYS[kit].includes(native.data)) inlineShortcut(kit);
-          else if (native.inputType === 'insertParagraph') dropEmptyHeads(e.currentTarget);
+          else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
           emit(true, native.inputType === 'historyUndo');
         }}
         onCompositionStart={() => {
@@ -359,7 +361,12 @@ export function RichText({
           const text = e.clipboardData.getData('text/plain');
           if (html && kit === 'full')
             document.execCommand('insertHTML', false, markdownToHtml(fitInsert(htmlToMarkdown(el.innerHTML), 0, 0, htmlToMarkdown(html), MD_MAX)));
-          else document.execCommand('insertText', false, fitText(el, spot, text.replace(/\r\n?/g, '\n')));
+          else {
+            const heads = new Set(headsIn(el));
+            document.execCommand('insertText', false, fitText(el, spot, text.replace(/\r\n?/g, '\n')));
+            dropHeads(headsIn(el).filter((head) => !heads.has(head)));
+            emit();
+          }
         }}
         className={cn(RICH, EMPTY_HINT, editable && 'pointer-events-auto cursor-text select-text', className)}
       />
