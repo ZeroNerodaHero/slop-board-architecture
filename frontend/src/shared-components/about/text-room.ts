@@ -74,7 +74,7 @@ export function placeCaret(line: HTMLElement, spot: number) {
   window.getSelection()?.collapse(...nodeAt(line, spot));
 }
 
-export type Picked = { first: HTMLElement; last: HTMLElement; before: HTMLElement; after: HTMLElement };
+export type Picked = { first: HTMLElement; last: HTMLElement; before: HTMLElement; after: HTMLElement; soft: boolean };
 
 function trimmed(part: HTMLElement, end: boolean): HTMLElement {
   const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
@@ -88,12 +88,20 @@ function trimmed(part: HTMLElement, end: boolean): HTMLElement {
   return part;
 }
 
+function overBreak(line: HTMLElement, spot: Spot): boolean {
+  const over = document.createRange();
+  over.setStart(spot.startContainer, spot.startOffset);
+  over.setEnd(spot.endContainer, spot.endOffset);
+  return over.commonAncestorContainer === line && over.cloneContents().querySelector('br') !== null;
+}
+
 const boxed = (part: Node) => inside(document.createElement('div'), part) as HTMLElement;
 
 export function pickOver(root: HTMLElement, spot: Spot): Picked | null {
   const first = lineAt(root, spot.startContainer);
   const last = lineAt(root, spot.endContainer);
-  if (!first || !last || first === last) return null;
+  const soft = first === last;
+  if (!first || !last || (soft && !overBreak(first, spot))) return null;
   const at = document.createRange();
   at.setStart(spot.startContainer, spot.startOffset);
   const before = boxed(partOf(first, at, true));
@@ -101,7 +109,7 @@ export function pickOver(root: HTMLElement, spot: Spot): Picked | null {
   at.setStart(spot.endContainer, spot.endOffset);
   const after = boxed(partOf(last, at, false));
   if (atEdge(last, at, true)) trimmed(after, false);
-  return { first, last, before, after };
+  return { first, last, before, after, soft };
 }
 
 function inside(outer: Node, inner: Node): Node {

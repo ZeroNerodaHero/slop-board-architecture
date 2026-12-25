@@ -596,6 +596,97 @@ for (const text of ['日本', ''])
       }))
   ]);
 
+const LEANS = [
+  (w) => w,
+  (w) => `~~${w}~~`,
+  (w) => `__${w}__`,
+  (w) => `{lg|${w}}`,
+  (w) => `[${w}]${LINK}`
+];
+const lean = (w) => `*${w}*`;
+const same = (w) => w;
+const typedBetween = (a, b) => {
+  if (a === b && ![LEANS[1], LEANS[2]].includes(a)) return a('one tQten');
+  return a === LEANS[4] ? `${a('one t')}Q${b('ten')}` : a('one tQ') + b('ten');
+};
+const lines = (a, b) => `${a}\n\n${b}`;
+const softLines = (a, b) => `${a}\n${b}`;
+const typedOver = (md, want) => [md, 7, ['Q'], want];
+const breakOnly = (md, want) => [md, 'break', ['Q'], want];
+const bold = (w) => `**${w}**`;
+const link = (w) => `[${w}]${LINK}`;
+const MEETS = [
+  ...LEANS.flatMap((a) => LEANS.map((b) => typedOver(lines(lean(a('one two')), lean(b('six ten'))), lean(typedBetween(a, b))))),
+  typedOver('_one two_\n\n_six ten_', '*one tQten*'),
+  typedOver('*one two*\n\n_six ten_', '*one tQten*'),
+  typedOver('> *one two*\n\n*six ten*', '> *one tQten*'),
+  typedOver('- *one two*\n- *six ten*', '- *one tQten*'),
+  typedOver('*one two*\n\n- *six ten*\n- three', '*one tQten*\n\n- three'),
+  typedOver('we **go** *one two*\n*six ten* now', 'we **go** *one tQten* now'),
+  ['*one two*\n\n*six ten*', 7, ['Backspace'], '*one tten*'],
+  ['*one two*\n\n*six ten*', 7, ['Delete'], '*one tten*'],
+  ['*one two*\n\n*six ten*', 'break', ['Backspace'], '*one twosix ten*'],
+  ['*~~one two~~*\n*~~six ten~~*', 'start', ['Backspace'], '*~~one two~~~~six ten~~*'],
+  ['*~~one two~~*\n*~~six ten~~*', 'end', ['Delete'], '*~~one two~~~~six ten~~*'],
+  ['***one** x **two***', 'middle', ['Backspace'], '***onetwo***'],
+  ...[lines, softLines, (a, b) => `- ${a}\n- ${b}`, (a, b) => `> ${a}\n\n${b}`].flatMap((text) => [
+    typedOver(text(link('one two'), link('six ten')), text('', '').replace(/\n[^]*/, '') + link('one tQten')),
+    typedOver(text(bold(link('one two')), bold(link('six ten'))), text('', '').replace(/\n[^]*/, '') + bold(link('one tQten')))
+  ]),
+  ...[same, bold, (w) => `~~${w}~~`, (w) => `***${w}***`, (w) => `~~**${w}**~~`, (w) => `{lg|**${w}**}`].map((mark) =>
+    breakOnly(softLines(mark('one two'), mark('six ten')), mark === same ? 'one twoQsix ten' : mark('one twoQ') + mark('six ten'))
+  ),
+  breakOnly('*one two*\n*six ten*', '*one twoQsix ten*'),
+  breakOnly('***one two***\n**six ten**', '***one twoQ*****six ten**')
+];
+const typedIn = (html) => html.replace(/<[^>]*>/g, '');
+const pickFor = async (box, how) => {
+  if (how === 'start') return box.caret('six', 0);
+  if (how === 'end') return box.caret('two');
+  if (how === 'middle') return box.caret('one').then(() => presses(box.page, ...Array(3).fill('Shift+ArrowRight')));
+  if (how !== 'break') return over(box, 'two', how);
+  await box.caret('two');
+  return box.page.keyboard.press('Shift+ArrowRight');
+};
+for (const [i, [md, how, keys, want]] of MEETS.entries())
+  for (const phone of i % 6 === 0 ? [false, true] : [false])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: marks that meet after ${keys} over ${how} in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        const page = await edit(browser, user, phone, md, async (box) => {
+          await pickFor(box, how);
+          await presses(box.page, ...keys);
+          return want;
+        });
+        expect(!/[*_~{}[\]]/.test(typedIn(page)), `the page has ${page}`);
+      }
+    ]);
+for (const [md, how] of [[lines(link('one two'), link('six ten')), 7], [softLines(link('one two'), link('six ten')), 7], [softLines(bold('one two'), bold('six ten')), 'break']])
+  CASES.push([
+    `one undo and one redo of a letter over ${how} in ${JSON.stringify(md)}`,
+    async (browser, user) =>
+      void (await edit(browser, user, false, md, async (box) => {
+        const was = await wordsIn(box.page);
+        await pickFor(box, how);
+        const picked = await selected(box.page);
+        await box.page.keyboard.press('Q');
+        const now = await wordsIn(box.page);
+        await box.page.keyboard.press(UNDO);
+        expect((await wordsIn(box.page)) === was, `one undo leaves ${await wordsIn(box.page)}`);
+        expect((await selected(box.page)) === picked, `one undo picks ${JSON.stringify(await selected(box.page))}`);
+        await box.page.keyboard.press(REDO);
+        expect(plain(await wordsIn(box.page)) === plain(now), `redo leaves ${await wordsIn(box.page)}`);
+        await box.page.keyboard.type('s');
+        return how === 7 ? link('one tQsten') : bold('one twoQs') + bold('six ten');
+      }))
+  ]);
+if (ENGINE === 'chromium')
+  for (const [mark, want] of [[lean, lean('one t日本ten')], [link, link('one t日本ten')], [bold, bold('one t日本') + bold('ten')]])
+    CASES.push([
+      `composing over a picked break in ${JSON.stringify(softLines(mark('one two'), mark('six ten')))}`,
+      async (browser, user) => void (await edit(browser, user, false, softLines(mark('one two'), mark('six ten')), async (box) => (await composeOver(box, 7), want)))
+    ]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
   const todo = CASES.filter(([name]) => ONLY.test(name));

@@ -969,7 +969,16 @@ function parseHtml(html: string): HNode[] {
   return root.kids;
 }
 
-const MD_MARKS: Record<string, string> = { i: '*', em: '*', u: '__', s: '~~', strike: '~~', del: '~~' };
+const LEAN_ON = '\ufdd0';
+const LEAN_OFF = '\ufdd1';
+const BOLD_ON = '\ufdd2';
+const BOLD_OFF = '\ufdd3';
+const STAR_SIGNS = /[\ufdd0-\ufdd3]/g;
+const LEANS_MEET = /(?<![*\ufdd1\ufdd3])\ufdd1\ufdd0(?![*\ufdd0\ufdd2])/g;
+const LEANING = /\ufdd0[^\ufdd0\ufdd1]*\ufdd1/g;
+const BOLDS_MEET = /(?<!\*)\ufdd3\ufdd2(?!\*)/g;
+const LEAN_TAGS = new Set(['i', 'em']);
+const MD_MARKS: Record<string, string> = { u: '__', s: '~~', strike: '~~', del: '~~' };
 
 export function wrapMark(mark: string, inner: string, end = mark): string {
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner);
@@ -994,17 +1003,18 @@ function headLevel(nodes: HNode[]): number {
 }
 
 function boldMd(n: HEl, sized: boolean, bold: Bold): string {
-  if (bold === 'line') return inlineMd(n.kids, sized, 'mark');
-  if (bold === 'done') return inlineMd(n.kids, sized, 'done');
-  return wrapMark('**', inlineMd(n.kids, sized, n.head < 0 ? 'mark' : 'done'));
+  if (bold === 'line') return markedMd(n.kids, sized, 'mark');
+  if (bold === 'done') return markedMd(n.kids, sized, 'done');
+  return wrapMark(BOLD_ON, markedMd(n.kids, sized, n.head < 0 ? 'mark' : 'done'), BOLD_OFF);
 }
 
-function inlineMd(nodes: HNode[], sized = false, bold: Bold = 'mark'): string {
+function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
   let out = '';
   for (const n of nodes) {
     if (typeof n === 'string') {
       const text = n
         .replace(/\u200b/g, '')
+        .replace(STAR_SIGNS, '')
         .replace(/\u00a0/g, ' ')
         .replace(/[\t\n\r]+/g, ' ')
         .replace(/\{(?=(?:xs|sm|lg|xl|2xl)\|)/g, '\\{');
@@ -1019,9 +1029,10 @@ function inlineMd(nodes: HNode[], sized = false, bold: Bold = 'mark'): string {
       out += boldMd(n, sized, bold);
       continue;
     }
-    const inner = inlineMd(n.kids, sized || (n.tag === 'span' && n.size !== null), bold);
+    const inner = markedMd(n.kids, sized || (n.tag === 'span' && n.size !== null), bold);
     const mark = MD_MARKS[n.tag];
     if (mark) out += wrapMark(mark, inner);
+    else if (LEAN_TAGS.has(n.tag)) out += wrapMark(LEAN_ON, inner, LEAN_OFF);
     else if (n.tag === 'span' && n.size) out += wrapMark(`{${n.size}|`, inner, '}');
     else if (n.tag === 'a') {
       const href = httpUrl(n.href);
@@ -1030,6 +1041,13 @@ function inlineMd(nodes: HNode[], sized = false, bold: Bold = 'mark'): string {
     else out += inner;
   }
   return out;
+}
+
+function inlineMd(nodes: HNode[], bold: Bold = 'mark'): string {
+  return markedMd(nodes, false, bold)
+    .replace(LEANS_MEET, '')
+    .replace(LEANING, (words) => words.replace(BOLDS_MEET, ''))
+    .replace(STAR_SIGNS, (sign) => (sign < BOLD_ON ? '*' : '**'));
 }
 
 type MdBlock = { kind: 'p' | 'h2' | 'h3' | 'ul' | 'ol' | 'quote'; lines: string[] };
@@ -1058,7 +1076,7 @@ function splitAtBreaks(nodes: HNode[]): HNode[][] {
   return lines;
 }
 
-const textLines = (nodes: HNode[], bold: Bold = 'mark') => splitAtBreaks(nodes).flatMap((line) => linesOf(inlineMd(line, false, bold)));
+const textLines = (nodes: HNode[], bold: Bold = 'mark') => splitAtBreaks(nodes).flatMap((line) => linesOf(inlineMd(line, bold)));
 
 function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
   let run: HNode[] = [];
