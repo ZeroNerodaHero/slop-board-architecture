@@ -62,7 +62,7 @@ import {
 } from '@/infra/about-blocks';
 import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
 import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
-import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, TOO_LONG } from '@/infra/about-finish';
+import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
@@ -1786,8 +1786,10 @@ export function AboutEditor({
       onPick: () => setAsking(true)
     }
   ];
+  const long = sayNow === TOO_LONG;
+  const longLabel = `${TOO_LONG}: ${TOO_LONG_WHY}`;
   const draftChip = (
-    <span id="about-draft" role="status" className={cn('flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-medium text-textTertiary', !sayNow && 'invisible')}>
+    <span id="about-draft" role="status" className={cn('flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-medium text-textTertiary', !sayNow && 'invisible')} aria-label={long ? longLabel : undefined}>
       {(sayNow === 'draft' || !sayNow) && <span aria-hidden className="size-2 shrink-0 rounded-control bg-amber-400" />}
       <span className="max-w-40 truncate">{sayNow || 'draft'}</span>
     </span>
@@ -1796,14 +1798,14 @@ export function AboutEditor({
   const apart = tight || shape === 'bubble';
   const reason = apart && unpublished ? sayNow.slice(NOT_PUBLISHED.length) : '';
   const barNote = (
-    <>
-      {(quiet || unsaved) && sending && (
-        <span aria-hidden className="shrink-0 font-code text-[11px] text-textTertiary">
+    <span className={long ? 'relative flex shrink-0' : 'contents'}>
+      {(quiet || unsaved || long) && sending && (
+        <span aria-hidden className={cn('shrink-0 font-code text-[11px] text-textTertiary', long && 'pointer-events-none absolute left-0 top-0')}>
           saving…
         </span>
       )}
-      <Tooltip content={quiet || (unsaved && sending) ? null : sayNow}>
-        <span id="about-draft" role="status" className={quiet || (unsaved && sending) ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', unsaved && !unpublished ? 'shrink-0' : cn('grow basis-[92.5px]', reason && (tight ? 'flex' : 'max-[775px]:flex')))}>
+      <Tooltip content={quiet || (unsaved && sending) ? null : long ? TOO_LONG_WHY : sayNow}>
+        <span id="about-draft" role="status" className={quiet || (unsaved && sending) ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', long && sending && 'opacity-0', long || (unsaved && !unpublished) ? 'shrink-0' : cn('grow basis-[92.5px]', reason && (tight ? 'flex' : 'max-[775px]:flex')))} aria-label={long ? longLabel : undefined}>
           {reason ? (
             <>
               <span className="shrink-0">{NOT_PUBLISHED}</span>
@@ -1814,7 +1816,7 @@ export function AboutEditor({
           )}
         </span>
       </Tooltip>
-    </>
+    </span>
   );
   const barStart = (
     <div role="group" aria-label="about tools" className={cn('flex items-stretch rounded-control border border-secondaryStroke bg-background', compact ? 'h-full w-full' : 'h-[38px]')}>
@@ -1829,7 +1831,7 @@ export function AboutEditor({
   const barEnd = compact ? (
     <>
       <span id="about-draft" role="status" className="sr-only">
-        {sayNow}
+        {long ? longLabel : sayNow}
       </span>
       {doneButton}
     </>
@@ -1842,9 +1844,9 @@ export function AboutEditor({
 
   return (
     <div ref={setFrame} id="about-editor" className={cn('flex flex-col gap-3', scaled && 'pb-16')}>
-      {compact && sayNow === TOO_LONG && (
-        <div aria-hidden className="pointer-events-none sticky top-[calc(var(--sticky-top,var(--banner-h,0px))+var(--title-row,4rem)+0.75rem)] z-20 -mb-3 h-0">
-          <span id="about-too-long" className="absolute bottom-0 right-0 whitespace-nowrap bg-background px-1 font-code text-[0.6875rem] leading-3 text-decrease">
+      {compact && cut && (
+        <div aria-hidden className="pointer-events-none sticky top-[calc(var(--sticky-top,var(--banner-h,0px))+var(--title-row,4rem)+0.6875rem+4px)] z-20 -mb-3 h-0">
+          <span id="about-too-long" className="absolute bottom-[4px] right-0 whitespace-nowrap bg-background px-1 font-code text-[0.6875rem] leading-none text-decrease">
             {TOO_LONG}
           </span>
         </div>

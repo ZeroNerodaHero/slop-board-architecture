@@ -6,7 +6,7 @@ const SHOTS = process.env.SHOTS || '';
 const FULL = 10000;
 const PAGE_BYTES = 300000;
 const TAGS = '<p></p>'.length;
-const SAID = 'too long: visitors see part';
+const SAID = 'too long';
 const LETTER = 'あ';
 const BLOCKS = 10;
 const FITS = Math.floor((PAGE_BYTES - (BLOCKS - 1) * (FULL * 3 + TAGS) - TAGS) / 3);
@@ -45,7 +45,7 @@ async function run(browser, shape, phone, nth) {
     await press('#about-edit');
     await tab.locator('#about-undo').waitFor();
     const note = tab.getByText(SAID, { exact: true });
-    const seen = () => note.evaluateAll((all) => all.some((e) => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().width > 40 && e.scrollWidth <= e.clientWidth + 1));
+    const seen = () => note.evaluateAll((all) => all.some((e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && e.getBoundingClientRect().width > 40 && e.scrollWidth <= e.clientWidth + 1));
     const boxes = () =>
       tab.evaluate(() =>
         ['#phone-back', '#profile-picture', '#profile-title', '#notifications', '#about-undo', '#about-redo', '#about-preview', '#about-more', '#about-done', '#about-save-preset', '#about-canvas', ...Array.from({ length: 9 }, (_, n) => `#about-canvas [data-block="b${n}"]`)]
@@ -81,6 +81,27 @@ async function run(browser, shape, phone, nth) {
     expect((await boxes()) === before, 'something moved when the notice went');
     await press('#about-redo');
     await until(async () => answers.at(-1) === true && (await seen()), 'the notice coming back');
+    let free;
+    const line = new Promise((done) => (free = done));
+    await tab.route(about, async (route) => {
+      if (route.request().method() === 'PUT') await line;
+      await route.continue();
+    });
+    const saving = () => tab.getByText('saving…', { exact: true }).evaluateAll((all) => all.some((e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && e.scrollWidth <= e.clientWidth + 1));
+    const noted = answers.length;
+    await press('#about-undo');
+    if (phone) {
+      await tab.waitForTimeout(1500);
+      expect(await seen(), 'the notice is gone before the save has ended');
+    } else await until(async () => (await saving()) && !(await seen()), 'saving… while the page is too long');
+    expect(answers.length === noted, 'the save was not held');
+    expect((await boxes()) === before, 'something moved while the page was saved');
+    if (SHOTS) await tab.screenshot({ path: `${SHOTS}/saving-${shape}-${phone ? 'phone' : '1280'}-${ENGINE}.png` });
+    free();
+    await until(async () => answers.at(-1) === false && !(await seen()) && !(await saving()), 'the notice going away after the held save');
+    await tab.unroute(about);
+    await press('#about-redo');
+    await until(async () => answers.at(-1) === true && (await seen()), 'the notice coming back after the held save');
     await press('#about-done');
     await tab.locator('#about-edit').waitFor();
     const live = await call('GET', about);

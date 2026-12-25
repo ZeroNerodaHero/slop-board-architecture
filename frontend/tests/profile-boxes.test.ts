@@ -38,5 +38,5 @@ test('on a computer the boxes of the phone profile take no room around the page'
 
 test('on a phone the page keeps its room', () => {
   assert.match(drawn(true, false), /<div class="p-3"><main>/);
-  assert.match(drawn(true, true), /<div class="pt-3"><main>/);
+  assert.match(drawn(true, true), /<div class="pt-\[calc\(0\.6875rem\+4px\)\]"><main>/);
 });
