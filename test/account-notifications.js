@@ -314,6 +314,18 @@ const settled = async (read, want, what) => {
     await wait(50);
   }
 };
+async function serverSaves(page, box) {
+  await page.route('**/api/dm/pal1', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const { text = '', kind, mascot, viewing, seen } = route.request().postDataJSON();
+    const id = 1 + Math.max(0, ...box.lines.map((l) => l.id));
+    const line = { id, from: 'ann', to: 'pal1', text: text || 'mood', at: NOW + id, images: [], reply: null, ...(mascot ? { kind, mascot } : {}) };
+    box.lines = [...box.lines, line];
+    if (viewing !== false) box.read = Math.max(box.read, Math.min(id, seen ?? id));
+    box.sent = (box.sent ?? 0) + 1;
+    return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(line) });
+  });
+}
 async function besideList(start, wide, box, how = {}) {
   const got = await start('/news', [], undefined, false, {
     get '/api/dms'() {
@@ -1340,6 +1352,52 @@ const CASES = {
           await openChat();
           await settled(() => drawnLines(page), [1, 2, 3, 4], 'the messages when opened again');
           await settled(() => box.marks, [4], 'the marks when opened again');
+        }
+      ])
+    )
+  ),
+  ...Object.fromEntries(
+    BOTH_SIZES.flatMap(([size, wide]) =>
+      ['words', 'a mood'].map((what) => [
+        `${what} sent while the friend's last messages are missing here read only what was drawn, on ${size}`,
+        async (start) => {
+          const box = { read: 1, lines };
+          const { page, net, openChat, closeChat, fresh } = await besideList(start, wide, box);
+          await serverSaves(page, box);
+          const send = async () => {
+            const sent = box.sent ?? 0;
+            if (what === 'words') {
+              await page.locator('#friend-chat-text').fill('mine');
+              await page.locator('#friend-chat-send').click();
+            } else {
+              await page.locator('#friend-chat-picture').click();
+              await page.locator('#friend-chat-picture-menu [data-pick=mood]').click();
+              await page.locator('[data-mood]').first().click();
+            }
+            await settled(() => box.sent ?? 0, sent + 1, 'the message sent');
+            await wait(200);
+          };
+          await openChat();
+          await settled(() => box.read, 3, 'the messages read');
+          await send();
+          const say = () => {
+            const id = box.lines.at(-1).id + 1;
+            box.lines = [...box.lines, { id, from: 'pal1', to: 'ann', text: `line ${id}`, at: NOW + id }];
+          };
+          say();
+          say();
+          await send();
+          const missed = () => box.lines.filter((l) => l.from === 'pal1' && l.id > box.read).length;
+          same(missed(), 2, 'the messages still new after the send');
+          await closeChat();
+          await openChat();
+          await wait(400);
+          same(missed(), 2, 'the messages still new after opening the chat again');
+          await closeChat();
+          await [...net.sockets].at(-1).close();
+          await settled(fresh, 2, 'the number once the link is back');
+          await openChat();
+          await settled(missed, 0, 'the new messages once they are drawn');
         }
       ])
     )

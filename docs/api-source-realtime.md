@@ -414,11 +414,9 @@ locked together by id.
 
 `async fn tell_gone`: One `notify_removed` fact for all of them, so every open page drops its own.
 
-`pub`: `reader` read their thread with `peer` (dms.rs `mark_read`): what `peer` wrote is not news
-any more. The `dm_read` fact that follows the mark tells the reader's other devices.
-
-`async fn dm_seen`: The mark did not move (dms.rs `mark_read`), but `peer`'s notice may have been saved after it passed
-their line, when two messages crossed. With no line of theirs past the mark it is read now; true when there was one.
+`async fn dm_seen`: `reader` read their thread with `peer` (dms.rs `mark_read`): with no line of theirs past the mark,
+what `peer` wrote is not news any more. It is asked also when the mark did not move, since the notice may have been saved
+after the mark passed their line; true when there was one. The `dm_read` fact that follows tells the reader's other devices.
 
 `pub`: The chat's room key for a channel, the one on the row and in the fact (chat.rs `room_key`
 without the prefix): `<server>/<channel>`.

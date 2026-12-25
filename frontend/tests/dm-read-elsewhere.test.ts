@@ -520,6 +520,29 @@ test('a mood sent into a chat that did not load does not say it is on screen', a
   assert.deepEqual(said.map((body) => body.viewing), [false, true])
 })
 
+test('a send says the last line it was told of, not the ones it never drew, and opening the chat again marks no further', async () => {
+  await openAndRead()
+  send(5)
+  send(6)
+  await sendMascot('bob', 'wave')
+  await sendMascot('bob', 'wave')
+  assert.deepEqual(said.map(({ viewing, seen }) => [viewing, seen]), [[true, 4], [true, 4]])
+  puts = []
+  hideDms()
+  openDmWith('bob')
+  await settle()
+  assert.deepEqual(puts.filter((put) => put.id > 4), [])
+  await drop(() => undefined)
+  assert.deepEqual(puts.at(-1), { path: '/api/dm/bob/read', id: 6 })
+  assert.equal(unread(), 0)
+  send(7)
+  hear(7)
+  await sendMascot('bob', 'wave')
+  hideDms()
+  await sendMascot('bob', 'wave')
+  assert.deepEqual(said.slice(2).map(({ viewing, seen }) => [viewing, seen]), [[true, 7], [false, undefined]])
+})
+
 test('lines drawn from an answer the link opened during are read, the ones after them are not', async () => {
   dmsShown()
   const [first, second] = [gate(), gate()]
