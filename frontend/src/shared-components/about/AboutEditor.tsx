@@ -62,7 +62,7 @@ import {
 } from '@/infra/about-blocks';
 import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
 import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
-import { finish, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
+import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
@@ -592,10 +592,14 @@ export function AboutEditor({
     void flush().catch(() => undefined);
   };
 
-  const done = async () => {
+  const word = finishWord(changed);
+  const pressedOn = useRef<{ word: FinishWord; keys: boolean } | null>(null);
+  const heldOn = useRef<FinishWord | null>(null);
+  const done = async (meant: FinishWord) => {
     if (desk.finishing || unsaved) return;
     desk.finish();
     const out = await finish({
+      meant,
       uploads: () =>
         desk.settled().catch(() => {
           throw new Error(UPLOAD_FAILED);
@@ -1603,7 +1607,7 @@ export function AboutEditor({
     </Button>
   );
 
-  const publishWord = publishing ? 'publishing…' : finishWord(changed);
+  const publishWord = publishing ? 'publishing…' : word;
   const compact = bar?.compact === true;
   const inBar = bar !== null && !compact;
   const shape = useAtomValue(shapeAtom);
@@ -1742,13 +1746,31 @@ export function AboutEditor({
         disabled={publishing || (unsaved && !bar)}
         aria-busy={publishing}
         {...finger.on}
+        onPointerDownCapture={() => {
+          pressedOn.current = { word, keys: false };
+        }}
+        onKeyDownCapture={(e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          if (e.repeat) {
+            if (e.key === 'Enter' && heldOn.current === 'done') e.preventDefault();
+            return;
+          }
+          heldOn.current = word;
+          pressedOn.current = { word, keys: true };
+        }}
+        onBlurCapture={() => {
+          pressedOn.current = null;
+        }}
         onClick={(e) => {
+          const began = pressedOn.current?.keys === (e.detail === 0) ? pressedOn.current : null;
+          const meant = began?.word ?? word;
+          pressedOn.current = null;
           const means = finger.take(e, bar ? e.detail : 1);
           if (means === 'retry') retry();
-          else if (means === 'go') void done();
+          else if (means === 'go') void done(meant);
         }}
       >
-        {retrying ? 'retry' : compact ? finishWord(changed) : publishWord}
+        {retrying ? 'retry' : compact ? word : publishWord}
       </button>
     </SplitPublish>
   );
@@ -1866,7 +1888,7 @@ export function AboutEditor({
           onDiscard={() => setAsking(true)}
           press={finger.on}
           onPublish={(e) => {
-            if (finger.take(e, 1) === 'go') void done();
+            if (finger.take(e, 1) === 'go') void done(word);
           }}
           onClose={() => setPreview(false)}
         />

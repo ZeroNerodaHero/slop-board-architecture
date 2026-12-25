@@ -29,22 +29,29 @@ test("with changes it flushes, then publishes, then closes with the published pa
   assert.deepEqual(out, { close: true, live });
 });
 
-test("changes picked up by the flush still publish", async () => {
-  let changed = false;
+const turning = (from: boolean, to: boolean) => {
+  let changed = from;
   let published = 0;
-  const out = await finish({
+  const out = finish({
     flush: async () => {
-      changed = true;
+      changed = to;
     },
     changed: () => changed,
     publish: async () => {
       published += 1;
       return page(3);
     },
-    live: null,
+    live: page(1),
   });
-  assert.equal(published, 1);
-  assert.equal(out.close, true);
+  return out.then((end) => ({ end, published }));
+};
+
+test("a press on publish still publishes when the flush leaves nothing changed", async () => {
+  assert.deepEqual(await turning(true, false), { end: { close: true, live: page(3) }, published: 1 });
+});
+
+test("a press on done never publishes changes picked up by the flush", async () => {
+  assert.deepEqual(await turning(false, true), { end: { close: false, status: "" }, published: 0 });
 });
 
 test("a failed publish keeps the editor open with the reason", async () => {
@@ -157,4 +164,24 @@ test("a press on done never publishes the picture that landed meanwhile", async 
   );
   assert.deepEqual(order, ["uploads", "flush"]);
   assert.deepEqual(out, { close: true, live: null, draft: true });
+});
+
+test("a press on done never publishes a preset that dropped the running upload", async () => {
+  const order: string[] = [];
+  let changed = false;
+  const out = await finish(
+    steps(order, () => changed, async () => {
+      changed = true;
+      return false;
+    }),
+  );
+  assert.deepEqual(order, ["uploads", "flush"]);
+  assert.deepEqual(out, { close: false, status: "" });
+});
+
+test("a press that began on done never publishes, also when the word turned before it ended", async () => {
+  const order: string[] = [];
+  const out = await finish({ ...steps(order, () => true, async () => false), meant: "done" });
+  assert.deepEqual(order, ["uploads", "flush"]);
+  assert.deepEqual(out, { close: false, status: "" });
 });

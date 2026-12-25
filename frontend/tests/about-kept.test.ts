@@ -1891,7 +1891,7 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     seen.status = why;
     stop(why);
   };
-  const press = new Function(...Object.keys(world), `${part('flush')}\n${part('done')}\nreturn done();`);
+  const press = new Function(...Object.keys(world), `${part('flush')}\n${part('done').replace('(meant: FinishWord)', '(meant)')}\nreturn done(desk.changed ? 'publish' : 'done');`);
   await press(...Object.values(world));
   await settle();
   return seen;
