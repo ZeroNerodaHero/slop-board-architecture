@@ -326,8 +326,13 @@ export function keptOf(id: string, name: string): KeptCopy[] {
   }
 }
 
+export const lastMarks = (marks: string[]) => [...new Set([...marks].reverse())].reverse().slice(-PAST_MAX);
+
+export const marksOf = (copies: Seen[]) => copies.flatMap(({ mark }) => mark ?? []);
+
 export function lyingBeside(id: string, but: Seen[] = []): string[] {
-  return keptOf(id, '').filter((edit) => !but.some((one) => one.by === edit.by && one.nth === edit.nth)).flatMap(({ mark, past }) => [past ?? [], mark ?? []].flat());
+  const lying = keptOf(id, '').filter((edit) => !but.some((one) => one.by === edit.by && one.nth === edit.nth)).reverse();
+  return lastMarks([...lying.flatMap(({ past }) => past ?? []), ...marksOf(lying)]);
 }
 
 export function savedPast(id: string): string[] {
@@ -340,8 +345,9 @@ export function savedPast(id: string): string[] {
 export function noteSavedPast(id: string, past: string[]): void {
   if (past.length === 0) return;
   try {
-    const all = [...savedPast(id).filter((mark) => !past.includes(mark)), ...past].slice(-PAST_MAX);
-    localStorage.setItem(PAST_PREFIX + id, JSON.stringify({ at: Date.now(), past: all }));
+    const all = [...savedPast(id), ...past];
+    const lying = marksOf(keptOf(id, '')).filter((mark) => all.includes(mark));
+    localStorage.setItem(PAST_PREFIX + id, JSON.stringify({ at: Date.now(), past: lastMarks([...all, ...lying]) }));
   } catch {}
   dropCopies(keptOf(id, '').filter((edit) => edit.mark !== undefined && past.includes(edit.mark)));
 }
