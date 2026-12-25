@@ -798,6 +798,56 @@ pub(crate) mod tests {
         }
     }
 
+    #[derive(Clone, Default)]
+    pub(crate) struct Bucket {
+        held: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+        down: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Bucket {
+        pub(crate) async fn open() -> (Bucket, Store) {
+            let bucket = Bucket::default();
+            let (listener, seen) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), bucket.clone());
+            let store = local_store(listener.local_addr().unwrap().port());
+            let app = axum::Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri| std::future::ready(seen.answer(&method, uri.path())));
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            (bucket, store)
+        }
+
+        fn answer(&self, method: &axum::http::Method, path: &str) -> axum::http::StatusCode {
+            use axum::http::StatusCode;
+            let key = path.trim_start_matches("/nodentity").trim_matches('/').to_owned();
+            let mut held = self.held.lock().unwrap();
+            if self.down.load(Ordering::SeqCst) {
+                return StatusCode::INTERNAL_SERVER_ERROR;
+            }
+            match method.as_str() {
+                "PUT" => {
+                    held.insert(key);
+                    StatusCode::OK
+                }
+                "DELETE" => {
+                    held.remove(&key);
+                    StatusCode::NO_CONTENT
+                }
+                _ if key.is_empty() || held.contains(&key) => StatusCode::OK,
+                _ => StatusCode::NOT_FOUND,
+            }
+        }
+
+        pub(crate) fn put(&self, key: String) {
+            self.held.lock().unwrap().insert(key);
+        }
+
+        pub(crate) fn holds(&self, id: uuid::Uuid) -> bool {
+            self.held.lock().unwrap().iter().any(|key| key.contains(&id.to_string()))
+        }
+
+        pub(crate) fn set_down(&self, down: bool) {
+            self.down.store(down, Ordering::SeqCst);
+        }
+    }
+
     fn a_port() -> (std::net::TcpListener, Store) {
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         socket.set_nonblocking(true).unwrap();

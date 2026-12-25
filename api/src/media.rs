@@ -85,7 +85,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    fn table(self) -> &'static str {
+    pub(crate) fn table(self) -> &'static str {
         match self {
             Kind::Image => "chat_images",
             Kind::Video => "chat_videos",
@@ -272,7 +272,7 @@ fn access_sql(kind: Kind) -> String {
                                {moved_embed}))) AS readable,
                 x.posted_kind = 'group' AND EXISTS (SELECT 1 FROM bans b WHERE b.group_name = x.posted_group AND b.user_id = $2) AS banned,
                 x.posted_kind = 'group' AND EXISTS (SELECT 1 FROM groups g WHERE g.name = x.posted_group AND g.adult_content) AS adult
-         FROM {} x WHERE x.id = $1",
+         FROM {} x WHERE x.id = $1 AND (x.posted_at IS NOT NULL OR x.posted_kind IS NULL)",
         kind.table()
     )
 }
@@ -335,9 +335,11 @@ async fn set_aside(tx: &mut sqlx::PgConnection, group: &str, key: &str, deleted:
     Ok(())
 }
 
-pub(crate) async fn line_deleted(tx: &mut sqlx::PgConnection, group: &str, key: &str, line: &str, media: &[(Kind, &str)]) -> Result<(), sqlx::Error> {
+pub(crate) async fn line_deleted(tx: &mut sqlx::PgConnection, group: &str, key: &str, line: &str, media: &[(Kind, &str)]) -> Result<Vec<(Kind, Uuid)>, sqlx::Error> {
     let card: Option<String> = sqlx::query_scalar("SELECT embed->'image'->>'id' FROM chat_embeds WHERE channel = $1 AND line_id = $2 FOR UPDATE").bind(key).bind(line).fetch_optional(&mut *tx).await?.flatten();
-    set_aside(tx, group, key, Some(line), media.iter().copied().chain(card.as_deref().map(|id| (Kind::Image, id)))).await
+    let files = || media.iter().copied().chain(card.as_deref().map(|id| (Kind::Image, id)));
+    set_aside(tx, group, key, Some(line), files()).await?;
+    Ok(crate::let_go::parsed(files()))
 }
 
 pub(crate) async fn card_hidden(tx: &mut sqlx::PgConnection, group: &str, key: &str, picture: &str) -> Result<(), sqlx::Error> {

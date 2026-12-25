@@ -39,6 +39,7 @@ mod groups;
 mod heap;
 mod history;
 mod late;
+mod let_go;
 mod live_follow;
 mod ip_bans;
 mod machine;

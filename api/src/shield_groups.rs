@@ -2718,6 +2718,47 @@ mod tests {
 
         #[tokio::test]
         #[ignore]
+        async fn the_files_of_a_sealed_line_are_deleted_with_it() {
+            let r = room("f").await;
+            let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));
+            flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
+            let cid: Uuid = sqlx::query_scalar("INSERT INTO channels (server, name) VALUES ($1, 'talk') RETURNING uid").bind(&r.group).fetch_one(&r.pool).await.unwrap();
+            let mut s = crate::test_state(r.pool.clone(), shield::Config::from_vars(|k| k.starts_with("SHIELD_").then(|| "1".to_owned()))).await;
+            let (bucket, store) = crate::s3::tests::Bucket::open().await;
+            s.s3 = store;
+            let mut ends = Vec::new();
+            for down in [false, true] {
+                let body: SealedBody = serde_json::from_value(json!({ "sealed": envelope(sid, cid, &r.owner) })).unwrap();
+                let sent = send_sealed(State(s.clone()), Path((r.group.clone(), "talk".into())), Me(Some(r.account(0, &r.owner))), HeaderMap::new(), Ok(Json(body))).await;
+                assert_eq!(sent.map(|r| r.status()).map_err(|e| e.status()), Ok(StatusCode::CREATED));
+                let id: i64 = sqlx::query_scalar("SELECT max(id) FROM sealed_lines WHERE server = $1").bind(&r.group).fetch_one(&r.pool).await.unwrap();
+                let mut files = Vec::new();
+                for kind in ["image", "video", "poster", "audio", "preview"] {
+                    let file: Uuid = sqlx::query_scalar("INSERT INTO shield_blobs (id, kind, bytes, created_by, token_id, place_kind, place_group, line_id, posted_at) VALUES (gen_random_uuid(), $1, 32, $2, 't', 'group', $3, $4, now()) RETURNING id")
+                        .bind(kind)
+                        .bind(r.owner.id)
+                        .bind(&r.group)
+                        .bind(id)
+                        .fetch_one(&r.pool)
+                        .await
+                        .unwrap();
+                    bucket.put(crate::shield_media::blob_key(file));
+                    files.push(file);
+                }
+                bucket.set_down(down);
+                unsay(&s, &SealedAt { server: r.group.clone(), channel: "talk".into(), id }).await.unwrap();
+                bucket.set_down(false);
+                let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM shield_blobs WHERE id = ANY($1)").bind(&files).fetch_one(&r.pool).await.unwrap();
+                let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM shield_blobs_gone WHERE id = ANY($1)").bind(&files).fetch_one(&r.pool).await.unwrap();
+                ends.push((rows, files.iter().filter(|id| bucket.holds(**id)).count(), waiting));
+                sqlx::query("DELETE FROM shield_blobs_gone WHERE id = ANY($1)").bind(&files).execute(&r.pool).await.unwrap();
+            }
+            r.drop().await;
+            assert_eq!(ends, [(0, 0, 0), (0, 5, 5)], "gone at once, or waiting for the sweep when storage fails");
+        }
+
+        #[tokio::test]
+        #[ignore]
         async fn send_again_a_sealed_line_in_a_new_envelope_is_one_line() {
             let r = room("k").await;
             let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));

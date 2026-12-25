@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::media::Kind;
 use crate::{chat_audio, chat_images, chat_videos, s3, AppState};
 
-const UNPOSTED_SECS: i64 = 24 * 3600;
+pub(crate) const UNPOSTED_SECS: i64 = 24 * 3600;
 const SWEEP_EVERY: Duration = Duration::from_secs(600);
 const SWEEP_BATCH: i64 = 200;
 const SWEEP_ROUNDS: usize = 25;
@@ -192,6 +192,19 @@ pub(crate) async fn claim(tx: &mut Transaction<'_, Postgres>, older_than_secs: i
     Ok((claimed, more))
 }
 
+async fn delete_object<D, F>(kind: Kind, id: Uuid, key: String, delete: &D) -> Result<(), String>
+where
+    D: Fn(String) -> F,
+    F: Future<Output = Result<(), String>>,
+{
+    if kind == Kind::Image {
+        for side in chat_images::THUMB_SIDES {
+            delete(chat_images::thumb_key(id, side)).await?;
+        }
+    }
+    delete(key).await
+}
+
 async fn delete_objects<D, F>(objects: Vec<(Kind, Uuid, String)>, delete: &D) -> Vec<(Kind, Uuid)>
 where
     D: Fn(String) -> F,
@@ -200,7 +213,7 @@ where
     use futures_util::StreamExt;
     futures_util::stream::iter(objects)
         .map(|(kind, id, key)| async move {
-            match delete(key).await {
+            match delete_object(kind, id, key, delete).await {
                 Ok(()) => Some((kind, id)),
                 Err(e) => {
                     log::warn!("chat media sweep {id}: {e}");
@@ -212,6 +225,21 @@ where
         .filter_map(|done| async move { done })
         .collect()
         .await
+}
+
+pub(crate) async fn finish<D, F>(db: &PgPool, claimed: &Claimed, delete: &D) -> Result<Swept, sqlx::Error>
+where
+    D: Fn(String) -> F,
+    F: Future<Output = Result<(), String>>,
+{
+    let done = delete_objects(claimed.objects(), delete).await;
+    if done.is_empty() {
+        return Ok(Swept::default());
+    }
+    let mut tx = db.begin().await?;
+    let swept = drop_rows(&mut tx, &done).await?;
+    tx.commit().await?;
+    Ok(swept)
 }
 
 async fn drop_rows(tx: &mut Transaction<'_, Postgres>, done: &[(Kind, Uuid)]) -> Result<Swept, sqlx::Error> {

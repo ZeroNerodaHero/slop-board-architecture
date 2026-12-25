@@ -1689,7 +1689,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
     if !named.is_empty() {
         fields.push(("m", named.as_str()));
     }
-    let Held { tx, room, slot, .. } = match hold(&s.db, channel_uid).await {
+    let Held { mut tx, room, slot, .. } = match hold(&s.db, channel_uid).await {
         Ok(Some(held)) => held,
         Ok(None) => return Err("chat is busy, try again".into()),
         Err(e) => {
@@ -1698,9 +1698,22 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
         }
     };
     let room = room.as_str();
+    let files = crate::let_go::files_of(images, video.as_ref(), audio.as_ref());
+    match crate::let_go::hold_for_a_post(&mut tx, &files).await {
+        Ok(None) => {}
+        Ok(Some(crate::media::Kind::Video)) => return Err("no such video".into()),
+        Ok(Some(crate::media::Kind::Audio)) => return Err(NO_SUCH_AUDIO.into()),
+        Ok(Some(_)) => return Err("no such picture".into()),
+        Err(e) => {
+            log::warn!("{room}: files: {e}");
+            return Err("chat is busy, try again".into());
+        }
+    }
     let key = room_key(room);
-    let added: Result<(Option<String>, bool), _> = redis::pipe()
-        .atomic()
+    let mut add = redis::pipe();
+    add.atomic();
+    crate::let_go::note_room(&mut add, &files, channel_uid);
+    let added: Result<(Option<String>, bool), _> = add
         .xadd_maxlen(&key, StreamMaxlen::Approx(KEEP_LINES), "*", &fields)
         .expire(&key, ROOM_TTL_SECS)
         .expire(gone_key(room), ROOM_TTL_SECS)
@@ -6647,6 +6660,512 @@ mod tests {
             assert_eq!((&short["type"], &short["error"]), (&json!("nack"), &json!(words)), "{short}");
             assert!(long["wait"].as_u64().unwrap() > 500_000, "{long}");
             assert!(short["wait"].as_u64().unwrap() <= 5_000, "set to 5 s: {short}");
+        }
+    }
+
+    mod files_of_a_deleted_line {
+        use super::*;
+        use crate::media::Kind::{self, Audio as Voice, Image, Video as Clip};
+        use crate::s3::tests::Bucket;
+        use serde_json::json;
+
+        struct Shelf {
+            desk: Desk,
+            state: crate::AppState,
+            site: String,
+            bucket: Bucket,
+            member: (Uuid, String),
+            stranger: (Uuid, String),
+            admin: (Uuid, String),
+        }
+
+        fn key(kind: Kind, id: Uuid) -> String {
+            match kind {
+                Clip => crate::chat_videos::key_of(id, "video/mp4"),
+                Voice => crate::chat_audio::key_of(id, "audio/webm"),
+                _ => crate::chat_images::key_of(id, "image/webp"),
+            }
+        }
+
+        impl Shelf {
+            async fn open(tag: &str) -> Shelf {
+                Shelf::with(tag, true).await
+            }
+
+            async fn with(tag: &str, persist: bool) -> Shelf {
+                crate::auth::tests::test_db().await.close().await;
+                let desk = Desk::on(rig_on(as_deployed().await, persist).await, tag).await;
+                let pool = &desk.rig.pool;
+                let member = talker(pool, &desk.server, &format!("{tag}m")).await;
+                let away = format!("{tag}away{}", rand::random::<u16>());
+                sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'AW', '#5865f2')").bind(&away).execute(pool).await.unwrap();
+                let stranger = talker(pool, &away, &format!("{tag}s")).await;
+                let admin = talker(pool, &away, &format!("{tag}a")).await;
+                let (bucket, store) = Bucket::open().await;
+                let mut state = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+                state.s3 = store;
+                state.admins = vec![crate::auth::Account { id: admin.0, name: "admin".into() }];
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let site = format!("http://{}", listener.local_addr().unwrap());
+                let served = state.clone();
+                tokio::spawn(async move { axum::serve(listener, crate::router(served)).await.unwrap() });
+                Shelf { desk, state, site, bucket, member, stranger, admin }
+            }
+
+            fn pool(&self) -> &PgPool {
+                &self.desk.rig.pool
+            }
+
+            async fn image(&self) -> Uuid {
+                let id = self.desk.picture().await;
+                self.bucket.put(key(Image, id));
+                id
+            }
+
+            async fn clip(&self) -> (Uuid, Uuid) {
+                let poster = self.image().await;
+                let id: Uuid = sqlx::query_scalar("INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, created_by) VALUES (gen_random_uuid(), 'video/mp4', 1, 1000, $1, $2) RETURNING id")
+                    .bind(poster)
+                    .bind(self.desk.user)
+                    .fetch_one(self.pool())
+                    .await
+                    .unwrap();
+                self.bucket.put(key(Clip, id));
+                (id, poster)
+            }
+
+            async fn voice(&self) -> Uuid {
+                let id: Uuid = sqlx::query_scalar("INSERT INTO chat_audio (id, mime, bytes, duration_ms, created_by) VALUES (gen_random_uuid(), 'audio/webm', 1, 1000, $1) RETURNING id")
+                    .bind(self.desk.user)
+                    .fetch_one(self.pool())
+                    .await
+                    .unwrap();
+                self.bucket.put(key(Voice, id));
+                id
+            }
+
+            async fn tell(&self, channel: &str, mut what: serde_json::Value) -> serde_json::Value {
+                what["type"] = json!("say");
+                if what["text"].is_null() {
+                    what["text"] = json!("");
+                }
+                loop {
+                    let said = rt_ask(&self.desk.rig, &self.desk.room(channel), &self.desk.cookie, what.clone()).await;
+                    if said["error"] != SLOW_DOWN {
+                        return said;
+                    }
+                    tokio::time::sleep(Duration::from_millis(said["wait"].as_u64().unwrap())).await;
+                }
+            }
+
+            async fn say(&self, channel: &str, what: serde_json::Value) -> String {
+                let said = self.tell(channel, what).await;
+                assert_eq!(said["type"], "ack", "{said}");
+                said["id"].as_str().unwrap().to_owned()
+            }
+
+            async fn saved(&self, channel: &str, what: serde_json::Value) -> String {
+                let id = self.say(channel, what).await;
+                self.desk.until_saved(&id).await;
+                id
+            }
+
+            async fn deletes(&self, cookie: &str, channel: &str, line: &str) -> u16 {
+                let at = format!("{}/api/groups/{}/channels/{channel}/messages/{line}", self.site, self.desk.server);
+                reqwest::Client::new().delete(at).header("cookie", cookie).send().await.unwrap().status().as_u16()
+            }
+
+            async fn delete(&self, channel: &str, line: &str) {
+                assert_eq!(self.deletes(&self.desk.cookie, channel, line).await, 204);
+            }
+
+            async fn asked(&self, kind: Kind, id: Uuid) -> [u16; 5] {
+                let route = match kind {
+                    Clip => "chat-videos",
+                    Voice => "chat-audio",
+                    _ => "chat-images",
+                };
+                let mut out = [0; 5];
+                for (n, cookie) in [&self.desk.cookie, &self.member.1, &self.stranger.1, &self.admin.1, &String::new()].into_iter().enumerate() {
+                    out[n] = reqwest::Client::new().get(format!("{}/api/{route}/{id}", self.site)).header("cookie", cookie).send().await.unwrap().status().as_u16();
+                }
+                out
+            }
+
+            async fn row(&self, kind: Kind, id: Uuid) -> bool {
+                sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM {} WHERE id = $1 AND posted_at IS NOT NULL)", kind.table())).bind(id).fetch_one(self.pool()).await.unwrap()
+            }
+
+            async fn no_row(&self, kind: Kind, id: Uuid) -> bool {
+                sqlx::query_scalar(&format!("SELECT NOT EXISTS (SELECT 1 FROM {} WHERE id = $1)", kind.table())).bind(id).fetch_one(self.pool()).await.unwrap()
+            }
+
+            async fn kept(&self, what: &str, files: &[(Kind, Uuid)]) {
+                for (kind, id) in files {
+                    assert!(self.row(*kind, *id).await && self.bucket.holds(*id), "{what}: {kind:?} is lost");
+                    assert_eq!(self.asked(*kind, *id).await[0], 200, "{what}: {kind:?} to its uploader");
+                }
+            }
+
+            async fn gone(&self, what: &str, files: &[(Kind, Uuid)]) {
+                for (kind, id) in files {
+                    assert!(self.no_row(*kind, *id).await, "{what}: the row of {kind:?} is left");
+                    assert!(!self.bucket.holds(*id), "{what}: the file of {kind:?} is left");
+                    assert_eq!(self.asked(*kind, *id).await, [404; 5], "{what}: {kind:?} is answered");
+                }
+            }
+
+            async fn run(&self, sql: &str, id: Uuid) {
+                sqlx::query(sql).bind(id).bind(&self.desk.server).execute(self.pool()).await.unwrap();
+            }
+
+            async fn let_go(&self, files: &[(Kind, Uuid)]) {
+                crate::let_go::of_a_group_line(&self.state, files.to_vec()).await;
+            }
+
+            async fn done(self) {
+                let users = vec![self.desk.user, self.member.0, self.stranger.0, self.admin.0];
+                for table in ["chat_videos", "chat_audio", "chat_images"] {
+                    sqlx::query(&format!("DELETE FROM {table} WHERE created_by = ANY($1)")).bind(&users).execute(self.pool()).await.unwrap();
+                }
+                sqlx::query("DELETE FROM chat_lines WHERE starts_with(channel, $1 || '/')").bind(&self.desk.server).execute(self.pool()).await.unwrap();
+                sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&users).execute(self.pool()).await.unwrap();
+                sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.desk.server).execute(self.pool()).await.unwrap();
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        #[ignore]
+        async fn each_kind_goes_with_its_line_and_older_ones_are_left_alone() {
+            let s = Shelf::open("fgo").await;
+            let (one, two, card, hidden, older) = (s.image().await, s.image().await, s.image().await, s.image().await, s.image().await);
+            let ((clip, poster), voice) = (s.clip().await, s.voice().await);
+            s.bucket.put(crate::chat_images::thumb_key(one, 160));
+            let place = crate::media::Place::group(&s.desk.key("general").await, &s.desk.server);
+            for id in [card, hidden, older] {
+                crate::media::mark_posted(s.pool(), Image, &[&id.to_string()], &place).await.unwrap();
+            }
+            s.run("UPDATE chat_images SET posted_channel = posted_channel || '~' || gen_random_uuid() WHERE id = $1 AND $2 <> ''", older).await;
+            s.run("INSERT INTO uploads (key, kind, sha256, bytes, mime, status) VALUES ($1::text, $2, '', 1, 'image/webp', 'accepted')", one).await;
+
+            let line = s.saved("general", json!({ "images": [one, two], "video": clip })).await;
+            let spoken = s.saved("general", json!({ "audio": voice })).await;
+            let files = [(Image, one), (Image, two), (Clip, clip), (Image, poster), (Image, card)];
+            for (line, picture) in [(&line, card), (&spoken, hidden)] {
+                sqlx::query("INSERT INTO chat_embeds (channel, line_id, embed) VALUES ($1, $2, $3)")
+                    .bind(s.desk.key("general").await)
+                    .bind(line)
+                    .bind(json!({ "url": "https://example.com/", "image": { "id": picture, "width": 1, "height": 1 } }))
+                    .execute(s.pool())
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(s.desk.ask(reqwest::Method::POST, &format!("channels/general/messages/{spoken}/embed/hide"), json!({})).await, 204);
+            s.kept("before", &files).await;
+            assert_eq!(s.asked(Voice, voice).await, [200; 5]);
+
+            assert_eq!(s.deletes(&s.member.1, "general", &line).await, 403);
+            s.kept("a member may not delete it", &files).await;
+            s.delete("general", &line).await;
+            s.gone("by its writer", &files).await;
+            s.kept("another line", &[(Voice, voice)]).await;
+
+            s.run("UPDATE memberships SET owner = (user_id = $1) WHERE group_name = $2", s.member.0).await;
+            assert_eq!(s.deletes(&s.member.1, "general", &spoken).await, 204);
+            s.gone("by who runs the group", &[(Voice, voice)]).await;
+            s.kept("a card that was hidden, a line deleted before", &[(Image, hidden), (Image, older)]).await;
+
+            let removed: i64 = sqlx::query_scalar("SELECT count(*) FROM media_removed WHERE id = ANY($1)").bind(files.map(|(_, id)| id).to_vec()).fetch_one(s.pool()).await.unwrap();
+            let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM uploads WHERE key = $1").bind(one.to_string()).fetch_one(s.pool()).await.unwrap();
+            assert_eq!((removed, noted), (0, 1), "no takedown is made up, the upload's record stays");
+            s.run("DELETE FROM uploads WHERE key = $1::text AND $2 <> ''", one).await;
+            s.done().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        #[ignore]
+        async fn a_file_on_two_lines_goes_with_the_last_one_wherever_the_other_is() {
+            let s = Shelf::open("ftw").await;
+            for channel in ["same", "hidden", "old"] {
+                assert_eq!(s.desk.add(channel, "text").await, 201);
+            }
+            for (other, now) in [("general", "general"), ("same", "same"), ("hidden", "hidden"), ("old", "new")] {
+                let (image, (clip, poster), voice) = (s.image().await, s.clip().await, s.voice().await);
+                let files = [(Image, image), (Clip, clip), (Image, poster), (Voice, voice)];
+                let what = json!({ "images": [image], "video": clip, "audio": voice });
+                let first = s.saved("general", what.clone()).await;
+                let second = s.saved(other, what).await;
+                if other == "hidden" {
+                    s.run("UPDATE channels SET hidden = true WHERE name = 'hidden' AND server = $2 AND $1::uuid IS NOT NULL", image).await;
+                }
+                if other != now {
+                    assert_eq!(s.desk.rename(other, now).await, 200);
+                }
+                s.delete("general", &first).await;
+                s.kept(now, &files).await;
+                s.delete(now, &second).await;
+                s.gone(now, &files).await;
+            }
+            let (clip, poster) = s.clip().await;
+            let with_clip = s.saved("general", json!({ "video": clip })).await;
+            let as_picture = s.saved("general", json!({ "images": [poster] })).await;
+            s.delete("general", &as_picture).await;
+            s.kept("a poster is its video's", &[(Clip, clip), (Image, poster)]).await;
+            s.delete("general", &with_clip).await;
+            s.gone("the video and its poster", &[(Clip, clip), (Image, poster)]).await;
+            s.done().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        #[ignore]
+        async fn a_line_only_redis_has_keeps_its_files() {
+            let s = Shelf::with("frd", false).await;
+            assert_eq!(s.desk.add("other", "text").await, 201);
+            let (image, (clip, poster), voice) = (s.image().await, s.clip().await, s.voice().await);
+            let files = [(Image, image), (Clip, clip), (Image, poster), (Voice, voice)];
+            let what = json!({ "images": [image], "video": clip, "audio": voice });
+            let first = s.say("general", what.clone()).await;
+            let second = s.say("other", what).await;
+            assert!(s.desk.rows(&second).await.is_empty());
+            s.delete("general", &first).await;
+            s.kept("redis has the other line", &files).await;
+            assert_eq!(s.desk.rename("other", "moved").await, 200);
+            s.let_go(&files).await;
+            s.kept("under the channel's new name", &files).await;
+            s.delete("moved", &second).await;
+            s.gone("the last line", &files).await;
+
+            let shown = s.image().await;
+            let line = s.say("general", json!({ "images": [shown] })).await;
+            let preview = format!("slot:beta:media:rooms:{shown}");
+            let _: () = s.desk.rig.redis.clone().sadd(&preview, "x").await.unwrap();
+            s.delete("general", &line).await;
+            s.kept("a preview shows it", &[(Image, shown)]).await;
+            let _: () = s.desk.rig.redis.clone().del(&preview).await.unwrap();
+            s.done().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        #[ignore]
+        async fn whatever_else_names_a_file_keeps_it() {
+            let s = Shelf::open("fel").await;
+            let one = |n: u8| format!("{}{}{n}", s.desk.server, rand::random::<u16>());
+            let friend = s.member.0;
+            let pairs: [(&str, &str, &str); 18] = [
+                ("a pin", "INSERT INTO channel_pins (server, channel, message_id, line) VALUES ($2, 'general', '1-0', jsonb_build_object('images', jsonb_build_array($1::text)))", "DELETE FROM channel_pins WHERE server = $2 AND line::text LIKE '%' || $1::text || '%'"),
+                ("a link card", "INSERT INTO chat_embeds (channel, line_id, embed) VALUES ($2, $1::text, jsonb_build_object('image', jsonb_build_object('id', $1::text)))", "DELETE FROM chat_embeds WHERE channel = $2 AND line_id = $1::text"),
+                ("a private message", "INSERT INTO dms (from_id, to_id, text, image) SELECT m.user_id, '{friend}', '', 'x,' || $1::text FROM memberships m WHERE m.group_name = $2 AND m.owner", "DELETE FROM dms WHERE image LIKE '%' || $1::text AND $2 <> ''"),
+                ("a private message's link card", "INSERT INTO dms (from_id, to_id, text, embed) SELECT m.user_id, '{friend}', '', jsonb_build_object('image', jsonb_build_object('id', $1::text)) FROM memberships m WHERE m.group_name = $2 AND m.owner", "DELETE FROM dms WHERE embed::text LIKE '%' || $1::text || '%' AND $2 <> ''"),
+                ("words with its address", "INSERT INTO chat_lines (channel, id, at, seq, speaker, text, verified) VALUES ($2 || '/x', $1::text, now(), 0, 'x', 'see /api/chat-images/' || upper($1::text), true)", "DELETE FROM chat_lines WHERE channel = $2 || '/x' AND id = $1::text"),
+                ("words with its short address", "INSERT INTO chat_lines (channel, id, at, seq, speaker, text, verified) VALUES ($2 || '/x', $1::text, now(), 0, 'x', 'see /api/chat-images/' || replace($1::text, '-', ''), true)", "DELETE FROM chat_lines WHERE channel = $2 || '/x' AND id = $1::text"),
+                ("an about page", "UPDATE users SET about_published = jsonb_build_object('src', '/api/chat-images/' || $1::text) WHERE id = '{friend}' AND $2 <> ''", "UPDATE users SET about_published = NULL WHERE id = '{friend}' AND $2 <> '' AND $1::uuid IS NOT NULL"),
+                ("an about page not published", "UPDATE users SET about_draft = jsonb_build_object('src', '/api/chat-images/' || $1::text) WHERE id = '{friend}' AND $2 <> ''", "UPDATE users SET about_draft = NULL WHERE id = '{friend}' AND $2 <> '' AND $1::uuid IS NOT NULL"),
+                ("a saved about page", "UPDATE users SET about_presets = jsonb_build_object('src', '/api/chat-images/' || $1::text) WHERE id = '{friend}' AND $2 <> ''", "UPDATE users SET about_presets = NULL WHERE id = '{friend}' AND $2 <> '' AND $1::uuid IS NOT NULL"),
+                ("a group's about", "UPDATE groups SET about = $1::text WHERE name = $2", "UPDATE groups SET about = '' WHERE name = $2 AND $1::uuid IS NOT NULL"),
+                ("a channel's about", "UPDATE channels SET about = $1::text WHERE server = $2", "UPDATE channels SET about = '' WHERE server = $2 AND $1::uuid IS NOT NULL"),
+                ("a note to a group", "INSERT INTO group_join_requests (group_name, user_id, note) SELECT $2, id, $1::text FROM users WHERE id = '{friend}'", "DELETE FROM group_join_requests WHERE group_name = $2 AND note = $1::text"),
+                ("a board post", "UPDATE board_posts SET image_id = $1 WHERE body = $2", "UPDATE board_posts SET image_id = NULL WHERE body = $2 AND $1::uuid IS NOT NULL"),
+                ("a board post with more pictures", "INSERT INTO board_post_images (post_id, image_id, position) SELECT id, $1, 1 FROM board_posts WHERE body = $2", "DELETE FROM board_post_images WHERE image_id = $1 AND $2 <> ''"),
+                ("a board post's words", "UPDATE board_posts SET body = $2 || ' /api/chat-images/' || $1::text WHERE body = $2", "UPDATE board_posts SET body = $2 WHERE body = $2 || ' /api/chat-images/' || $1::text"),
+                ("a thread's picture", "UPDATE board_threads SET thumb_image_id = $1 WHERE subject = $2", "UPDATE board_threads SET thumb_image_id = NULL WHERE subject = $2 AND $1::uuid IS NOT NULL"),
+                ("a board file's picture", "INSERT INTO board_post_files (kind, mime, name, bytes, s3_key, poster, post_id) SELECT 'pdf', 'application/pdf', 'a.pdf', 1, 'k', $1, id FROM board_posts WHERE body = $2", "DELETE FROM board_post_files WHERE poster = $1 AND $2 <> ''"),
+                ("site news", "INSERT INTO site_news (slug, title, body, actor) VALUES ($1::text, 't', '/api/chat-images/' || $1::text, $2)", "DELETE FROM site_news WHERE slug = $1::text AND $2 <> ''"),
+            ];
+            let slug: String = one(0).chars().filter(char::is_ascii_alphanumeric).collect();
+            let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 10, 10, 100, 993) RETURNING id").bind(slug).fetch_one(s.pool()).await.unwrap();
+            let thread: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) VALUES ($1, 'kept', $2, '\x01', 10, true) RETURNING id").bind(board).bind(&s.desk.server).fetch_one(s.pool()).await.unwrap();
+            sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x01', 'a1')").bind(thread).execute(s.pool()).await.unwrap();
+            sqlx::query("INSERT INTO board_posts (thread_id, poster_hash, anon, body) VALUES ($1, '\x01', 'a1', $2)").bind(thread).bind(&s.desk.server).execute(s.pool()).await.unwrap();
+
+            for (n, (what, put, take)) in pairs.into_iter().enumerate() {
+                let channel = format!("part{}", n / 3);
+                if n % 3 == 0 {
+                    assert_eq!(s.desk.add(&channel, "text").await, 201);
+                }
+                let image = s.image().await;
+                let line = s.saved(&channel, json!({ "images": [image] })).await;
+                s.run(&put.replace("{friend}", &friend.to_string()), image).await;
+                s.delete(&channel, &line).await;
+                s.kept(what, &[(Image, image)]).await;
+                s.run(&take.replace("{friend}", &friend.to_string()), image).await;
+                s.let_go(&[(Image, image)]).await;
+                s.gone(what, &[(Image, image)]).await;
+            }
+
+            let voice = s.voice().await;
+            let (clip, poster) = s.clip().await;
+            let line = s.saved("general", json!({ "audio": voice, "video": clip })).await;
+            s.run("UPDATE board_posts SET audio_id = $1 WHERE body = $2", voice).await;
+            s.run("INSERT INTO board_post_files (kind, mime, name, bytes, video_id) SELECT 'video', 'video/mp4', $2, 1, $1", clip).await;
+            s.delete("general", &line).await;
+            let files = [(Voice, voice), (Clip, clip), (Image, poster)];
+            s.kept("a board post", &files).await;
+            s.run("UPDATE board_posts SET audio_id = NULL WHERE audio_id = $1 AND $2 <> ''", voice).await;
+            s.run("DELETE FROM board_post_files WHERE video_id = $1 AND $2 <> ''", clip).await;
+            s.let_go(&files).await;
+            s.gone("a board post", &files).await;
+
+            for sql in ["DELETE FROM board_posts WHERE thread_id = $1", "DELETE FROM board_anons WHERE thread_id = $1", "DELETE FROM board_threads WHERE id = $1"] {
+                sqlx::query(sql).bind(thread).execute(s.pool()).await.unwrap();
+            }
+            sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(s.pool()).await.unwrap();
+            s.done().await;
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn every_column_that_points_at_a_file_is_looked_at() {
+            let pool = crate::auth::tests::test_db().await;
+            let found: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT c.conrelid::regclass::text || '.' || a.attname FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+                 WHERE c.contype = 'f' AND c.confrelid IN ('chat_images'::regclass, 'chat_videos'::regclass, 'chat_audio'::regclass) ORDER BY 1",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                found,
+                ["board_post_files.poster", "board_post_files.video_id", "board_post_images.image_id", "board_posts.audio_id", "board_posts.image_id", "chat_videos.poster"],
+                "let_go.rs asks each of these before it deletes a file: add a new one there too"
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        #[ignore]
+        async fn a_line_sent_as_its_file_is_deleted_has_its_file_or_is_refused() {
+            let s = Shelf::open("frc").await;
+            assert_eq!(s.desk.add("other", "text").await, 201);
+
+            let image = s.image().await;
+            let first = s.saved("general", json!({ "images": [image] })).await;
+            let mut posting = Lock::on(&format!("chat_images WHERE id = '{image}' FOR KEY SHARE")).await;
+            let send = async {
+                posting.until_waited_for("the delete does not wait for a line being sent").await;
+                let (room, uid) = (s.desk.room("other"), s.desk.user.to_string());
+                let id = say_in(&s.desk.rig.redis, &room, &[("from", "someone"), ("text", ""), ("v", "1"), ("uid", &uid), ("img", &image.to_string())]).await;
+                let mut pipe = redis::pipe();
+                crate::let_go::note_room(&mut pipe, &[(Image, image)], s.desk.uid("other").await);
+                let _: () = pipe.query_async(&mut s.desk.rig.redis.clone()).await.unwrap();
+                posting.let_go().await;
+                id
+            };
+            let ((), second) = tokio::join!(s.delete("general", &first), send);
+            s.kept("the line was first", &[(Image, image)]).await;
+            s.delete("other", &second).await;
+            s.gone("the line was first, then deleted", &[(Image, image)]).await;
+
+            for what in ["images", "video", "audio"] {
+                let (id, kind) = match what {
+                    "images" => (s.image().await, Image),
+                    "video" => (s.clip().await.0, Clip),
+                    _ => (s.voice().await, Voice),
+                };
+                let said = if what == "images" { json!({ "images": [id] }) } else { json!({ what: id }) };
+                s.saved("general", said.clone()).await;
+                let mut held = Lock::on(&format!("{} WHERE id = '{id}' FOR UPDATE", kind.table())).await;
+                sqlx::query(&format!("UPDATE {} SET posted_at = NULL WHERE id = '{id}'", kind.table())).execute(&mut held.hold).await.unwrap();
+                let taken = async {
+                    held.until_waited_for("the line does not wait for the delete").await;
+                    sqlx::query("COMMIT").execute(&mut held.hold).await.unwrap();
+                };
+                let (answer, ()) = tokio::join!(s.tell("other", said), taken);
+                assert_eq!(answer["type"], "nack", "{what}: {answer}");
+                assert!(answer["error"].as_str().unwrap().starts_with("no such"), "{what}: {answer}");
+            }
+
+            let mut ends = [0, 0];
+            for round in 0..12 {
+                let channel = format!("race{}", round / 3);
+                if round % 3 == 0 {
+                    assert_eq!(s.desk.add(&channel, "text").await, 201);
+                }
+                let (image, (clip, poster), voice) = (s.image().await, s.clip().await, s.voice().await);
+                let files = [(Image, image), (Clip, clip), (Image, poster), (Voice, voice)];
+                let what = json!({ "images": [image], "video": clip, "audio": voice });
+                let first = s.saved("general", what.clone()).await;
+                let late = async {
+                    tokio::time::sleep(Duration::from_millis(round * 3)).await;
+                    s.tell(&channel, what).await
+                };
+                let ((), said) = tokio::join!(s.delete("general", &first), late);
+                if said["type"] == "ack" {
+                    ends[0] += 1;
+                    s.kept(&format!("round {round}: sent"), &files).await;
+                } else {
+                    ends[1] += 1;
+                    assert_ne!(said["error"], "chat is busy, try again", "round {round}: {said}");
+                    s.gone(&format!("round {round}: refused"), &files).await;
+                }
+            }
+            println!("sent {}, refused {}", ends[0], ends[1]);
+            s.done().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        #[ignore]
+        async fn storage_that_fails_is_tried_again_by_the_sweep() {
+            let s = Shelf::open("fst").await;
+            let (image, (clip, poster), voice) = (s.image().await, s.clip().await, s.voice().await);
+            let files = [(Image, image), (Clip, clip), (Image, poster), (Voice, voice)];
+            let what = json!({ "images": [image], "video": clip, "audio": voice });
+            let line = s.saved("general", what.clone()).await;
+            s.run("UPDATE chat_images SET intended_kind = 'board' WHERE id = $1 AND $2 <> ''", image).await;
+            s.bucket.set_down(true);
+            s.delete("general", &line).await;
+            assert!(s.desk.rows(&line).await.is_empty() && s.desk.stream("general").await.is_empty(), "the message is gone all the same");
+            for (kind, id) in files {
+                assert!(s.bucket.holds(id) && !s.no_row(kind, id).await && !s.row(kind, id).await, "{kind:?} waits for the sweep");
+                assert_eq!(s.asked(kind, id).await, [404; 5], "{kind:?} is closed at once");
+            }
+            assert_eq!(s.tell("general", what).await["type"], "nack", "it goes on no new line");
+            s.bucket.set_down(false);
+            let store = &s.state.s3;
+            for _ in 0..50 {
+                let mine = |key: String| async move {
+                    if files.iter().any(|(_, id)| key.contains(&id.to_string())) {
+                        crate::s3::delete(store, &key).await
+                    } else {
+                        Err("not this test's".to_owned())
+                    }
+                };
+                crate::chat_media_sweep::sweep_once(s.pool(), crate::chat_media_sweep::UNPOSTED_SECS, mine).await.unwrap();
+                if !files.iter().any(|(_, id)| s.bucket.holds(*id)) {
+                    break;
+                }
+                real_pause(100).await;
+            }
+            s.gone("after the sweep", &files).await;
+            s.done().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        #[ignore]
+        async fn when_nobody_can_say_the_file_stays_set_aside() {
+            let s = Shelf::open("fbz").await;
+            let (busy, blind) = (s.image().await, s.image().await);
+            let line = s.saved("general", json!({ "images": [busy] })).await;
+            let held = Lock::on(&format!("chat_images WHERE id = '{busy}' FOR KEY SHARE")).await;
+            s.delete("general", &line).await;
+            held.let_go().await;
+            assert!(s.desk.rows(&line).await.is_empty());
+            s.kept("the database is busy", &[(Image, busy)]).await;
+            assert_eq!(s.asked(Image, busy).await[4], 401, "a visitor is out, as before");
+
+            s.saved("general", json!({ "images": [blind] })).await;
+            let _: () = s.desk.rig.redis.clone().set(format!("media:rooms:{blind}"), "not a set").await.unwrap();
+            s.run("DELETE FROM chat_lines WHERE image = $1::text AND $2 <> ''", blind).await;
+            s.let_go(&[(Image, blind)]).await;
+            s.kept("redis gives no answer", &[(Image, blind)]).await;
+
+            let taken = s.image().await;
+            crate::media::mark_posted(s.pool(), Image, &[&taken.to_string()], &crate::media::Place::group("x/y", "x")).await.unwrap();
+            crate::media::remember_removed(s.pool(), Image, taken, Some(s.admin.0)).await.unwrap();
+            s.let_go(&[(Image, taken)]).await;
+            let by: Option<Uuid> = sqlx::query_scalar("SELECT removed_by FROM media_removed WHERE id = $1").bind(taken).fetch_one(s.pool()).await.unwrap();
+            assert_eq!(by, Some(s.admin.0), "a site admin's takedown keeps who and when");
+            assert_eq!(s.asked(Image, taken).await[0], 410);
+            s.run("DELETE FROM media_removed WHERE id = $1 AND $2 <> ''", taken).await;
+            s.done().await;
         }
     }
 }
