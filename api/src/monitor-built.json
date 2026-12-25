@@ -4091,15 +4091,14 @@
       "id": "phone-settings-tabs",
       "group": "phone",
       "name": "phone settings tabs",
-      "what": "On a phone settings opens on a list of its tabs.",
-      "where": "the account page on a phone, \"settings\"",
+      "what": "On a phone, settings and managing a group open on a list of tabs.",
+      "where": "the account page on a phone, \"settings\"; a group on a phone, the gear (manage)",
       "date": "2026-12-25",
       "pr": 1854,
       "how": [
         "Pick a tab and the others stay beside it as a row of icons.",
-        "The back arrow at the top shows the list again.",
-        "Rows, sliders, pickers and buttons are slim and one size in every tab.",
-        "Managing a group on a phone works the same way.",
+        "The top shows the tab's name and a back arrow to the list.",
+        "Rows, sliders, pickers and buttons are slim and one size in every settings tab.",
         "The phone's back button goes to the list first, then closes."
       ],
       "also": [
