@@ -13,7 +13,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { api, type Channel, groupImage, type GroupMember, type GroupRole, type GroupRoom, type RolePerms } from '@/infra/api';
 import { isValidName } from '@/infra/names';
-import type { Upload } from '@/infra/upload';
+import { type Upload, uploadError } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
 import { GroupShareCopy } from '@/shared-components/GroupShareCopy';
 import { GroupSharePreview } from '@/shared-components/GroupSharePreview';
@@ -89,7 +89,7 @@ export function ownsPictures(room: GroupRoom): boolean {
   return room.owner || room.admin === true;
 }
 
-export type Run = (work: () => Promise<unknown>, doing?: string) => Promise<void>;
+export type { Run } from '@/shared-components/late-error';
 
 export function channelNameFault(clean: string, channels: Channel[]): string {
   if (!isValidName(clean)) return 'bad name: use letters, digits, _ and -';
@@ -203,6 +203,11 @@ export function GroupShareCard({
   );
 }
 
-export function sendGroupPicture(up: Upload, server: string, kind: 'icon' | 'banner', jpeg: Blob) {
-  return up.run<unknown>(jpeg, (onProgress) => (kind === 'icon' ? api.saveGroupIcon(server, jpeg, onProgress) : api.saveGroupBanner(server, jpeg, onProgress)));
+export function sendGroupPicture(up: Upload, server: string, kind: 'icon' | 'banner', jpeg: Blob, onError?: (text: string) => void) {
+  return up.run<unknown>(jpeg, (onProgress) =>
+    (kind === 'icon' ? api.saveGroupIcon(server, jpeg, onProgress) : api.saveGroupBanner(server, jpeg, onProgress)).catch((err: unknown) => {
+      onError?.(uploadError(err));
+      throw err;
+    })
+  );
 }

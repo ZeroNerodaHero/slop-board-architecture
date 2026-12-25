@@ -9,18 +9,20 @@ import { groupApi } from '@/infra/shield/group-api';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { type Run, useLateError } from '@/shared-components/late-error';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { KeeperPicker } from '@/shared-components/shield/KeeperPicker';
 
 type Step = 'ask' | 'keepers' | null;
 
-export function GroupShieldSection({ server, room }: { server: string; room: GroupRoom }) {
+export function GroupShieldSection({ server, room, run }: { server: string; room: GroupRoom; run: Run }) {
   const on = useAtomValue(shieldGroupsOnAtom);
   const [step, setStep] = useState<Step>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const closes = useRef(0);
+  const late = useLateError(run);
   const shield = room.shield;
   if (!room.owner || (!shield && !on)) return null;
 
@@ -32,16 +34,19 @@ export function GroupShieldSection({ server, room }: { server: string; room: Gro
 
   const flip = async () => {
     const at = closes.current;
+    const toldLate = late();
     setBusy(true);
     setError('');
     const failed = await makePrivate(server, picked);
     setBusy(false);
-    if (failed) setError(failed);
-    else if (at === closes.current) close();
+    if (failed) {
+      if (!toldLate(failed)) setError(failed);
+    } else if (at === closes.current) close();
   };
 
   const saveKeepers = async (stay = false) => {
     const at = closes.current;
+    const toldLate = late();
     setBusy(true);
     setError('');
     try {
@@ -50,7 +55,7 @@ export function GroupShieldSection({ server, room }: { server: string; room: Gro
       if (now?.name === server && now.shield) store.set(roomAtom, { ...now, shield: { ...now.shield, keepers: saved.keepers } });
       if (!stay && at === closes.current) close();
     } catch (err) {
-      setError(messageOf(err));
+      if (!toldLate(err)) setError(messageOf(err));
     } finally {
       setBusy(false);
     }

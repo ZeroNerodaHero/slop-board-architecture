@@ -2722,7 +2722,7 @@
         "Up to 50 emotes, 512 kb each, png, jpeg, gif or webp.",
         "They are made 256 by 256, and gifs keep moving.",
         "A name is 2 to 32 letters, numbers or _.",
-        "If an upload gets no answer it says so, and you can pick the picture again."
+        "If an upload gets no answer it says so, and you can pick the picture again. If a change fails after you closed the window, the group's page says so."
       ],
       "also": [
         "custom emoji",
@@ -4907,7 +4907,7 @@
       "how": [
         "In censor mode the word is starred out and the message still goes through.",
         "In block mode the message is refused and the person gets warnings, then a timeout, and a ban if the group turns that on.",
-        "The list holds up to 500 words of up to 64 letters.",
+        "The list holds up to 500 words of up to 64 letters. If a change fails after you closed the window, the group's page says so.",
         "Owners and roles with the bypass filter power are not checked."
       ],
       "also": [
@@ -4952,7 +4952,7 @@
       "how": [
         "You can search the list.",
         "A timeout can be made longer or lifted.",
-        "A ban can be lifted.",
+        "A ban can be lifted. If a change fails after you closed the window, the group's page says so.",
         "Only people allowed to moderate the group see it."
       ],
       "also": [

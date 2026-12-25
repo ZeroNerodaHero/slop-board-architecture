@@ -6,12 +6,13 @@ import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
 import { EMOTE_NAME, EMOTE_NAME_RULE, emoteRows, emoteSlots, emoteSrc, type GroupEmote, loadMyEmotes, MAX_EMOTES, rowsThatFit } from '@/infra/emotes';
 import { EMOTE_PICTURE } from '@/infra/picture';
 import { shouldIgnore } from '@/infra/save-shortcut';
-import { FADE_MS, HOLD_MS, useUpload } from '@/infra/upload';
+import { FADE_MS, HOLD_MS, uploadError, useUpload } from '@/infra/upload';
 import { TOOL } from '@/shared-components/about/tool';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { EmotePicture } from '@/shared-components/EmoteCard';
 import { INPUT } from '@/shared-components/input';
+import { type Run, useLateError } from '@/shared-components/late-error';
 import { SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -43,7 +44,8 @@ const PRESS = 'transition-[border-color,color,transform] duration-100 active:sca
 const NAME_BAR =
   'absolute inset-x-0 bottom-0 flex h-6 items-center justify-center rounded-b-[inherit] border-t bg-backgroundTertiary px-1.5 text-[11px] font-semibold opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/tile:opacity-100 group-focus-visible/tile:opacity-100 [@media(hover:none)]:opacity-100 max-md:opacity-100';
 
-export function EmotesSection({ server }: { server: string }) {
+export function EmotesSection({ server, run }: { server: string; run: Run }) {
+  const late = useLateError(run);
   const [emotes, setEmotes] = useState<GroupEmote[] | null>(null);
   const [max, setMax] = useState(MAX_EMOTES);
   const [manage, setManage] = useState(false);
@@ -102,13 +104,14 @@ export function EmotesSection({ server }: { server: string }) {
     return () => watch.disconnect();
   }, []);
 
-  async function act(work: () => Promise<unknown>) {
+  async function act(work: () => Promise<unknown>, doing?: string) {
+    const toldLate = late(doing);
     setError('');
     try {
       await work();
       await Promise.all([load(), loadMyEmotes()]);
     } catch (err) {
-      setError(messageOf(err));
+      if (!toldLate(err)) setError(messageOf(err));
     }
   }
 
@@ -127,7 +130,13 @@ export function EmotesSection({ server }: { server: string }) {
     });
     const { picture, name } = chosen;
     if (!cut || !picture || !name) return;
-    const sent = await up.run(picture, (onProgress) => api.uploadEmote(server, picture, name, onProgress));
+    const toldLate = late('added');
+    const sent = await up.run(picture, (onProgress) =>
+      api.uploadEmote(server, picture, name, onProgress).catch((err: unknown) => {
+        toldLate(uploadError(err));
+        throw err;
+      })
+    );
     if (!sent) return;
     await new Promise((done) => setTimeout(done, HOLD_MS + FADE_MS));
     await act(async () => undefined);
@@ -288,7 +297,7 @@ export function EmotesSection({ server }: { server: string }) {
             setDeleting(null);
             setViewing(null);
             setRenaming(null);
-            void act(() => api.deleteEmote(server, emote.id));
+            void act(() => api.deleteEmote(server, emote.id), 'deleted');
           }}
           onNo={() => setDeleting(null)}
         />

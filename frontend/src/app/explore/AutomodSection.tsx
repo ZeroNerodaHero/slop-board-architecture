@@ -12,6 +12,7 @@ import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { DisabledGroup } from '@/shared-components/group-disabled';
+import { type Run, useLateError } from '@/shared-components/late-error';
 import { NoticeDialog, TextNotice } from '@/shared-components/NoticeDialog';
 import { Segmented } from '@/shared-components/Segmented';
 import { Stepper } from '@/shared-components/Stepper';
@@ -88,7 +89,8 @@ async function save(mine: Saves, from: GroupAutomodSettings) {
 
 const wordKey = (w: GroupBannedWord) => w.normalized;
 
-export function AutomodSection({ server }: { server: string }) {
+export function AutomodSection({ server, run }: { server: string; run: Run }) {
+  const late = useLateError(run);
   const me = useAtomValue(meAtom);
   const [settings, setSettings] = useState<GroupAutomodSettings | null>(null);
   const [failed, setFailed] = useState(false);
@@ -125,7 +127,10 @@ export function AutomodSection({ server }: { server: string }) {
     );
     return () => {
       live = false;
-      mine.show = null;
+      const toldLate = late();
+      mine.show = (_, why) => {
+        if (why) toldLate(why);
+      };
     };
   }, [server, me]);
 
@@ -153,6 +158,7 @@ export function AutomodSection({ server }: { server: string }) {
       setFull(true);
       return;
     }
+    const toldLate = late('added');
     sending.current = true;
     setAdding(true);
     try {
@@ -160,6 +166,7 @@ export function AutomodSection({ server }: { server: string }) {
       words.putFull((list) => withFirst(list, made, wordKey));
       setDraft('');
     } catch (err) {
+      if (toldLate(err)) return;
       if (statusOf(err) === 409 && !isWriterChanged(err instanceof ApiError && err.data)) setAlready(word);
       else if (statusOf(err) === 400 && messageOf(err).endsWith('words at most')) setFull(true);
       else setError(messageOf(err));
@@ -170,13 +177,14 @@ export function AutomodSection({ server }: { server: string }) {
   }
 
   async function remove(item: GroupBannedWord) {
+    const toldLate = late('removed');
     setBusy(true);
     try {
       await api.removeBannedWord(server, item.normalized);
       words.put((list) => list.filter((w) => w.normalized !== item.normalized));
       setDropped({ page: words.last, key: item.normalized });
     } catch (err) {
-      setError(messageOf(err));
+      if (!toldLate(err)) setError(messageOf(err));
     } finally {
       setBusy(false);
       setRemoving((now) => (now?.normalized === item.normalized ? null : now));
