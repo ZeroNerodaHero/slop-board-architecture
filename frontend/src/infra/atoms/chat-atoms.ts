@@ -24,8 +24,8 @@ import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } 
 import { type Late, LateChanges } from '@/infra/late-changes';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
-import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, leftVoicesAtom, moveFailed, nextTurn, type Replaced, replacedBy, type Span, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
-import { boxCloses, readBoxes, type TypedWords } from '@/infra/reload-words';
+import { BOX_REST_MS, type BoxedLine, type FailedLine, failedLinesAtom, keepFailed, leftVoicesAtom, moveFailed, nextTurn, type Replaced, replacedBy, type Span, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
+import { boxCloses, boxOpens, closedWordsSent, readBoxes, type TypedWords } from '@/infra/reload-words';
 import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, type ServerWaits, settledWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
 import type { SealedMedia } from '@/infra/shield/inner';
@@ -292,7 +292,8 @@ export class ChatRoom {
     () => this.seal?.sealing() ?? null
   );
   seal: SealHooks | null = null;
-  openToAll = false;
+  openToAll: boolean | null = null;
+  private wasTyped: TypedWords[] = [];
   readonly sealHoldAtom: PrimitiveAtom<SealHold | null> = atom<SealHold | null>(null);
   readonly sealedAtom: PrimitiveAtom<boolean> = atom(false);
   private sealNext = new Map<string, string | null>();
@@ -419,6 +420,7 @@ export class ChatRoom {
     const token = Symbol(this.key);
     this.joins.add(token);
     if (!rooms.has(this.key)) rooms.set(this.key, this);
+    this.wasTyped = boxOpens(this.key) ?? this.wasTyped;
     if (this.leaving) clearTimeout(this.leaving);
     this.leaving = null;
     this.unwatch ??= this.watchBox();
@@ -504,8 +506,9 @@ export class ChatRoom {
   }
 
   private close() {
-    boxCloses(this.typedWords());
-    this.openToAll = false;
+    boxCloses(this.key, this.typedWords());
+    this.openToAll = null;
+    this.wasTyped = [];
     this.unbox();
     this.unpark(store.get(meAtom) ?? null);
     for (const out of this.carried) out.topic ??= acquireTopic(this.every);
@@ -1015,12 +1018,20 @@ export class ChatRoom {
     return { text: store.get(this.draftAtom), reply: store.get(this.replyAtom), pictures: this.attach.pictures(), video: this.attach.video(), voice: this.attach.voice() };
   }
 
+  askAccess() {
+    this.wasTyped = this.typedWords();
+    this.openToAll = null;
+  }
+
   typedWords(): TypedWords[] {
     const by = idOfThisLogin();
     const me = store.get(meAtom);
-    if (!by || !me || this.me !== me || !this.openToAll || this.seal) return [];
+    if (!by || !me || this.me !== me || this.openToAll === false || this.seal) return [];
     const typed = [...this.parked, { who: me, channel: this.channel, text: store.get(this.draftAtom) }];
-    return typed.filter((one) => one.who === me && one.channel && one.text.trim()).map((one) => ({ by, place: this.placeOf(one.channel), text: one.text }));
+    const now = typed.filter((one) => one.who === me && one.channel && one.text.trim()).map((one) => ({ by, place: this.placeOf(one.channel), text: one.text }));
+    const waiting = store.get(failedLinesAtom).filter((line) => line.who === me);
+    const kept = (from: Pick<TypedWords, 'place' | 'text'>[]) => this.wasTyped.filter((was) => was.by === by && from.some((one) => one.place === was.place && one.text === was.text));
+    return [...kept(waiting), ...(this.openToAll ? now : kept(now))];
   }
 
   private emptyBox() {
@@ -1036,7 +1047,8 @@ export class ChatRoom {
     const last = this.tailOf(out.channel).findLast((line) => !line.sealed);
     const sign = signOf(who, place, box);
     const sent = { ...box, text: trimBlankLines(box.text), key, who, place, turn: out.turn, after: store.get(this.loadedAtom) ? (last?.id ?? '0-0') : null, sending: out.key ? ownKey(out.key) : newKey(this.key, sign) };
-    if (!out.held) this.liftPressed(out);
+    if (out.held) closedWordsSent(this.key, place, out.text);
+    else this.liftPressed(out);
     return sent;
   }
 

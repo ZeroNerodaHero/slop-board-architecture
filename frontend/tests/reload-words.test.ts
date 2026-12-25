@@ -8,6 +8,10 @@ const PERMS = { appearance: false, roles: false, channels: false, kick: false, b
 const GONE = new TypeError('Failed to fetch dynamically imported module: http://localhost/assets/Notifications-old.js')
 const WORDS = 'half written words'
 
+const [later, every] = [globalThis.setTimeout, globalThis.setInterval]
+globalThis.setInterval = ((run: () => void, ms?: number) => every(run, ms).unref()) as typeof setInterval
+globalThis.setTimeout = ((run: () => void, ms = 0) => (ms > 1000 ? later(run, ms).unref() : later(run, ms))) as typeof setTimeout
+
 let who: string | null = 'ann'
 let whoFails = false
 let isPublic = true
@@ -15,11 +19,31 @@ let shield: object | null = null
 let server = ''
 let made = 0
 let reloads = 0
+let roomWaits: Promise<void> | null = null
+let said: unknown[] = []
 
 class Socket {
   readyState = 0
+  onopen: (() => void) | null = null
+  onmessage: ((e: { data: string }) => void) | null = null
+  constructor() {
+    setTimeout(() => {
+      this.readyState = 1
+      this.onopen?.()
+    }, 1)
+  }
+  hear(frame: object) {
+    this.onmessage?.({ data: JSON.stringify(frame) })
+  }
   close() {}
-  send() {}
+  send(raw: string) {
+    const frame = JSON.parse(raw) as Record<string, unknown>
+    if (frame.type === 'hello') this.hear({ type: 'ready', v: 1, beat: 25_000 })
+    if (frame.type === 'sub') this.hear({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] })
+    if (frame.type !== 'say') return
+    said.push(frame.text)
+    this.hear({ type: 'ack', rid: frame.rid, id: `${said.length}-0` })
+  }
 }
 
 const storage = () => {
@@ -59,15 +83,18 @@ registerHooks({
 
 globalThis.fetch = (async (input: string | URL | Request) => {
   const path = String(input)
+  if (path.includes('/rt/ticket')) return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
   if (path.includes('/assets/')) return new Response(null, { status: 404 })
   if (path.endsWith('/api/me')) return whoFails ? new Response(null, { status: 503 }) : Response.json({ id: who && `id-${who}`, name: who, held: [] })
   if (path.endsWith('/api/logout')) return new Response(null, { status: 204 })
   if (/\/groups\/[^/]+\/messages/.test(path)) return Response.json({ general: [], plans: [] })
-  if (/\/api\/groups\/[^/?]+\?/.test(path))
+  if (/\/api\/groups\/[^/?]+\?/.test(path)) {
+    await roomWaits
     return Response.json({
       name: server, badge: 'clb', color: '#f2cc60', about: '', members: 1, mine: true, owner: false, admin: false, public: isPublic, icon: null, banner: null, member_order: 'name',
       perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true }, { name: 'plans', about: '' }], roster: [], roster_next: null, holders: {}, shield
     })
+  }
   return Response.json({})
 }) as typeof fetch
 
@@ -87,23 +114,38 @@ async function loadPage() {
   const { serverChat } = (await import(`../src/infra/atoms/chat-atoms.ts${load}`)) as typeof import('../src/infra/atoms/chat-atoms.ts')
   const { enterRoom, leaveRoom, roomAtom } = (await import(`../src/infra/atoms/room-atoms.ts${load}`)) as typeof import('../src/infra/atoms/room-atoms.ts')
   const { reloadOnChunkError } = (await import(`../src/infra/chunk-reload.ts${load}`)) as typeof import('../src/infra/chunk-reload.ts')
+  const { startRt } = (await import(`../src/infra/rt/client.ts${load}`)) as typeof import('../src/infra/rt/client.ts')
+  const failed = (await import(`../src/infra/failed-lines.ts${load}`)) as typeof import('../src/infra/failed-lines.ts')
   await auth.loadMe()
   enterRoom(server)
   const chat = serverChat(server)
   chat.showChannel('general')
   await until(() => store.get(roomAtom) !== null, 'the group did not open')
+  const leaves = async () => {
+    leaveRoom()
+    await until(() => store.get(chat.channelAtom) === '', 'the group stayed open')
+  }
   return {
     store,
     auth,
     chat,
     roomAtom,
+    startRt,
+    leaves,
+    steps: leaveRoom,
+    comesBack: async (answered = true) => {
+      enterRoom(server)
+      const again = serverChat(server)
+      again.showChannel('general')
+      if (answered) await until(() => store.get(roomAtom) !== null, 'the group did not open again')
+      return again
+    },
+    failsToSend: (text: string) => failed.keepFailed({ turn: failed.nextTurn(), who: 'ann', place: `chat:${server}/general`, key: crypto.randomUUID(), text, reply: null, pictures: [], video: null, voice: null, after: null }),
     box: () => store.get(chat.draftAtom),
     needsGoneFile: () => reloadOnChunkError(GONE),
     unloads: () => void target.dispatchEvent(new Event('pagehide')),
     crashes: async () => {
-      leaveRoom()
-      const reloading = reloadOnChunkError(GONE)
-      await until(() => store.get(chat.channelAtom) === '', 'the crashed page kept the group')
+      const [reloading] = await Promise.all([reloadOnChunkError(GONE), leaves()])
       return reloading
     }
   }
@@ -122,6 +164,8 @@ beforeEach(() => {
   whoFails = false
   isPublic = true
   shield = null
+  roomWaits = null
+  said = []
   server = `club${++made}`
   tab.data.clear()
 })
@@ -251,4 +295,111 @@ test('a group closed to the public while its page is open is not written any mor
   page.store.set(page.roomAtom, { ...page.store.get(page.roomAtom)!, public: false })
   await reloadsItself(page)
   assert.equal(onDevice().includes(WORDS), false)
+})
+
+async function leavesWhileReloading(page: Page, text = WORDS) {
+  page.chat.setDraft(text)
+  const reloading = page.needsGoneFile()
+  await page.leaves()
+  assert.equal(await reloading, true)
+}
+
+test('words of a group left while the reload is on its way are kept', async () => {
+  const page = await loadPage()
+  await leavesWhileReloading(page)
+  page.unloads()
+  assert.equal((await loadPage()).box(), WORDS)
+})
+
+for (const answered of [true, false])
+  for (const leavesAgain of [false, true])
+    test(`words emptied after coming back${answered ? '' : ' before the group answered'} stay away${leavesAgain ? ', also when the group is left again' : ''}`, async () => {
+      const page = await loadPage()
+      await leavesWhileReloading(page)
+      if (!answered) roomWaits = new Promise(() => undefined)
+      const chat = await page.comesBack(answered)
+      chat.setDraft(WORDS)
+      chat.setDraft('')
+      if (leavesAgain) await page.leaves()
+      page.unloads()
+      assert.equal(onDevice().includes(WORDS), false)
+    })
+
+test('words sent after coming back stay away', async () => {
+  const page = await loadPage()
+  await leavesWhileReloading(page)
+  const chat = await page.comesBack()
+  page.startRt()
+  await until(() => page.store.get(chat.phaseAtom) === 'open', 'the chat did not open')
+  chat.setDraft(WORDS)
+  await chat.send()
+  assert.deepEqual(said, [WORDS])
+  page.unloads()
+  assert.equal(onDevice().includes(WORDS), false)
+})
+
+test('words on their way out when the group is left stay away once they are sent', async () => {
+  const page = await loadPage()
+  page.chat.setDraft(WORDS)
+  const sending = page.chat.send(true)
+  const reloading = page.needsGoneFile()
+  await page.leaves()
+  assert.equal(await reloading, true)
+  page.startRt()
+  await sending
+  assert.deepEqual(said, [WORDS])
+  page.unloads()
+  assert.equal(onDevice().includes(WORDS), false)
+})
+
+for (const [kind, set] of [['members only', () => void (isPublic = false)], ['encrypted', () => void (shield = { id: 's', epoch: 1, rotate_since: null, keeper: false, keepers: [], pending_count: 0 })]] as const)
+  test(`words of a group that came back ${kind} are not written`, async () => {
+    const page = await loadPage()
+    page.failsToSend(WORDS)
+    page.chat.showChannel('plans')
+    page.chat.showChannel('general')
+    assert.equal(page.box(), WORDS)
+    await leavesWhileReloading(page)
+    set()
+    await page.comesBack()
+    page.unloads()
+    assert.equal(onDevice().includes(WORDS), false)
+  })
+
+for (const answered of [true, false])
+  test(`words given back after coming back survive${answered ? '' : ' before the group answered'}`, async () => {
+    const page = await loadPage()
+    page.failsToSend(WORDS)
+    page.chat.showChannel('plans')
+    page.chat.showChannel('general')
+    await leavesWhileReloading(page)
+    if (!answered) roomWaits = new Promise(() => undefined)
+    const chat = await page.comesBack(answered)
+    assert.equal(page.store.get(chat.draftAtom), WORDS)
+    page.unloads()
+    roomWaits = null
+    assert.equal((await loadPage()).box(), WORDS)
+  })
+
+test('words of a group left for a moment survive before it answered again', async () => {
+  const page = await loadPage()
+  page.chat.setDraft(WORDS)
+  assert.equal(await page.needsGoneFile(), true)
+  page.steps()
+  roomWaits = new Promise(() => undefined)
+  await page.comesBack(false)
+  assert.equal(page.box(), WORDS)
+  page.unloads()
+  roomWaits = null
+  assert.equal((await loadPage()).box(), WORDS)
+})
+
+test('words typed before the group answered are not written', async () => {
+  const page = await loadPage()
+  await leavesWhileReloading(page)
+  roomWaits = new Promise(() => undefined)
+  const chat = await page.comesBack(false)
+  chat.setDraft('newer words')
+  page.unloads()
+  assert.equal(tab.getItem('reload-words'), null)
 })

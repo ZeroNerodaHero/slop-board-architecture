@@ -23,19 +23,30 @@ interface Boxes {
 
 let boxes: Boxes = { owner: () => null, typed: () => [] };
 let reloads = 0;
-let closed: TypedWords[] = [];
+const closed = new Map<string, TypedWords[]>();
 
 export function readBoxes(from: Boxes): void {
   boxes = from;
 }
 
-export function boxCloses(typed: TypedWords[]): void {
-  if (reloads > 0) closed = [...closed, ...typed];
+export function boxCloses(room: string, typed: TypedWords[]): void {
+  if (reloads > 0) closed.set(room, typed);
+}
+
+export function boxOpens(room: string): TypedWords[] | null {
+  const typed = closed.get(room) ?? null;
+  closed.delete(room);
+  return typed;
+}
+
+export function closedWordsSent(room: string, place: string, text: string): void {
+  const typed = closed.get(room);
+  if (typed) closed.set(room, typed.filter((one) => one.place !== place || one.text !== text));
 }
 
 function write(): void {
   const by = boxes.owner();
-  const words = new Map([...closed, ...boxes.typed()].filter((one) => one.by === by).map((one) => [one.place, one.text]));
+  const words = new Map([...[...closed.values()].flat(), ...boxes.typed()].filter((one) => one.by === by).map((one) => [one.place, one.text]));
   if (!by || words.size === 0) return;
   const kept: Kept = { by, login: lastLogin(), words: [...words] };
   try {
@@ -47,7 +58,7 @@ onChunkReload(() => {
   if (reloads++ === 0) window.addEventListener('pagehide', write);
   return () => {
     if (--reloads > 0) return;
-    closed = [];
+    closed.clear();
     window.removeEventListener('pagehide', write);
   };
 });
