@@ -103,6 +103,7 @@ async function open(browser, { view = 'desktop', shape = 'block', count = LONG, 
   return { context, page, answer };
 }
 const calm = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 30)))));
+const slid = (page) => page.waitForFunction(() => !document.getAnimations().some((a) => a.effect?.target?.matches('#reply-tray [data-reorder-item]')));
 const tiles = (page, n) => page.waitForFunction((n) => document.querySelectorAll('#reply-tray [data-attach-tile]').length === n, n);
 const attach = async (page, files, total = files.length) => {
   await page.setInputFiles('#reply-image-file', files);
@@ -382,6 +383,7 @@ const CARDS = [
       await page.locator('[id^="reply-drag-"]').nth(1).focus();
       for (const key of [' ', 'ArrowRight', ' ']) await page.keyboard.press(key);
       await calm(page);
+      await slid(page);
       expect((await names()) === 'p1.png p2.png p0.png', `after the keys: ${await names()}`);
       const handle = await page.locator('[id^="reply-drag-"]').nth(2).boundingBox();
       const target = (await look(page)).cards[1].box;
