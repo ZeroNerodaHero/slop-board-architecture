@@ -375,8 +375,8 @@ for (const [what, h, rows, over, from = 16, to = 8] of [
 for (const [count, h, rows, pad, from] of [
   [15, 8, 8, 12, 16],
   [10, 5, 5, 12, 16],
-  [9, 4, 6, 24, 16],
-  [9, 6, 7, 0, 16],
+  [9, 4, 5, 24, 16],
+  [9, 6, 6, 0, 16],
   [9, 8, 6, 24, 32]
 ] as const)
   test(`a list of ${count} lines that was already cut in a box ${h} of ${from} high keeps the share of its lines that showed`, () => {
@@ -385,6 +385,11 @@ for (const [count, h, rows, pad, from] of [
     const now = regridded(saved, from, 8)[1]!;
     assert.deepEqual([now.w, now.h], [2, rows]);
   });
+
+test('a heading over a long text gets the fewest rows that show it in every window it was whole in', () => {
+  const saved = [...rowOf([5, 5, 6]).map((b, i) => ({ ...b, h: 10, pad: 12, md: i === 1 ? `### the hills, where\n${HILLS}` : 'A few words.' })), block('under', 1, 11, 16, 2)];
+  assert.equal(regridded(saved, 16, 8)[1]!.h, 8);
+});
 
 test('a list that just fits a box of the large grid gets the rows it needs beside the wider gaps of the normal grid', () => {
   const md = Array.from({ length: 10 }, (_, i) => `- thing number ${i + 1}`).join('\n');
@@ -427,13 +432,13 @@ const besideTwo = (md: string) => regridded([...rowOf([5, 5, 6]).map((b, i) => (
 const times = (count: number, text: string, between: string) => Array.from({ length: count }, () => text).join(between);
 
 for (const [what, h, rows, md] of [
-  ['the indent of a numbered list', 6, 7, Array.from({ length: 4 }, (_, i) => `${i + 1}. draw the cat and the garden`).join('\n')],
-  ['the indent of a quoted line', 6, 8, times(4, '> draw the cat and the garden', '\n')],
+  ['the indent of a numbered list', 6, 6, Array.from({ length: 4 }, (_, i) => `${i + 1}. draw the cat and the garden`).join('\n')],
+  ['the indent of a quoted line', 6, 6, times(4, '> draw the cat and the garden', '\n')],
   ['the wide letters of korean', 6, 5, '주말에는 빵을 구워 강가의 작은 시장에서 팝니다. 호밀빵은 보통 열 시 전에 다 팔리니 일찍 오세요. 고양이와 정원 그림도 그립니다.'],
   ['the widths of cyrillic letters', 12, 10, 'Я рисую маленькие комиксы о моей кошке и саде, и почти каждую неделю выкладываю здесь новый. По выходным я пеку хлеб и продаю его на рынке.'.toUpperCase()],
   ['the widths of greek letters', 10, 8, 'Ζωγραφίζω μικρά κόμικς για τη γάτα μου και τον κήπο, και σχεδόν κάθε εβδομάδα ανεβάζω ένα καινούργιο εδώ. Τα σαββατοκύριακα ψήνω ψωμί.'],
   ['an empty line as the small gap it is drawn with', 6, 3, times(5, 'one line', '\n\n')],
-  ['the gap between two parts', 6, 4, times(8, 'one line', '\n\n')],
+  ['the gap between two parts', 10, 6, times(10, 'one line', '\n\n')],
   ['a heading in a text at the size it is drawn', 8, 8, times(6, '## watercolours and commissions', '\n')],
   ['the bold letters of a heading in a text', 8, 8, times(4, '## new drawings every friday', '\n')],
   ['a size mark in a size mark only up to the largest size', 10, 9, `${'{2xl|'.repeat(4)}hi${'}'.repeat(4)}`],
@@ -441,7 +446,8 @@ for (const [what, h, rows, md] of [
   ['size marks more than 32 deep as the letters the page shows', 12, 12, `${'{xl|'.repeat(35)}hi${'}'.repeat(35)}`],
   ['chinese that wraps at any letter', 3, 3, `hi ${'漢字かなはい今日は猫と庭の絵を描きました'.repeat(3).slice(0, 30)}`],
   ['the words of a link and not its address', 6, 3, times(2, '[my shop](https://example.com/a/very/long/address/of/a/page)', ' and ')],
-  ['a text of more than sixty lines to its end', 16, 13, times(30, saying(85), ' ')]
+  ['a brace in the name of a link as the end of the size mark', 5, 4, '{xl|[see my shop} and the garden today and every friday](https://e.co) hello'],
+  ['a text of more than sixty lines to its end', 16, 12, times(30, saying(85), ' ')]
 ] as const)
   test(`a box made narrower counts ${what}`, () => {
     const row = rowOf([5, 5, 6]).map((b, i) => ({ ...b, h, pad: 12, md: i === 1 ? md : 'A few words.' }));
@@ -642,6 +648,24 @@ test('on a page with no room to split a row of titles the texts still get their 
   const saved = [block('top', 1, 131, 16, 20), ...texts, ...panels([5, 5, 6], ['announcements'], { file: 7 }).map((b) => ({ ...b, row: 155, h: 4 }))];
   assert.deepEqual(regridded(saved, 16, 8).slice(1).map((b) => [b.row, b.h]), [[76, 3], [76, 3], [76, 3], [79, 2], [79, 2], [79, 2]]);
 });
+
+test('on a page with room for some of the rows the texts need they get those', () => {
+  const texts = rowOf([5, 5, 6]).map((b) => ({ ...b, row: 120, h: 6, pad: 12, md: saying(120) }));
+  const saved = [block('top', 1, 1, 16, 119), ...texts, block('end', 1, 126, 16, 35)];
+  assert.deepEqual(regridded(saved, 16, 8).slice(1).map((b) => [b.row, b.h]), [[61, 4], [61, 4], [61, 4], [65, 16]]);
+});
+
+for (const [what, widths, to, h, rows, over] of [
+  ['text with curly quotes', [6, 10, 6, 10], 8, 5, 3, { pad: 0, md: 'cold.” “So am I.” “Let’s eat.” “Fine.” “It’s late.” “Isn’t it?” “Hi,” she' }],
+  ['text with prices', [5, 5, 6], 8, 4, 4, { pad: 12, md: '· eggs £2 · milk £1 · buns £3 · figs £4 · plums £2 · nuts £5 bread' }],
+  ['heading over a long line', [8, 8, 8, 8], 16, 34, 23, { kind: 'heading', pad: 12, title: 'sell it at the small', sub: 'og kom gerne forbi på mandag. Jeg tegner' }],
+  ['large panel title', [6, 10, 6, 10], 16, 12, 9, { kind: 'panel', file: 0, fill: 'accent', pad: 24, title: 'bread and sell it at the small market by the river. I draw small', md: 'write to me' }]
+] as const)
+  test(`a ${what} that was whole gets the rows it needs`, () => {
+    const from = widths.length === 4 ? 32 : 16;
+    const saved = [...rowOf([...widths]).map((b, i) => ({ ...b, h, md: 'hi', pad: over.pad, ...(i === 1 ? over : {}) })), block('under', 1, h + 1, from, 2)];
+    assert.equal(regridded(saved, from, to)[1]!.h, rows);
+  });
 
 test('a row that gives up gives every block its width back', () => {
   const saved = pageOf([[1, 1, 7, 2, 'heading'], [1, 3, 7, 3], [1, 6, 7, 2, 'image'], [8, 1, 2, 2, 'heading'], [8, 3, 2, 3, 'panel'], [8, 6, 2, 2, 'image'], [10, 1, 7, 7, 'heading']]);
