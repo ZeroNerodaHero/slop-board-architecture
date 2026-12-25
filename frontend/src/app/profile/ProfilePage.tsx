@@ -189,6 +189,7 @@ function Body({ name, tab = false }: { name: string; tab?: boolean }) {
           onEdit={edit}
           startRef={setStart}
           endRef={setEnd}
+          noteRef={setNote}
         />
       }
       deskBar={

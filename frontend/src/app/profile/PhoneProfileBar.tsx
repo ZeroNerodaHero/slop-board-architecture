@@ -140,9 +140,10 @@ interface PhoneProfileBarProps {
   onEdit: () => void;
   startRef: (el: HTMLElement | null) => void;
   endRef: (el: HTMLElement | null) => void;
+  noteRef: (el: HTMLElement | null) => void;
 }
 
-export function PhoneProfileBar({ name, back, state, known, mine, avatar, pending, editing, onEdit, startRef, endRef }: PhoneProfileBarProps) {
+export function PhoneProfileBar({ name, back, state, known, mine, avatar, pending, editing, onEdit, startRef, endRef, noteRef }: PhoneProfileBarProps) {
   const [edited, setEdited] = useState(editing);
   if (editing && !edited) setEdited(true);
   if (editing) {
@@ -152,6 +153,7 @@ export function PhoneProfileBar({ name, back, state, known, mine, avatar, pendin
           <div ref={startRef} className={`h-[calc(2.75rem+2px)] w-full max-w-[202px] ${SLOT}`} />
         </div>
         <div ref={endRef} className={`relative mr-1.5 h-11 w-[101px] shrink-0 max-[359px]:w-[89px] ${SLOT}`} />
+        <div ref={noteRef} className="contents" />
       </Bar>
     );
   }

@@ -337,7 +337,7 @@ const barred = (compact: boolean, cut: boolean) => {
   desk = new AboutDesk('ann', { ...doc('old'), changed: true, cut, version: 'v1' });
   const frameNode = body.appendChild(new Node('main'));
   const root = createRoot(frameNode as unknown as Element);
-  const slots = { start, end, note: compact ? null : note, compact } as unknown as { start: HTMLElement; end: HTMLElement; note: HTMLElement | null; compact: boolean };
+  const slots = { start, end, note, compact } as unknown as { start: HTMLElement; end: HTMLElement; note: HTMLElement | null; compact: boolean };
   flushSync(() => root.render(createElement(AboutBar.Provider, { value: slots }, createElement(AboutEditor, { name: 'ann', desk, meta: doc('old'), onClose: nothing }))));
   quit = () => {
     flushSync(() => root.unmount());
