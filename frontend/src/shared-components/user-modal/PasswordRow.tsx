@@ -66,7 +66,7 @@ export function PasswordRow({ me }: { me: string }) {
           </span>
         )}
       </button>
-      <Status id="sec-status" text={status} quiet />
+      <Status id="sec-status" text={status} quiet onClosed={clearPasswordStatus} />
       {open && createPortal(<PasswordSheet me={me} hasPassword={hasPassword} rowHere={here} onSaved={setSaved} onClose={() => setOpen(false)} />, document.body)}
     </section>
   );

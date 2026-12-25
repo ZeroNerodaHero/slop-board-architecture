@@ -1062,7 +1062,8 @@ The links are not here: they are edited on my own `/profile/<name>`, where they 
 up, right here (the /login and /signup pages are the same form with a place to go after).
 Logged in: a new password (or a first one, for an account made with a provider), the linked
 Google / Discord logins (which make the account verified), and the ways out. No email reset
-yet: the words say so.
+yet: the words say so. The tab starts anew when the account changes (`accountAtom`), so nothing
+typed or told is left for the next account; an own rename keeps it.
 
 ## `frontend/src/shared-components/user-modal/PasswordRow.tsx`
 

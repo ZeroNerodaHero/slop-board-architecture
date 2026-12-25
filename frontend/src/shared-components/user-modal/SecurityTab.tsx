@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { api, messageOf, type OAuthIdentities } from '@/infra/api';
 import {
+  accountAtom,
   changePassword,
   hasPasswordAtom,
   loadOAuthProviders,
@@ -47,10 +48,11 @@ import { cn } from '@/utils/cn';
 
 export function SecurityTab() {
   const me = useAtomValue(meAtom);
+  const account = useAtomValue(accountAtom);
   if (!me) return <AccountGate tab="security" />;
   return (
     <div className="divide-y divide-primaryStroke">
-      <LoggedIn me={me} />
+      <LoggedIn key={account} me={me} />
     </div>
   );
 }
@@ -240,7 +242,7 @@ function PasswordForm({ me }: { me: string }) {
           </div>
           <PasswordChecks id="sec-checks" fresh={fresh} again={again} />
         </div>
-        <Status id="sec-status" text={status} quiet />
+        <Status id="sec-status" text={status} quiet onClosed={clearPasswordStatus} />
       </form>
     </Block>
   );

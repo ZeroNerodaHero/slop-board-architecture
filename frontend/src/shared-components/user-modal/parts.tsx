@@ -4,6 +4,7 @@ import { type InputHTMLAttributes, type ReactNode, useState } from 'react';
 import { INPUT, SLIM_TAP } from '@/shared-components/input';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 export const SECTION_TITLE = 'text-xs font-semibold text-textTertiary';
@@ -170,8 +171,13 @@ export function PasswordInput({
   );
 }
 
-export function Status({ id, text, quiet }: { id: string; text: string; quiet?: boolean }) {
+export function Status({ id, text, quiet, onClosed }: { id: string; text: string; quiet?: boolean; onClosed?: () => void }) {
   const [closed, setClosed] = useState('');
+  const here = useWindowUp();
+  const close = () => {
+    setClosed(text);
+    if (here.current) onClosed?.();
+  };
   if (!text && closed) setClosed('');
   if (quiet) {
     return (
@@ -179,7 +185,7 @@ export function Status({ id, text, quiet }: { id: string; text: string; quiet?: 
         <p id={id} aria-live="polite" className="sr-only">
           {text}
         </p>
-        {text && text !== closed && <TextNotice id={`${id}-dialog`} text={text} onClose={() => setClosed(text)} />}
+        {text && text !== closed && <TextNotice id={`${id}-dialog`} text={text} onClose={close} />}
       </>
     );
   }
