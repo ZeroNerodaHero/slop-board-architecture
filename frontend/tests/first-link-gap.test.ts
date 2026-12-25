@@ -108,6 +108,11 @@ async function newPage() {
       wire.onmessage?.({ data: { kind: 'phase', phase: up ? 'open' : 'closed' } })
       await settle()
     },
+    resume: async () => {
+      wire.onmessage?.({ data: { kind: 'cut' } })
+      wire.onmessage?.({ data: { kind: 'resumed' } })
+      await settle()
+    },
     hear: async (frame: Row) => {
       wire.onmessage?.({ data: { kind: 'frame', frame } })
       await settle()
@@ -364,3 +369,181 @@ test('lists on their way for ann are not asked for again once cat is signed in',
   assert.deepEqual([page.chats(), page.rows()], [[], undefined])
   assert.deepEqual(asks.map((a) => [a.path, a.who]), [['/api/dms', 'cat'], ['/api/notifications', 'cat']])
 })
+
+const linkIs = (name: string | null) => ({ type: 'me', name, presence: 'online', status: 'online' })
+const guest = async () => {
+  const page = await newPage()
+  page.start()
+  await page.be(null)
+  await page.link()
+  await page.hear(linkIs(null))
+  return page
+}
+
+test('a message and a notice saved after a login read its lists, before the link is that login, are shown', async () => {
+  const page = await guest()
+  await page.be('ann')
+  assert.deepEqual([page.unread(), page.badge(), ...lists()], [undefined, 0, 1, 1])
+  say()
+  note()
+  await page.hear(linkIs('ann'))
+  assert.deepEqual([page.unread(), page.badge(), ...lists()], [1, 1, 2, 2])
+})
+
+test('lists still on their way when the link becomes this login are asked for once more', async () => {
+  const page = await guest()
+  hold = true
+  await page.be('ann')
+  say()
+  note()
+  await page.hear(linkIs('ann'))
+  assert.deepEqual(lists(), [1, 1])
+  await next('/api/dms').answer()
+  await next('/api/notifications').answer()
+  assert.deepEqual([page.unread(), page.badge(), ...lists()], [undefined, 0, 2, 2])
+  await next('/api/dms').answer()
+  await next('/api/notifications').answer()
+  assert.deepEqual([page.unread(), page.badge(), ...lists()], [1, 1, 2, 2])
+  assert.equal(asks.length, 0)
+})
+
+test('a line saved before the link is this login shows in the open chat', async () => {
+  const page = await guest()
+  say()
+  await page.be('ann')
+  page.dms.openDmWith('bob')
+  await settle()
+  assert.equal(page.said()?.length, 1)
+  say()
+  await page.hear(linkIs('ann'))
+  assert.equal(page.said()?.length, 2)
+  assert.equal(count('/api/dm/bob'), 2)
+})
+
+test('an empty open chat does not go back to loading when the link becomes this login', async () => {
+  const page = await guest()
+  await page.be('ann')
+  page.dms.openDmWith('bob')
+  await settle()
+  hold = true
+  say()
+  await page.hear(linkIs('ann'))
+  assert.equal(page.thread()?.loaded, true)
+  await next('/api/dm/bob').answer()
+  assert.equal(page.said()?.length, 1)
+})
+
+test('the link saying again whose it is asks for nothing', async () => {
+  const page = await guest()
+  await page.be('ann')
+  await page.hear(linkIs('ann'))
+  seen = []
+  await page.hear({ ...linkIs('ann'), status: 'dnd' })
+  await page.hear(linkIs('ann'))
+  assert.deepEqual(seen, [])
+})
+
+test('a page opened signed in, or back after a cut, asks for nothing more when the link says whose it is', async () => {
+  const page = await newPage()
+  page.start()
+  await page.link()
+  await page.be('ann')
+  await page.hear(linkIs('ann'))
+  assert.deepEqual(lists(), [1, 1])
+  await page.link(false)
+  await page.link()
+  assert.deepEqual(lists(), [2, 2])
+  await page.hear(linkIs('ann'))
+  assert.deepEqual(lists(), [2, 2])
+})
+
+test('a login while the link comes back from a short cut asks once more, not twice', async () => {
+  const page = await guest()
+  await page.be('ann')
+  await page.resume()
+  assert.deepEqual(lists(), [2, 2])
+  await page.hear(linkIs('ann'))
+  assert.deepEqual(lists(), [2, 2])
+})
+
+test('a link that comes back as nobody and then becomes this login is made up for', async () => {
+  const page = await guest()
+  await page.be('ann')
+  await page.resume()
+  await page.hear(linkIs(null))
+  say()
+  note()
+  await page.hear(linkIs('ann'))
+  assert.deepEqual([page.unread(), page.badge(), ...lists()], [1, 1, 3, 3])
+})
+
+test('a new name is not a new login, and a real change after it still counts', async () => {
+  const page = await guest()
+  await page.be('ann')
+  await page.hear(linkIs('ann'))
+  await page.hear({ type: 'renamed', name: 'ann', to: 'amy' })
+  await page.be('amy')
+  seen = []
+  await page.hear(linkIs('amy'))
+  assert.deepEqual(seen, [])
+  await page.hear(linkIs(null))
+  await page.hear(linkIs('amy'))
+  assert.deepEqual(lists(), [1, 1])
+})
+
+test('a failed extra ask after a login leaves the lists as they were', async () => {
+  const page = await guest()
+  say()
+  note()
+  await page.be('ann')
+  hold = true
+  await page.hear(linkIs('ann'))
+  await next('/api/dms').fail()
+  await next('/api/notifications').fail()
+  assert.deepEqual([page.unread(), page.badge()], [1, 1])
+  assert.equal(asks.length, 0)
+})
+
+test('the link of another login asks for nothing here', async () => {
+  const page = await guest()
+  await page.be('ann')
+  seen = []
+  await page.hear(linkIs('cat'))
+  await page.hear(linkIs(null))
+  assert.deepEqual(seen, [])
+})
+
+for (const to of ['cat', null, 'ann'] as const)
+  for (const late of ['answer', 'fail'] as const)
+    test(`ann's ask made when the link became hers never lands after ${to ? `signing in as ${to}` : 'signing out'}, it ends with ${late}`, async () => {
+      const page = await guest()
+      say()
+      note()
+      await page.be('ann')
+      page.dms.openDmWith('bob')
+      await settle()
+      hold = true
+      say('eve')
+      note()
+      await page.hear(linkIs('ann'))
+      const old = asks.splice(0)
+      assert.deepEqual(old.map((a) => a.path).sort(), ['/api/dm/bob', '/api/dms', '/api/notifications'])
+      if (to === 'ann') await page.be(null)
+      lines = []
+      notes = []
+      await page.be(to)
+      const fresh = asks.splice(0)
+      await page.hear(linkIs(to))
+      for (const ask of old) await ask[late]()
+      assert.deepEqual([page.chats(), page.rows(), page.badge(), page.thread()], [[], undefined, 0, undefined])
+      if (to) {
+        say('dan', to)
+        note('follow', 'dan', to)
+      }
+      for (const ask of fresh) await ask.answer()
+      const again = asks.splice(0)
+      assert.deepEqual(again.map((a) => a.who), to === 'cat' ? ['cat', 'cat'] : [])
+      for (const ask of again) await ask.answer()
+      assert.deepEqual([page.chats(), page.rows()?.length ?? 0], to === 'cat' ? [['dan'], 1] : [[], 0])
+      assert.equal(asks.length, 0)
+    })
