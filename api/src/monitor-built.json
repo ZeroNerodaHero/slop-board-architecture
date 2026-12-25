@@ -2296,7 +2296,7 @@
         "The name is 1 to 32 letters, numbers, - or _, and the site adds a 4 digit tag, so two groups can share a name.",
         "You can set a picture, banner, badge, about and colors, and see the share card before you press make it.",
         "You can own 2 groups unless a site admin raised it for you.",
-        "If you close the window before the group is ready, it is still made and you stay on your page."
+        "If you close the window before the group is ready, it is still made and you stay on your page. If it fails, the groups page says so."
       ],
       "also": [
         "create server",
@@ -2589,7 +2589,7 @@
         "Up to 20 text and 4 voice channels.",
         "You can add, rename, reorder by dragging and delete them. The last voice channel stays.",
         "Owners and roles with the channels power can do it.",
-        "Renaming or deleting one is quick, however many messages it has. A renamed one keeps them."
+        "Renaming or deleting one is quick, however many messages it has. A renamed one keeps them. If a change fails after you closed the window, the group's page says so."
       ],
       "also": [
         "rooms",

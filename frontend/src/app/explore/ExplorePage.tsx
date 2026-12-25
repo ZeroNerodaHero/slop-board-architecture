@@ -22,6 +22,7 @@ import { PersonRow } from '@/shared-components/PersonRow';
 import { SearchInput } from '@/shared-components/SearchInput';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -51,6 +52,7 @@ export function ExplorePage() {
   const [people, setPeople] = useState<SearchHit[] | null>([]);
   const joinError = useAtomValue(joinErrorAtom);
   const setJoinError = useSetAtom(joinErrorAtom);
+  const here = useWindowUp();
 
   useEffect(() => () => setJoinError(''), [setJoinError]);
 
@@ -174,7 +176,7 @@ export function ExplorePage() {
           })}
         </div>
       </div>
-      {makeName !== null && <MakeGroupDialog initialName={makeName} onClose={closeMake} />}
+      {makeName !== null && <MakeGroupDialog initialName={makeName} onClose={closeMake} onLateError={(text) => here.current && setJoinError(text)} />}
       {query.error && (
         <p className="rounded-card border border-decrease/40 bg-decrease/10 px-5 py-4 text-textSecondary" aria-live="polite">
           {messageOf(query.error)}

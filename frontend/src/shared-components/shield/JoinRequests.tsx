@@ -7,7 +7,7 @@ import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { AltChip, IpBannedChip } from '@/shared-components/FlagChip';
 
-export function JoinRequests({ server, sealed = true, run }: { server: string; sealed?: boolean; run: (work: () => Promise<unknown>) => Promise<void> }) {
+export function JoinRequests({ server, sealed = true, run }: { server: string; sealed?: boolean; run: (work: () => Promise<unknown>, doing?: string) => Promise<void> }) {
   const tick = useAtomValue(joinTickAtom);
   const [asks, setAsks] = useState<JoinRequest[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -23,7 +23,7 @@ export function JoinRequests({ server, sealed = true, run }: { server: string; s
     };
   }, [server, tick]);
 
-  const handle = (name: string, work: () => Promise<void>) => {
+  const handle = (name: string, doing: string, work: () => Promise<void>) => {
     setBusy(name);
     void run(async () => {
       try {
@@ -32,7 +32,7 @@ export function JoinRequests({ server, sealed = true, run }: { server: string; s
       } finally {
         setBusy(null);
       }
-    });
+    }, doing);
   };
 
   if (asks === null) return null;
@@ -56,7 +56,7 @@ export function JoinRequests({ server, sealed = true, run }: { server: string; s
                   variant="outline"
                   disabled={busy !== null}
                   onClick={() =>
-                    handle(ask.name, async () => {
+                    handle(ask.name, 'approved', async () => {
                       if (!sealed) {
                         await groupApi.approve(server, ask.name, []);
                         return;
@@ -74,7 +74,7 @@ export function JoinRequests({ server, sealed = true, run }: { server: string; s
                   variant="outline-danger"
                   disabled={busy !== null}
                   onClick={() =>
-                    handle(ask.name, async () => {
+                    handle(ask.name, 'denied', async () => {
                       await groupApi.deny(server, ask.name);
                     })
                   }

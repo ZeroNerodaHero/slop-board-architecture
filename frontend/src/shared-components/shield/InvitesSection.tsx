@@ -24,7 +24,7 @@ function inviteWords(invite: GroupInvite): string {
   return `${uses}${until}${invite.auto_approve ? ' · lets in' : ''}`;
 }
 
-export function InvitesSection({ server, run }: { server: string; run: (work: () => Promise<unknown>) => Promise<void> }) {
+export function InvitesSection({ server, run }: { server: string; run: (work: () => Promise<unknown>, doing?: string) => Promise<void> }) {
   const [invites, setInvites] = useState<GroupInvite[] | null>(null);
   const [expiry, setExpiry] = useState<Expiry>('7');
   const [approve, setApprove] = useState<Approve>('ask');
@@ -57,7 +57,7 @@ export function InvitesSection({ server, run }: { server: string; run: (work: ()
             void run(async () => {
               const made = await groupApi.invite(server, { expires_in_secs: Number(expiry) * DAY, auto_approve: approve === 'auto' });
               setInvites((now) => [made, ...(now ?? [])]);
-            })
+            }, 'made')
           }
         >
           new invite
@@ -90,7 +90,7 @@ export function InvitesSection({ server, run }: { server: string; run: (work: ()
                 void run(async () => {
                   await groupApi.revokeInvite(server, invite.code);
                   setInvites((now) => now?.filter((i) => i.code !== invite.code) ?? null);
-                })
+                }, 'revoked')
               }
             >
               revoke

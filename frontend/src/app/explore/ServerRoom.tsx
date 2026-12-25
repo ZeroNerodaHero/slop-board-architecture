@@ -983,7 +983,6 @@ export function ServerPage({ server }: { server: string }) {
           {room.about}
         </p>
       )}
-      <TextNotice id="group-action-error" text={actionError} onClose={() => setActionError('')} />
     </>
   );
   const channelList = (
@@ -1170,11 +1169,33 @@ export function ServerPage({ server }: { server: string }) {
           }}
         />
       )}
+      <TextNotice id="group-action-error" text={actionError} onClose={() => setActionError('')} />
       {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
-      {adding && <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} place={channelPlace} onClose={() => setAdding(null)} />}
-      {editing && <ChannelDialog server={server} channels={room.channels ?? []} editing={editing} place={channelPlace} onClose={() => setEditing(null)} />}
-      {manageStays && <ManageDialog server={server} channel={channel} room={room} me={me ?? null} onClose={() => setManaging(false)} onDeleted={() => here.current && navigate('/groups')} />}
+      {adding && (
+        <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} place={channelPlace} onClose={() => setAdding(null)} onLateError={setActionError} />
+      )}
+      {editing && (
+        <ChannelDialog
+          server={server}
+          channels={room.channels ?? []}
+          editing={editing}
+          place={channelPlace}
+          onClose={() => setEditing(null)}
+          onLateError={setActionError}
+        />
+      )}
+      {manageStays && (
+        <ManageDialog
+          server={server}
+          channel={channel}
+          room={room}
+          me={me ?? null}
+          onClose={() => setManaging(false)}
+          onLateError={setActionError}
+          onDeleted={() => here.current && navigate('/groups')}
+        />
+      )}
     </>
   );
 }
@@ -1307,7 +1328,8 @@ function ChannelDialog({
   kind = 'text',
   editing,
   place,
-  onClose
+  onClose,
+  onLateError
 }: {
   server: string;
   channels: Channel[];
@@ -1315,6 +1337,7 @@ function ChannelDialog({
   editing?: Channel;
   place: RefObject<SheetPlace>;
   onClose: () => void;
+  onLateError: (text: string) => void;
 }) {
   const navigate = useNavigate();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -1361,7 +1384,8 @@ function ChannelDialog({
       setSending(false);
       return true;
     } catch (err) {
-      setStatus(messageOf(err));
+      if (here.current) setStatus(messageOf(err));
+      else onLateError(`not saved: ${messageOf(err)}`);
       setSending(false);
       return false;
     }
@@ -1386,7 +1410,8 @@ function ChannelDialog({
       close();
       if (!isVoice(made)) navigate(groupPath(server, made.name));
     } catch (err) {
-      setStatus(messageOf(err));
+      if (here.current) setStatus(messageOf(err));
+      else onLateError(`not added: ${messageOf(err)}`);
       setSending(false);
     }
   }
@@ -1935,6 +1960,7 @@ function ManageDialog({
   room,
   me,
   onClose,
+  onLateError,
   onDeleted
 }: {
   server: string;
@@ -1942,10 +1968,12 @@ function ManageDialog({
   room: GroupRoom;
   me: string | null;
   onClose: () => void;
+  onLateError: (text: string) => void;
   onDeleted: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBackdrop = useRef(false);
+  const here = useWindowUp();
   const [error, setError] = useState('');
   const [picked, setPicked] = useState<ManageTab | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -1997,12 +2025,13 @@ function ManageDialog({
   useSheetBack(close);
   useSheetBack(openList, place === 'tab');
 
-  const run: Run = async (work) => {
+  const run: Run = async (work, doing = 'saved') => {
     setError('');
     try {
       await work();
     } catch (err) {
-      setError(messageOf(err));
+      if (here.current) setError(messageOf(err));
+      else onLateError(`not ${doing}: ${messageOf(err)}`);
     }
   };
 
@@ -2175,7 +2204,7 @@ function ManageDialog({
             void run(async () => {
               await api.deleteGroup(server);
               onDeleted();
-            });
+            }, 'deleted');
           }}
           onNo={() => setDeleting(false)}
         />
