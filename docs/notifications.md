@@ -46,6 +46,8 @@ sequenceDiagram
 
 a row from before `line_id` (migration 0015), or from an older version running beside this one, has none. it goes with a line of the same channel and account when its words are the line's (cut as the row cuts them), it was written at most 30 seconds after the line (and 5 before, for the clocks), and no other line that is still there fits it as well. a sealed row from before has no words to go by and stays, and so does a row whose line was deleted before this: the newest 30 of a login push it out.
 
+a `dm` row does the same: it holds the id of its line, and `unsay` and `unsay_plaintext` (dms.rs) lock the lines, drop their rows (`notify::drop_dms`) and delete the lines in one transaction, then tell the open pages. the writer holds the line `FOR KEY SHARE` before it saves the row, so a line deleted first gets none. an older unread line does not come back as a row: the thread still counts it. a request to chat privately is no line, so its row holds none and stays.
+
 **the chat process writes it.** a line in a channel is accepted by `api chat` (`chat.md`), not the api, so that is where the row is written: `notify::channel_line`, on a task of its own once redis has the line, bounded at 5s like the history insert, so a slow database costs the members a row and never the room its line. the writer locks the channel's row (`SELECT … FOR NO KEY UPDATE`) before replacing the unread rows, so two lines at once in one channel are still one unread row an inbox, the way the dm writer locks the recipient, and a rename or a delete of the channel waits for it. a line, a reaction or a deleted line does not: they hold the same row `FOR KEY SHARE` (`chat.md`), which `FOR UPDATE` would keep waiting. one lock a line, however many members. in a process one writer a channel and two in all are at work at once; the rest wait without a database connection, in the same 5s, and postgres stops a statement that runs past them. the speaker gets no row: a line of yours is not news to you.
 
 ## the table
@@ -60,7 +62,7 @@ CREATE TABLE notifications (
     at timestamptz NOT NULL DEFAULT now(),
     read_at timestamptz,                                                 -- when the login saw it
     channel text,                                                        -- chat: <server>/<channel>, the dedupe and where it leads
-    line_id text                                                         -- chat, mention: the line it is about, it goes with it
+    line_id text                                                         -- dm, chat, mention: the line it is about, it goes with it
 );
 CREATE INDEX notifications_user_idx ON notifications (user_id, id DESC);
 
@@ -98,7 +100,7 @@ DELETE FROM notifications WHERE id IN (
 | PUT | `/api/groups/:group/channels/:channel/mute` | 204: no row for this channel's lines, for this login, from now on; also when it already was. what is in the inbox stays. 401 nobody, 404 `no such channel`, also for one the login does not see. DELETE the same → 204, the channel reaches the bell again. the room (`GET /api/groups/:group`, `groups.md`) says which of the channels it sees the login has muted, `muted: [name, …]` |
 | PUT | `/api/groups/:group/channels/:channel/read` | 204: the login has the channel on screen, so its `chat` rows for it are read. a `chat_read` fact reaches the login's other sockets when anything was still unread; a channel the login does not see is 204 and changes nothing. the room page sends it as it shows a channel, and as a line lands in the one shown. 401 nobody |
 
-the writers, inside routes that already exist: `POST /api/users/:name/follow` (follows.rs, when the edge is new: `notify::followed`; `unfollow` tells open pages which rows are over: `notify::unfollowed`), `POST /api/dm/:name` (dms.rs, after the line and the writer's own read mark: `notify::messaged`), `dms::mark_read` (`notify::dm_read`, when the mark moved; `notify::dm_seen`, when it did not and no line of theirs is past it), and, in the chat process, a `say` into a server's channel (chat.rs `accept`, once redis has the line: `notify::channel_line`, every other member of the server who keeps `chat` and has not muted the channel). none of them can fail the call they ride on: a miss is logged.
+the writers, inside routes that already exist: `POST /api/users/:name/follow` (follows.rs, when the edge is new: `notify::followed`; `unfollow` tells open pages which rows are over: `notify::unfollowed`), `POST /api/dm/:name` (dms.rs, after the line and the writer's own read mark: `notify::messaged_line`), `dms::mark_read` (`notify::dm_read`, when the mark moved; `notify::dm_seen`, when it did not and no line of theirs is past it), and, in the chat process, a `say` into a server's channel (chat.rs `accept`, once redis has the line: `notify::channel_line`, every other member of the server who keeps `chat` and has not muted the channel). none of them can fail the call they ride on: a miss is logged.
 
 ## the facts, the frames
 

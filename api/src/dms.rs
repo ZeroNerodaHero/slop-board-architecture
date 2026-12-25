@@ -528,7 +528,7 @@ async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot, v
     saved.keep(&json!(id)).await;
     let text = mascot.words();
     let passed = read_viewed(&s.db, viewing, me.id, other.id, id).await;
-    notify::messaged(s, &other, me, text).await;
+    notify::messaged_line(s, &other, me, id, text).await;
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &me.name, &other.name, id, text, (&[], &Default::default()), (None, None), at, &me.id.to_string(), None, &[], None, Some(mascot.name())).await;
     tell_own_read(&mut r, me, &other, passed).await;
@@ -630,7 +630,7 @@ async fn post_dm(s: AppState, name: String, me: Option<Account>, body: Result<Js
     let (id, at) = insert(&s.db, me.id, other.id, &text, image.as_deref(), body.reply, (video.as_ref(), audio.as_ref()), &mentions).await?;
     saved.keep(&json!(id)).await;
     let passed = read_viewed(&s.db, body.viewing, me.id, other.id, id).await;
-    notify::messaged(&s, &other, &me, &text).await;
+    notify::messaged_line(&s, &other, &me, id, &text).await;
     let sizes = if images.is_empty() { Default::default() } else { crate::chat_images::sizes(&s.db, &images.iter().map(String::as_str).collect::<Vec<_>>()).await };
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &me.name, &other.name, id, &text, (&images, &sizes), (video.as_ref(), audio.as_ref()), at, &me.id.to_string(), reply.as_ref(), &mentions, None, None).await;
@@ -774,7 +774,10 @@ struct Unsaid {
     blobs: Vec<Uuid>,
 }
 
-async fn unsay<C: redis::AsyncCommands>(db: &PgPool, r: &mut C, me: &Account, other: &Account, id: i64) -> Result<Unsaid, ApiError> {
+async fn unsay(db: &PgPool, r: &mut crate::timings::Redis, me: &Account, other: &Account, id: i64) -> Result<Unsaid, ApiError> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT 1 FROM dms WHERE id = $1 AND from_id = $2 AND to_id = $3 FOR UPDATE").bind(id).bind(me.id).bind(other.id).execute(&mut *tx).await?;
+    let told = notify::drop_dms(&mut tx, other.id, me.id, &[id]).await?;
     let gone: Option<(Option<String>, Option<String>, Option<String>, Vec<Uuid>)> = sqlx::query_as(
         "WITH gone AS (DELETE FROM dms WHERE id = $1 AND from_id = $2 AND to_id = $3 RETURNING id, image, video, audio),
               blobs AS (DELETE FROM shield_blobs WHERE dm_id IN (SELECT id FROM gone) RETURNING id)
@@ -783,9 +786,10 @@ async fn unsay<C: redis::AsyncCommands>(db: &PgPool, r: &mut C, me: &Account, ot
         .bind(id)
         .bind(me.id)
         .bind(other.id)
-        .fetch_optional(db)
+        .fetch_optional(&mut *tx)
         .await?;
     let Some((image, video, audio, blobs)) = gone else {
+        tx.rollback().await?;
         let theirs: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dms WHERE id = $1 AND from_id = $2 AND to_id = $3)")
             .bind(id)
             .bind(other.id)
@@ -794,9 +798,11 @@ async fn unsay<C: redis::AsyncCommands>(db: &PgPool, r: &mut C, me: &Account, ot
             .await?;
         return Err(if theirs { ApiError::new(StatusCode::FORBIDDEN, NOT_YOUR_LINE) } else { ApiError::new(StatusCode::NOT_FOUND, NO_SUCH_LINE) });
     };
+    tx.commit().await?;
     if let Err(e) = notify::dm_unsaid(db, other.id, me.id).await {
         log::warn!("{}: clear the dm notice to {}: {e}", me.name, other.name);
     }
+    notify::tell_gone(r, &told).await;
     presence::publish_dm_delete(r, &me.name, &other.name, id).await;
     let mut pictures = split_pictures(image);
     if let Some(video) = Video::parse(video.as_deref()) {
@@ -895,21 +901,24 @@ async fn delete(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: R
 const PURGE_BATCH: i64 = 500;
 const DMPURGE_PER_HOUR: i64 = 5;
 
-async fn unsay_plaintext<C: redis::AsyncCommands>(db: &PgPool, r: &mut C, me: &Account, other: &Account) -> Result<(Vec<i64>, Unsaid), ApiError> {
-    let gone: Vec<(i64, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "WITH pick AS (
-            SELECT id FROM dms WHERE from_id = $1 AND to_id = $2 AND sealed IS NULL AND notice IS NULL AND call IS NULL ORDER BY id LIMIT $3
-         )
-         DELETE FROM dms d USING pick WHERE d.id = pick.id RETURNING d.id, d.image, d.video, d.audio",
+async fn unsay_plaintext(db: &PgPool, r: &mut crate::timings::Redis, me: &Account, other: &Account) -> Result<(Vec<i64>, Unsaid), ApiError> {
+    let mut tx = db.begin().await?;
+    let picked: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM dms WHERE from_id = $1 AND to_id = $2 AND sealed IS NULL AND notice IS NULL AND call IS NULL ORDER BY id LIMIT $3 FOR UPDATE",
     )
     .bind(me.id)
     .bind(other.id)
     .bind(PURGE_BATCH)
-    .fetch_all(db)
+    .fetch_all(&mut *tx)
     .await?;
-    if gone.is_empty() {
+    if picked.is_empty() {
+        tx.rollback().await?;
         return Ok((Vec::new(), Unsaid::default()));
     }
+    let told = notify::drop_dms(&mut tx, other.id, me.id, &picked).await?;
+    let gone: Vec<(i64, Option<String>, Option<String>, Option<String>)> =
+        sqlx::query_as("DELETE FROM dms WHERE id = ANY($1) RETURNING id, image, video, audio").bind(&picked).fetch_all(&mut *tx).await?;
+    tx.commit().await?;
     if let Err(e) = notify::dm_unsaid(db, other.id, me.id).await {
         log::warn!("{}: clear the dm notice to {}: {e}", me.name, other.name);
     }
@@ -926,6 +935,7 @@ async fn unsay_plaintext<C: redis::AsyncCommands>(db: &PgPool, r: &mut C, me: &A
         }
     }
     ids.sort_unstable();
+    notify::tell_gone(r, &told).await;
     presence::publish_dm_delete_many(r, &me.name, &other.name, &ids).await;
     Ok((ids, unsaid))
 }
@@ -1173,7 +1183,7 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody, sa
     tx.commit().await?;
     saved.keep(&json!(id)).await;
     let passed = read_viewed(&s.db, viewing, me.id, other.id, id).await;
-    notify::messaged_sealed(s, &other, &me).await;
+    notify::messaged_sealed(s, &other, &me, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&env), None).await;
     tell_own_read(&mut r, &me, &other, passed).await;
@@ -1376,7 +1386,7 @@ async fn nudge(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), None, Some("shield_nudge")).await;
     tell_own_read(&mut r, &me, &other, passed).await;
-    notify::messaged(&s, &other, &me, NUDGE_WORDS).await;
+    notify::messaged_line(&s, &other, &me, id, NUDGE_WORDS).await;
     log::info!("{}: nudged {} to chat privately", me.name, other.name);
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "from": me.name, "to": other.name, "text": "", "at": at, "images": [], "reply": null, "notice": "shield_nudge" }))).into_response())
 }
@@ -2232,6 +2242,115 @@ mod tests {
     async fn forget(s: &AppState, who: &[&Account]) {
         let ids: Vec<Uuid> = who.iter().map(|a| a.id).collect();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(ids).execute(&s.db).await.unwrap();
+    }
+
+    async fn takes_back(s: &AppState, me: &Account, friend: &Account, id: i64) {
+        delete(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Json(IdBody { id }))).await.ok().unwrap();
+    }
+
+    async fn notes_of(s: &AppState, me: &Account) -> Vec<(i64, String)> {
+        sqlx::query_as("SELECT id, text FROM notifications WHERE user_id = $1 AND kind = 'dm' ORDER BY id").bind(me.id).fetch_all(&s.db).await.unwrap()
+    }
+
+    fn words(rows: &[(i64, String)]) -> Vec<&str> {
+        rows.iter().map(|(_, text)| text.as_str()).collect()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_notice_goes_with_the_line_it_is_about() {
+        let (s, ann, bob) = sending("ng").await;
+        let mut ears = crate::events::tests::Ears::of(&[&bob.name, &bob.name, &ann.name]).await;
+        let mut told = async || ears.heard("notify_removed").await.iter().map(|frames| frames.iter().map(|f| f["id"].as_i64().unwrap()).collect()).collect::<Vec<Vec<i64>>>();
+        let says = async |text: &str| dm(&s, &ann, &bob, None, json!({ "text": text })).await.unwrap()["id"].as_i64().unwrap();
+        let mut wrong: Vec<String> = Vec::new();
+
+        let first = says("first").await;
+        let second = says("second").await;
+        let row = notes_of(&s, &bob).await[0].0;
+        takes_back(&s, &ann, &bob, second).await;
+        let (left, heard) = (notes_of(&s, &bob).await, told().await);
+        if !left.is_empty() || heard != vec![vec![row], vec![row], vec![]] {
+            wrong.push(format!("the newest of two unread: {left:?}, told {heard:?}"));
+        }
+
+        let third = says("third").await;
+        takes_back(&s, &ann, &bob, first).await;
+        let (left, heard) = (notes_of(&s, &bob).await, told().await);
+        if words(&left) != ["third"] || heard != vec![Vec::<i64>::new(); 3] {
+            wrong.push(format!("an older one: {left:?}, told {heard:?}"));
+        }
+
+        read(State(s.clone()), Name(ann.name.clone()), Me(Some(bob.clone())), Ok(Json(IdBody { id: third }))).await.unwrap();
+        let fourth = says("fourth").await;
+        let kept = notes_of(&s, &bob).await;
+        takes_back(&s, &ann, &bob, third).await;
+        let (left, heard) = (notes_of(&s, &bob).await, told().await);
+        if words(&kept) != ["third", "fourth"] || words(&left) != ["fourth"] || heard != vec![vec![kept[0].0], vec![kept[0].0], vec![]] {
+            wrong.push(format!("one already read: {kept:?} then {left:?}, told {heard:?}"));
+        }
+
+        read(State(s.clone()), Name(ann.name.clone()), Me(Some(bob.clone())), Ok(Json(IdBody { id: fourth }))).await.unwrap();
+        says("fifth").await;
+        let kept: Vec<i64> = notes_of(&s, &bob).await.iter().map(|(id, _)| *id).collect();
+        unsay_plaintext(&s.db, &mut s.redis.clone(), &ann, &bob).await.ok().unwrap();
+        let (left, mut heard) = (notes_of(&s, &bob).await, told().await);
+        heard.iter_mut().for_each(|ids| ids.sort_unstable());
+        if kept.len() != 2 || !left.is_empty() || heard != vec![kept.clone(), kept.clone(), vec![]] {
+            wrong.push(format!("all of them together: {kept:?} then {left:?}, told {heard:?}"));
+        }
+
+        forget(&s, &[&ann, &bob]).await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_line_taken_back_before_its_notice_is_saved_leaves_none() {
+        let (s, ann, bob) = sending("nb").await;
+        let mut held = s.db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(bob.id).execute(&mut *held).await.unwrap();
+        let sent = tokio::spawn({
+            let (s, ann, bob) = (s.clone(), ann.clone(), bob.clone());
+            async move { dm(&s, &ann, &bob, None, json!({ "text": "too soon" })).await }
+        });
+        let id = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                if let Some(id) = sqlx::query_scalar::<_, i64>("SELECT id FROM dms WHERE from_id = $1").bind(ann.id).fetch_optional(&s.db).await.unwrap() {
+                    break id;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        takes_back(&s, &ann, &bob, id).await;
+        held.commit().await.unwrap();
+        sent.await.unwrap().unwrap();
+        let left = notes_of(&s, &bob).await;
+        forget(&s, &[&ann, &bob]).await;
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_notice_from_before_lines_were_kept_with_it_goes_when_it_is_surely_that_line() {
+        let (s, ann, bob) = sending("no").await;
+        let long = "w".repeat(200);
+        let mut left = Vec::new();
+        for (texts, take) in [(["hello", "bye"], 1), (["same", "same"], 1), (["short", long.as_str()], 1), (["one", "two"], 0)] {
+            let mut ids = Vec::new();
+            for text in texts {
+                ids.push(dm(&s, &ann, &bob, None, json!({ "text": text })).await.unwrap()["id"].as_i64().unwrap());
+            }
+            sqlx::query("UPDATE notifications SET line_id = NULL WHERE user_id = $1").bind(bob.id).execute(&s.db).await.unwrap();
+            takes_back(&s, &ann, &bob, ids[take]).await;
+            left.push(notes_of(&s, &bob).await.into_iter().map(|(_, text)| text).collect::<Vec<_>>());
+            sqlx::query("DELETE FROM dms WHERE from_id = $1").bind(ann.id).execute(&s.db).await.unwrap();
+            sqlx::query("DELETE FROM notifications WHERE user_id = $1").bind(bob.id).execute(&s.db).await.unwrap();
+        }
+        forget(&s, &[&ann, &bob]).await;
+        assert_eq!(left, [vec![], vec!["same".to_owned()], vec![], vec!["two".to_owned()]]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
