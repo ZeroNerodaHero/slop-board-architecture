@@ -1,5 +1,5 @@
 import { turnReader } from './directions.ts';
-import { CHEAP_MOST, FONT, INLINE, JOINED_WIDER, letterOf, lineBreaks, LINES, type Room, SLIM, swapMs, TURN_MS } from './drawing-cost.ts';
+import { CHEAP_MOST, FONT, INLINE, JOINED_WIDER, KEYCAP, letterOf, lineBreaks, LINES, type Room, SLIM, strange, swapMs, TURN_MS } from './drawing-cost.ts';
 
 const LINKS = '[\\u094d\\u09cd\\u0a4d\\u0acd\\u0b4d\\u0bcd\\u0c4d\\u0ccd\\u0d4d\\u0dca\\u1039\\u17d2\\u1a60\\u1b44\\ua9c0]';
 const MARKS = '(?:[\\p{M}\\p{EMod}\\u0e33\\u0eb3\\u1160-\\u11ff\\uff9e\\uff9f\\u{e0020}-\\u{e007f}]|\\u200d[^]?){0,12}';
@@ -9,6 +9,8 @@ const CLUSTER = new RegExp(
 );
 const TAG_MS = 0.025;
 const SLIM_TAG_MS = 0.06;
+const STRANGER_MS = 0.018;
+const STACK_MS = 0.02;
 
 export const ELLIPSIS = '…';
 
@@ -60,7 +62,9 @@ function cutter({ wide, share, parts, pieces: piecesMost, rare }: Room) {
         const letters = [...cluster];
         letters.forEach(see);
         for (const c of letters) ms += reader.read(c) * TURN_MS;
-        const next = letterOf(letters[0] ?? '').face;
+        const { face: next, home } = letterOf(letters[0] ?? '');
+        const strangers = KEYCAP.test(cluster) ? 0 : letters.filter((c) => strange(letterOf(c), home)).length;
+        ms += strangers * STRANGER_MS + (letterOf(letters[0] ?? '').mark ? letters.length * STACK_MS : 0);
         if (next > 0) {
           if (face > 0 && next !== face) ms += swapMs(wide);
           face = next;
@@ -74,7 +78,7 @@ function cutter({ wide, share, parts, pieces: piecesMost, rare }: Room) {
           since = 0;
         }
         piece += cluster;
-        since += cluster.length;
+        since += cluster.length + 4 * strangers;
       }
       return { pieces: [...pieces, piece], full: false };
     }

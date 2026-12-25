@@ -44,6 +44,12 @@ const SENTENCES: Record<string, string> = {
   georgian: 'გამარჯობა საქართველო თბილისი ',
   amharic: 'ሰላም እንኳን ደህና መጣህ ',
   vietnamese: 'Tiếng Việt nghiêng Thượng đường '.normalize('NFD'),
+  verse: 'قُلْ هُوَ ٱللَّهُ أَحَدٌۭ ٱللَّهُ ٱلصَّمَدُۖ ',
+  kashmiri: 'کٲشُر زَبان ؠہٕ چھِ ',
+  shan: 'မႂ်ႇသုင်ၶႃႈ ႁၢင်ႈလီ ',
+  marathi: 'मी मराठी बोलतो आणि पुण्यात राहतो. ',
+  slavonic: 'Гдⷭ҇и поми́лꙋй ',
+  keycaps: '1️⃣ first 2️⃣ second 3️⃣ third ',
   emoji: '😀👨‍👩‍👧🇫🇷👍🏽❤️ ',
   bold: 'a **bold** word and _another_ one, then a [link](https://x.example) '
 };
@@ -115,6 +121,32 @@ test('signs that stay on the line of their neighbour do not end a run', () => {
   for (const unit of ['》', '「', '々', '・', '”(', '’(', ')“', '字"', 'ᄀ', '✅', '»(', 'W©', '！ ', 'W \u2060'])
     assert.equal(dear(fill(unit), DESK) || cost(fill(unit), DESK.wide) > 10, true, unit);
   for (const unit of ['字', 'あ', '한', '😀', '字。', '「字」']) assert.ok(cost(fill(unit), DESK.wide) < 25, unit);
+});
+
+test('a letter with a mark of another script costs what safari takes, a mark of its own script does not', () => {
+  for (const unit of ['a\u1712', 'a\u0816', 'a\u0711', 'a\u0591', 'a\u20d0', 'a\u302a', 'a\u102b', 'a\u135d', 'a\ufe0f\u20d0', 'ก\u0ebb']) {
+    assert.equal(dear(fill(unit), DESK), true, unit);
+    assert.ok(cost(fill(unit, 2_000), DESK.wide) > 300, unit);
+  }
+  for (const unit of ['a\u0301', 'א\u05b7', 'ก\u0e31', 'क\u093e', '1\ufe0f\u20e3']) assert.ok(cost(fill(unit, 2_000), DESK.wide) < 150, unit);
+});
+
+test('letters of two scripts in one unbroken run count at each change', () => {
+  for (const unit of ['בا', 'בب', 'कক', 'កก']) assert.equal(dear(fill(unit), DESK), true, unit);
+  assert.ok(cost('ילדים ' + 'مرحبا ', DESK.wide) < 1);
+});
+
+test('rows of tibetan dots, burmese marks, wide closing signs and a doubled arabic letter are counted', () => {
+  assert.ok(cost(fill('\u0f0b'), DESK.wide) > 100);
+  assert.equal(cost(fill(SENTENCES.tibetan!), DESK.wide) < 5, true);
+  for (const unit of ['\u102b', '\u102b\u102c', '\uff60', '\u3019', '\u0620', '\u070fa']) assert.equal(dear(fill(unit), DESK), true, unit);
+  assert.ok(cost(fill('\uff60', 5_000), DESK.wide) > 400);
+  assert.ok(tooMuch(Array<number>(60).fill(cost(fill('\u0f0b'), DESK.wide))).length > 50);
+});
+
+test('a letter with marks of another script is cut into small pieces', () => {
+  const { length } = cheapPieces(fill('a\u1712', 2_000), DESK);
+  assert.ok(length > 100 && length < 400, `${length}`);
 });
 
 test('a page of letters nobody uses together is cut, a page in many languages is not', () => {
