@@ -124,6 +124,10 @@ function firstCell(): HTMLElement | null {
   return document.querySelector<HTMLElement>(`#about-canvas ${CELL}`) ?? document.querySelector<HTMLElement>('#about-canvas [data-cell]');
 }
 
+function focusTaken(): boolean {
+  return document.activeElement !== document.body || document.querySelector('dialog[open], [data-modal-layer]') !== null;
+}
+
 type Mark = { key: string; at: number } | null;
 
 function marked(key: string | undefined): Mark {
@@ -399,8 +403,11 @@ export function AboutEditor({
     if (shown !== null) grid?.querySelector(`[data-block="${CSS.escape(shown)}"]`)?.scrollIntoView({ block: 'nearest' });
   });
 
+  const small = width > 0 && width < PHONE_AT;
+  const scaled = small;
   const { crossed, land } = useFocusAcross(
     bar,
+    scaled,
     () => (sel === null ? null : document.querySelector<HTMLElement>(`#about-canvas [data-block="${CSS.escape(sel)}"] > [role=button]`)) ?? firstCell()
   );
   const opened = useRef(false);
@@ -415,10 +422,18 @@ export function AboutEditor({
   useEffect(() => {
     if (width === 0 || opened.current) return;
     opened.current = true;
-    const busy = document.activeElement !== document.body || document.querySelector('dialog[open], [data-modal-layer]') !== null;
-    if (again.current && (busy || crossed())) return;
+    if (again.current && (focusTaken() || crossed())) return;
     land(firstCell());
   }, [width]);
+  const [built, setBuilt] = useState({ scaled, held: false });
+  if (built.scaled !== scaled) setBuilt({ scaled, held: frame?.contains(document.activeElement) === true });
+  useEffect(() => {
+    if (!built.held) return;
+    const soon = requestAnimationFrame(() => {
+      if (!focusTaken() && !crossed()) land(firstCell());
+    });
+    return () => cancelAnimationFrame(soon);
+  }, [built]);
 
   const patch = (id: string, part: Partial<AboutBlock>) => {
     if (!onlyMoves(part)) mine.current.add(id);
@@ -697,8 +712,6 @@ export function AboutEditor({
     }
   };
 
-  const small = width > 0 && width < PHONE_AT;
-  const scaled = small;
   const scale = !scaled ? 1 : zoom ? Math.max(1, TOUCH_CELL / cellPx(DESIGN_WIDTH, cols)) : width > 0 ? Math.min(1, width / DESIGN_WIDTH) : 1;
   useLayoutEffect(() => {
     zoomRef.current = scale;

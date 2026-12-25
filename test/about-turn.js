@@ -267,6 +267,41 @@ const back = (path, { phone, wide, turns = 1, hand = false, way = 'Escape' }) =>
   await page.keyboard.press('Enter');
   await page.locator(`${OVER}, #about-block-modal`).first().waitFor();
 };
+const sized = async (at, width) => {
+  await at.page.setViewportSize({ width, height: 900 });
+  await until(() => at.page.evaluate((want) => (document.querySelector('#about-fit') !== null) === want[0] && (document.querySelector('#about-more') !== null) === want[1], [width < 592, width < 768]), `the layout at ${width} px`);
+  await wait(300);
+};
+const onBlock = (at, when) => until(async () => (await focused(at.page)).at === 'a block', `a block has the focus ${when}`);
+const arrows = async (at) => {
+  await at.page.keyboard.press('ArrowDown');
+  await until(async () => (await focused(at.page)).at === 'about-cell-cursor', 'an arrow key moves the focus on');
+};
+const slowDrag = (widths) => async (at) => {
+  for (const width of widths) {
+    await sized(at, width);
+    await onBlock(at, `at ${width} px`);
+  }
+  await arrows(at);
+};
+const heldBack = (meanwhile, want) => async (at) => {
+  const { page } = at;
+  await at.turn();
+  await at.settled();
+  await onBlock(at, 'in the narrow window');
+  const hold = await page.addStyleTag({ content: '#profile-page { max-width: 400px }' });
+  await wait(300);
+  await at.turn();
+  await at.settled();
+  expect((await page.locator('#about-fit').count()) === 1, 'the blocks were rebuilt with the bar');
+  await meanwhile?.(page);
+  await hold.evaluate((el) => el.remove());
+  await page.locator('#about-fit').waitFor({ state: 'detached' });
+  await wait(300);
+  const last = await focused(page);
+  expect(last.at === want, `the focus is on ${last.at}, not on ${want}`);
+  if (want === 'a block') await arrows(at);
+};
 const BACK = {
   'remove all': [['#about-remove-all'], { phone: 'about-remove-all', wide: 'about-remove-all', way: '#about-remove-all-confirm-no' }],
   settings: [['#about-settings'], { phone: 'about-settings', wide: 'about-settings' }],
@@ -745,6 +780,23 @@ const CASES = {
         await at.settled();
         await until(() => at.page.evaluate(() => document.activeElement.closest('[data-block]') !== null), 'a block has the focus');
       }
+    }
+  },
+  'focus: blocks rebuilt after the bar': { desktop: true, narrow: 450, run: heldBack(null, 'a block') },
+  'focus: blocks rebuilt after the bar, a button has it': { desktop: true, narrow: 450, run: heldBack((page) => page.locator('#about-settings').focus(), 'about-settings') },
+  'focus: blocks rebuilt after the bar, nothing has it': { desktop: true, narrow: 450, run: heldBack((page) => page.evaluate(() => document.activeElement.blur()), 'nothing') },
+  'focus: a window made narrow slowly': { desktop: true, run: slowDrag([700, 450]) },
+  'focus: a window made wide slowly': { desktop: true, run: slowDrag([450, 650, 1280]) },
+  'focus: the add sheet closed after a slow drag': {
+    desktop: true,
+    run: async (at) => {
+      await sized(at, 450);
+      await at.hit('#about-add');
+      await at.page.locator('#about-add-sheet').waitFor();
+      await sized(at, 650);
+      await at.page.keyboard.press('Escape');
+      await at.page.locator('#about-add-sheet').waitFor({ state: 'detached' });
+      await onBlock(at, 'after the sheet');
     }
   },
   ...focusCases(),
