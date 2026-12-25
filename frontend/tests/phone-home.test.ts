@@ -6,6 +6,7 @@ import { test } from 'node:test'
 await import('./alias.ts')
 
 const { frontPage, homePath, HOME_VIEWS, railAt, smallStories, viewAt } = await import('../src/app/home/front-page.ts')
+const { agoBrief } = await import('../src/utils/since.ts')
 const { isValidName } = await import('../src/infra/names.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
@@ -77,4 +78,18 @@ test('the phone header has the three words and your picture, no title and no cou
 test('the phone bulletin ends at its last story, with no counts and no hint to swipe', () => {
   assert.doesNotMatch(read('app/home/phone-bulletin.tsx'), /home-stats|totals|edition|swipe/)
   for (const path of ['app/home/PhoneHome.tsx', 'app/home/phone-boards.tsx', 'app/home/phone-groups.tsx', 'app/home/phone-lists.tsx']) assert.doesNotMatch(read(path), /swipe/, path)
+})
+
+test('a phone bulletin card says who and when in its header, with no row and no counts under the words', () => {
+  const src = read('app/home/phone-bulletin.tsx')
+  assert.doesNotMatch(src, /item\.replies|item\.views|compactCount|Foot|Writer/)
+  assert.equal(src.match(/<Kick item=\{item\} place=\{place\} \/>/g)?.length, 4)
+  assert.match(src, /<Ago brief at=\{item\.at\} className=\{cn\('shrink-0 /)
+})
+
+test('a card age is short and keeps its width while minutes and hours tick', () => {
+  const now = Date.parse('2026-01-10T00:00:00Z')
+  const age = (mins: number) => agoBrief(new Date(now - mins * 60000).toISOString(), now)
+  assert.deepEqual([0, 3, 59, 60, 23 * 60].map(age), ['now', ' 3m', '59m', ' 1h', '23h'])
+  assert.equal(age(6 * 24 * 60), '6d')
 })

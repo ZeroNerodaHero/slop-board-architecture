@@ -3936,6 +3936,7 @@
       "pr": 1193,
       "how": [
         "The first story is marked \"hottest\".",
+        "The top line of each card shows the board, the number, the writer and the age.",
         "The two after it are half width, and the rest sit under \"classifieds\".",
         "Tap one to open the thread."
       ],
@@ -6850,6 +6851,13 @@
     }
   ],
   "removed": [
+    {
+      "id": "phone-bulletin-replies",
+      "name": "reply and view counts on the phone bulletin",
+      "what": "A row at the bottom of each card. The writer and the age moved up to the top line.",
+      "date": "2026-12-25",
+      "pr": 1875
+    },
     {
       "id": "phone-tabs-sheet",
       "name": "sheet of all tabs in phone settings",
