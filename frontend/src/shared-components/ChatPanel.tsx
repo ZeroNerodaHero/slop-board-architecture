@@ -1533,7 +1533,7 @@ export function ChatPanel({
               value={draft}
               {...mentions.box}
               onChange={(e) => {
-                room.setDraft(e.target.value);
+                room.setDraft(e.target.value, e.took);
                 mentions.box.onSelect(e);
                 room.clearNotice();
               }}

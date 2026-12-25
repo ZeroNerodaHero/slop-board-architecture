@@ -29,6 +29,7 @@
     { "script": "chat-older", "on": "dev", "engines": ["webkit"], "seconds": 220, "env": { "LANES": "2" } },
     { "script": "comment-pictures-inside", "on": "build", "engines": ["chromium", "webkit"], "seconds": 70, "env": { "ROUNDING": "40" } },
     { "script": "dialog-keeps-place", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
+    { "script": "dm-rewrite", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40 },
     { "script": "dm-sheet-drag", "on": "build", "engines": ["chromium", "webkit"], "seconds": 50 },
     { "script": "draft-upload", "on": "dev", "engines": ["chromium"], "seconds": 15 },
     { "script": "escape-composing", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },

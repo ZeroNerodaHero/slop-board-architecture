@@ -24,7 +24,7 @@ import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } 
 import { type Late, LateChanges } from '@/infra/late-changes';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
-import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, leftVoicesAtom, moveFailed, nextTurn, stillHolds, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
+import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, leftVoicesAtom, moveFailed, nextTurn, type Replaced, replacedBy, type Span, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
 import { boxCloses, readBoxes, type TypedWords } from '@/infra/reload-words';
 import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, type ServerWaits, settledWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
@@ -199,7 +199,7 @@ interface Pressed {
   topic: Release | null;
   uploading: boolean;
   edited: boolean;
-  replaced: boolean;
+  replaced: Replaced;
   due: boolean;
 }
 
@@ -544,13 +544,14 @@ export class ChatRoom {
     if (rooms.get(this.key) === this && this.carried.length === 0) rooms.delete(this.key);
   }
 
-  setDraft(raw: string) {
+  setDraft(raw: string, took?: Span | null) {
     const text = [...raw].slice(0, MAX_CHAT_CHARS + 50).join('');
-    if (text !== store.get(this.draftAtom)) {
+    const was = store.get(this.draftAtom);
+    if (text !== was) {
       letGo(this.key);
       if (this.pressed) {
         this.pressed.edited = true;
-        if (!stillHolds(text, this.pressed.text)) this.pressed.replaced = true;
+        this.pressed.replaced = replacedBy(this.pressed.replaced, was, text, this.pressed.text, took);
       }
     }
     store.set(this.draftAtom, text);
