@@ -2378,6 +2378,18 @@ struct VersionCache {
     list: Vec<Value>,
     at: Option<DateTime<Utc>>,
     error: String,
+    merged: (Option<DateTime<Utc>>, Vec<crate::monitor_git::Merge>),
+}
+
+#[derive(Deserialize)]
+struct BuiltQuery {
+    #[serde(default)]
+    have: String,
+}
+
+async fn built(State(app): State<App>, Query(q): Query<BuiltQuery>) -> Json<Value> {
+    let c = app.versions.lock().await;
+    Json(crate::monitor_built::answer(&c.merged.1, c.merged.0, Utc::now(), q.have != crate::monitor_built::mark()))
 }
 
 async fn versions(app: &App) -> Vec<Value> {
@@ -2389,7 +2401,11 @@ async fn refresh_versions(app: &App) -> bool {
     let mut repo = app.repo.lock().await;
     let got = pull_versions(&mut repo, &app.hooks, base).await;
     repo.failed = got.is_err().then(Instant::now);
+    let merged = repo.merged();
     let mut c = app.versions.lock().await;
+    if !merged.1.is_empty() {
+        c.merged = merged;
+    }
     match got {
         Ok(list) => {
             c.list = list;
@@ -4161,6 +4177,7 @@ fn router(app: App) -> Router {
         .route("/api/monitor/architecture/map", get(architecture_map))
         .route("/api/monitor/machines", get(machines))
         .route("/api/monitor/deploys", get(deploys))
+        .route("/api/monitor/built", get(built))
         .route("/api/monitor/me", get(me))
         .route_layer(axum::middleware::from_fn_with_state(app.github.clone(), crate::github_gate::require_reader));
     let moderation = Router::new()

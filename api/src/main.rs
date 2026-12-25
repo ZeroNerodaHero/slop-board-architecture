@@ -52,6 +52,7 @@ mod moderate;
 mod github_gate;
 mod monitor;
 mod monitor_backup;
+mod monitor_built;
 mod monitor_checks;
 mod monitor_events;
 mod monitor_follow_alerts;
