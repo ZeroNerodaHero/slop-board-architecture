@@ -705,6 +705,7 @@ const ChatLog = memo(function ChatLog({
   const lastTop = useRef(0);
   const snapFrame = useRef(0);
   const glideFrame = useRef(0);
+  const glideStart = useRef(-GLIDE_MS);
   const touch = useTouchChat();
 
   const firstId = lines[0]?.id;
@@ -885,6 +886,11 @@ const ChatLog = memo(function ChatLog({
       resizer.current.observe(el);
       const rows = el.querySelector(ROWS);
       if (rows) resizer.current.observe(rows);
+      const turnBack = (e: WheelEvent) => {
+        if (e.deltaY >= 0 || e.ctrlKey || performance.now() - glideStart.current > GLIDE_MS) return;
+        glideStart.current = -GLIDE_MS;
+        el.scrollTo({ top: el.scrollTop - 1, behavior: 'instant' });
+      };
       const grab = () => {
         cancelAnimationFrame(glideFrame.current);
         if (!gliding.current) return;
@@ -913,6 +919,7 @@ const ChatLog = memo(function ChatLog({
         });
       };
       el.addEventListener('wheel', grab, { passive: true });
+      el.addEventListener('wheel', turnBack, { passive: true });
       el.addEventListener('wheel', unstall, { passive: true });
       el.addEventListener('touchstart', grab, { passive: true });
       el.addEventListener('pointerdown', grab);
@@ -928,6 +935,7 @@ const ChatLog = memo(function ChatLog({
         for (const type of TYPING) window.removeEventListener(type, letGo, true);
         cancelAnimationFrame(holdFrame);
         el.removeEventListener('wheel', grab);
+        el.removeEventListener('wheel', turnBack);
         el.removeEventListener('wheel', unstall);
         el.removeEventListener('touchstart', grab);
         el.removeEventListener('pointerdown', grab);
@@ -1201,8 +1209,11 @@ const ChatLog = memo(function ChatLog({
         if (following.current) toBottom();
       }, GLIDE_MS);
       const el = scroller.current;
+      if (el) forgetScroll(el);
       requestAnimationFrame(() => {
-        if (following.current) el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+        if (!following.current) return;
+        glideStart.current = performance.now();
+        el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
       });
     } else {
       const id = plan === 'keep' ? aim.current : plan.id;

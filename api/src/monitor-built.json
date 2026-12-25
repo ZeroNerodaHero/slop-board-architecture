@@ -1669,7 +1669,8 @@
       "how": [
         "The bar counts new messages that came in while you were reading up.",
         "The End key does the same.",
-        "Sending a message takes you back down."
+        "Sending a message takes you back down.",
+        "Turn the wheel up on the way down and the chat goes back up with you."
       ],
       "also": [
         "jump to latest",

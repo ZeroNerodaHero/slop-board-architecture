@@ -1,3 +1,5 @@
+import type { Plugin } from 'vite';
+
 const REPAIRS = [
   ['return _o(a, [p, ...R]);', 'return _o(et(c), [p, ...R]);'],
   ['(a -= yn(-a, R)), N(i, a);', '(a -= yn(-a, R)), N(e, !0), late = [], N(i, a), N(e, !1);'],
@@ -80,3 +82,19 @@ export const repairVirtuoso = (source: string): string =>
     if (text.split(was).length !== 2) throw new Error(`react-virtuoso changed: this line is not there exactly once: ${was.trim()}`);
     return text.replace(was, () => now);
   }, source);
+
+export const repairedVirtuoso = () => {
+  const repaired = new Set<string>();
+  return {
+    name: 'repaired-virtuoso',
+    transform(code, id) {
+      if (!/\/react-virtuoso\/dist\/index\.mjs(?:\?|$)/.test(id)) return null;
+      repaired.add(id);
+      return { code: repairVirtuoso(code), map: null };
+    },
+    generateBundle(_options, bundle) {
+      const files = Object.values(bundle).flatMap((file) => (file.type === 'chunk' ? file.moduleIds : []));
+      if (!files.some((id) => repaired.has(id))) throw new Error('react-virtuoso moved: the chat list repair reached no file in this build');
+    }
+  } satisfies Plugin;
+};
