@@ -1925,7 +1925,7 @@ export function FriendChat() {
                 role="log"
                 aria-live="polite"
                 data-style={shape}
-                className={cn('isolate flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-sm', shape === 'log' ? 'gap-1' : 'gap-0.5', low && cn('overflow-y-scroll', shape === 'bubbles' && '[&>[data-id]]:min-h-6 [&>[data-id]]:shrink-0'), hits && 'invisible')}
+                className={cn('isolate flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-sm', shape === 'log' ? 'gap-1' : 'gap-0.5', low && cn('overflow-y-scroll', shape === 'bubbles' && '[&>[data-id]]:min-h-6 [&>[data-id]]:shrink-0', shape === 'blocks' && 'max-md:[&>:last-child_[data-line-actions]]:top-auto max-md:[&>:last-child_[data-line-actions]]:-bottom-2.5'), hits && 'invisible')}
               >
                 {waiting && !thread?.failed && <ChatSkeleton shape={shape} above={lines.length > 0} className={cn(lines.length > 0 && OLDER_ROW)} />}
                 {waiting && thread?.failed && (lines.length === 0 ? <ThreadFailed name={name} focus={retryFocus} /> : <OlderFailed name={name} focus={retryFocus} />)}
