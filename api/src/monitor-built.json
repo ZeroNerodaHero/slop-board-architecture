@@ -3924,7 +3924,7 @@
       "what": "Finds the posts of the thread you are reading.",
       "where": "any thread on a phone, the round search button next to your picture",
       "date": "2026-12-25",
-      "pr": 0,
+      "pr": 2059,
       "how": [
         "Results come while you type, in the order of the thread, with the found words marked.",
         "Press one to go to that post in the thread.",
