@@ -12,7 +12,7 @@ import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, typ
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
 import { useRoom } from './room';
-import { atEdge, GAP, gapAt, keptSpot, lineAt, lineSpot, linesOf, nodeAt, type Picked, pickOver, placeCaret, spotIn, spotsAfter } from './text-room';
+import { atEdge, breakBefore, GAP, gapAt, keptSpot, lineAt, lineSpot, linesOf, nodeAt, type Picked, pickOver, placeCaret, spotIn, spotsAfter } from './text-room';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
 
@@ -429,10 +429,12 @@ export function RichText({
     const cap = (e: InputEvent) => {
       if (joining.current) return;
       split.current = e.inputType === 'insertParagraph' ? splitAt(el) : null;
-      const back = e.inputType === 'deleteContentBackward';
+      const range = e.getTargetRanges()[0];
+      const bare = e.inputType === 'deleteSoftLineBackward' && range?.collapsed ? breakBefore(el) : null;
+      const back = e.inputType === 'deleteContentBackward' || bare !== null;
       if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && whole(() => joinLines(el, splits.current, picks.current, back)))
         return e.preventDefault();
-      const over = e.cancelable && !composing.current ? e.getTargetRanges()[0] : undefined;
+      const over = e.cancelable && !composing.current ? (bare ?? range) : undefined;
       if (over && DELETES.test(e.inputType) && whole(() => joinPicked(el, picks.current, over, ''))) return e.preventDefault();
       if (!e.inputType.startsWith('insert') || !e.cancelable) return;
       if (composing.current && e.inputType === 'insertFromComposition') return;
