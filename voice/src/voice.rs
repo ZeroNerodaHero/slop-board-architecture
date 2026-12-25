@@ -772,6 +772,7 @@ async fn ws(
     upgrade
         .max_message_size(2 * MAX_SDP_BYTES)
         .max_frame_size(2 * MAX_SDP_BYTES)
+        .read_buffer_size(4 * 1024)
         .on_upgrade(move |socket| handle(voice, socket, ip))
 }
 
