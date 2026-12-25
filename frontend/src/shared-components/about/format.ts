@@ -171,17 +171,49 @@ export function sizedCount(root: HTMLElement): number {
   return root.querySelectorAll(SIZED).length;
 }
 
+function edgeText(from: Node | undefined, end: boolean): Text | null {
+  let node: Node | null = from ?? null;
+  while (node?.firstChild) node = end ? node.lastChild : node.firstChild;
+  return node instanceof Text && node.length > 0 ? node : null;
+}
+
+function heldCaret(at: Range, size: TextSize | null): () => [Node, number] {
+  const { startContainer: box, startOffset: offset } = at;
+  if (box instanceof Text && box.length > 0) return () => [box, offset];
+  const before = box instanceof Text ? null : edgeText(box.childNodes[offset - 1], true);
+  if (before) return () => [before, before.length];
+  const after = box instanceof Text ? null : edgeText(box.childNodes[offset], false);
+  if (after) return () => [after, 0];
+  const pin = document.createComment('');
+  at.cloneRange().insertNode(pin);
+  return () => {
+    const host = pin.parentElement;
+    if (!host) return [box, 0];
+    const rest = pin.nextSibling;
+    if (size && !host.textContent && rest?.nodeName === 'BR') {
+      const span = document.createElement('span');
+      span.dataset.size = size;
+      pin.replaceWith(span);
+      span.append(rest);
+      return [span, 0];
+    }
+    const spot = [...host.childNodes].indexOf(pin);
+    pin.remove();
+    return [host, spot];
+  };
+}
+
 export function applySize(root: HTMLElement, size: TextSize | null): boolean {
   const at = selected(root);
   if (!at) return false;
-  const caret = at.collapsed ? at.cloneRange() : null;
   const r = at.cloneRange();
-  if (caret) r.selectNodeContents(root);
+  if (at.collapsed) r.selectNodeContents(root);
   else splitEdges(r);
   const picked = texts(root).filter((t) => r.comparePoint(t, 0) >= 0 && r.comparePoint(t, t.length) <= 0);
   const first = picked[0];
   const last = picked[picked.length - 1];
   if (!first || !last) return false;
+  const caret = at.collapsed ? heldCaret(at, size) : null;
   const chosen = new Set(picked);
   const spans = new Set<HTMLElement>();
   for (const t of picked) for (let el = t.parentElement; el && el !== root; el = el.parentElement) if (el.matches(SIZED)) spans.add(el);
@@ -200,14 +232,9 @@ export function applySize(root: HTMLElement, size: TextSize | null): boolean {
   for (const [was, group] of kept) wrapRuns(root, group, was);
   if (size) wrapRuns(root, picked, size);
   tidy(root);
-  const back = caret ?? document.createRange();
-  if (!caret) {
-    back.setStart(first, 0);
-    back.setEnd(last, last.length);
-  }
   const s = window.getSelection();
-  s?.removeAllRanges();
-  s?.addRange(back);
+  if (caret) s?.collapse(...caret());
+  else s?.setBaseAndExtent(first, 0, last, last.length);
   return true;
 }
 

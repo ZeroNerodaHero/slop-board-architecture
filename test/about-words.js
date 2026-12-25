@@ -277,6 +277,65 @@ for (const [md, last, whole] of [
       }
     ]);
 
+const MORE = '#about-set-format-size-more';
+const LONG = `summer ${'holiday '.repeat(1248)}endings`;
+const sizing = (what, md, want, act, phone = false) =>
+  CASES.push([
+    `${phone ? 'phone' : 'desktop'}: ${what} in ${JSON.stringify(md.slice(0, 40))}`,
+    async (browser, user) => {
+      await edit(browser, user, phone, md, async (box) => {
+        await act({ ...box, press: (byKey) => (byKey ? box.page.keyboard.press('ControlOrMeta+Shift+Period') : box.page.locator(MORE).click()) });
+        await box.page.keyboard.type('Q');
+        return want;
+      });
+    }
+  ]);
+for (const phone of [false, true])
+  for (const byKey of [false, true])
+    for (const [md, want] of [
+      ['summer holidays', '{lg|summerQ holidays}'],
+      ['{lg|summer holidays}', '{xl|summerQ holidays}'],
+      ['we **love summer** now', '{lg|we **love summerQ** now}'],
+      ['one two\n\nthree summer four', '{lg|one two}\n\n{lg|three summerQ four}'],
+      ['- one\n- summer two', '- {lg|one}\n- {lg|summerQ two}']
+    ])
+      sizing(
+        `a letter after the text size ${byKey ? 'key' : 'button'} goes in at the caret`,
+        md,
+        want,
+        async ({ caret, press }) => {
+          await caret('summer');
+          await press(byKey);
+        },
+        phone
+      );
+sizing('the caret at the start of a line stays there after the text size button', 'one\n\nsummer two', '{lg|one}\n\n{lg|Qsummer two}', async ({ caret, press }) => {
+  await caret('summer', 0);
+  await press();
+});
+sizing('enter, the text size button and backspace join the line again', 'summer holidays', '{lg|summerQ holidays}', async ({ page, caret, press }) => {
+  await caret('summer');
+  await page.keyboard.press('Enter');
+  await press();
+  await page.keyboard.press('Backspace');
+});
+for (const [md, want] of [['summer', '{lg|summer}\n\n{lg|Q}'], ['{lg|summer}', '{xl|summer}\n\n{xl|Q}']])
+  sizing('an empty new line keeps the caret and takes the size', md, want, async ({ page, caret, press }) => {
+    await caret('summer');
+    await page.keyboard.press('Enter');
+    await press();
+  });
+sizing('picked words stay picked after the text size button', 'one summer two', 'one {lg|Q} two', async ({ page, caret, press }) => {
+  await caret('summer', 0);
+  for (let i = 0; i < 6; i += 1) await page.keyboard.press('Shift+ArrowRight');
+  await press();
+  expect((await selected(page)) === 'summer', `picked ${JSON.stringify(await selected(page))}`);
+});
+sizing('a size that is over the limit leaves the caret', LONG, LONG.replace('summer', 'summerQ'), async ({ caret, press }) => {
+  await caret('summer');
+  await press();
+});
+
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
   const todo = CASES.filter(([name]) => ONLY.test(name));
