@@ -35,7 +35,7 @@ function hiddenBox(): HTMLElement {
   return box;
 }
 
-export function sizeSteps(root: HTMLElement, onStep: () => void) {
+export function ownSteps(root: HTMLElement, onStep: () => void) {
   let steps: { was: Shot; now: Shot }[] = [];
   let box: HTMLElement | null = null;
   let at = 0;

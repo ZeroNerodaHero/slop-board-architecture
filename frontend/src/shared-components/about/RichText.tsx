@@ -11,8 +11,8 @@ import { tooDear, weightOf } from './drawing-cost.ts';
 import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, type Tool, toolState, type ToolState } from './format';
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
+import { ownSteps } from './own-steps';
 import { useRoom } from './room';
-import { sizeSteps } from './size-steps';
 import { boxWords, deepSizes, wayOf } from './size-boxes.ts';
 import {
   atEdge,
@@ -98,9 +98,14 @@ function lineShortcut(root: HTMLElement): boolean {
   return true;
 }
 
-function inlineShortcut(kit: Kit): boolean {
+const mayEnd = (kit: Kit, { startContainer, startOffset }: StaticRange | Range, sign: string) =>
+  KIT_KEYS[kit].includes(sign) &&
+  (startContainer.nodeType !== Node.TEXT_NODE ||
+    INLINE_MARKS.some(([tool, re]) => KIT_MARKS[kit].has(tool) && re.test((startContainer as Text).data.slice(0, startOffset) + sign)));
+
+function typedMark(kit: Kit): (() => boolean) | null {
   const at = caretText();
-  if (!at) return false;
+  if (!at) return null;
   const [node, offset] = at;
   const before = node.data.slice(0, offset);
   for (const [tool, re, make] of INLINE_MARKS) {
@@ -109,18 +114,19 @@ function inlineShortcut(kit: Kit): boolean {
     if (!m) continue;
     const el = make(m);
     if (!el) continue;
-    const r = document.createRange();
-    r.setStart(node, m.index);
-    r.setEnd(node, offset);
-    r.deleteContents();
-    r.insertNode(el);
-    const gap = document.createTextNode('\u200b');
-    el.after(gap);
-    const s = window.getSelection();
-    s?.collapse(gap, 1);
-    return true;
+    return () => {
+      const r = document.createRange();
+      r.setStart(node, m.index);
+      r.setEnd(node, offset);
+      r.deleteContents();
+      r.insertNode(el);
+      const gap = document.createTextNode('\u200b');
+      el.after(gap);
+      window.getSelection()?.collapse(gap, 1);
+      return true;
+    };
   }
-  return false;
+  return null;
 }
 
 const headsIn = (root: HTMLElement) => [...root.querySelectorAll('strong[data-head]')];
@@ -424,7 +430,7 @@ export function RichText({
   const held = useRef<Held | null>(null);
   const inserting = useRef(false);
   const half = useRef<{ html: string; back: boolean } | null>(null);
-  const sizes = useRef<ReturnType<typeof sizeSteps> | null>(null);
+  const steps = useRef<ReturnType<typeof ownSteps> | null>(null);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
   const tooLong = (next: string) => next.length > Math.max(MD_MAX, htmlToMarkdown(good.current).length);
@@ -482,15 +488,30 @@ export function RichText({
     if (el.innerHTML === step.html) document.execCommand(step.back ? 'undo' : 'redo');
     if (!half.current) emit();
   };
+  const ownStep = (el: HTMLElement, change: () => boolean) => (steps.current ??= ownSteps(el, () => latest.current())).press(change);
   const sizeTo = (el: HTMLElement, level: number) => {
-    sizes.current ??= sizeSteps(el, () => latest.current());
-    if (sizes.current.press(() => resize(el, level))) emit();
+    if (ownStep(el, () => resize(el, level))) emit();
+  };
+  const markTyped = (el: HTMLElement) => {
+    const mark = typedMark(kit);
+    return mark !== null && ownStep(el, mark);
+  };
+  const endMark = (el: HTMLElement, sign: string) => {
+    inserting.current = true;
+    try {
+      document.execCommand('insertText', false, sign);
+    } finally {
+      inserting.current = false;
+    }
+    keepSizes(el);
+    markTyped(el);
+    emit();
   };
   const latest = useRef(emit);
   useLayoutEffect(() => {
     latest.current = emit;
   });
-  useEffect(() => () => sizes.current?.forget(), []);
+  useEffect(() => () => steps.current?.forget(), []);
   const link = useLinkEdit(() => emit());
   const whole = (join: () => boolean) => {
     joining.current = true;
@@ -515,7 +536,7 @@ export function RichText({
     composing.current = false;
     held.current = null;
     half.current = null;
-    sizes.current?.forget();
+    steps.current?.forget();
     el.innerHTML = html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
     if (deep) boxWords(el, wayOf(html));
@@ -556,10 +577,15 @@ export function RichText({
       if (over && cut && e.inputType === 'insertParagraph' && whole(() => keepBreak(el, picks.current, over))) return e.preventDefault();
       if (over && e.inputType === 'insertText' && cut && whole(() => joinPicked(el, picks.current, over, cut))) {
         e.preventDefault();
-        if (KIT_KEYS[kit].includes(cut) && inlineShortcut(kit)) emit();
+        if (KIT_KEYS[kit].includes(cut) && markTyped(el)) emit();
         return;
       }
-      if (cut === data) return;
+      if (cut === data) {
+        if (e.inputType !== 'insertText' || inserting.current || composing.current || !mayEnd(kit, spot, data)) return;
+        e.preventDefault();
+        endMark(el, data);
+        return;
+      }
       e.preventDefault();
       if (!cut) return;
       window.getSelection()?.setBaseAndExtent(spot.startContainer, spot.startOffset, spot.endContainer, spot.endOffset);
@@ -619,7 +645,6 @@ export function RichText({
           const native = e.nativeEvent as InputEvent;
           if (SIZE_INPUTS.has(native.inputType)) keepSizes(e.currentTarget, native.inputType === 'historyRedo');
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
-          else if (native.inputType === 'insertText' && native.data && KIT_KEYS[kit].includes(native.data)) inlineShortcut(kit);
           else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
           const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
           if (made) splits.current.push(made);
@@ -699,6 +724,7 @@ export function RichText({
           else {
             const heads = new Set(headsIn(el));
             insert(fitText(el, spot, text.replace(/\r\n?/g, '\n')));
+            if (text && KIT_KEYS[kit].includes(text) && markTyped(el)) emit();
             const added = headsIn(el).filter((head) => !heads.has(head));
             if (!added.length) return;
             dropHeads(added);
