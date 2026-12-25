@@ -41,6 +41,15 @@ test('unsafe links lose their address', () => {
   assert.equal(sitePath('/board/a b"><i>'), '/board/a%20b%22%3E%3Ci%3E')
 })
 
+test('a link may end in a bracket', () => {
+  const planet = 'https://en.wikipedia.org/wiki/Mercury_(planet)'
+  assert.equal(siteMarkdownToHtml(planet), `<p><a href="${planet}">${planet}</a></p>`)
+  assert.equal(siteMarkdownToHtml(`[mercury](${planet})`), `<p><a href="${planet}">mercury</a></p>`)
+  assert.equal(siteMarkdownToHtml(`(see ${planet}).`), `<p>(see <a href="${planet}">${planet}</a>).</p>`)
+  assert.equal(siteMarkdownToHtml('[tech](/board/tech?a=(1))'), '<p><a href="/board/tech?a=(1)">tech</a></p>')
+  assert.equal(newsLine(`[mercury](${planet}) now`), 'mercury now')
+})
+
 test('about pages keep their own marks', () => {
   assert.equal(markdownToHtml('3. a'), '<ol><li>a</li></ol>')
   assert.equal(markdownToHtml('`x` [here](/board/tech)'), '<p>`x` here</p>')
@@ -50,7 +59,7 @@ test('hostile news is fast', () => {
   const long = (unit: string) => unit.repeat(Math.floor(10_000 / unit.length))
   const runs = Array.from({ length: 140 }, (_, i) => 'x' + '`'.repeat(i + 1)).join('')
   const marks = '{lg|'.repeat(1999) + '`x` [a](/b)' + '}'.repeat(1999)
-  for (const md of [long('`'), long('`a'), long('``a'), long('`a``b```c'), runs, long('[`a](/'), marks, long('[a](/b)')]) {
+  for (const md of [long('`'), long('`a'), long('``a'), long('`a``b```c'), runs, long('[`a](/'), marks, long('[a](/b)'), long('[a]((b)'), `${long('[a](')})`, long('https://a@(b)'), `${'https://a@('.repeat(500)}${')'.repeat(4500)}`]) {
     let took = Infinity
     for (let i = 0; i < 5; i += 1) {
       const start = performance.now()

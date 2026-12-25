@@ -93,7 +93,7 @@ test('markdown becomes the same tags the server allows', () => {
 
 test('markdown links are http or plain words', () => {
   assert.equal(markdownToHtml('[kit](https://kit.co/wolf)'), '<p><a href="https://kit.co/wolf">kit</a></p>');
-  assert.equal(markdownToHtml('[bad](javascript:alert(1))'), '<p>bad)</p>');
+  assert.equal(markdownToHtml('[bad](javascript:alert(1))'), '<p>bad</p>');
   assert.equal(markdownToHtml('see https://wolfhours.art.'), '<p>see <a href="https://wolfhours.art/">https://wolfhours.art</a>.</p>');
   assert.equal(
     markdownToHtml('[a [b](https://x.example)](https://y.example)'),

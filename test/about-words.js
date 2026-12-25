@@ -123,6 +123,30 @@ for (const [md, last, act, want, html] of [
       }
     ]);
 
+for (const phone of [false, true])
+  CASES.push([
+    `${phone ? 'phone' : 'desktop'}: a link may end in a bracket, typed and opened again`,
+    async (browser, user) => {
+      const to = 'https://x.example/Mercury_(planet)';
+      const link = `[mercury](${to})`;
+      const html = `one <a href="${to}">mercury</a> and (<a href="${to}">${to}</a>)`;
+      const typed = await edit(browser, user, phone, 'one', async ({ page, caret }) => {
+        await caret('one');
+        await page.keyboard.type(` ${link} and (${to})`);
+        return `one ${link} and (${to})`;
+      });
+      expect(typed === `<p>${html}</p>`, `the page has ${typed}`);
+      const again = await edit(browser, user, phone, `one ${link} now`, async ({ page, caret, seen }) => {
+        const drawn = await page.locator(`${INK} a`).evaluateAll((all) => all.map((a) => a.getAttribute('href')).join());
+        expect(drawn === to && seen.trim() === 'one mercury now', `the editor has ${JSON.stringify(seen)} with ${drawn}`);
+        await caret(' now');
+        await page.keyboard.type('Q');
+        return `one ${link} nowQ`;
+      });
+      expect(again === `<p>one <a href="${to}">mercury</a> nowQ</p>`, `the page has ${again}`);
+    }
+  ]);
+
 const SIZED = [
   '{lg|summer holidays}',
   '{lg|{lg|summer holidays}}',

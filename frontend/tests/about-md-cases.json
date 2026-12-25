@@ -78,7 +78,7 @@
   {"md":"{huge|no} {lg|} {lg|open","html":"<p>{huge|no} {lg|} {lg|open</p>"},
   {"md":"{lg|{xs|a} b} c","html":"<p><span data-size=\"lg\"><span data-size=\"xs\">a</span> b</span> c</p>"},
   {"md":"[a [b](https://x.example)](https://y.example)","html":"<p><a href=\"https://x.example/\">a [b</a>](<a href=\"https://y.example/\">https://y.example</a>)</p>"},
-  {"md":"[bad](javascript:alert(1))","html":"<p>bad)</p>"},
+  {"md":"[bad](javascript:alert(1))","html":"<p>bad</p>"},
   {"md":"[x](https://a.example/\"onclick=\"y)","html":"<p><a href=\"https://a.example/%22onclick=%22y\">x</a></p>"},
   {"md":"[a](https://x.example","html":"<p>[a](<a href=\"https://x.example/\">https://x.example</a></p>"},
   {"md":"<img src=x onerror=alert(1)>","html":"<p>&lt;img src=x onerror=alert(1)&gt;</p>"},
@@ -153,5 +153,14 @@
   {"md":"[x](java​script:a&b)","html":"<p>x</p>"},
   {"md":"[x](h&#116;tps://x.example/)","html":"<p>x</p>"},
   {"md":"[x](https://x y.example/?a&b)","html":"<p>x</p>"},
-  {"md":"[x](https://x.example/a\"b c?d&e f)","html":"<p><a href=\"https://x.example/a%22b%20c?d&amp;e%20f\">x</a></p>"}
+  {"md":"[x](https://x.example/a\"b c?d&e f)","html":"<p><a href=\"https://x.example/a%22b%20c?d&amp;e%20f\">x</a></p>"},
+  {"md":"https://en.wikipedia.org/wiki/Mercury_(planet)","html":"<p><a href=\"https://en.wikipedia.org/wiki/Mercury_(planet)\">https://en.wikipedia.org/wiki/Mercury_(planet)</a></p>"},
+  {"md":"[mercury](https://en.wikipedia.org/wiki/Mercury_(planet)) next","html":"<p><a href=\"https://en.wikipedia.org/wiki/Mercury_(planet)\">mercury</a> next</p>"},
+  {"md":"[](https://x.example/(a))","html":"<p><a href=\"https://x.example/(a)\">https://x.example/(a)</a></p>"},
+  {"md":"(see https://x.example/a_(b)), then (https://x.example/c).","html":"<p>(see <a href=\"https://x.example/a_(b)\">https://x.example/a_(b)</a>), then (<a href=\"https://x.example/c\">https://x.example/c</a>).</p>"},
+  {"md":"https://x.example/a_(b_(c))) https://x.example/a)b(c)) https://x.example/(a","html":"<p><a href=\"https://x.example/a_(b_(c))\">https://x.example/a_(b_(c))</a>) <a href=\"https://x.example/a)b(c)\">https://x.example/a)b(c)</a>) <a href=\"https://x.example/(a\">https://x.example/(a</a></p>"},
+  {"md":"[x](https://x.example/a_(b_(c))) [y](https://x.example/a_(b c))","html":"<p><a href=\"https://x.example/a_(b_(c))\">x</a> <a href=\"https://x.example/a_(b%20c)\">y</a></p>"},
+  {"md":"[x](https://x.example/(b) and (c))","html":"<p><a href=\"https://x.example/(b\">x</a> and (c))</p>"},
+  {"md":"[x](https://x.example/(b)[y](https://x.example/c)","html":"<p><a href=\"https://x.example/(b\">x</a><a href=\"https://x.example/c\">y</a></p>"},
+  {"md":"**https://x.example/a_(b)** {lg|https://x.example/a_(b)}","html":"<p><strong><a href=\"https://x.example/a_(b)\">https://x.example/a_(b)</a></strong> <span data-size=\"lg\"><a href=\"https://x.example/a_(b)\">https://x.example/a_(b)</a></span></p>"}
 ]
