@@ -10,8 +10,8 @@ on:
         default: ''
 
 concurrency:
-  group: ${{ github.ref == 'refs/heads/main' && 'browser-scripts-main' || 'browser-scripts' }}
-  queue: max
+  group: ${{ github.event_name == 'push' && github.run_attempt == 1 && 'browser-scripts-main' || 'browser-scripts' }}
+  queue: ${{ github.event_name == 'push' && github.run_attempt == 1 && 'single' || 'max' }}
 
 permissions:
   contents: read
@@ -54,14 +54,13 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write
+      contents: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - run: |
-          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" || true
-          sleep 120
-          echo "the run was passed over but could not be cancelled"
-          exit 1
+      - uses: actions/checkout@v4
+
+      - run: node test/ci/passed-over.mjs
 
   frontend:
     needs: plan

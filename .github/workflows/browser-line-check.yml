@@ -1,0 +1,33 @@
+name: browser-line-check
+
+on:
+  pull_request:
+    paths: &paths
+      - '.github/workflows/browser-scripts.yml'
+      - '.github/workflows/browser-line-check.yml'
+      - 'test/ci/passed-over.mjs'
+      - 'test/ci/passed-over.test.mjs'
+      - 'test/ci/browser-line.test.mjs'
+  push:
+    branches: [main]
+    paths: *paths
+
+concurrency:
+  group: browser-line-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - run: node --test test/ci/browser-line.test.mjs test/ci/passed-over.test.mjs
