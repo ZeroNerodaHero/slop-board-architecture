@@ -655,14 +655,16 @@ test('on a page with room for some of the rows the texts need they get those', (
   assert.deepEqual(regridded(saved, 16, 8).slice(1).map((b) => [b.row, b.h]), [[61, 4], [61, 4], [61, 4], [65, 16]]);
 });
 
-for (const [what, widths, h, rows, over] of [
-  ['with curly quotes', [6, 10, 6, 10], 5, 3, { pad: 0, md: 'cold.” “So am I.” “Let’s eat.” “Fine.” “It’s late.” “Isn’t it?” “Hi,” she' }],
-  ['with prices', [5, 5, 6], 4, 4, { pad: 12, md: '· eggs £2 · milk £1 · buns £3 · figs £4 · plums £2 · nuts £5 bread' }]
+for (const [what, widths, to, h, rows, over] of [
+  ['text with curly quotes', [6, 10, 6, 10], 8, 5, 3, { pad: 0, md: 'cold.” “So am I.” “Let’s eat.” “Fine.” “It’s late.” “Isn’t it?” “Hi,” she' }],
+  ['text with prices', [5, 5, 6], 8, 4, 4, { pad: 12, md: '· eggs £2 · milk £1 · buns £3 · figs £4 · plums £2 · nuts £5 bread' }],
+  ['heading over a long line', [8, 8, 8, 8], 16, 34, 23, { kind: 'heading', pad: 12, title: 'sell it at the small', sub: 'og kom gerne forbi på mandag. Jeg tegner' }],
+  ['large panel title', [6, 10, 6, 10], 16, 12, 9, { kind: 'panel', file: 0, fill: 'accent', pad: 24, title: 'bread and sell it at the small market by the river. I draw small', md: 'write to me' }]
 ] as const)
-  test(`a text ${what} that was whole gets the rows it needs`, () => {
+  test(`a ${what} that was whole gets the rows it needs`, () => {
     const from = widths.length === 4 ? 32 : 16;
-    const saved = [...rowOf([...widths]).map((b, i) => ({ ...b, h, md: 'hi', ...(i === 1 ? over : { pad: over.pad }) })), block('under', 1, h + 1, from, 2)];
-    assert.equal(regridded(saved, from, 8)[1]!.h, rows);
+    const saved = [...rowOf([...widths]).map((b, i) => ({ ...b, h, md: 'hi', pad: over.pad, ...(i === 1 ? over : {}) })), block('under', 1, h + 1, from, 2)];
+    assert.equal(regridded(saved, from, to)[1]!.h, rows);
   });
 
 test('a row that gives up gives every block its width back', () => {
