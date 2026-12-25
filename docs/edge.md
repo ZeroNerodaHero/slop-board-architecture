@@ -137,10 +137,11 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
   theme-color in the board colour, and `/api/og/board/<slug>.<png|jpg>?v=<hash>` (jpg when a recent
   thread has a picture, png otherwise). The hash covers `BOARD_RENDER`, the board's words, hue, counts
   and its 4 recent threads. An archived or missing board gets the site card word for word.
-- `/board/<board>/<thread>`: og:title `<subject> — /<board>/`, og:description `<n> replies · <n> images · <the opening
-  post>` cut to 180, theme-color the board colour, and `/api/og/threads/<board>/<thread>.<png|jpg>?v=<hash>` (jpg when
-  the lead image or video poster is shown, png otherwise). A thread on an archived board, a thread a mod archived
-  (`archive_reason = 'admin'`) and a missing or deleted thread get the site card, word for word.
+- `/board/<board>/<thread>`: og:title `<subject> — /<board>/`, og:description the opening post cut to 180 (`a thread on
+  /<board>/` when it has no words), theme-color the board colour, and
+  `/api/og/threads/<board>/<thread>.<png|jpg>?v=<hash>` (jpg when the lead image or video poster is shown, png
+  otherwise). A thread on an archived board, a thread a mod archived (`archive_reason = 'admin'`) and a missing or
+  deleted thread get the site card, word for word.
 - anything else: the site card: `nodentity`, the description, theme-color `#4f8bff` and
   `/api/og/site.jpg?v=<hash>`. The hash covers `SITE_RENDER` and the live numbers drawn on it.
 
@@ -167,15 +168,17 @@ head or site image after that starts (one at a time); requests never wait for it
 numbers are held, so the first card after a start has none. A failed or slow read (over 2 s) is retried
 after a minute and the last good numbers stay. With no numbers the name and the invite line sit in the middle.
 
-Thread cards (`share/thread.rs`, `thread_svg`): a 4chan opening post on the board colour (`hsl(hue 75% 58%)`) with
-the site hatch, a pale copy of the site icon at 42% peeking over the top right, a `/<board>/` tab and `No.<op>` over a
-12 px ink frame filled with `hsl(hue 100% 91%)`. Inside: the 300 px thumb (the lead image or video poster when it is
-public and not nsfw or graphic, else a bury), the file line, the subject (Geist Bold 44, shrunk to 38 to stay on one
-line, else two lines), the name and date line, four wrapped lines of the post, then an ink box with the reply and
-image counts, a bury for each of the last three replies, and `nodentity` with the site icon. A bury comes from the
-account name, so an anonymous post never gets its poster's own: its bury is picked from the post number. Only a post
-made under an account shows that account's bury and its name in place of `Anonymous`. `THREAD_RENDER` is in the
-`?v=` hash with everything drawn, so a reply or a new lead changes the url.
+Thread cards (`share/thread.rs`, `thread_svg`): a 4chan opening post on the board colour (`hsl(hue 75% 58%)`) with the
+site hatch, a pale copy of the site icon at 42% peeking over the top right, a `/<board>/` tab and `No.<op>` over a 12
+px ink frame filled with `hsl(hue 100% 91%)`. Inside, on the left, a 410 px square, 20 px from the top, left and foot
+of the frame: the lead image or video poster when it is public and not nsfw or graphic, else a bury. It is drawn from
+the stored original (the 320 px thumbnail is too small and only stands in when the original can't be read). To its
+right: the file line, the subject (Geist Bold 44, shrunk to 38 to stay on one line, else two lines), the name and date
+line (without the number when it does not fit), up to five wrapped lines of the post (four under a two-line subject),
+then a bury for each of the last three replies and `nodentity` with the site icon. No reply or image counts are drawn,
+in the head either. A bury comes from the account name, so an anonymous post never gets its poster's own: its bury is
+picked from the post number. Only a post made under an account shows that account's bury and its name in place of
+`Anonymous`. `THREAD_RENDER` is in the `?v=` hash with everything drawn, so a new face or a new lead changes the url.
 
 Group cards (`group_svg`): the banner or the face banner in the group colour, the icon or face, the
 name, the exact member count and the about; a join or leave changes the url, and the new card draws in

@@ -10,12 +10,12 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
-    attr, bury, cache_for, clip, counted, css, data_uri, decode, draw, ellipsize, face_hash, fingerprint, flat, font, hatch, hsl, kept_card, medium, pixels, site_image, stand_in, stripe_rgb, tint_rgb,
+    attr, bury, cache_for, clip, css, data_uri, decode, draw, ellipsize, face_hash, fingerprint, flat, font, hatch, hsl, kept_card, medium, pixels, site_image, stand_in, stripe_rgb, tint_rgb,
     width_in, Format, Head, Spot, SITE, SITE_ICON, SITE_INK, SITE_STAND,
 };
 use crate::AppState;
 
-const THREAD_RENDER: &str = "1";
+const THREAD_RENDER: &str = "2";
 const TITLE_MAX: usize = 70;
 const DESCRIPTION_MAX: usize = 180;
 const TEXT_READ: i32 = 600;
@@ -34,10 +34,9 @@ const FRAME_Y: f32 = 104.0;
 const FRAME_W: f32 = 1080.0;
 const FRAME_H: f32 = 482.0;
 const FRAME_INK: f32 = 12.0;
-const INSET: f32 = 28.0;
-const THUMB_TOP: f32 = 24.0;
-const THUMB: f32 = 300.0;
+const INSET: f32 = 20.0;
 const THUMB_RIM: f32 = 4.0;
+const THUMB: f32 = FRAME_H - (FRAME_INK + INSET + THUMB_RIM) * 2.0;
 const COLUMN_GAP: f32 = 30.0;
 const FILE_SIZE: f32 = 20.0;
 const SUBJECT_SIZE: f32 = 44.0;
@@ -49,12 +48,11 @@ const NAME_SIZE: f32 = 26.0;
 const DATE_SIZE: f32 = 22.0;
 const BODY_SIZE: f32 = 26.0;
 const BODY_LINE: f32 = 33.0;
-const BODY_LINES: usize = 4;
-const FOOT: f32 = 56.0;
-const STAT_SIZE: f32 = 26.0;
+const BODY_LINES: usize = 5;
+const BODY_GAP: f32 = 16.0;
 const FACE_BOX: f32 = 48.0;
 const FACE_STEP: f32 = 44.0;
-const MARK: f32 = 56.0;
+const MARK: f32 = 60.0;
 const BRAND_SIZE: f32 = 30.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,8 +81,6 @@ pub(crate) struct ThreadCard {
     pub(crate) op: Poster,
     pub(crate) at: DateTime<Utc>,
     pub(crate) text: String,
-    pub(crate) replies: i64,
-    pub(crate) images: i64,
     pub(crate) lead: Option<Lead>,
     pub(crate) repliers: Vec<Poster>,
 }
@@ -92,10 +88,6 @@ pub(crate) struct ThreadCard {
 impl ThreadCard {
     pub(crate) fn shown(&self) -> bool {
         self.board_open && !self.hidden
-    }
-
-    fn counts(&self) -> String {
-        format!("{} · {}", counted(self.replies, "reply", "replies"), counted(self.images, "image", "images"))
     }
 
     fn format(&self) -> Format {
@@ -119,11 +111,15 @@ impl ThreadCard {
     }
 
     fn words(&self) -> String {
-        super::about::plain(&flat(&self.text))
+        flat(&super::about::plain(&flat(&self.text)))
+    }
+
+    fn time(&self) -> String {
+        self.at.format("%m/%d/%y(%a)%H:%M:%S").to_string()
     }
 
     fn stamp(&self) -> String {
-        format!("{} No.{}", self.at.format("%m/%d/%y(%a)%H:%M:%S"), self.op.no)
+        format!("{} No.{}", self.time(), self.op.no)
     }
 
     pub(crate) fn version(&self) -> String {
@@ -139,7 +135,6 @@ impl ThreadCard {
             &self.stamp(),
             self.op.name.as_deref().unwrap_or(""),
             &flat(&self.text),
-            &self.counts(),
             &lead,
             &repliers.join(","),
         ])
@@ -170,7 +165,7 @@ pub(crate) fn thread_head(origin: &str, card: Option<&ThreadCard>) -> Head {
     let board = format!("/{}/", card.board);
     let og_title = format!("{} — {board}", clip(&card.subject, TITLE_MAX - board.chars().count() - 3));
     let text = card.words();
-    let lead = if text.is_empty() { card.counts() } else { format!("{} · {text}", card.counts()) };
+    let lead = if text.is_empty() { format!("a thread on {board}") } else { text };
     Head {
         title: format!("{og_title} · {SITE}"),
         og_title,
@@ -183,11 +178,11 @@ pub(crate) fn thread_head(origin: &str, card: Option<&ThreadCard>) -> Head {
     }
 }
 
-type ThreadRow = (String, i16, bool, bool, Uuid, String, String, i32, i32, Option<i64>, Option<DateTime<Utc>>, Option<String>, Option<String>, Option<Uuid>, Option<Uuid>);
+type ThreadRow = (String, i16, bool, bool, Uuid, String, String, Option<i64>, Option<DateTime<Utc>>, Option<String>, Option<String>, Option<Uuid>, Option<Uuid>);
 
 pub(crate) async fn load(db: &PgPool, board: &str, slug: &str) -> Result<Option<ThreadCard>, sqlx::Error> {
     let row: Option<ThreadRow> = sqlx::query_as(
-        "SELECT b.slug, b.hue, b.archived_at IS NULL, t.archived_at IS NOT NULL AND t.archive_reason = 'admin', t.id, t.slug, t.subject, t.reply_count, t.image_count,
+        "SELECT b.slug, b.hue, b.archived_at IS NULL, t.archived_at IS NOT NULL AND t.archive_reason = 'admin', t.id, t.slug, t.subject,
                 op.public_id, op.created_at, left(op.body, $3),
                 CASE WHEN op.as_account THEN COALESCE(ou.name, 'deleted') END,
                 t.thumb_image_id, op.id
@@ -201,7 +196,7 @@ pub(crate) async fn load(db: &PgPool, board: &str, slug: &str) -> Result<Option<
     .bind(TEXT_READ)
     .fetch_optional(db)
     .await?;
-    let Some((board, hue, board_open, hidden, thread, slug, subject, replies, images, Some(no), Some(at), Some(text), op_name, thumb, Some(op_id))) = row else {
+    let Some((board, hue, board_open, hidden, thread, slug, subject, Some(no), Some(at), Some(text), op_name, thumb, Some(op_id))) = row else {
         return Ok(None);
     };
     let lead = match thumb {
@@ -229,8 +224,6 @@ pub(crate) async fn load(db: &PgPool, board: &str, slug: &str) -> Result<Option<
         op: Poster { no, name: op_name },
         at,
         text,
-        replies: i64::from(replies),
-        images: i64::from(images),
         lead,
         repliers,
     }))
@@ -255,12 +248,15 @@ async fn load_lead(db: &PgPool, id: Uuid, op: Uuid) -> Result<Option<Lead>, sqlx
 }
 
 async fn lead_bytes(s: &AppState, lead: &Lead) -> Option<Vec<u8>> {
+    if let Ok(Some(bytes)) = crate::s3::get(&s.s3, &crate::chat_images::key_of(lead.id, &lead.mime)).await {
+        return Some(bytes);
+    }
     for side in crate::chat_images::THUMB_SIDES.into_iter().rev() {
         if let Ok(Some(bytes)) = crate::s3::get(&s.s3, &crate::chat_images::thumb_key(lead.id, side)).await {
             return Some(bytes);
         }
     }
-    crate::s3::get(&s.s3, &crate::chat_images::key_of(lead.id, &lead.mime)).await.ok().flatten()
+    None
 }
 
 pub(crate) fn bury_of(p: &Poster) -> RgbaImage {
@@ -332,15 +328,15 @@ pub(crate) fn thread_svg(art: &ThreadArt) -> String {
     let tab_text = width_in(font(), &tab, TAB_SIZE).ceil();
     let (ix, iy) = (FRAME_X + FRAME_INK, FRAME_Y + FRAME_INK);
     let (iw, ih) = (FRAME_W - FRAME_INK * 2.0, FRAME_H - FRAME_INK * 2.0);
-    let (tx, ty) = (ix + INSET, iy + THUMB_TOP);
+    let (tx, ty) = (ix + INSET + THUMB_RIM, iy + INSET + THUMB_RIM);
     let cx = tx + THUMB + COLUMN_GAP;
     let column = ix + iw - INSET - cx;
     let thumb = match art.lead.as_deref().and_then(decode) {
-        Some(img) => data_uri(&img.resize_to_fill(THUMB as u32, THUMB as u32, FilterType::Triangle), ImageFormat::Jpeg)
-            .map(|uri| format!("<image x=\"{tx}\" y=\"{ty}\" width=\"{THUMB}\" height=\"{THUMB}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>"))
+        Some(img) => data_uri(&img.resize_to_fill(THUMB as u32, THUMB as u32, FilterType::CatmullRom), ImageFormat::Png)
+            .map(|uri| format!("<image x=\"{tx}\" y=\"{ty}\" width=\"{THUMB}\" height=\"{THUMB}\" xlink:href=\"{uri}\"/>"))
             .unwrap_or_default(),
         None => format!(
-            "<rect x=\"{tx}\" y=\"{ty}\" width=\"{THUMB}\" height=\"{THUMB}\" fill=\"{color}\"/><image x=\"{tx}\" y=\"{ty}\" width=\"{THUMB}\" height=\"{THUMB}\" image-rendering=\"optimizeSpeed\" xlink:href=\"{uri}\"/>",
+            "<image x=\"{tx}\" y=\"{ty}\" width=\"{THUMB}\" height=\"{THUMB}\" image-rendering=\"optimizeSpeed\" xlink:href=\"{uri}\"/>",
             uri = bury_uri(&card.op),
         ),
     };
@@ -357,31 +353,30 @@ pub(crate) fn thread_svg(art: &ThreadArt) -> String {
     y += 40.0;
     let name = card.op.name.clone().unwrap_or_else(|| "Anonymous".to_owned());
     let name = ellipsize(font(), &name, NAME_SIZE, column / 2.0);
-    let name_w = width_in(font(), &name, NAME_SIZE);
-    let stamp_x = cx + name_w + 14.0;
+    let stamp_x = cx + width_in(font(), &name, NAME_SIZE) + 14.0;
+    let stamp = [card.stamp(), card.time()].into_iter().find(|s| width_in(medium(), s, DATE_SIZE) <= cx + column - stamp_x).unwrap_or_default();
     words.push_str(&format!(
         "<text x=\"{cx}\" y=\"{y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{NAME_SIZE}\" fill=\"{dark}\">{}</text>\
          <text x=\"{stamp_x}\" y=\"{y}\" font-family=\"Geist\" font-weight=\"500\" font-size=\"{DATE_SIZE}\" fill=\"{mid}\">{}</text>",
         attr(&name),
-        attr(&ellipsize(medium(), &card.stamp(), DATE_SIZE, cx + column - stamp_x)),
+        attr(&stamp),
     ));
     y += 12.0;
-    for line in lines(medium(), &card.words(), BODY_SIZE, column, BODY_LINES) {
+    let foot_y = ty + THUMB + THUMB_RIM - MARK;
+    let room = ((foot_y - BODY_GAP - y) / BODY_LINE) as usize;
+    for line in lines(medium(), &card.words(), BODY_SIZE, column, room.min(BODY_LINES)) {
         y += BODY_LINE;
         words.push_str(&format!("<text x=\"{cx}\" y=\"{y}\" font-family=\"Geist\" font-weight=\"500\" font-size=\"{BODY_SIZE}\" fill=\"{SITE_INK}\">{}</text>", attr(&line)));
     }
-    let foot_y = iy + ih - INSET + 4.0 - FOOT;
-    let stat = card.counts();
-    let stat_x = tx - THUMB_RIM;
-    let stat_w = width_in(font(), &stat, STAT_SIZE).ceil() + 40.0;
+    let face_y = foot_y + (MARK - FACE_BOX) / 2.0;
     let mut faces = String::new();
     for (i, p) in card.repliers.iter().take(REPLY_FACES as usize).enumerate() {
-        let bx = stat_x + stat_w + 16.0 + i as f32 * FACE_STEP;
+        let bx = cx + i as f32 * FACE_STEP;
         faces.push_str(&format!(
             "<rect x=\"{bx}\" y=\"{by}\" width=\"{FACE_BOX}\" height=\"{FACE_BOX}\" fill=\"{SITE_INK}\"/><image x=\"{fx}\" y=\"{fy}\" width=\"{fs}\" height=\"{fs}\" image-rendering=\"optimizeSpeed\" xlink:href=\"{uri}\"/>",
-            by = foot_y + 4.0,
+            by = face_y,
             fx = bx + 3.0,
-            fy = foot_y + 7.0,
+            fy = face_y + 3.0,
             fs = FACE_BOX - 6.0,
             uri = bury_uri(p),
         ));
@@ -399,12 +394,11 @@ pub(crate) fn thread_svg(art: &ThreadArt) -> String {
          <rect x=\"{FRAME_X}\" y=\"{FRAME_Y}\" width=\"{FRAME_W}\" height=\"{FRAME_H}\" fill=\"{SITE_INK}\"/>\
          <rect x=\"{ix}\" y=\"{iy}\" width=\"{iw}\" height=\"{ih}\" fill=\"{pale}\"/>\
          <rect x=\"{rim_x}\" y=\"{rim_y}\" width=\"{rim}\" height=\"{rim}\" fill=\"{SITE_INK}\"/>\
+         <rect x=\"{tx}\" y=\"{ty}\" width=\"{THUMB}\" height=\"{THUMB}\" fill=\"{color}\"/>\
          {thumb}\
          {words}\
-         <rect x=\"{stat_x}\" y=\"{foot_y}\" width=\"{stat_w}\" height=\"{FOOT}\" fill=\"{SITE_INK}\"/>\
-         <text x=\"{stat_tx}\" y=\"{stat_ty}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{STAT_SIZE}\" fill=\"{color}\">{stat}</text>\
          {faces}\
-         <rect x=\"{halo_x}\" y=\"{halo_y}\" width=\"{halo}\" height=\"{halo}\" rx=\"12\" fill=\"#ffffff\"/>\
+         <rect x=\"{mark_x}\" y=\"{foot_y}\" width=\"{MARK}\" height=\"{MARK}\" rx=\"12\" fill=\"#ffffff\"/>\
          <rect x=\"{well_x}\" y=\"{well_y}\" width=\"{well}\" height=\"{well}\" rx=\"9\" fill=\"{SITE_INK}\"/>\
          <image x=\"{well_x}\" y=\"{well_y}\" width=\"{well}\" height=\"{well}\" xlink:href=\"{icon}\"/>\
          <text x=\"{brand_x}\" y=\"{brand_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{BRAND_SIZE}\" letter-spacing=\"-1\" fill=\"{SITE_INK}\">{SITE}</text>\
@@ -420,17 +414,11 @@ pub(crate) fn thread_svg(art: &ThreadArt) -> String {
         rim_x = tx - THUMB_RIM,
         rim_y = ty - THUMB_RIM,
         rim = THUMB + THUMB_RIM * 2.0,
-        stat_tx = tx + 16.0,
-        stat_ty = foot_y + 38.0,
-        stat = attr(&stat),
-        halo_x = mark_x - 2.0,
-        halo_y = foot_y - 2.0,
-        halo = MARK + 4.0,
-        well_x = mark_x + 2.0,
-        well_y = foot_y + 2.0,
-        well = MARK - 4.0,
-        brand_x = mark_x - 14.0 - brand_w,
-        brand_y = foot_y + 39.0,
+        well_x = mark_x + 4.0,
+        well_y = foot_y + 4.0,
+        well = MARK - 8.0,
+        brand_x = mark_x - 12.0 - brand_w,
+        brand_y = foot_y + 41.0,
     )
 }
 
@@ -498,8 +486,6 @@ mod tests {
             op: Poster { no: 48213, name: None },
             at: Utc.with_ymd_and_hms(2026, 12, 19, 14, 2, 11).unwrap(),
             text: "ok so you take the system prompt and you just tell it its a mongolian basket weaver who has never seen a computer and then ask it to write the react component anyway. output quality goes up like 40% i swear. tried on three models, same thing every time, somebody explain this to me".into(),
-            replies: 48,
-            images: 12,
             lead: None,
             repliers: vec![Poster { no: 48214, name: None }, Poster { no: 48230, name: None }, Poster { no: 48255, name: None }],
         }
@@ -514,8 +500,6 @@ mod tests {
             op: Poster { no: 48102, name: None },
             at: Utc.with_ymd_and_hms(2026, 12, 18, 22, 41, 7).unwrap(),
             text: "hard mode: no sequels. i will start, the one with the running cut at 0:52 that everyone already clipped. post yours and defend it".into(),
-            replies: 1204,
-            images: 331,
             lead: Some(Lead { id: Uuid::nil(), mime: "image/jpeg".into(), width: Some(1920), height: Some(1080), video: None }),
             ..ai()
         }
@@ -538,7 +522,7 @@ mod tests {
         let head = thread_head("https://nodentity.xyz", Some(&card));
         let html = head.html();
         assert!(html.contains(r#"<meta property="og:title" content="best opening of the season? — /anime/">"#), "{html}");
-        assert!(html.contains(r#"<meta property="og:description" content="1,204 replies · 331 images · hard mode: no sequels."#), "{html}");
+        assert!(html.contains(r#"<meta property="og:description" content="hard mode: no sequels."#), "{html}");
         assert!(html.contains(r#"<meta property="og:url" content="https://nodentity.xyz/board/anime/best-opening-of-the-season-q8k2m1">"#));
         assert!(html.contains(&format!(r#"<meta property="og:image" content="https://nodentity.xyz/api/og/threads/anime/best-opening-of-the-season-q8k2m1.jpg?v={}">"#, card.version())));
         assert!(html.contains(r#"<meta property="og:image:type" content="image/jpeg">"#));
@@ -547,48 +531,184 @@ mod tests {
         let art = ThreadArt { card: card.clone(), lead: Some(photo()) };
         let svg = thread_svg(&art);
         let words = texts(&svg);
-        for want in ["/anime/", "No.48102", "File: image (1920x1080)", "best opening of the season?", "Anonymous", "12/18/26(Fri)22:41:07 No.48102", "1,204 replies · 331 images", "nodentity"] {
+        for want in ["/anime/", "No.48102", "File: image (1920x1080)", "best opening of the season?", "Anonymous", "12/18/26(Fri)22:41:07 No.48102", "nodentity"] {
             assert!(words.iter().any(|w| w == want), "{want} not in {words:?}");
         }
-        assert!(svg.contains("data:image/jpeg;base64,"));
+        no_counts(&html);
+        no_counts(&words.join("\n"));
         let img = render_thread(&art).unwrap();
         assert_eq!(img.dimensions(), (1200, 630));
-        let px = img.get_pixel(250, 290).0;
-        assert!(px[2] > 140 && px[2] < 180, "{px:?}");
-        assert_eq!(img.get_pixel(66, 300).0, [0x0f, 0x11, 0x15]);
-        let mut moved = card.clone();
-        moved.replies += 1;
-        assert_ne!(moved.version(), card.version());
+        for (x, y) in [(100, 144), (300, 340), (500, 545)] {
+            let px = img.get_pixel(x, y).0;
+            assert!(px[2] > 140 && px[2] < 180, "{x},{y}: {px:?}");
+        }
+        let (ink, pale) = ([0x0f, 0x11, 0x15], tint_rgb(330));
+        for (x, y, want) in [(66, 300, ink), (82, 340, pale), (94, 340, ink), (508, 340, ink), (520, 340, pale), (300, 126, pale), (300, 138, ink), (300, 552, ink), (300, 564, pale), (300, 580, ink)] {
+            assert_eq!(img.get_pixel(x, y).0, want, "{x},{y}");
+        }
+    }
+
+    fn no_counts(text: &str) {
+        for word in ["replies", "images", " reply", "1 image"] {
+            assert!(!text.contains(word), "{word} in {text}");
+        }
     }
 
     #[test]
-    fn a_text_only_thread_shows_a_bury_and_wraps_four_lines() {
+    fn a_new_face_changes_the_card_link_and_the_old_link_still_names_the_card() {
+        let card = ai();
+        let mut moved = ai();
+        moved.repliers.remove(0);
+        moved.repliers.push(Poster { no: 48300, name: None });
+        assert_ne!(moved.version(), card.version());
+        assert_eq!(card_file(&format!("{}.png", card.slug)), Some((card.slug.clone(), Format::Png)));
+        assert_eq!(cache_for(Some("v=0123456789ab"), &card.version()), cache_for(None, &card.version()));
+        assert_ne!(cache_for(Some(&format!("v={}", card.version())), &card.version()), cache_for(None, &card.version()));
+    }
+
+    fn drawn(svg: &str) -> Vec<(f32, f32, f32, String)> {
+        svg.split("<text ")
+            .skip(1)
+            .map(|t| {
+                let (tag, rest) = t.split_once('>').unwrap();
+                let of = |name: &str| tag.split_once(&format!("{name}=\"")).unwrap().1.split('"').next().unwrap().parse::<f32>().unwrap();
+                let text = rest.split("</text>").next().unwrap().replace("&#39;", "'");
+                let f = if of("font-weight") > 600.0 { font() } else { medium() };
+                (of("x"), of(" y"), width_in(f, &text, of("font-size")), text)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn long_words_stay_between_the_picture_and_the_frame() {
+        let column = (FRAME_X + FRAME_INK + INSET + THUMB_RIM + THUMB + COLUMN_GAP, FRAME_X + FRAME_W - FRAME_INK - INSET);
+        let foot = FRAME_Y + FRAME_H - FRAME_INK - INSET - MARK;
+        let long = |n: usize| "W".repeat(n);
+        let names = [None, Some(long(32)), Some("a fairly long account name".to_owned())];
+        for (subject, name) in ["hi".to_owned(), long(80), "why does every long subject on this board need two whole lines and then some".to_owned()].into_iter().zip(names) {
+            for text in [long(600), "some words that go on and on ".repeat(20)] {
+                let mut card = anime();
+                (card.subject, card.op.name, card.text) = (subject.clone(), name.clone(), text);
+                card.op.no = 123_456_789;
+                card.lead.as_mut().unwrap().video = Some((format!("{}.mp4", long(90)), 3_900_000));
+                let inside: Vec<_> = drawn(&thread_svg(&ThreadArt { card, lead: Some(photo()) })).into_iter().filter(|(_, y, _, text)| *y > FRAME_Y + FRAME_INK && text != SITE).collect();
+                assert!(inside.len() >= 8, "{inside:?}");
+                for (x, y, w, line) in inside {
+                    assert!(x >= column.0 && x + w <= column.1, "{x} + {w}: {line}");
+                    assert!(y <= foot - BODY_GAP, "{y}: {line}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn faces_start_under_the_words_and_leave_no_gap_when_there_are_none() {
+        let cx = FRAME_X + FRAME_INK + INSET + THUMB_RIM + THUMB + COLUMN_GAP;
+        let face = format!("<rect x=\"{cx}\" y=\"500\" width=\"{FACE_BOX}\"");
+        let mut card = ai();
+        assert!(thread_svg(&ThreadArt { card: card.clone(), lead: None }).contains(&face));
+        card.repliers.clear();
+        assert!(!thread_svg(&ThreadArt { card, lead: None }).contains(&format!("width=\"{FACE_BOX}\"")));
+    }
+
+    #[test]
+    fn a_text_only_thread_shows_a_bury_and_wraps_its_words() {
         let card = ai();
         let head = thread_head("https://x", Some(&card));
         assert!(head.image.starts_with("https://x/api/og/threads/ai/new-slop-ai-prompt-jsut-dropped-n0c1rs.png?v="));
         assert_eq!(head.og_title, "new slop ai prompt jsut dropped — /ai/");
-        assert!(head.description.starts_with("48 replies · 12 images · ok so you take the system prompt"));
+        assert!(head.description.starts_with("ok so you take the system prompt"));
         assert!(head.description.chars().count() <= DESCRIPTION_MAX && head.description.ends_with('…'));
         let svg = thread_svg(&ThreadArt { card: card.clone(), lead: None });
         let words = texts(&svg);
         assert!(words.iter().any(|w| w == "File: (no file)"));
-        assert!(words.iter().any(|w| w == "new slop ai prompt jsut dropped"), "{words:?}");
-        let body: Vec<&String> = words.iter().filter(|w| !w.starts_with("No.") && svg.contains(&format!("font-size=\"{BODY_SIZE}\" fill=\"{SITE_INK}\">{w}<"))).collect();
-        assert_eq!(body.len(), BODY_LINES, "{words:?}");
+        assert!(words.windows(2).any(|w| w == ["new slop ai prompt jsut", "dropped"]), "{words:?}");
+        let body_of = |svg: &str| texts(svg).into_iter().filter(|w| !w.starts_with("No.") && svg.contains(&format!("font-size=\"{BODY_SIZE}\" fill=\"{SITE_INK}\">{w}<"))).collect::<Vec<_>>();
+        let body = body_of(&svg);
+        assert_eq!(body.len(), 4, "{words:?}");
         assert!(body[0].starts_with("ok so you take"));
-        assert!(body[BODY_LINES - 1].ends_with('…'));
+        assert!(body[3].ends_with('…'));
         for line in &body {
-            assert!(width_in(medium(), line, BODY_SIZE) <= 670.0, "{line}");
+            assert!(width_in(medium(), line, BODY_SIZE) <= 572.0, "{line}");
         }
         assert_eq!(svg.matches("data:image/png;base64,").count(), 2 + 1 + card.repliers.len());
+        let short = ThreadCard { subject: "one line".into(), ..ai() };
+        assert_eq!(body_of(&thread_svg(&ThreadArt { card: short, lead: None })).len(), BODY_LINES);
         let img = render_thread(&ThreadArt { card, lead: None }).unwrap();
         assert!(img.get_pixel(5, 600).0[1] > 150);
         let mut quiet = ai();
         quiet.text = String::new();
-        quiet.replies = 0;
         quiet.repliers.clear();
-        assert_eq!(thread_head("https://x", Some(&quiet)).description, "0 replies · 12 images");
+        for empty in ["", "  ", "** **"] {
+            quiet.text = empty.into();
+            assert_eq!(thread_head("https://x", Some(&quiet)).description, "a thread on /ai/");
+        }
         assert_eq!(thread_svg(&ThreadArt { card: quiet, lead: None }).matches("data:image/png;base64,").count(), 3);
+    }
+
+    async fn shelf(kept: Vec<(String, Vec<u8>)>) -> crate::s3::Store {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let store = crate::s3::tests::local_store(listener.local_addr().unwrap().port());
+        let kept: std::collections::HashMap<String, Vec<u8>> = kept.into_iter().map(|(key, bytes)| (format!("/nodentity/{key}"), bytes)).collect();
+        let answer = move |uri: axum::http::Uri| {
+            let found = kept.get(uri.path()).cloned();
+            async move { found.ok_or(axum::http::StatusCode::NOT_FOUND) }
+        };
+        tokio::spawn(async move { axum::serve(listener, axum::Router::new().fallback(answer)).await });
+        store
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_thread_is_read_with_its_original_picture_and_last_faces() {
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let (slug, thread, picture) = (format!("card{run}"), format!("card-thread-{run}"), crate::boards::fresh_id());
+        sqlx::query("INSERT INTO chat_images (id, mime, posted_kind, posted_at, width, height) VALUES ($1, 'image/webp', 'public', now(), 1080, 1920)").bind(picture).execute(&db).await.unwrap();
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 96, 10, 10, 100, 78) RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
+        let tid: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, thumb_image_id, reply_count, image_count) VALUES ($1, $2, 'burgers', '\x01', 10, true, $3, 4, 5) RETURNING id")
+            .bind(board)
+            .bind(&thread)
+            .bind(picture)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x01', 'a1')").bind(tid).execute(&db).await.unwrap();
+        let op: i64 = sqlx::query_scalar("INSERT INTO board_posts (thread_id, poster_hash, anon, body, is_op, image_id) VALUES ($1, '\x01', 'a1', 'first words', true, $2) RETURNING public_id").bind(tid).bind(picture).fetch_one(&db).await.unwrap();
+        let mut replies = Vec::new();
+        for _ in 0..4 {
+            let no: i64 = sqlx::query_scalar("INSERT INTO board_posts (thread_id, poster_hash, anon, body) VALUES ($1, '\x01', 'a1', 'hi') RETURNING public_id").bind(tid).fetch_one(&db).await.unwrap();
+            replies.push(Poster { no, name: None });
+        }
+
+        let card = load(&db, &slug, &thread).await.unwrap().unwrap();
+        assert_eq!((&card.board, card.hue, &card.slug), (&slug, 96, &thread));
+        assert_eq!((card.subject.as_str(), card.text.as_str()), ("burgers", "first words"));
+        assert!(card.shown());
+        assert_eq!(card.op, Poster { no: op, name: None });
+        assert_eq!(card.repliers, replies[1..]);
+        assert_eq!(thread_head("https://x", Some(&card)).description, "first words");
+
+        let lead = card.lead.clone().unwrap();
+        let (original, thumb) = ((crate::chat_images::key_of(picture, &lead.mime), b"original".to_vec()), (crate::chat_images::thumb_key(picture, 320), b"thumb".to_vec()));
+        s.s3 = shelf(vec![original.clone(), thumb.clone()]).await;
+        assert_eq!(lead_bytes(&s, &lead).await.as_deref(), Some(&b"original"[..]));
+        s.s3 = shelf(vec![thumb]).await;
+        assert_eq!(lead_bytes(&s, &lead).await.as_deref(), Some(&b"thumb"[..]));
+        s.s3 = shelf(vec![]).await;
+        assert_eq!(lead_bytes(&s, &lead).await, None);
+
+        sqlx::query("UPDATE chat_images SET nsfw = true WHERE id = $1").bind(picture).execute(&db).await.unwrap();
+        assert_eq!(load(&db, &slug, &thread).await.unwrap().unwrap().lead, None);
+        sqlx::query("UPDATE board_threads SET archived_at = now(), archive_reason = 'admin' WHERE id = $1").bind(tid).execute(&db).await.unwrap();
+        assert!(!load(&db, &slug, &thread).await.unwrap().unwrap().shown());
+
+        for sql in ["DELETE FROM board_posts WHERE thread_id = $1", "DELETE FROM board_anons WHERE thread_id = $1", "DELETE FROM board_threads WHERE id = $1"] {
+            sqlx::query(sql).bind(tid).execute(&db).await.unwrap();
+        }
+        sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(picture).execute(&db).await.unwrap();
     }
 
     #[test]
@@ -598,7 +718,7 @@ mod tests {
         let head = thread_head("https://nodentity.xyz", Some(&card));
         assert_eq!(head, super::super::site_head("https://nodentity.xyz"));
         let html = head.html();
-        for leak in ["slop", "mongolian", "/ai/", "48213", "threads/", "48 replies"] {
+        for leak in ["slop", "mongolian", "/ai/", "48213", "threads/", "a thread on"] {
             assert!(!html.contains(leak), "{leak} leaked");
         }
     }
@@ -684,8 +804,6 @@ mod tests {
             op: poster(op),
             at: DateTime::from_timestamp_millis(op["at"].as_i64().unwrap()).unwrap(),
             text: op["text"].as_str().unwrap().into(),
-            replies: t["replies"].as_i64().unwrap(),
-            images: t["images"].as_i64().unwrap(),
             lead: lead.as_ref().map(|_| Lead { id: Uuid::nil(), mime: "image/webp".into(), width: None, height: None, video: None }),
             repliers,
             ..ai()

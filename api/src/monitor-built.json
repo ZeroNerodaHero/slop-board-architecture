@@ -1233,7 +1233,7 @@
       "date": "2026-12-19",
       "pr": 1192,
       "how": [
-        "The card has the subject, the picture, the first words and the reply and image counts.",
+        "The card has a big square picture, the subject, the first words and the faces of the last 3 replies.",
         "A picture marked sensitive is left off.",
         "A thread a mod took down shows the normal site card."
       ],
