@@ -5030,7 +5030,7 @@ mod tests {
         sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(image).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&db).await.unwrap();
         db.close().await;
-        sqlx::query(&format!("DROP DATABASE {own}")).execute(&shared).await.unwrap();
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
     }
 
     #[tokio::test]
@@ -7272,7 +7272,7 @@ mod tests {
             mixed += i32::from(now != there && now != back);
         }
         s.db.close().await;
-        sqlx::query(&format!("DROP DATABASE {own}")).execute(&shared).await.unwrap();
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
         assert_eq!((said, mixed), (HashMap::from([(204, 80)]), 0));
     }
 

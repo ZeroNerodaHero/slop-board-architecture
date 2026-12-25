@@ -6548,20 +6548,23 @@
       "id": "pull-request-checks",
       "group": "bots",
       "name": "checks on a pull request",
-      "what": "GitHub tests a page change before it is merged.",
+      "what": "GitHub tests a change to the pages or the main server before it is merged.",
       "where": "GitHub, on the pull request",
       "date": "2026-12-09",
       "pr": 697,
       "how": [
-        "It checks the code style, the types and runs the page tests.",
-        "It only runs when the page code changed, and again after the merge.",
-        "The main server's own tests are not run by GitHub, the bots run those themselves."
+        "For the pages it checks the code style, the types and runs the page tests.",
+        "For the main server it runs about 1930 tests, 430 of them with a real database.",
+        "Each part only runs when its own code changed, and again after the merge.",
+        "The few tests that cannot run there are in a short list with the reason."
       ],
       "also": [
         "ci",
         "tests",
         "lint",
         "frontend check",
+        "api tests",
+        "server tests",
         "github"
       ]
     },
@@ -7318,6 +7321,7 @@
     ]
   ],
   "titles": {
+    "1887": "checks: GitHub now runs the main server's tests before a change is merged",
     "1856": "messages: a chat that is still loading no longer marks messages as read",
     "1854": "phone: settings and group manage open on a list of their tabs",
     "1853": "groups: anyone can see the pictures, videos and voice messages in a public group",

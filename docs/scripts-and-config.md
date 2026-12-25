@@ -354,6 +354,15 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 - the image jobs try the login 5 times and fetch the builder's own image from docker hub before starting it, up to 3 times, 60 s each; starting it is one more try, and `start images` waits 240 s for it. pushing an image is tried again by buildkit itself (at `log in to the registry`, `warm` and `fetch the builder`)
 - whether the pages were built, and which version they were compared with, is said by the pages job, not the rust job: each asks the registry for itself, and one bad answer made them disagree. the two answers have to come from the same job: "re-run failed jobs" runs one job again, and it can find a newer release than the other did (at `BUILT_PAGES` and `BASE_PAGES`)
 
+## `.github/workflows/api-check.yml`
+
+- runs the api and admin api tests on pull requests and pushes to main that touch `api/`, `admin/api/`, the cargo files, `scripts/admin.sh` or the check itself. a newer push to a pull request cancels its older run. read only, no secrets: every password in it belongs to a database that is gone when the job ends
+- `api`: in the image the api is built in (`rust:1-bookworm`), with the ffmpeg and poppler of the same debian as the live image, and `postgres:17-alpine` and `redis:7-alpine` as in `docker-compose.yml`. first the tests that need nothing, then the `#[ignore]` ones, which need postgres and redis
+- `admin`: makes the tables from `api/migrations` and the roles with `scripts/admin.sh role`, so the grants are the real ones, then runs every test
+- `test/ci/api-tests.sh api plain`, `api services` and `admin` run the same parts by hand; it names the variables it misses
+- `test/ci/api-skip.txt`: the tests that do not run there, one per line: crate, full test name, reason. a name that no longer exists fails the check, and the run's summary on github lists what was skipped
+- no `cargo fmt` (`docs/rolling-deploys.md`) and no clippy, which has old warnings in both crates
+
 ## shell comments inside YAML
 
 - `.github/workflows/images.yml`, in a shell block: already there (a re-run): fine on this commit, wrong on another
