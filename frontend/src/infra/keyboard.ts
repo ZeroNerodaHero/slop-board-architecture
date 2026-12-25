@@ -315,7 +315,7 @@ const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 export const MEDIA_SIZED = 'chat-media-sized';
 
 export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () => void {
-  const hand = { touching: false, finger: false, at: 0, moved: -HAND_MS, follows: () => follows() && !left() };
+  const hand = { touching: false, finger: false, at: -HAND_MS, moved: -HAND_MS, follows: () => follows() && !left() };
   handled.set(el, hand);
   let byHand = false;
   let last = el.scrollTop;
