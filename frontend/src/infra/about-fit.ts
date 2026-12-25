@@ -88,21 +88,25 @@ const CELL_PX = 71.5;
 const LEAST_CELL_PX = 67;
 const WIDEST_CELL_PX = 135.4;
 const CELL_STEPS = 64;
-const CUT_STEPS = 16;
 const TEXT_SIZES = [1, 1.25];
 const EDGE_PX = 2;
 const PAD_PX = 12;
 const leastPad = (b: AboutBlock) => Math.min(4, Math.max(0, padOf(b.pad) - 4));
 const LEAST_ROOM_PX = 8;
-const SURELY = 0.96;
 const FEW_LETTERS = 10.5;
-const SURELY_FEW = 0.8;
-const AT_MOST_WIDE = 1.07;
-const CUT_WIDE = 1.04;
 const AT_LEAST_WIDE = 0.99;
 const FEW_LARGE = 3;
 const LARGE_WIDE = 0.95;
-const AT_MOST_TALL = 1.02;
+type Margins = { mostWide: number; cutWide: number; surely: number; mostTall: number };
+const GUESSED: Margins = { mostWide: 1.07, cutWide: 1.04, surely: 0.96, mostTall: 1.02 };
+const FEW_GUESSED: Margins = { ...GUESSED, surely: 0.8 };
+const MEASURED: Margins = { mostWide: 1.02, cutWide: 1.01, surely: 0.98, mostTall: 1.005 };
+const FEW_MEASURED = 7;
+const SANS_WIDTHS: Record<string, number> = Object.fromEntries(
+  '‘.2 ’.2 ‚.2 “.37 ”.37 „.37 ·.2 —.91 £.61 €.73 ©.83 ®.64 ™.89 «.53 ».54 ‹.33 ›.33 ¡.21 ¿.56 °.4 ×.5 ÷.54 ½.8 ¼.73 ¾.78 ².35 ³.33 ß.59 æ.92 Æ.97 œ.96 Œ1.09 ø.57 Ø.74 đ.59 Đ.69 ł.27 Ł.58 ı.24 ð.57 Ð.69 þ.59 Þ.62 ħ.58 Ħ.71 ŋ.58 Ŋ.74'.split(' ').map((known) => [known.charAt(0), Number(known.slice(1))])
+);
+const GUESSED_LETTER = new RegExp(`[^\\t-\\r -~\\u00a0\\u00c0-\\u017f\\u0218-\\u021b–…•${Object.keys(SANS_WIDTHS).join('')}]`);
+const widthOf = (letter: string, font: AboutBlock['font']) => (font === 'serif' || font === 'mono' ? undefined : SANS_WIDTHS[letter]) ?? plainLetter(letter, font);
 const SMALL = 8;
 const FACE_PX = 72;
 type Type = { px: number; line: number; heavy?: boolean };
@@ -142,7 +146,7 @@ function put(line: Line, text: string, { px, line: tall, heavy }: Type, font: Ab
       space = plainSpace(font) * em;
       open = false;
     } else {
-      const wide = before === '\u200d' ? 0 : plainLetter(c, font) * em;
+      const wide = before === '\u200d' ? 0 : widthOf(c, font) * em;
       const full = c >= '\u1100' && FULL_WIDTH.test(c);
       if (last && ((open && !full) || wide === 0 || NEVER_FIRST.test(c))) {
         last.px += wide;
@@ -326,6 +330,19 @@ function tallOf(lines: Line[], wide: number): number {
   return tall;
 }
 
+const guessed = new WeakMap<AboutBlock, boolean>();
+
+const largeTitled = (b: AboutBlock) => b.kind === 'panel' && (b.fill === 'accent' || b.fill === 'image');
+
+function marginsIn(b: AboutBlock, room: number): Margins {
+  if (b.kind === 'heading') return GUESSED;
+  const known = guessed.get(b) ?? (b.font === 'serif' || b.font === 'mono' || (largeTitled(b) && b.title !== '') || [b.title, b.sub, b.md, ...(b.days ?? [])].some((text) => text && GUESSED_LETTER.test(text)));
+  guessed.set(b, known);
+  const letters = room / widestIn(linesOf(b));
+  if (!known && letters >= FEW_MEASURED) return MEASURED;
+  return letters < FEW_LETTERS ? FEW_GUESSED : GUESSED;
+}
+
 type View = { cell: number; text: number; part: number };
 
 const pitchOf = (cols: number, cell: number) => (cell * SMALL - gapFor(SMALL) + gapFor(cols)) / cols;
@@ -339,7 +356,7 @@ function wordsTall(b: AboutBlock, room: number): number | null {
   if (b.kind === 'quote') return tallOf(linesOf(b), room - QUOTE_INDENT_PX) + (b.sub ? PARTS_GAP_PX + plain('sub', `— ${b.sub}`, SIGNED) : 0);
   if (b.kind === 'schedule') return 2 * PLAIN.line + Math.max(0, ...(b.days ?? []).map((day, i) => plain(`day ${i}`, day, PLAIN)));
   if (b.kind !== 'panel' || b.file !== 0) return null;
-  const large = b.fill === 'accent' || b.fill === 'image';
+  const large = largeTitled(b);
   return plain('title', large ? b.title.toUpperCase() : b.title, large ? LARGE_PANEL : PANEL) + tallOf(linesOf(b), room) + (b.label ? BUTTON_PX : 0);
 }
 
@@ -349,18 +366,17 @@ function rowsOfWords(b: AboutBlock, w: number, cols: number, view: View): number
   const room = roomOf(b, w, cols, view);
   const large = b.kind !== 'heading' && room < FEW_LARGE * widestIn(linesOf(b));
   const px = wordsTall(b, room * (large ? LARGE_WIDE : AT_LEAST_WIDE));
-  return px === null ? 0 : inRows(px * view.text * view.part * AT_MOST_TALL + 2 * leastPad(b), cols, view.cell);
+  return px === null ? 0 : inRows(px * view.text * view.part * marginsIn(b, room).mostTall + 2 * leastPad(b), cols, view.cell);
 }
 
 function shownIn(b: AboutBlock, rows: number, cols: number, text: number): View[] {
-  const widest = b.kind === 'heading' ? 1 : widestIn(linesOf(b));
   const viewAt = (step: number): View => {
     const cell = LEAST_CELL_PX + ((WIDEST_CELL_PX - LEAST_CELL_PX) * step) / CELL_STEPS;
     const room = roomOf(b, b.w, cols, { cell, text, part: 1 });
-    const surely = room < FEW_LETTERS * widest ? SURELY_FEW : SURELY;
+    const { mostWide, cutWide, surely } = marginsIn(b, room);
     const shown = rows * pitchOf(cols, cell) - gapFor(cols) - 2 * leastPad(b);
-    if ((wordsTall(b, room * AT_MOST_WIDE) ?? 0) * text * surely <= shown) return { cell, text, part: 1 };
-    return { cell, text, part: Math.min(1, Math.max(0, shown / ((wordsTall(b, room * CUT_WIDE) ?? 0) * text))) };
+    if ((wordsTall(b, room * mostWide) ?? 0) * text * surely <= shown) return { cell, text, part: 1 };
+    return { cell, text, part: Math.min(1, Math.max(0, shown / ((wordsTall(b, room * cutWide) ?? 0) * text))) };
   };
   let [cut, whole] = [-1, CELL_STEPS];
   let first = viewAt(whole);
@@ -370,8 +386,7 @@ function shownIn(b: AboutBlock, rows: number, cols: number, text: number): View[
     if (view.part === 1) [whole, first] = [step, view];
     else cut = step;
   }
-  const steps = Math.min(CUT_STEPS, whole);
-  return [first, ...Array.from({ length: steps }, (_, i) => viewAt(Math.floor((whole * i) / steps)))];
+  return [first, ...Array.from({ length: whole }, (_, step) => viewAt(step))];
 }
 
 type Sized = { b: AboutBlock; w: number; h: number };
