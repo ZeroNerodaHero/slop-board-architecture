@@ -9,6 +9,7 @@ import { Marked } from '@/app/search/Marked'
 import { allows, type BoardFilters } from '@/contracts/board-filters'
 import { groupWords } from '@/infra/api'
 import { groupPath } from '@/infra/group-slugs'
+import { type MyThread, placeOf } from '@/infra/my-threads'
 import type { FoundKind, FoundReply, FoundThread, SiteAnswer } from '@/infra/site-search'
 import { Face } from '@/shared-components/Face'
 import { GroupMark } from '@/shared-components/GroupMark'
@@ -29,12 +30,12 @@ function Row({ to, children }: { to: string; children: ReactNode }) {
   )
 }
 
-function Kind<T>({ name, kind, children }: { name: string; kind: FoundKind<T>; children: (item: T) => ReactNode }) {
+function Kind<T>({ name, title = name, kind, children }: { name: string; title?: string; kind: FoundKind<T>; children: (item: T) => ReactNode }) {
   if (kind.items.length === 0) return null
   return (
     <section aria-labelledby={`found-${name}`} data-found={name}>
       <h2 id={`found-${name}`} className="flex h-8 items-end justify-between border-b border-secondaryStroke px-3 pb-1.5 font-code text-[11px] leading-none text-textTertiary">
-        {name}
+        {title}
         <span className="tabular-nums">
           {kind.items.length}
           {kind.more && '+'}
@@ -66,6 +67,16 @@ function Post({ post, words, line, to }: { post: FoundThread; words: string; lin
 
 function allowed<T extends FoundThread>(kind: FoundKind<T>, filters: BoardFilters): FoundKind<T> {
   return { ...kind, items: kind.items.filter((post) => allows(filters, `${post.subject} ${post.line ?? ''} ${plainSnippet(post.excerpt ?? '', 140)}`)) }
+}
+
+export function YourThreads({ threads }: { threads: MyThread[] }) {
+  const { filters, ready } = useFilters()
+  if (!ready) return null
+  return (
+    <Kind name="yours" title="your threads" kind={allowed({ items: threads.map((one) => ({ ...one, line: null })), more: false }, filters)}>
+      {(thread) => <Post key={placeOf(thread)} post={thread} words="" line={thread.subject} to={`/board/${placeOf(thread)}`} />}
+    </Kind>
+  )
 }
 
 export function SearchResults({ found }: { found: SiteAnswer }) {

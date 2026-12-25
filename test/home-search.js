@@ -30,6 +30,7 @@ function answer(p, me) {
   if (p === '/api/boards') return { boards, totals: { threads: 60, posts: 50, images: 0, archived: 6 }, at: NOW };
   if (p === '/api/board-threads') return { boards: boards.map(({ slug }) => ({ slug, threads: [], next: null })) };
   if (p === '/api/boards/tech/threads/one') return { board: boards[0], thread: { subject: 'apple pie', archived: false, closed: false, replies: 39, views: 9, posts: many(40, post), hasMoreAfter: false } };
+  if (/^\/api\/boards\/tech\/threads\/(t\d|own\d)$/.test(p)) return { board: boards[0], thread: { subject: `subject of ${p.split('/').at(-1)}`, archived: false, closed: false, replies: 1, views: 9, posts: many(2, post), hasMoreAfter: false } };
   if (p === '/api/boards/tech/threads') return { board: boards[0], threads: [], next: null };
   if (p === '/api/news') return { posts: [] };
   if (p === '/api/feed') return { posts: [] };
@@ -44,9 +45,12 @@ function answer(p, me) {
   return undefined;
 }
 
-async function open(browser, me, { width = 390, height = 760, scheme = 'dark', found = () => everything } = {}) {
+const own = (i, more) => ({ board: 'tech', hue: 120, slug: `own${i}`, subject: `own thread ${i}`, archived: false, excerpt: 'a good text', at: NOW - i * 6e4, ...more });
+const listed = (asked) => asked.map((place) => place.split('/')).map(([board, slug]) => ({ board, hue: 120, slug, subject: `subject of ${slug}`, archived: false, excerpt: 'a good text', at: null }));
+
+async function open(browser, me, { width = 390, height = 760, scheme = 'dark', motion = 'reduce', found = () => everything, yours = (asked) => ({ posted: [], opened: listed(asked) }) } = {}) {
   const { defaultBrowserType, ...phone } = playwright.devices['iPhone 13'];
-  const context = await browser.newContext({ ...phone, viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: scheme });
+  const context = await browser.newContext({ ...phone, viewport: { width, height }, serviceWorkers: 'block', reducedMotion: motion, colorScheme: scheme });
   await context.addInitScript((theme) => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
@@ -56,7 +60,7 @@ async function open(browser, me, { width = 390, height = 760, scheme = 'dark', f
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   const asked = [];
-  const server = { me, meDown: false };
+  const server = { me, meDown: false, yours, yoursAsked: [] };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const url = new URL(route.request().url());
     const p = url.pathname;
@@ -65,6 +69,11 @@ async function open(browser, me, { width = 390, height = 760, scheme = 'dark', f
       const q = url.searchParams.get('q');
       asked.push(q);
       body = await found(q, asked.length);
+      if (body === 'offline') return route.abort('internetdisconnected').catch(() => undefined);
+    } else if (p === '/api/me/threads') {
+      const places = url.searchParams.get('opened').split(',').filter(Boolean);
+      server.yoursAsked.push(places);
+      body = await server.yours(places, server.me);
       if (body === 'offline') return route.abort('internetdisconnected').catch(() => undefined);
     } else if (p === '/api/logout') body = { ok: !(server.me = null) };
     else if (p === '/api/login') body = { name: (server.me = route.request().postDataJSON().name) };
@@ -122,7 +131,10 @@ const seen = (page) =>
       high: [...new Set([...document.querySelectorAll('#search-results li a')].map((row) => row.getBoundingClientRect().height))],
       text: list?.textContent,
       wide: Math.max(document.documentElement.scrollWidth - innerWidth, list ? list.scrollWidth - list.clientWidth : 0),
-      path: location.pathname + location.hash
+      path: location.pathname + location.hash,
+      yours: [...document.querySelectorAll('#home-yours li a')].map((row) => row.getAttribute('href').split('/').at(-1)).join(' '),
+      yoursTop: document.querySelector('#home-yours')?.scrollTop,
+      moving: document.getAnimations().filter((one) => [...(one.effect?.target?.attributes ?? [])].some(({ name }) => name.startsWith('data-search'))).length
     };
   });
 const until = async (page, good, what) => {
@@ -196,6 +208,42 @@ const fresh = async (page, before, what) => {
   expect(next.top === 0, `${what}: the list starts at ${next.top}`);
   expect(page.asked.length > before, `${what}: an old answer was shown again`);
 };
+
+const readThread = async (page, slug) => {
+  await page.goto(`${BASE}/board/tech/${slug}`);
+  await page.locator('#p1').waitFor();
+  await page.waitForFunction((want) => Object.keys(localStorage).some((key) => key.startsWith('threads:mine:') && localStorage.getItem(key).includes(`"slug":"${want}"`)), slug);
+};
+const yours = (page, want, what) => until(page, (now) => now.yours === want, what);
+const closed = async (page) => {
+  await page.locator('#home-search-close').tap();
+  await until(page, (now) => !now.field, 'closed');
+  await page.waitForFunction(() => !history.state?.mobileSheet);
+  await wait(100);
+};
+const frames = (page, press, ms) =>
+  page.evaluate(
+    async ([selector, long]) => {
+      const button = document.querySelector('#home-search-open');
+      const at = (el) => {
+        const { left, top, right, bottom } = el.getBoundingClientRect();
+        return [left, top, right, bottom].join();
+      };
+      const rest = at(document.querySelector('#phone-you'));
+      document.querySelector(selector).click();
+      const out = [];
+      for (const start = performance.now(); performance.now() - start < long; ) {
+        await new Promise(requestAnimationFrame);
+        const ring = document.querySelector('[data-search-ring]');
+        const cut = ring && getComputedStyle(ring).clipPath.match(/inset\(([^)]*?) round/)?.[1].split(' ').map(parseFloat);
+        const box = ring?.getBoundingClientRect();
+        const field = document.querySelector('#home-search');
+        out.push({ left: box ? box.left + (cut[3] ?? cut[1] ?? cut[0]) : null, right: box ? box.right - (cut[1] ?? cut[0]) : null, fieldAt: field && at(field), you: at(document.querySelector('#phone-you')) === rest, on: document.activeElement?.id, shown: getComputedStyle(button).visibility });
+      }
+      return out;
+    },
+    [press, ms]
+  );
 
 const WAYS = {
   'the arrow': (page) => page.locator('#home-search-close').tap(),
@@ -370,6 +418,162 @@ const TESTS = {
     await logIn(guest, 'ann');
     await wait(500);
     expect((await seen(guest)).words === 'apple', 'the words of a visitor went away with the log in');
+  },
+  'the threads you were in are there before you type, newest first and each once': async (open) => {
+    const posted = [own(1, { at: Date.now() + 6e4 }), own(2, { slug: 't2', at: 5 }), own(3, { at: 9, archived: true })];
+    const page = await open('ann', { yours: (asked) => ({ posted, opened: listed(asked) }) });
+    for (const slug of ['t1', 't2', 't4']) await readThread(page, slug);
+    await visit(page);
+    expect(page.server.yoursAsked.length === 0, 'asked before the search is open');
+    await start(page);
+    const now = await yours(page, 'own1 t4 t2 t1 own3', 'the list');
+    expect(page.server.yoursAsked[0].join() === 'tech/t4,tech/t2,tech/t1', `asked ${page.server.yoursAsked}`);
+    expect(now.kinds === 'your threads5' && now.wide <= 0, `the heading is ${now.kinds}`);
+    await shot(page, 'yours');
+    const looks = (selector) =>
+      page.locator(selector).first().evaluate((row) => [row, ...row.children].map((el) => [el.tagName, el.className, getComputedStyle(el).font, row === el ? row.getBoundingClientRect().height : 0].join()).join('|'));
+    const mine = await looks('#home-yours li a');
+    await page.keyboard.insertText('a');
+    await yours(page, 'own1 t4 t2 t1 own3', 'one letter finds nothing yet');
+    await page.keyboard.insertText('pple');
+    await until(page, results, 'the results');
+    expect((await looks('[data-found=threads] li a')) === mine, 'a row looks different from a row of the results');
+    await page.locator(`${FIELD}-clear`).tap();
+    await yours(page, 'own1 t4 t2 t1 own3', 'the list after the x');
+  },
+  'back from one of your threads: the search is open with the list where it was': async (open) => {
+    const page = await open('ann', { height: 460, yours: (asked) => ({ posted: many(20, (i) => own(i)).map((one) => ({ ...one, slug: `t${one.slug.slice(3)}` })), opened: listed(asked) }) });
+    await visit(page);
+    await start(page);
+    const { yours: before } = await until(page, (now) => now.yours.split(' ').length === 20, 'the list');
+    await page.evaluate(() => (document.querySelector('#home-yours').scrollTop = 176));
+    await wait(200);
+    await page.locator('#home-yours a[href$="/t5"]').tap();
+    await page.locator('#p1').waitFor();
+    await wait(300);
+    await page.evaluate(() => history.back());
+    const now = await until(page, (at) => at.yours === before && at.yoursTop === 176, 'the list again');
+    expect(now.on !== 'home-search', 'the keyboard comes up by itself');
+    await wait(400);
+    await until(page, (at) => at.yours === before && at.yoursTop === 176, 'the list a moment later');
+    await page.evaluate(() => history.back());
+    await until(page, plain, 'one back closes the search');
+    await start(page);
+    await until(page, (at) => at.yours.startsWith('t5 t0 '), 'the opened thread is first the next time');
+  },
+  'a late answer never moves the rows on screen, and waits for a finger': async (open) => {
+    let letGo;
+    const held = new Promise((done) => (letGo = done));
+    const page = await open('ann', { yours: async (asked) => (await held, { posted: [own(1, { at: Date.now() + 6e4 }), own(2, { at: 5 })], opened: listed(asked).filter(({ slug }) => slug !== 't2') }) });
+    for (const slug of ['t1', 't2', 't4']) await readThread(page, slug);
+    await visit(page);
+    await start(page);
+    await yours(page, 't4 t2 t1', 'the kept rows');
+    await wait(400);
+    const finger = (kind) => page.locator('#home-yours li a').nth(2).evaluate((row, type) => {
+      const touch = { identifier: 1, target: row, clientX: 50, clientY: 200 };
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'touches', { value: type === 'touchstart' ? [touch] : [] });
+      row.dispatchEvent(event);
+    }, kind);
+    await finger('touchstart');
+    letGo();
+    await wait(600);
+    expect((await seen(page)).yours === 't4 t2 t1', 'the list changed under the finger');
+    await finger('touchend');
+    await yours(page, 't4 t1 own1 own2', 'the answer joins below, without the thread that is gone');
+    await closed(page);
+    await start(page);
+    await yours(page, 'own1 t4 t1 own2', 'in order the next time');
+  },
+  'your threads work signed out, and without an answer': async (open) => {
+    const page = await open(null, { yours: () => 'offline' });
+    await visit(page);
+    await start(page);
+    await wait(500);
+    const empty = await seen(page);
+    expect(empty.yours === '' && empty.kinds === '' && page.server.yoursAsked.length === 0, `nothing known: ${JSON.stringify(empty)}`);
+    expect((await page.locator('#home-yours').textContent()) === '', 'words on the empty page');
+    await readThread(page, 't1');
+    await visit(page);
+    await start(page);
+    await yours(page, 't1', 'the kept row');
+  },
+  'nobody sees the threads of another account': async (open) => {
+    const page = await open('ann', { yours: (asked, me) => ({ posted: me === 'ann' ? [own(1)] : [], opened: listed(asked) }) });
+    await readThread(page, 't1');
+    await visit(page);
+    await start(page);
+    await yours(page, 't1 own1', 'the list of the first account');
+    await page.locator('#home-yours a[href$="/t1"]').tap();
+    await page.locator('#p1').waitFor();
+    await logOut(page);
+    await closeSheets(page);
+    await wait(300);
+    expect((await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('threads:mine:') && localStorage.getItem(key).includes('slug')).join())) === '', 'threads are left on the device');
+    await visit(page);
+    await start(page);
+    await wait(500);
+    expect((await seen(page)).yours === '', 'signed out sees the list');
+    await closed(page);
+    await readThread(page, 't4');
+    await visit(page);
+    await logIn(page, 'bob');
+    await closeSheets(page);
+    await start(page);
+    await yours(page, 't4', 'the next account has only what the visitor opened');
+  },
+  'hidden words and threads that are gone stay out of your threads': async (open) => {
+    const posted = [own(1, { subject: 'a rotten title' }), own(2, { excerpt: 'a **rotten** text' }), own(3)];
+    const page = await open('ann', { yours: (asked) => ({ posted, opened: listed(asked).filter(({ slug }) => slug !== 't2') }) });
+    for (const slug of ['t1', 't2']) await readThread(page, slug);
+    await visit(page);
+    await start(page);
+    await yours(page, 't1 own3', 'the list');
+  },
+  'the button grows into the bar and back, with the focus in the same tap': async (open) => {
+    const page = await open('ann', { motion: 'no-preference' });
+    await readThread(page, 't1');
+    await visit(page);
+    const { opener } = await seen(page);
+    let most = 0;
+    for (let time = 0; time < 6 && most < 3; time += 1) {
+      const opening = await frames(page, OPENER, 500);
+      const grows = opening.filter(({ left }) => left !== null);
+      expect(opening.every(({ on, you }) => on === 'home-search' && you), 'the focus or the picture');
+      expect(new Set(opening.map(({ fieldAt }) => fieldAt)).size === 1, 'the field moves');
+      expect(grows.every(({ left, right }, i) => left <= opener.left + 1 && Math.abs(right - opener.right) < 1.5 && (!i || left <= grows[i - 1].left)), `it grows ${JSON.stringify(grows)}`);
+      const rest = await until(page, (now) => now.moving === 0 && now.close, 'open and still');
+      expect(rest.field.left === 44 && rest.yours === 't1', `at rest ${JSON.stringify(rest)}`);
+      const shrinks = (await frames(page, '#home-search-close', 400)).filter(({ left }) => left !== null);
+      expect(shrinks.every(({ left }, i) => !i || left >= shrinks[i - 1].left), `it shrinks ${JSON.stringify(shrinks)}`);
+      await until(page, (now) => plain(now) && now.moving === 0, 'closed and still');
+      await page.waitForFunction(() => !history.state?.mobileSheet);
+      most = Math.max(most, Math.min(grows.length, shrinks.length + 1));
+    }
+    expect(most >= 3, 'no frame between the button and the bar');
+  },
+  'open, close and open again quickly ends open or closed, never between': async (open) => {
+    const page = await open('ann', { motion: 'no-preference' });
+    await visit(page);
+    const before = await seen(page);
+    for (const presses of [2, 3, 4, 5]) {
+      await page.evaluate(async (times) => {
+        for (let i = 0; i < times; i += 1) {
+          document.querySelector(i % 2 ? '#home-search-close' : '#home-search-open').click();
+          await new Promise((done) => setTimeout(done, 60));
+        }
+      }, presses);
+      await wait(400);
+      const now = await until(page, (at) => at.moving === 0, 'still');
+      const left = await page.evaluate(() => document.querySelectorAll('[data-search-ring], [data-search-fill], [data-search-icon-field], [data-search-icon-button]').length);
+      expect(left === 0 && !!now.field === (presses % 2 === 1), `${presses} presses: ${JSON.stringify(now)}`);
+      if (now.field) {
+        expect(now.on === 'home-search' && now.field.left === 44, 'open without the focus');
+        await closed(page);
+      }
+      expect(JSON.stringify((await seen(page)).opener) === JSON.stringify(before.opener), 'the button is not back');
+    }
   },
   'every row leads to its page': async (open) => {
     const page = await open(null);

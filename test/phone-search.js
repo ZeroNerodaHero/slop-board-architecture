@@ -250,6 +250,41 @@ const TESTS = {
     await page.evaluate(() => history.back());
     await until(page, (now) => plain(now, 0), 'the whole list');
   },
+  'the button grows into the bar from where it stands, and back': async (open) => {
+    const page = await open('ann');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await visit(page);
+    const before = await seen(page);
+    const watch = (selector) =>
+      page.evaluate(async (press) => {
+        document.querySelector(press).click();
+        const out = [];
+        for (const start = performance.now(); performance.now() - start < 400; ) {
+          await new Promise(requestAnimationFrame);
+          const ring = document.querySelector('[data-search-ring]');
+          if (!ring) continue;
+          const cut = getComputedStyle(ring).clipPath.match(/inset\(([^)]*?) round/)[1].split(' ').map(parseFloat);
+          const box = ring.getBoundingClientRect();
+          out.push({ left: box.left + (cut[3] ?? cut[1] ?? cut[0]), right: box.right - (cut[1] ?? cut[0]), on: document.activeElement?.id });
+        }
+        return out;
+      }, selector);
+    const inside = ({ left, right }) => left <= before.search.left + 1 && right >= before.search.right - 1;
+    let most = 0;
+    for (let time = 0; time < 6 && most < 3; time += 1) {
+      const grows = await watch(OPENER);
+      expect(grows.every((at, i) => inside(at) && at.on === 'phone-board-search' && (!i || at.left <= grows[i - 1].left)), `it grows ${JSON.stringify(grows)}`);
+      const now = await until(page, (at) => at.field && !at.name && !at.plus && !at.search, 'open and still');
+      expect(now.field.left === 44 && now.field.right === now.you.left - 4, `the field is at ${JSON.stringify(now.field)}`);
+      const shrinks = await watch('#board-search-close');
+      expect(shrinks.every((at, i) => inside(at) && (!i || at.left >= shrinks[i - 1].left)), `it shrinks ${JSON.stringify(shrinks)}`);
+      const after = await until(page, (at) => !at.field && at.on === 'board-search-open', 'closed and still');
+      expect(JSON.stringify([after.search, after.plus, after.name, after.list]) === JSON.stringify([before.search, before.plus, before.name, before.list]), 'the header is not as it was');
+      await page.waitForFunction(() => !history.state?.mobileSheet);
+      most = Math.max(most, Math.min(grows.length, shrinks.length + 1));
+    }
+    expect(most >= 3, 'no frame between the button and the bar');
+  },
   'the archive finds a thread on a page that is not loaded yet': async (open) => {
     const page = await open('ann');
     await visit(page, '/board/tech/archive');

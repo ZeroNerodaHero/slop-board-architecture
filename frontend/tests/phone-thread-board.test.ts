@@ -63,7 +63,7 @@ test('a phone board and its threads share one header row: back and the board nam
   assert.equal(head.match(/<PhoneBar\s/g)?.length, 1)
   assert.doesNotMatch(head, /Link/)
   assert.doesNotMatch(thread, /phone-thread-meta|shortCount|views/)
-  assert.match(bar, /\{children\}\s+<\/>\s+\)\}\s+<PhoneYou \/>/)
+  assert.match(bar, /\{children\}\s+<\/div>\s+<\/>\s+\)\}\s+<PhoneYou \/>/)
 })
 
 test('a phone thread steps back only to its own board or archive', () => {

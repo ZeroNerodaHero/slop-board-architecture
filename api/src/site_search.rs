@@ -153,7 +153,7 @@ struct ThreadHit {
     excerpt: Option<String>,
 }
 
-const PLACE_COLS: &str = "b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, CASE WHEN t.archived_at IS NULL THEN t.op_excerpt END AS excerpt";
+pub(crate) const PLACE_COLS: &str = "b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, CASE WHEN t.archived_at IS NULL THEN t.op_excerpt END AS excerpt";
 
 async fn threads(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Error> {
     let titled = asked.held_in("t.subject", 3);

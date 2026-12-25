@@ -46,6 +46,7 @@ mod machine_turn;
 mod media;
 mod mentions;
 mod mod_pages;
+mod my_threads;
 mod net_hash;
 mod newest;
 mod node_ctl;
@@ -483,6 +484,7 @@ fn routes(state: AppState) -> Router {
         .merge(pins::routes())
         .merge(follows::routes())
         .merge(site_search::routes())
+        .merge(my_threads::routes())
         .merge(dms::routes())
         .merge(dm_calls::routes())
         .merge(mentions::routes())
