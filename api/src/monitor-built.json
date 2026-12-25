@@ -1153,12 +1153,15 @@
       "id": "picture-viewer",
       "group": "posting",
       "name": "picture viewer",
-      "what": "Opens a picture or video big over the page.",
-      "where": "any thread, press a picture or video",
+      "what": "Opens a picture or video big, and goes through all of a thread.",
+      "where": "any thread, press a picture, or the pictures button in the header",
       "date": "2026-12-17",
       "pr": 914,
       "how": [
-        "The arrows go only through the pictures and videos of that post.",
+        "The pictures button goes through every picture and video of the thread.",
+        "It sits beside the bell, or beside your picture on a phone.",
+        "A press on a picture goes only through the ones of that post.",
+        "Swipe on a phone, or use the arrows, the arrow keys or the mouse wheel.",
         "The download button saves a picture as png, jpg, webp or the original.",
         "Press beside it or press Escape to close."
       ],
@@ -1168,7 +1171,9 @@
         "zoom",
         "gallery",
         "download image",
-        "image viewer"
+        "image viewer",
+        "all pictures",
+        "swipe"
       ]
     },
     {
