@@ -16,10 +16,10 @@ function shelf(files) {
   const all = new Set(files);
   const folders = new Set(['.']);
   for (const file of files) for (let at = posix.dirname(file); at !== '.'; at = posix.dirname(at)) folders.add(at);
-  const named = (path) => {
+  const named = (path, home) => {
     if (all.has(path)) return [path];
     const [start, ...rest] = path.split(HOLE);
-    if (!rest.length || !start.includes('/') || start === 'frontend/') return [];
+    if (!rest.length || !start.includes('/') || start === `${home}/`) return [];
     const like = new RegExp(`^${[start, ...rest].map(escaped).join('.*')}$`);
     return files.filter((file) => like.test(file));
   };
@@ -69,8 +69,7 @@ function readByRust(crate, file, text, shelf) {
   return { reads: [...reads].filter((path) => !within(crate, path)), unclear };
 }
 
-function readByPages(starts, readText, shelf) {
-  const home = 'frontend';
+function readByPages(home, starts, readText, shelf) {
   const reads = new Map();
   const unclear = [];
   const queue = [...starts];
@@ -84,7 +83,7 @@ function readByPages(starts, readText, shelf) {
     for (const word of relative) {
       for (const from of [posix.dirname(file), home]) {
         const path = posix.join(from, word).replace(/(.)\/$/, '$1');
-        const files = shelf.named(path);
+        const files = shelf.named(path, home);
         files.forEach((one) => found.add(one));
         const folder = HOLE.test(path) ? posix.dirname(`${path.split(HOLE)[0]}x`) : path;
         const known = shelf.folders.has(folder);
@@ -92,7 +91,7 @@ function readByPages(starts, readText, shelf) {
         if (files.length || known) break;
       }
     }
-    for (const base of bases) for (const word of all) if (!relative.includes(word) && word.split(HOLE)[0]) shelf.named(posix.join(base, word)).forEach((one) => found.add(one));
+    for (const base of bases) for (const word of all) if (!relative.includes(word) && word.split(HOLE)[0]) shelf.named(posix.join(base, word), home).forEach((one) => found.add(one));
     const outside = [...found].filter((path) => !within(home, path));
     for (const path of outside) reads.set(path, file);
     if (bases.size && !outside.length && !file.endsWith('.sh')) unclear.push(file);
@@ -142,34 +141,42 @@ const real = shelf(tracked);
 const picked = process.argv.slice(2);
 const names = [];
 
-function judge(name, run) {
+function judge(name, crates, pages) {
   names.push(name);
-  if (!picked.length || picked.includes(name)) test(`${name} starts for every file its tests read`, () => run(`.github/workflows/${name}.yml`));
+  if (picked.length && !picked.includes(name)) return;
+  test(`${name} starts for every file its tests read`, () => {
+    const { reads, unclear } = readByTests(crates, pages);
+    check(`.github/workflows/${name}.yml`, [...crates, ...pages], reads, unclear);
+  });
 }
 
-judge('api-check', (flow) => {
+function readByTests(crates, pages) {
   const reads = new Map();
   const unclear = [];
-  for (const crate of ['api', 'admin/api']) {
+  for (const crate of crates) {
     for (const file of tracked.filter((path) => within(crate, path) && path.endsWith('.rs'))) {
       const got = readByRust(crate, file, textOf(file), real);
       for (const path of [file, ...got.reads]) reads.set(path, file);
       unclear.push(...got.unclear);
     }
   }
-  check(flow, ['api', 'admin/api'], reads, unclear);
-});
+  for (const home of pages) {
+    const tests = tracked.filter((path) => within(`${home}/tests`, path) && /\.(ts|tsx|mjs)$/.test(path));
+    const got = readByPages(home, tests, textOf, real);
+    for (const file of tests) reads.set(file, file);
+    for (const [path, by] of got.reads) reads.set(path, by);
+    unclear.push(...got.unclear);
+  }
+  return { reads, unclear };
+}
 
-judge('frontend-check', (flow) => {
-  const tests = tracked.filter((path) => within('frontend/tests', path) && /\.(ts|tsx|mjs)$/.test(path));
-  const { reads, unclear } = readByPages(tests, textOf, real);
-  for (const file of tests) reads.set(file, file);
-  check(flow, ['frontend'], reads, unclear);
-});
+judge('api-check', ['api', 'admin/api'], []);
+judge('frontend-check', [], ['frontend']);
+judge('admin-blog-check', ['admin/api', 'blog/api'], ['admin/web', 'blog/web']);
 
 for (const name of picked) assert.ok(names.includes(name), `no check here is called '${name}', pick from: ${names.join(', ')}`);
 
-const small = shelf(['api/src/a.rs', 'api/src/a.txt', 'fleet/hub.yml', 'fleet/node.yml', 'docs/a.md', 'run.sh', 'frontend/tests/a.test.ts', 'frontend/scripts/look.sh', 'frontend/src/a.ts']);
+const small = shelf(['api/src/a.rs', 'api/src/a.txt', 'fleet/hub.yml', 'fleet/node.yml', 'docs/a.md', 'run.sh', 'frontend/tests/a.test.ts', 'frontend/scripts/look.sh', 'frontend/src/a.ts', 'blog/web/Caddyfile']);
 const M = 'env!("CARGO_MANIFEST_DIR")';
 
 test('each way a rust test names a file is seen', () => {
@@ -186,6 +193,7 @@ test('each way a rust test names a file is seen', () => {
     [inFn(`let read = |p: &str| Path::new(${M}).join("..").join(p);\n        for p in ["fleet/hub.yml", "run.sh"] {\n            read(p);\n        }`), ['fleet/hub.yml', 'run.sh']],
     [inFn(`read(Path::new(${M}).join("..").join(format!("fleet/{name}.yml")))`), ['fleet/hub.yml', 'fleet/node.yml']],
     [inFn('std::fs::read("../fleet/hub.yml")'), ['fleet/hub.yml']],
+    [inFn(`let root = Path::new(${M}).join("..");\n        read(root.join("run.sh"));\n        read(root.join(format!("blog/web/{name}")))`), ['blog/web/Caddyfile', 'run.sh']],
     [inFn(`let root = Path::new(${M}).parent().unwrap();\n        read(root.join("run.sh"));\n        read(format!("{}/docs/a.md", root.display()))`), ['docs/a.md', 'run.sh']],
     [`fn shipped() {\n    go();\n}\n\nmod tests {\n    const A: &str = concat!(${M}, "/../docs/a.md");\n}\n`, ['docs/a.md']],
     [inFn(`println!("reading...");\n        Path::new(${M}).join("src")`), []],
@@ -197,7 +205,7 @@ test('each way a rust test names a file is seen', () => {
 
 test('each way a frontend test names a file is seen', () => {
   const see = (text, sh = '') => {
-    const { reads, unclear } = readByPages(['frontend/tests/a.test.ts'], (path) => (path.endsWith('.sh') ? sh : text), small);
+    const { reads, unclear } = readByPages('frontend', ['frontend/tests/a.test.ts'], (path) => (path.endsWith('.sh') ? sh : text), small);
     return { reads: [...reads.keys()].sort(), unclear };
   };
   const cases = [
@@ -208,6 +216,7 @@ test('each way a frontend test names a file is seen', () => {
     ["const read = (path) => join(import.meta.dirname, '../..', path)\nread('docs/a.md')", ['docs/a.md']],
     ['new URL(`../../fleet/${name}.yml`, import.meta.url)', ['fleet/hub.yml', 'fleet/node.yml']],
     ["const root = join(dirname(import.meta.dirname), '..')\nread(join(root, 'run.sh'))\nread(`${root}/docs/a.md`)", ['docs/a.md', 'run.sh']],
+    ["const root = join(import.meta.dirname, '../..')\nread(join(root, 'run.sh'))\nread(join(root, `blog/web/${name}`))", ['blog/web/Caddyfile', 'run.sh']],
     ["readFileSync('../run.sh')", ['run.sh']],
     ["read('../src/a.ts'); fileName('../../etc'); say('docs/a.md')", []]
   ];
