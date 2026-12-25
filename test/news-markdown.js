@@ -52,7 +52,7 @@ async function open(browser, width, path) {
   return page;
 }
 const drawn = (root) => ({
-  tags: ['h2', 'strong', 'em', 'code', 'br', 'ul li', 'ol li', 'blockquote'].filter((tag) => !root.querySelector(`.about-md ${tag}`)),
+  tags: ['h3', 'strong', 'em', 'code', 'br', 'ul li', 'ol li', 'blockquote'].filter((tag) => !root.querySelector(`.about-md ${tag}`)),
   links: [...root.querySelectorAll('.about-md a')].map((a) => a.getAttribute('href')),
   images: root.querySelectorAll('img').length,
   text: root.innerText
@@ -72,10 +72,9 @@ async function run(engine, type) {
     await page.click('#news-list a[href="https://docs.example/start"]');
     check(`${at}: a link out asks first`, (await page.locator('#leave-site').count()) === 1);
     await page.keyboard.press('Escape');
-    const words = await page.locator('#news-list li:nth-child(2) .about-md p').boundingBox();
-    await page.mouse.click(words.x + 20, words.y + words.height / 2);
+    await page.click('#news-list > li:nth-child(2) h2 a');
     await page.waitForSelector('#news-post');
-    check(`${at}: a press on a post opens it`, page.url().endsWith('/news/moar-news'), page.url());
+    check(`${at}: a press on a title opens its post`, page.url().endsWith('/news/moar-news'), page.url());
     await page.context().close();
     page = await open(browser, width, '/news/new-look');
     await page.waitForSelector('#news-post-body a');

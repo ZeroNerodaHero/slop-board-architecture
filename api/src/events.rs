@@ -302,6 +302,12 @@ enum Out {
         #[serde(skip_serializing_if = "Option::is_none")]
         by: Option<u64>,
     },
+    #[serde(rename = "asks_changed")]
+    AsksChanged {
+        to: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to_id: Option<Uuid>,
+    },
     #[serde(rename = "chat_read")]
     ChatRead { name: String, channel: String },
     Group {
@@ -1041,6 +1047,9 @@ impl Gateway {
             }
             "follows_changed" => {
                 self.tell(&[&name], Out::FollowsChanged { to: name.clone(), to_id: self.registry.account_of(&name), by: entry.get("by") }).await;
+            }
+            "asks_changed" => {
+                self.tell(&[&name], Out::AsksChanged { to: name.clone(), to_id: self.registry.account_of(&name) }).await;
             }
             "chat_read" => {
                 let Some(channel): Option<String> = entry.get("channel") else { return };
@@ -1801,7 +1810,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
-    async fn a_changed_follow_is_told_to_the_named_login_alone() {
+    async fn a_change_of_friends_or_requests_is_told_to_its_login_alone() {
         let (_db, g, _stop) = on_one_connection().await;
         let people = [("a", Some(1)), ("b", Some(2)), ("c", None)].map(|(who, id)| (format!("evf{}-{who}", std::process::id()), id.map(Uuid::from_u128)));
         let mut open = Vec::new();
@@ -1811,20 +1820,25 @@ mod tests {
         }
         let (tx, rx) = mpsc::channel(OUT_QUEUE);
         open.push((g.sit(tx, Arc::new(Notify::new()), None, None).await, rx));
-        for (name, page) in [(&people[0].0, Some("7")), (&people[2].0, None)] {
-            let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
-            for (k, v) in [("type", "follows_changed"), ("name", name.as_str())].into_iter().chain(page.map(|page| ("by", page))) {
-                entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+        for (fact, by) in [("follows_changed", Some("7")), ("asks_changed", None)] {
+            for (name, page) in [(&people[0].0, by), (&people[2].0, None)] {
+                let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+                for (k, v) in [("type", fact), ("name", name.as_str())].into_iter().chain(page.map(|page| ("by", page))) {
+                    entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+                }
+                g.deliver(entry).await;
             }
-            g.deliver(entry).await;
+            let heard: Vec<Vec<Value>> = open
+                .iter_mut()
+                .map(|(_, rx)| std::iter::from_fn(|| rx.try_recv().ok()).map(|frame| serde_json::from_str::<Value>(&frame).unwrap()).filter(|frame| frame["type"] == fact).collect())
+                .collect();
+            let mut ann = json!({ "type": fact, "to": people[0].0, "to_id": people[0].1 });
+            if by.is_some() {
+                ann["by"] = json!(7);
+            }
+            let cat = json!({ "type": fact, "to": people[2].0 });
+            assert_eq!(heard, [vec![ann.clone()], vec![ann], vec![], vec![cat], vec![]]);
         }
-        let heard: Vec<Vec<Value>> = open
-            .iter_mut()
-            .map(|(_, rx)| std::iter::from_fn(|| rx.try_recv().ok()).map(|frame| serde_json::from_str::<Value>(&frame).unwrap()).filter(|frame| frame["type"] == "follows_changed").collect())
-            .collect();
-        let ann = json!({ "type": "follows_changed", "to": people[0].0, "to_id": people[0].1, "by": 7 });
-        let cat = json!({ "type": "follows_changed", "to": people[2].0 });
-        assert_eq!(heard, [vec![ann.clone()], vec![ann], vec![], vec![cat], vec![]]);
     }
 
     #[tokio::test]

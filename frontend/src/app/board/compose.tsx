@@ -53,12 +53,12 @@ import { BOARD_ACCEPT, boardKind, type BoardKind, DOC_ACCEPT, fileSize, PICTURE_
 import { Ago } from '@/app/board/clock'
 import { type BoxWords, dropDraft, dropSent, type DraftMedia, findDraft, landInBox, readDrafts, replyDraftId, resumeLater, resumeShown, resumeWaiting, type SavedDraft, saveDraft, sendStarts, type SentDraft, type SentFile, setDraftKey, setDraftMediaId, setDraftMediaSent, subscribeDrafts, subscribeSent, thumbOf, typedOn, typeInBox, unlessSent, unsentFiles, updateDraft, withoutLanded, wordsLeft } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
-import { leadFirst, movedIn, orderBody, removedFrom, starred } from '@/app/board/attach-order'
+import { leadFirst, movedIn, orderBody, removedFrom, withPrimary } from '@/app/board/attach-order'
 import { dropClip, holdFiles, keepClip, keptClip, keptFile, releaseFiles } from '@/app/board/kept-files'
 import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
-import { StarButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
+import { PrimaryButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
 import { ThreadPreview } from '@/app/board/thread-preview'
 import { finishUpload, forgetUploads, hasUpload, startUpload, wentUnanswered } from '@/app/board/upload-once'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
@@ -842,7 +842,7 @@ function useDraft({
     settle()
   }
 
-  const starFile = (key: string) => setFiles((prev) => starred(prev, key))
+  const makePrimary = (key: string) => setFiles((prev) => withPrimary(prev, key))
 
   const moveFile = (key: string, to: number) => setFiles((prev) => movedIn(prev, key, to))
 
@@ -871,7 +871,7 @@ function useDraft({
     addFiles,
     paste,
     removeFile,
-    starFile,
+    makePrimary,
     moveFile,
     clearFiles,
     blank: blankNow,
@@ -917,7 +917,7 @@ function BoardComposer({
   onSend: OnSend
 }) {
   const textRef = useRef<ComposerElement | null>(null)
-  const { account, me, shown, stored, typed, setText, composition, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, starFile, moveFile, over } =
+  const { account, me, shown, stored, typed, setText, composition, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, makePrimary, moveFile, over } =
     useDraft({ mode, board, box: textRef, seed, take, place, replyTo: reply?.id, onStart, onSend })
   const trayOpen = files.length > 0
   const strip = useStrip(files, moveFile)
@@ -959,8 +959,8 @@ function BoardComposer({
         const item = files.find((one) => one.key === key)
         if (!item) return []
         return (
-          <div key={item.key} {...strip.item(item.key)} data-attach-tile="" data-media={item.kind} data-primary={strip.primary === item.key || undefined} className={CARD}>
-            <div className="relative min-h-0 flex-1 bg-backgroundTertiary">
+          <div key={item.key} {...strip.item(item.key)} data-attach-tile="" data-media={item.kind} data-primary={strip.primary === item.key || undefined} className={cn(CARD, strip.primary === item.key && 'border-primaryBlue')}>
+            <div className="relative min-h-0 flex-1 rounded-t-[inherit] bg-backgroundTertiary">
               {item.kind === 'image' && item.url ? (
                 <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
               ) : item.kind === 'video' && isFile(item.file) ? (
@@ -971,7 +971,7 @@ function BoardComposer({
                 </span>
               )}
               {item.gone && <GoneMark />}
-              {item.kind === 'image' && <StarButton id={`${id}-star-${item.key}`} primary={strip.primary === item.key} onStar={() => starFile(item.key)} />}
+              {item.kind === 'image' && <PrimaryButton id={`${id}-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} onPrimary={() => makePrimary(item.key)} />}
               {strip.movable(item.key) && <DragHandle id={`${id}-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
               <Tooltip content="remove">
                 <button
@@ -1137,7 +1137,7 @@ const MEDIA_CHIP =
 const PICK_BUTTON = 'h-9 gap-1.5 px-3 py-0 text-[13px] font-normal max-md:h-11 max-md:px-2.5 aria-disabled:cursor-not-allowed aria-disabled:opacity-40'
 const VOICE_BARS = 24
 
-function TileRemove({ onRemove }: { onRemove: () => void }) {
+function TileRemove({ onRemove, className }: { onRemove: () => void; className?: string }) {
   return (
     <Tooltip content="remove">
       <button
@@ -1145,7 +1145,10 @@ function TileRemove({ onRemove }: { onRemove: () => void }) {
         data-icon14=""
         aria-label="remove"
         onClick={onRemove}
-        className="absolute right-[3px] top-[3px] flex h-[18px] w-[18px] items-center justify-center rounded-control border border-secondaryStroke bg-background/90 text-textPrimary after:absolute after:-inset-[5px] hover:border-decrease hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:-inset-[13px]"
+        className={cn(
+          'absolute right-[3px] top-[3px] flex h-[18px] w-[18px] items-center justify-center rounded-control border border-secondaryStroke bg-background/90 text-textPrimary after:absolute after:-inset-[5px] hover:border-decrease hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:-inset-[13px]',
+          className
+        )}
       >
         <RiCloseLine aria-hidden size={11} />
       </button>
@@ -1482,7 +1485,7 @@ export function NewThreadDialog({
                 shakeAt={shakeAt}
                 onAdd={draft.addFiles}
                 onRemove={draft.removeFile}
-                onStar={draft.starFile}
+                onPrimary={draft.makePrimary}
                 onMove={draft.moveFile}
                 onClear={draft.clearFiles}
                 onRefuse={draft.fail}
@@ -1709,7 +1712,7 @@ function ThreadMedia({
   shakeAt,
   onAdd,
   onRemove,
-  onStar,
+  onPrimary,
   onMove,
   onClear,
   onRefuse,
@@ -1722,7 +1725,7 @@ function ThreadMedia({
   shakeAt: number
   onAdd: TakeFiles
   onRemove: (key: string) => void
-  onStar: (key: string) => void
+  onPrimary: (key: string) => void
   onMove: (key: string, to: number) => void
   onClear: () => void
   onRefuse: (words: string) => void
@@ -1849,9 +1852,9 @@ function ThreadMedia({
               if (!item) return []
               const tools = (
                 <>
-                  {item.kind === 'image' && <StarButton id={`thread-star-${item.key}`} primary={strip.primary === item.key} onStar={() => onStar(item.key)} />}
-                  {strip.movable(item.key) && <DragHandle id={`thread-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
-                  <TileRemove onRemove={() => onRemove(item.key)} />
+                  {item.kind === 'image' && <PrimaryButton id={`thread-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} onPrimary={() => onPrimary(item.key)} />}
+                  {strip.movable(item.key) && <DragHandle id={`thread-drag-${item.key}`} {...strip.handle(item.key)} className={cn(TILE_HANDLE, item.kind === 'image' && 'max-md:after:-inset-[4px]')} />}
+                  <TileRemove onRemove={() => onRemove(item.key)} className={item.kind === 'image' ? 'max-md:after:-inset-[5px]' : undefined} />
                 </>
               )
               return item.kind === 'image' || item.kind === 'video' ? (

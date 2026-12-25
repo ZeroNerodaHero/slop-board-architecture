@@ -103,6 +103,25 @@ const paste = ({ page }, id, text) =>
     document.querySelector(what).dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
   }, [box(id), text]);
 
+const reads = ({ page }, id, how, text) =>
+  page.evaluate(([what, type, words]) => {
+    const el = document.querySelector(what);
+    const real = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+    let count = 0;
+    Object.defineProperty(el, 'innerHTML', { configurable: true, set: real.set, get() {
+      count += 1;
+      return real.get.call(this);
+    } });
+    const data = new DataTransfer();
+    data.setData('text/plain', words);
+    const init = { bubbles: true, cancelable: true };
+    el.dispatchEvent(type === 'paste' ? new ClipboardEvent('paste', { ...init, clipboardData: data }) : new InputEvent('beforeinput', { ...init, inputType: 'insertFromDrop', data: words }));
+    delete el.innerHTML;
+    return count;
+  }, [box(id), how, text]);
+
+const once = (count) => expect(count > 0 && count <= 2, `the text was read ${count} times`);
+
 const shown = ({ page }, id) =>
   page.evaluate((what) => {
     const el = document.querySelector(what);
@@ -208,6 +227,35 @@ const tests = {
     await paste(at, FIRST, Array.from({ length: 120 }, (_, i) => `${i} `.padEnd(82, 'word ').slice(0, 81) + 'x').join('\n'));
     await kept(at, FIRST);
     near(md(at, FIRST).length);
+  }],
+  'a paste of many lines reads the text once': ['one two', async (at) => {
+    await edit(at, FIRST, 3);
+    once(await reads(at, FIRST, 'paste', Array.from({ length: 300 }, (_, i) => `ore ${i}`).join('\n')));
+    await at.page.keyboard.type('!');
+    await kept(at, FIRST);
+    expect(md(at, FIRST) === `one${Array.from({ length: 300 }, (_, i) => `ore ${i}`).join('\n\n')}! two`, `saved ${md(at, FIRST).slice(-30)}`);
+  }],
+  'a long paste into a heading with marks is cut, not dropped': ['## head with *it* end', async (at) => {
+    await edit(at, FIRST);
+    await paste(at, FIRST, `xxx\n${words(MAX)}`);
+    await kept(at, FIRST);
+    near(md(at, FIRST).length);
+  }],
+  'a drop of many lines over the limit reads the text once': [words(MAX - 1500), async (at) => {
+    await edit(at, FIRST);
+    once(await reads(at, FIRST, 'drop', Array.from({ length: 300 }, (_, i) => `ore ${i}`).join('\n')));
+    await kept(at, FIRST);
+    near(md(at, FIRST).length);
+  }],
+  'a paste of many lines goes and comes back in one press': ['one two', async (at) => {
+    const long = `one${Array.from({ length: 100 }, (_, i) => `ore ${i}`).join('\n\n')} two`;
+    await edit(at, FIRST, 3);
+    await paste(at, FIRST, Array.from({ length: 100 }, (_, i) => `ore ${i}`).join('\n'));
+    await until(() => md(at, FIRST) === long, 'the paste was saved');
+    await at.page.keyboard.press(`${mod}+z`);
+    await until(() => md(at, FIRST) === 'one two', 'the undo was saved');
+    await at.page.keyboard.press(`${mod}+Shift+z`);
+    await until(() => md(at, FIRST) === long, 'the redo was saved');
   }],
   'windows line ends count the same': ['twelve chars', async (at) => {
     await edit(at, FIRST);

@@ -190,8 +190,8 @@ the edge cache, and keeps the row and the stored file. A removed upload answers 
 `taken down`. Asking again is a 204 that changes nothing.
 
 The news editor has the markdown box on the left and a live preview on the right, under the box on a
-phone. The preview is the `/news` page's own component (`NewsCard` in `news-text.tsx`) in the site's
-default dark colors. `admin/web/src/site/` holds exact copies of the files it needs from
+phone. The preview is `NewsCard` in `news-text.tsx`: the row `/news` shows on a phone, its body drawn by the
+same `NewsBody`, in the site's default dark colors. `admin/web/src/site/` holds exact copies of the files it needs from
 `frontend/src/`, imported as `@/...` like there; only `ExternalLink.tsx`, `SiteLink.tsx` and `cn.ts`
 are admin's own. After a change to one of the copied files run
 `node frontend/scripts/news-to-admin.mjs`; `frontend/tests/news-markdown.test.ts` fails until then.

@@ -36,6 +36,7 @@ let accepted = false
 let removed = false
 let added = false
 let failing: (() => Response) | null = null
+let asksFailing: (() => Response) | null = null
 let lost: (() => Response) | null = null
 let reaches = true
 let requests: string[] = []
@@ -49,7 +50,7 @@ stage.answer = (path) => {
   if (path === '/api/me') return says(200, { name: who, account: true, ...(known && { id: known }) })
   if (path === FOLLOWING) return failing ?? says(200, lists())
   if (path === '/api/notifications') return says(200, { settings: {}, items: requests.map((id, i) => ({ id: 900 + i, kind: 'friend_ask', name: 'eve', actor: 'id-eve', verified: true, avatar: null, at: START, read: false, text: id, session: null, channel: null })) })
-  if (path === ASKS) return says(200, { requests: [...requests, ...sent].map((id) => ({ id, board: 'tech', slug: 'a', postId: 1, status: 'pending', incoming: !sent.includes(id) })) })
+  if (path === ASKS) return asksFailing ?? says(200, { requests: [...requests, ...sent].map((id) => ({ id, board: 'tech', slug: 'a', postId: 1, status: 'pending', incoming: !sent.includes(id) })) })
   if (path.endsWith('/unfollow')) {
     if (reaches) removed = true
     return lost ?? new Response(null, { status: 204 })
@@ -108,6 +109,7 @@ startEvents()
 link(true)
 
 beforeEach(async () => {
+  asksFailing = null
   accepted = false
   removed = false
   added = false
@@ -569,3 +571,147 @@ test('a lost press that never went through costs later presses no read once its 
   await pass(10_000)
   assert.equal(count(FOLLOWING), 0)
 })
+
+const asked = (to = 'ann', to_id?: string) => event({ kind: 'frame', frame: { type: 'asks_changed', to, ...(to_id && { to_id }) } })
+const relink = () => {
+  link(false)
+  link(true)
+}
+const receive = async (...ids: string[]) => {
+  requests = ids
+  void loadNotifications()
+  asksChanged()
+  await pass(1_000)
+  assert.equal(manage, ids.length)
+  stage.asks.length = 0
+}
+
+test('a request that went while the link was down leaves the number when it comes back', async () => {
+  await receive('r1')
+  link(false)
+  requests = []
+  await pass(5_000)
+  assert.equal(manage, 1)
+  link(true)
+  await pass(3_000)
+  assert.equal(manage, 0)
+  assert.equal(count(ASKS), 1)
+})
+
+test('a link that flaps reads the requests once', async () => {
+  await receive('r1', 'r2')
+  requests = ['r2']
+  for (let i = 0; i < 20; i++) relink()
+  await pass(5_000)
+  assert.equal(manage, 1)
+  assert.equal(count(ASKS), 1)
+})
+
+test('a link that comes back asks for no requests when none was received', async () => {
+  await sendOne()
+  relink()
+  await pass(10_000)
+  assert.equal(count(ASKS), 0)
+  await receive()
+  relink()
+  await pass(10_000)
+  assert.equal(count(ASKS), 0)
+})
+
+test('a request read cut off with the link is made again', async () => {
+  await receive('r1')
+  stage.holds = /^\/api\/anon-requests$/
+  const held = hold()
+  asksChanged()
+  await pass(100)
+  requests = []
+  relink()
+  await pass(1_000)
+  await release(held)
+  await pass(3_000)
+  assert.equal(manage, 0)
+})
+
+test('a request whose bell row was dismissed leaves the number when it ends', async () => {
+  await receive('r1')
+  requests = []
+  asked()
+  await pass(3_000)
+  assert.equal(manage, 0)
+  assert.deepEqual([count(ASKS), count(FOLLOWING)], [1, 0])
+})
+
+test('the end of requests and their bell rows make one ask', async () => {
+  await receive('r1', 'r2')
+  requests = []
+  for (const gone of [900, 901]) {
+    taken(gone)
+    asked()
+  }
+  await pass(5_000)
+  assert.equal(manage, 0)
+  assert.equal(count(ASKS), 1)
+})
+
+test('the end of a request sent to another account asks for nothing', async () => {
+  known = 'id-ann'
+  await reloadMe()
+  await receive('r1')
+  asked('cat')
+  asked('ann', 'id-cat')
+  await pass(5_000)
+  assert.equal(count(ASKS), 0)
+  asked('anna', 'id-ann')
+  await pass(5_000)
+  assert.equal(count(ASKS), 1)
+})
+
+for (const [what, tell] of [['the link is back', relink], ['a request ends', () => asked()]] as const) {
+  test(`a read after ${what} that fails once is made again`, async () => {
+    await receive('r1')
+    requests = []
+    asksFailing = () => {
+      asksFailing = null
+      return down()
+    }
+    tell()
+    await pass(5_000)
+    assert.equal(manage, 0)
+    assert.equal(count(ASKS), 2)
+  })
+
+  test(`a read after ${what} that keeps failing keeps the number until the link comes back`, async () => {
+    await receive('r1')
+    requests = []
+    asksFailing = down
+    tell()
+    await pass(10_000)
+    assert.equal(manage, 1)
+    asksFailing = null
+    relink()
+    await pass(3_000)
+    assert.equal(manage, 0)
+  })
+
+  for (const to of ['cat', null, 'ann'] as const)
+    for (const late of ['waits', 'lands', 'fails'] as const)
+      test(`a read when ${what} that ${late} after ${to ? `signing in as ${to}` : 'signing out'} shows nothing of ann's`, async () => {
+        await receive('r1', 'r2')
+        stage.holds = /^\/api\/anon-requests$/
+        if (late === 'fails') asksFailing = down
+        const held = hold()
+        tell()
+        await pass(late === 'waits' ? 100 : 1_000)
+        assert.equal(count(ASKS), late === 'waits' ? 0 : 1)
+        asksFailing = null
+        requests = to === 'ann' ? ['r2'] : to ? ['c1', 'c2', 'c3'] : []
+        const mine = requests.length
+        await become(null)
+        assert.ok(!manage)
+        if (to) await become(to)
+        assert.notEqual(manage, 2)
+        await release(held)
+        await pass(20_000)
+        assert.equal(manage ?? 0, mine)
+      })
+}

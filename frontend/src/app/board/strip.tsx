@@ -1,14 +1,9 @@
-import { RiStarFill, RiStarLine } from '@remixicon/react';
-
 import { primaryOf, type StripItem } from '@/app/board/attach-order';
 import { useReorder } from '@/shared-components/Reorderable';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 export const STRIP_HOLD_MS = 300;
-
-const CORNER =
-  'absolute flex h-[18px] w-[18px] items-center justify-center rounded-control border bg-background/90 after:absolute after:-inset-[5px] focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:-inset-[8px]';
 
 export function stripName(items: readonly (StripItem & { file: { name: string } })[], key: string): string {
   const item = items.find((one) => one.key === key);
@@ -20,28 +15,22 @@ export function stripName(items: readonly (StripItem & { file: { name: string } 
 export function useStrip(items: readonly (StripItem & { file: { name: string } })[], onMove: (key: string, to: number) => void) {
   const reorder = useReorder({ keys: items.map((item) => item.key), name: (key) => stripName(items, key), onMove, axis: 'x', hold: STRIP_HOLD_MS });
   const primary = primaryOf(items);
-  return { ...reorder, primary, movable: (key: string) => items.length > 1 && key !== primary };
+  return { ...reorder, primary, name: (key: string) => stripName(items, key), movable: (key: string) => items.length > 1 && key !== primary };
 }
 
-export function StarButton({ id, primary, onStar }: { id: string; primary: boolean; onStar: () => void }) {
-  const words = primary ? 'primary image' : 'make primary';
+export function PrimaryButton({ id, name, primary, onPrimary }: { id: string; name: string; primary: boolean; onPrimary: () => void }) {
   return (
-    <Tooltip content={words}>
+    <Tooltip content={primary ? 'primary image' : 'make primary'}>
       <button
         id={id}
         type="button"
-        data-star=""
-        aria-label={words}
-        aria-pressed={primary}
-        onClick={primary ? undefined : onStar}
+        aria-label={primary ? `${name}, primary` : `${name}, make primary`}
+        onClick={primary ? undefined : onPrimary}
         className={cn(
-          CORNER,
-          'left-[3px] top-[3px]',
-          primary ? 'border-primaryBlue text-primaryBlue' : 'border-secondaryStroke text-textPrimary hover:border-primaryBlue hover:text-primaryBlue'
+          'absolute inset-0 rounded-[inherit] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
+          primary && 'cursor-default'
         )}
-      >
-        {primary ? <RiStarFill aria-hidden size={11} /> : <RiStarLine aria-hidden size={11} />}
-      </button>
+      />
     </Tooltip>
   );
 }

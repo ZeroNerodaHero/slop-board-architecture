@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { ASKS_KEY, type GetAsksResponse, outgoingAsks } from '@/contracts/ask';
+import { ASKS_KEY, type AskRequest, type GetAsksResponse, incomingAsks, outgoingAsks } from '@/contracts/ask';
 import { queryClient } from '@/infra/query-client';
 import { store } from '@/infra/store';
 
@@ -32,10 +32,18 @@ export function asksChangedSoon() {
   }, SOON_MS);
 }
 
-export function sentAsksChangedSoon() {
+function changedSoonIfShown(some: (asks: GetAsksResponse | undefined) => AskRequest[]) {
   const shown = queryClient.getQueryCache().findAll({ queryKey: ASKS_KEY, type: 'active' });
-  if (shown.some(({ state }) => state.fetchStatus !== 'idle' || outgoingAsks(state.data as GetAsksResponse | undefined).length > 0)) asksChangedSoon();
+  if (shown.some(({ state }) => state.fetchStatus !== 'idle' || some(state.data as GetAsksResponse | undefined).length > 0)) asksChangedSoon();
   else asksStale();
+}
+
+export function sentAsksChangedSoon() {
+  changedSoonIfShown(outgoingAsks);
+}
+
+export function receivedAsksChangedSoon() {
+  changedSoonIfShown(incomingAsks);
 }
 
 export function asksStale() {

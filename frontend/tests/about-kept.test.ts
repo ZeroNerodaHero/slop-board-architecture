@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { join } from 'node:path';
-import { beforeEach, mock, test } from 'node:test';
+import { beforeEach, mock, test, type TestContext } from 'node:test';
 
 import type { AboutBlock, AboutPage } from '../src/infra/about-blocks.ts';
 
@@ -207,7 +207,32 @@ const puts = () => calls.filter((c) => c.method === 'PUT' && !c.refused);
 const keptIds = () => [...disk].filter(([k]) => k.startsWith('about-kept:') || k.startsWith('about-edit:')).map(([k, v]) => [k, idsOf(JSON.parse(v) as Doc)] as const);
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-beforeEach(() => {
+const stillClock = (t: TestContext) => {
+  let tick = performance.now();
+  const day = Date.now() - tick;
+  t.mock.method(performance, 'now', () => tick);
+  t.mock.method(Date, 'now', () => Math.round(day + tick));
+  return (ms: number) => {
+    tick += ms;
+  };
+};
+
+const started = new Set<ReturnType<typeof setTimeout>>();
+const startTimer = globalThis.setTimeout;
+globalThis.setTimeout = ((...asked: Parameters<typeof startTimer>) => {
+  const timer = startTimer(...asked);
+  started.add(timer);
+  return timer;
+}) as typeof setTimeout;
+const stopTimers = () => {
+  started.forEach((timer) => clearTimeout(timer));
+  started.clear();
+};
+
+beforeEach(async () => {
+  stopTimers();
+  await settle();
+  stopTimers();
   disk.clear();
   full = false;
   blocked = false;
@@ -228,6 +253,18 @@ beforeEach(() => {
   clocked = true;
   serverNow = realNow;
   cleaned = (blocks) => blocks;
+});
+
+test('a test may end while its edit still waits', async () => {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'left');
+  assert.equal(e.desk.sending, true);
+});
+
+test('an edit the test before left waiting sends nothing into this one', async () => {
+  await wait(5);
+  await settle();
+  assert.deepEqual([calls, draft, keptIds()], [[], null, []]);
 });
 
 test('an edit is on the device at once and leaves it when the server has it', async () => {
@@ -1360,7 +1397,13 @@ test('a login that ended by itself keeps the edit for the same account only', as
 type Tab = Awaited<ReturnType<typeof openTab>>;
 
 async function logOut(tab: Tab) {
+  const stopReal = globalThis.clearTimeout;
   mock.timers.enable({ apis: ['setTimeout'] });
+  const stopMocked = globalThis.clearTimeout;
+  globalThis.clearTimeout = ((timer) => {
+    stopReal(timer);
+    stopMocked(timer);
+  }) as typeof clearTimeout;
   try {
     const done = tab.auth.logout();
     await settle();
@@ -1435,6 +1478,15 @@ test('an edit a pressed log out dropped is not sent after the next login', async
   const { tab } = await leftBehind(loginEnds['was ended by a pressed log out']!);
   await tab.hide();
   assert.equal(puts().length, 0);
+  assert.equal(draft, null);
+});
+
+test('an edit a pressed log out dropped is not sent once its wait is over', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await leftBehind(loginEnds['was ended by a pressed log out']!);
+  t.mock.timers.tick(700);
+  await settle();
+  assert.deepEqual(puts().map((c) => c.blocks), []);
   assert.equal(draft, null);
 });
 
@@ -4781,13 +4833,15 @@ test('a pressed text that lost to a later draft does not keep another tab from k
   }
 });
 
-test('a press while the save before it runs is kept when that one is refused after leaving', async () => {
+test('a press while the save before it runs is kept when that one is refused after leaving', async (t) => {
+  const pass = stillClock(t);
   const e = await (await openTab()).edit();
   held = [];
   await typed(e, 'a', 'mine');
+  pass(10);
   draft = doc('a', 'theirs');
   version();
-  await wait(5);
+  pass(10);
   void e.desk.flush();
   await settle();
   e.close();
