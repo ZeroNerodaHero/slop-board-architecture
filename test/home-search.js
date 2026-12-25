@@ -419,6 +419,15 @@ const TESTS = {
     await start(page, 'apple');
     const { rows } = await until(page, (now) => now.kinds === 'threads2', 'the hidden word');
     expect(rows.join(' ') === `/board/tech/t2 /board/tech/t4`, `the rows are ${rows}`);
+  },
+  'a hidden word in the first text keeps the replies of a thread out too': async (open) => {
+    const texts = { t1: 'a **rotten** core', t2: null, t3: 'a good core' };
+    const replies = [1, 2, 3].map((i) => ({ ...thread(i), id: 30 + i, line: 'an apple', excerpt: texts[`t${i}`] }));
+    const page = await open('ann', { found: () => ({ ...none, replies: kind(replies) }) });
+    await visit(page);
+    await start(page, 'apple');
+    const { rows } = await until(page, (now) => now.kinds === 'replies2', 'the hidden word');
+    expect(rows.every((row) => !row.includes('/t1')), `the rows are ${rows}`);
   }
 };
 

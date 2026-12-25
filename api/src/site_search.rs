@@ -153,12 +153,12 @@ struct ThreadHit {
     excerpt: Option<String>,
 }
 
-const THREAD_COLS: &str = "b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, t.created_at AS at, p.body, CASE WHEN t.archived_at IS NULL THEN t.op_excerpt END AS excerpt";
+const PLACE_COLS: &str = "b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, CASE WHEN t.archived_at IS NULL THEN t.op_excerpt END AS excerpt";
 
 async fn threads(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Error> {
     let titled = asked.held_in("t.subject", 3);
     let sql = format!(
-        "SELECT {THREAD_COLS}
+        "SELECT {PLACE_COLS}, t.created_at AS at, p.body
          FROM board_threads t JOIN boards b ON b.id = t.board_id JOIN board_posts p ON p.thread_id = t.id AND p.is_op
          WHERE b.archived_at IS NULL AND {titled}
          ORDER BY (t.subject ILIKE $1) DESC, t.created_at DESC, t.id DESC
@@ -168,7 +168,7 @@ async fn threads(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Er
     let left = EACH + 1 - rows.len() as i64;
     if left > 0 {
         let sql = format!(
-            "SELECT {THREAD_COLS}
+            "SELECT {PLACE_COLS}, t.created_at AS at, p.body
              FROM board_posts p JOIN board_threads t ON t.id = p.thread_id JOIN boards b ON b.id = t.board_id
              WHERE p.is_op AND b.archived_at IS NULL AND {} AND NOT {titled} AND $1::text IS NOT NULL
              ORDER BY p.public_id DESC
@@ -193,6 +193,7 @@ struct ReplyHit {
     slug: String,
     subject: String,
     archived: bool,
+    excerpt: Option<String>,
     id: i64,
     at: DateTime<Utc>,
     body: String,
@@ -200,7 +201,7 @@ struct ReplyHit {
 
 async fn replies(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Error> {
     let sql = format!(
-        "SELECT b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, p.public_id AS id, p.created_at AS at, p.body
+        "SELECT {PLACE_COLS}, p.public_id AS id, p.created_at AS at, p.body
          FROM board_posts p JOIN board_threads t ON t.id = p.thread_id JOIN boards b ON b.id = t.board_id
          WHERE NOT p.is_op AND b.archived_at IS NULL AND {} AND $1::text IS NOT NULL
          ORDER BY p.public_id DESC
@@ -211,7 +212,7 @@ async fn replies(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Er
     Ok(page(rows, |row| {
         json!({
             "board": row.board, "hue": row.hue, "slug": row.slug, "subject": row.subject, "archived": row.archived,
-            "id": row.id, "at": row.at.timestamp_millis(), "line": asked.line(&row.body),
+            "id": row.id, "at": row.at.timestamp_millis(), "line": asked.line(&row.body), "excerpt": row.excerpt,
         })
     }))
 }
@@ -517,14 +518,15 @@ mod tests {
         let mark = at.mark.clone();
         let far = format!("rotten {}{mark}", "some words ".repeat(40));
         at.thread(at.shelf, "found by its text", &far, false).await;
-        at.thread(at.shelf, &format!("{mark} in the archive"), "rotten too", true).await;
+        let (old, _) = at.thread(at.shelf, &format!("{mark} in the archive"), "rotten too", true).await;
         let (open, _) = at.thread(at.shelf, &format!("{mark} in the title"), "a rotten text", false).await;
+        at.post(old, &format!("an old reply with {mark}"), None).await;
         at.post(open, &format!("a reply with {mark}"), None).await;
         let found = at.find(&mark, None).await;
         at.clear().await;
+        assert_eq!(all(&found, "replies", "excerpt"), ["a rotten text", "null"], "a reply comes with the words of its thread");
         assert_eq!(all(&found, "threads", "excerpt"), ["a rotten text".to_owned(), "null".to_owned(), far.chars().take(140).collect()], "the board list checks the first words, the archive only the title");
         assert!(!all(&found, "threads", "line")[2].contains("rotten"), "the line alone does not tell");
-        assert!(found["replies"]["items"][0].get("excerpt").is_none());
     }
 
     #[tokio::test]
