@@ -3871,13 +3871,10 @@
       "link": "https://nodentity.xyz/",
       "date": "2026-12-25",
       "how": [
-        "Results come while you type, from two letters on.",
-        "Each kind shows up to 5, and a + after the number means there are more.",
-        "Archived threads count too and say archive.",
-        "A reply opens its thread at that reply.",
-        "Private and nsfw groups only show for their members.",
-        "It never looks in private messages or group chats.",
-        "Threads and replies with one of your hidden words stay hidden."
+        "Results come while you type, up to 5 of each kind, and a + after the number means there are more.",
+        "Archived threads count too, and a reply opens its thread at that reply.",
+        "Private and nsfw groups only show for their members, and your hidden words stay hidden.",
+        "It never looks in private messages or group chats."
       ],
       "also": [
         "global search",

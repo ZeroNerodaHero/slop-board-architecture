@@ -27,7 +27,7 @@ function Marked({ text, words, className }: { text: string; words: string; class
     <span className={cn(className, bound.className)}>
       {foundPieces(bound.text, words).map((piece, i) =>
         piece.found ? (
-          <mark key={i} className="rounded-control bg-primaryBlue/25 text-textPrimary">
+          <mark key={i} className="rounded-control bg-primaryBlue/25 text-inherit">
             {piece.text}
           </mark>
         ) : (
