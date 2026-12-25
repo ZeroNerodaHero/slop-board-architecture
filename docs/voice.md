@@ -41,7 +41,7 @@ two steps, so the voice server never sees a cookie.
 
 1. the page asks `POST /api/groups/{group}/voice/{channel}/join` with its login. the api checks, in order:
    - not logged in: 401 `not logged in`
-   - not a member of the server: 403 `join the server first`
+   - not a member of the server: 403 `join the group first`
    - no such channel, or one this login may not see: 404 `no such channel`
    - a text channel: 400 `not a voice channel`
    - already in voice in another channel (`voiceof:<uid>`): 409 `already in voice`. in this same channel is fine. so is another channel when the voice server says it holds no seat of theirs in that server but this tab's (`count`, [the internal routes](#the-internal-routes)): `voiceof` that no `left` cleared (the voice server crashed or restarted, which says no `left`, and the sweep would take a minute), or this tab moving while its old socket's `left` is still on its way. a second tab that really is in a call there counts, and stays `already in voice`; so does a voice server that does not answer, or does not know `count` (an older one). a dm call's start and accept ask the same rule for `<room>/call` before they ring or answer, when the page sent its tab ([dms.md](dms.md#calls)).

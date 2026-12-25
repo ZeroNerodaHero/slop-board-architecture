@@ -1610,7 +1610,7 @@ fn say_refusal(r: crate::chat::Refused) -> Fail {
     let (words, wait) = r.parts();
     match wait {
         Some(wait) => Fail::Api(ApiError::new(StatusCode::TOO_MANY_REQUESTS, words).retry_after(wait.div_ceil(1000) as i64)),
-        None if words == "join the server first" => err(StatusCode::FORBIDDEN, words),
+        None if words == "join the group first" => err(StatusCode::FORBIDDEN, words),
         None => err(StatusCode::SERVICE_UNAVAILABLE, words),
     }
 }
@@ -1761,7 +1761,7 @@ async fn react_sealed(State(s): State<AppState>, Path((group, channel, id)): Pat
     crate::auth::same_writer(&s.db, &me, body.wrote_as.as_deref()).await?;
     let at = sealed_channel(&s, &me, &group, &channel).await?;
     if !standing(&s.db, me.id, &at.server).await?.member {
-        return Err(err(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(err(StatusCode::FORBIDDEN, "join the group first"));
     }
     let timed_out: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM timeouts WHERE group_name = $1 AND user_id = $2 AND until > now())").bind(&at.server).bind(me.id).fetch_one(&s.db).await?;
     if timed_out {

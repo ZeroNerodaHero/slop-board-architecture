@@ -73,7 +73,7 @@ class Socket {
     }
     if (frame.type !== 'say') return
     if (!this.follows) return this.hear({ type: 'nack', rid: frame.rid, error: 'subscribe to the topic first' })
-    if (!this.account || !members.has(this.account)) return this.hear({ type: 'nack', rid: frame.rid, error: 'join the server first' })
+    if (!this.account || !members.has(this.account)) return this.hear({ type: 'nack', rid: frame.rid, error: 'join the group first' })
     const line = lineOf(lines.length + 1, String(frame.text), this.account)
     lines.push(line)
     this.hear({ type: 'ack', rid: frame.rid, id: line.id })
@@ -295,6 +295,29 @@ for (const what of ['left', 'banned'] as const)
     await until(() => shows() === 'line 1, line 2, meanwhile', 'the lines did not come back')
     assert.equal(await hears('fresh'), true)
   })
+
+test('the page says to join at the press, until you are in the group', async () => {
+  await open('cat')
+  const press = async () => {
+    chat().setDraft('hello')
+    await chat().send()
+    await settle()
+    const notice = store.get(chat().noticeAtom)
+    return notice?.kind === 'error' ? notice.words : null
+  }
+  assert.equal(await press(), 'join the group first')
+  assert.deepEqual([texts(), store.get(chat().draftAtom)], [['line 1', 'line 2'], 'hello'])
+  members.add('cat')
+  tellJoined('cat')
+  chat().clearNotice()
+  assert.equal(await press(), null)
+  assert.deepEqual([texts(), store.get(chat().draftAtom)], [['line 1', 'line 2', 'hello'], ''])
+  members.delete('cat')
+  fact({ what: 'left', who: 'cat', members: members.size })
+  assert.equal(await press(), 'join the group first')
+  await settle(80)
+  assert.deepEqual(texts(), ['line 1', 'line 2', 'hello'])
+})
 
 test('a member who left a public group reads on', async () => {
   members.add('cat')

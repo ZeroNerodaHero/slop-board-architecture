@@ -1446,7 +1446,7 @@ async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin:
     .await;
     let (owner, manages, timed_out, role_secs, channel_secs, shielded, bypass, automod, uid) = match standing {
         Ok(Some(standing)) => standing,
-        Ok(None) => return Err("join the server first".into()),
+        Ok(None) => return Err("join the group first".into()),
         Err(e) => {
             log::warn!("{server}/{channel}: membership: {e}");
             return Err("chat is busy, try again".into());
@@ -1803,7 +1803,7 @@ pub(crate) async fn react(s: &ChatState, room: &str, server: &str, w: &Who, id: 
         Ok(Some((false, Some(uid)))) => uid,
         Ok(Some((false, None))) => return Err("chat is busy, try again"),
         Ok(Some((true, _))) => return Err(TIMED_OUT),
-        Ok(None) => return Err("join the server first"),
+        Ok(None) => return Err("join the group first"),
         Err(e) => {
             log::warn!("{room}: membership: {e}");
             return Err("chat is busy, try again");

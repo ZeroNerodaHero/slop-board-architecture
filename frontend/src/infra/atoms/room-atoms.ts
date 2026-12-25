@@ -424,6 +424,7 @@ async function loadRoom(carried: GroupChange[] = [], retry = false): Promise<voi
     if (again) awaitLines(room);
     if (before?.name !== server) startClean(room);
     findServerChat(server)?.mayRead(reads(room));
+    findServerChat(server)?.maySay(room.mine);
     store.set(roomAtom, room);
     store.set(roomErrorAtom, '');
     if (before?.name === server && nameReused(before, room)) store.set(roomGoneAtom, false);
@@ -639,6 +640,7 @@ function applyNow(change: GroupChange): void {
   if (next !== room) store.set(roomAtom, next);
   const chat = findServerChat(room.name);
   chat?.mayRead(reads(next));
+  if ((change.what === 'joined' || change.what === 'left' || change.what === 'banned') && change.who === me) chat?.maySay(change.what === 'joined');
   switch (change.what) {
     case 'banned':
       if (change.who !== me) tellModLists({ what: 'banned', who: change.who, reason: change.reason });

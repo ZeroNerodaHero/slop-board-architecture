@@ -1459,7 +1459,7 @@ async fn create_channel(
         return Err(no_such_group());
     }
     if !member(&s.db, who.id, &server).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
     }
     if !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't add a channel"));
@@ -1535,7 +1535,7 @@ async fn set_channel_cooldown(
     }
     let server = crate::group_mod::server(&s.db, &server).await?;
     if !member(&s.db, who.id, &server).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
     }
     if !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't set a channel's cooldown"));
@@ -1568,7 +1568,7 @@ async fn reorder_channels(State(s): State<AppState>, Path(group): Path<String>, 
         return Err(no_such_group());
     }
     if !member(&s.db, who.id, &server).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
     }
     if !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't move the channels"));
@@ -1617,7 +1617,7 @@ struct ChannelEdit {
 async fn reaches_channel(db: &PgPool, who: Uuid, server: &str, channel: &str, admin: bool) -> Result<String, ApiError> {
     let server = crate::group_mod::server(db, server).await?;
     if !admin && !member(db, who, &server).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
     }
     if !may_see(db, &server, channel, Some(who), admin).await? {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
@@ -2172,7 +2172,7 @@ mod tests {
         }
 
         let left = reaches_channel(&pool, gone, &group, "lounge", false).await.unwrap_err();
-        assert_eq!((left.status(), left.message()), (StatusCode::FORBIDDEN, "join the server first"), "its maker, once out of the group");
+        assert_eq!((left.status(), left.message()), (StatusCode::FORBIDDEN, "join the group first"), "its maker, once out of the group");
         let unseen = reaches_channel(&pool, plain, &group, "staff", false).await.unwrap_err();
         assert_eq!((unseen.status(), unseen.message()), (StatusCode::NOT_FOUND, "no such channel"), "its maker, once it is kept from them");
         assert_eq!(reaches_channel(&pool, plain, &group, "nope", false).await.unwrap_err().status(), StatusCode::NOT_FOUND);
