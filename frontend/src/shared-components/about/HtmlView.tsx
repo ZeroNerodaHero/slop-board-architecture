@@ -93,7 +93,7 @@ export function HtmlView({ html, className, plain = false, site = false, from = 
   const nodes = useMemo(() => {
     if (!html) return [];
     const doc = new DOMParser().parseFromString(html, 'text/html');
-    if (cheap) drawCheaply(doc.body, cheap);
+    if (cheap) drawCheaply(doc.body, weightOf(html), cheap);
     return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), { plain, site, from }));
   }, [html, plain, site, from, cheap]);
   return <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, className)}>{nodes}</div>;
