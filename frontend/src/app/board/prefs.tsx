@@ -65,7 +65,7 @@ export function useFilters() {
     }
     await queryClient.invalidateQueries({ queryKey: boardKeys.filters })
   }
-  return { filters, ready: known !== null, change }
+  return { filters, hiddenBoards: remote.data?.hiddenBoards, ready: known !== null, change }
 }
 
 function HideWordsDialog({ onClose, onFailed }: { onClose: () => void; onFailed: (message: string) => void }) {

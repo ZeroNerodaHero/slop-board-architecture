@@ -10,7 +10,7 @@ import { allows, type BoardFilters } from '@/contracts/board-filters'
 import { groupWords } from '@/infra/api'
 import { groupPath } from '@/infra/group-slugs'
 import { type MyThread, placeOf } from '@/infra/my-threads'
-import type { FoundKind, FoundReply, FoundThread, SiteAnswer } from '@/infra/site-search'
+import type { FoundKind, FoundThread, SiteAnswer } from '@/infra/site-search'
 import { Face } from '@/shared-components/Face'
 import { GroupMark } from '@/shared-components/GroupMark'
 import { OAuthMark } from '@/shared-components/OAuthMark'
@@ -54,10 +54,10 @@ function Slug({ slug, hue }: { slug: string; hue: number }) {
   )
 }
 
-function Post({ post, words, line, to }: { post: FoundThread; words: string; line: string; to: string }) {
+function Post({ post, words, line, bare = false }: { post: FoundThread; words: string; line: string; bare?: boolean }) {
   return (
-    <Row to={to}>
-      <Slug slug={post.board} hue={post.hue} />
+    <Row to={`/board/${placeOf(post)}`}>
+      {!bare && <Slug slug={post.board} hue={post.hue} />}
       <Marked text={line} words={words} className="min-w-0 flex-1 truncate" />
       {post.archived && <span className={SMALL}>archive</span>}
       <Ago short at={post.at} className={SMALL} />
@@ -74,7 +74,7 @@ export function YourThreads({ threads }: { threads: MyThread[] }) {
   if (!ready) return null
   return (
     <Kind name="yours" title="your threads" kind={allowed({ items: threads.map((one) => ({ ...one, line: null })), more: false }, filters)}>
-      {(thread) => <Post key={placeOf(thread)} post={thread} words="" line={thread.subject} to={`/board/${placeOf(thread)}`} />}
+      {(thread) => <Post key={placeOf(thread)} post={thread} words="" line={thread.subject} />}
     </Kind>
   )
 }
@@ -82,10 +82,10 @@ export function YourThreads({ threads }: { threads: MyThread[] }) {
 export function SearchResults({ found }: { found: SiteAnswer }) {
   const { filters, ready } = useFilters()
   if (!ready) return null
-  const { words, boards, groups, people } = found
+  const { words, board: only, boards, groups, people } = found
   const threads = allowed(found.threads, filters)
-  const replies = allowed<FoundReply>(found.replies, filters)
-  if ([boards, threads, replies, groups, people].every((kind) => kind.items.length === 0)) {
+  if ([boards, threads, groups, people].every((kind) => kind.items.length === 0)) {
+    if (only !== null && threads.more) return null
     return (
       <p id="search-nothing" role="status" className="flex h-40 items-center justify-center text-sm text-textTertiary">
         nothing found
@@ -105,12 +105,7 @@ export function SearchResults({ found }: { found: SiteAnswer }) {
         )}
       </Kind>
       <Kind name="threads" kind={threads}>
-        {(thread) => (
-          <Post key={`${thread.board}/${thread.slug}`} post={thread} words={words} line={thread.line === null ? thread.subject : flatPost(thread.line) || thread.subject} to={`/board/${thread.board}/${thread.slug}`} />
-        )}
-      </Kind>
-      <Kind name="replies" kind={replies}>
-        {(reply) => <Post key={reply.id} post={reply} words={words} line={flatPost(reply.line)} to={`/board/${reply.board}/${reply.slug}#p${reply.id}`} />}
+        {(thread) => <Post key={placeOf(thread)} post={thread} words={words} line={thread.line === null ? thread.subject : flatPost(thread.line) || thread.subject} bare={only !== null} />}
       </Kind>
       <Kind name="groups" kind={groups}>
         {(group) => {

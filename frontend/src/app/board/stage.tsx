@@ -20,6 +20,7 @@ import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { ViewMenu } from '@/app/board/view-menu'
 import { arrange, useViewPrefs } from '@/app/board/view-prefs'
+import { PhoneBoardUnder } from '@/app/search/phone-search'
 import { allows } from '@/contracts/board-filters'
 import { useIsMobile } from '@/infra/mobile'
 import { useTabTitle } from '@/infra/use-tab-title'
@@ -43,6 +44,7 @@ export function BoardStage() {
   const posts = useThreadPosts(slug, thread)
   const subject = posts.thread?.subject
   const place = `${slug}/${thread}`
+  const searchPlace = archive ? `${slug}/archive` : slug
   const [gallery, setGallery] = useState<{ place: string; start: number } | null>(null)
   if (gallery && gallery.place !== place) setGallery(null)
   const shots = threadMedia(posts.thread?.posts ?? [])
@@ -112,7 +114,7 @@ export function BoardStage() {
       <PageFrame
         fit
         titleId={titleId}
-        phoneBar={open ? <PhoneThreadBar board={board} place={place}>{pictures}</PhoneThreadBar> : <PhoneBoardBar key={slug} slug={slug} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
+        phoneBar={open ? <PhoneThreadBar board={board} place={place}>{pictures}</PhoneThreadBar> : <PhoneBoardBar key={searchPlace} place={searchPlace} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
       >
         <div className={PHONE_STAGE}>
           {open && board ? (
@@ -122,7 +124,9 @@ export function BoardStage() {
           ) : open ? (
             <PhoneThreadBones />
           ) : board ? (
-            <PhoneBoard key={location.key} place={location.key} query={query} loading={!listReady} failed={!!listFailure} cards={archive ? archived.cards : active.cards} more={archive && archived.more} next={archived.next} />
+            <PhoneBoardUnder key={searchPlace} place={searchPlace} page={board}>
+              <PhoneBoard key={location.key} place={location.key} loading={!listReady} failed={!!listFailure} cards={archive ? archived.cards : active.cards} more={archive && archived.more} next={archived.next} />
+            </PhoneBoardUnder>
           ) : (
             <PhoneBoardBones />
           )}

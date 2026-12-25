@@ -20,6 +20,7 @@ use crate::follows::{clean_query, search_rows, SEARCH_PER_MINUTE, SEARCH_WINDOW_
 use crate::{ApiError, AppState};
 
 const EACH: i64 = 5;
+const EACH_ON_BOARD: i64 = 20;
 const LETTERS_FROM: usize = 2;
 const LETTERS_MOST: usize = 64;
 const WORDS_MOST: usize = 6;
@@ -119,9 +120,9 @@ macro_rules! ask {
     }};
 }
 
-fn page<T>(mut rows: Vec<T>, show: impl Fn(T) -> Value) -> Value {
-    let more = rows.len() as i64 > EACH;
-    rows.truncate(EACH as usize);
+fn page<T>(mut rows: Vec<T>, most: i64, show: impl Fn(T) -> Value) -> Value {
+    let more = rows.len() as i64 > most;
+    rows.truncate(most as usize);
     json!({ "items": rows.into_iter().map(show).collect::<Vec<_>>(), "more": more })
 }
 
@@ -138,7 +139,7 @@ async fn boards(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Err
         asked.held_in("b.name", 3)
     );
     let rows = ask!(BoardHit, &sql, asked, EACH + 1).fetch_all(tx).await?;
-    Ok(page(rows, |(slug, title, hue)| json!({ "slug": slug, "title": title, "hue": hue })))
+    Ok(page(rows, EACH, |(slug, title, hue)| json!({ "slug": slug, "title": title, "hue": hue })))
 }
 
 #[derive(sqlx::FromRow)]
@@ -151,6 +152,16 @@ struct ThreadHit {
     at: DateTime<Utc>,
     body: String,
     excerpt: Option<String>,
+}
+
+impl ThreadHit {
+    fn shown(&self, asked: &Asked, titled: bool) -> Value {
+        json!({
+            "board": self.board, "hue": self.hue, "slug": self.slug, "subject": self.subject, "archived": self.archived,
+            "at": self.at.timestamp_millis(), "line": if titled { None } else { Some(asked.line(&self.body)) },
+            "excerpt": self.excerpt,
+        })
+    }
 }
 
 pub(crate) const PLACE_COLS: &str = "b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, CASE WHEN t.archived_at IS NULL THEN t.op_excerpt END AS excerpt";
@@ -177,43 +188,56 @@ async fn threads(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Er
         );
         rows.extend(ask!(ThreadHit, &sql, asked, left).fetch_all(tx).await?.into_iter().map(|row| (row, false)));
     }
-    Ok(page(rows, |(row, titled)| {
-        json!({
-            "board": row.board, "hue": row.hue, "slug": row.slug, "subject": row.subject, "archived": row.archived,
-            "at": row.at.timestamp_millis(), "line": if titled { None } else { Some(asked.line(&row.body)) },
-            "excerpt": row.excerpt,
-        })
-    }))
+    Ok(page(rows, EACH, |(row, titled)| row.shown(asked, titled)))
 }
 
 #[derive(sqlx::FromRow)]
-struct ReplyHit {
-    board: String,
-    hue: i16,
-    slug: String,
-    subject: String,
-    archived: bool,
-    excerpt: Option<String>,
-    id: i64,
-    at: DateTime<Utc>,
-    body: String,
+struct OnBoardHit {
+    #[sqlx(flatten)]
+    thread: ThreadHit,
+    titled: bool,
+    no: i64,
 }
 
-async fn replies(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Error> {
-    let sql = format!(
-        "SELECT {PLACE_COLS}, p.public_id AS id, p.created_at AS at, p.body
-         FROM board_posts p JOIN board_threads t ON t.id = p.thread_id JOIN boards b ON b.id = t.board_id
-         WHERE NOT p.is_op AND b.archived_at IS NULL AND {} AND $1::text IS NOT NULL
+async fn open_board(tx: &mut PgConnection, slug: &str, me: Option<Uuid>) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT b.id FROM boards b
+         WHERE b.slug = $1 AND b.archived_at IS NULL AND NOT EXISTS (SELECT 1 FROM board_filter_boards f WHERE f.user_id = $2 AND f.board_id = b.id)",
+    )
+    .bind(crate::askable(slug))
+    .bind(me)
+    .fetch_optional(tx)
+    .await
+}
+
+fn on_board_sql(asked: &Asked) -> String {
+    let (board, before) = (asked.words.len() + 3, asked.words.len() + 4);
+    let titled = asked.held_in("t.subject", 3);
+    let newest = |held: &str| {
+        format!(
+            "(SELECT p.public_id FROM board_threads t JOIN board_posts p ON p.thread_id = t.id AND p.is_op
+              WHERE t.board_id = ${board} AND p.public_id < ${before} AND {held}
+              ORDER BY p.public_id DESC LIMIT $2)"
+        )
+    };
+    format!(
+        "SELECT {PLACE_COLS}, t.created_at AS at, p.body, {titled} AS titled, p.public_id AS no
+         FROM ({} UNION {}) hit JOIN board_posts p ON p.public_id = hit.public_id JOIN board_threads t ON t.id = p.thread_id JOIN boards b ON b.id = t.board_id
+         WHERE $1::text IS NOT NULL
          ORDER BY p.public_id DESC
          LIMIT $2",
-        asked.held_in("p.body", 3)
-    );
-    let rows = ask!(ReplyHit, &sql, asked, EACH + 1).fetch_all(tx).await?;
-    Ok(page(rows, |row| {
-        json!({
-            "board": row.board, "hue": row.hue, "slug": row.slug, "subject": row.subject, "archived": row.archived,
-            "id": row.id, "at": row.at.timestamp_millis(), "line": asked.line(&row.body), "excerpt": row.excerpt,
-        })
+        newest(&titled),
+        newest(&asked.held_in("p.body", 3))
+    )
+}
+
+async fn on_board(tx: &mut PgConnection, asked: &Asked, board: Uuid, before: i64) -> Result<Value, sqlx::Error> {
+    let sql = on_board_sql(asked);
+    let rows = ask!(OnBoardHit, &sql, asked, EACH_ON_BOARD + 1).bind(board).bind(before).fetch_all(tx).await?;
+    Ok(page(rows, EACH_ON_BOARD, |row| {
+        let mut shown = row.thread.shown(asked, row.titled);
+        shown["no"] = json!(row.no);
+        shown
     }))
 }
 
@@ -242,7 +266,7 @@ async fn groups(tx: &mut PgConnection, asked: &Asked, me: Option<Uuid>) -> Resul
         asked.held_in(GROUP_NAMED, 3)
     );
     let rows = ask!(GroupHit, &sql, asked, EACH + 1).bind(me).fetch_all(tx).await?;
-    Ok(page(rows, |row| {
+    Ok(page(rows, EACH, |row| {
         json!({
             "name": row.name, "slug": row.slug, "title": row.title, "tag": row.tag, "color": row.color, "icon": row.icon, "mine": row.mine,
             "line": asked.line(&row.about),
@@ -253,7 +277,7 @@ async fn groups(tx: &mut PgConnection, asked: &Asked, me: Option<Uuid>) -> Resul
 async fn people(tx: &mut PgConnection, raw: &str, me: Option<Uuid>) -> Result<Value, sqlx::Error> {
     let q = clean_query(raw);
     let rows = if q.len() < LETTERS_FROM { Vec::new() } else { search_rows(tx, &q, me, EACH + 1).await? };
-    Ok(page(rows, |(name, verified, avatar, _, following, _, oauth_verified, _)| {
+    Ok(page(rows, EACH, |(name, verified, avatar, _, following, _, oauth_verified, _)| {
         json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "following": following })
     }))
 }
@@ -278,16 +302,32 @@ async fn find(db: &PgPool, raw: &str, me: Option<Uuid>) -> Result<Value, sqlx::E
     let groups = groups(&mut tx, &asked, me).await?;
     within(&mut tx, until).await?;
     let threads = threads(&mut tx, &asked).await?;
-    within(&mut tx, until).await?;
-    let replies = replies(&mut tx, &asked).await?;
     tx.commit().await?;
-    Ok(json!({ "boards": boards, "threads": threads, "replies": replies, "groups": groups, "people": people }))
+    let mut found = nothing();
+    for (kind, items) in [("boards", boards), ("threads", threads), ("groups", groups), ("people", people)] {
+        found[kind] = items;
+    }
+    Ok(found)
+}
+
+async fn find_on(db: &PgPool, raw: &str, me: Option<Uuid>, board: &str, before: Option<i64>) -> Result<Value, sqlx::Error> {
+    let mut found = nothing();
+    let Some(asked) = asked(raw) else { return Ok(found) };
+    let left = LONGEST.as_millis();
+    let mut tx = db.begin_with(format!("BEGIN; SET LOCAL statement_timeout = {left}")).await?;
+    if let Some(board) = open_board(&mut tx, board, me).await? {
+        found["threads"] = on_board(&mut tx, &asked, board, before.unwrap_or(i64::MAX)).await?;
+    }
+    tx.commit().await?;
+    Ok(found)
 }
 
 #[derive(Deserialize)]
 struct SearchQuery {
     #[serde(default)]
     q: String,
+    board: Option<String>,
+    before: Option<i64>,
 }
 
 async fn search(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Result<Query<SearchQuery>, QueryRejection>) -> Result<Response, ApiError> {
@@ -296,7 +336,12 @@ async fn search(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Re
         return Ok(private_json(StatusCode::OK, nothing(), None));
     }
     crate::auth::limit(&s, &format!("rl:search-all:ip:{}", counted_ip(&headers)), SEARCH_WINDOW_SECS, SEARCH_PER_MINUTE, "too many searches. wait a minute").await?;
-    let found = find(&s.db, &q.q, me.map(|a| a.id)).await.map_err(|e| {
+    let me = me.map(|a| a.id);
+    let found = match &q.board {
+        Some(board) => find_on(&s.db, &q.q, me, board, q.before).await,
+        None => find(&s.db, &q.q, me).await,
+    };
+    let found = found.map_err(|e| {
         if e.cut() {
             ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "search took too long")
         } else {
@@ -433,6 +478,10 @@ mod tests {
             find(&self.db, raw, me).await.unwrap()
         }
 
+        async fn find_on(&self, raw: &str, me: Option<Uuid>, end: &str, before: Option<i64>) -> Value {
+            find_on(&self.db, raw, me, &format!("{}{end}", self.mark), before).await.unwrap()
+        }
+
         async fn clear(&self) {
             let boards = vec![self.shelf, self.gone];
             let pictures: Vec<Uuid> = sqlx::query_scalar("SELECT p.image_id FROM board_posts p JOIN board_threads t ON t.id = p.thread_id WHERE t.board_id = ANY($1) AND p.image_id IS NOT NULL").bind(&boards).fetch_all(&self.db).await.unwrap();
@@ -471,9 +520,7 @@ mod tests {
         let mark = at.mark.clone();
         let (open, slug) = at.thread(at.shelf, &format!("{mark} open"), "first words", false).await;
         let (_, old) = at.thread(at.shelf, "plain title", &format!("text with {mark} in it"), true).await;
-        let kept = at.post(open, &format!("a reply with {mark}"), None).await;
-        let removed = at.post(open, &format!("a removed reply with {mark}"), None).await;
-        sqlx::query("DELETE FROM board_posts WHERE public_id = $1").bind(removed).execute(&at.db).await.unwrap();
+        at.post(open, &format!("a reply with {mark} and {mark}reply"), None).await;
         let (hidden, _) = at.thread(at.gone, &format!("{mark} on a removed board"), &mark, false).await;
         at.post(hidden, &format!("{mark} reply on a removed board"), None).await;
 
@@ -491,6 +538,7 @@ mod tests {
         let as_stranger = at.find(&mark, Some(stranger)).await;
         let as_member = at.find(&mark, Some(member)).await;
         let lines = at.find(&format!("{mark}line"), Some(member)).await;
+        let reply = at.find(&format!("{mark}reply"), Some(member)).await;
         sqlx::query("DELETE FROM dms WHERE from_id = $1").bind(member).execute(&at.db).await.unwrap();
         at.clear().await;
 
@@ -501,11 +549,10 @@ mod tests {
         own.sort();
         assert_eq!(own, [adult, public, private], "your own groups show for you");
         assert_eq!(all(&signed_out, "boards", "slug"), [format!("{mark}on")], "no removed board");
-        assert_eq!(all(&signed_out, "threads", "slug"), [slug.clone(), old], "a title before a text, no thread of a removed board");
+        assert_eq!(all(&signed_out, "threads", "slug"), [slug, old], "a title before a text, no thread of a removed board");
         assert_eq!(all(&signed_out, "threads", "archived"), ["false", "true"]);
         assert_eq!(all(&signed_out, "threads", "line"), ["null".to_owned(), format!("text with {mark} in it")]);
-        assert_eq!(all(&signed_out, "replies", "id"), [kept.to_string()], "no removed reply, no first post, no reply of a removed board");
-        assert_eq!(all(&signed_out, "replies", "slug"), [slug]);
+        assert_eq!(reply, nothing(), "no reply");
         assert_eq!(all(&signed_out, "people", "name"), [format!("{mark}ann"), format!("{mark}ben")]);
         assert!(!signed_out.to_string().contains("secretanon"));
         assert_eq!(lines, nothing(), "no chat line and no private message");
@@ -518,15 +565,14 @@ mod tests {
         let mark = at.mark.clone();
         let far = format!("rotten {}{mark}", "some words ".repeat(40));
         at.thread(at.shelf, "found by its text", &far, false).await;
-        let (old, _) = at.thread(at.shelf, &format!("{mark} in the archive"), "rotten too", true).await;
-        let (open, _) = at.thread(at.shelf, &format!("{mark} in the title"), "a rotten text", false).await;
-        at.post(old, &format!("an old reply with {mark}"), None).await;
-        at.post(open, &format!("a reply with {mark}"), None).await;
-        let found = at.find(&mark, None).await;
+        at.thread(at.shelf, &format!("{mark} in the archive"), "rotten too", true).await;
+        at.thread(at.shelf, &format!("{mark} in the title"), "a rotten text", false).await;
+        let found = [at.find(&mark, None).await, at.find_on(&mark, None, "on", None).await];
         at.clear().await;
-        assert_eq!(all(&found, "replies", "excerpt"), ["a rotten text", "null"], "a reply comes with the words of its thread");
-        assert_eq!(all(&found, "threads", "excerpt"), ["a rotten text".to_owned(), "null".to_owned(), far.chars().take(140).collect()], "the board list checks the first words, the archive only the title");
-        assert!(!all(&found, "threads", "line")[2].contains("rotten"), "the line alone does not tell");
+        for found in found {
+            assert_eq!(all(&found, "threads", "excerpt"), ["a rotten text".to_owned(), "null".to_owned(), far.chars().take(140).collect()], "the board list checks the first words, the archive only the title");
+            assert!(!all(&found, "threads", "line")[2].contains("rotten"), "the line alone does not tell");
+        }
     }
 
     #[tokio::test]
@@ -542,10 +588,7 @@ mod tests {
         slugs.insert(0, at.thread(at.shelf, &format!("{mark} starts, old"), "", false).await.1);
         slugs.insert(0, at.thread(at.shelf, &format!("{mark} starts, new"), "", false).await.1);
         let five = at.find(&mark, None).await;
-        let (sixth, _) = at.thread(at.shelf, "nothing", &format!("newest {mark}"), false).await;
-        for n in 0..7 {
-            at.post(sixth, &format!("100%_{mark} number {n}"), None).await;
-        }
+        at.thread(at.shelf, "nothing", &format!("newest 100%_{mark} number 3"), false).await;
         let six = at.find(&mark, None).await;
         let exact = at.find(&format!("100%_{mark}"), None).await;
         let wild = at.find(&format!("1%{mark}"), None).await;
@@ -555,12 +598,80 @@ mod tests {
         assert_eq!(all(&five, "threads", "slug"), slugs);
         assert_eq!((&five["threads"]["more"], &six["threads"]["more"]), (&json!(false), &json!(true)));
         assert_eq!(six["threads"]["items"].as_array().unwrap().len(), 5);
-        assert_eq!((six["replies"]["items"].as_array().unwrap().len(), &six["replies"]["more"]), (5, &json!(true)));
-        assert!(all(&six, "replies", "line")[0].ends_with("number 6"));
-        assert_eq!(exact["replies"]["items"].as_array().unwrap().len(), 5);
+        assert_eq!(exact["threads"]["items"].as_array().unwrap().len(), 1);
         assert_eq!(wild, nothing(), "a percent sign is a letter");
-        assert_eq!(all(&both, "replies", "line"), [format!("100%_{mark} number 3")], "every word has to be there");
+        assert_eq!(all(&both, "threads", "line"), [format!("newest 100%_{mark} number 3")], "every word has to be there");
         assert!(short["threads"]["items"].as_array().unwrap().iter().all(|t| t["subject"].is_string()));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_board_search_finds_only_the_threads_of_that_board() {
+        let at = Place::new().await;
+        let mark = at.mark.clone();
+        let next = board(&at.db, &format!("{mark}next"), false).await;
+        let (open, titled) = at.thread(at.shelf, &format!("a title with {mark}"), &format!("and a text with {mark}"), false).await;
+        let (_, old) = at.thread(at.shelf, "plain title", &format!("text with {mark} in it"), true).await;
+        at.post(open, &format!("{mark}reply"), None).await;
+        at.thread(next, &format!("{mark} next door"), "words", false).await;
+        at.thread(at.gone, &format!("{mark} on a removed board"), "words", false).await;
+        at.group("group", true, false).await;
+        let member = row(&at.db, &format!("{mark}ann"), Some("h")).await;
+        let other = row(&at.db, &format!("{mark}ben"), Some("h")).await;
+        let found = at.find_on(&mark, Some(member), "on", None).await;
+        let reply = at.find_on(&format!("{mark}reply"), None, "on", None).await;
+        let removed = at.find_on(&mark, None, "off", None).await;
+        let unknown = at.find_on(&mark, None, "nowhere", None).await;
+        let broken = at.find_on(&mark, None, "on\0", None).await;
+        let short = at.find_on("a", None, "on", None).await;
+        sqlx::query("INSERT INTO board_filter_boards (user_id, board_id) VALUES ($1, $2)").bind(member).bind(at.shelf).execute(&at.db).await.unwrap();
+        let hidden = at.find_on(&mark, Some(member), "on", None).await;
+        let shown = [at.find_on(&mark, Some(other), "on", None).await, at.find_on(&mark, None, "on", None).await];
+        sqlx::query("DELETE FROM board_filter_boards WHERE user_id = $1").bind(member).execute(&at.db).await.unwrap();
+        sqlx::query("DELETE FROM board_posts WHERE thread_id IN (SELECT id FROM board_threads WHERE board_id = $1)").bind(next).execute(&at.db).await.unwrap();
+        sqlx::query("DELETE FROM board_anons WHERE thread_id IN (SELECT id FROM board_threads WHERE board_id = $1)").bind(next).execute(&at.db).await.unwrap();
+        sqlx::query("DELETE FROM board_threads WHERE board_id = $1").bind(next).execute(&at.db).await.unwrap();
+        sqlx::query("DELETE FROM boards WHERE id = $1").bind(next).execute(&at.db).await.unwrap();
+        at.clear().await;
+        assert_eq!(all(&found, "threads", "slug"), [old, titled], "newest first, each once, nothing of another board");
+        assert_eq!(all(&found, "threads", "archived"), ["true", "false"]);
+        assert_eq!(all(&found, "threads", "line"), [format!("text with {mark} in it"), "null".to_owned()]);
+        for kind in ["boards", "replies", "groups", "people"] {
+            assert_eq!(found[kind], nothing()[kind], "{kind}");
+        }
+        assert!(!found.to_string().contains("secretanon"));
+        assert_eq!(shown, [found.clone(), found]);
+        for (what, answer) in [("a reply", reply), ("a removed board", removed), ("an unknown board", unknown), ("a broken name", broken), ("one letter", short), ("a hidden board", hidden)] {
+            assert_eq!(answer, nothing(), "{what}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_board_search_goes_on_where_it_stopped() {
+        let at = Place::new().await;
+        let mark = at.mark.clone();
+        let mut slugs = Vec::new();
+        for n in 0..45 {
+            let (subject, body) = if n % 3 == 0 { (format!("{mark} title"), "words".to_owned()) } else { ("nothing".to_owned(), format!("text {mark}")) };
+            slugs.insert(0, at.thread(at.shelf, &subject, &body, n % 2 == 0).await.1);
+        }
+        let mut pages = Vec::new();
+        let mut before = None;
+        loop {
+            let page = at.find_on(&mark, None, "on", before).await;
+            before = page["threads"]["items"].as_array().unwrap().last().unwrap()["no"].as_i64();
+            let more = page["threads"]["more"] == json!(true);
+            pages.push(all(&page, "threads", "slug"));
+            if !more {
+                break;
+            }
+        }
+        let after = at.find_on(&mark, None, "on", before).await;
+        at.clear().await;
+        assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [20, 20, 5]);
+        assert_eq!(pages.concat(), slugs);
+        assert_eq!(after, nothing());
     }
 
     #[tokio::test]
@@ -574,7 +685,6 @@ mod tests {
             for (column, from, index) in [
                 ("t.subject", "board_threads t WHERE", "board_threads_subject_trgm_idx"),
                 ("p.body", "board_posts p WHERE p.is_op AND", "board_posts_first_trgm_idx"),
-                ("p.body", "board_posts p WHERE NOT p.is_op AND", "board_posts_reply_trgm_idx"),
                 (GROUP_WORDS, "groups g WHERE", "groups_words_trgm_idx"),
             ] {
                 let sql = format!("EXPLAIN SELECT 1 FROM {from} {} AND $1::text IS NOT NULL LIMIT $2", asked.held_in(column, 3));

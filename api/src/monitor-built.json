@@ -3888,14 +3888,17 @@
       "date": "2026-12-17",
       "pr": 914,
       "how": [
-        "It looks in the subject and about the first 140 characters of the first post.",
-        "It does not look in replies or other boards.",
-        "\"no threads match\" means nothing was found, and Escape clears the box."
+        "On a computer it looks in the subject and about the first 140 characters of the first post, and Escape clears the box.",
+        "On a phone it looks through all threads of the board, also archived ones, with the whole first post, and loads more as you scroll.",
+        "On a phone the board's name sits in the box: press its x, or backspace before the first letter, to search the whole site.",
+        "It does not look in replies."
       ],
       "also": [
         "find thread",
         "catalog search",
         "filter threads",
+        "search one board",
+        "board chip",
         "search box"
       ]
     },
@@ -3943,22 +3946,21 @@
       "id": "phone-home-search",
       "group": "search",
       "name": "search the whole site on a phone",
-      "what": "Finds boards, threads, replies, groups and people in one box.",
-      "where": "home page on a phone, the round search button next to your picture",
+      "what": "Finds boards, threads, groups and people in one box.",
+      "where": "home page on a phone, the round search button next to your picture; on a board, take the board's name out of the box",
       "link": "https://nodentity.xyz/",
       "date": "2026-12-25",
       "pr": 1886,
       "how": [
         "Before you type it lists the threads you opened or posted in, newest first, and only you see that list.",
         "Results come while you type, up to 5 of each kind, and a + after the number means there are more.",
-        "Archived threads count too, and a reply opens its thread at that reply.",
+        "Archived threads count too, replies do not. Type a board's name like /tech/ and a space to search only that board.",
         "Private and nsfw groups only show for their members, hidden words stay hidden, and it never looks in private messages or group chats."
       ],
       "also": [
         "global search",
         "site search",
         "find a post",
-        "find a reply",
         "search everything",
         "your threads",
         "recent threads"

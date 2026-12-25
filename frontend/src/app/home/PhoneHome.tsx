@@ -7,7 +7,7 @@ import { PhoneBoards } from '@/app/home/phone-boards'
 import { PhoneBulletin } from '@/app/home/phone-bulletin'
 import { PhoneGroups, usePhoneGroups } from '@/app/home/phone-groups'
 import { PhoneProfileTab } from '@/app/home/phone-profile-tab'
-import { HOME_SEARCH_OPENER, PhoneHomeFound, PhoneHomeSearch, useHomeSearch } from '@/app/home/phone-search'
+import { PhoneHomeFound, PhoneHomeSearch, usePhoneSearch } from '@/app/search/phone-search'
 import { PHONE_SHELL } from '@/infra/mobile'
 import { PhoneSearchButton } from '@/shared-components/PhoneSearch'
 import { PhoneTop } from '@/shared-components/PhoneTop'
@@ -17,6 +17,7 @@ import { HIDE_BARS } from '@/utils/hide-bars'
 
 const SETTLE_MS = 140
 const WORD_PAD = 5
+const SEARCH = { place: '', field: 'home-search', opener: 'home-search-open' }
 const PROFILE = HOME_VIEWS.indexOf('profile')
 const WORD_SIZES = '[--word:clamp(13px,calc(4.71cqw+3.2px),17px)] [--gap:clamp(6px,calc(12cqw-18.9px),16px)]'
 const RING_KEYS = ['Tab', 'ArrowLeft', 'ArrowRight', 'Enter', ' ']
@@ -157,7 +158,7 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
   const arrived = useNavigationType()
   const [restore] = useState(arrived === 'POP' || named)
   const groups = usePhoneGroups()
-  const search = useHomeSearch()
+  const search = usePhoneSearch(SEARCH)
   const main = useRef<HTMLElement>(null)
   const turn = useSearchTurn(main, search.on)
   const covered = turn.on && !turn.turning
@@ -213,7 +214,7 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
             </div>
           </div>
           <div className={cn('flex h-14 shrink-0 items-center', search.on && 'invisible')}>
-            <PhoneSearchButton id={HOME_SEARCH_OPENER} onClick={search.open} />
+            <PhoneSearchButton id={SEARCH.opener} onClick={search.open} />
           </div>
           <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1.5">
             <span className="absolute inset-x-0 bottom-0 h-px bg-secondaryStroke" />
@@ -237,7 +238,7 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
               <PhoneProfileTab near={near} />
             </Page>
           </div>
-          {(turn.on || turn.turning) && <PhoneHomeFound on={turn.on} opening={search.opening} words={search.words} />}
+          {(turn.on || turn.turning) && <PhoneHomeFound {...search} />}
         </div>
       </main>
     </SearchTurnContext>

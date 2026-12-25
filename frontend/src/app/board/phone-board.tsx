@@ -1,19 +1,18 @@
 import { RiLockLine, RiPushpinLine } from '@remixicon/react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
-import { BoardSearchBox, NoThreads, OpText, setBoardQuery, threadMatches, useBoardQuery } from '@/app/board/catalog'
+import { NoThreads, OpText } from '@/app/board/catalog'
 import { LastPost } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { NewThreadButton } from '@/app/board/new-thread-button'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
+import { PhoneSearchField, usePhoneSearch } from '@/app/search/phone-search'
 import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
-import { UNDER_SHEETS, useSheetBack } from '@/shared-components/MobileSheet'
 import { BAR_BUTTON, PhoneBar } from '@/shared-components/PhoneBar'
 import { PhoneSearchButton, PhoneSearchRow } from '@/shared-components/PhoneSearch'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
@@ -36,30 +35,9 @@ function park(place: string, top: number) {
 const FIELD = 'phone-board-search'
 const OPENER = 'board-search-open'
 
-const focus = (id: string) => document.getElementById(id)?.focus({ preventScroll: true })
-
-function useSearching(slug: string) {
-  const words = useBoardQuery(slug)
-  const [asked, setAsked] = useState(false)
-  const searching = asked || words !== ''
-  const close = () => {
-    flushSync(() => {
-      setBoardQuery(slug, '')
-      setAsked(false)
-    })
-    focus(OPENER)
-  }
-  const open = () => {
-    flushSync(() => setAsked(true))
-    focus(FIELD)
-  }
-  useSheetBack(close, searching, true, UNDER_SHEETS)
-  return { searching, open, close }
-}
-
-export function PhoneBoardBar({ slug, board, archive, onCompose }: { slug: string; board: Board | null; archive: boolean; onCompose: () => void }) {
+export function PhoneBoardBar({ place, board, archive, onCompose }: { place: string; board: Board | null; archive: boolean; onCompose: () => void }) {
   const back = usePhoneBack()
-  const { searching, open, close } = useSearching(slug)
+  const search = usePhoneSearch({ place, field: FIELD, opener: OPENER, page: board })
   return (
     <PhoneBar
       back={back}
@@ -68,10 +46,10 @@ export function PhoneBoardBar({ slug, board, archive, onCompose }: { slug: strin
       titleId="board-title"
       tag={archive ? 'archive' : undefined}
       search={
-        board && searching ? (
-          <PhoneSearchRow id="board-search-close" onClose={close}>
+        board && search.on ? (
+          <PhoneSearchRow id="board-search-close" onClose={search.close}>
             <h1 id="board-title" className="sr-only">{`/${board.slug}/`}</h1>
-            <BoardSearchBox board={board.slug} id={FIELD} />
+            <PhoneSearchField {...search} />
           </PhoneSearchRow>
         ) : undefined
       }
@@ -79,7 +57,7 @@ export function PhoneBoardBar({ slug, board, archive, onCompose }: { slug: strin
       {!archive && (
         <NewThreadButton disabled={!board} onClick={onCompose} className={BAR_BUTTON} />
       )}
-      <PhoneSearchButton id={OPENER} disabled={!board} onClick={open} />
+      <PhoneSearchButton id={OPENER} disabled={!board} onClick={search.open} />
     </PhoneBar>
   )
 }
@@ -144,8 +122,7 @@ function Row({ card }: { card: ThreadCard }) {
 }
 
 export function PhoneBoard({
-  place: kept,
-  query,
+  place,
   loading,
   failed,
   cards,
@@ -153,7 +130,6 @@ export function PhoneBoard({
   next
 }: {
   place: string
-  query: string
   loading: boolean
   failed: boolean
   cards: ThreadCard[]
@@ -162,8 +138,7 @@ export function PhoneBoard({
 }) {
   const { filters } = useFilters()
   const scroller = useRef<HTMLDivElement>(null)
-  const place = query ? `${kept}?${query}` : kept
-  const shown = cards.filter((card) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`) && threadMatches(query, card))
+  const shown = cards.filter((card) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`))
   useLayoutEffect(() => {
     const box = scroller.current
     if (!loading && box) box.scrollTop = tops.get(place) ?? 0
@@ -173,7 +148,7 @@ export function PhoneBoard({
     if (!box || loading || !more || box.scrollHeight - box.scrollTop - box.clientHeight >= MORE_PX) return
     void next()
   }
-  useEffect(loadNext, [loading, more, cards.length, query])
+  useEffect(loadNext, [loading, more, cards.length])
   return (
     <div
       ref={scroller}

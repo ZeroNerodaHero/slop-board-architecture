@@ -41,7 +41,7 @@ the database starts from one migration, `api/migrations/0001-baseline.sql`, appl
 - `admin.md` — admin.nodentity.xyz: user and group search, a user detail page with group add and remove (audited), its temporary username and password login, its own compose project in `admin/`.
 - `github-edit.md` — GitHub sign-in on top of the password login on admin and stats: every change needs an allowlisted GitHub account; the two OAuth apps, their env vars and callbacks, the flow, what fails closed.
 - `shield.md` — Shield (end-to-end encrypted dms and groups) for operators: flags, `SHIELD_TOKEN_KEY`, the rollback runbook, what the server sees, monitoring.
-- `site-search.md` — built. one box over boards, threads, replies, groups and people (`GET /api/search/all`): what it finds, what it leaves out, the indexes. the phone home has it.
+- `site-search.md` — built. one box over boards, threads, groups and people, or the threads of one board (`GET /api/search/all`): what it finds, what it leaves out, the indexes, the board chip. phones have it, on the home and on a board.
 - `rate-limits.md` — every route's limit (`api/src/ratelimit.rs`, `voice/src/limits.rs`), the `429` with `Retry-After`, the numbers.
 - `image-moderation.md` — every uploaded picture checked by openai's moderation endpoint before the api keeps it (`api/src/moderate.rs`, `api/migrations/0001-baseline.sql`), the adult lock on groups, the follow-ups not built.
 ## running it
