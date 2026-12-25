@@ -154,6 +154,57 @@ for (const phone of [false, true])
       ]);
 
 const LINK = '(https://x.example/a)';
+const NEXT = [
+  ['{lg|summer} **holidays**', 'summer', '{lg|summer}\n\n**xholidays**', '{lg|summerx} **holidays**'],
+  ['**summer** *holidays* today', 'summer', '**summer**\n\n*xholidays* today', '**summerx** *holidays* today'],
+  ['we had **fun** there', 'fun', 'we had **fun**\n\nxthere', 'we had **funx** there'],
+  [`[my shop]${LINK} {xl|open}`, 'shop', `[my shop]${LINK}\n\n{xl|xopen}`, `[my shop]${LINK}x {xl|open}`],
+  ['- **one** *two*\n- three', 'one', '- **one**\n- *xtwo*\n- three', '- **onex** *two*\n- three']
+];
+for (const phone of [false, true])
+  for (const [md, word, split, joined] of phone ? NEXT.slice(0, 2) : NEXT)
+    for (const [keys, want] of [
+      [['Enter', 'Enter', 'Backspace'], split],
+      [['Enter', 'Enter', 'Backspace', 'Backspace'], joined],
+      [['Enter', 'Backspace', 'ControlOrMeta+z', 'ControlOrMeta+Shift+z'], joined]
+    ])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: ${keys.join(', ').toLowerCase()} and a letter in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          await edit(browser, user, phone, md, async ({ page, caret }) => {
+            await caret(word);
+            for (const key of keys) await page.keyboard.press(key);
+            await page.keyboard.type('x');
+            return want;
+          });
+        }
+      ]);
+
+for (const back of [true, false])
+  CASES.push([
+    `enter at the end, ${back ? 'backspace' : 'delete'} and undo leave the lines whole`,
+    async (browser, user) => {
+      await edit(browser, user, false, '**one two**\n\nsix', async ({ page, caret }) => {
+        await caret('two');
+        for (const key of ['Enter', back ? 'Backspace' : 'Delete', 'ControlOrMeta+z']) await page.keyboard.press(key);
+        expect(await page.evaluate(() => getSelection().isCollapsed), 'words are picked');
+        return '**one two**\n\nsix';
+      });
+    }
+  ]);
+CASES.push([
+  'a join takes no space from other lines with the same words',
+  async (browser, user) => {
+    await edit(browser, user, false, '**one** *two*\n\n**one**\n\n*two*', async ({ page, caret }) => {
+      await caret('one');
+      await page.keyboard.press('Enter');
+      await page.locator(`${INK} > :last-child`).evaluate((line) => getSelection().collapse(line.querySelector('em').firstChild, 0));
+      await page.keyboard.press('Backspace');
+      return '**one**\n\n*two*\n\n**one***two*';
+    });
+  }
+]);
+
 const SAME = [(w) => `{lg|${w}}`, (w) => `{lg|{lg|${w}}}`, (w) => `{2xl|{sm|{lg|${w}}}}`, (w) => `{lg|**${w}**}`, (w) => `{lg|[${w}]${LINK}}`];
 const PAIRS = [...SAME.map((mark) => [mark, mark]), [(w) => `{lg|${w}}`, (w) => `{sm|${w}}`], [(w) => w, (w) => `{xl|**${w}**}`]];
 const WORD_BACK = `${process.platform === 'darwin' ? 'Alt' : 'Control'}+Backspace`;

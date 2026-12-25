@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { htmlToMarkdown } from '../src/infra/about-blocks.ts';
-import { joinedLine, pickedLine } from '../src/infra/about-lines.ts';
+import { drawnLine, joinedLine, pickedLine } from '../src/infra/about-lines.ts';
 
 type Case = { engine: string; md: string; first: string; second: string; left: string };
 const CASES = JSON.parse(readFileSync(new URL('./about-joined-lines.json', import.meta.url), 'utf8')) as Case[];
@@ -73,4 +73,17 @@ test('what is typed at a link goes in the link only when the link goes on after 
   assert.equal(pickedLine(`${to}one</a>`, lg('two'), 'q'), `${to}one</a>q${lg('two')}`);
   assert.equal(pickedLine(lg(`${to}one</a>`), lg('two'), 'q'), lg(`${to}one</a>`) + lg('qtwo'));
   assert.equal(pickedLine(lg(`${to}one</a>`), lg(`${to}two</a>`), 'q'), lg(`${to}oneqtwo</a>`));
+});
+
+test('a space the browser does not draw at the ends of a line is left out', () => {
+  assert.equal(drawnLine(' <strong>two</strong> '), '<strong>two</strong>');
+  assert.equal(drawnLine('<em> <strong>\n two</strong></em> three <br>'), '<em><strong>two</strong></em> three<br>');
+  assert.equal(drawnLine('&nbsp;<a href="https://x.example/a" title="a b">two</a>'), '&nbsp;<a href="https://x.example/a" title="a b">two</a>');
+});
+
+test('a line of many spaces or breaks is read once', () => {
+  const began = performance.now();
+  assert.equal(drawnLine(`a${' '.repeat(50000)}b`).length, 50002);
+  assert.equal(drawnLine(`a${'<br>'.repeat(50000)}b`).length, 200002);
+  assert.ok(performance.now() - began < 1000);
 });

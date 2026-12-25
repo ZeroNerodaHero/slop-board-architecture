@@ -36,6 +36,25 @@ export function joinedLine(before: string, after: string): string {
   return words + closed.slice(0, closed.length - same).join('') + tail.slice(next.slice(0, same).join('').length);
 }
 
+const unspaced = (run: string) => run.replace(/(<[^>]*>)|[ \n]/g, '$1');
+
+function lastRun(html: string): number {
+  let at = html.length;
+  while (at > 0) {
+    const end = html[at - 1];
+    const open = end === '>' ? html.lastIndexOf('<', at - 1) : -1;
+    if (end !== ' ' && end !== '\n' && open < 0) break;
+    at = open < 0 ? at - 1 : open;
+  }
+  return at;
+}
+
+export function drawnLine(html: string): string {
+  const line = html.replace(/^(?:<[^>]*>|[ \n])+/, unspaced);
+  const at = lastRun(line);
+  return line.slice(0, at) + unspaced(line.slice(at));
+}
+
 const textOf = (html: string) => html.replace(/<[^>]*>/g, '');
 
 const hasWords = (text: string) => /\S/.test(text.replace(/&nbsp;|\u200b/g, ''));
