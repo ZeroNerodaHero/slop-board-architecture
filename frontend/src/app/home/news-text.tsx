@@ -7,9 +7,10 @@ import { cn } from '@/utils/cn'
 const PART = cn(
   'gap-0 text-[0.9375rem] leading-6',
   '[&_h2]:text-[0.9375rem] [&_h2]:font-semibold [&_h2]:leading-6 [&_h3]:font-code [&_h3]:text-xs [&_h3]:font-medium [&_h3]:leading-6 [&_h3]:text-textTertiary',
-  '[&_ul]:list-none [&_ul]:pl-0 [&_ol]:list-none [&_ol]:pl-0 [&_ol]:[counter-reset:n]',
+  '[&_ul]:list-none [&_ul]:pl-0 [&_ol]:list-none [&_ol]:pl-0 [&_ol]:[counter-reset:n_var(--from,0)]',
   '[&_li]:relative [&_li]:pl-6 [&_li]:before:absolute [&_li]:before:left-0 [&_li]:before:font-code [&_li]:before:text-xs [&_li]:before:leading-6 [&_li]:before:text-textTertiary',
   "[&_ul>li]:before:content-['-'] [&_ol>li]:[counter-increment:n] [&_ol>li]:before:content-[counter(n)_'.']",
+  '[&_ol[data-wide]>li]:pl-8',
   '[&_strong]:font-semibold [&_a]:rounded-card [&_a:hover]:text-primaryBlueHover'
 )
 

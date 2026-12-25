@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from 'react';
+import { type CSSProperties, type ReactNode, useMemo } from 'react';
 
 import { httpUrl, sitePath, textSize } from '@/infra/markdown';
 import { ExternalLink } from '@/shared-components/ExternalLink';
@@ -76,6 +76,15 @@ function render(node: Node, key: string, look: Look): ReactNode {
         {kids}
       </span>
     );
+  const start = look.site && tag === 'ol' ? node.getAttribute('start') : null;
+  if (start) {
+    const from = Number(start);
+    return (
+      <ol key={key} start={from} data-wide={from + node.children.length > 100 || undefined} className={TAGS.ol} style={{ '--from': from - 1 } as CSSProperties}>
+        {kids}
+      </ol>
+    );
+  }
   const cls = TAGS[tag];
   if (cls === undefined) return <span key={key}>{kids}</span>;
   const Tag = tag as 'p';

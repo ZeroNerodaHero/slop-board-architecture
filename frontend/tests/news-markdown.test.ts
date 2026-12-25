@@ -42,6 +42,7 @@ test('unsafe links lose their address', () => {
 })
 
 test('about pages keep their own marks', () => {
+  assert.equal(markdownToHtml('3. a'), '<ol><li>a</li></ol>')
   assert.equal(markdownToHtml('`x` [here](/board/tech)'), '<p>`x` here</p>')
 })
 
