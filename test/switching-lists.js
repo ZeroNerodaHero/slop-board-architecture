@@ -49,6 +49,8 @@ const TEXTS = {
   sentences: (n) => () => fill('مرحبا بالعالم اليوم ', n),
   near: (n) => () => fill('سa', Math.min(n, 390)),
   under: (n) => () => fill('سa', Math.min(n, 520)),
+  commas: (n) => () => fill('א, a, ', n),
+  words: (n) => () => fill('שלום, hello, עולם, world, ', n),
   lists: (n) => (i) => LISTS[i % LISTS.length].slice(0, n),
   leak: () => () => LEAK,
   plain: (n) => () => fill('ab ', n),
@@ -320,7 +322,7 @@ const CASES = Object.fromEntries(
     async (browser) => {
       const seen = {};
       const { n, shown = n, copy, inline, more = [] } = PLACES[place];
-      const kinds = process.env.KINDS ? process.env.KINDS.split(',') : ['plain', 'letters', 'arabic', 'marks', 'near', 'under', ...more, 'lists', 'leak', 'real'];
+      const kinds = process.env.KINDS ? process.env.KINDS.split(',') : ['plain', 'letters', 'arabic', 'marks', 'near', 'under', 'commas', 'words', ...more, 'lists', 'leak', 'real'];
       for (const kind of kinds) {
         const { context, page, rows, gap } = await show(browser, place, kind);
         seen[kind] = gap;
