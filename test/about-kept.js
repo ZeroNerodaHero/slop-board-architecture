@@ -33,6 +33,11 @@ function server() {
     const req = route.request();
     const p = new URL(req.url()).pathname;
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (p === '/api/logout') {
+      api.sent.push('log out');
+      api.who = { id: null, name: null };
+      return json(null);
+    }
     if (p === '/api/me') return json({ ...api.who, renamed_at: null, has_password: true, held: [], oauth_verified: true });
     if (p === '/api/users/ann') return json({ name: 'ann', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
     if (p === '/api/users/ann/about-blocks' && req.method() === 'PUT') {
@@ -95,7 +100,7 @@ async function browserOf(browser, { width, height, phone }) {
     await edit(page);
     return page;
   };
-  return { context, api, open, edit };
+  return { context, api, open, edit, phone };
 }
 
 async function type(page, text) {
@@ -291,7 +296,40 @@ const rollout = async ({ api, open }) => {
   same(api.published, [], 'published');
 };
 
+async function logOut(page, phone) {
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  if (phone) {
+    await page.locator('#phone-back').click();
+    await page.locator('#user-drawer-open').click();
+  } else await page.mouse.move(36, 700);
+  await page.locator('#logout').click();
+}
+
+const leaves = (outage) => async ({ api, open, phone }) => {
+  const page = await open();
+  if (outage) {
+    api.up = false;
+    await type(page, ' last');
+    await until(() => api.tried > 4, 'some tries');
+    api.up = true;
+  } else {
+    let answer;
+    api.held = new Promise((done) => (answer = done));
+    await type(page, ' first');
+    await until(() => api.sent.length > 0, 'the first save sent');
+    await page.keyboard.type(' last');
+    setTimeout(answer, 1500);
+  }
+  await logOut(page, phone);
+  await until(() => api.sent.includes('log out'), 'the log out');
+  same(api.sent, outage ? ['start last', 'log out'] : ['start first', 'start first last', 'log out'], 'sent');
+  await until(() => page.evaluate(() => !Object.keys(localStorage).some((key) => key.startsWith('about-'))), 'nothing left on the device');
+};
+
 const CASES = {
+  'the last words are saved before a log out': leaves(false),
+  'the last words are saved by a log out after an outage': leaves(true),
   'words typed after a refused save while an api without stamps is replaced are kept': rollout,
   'a publish pressed during a save is sent': publishAfter(null),
   'a publish pressed during a save is not sent after another login': publishAfter(BOB, 'in'),

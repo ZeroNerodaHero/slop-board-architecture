@@ -75,6 +75,7 @@ export const authErrorAtom = atom('');
 
 const WHO_WAIT_MS = 10_000;
 const LEAVE_TRIES = 4;
+const LAST_SAVES_MS = 5_000;
 
 let asked: Promise<void> | null = null;
 let turn = 0;
@@ -420,9 +421,10 @@ export async function register(name: string, password: string, turnstileToken?: 
 
 let leaving: { all: boolean; done: Promise<boolean> } | null = null;
 let leaves = 0;
-const beforeLeaving = new Set<() => void>();
+type Leaving = () => void | Promise<void>;
+const beforeLeaving = new Set<Leaving>();
 
-export function onLeaving(run: () => void): () => void {
+export function onLeaving(run: Leaving): () => void {
   beforeLeaving.add(run);
   return () => beforeLeaving.delete(run);
 }
@@ -433,11 +435,34 @@ const saysNobody = (): Promise<boolean | null> =>
     (err: unknown) => (err instanceof ApiError && err.status === 401 ? true : null)
   );
 
-async function askedToLeave(ask: (timeoutMs: number) => Promise<unknown>): Promise<boolean> {
+function savedOrGone(saves: Promise<void>[]): Promise<void> {
+  return new Promise((done) => {
+    const go = () => {
+      clearTimeout(limit);
+      window.removeEventListener('pagehide', go);
+      document.removeEventListener('visibilitychange', hidden);
+      done();
+    };
+    const hidden = () => {
+      if (document.visibilityState === 'hidden') go();
+    };
+    const limit = setTimeout(go, LAST_SAVES_MS);
+    window.addEventListener('pagehide', go);
+    document.addEventListener('visibilitychange', hidden);
+    void Promise.allSettled(saves).then(go);
+  });
+}
+
+async function askedToLeave(ask: (timeoutMs: number) => Promise<unknown>, saves: Promise<void>[]): Promise<boolean> {
   const from = turn;
   const login = lastLogin();
   const mine = leaves;
   const overtaken = () => from !== turn || login !== lastLogin() || mine !== leaves;
+  if (saves.length > 0) {
+    await savedOrGone(saves);
+    if (overtaken()) return false;
+    markLeaving();
+  }
   for (let failures = 1; ; failures++) {
     try {
       await ask(WHO_WAIT_MS);
@@ -456,8 +481,8 @@ function leave(all: boolean): Promise<boolean> {
   if (leaving && (leaving.all || !all)) return leaving.done;
   const mine = ++leaves;
   markLeaving();
-  for (const run of beforeLeaving) run();
-  const done = askedToLeave(all ? api.logoutAll : api.logout)
+  const saves = [...beforeLeaving].map((run) => run()).filter((save) => save instanceof Promise);
+  const done = askedToLeave(all ? api.logoutAll : api.logout, saves)
     .then(async (out) => {
       if (!out) return false;
       tellLogin('out');

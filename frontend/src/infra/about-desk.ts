@@ -6,7 +6,7 @@ import { pushed, stepped } from '@/infra/about-presets';
 import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lyingBeside, type MadeOn, mostOf, nextNth, notePress, noteSavedPast, noteSent, noteUnsure, type Pressed, readKept, savedPast, type Seen, sentBefore, sentFrom, type Source, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
-import { idOfThisLogin, mayRecover, meAtom, myIdAtom, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
+import { idOfThisLogin, mayRecover, meAtom, myIdAtom, onLeaving, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
 import { store } from '@/infra/store';
@@ -40,6 +40,7 @@ const KEPT_ID_WAIT_MS = 15_000;
 export const QUIET_MS = 30_000;
 const LOOK_MS = 1000;
 const LAND_TRIES = 5;
+const LAST_TRIES = 5;
 const NO_ANSWER = 'TimeoutError';
 const OVER_TRIES = 3;
 const PRINT = 'p:';
@@ -906,6 +907,19 @@ export class AboutDesk {
     return this.own() && this.sending && !this.stored;
   }
 
+  owes(): boolean {
+    return this.own() && !this.asks && (this.sending || this.unsaved);
+  }
+
+  async saveLast(): Promise<void> {
+    if (!this.dirty) await this.last;
+    for (let left = LAST_TRIES; left > 0 && this.owes(); left--) {
+      const saved = await (this.dirty || !this.sending ? this.put(false, this.away, !this.dirty) : this.last);
+      if (saved) this.watch?.saved();
+      else if (!this.sending) return;
+    }
+  }
+
   private leave(): void {
     if (!this.mine()) return this.setAside();
     if (this.dirty || (this.unsaved && !this.sending)) void this.put(false, this.away);
@@ -983,6 +997,11 @@ export class AboutDesk {
     };
   }
 }
+
+onLeaving(() => {
+  const desk = newest.get(store.get(meAtom) ?? '');
+  return desk?.owes() ? desk.saveLast() : undefined;
+});
 
 export interface DeskHold {
   get: () => AboutDesk | null;

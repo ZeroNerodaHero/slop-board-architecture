@@ -44,6 +44,8 @@ let failure: Failure | null = null;
 let line: (() => void)[] | null = null;
 let saves: { at: number; by: string | null; ids: string[]; landed: boolean }[] = [];
 let reports: string[] = [];
+let outs: { at: number; keepalive: boolean }[] = [];
+let outFails = false;
 
 const block = (id: string, row: number): AboutBlock =>
   ({ id, kind: 'text', col: 1, row, w: 4, h: 2, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 1, href: '', title: '', sub: '', md: id, file: 0, bg: 0 }) as unknown as AboutBlock;
@@ -77,7 +79,9 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
   const url = String(input);
   if (url === '/api/me') return whoFails ? says({ error: 'down' }, 503) : says(cookie);
   if (url === '/api/login') return says({ name: cookie.name });
-  if (url === '/api/logout') {
+  if (url === '/api/logout' || url === '/api/logout-all') {
+    outs.push({ at: Date.now(), keepalive: init?.keepalive === true });
+    if (outFails) throw new TypeError('failed to fetch');
     cookie = { id: null, name: null };
     return says(null);
   }
@@ -205,6 +209,8 @@ beforeEach(() => {
   line = null;
   saves = [];
   reports = [];
+  outs = [];
+  outFails = false;
   page.visibilityState = 'visible';
 });
 afterEach(async () => {
@@ -520,8 +526,10 @@ for (const running of [false, true])
         await pass(1_000);
         assert.equal(line.length, 1);
       }
+      const out = tab.auth.logout();
+      if (running) await pass(5_000);
+      assert.equal(await out, true);
       const made = saves.length;
-      await tab.auth.logout();
       whoFails = askFails;
       cookie = BOB;
       await tab.auth.login('bob', 'x');
@@ -622,4 +630,243 @@ test('words typed before the page knows the account id are saved, and kept once 
   failure = null;
   await pass(31_000);
   assert.deepEqual([idsOf(draft), e.desk.unsaved, kept()], [['a', 'b'], false, []]);
+});
+
+type Tab = Awaited<ReturnType<typeof openTab>>;
+const typing = (e: Awaited<ReturnType<Tab['edit']>>, ...ids: string[]) => {
+  e.desk.remember(true);
+  e.desk.edit(doc(...ids).blocks, 16, false);
+};
+const loggingOut = async (done: Promise<boolean>) => {
+  await pass(300);
+  assert.equal(outs.length, 1);
+  return done;
+};
+const landed = () => saves.filter((save) => save.landed).map((save) => [save.by, save.ids]);
+const left = (tab: Tab) => [outs.length, tab.store.get(tab.auth.meAtom), [...disk.keys()].filter((key) => key.startsWith('about-'))];
+const GONE = [1, null, []];
+
+for (const out of ['logout', 'logoutAll'] as const)
+  test(`log out: words typed right before ${out} are saved first`, async () => {
+    const tab = await openTab();
+    const e = await tab.edit();
+    typing(e, 'a', 'last');
+    line = [];
+    const done = tab.auth[out]();
+    await pass(1_000);
+    assert.deepEqual([saves.map((save) => save.ids), outs], [[['a', 'last']], []]);
+    await release();
+    assert.equal(await loggingOut(done), true);
+    assert.deepEqual([landed(), idsOf(draft), left(tab)], [[['ann', ['a', 'last']]], ['a', 'last'], GONE]);
+  });
+
+test('log out: words typed while an older save is answered are saved first', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  line = [];
+  await e.type('a', 'one');
+  typing(e, 'a', 'one', 'two');
+  const done = tab.auth.logout();
+  await pass(1_000);
+  assert.deepEqual([saves.length, outs], [1, []]);
+  await release();
+  assert.equal(await loggingOut(done), true);
+  assert.deepEqual([idsOf(draft), left(tab)], [['a', 'one', 'two'], GONE]);
+});
+
+test('log out: words typed while it waits are saved too', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  typing(e, 'a', 'one');
+  line = [];
+  const done = tab.auth.logout();
+  await pass(100);
+  typing(e, 'a', 'one', 'two');
+  await release();
+  assert.equal(await loggingOut(done), true);
+  assert.deepEqual([idsOf(draft), left(tab)], [['a', 'one', 'two'], GONE]);
+});
+
+for (const open of [true, false])
+  test(`log out: words whose save failed in an outage are saved once the server is back, editor ${open ? 'open' : 'left'}`, async (t) => {
+    t.mock.method(Math, 'random', () => 0.9);
+    const tab = await openTab();
+    const e = await tab.edit();
+    failure = 'cut';
+    await e.type('a', 'last');
+    await pass(16_000);
+    if (!open) e.close();
+    await settle();
+    assert.equal(e.desk.unsaved, true);
+    failure = null;
+    assert.equal(await loggingOut(tab.auth.logout()), true);
+    assert.deepEqual([idsOf(draft), left(tab)], [['a', 'last'], GONE]);
+  });
+
+test('log out: a save from before the press that fails after it is made once more', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  failure = 'cut';
+  line = [];
+  await e.type('a', 'last');
+  failure = null;
+  const done = tab.auth.logout();
+  await pass(500);
+  assert.deepEqual(outs, []);
+  await release();
+  assert.equal(await loggingOut(done), true);
+  assert.deepEqual([saves.length, idsOf(draft), left(tab)], [2, ['a', 'last'], GONE]);
+});
+
+test('log out: a draft discarded in an outage does not come back', async (t) => {
+  t.mock.method(Math, 'random', () => 0.9);
+  const tab = await openTab();
+  const e = await tab.edit();
+  await e.type('a', 'draft');
+  assert.deepEqual(idsOf(draft), ['a', 'draft']);
+  const now = await e.desk.readLive(true);
+  failure = 'cut';
+  e.desk.edit(now.page.blocks, 16, true, now);
+  await pass(16_000);
+  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'draft'], true]);
+  failure = null;
+  assert.equal(await loggingOut(tab.auth.logout()), true);
+  assert.deepEqual([idsOf(draft), left(tab)], [['a'], GONE]);
+});
+
+test('log out: a save that is never answered holds it for five seconds and no more', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  failure = 'silent';
+  typing(e, 'a', 'last');
+  const pressed = Date.now();
+  const done = tab.auth.logout();
+  await pass(4_900);
+  assert.deepEqual(outs, []);
+  assert.equal(await loggingOut(done), true);
+  assert.equal(outs[0]!.at - pressed, 5_000);
+  await pass(30_000);
+  assert.deepEqual([draft, saves.length, left(tab)], [null, 1, GONE]);
+});
+
+for (const what of ['error', 'cut', 'busy', 'refused', 'logged out'] as const)
+  test(`log out: a save that fails (${what}) is tried once and does not hold it`, async () => {
+    const tab = await openTab();
+    const e = await tab.edit();
+    failure = what;
+    typing(e, 'a', 'last');
+    const pressed = Date.now();
+    const done = tab.auth.logout();
+    await settle();
+    assert.deepEqual([outs.map((out) => out.at - pressed), saves.length], [[0], 1]);
+    assert.equal(await done, true);
+    failure = null;
+    await pass(60_000);
+    assert.deepEqual([draft, saves.length, left(tab)], [null, 1, GONE]);
+  });
+
+test('log out: with nothing to save it goes out in the same moment', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  await e.type('a', 'saved');
+  const made = saves.length;
+  const done = tab.auth.logout();
+  assert.equal(outs.length, 1);
+  assert.equal(await done, true);
+  assert.deepEqual([saves.length, left(tab)], [made, GONE]);
+});
+
+test('log out: the words never go over a newer draft of another device', async (t) => {
+  t.mock.method(Math, 'random', () => 0.9);
+  const tab = await openTab();
+  const e = await tab.edit();
+  failure = 'cut';
+  await e.type('a', 'mine');
+  await pass(8_000);
+  elsewhere('a', 'theirs');
+  failure = null;
+  assert.equal(await loggingOut(tab.auth.logout()), true);
+  assert.deepEqual([idsOf(draft), left(tab)], [['a', 'theirs'], GONE]);
+});
+
+for (const way of ['pagehide', 'hidden'] as const)
+  test(`log out: a page that goes (${way}) while it waits sends it at once`, async () => {
+    const tab = await openTab();
+    const e = await tab.edit();
+    failure = 'silent';
+    typing(e, 'a', 'last');
+    const done = tab.auth.logout();
+    await pass(200);
+    assert.deepEqual(outs, []);
+    if (way === 'hidden') await show('hidden');
+    else heard.dispatchEvent(new Event('pagehide'));
+    await settle();
+    assert.deepEqual(outs.map((out) => out.keepalive), [true]);
+    assert.equal(await done, true);
+    assert.deepEqual(left(tab), GONE);
+  });
+
+for (const next of [BOB, ANN, null])
+  test(`log out: ${next?.name ?? 'nobody'} signed in by another tab while it waits is left alone`, async () => {
+    const tab = await openTab();
+    const mark = (await import(new URL(`../src/infra/login-mark.ts?tab=s${tabs}`, import.meta.url).href)) as typeof import('../src/infra/login-mark.ts');
+    const e = await tab.edit();
+    line = [];
+    failure = 'cut';
+    typing(e, 'a', 'secret');
+    const done = tab.auth.logout();
+    await pass(200);
+    cookie = next ?? { id: null, name: null };
+    mark.tellLogin(next ? 'in' : 'out');
+    await tab.auth.askWhoAfresh();
+    failure = null;
+    await release();
+    await pass(6_000);
+    assert.equal(await done, false);
+    await pass(60_000);
+    assert.deepEqual([outs, cookie.name, landed()], [[], next?.name ?? null, next === ANN ? [['ann', ['a', 'secret']]] : []]);
+    assert.deepEqual([tab.store.get(tab.auth.meAtom), kept()], [next?.name ?? null, []]);
+  });
+
+test('log out: a login that ends elsewhere while it waits leaves nothing on the device', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  failure = 'silent';
+  typing(e, 'a', 'secret');
+  const done = tab.auth.logout();
+  await pass(200);
+  assert.equal(kept().length, 1);
+  cookie = { id: null, name: null };
+  tab.auth.forgetMe();
+  assert.deepEqual(kept(), []);
+  await pass(6_000);
+  assert.equal(await done, false);
+  assert.deepEqual(kept(), []);
+});
+
+test('log out: a second press for every device while the first waits ends the login once', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  failure = 'silent';
+  typing(e, 'a', 'last');
+  const one = tab.auth.logout();
+  await pass(1_000);
+  const all = tab.auth.logoutAll();
+  await pass(5_100);
+  assert.deepEqual([await one, await all, left(tab)], [false, true, GONE]);
+});
+
+test('log out: when it fails after the wait the words stay and the editor goes on saving', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  failure = 'cut';
+  outFails = true;
+  typing(e, 'a', 'last');
+  const done = tab.auth.logout();
+  await pass(60_000);
+  assert.equal(await done, false);
+  assert.equal(kept().length, 1);
+  failure = null;
+  await pass(31_000);
+  assert.deepEqual([idsOf(draft), e.desk.unsaved, tab.store.get(tab.auth.meAtom)], [['a', 'last'], false, 'ann']);
 });
