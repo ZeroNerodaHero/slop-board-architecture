@@ -6960,6 +6960,13 @@
   ],
   "removed": [
     {
+      "id": "phone-search-replies",
+      "name": "replies in the phone search",
+      "what": "The search on a phone finds threads, not replies. Inside a thread the search still finds its replies.",
+      "date": "2026-12-25",
+      "pr": 2073
+    },
+    {
       "id": "phone-bulletin-hottest",
       "name": "\"hottest\" label on the phone bulletin",
       "what": "A small flame and the word on the first story. The first story is still the big one.",

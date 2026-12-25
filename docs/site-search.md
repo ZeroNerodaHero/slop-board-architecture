@@ -73,7 +73,7 @@ statements with a plan for any word.
 
 the search of one board asks for the newest 21 by title and the newest 21 by text on their own and joins them, so each half can
 use its index or walk back from the newest post. measured on 60,000 threads (29,000 on one board) and 720,000 replies: at most
-13 ms for any word and board, where the search of the whole site took up to 25 ms with replies and 24 ms without.
+12 ms for any word and board, where the search of the whole site took up to 25 ms with replies and 24 ms without.
 
 ## the page
 
