@@ -145,12 +145,21 @@ const voices: string[] = []
 let answer: (ok: boolean) => void = nothing
 let refusal: Record<string, unknown> = { error: 'slow down' }
 let holdUpload: Promise<void> | null = null
+let uploadStatuses: number[] = []
+const reports: string[] = []
+Object.assign(globalThis, { __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/board/tech' } })
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  if (String(input) === '/api/errors') {
+    reports.push(JSON.parse(String(init?.body)).message)
+    return reply(null)
+  }
   if (!String(input).endsWith('/threads')) {
     if (String(input).includes('/board-images')) asked += 1
     await holdUpload
+    const status = uploadStatuses.shift()
+    if (status) return new Response('<html></html>', { status })
   }
   if (String(input).includes('/board-audio')) {
     const heard = await new Response(init?.body).text()
@@ -240,6 +249,8 @@ beforeEach(() => {
   uploads = 0
   asked = 0
   holdUpload = null
+  uploadStatuses = []
+  reports.length = 0
   refusal = { error: 'slow down' }
   store.set(meAtom, 'ann')
   for (const draft of readDrafts()) dropDraft(draft.id)
@@ -1023,3 +1034,48 @@ test('a picture that hangs over a change of account is never posted by the next 
   await pass(5)
   assert.deepEqual([asked, posted.length], [1, 0])
 })
+
+test('a picture cloudflare gives up on goes up once and again only when send is pressed', async () => {
+  uploadStatuses = [524]
+  const answered = await hang(true)
+  await pass(125)
+  await answered()
+  assert.equal(asked, 1)
+  assert.equal(sending(), false)
+  assert.equal(notice(), 'could not reach the server')
+  assert.deepEqual(reports, ['POST /api/board-images: http 524'])
+  type('thread-text', 'first and more')
+  await pass(5)
+  assert.equal(readDrafts()[0]!.text, 'first and more')
+  assert.equal(asked, 1)
+  assert.deepEqual(posted, [])
+  await start()
+  assert.equal(asked, 2)
+  assert.deepEqual(posted[0]?.imageIds, ['up-1'])
+  answer(false)
+  await wait(30)
+})
+
+test('the autosave after a picture cloudflare gave up on does not send it again', async () => {
+  uploadStatuses = [524]
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  await fill()
+  await pass(1)
+  assert.equal(asked, 1)
+  type('thread-text', 'first and more')
+  await pass(5)
+  assert.equal(readDrafts()[0]!.text, 'first and more')
+  assert.equal(asked, 1)
+})
+
+for (const status of [429, 503, 504, 520, 522, 523]) {
+  test(`a waiting send still sends a picture again after a ${status}`, async () => {
+    uploadStatuses = [status]
+    const answered = await hang(true)
+    await answered()
+    assert.equal(asked, 2)
+    assert.deepEqual(posted[0]?.imageIds, ['up-1'])
+    answer(false)
+    await wait(30)
+  })
+}

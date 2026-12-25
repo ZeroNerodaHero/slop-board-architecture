@@ -37,7 +37,10 @@ bytes are out. "All sent" is read from the progress itself, since Firefox fires 
 the answer. Progress of one upload also counts for the others in the tab, which may be queued behind it on the
 same line. A timer that fires more than 5 s late means the device slept, so the wait starts again. An upload that
 is given up is aborted and ends with `NoAnswer`. The server may still have saved it, so nothing sends it again
-until the person does (`upload-once.ts`). Uploads in chat have no limit.
+until the person does (`upload-once.ts`). A 524 ends it the same way, and is still reported: Cloudflare says with it
+that the server took the request and did not answer in time. Every other error may be sent again: 522 and 523 (and a
+504 from caddy) mean the server was not reached, 520 that the connection broke or the answer made no sense, like any
+lost connection. Uploads in chat have no limit, and a 524 there stays an `ApiError`.
 
 ## `ask-until-answered.ts`
 
