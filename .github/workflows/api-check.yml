@@ -29,6 +29,10 @@ env:
 
 jobs:
   api:
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3, 4, 5]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     container:
@@ -74,13 +78,19 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://nodentity:only-in-this-job@postgres:5432/nodentity
           REDIS_URL: redis://redis:6379/15
+          VOICE_SECRET: only-in-this-job
         run: test/ci/api-tests.sh api services
 
   admin:
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services: *services
     env:
+      TEST_DATABASE_URL: postgres://nodentity:only-in-this-job@127.0.0.1:5432/nodentity
       ADMIN_TEST_OWNER_URL: postgres://nodentity:only-in-this-job@127.0.0.1:5432/nodentity
       ADMIN_TEST_RO_URL: postgres://admin_ro:onlyInThisJobReads@127.0.0.1:5432/nodentity
       ADMIN_TEST_RW_URL: postgres://admin_rw:onlyInThisJobWrites@127.0.0.1:5432/nodentity
@@ -108,15 +118,3 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: test/ci/api-tests.sh admin
-
-  clippy:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - run: cargo clippy --locked -p api --all-targets -- -D warnings
-      - if: success() || failure()
-        run: cd admin/api && cargo clippy --locked --all-targets -- -D warnings

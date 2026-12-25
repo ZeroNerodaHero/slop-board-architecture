@@ -16,8 +16,8 @@ case "$crate $part" in
   "api plain")
     for tool in ffmpeg ffprobe pdfinfo pdftoppm; do command -v "$tool" >/dev/null || { echo "$tool is missing, its tests would pass without running" >&2; exit 1; }; done
     pick=() ;;
-  "api services") : "${TEST_DATABASE_URL:?}" "${REDIS_URL:?}"; pick=(--ignored) ;;
-  "admin all") : "${ADMIN_TEST_OWNER_URL:?}" "${ADMIN_TEST_RO_URL:?}" "${ADMIN_TEST_RW_URL:?}" "${ADMIN_TEST_REDIS_URL:?}"; pick=(--include-ignored) ;;
+  "api services") : "${TEST_DATABASE_URL:?}" "${REDIS_URL:?}" "${VOICE_SECRET:?}"; pick=(--ignored) ;;
+  "admin all") : "${TEST_DATABASE_URL:?}" "${ADMIN_TEST_OWNER_URL:?}" "${ADMIN_TEST_RO_URL:?}" "${ADMIN_TEST_RW_URL:?}" "${ADMIN_TEST_REDIS_URL:?}"; pick=(--include-ignored) ;;
   *) echo "no part called $part in $crate" >&2; exit 1 ;;
 esac
 
