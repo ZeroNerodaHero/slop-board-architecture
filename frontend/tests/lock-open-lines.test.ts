@@ -262,9 +262,9 @@ async function open() {
 }
 type Tab = Awaited<ReturnType<typeof open>>
 
-const OPENED = ['ok:hello from ben', 'ok:hi ben', 'ok:look', 'ok:']
+const OPENED = ['ok:hello from ben', 'ok:hi ben', 'ok:look at this', 'ok:']
 const LOCKED = ['locked:', 'locked:', 'locked:', 'locked:']
-const NEVER = ['hello from ben', 'hi ben', 'look', PICTURE.key]
+const NEVER = ['hello from ben', 'hi ben', 'look at this', PICTURE.key]
 const holds = (tab: Tab) => {
   const said = JSON.stringify([tab.lines(), tab.last(), tab.hits()])
   return NEVER.filter((words) => said.includes(words))
@@ -294,7 +294,7 @@ beforeEach(async () => {
   posted = []
   await say(1, BEN, ANN, textInner('hello from ben'))
   await say(2, ANN, BEN, textInner('hi ben', { reply: { id: 1 }, mentions: ['ben'] }))
-  await say(3, BEN, ANN, textInner('look', { images: [PICTURE], embed: { url: 'https://example.com/', title: 'look' } }))
+  await say(3, BEN, ANN, textInner('look at this', { images: [PICTURE], embed: { url: 'https://example.com/', title: 'look at this' } }))
   await say(4, BEN, ANN, controlInner('on'), 'shield_on')
 })
 
@@ -312,7 +312,7 @@ test('locking private messages reaches lines already open', async () => {
   const one = await unlocked()
   assert.equal(one.line(2)?.reply?.text, 'hello from ben')
   assert.equal(one.line(3)?.images.length, 1)
-  assert.equal(one.line(3)?.embed?.title, 'look')
+  assert.equal(one.line(3)?.embed?.title, 'look at this')
   await one.shield.lockShield()
   await settle()
   isLocked(one)
@@ -378,7 +378,7 @@ test('unlocking again brings back the quote of a line that is not loaded', async
   assert.equal(one.line(PAGE + 5)?.reply?.text, 'the first word')
   await one.shield.lockShield()
   await settle()
-  assert.equal(JSON.stringify(one.lines()).includes('word'), false)
+  assert.doesNotMatch(JSON.stringify(one.lines()), /word \d|first word/)
   await one.shield.unlockShield(ANN.phrase)
   await all(one)
   await until(() => one.line(PAGE + 5)?.reply?.text === 'the first word', 'the quote never came back')
@@ -541,9 +541,12 @@ const olderFails = () => {
   return { mend: () => (down = false), restore: () => (globalThis.fetch = real) }
 }
 const connect = async (tab: Tab) => {
+  await until(() => reads.older === 1, 'the older page was not asked for')
+  await settle()
   tab.events.startEvents()
   await until(() => tab.store.get(tab.events.eventsPhaseAtom) === 'open', 'never connected')
   tab.dms.selectDm('ben')
+  await until(() => reads.thread === 2 && reads.older === 2, 'the first connection did not check the chat')
   await settle()
 }
 const reconnect = async (tab: Tab) => {
@@ -565,16 +568,16 @@ test('a quote whose older page failed comes when the connection returns, without
     await allOpen(tab)
     await connect(tab)
     assert.deepEqual(tab.line(LAST)?.reply, { id: 1, waiting: true })
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     const ids = tab.lines().map((l) => l.id)
     older.mend()
     await reconnect(tab)
     await until(() => tab.line(LAST)?.reply?.text === 'the first word', 'the quote never came')
-    assert.equal(reads.older, 2)
+    assert.equal(reads.older, 3)
     assert.deepEqual(tab.lines().map((l) => l.id), ids)
     assert.deepEqual(said, ['nothing yet', 'the first word'])
     await reconnect(tab)
-    assert.equal(reads.older, 2)
+    assert.equal(reads.older, 3)
   } finally {
     older.restore()
   }
@@ -595,8 +598,8 @@ for (const [name, ms] of [
       const { tab } = await firstUnlock(LAST)
       await allOpen(tab)
       await connect(tab)
-      assert.equal(reads.older, 1)
-      for (const times of [2, 3, 4]) {
+      assert.equal(reads.older, 2)
+      for (const times of [3, 4, 5]) {
         await reconnect(tab)
         assert.equal(reads.older, times)
         assert.deepEqual([LAST, LAST + 1, LAST + 2].map((id) => tab.line(id)?.reply?.waiting), [true, true, true])
@@ -606,7 +609,7 @@ for (const [name, ms] of [
       const quotes = () => [LAST, LAST + 1, LAST + 2].map((id) => tab.line(id)?.reply?.text)
       await until(() => quotes().every(Boolean), 'not every quote came')
       assert.deepEqual(quotes(), ['the first word', 'word 2', 'word 3'])
-      assert.equal(reads.older, 5)
+      assert.equal(reads.older, 6)
     } finally {
       older.restore()
     }
@@ -620,15 +623,15 @@ test('a quote whose older page failed is not asked for while locked, and comes w
     const { tab } = await firstUnlock(LAST)
     await allOpen(tab)
     await connect(tab)
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     older.mend()
     await tab.shield.lockShield()
     await reconnect(tab)
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     assert.ok(tab.lines().every((l) => l.lock === 'locked' && !l.reply))
     await tab.shield.unlockShield(ANN.phrase)
     await until(() => tab.line(LAST)?.reply?.text === 'the first word', 'never came with the unlock')
-    assert.equal(reads.older, 2)
+    assert.equal(reads.older, 3)
   } finally {
     older.restore()
   }
@@ -644,7 +647,7 @@ test('a quote whose older page failed is not asked for by another account', asyn
     await allOpen(tab)
     await connect(tab)
     assert.deepEqual(tab.line(LAST)?.reply, { id: 1, waiting: true })
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     older.mend()
     await tab.auth.logout()
     cookie = CAT
@@ -655,7 +658,7 @@ test('a quote whose older page failed is not asked for by another account', asyn
     tab.dms.selectDm('ben')
     await settle()
     await reconnect(tab)
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     assert.equal(JSON.stringify([tab.lines(), tab.last()]).includes('the first word'), false)
   } finally {
     older.restore()
@@ -849,7 +852,7 @@ for (const [name, path, act] of [
     isLocked(one)
     await one.shield.unlockShield(ANN.phrase)
     await opened(one)
-    assert.equal(one.line(3)?.embed?.title, 'look')
+    assert.equal(one.line(3)?.embed?.title, 'look at this')
   })
 
 test('opened pictures are let go of', async () => {

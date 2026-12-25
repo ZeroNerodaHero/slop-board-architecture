@@ -49,6 +49,11 @@ let gate: Promise<void> | null = null
 globalThis.fetch = (async (input: string) => {
   const url = new URL(String(input), 'http://local/')
   if (url.pathname.includes('/around/')) return Response.json({ lines: range(20, 70) })
+  if (url.pathname.endsWith('/before')) {
+    const [ms, seq] = url.searchParams.get('id')!.split('-').map(Number)
+    const older = range(0, said).filter(({ at }) => at < ms! || (at === ms && seq! > 0))
+    return Response.json({ lines: older.slice(-50) })
+  }
   if (!url.pathname.endsWith('/messages')) return Response.json({ lines: [] })
   await gate
   return Response.json({ general: range(Math.max(0, said - 100), said) })

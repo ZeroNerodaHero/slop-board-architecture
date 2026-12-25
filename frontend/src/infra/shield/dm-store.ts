@@ -25,10 +25,11 @@ async function openCached(cache: CryptoKey, row: Sealed): Promise<Cached | null>
   }
 }
 
-export async function cachePut(cache: CryptoKey, place: string, entry: Cached): Promise<void> {
+export async function cachePut(cache: CryptoKey, place: string, entry: Cached, still = () => true): Promise<void> {
   const k = keyOf(place, entry.id);
   const iv = random(12);
   const ct = await gcmSeal(cache, iv, utf8(JSON.stringify(entry)), aad(k));
+  if (!still()) return;
   await put('cache', k, { k, iv, ct } satisfies Sealed);
 }
 
@@ -66,18 +67,24 @@ export const keepSeen = (sender: string, book: SeenBook) => put('seen', sender, 
 
 export const forgetBooks = () => books.clear();
 
-export type Pinned = { kid: string; ed: string; x: string; first_seen: number; verified_kid: string | null };
+export type Pinned = { kid: string; ed: string; x: string; first_seen: number; verified_kid: string | null; untold?: boolean };
 
-export async function pinPeer(key: PublicKey): Promise<{ pin: 'first' | 'same' | 'changed'; verified: boolean }> {
+export async function pinPeer(key: PublicKey): Promise<{ pin: 'first' | 'same' | 'changed'; verified: boolean; untold: boolean }> {
   const kid = b64u.encode(key.kid);
   const had = await get<Pinned>('peers', key.userId);
-  if (had && had.kid === kid) return { pin: 'same', verified: had.verified_kid === kid };
-  await put('peers', key.userId, { kid, ed: b64u.encode(key.ed25519), x: b64u.encode(key.x25519), first_seen: Date.now(), verified_kid: null } satisfies Pinned);
-  return { pin: had ? 'changed' : 'first', verified: false };
+  if (had && had.kid === kid) return { pin: 'same', verified: had.verified_kid === kid, untold: had.untold === true };
+  await put('peers', key.userId, { kid, ed: b64u.encode(key.ed25519), x: b64u.encode(key.x25519), first_seen: Date.now(), verified_kid: null, untold: !!had } satisfies Pinned);
+  return { pin: had ? 'changed' : 'first', verified: false, untold: !!had };
 }
 
-export async function markVerified(userId: string, kid: string | null): Promise<void> {
+export async function markVerified(userId: string, kid: string | null, still = () => true): Promise<boolean> {
   const had = await get<Pinned>('peers', userId);
-  if (!had) return;
-  await put('peers', userId, { ...had, verified_kid: kid && had.kid === kid ? kid : null });
+  if (!had || !still() || (kid && had.kid !== kid)) return false;
+  await put('peers', userId, { ...had, verified_kid: kid, untold: !kid && had.untold === true } satisfies Pinned);
+  return true;
+}
+
+export async function markTold(userId: string, kid: string): Promise<void> {
+  const had = await get<Pinned>('peers', userId);
+  if (had?.untold && had.kid === kid) await put('peers', userId, { ...had, untold: false } satisfies Pinned);
 }

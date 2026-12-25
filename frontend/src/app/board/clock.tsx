@@ -1,6 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 
-import { ago, agoShort } from '@/utils/since'
+import { lastPostAt } from '@/app/board/last-post'
+import type { ThreadCard } from '@/contracts/model'
+import { Tooltip } from '@/shared-components/Tooltip'
+import { cn } from '@/utils/cn'
+import { ago, agoShort, postedParts } from '@/utils/since'
 
 const TICK_MS = 30000
 
@@ -46,5 +50,28 @@ export function Ago({ at, className, short = false }: { at: string | number | Da
     <time dateTime={iso} className={className}>
       {short ? agoShort(iso, now) : ago(iso, now)}
     </time>
+  )
+}
+
+export function LastPost({ card, className }: { card: ThreadCard; className?: string }) {
+  const now = useSyncExternalStore(subscribeTick, readTick, readTick)
+  const at = lastPostAt(card)
+  const when = new Date(at)
+  const parts = postedParts(at, now)
+  return (
+    <Tooltip content={when.toLocaleString()}>
+      <time
+        dateTime={when.toISOString()}
+        role="img"
+        aria-label={`last post ${parts.join(' ')}`}
+        className={cn('ml-auto flex h-4 min-w-0 flex-wrap justify-end gap-x-[1ch] overflow-hidden whitespace-nowrap leading-4', className)}
+      >
+        {parts.map((part) => (
+          <span key={part} className="max-w-full truncate">
+            {part}
+          </span>
+        ))}
+      </time>
+    </Tooltip>
   )
 }

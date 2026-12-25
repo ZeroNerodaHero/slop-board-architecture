@@ -1,6 +1,7 @@
 import { mayRecover, refusedForMs } from '@/infra/atoms/auth-atoms';
 import { retryDelay } from '@/infra/rt/wire';
 
+export const SLOW_MS = 10_000;
 const RETURN_GAP_MS = 2_000;
 const MISSES_ON_RETURN = 3;
 const RETURNS = ['online', 'focus', 'pageshow'];
@@ -9,11 +10,12 @@ export interface AskAgain {
   asking: () => void;
   missed: (err: unknown) => boolean;
   missing: () => boolean;
+  waiting: () => boolean;
   returned: () => void;
   stop: () => void;
 }
 
-export function askAgain(ask: () => void, wanted: () => boolean): AskAgain {
+export function askAgain(ask: () => void, wanted: () => boolean, tries = Infinity): AskAgain {
   let misses = 0;
   let notBefore = 0;
   let busy = false;
@@ -58,10 +60,11 @@ export function askAgain(ask: () => void, wanted: () => boolean): AskAgain {
       misses += 1;
       const refused = refusedForMs(err);
       notBefore = Date.now() + Math.max(RETURN_GAP_MS, refused);
-      askAt(Date.now() + refused + retryDelay(misses, Math.random));
+      if (misses < tries) askAt(Date.now() + refused + retryDelay(misses, Math.random));
       return true;
     },
     missing: () => misses > 0,
+    waiting: () => next !== null,
     returned,
     stop: () => {
       dropNext();

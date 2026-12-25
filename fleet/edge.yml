@@ -35,6 +35,8 @@ services:
         condition: service_completed_successfully
       pages:
         condition: service_completed_successfully
+    sysctls:
+      net.ipv4.tcp_migrate_req: "1"
 
   cache:
     image: nginx:1.27-alpine

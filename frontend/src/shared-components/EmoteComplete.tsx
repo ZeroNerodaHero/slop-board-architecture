@@ -1,6 +1,8 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useId, useState } from 'react';
 
 import { type Emote, emoteQueryAt, emoteSrc, matchEmotes, notePicked, useUsableEmotes } from '@/infra/emotes';
+import type { Edit } from '@/infra/failed-lines';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
 import { Tooltip } from '@/shared-components/Tooltip';
 import type { CaretSource, CaretTarget } from '@/shared-components/ChatTextBox';
@@ -26,7 +28,7 @@ export function useEmoteComplete({
   group
 }: {
   value: string;
-  onChange: (next: string) => void;
+  onChange: (next: string, edit: Edit) => void;
   input: RefObject<CaretTarget | null>;
   id?: string;
   group?: string | null;
@@ -50,7 +52,7 @@ export function useEmoteComplete({
     const next = value.slice(0, at.start) + word + value.slice(caret);
     const to = at.start + word.length;
     notePicked(emote);
-    onChange(next);
+    onChange(next, { took: { start: at.start, end: caret } });
     setCaret(to);
     setActive(0);
     requestAnimationFrame(() => input.current?.setSelectionRange(to, to));
@@ -58,7 +60,7 @@ export function useEmoteComplete({
 
   const box: EmoteCompleteBox = {
     onKeyDown: (e) => {
-      if (!open || e.nativeEvent.isComposing) return false;
+      if (!open || shouldIgnore(e.nativeEvent)) return false;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         const step = e.key === 'ArrowDown' ? 1 : -1;

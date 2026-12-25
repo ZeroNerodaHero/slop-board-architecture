@@ -1,0 +1,73 @@
+const CLOSERS = /(?:<\/[a-z0-9]+>)*$/;
+const OPENERS = /^(?:<(?!br\b)[a-z][^>]*>)*/;
+const TAG = /<(\/?)([a-z][a-z0-9]*)[^>]*>/g;
+
+function openAt(html: string): string[] {
+  const open: string[] = [];
+  for (const [all, end, name] of html.matchAll(TAG)) {
+    if (end) open.pop();
+    else if (name !== 'br') open.push(all);
+  }
+  return open;
+}
+
+const TWINS: Record<string, string> = { b: 'strong', i: 'em', strike: 's', del: 's' };
+
+function oneName(html: string): string {
+  return html.replace(/<(\/?)(b|i|strike|del)(?=[ >])/g, (_, end: string, name: string) => `<${end}${TWINS[name]}`);
+}
+
+const kindOf = (opener: string) => opener.replace(/ style="[^"]*"/, '');
+
+const isEmpty = (html: string) => !html.replace(/<(?!br\b)[^>]*>|<br>(?=(?:<\/[a-z0-9]+>)*$)|\u200b/g, '');
+
+export function joinedLine(before: string, after: string): string {
+  const head = oneName(before);
+  const tail = oneName(after);
+  if (isEmpty(head)) return tail;
+  if (isEmpty(tail)) return head;
+  const first = head.replace(/<br>(?=(?:<\/[a-z0-9]+>)*$)/, '');
+  const words = first.replace(CLOSERS, '');
+  const open = openAt(words);
+  const next = OPENERS.exec(tail)?.[0].match(/<[^>]*>/g) ?? [];
+  let same = 0;
+  while (same < open.length && same < next.length && kindOf(open[same] ?? '') === kindOf(next[same] ?? '')) same += 1;
+  const closed = first.slice(words.length).match(/<[^>]*>/g) ?? [];
+  return words + closed.slice(0, closed.length - same).join('') + tail.slice(next.slice(0, same).join('').length);
+}
+
+const textOf = (html: string) => html.replace(/<[^>]*>/g, '');
+
+const hasWords = (text: string) => /\S/.test(text.replace(/&nbsp;|\u200b/g, ''));
+
+function sizedWords(html: string): boolean {
+  let at = 0;
+  for (const { 0: tag, index } of html.matchAll(TAG)) {
+    if (hasWords(html.slice(at, index)) && openAt(html.slice(0, at)).some((el) => el.includes('data-size'))) return true;
+    at = index + tag.length;
+  }
+  return false;
+}
+
+const EMPTY = /<([a-z][a-z0-9]*)[^>]*><\/\1>/g;
+
+function typedAfter(before: string, typed: string, after: string): string {
+  const words = before.replace(CLOSERS, '');
+  const ends = before.slice(words.length);
+  const open = openAt(words);
+  const link = open.find((el) => el.startsWith('<a '));
+  const text = typed.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/ $/, '&nbsp;');
+  if (!link || (OPENERS.exec(after)?.[0] ?? '').includes(link)) return words + text + ends;
+  const marks = open.filter((el) => el !== link);
+  return words + ends + marks.join('') + text + ends.replace('</a>', '');
+}
+
+export function pickedLine(before: string, after: string, typed: string): string | null {
+  if (!sizedWords(after)) return null;
+  let head = typed ? typedAfter(before, typed, after) : before;
+  for (let last = ''; last !== head;) {
+    last = head;
+    head = head.replace(EMPTY, '');
+  }
+  return joinedLine(head, /(?:^|[ \n])$/.test(textOf(head)) ? after.replace(/^((?:<[^>]*>)*) /, '$1&nbsp;') : after);
+}

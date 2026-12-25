@@ -9,6 +9,7 @@ import ts from 'typescript'
 
 const PROBES: Record<string, string> = {
   '/AttachMenu.tsx': 'export const AttachMenu = () => null',
+  '/AttachViews.tsx': 'export const AttachPanel = () => null; export const AttachAdd = () => null; export const VoiceTiles = () => null; export const AttachTile = () => null; export const tileClass = () => ""; export const attachPicked = () => false',
   '/Face.tsx': 'export const Face = () => null',
   '/ComposerSlot.tsx': 'export function ComposerSlot(props) { globalThis.composer = props; return null }',
   '/Tooltip.tsx': 'export const TIP_CARD = ""; export const Tooltip = ({ children }) => children'
@@ -29,6 +30,7 @@ registerHooks({
   }
 })
 await import('./alias.ts')
+const { pass, passSeconds, startClock } = await import('./clock.ts')
 
 const nothing = () => undefined
 type Props = Record<string, unknown>
@@ -132,33 +134,38 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   return Response.json({ id: keys.length, from: 'ann', to: 'bob', text: 'ok', at: 1, images: [], reply: null }, { status: 201 })
 }) as typeof fetch
 
-const uploads: { finish: (id: string) => void; fail: () => void }[] = []
+const uploads: { finish: (id: string) => void; fail: () => void; take: () => void }[] = []
 Object.assign(globalThis, {
   XMLHttpRequest: class {
-    upload = {}
+    upload: { onprogress?: (e: object) => void } = {}
     status = 0
     responseText = ''
     onload = nothing
     open = nothing
     setRequestHeader = nothing
+    abort = nothing
     send() {
       const answer = (status: number, body: object) => {
         this.status = status
         this.responseText = JSON.stringify(body)
         this.onload()
       }
-      uploads.push({ finish: (id) => answer(201, { id, duration_ms: 1000 }), fail: () => answer(413, { error: 'upload broke' }) })
+      uploads.push({ finish: (id) => answer(201, { id, duration_ms: 1000 }), fail: () => answer(413, { error: 'upload broke' }), take: () => this.upload.onprogress?.({ lengthComputable: true, loaded: 5, total: 5 }) })
     }
   }
 })
 
 const sealedKeys: string[] = []
 const sealedOut: unknown[][] = []
+const sealedParts: unknown[] = []
+const presses: (number | undefined)[] = []
 const seals: ((what: unknown) => void)[] = []
 Object.assign(globalThis, {
   seals,
-  sealed: async (name: string, text: string, reply: number | null, _parts: unknown, key: string) => {
+  sealed: async (name: string, text: string, reply: number | null, parts: unknown, key: string, _as: string, press?: number) => {
     sealedOut.push([name, text, reply, key])
+    sealedParts.push(parts)
+    presses.push(press)
     keys.push(key)
     sealedKeys.push(key)
     await hold
@@ -176,15 +183,19 @@ const { MemoryRouter } = await import('react-router-dom')
 const { FriendChat } = await import('../src/shared-components/FriendChat.tsx')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { append, closeAllDms, dmActiveAtom, dmAttach, dmMovedAtom, dmNoticeAtom, dmPromptAtom, dmThreadsAtom, openDm, patchShield, selectDm, showDmNotice } = await import('../src/infra/atoms/dm-atoms.ts')
-const { failedLinesAtom, keepFailed } = await import('../src/infra/failed-lines.ts')
+const { failedLinesAtom, keepFailed, nextTurn } = await import('../src/infra/failed-lines.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 const { shieldConfigAtom, shieldStateAtom, unlockSheetAtom } = await import('../src/infra/atoms/shield-state.ts')
 
+await import('../src/infra/shield/dm-crypto.ts')
+await import('../src/infra/shield/media.ts')
+startClock()
+
 const until = async (done: () => boolean) => {
-  for (let i = 0; i < 300 && !done(); i += 1) await new Promise((next) => setTimeout(next, 10))
+  for (let i = 0; i < 300 && !done(); i += 1) await pass(10)
   assert.ok(done(), 'timed out')
-  await new Promise((next) => setTimeout(next, 30))
+  await pass(30)
 }
 
 interface Probe {
@@ -193,7 +204,13 @@ interface Probe {
 }
 const probe = () => (globalThis as unknown as { composer: Probe }).composer
 const box = () => probe().field({}).props
-const type = (value: string) => flushSync(() => box().onChange({ target: { value }, currentTarget: { value } }))
+let state: object = {}
+const type = (value: string, took: { start: number; end: number } | null = null, back: object | null = null) => {
+  const left = state
+  state = back ?? {}
+  flushSync(() => box().onChange({ target: { value }, currentTarget: { value }, took, left, back }))
+  return state
+}
 const idle = () => !probe().send.props.children.props['aria-busy']
 const submit = () => {
   const form = made.findLast((node) => node.nodeName === 'FORM' && propsOf(node)?.onSubmit)!
@@ -215,7 +232,6 @@ flushSync(() => {
 })
 after(() => {
   flushSync(() => root.unmount())
-  setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref()
 })
 
 async function lose() {
@@ -294,7 +310,7 @@ test('a direct message waits in the box until its conversation has loaded', asyn
   flushSync(() => openDm(person('dot')))
   type('first words')
   submit()
-  await new Promise((next) => setTimeout(next, 50))
+  await pass(50)
   assert.deepEqual([keys.length, box().value, idle()], [0, 'first words', false])
   free()
   load = null
@@ -347,7 +363,7 @@ async function out(text: string, ...ids: string[]) {
 const tidy = async () => {
   type('')
   attach()
-  await new Promise((next) => setTimeout(next, 800))
+  await pass(800)
 }
 
 test('a direct message that failed while other words were typed comes back whole, once the box is empty', async () => {
@@ -400,6 +416,85 @@ test('new words that happen to hold the old ones do not swallow them', async () 
   await tidy()
 })
 
+for (const [what, edits, left] of [
+  ['one edit that replaces the sent words keeps the new ones whole', [['okay see you', 0, 2]], 'okay see you'],
+  ['words typed straight on after the sent ones stay without them', [['okay see you', 2, 2]], 'ay see you'],
+  ['one edit of the words typed since leaves the sent ones out', [['ok see yu', 2, 2], ['ok see you', 7, 9]], 'see you'],
+  ['one edit that replaces the sent words after others were put in front keeps all', [['so ok', 0, 0], ['so not ok', 3, 5]], 'so not ok'],
+  ['one edit that puts the sent words in again leaves nothing behind', [['ok ', 0, 2]], ''],
+  ['one edit that is taken back leaves nothing behind', [['okay see you', 0, 2], ['ok', 0, 0]], '']
+] as const) {
+  test(`while a direct message is on its way, ${what}`, async () => {
+    const answer = await out('ok')
+    for (const [text, start, end] of edits) type(text, { start, end })
+    await answer(false)
+    assert.equal(box().value, left)
+    await tidy()
+  })
+}
+
+test('while a direct message is on its way, undo and redo bring back what each text was', async () => {
+  for (const other of ['okay see you', 'hello']) {
+    for (const [last, left] of [['sent', ''], ['more', 'hi'], ['other', other]] as const) {
+      const answer = await out('ok')
+      const states = { sent: state, more: type('ok hi', { start: 2, end: 2 }), other: type(other, { start: 0, end: 5 }) }
+      type('ok hi', null, states.more)
+      type('ok', null, states.sent)
+      if (last !== 'sent') type('ok hi', null, states.more)
+      if (last === 'other') type(other, null, states.other)
+      await answer(false)
+      assert.equal(box().value, left, `${other}, ${last}`)
+      await tidy()
+    }
+  }
+})
+
+test('a direct message whose replaced words are undone stays in the box once when it fails', async () => {
+  const answer = await out('ok')
+  const more = type('ok hi', { start: 2, end: 2 })
+  type('okay', { start: 0, end: 5 })
+  type('ok hi', null, more)
+  await answer(true)
+  assert.equal(box().value, 'ok hi')
+  assert.equal(store.get(failedLinesAtom).length, 0)
+  await tidy()
+})
+
+test('a sent word typed again by hand stays, also after an undo to it', async () => {
+  const answer = await out('ok')
+  type('', { start: 0, end: 2 })
+  type('o', { start: 0, end: 0 })
+  const again = type('ok', { start: 1, end: 1 })
+  type('ok hi', { start: 2, end: 2 })
+  type('ok', null, again)
+  await answer(false)
+  assert.equal(box().value, 'ok')
+  await tidy()
+})
+
+test('undo to words from before the send leaves only what was not sent', async () => {
+  for (const [before, left] of [['ok hi', 'hi'], ['hello', 'hello']] as const) {
+    const old = type(before)
+    const answer = await out('ok')
+    type('okay', { start: 0, end: 2 })
+    type(before, null, old)
+    await answer(false)
+    assert.equal(box().value, left)
+    await tidy()
+  }
+})
+
+test('a direct message replaced in one edit comes back by itself when it fails', async () => {
+  const answer = await out('ok')
+  type('okay see you', { start: 0, end: 2 })
+  await answer(true)
+  assert.equal(box().value, 'okay see you')
+  await press()
+  assert.equal(bodies[1]!.text, 'okay see you')
+  await until(() => box().value === 'ok')
+  await tidy()
+})
+
 test('trying a direct message again after switching accounts sends nothing', async () => {
   const answer = await out('from ann')
   type('next words')
@@ -410,7 +505,7 @@ test('trying a direct message again after switching accounts sends nothing', asy
   flushSync(() => closeAllDms())
   flushSync(() => openDm(person('bob')))
   flushSync(() => retry!())
-  await new Promise((next) => setTimeout(next, 100))
+  await pass(100)
   assert.equal(keys.length, 1)
   flushSync(() => store.set(meAtom, 'ann'))
   flushSync(() => closeAllDms())
@@ -440,13 +535,13 @@ test('a failed direct message that did arrive is not given back', async () => {
   flushSync(() => append('bob', { id: 9000, from: 'ann', text: 'made it', at: 1, images: [], reply: null }))
   await answer(true)
   type('')
-  await new Promise((next) => setTimeout(next, 900))
+  await pass(900)
   assert.equal(box().value, '')
   await tidy()
 })
 
 const posted = (id: number, text: string, images: string[] = [], from = 'ann') => flushSync(() => append('bob', { id, from, text, at: 1, images, reply: null }))
-const rest = (ms = 900) => new Promise((next) => setTimeout(next, ms))
+const rest = (ms = 900) => pass(ms)
 
 test('a failed direct message in the box goes away once it turns out to be posted', async (t) => {
   const freed: string[] = []
@@ -543,7 +638,7 @@ test('a direct message waits in its own thread', async () => {
   type('')
   flushSync(() => selectDm('cat'))
   await answer(true)
-  await new Promise((next) => setTimeout(next, 800))
+  await pass(800)
   assert.equal(store.get(dmActiveAtom), 'cat')
   assert.equal(box().value, '')
   flushSync(() => selectDm('bob'))
@@ -559,13 +654,13 @@ for (const when of ['while it is sending', 'while it is in the box', 'after its 
     flushSync(() => closeAllDms())
     flushSync(() => openDm(person('bob')))
     if (when !== 'while it is in the box') await answer(when === 'while it is sending')
-    await new Promise((next) => setTimeout(next, 800))
+    await pass(800)
     assert.equal(box().value, '')
     assert.deepEqual(pictures(), [])
     flushSync(() => store.set(meAtom, 'ann'))
     flushSync(() => closeAllDms())
     flushSync(() => openDm(person('bob')))
-    if (when === 'after its answer came') await new Promise((next) => setTimeout(next, 800))
+    if (when === 'after its answer came') await pass(800)
     else await until(() => box().value === 'from ann')
     assert.deepEqual(pictures(), when === 'after its answer came' ? [] : ['mine'])
     assert.equal(box().value, when === 'after its answer came' ? '' : 'from ann')
@@ -580,7 +675,6 @@ const as = (name: string) => {
   flushSync(() => openDm(person('cat')))
   flushSync(() => openDm(person('bob')))
 }
-const settle = (ms: number) => new Promise((next) => setTimeout(next, ms))
 const voice = () => store.get(dmAttach('bob').voiceAtom)
 async function speaking(text: string) {
   as('ann')
@@ -590,11 +684,60 @@ async function speaking(text: string) {
   type(text)
   await until(() => uploads.length === 1)
   submit()
-  await settle(20)
+  await pass(20)
   assert.equal(keys.length, 0)
   return uploads[0]!
 }
 const sentOut = () => bodies.map((body, i) => [peers[i], body.text, body.audio ?? null])
+
+test('a voice message to a friend that never gets an answer frees send, stays in the box and goes out once when send is pressed', async () => {
+  const upload = await speaking('with a voice')
+  upload.take()
+  await passSeconds(170)
+  assert.equal(idle(), false)
+  await passSeconds(11)
+  assert.equal(idle(), true)
+  assert.equal(store.get(dmNoticeAtom)?.words, 'could not send the voice message')
+  assert.deepEqual([box().value, voice()?.status], ['with a voice', 'error'])
+  upload.finish('late')
+  await pass(900)
+  assert.deepEqual([keys.length, uploads.length], [0, 1])
+  dmAttach('bob').retryVoice()
+  await until(() => uploads.length === 2)
+  uploads[1]!.finish('v1')
+  await until(() => voice()?.status === 'ready')
+  await press()
+  assert.deepEqual(sentOut(), [['bob', 'with a voice', 'v1']])
+  assert.deepEqual([box().value, voice()], ['', null])
+})
+
+test('taking out a file that never gets an answer sends the words to a friend at once', async () => {
+  const upload = await speaking('only words')
+  dmAttach('bob').removeVoice()
+  await until(() => keys.length === 1 && idle())
+  type('more')
+  await press()
+  upload.finish('late')
+  await pass(900)
+  assert.deepEqual(sentOut(), [
+    ['bob', 'only words', null],
+    ['bob', 'more', null]
+  ])
+  assert.deepEqual([box().value, voice()], ['', null])
+})
+
+test('taking out a voice message sent alone that never gets an answer sends nothing and says nothing', async () => {
+  await speaking('')
+  flushSync(() => store.set(dmNoticeAtom, null))
+  assert.equal(idle(), false)
+  dmAttach('bob').removeVoice()
+  await until(idle)
+  await pass(900)
+  assert.deepEqual([keys.length, store.get(dmNoticeAtom)], [0, null])
+  type('more')
+  await press()
+  assert.deepEqual(sentOut(), [['bob', 'more', null]])
+})
 
 test('a direct message still uploading goes to the friend it was written to', async () => {
   const upload = await speaking('for bob')
@@ -617,7 +760,7 @@ test('a direct message still uploading is never sent as the next account', async
   assert.equal(voice(), null)
   assert.ok(idle())
   upload.finish('v2')
-  await settle(900)
+  await pass(900)
   assert.deepEqual(sentOut(), [])
   assert.equal(box().value, '')
   type('from dan')
@@ -636,7 +779,7 @@ test('a direct message still uploading and the words typed since both follow the
   as('dan')
   assert.equal(box().value, '')
   upload.finish('v2b')
-  await settle(900)
+  await pass(900)
   assert.deepEqual(sentOut(), [])
   assert.equal(box().value, '')
   as('ann')
@@ -648,7 +791,7 @@ test('a direct message still uploading and the words typed since both follow the
     flushSync(() => dmAttach('bob').removeVoice())
   }
   assert.deepEqual(seen.sort(), ['and more', 'from ann'])
-  await settle(900)
+  await pass(900)
   assert.equal(box().value, '')
   await tidy()
 })
@@ -659,7 +802,7 @@ test('a direct message still uploading goes out once when its account is back in
   as('ann')
   upload.finish('v3')
   await until(() => keys.length === 1)
-  await settle(900)
+  await pass(900)
   assert.deepEqual(sentOut(), [['bob', 'from ann', 'v3']])
   assert.equal(box().value, '')
   assert.equal(voice(), null)
@@ -669,7 +812,7 @@ test('a direct message whose upload breaks after an account switch waits whole f
   const upload = await speaking('broken')
   as('dan')
   upload.fail()
-  await settle(900)
+  await pass(900)
   assert.equal(box().value, '')
   assert.equal(voice(), null)
   as('ann')
@@ -778,7 +921,7 @@ const holdNext = () => {
   return async (fails: boolean) => {
     lost = fails
     free()
-    await settle(50)
+    await pass(50)
     lost = false
   }
 }
@@ -936,7 +1079,7 @@ test('a failed direct message with a voice message added gets a new key, also wh
   dmAttach('bob').addVoice(new Blob(['voice']), 1000)
   await until(() => uploads.length === 1)
   submit()
-  await settle(20)
+  await pass(20)
   as('dan')
   as('ann')
   uploads[0]!.finish('k5')
@@ -1109,7 +1252,7 @@ test('a direct message on its way keeps the chat busy when that friend changes t
   assert.equal(box().value, '')
   type('next words')
   submit()
-  await settle(20)
+  await pass(20)
   assert.equal(keys.length, 1)
   await answer(false)
   await press()
@@ -1235,7 +1378,7 @@ test('trying again from another chat can fail and be tried again', async () => {
   lost = true
   tryAgain()
   await until(() => keys.length === 2)
-  await settle(50)
+  await pass(50)
   lost = false
   tryAgain()
   await until(() => keys.length === 3)
@@ -1366,7 +1509,7 @@ async function shielded(state: 'ready' | 'locked' | 'off' | 'unsupported') {
   turn(state)
   await until(() => !!store.get(dmThreadsAtom).bob?.loaded)
   shieldBob()
-  for (const list of [keys, bodies, peers, sealedKeys, sealedOut, seals]) list.length = 0
+  for (const list of [keys, bodies, peers, sealedKeys, sealedOut, sealedParts, presses, seals]) list.length = 0
   flushSync(() => {
     store.set(dmPromptAtom, {})
     store.set(unlockSheetAtom, false)
@@ -1552,7 +1695,7 @@ for (const from of FROM) {
     type('only words')
     await until(() => seals.length === 1)
     submit()
-    await settle(20)
+    await pass(20)
     lookFrom(from)
     turn('locked')
     flushSync(() => dmAttach('bob').removeVoice())
@@ -1646,3 +1789,30 @@ for (const [what, friend, move] of [
       secret.delete('bobby')
       await unshielded()
     })
+
+test('a private message stopped before sending keeps its words, picture and voice, and says when each press was', async () => {
+  await shielded('ready')
+  const into = dmAttach('bob')
+  flushSync(() => store.set(into.picturesAtom, [{ ...picture('photo'), id: undefined, sealed: 'photo' } as never]))
+  into.addVoice(new Blob(['voice']), 1000)
+  type('only words')
+  await until(() => seals.length === 1)
+  const before = nextTurn()
+  submit()
+  const after = nextTurn()
+  lost = true
+  seals[0]!('voice')
+  await until(() => sealedOut.length === 1 && idle())
+  lost = false
+  const parts = { images: ['photo'], video: null, audio: 'voice' }
+  assert.equal(box().value, 'only words')
+  assert.deepEqual([into.pictures().map((one) => one.sealed), into.voice()?.sealed], [['photo'], 'voice'])
+  assert.ok(before < presses[0]! && presses[0]! < after, 'the press counts from the press, not from the end of the upload')
+  const later = nextTurn()
+  tryAgain(sayRetry())
+  await until(() => sealedOut.length === 2 && idle())
+  assert.ok(presses[1]! > later, 'trying again is a press of its own')
+  assert.deepEqual([sealedParts, bodies, sealedKeys[1]], [[parts, parts], [], sealedKeys[0]])
+  assert.deepEqual([box().value, into.any()], ['', false])
+  await unshielded()
+})

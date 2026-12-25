@@ -1,5 +1,8 @@
 import { RiArrowRightSLine } from '@remixicon/react';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, type ReactNode, useDeferredValue, useState } from 'react';
+
+import { NewsCard } from '@/app/home/news-text';
+import { MD_MAX } from '@/infra/markdown';
 
 import { addBan, addNews, ApiError, type BanAsk, type BanScope, type Board, type BoardFields, type BoardThread, createBoard, listPosts, type NewsFields, type NewsItem, patchBoard, patchNews } from './api';
 import { changed, clip, Field, plural, Slot, Toggle, useSubmit } from './board-kit';
@@ -9,6 +12,8 @@ import { newsSlug } from './news-slug';
 import { Button, ConfirmDialog, FIELD, Modal, Notice, Segmented } from './ui';
 
 const AREA = cn(FIELD, 'h-auto min-h-16 resize-y py-2');
+
+const PANE = 'h-[min(26rem,50vh)] max-md:h-[24vh]';
 
 const NEW_BOARD: BoardFields = {
   title: '',
@@ -247,25 +252,25 @@ export function BanForm({ postId, onClose, onDone, onRefused }: { postId: number
 }
 
 export function NewsForm({ item, onClose, onDone, onRefused }: { item: NewsItem | null; onClose: () => void; onDone: () => void; onRefused: () => void }) {
-  const base: NewsFields = item ? { title: item.title, body: item.body, href: item.href ?? '', publish: item.publishedAt !== null } : { title: '', body: '', href: '', publish: false };
+  const base: NewsFields = item ? { title: item.title, body: item.body, publish: item.publishedAt !== null } : { title: '', body: '', publish: false };
   const [draft, setDraft] = useState(base);
   const { busy, error, run } = useSubmit(onRefused);
 
-  const fields: NewsFields = { ...draft, href: draft.href.trim() };
-  const patch = item ? changed(base, fields) : null;
+  const shown = useDeferredValue(draft);
+  const patch = item ? changed(base, draft) : null;
   const ready = Boolean(draft.title.trim() && (!item || (patch && Object.keys(patch).length)));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!ready || busy) return;
-    run(() => (item ? patchNews(item.id, patch ?? {}) : addNews({ slug: newsSlug(fields.title), ...fields, href: fields.href || null })), onDone);
+    run(() => (item ? patchNews(item.id, patch ?? {}) : addNews({ slug: newsSlug(draft.title), ...draft })), onDone);
   };
 
   return (
     <Modal
       id="news-form"
       open
-      wide
+      size="w-[min(64rem,calc(100vw-2rem))]"
       heading={item ? 'edit news' : 'add news'}
       busy={busy}
       onClose={onClose}
@@ -275,12 +280,19 @@ export function NewsForm({ item, onClose, onDone, onRefused }: { item: NewsItem 
         <Field label="title">
           <input id="news-title" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} className={FIELD} />
         </Field>
-        <Field label="body">
-          <textarea id="news-body" rows={5} value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} className={AREA} />
-        </Field>
-        <Field label="link">
-          <input id="news-link" inputMode="url" autoCapitalize="none" spellCheck={false} value={draft.href} onChange={(e) => setDraft({ ...draft, href: e.target.value })} className={FIELD} />
-        </Field>
+        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+          <Field label="markdown">
+            <textarea id="news-body" maxLength={MD_MAX} value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} className={cn(FIELD, PANE, 'resize-none py-2')} />
+          </Field>
+          <section aria-labelledby="news-preview-title" className="flex min-w-0 flex-col gap-1 text-left">
+            <h3 id="news-preview-title" className="text-xs font-semibold text-textTertiary">
+              preview
+            </h3>
+            <div id="news-preview" tabIndex={0} className={cn(PANE, 'site-look overflow-y-auto rounded-control border border-primaryStroke bg-background focus-visible:border-primaryBlue focus-visible:outline-none')}>
+              <NewsCard heading={shown.title} age="just now" body={shown.body} />
+            </div>
+          </section>
+        </div>
         <Toggle id="news-publish" label="publish" on={draft.publish} onPick={(publish) => setDraft({ ...draft, publish })} />
         <Slot error={error} />
       </form>

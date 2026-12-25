@@ -1,4 +1,5 @@
 import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiCloseLine, RiDeleteBinLine, RiEyeLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
+import { useAtomValue } from 'jotai';
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -19,6 +20,7 @@ import {
   type AboutBlock,
   type AboutPage,
   ADD_KINDS,
+  addSpot,
   PICK_COLS,
   PICK_GRID,
   BLOCKS_MAX,
@@ -50,24 +52,26 @@ import {
   occupant,
   readingOrder,
   rectOf,
-  rescaled,
   starterBlock,
   startRows,
   unitPx,
   rowWithin,
   solidRows,
-  usedRows,
   wireBlock,
   without
 } from '@/infra/about-blocks';
-import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
-import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap, pushed, stepped } from '@/infra/about-presets';
+import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
+import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
+import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
+import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
+import { onFontArrives } from '@/infra/font-arrivals';
 import { isHeic } from '@/infra/heic';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
+import { shapeAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
-import { uploadBusy, useUploads } from '@/infra/upload';
+import { UPLOAD_FAILED, uploadBusy, useUploads } from '@/infra/upload';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -84,17 +88,20 @@ import { BlockActions } from './BlockActions';
 import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
 import { PHONE_SEG_TOOL, SEG_TOOL, TOOL } from './tool';
+import { useSteadyWidth } from './useBarShift';
+import { TYPING, useFocusAcross } from './useFocusAcross';
+import { usePressGuard } from './usePressGuard';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
-import { tapOpens } from './gesture';
+import { tapOpens, whileHeld } from './gesture';
 import { SplitPublish, splitSide } from './PresetParts';
 import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, KIND_ICON, MarkerLayer } from './GridParts';
 
 type Moving = { id: string; rect: Rect; bad: boolean; keys: boolean };
 type Press = { id: string; x: number; y: number; pointer: number; live: boolean; end: (commit: boolean) => void };
+const ENDS = ['pointerup', 'pointercancel', 'pointerdown'] as const;
 type Pick = { col: number; row: number; rect: Rect | null };
 type Paint = { rect: Rect; bad: boolean };
-type Snap = { blocks: AboutBlock[]; cols: number };
 
 const NO_GRAB = 'input, textarea, select, button, a, [contenteditable], [role=slider], [role=toolbar]';
 const LONG_PRESS = 300;
@@ -103,15 +110,17 @@ const CROP_LONG = 1600;
 const NO_GRAB_SOLE = 'input, textarea, select, button, a, [role=slider], [role=toolbar]';
 const TOUCH_CELL = 28;
 const DESIGN_WIDTH = 800;
-const HISTORY = 50;
 const COALESCE_MS = 1000;
 const EDGE = 64;
-const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable=false])';
 const CELL = '[data-block] > [role=button]';
 const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
+}
+
+function firstCell(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`#about-canvas ${CELL}`) ?? document.querySelector<HTMLElement>('#about-canvas [data-cell]');
 }
 
 type Mark = { key: string; at: number } | null;
@@ -140,55 +149,63 @@ function edgeSpeed(y: number, top: number, bottom: number): number {
 
 export function AboutEditor({
   name,
-  start,
+  desk,
   meta,
-  live,
   onClose
 }: {
   name: string;
-  start: AboutPage;
+  desk: AboutDesk;
   meta: PageMeta;
-  live: Snap;
   onClose: (live: AboutPage | null, draft: boolean) => void;
 }) {
-  const [cols, setCols] = useState(() => colsOf(start.cols));
-  const [blocks, setBlocks] = useState<AboutBlock[]>(() => gridded(start.blocks, colsOf(start.cols)));
-  const [sel, setSel] = useState<string | null>(() => readingOrder(gridded(start.blocks, colsOf(start.cols)))[0]?.id ?? null);
+  const [cols, setCols] = useState(desk.latestCols.current);
+  const [saved, setSaved] = useState<AboutBlock[]>(desk.latest.current);
+  const [taller, setTaller] = useState<Taller>(NONE_TALLER);
+  const blocks = useMemo(() => drawnOf(saved, cols, taller), [saved, cols, taller]);
+  const [sel, setSel] = useState<string | null>(() => readingOrder(desk.latest.current)[0]?.id ?? null);
   const [zoom, setZoom] = useState(false);
   const zoomRef = useRef(1);
   const [preview, setPreview] = useState(false);
   const bar = useAboutBar();
-  const [changed, setChangedState] = useState(Boolean(start.changed));
-  const changedRef = useRef(Boolean(start.changed));
-  const setChanged = useCallback((next: boolean) => {
-    changedRef.current = next;
-    setChangedState(next);
-  }, []);
-  const [publishing, setPublishing] = useState(false);
+  const keepNotice = bar?.compact === true;
+  const [changed, setChanged] = useState(desk.changed);
+  const [publishing, setPublishing] = useState(desk.finishing);
   const [status, setStatus] = useState('');
   const uploads = useUploads();
   const cellUpload = (id: string) => [uploads.states[`${id}:file`], uploads.states[`${id}:bg`]].find(uploadBusy) ?? null;
-  const [unsaved, setUnsavedState] = useState(false);
-  const [sending, setSending] = useState(false);
-  const unsavedRef = useRef(false);
-  const setUnsaved = useCallback((next: boolean) => {
-    unsavedRef.current = next;
-    setUnsavedState(next);
-  }, []);
+  const [unsaved, setUnsaved] = useState(desk.unsaved);
+  const [sending, setSending] = useState(desk.sending);
+  const finger = usePressGuard();
+  const failedPress = finger.setFailed;
   const [asking, setAsking] = useState(false);
+  const failed = useRef(desk.unsaved);
+  const [unread, setUnread] = useState('');
   const [wiping, setWiping] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [resizing, setResizing] = useState(false);
-  const [steps, setSteps] = useState({ back: 0, ahead: 0 });
+  const [steps, setSteps] = useState({ back: desk.past.length, ahead: desk.future.length });
   const [presets, setPresets] = useState<PresetSlots>(EMPTY_PRESETS);
   const [presetError, setPresetError] = useState('');
-  const past = useRef<Snap[]>([]);
-  const future = useRef<Snap[]>([]);
+  const { latest, latestCols } = desk;
+  const mine = useRef(new Set<string>());
+  const [refit, setRefit] = useState(0);
+  const textSize = useAtomValue(textSizeAtom);
+  const refitNow = useCallback(() => setRefit((n) => n + 1), []);
+  const fitWidth = useRef(0);
+  const drawing = useRef({ saved, cols, taller, blocks });
+  useLayoutEffect(() => {
+    drawing.current = { saved, cols, taller, blocks };
+  }, [saved, cols, taller, blocks]);
+  const drawn = (): AboutBlock[] => {
+    const last = drawing.current;
+    return last.saved === latest.current && last.cols === latestCols.current ? last.blocks : drawnOf(latest.current, latestCols.current, last.taller);
+  };
   const lastKey = useRef<Mark>(null);
   const switches = useRef(0);
   const focusTo = useRef<string | null>(null);
   const reveal = useRef<string | null>(null);
   const saveNow = useRef(false);
+  const placed = useRef<DeskWatch['place'] | null>(null);
   const pictureFor = useRef<string | null>(null);
   const pictureInput = useRef<HTMLInputElement | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
@@ -203,7 +220,7 @@ export function AboutEditor({
     gridRef.current = el;
     setGridEl(el);
   }, []);
-  const width = useWidth(frame);
+  const width = useSteadyWidth(frame);
   const gridWidth = useWidth(gridEl);
   const svgRef = useRef<HTMLDivElement | null>(null);
   const footRef = useRef<HTMLDivElement | null>(null);
@@ -211,12 +228,7 @@ export function AboutEditor({
   const cursorRef = useRef<HTMLButtonElement | null>(null);
   const occCache = useRef<{ list: AboutBlock[]; cols: number; occ: Occupancy } | null>(null);
   const [cursorOn, setCursorOn] = useState(false);
-  const dirty = useRef(false);
-  const timer = useRef<number | null>(null);
-  const saving = useRef<Promise<boolean>>(Promise.resolve(true));
-  const latest = useRef(blocks);
-  const latestCols = useRef(cols);
-  const keptPcols = start.pcols;
+  const keptPcols = desk.pcols;
   const [moving, setMovingState] = useState<Moving | null>(null);
   const movingRef = useRef<Moving | null>(null);
   const setMoving = useCallback((m: Moving | null) => {
@@ -224,6 +236,28 @@ export function AboutEditor({
     setMovingState(m);
   }, []);
   const press = useRef<Press | null>(null);
+  const sizing = useRef<(() => void) | null>(null);
+  const late = useRef(false);
+  const letGo = () => {
+    sizing.current?.();
+    press.current?.end(false);
+    if (movingRef.current) setMoving(null);
+  };
+  const laid = useRef({ blocks: latest.current, cols: latestCols.current });
+  const relaid = () => {
+    const was = laid.current;
+    laid.current = { blocks: latest.current, cols: latestCols.current };
+    if (was.cols === latestCols.current && sameLayout(was.blocks, latest.current)) return;
+    sizing.current?.();
+    if (press.current?.live) press.current.end(false);
+    const carried = movingRef.current;
+    const own = (list: AboutBlock[]) => list.filter((b) => b.id === carried?.id);
+    if (carried && !sameLayout(own(was.blocks), own(latest.current))) setMoving(null);
+  };
+  const byKey = () => {
+    if (press.current || sizing.current) letGo();
+  };
+  useEffect(() => () => press.current?.end(false), []);
   const stray = useRef(Number.NEGATIVE_INFINITY);
   const dragged = useRef(Number.NEGATIVE_INFINITY);
   const [modal, setModal] = useState<string | null>(null);
@@ -231,17 +265,21 @@ export function AboutEditor({
   const [pick, setPick] = useState<Pick | null>(null);
   const [pickKind, setPickKind] = useState<BlockKind | null>(null);
   const [paint, setPaint] = useState<Paint | null>(null);
+  const painting = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => painting.current?.(), [keepNotice]);
+  const [turned, setTurned] = useState(keepNotice);
+  if (turned !== keepNotice) {
+    setTurned(keepNotice);
+    setStatus('');
+    setPick(null);
+  }
   const [home, setHome] = useState<string | null>(null);
   const [say, setSay] = useState('');
   const [pill, setPill] = useState<{ id: string; on: boolean } | null>(null);
   const pillTimer = useRef<number | null>(null);
   const [landed, setLanded] = useState<string | null>(null);
   const [born, setBorn] = useState<string | null>(null);
-  useLayoutEffect(() => {
-    latest.current = blocks;
-    latestCols.current = cols;
-  }, [blocks, cols]);
-  const occOf = (list: AboutBlock[] = latest.current, at: number = latestCols.current): Occupancy => {
+  const occOf = (list: AboutBlock[] = drawn(), at: number = latestCols.current): Occupancy => {
     const c = occCache.current;
     if (c && c.list === list && c.cols === at) return c.occ;
     const occ = occupancy(list, at);
@@ -249,38 +287,9 @@ export function AboutEditor({
     return occ;
   };
 
-  const save = useCallback(
-    (list: AboutBlock[], at: number) => {
-      const run = saving.current.then(async () => {
-        try {
-          const page = await api.saveAboutDraft(name, list.map(wireBlock), at, keptPcols);
-          setChanged(page.changed ?? true);
-          setUnsaved(false);
-          setStatus('');
-          return true;
-        } catch {
-          setUnsaved(true);
-          return false;
-        } finally {
-          setSending(dirty.current || saving.current !== run);
-        }
-      });
-      saving.current = run;
-      return run;
-    },
-    [name, setChanged, setUnsaved]
-  );
-
-  const flush = useCallback(async () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    timer.current = null;
-    let ok: boolean;
-    if (dirty.current || unsavedRef.current) {
-      dirty.current = false;
-      ok = await save(latest.current, latestCols.current);
-    } else ok = await saving.current;
-    if (!ok) throw new Error(NOT_SAVED);
-  }, [save]);
+  const flush = async (again = false) => {
+    if (!(await desk.flush(again))) throw new Error(NOT_SAVED);
+  };
 
   useEffect(() => {
     if (dropOn === null) return;
@@ -293,44 +302,42 @@ export function AboutEditor({
     };
   }, [dropOn]);
 
-  useEffect(() => {
-    if (!dirty.current) return;
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    const wait = saveNow.current ? 0 : 700;
-    saveNow.current = false;
-    timer.current = window.setTimeout(() => {
-      timer.current = null;
-      dirty.current = false;
-      void save(latest.current, latestCols.current);
-    }, wait);
-  }, [blocks, cols, save]);
-
-  useEffect(
-    () => () => {
-      if (timer.current !== null) window.clearTimeout(timer.current);
-      if (dirty.current) void save(latest.current, latestCols.current);
-    },
-    [save]
+  useLayoutEffect(
+    () =>
+      desk.open({
+        changed: () => {
+          relaid();
+          setSaved(desk.latest.current);
+          setCols(desk.latestCols.current);
+          setSteps({ back: desk.past.length, ahead: desk.future.length });
+          setChanged(desk.changed);
+          setUnsaved(desk.unsaved);
+          if (desk.unsaved && !failed.current) setStatus('');
+          failed.current = desk.unsaved;
+          setSending(desk.sending);
+          setPublishing(desk.finishing);
+        },
+        saved: () => {
+          setStatus((s) => (keepNotice && s !== NOT_SAVED ? s : ''));
+        },
+        place: (id, part) => placed.current?.(id, part),
+        stopped: setStatus
+      }),
+    [desk, keepNotice]
   );
+  useLayoutEffect(() => failedPress(unsaved), [failedPress, unsaved]);
 
   const apply = (next: AboutBlock[], nextCols = latestCols.current) => {
-    latest.current = next;
-    latestCols.current = nextCols;
-    dirty.current = true;
-    setSending(true);
-    setChanged(true);
-    setBlocks(next);
-    setCols(nextCols);
+    const now = saveNow.current;
+    saveNow.current = false;
+    if (desk.unsaved) setStatus('');
+    desk.edit(next, nextCols, now);
   };
-  const counted = () => setSteps({ back: past.current.length, ahead: future.current.length });
-  const snap = (): Snap => ({ blocks: latest.current, cols: latestCols.current });
 
   const record = (key?: string) => {
     const mark = marked(key);
-    if (!sameStep(lastKey.current, mark)) past.current = pushed(past.current, snap(), HISTORY);
+    desk.remember(!sameStep(lastKey.current, mark));
     lastKey.current = mark;
-    future.current = [];
-    counted();
   };
 
   const touch = (fn: (list: AboutBlock[]) => AboutBlock[], key?: string) => {
@@ -341,20 +348,22 @@ export function AboutEditor({
     apply(next);
   };
 
-  const keepSel = (list: AboutBlock[]) => setSel((s) => (s !== null && list.some((b) => b.id === s) ? s : (list[0]?.id ?? null)));
-  const step = (from: { current: Snap[] }, to: { current: Snap[] }) => {
-    const moved = stepped(from.current, to.current, snap(), HISTORY);
-    if (!moved) return;
-    const { next } = moved;
-    from.current = moved.from;
-    to.current = moved.to;
+  const keepSel = (list: AboutBlock[]) => {
+    const kept = (id: string | null) => (list.some((b) => b.id === id) ? id : null);
+    setSel((s) => kept(s) ?? list[0]?.id ?? null);
+    setModal(kept);
+  };
+  const step = (way: 'undo' | 'redo') => {
+    letGo();
+    const next = desk.step(way);
+    if (!next) return;
+    mine.current.clear();
     lastKey.current = null;
-    counted();
     apply(next.blocks, next.cols);
     keepSel(next.blocks);
   };
-  const undo = () => step(past, future);
-  const redo = () => step(future, past);
+  const undo = () => step('undo');
+  const redo = () => step('redo');
   const history = useRef({ undo, redo });
   useLayoutEffect(() => {
     history.current = { undo, redo };
@@ -389,24 +398,58 @@ export function AboutEditor({
     if (shown !== null) grid?.querySelector(`[data-block="${CSS.escape(shown)}"]`)?.scrollIntoView({ block: 'nearest' });
   });
 
+  const small = width > 0 && width < PHONE_AT;
+  const scaled = small;
+  const { land, give } = useFocusAcross(bar, scaled, frame, (spot) => {
+    const at = (where: string) => document.querySelector<HTMLElement>(`#about-canvas ${where}`);
+    return (spot ? at(spot) : null) ?? (sel === null ? null : at(`[data-block="${CSS.escape(sel)}"] > [role=button]`)) ?? firstCell();
+  });
   const opened = useRef(false);
+  const again = useRef(false);
+  useEffect(
+    () => () => {
+      again.current = opened.current;
+      opened.current = false;
+    },
+    [keepNotice]
+  );
   useEffect(() => {
     if (width === 0 || opened.current) return;
     opened.current = true;
-    const first = document.querySelector<HTMLElement>(`#about-canvas ${CELL}`) ?? document.querySelector<HTMLElement>('#about-canvas [data-cell]');
-    first?.focus({ preventScroll: true });
+    if (again.current) give.current();
+    else land(firstCell());
   }, [width]);
 
-  const patch = (id: string, part: Partial<AboutBlock>) =>
-    touch((list) => list.map((b) => (b.id === id ? { ...b, ...part, html: undefined } : b)), `patch:${id}:${Object.keys(part).sort().join()}`);
+  const patch = (id: string, part: Partial<AboutBlock>) => {
+    if (!onlyMoves(part)) mine.current.add(id);
+    const was = latest.current.find((b) => b.id === id);
+    const shown = drawn().find((b) => b.id === id)?.h;
+    const asked = part.h ?? (part.w === undefined ? undefined : shown);
+    const h = was && shown !== undefined && asked !== undefined ? savedHeight(was, shown, asked) : asked;
+    const all = h === undefined ? part : { ...part, h };
+    if (h !== undefined) setTaller((now) => asSaved(now, id));
+    if (was && growsHereOnly(was) && Object.entries(all).every(([key, value]) => was[key as keyof AboutBlock] === value)) {
+      refitNow();
+      return;
+    }
+    touch((list) => list.map((b) => (b.id === id ? { ...b, ...all, html: undefined } : b)), `patch:${id}:${Object.keys(part).sort().join()}`);
+  };
+  const settle = (b: AboutBlock, to: Rect) => {
+    if (to.w !== b.w || to.h !== b.h) patch(b.id, rectOf(to));
+    else if (to.col !== b.col || to.row !== b.row) patch(b.id, { col: to.col, row: to.row });
+  };
+  useLayoutEffect(() => {
+    placed.current = patch;
+  });
 
   const addAt = (kind: BlockKind, rect: Rect): AboutBlock | null => {
     if (latest.current.length >= BLOCKS_MAX) {
       setStatus(`${BLOCKS_MAX} blocks at most`);
       return null;
     }
-    if (!fits(latest.current, rect, latestCols.current)) return null;
+    if (!fits(drawn(), rect, latestCols.current)) return null;
     const block = { ...starterBlock(kind, latestCols.current), ...rectOf(rect) };
+    mine.current.add(block.id);
     touch((list) => [...list, block]);
     setSel(block.id);
     setBorn(block.id);
@@ -415,21 +458,22 @@ export function AboutEditor({
   };
   const addBottom = (kind: BlockKind) => {
     const at = latestCols.current;
-    const h = startRows(kind, at);
-    return addAt(kind, freeSpot(latest.current, at, h, at, usedRows(latest.current) + 1));
+    return addAt(kind, addSpot(drawn(), startRows(kind, at), at));
   };
   const copy = (id: string) => {
     const src = blocks.find((b) => b.id === id);
     if (!src || blocks.length >= BLOCKS_MAX) return;
     const spot = freeSpot(blocks, src.w, src.h, cols, src.row);
     if (!fits(blocks, spot, cols)) return;
-    const twin = { ...src, ...spot, id: newId() };
+    const h = saved.find((b) => b.id === id)?.h ?? src.h;
+    const twin = { ...src, ...spot, h, id: newId() };
     touch((list) => [...list, twin]);
     setSel(twin.id);
     setBorn(twin.id);
     reveal.current = twin.id;
   };
   const remove = (id: string) => {
+    letGo();
     const order = readingOrder(blocks);
     const at = order.findIndex((b) => b.id === id);
     const next = order[at + 1]?.id ?? order[at - 1]?.id ?? null;
@@ -438,28 +482,52 @@ export function AboutEditor({
     focusTo.current = next ?? '';
   };
   const trash = (id: string) => {
+    letGo();
     touch((list) => without(list, id));
     setSel(null);
     focusTo.current = '';
   };
-  const discard = () => {
-    saveNow.current = true;
-    const back = gridded(live.blocks, live.cols).map((b) => ({ ...b }));
+  const dropUploads = () => {
+    desk.dropUploads();
+    Object.keys(uploads.states).forEach(uploads.clear);
+  };
+  const discard = async (wanted: () => boolean) => {
+    setUnread('');
+    const now = await desk.readLive(true).catch(() => null);
+    if (!wanted()) return false;
+    if (!now) {
+      setUnread(NOT_LOADED);
+      return false;
+    }
+    letGo();
+    dropUploads();
+    mine.current.clear();
+    const { page } = now;
+    published.current = page;
+    const back = gridded(page.blocks, page.cols).map((b) => ({ ...b }));
     record();
-    apply(back, live.cols);
+    if (desk.unsaved) setStatus('');
+    desk.edit(back, colsOf(page.cols), true, now);
     keepSel(back);
+    return true;
+  };
+  const keep = () => {
+    setUnread('');
+    setAsking(false);
   };
   const pickDensity = (p: GridPreset) => {
     const to = GRID_PRESETS[p];
     const from = latestCols.current;
     if (to === from) return;
+    letGo();
     switches.current += 1;
     record(`density:${switches.current}`);
-    apply(rescaled(latest.current, from, to), to);
+    apply(regridded(latest.current, from, to), to);
     if (sel) reveal.current = sel;
   };
   const removeAll = () => {
     if (latest.current.length === 0) return;
+    letGo();
     saveNow.current = true;
     record();
     apply([]);
@@ -468,21 +536,26 @@ export function AboutEditor({
   const loadPreset = (i: number) => {
     const slot = presets[i];
     if (!slot) return;
+    letGo();
     const next = presetSnap(slot);
+    dropUploads();
+    mine.current.clear();
     saveNow.current = true;
     record();
     apply(next.blocks, next.cols);
     keepSel(next.blocks);
   };
   const savePreset = (i: number) => {
-    api
-      .saveAboutPreset(name, i + 1, latest.current.map(wireBlock), latestCols.current, keptPcols)
+    const blocks = latest.current.map(wireBlock);
+    const { current } = latestCols;
+    desk
+      .asOwner(() => api.saveAboutPreset(name, i + 1, blocks, current, keptPcols))
       .then(setPresets)
       .catch(() => setPresetError(PRESET_NOT_SAVED));
   };
   const clearPreset = (i: number) => {
-    api
-      .clearAboutPreset(name, i + 1)
+    desk
+      .asOwner(() => api.clearAboutPreset(name, i + 1))
       .then(setPresets)
       .catch(() => setPresetError(PRESET_NOT_CLEARED));
   };
@@ -500,52 +573,66 @@ export function AboutEditor({
   }, [name]);
   const retry = () => {
     if (sending) return;
-    setSending(true);
+    setStatus('');
     void flush().catch(() => undefined);
   };
 
-  const done = async () => {
-    if (publishing || unsaved) return;
-    setPublishing(true);
+  const word = finishWord(changed);
+  const pressedOn = useRef<{ word: FinishWord; keys: boolean } | null>(null);
+  const heldOn = useRef<FinishWord | null>(null);
+  const done = async (meant: FinishWord) => {
+    if (desk.finishing || unsaved) return;
+    desk.finish(meant === 'publish' && desk.changed);
     const out = await finish({
-      flush,
-      changed: () => changedRef.current,
+      meant,
+      uploads: () =>
+        desk.settled().catch(() => {
+          throw new Error(UPLOAD_FAILED);
+        }),
+      flush: async (again) => {
+        if (desk.unsaved) throw new Error(NOT_SAVED);
+        await flush(again);
+      },
+      changed: () => desk.changed,
       publish: async () => {
-        const page = await api.publishAbout(name);
+        const page = await desk.goLive((screen, turn, timeoutMs) => api.publishAbout(name, screen.blocks.map(wireBlock), screen.cols, keptPcols, turn, timeoutMs));
         published.current = page;
         return page;
       },
       live: published.current
     });
     if (out.close) {
-      onClose(out.live, false);
+      onClose(out.live, out.draft === true || desk.waits());
       return;
     }
-    setPublishing(false);
-    setStatus(out.status);
+    desk.stop(out.status);
   };
-  const upload = async (kind: FileKind, file: File, key: string): Promise<number | null> => {
-    if (kind === 'video') {
-      const sent = await uploads.run(key, null, async (onProgress) => api.saveAboutFile(name, kind, file, onProgress));
-      return sent ? sent.id : null;
-    }
-    const preview = (await isHeic(file)) ? null : file;
-    const saved = await uploads.run(key, preview, async (onProgress) => api.saveAboutFile(name, kind, await fitPicture(file, ABOUT_PICTURE_MAX), onProgress));
-    return saved ? saved.id : null;
-  };
+  const carryFile = (kind: FileKind, id: string, file: File) =>
+    desk.carry(id, async (carry, dropped) => {
+      const video = kind === 'video';
+      const preview = video || (await isHeic(file)) ? null : file;
+      if (dropped()) return null;
+      const saved = await uploads.run(`${id}:file`, preview, (onProgress) =>
+        carry(async (seen) =>
+{
+          const fitted = video ? file : await fitPicture(file, ABOUT_PICTURE_MAX);
+          return desk.asOwner(() =>
+            api.saveAboutFile(name, kind, fitted, (sent) => {
+              seen();
+              onProgress(sent);
+            })
+          );
+        })
+      );
+      return saved && { file: saved.id, video };
+    });
   const pickPicture = (id: string) => {
     setSel(id);
     pictureFor.current = id;
     pictureInput.current?.click();
   };
-  const placePicture = async (id: string, file: File) => {
-    const saved = await upload('image', file, `${id}:file`);
-    if (saved !== null) patch(id, { file: saved, video: false });
-  };
-  const placeVideo = async (id: string, file: File) => {
-    const saved = await upload('video', file, `${id}:file`);
-    if (saved !== null) patch(id, { file: saved, video: true });
-  };
+  const placePicture = (id: string, file: File) => carryFile('image', id, file);
+  const placeVideo = (id: string, file: File) => carryFile('video', id, file);
   const placeMedia = (id: string, file: File) => (isVideoFile(file) ? placeVideo(id, file) : placePicture(id, file));
   const onPicture = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -614,8 +701,6 @@ export function AboutEditor({
     }
   };
 
-  const small = width > 0 && width < PHONE_AT;
-  const scaled = small;
   const scale = !scaled ? 1 : zoom ? Math.max(1, TOUCH_CELL / cellPx(DESIGN_WIDTH, cols)) : width > 0 ? Math.min(1, width / DESIGN_WIDTH) : 1;
   useLayoutEffect(() => {
     zoomRef.current = scale;
@@ -716,7 +801,7 @@ export function AboutEditor({
     if (!p) return;
     setPick(null);
     setPickKind(null);
-    const rect = p.rect ?? freeRun(latest.current, p.col, p.row, latestCols.current, startRows(kind, latestCols.current));
+    const rect = p.rect ?? freeRun(drawn(), p.col, p.row, latestCols.current, startRows(kind, latestCols.current));
     if (!rect) return;
     const block = addAt(kind, rect);
     if (block) focusTo.current = block.id;
@@ -774,14 +859,18 @@ export function AboutEditor({
       }
       if (!gone && (drawing || held(ev.timeStamp))) ev.preventDefault();
     };
-    const done = (ev: globalThis.PointerEvent) => {
-      if (ev.pointerId !== pointer) return;
+    const off = () => {
+      painting.current = null;
       if (hold !== null) window.clearTimeout(hold);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', done);
       window.removeEventListener('pointercancel', done);
       window.removeEventListener('touchmove', onTouch);
       setPaint(null);
+    };
+    const done = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerId !== pointer) return;
+      off();
       if (ev.type !== 'pointerup' || gone) return;
       if (!painted) openPick(col, row, null);
       else if (fitsIn(occOf(), rect)) openPick(rect.col, rect.row, rect);
@@ -789,6 +878,7 @@ export function AboutEditor({
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', done);
     window.addEventListener('pointercancel', done);
+    painting.current = off;
     if (drawy) window.addEventListener('touchmove', onTouch, { passive: false });
   };
   const onCellKey = (e: KeyboardEvent<HTMLButtonElement>, col: number, row: number) => {
@@ -893,6 +983,7 @@ export function AboutEditor({
   const gripKey = (e: KeyboardEvent<HTMLElement>, b: AboutBlock) => {
     const cur = movingRef.current;
     const m = cur && cur.keys && cur.id === b.id ? cur : null;
+    if (!m) byKey();
     if (e.key === ' ' || e.key === 'Enter' || e.key === 'm') {
       e.preventDefault();
       e.stopPropagation();
@@ -901,11 +992,11 @@ export function AboutEditor({
         setSay(`picked up ${blockWord(b)}, column ${b.col} row ${b.row}`);
         return;
       }
-      if (m.bad) {
+      if (!fitsIn(occOf(), m.rect, b.id)) {
         setSay("can't drop here");
         return;
       }
-      patch(b.id, rectOf(m.rect));
+      settle(b, m.rect);
       setMoving(null);
       setSay('dropped');
       return;
@@ -936,6 +1027,10 @@ export function AboutEditor({
       setSay("can't drop here");
       return;
     }
+    if (e.shiftKey && next.w === b.w && next.h === b.h) {
+      setSay(word);
+      return;
+    }
     patch(b.id, e.shiftKey ? { w: next.w, h: next.h } : { col: next.col, row: next.row });
     if (e.shiftKey) showPill(b.id, false);
     setSay(word);
@@ -944,12 +1039,21 @@ export function AboutEditor({
     const m = movingRef.current;
     if (!m || !m.keys || m.id !== b.id) return;
     setMoving(null);
-    if (m.bad) {
+    if (!fitsIn(occOf(), m.rect, b.id)) {
       setSay('move cancelled');
       return;
     }
-    patch(b.id, rectOf(m.rect));
+    settle(b, m.rect);
     setSay('dropped');
+  };
+
+  const afterStop = (pointer: number) => {
+    const onNext = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerId !== pointer) return;
+      if (ev.type !== 'pointerdown') dragged.current = ev.timeStamp;
+      for (const type of ENDS) window.removeEventListener(type, onNext, true);
+    };
+    for (const type of ENDS) window.addEventListener(type, onNext, true);
   };
 
   const startMove = (e: PointerEvent<HTMLElement>, id: string) => {
@@ -964,10 +1068,11 @@ export function AboutEditor({
     const slow = e.pointerType !== 'touch';
     let timer: number | null = null;
     let frame = 0;
+    let up = false;
     const pressedAt = e.timeStamp;
     const longEnough = (at: number) => at - pressedAt >= LONG_PRESS;
     const footAt = (): Moving | null => {
-      const b = latest.current.find((x) => x.id === id);
+      const b = drawn().find((x) => x.id === id);
       if (!b) return null;
       const g = grid.getBoundingClientRect();
       const s = zoomRef.current;
@@ -997,13 +1102,16 @@ export function AboutEditor({
     };
     const lift = () => {
       if (press.current !== p) return;
+      const carried = movingRef.current;
+      const other = carried?.keys && carried.id !== id ? drawn().find((b) => b.id === carried.id) : undefined;
+      if (other) gripBlur(other);
       p.live = true;
       try {
         grid.setPointerCapture(p.pointer);
       } catch {
         return;
       }
-      const block = latest.current.find((b) => b.id === id);
+      const block = drawn().find((b) => b.id === id);
       const cell = grid.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"]`);
       if (block && cell) {
         const r = cell.getBoundingClientRect();
@@ -1033,7 +1141,7 @@ export function AboutEditor({
         if (held) {
           if (far <= 8) return;
           if (!longEnough(ev.timeStamp)) {
-            end(false);
+            end(false, true);
             return;
           }
           if (timer !== null) window.clearTimeout(timer);
@@ -1053,14 +1161,9 @@ export function AboutEditor({
     };
     const onUp = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== p.pointer) return;
+      up = true;
       if (p.live) dragged.current = ev.timeStamp;
       end(p.live && ev.type === 'pointerup');
-    };
-    const onKey = (ev: globalThis.KeyboardEvent) => {
-      if (ev.key !== 'Escape') return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      end(false);
     };
     const onTouch = (ev: TouchEvent) => {
       if (sole && ev.touches.length > 1) {
@@ -1069,20 +1172,22 @@ export function AboutEditor({
       }
       if (p.live || (held && longEnough(ev.timeStamp)) || sole) ev.preventDefault();
     };
-    const end = (commit: boolean) => {
+    const end = (commit: boolean, tap = up) => {
       if (press.current !== p) return;
       press.current = null;
+      off();
+      if (!tap) afterStop(p.pointer);
       if (timer !== null) window.clearTimeout(timer);
       window.cancelAnimationFrame(frame);
       setLifted(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
-      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('touchmove', onTouch);
       if (grid.hasPointerCapture(p.pointer)) grid.releasePointerCapture(p.pointer);
       const m = movingRef.current;
       setMoving(null);
+      if (late.current) refitNow();
       if (!p.live || !m) return;
       if (!commit) {
         setSay('move cancelled');
@@ -1101,10 +1206,10 @@ export function AboutEditor({
     };
     const p: Press = { id, x: e.clientX, y: e.clientY, pointer: e.pointerId, live: false, end };
     press.current = p;
+    const off = whileHeld(p.pointer, () => end(false));
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
-    window.addEventListener('keydown', onKey, true);
     window.addEventListener('touchmove', onTouch, { passive: false });
     if (held || slow) timer = window.setTimeout(lift, LONG_PRESS);
   };
@@ -1134,25 +1239,72 @@ export function AboutEditor({
   });
 
   useLayoutEffect(() => {
-    if (resizing || movingRef.current || press.current) return;
+    const m = movingRef.current;
+    if (!m?.keys) return;
+    const bad = !fitsIn(occ, m.rect, m.id);
+    if (bad !== m.bad) setMoving({ ...m, bad });
+  }, [occ, setMoving]);
+
+  useLayoutEffect(() => {
+    if (!movingRef.current?.keys) return;
+    setMoving(null);
+    setSay('move cancelled');
+  }, [width, setMoving]);
+
+  useLayoutEffect(() => {
+    late.current = Boolean(press.current);
+    if (width === 0 || resizing || movingRef.current || press.current) return;
     const g = gridRef.current;
     if (!g) return;
-    const pt = pitchOf(g.getBoundingClientRect().width / zoomRef.current);
+    const trueWidth = g.getBoundingClientRect().width;
+    fitWidth.current = gridWidth;
+    const pt = pitchOf(trueWidth / zoomRef.current);
+    const gap = gapFor(latestCols.current);
     const list = latest.current;
-    const grow = new Map<string, number>();
-    for (const b of list) {
-      if (b.kind === 'image') continue;
+    const boxes = drawn().flatMap((shown, i) => {
+      const b = list[i] ?? shown;
+      if (b.kind === 'image') return [];
       const el = g.querySelector<HTMLElement>(`[data-block="${CSS.escape(b.id)}"] [data-fit]`);
-      if (!el) continue;
-      const over = el.scrollHeight - el.clientHeight;
-      if (over <= 1) continue;
-      const h = Math.min(biggest(list, b, latestCols.current).h, b.h + Math.ceil(over / pt));
-      if (h > b.h) grow.set(b.id, h);
+      return el ? [{ b, el, held: shown.h > b.h }] : [];
+    });
+    const size = (el: HTMLElement, h: number) => {
+      el.style.height = `${h * pt - gap}px`;
+    };
+    if (boxes.some(({ b }) => clips(b))) g.dataset.fitting = '';
+    for (const { b, el, held } of boxes) if (held) size(el, b.h);
+    const need = new Map<string, number>();
+    for (let left = boxes; left.length > 0; ) {
+      const grew = left.flatMap((box) => {
+        const { b, el } = box;
+        const over = el.scrollHeight - el.clientHeight;
+        if (over <= 1) return [];
+        const now = need.get(b.id) ?? b.h;
+        const h = Math.min(biggest(list, b, latestCols.current).h, now + Math.ceil(over / pt));
+        return h > now ? [{ box, h }] : [];
+      });
+      for (const { box, h } of grew) {
+        need.set(box.b.id, h);
+        size(box.el, h);
+      }
+      left = grew.map(({ box }) => box);
     }
-    if (grow.size === 0) return;
-    const last = lastKey.current?.key;
-    touch((now) => now.map((b) => (grow.has(b.id) ? { ...b, h: grow.get(b.id) ?? b.h } : b)), last?.startsWith('density:') ? last : 'grow');
-  }, [blocks, cols, width, resizing, moving]);
+    for (const { el } of boxes) el.style.height = '';
+    delete g.dataset.fitting;
+    const fit = split(need, new Set(list.filter((b) => mine.current.has(b.id) && !growsHereOnly(b)).map((b) => b.id)));
+    mine.current.clear();
+    setTaller((was) => (sameTaller(was, fit.drawn) ? was : fit.drawn));
+    if (fit.saved.size > 0) apply(list.map((b) => (fit.saved.has(b.id) ? { ...b, h: fit.saved.get(b.id) ?? b.h } : b)));
+    if (Math.abs(trueWidth - gridWidth) < 0.5) return;
+    const again = window.requestAnimationFrame(() => {
+      if (Math.abs(g.getBoundingClientRect().width - trueWidth) >= 0.5) refitNow();
+    });
+    return () => window.cancelAnimationFrame(again);
+  }, [saved, cols, width, textSize, resizing, moving, refit]);
+  useLayoutEffect(() => {
+    if (gridWidth === 0 || getComputedStyle(document.documentElement).overflowY === 'hidden') return;
+    if (Math.abs(fitWidth.current - gridWidth) >= 0.5) refitNow();
+  }, [gridWidth, refitNow]);
+  useEffect(() => onFontArrives(refitNow), [refitNow]);
 
   const cellOf = (id: string) => gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"] > [role=button]`);
 
@@ -1162,6 +1314,7 @@ export function AboutEditor({
     all[all.indexOf(from) + by]?.focus();
   };
   const openModal = (id: string) => {
+    letGo();
     setSel(id);
     setModal(id);
   };
@@ -1173,14 +1326,15 @@ export function AboutEditor({
 
   const cellKey = (e: KeyboardEvent<HTMLDivElement>, b: AboutBlock, on: boolean) => {
     if (e.target !== e.currentTarget) return;
-    if (e.key === 'Escape' && on) {
+    const step = ARROWS[e.key];
+    const cur = movingRef.current;
+    const picked = cur !== null && cur.keys && cur.id === b.id;
+    if (e.key === 'Escape' && on && !picked) {
       e.preventDefault();
       setSel(null);
       return;
     }
-    const step = ARROWS[e.key];
-    const cur = movingRef.current;
-    if ((cur && cur.keys && cur.id === b.id) || e.key === 'm' || (step && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+    if (picked || e.key === 'm' || (step && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey)) {
       gripKey(e, b);
       return;
     }
@@ -1209,6 +1363,7 @@ export function AboutEditor({
     openModal(b.id);
   };
   const nudge = (b: AboutBlock, [dx, dy]: [number, number]) => {
+    byKey();
     const next = { ...rectOf(b), col: clamp(b.col + dx, 1, cols - b.w + 1), row: rowWithin(b.row + dy, b.h, rows) };
     if ((next.col === b.col && next.row === b.row) || !fitsIn(occOf(), next, b.id)) {
       setSay("can't drop here");
@@ -1231,9 +1386,14 @@ export function AboutEditor({
     drawKnock(svgRef.current, id, r, geoRef.current);
   };
   const sizeFits = (id: string, r: Rect) => fitsIn(occOf(), r, id);
-  const sizeHeld = (id: string, held: boolean) => {
-    setResizing(held);
-    showPill(id, held);
+  const sizeHeld = (id: string, stop: (() => void) | null) => {
+    if (stop && movingRef.current?.id === id) {
+      setMoving(null);
+      setSay('move cancelled');
+    }
+    sizing.current = stop;
+    setResizing(stop !== null);
+    showPill(id, stop !== null);
   };
   const handlers: CellHandlers = {
     startMove,
@@ -1432,10 +1592,12 @@ export function AboutEditor({
     </Button>
   );
 
-  const publishWord = publishing ? 'publishing…' : finishWord(changed);
+  const publishWord = publishing ? 'publishing…' : word;
   const compact = bar?.compact === true;
   const inBar = bar !== null && !compact;
-  const tool = !bar ? TOOL : compact ? PHONE_SEG_TOOL : SEG_TOOL;
+  const shape = useAtomValue(shapeAtom);
+  const tight = useAtomValue(textSizeAtom) > 100 && inBar;
+  const tool = !bar ? TOOL : compact ? PHONE_SEG_TOOL : cn(SEG_TOOL, tight && 'max-[960px]:w-[36px]');
   const segLine = inBar && <span aria-hidden className="w-px shrink-0 self-stretch bg-secondaryStroke" />;
   const act = 'px-2.5 py-1 text-xs';
   const zoomWord = zoom ? 'fit to screen' : 'zoom in';
@@ -1504,7 +1666,9 @@ export function AboutEditor({
     </>
   );
   const retrying = bar !== null && unsaved;
-  const sayNow = unsaved && !(bar && sending) ? NOT_SAVED : status || (changed ? 'draft' : '');
+  const off = !unsaved && !publishing && finger.held;
+  const unpublished = status.startsWith(NOT_PUBLISHED);
+  const sayNow = unsaved && !unpublished ? NOT_SAVED : status || (changed ? 'draft' : '');
   const retryButton = unsaved && (
     <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
       retry
@@ -1514,7 +1678,7 @@ export function AboutEditor({
     <Button
       id="about-preview"
       size="sm"
-      className={inBar ? 'h-9 w-24 shrink-0 gap-1.5 px-0 py-0 text-[13px] font-medium' : act}
+      className={inBar ? cn('h-9 w-24 shrink-0 gap-1.5 px-0 py-0 text-[13px] font-medium', tight && 'max-[960px]:w-[68px] max-[960px]:[&>svg]:hidden') : act}
       aria-haspopup="dialog"
       aria-expanded={preview}
       onClick={() => setPreview(true)}
@@ -1535,12 +1699,12 @@ export function AboutEditor({
       onSave={savePreset}
       name={name}
       meta={meta}
-      caret={compact ? 'w-[34px] bubble:w-[34px] max-[359px]:w-[30px] max-[359px]:bubble:w-[30px]' : inBar ? 'w-7 bubble:w-8' : undefined}
+      caret={compact ? 'w-[34px] bubble:w-[34px] max-[359px]:w-[30px] max-[359px]:bubble:w-[30px]' : inBar ? cn('w-7 bubble:w-8', tight && 'max-[960px]:w-[28px] max-[960px]:bubble:w-[32px]') : undefined}
       className={
         bar
           ? cn(
               compact ? 'h-11 rounded-control' : 'h-9 rounded-control',
-              (changed || unsaved) && 'outline outline-2 outline-offset-2 outline-caution',
+              (changed || unsaved) && 'outline outline-2 outline-offset-2 outline-caution has-[:focus-visible]:outline-offset-4',
               compact && (retrying ? 'outline-decrease' : sending && 'outline-caution/50')
             )
           : undefined
@@ -1557,21 +1721,41 @@ export function AboutEditor({
         className={splitSide(
           buttonClassName(
             'primary',
-            compact ? 'h-11 w-[68px] shrink-0 whitespace-nowrap px-0 py-0 text-[13px] font-medium max-[359px]:w-[60px]' : inBar ? 'h-9 w-[5.25rem] shrink-0 whitespace-nowrap px-0 py-0 text-[13px] font-medium' : act,
+            compact ? 'h-11 w-[68px] shrink-0 whitespace-nowrap px-0 py-0 text-[13px] font-medium max-[359px]:w-[60px]' : inBar ? cn('h-9 w-[5.25rem] shrink-0 whitespace-nowrap px-0 py-0 text-[13px] font-medium', tight && 'max-[960px]:w-[80px]') : act,
             'sm'
           ),
           'l'
-        )}
+        ).concat(off ? ' cursor-default opacity-50' : '')}
+        aria-disabled={off || undefined}
         aria-label={compact && retrying ? 'draft not saved, retry' : compact && publishing ? 'publishing…' : undefined}
         disabled={publishing || (unsaved && !bar)}
         aria-busy={publishing}
+        {...finger.on}
+        onPointerDownCapture={() => {
+          pressedOn.current = { word, keys: false };
+        }}
+        onKeyDownCapture={(e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          if (e.repeat) {
+            if (e.key === 'Enter' && heldOn.current === 'done') e.preventDefault();
+            return;
+          }
+          heldOn.current = word;
+          pressedOn.current = { word, keys: true };
+        }}
+        onBlurCapture={() => {
+          pressedOn.current = null;
+        }}
         onClick={(e) => {
-          if (bar && e.detail > 1) return;
-          if (retrying) retry();
-          else void done();
+          const began = pressedOn.current?.keys === (e.detail === 0) ? pressedOn.current : null;
+          const meant = began?.word ?? word;
+          pressedOn.current = null;
+          const means = finger.take(e, bar ? e.detail : 1);
+          if (means === 'retry') retry();
+          else if (means === 'go') void done(meant);
         }}
       >
-        {retrying ? 'retry' : compact ? finishWord(changed) : publishWord}
+        {retrying ? 'retry' : compact ? word : publishWord}
       </button>
     </SplitPublish>
   );
@@ -1604,16 +1788,25 @@ export function AboutEditor({
     </span>
   );
   const quiet = sayNow === 'draft' || !sayNow;
+  const apart = tight || shape === 'bubble';
+  const reason = apart && unpublished ? sayNow.slice(NOT_PUBLISHED.length) : '';
   const barNote = (
     <>
-      {quiet && sending && (
+      {(quiet || unsaved) && sending && (
         <span aria-hidden className="shrink-0 font-code text-[11px] text-textTertiary">
           saving…
         </span>
       )}
-      <Tooltip content={quiet ? null : sayNow}>
-        <span id="about-draft" role="status" className={quiet ? 'sr-only' : 'min-w-0 truncate font-code text-[11px] text-decrease'}>
-          {sayNow}
+      <Tooltip content={quiet || (unsaved && sending) ? null : sayNow}>
+        <span id="about-draft" role="status" className={quiet || (unsaved && sending) ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', unsaved && !unpublished ? 'shrink-0' : cn('grow basis-[92.5px]', reason && (tight ? 'flex' : 'max-[775px]:flex')))}>
+          {reason ? (
+            <>
+              <span className="shrink-0">{NOT_PUBLISHED}</span>
+              <span className="min-w-0 truncate">{reason}</span>
+            </>
+          ) : (
+            sayNow
+          )}
         </span>
       </Tooltip>
     </>
@@ -1631,7 +1824,7 @@ export function AboutEditor({
   const barEnd = compact ? (
     <>
       <span id="about-draft" role="status" className="sr-only">
-        {quiet && sending ? 'saving…' : sayNow}
+        {sayNow}
       </span>
       {doneButton}
     </>
@@ -1668,16 +1861,20 @@ export function AboutEditor({
       {preview && (
         <AboutPreview
           name={name}
-          blocks={blocks}
+          blocks={saved}
           cols={cols}
           meta={meta}
           changed={changed}
           busy={publishing || unsaved}
+          held={finger.held}
           publishWord={publishWord}
           presets={presets}
           onSavePreset={savePreset}
           onDiscard={() => setAsking(true)}
-          onPublish={() => void done()}
+          press={finger.on}
+          onPublish={(e) => {
+            if (finger.take(e, 1) === 'go') void done(word);
+          }}
           onClose={() => setPreview(false)}
         />
       )}
@@ -1731,11 +1928,10 @@ export function AboutEditor({
           heroDanger
           yes="discard"
           no="keep"
-          onYes={() => {
-            setAsking(false);
-            discard();
-          }}
-          onNo={() => setAsking(false)}
+          waits={discard}
+          error={unread}
+          onYes={() => setAsking(false)}
+          onNo={keep}
         />
       )}
       {wiping && (
@@ -1753,7 +1949,7 @@ export function AboutEditor({
           onNo={() => setWiping(false)}
         />
       )}
-      {compact && !unsaved && <TextNotice id="about-status-notice" text={status} onClose={() => setStatus('')} />}
+      {compact && status !== NOT_SAVED && <TextNotice id="about-status-notice" text={status} onClose={() => setStatus('')} />}
       {presetError && <NoticeDialog id="about-preset-error" title={presetError} onClose={() => setPresetError('')} />}
       <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*,video/mp4,video/webm" className="hidden" onChange={(e) => void onPicture(e)} />
     </div>

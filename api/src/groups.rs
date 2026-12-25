@@ -2,13 +2,14 @@ use std::collections::{HashMap, HashSet};
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
+use axum::http::{HeaderMap, HeaderName, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use redis::streams::StreamRangeReply;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -315,7 +316,11 @@ pub(crate) fn group_segment(path: &str) -> Option<(&str, &str)> {
 
 pub(crate) async fn alias_paths(State(s): State<AppState>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
     if let Some((slug, tail)) = group_segment(req.uri().path()) {
-        if let Ok(Some(key)) = alias_of(&s.db, slug).await {
+        let key = match alias_of(&s.db, slug).await {
+            Ok(key) => key,
+            Err(e) => return ApiError::from(e).into_response(),
+        };
+        if let Some(key) = key {
             let query = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
             if let Ok(uri) = format!("/api/groups/{key}{tail}{query}").parse() {
                 *req.uri_mut() = uri;
@@ -454,7 +459,7 @@ async fn clear_ask(tx: &mut sqlx::PgConnection, user: Uuid, group: &str) -> Resu
     Ok(gone.rows_affected() > 0)
 }
 
-pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool) -> Result<(), ApiError> {
+async fn may_favorite(db: &PgPool, user: Uuid, group: &str) -> Result<(), ApiError> {
     let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1)").bind(group).fetch_one(db).await?;
     if !exists {
         return Err(no_such_group());
@@ -462,8 +467,13 @@ pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool)
     if !member(db, user, group).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "join it first"));
     }
+    Ok(())
+}
+
+pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool) -> Result<(), ApiError> {
+    may_favorite(db, user, group).await?;
     if on {
-        sqlx::query(
+        let kept = sqlx::query(
             "INSERT INTO user_group_favorites (user_id, group_name)
              SELECT user_id, group_name FROM memberships WHERE user_id = $1 AND group_name = $2
              ON CONFLICT DO NOTHING",
@@ -471,7 +481,11 @@ pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool)
         .bind(user)
         .bind(group)
         .execute(db)
-        .await?;
+        .await;
+        if kept.as_ref().is_err_and(|e| crate::refused_by(e) == Some("user_group_favorites_user_id_group_name_fkey")) {
+            may_favorite(db, user, group).await?;
+        }
+        kept?;
     } else {
         sqlx::query("DELETE FROM user_group_favorites WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).execute(db).await?;
     }
@@ -530,11 +544,15 @@ pub(crate) fn owned_cap_words(cap: i64) -> String {
 }
 
 pub(crate) async fn member_count(db: &PgPool, group: &str) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1").bind(group).fetch_one(db).await
+    crate::db_pool::follow_up(|| sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1").bind(group).fetch_one(db)).await
 }
 
 pub(crate) async fn tell(s: &AppState, group: &str, what: &str, data: Value) {
     presence::publish_group(&mut s.redis.clone(), group, what, &data).await;
+}
+
+pub(crate) async fn tell_also(s: &AppState, group: &str, what: &str, data: Value, to: &[String]) {
+    presence::publish_group_and_tell(&mut s.redis.clone(), group, what, &data, to).await;
 }
 
 pub(crate) async fn tell_channel(s: &AppState, server: &str, channel: &str, what: &str, data: Value) {
@@ -796,9 +814,10 @@ async fn new_group(s: AppState, me: Option<Account>, body: Result<Json<NewGroup>
     let (slug, tag) = make_group(&s.db, &s.redis, maker.id, &maker.name, &title, &badge, &color, &about, body.public, s.groups_per_owner).await?;
     saved.keep(&json!(slug)).await;
     if text_color.is_some() {
-        sqlx::query("UPDATE groups SET text_color = $2 WHERE name = $1").bind(&slug).bind(&text_color).execute(&s.db).await?;
+        crate::db_pool::follow_up(|| sqlx::query("UPDATE groups SET text_color = $2 WHERE name = $1").bind(&slug).bind(&text_color).execute(&s.db)).await?;
     }
     log::info!("{}: made the group {slug} ({badge})", maker.name);
+    tell_also(&s, &slug, "joined", json!({ "who": maker.name, "members": 1 }), std::slice::from_ref(&maker.name)).await;
     Ok((StatusCode::CREATED, Json(group_json((slug.clone(), badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, None, false, false, text_color, slug)))))
 }
 
@@ -829,17 +848,20 @@ pub(crate) async fn join(State(s): State<AppState>, Path(group): Path<String>, M
     };
     log::info!("{name}: joined {group}");
     crate::trending::bump(&s.redis, &group, crate::trending::Event::Join);
-    let row: Option<(Option<i64>, i64)> = sqlx::query_as(
-        "SELECT (EXTRACT(EPOCH FROM st.avatar_at))::bigint, (EXTRACT(EPOCH FROM m.joined_at))::bigint
-         FROM memberships m JOIN users st ON st.id = m.user_id WHERE m.user_id = $1 AND m.group_name = $2",
-    )
-    .bind(me.id)
-    .bind(&group)
-    .fetch_optional(&s.db)
+    let row: Option<(Option<i64>, i64, bool)> = crate::db_pool::follow_up(|| {
+        sqlx::query_as(concat!(
+            "SELECT (EXTRACT(EPOCH FROM st.avatar_at))::bigint, (EXTRACT(EPOCH FROM m.joined_at))::bigint, ",
+            crate::about_blocks::has_page_sql!("st"),
+            " FROM memberships m JOIN users st ON st.id = m.user_id WHERE m.user_id = $1 AND m.group_name = $2",
+        ))
+        .bind(me.id)
+        .bind(&group)
+        .fetch_optional(&s.db)
+    })
     .await?;
-    let (avatar, joined) = row.unwrap_or((None, 0));
+    let (avatar, joined, has_page) = row.map_or((None, 0, None), |(avatar, joined, has_page)| (avatar, joined, Some(has_page)));
     let members = member_count(&s.db, &group).await?;
-    tell(&s, &group, "joined", json!({ "who": name, "avatar": avatar, "joined": joined, "members": members })).await;
+    tell_also(&s, &group, "joined", json!({ "who": name, "avatar": avatar, "joined": joined, "members": members, "has_page": has_page }), std::slice::from_ref(&name)).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -907,7 +929,7 @@ async fn leave_and_tell(s: AppState, group: String, me: crate::auth::Account) ->
     }
     if gone {
         let members = member_count(&s.db, &group).await?;
-        tell(&s, &group, "left", json!({ "who": me.name, "by": "leave", "members": members })).await;
+        tell_also(&s, &group, "left", json!({ "who": me.name, "by": "leave", "members": members }), std::slice::from_ref(&me.name)).await;
         crate::shield_groups::tell_rotate(&s, &group, "leave", rotate).await;
     }
     Ok(())
@@ -955,9 +977,11 @@ async fn clear_primary(State(s): State<AppState>, Path(group): Path<String>, Me(
 }
 
 struct Emptied {
+    members: Vec<String>,
     emotes: Vec<(Uuid, String)>,
     banner: Option<i64>,
     open: bool,
+    gone: notify::Gone,
 }
 
 async fn delete_empty_in(tx: &mut sqlx::PgConnection, group: &str) -> Result<Option<Emptied>, sqlx::Error> {
@@ -965,21 +989,24 @@ async fn delete_empty_in(tx: &mut sqlx::PgConnection, group: &str) -> Result<Opt
 }
 
 async fn delete_in(tx: &mut sqlx::PgConnection, group: &str, only_empty: bool) -> Result<Option<Emptied>, sqlx::Error> {
+    crate::db_pool::allow_big_change(tx).await?;
     let found: Option<(bool, bool, Option<i64>)> =
         sqlx::query_as("SELECT public, adult_content, (EXTRACT(EPOCH FROM banner_at))::bigint FROM groups WHERE name = $1 FOR UPDATE").bind(group).fetch_optional(&mut *tx).await?;
     let Some((public, adult, banner)) = found else { return Ok(None) };
-    if only_empty {
-        let members: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE group_name = $1").bind(group).fetch_one(&mut *tx).await?;
-        if members > 0 {
-            return Ok(None);
-        }
+    let members: Vec<String> = sqlx::query_scalar("SELECT u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.group_name = $1").bind(group).fetch_all(&mut *tx).await?;
+    if only_empty && !members.is_empty() {
+        return Ok(None);
     }
     let emotes = sqlx::query_as("SELECT id, key FROM group_emotes WHERE group_name = $1").bind(group).fetch_all(&mut *tx).await?;
+    let channels: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 ORDER BY uid FOR UPDATE").bind(group).fetch_all(&mut *tx).await?;
     sqlx::query("DELETE FROM groups WHERE name = $1").bind(group).execute(&mut *tx).await?;
-    Ok(Some(Emptied { emotes, banner, open: crate::moderate::roster_public(public, adult) }))
+    let rooms: Vec<String> = channels.iter().map(|channel| notify::room_of(group, channel)).collect();
+    let gone = notify::drop_rooms(&mut *tx, &rooms).await?;
+    Ok(Some(Emptied { members, emotes, banner, open: crate::moderate::roster_public(public, adult), gone }))
 }
 
 async fn clear_deleted(s: &AppState, group: &str, emptied: &Emptied) {
+    notify::tell_gone(&s.redis, &emptied.gone).await;
     crate::emotes::drop_files(s, &emptied.emotes).await;
     let _ = crate::s3::delete(&s.s3, &format!("groups/{group}/icon.jpg")).await;
     crate::group_mod::drop_banner_files(s, group, emptied.banner).await;
@@ -989,7 +1016,8 @@ async fn clear_deleted(s: &AppState, group: &str, emptied: &Emptied) {
 
 async fn tell_deleted_by_leaving(s: &AppState, group: &str, leaver: Option<&str>, open: bool) {
     if open {
-        return tell(s, group, "deleted", json!({})).await;
+        let to: Vec<String> = leaver.into_iter().map(str::to_owned).collect();
+        return tell_also(s, group, "deleted", json!({}), &to).await;
     }
     let mut r = s.redis.clone();
     if let Some(who) = leaver {
@@ -1045,7 +1073,7 @@ async fn delete_and_tell(s: AppState, group: String, by: String) -> Result<(), A
     let emptied = delete_in(&mut tx, &group, false).await?.ok_or_else(no_such_group)?;
     tx.commit().await?;
     log::info!("{by}: deleted the group {group}");
-    tell(&s, &group, "deleted", json!({})).await;
+    tell_also(&s, &group, "deleted", json!({}), &emptied.members).await;
     clear_deleted(&s, &group, &emptied).await;
     Ok(())
 }
@@ -1147,7 +1175,7 @@ pub(crate) async fn text_channels_seen_by(
 pub(crate) fn shield_sql(user: &str, admin: &str) -> String {
     format!(
         "({admin}
-          OR NOT EXISTS (SELECT 1 FROM groups sg WHERE sg.name = c.server AND sg.shield_id IS NOT NULL)
+          OR NOT EXISTS (SELECT 1 FROM groups sg WHERE sg.name = c.server AND NOT sg.public)
           OR EXISTS (SELECT 1 FROM memberships sm WHERE sm.group_name = c.server AND sm.user_id = {user}))"
     )
 }
@@ -1431,7 +1459,7 @@ async fn create_channel(
         return Err(no_such_group());
     }
     if !member(&s.db, who.id, &server).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
     }
     if !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't add a channel"));
@@ -1481,7 +1509,7 @@ async fn add_channel(db: &PgPool, redis: &Redis, server: &str, channel: &str, ab
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     };
     let room = format!("{server}/{channel}");
-    let gone = notify::drop_room(&mut tx, &room).await?;
+    let gone = notify::drop_rooms(&mut tx, std::slice::from_ref(&room)).await?;
     free_name(&mut tx, redis, &room).await?;
     tx.commit().await?;
     notify::tell_gone(redis, &gone).await;
@@ -1507,7 +1535,7 @@ async fn set_channel_cooldown(
     }
     let server = crate::group_mod::server(&s.db, &server).await?;
     if !member(&s.db, who.id, &server).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
     }
     if !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't set a channel's cooldown"));
@@ -1540,39 +1568,36 @@ async fn reorder_channels(State(s): State<AppState>, Path(group): Path<String>, 
         return Err(no_such_group());
     }
     if !member(&s.db, who.id, &server).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
     }
     if !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't move the channels"));
     }
-    let current: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 ORDER BY position, created_at, name").bind(&server).fetch_all(&s.db).await?;
-    let mut order: Vec<String> = Vec::with_capacity(current.len());
+    let known: HashMap<String, Uuid> = sqlx::query_as("SELECT name, uid FROM channels WHERE server = $1").bind(&server).fetch_all(&s.db).await?.into_iter().collect();
+    let mut asked: Vec<Uuid> = Vec::with_capacity(known.len());
     for raw in &body.order {
         let name = raw.trim().to_lowercase();
-        if !current.contains(&name) {
+        let Some(uid) = known.get(&name) else {
             return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("no such channel: {raw}")));
-        }
-        if order.contains(&name) {
+        };
+        if asked.contains(uid) {
             return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("{name} is named twice")));
         }
-        order.push(name);
+        asked.push(*uid);
     }
-    let rest: Vec<String> = current.into_iter().filter(|name| !order.contains(name)).collect();
-    order.extend(rest);
-    let positions: Vec<i32> = (0..order.len() as i32).collect();
     let mut tx = s.db.begin().await?;
     crate::group_mod::hold_keeps(&mut tx, &server).await?;
-    hold_channels(&mut tx, &server, &order.iter().map(String::as_str).collect::<Vec<_>>()).await?;
-    sqlx::query(
-        "UPDATE channels c SET position = o.position
-         FROM unnest($2::text[], $3::int[]) AS o(name, position)
-         WHERE c.server = $1 AND c.name = o.name",
-    )
-    .bind(&server)
-    .bind(&order)
-    .bind(&positions)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("SELECT 1 FROM channels WHERE server = $1 ORDER BY uid FOR NO KEY UPDATE").bind(&server).execute(&mut *tx).await?;
+    let mut current: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT uid, name FROM channels WHERE server = $1 ORDER BY position, created_at, name").bind(&server).fetch_all(&mut *tx).await?;
+    current.sort_by_key(|(uid, _)| asked.iter().position(|a| a == uid).unwrap_or(asked.len()));
+    let (uids, order): (Vec<Uuid>, Vec<String>) = current.into_iter().unzip();
+    let positions: Vec<i32> = (0..uids.len() as i32).collect();
+    sqlx::query("UPDATE channels c SET position = o.position FROM unnest($1::uuid[], $2::int[]) AS o(uid, position) WHERE c.uid = o.uid")
+        .bind(&uids)
+        .bind(&positions)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     log::info!("{}: put the channels of {server} in order: {}", who.name, order.join(", "));
     if let Err(e) = tell_order(&s, &server, &order).await {
@@ -1592,7 +1617,7 @@ struct ChannelEdit {
 async fn reaches_channel(db: &PgPool, who: Uuid, server: &str, channel: &str, admin: bool) -> Result<String, ApiError> {
     let server = crate::group_mod::server(db, server).await?;
     if !admin && !member(db, who, &server).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
     }
     if !may_see(db, &server, channel, Some(who), admin).await? {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
@@ -1654,6 +1679,7 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
     let new_room = format!("{server}/{name}");
     let mut tx = s.db.begin().await?;
     if renaming {
+        crate::db_pool::allow_big_change(&mut tx).await?;
         hold_channels(&mut tx, &server, &[&channel, &name]).await?;
     }
     let done: Result<Option<String>, sqlx::Error> =
@@ -1702,7 +1728,7 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
             }
         }
         log::info!("{}: renamed #{channel} in {server} to #{name}", who.name);
-        tell_channel(&s, &server, &name, "channel_renamed", json!({ "channel": channel, "name": name })).await;
+        tell_channel(&s, &server, &name, "channel_renamed", json!({ "channel": channel, "name": name, "uid": uid })).await;
     }
     if let Some(about) = reworded.filter(|about| *about != was_about) {
         log::info!("{}: changed the about of #{name} in {server}", who.name);
@@ -1735,6 +1761,7 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
 
 async fn delete_channel_and_tell(s: AppState, server: String, channel: String, (uid, kind): (Uuid, String), by: String) -> Result<(), ApiError> {
     let mut tx = s.db.begin().await?;
+    crate::db_pool::allow_big_change(&mut tx).await?;
     if kind == CHANNEL_KINDS[1] {
         crate::group_mod::hold_keeps(&mut tx, &server).await?;
     }
@@ -1762,13 +1789,13 @@ async fn delete_channel_and_tell(s: AppState, server: String, channel: String, (
     };
     let room = format!("{server}/{channel}");
     move_rows(&mut tx, &room, &aside(&room, uid)).await?;
-    let gone = notify::drop_room(&mut tx, &room).await?;
+    let gone = notify::drop_rooms(&mut tx, std::slice::from_ref(&room)).await?;
     tx.commit().await?;
     notify::tell_gone(&s.redis, &gone).await;
     log::info!("{by}: removed #{channel} from {server}");
     crate::voice::drop_channel_from_voice(&s, &server, Some(&channel)).await;
     let only = seers_by_role(&s, &server, &roles).await;
-    tell_only(&s, &server, "unchannel", json!({ "channel": channel }), only).await;
+    tell_only(&s, &server, "unchannel", json!({ "channel": channel, "uid": uid }), only).await;
     Ok(())
 }
 
@@ -1842,7 +1869,22 @@ async fn read_channel(State(s): State<AppState>, Path((group, channel)): Path<(S
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn messages(State(s): State<AppState>, Path(group): Path<String>, Query(q): Query<MessagesQuery>, Me(me): Me) -> ApiResult {
+const LINES_TAG: HeaderName = HeaderName::from_static("x-lines-tag");
+
+fn lines_tag(pages: &[(String, Vec<Line>)], limit: usize) -> String {
+    let mut hash = Sha256::new();
+    for (channel, lines) in pages {
+        hash.update(json!([channel, lines[lines.len().saturating_sub(limit)..]]).to_string());
+    }
+    format!("{limit}-{}", crate::fleet_sign::hex(&hash.finalize()[..16]))
+}
+
+fn same_lines(pages: &[(String, Vec<Line>)], seen: &str) -> bool {
+    let limit = seen.split_once('-').and_then(|(limit, _)| limit.parse().ok());
+    limit.is_some_and(|limit| lines_tag(pages, limit) == seen)
+}
+
+async fn messages(State(s): State<AppState>, Path(group): Path<String>, Query(q): Query<MessagesQuery>, Me(me): Me) -> Result<Response, ApiError> {
     let server = group_name(&group)?;
     let limit = q.limit.unwrap_or(MESSAGES_PER_CHANNEL).clamp(1, MESSAGES_PER_CHANNEL);
     let before = match (&q.before, &q.channel) {
@@ -1889,8 +1931,12 @@ async fn messages(State(s): State<AppState>, Path(group): Path<String>, Query(q)
         all.extend(lines.iter_mut().map(|l| (room.as_str(), l)));
     }
     crate::unfurl::with_embeds(&s.db, all).await;
+    if q.seen.is_some_and(|seen| same_lines(&pages, &seen)) {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let tag = lines_tag(&pages, limit);
     let out: serde_json::Map<String, Value> = pages.into_iter().map(|(channel, lines)| (channel, json!(lines))).collect();
-    Ok(Json(Value::Object(out)))
+    Ok(([(LINES_TAG, tag)], Json(Value::Object(out))).into_response())
 }
 
 #[derive(Deserialize)]
@@ -1898,6 +1944,7 @@ struct MessagesQuery {
     limit: Option<usize>,
     channel: Option<String>,
     before: Option<String>,
+    seen: Option<String>,
 }
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -1932,6 +1979,74 @@ mod tests {
 
     async fn add_channel(db: &PgPool, server: &str, channel: &str, about: &str, by: Uuid, kind: &str) -> Result<Uuid, ApiError> {
         super::add_channel(db, &test_redis().await, server, channel, about, by, kind).await
+    }
+
+    fn said(id: u64) -> Line {
+        serde_json::from_value(json!({
+            "id": format!("{id}-0"), "from": "ann", "text": format!("line {id}"), "verified": true, "groups": [], "avatar": null, "oauth_verified": false, "at": id
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn lines_are_the_same_only_while_every_line_seen_is_there_and_nothing_came() {
+        let page = |ids: std::ops::RangeInclusive<u64>| ids.map(said).collect::<Vec<_>>();
+        let all = |talk: Vec<Line>| vec![("general".to_owned(), page(1..=3)), ("talk".to_owned(), talk)];
+        let seen = lines_tag(&all(page(19..=100)), 82);
+        assert!(same_lines(&all(page(1..=100)), &seen), "older lines the page never had do not count");
+        assert!(!same_lines(&all(page(1..=101)), &seen), "a new line");
+        for gone in [19, 50, 100] {
+            let left = page(1..=100).into_iter().filter(|l| l.id != format!("{gone}-0")).collect();
+            assert!(!same_lines(&all(left), &seen), "line {gone} deleted");
+        }
+        let swapped = page(1..=101).into_iter().filter(|l| l.id != "19-0").collect();
+        assert!(!same_lines(&all(swapped), &seen), "one deleted and one new");
+        let mut worn = page(1..=100);
+        worn[60].reactions.push(crate::reactions::Reaction { emoji: "🔥".into(), count: 1, who: vec!["bob".into()], me: false });
+        assert!(!same_lines(&all(worn), &seen), "a reaction");
+        assert!(!same_lines(&all(Vec::new()), &seen), "every line deleted");
+        assert!(!same_lines(&all(page(1..=100))[..1], &seen), "a channel this login no longer sees");
+        let renamed = vec![("general".to_owned(), page(1..=3)), ("chat".to_owned(), page(1..=100))];
+        assert!(!same_lines(&renamed, &seen), "a channel renamed");
+        for bad in ["", "82", "82-", "-", "x-1", "0-", "99999999999999999999999-1"] {
+            assert!(!same_lines(&all(page(1..=100)), bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_lines_are_answered_again_only_when_something_in_them_changed() {
+        let db = crate::auth::tests::test_db().await;
+        let s = crate::test_state(db.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let tail = &crate::github_gate::random_hex()[..8];
+        let name = format!("ann{tail}");
+        let ann = crate::auth::tests::row(&db, &name, None).await;
+        let (server, _) = make_group(&db, ann, &name, &format!("tag{tail}"), "TAG", "#f2cc60", "", true, 5).await.unwrap();
+        let room = room_key(&format!("{server}/{GENERAL}"));
+        for id in 1..=100 {
+            redis::cmd("XADD").arg(&room).arg(format!("{id}-0")).arg(&["from", "ann", "text", "hi", "v", "1"]).exec_async(&mut s.redis.clone()).await.unwrap();
+        }
+        let ask = async |limit: Option<usize>, seen: Option<String>| {
+            let q = MessagesQuery { limit, channel: None, before: None, seen };
+            let res = messages(State(s.clone()), Path(server.clone()), Query(q), Me(None)).await.ok().expect("an answer");
+            let tag = res.headers().get(LINES_TAG).map(|tag| tag.to_str().unwrap().to_owned());
+            let status = res.status();
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            let lines = serde_json::from_slice::<Value>(&body).ok().map(|v| v[GENERAL].as_array().unwrap().len());
+            (status, tag, lines)
+        };
+        let (status, tag, lines) = ask(Some(82), None).await;
+        assert_eq!((status, lines), (StatusCode::OK, Some(82)));
+        assert_eq!(ask(None, tag.clone()).await, (StatusCode::NO_CONTENT, None, None), "nothing changed: no body");
+        let mut redis = s.redis.clone();
+        redis::cmd("XDEL").arg(&room).arg("19-0").exec_async(&mut redis).await.unwrap();
+        let (status, whole, lines) = ask(None, tag.clone()).await;
+        assert_eq!((status, lines), (StatusCode::OK, Some(99)), "the oldest line seen is deleted: every line again");
+        assert_ne!(whole, tag);
+        assert_eq!(ask(None, whole).await.0, StatusCode::NO_CONTENT);
+        redis::cmd("DEL").arg(&room).exec_async(&mut redis).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(ann).execute(&db).await.unwrap();
     }
 
     #[test]
@@ -2057,7 +2172,7 @@ mod tests {
         }
 
         let left = reaches_channel(&pool, gone, &group, "lounge", false).await.unwrap_err();
-        assert_eq!((left.status(), left.message()), (StatusCode::FORBIDDEN, "join the server first"), "its maker, once out of the group");
+        assert_eq!((left.status(), left.message()), (StatusCode::FORBIDDEN, "join the group first"), "its maker, once out of the group");
         let unseen = reaches_channel(&pool, plain, &group, "staff", false).await.unwrap_err();
         assert_eq!((unseen.status(), unseen.message()), (StatusCode::NOT_FOUND, "no such channel"), "its maker, once it is kept from them");
         assert_eq!(reaches_channel(&pool, plain, &group, "nope", false).await.unwrap_err().status(), StatusCode::NOT_FOUND);
@@ -2385,7 +2500,7 @@ mod tests {
                 tokio::spawn(async move {
                     let order = ["jokes", "slow", "memes", "general"].map(str::to_owned).to_vec();
                     let done = reorder_channels(State(it.s.clone()), Path(it.group.clone()), it.me(), Ok(Json(ChannelOrder { order }))).await;
-                    done.map(|_| ()).map_err(|e| (e.status().as_u16(), e.message().to_owned()))
+                    done.map(|Json(said)| said["order"].clone()).map_err(|e| (e.status().as_u16(), e.message().to_owned()))
                 })
             };
             let renames = || {
@@ -2396,19 +2511,142 @@ mod tests {
                     done.map(|_| ()).map_err(|e| (e.status().as_u16(), e.message().to_owned()))
                 })
             };
-            let first = if reorder_first { reorders() } else { renames() };
+            let early = if reorder_first { (Some(reorders()), None) } else { (None, Some(renames())) };
             until_waiting_on(&it.s.db, pid).await;
             let first_pid: i32 = sqlx::query_scalar("SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))").bind(pid).fetch_one(&it.s.db).await.unwrap();
-            let second = if reorder_first { renames() } else { reorders() };
+            let (reordering, renaming) = (early.0.unwrap_or_else(reorders), early.1.unwrap_or_else(renames));
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), until_waiting_on(&it.s.db, first_pid)).await;
             held.rollback().await.unwrap();
-            let (first, second) = (first.await.unwrap(), second.await.unwrap());
-            let (reordered, renamed) = if reorder_first { (first, second) } else { (second, first) };
-            let names: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 ORDER BY uid").bind(&it.group).fetch_all(&it.s.db).await.unwrap();
+            let (reordered, renamed) = (reordering.await.unwrap(), renaming.await.unwrap());
+            let names: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 ORDER BY position, created_at, name").bind(&it.group).fetch_all(&it.s.db).await.unwrap();
             let taken = to == "jokes";
             let answer = if taken { Err((409, "name taken".to_owned())) } else { Ok(()) };
-            if reordered != Ok(()) || renamed != answer || names.contains(&"memes".to_owned()) != taken || names.len() != 4 {
+            let asked = |last: &str| ["jokes", "slow", last, "general"].map(str::to_owned).to_vec();
+            let want = asked(if taken { "memes" } else { to });
+            let said = reordered.as_ref().is_ok_and(|said| *said == json!(want) || (reorder_first && *said == json!(asked("memes"))));
+            if !said || renamed != answer || names != want {
                 wrong.push(format!("reorder first {reorder_first}, to {to}: reorder {reordered:?}, rename {renamed:?}, channels {names:?}"));
+            }
+            std::sync::Arc::into_inner(it).unwrap().end().await;
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_deleted_group_leaves_no_inbox_row_and_open_pages_hear_of_it() {
+        for (way, tag, elsewhere) in [("deleted", "igd", "ige"), ("left by the last one", "igl", "igk")] {
+            let (it, other) = (Inbox::new(tag).await, Inbox::new(elsewhere).await);
+            it.adds("jokes").await;
+            it.says("memes", "first").await;
+            it.says("jokes", "second").await;
+            assert_eq!(it.names("general", &it.friend).await, vec![it.friend.id]);
+            other.says("memes", "stays").await;
+            let stays: i64 = sqlx::query_scalar("INSERT INTO notifications (user_id, kind, actor_id, text, channel) VALUES ($1, 'chat', $2, 'elsewhere', $3) RETURNING id")
+                .bind(it.friend.id)
+                .bind(it.owner.id)
+                .bind(notify::room_of(&other.group, "memes"))
+                .fetch_one(&it.s.db)
+                .await
+                .unwrap();
+            let ids = |who: Uuid| sqlx::query_scalar::<_, i64>("SELECT id FROM notifications WHERE user_id = $1 AND starts_with(channel, $2 || '/') ORDER BY id").bind(who).bind(&it.group).fetch_all(&it.s.db);
+            let want = HashMap::from([(it.friend.name.clone(), ids(it.friend.id).await.unwrap()), (it.gone.name.clone(), ids(it.gone.id).await.unwrap())]);
+
+            if way == "deleted" {
+                remove(State(it.s.clone()), Path(it.group.clone()), it.me()).await.ok().unwrap();
+            } else {
+                sqlx::query("DELETE FROM memberships WHERE group_name = $1 AND user_id <> $2").bind(&it.group).bind(it.owner.id).execute(&it.s.db).await.unwrap();
+                leave(State(it.s.clone()), Path(it.group.clone()), it.me()).await.ok().unwrap();
+            }
+
+            let left = sqlx::query_scalar::<_, i64>("SELECT id FROM notifications WHERE user_id = ANY($1) ORDER BY id").bind(vec![it.friend.id, it.gone.id]).fetch_all(&it.s.db).await.unwrap();
+            let told = it.told_gone().await;
+            let others = other.rows(&other.friend).await;
+            it.end().await;
+            other.end().await;
+            assert_eq!((want.values().map(Vec::len).sum::<usize>(), others), (5, rows_of(&[("memes", "chat")])), "{way}");
+            assert_eq!(left, vec![stays], "{way}: only the other group's row stays");
+            assert_eq!(told, want, "{way}: open pages hear which rows are gone");
+        }
+    }
+
+    async fn told_people(s: &AppState, group: &str) -> Vec<(String, Vec<String>)> {
+        let news: redis::streams::StreamRangeReply = redis::cmd("XREVRANGE").arg(presence::EVENTS_KEY).arg("+").arg("-").arg("COUNT").arg(500).query_async(&mut s.redis.clone()).await.unwrap();
+        let of_group = news.ids.iter().rev().filter(|e| e.get::<String>("name").as_deref() == Some(group) && e.get::<String>("type").as_deref() == Some("group"));
+        of_group
+            .filter_map(|e| {
+                let mut to: Vec<String> = e.get::<String>("to").map(|to| serde_json::from_str(&to).unwrap()).unwrap_or_default();
+                to.sort();
+                Some((e.get::<String>("what")?, to))
+            })
+            .filter(|(what, _)| ["joined", "left", "deleted"].contains(&what.as_str()))
+            .collect()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn whoever_makes_joins_or_leaves_a_group_hears_of_it_on_every_page() {
+        let it = Inbox::new("mem").await;
+        let me = |who: &Account| Me(Some(who.clone()));
+        leave(State(it.s.clone()), Path(it.group.clone()), me(&it.friend)).await.ok().unwrap();
+        leave(State(it.s.clone()), Path(it.group.clone()), me(&it.friend)).await.ok().unwrap();
+        join(State(it.s.clone()), Path(it.group.clone()), me(&it.friend), Default::default()).await.ok().unwrap();
+        join(State(it.s.clone()), Path(it.group.clone()), me(&it.friend), Default::default()).await.ok().unwrap();
+        let body: NewGroup = serde_json::from_value(json!({ "name": format!("{}made", it.group), "badge": "MEM", "color": "#5865f2" })).unwrap();
+        let (_, Json(made)) = create(State(it.s.clone()), me(&it.friend), Default::default(), Ok(Json(body))).await.ok().unwrap();
+        let made = made["name"].as_str().unwrap().to_owned();
+        let heard = told_people(&it.s, &it.group).await;
+        let on_making = told_people(&it.s, &made).await;
+        leave(State(it.s.clone()), Path(made.clone()), me(&it.friend)).await.ok().unwrap();
+        let on_emptying = told_people(&it.s, &made).await;
+        let friend = vec![it.friend.name.clone()];
+        it.end().await;
+        assert_eq!(heard, [("left".to_owned(), friend.clone()), ("joined".to_owned(), friend.clone())]);
+        assert_eq!(on_making, [("joined".to_owned(), friend.clone())]);
+        assert_eq!(on_emptying.last(), Some(&("deleted".to_owned(), friend)));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_deleted_group_is_told_to_everyone_who_was_in_it_and_no_one_else() {
+        let it = Inbox::new("dea").await;
+        leave(State(it.s.clone()), Path(it.group.clone()), Me(Some(it.gone.clone()))).await.ok().unwrap();
+        remove(State(it.s.clone()), Path(it.group.clone()), it.me()).await.ok().unwrap();
+        let heard = told_people(&it.s, &it.group).await;
+        let mut members = vec![it.owner.name.clone(), it.friend.name.clone()];
+        members.sort();
+        it.end().await;
+        assert_eq!(heard.last(), Some(&("deleted".to_owned(), members)));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_mention_or_a_rename_landing_while_its_group_goes_leaves_no_row() {
+        use crate::auth::tests::until_waiting_on;
+        let mut wrong = Vec::new();
+        for (tag, change) in [("igm", "SELECT 1 FROM channels WHERE server = $1 AND name = 'memes' FOR KEY SHARE"), ("igr", "UPDATE channels SET name = 'jokes' WHERE server = $1 AND name = 'memes'")] {
+            let it = std::sync::Arc::new(Inbox::new(tag).await);
+            let mut landing = it.s.db.begin().await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *landing).await.unwrap();
+            sqlx::query(change).bind(&it.group).execute(&mut *landing).await.unwrap();
+            let deleting = {
+                let it = it.clone();
+                tokio::spawn(async move { remove(State(it.s.clone()), Path(it.group.clone()), it.me()).await.map_err(|e| e.message().to_owned()) })
+            };
+            until_waiting_on(&it.s.db, pid).await;
+            let name = if tag == "igm" { "memes" } else { "jokes" };
+            sqlx::query("INSERT INTO notifications (user_id, kind, actor_id, text, channel) VALUES ($1, 'mention', $2, 'hey', $3)")
+                .bind(it.friend.id)
+                .bind(it.owner.id)
+                .bind(notify::room_of(&it.group, name))
+                .execute(&mut *landing)
+                .await
+                .unwrap();
+            landing.commit().await.unwrap();
+            let done = deleting.await.unwrap();
+            let left = it.rows(&it.friend).await;
+            if done != Ok(StatusCode::NO_CONTENT) || !left.is_empty() {
+                wrong.push(format!("{name}: {done:?}, left {left:?}"));
             }
             std::sync::Arc::into_inner(it).unwrap().end().await;
         }
@@ -2432,6 +2670,33 @@ mod tests {
         let err = delete_channel(State(s.clone()), Path((gone.clone(), "general".into())), me()).await.unwrap_err();
         assert_eq!(err.status(), StatusCode::NOT_FOUND);
         sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_private_groups_channels_are_read_by_its_members_alone() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let group = format!("prv{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'PV', '#5865f2', true)").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, home) VALUES ($1, 'general', true)").bind(&group).execute(&pool).await.unwrap();
+        let member = row(&pool, &format!("pvm{run}"), Some("h")).await;
+        let stranger = row(&pool, &format!("pvs{run}"), Some("h")).await;
+        assert!(add_member(&pool, member, &group).await.unwrap().joined);
+        for public in [true, false] {
+            sqlx::query("UPDATE groups SET public = $2 WHERE name = $1").bind(&group).bind(public).execute(&pool).await.unwrap();
+            let people = [((None, false), public), ((Some(stranger), false), public), ((Some(member), false), true), ((Some(stranger), true), true)];
+            let seen = text_channels_seen_by(&pool, &group, &people.map(|(person, _)| person)).await.unwrap();
+            for (person, reads) in people {
+                let (user, admin) = person;
+                assert_eq!(may_see_text(&pool, &group, "general", user, admin).await.unwrap(), reads, "public {public} {person:?}");
+                assert_eq!(visible_text_channels(&pool, &group, user, admin).await.unwrap().len(), usize::from(reads), "public {public} {person:?}");
+                assert_eq!(seen[&person].contains("general"), reads, "public {public} {person:?}");
+            }
+        }
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![member, stranger]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -3371,6 +3636,7 @@ mod tests {
             let room: Value = http.get(&base).header("cookie", cookie).send().await.unwrap().json().await.unwrap();
             orders.insert(*who, room["channels"].as_array().unwrap().iter().map(|c| c["name"].clone()).collect::<Vec<Value>>());
         }
+        let uids: HashMap<String, Uuid> = sqlx::query_as("SELECT name, uid FROM channels WHERE server = $1").bind(&group).fetch_all(&db).await.unwrap().into_iter().collect();
         for (from, to) in [("staff", "quiet"), ("open", "wide")] {
             for id in ["1-0", "2-0"] {
                 sqlx::query("INSERT INTO channel_pins (server, channel, message_id, line) VALUES ($1, $2, $3, '{}')").bind(&group).bind(from).bind(id).execute(&db).await.unwrap();
@@ -3411,6 +3677,14 @@ mod tests {
             let told: Vec<&Value> = heard[who].iter().filter(|(what, _)| what == "channel_order").map(|(_, d)| &d["order"]).collect();
             if told != [&json!(orders[who])] {
                 wrong.push(format!("{who} hears the orders {told:?}, not one of {:?}", orders[who]));
+            }
+        }
+        for (from, to) in [("staff", "quiet"), ("open", "wide")] {
+            for (what, channel) in [("channel_renamed", from), ("unchannel", to)] {
+                let told = heard["owner"].iter().find(|(kind, d)| kind == what && d["channel"] == channel).map(|(_, d)| &d["uid"]);
+                if told != Some(&json!(uids[from])) {
+                    wrong.push(format!("{what} of {channel} names {told:?}, not the channel's own uid"));
+                }
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));

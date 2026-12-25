@@ -72,18 +72,22 @@ files and a paste of words alone are the browser's as ever. A drop is `FileDrop.
 
 `export function embedOf`: The card a link makes, or null for a link that is not a video this knows. The same hosts as
 `has:video` (`VIDEO_LINK` in api/src/history.rs), less Kick, whose clips have no player to
-frame, and `.m3u8`, which only Safari plays. Twitch's player wants the page's own host as
+frame, Dailymotion, which refuses sites without a player id, and `.m3u8`, which only Safari plays. Twitch's player wants the page's own host as
 `parent`, or it will not draw.
 
 `export function embedsOf`: The video links of a line's words, in order, each once, at most `MAX_EMBEDS`. The links as `LinkedText` draws them.
 
 `export function ChatEmbeds`: The players for the video links of a line (`embedsOf`), under its words and its pictures, like
-discord. Nothing of the provider's loads until a click: a poster card first (YouTube's own
-thumbnail; the others the provider's colour, its mark and the address), then on the click the
+discord. Nothing of the provider's loads until a click: a tile first (the picture our own
+server fetched, `card`, else the provider's colour, its mark and the address), then on the click the
 provider's player in a frame. A link to a file is a plain `<video>` that fetches nothing until
 it is played. The frame is sandboxed without `allow-popups`, so a link inside a player cannot
 open a tab past the leave-site word; the card's own `open on …` link goes through it
 (`ExternalLink`). Off with the chat tab's `show embeds` (`settings.showEmbeds`).
+
+## `frontend/src/shared-components/player-hosts.ts`
+
+`export const PLAYERS`: The origins the players come from. The policy names the same ones (`docs/csp.md`), and a test compares them.
 
 ## `frontend/src/shared-components/ChatLine.tsx`
 
@@ -208,6 +212,11 @@ to the button that asked. Every way out goes through the element's `close`, whic
 which answer it was. It is portalled onto the page's body,
 and not inside another dialog: a modal inside a modal closes the outer one with it. "no"
 has focus to begin with: a stray enter changes nothing.
+While `busy` it refuses back, the drag, escape, a press outside, the cross and "no", for at most ten
+seconds (`useWindowHold`). After that they work again and the yes stays off until the answer comes. Leaving does not
+cancel the request, so what runs after the answer must check the window is still up (`useWindowUp`, or a compare with
+what the window was asked about) before it closes something or changes the page, and must say an error on the page when the
+window is gone. A "no" with work of its own (`onNoClick`) stays off with the yes.
 
 ## `frontend/src/shared-components/CropDialog.tsx`
 
@@ -261,6 +270,13 @@ one with it). The way on is the link itself, so the browser opens the tab the wa
 `don't ask again` turns the links setting off as it goes through, and the chat tab turns it
 back on.
 
+On a phone it is a bottom sheet: who put the link there, the site's name big, the whole address
+(two lines, then `show all`), and one row with `don't show again` and an arrow that goes. Staying is
+the dimmed page, the grab bar, the back gesture or Escape; `stay` is there for screen readers only.
+The big name comes from `siteName` (`utils/site-name.ts`): a subdomain is split off only for the
+sites in `WHOLE_SITES`, where no subdomain serves what its users make. Any other host is shown whole, port
+and punycode included, so a lookalike cannot hide. `test/leave-sheet.js` checks it in a browser.
+
 ## `frontend/src/shared-components/Face.tsx`
 
 `export function Face`: Somebody's picture, or the letter their name makes when they have none. One shape wherever a face goes.
@@ -287,9 +303,11 @@ picture block in the about editor takes one picture (`#about-drop-<block>`).
 
 ## `frontend/src/shared-components/FollowButton.tsx`
 
-`export function FollowButton`: `follow` with the add glyph in the blue fill, or, for a name the login follows, `following`
-with the check glyph in the green fill, which turns to `unfollow` with the cross glyph, in red,
-while pointed at, so the word says what the click does. The same box in every state: a
+`export function FollowButton`: for a login, `send friend request` (`add friend` where there is no room or their side is
+not known, `accept request` when they follow you) with the add glyph in the blue fill, or, for a name the login follows,
+`request sent` or `friends` with the check glyph in the green fill, which turns to `cancel request` or `unfriend` with the
+cross glyph, in red, while pointed at, so the word says what the click does. The words are `infra/friend-words.ts`
+(docs/follows.md, "the words on the buttons"); a guest keeps `follow`, `following` and `unfollow`. The same box in every state: a
 follow does not turn the button into bare words. A guest's follow is this browser's own
 (follow-atoms.ts): kept here and told to nobody, so it is not one of the name's followers
 and `onChange` is not told. See docs/follows.md.
@@ -324,8 +342,7 @@ shows everyone (PresenceSquare.tsx): grey, green, or do not disturb's struck squ
 column has no words; the word is in the row's label, and the square says it on hover.
 
 `export function Friends`: The body of the sidebar (docs/follows.md), in both of its states: the search box, then the
-lists, each under its icon with a line between one and the next: friends, the rest of who you
-follow, the groups you are in, in the order settings put them and only the ones it switched
+lists, each under its icon with a line between one and the next: friends and the groups you are in, in the order settings put them and only the ones it switched
 on (settings.sidebarLists). Closed, each is a square in one column (the box is its icon, the
 icons stand alone); open, the same squares stay where they are and the words and buttons
 come out beside them, so what you were pointing at is still under the pointer. The whole
@@ -340,9 +357,8 @@ its list would give it, a follow button for a name you do not follow; closing th
 empties it. Every open asks `GET /api/following` again, and `GET /api/explore` for the
 groups while they are shown, so the words are now; the first letter asks the explorer too
 unless that open just did (nobody's too: the public groups are theirs to find). A guest has
-the following list alone: the names this browser keeps (follow-atoms.ts), each with what its
-profile read says, asked on every open as a login's list is; nobody in it is a friend, and
-the groups are a login's.
+no list: the names this browser keeps (follow-atoms.ts) show on the follow buttons and in the
+search alone, and the friends and groups are a login's.
 
 ## `frontend/src/shared-components/FriendsSkeleton.tsx`
 
@@ -450,6 +466,34 @@ opens in a new tab through `ExternalLink`, which while the links setting asks fo
 says which site you are leaving for. The chat's lines and a direct message's are drawn
 through this.
 
+## `frontend/src/shared-components/text-bound.ts`
+
+`export function textBound`: What a text needs so that drawing it cannot freeze the reader, or null for the texts people
+write, which are drawn as ever. `PostText` (`quotes.tsx`) and `LinkedText` each ask it once, so it covers
+board posts, direct messages and group channels. Three things:
+
+- A text that costs a lot is laid out only when it comes near the screen
+  (`content-visibility: auto`), its height a guess in lines until then. The cost (`runCost`) is the square of
+  the letters in each unbroken run, plus a fixed cost for each letter outside latin, greek and
+  cyrillic, plus one for each line. Runs up to 40 letters cost nothing, nor do runs up to 400 in thai, lao,
+  khmer or burmese, which have no spaces between words. An address of 700 letters stays under it.
+- A text that switches direction at every letter is drawn in the order it was typed, without its
+  direction marks (`loadOf` in `about/directions.ts`, docs/about.md).
+- 30 burmese letters stacked on one another (no word stacks more than a few) are followed by a zero width space.
+  Chromium takes 300 ms to lay out 2 000 of them without a place to break, 2 ms with.
+
+No text is cut into pieces here: a post has 2 000 letters at most, under the `RUN_MAX` of the about pages.
+
+`export function wordsBound`: the same for a place that shows a whole text inside a row of other words. A text of
+latin letters alone is left to flow there, since a long run of them costs next to nothing. `BoundText.tsx` draws it: search
+results of both chats, pinned messages, and the messages in a member's window.
+
+`export function previewBound`: the same for a place that shows a few lines of a text, the board's list on a computer
+(`thread-row.tsx`) and on a phone (`OpText` in `catalog.tsx`). A line clamp hides the rest of a text but the browser
+still lays all of it out, so a text over the bound gives only its first 800 letters, with a zero width space after every 40 letters
+without a gap: Safari takes seconds to break a run with arabic letters into wide lines, and next to nothing with
+places to break.
+
 ## `frontend/src/shared-components/MakeGroupDialog.tsx`
 
 `export function MakeGroupDialog`: The dialog that makes a group (docs/groups.md): the name, the word on the badge, a colour,
@@ -457,6 +501,14 @@ a line about it, public or private, and the banner and the picture, each through
 dialog and shown here as they will sit on the group. `make it` posts the group, puts the
 pictures on it, and goes to the new room. Home and `/groups` open it, for a login under the
 cap on owned groups (`groups_per_owner`, the api's); past it the api says so here.
+
+## `frontend/src/shared-components/window-hold.ts`
+
+`export function useWindowHold`: Whether a working window still refuses to close: true from the start of `busy` until
+`LET_GO_MS` (10 s) without a break, or without a change of `progress` (a picture upload that still moves keeps its
+window). A window opened while older work still runs is never held. ConfirmDialog, LinkDialog and AvatarDialog use it.
+
+`export function useWindowUp`: A ref that says if the window is still up, for an answer that comes late.
 
 ## `frontend/src/shared-components/MobileSheet.tsx`
 
@@ -482,10 +534,17 @@ no stroke. Its close is `SHEET_CLOSE`.
 `export function SheetGrab`: The bar a sheet is pulled down by, first thing in it, a phone's only: the sheet follows the
 finger (its own transform, no render per move), and let go past `SHEET_SNAP` of its height,
 or flicked, it slides the rest of the way out and `onDismiss` takes it off. Anything less and
-it springs back. The sheet is the nearest `[data-sheet]` up from the bar.
+it springs back. With `busy` (the window's hold, `useWindowHold`) it does not move. The sheet is the nearest `[data-sheet]` up from the bar.
 
 `export function useSheetBack`: The browser's back button shuts this sheet or page while it is up, on a phone, instead of
-leaving the page under it. `dismiss` is how it shuts any other way (a dialog's `close()`).
+leaving the page under it. `dismiss` is how it shuts any other way (a dialog's `close()`). A `dismiss` that
+answers `false` could not shut (a confirm that is working): the sheet stays the first one back asks. The history part is
+`frontend/src/infra/sheet-back.ts`, installed in `main.tsx`: a reload with a sheet open shows the page without the sheet and steps off the sheet's history entry, so the next back leaves the page.
+A sheet's history entry is a marked copy of its page's entry. When the router replaces the address while a sheet is up,
+the copy keeps its mark and the page's own entry gets the new address on the step back to it, so no old page is left
+behind. `watchSheetPages()` runs right before the router is made: chromium runs window listeners in the order they were
+added, and the router has to read the corrected address. Forward passes over the entry of a closed sheet when a page was
+opened from that sheet.
 
 `export function focusOnOpen`: A dialog just opened with `showModal()`: the caret goes in its first box (`selector`) on a
 desktop. On a phone it does not: that raises the keyboard while the sheet is still sliding up,
@@ -587,7 +646,7 @@ the face with the presence square on its corner, and beside it, as tall as the f
 (cut short with an ellipsis) along its top and along its bottom their group's badge (the
 primary group, else the first joined; none for no group). With
 no badge the bottom is empty and the name stays at the top. The sidebar's rows, the chat window's tabs, a chat line's
-speaker and a group's roster (ServerRoom.tsx) all show it. A row (the following list, a
+speaker and a group's roster (ServerRoom.tsx) all show it. A row (the friends list, a
 search's hits, the open chats) holds the word and the presence, so those are up at once; a
 chat line holds the name, the ✓ and the picture alone, a roster's row those and the word. The
 rest (the badge, what a row lacks) comes from one `GET /api/users/:name`
@@ -602,6 +661,8 @@ up from it in the bottom half.
 ## `frontend/src/shared-components/PersonRow.tsx`
 
 `export function Who`: A name, its ✓ when it has an account, the verified mark when the account has a provider linked.
+
+`export function Marks`: Those marks alone, for a name drawn another way (ProfilePopup.tsx).
 
 `export function Word`: The square and the word, the colours of docs/status.md. `square={false}`: the word alone, where the face beside it already carries the square.
 
@@ -773,6 +834,13 @@ down is a scroll and is left alone. The page under it does not scroll (globals.c
 side. Drawn into the body, over the page's sticky row and the friend chat (z-50,
 later in the document); a tooltip is over it (z-[60]).
 
+`strip` is the account page's look: the panel leaves 5% of the window's width, never under 16px, and that strip shows
+the page blurred (3px) and not dimmed, because even a light dim reads as a grey bar on a light page. The blur
+(`data-drawer-strip`) sits on the panel's edge and slides with it, so it never pops in, and it is only as wide as the
+strip, so a scroll in the panel does not blur the whole page again. It takes no taps: they fall on the layer under it,
+which shuts the drawer. While the drawer is open the page under it (`#page`, router.tsx) is `inert`; the page is given
+back before the focus is, or the button that opened the drawer could not take it. Without `strip` nothing changes.
+
 ## `frontend/src/shared-components/Tooltip.tsx`
 
 `export type TooltipAt`: Which side of the children the tooltip goes on.
@@ -806,12 +874,22 @@ words are typed back. The words are new on every open and cannot be copied or pa
 the yes takes reading them. Mounted = asked, portalled onto the page like ConfirmDialog: a
 modal inside a modal closes the outer one with it.
 
+## `frontend/src/shared-components/PhoneTabs.tsx`
+
+The tabs of settings and of a group's manage dialog on a phone, one look for both; nothing in it scrolls sideways.
+`PhoneHead` is the 52px header: the title on the list, or back, the open tab's name and the x, which stays in one place.
+The name is a plain heading, not a button; it takes the focus when a tab opens from the list.
+`PhoneTabList` is the page of rows and `PhoneRail` the column of icons beside an open tab: the two ways to change tabs.
+`danger` adds delete group at the bottom of both. The phone's back goes from a tab to the list, then closes the dialog;
+a tab opened straight from elsewhere (edit profile, the gear on notifications) closes with one back.
+
 ## `frontend/src/shared-components/UserModal.tsx`
 
 `export function UserModal`: The user modal: who you are and how this browser shows things, the way discord does its
 settings. A rail of tabs down the left (the account: profile, groups, security,
 notifications; this browser: appearance, chat, voice, sidebar, advanced; a phone has no advanced,
-`tabsFor`), the open one's pane on the right. Mounted by the Shell; it renders nothing until `openUserModal`, and the page
+`tabsFor`), the open one's pane on the right. A phone (under 768px) opens on a list of the tabs, and a tab picked
+there leaves its icons as a 52px rail beside the pane (`PhoneTabs.tsx`). Mounted by the Shell; it renders nothing until `openUserModal`, and the page
 behind follows every change at once, so the layout and theme cards are their own preview.
 A native <dialog>: the browser keeps focus in it, closes it on escape and hands focus back
 to what opened it; a click on the backdrop closes it too.
@@ -822,9 +900,8 @@ to what opened it; a click on the backdrop closes it too.
 row (PageFrame.tsx): the menu glyph, a 44px square. Who you are is the drawer's head.
 
 `export function UserPanel`: A column beside every page (left, or the right from settings). Collapsed it is only as wide as
-the pictures, and the page uses the rest: the search box as its icon, then friends, the rest
-of who you follow, and the groups you are in, a line between each, in the order settings put
-them (Friends.tsx), you at the bottom. Hover or focus widens it
+the pictures, and the page uses the rest: the search box as its icon, then friends and the groups you are in, a line between them, in the order settings put
+them (Friends.tsx), you at the bottom. Hover or keyboard focus widens it (focus a window gives back after a mouse press does not)
 over the page (the page does not move, and neither do the pictures): the box, and beside
 each picture the name, how they are, unfollow, chat for a friend, and your actions. Logged
 in: your account name and a ✓, and under it the badge you picked (`#you-badge`, your primary group's), none if you picked none. Not logged in: a name box (localstorage,
@@ -1041,10 +1118,11 @@ press.
 
 Below 768px (mobile.ts) only; desktop keeps the panel, the chat window and the friend manager.
 
-- `PhoneAccount.tsx`: the account page, a full-width drawer that slides in from the right. You, three counts (friend requests, unread dms, notifications), search, the lists, and notifications, settings and log out at the foot. The first two counts open the chat sheet over the page, which stays open under it and takes no focus meanwhile: requests first from one, chats first from the other (`openDmList`). While the search box is in use everything but the bar, the box and the results is hidden, so the results stay above the keyboard; the bar's back leaves the search. Signed out it has sign up and log in instead, and while friend requests wait for the guest a row with their count sits above settings. The row is outside the scrolling part, so a late answer moves nothing, and it steps aside while searching.
-- `PhoneFriends.tsx`: the lists on that page: friends, following and joined groups, in the order and with the folds the sidebar settings keep. A friend's row opens the chat, a followed person's row goes to their profile. Dms with people who are not friends are in the chat sheet.
+- `lazy-part.tsx`: every part loaded on first use goes through `lazyPart` (a sheet, a window, a tab) or `lazyPage` (a page, inside the shell or outside it), never React's `lazy`. A file that fails is asked for once more; offline the site is not reloaded. A sheet or a page shows the "you're offline" dialog with "try again", a tab or a list shows the same words in its own place, and a `'quiet'` part shows nothing. The `online` event or "try again" loads it with nothing else on the page touched. Safari keeps a file that failed as failed, and also every file that needs it, so `mendPart` fetches the failed ones past the browser's cache and opens the part through its `<part>.again.js`, a small file the build makes for every part (`partDoors` in `vite.config.mts`). `test/offline-press.js` checks it in a browser with connections that really drop. Closing the dialog closes the sheet, or goes back to the page before. A file that is gone after a deploy still reaches the crash page, which reloads once. `PartGate` stands in for `Suspense` around the pages and the friends list: React holds a part back for up to 300ms after its placeholder, so the gate redraws itself when a file arrives while its placeholder is up. A part's `load` asks for its file ahead; one that is here before the first draw is drawn with no placeholder.
+- `PhoneAccount.tsx`: the account page, a drawer that slides in from the right and leaves a blurred strip of the page at the left (`SwipeDrawer`'s `strip`). The bar's back, a tap on the strip, a swipe, escape and the phone's back close it; it has no x. You, three counts (friend requests, unread dms, notifications), search, the lists, and notifications, settings and log out at the foot. The first two counts open the chat sheet over the page, which stays open under it and takes no focus meanwhile: requests first from one, chats first from the other (`openDmList`), and only until that sheet closes. While the search box is in use everything but the bar, the box and the results is hidden, so the results stay above the keyboard; the bar's back leaves the search, and an empty box that loses focus or its keyboard gives the page back. A list that was scrolled stays where it was when that happens, as far as the page is long enough; a page that fits the screen shows whole. A tapped heading stays under the finger, in or out of a search: the list is given just the height that needs, less of it with every scroll up and none once a chat opens or the page closes. That height is only good for the layout it was measured in. When the phone turns, the window, the keyboard or the text size changes, the list comes back longer or shorter, or a strip comes or goes, it is let go at once and stays gone, so there is never blank to scroll into. It goes only once `--vvh` has the new height of the screen, a frame after the resize event, because a page cut before that ends too high; the heading is then put back as near to where it was tapped as the page allows, on the screen also when the phone is turned. The page remembers where it put itself, so only a scroll by the person changes the place the heading is kept at: a turn that brings the width before the height, or a bar that takes room after it, ends like a turn in one step, and turned back the page is where it was. The one exception is the keyboard that closes because of the tap itself however late a slow phone draws it: the page grows by just what the keyboard gave back, the height is measured again and the heading stays. It moves only to stay whole above the tools, by the smallest amount, and so does a tapped row. The page goes to the top when a search starts, is cleared or is left with the bar's back. Closing the page clears the search here, not in the lazy `PhoneFriends`, so it also works before that code has arrived. Signed out it has sign up and log in instead, and while friend requests wait for the guest a row with their count sits above settings. The row is outside the scrolling part, so a late answer moves nothing, and it steps aside while searching.
+- `PhoneFriends.tsx`: the lists on that page: friends and joined groups, in the order and with the folds the sidebar settings keep. A friend's row opens the chat, a request sent is in the chat sheet, not here. Dms with people who are not friends are in the chat sheet.
 - `PhoneRows.tsx`: the section, face, words and count those lists share, and `useChats`, the dms newest first.
-- `ChatList.tsx`: friend requests, sent requests and recent chats, the half-height view of the chat sheet. `openChats` (dm-atoms.ts) opens it with no chat picked, so nothing is marked read. `openFriendManager` on a phone lands here.
-- The sheet itself is `MobileSheet` in `FriendChat.tsx`: the list is half height, a chat is full. Dragging up or tapping the handle on the list opens the newest chat; dragging down goes from a chat to the list and from the list to closed. Back on the phone does the same.
-- `app/profile/PhoneProfileBar.tsx`: the profile's bar, 64px in every state: back, the picture with the status square, the name over the bio, the bell and, on your own page, edit. While editing it lends its slots to the about editor. The picture is shared with the desktop header (`ProfileHeader.tsx`); your own opens a menu for the picture and the status.
+- `ChatList.tsx`: friend requests, requests sent (`sentRequestsAtom` and the ones to a post, each with cancel) and recent chats, the half-height view of the chat sheet. `openChats` (dm-atoms.ts) opens it with no chat picked, so nothing is marked read. `openFriendManager` on a phone lands here.
+- The sheet itself is `MobileSheet` in `FriendChat.tsx`: the list is half height, a chat is full. Dragging up or tapping the handle on the list opens the newest chat; dragging down or tapping the handle on a chat closes the sheet, and so does dragging down on the list. A short drag springs back. Back on the phone goes from a chat picked in the list to the list, and closes a chat opened from anywhere else.
+- `app/profile/PhoneProfileBar.tsx`: the profile's bar, 64px in every state at text size 100, and it grows with the text size setting, name and bio included: back, the picture with the status square, the name over the bio, the bell and, on your own page, edit. While editing it lends its slots to the about editor. The picture is shared with the desktop header (`ProfileHeader.tsx`); your own opens a menu for the picture and the status. When the bio line is cut, the name and bio open the whole bio in a small stacked panel (`app/profile/PhoneBio.tsx`, window id `profile-bio`); a bio that fits is plain text.
 - `app/profile/PhoneProfile.tsx`: the facts and the two buttons, then the about. There are no tabs: a phone shows nobody else's socials or groups.

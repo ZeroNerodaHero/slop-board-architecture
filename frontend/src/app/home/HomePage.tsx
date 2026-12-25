@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
-import { ROW_H } from '@/app/home/fit-rows';
+import { fitRows, rowHeight, TIGHT_BELOW } from '@/app/home/fit-rows';
 import { groupBanner, groupWords, type TrendingGroup } from '@/infra/api';
 import { groupPath } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
@@ -84,9 +84,12 @@ const GROUPS_GUESS = 6;
 const GROUPS_PHONE = 6;
 const GROUPS_EAGER = 8;
 const GROUP_ROW =
-  'group relative flex h-16 items-center gap-3 overflow-hidden md:h-full md:min-h-[56px] md:gap-3 md:pl-4 md:pr-2 rounded-card border border-primaryStroke bg-backgroundSecondary pl-4 pr-3 outline-none hover:border-primaryBlue focus-visible:border-primaryBlue bubble:border-transparent bubble:hover:border-primaryBlue bubble:focus-visible:border-primaryBlue';
-const GROUP_LIST = 'flex flex-col gap-2 md:grid md:min-h-0 md:flex-1 md:gap-1.5';
+  'group relative flex h-16 items-center gap-3 overflow-hidden md:h-full rounded-card border border-primaryStroke bg-backgroundSecondary pl-4 pr-3 outline-none hover:border-primaryBlue focus-visible:border-primaryBlue bubble:border-transparent bubble:hover:border-primaryBlue bubble:focus-visible:border-primaryBlue';
+const GROUP_ROW_WIDE = 'md:min-h-[56px] md:gap-3 md:pl-4 md:pr-2';
+const GROUP_ROW_TIGHT = 'md:min-h-[44px] md:gap-2 md:pl-3 md:pr-1.5';
+const GROUP_LIST = 'flex flex-col gap-2 md:grid md:grid-cols-1 md:min-h-0 md:flex-1 md:gap-1.5';
 const MEMBER_CHIP = 'relative flex h-6 shrink-0 items-center gap-1 rounded-card bg-backgroundSecondary/85 px-2 text-xs font-semibold tabular-nums text-textSecondary';
+const MEMBER_CHIP_TIGHT = 'md:h-5 md:gap-0.5 md:px-1.5 md:text-[0.6875rem]';
 
 function groupsSkeletonCount(): number {
   try {
@@ -102,7 +105,7 @@ function groupsSkeletonCount(): number {
 }
 
 
-function GroupRow({ server, eager }: { server: TrendingGroup; eager: boolean }) {
+function GroupRow({ server, eager, tight }: { server: TrendingGroup; eager: boolean; tight: boolean }) {
   const banner = groupBanner(server.name, server.banner, 'wide');
   const words = groupWords(server);
   const members = server.members === 1 ? '1 member' : `${server.members} members`;
@@ -113,7 +116,7 @@ function GroupRow({ server, eager }: { server: TrendingGroup; eager: boolean }) 
         to={groupPath(server.name)}
         aria-label={`${words.title}, ${members}${server.mine ? ', joined' : ''}`}
         data-mine={server.mine || undefined}
-        className={GROUP_ROW}
+        className={cn(GROUP_ROW, tight ? GROUP_ROW_TIGHT : GROUP_ROW_WIDE)}
       >
         <span
           aria-hidden
@@ -134,15 +137,15 @@ function GroupRow({ server, eager }: { server: TrendingGroup; eager: boolean }) 
         </span>
         <span aria-hidden className="absolute inset-0 bg-gradient-to-r from-backgroundSecondary/85 via-backgroundSecondary/75 to-backgroundSecondary/30" />
         {server.mine && <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-primaryBlue" />}
-        <GroupMark name={server.name} color={server.color} icon={server.icon} className="relative h-11 w-11 rounded-avatar md:h-9 md:w-9" />
+        <GroupMark name={server.name} color={server.color} icon={server.icon} className={cn('relative h-11 w-11 rounded-avatar', tight ? 'md:h-7 md:w-7' : 'md:h-9 md:w-9')} />
         <span aria-hidden className="relative flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-baseline gap-1 font-semibold text-textPrimary">
+          <span className={cn('flex min-w-0 items-baseline gap-1 font-semibold text-textPrimary', tight && 'md:text-base')}>
             <span className="truncate">{words.title}</span>
-            {words.tag && <span className="shrink-0 font-normal text-textSecondary">#{words.tag}</span>}
+            {words.tag && <span className={cn('shrink-0 font-normal text-textSecondary', tight && 'md:max-w-[calc(100%-2.5rem)] md:truncate md:text-sm')}>#{words.tag}</span>}
           </span>
         </span>
-        <span aria-hidden id={`home-group-members-${server.name}`} className={MEMBER_CHIP}>
-          <RiUserLine size={13} />
+        <span aria-hidden id={`home-group-members-${server.name}`} className={cn(MEMBER_CHIP, tight && MEMBER_CHIP_TIGHT)}>
+          <RiUserLine size={tight ? 11 : 13} />
           {compactCount(server.members)}
         </span>
       </Link>
@@ -150,7 +153,7 @@ function GroupRow({ server, eager }: { server: TrendingGroup; eager: boolean }) 
   );
 }
 
-function Groups({ rows: fit }: { rows: number }) {
+function Groups({ rows: fit, tight }: { rows: number; tight: boolean }) {
   const query = useQuery(trendingQuery);
   const phone = useIsMobile();
   const [skeletonCount] = useState(groupsSkeletonCount);
@@ -159,7 +162,7 @@ function Groups({ rows: fit }: { rows: number }) {
   const groups: TrendingGroup[] = useMemo(() => (query.data ? query.data.groups.filter((group) => group.public !== false) : []), [query.data]);
   const loading = !query.data && !query.error;
   const rows = groups.slice(0, phone ? GROUPS_PHONE : fit);
-  const grid = phone ? undefined : { gridTemplateRows: `repeat(${fit}, minmax(${ROW_H}px, 1fr))` };
+  const grid = phone ? undefined : { gridTemplateRows: `repeat(${fit}, minmax(${rowHeight(tight)}px, 1fr))` };
 
   useEffect(() => {
     if (!query.data) return;
@@ -185,7 +188,7 @@ function Groups({ rows: fit }: { rows: number }) {
       {loading && (
         <Skeleton id="home-groups-loading" className={GROUP_LIST} style={grid}>
           {Array.from({ length: phone ? Math.max(skeletonCount, 1) : fit }, (_, i) => (
-            <Bone key={i} className="h-16 shrink-0 rounded-card md:h-auto md:min-h-[56px]" />
+            <Bone key={i} className={cn('h-16 shrink-0 rounded-card md:h-auto', tight ? 'md:min-h-[44px]' : 'md:min-h-[56px]')} />
           ))}
         </Skeleton>
       )}
@@ -214,7 +217,7 @@ function Groups({ rows: fit }: { rows: number }) {
         >
           <RiCompass3Line aria-hidden size={32} className="text-textTertiary" />
           <p className="text-textSecondary">no groups yet</p>
-          <Link id="home-groups-make" to={{ pathname: '/groups' }} state={{ make: true }} className={buttonClassName('primary', 'mt-2')}>
+          <Link id="home-groups-make" to={{ pathname: '/groups' }} state={{ make: true }} data-brings="make" className={buttonClassName('primary', 'mt-2')}>
             make a group
           </Link>
         </div>
@@ -222,7 +225,7 @@ function Groups({ rows: fit }: { rows: number }) {
       {rows.length > 0 && (
         <ul id="home-groups-list" aria-label="trending groups" className={GROUP_LIST} style={grid}>
           {rows.map((group, at) => (
-            <GroupRow key={group.name} server={group} eager={at < GROUPS_EAGER} />
+            <GroupRow key={group.name} server={group} eager={at < GROUPS_EAGER} tight={tight} />
           ))}
         </ul>
       )}
@@ -239,13 +242,14 @@ export function HomePage() {
 function WideHome() {
   const box = useRef<HTMLDivElement>(null);
   const [groupRows, setGroupRows] = useState(4);
+  const [tight, setTight] = useState(false);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
     const measure = () => {
-      const list = el.clientHeight - 64;
-      const rows = Math.max(1, Math.floor((list + 6) / (ROW_H + 6)));
-      setGroupRows((was) => (was === rows ? was : rows));
+      const narrow = el.clientWidth < TIGHT_BELOW;
+      setTight(narrow);
+      setGroupRows(fitRows(el.clientHeight - 64, narrow));
     };
     measure();
     const watch = new ResizeObserver(measure);
@@ -254,7 +258,7 @@ function WideHome() {
   }, []);
 
   return (
-    <PageFrame wide shell fit>
+    <PageFrame wide shell fit fitMin="md:min-h-[40rem]">
       <div id="home-top" className="grid h-auto gap-6 max-md:grid-cols-1 md:h-full md:min-h-0 md:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]">
           <div className="flex min-h-0 flex-col">
             <Part
@@ -273,7 +277,7 @@ function WideHome() {
               <BoardLedger />
             </Part>
             <div ref={box} className="min-h-0 flex-1 overflow-hidden max-md:overflow-visible">
-              <Groups rows={groupRows} />
+              <Groups rows={groupRows} tight={tight} />
             </div>
           </div>
           <div className="flex min-h-0 flex-col gap-6 md:h-full">

@@ -5,9 +5,6 @@ purges a takedown, how a deploy purges the html, and how to back it all out. **N
 applied automatically**: no code or deploy touches the zone's rules. Free plan only; no paid
 feature is used or needed.
 
-The live zone is in the **billyz404meter** Cloudflare account, zone id
-`f0cc0d1347c485b580f9dcd3a3e72dc5`.
-
 Where: Cloudflare Dashboard > nodentity.xyz > **Caching > Cache Rules** > Create rule.
 
 Why rules at all: by default Cloudflare only caches by file extension, and none of the api's
@@ -17,9 +14,9 @@ and for how long, is still the origin's `Cache-Control`:
 | Route | Origin `Cache-Control` |
 | --- | --- |
 | `/assets/*` (frontend build) | long-lived, hashed file names |
-| public chat picture / video (`/api/chat-images/*`, `/api/chat-videos/*`) | `public, max-age=86400` |
-| private (group or DM) chat picture / video | `private, no-store` (never kept) |
-| `/api/emotes/*`, `/api/users/*/avatar` | `public, max-age=86400` |
+| public picture, video, voice message or file, on its plain url (`/api/chat-images/*`, `/api/chat-videos/*`, `/api/chat-audio/*`, `/api/board-files/*`) | `public, max-age=3600, s-maxage=3600` |
+| group (public ones too) or DM chat picture / video / voice message | `private, no-store` (never kept) |
+| `/api/emotes/*`, `/api/users/*/avatar` | `public, max-age=86400`; an avatar with `?v=`: `public, max-age=31536000, immutable` |
 | `/api/users/*/about-file/*` | `public, max-age=31536000, immutable` |
 | html shell: `/`, `/groups`, `/groups/*`, `/login`, `/signup` (`frontend/Caddyfile`) | `public, max-age=0, s-maxage=60, must-revalidate` |
 | every other spa path | `no-cache` (never kept) |
@@ -41,6 +38,9 @@ or (http.request.uri.path wildcard "/api/users/*/about-file/*")
   (`starts_with`, `wildcard` and `eq` are all available on Free. Don't use `matches`: regex is
   not on Free.)
 
+  Voice messages (`/api/chat-audio/`) and board files (`/api/board-files/`) are not in this rule, so
+  Cloudflare keeps neither.
+
 - **Then:**
   - Cache eligibility: **Eligible for cache**
   - Edge TTL: **Use cache-control header if present, bypass cache if not**
@@ -59,9 +59,9 @@ comes from the nearest Cloudflare location instead of the box. The browser never
 pages is per viewer: the shell is a static file, with no cookie read or set.
 Who is logged in is asked by react after it boots (`/api/me`), never in the html.
 
-Why the ttl stays short and the deploy purges: `frontend/publish-pages.sh` deletes the previous
-build's hashed `/assets/*` files, so a kept html that names them would load a blank page until
-it expires. `scripts/deploy.sh` purges these urls right after publishing (below).
+Why the ttl stays short and the deploy purges: a kept html names the hashed `/assets/*` files of its
+own build. `frontend/publish-pages.sh` keeps those of the last 20 releases, so an old html still loads,
+but it is the old site until it expires. `scripts/deploy.sh` purges these urls right after publishing (below).
 
 - **Rule name:** `Cache HTML shell`
 - **Expression:**
@@ -104,8 +104,9 @@ Deploy the three rules, then run the checklist.
 Use `curl -sI` (or `curl -s -D- -o /dev/null`) against `https://nodentity.xyz` and read
 `cf-cache-status`, `cache-control` and `age`. Pick real ids from the site.
 
-**Private media is never cached.** For a picture and a video posted in a private group and in a
-DM, request each url three ways, several times each:
+**Group and DM media are never cached.** A public group's are open to anyone, but the group can
+turn private, so they carry `private, no-store` as well and are never `HIT`. For a picture and a
+video posted in a private group and in a DM, request each url three ways, several times each:
 
 - [ ] no cookie: denied (no media body), `cf-cache-status` is never `HIT`
 - [ ] a member's session cookie: 200 with the media, `cache-control: private, no-store`,
@@ -149,30 +150,30 @@ DM, request each url three ways, several times each:
 `/voice`:
 
 - [ ] `cf-cache-status` is `DYNAMIC` or `BYPASS`, never `HIT`
-- [ ] websockets (`/chat/<…>`, `/voice`) and the event stream (`/events`) still connect and stay open
+- [ ] the websockets the pages open (`/rt`, `/voice`) still connect and stay open
 
 ## Purge on takedown
 
-The edge keeps a public answer as long as its `Cache-Control` says (a day for a chat picture, a
-year for an immutable asset), so a takedown that only removes the file from the bucket would
+The edge keeps a public answer as long as its `Cache-Control` says (an hour for a chat picture, a
+day for an emote, a year for an immutable asset), so a takedown that only removes the file from the bucket would
 leave Cloudflare serving it. `api/src/cf_purge.rs` purges those urls by url when the api takes
 something down:
 
-- Fires when the owner (uploader) **or an admin** deletes a public chat picture,
-  chat video, emote, avatar or about file.
+- Fires when the owner (uploader) **or an admin** deletes a public picture,
+  video, voice message, board file, emote, avatar or about file.
 - Calls `POST https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID/purge_cache` with
   `{"files": [...]}`, 30 urls per call (the Free plan's limit), each url being
   `$PUBLIC_URL` + the path.
-- Runs on its own task with a 3 s timeout; it never delays or fails the delete request. A failure
-  is a `warn` log line (`cf purge ...`).
-- Never purges private (group or DM) urls: they are `private, no-store` and the edge never had
+- Runs on its own task with a 3 s timeout and up to three tries (after a lost call, a 429 or a 5xx); it never
+  delays or fails the delete request. A failure is a `warn` log line (`cf purge ...`).
+- Never purges group (public or private) or DM urls: they are `private, no-store` and the edge never had
   them.
 - Env vars (api service):
   - `CF_PURGE_TOKEN`: the API token (scope below)
   - `CF_ZONE_ID`: nodentity.xyz's zone id (Dashboard > Overview, right column)
   - `PUBLIC_URL`: the public origin, e.g. `https://nodentity.xyz` (trailing `/` is ignored)
-- **No-op if any of the three is unset or empty**: a `debug` log line per would-be purge, nothing
-  else. That is the right state while the rules are off.
+- **No-op if any of the three is unset or empty**: one `warn` line at the start (`cf purge off`) and a
+  `debug` line per would-be purge, nothing else. That is the right state while the rules are off.
 
 Check it: delete a public chat picture that was a `HIT`, then request its url: it must not be a
 `HIT` (the origin's 404/410 comes through).

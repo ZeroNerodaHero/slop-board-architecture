@@ -10,11 +10,12 @@ import { installDesktopLogin } from '@/infra/desktop/login';
 import { startEvents } from '@/infra/events';
 import { installDropGuard } from '@/infra/file-drop';
 import { installMobileKeyboard } from '@/infra/keyboard';
-import { installPrefetch, prefetchRouteOf, warmOverlays } from '@/infra/prefetch';
+import { installPrefetch, loadFirstPage, warmOverlays } from '@/infra/prefetch';
 import { queryClient } from '@/infra/query-client';
 import { installReporting, report } from '@/infra/report';
+import { installSheetBack } from '@/infra/sheet-back';
 import { inTauri } from '@/infra/update-check';
-import { loadFirstPage, router } from '@/router';
+import { loadFirstParts, router } from '@/router';
 import { installSaveShortcut } from '@/shared-components/useSaveShortcut';
 
 import '@/infra/atoms/home-atoms';
@@ -30,6 +31,8 @@ applyStoredShape();
 installReporting();
 
 installChunkReload();
+
+installSheetBack();
 
 followLogin();
 
@@ -81,8 +84,8 @@ const render = () =>
     </QueryClientProvider>
   );
 
-const firstPage = loadFirstPage();
-const waits = [prefetchRouteOf(location.pathname) && firstPage, window.__bootCss].filter((wait) => wait !== null && wait !== undefined);
+loadFirstParts();
+const waits = [loadFirstPage(), window.__bootCss].filter((wait) => wait !== null && wait !== undefined);
 if (waits.length > 0) void Promise.allSettled(waits).then(render);
 else render();
 

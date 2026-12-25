@@ -100,12 +100,18 @@ Object.assign(globalThis, {
 const calls: string[] = []
 let pending = false
 let listDown = false
+let more: unknown[] = []
+let asked = 0
+let visit = 0
+let searchDown = false
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const path = new URL(String(input instanceof Request ? input.url : input), 'http://localhost/').pathname
   const method = init?.method ?? 'GET'
   if (method !== 'GET') calls.push(`${method} ${path}`)
+  if (method === 'GET' && path === '/api/explore') asked += 1
+  if (searchDown && path === '/api/explore') return new Response('{"error":"down"}', { status: 500 })
   if (listDown && path === '/api/groups/trending') return new Response('{"error":"down"}', { status: 500 })
-  const body = path === '/api/groups' ? [] : path === '/api/groups/trending' ? { updated_at: 0, groups: [] } : { pending }
+  const body = path === '/api/explore' ? { yours: [], discover: more } : path === '/api/groups' ? [] : path === '/api/groups/trending' ? { updated_at: 0, groups: [] } : { pending }
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
 }) as typeof fetch
 
@@ -163,10 +169,13 @@ beforeEach(() => {
   calls.length = 0
   pending = false
   listDown = false
+  searchDown = false
+  more = []
+  asked = 0
   queryClient.clear()
   at = ''
   flushSync(() => {
-    store.set(meAtom, 'ann')
+    store.set(meAtom, `ann${++visit}`)
     store.set(authDialogAtom, null)
   })
 })
@@ -259,20 +268,111 @@ test('a join that worked stays joined when the list does not load again', async 
   await settle()
   const now = inside(box).filter((node) => node.nodeName === 'LI')
   assert.equal(words(part(now[1]!, 'SPAN')!), 'joined')
-  assert.match(words(box), /1 this week · 2 joined/)
   close()
 })
 
-test('the card says its rank and its own line, and quiet groups are not counted', () => {
-  const { box, cards, close } = mount()
-  assert.equal(part(cards[0]!, 'A')!.marks['aria-label'], 'mine #0007, no.1, 3 members, joined, words')
-  assert.equal(part(cards[1]!, 'A')!.marks['aria-label'], 'open #0007, no.2, 3 members, words')
-  assert.match(words(box), /1 this week · 1 joined/)
+test('an open group is a globe on the banner, with no words of its own', () => {
+  const { cards, close } = mount()
+  for (const card of cards) {
+    const link = part(card, 'A')!
+    const marks = inside(link).filter((node) => node.marks['data-kind'] === 'open')
+    assert.equal(marks.length, 1)
+    assert.ok(inside(marks[0]!).some((node) => node.nodeName === 'SVG'))
+    assert.doesNotMatch(words(link), /open group/)
+  }
+  close()
+})
+
+test('the card says its rank and its own line', () => {
+  const { cards, close } = mount()
+  assert.equal(part(cards[0]!, 'A')!.marks['aria-label'], 'mine #0007, no.1, 3 members, joined, open group, words')
+  assert.equal(part(cards[1]!, 'A')!.marks['aria-label'], 'open #0007, no.2, 3 members, open group, words')
+  close()
+})
+
+const names = (box: FakeNode) => inside(box).filter((node) => node.nodeName === 'LI').map((card) => part(card, 'A')!.marks['aria-label']!.split(',')[0]!)
+const field = (box: FakeNode) => inside(box).find((node) => node.nodeName === 'INPUT')!
+function type(box: FakeNode, text: string) {
+  const key = Object.keys(field(box)).find((name) => name.startsWith('__reactProps'))!
+  flushSync(() => (field(box)[key] as { onChange: (event: unknown) => void }).onChange({ target: { value: text } }))
+}
+
+test('a search box stands where the heading was', () => {
+  const { box, close } = mount()
+  assert.equal(field(box).marks.placeholder ?? field(box).placeholder, 'search groups')
+  assert.doesNotMatch(words(box), /trending|this week|\d joined/)
+  assert.equal(asked, 0)
+  close()
+})
+
+test('typing keeps the groups that match by name, number or line, and clearing brings all back', async () => {
+  const cats = { ...group('cats', false), tag: 42, about: 'whiskers' }
+  queryClient.setQueryData(trendingQuery.queryKey, { updated_at: 1, groups: [...groups, cats] })
+  const { box, close } = mount(true)
+  for (const text of ['CAT', '0042', '#0042', ' whisk ']) {
+    type(box, text)
+    assert.deepEqual(names(box), ['cats #0042'], text)
+    assert.match(words(box), /no\.3/)
+  }
+  type(box, '')
+  assert.deepEqual(names(box), ['mine #0007', 'open #0007', 'cats #0042'])
+  close()
+})
+
+test('a search finds a public group the list left out, once, and no private one', async () => {
+  more = [group('open', false), group('opener', false), { ...group('open-secret', false), public: false }]
+  const { box, close } = mount()
+  type(box, 'open')
+  await until(() => names(box).length === 2)
+  assert.deepEqual(names(box), ['open #0007', 'opener #0007'])
+  type(box, '')
+  assert.deepEqual(names(box), ['mine #0007', 'open #0007'])
+  close()
+})
+
+test('no match says so only once every group was looked at', async () => {
+  const { box, close } = mount()
+  type(box, 'zebra')
+  assert.doesNotMatch(words(box), /no groups/)
+  await until(() => /no groups found/.test(words(box)))
+  assert.match(words(box), /no groups found/)
+  assert.deepEqual(names(box), [])
+  close()
+})
+
+test('a search that did not load offers another try', async () => {
+  searchDown = true
+  const { box, close } = mount()
+  type(box, 'zebra')
+  await until(() => /groups did not load/.test(words(box)))
+  assert.match(words(box), /groups did not load/)
+  assert.doesNotMatch(words(box), /no groups found/)
+  close()
+})
+
+test('a search that did not load keeps the cards that match and offers another try under them', async () => {
+  searchDown = true
+  const { box, close } = mount()
+  type(box, 'open')
+  assert.deepEqual(names(box), ['open #0007'])
+  assert.doesNotMatch(words(box), /groups did not load/)
+  await until(() => /groups did not load/.test(words(box)))
+  assert.deepEqual(names(box), ['open #0007'])
+  assert.match(words(box), /open.*groups did not load/)
+  assert.doesNotMatch(words(box), /no groups found/)
+  type(box, '')
+  assert.deepEqual(names(box), ['mine #0007', 'open #0007'])
+  assert.doesNotMatch(words(box), /groups did not load/)
   close()
 })
 
 const COVERS = /^(?:absolute|fixed|sticky|relative|pointer-events-.*|z-.*|-?inset-.*|-?(?:top|bottom|left|right)-.*|-m.*|m[btlrxy]?-.*|-?translate-.*|before|after|float-.*|order-.*)$/
-const parts = (list: string) => list.split(/\s+/).flatMap((one) => one.split(/:(?![^[]*\])/))
+const SETTINGS_ONLY = /^slim:/
+const parts = (list: string) =>
+  list
+    .split(/\s+/)
+    .filter((one) => !SETTINGS_ONLY.test(one))
+    .flatMap((one) => one.split(/:(?![^[]*\])/))
 
 test('by class name, nothing can lay the link over join or switch join off (this test sees no layout)', () => {
   for (const bad of ['absolute inset-x-0 inset-y-0 z-[1]', '-mb-11 pb-11', 'pointer-events-none', 'after:-inset-2']) assert.ok(parts(bad).some((one) => COVERS.test(one)), bad)

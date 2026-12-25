@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-use axum::extract::{DefaultBodyLimit, FromRequest, OriginalUri, Path, Query, RawQuery, Request, State};
+use axum::extract::{DefaultBodyLimit, OriginalUri, Path, Query, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -13,6 +13,7 @@ use serde_json::json;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
+use crate::arriving::Arriving;
 use crate::auth::Me;
 use crate::media::{self, Kind};
 use crate::moderate::{self, UploadKind};
@@ -46,8 +47,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     let me = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "log in to send a picture"))?;
     let kind = crate::vpn::upload_kind(query.as_deref());
     crate::vpn::upload(&s, me.id, &headers, kind, "chat image upload").await?;
-    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
-    let body = match body {
+    let (file, _place) = Arriving(req).counted(&me.id.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
             return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, STILL_TOO_BIG));
@@ -260,7 +261,7 @@ async fn new_thumb(s: &AppState, id: Uuid, original: &[u8], side: u32) -> Option
         log::warn!("chat picture thumbnail {key}: {e}");
         return Some(drawn);
     }
-    if !matches!(media::access(&s.db, Kind::Image, id, None).await, Ok(Some(media::Access::Public))) {
+    if !matches!(media::access(&s.db, Kind::Image, id, None, false).await, Ok(Some(media::Access::Public))) {
         if let Err(e) = s3::delete(&s.s3, &key).await {
             log::warn!("chat picture thumbnail {key}: {e}");
         }
@@ -289,7 +290,8 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad picture"));
     };
     let viewer = me.map(|m| m.id);
-    let Some(access) = media::access(&s.db, Kind::Image, id, viewer).await? else {
+    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
+    let Some(access) = media::access(&s.db, Kind::Image, id, viewer, site_admin).await? else {
         return Err(media::missing(&s.db, Kind::Image, id).await);
     };
     if let Some(no) = media::refused(&access) {
@@ -299,7 +301,6 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
         return Err(media::missing(&s.db, Kind::Image, id).await);
     };
     let uploader = viewer.is_some() && by == viewer;
-    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
     if moderate::hidden(nsfw, in_group, adult_now.unwrap_or(false), uploader || site_admin) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, moderate::HIDDEN));
     }

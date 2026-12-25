@@ -1,9 +1,12 @@
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
+import { meAtom } from '@/infra/atoms/auth-atoms';
 import { openChats, openDm } from '@/infra/atoms/dm-atoms';
-import { follow, followingAtom, unfollow } from '@/infra/atoms/follow-atoms';
+import { follow, followingAtom, followingFailedAtom, loadFollowing, unfollow } from '@/infra/atoms/follow-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
+import { FRIEND_WORDS, friendState } from '@/infra/friend-words';
+import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import type { ProfilePeek } from '@/shared-components/ProfilePopup';
@@ -11,11 +14,19 @@ import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { cn } from '@/utils/cn';
 import { monthOf } from '@/utils/since';
 
-const CARD = 'flex flex-col gap-3 border-b border-primaryStroke px-4 py-3.5';
-const ACTION = 'h-11 min-w-0 flex-1 px-2 text-[13px]';
+export const CARD = 'flex flex-col gap-3 border-b border-primaryStroke px-4 py-3.5';
+export const ACTION = 'h-11 min-w-0 flex-1 px-2 text-[13px]';
 
-const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+export const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const shortMonth = (iso: string) => monthOf(iso).replace(/^(\w{3})\w*/, '$1');
+
+export function Facts({ id, since, count }: { id?: string; since?: string | null; count?: string | null }) {
+  return (
+    <p id={id} className="h-4 truncate font-code text-xs text-textTertiary">
+      {[since && `joined ${shortMonth(since)}`, count].filter(Boolean).join(' · ')}
+    </p>
+  );
+}
 
 export function ProfileEmpty() {
   return <p className="px-5 py-10 text-center font-code text-xs text-textTertiary">nothing here yet</p>;
@@ -40,15 +51,17 @@ export function PhoneProfileLoading() {
   );
 }
 
-function FriendButton({ name }: { name: string }) {
+function FriendButton({ name, addedYou }: { name: string; addedYou?: boolean }) {
+  const guest = useAtomValue(meAtom) === null;
   const row = useAtomValue(followingAtom)?.find((f) => f.name === name);
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<string | null>(null);
+  const state = friendState({ guest, added: !!row, addedYou: row ? addedYou || (row.mutual ?? addedYou) : addedYou });
   const run = (act: (name: string) => Promise<boolean>) => {
     setBusy(true);
     void act(name).finally(() => {
       setBusy(false);
-      setAsking(false);
+      setAsking((now) => (now === name ? null : now));
     });
   };
   return (
@@ -59,23 +72,23 @@ function FriendButton({ name }: { name: string }) {
         variant={row ? 'secondary' : 'primary'}
         aria-pressed={!!row}
         disabled={busy}
-        onClick={() => (row ? setAsking(true) : run(follow))}
+        onClick={() => (row ? setAsking(name) : run(follow))}
         className={ACTION}
       >
-        {row ? (row.mutual ? 'friends ✓' : 'following') : 'add friend'}
+        {state === 'follow' ? 'add friend' : state === 'friends' ? 'friends ✓' : FRIEND_WORDS[state].word}
       </Button>
-      {asking && row && (
+      {asking === name && row && (
         <ConfirmDialog
           id="profile-unfriend"
-          title={row.mutual ? 'remove friend?' : 'stop following?'}
+          title={guest ? 'stop following?' : `${FRIEND_WORDS[state].act}?`}
           message={name}
           closable
           stayOpen
           busy={busy}
-          yes={row.mutual ? 'remove' : 'unfollow'}
+          yes={FRIEND_WORDS[state].act}
           no="keep"
           onYes={() => run(unfollow)}
-          onNo={() => setAsking(false)}
+          onNo={() => setAsking(null)}
         />
       )}
     </>
@@ -83,6 +96,7 @@ function FriendButton({ name }: { name: string }) {
 }
 
 interface PhoneProfileProps {
+  phone?: boolean;
   name: string;
   mine: boolean;
   editing: boolean;
@@ -92,26 +106,26 @@ interface PhoneProfileProps {
   children: ReactNode;
 }
 
-export function PhoneProfile({ name, mine, editing, peek, joined, followers, children }: PhoneProfileProps) {
+export function PhoneProfile({ phone = true, name, mine, editing, peek, joined, followers, children }: PhoneProfileProps) {
   const following = useAtomValue(followingAtom);
+  const unknown = useAtomValue(meAtom) !== null && following === undefined;
   const { card, presence } = peek;
   const friends = (following ?? []).filter((f) => f.mutual);
   const friend = friends.find((f) => f.name === name);
   const since = card?.joined_at ?? joined;
   const fans = card?.followers ?? followers;
-  const facts = [
-    since && `joined ${shortMonth(since)}`,
-    mine ? following && counted(friends.length, 'friend') : typeof fans === 'number' && counted(fans, 'follower')
-  ].filter(Boolean);
+  const count = mine ? following && counted(friends.length, 'friend') : typeof fans === 'number' ? counted(fans, 'follower') : null;
+
+  useEffect(() => {
+    if (phone && store.get(followingFailedAtom)) void loadFollowing();
+  }, [phone]);
 
   return (
-    <div className={cn(!editing && '-mx-4')}>
-      {!editing && (
+    <div className={phone ? cn(!editing && '-mx-4') : 'contents'}>
+      {phone && !editing && (
         <div id="profile-card" className={CARD}>
-          <p id="profile-facts" className="h-4 truncate font-code text-xs text-textTertiary">
-            {facts.join(' · ')}
-          </p>
-          <div className="flex gap-2">
+          <Facts id="profile-facts" since={since} count={count} />
+          <div aria-busy={!mine && unknown ? true : undefined} className="flex gap-2">
             {mine ? (
               <>
                 <Button id="profile-edit" size="sm" onClick={() => openUserModal('profile')} className={ACTION}>
@@ -121,9 +135,14 @@ export function PhoneProfile({ name, mine, editing, peek, joined, followers, chi
                   friends
                 </Button>
               </>
+            ) : unknown ? (
+              <>
+                <Bone className="h-11 flex-1" />
+                <Bone className="h-11 flex-1" />
+              </>
             ) : (
               <>
-                <FriendButton name={name} />
+                <FriendButton name={name} addedYou={card?.follows_you} />
                 <Button
                   id="profile-message"
                   size="sm"
@@ -140,7 +159,7 @@ export function PhoneProfile({ name, mine, editing, peek, joined, followers, chi
           </div>
         </div>
       )}
-      <div className={editing ? 'pt-3' : 'p-3'}>{children}</div>
+      <div className={!phone ? 'contents' : editing ? 'pt-3' : 'p-3'}>{children}</div>
     </div>
   );
 }

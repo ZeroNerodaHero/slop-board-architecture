@@ -7,7 +7,7 @@ import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { quoteIdsOf } from '@/app/board/post-format'
 import { PostText } from '@/app/board/quotes'
-import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
+import type { Author, Board, Post } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
 import { pictureSrc } from '@/infra/chat-video'
 import { pictureKey, videoKey } from '@/infra/media-gallery'
@@ -18,28 +18,16 @@ import { Face } from '@/shared-components/Face'
 import { MediaBox } from '@/shared-components/MediaBox'
 import { useOpenMedia } from '@/shared-components/media-context'
 import { OAuthMark } from '@/shared-components/OAuthMark'
-import { PhoneBar, PhoneBoardLink } from '@/shared-components/PhoneBar'
+import { PhoneBar } from '@/shared-components/PhoneBar'
 import { ProfileLink } from '@/shared-components/ProfileLink'
 import { cn } from '@/utils/cn'
-import { shortCount } from '@/utils/count'
 
 const TALL = "relative after:absolute after:inset-x-0 after:-bottom-2 after:-top-1.5 after:content-['']"
 const NAME = 'inline-flex h-[30px] min-w-11 items-center gap-1 font-code text-[11px] font-semibold text-primaryBlue'
 
-export function PhoneThreadBar({ board, slug, card }: { board: Board | null; slug: string; card: ThreadCard | null }) {
+export function PhoneThreadBar({ board }: { board: Board | null }) {
   const back = usePhoneBack()
-  const home = `/board/${slug}`
-  return (
-    <PhoneBar back={back}>
-      {board && <PhoneBoardLink to={home} name={`/${board.slug}/`} color={boardColor(board.hue)} onClick={back.to === home ? back.onClick : undefined} />}
-      {card && (
-        <span id="phone-thread-meta" className="ml-auto shrink-0 font-code text-[10.5px] tabular-nums text-textTertiary">
-          {`${shortCount(card.replies)} re`}
-          <span className="max-[359px]:hidden">{` · ${shortCount(card.views)} ${card.views === 1 ? 'view' : 'views'}`}</span>
-        </span>
-      )}
-    </PhoneBar>
-  )
+  return <PhoneBar back={back} name={board && `/${board.slug}/`} color={board ? boardColor(board.hue) : undefined} />
 }
 
 export function PhoneThreadHead({ subject }: { subject: string }) {
@@ -53,7 +41,7 @@ export function PhoneThreadHead({ subject }: { subject: string }) {
 function Poster({ author }: { author?: Author }) {
   if (!author) return <span className="font-code text-[10.5px] font-semibold text-increase">anonymous</span>
   const face = <Face name={author.name} version={author.avatar} className="h-4 w-4 shrink-0 rounded-avatar text-[8px]" />
-  const person = { name: author.name, verified: author.verified, oauth_verified: author.oauth_verified, avatar: author.avatar, groups: author.groups }
+  const person = { name: author.name, verified: author.verified, oauth_verified: author.oauth_verified, avatar: author.avatar, groups: author.groups, has_page: author.has_page }
   return (
     <>
       {author.verified ? (
@@ -75,7 +63,7 @@ function Poster({ author }: { author?: Author }) {
   )
 }
 
-function Figure({ post, at, total }: { post: Post; at: number; total: number }) {
+function Figure({ post }: { post: Post }) {
   const open = useOpenMedia()
   const entry = rowOf(post)[0]
   if (!entry || entry.kind === 'voice') return null
@@ -87,7 +75,7 @@ function Figure({ post, at, total }: { post: Post; at: number; total: number }) 
       <button
         type="button"
         id={`p${post.id}-media`}
-        aria-label={`open ${image ? 'image' : 'video'} ${at + 1} of ${total}`}
+        aria-label={image ? 'open image' : 'open video'}
         disabled={key === null}
         onClick={() => {
           if (key) open?.(key)
@@ -106,8 +94,6 @@ export const PhonePost = memo(function PhonePost({
   mine,
   asked,
   lit,
-  start,
-  total,
   onReply,
   onAsk,
   onJump,
@@ -118,8 +104,6 @@ export const PhonePost = memo(function PhonePost({
   mine: boolean
   asked: boolean
   lit: boolean
-  start: number
-  total: number
   onReply: (post: Post) => void
   onAsk: (id: number) => Promise<void>
   onJump: (id: number) => void
@@ -184,10 +168,10 @@ export const PhonePost = memo(function PhonePost({
           {`no.${post.id}`}
         </button>
       </header>
-      {single && <Figure post={post} at={start} total={total} />}
+      {single && <Figure post={post} />}
       {count > 0 && !single && (
         <div className="mb-2 mt-1">
-          <PostAttachments post={post} at={start} total={total} />
+          <PostAttachments post={post} />
         </div>
       )}
       {reply && (

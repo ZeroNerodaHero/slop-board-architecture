@@ -61,6 +61,8 @@ jobs:
 
       - run: bash test/edge/edge-config-test.sh
 
+      - run: bash test/edge/handshake-test.sh
+
       - run: bash test/edge/cache-reload-test.sh
 
       - run: bash test/edge/admin-blog-html-test.sh

@@ -2,10 +2,11 @@ import { RiArrowRightLine, RiChat3Line, RiImageLine, RiLockLine, RiPushpinLine }
 import { Fragment, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
-import { LeadThumb } from '@/app/board/lead-thumb'
+import { LastPost } from '@/app/board/clock'
+import { LeadThumb, RowThumb } from '@/app/board/lead-thumb'
 import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
 import type { LastReply, ThreadCard } from '@/contracts/model'
-import { thumbSrc } from '@/infra/thumb'
+import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 import { counted } from '@/utils/count'
@@ -33,7 +34,8 @@ function replyStamp(at: number, opAt: number): string {
 }
 
 function Words({ text, className }: { text: string; className: string }) {
-  const lines = useMemo(() => parsePost(text, location.origin).flat(), [text])
+  const bound = useMemo(() => previewBound(text), [text])
+  const lines = useMemo(() => parsePost(bound.text, location.origin).flat(), [bound])
   const link = (_href: string, label: string, key: string) => (
     <span key={key} className="text-primaryBlue underline underline-offset-2">
       {label}
@@ -46,7 +48,7 @@ function Words({ text, className }: { text: string; className: string }) {
     </span>
   )
   return (
-    <span className={cn('block whitespace-pre-wrap [overflow-wrap:anywhere]', className)}>
+    <span className={cn('block whitespace-pre-wrap [overflow-wrap:anywhere]', className, bound.className)}>
       {lines.map((line, i) => (
         <Fragment key={i}>
           {i > 0 && '\n'}
@@ -98,7 +100,7 @@ function Thumb({ src, video = false, size, onOpen }: { src: string | null; video
     )
   return (
     <button type="button" aria-label="open picture" className={cn(THUMB, size, 'cursor-zoom-in')} onClick={() => onOpen(src)}>
-      <img src={thumbSrc(src, 160)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+      <RowThumb src={src} />
     </button>
   )
 }
@@ -165,15 +167,18 @@ export function ThreadRow({ card, color, onOpen }: { card: ThreadCard; color: st
             </div>
             {text && <Words text={text} className="mt-[3px] line-clamp-4 text-[13px] leading-[19px] text-textPrimary max-md:line-clamp-3" />}
             <div className="mt-[5px] flex items-center gap-2.5 text-xs tabular-nums text-textTertiary max-md:gap-2">
-              <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex items-center gap-1">
+              <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex shrink-0 items-center gap-1">
                 <RiChat3Line aria-hidden size={12} />
                 r: {card.replies}
               </span>
-              <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex items-center gap-1">
+              <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex shrink-0 items-center gap-1">
                 <RiImageLine aria-hidden size={12} />
                 i: {card.images}
               </span>
-              <span className="ml-auto inline-flex items-center gap-1 whitespace-nowrap group-hover:text-primaryBlue">
+              <Link to={`/board/${card.board}/${card.slug}`} preventScrollReset tabIndex={-1} className="relative ml-auto min-w-0">
+                <LastPost card={card} className="gap-x-1" />
+              </Link>
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap group-hover:text-primaryBlue">
                 open thread
                 <RiArrowRightLine aria-hidden size={12} />
               </span>

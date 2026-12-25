@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom';
 
 import { FOCUSABLE, shouldRestore, tabWrap } from '@/infra/focus-trap';
 import { EASE_OUT_CLASS } from '@/infra/motion';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { useSheetBack } from '@/shared-components/MobileSheet';
+import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
 export type DrawerSide = 'left' | 'right';
@@ -12,6 +14,7 @@ const LOCK_PX = 10;
 const SNAP = 0.4;
 const FLICK = 0.5;
 const DIM = 0.6;
+const STRIP = 'max(16px, 5vw)';
 const SLIDE_MS = 200;
 const SLIDE = `duration-200 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 
@@ -19,6 +22,8 @@ interface SwipeDrawerProps {
   side: DrawerSide;
   open: boolean;
   covered?: boolean;
+  stacked?: boolean;
+  strip?: boolean;
   onOpenChange: (open: boolean) => void;
   label: string;
   id?: string;
@@ -26,7 +31,7 @@ interface SwipeDrawerProps {
   children: (shown: boolean) => ReactNode;
 }
 
-export function SwipeDrawer({ side, open, covered = false, onOpenChange, label, id, className, children }: SwipeDrawerProps) {
+export function SwipeDrawer({ side, open, covered = false, stacked = false, strip = false, onOpenChange, label, id, className, children }: SwipeDrawerProps) {
   const root = useRef<HTMLDivElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
@@ -36,7 +41,8 @@ export function SwipeDrawer({ side, open, covered = false, onOpenChange, label, 
     change.current = onOpenChange;
   });
 
-  useSheetBack(() => change.current(false), open);
+  useSheetBack(() => change.current(false), open, true);
+  useStackedWindow(root, 'account', stacked);
 
   const [wasOpen, setWasOpen] = useState(open);
   if (wasOpen !== open) {
@@ -54,9 +60,11 @@ export function SwipeDrawer({ side, open, covered = false, onOpenChange, label, 
     const before = document.activeElement;
     panel.current?.focus({ preventScroll: true });
     const box = panel.current;
+    const under = strip ? document.getElementById('page') : null;
+    if (under) under.inert = true;
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('dialog:modal, [data-sheet-open]')) return;
-      if (e.key === 'Escape') change.current(false);
+      if (e.key === 'Escape' && !shouldIgnore(e)) change.current(false);
       if (e.key !== 'Tab' || e.defaultPrevented || !box) return;
       const at = document.activeElement;
       if (at instanceof HTMLElement && at !== document.body && !box.contains(at)) return;
@@ -69,10 +77,11 @@ export function SwipeDrawer({ side, open, covered = false, onOpenChange, label, 
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
+      if (under) under.inert = false;
       const at = document.activeElement;
       if (before instanceof HTMLElement && before.isConnected && shouldRestore(at, document.body, !!box?.contains(at))) before.focus({ preventScroll: true });
     };
-  }, [open]);
+  }, [open, strip]);
 
   useEffect(() => {
     const el = root.current;
@@ -160,7 +169,7 @@ export function SwipeDrawer({ side, open, covered = false, onOpenChange, label, 
         aria-hidden
         onClick={() => onOpenChange(false)}
         className={cn('absolute inset-0 touch-none', drag === null && cn('transition-colors', SLIDE))}
-        style={{ backgroundColor: `rgb(0 0 0 / ${fraction * DIM})` }}
+        style={{ backgroundColor: `rgb(0 0 0 / ${fraction * (strip ? 0 : DIM)})` }}
       />
       <div
         ref={panel}
@@ -171,15 +180,17 @@ export function SwipeDrawer({ side, open, covered = false, onOpenChange, label, 
         tabIndex={-1}
         inert={!shown || covered}
         className={cn(
-          'absolute inset-y-0 flex w-[90%] flex-col bg-background pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-base text-textPrimary outline-none',
+          'absolute inset-y-0 flex flex-col bg-background pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-base text-textPrimary outline-none',
+          strip ? 'w-[calc(100%-max(16px,5vw))]' : 'w-[90%]',
           side === 'left'
             ? 'left-0 border-r border-primaryStroke pl-[env(safe-area-inset-left)]'
             : 'right-0 border-l border-primaryStroke pr-[env(safe-area-inset-right)]',
           drag === null && cn('transition-transform', SLIDE),
           className
         )}
-        style={{ transform: `translateX(${offset}%)` }}
+        style={{ transform: strip ? `translateX(calc(${offset}% + ${offset / 100} * ${STRIP}))` : `translateX(${offset}%)` }}
       >
+        {strip && <div aria-hidden data-drawer-strip="" className={cn('pointer-events-none absolute inset-y-0 w-[max(16px,5vw)] backdrop-blur-[3px]', side === 'left' ? 'left-[calc(100%+1px)]' : 'right-[calc(100%+1px)]')} />}
         {children(shown)}
       </div>
     </div>,

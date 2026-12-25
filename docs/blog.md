@@ -77,5 +77,5 @@ On the data node, from the repo:
 ## outside the repo
 
 - Cloudflare: proxied CNAME `blog` → `nodentity.xyz` (or A record), SSL mode **Full**.
-- Edge: `BLOG_UPSTREAM` aimed at the ThinkPad (or new host) tunnel IP.
+- Edge: `BLOG_UPSTREAM` aimed at the home machine's (or new host's) tunnel IP.
 - First deploy: empty `blog` database and bucket created by `blog.sh` / `blog-api` startup (local S3).

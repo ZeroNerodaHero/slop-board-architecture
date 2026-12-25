@@ -21,6 +21,9 @@ struct Map {
 struct Service {
     tier: u8,
     description: String,
+    place: String,
+    service: Option<String>,
+    slot: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -31,6 +34,8 @@ struct MapEdge {
     proto: Option<String>,
     what: String,
     dir: Dir,
+    #[serde(default)]
+    near: bool,
 }
 
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq)]
@@ -60,12 +65,29 @@ fn outside(id: &str) -> bool {
     id == INTERNET || id == DOCKER
 }
 
-fn service<'a>(map: &'a Map, c: &Container) -> Option<&'a Service> {
-    map.services.get(&c.name).or_else(|| c.service.as_ref().and_then(|s| map.services.get(s)))
+fn place_of(role: &str) -> &'static str {
+    if role == "node" {
+        "home"
+    } else {
+        "edge"
+    }
 }
 
-fn find<'a>(cs: &'a [Container], want: &str) -> Option<&'a Container> {
-    cs.iter().find(|c| c.name == want).or_else(|| cs.iter().find(|c| c.service.as_deref() == Some(want)))
+fn service<'a>(map: &'a Map, c: &Container, place: &str) -> Option<(&'a str, &'a Service)> {
+    let by_id = |id: &str| map.services.get_key_value(id).map(|(k, s)| (k.as_str(), s));
+    if let Some(slot) = c.name.strip_prefix("slot-").and_then(|rest| rest.split_once('-')).map(|(slot, _)| slot) {
+        if let Some((k, s)) = map.services.iter().find(|(_, s)| s.slot.as_deref() == Some(slot)) {
+            return Some((k, s));
+        }
+    }
+    let want = c.role.as_deref().or(c.service.as_deref()).unwrap_or(&c.name);
+    let here = map.services.iter().find(|(_, s)| s.service.as_deref() == Some(want) && place == s.place);
+    here.map(|(k, s)| (k.as_str(), s)).or_else(|| by_id(&c.name)).or_else(|| by_id(want)).or_else(|| c.service.as_deref().and_then(by_id))
+}
+
+fn find<'a>(map: &Map, cs: &'a [Container], want: &str, place: &str) -> Option<&'a Container> {
+    let is = |c: &&Container| service(map, c, place).is_some_and(|(id, s)| id == want && s.slot.is_none());
+    cs.iter().filter(is).find(|c| c.name == want).or_else(|| cs.iter().find(is))
 }
 
 fn link(from: &Container, to: &Container, port: Option<u16>, what: String, via: &'static str, dir: Dir) -> Edge {
@@ -75,13 +97,18 @@ fn link(from: &Container, to: &Container, port: Option<u16>, what: String, via: 
     Edge { from: from.name.clone(), to: to.name.clone(), port, proto: None, what, via, dir, shared: known.then_some(!over.is_empty()), over }
 }
 
-pub(crate) fn graph(s: &Sample) -> Value {
+pub(crate) fn map_file() -> &'static str {
+    MAP
+}
+
+pub(crate) fn graph(s: &Sample, role: &str) -> Value {
+    let place = place_of(role);
     let map: &Map = &STATIC;
     let cs = &s.containers;
     let mut edges: Vec<Edge> = vec![];
     let mut used: BTreeSet<&str> = BTreeSet::new();
     for e in &map.edges {
-        let (from, to) = (find(cs, &e.from), find(cs, &e.to));
+        let (from, to) = (find(map, cs, &e.from, place), find(map, cs, &e.to, place));
         let edge = match (from, to) {
             (Some(a), Some(b)) => link(a, b, e.port, e.what.clone(), "map", e.dir),
             (Some(a), None) if outside(&e.to) => Edge { from: a.name.clone(), to: e.to.clone(), port: e.port, proto: None, what: e.what.clone(), via: "map", dir: e.dir, shared: None, over: vec![] },
@@ -121,9 +148,9 @@ pub(crate) fn graph(s: &Sample) -> Value {
     let mut nodes: Vec<Value> = cs
         .iter()
         .map(|c| {
-            let known = service(map, c);
+            let (key, known) = service(map, c, place).unzip();
             json!({
-                "id": c.name, "name": c.name, "service": c.service, "project": c.project, "image": c.image,
+                "id": c.name, "map": key, "name": c.name, "service": c.service, "project": c.project, "image": c.image,
                 "state": c.state, "health": c.health, "exit_code": c.exit_code,
                 "tier": known.map(|k| k.tier).unwrap_or(DEFAULT_TIER), "description": known.map(|k| k.description.as_str()),
                 "networks": c.networks, "ports": c.ports, "cpu_pct": c.cpu_pct, "mem_bytes": c.mem_bytes, "mem_limit": c.mem_limit,
@@ -208,7 +235,7 @@ pub(crate) fn merged(machines: &[Machine], probes: &[Probed]) -> Value {
     for m in machines {
         let Some(s) = &m.sample else { continue };
         at = at.max(Some(s.at));
-        let g = graph(s);
+        let g = graph(s, m.role);
         for mut n in g["nodes"].as_array().cloned().unwrap_or_default() {
             let raw = n["id"].as_str().unwrap_or_default().to_owned();
             if raw == INTERNET {
@@ -239,14 +266,13 @@ pub(crate) fn merged(machines: &[Machine], probes: &[Probed]) -> Value {
             }
         }
     }
-    let has = |m: &Machine, want: &str| m.sample.as_ref().and_then(|s| find(&s.containers, want)).map(|c| c.name.clone());
+    let has = |m: &Machine, want: &str| m.sample.as_ref().and_then(|s| find(map, &s.containers, want, place_of(m.role))).map(|c| c.name.clone());
     let hub = machines.iter().find(|m| m.role == "hub");
-    let elsewhere = |here: &str, want: &str| match hub {
-        Some(h) if h.name != here => has(h, want).map(|c| id(&h.name, &c)),
-        Some(_) => None,
-        None => machines.iter().filter(|o| o.name != here).find_map(|o| has(o, want).map(|c| id(&o.name, &c))),
+    let elsewhere = |here: &str, want: &str| {
+        let at = |m: &Machine| has(m, want).map(|c| id(&m.name, &c));
+        hub.filter(|h| h.name != here).and_then(at).or_else(|| machines.iter().filter(|m| m.name != here).find_map(at))
     };
-    for e in map.edges.iter().filter(|e| !outside(&e.from) && !outside(&e.to)) {
+    for e in map.edges.iter().filter(|e| !e.near && !outside(&e.from) && !outside(&e.to)) {
         for m in machines {
             let (Some(a), None) = (has(m, &e.from), has(m, &e.to)) else { continue };
             let Some(to) = elsewhere(&m.name, &e.to) else { continue };
@@ -261,7 +287,7 @@ pub(crate) fn merged(machines: &[Machine], probes: &[Probed]) -> Value {
         let known = map.services.get(INTERNET);
         nodes.push(json!({ "id": INTERNET, "name": "internet", "tier": known.map(|k| k.tier).unwrap_or(0), "description": known.map(|k| k.description.as_str()), "outside": true }));
     }
-    let controller = machines.iter().find_map(|m| m.sample.as_ref().and_then(|s| find(&s.containers, "fleet")).map(|c| (m.name.clone(), id(&m.name, &c.name))));
+    let controller = machines.iter().find_map(|m| m.sample.as_ref().and_then(|s| find(map, &s.containers, "fleet", place_of(m.role))).map(|c| (m.name.clone(), id(&m.name, &c.name))));
     let mut out = json!({
         "at": at,
         "fleet": {
@@ -319,7 +345,7 @@ pub(crate) fn add_probes(g: &mut Value, probes: &[Probed]) {
             "id": p.name, "name": p.name, "remote": true, "lane": lane, "url": p.url,
             "state": if probe_up && !host_down { "running" } else { "down" },
             "tier": known.map(|k| k.tier).unwrap_or(DEFAULT_TIER), "description": known.map(|k| k.description.as_str()),
-            "networks": [], "ports": [], "outside": false, "probe": p.view, "box": p.host, "tag": tag_of(&[&p.name]),
+            "networks": [], "ports": [], "outside": false, "probe": p.view, "box": p.host, "map": known.map(|_| &p.name), "tag": tag_of(&[&p.name]),
         }));
         let mut add: Vec<Edge> = vec![Edge {
             from: api,
@@ -374,6 +400,7 @@ mod tests {
         }
         for (name, s) in &STATIC.services {
             assert!(!s.description.trim().is_empty(), "{name} has no description");
+            assert!(s.slot.is_none() || s.place == "home", "{name} is a slot, and slots run at home");
         }
     }
 
@@ -394,7 +421,7 @@ mod tests {
         ];
         cs[5].project = Some("monitor-test".into());
         let s = Sample { containers: cs, ..Default::default() };
-        let g = graph(&s);
+        let g = graph(&s, "box");
         let edges: Vec<(String, String, String)> = g["edges"].as_array().unwrap().iter().map(|e| (e["from"].as_str().unwrap().into(), e["to"].as_str().unwrap().into(), e["via"].as_str().unwrap().into())).collect();
         let has = |f: &str, t: &str, via: &str| edges.contains(&(f.into(), t.into(), via.into()));
         assert!(has("frontend", "api", "map"));
@@ -410,7 +437,7 @@ mod tests {
         assert!(g["nodes"].as_array().unwrap().iter().any(|n| n["id"] == "(docker)" && n["outside"] == true));
         let mon_node = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "monitor-test").unwrap();
         assert_eq!(mon_node["tier"], 2);
-        assert!(mon_node["description"].as_str().unwrap().starts_with("api monitor"), "found by its compose service");
+        assert_eq!(mon_node["map"], "monitor", "found by its compose service");
         let dir = |f: &str, t: &str| g["edges"].as_array().unwrap().iter().find(|e| e["from"] == f && e["to"] == t).unwrap()["dir"].clone();
         assert_eq!((dir("frontend", "api"), dir("api", "database"), dir("(internet)", "frontend")), (json!("in"), json!("inter"), json!("in")));
         let stats = g["networks"].as_array().unwrap().iter().find(|n| n["name"] == "nodentity_stats").unwrap();
@@ -421,18 +448,41 @@ mod tests {
     fn voice_is_drawn_only_when_it_runs() {
         let base = || vec![c("api", "api", &["nodentity_default"], &[]), c("agent", "agent", &["nodentity_default"], &[])];
         let edges = |g: &Value| g["edges"].as_array().unwrap().iter().map(|e| (e["from"].as_str().unwrap().to_owned(), e["to"].as_str().unwrap().to_owned())).collect::<Vec<_>>();
-        let off = graph(&Sample { containers: base(), ..Default::default() });
+        let off = graph(&Sample { containers: base(), ..Default::default() }, "box");
         assert!(!edges(&off).iter().any(|(f, t)| f == "voice" || t == "voice"));
         assert!(!off["nodes"].as_array().unwrap().iter().any(|n| n["id"] == "voice" || n["id"] == "(internet)"));
         let mut cs = base();
         cs.push(c("voice", "voice", &["nodentity_default"], &[]));
-        let on = graph(&Sample { containers: cs, ..Default::default() });
+        let on = graph(&Sample { containers: cs, ..Default::default() }, "box");
         let e = edges(&on);
         for (f, t) in [("voice", "api"), ("voice", "(internet)"), ("agent", "voice")] {
             assert!(e.contains(&(f.into(), t.into())), "{f} -> {t}");
         }
         let voice = on["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "voice").unwrap();
         assert_eq!(voice["tier"], 3);
+    }
+
+    #[test]
+    fn a_container_is_its_box_on_its_own_machine() {
+        let instance = |name: &str| Container { role: Some("api".into()), ..c(name, name, &["x"], &[]) };
+        let m = |name: &str, role: &'static str, containers: Vec<Container>| Machine { name: name.into(), role, status: json!({ "status": "up" }), sample: Some(Sample { containers, ..Default::default() }) };
+        let edge = vec![c("nodentity-frontend-1", "frontend", &["x"], &[]), c("agent", "agent", &["x"], &[]), c("nodentity-voice-1", "voice", &["x"], &[])];
+        let home = vec![instance("api"), instance("api-2"), c("agent", "agent", &["x"], &[]), c("agent-docker", "agent-docker", &["x"], &[]), c("database", "database", &["x"], &[]), c("slot-beta-api-1", "api", &["y"], &[]), c("odd", "odd", &["x"], &[])];
+        let g = merged(&[m("a", "hub", edge), m("b", "node", home)], &[]);
+        let at = |id: &str| g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap_or_else(|| panic!("no {id}"))["map"].clone();
+        for (id, want) in [("a/nodentity-frontend-1", "frontend"), ("a/agent", "edge-agent"), ("b/agent", "agent"), ("b/api", "api"), ("b/api-2", "api"), ("b/slot-beta-api-1", "beta")] {
+            assert_eq!(at(id), want, "{id}");
+        }
+        let alone = |role: &str| graph(&Sample { containers: vec![c("agent", "agent", &["x"], &[]), c("agent-docker", "agent-docker", &["x"], &[]), c("voice", "voice", &["x"], &[])], ..Default::default() }, role)["edges"].as_array().unwrap().iter().filter(|e| e["from"] == "agent").map(|e| e["to"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(alone("node"), ["agent-docker"], "one home machine by itself");
+        assert_eq!(alone("hub"), ["(docker)", "voice"], "the edge machine by itself");
+        assert_eq!(at("b/odd"), Value::Null, "a container the map does not know has no box");
+        let edges: Vec<(&str, &str, bool)> = g["edges"].as_array().unwrap().iter().map(|e| (e["from"].as_str().unwrap(), e["to"].as_str().unwrap(), e["cross"] == true)).collect();
+        assert!(edges.contains(&("a/nodentity-frontend-1", "b/api", true)), "the front door reaches the main server at home");
+        assert!(edges.contains(&("b/api", "b/database", false)));
+        assert!(edges.contains(&("b/agent", "b/agent-docker", false)));
+        assert!(!edges.iter().any(|(f, t, _)| *f == "a/agent" && t.starts_with("b/")), "the edge meter never reads the home machine");
+        assert!(!edges.iter().any(|(f, t, _)| *f == "b/agent" && t.starts_with("a/") && *t != "a/monitor"), "the home meter never reads the edge machine");
     }
 
     fn probed(status: &str, host: Option<&str>) -> Probed {
@@ -448,7 +498,7 @@ mod tests {
     fn a_probe_is_one_node_beside_the_api_or_on_its_own_container() {
         let ids = |g: &Value| g["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         let pairs = |g: &Value| g["edges"].as_array().unwrap().iter().map(|e| (e["from"].as_str().unwrap().to_owned(), e["to"].as_str().unwrap().to_owned(), e["via"].as_str().unwrap().to_owned())).collect::<Vec<_>>();
-        let main = || graph(&Sample { containers: vec![c("api", "api", &["nodentity_default"], &[])], ..Default::default() });
+        let main = || graph(&Sample { containers: vec![c("api", "api", &["nodentity_default"], &[])], ..Default::default() }, "box");
 
         let mut g = main();
         add_probes(&mut g, &[probed("up", None)]);
@@ -470,14 +520,14 @@ mod tests {
         let voice = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "voice").unwrap();
         assert_eq!((voice["state"].as_str(), voice["lane"].as_str(), voice["box"]["status"].as_str()), (Some("down"), Some("box voice"), Some("down")));
 
-        let mut g = graph(&Sample { containers: vec![c("voice", "voice", &["voice_default"], &[]), c("agent", "agent", &["voice_default"], &[])], ..Default::default() });
+        let mut g = graph(&Sample { containers: vec![c("voice", "voice", &["voice_default"], &[]), c("agent", "agent", &["voice_default"], &[])], ..Default::default() }, "box");
         add_probes(&mut g, &[probed("up", Some("up"))]);
         assert_eq!(ids(&g).iter().filter(|i| *i == "voice").count(), 1, "the box's own voice container takes the probe, no second node");
         let voice = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "voice").unwrap();
         assert_eq!((voice["probe"]["status"].as_str(), voice["remote"].as_bool()), (Some("up"), None));
         assert!(!pairs(&g).iter().any(|(_, _, via)| via == "probe"));
 
-        let mut g = graph(&Sample { containers: vec![c("database", "database", &["x"], &[])], ..Default::default() });
+        let mut g = graph(&Sample { containers: vec![c("database", "database", &["x"], &[])], ..Default::default() }, "box");
         add_probes(&mut g, &[probed("up", None)]);
         assert!(!ids(&g).contains(&"voice".to_owned()), "no api on the box, nothing to hang the probe off");
     }
@@ -519,52 +569,53 @@ mod tests {
             c("agent", "agent", &["nodentity_default"], &[]),
         ];
         let m = |name: &str, role: &'static str, cs: Option<Vec<Container>>| Machine { name: name.into(), role, status: json!({ "status": "up" }), sample: cs.map(|containers| Sample { containers, ..Default::default() }) };
-        let g = merged(&[m("test-machine", "hub", Some(hub)), m("eve-thinkpad-t490", "node", Some(node)), m("dead", "box", None)], &[]);
+        let g = merged(&[m("edge", "hub", Some(hub)), m("home", "node", Some(node)), m("dead", "box", None)], &[]);
         let node_of = |id: &str| g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id).cloned();
-        let api = node_of("eve-thinkpad-t490/api").expect("the node's api, by machine");
-        assert_eq!((api["machine"].as_str(), api["name"].as_str(), api["tag"].as_str()), (Some("eve-thinkpad-t490"), Some("api"), Some("app")));
-        let second = node_of("eve-thinkpad-t490/api-2").expect("the second api instance");
+        let api = node_of("home/api").expect("the node's api, by machine");
+        assert_eq!((api["machine"].as_str(), api["name"].as_str(), api["tag"].as_str()), (Some("home"), Some("api"), Some("app")));
+        let second = node_of("home/api-2").expect("the second api instance");
         assert_eq!((second["service"].as_str(), second["role"].as_str(), second["instance"].as_u64()), (Some("api-2"), Some("api"), Some(2)), "replicas say whose instance they are");
-        assert!(node_of("test-machine/api").unwrap()["role"].is_null());
-        assert_eq!(node_of("eve-thinkpad-t490/database-replica").unwrap()["tag"], "data");
-        assert_eq!(node_of("test-machine/(docker)").unwrap()["tag"], "ops");
+        assert!(node_of("edge/api").unwrap()["role"].is_null());
+        assert_eq!(node_of("home/database-replica").unwrap()["tag"], "data");
+        assert_eq!(node_of("edge/(docker)").unwrap()["tag"], "ops");
         assert_eq!(g["nodes"].as_array().unwrap().iter().filter(|n| n["name"] == "internet").count(), 1);
         assert!(node_of("(internet)").is_some(), "one internet, not one per machine");
         let edges: Vec<(String, String, bool)> = g["edges"].as_array().unwrap().iter().map(|e| (e["from"].as_str().unwrap().into(), e["to"].as_str().unwrap().into(), e["cross"].as_bool().unwrap())).collect();
         let has = |f: &str, t: &str, cross: bool| edges.contains(&(f.into(), t.into(), cross));
-        assert!(has("test-machine/frontend", "test-machine/api", false));
-        assert!(has("eve-thinkpad-t490/api", "test-machine/database", true), "a node's api reaches the hub's postgres");
-        assert!(has("eve-thinkpad-t490/chat", "test-machine/redis", true));
-        assert!(has("eve-thinkpad-t490/api", "test-machine/voice", true));
-        assert!(!edges.iter().any(|(f, _, cross)| *cross && f.starts_with("test-machine/")), "the hub keeps to itself: it runs its own api and the map says nothing more");
-        let run = merged(&[m("test-machine", "hub", Some(vec![c("nodentity-fleet-1", "fleet", &[], &[])])), m("eve-thinkpad-t490", "node", Some(vec![]))], &[]);
-        assert_eq!((run["fleet"]["controller"].as_str(), run["fleet"]["machine"].as_str()), (Some("test-machine/nodentity-fleet-1"), Some("test-machine")), "the controller by its compose service");
+        assert!(has("edge/frontend", "edge/api", false));
+        assert!(has("home/api", "edge/database", true), "a node's api reaches the hub's postgres");
+        assert!(has("home/chat", "edge/redis", true));
+        assert!(has("home/api", "edge/voice", true));
+        assert!(has("edge/frontend", "home/chat", true), "the hub has no chat of its own, so its front door goes to the node's");
+        assert!(!edges.iter().any(|(f, t, cross)| *cross && f == "edge/frontend" && t == "home/api"), "what the hub runs itself it does not ask for elsewhere");
+        let run = merged(&[m("edge", "hub", Some(vec![c("nodentity-fleet-1", "fleet", &[], &[])])), m("home", "node", Some(vec![]))], &[]);
+        assert_eq!((run["fleet"]["controller"].as_str(), run["fleet"]["machine"].as_str()), (Some("edge/nodentity-fleet-1"), Some("edge")), "the controller by its compose service");
         let flat = merged(&[m("a", "box", Some(vec![c("database", "database", &[], &[])])), m("b", "box", Some(vec![c("api", "api", &[], &[])]))], &[]);
         assert!(flat["edges"].as_array().unwrap().iter().any(|e| e["from"] == "b/api" && e["to"] == "a/database" && e["cross"] == true), "no hub: the first other box that has it");
-        assert!(has("eve-thinkpad-t490/agent", "eve-thinkpad-t490/api", false));
-        assert!(!has("test-machine/api", "eve-thinkpad-t490/database-replica", true));
+        assert!(has("home/agent", "home/api", false));
+        assert!(!has("edge/api", "home/database-replica", true));
         let mut keys: Vec<_> = g["edges"].as_array().unwrap().iter().map(|e| (e["from"].to_string(), e["to"].to_string(), e["what"].to_string())).collect();
         let n = keys.len();
         keys.sort();
         keys.dedup();
         assert_eq!(keys.len(), n, "no edge twice");
         assert_eq!(g["fleet"]["controller"], Value::Null, "no fleet container, no controller");
-        assert_eq!(g["fleet"]["managed"], json!(["test-machine", "eve-thinkpad-t490"]));
+        assert_eq!(g["fleet"]["managed"], json!(["edge", "home"]));
         assert_eq!(g["fleet"]["watched"], json!(["dead"]));
         let ms = g["machines"].as_array().unwrap();
-        assert_eq!(ms.iter().map(|m| m["name"].as_str().unwrap()).collect::<Vec<_>>(), vec!["test-machine", "eve-thinkpad-t490", "dead"]);
+        assert_eq!(ms.iter().map(|m| m["name"].as_str().unwrap()).collect::<Vec<_>>(), vec!["edge", "home", "dead"]);
         assert_eq!((ms[2]["containers"].as_u64(), ms[2]["role"].as_str()), (Some(0), Some("box")));
 
-        let mut with = merged(&[m("test-machine", "hub", Some(vec![c("api", "api", &["x"], &[])]))], &[probed("up", None)]);
+        let mut with = merged(&[m("edge", "hub", Some(vec![c("api", "api", &["x"], &[])]))], &[probed("up", None)]);
         let voice = with["nodes"].as_array_mut().unwrap().iter().find(|n| n["id"] == "voice").cloned().unwrap();
         assert_eq!((voice["remote"].as_bool(), voice["tag"].as_str()), (Some(true), Some("media")));
-        assert!(with["edges"].as_array().unwrap().iter().any(|e| e["from"] == "test-machine/api" && e["to"] == "voice"));
+        assert!(with["edges"].as_array().unwrap().iter().any(|e| e["from"] == "edge/api" && e["to"] == "voice"));
     }
 
     #[test]
     fn depends_on_fills_what_the_map_does_not_know() {
         let s = Sample { containers: vec![c("worker", "worker", &["x"], &["queue"]), c("queue", "queue", &["x"], &[])], ..Default::default() };
-        let g = graph(&s);
+        let g = graph(&s, "box");
         let e = &g["edges"][0];
         assert_eq!((e["from"].as_str(), e["to"].as_str(), e["via"].as_str(), e["shared"].as_bool()), (Some("worker"), Some("queue"), Some("depends_on"), Some(true)));
     }

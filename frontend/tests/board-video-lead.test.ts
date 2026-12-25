@@ -32,10 +32,10 @@ test('a new video thread lands in the catalog with its poster and the video mark
 
 test('every lead thumb draws a video tile, never a broken image', () => {
   const lead = read('app/board/lead-thumb.tsx')
-  assert.match(lead, /const lost = \(\) => \{\s*setBroken\(shown\)/)
-  assert.equal(lead.match(/onError=\{lost\}/g)?.length, 2)
+  assert.match(lead, /const lost = \(\) => \{\s*picture\.lost\(\)/)
+  assert.equal(lead.match(/onError=\{lost\}/g)?.length, 3)
   assert.match(lead, /data-video-tile=""/)
-  assert.match(lead, /\{video && shown && mark && <PlayMark mark=\{mark\} \/>\}/)
+  assert.match(lead, /\{video && shown && !again && mark && <PlayMark mark=\{mark\} \/>\}/)
   for (const file of ['app/board/catalog.tsx', 'app/board/thread-row.tsx', 'app/board/ThreadSidebar.tsx', 'app/home/boards-feed.tsx', 'app/home/bulletin-classifieds.tsx', 'app/home/bulletin-terminal.tsx']) {
     assert.match(read(file), /<LeadThumb /, file)
   }

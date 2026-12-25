@@ -85,7 +85,83 @@ function loadedAssets(): string[] {
   return sameOriginAssets([...links, ...scripts], location.origin);
 }
 
+export const PROBE_WAIT_MS = 4000;
+
+export async function isOffline(err: unknown): Promise<boolean> {
+  if (!navigator.onLine) return true;
+  const file = err instanceof Error ? /https?:\/\/\S+/.exec(err.message)?.[0] : undefined;
+  try {
+    await fetch(file ?? '/', { method: 'HEAD', cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(PROBE_WAIT_MS) });
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+declare global {
+  interface Window {
+    __mended?: Record<string, Promise<unknown>>;
+  }
+}
+
+const filesOf = new WeakMap<object, string[]>();
+let mends = 0;
+
+const owned = new WeakSet<object>();
+
+export function ownChunkError(err: unknown): void {
+  if (err instanceof Error) owned.add(err);
+}
+
+const bringFile = (url: string): Promise<unknown> =>
+  import(/* @vite-ignore */ url).catch((err: unknown) => {
+    ownChunkError(err);
+    throw err;
+  });
+
+async function bringPastCache(url: string, bring: (url: string) => Promise<unknown>): Promise<void> {
+  try {
+    await bring(url);
+  } catch {
+    const answer = await fetch(url, { cache: 'reload', credentials: 'same-origin' });
+    await answer.arrayBuffer();
+    if (answer.ok) await bring(url);
+  }
+}
+
+export async function mendPart(err: unknown, bring = bringFile): Promise<boolean> {
+  const files = err instanceof Error ? filesOf.get(err)?.filter((file) => file.endsWith('.js')) : undefined;
+  const own = files?.[0];
+  if (!files || !own) return false;
+  await Promise.allSettled(files.map((file) => bringPastCache(`/${file}`, bring)));
+  mends += 1;
+  const door = bring(`/${own.replace(/\.js$/, '.again.js')}?${mends}`);
+  try {
+    await door;
+  } catch {
+    return false;
+  }
+  window.__mended = { ...window.__mended, [own.replace(/^.*\//, './')]: door };
+  return true;
+}
+
+type Ahead = () => () => void;
+const aheads = new Set<Ahead>();
+
+export function onChunkReload(run: Ahead): void {
+  aheads.add(run);
+}
+
 export async function reloadOnChunkError(err: unknown): Promise<boolean> {
+  if (!isChunkLoadError(err)) return false;
+  const stays = [...aheads].map((run) => run());
+  if (await reloadOnce(err)) return true;
+  for (const stay of stays) stay();
+  return false;
+}
+
+async function reloadOnce(err: unknown): Promise<boolean> {
+  if (await isOffline(err)) return false;
   const event = chunkEventFor(err, sessionStorage, Date.now());
   if (!event) return false;
   beacon(event);
@@ -99,5 +175,13 @@ export async function reloadOnChunkError(err: unknown): Promise<boolean> {
 }
 
 export function installChunkReload(target: Window = window): void {
-  target.addEventListener('vite:preloadError', (event) => void reloadOnChunkError(preloadFailure(event)));
+  target.addEventListener('vite:preloadError', (event) => {
+    const err = preloadFailure(event);
+    const { files } = event as Event & { files?: string[] };
+    if (err instanceof Error && files) filesOf.set(err, files);
+    setTimeout(async () => {
+      if (err instanceof Error && owned.has(err)) return;
+      if (!(await mendPart(err))) await reloadOnChunkError(err);
+    }, 0);
+  });
 }

@@ -282,6 +282,8 @@ While it is on:
 - the member list is not public, whatever `public` says (`moderate::roster_public`: public only
   when `public && !adult_content`). The room's `roster`, `GET /api/groups/:group/members` and
   `GET /api/groups/:group/members/:name` (`sees_roster`) answer it only to members and site admins.
+  The group's emotes (`GET /api/groups/:group/emotes`) and the pictures, videos and voice messages
+  in its channels do too (`media::access`: 403 `nsfw. join to see`).
   The room's `voice` (who is in which voice channel) follows the same rule
   (`moderate::sees_group`): `{}` for anyone else.
 - the group's events topic follows the same rule, below.
@@ -304,11 +306,11 @@ A fact that names a channel kept to roles goes to fewer still (docs/groups.md "t
 A `watch` of the topic is always remembered, but the socket only joins the fan-out once the check
 passes (`Gateway::regate`). The check runs again for every socket that asked for the topic:
 
-- before the `access`, `adult` and `joined` facts are sent, so a socket that no longer qualifies
-  (adult content turned on, the group made private) does not hear the fact, and someone who just
-  joined does;
-- after the `left`, `banned` and `deleted` facts are sent, so the person leaving still hears
-  their own fact, and nothing after it.
+- before the `access` (made public), `adult` and `joined` facts are sent, so a socket that no longer
+  qualifies (adult content turned on) does not hear the fact, and someone who just joined does;
+- after the `access` (made private), `left`, `banned` and `deleted` facts are sent, so the person
+  leaving still hears their own fact, a page open on a group made private hears that it was, and
+  nothing after it.
 
 If postgres cannot answer, or the group is gone, nobody qualifies (fail closed) until the next
 check. A site admin lifting a lock sends the `adult` fact too, so the check runs then as well.

@@ -1,4 +1,4 @@
-const { chromium } = require('playwright');
+const { chromium } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const UID = '00000000-0000-0000-0000-000000000001';
 const UPLOAD_MS = 1500;

@@ -86,7 +86,7 @@ node .cursor/skills/no-native-select/scripts/probe.mjs safari     # one engine (
 SHOTS=/tmp/select-shots node .cursor/skills/no-native-select/scripts/probe.mjs   # and a picture of the open list from each
 ```
 
-It mounts `Select` alone (`scripts/harness.tsx`) and walks it in Chromium (Chrome, Edge), WebKit (Safari) and Firefox: where the list opens, the pointer, every key, a pane that scrolls, a modal dialog, a long list, the window's foot and edge, then a 360px window with a finger. It starts a vite of its own with its own cache, so `npm run dev` neither has to be up nor is disturbed, and asks no backend for anything. Playwright comes from `test/node_modules`; the engines once: `cd test && npx playwright install chromium webkit firefox`. An engine that is missing fails the run. Exit 0, or fix what it printed.
+It mounts `Select` alone (`scripts/harness.tsx`) and walks it in Chromium (Chrome, Edge), WebKit (Safari) and Firefox: where the list opens, the pointer, every key, a pane that scrolls, a modal dialog, a long list, the window's foot and edge, then a 360px window with a finger. It starts a vite of its own with its own cache, so `npm run dev` neither has to be up nor is disturbed, and asks no backend for anything. The browser comes from `test/browser`, always headless and silent; the engines once: `cd test && npx playwright install chromium webkit firefox`. An engine that is missing fails the run. Exit 0, or fix what it printed.
 
 A new behaviour gets a step in the probe and, where it needs one, a fixture in the harness. Break the behaviour once to see the step fail: a step that cannot fail checks nothing.
 

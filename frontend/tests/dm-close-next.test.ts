@@ -43,7 +43,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
 
 const { store } = await import('../src/infra/store.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { closeAllDms, dmActiveAtom, dmOpenAtom, dmsAtom, dmThreadsAtom, hideDms, loadThread, removeDm, selectDm } = await import('../src/infra/atoms/dm-atoms.ts')
+const { closeAllDms, dmActiveAtom, dmOpenAtom, dmsAtom, dmsShown, dmThreadsAtom, hideDms, loadThread, removeDm, selectDm } = await import('../src/infra/atoms/dm-atoms.ts')
 
 const settle = (ms = 20) => new Promise((done) => setTimeout(done, ms))
 const person = (name: string, unread = 0) => ({ id: name, name, avatar: null, verified: true, bio: '', presence: 'online' as const, unread })
@@ -64,6 +64,8 @@ async function chats(active: string, ...list: ReturnType<typeof person>[]) {
   asked = []
   read = []
 }
+
+dmsShown()
 
 beforeEach(() => {
   broken = false

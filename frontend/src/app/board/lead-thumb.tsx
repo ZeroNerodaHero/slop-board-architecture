@@ -1,6 +1,6 @@
 import { RiFilmLine, RiPlayFill } from '@remixicon/react'
-import { useState } from 'react'
 
+import { useLostPicture } from '@/app/board/lost-picture'
 import { StillImage } from '@/app/board/still-image'
 import { type ThumbSide, thumbSrc } from '@/infra/thumb'
 import { cn } from '@/utils/cn'
@@ -22,6 +22,22 @@ export function PlayMark({ mark }: { mark: LeadMark }) {
   )
 }
 
+export function RowThumb({ src, className }: { src: string; className?: string }) {
+  const { asks, lost, drawn } = useLostPicture(src, true)
+  return (
+    <img
+      key={asks}
+      src={thumbSrc(src, 160)}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      onLoad={drawn}
+      onError={lost}
+      className={cn('h-full w-full object-cover', className)}
+    />
+  )
+}
+
 export function LeadThumb({
   src,
   video = false,
@@ -29,6 +45,7 @@ export function LeadThumb({
   mark = 'md',
   eager = false,
   onBroken,
+  onDrawn,
   still = false,
   className
 }: {
@@ -38,36 +55,45 @@ export function LeadThumb({
   mark?: LeadMark | null
   eager?: boolean
   onBroken?: (src: string) => void
+  onDrawn?: (src: string) => void
   still?: boolean
   className?: string
 }) {
-  const [broken, setBroken] = useState<string | null>(null)
-  const shown = src !== null && src !== broken ? src : null
+  const picture = useLostPicture(src, !onBroken)
+  const { shown, again } = picture
   if (!shown && !video) return null
   const lost = () => {
-    setBroken(shown)
+    picture.lost()
     if (shown) onBroken?.(shown)
   }
+  const drawn = () => {
+    picture.drawn()
+    if (shown) onDrawn?.(shown)
+  }
   const from = shown && side ? thumbSrc(shown, side) : shown
+  const tile = video && (!from || again)
   return (
     <>
-      {from && still ? (
-        <StillImage key={from} src={from} eager={eager} onError={lost} />
-      ) : from ? (
-        <img
-          src={from}
-          alt=""
-          loading={eager ? 'eager' : 'lazy'}
-          decoding="async"
-          onError={lost}
-          className={cn('h-full w-full object-cover', className)}
-        />
-      ) : (
+      {tile && (
         <span data-video-tile="" aria-hidden className="flex h-full w-full items-center justify-center bg-backgroundTertiary text-textTertiary">
           <RiFilmLine size={mark ? ICON[mark] + 8 : 12} />
         </span>
       )}
-      {video && shown && mark && <PlayMark mark={mark} />}
+      {from && still ? (
+        <StillImage key={`${picture.asks} ${from}`} src={from} eager={eager} onLoad={drawn} onError={lost} />
+      ) : from ? (
+        <img
+          key={picture.asks}
+          src={from}
+          alt=""
+          loading={eager ? 'eager' : 'lazy'}
+          decoding="async"
+          onLoad={drawn}
+          onError={lost}
+          className={cn('h-full w-full object-cover', tile && 'absolute inset-0', className)}
+        />
+      ) : null}
+      {video && shown && !again && mark && <PlayMark mark={mark} />}
     </>
   )
 }

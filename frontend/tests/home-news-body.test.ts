@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-const { newsSlug, newsPath, newsLinkShown, findNews } = await import('../src/app/home/news-slug.ts')
+const { newsSlug, newsPath, findNews } = await import('../src/app/home/news-slug.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -28,22 +28,17 @@ test('a news post opens by its clean slug, even an old one with spaces', () => {
   assert.equal(findNews([old, exact], 'testing-news'), exact)
 })
 
-test('news links show their host or path', () => {
-  assert.equal(newsLinkShown('https://www.example.com/a?b'), 'example.com')
-  assert.equal(newsLinkShown('/board'), '/board')
-})
-
 test('home news cards show the body through the markdown renderer, never html', () => {
   const feed = read('app/home/boards-feed.tsx')
-  assert.match(feed, /<span className=\{CELL\}>\s*<NewsPreview inline body=\{item\.body\}/)
+  assert.match(feed, /<span className=\{CELL\}>\s*<NewsWords body=\{item\.body\}/)
   assert.match(feed, /to=\{newsPath\(item\)\}/)
   assert.match(feed, /no news yet/)
   const list = read('app/home/NewsPage.tsx')
-  assert.match(list, /<NewsPreview body=\{item\.body\}/)
+  assert.match(list, /<NewsRow[\s\S]*post=\{post\}/)
   assert.match(list, /no news yet/)
   const text = read('app/home/news-text.tsx')
-  assert.match(text, /parsePost/)
-  for (const file of ['app/home/news-text.tsx', 'app/home/NewsPostPage.tsx', 'app/home/NewsPage.tsx', 'app/home/boards-feed.tsx']) {
+  assert.match(text, /siteMarkdownToHtml/)
+  for (const file of ['app/home/news-text.tsx', 'app/home/NewsLog.tsx', 'app/home/NewsPostPage.tsx', 'app/home/NewsPage.tsx', 'app/home/boards-feed.tsx']) {
     assert.doesNotMatch(read(file), /dangerouslySetInnerHTML|innerHTML/)
   }
   assert.match(read('router.tsx'), /path: '\/news\/:slug'/)

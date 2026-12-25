@@ -1,11 +1,11 @@
 import { type Atom, atom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
 
 import { choiceOf, DEFAULT_CHOICE, DEFAULT_VOLUME, SOUND_EVENTS, type SoundChoice, type SoundEvent, volumeOf } from '@/infra/sound-logic';
 import { dropCustomSound, keepCustomSound, readCustomSound } from '@/infra/sound-store';
 import { store } from '@/infra/store';
+import { storedAtom } from '@/infra/stored-atom';
 
-const stored = (key: string, fallback: unknown) => atomWithStorage<unknown>(key, fallback, undefined, { getOnInit: true });
+const stored = (key: string, fallback: unknown) => storedAtom<unknown>(key, fallback);
 
 const storedChoiceAtoms = {
   notification: stored('settings.sound.notification', DEFAULT_CHOICE.notification),

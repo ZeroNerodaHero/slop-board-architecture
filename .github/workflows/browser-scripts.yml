@@ -1,0 +1,347 @@
+name: browser-scripts
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'run the scripts whose name fits this pattern (empty runs all)'
+        default: ''
+
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'browser-scripts-main' || 'browser-scripts' }}
+  queue: max
+
+permissions:
+  contents: read
+
+env:
+  SCRIPTS: ${{ inputs.only }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      pages: ${{ steps.plan.outputs.pages }}
+      stack: ${{ steps.plan.outputs.stack }}
+      newest: ${{ steps.newest.outputs.newest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: newest
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$head" ] && [ "$head" != "$GITHUB_SHA" ]; then
+            echo "newest=no" >> "$GITHUB_OUTPUT"
+            echo "Not run: main has moved on to ${head::7}, and the run for that commit covers this one." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "newest=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - id: plan
+        run: node test/ci/plan.mjs
+
+  passed-over:
+    needs: plan
+    if: needs.plan.outputs.newest == 'no'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" || true
+          sleep 120
+          echo "the run was passed over but could not be cancelled"
+          exit 1
+
+  frontend:
+    needs: plan
+    if: needs.plan.outputs.newest == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci --ignore-scripts
+
+      - run: BUILD="${GITHUB_SHA::7}" npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: frontend/dist
+          retention-days: 1
+
+  images:
+    needs: [plan, frontend]
+    if: needs.plan.outputs.stack != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            target
+            ~/.cargo-ci
+          key: rust-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            rust-${{ hashFiles('Cargo.lock') }}-
+            rust-
+
+      - name: compile
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.cargo-ci target
+          for pkg in api voice; do
+            docker run --rm -v "$PWD:/src" -v "$HOME/.cargo-ci:/usr/local/cargo/registry" -w /src \
+              -e CARGO_INCREMENTAL=1 -e CARGO_TERM_COLOR=never \
+              rust:1-bookworm cargo build --release --locked -p "$pkg"
+          done
+          out="$RUNNER_TEMP/bin/src/target/release"
+          mkdir -p "$out"
+          cp target/release/api target/release/voice "$out/"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: ${{ runner.temp }}/pages/app/dist
+
+      - name: images
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_SHA::7}"
+          for name in api voice; do
+            docker build -q -t "nodentity-$name:latest" -f "$name/Dockerfile" --build-context "build=$RUNNER_TEMP/bin" --build-arg "BUILD=$tag" .
+          done
+          docker build -q -t nodentity-pages:latest --build-context "build=$RUNNER_TEMP/pages" --build-arg "BUILD=$tag" frontend
+          docker save nodentity-api:latest nodentity-voice:latest nodentity-pages:latest | zstd -T0 -3 -o "$RUNNER_TEMP/images.tar.zst"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: images
+          path: ${{ runner.temp }}/images.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  pages:
+    needs: [plan, frontend]
+    if: needs.plan.outputs.pages != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.pages) }}
+    name: ${{ matrix.shard.name }}
+    runs-on: ${{ matrix.shard.pool == 'mac' && 'macos-15-intel' || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            test/package-lock.json
+
+      - id: install-frontend
+        run: npm ci --ignore-scripts
+        working-directory: frontend
+
+      - id: install
+        run: npm ci
+        working-directory: test
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
+
+      - id: browsers
+        run: bash test/ci/browsers.sh
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: frontend/dist
+
+      - name: serve
+        id: serve
+        working-directory: frontend
+        run: |
+          BACKEND=http://127.0.0.1:5199 nohup npx vite preview --port 5173 --strictPort > "$RUNNER_TEMP/preview.log" 2>&1 < /dev/null &
+          nohup npx vite --port 5174 --strictPort > "$RUNNER_TEMP/dev.log" 2>&1 < /dev/null &
+          for port in 5173 5174; do
+            curl -sS --fail -o /dev/null --retry 60 --retry-delay 1 --retry-all-errors "http://localhost:$port/"
+          done
+
+      - name: run
+        id: run
+        env:
+          IDS: ${{ matrix.shard.ids }}
+        run: node test/ci/run.mjs
+
+      - if: ${{ always() && steps.run.outcome == 'skipped' }}
+        env:
+          SHARD: ${{ matrix.shard.name }}
+          STEPS: ${{ toJSON(steps) }}
+        run: node test/ci/why.mjs
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results ${{ matrix.shard.name }}
+          path: browser-results
+          retention-days: 7
+
+  stack:
+    needs: [plan, images]
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.stack) }}
+    name: ${{ matrix.shard.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      POSTGRES_PASSWORD: only-in-this-job
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: nodentity
+          POSTGRES_PASSWORD: only-in-this-job
+          POSTGRES_DB: nodentity
+        options: >-
+          --health-cmd "pg_isready -U nodentity -d nodentity"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+          --label com.docker.compose.project=nodentity
+          --label com.docker.compose.service=database
+          --label com.docker.compose.container-number=1
+          --label com.docker.compose.oneoff=False
+          --label com.docker.compose.config-hash=ci
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+          --label com.docker.compose.project=nodentity
+          --label com.docker.compose.service=redis
+          --label com.docker.compose.container-number=1
+          --label com.docker.compose.oneoff=False
+          --label com.docker.compose.config-hash=ci
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: test/package-lock.json
+
+      - id: install
+        run: npm ci
+        working-directory: test
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
+
+      - id: browsers
+        run: bash test/ci/browsers.sh
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: ${{ runner.temp }}
+
+      - id: images
+        run: zstd -dc "$RUNNER_TEMP/images.tar.zst" | docker load
+
+      - name: start the stack
+        id: stack
+        env:
+          SHARD: ${{ matrix.shard.name }}
+          POOL: ${{ matrix.shard.pool }}
+          POSTGRES_ID: ${{ job.services.postgres.id }}
+          REDIS_ID: ${{ job.services.redis.id }}
+        run: BUILD="${GITHUB_SHA::7}" bash test/ci/stack.sh
+
+      - name: run
+        id: run
+        env:
+          IDS: ${{ matrix.shard.ids }}
+          VOICE_URL: ws://127.0.0.1:7881/ws
+        run: node test/ci/run.mjs
+
+      - if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 200 || true
+          docker logs --tail 100 voice-open || true
+
+      - if: ${{ always() && steps.run.outcome == 'skipped' }}
+        env:
+          SHARD: ${{ matrix.shard.name }}
+          STEPS: ${{ toJSON(steps) }}
+        run: node test/ci/why.mjs
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results ${{ matrix.shard.name }}
+          path: browser-results
+          retention-days: 7
+
+  report:
+    needs: [plan, frontend, images, pages, stack]
+    if: ${{ !cancelled() && needs.plan.outputs.newest == 'yes' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results *
+          path: browser-results
+          merge-multiple: true
+
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node test/ci/report.mjs

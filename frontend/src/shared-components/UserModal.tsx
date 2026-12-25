@@ -1,25 +1,38 @@
 import { RiCloseLine } from '@remixicon/react';
-import { useAtomValue } from 'jotai';
-import { Fragment, type KeyboardEvent, lazy, type RefObject, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useAtom, useAtomValue } from 'jotai';
+import { Fragment, type KeyboardEvent, Suspense, useLayoutEffect, useRef, useState } from 'react';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { groupsLoadedAtom, myGroupsAtom } from '@/infra/atoms/groups-atoms';
 import { myPresenceAtom } from '@/infra/atoms/presence-atoms';
 import { myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
-import { DEFAULT_TAB, type UserTab, closeUserModal, pickTab, tabsFor, userModalOpenAtom, userTabAtom } from '@/infra/atoms/user-modal-atoms';
-import { useKeyboard } from '@/infra/keyboard';
+import {
+  DEFAULT_TAB,
+  type UserTab,
+  closeUserModal,
+  openTabList,
+  pickTab,
+  tabsFor,
+  userModalOpenAtom,
+  userModalOverAtom,
+  userPlaceAtom,
+  userTabAtom
+} from '@/infra/atoms/user-modal-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { Badge } from '@/shared-components/Badge';
 import { Face } from '@/shared-components/Face';
-import { SHEET_CLOSE, useSheetBack } from '@/shared-components/MobileSheet';
+import { lazyPart } from '@/shared-components/lazy-part';
+import { useSheetBack } from '@/shared-components/MobileSheet';
+import { PHONE_PANE, PhoneHead, PhoneRail, type PhoneTab, PhoneTabList } from '@/shared-components/PhoneTabs';
 import { HERE } from '@/infra/here';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { TAB_ICONS } from '@/shared-components/user-modal/tab-icons';
+import { useFocusBack } from '@/shared-components/useFocusBack';
 import { cn } from '@/utils/cn';
 import { TAB_OFF, TAB_ON } from '@/utils/tabs';
 import { useTabTitle } from '@/infra/use-tab-title';
 
-const TabBody = lazy(() => import('@/shared-components/user-modal/TabBody').then((m) => ({ default: m.TabBody })));
+const TabBody = lazyPart(() => import('@/shared-components/user-modal/TabBody').then((m) => ({ default: m.TabBody })));
 
 const TABS: Record<UserTab, { label: string; group: string }> = {
   profile: { label: 'profile', group: 'you' },
@@ -33,12 +46,14 @@ const TABS: Record<UserTab, { label: string; group: string }> = {
   advanced: { label: 'advanced', group: HERE }
 };
 
+const PHONE_TABS: readonly PhoneTab<UserTab>[] = tabsFor(true).map((id) => ({ id, ...TABS[id], icon: TAB_ICONS[id] }));
+
 const GATE_FILL = 'flex-1 max-w-[760px] has-[#account-gate]:flex has-[#account-gate]:max-w-none has-[#account-gate]:flex-col';
 
-const GROUP_LABEL = 'hidden px-3 pb-1 pt-3 text-xs font-semibold text-textTertiary first:pt-0 sm:block';
+const GROUP_LABEL = 'px-3 pb-1 pt-3 text-xs font-semibold text-textTertiary first:pt-0';
 const SIDE_TAB = cn(
-  'flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm font-semibold leading-tight transition-colors duration-150 max-sm:min-h-11',
-  'rounded-control border-b-2 sm:w-full sm:border-b-0 sm:border-l-2 bubble:border-transparent',
+  'flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm font-semibold leading-tight transition-colors duration-150',
+  'w-full rounded-control border-l-2 bubble:border-transparent',
   'focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue'
 );
 
@@ -68,28 +83,45 @@ function UserDialog() {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBackdrop = useRef(false);
   const kept = useAtomValue(userTabAtom);
+  useFocusBack(useAtomValue(userModalOverAtom));
   const phone = useIsMobile();
   const tabs = tabsFor(phone);
   const tab = tabs.includes(kept) ? kept : DEFAULT_TAB;
+  const [place, setPlace] = useAtom(userPlaceAtom);
+  const listed = phone && place === 'list';
+  const wasListed = useRef(listed);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog || dialog.open) return;
     dialog.showModal();
-    dialog.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+    (dialog.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? dialog.querySelector<HTMLElement>('#user-modal-title'))?.focus({ preventScroll: true });
     return () => {
       if (dialog.open) dialog.close();
     };
   }, []);
 
+  useLayoutEffect(() => {
+    if (!phone) setPlace('direct');
+  }, [phone, setPlace]);
+
+  useLayoutEffect(() => {
+    if (wasListed.current === listed) return;
+    wasListed.current = listed;
+    dialogRef.current
+      ?.querySelector<HTMLElement>(listed ? `#tab-${tab}` : phone ? '#user-modal-title' : '[role="tab"][aria-selected="true"]')
+      ?.focus({ preventScroll: true });
+  }, [listed, phone, tab]);
+
   const close = () => dialogRef.current?.close();
   useSheetBack(close);
+  useSheetBack(openTabList, place === 'tab');
 
   return (
     <dialog
       ref={dialogRef}
       id="user-modal"
-      aria-labelledby={`panel-${tab}-title`}
+      aria-labelledby={phone ? 'user-modal-title' : `panel-${tab}-title`}
       onPointerDown={(e) => {
         pressedBackdrop.current = e.target === e.currentTarget;
       }}
@@ -102,81 +134,32 @@ function UserDialog() {
       }}
       className={cn(
         'overflow-hidden bg-backgroundSecondary p-0 text-base text-textPrimary',
-        'open:flex flex-col sm:flex-row',
+        'open:flex flex-col md:flex-row',
         'm-0 h-dvh max-h-none w-full max-w-none border-0 max-md:mt-[var(--vvt,0px)] max-md:h-[var(--vvh,100dvh)]',
         'md:m-auto md:h-[min(680px,calc(100dvh-3rem))] md:w-[min(960px,calc(100vw-3rem))] md:rounded-panel md:border md:border-primaryStroke',
         'backdrop:bg-black/60 md:backdrop:backdrop-blur-sm'
       )}
     >
-      <Rail tab={tab} tabs={tabs} phone={phone} />
-      <Pane tab={tab} onClose={close} />
+      {phone && (
+        <PhoneHead
+          id="user-modal"
+          mark={<img src="/icon-512.png" alt="" width={24} height={24} className="size-6 [image-rendering:pixelated]" />}
+          title="settings"
+          open={listed ? null : TABS[tab].label}
+          onBack={openTabList}
+          onClose={close}
+        />
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1 md:contents">
+        {!phone ? (
+          <Rail tab={tab} tabs={tabs} />
+        ) : listed ? null : (
+          <PhoneRail id="user-tabs" prefix="tab-" panel="panel-" tabs={PHONE_TABS} tab={tab} onPick={pickTab} />
+        )}
+        {listed ? <PhoneTabList prefix="tab-" tabs={PHONE_TABS} onPick={pickTab} /> : <Pane tab={tab} phone={phone} onClose={close} />}
+      </div>
     </dialog>
   );
-}
-
-const HAND_MS = 400;
-
-function useStripPlace(ref: RefObject<HTMLDivElement | null>, tab: UserTab, on: boolean) {
-  const kept = useRef(0);
-  const { height, keyboard } = useKeyboard();
-
-  useEffect(() => {
-    const strip = ref.current;
-    if (!on || !strip) return;
-    const open = strip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-    if (!open) return;
-    const at = document.activeElement;
-    if (at instanceof HTMLElement && at !== open && strip.contains(at)) open.focus({ preventScroll: true });
-    const pad = parseFloat(getComputedStyle(strip).paddingLeft) || 0;
-    const s = strip.getBoundingClientRect();
-    const t = open.getBoundingClientRect();
-    if (t.left < s.left + pad) strip.scrollLeft -= s.left + pad - t.left;
-    else if (t.right > s.right - pad) strip.scrollLeft += t.right - (s.right - pad);
-    kept.current = strip.scrollLeft;
-  }, [ref, tab, on]);
-
-  useEffect(() => {
-    const strip = ref.current;
-    if (!on || !strip) return;
-    let touching = false;
-    let at = 0;
-    const down = () => {
-      touching = true;
-    };
-    const up = () => {
-      touching = false;
-      at = performance.now();
-    };
-    const wheel = () => {
-      at = performance.now();
-    };
-    const scrolled = () => {
-      const now = performance.now();
-      if (touching || now - at < HAND_MS) {
-        if (!touching) at = now;
-        kept.current = strip.scrollLeft;
-      } else if (strip.scrollLeft !== kept.current) {
-        strip.scrollLeft = kept.current;
-      }
-    };
-    strip.addEventListener('touchstart', down, { passive: true });
-    strip.addEventListener('touchend', up, { passive: true });
-    strip.addEventListener('touchcancel', up, { passive: true });
-    strip.addEventListener('wheel', wheel, { passive: true });
-    strip.addEventListener('scroll', scrolled, { passive: true });
-    return () => {
-      strip.removeEventListener('touchstart', down);
-      strip.removeEventListener('touchend', up);
-      strip.removeEventListener('touchcancel', up);
-      strip.removeEventListener('wheel', wheel);
-      strip.removeEventListener('scroll', scrolled);
-    };
-  }, [ref, on]);
-
-  useLayoutEffect(() => {
-    const strip = ref.current;
-    if (on && strip && strip.scrollLeft !== kept.current) strip.scrollLeft = kept.current;
-  }, [ref, on, height, keyboard]);
 }
 
 const POP = 'motion-safe:animate-[about-new_200ms_ease-out]';
@@ -209,16 +192,14 @@ function YouStatus({ me }: { me: string | null | undefined }) {
   );
 }
 
-function Rail({ tab, tabs, phone }: { tab: UserTab; tabs: readonly UserTab[]; phone: boolean }) {
-  const strip = useRef<HTMLDivElement | null>(null);
-  useStripPlace(strip, tab, phone);
+function Rail({ tab, tabs }: { tab: UserTab; tabs: readonly UserTab[] }) {
   const me = useAtomValue(meAtom);
   const name = useAtomValue(myNameAtom);
   const avatar = useAtomValue(myAvatarVersionAtom);
   const presence = useAtomValue(myPresenceAtom);
   return (
-    <div className="flex shrink-0 flex-col border-b border-primaryStroke bg-background sm:w-56 sm:border-b-0 sm:border-r bubble:border-transparent sm:bubble:m-2 sm:bubble:mr-0 sm:bubble:rounded-panel">
-      <div className="hidden items-center gap-3 border-b border-primaryStroke px-3 py-3 bubble:border-transparent sm:flex">
+    <div className="flex w-56 shrink-0 flex-col border-r border-primaryStroke bg-background bubble:m-2 bubble:mr-0 bubble:rounded-panel bubble:border-transparent">
+      <div className="flex items-center gap-3 border-b border-primaryStroke px-3 py-3 bubble:border-transparent">
         <span className="relative block shrink-0">
           <Face name={name} version={avatar} className="h-9 w-9 text-base" />
           {name && <PresenceSquare id="modal-presence" status={presence} labelled className="border-background" />}
@@ -229,15 +210,7 @@ function Rail({ tab, tabs, phone }: { tab: UserTab; tabs: readonly UserTab[]; ph
         </span>
       </div>
 
-      <div
-        ref={strip}
-        id="user-tabs"
-        role="tablist"
-        aria-orientation="vertical"
-        aria-label="sections"
-        onKeyDown={(e) => roveTabs(e, tabs)}
-        className="flex flex-row gap-1 overflow-x-auto p-2 max-sm:mr-[68px] max-sm:pl-5 sm:flex-col sm:gap-0 sm:overflow-visible"
-      >
+      <div id="user-tabs" role="tablist" aria-orientation="vertical" aria-label="sections" onKeyDown={(e) => roveTabs(e, tabs)} className="flex flex-col p-2">
         {tabs.map((t, i) => {
           const { label, group } = TABS[t];
           const Icon = TAB_ICONS[t];
@@ -269,43 +242,42 @@ function Rail({ tab, tabs, phone }: { tab: UserTab; tabs: readonly UserTab[]; ph
         })}
       </div>
 
-      <p className="mt-auto hidden px-3 py-2 text-[10px] text-textTertiary sm:block">
+      <p className="mt-auto px-3 py-2 text-[10px] text-textTertiary">
         <span className="select-all tabular-nums">build {__BUILD__.slice(0, 7)}</span>
       </p>
     </div>
   );
 }
 
-function Pane({ tab, onClose }: { tab: UserTab; onClose: () => void }) {
+function Pane({ tab, phone, onClose }: { tab: UserTab; phone: boolean; onClose: () => void }) {
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col sm:relative">
-      <div className="absolute right-3 top-3 z-10 max-sm:right-5 max-sm:top-2">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {!phone && (
         <button
           id="user-modal-close"
           type="button"
           aria-label="close"
           aria-keyshortcuts="Escape"
           onClick={onClose}
-          className={cn(
-            'flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
-            SHEET_CLOSE
-          )}
+          className="absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue"
         >
           <RiCloseLine aria-hidden size={20} />
         </button>
-      </div>
+      )}
 
       <div
         key={tab}
         id={`panel-${tab}`}
         role="tabpanel"
         aria-labelledby={`tab-${tab}`}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5 py-4 [scrollbar-gutter:stable] sm:px-8 sm:py-5"
+        className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain', phone ? PHONE_PANE : 'px-8 py-5 [scrollbar-gutter:stable]')}
       >
         <div className={GATE_FILL}>
-          <h2 id={`panel-${tab}-title`} className="mb-4 border-l-4 border-primaryBlue pl-3 pr-12 text-lg font-semibold leading-tight">
-            {TABS[tab].label}
-          </h2>
+          {!phone && (
+            <h2 id={`panel-${tab}-title`} className="mb-4 border-l-4 border-primaryBlue pl-3 pr-12 text-lg font-semibold leading-tight">
+              {TABS[tab].label}
+            </h2>
+          )}
           <Suspense fallback={null}>
             <TabBody tab={tab} />
           </Suspense>

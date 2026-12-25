@@ -372,6 +372,16 @@ pub(crate) async fn publish_notify_gone<C: AsyncCommands>(r: &mut C, to: &serde_
     publish(r, &[("type", "notify_removed".into()), ("name", String::new()), ("to", to.to_string())]).await;
 }
 
+pub(crate) async fn publish_follows_changed<C: AsyncCommands>(r: &mut C, name: &str, by: Option<u64>) {
+    let mut fields = vec![("type", "follows_changed".to_owned()), ("name", name.to_owned())];
+    fields.extend(by.map(|page| ("by", page.to_string())));
+    publish(r, &fields).await;
+}
+
+pub(crate) async fn publish_asks_changed<C: AsyncCommands>(r: &mut C, asked: &str) {
+    publish(r, &[("type", "asks_changed".into()), ("name", asked.into())]).await;
+}
+
 pub(crate) async fn publish_chat_read<C: AsyncCommands>(r: &mut C, reader: &str, channel: &str) {
     publish(r, &[("type", "chat_read".into()), ("name", reader.into()), ("channel", channel.into())]).await;
 }
@@ -381,6 +391,13 @@ pub(crate) async fn publish_group_tell<C: AsyncCommands>(r: &mut C, group: &str,
         return;
     }
     publish(r, &[("type", "group_tell".into()), ("name", group.into()), ("what", what.into()), ("data", data.to_string()), ("to", serde_json::json!(to).to_string())]).await;
+}
+
+pub(crate) async fn publish_group_and_tell<C: AsyncCommands>(r: &mut C, group: &str, what: &str, data: &serde_json::Value, to: &[String]) {
+    if to.is_empty() {
+        return publish_group(r, group, what, data).await;
+    }
+    publish(r, &[("type", "group".into()), ("name", group.into()), ("what", what.into()), ("data", data.to_string()), ("to", serde_json::json!(to).to_string())]).await;
 }
 
 pub(crate) async fn publish_group<C: AsyncCommands>(r: &mut C, group: &str, what: &str, data: &serde_json::Value) {
@@ -410,7 +427,7 @@ async fn put_presence(
     .await?;
     let mut r = s.redis.clone();
     publish_status(&mut r, &name, status).await;
-    let presence = presence(&s, &name).await?;
+    let presence = crate::db_pool::follow_up(|| presence(&s, &name)).await?;
     log::info!("{name}: status {}", status.as_str());
     Ok(Json(json!({ "status": status, "presence": presence })))
 }

@@ -37,10 +37,10 @@ const MODES: readonly { value: AutomodMode; label: string }[] = [
 
 const ROW = 'grid grid-cols-1 gap-1.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center';
 const KEY = 'text-sm font-semibold text-textSecondary';
-const SWITCH_TAP = 'max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-2.5';
+const SWITCH_TAP = 'max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-2.5 slim:after:-inset-y-[13px]';
 const CHIP = 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-control border border-primaryStroke bg-backgroundSecondary pl-2.5 text-[13px] font-medium';
 const CHIP_X =
-  'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-r-control border-l border-primaryStroke text-textTertiary transition-colors enabled:hover:text-decrease focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue disabled:cursor-not-allowed';
+  'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-r-control border-l border-primaryStroke text-textTertiary transition-colors slim:relative slim:after:absolute slim:after:-inset-x-[3px] slim:after:-inset-y-[7px] enabled:hover:text-decrease focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue disabled:cursor-not-allowed';
 
 export function warnsWords(n: number): string {
   return n === 0 ? 'off' : String(n);
@@ -179,7 +179,7 @@ export function AutomodSection({ server }: { server: string }) {
       setError(messageOf(err));
     } finally {
       setBusy(false);
-      setRemoving(null);
+      setRemoving((now) => (now?.normalized === item.normalized ? null : now));
     }
   }
 
@@ -308,7 +308,7 @@ export function AutomodSection({ server }: { server: string }) {
                 size="sm"
                 variant="outline"
                 disabled={!on || !term || adding}
-                className="h-7 w-20 shrink-0 gap-1.5 py-0 max-md:h-11"
+                className="h-7 w-20 shrink-0 gap-1.5 py-0 max-md:h-11 slim:h-10"
               >
                 <RiAddLine aria-hidden size={16} className="shrink-0" />
                 add

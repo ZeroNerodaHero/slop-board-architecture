@@ -2,6 +2,7 @@ import { RiArrowLeftLine, RiPencilLine } from '@remixicon/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { BioReader, useCut } from '@/app/profile/PhoneBio';
 import { BELL, MyPicture, PhonePicture } from '@/app/profile/ProfileHeader';
 import type { PhoneBack } from '@/infra/back-trail';
 import { Button } from '@/shared-components/Button';
@@ -10,7 +11,9 @@ import { useProfileCard } from '@/shared-components/ProfilePopup';
 import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 
-const WORDS = 'relative ml-0.5 mr-1.5 flex h-9 min-w-0 flex-1 flex-col justify-center';
+export const WORDS = 'relative ml-0.5 mr-1.5 flex h-9 min-w-0 flex-1 flex-col justify-center';
+export const NAME = 'truncate text-[0.9375rem] font-semibold leading-[1.125rem]';
+export const BIO = 'truncate text-left text-[0.8125rem] leading-[1.125rem] text-textSecondary';
 const SLOT = 'rounded-control empty:bg-backgroundTertiary';
 
 function Bar({ back, children }: { back: PhoneBack; children?: ReactNode }) {
@@ -52,12 +55,17 @@ function PersonLoading({ name }: { name: string }) {
   );
 }
 
-function Person({ name, mine, avatar, loading }: { name: string; mine: boolean; avatar: number | null; loading: boolean }) {
+function Person({ name, mine, avatar, state }: { name: string; mine: boolean; avatar: number | null; state: PhoneProfileBarProps['state'] }) {
+  const loading = state === 'loading';
   const { card, presence, failed, gone, retry } = useProfileCard(name);
+  const bio = card?.bio;
+  const [line, setLine] = useState<HTMLElement | null>(null);
+  const cut = useCut(line, bio);
   useEffect(() => {
-    if (loading && failed) retry();
-  }, [loading]);
-  if (!card && !failed && !gone) return <PersonLoading name={name} />;
+    if (state !== 'failed' && failed) retry();
+  }, [state]);
+  const real = mine || Boolean(card) || state === 'page';
+  if ((!card && !failed && !gone) || (!real && loading)) return <PersonLoading name={name} />;
   const version = card ? card.avatar : avatar;
   return (
     <>
@@ -65,27 +73,28 @@ function Person({ name, mine, avatar, loading }: { name: string; mine: boolean; 
         <MyPicture name={name} avatar={version} phone />
       ) : (
         <span className="flex size-11 shrink-0 items-center justify-center">
-          <PhonePicture name={name} version={version} presence={presence} labelled />
+          {real && <PhonePicture name={name} version={version} presence={presence} labelled />}
         </span>
       )}
       <div className={WORDS}>
-        <h1 id="profile-title" className="truncate text-[15px] font-semibold leading-[18px]">
+        <h1 id="profile-title" className={NAME}>
           {name}
         </h1>
-        {card?.bio && (
-          <p id="profile-line" className="truncate text-[13px] leading-[18px] text-textSecondary">
-            {card.bio}
+        {bio && (
+          <p ref={setLine} id="profile-line" dir="auto" className={BIO}>
+            {bio}
           </p>
         )}
+        {bio && cut && <BioReader name={name} bio={bio} />}
       </div>
     </>
   );
 }
 
-function EditButton({ pending, wasEditing, onEdit }: { pending: boolean; wasEditing: boolean; onEdit: () => void }) {
+function EditButton({ pending, ready, wasEditing, onEdit }: { pending: boolean; ready: boolean; wasEditing: boolean; onEdit: () => void }) {
   const ref = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (wasEditing) ref.current?.focus();
+    if (wasEditing) ref.current?.focus({ preventScroll: true });
   }, [wasEditing]);
   return (
     <Tooltip content={pending ? 'draft not published' : 'edit about'}>
@@ -94,6 +103,7 @@ function EditButton({ pending, wasEditing, onEdit }: { pending: boolean; wasEdit
         ref={ref}
         size="sm"
         variant="primary"
+        disabled={!ready}
         className="relative size-11 shrink-0 p-0"
         aria-label={pending ? 'edit about, draft waiting' : 'edit about'}
         onClick={onEdit}
@@ -103,7 +113,7 @@ function EditButton({ pending, wasEditing, onEdit }: { pending: boolean; wasEdit
           <span
             id="about-edit-draft"
             aria-hidden
-            className="absolute -right-[5px] -top-[5px] size-3 rounded-control border-2 border-backgroundSecondary bg-caution bubble:-right-px bubble:-top-px"
+            className="absolute -right-[calc(0.125rem+1px)] -top-[4px] size-3 rounded-control border-2 border-backgroundSecondary bg-caution bubble:-right-px bubble:-top-px"
           />
         )}
       </Button>
@@ -132,7 +142,7 @@ export function PhoneProfileBar({ name, back, state, known, mine, avatar, pendin
     return (
       <Bar back={back}>
         <div className="flex min-w-0 flex-1 justify-center px-1.5">
-          <div ref={startRef} className={`h-[46px] w-full max-w-[202px] ${SLOT}`} />
+          <div ref={startRef} className={`h-[calc(2.75rem+2px)] w-full max-w-[202px] ${SLOT}`} />
         </div>
         <div ref={endRef} className={`relative mr-1.5 h-11 w-[101px] shrink-0 max-[359px]:w-[89px] ${SLOT}`} />
       </Bar>
@@ -142,18 +152,18 @@ export function PhoneProfileBar({ name, back, state, known, mine, avatar, pendin
     <Bar back={back}>
       {state === 'gone' ? (
         <div className={WORDS}>
-          <h1 id="profile-title" className="truncate text-[15px] font-semibold leading-[18px]">
+          <h1 id="profile-title" className={NAME}>
             {name}
           </h1>
         </div>
       ) : known ? (
-        <Person key={String(mine)} name={name} mine={mine} avatar={avatar} loading={state === 'loading'} />
+        <Person key={String(mine)} name={name} mine={mine} avatar={avatar} state={state} />
       ) : (
         <PersonLoading name={name} />
       )}
       {known && <NotificationsBell className={BELL} />}
       {known && mine && state === 'loading' && <Bone className="size-11 shrink-0" />}
-      {known && mine && state === 'page' && <EditButton pending={pending} wasEditing={edited} onEdit={onEdit} />}
+      {known && mine && (state === 'page' || state === 'failed') && <EditButton pending={pending} ready={state === 'page'} wasEditing={edited} onEdit={onEdit} />}
     </Bar>
   );
 }

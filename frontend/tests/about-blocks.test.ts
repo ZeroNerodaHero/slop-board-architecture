@@ -15,7 +15,7 @@ import {
   shownBlocks,
   isVideo,
   pickCols,
-  boldHeads,
+  boldHeadsHtml,
   htmlToMarkdown,
   BLOCK_KINDS,
   GRID_PRESETS,
@@ -36,6 +36,7 @@ import {
   occupancy,
   occupant,
   freeRun,
+  addSpot,
   freeSpot,
   gapFor,
   gridded,
@@ -300,8 +301,8 @@ test('rescaling keeps sizes, never drops below a cell, and pushes clashes down',
   assert.ok(tiny.every((b) => b.w >= 1 && b.h >= 1));
   assert.deepEqual(tiny.map(rect), [
     [1, 1, 1, 1],
-    [1, 2, 1, 1],
-    [2, 1, 1, 1]
+    [2, 1, 1, 1],
+    [3, 1, 1, 1]
   ]);
   for (let i = 0; i < tiny.length; i++) for (let j = i + 1; j < tiny.length; j++) assert.equal(overlaps(tiny[i]!, tiny[j]!), false);
   const wide = rescaled([at('a', 1, 1, 32, 64)], GRID_PRESETS.large, GRID_PRESETS.small);
@@ -312,6 +313,50 @@ test('rescaling keeps sizes, never drops below a cell, and pushes clashes down',
     ['late', 'early']
   );
   assert.deepEqual(rescaled(ten, L, L), ten);
+});
+
+const strip = (...widths: number[]) => {
+  let col = 1;
+  return widths.map((w, i) => {
+    col += w;
+    return at(`s${i}`, col - w, 1, w, 3);
+  });
+};
+
+test('boxes side by side stay side by side on the small grid when they still fit there', () => {
+  for (const [from, to] of [
+    [[5, 4, 7], [3, 2, 3]],
+    [[9, 7], [5, 3]],
+    [[7, 9], [4, 4]],
+    [[5, 6, 5], [3, 3, 2]],
+    [[5, 3, 3, 5], [2, 2, 2, 2]],
+    [[13, 3], [6, 2]],
+    [[1, 1, 1, 13], [1, 1, 1, 5]]
+  ] as const) {
+    const out = rescaled(strip(...from), GRID_PRESETS.normal, GRID_PRESETS.small);
+    assert.deepEqual([out.map((b) => b.w), out.map((b) => b.row)], [to, to.map(() => 1)], `${from}: a box is pushed under its neighbour, whose words are then cut in the editor`);
+    out.slice(1).forEach((b, i) => assert.equal(overlaps(out[i]!, b), false));
+  }
+});
+
+test('a row that fits as it is keeps every width, and moves aside before it gets narrower', () => {
+  const small = (...blocks: ReturnType<typeof at>[]) => rescaled(blocks, GRID_PRESETS.normal, GRID_PRESETS.small).map(rect);
+  assert.deepEqual(small(at('a', 2, 1, 5, 2)), [[2, 1, 3, 1]]);
+  assert.deepEqual(small(at('a', 1, 1, 4, 2), at('b', 5, 1, 4, 2), at('c', 9, 1, 8, 2)), [
+    [1, 1, 2, 1],
+    [3, 1, 2, 1],
+    [5, 1, 4, 1]
+  ]);
+  assert.deepEqual(small(at('a', 2, 1, 3, 2), at('b', 5, 1, 5, 2)), [
+    [2, 1, 2, 1],
+    [4, 1, 3, 1]
+  ]);
+});
+
+test('a row with more boxes than the small grid has columns still loses none', () => {
+  const out = rescaled(strip(...Array.from({ length: 16 }, () => 1)), GRID_PRESETS.normal, GRID_PRESETS.small);
+  assert.equal(out.length, 16);
+  assert.ok(out.every((b, i) => onGrid(b, GRID_PRESETS.small) && out.slice(i + 1).every((c) => !overlaps(b, c))));
 });
 
 test('rescaling a crowded page still leaves every block on the grid without overlaps', () => {
@@ -380,6 +425,16 @@ test('resizing stops at a neighbour, and spare rows follow the last row', () => 
     readingOrder([at('x', 5, 2, 1, 1), at('y', 1, 3, 1, 1), at('z', 1, 2, 1, 1)]).map((b) => b.id),
     ['z', 'x', 'y']
   );
+});
+
+test('a block is added under the page, and in the widest free place once nothing fits under it', () => {
+  const stack = (w: number, rows: number) => Array.from({ length: Math.ceil(rows / 32) }, (_, i) => at(`s${i}`, 1, 1 + i * 32, w, Math.min(32, rows - i * 32)));
+  assert.deepEqual(addSpot([], 3, 16), { col: 1, row: 1, w: 16, h: 3 });
+  assert.deepEqual(addSpot(stack(6, 157), 3, 16), { col: 1, row: 158, w: 16, h: 3 });
+  assert.deepEqual(addSpot(stack(6, 158), 3, 16), { col: 7, row: 1, w: 10, h: 3 });
+  assert.deepEqual(addSpot([...stack(6, 160), at('top', 7, 1, 8, 32)], 3, 16), { col: 7, row: 33, w: 10, h: 3 });
+  assert.deepEqual(addSpot(stack(16, 158), 3, 16), { col: 1, row: 159, w: 16, h: 2 });
+  assert.equal(fits(stack(16, 160), addSpot(stack(16, 160), 3, 16), 16), false);
 });
 
 test('the occupancy map answers like covering and fits', () => {
@@ -551,13 +606,11 @@ test('text rich text never passes raw html through', () => {
   assert.doesNotMatch(aboutSrc('HtmlView.tsx') + aboutSrc('BlockView.tsx'), /dangerouslySetInnerHTML/);
 });
 
-test('legacy text titles become a bold first line', () => {
-  assert.equal(boldHeads('### hi\na few words about you.'), '**hi**\n\na few words about you.');
-  assert.equal(boldHeads('## big\n\nbody\n### next'), '**big**\n\nbody\n\n**next**');
-  assert.equal(boldHeads('### **already**'), '**already**');
-  assert.equal(boldHeads('plain **text**'), 'plain **text**');
-  assert.equal(markdownToHtml(boldHeads('### hi\na few words about you.')), '<p><strong>hi</strong></p><p>a few words about you.</p>');
-  assert.equal(htmlToMarkdown(markdownToHtml(boldHeads('### hi\nbody'))), '**hi**\n\nbody');
+test('a heading without marks is drawn as a bold line', () => {
+  assert.equal(boldHeadsHtml('### hi\na few words about you.'), '<p><strong>hi</strong></p><p>a few words about you.</p>');
+  assert.equal(boldHeadsHtml('## big\n\nbody\n### next'), '<p><strong>big</strong></p><p>body</p><p><strong>next</strong></p>');
+  assert.equal(boldHeadsHtml('plain **text**'), markdownToHtml('plain **text**'));
+  assert.equal(htmlToMarkdown(boldHeadsHtml('### hi\nbody')), '**hi**\n\nbody');
 });
 
 test('new text blocks start empty for the placeholder', () => {
@@ -603,8 +656,9 @@ test('the image picker takes videos and skips crop for them', () => {
   const editor = aboutSrc('AboutEditor.tsx');
   assert.match(editor, /id="about-picture-file" type="file" accept="image\/\*,video\/mp4,video\/webm"/);
   assert.match(editor, /if \(isVideoFile\(file\)\) await placeVideo\(id, file\);\s*else await cropAndPlace\(id, file\);/);
-  assert.match(editor, /patch\(id, \{ file: saved, video: true \}\)/);
-  assert.match(editor, /patch\(id, \{ file: saved, video: false \}\)/);
+  assert.match(editor, /placeVideo = \(id: string, file: File\) => carryFile\('video', id, file\)/);
+  assert.match(editor, /placePicture = \(id: string, file: File\) => carryFile\('image', id, file\)/);
+  assert.match(editor, /const video = kind === 'video';[\s\S]*?return saved && \{ file: saved\.id, video \};/);
   assert.match(editor, /if \(b\.file === 0 \|\| isVideo\(b\)\) \{\s*pickPicture\(id\);/);
   const tools = aboutSrc('BlockTools.tsx');
   assert.match(tools, /isVideo\(b\) \? 'change' : 'crop or change'/);
@@ -637,7 +691,7 @@ test('a text block with a link is one anchor through the leave check and never s
   assert.doesNotMatch(text, /MoreLink|shortLink/);
   assert.doesNotMatch(text, /title=|shadow|ring-/);
   const html = fs.readFileSync(path.join(import.meta.dirname, '../src/shared-components/about/HtmlView.tsx'), 'utf8');
-  assert.match(html, /if \(plain\)\s*return \(\s*<span data-link/);
+  assert.match(html, /if \(look\.plain\)\s*return \(\s*<span data-link/);
   const ext = fs.readFileSync(path.join(import.meta.dirname, '../src/shared-components/ExternalLink.tsx'), 'utf8');
   assert.match(ext, /store\.get\(linkWarningAtom\)/);
 });
@@ -665,7 +719,7 @@ test('phones stack the blocks in one column in reading order', () => {
   );
   assert.doesNotMatch(grid, /grid-cols-2|shownOn|phoneColumns/);
   const view = aboutSrc('PageView.tsx');
-  assert.match(view, /const stack = width > 0 && width < PHONE_AT;/);
+  assert.match(view, /const room = width \|\| Math\.min\(window\.innerWidth, 1000\);\n  const stack = room < PHONE_AT;/);
   assert.match(view, /readingOrder\(shown\)/);
   assert.doesNotMatch(view, /zoom: fit|\.phone/);
   for (const f of ['AboutSettings.tsx', 'AboutEditor.tsx', 'EditorCell.tsx', 'BlockView.tsx', 'AboutDoc.tsx'])
@@ -718,4 +772,14 @@ test('the spare rows fade below the lowest block, and an empty page shows its te
   assert.equal(solidRows([at('a', 1, 3, 1, 2)]), 4);
   assert.equal(usedRows([]), 0);
   assert.equal(usedRows([at('a', 1, 3, 1, 2), at('b', 2, 1, 1, 1)]), 4);
+});
+
+test('words on a panel, on a colour and in a days block show in full while their box is measured', () => {
+  const view = aboutSrc('BlockView.tsx');
+  const part = (name: string) => new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`).exec(view)?.[0] ?? '';
+  const open = /overflow-hidden[^']*\[\[data-fitting\]_&\]:overflow-visible/;
+  assert.match(part('Panel'), open, 'the last lines of a panel are cut in the editor');
+  assert.match(part('Shell'), open, 'the last lines on a colour or a picture are cut in the editor');
+  assert.match(part('Schedule'), /<Shell [^>]*\[\[data-fitting\]_&\]:h-auto \[\[data-fitting\]_&\]:min-h-full/, 'the last line of a days block is cut in the editor');
+  assert.match(part('Schedule'), /overflow-hidden[^"]*\[\[data-fitting\]_&\]:flex-none/, 'the last line of a days block is cut in the editor');
 });

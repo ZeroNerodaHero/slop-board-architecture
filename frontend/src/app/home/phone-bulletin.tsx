@@ -3,15 +3,15 @@ import { type CSSProperties, memo, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
-import { Ago, useNow } from '@/app/board/clock'
-import { useBoards } from '@/app/board/data'
+import { Ago } from '@/app/board/clock'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import type { BulletinItem } from '@/app/home/bulletin-service'
 import { useBulletinSource } from '@/app/home/bulletin-window'
-import { editionDay, FRONT_STORIES, frontPage, smallStories, type StoryPlace } from '@/app/home/front-page'
+import { FRONT_STORIES, frontPage, smallStories, type StoryPlace } from '@/app/home/front-page'
 import { Button } from '@/shared-components/Button'
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar'
+import { RowText } from '@/shared-components/RowText'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { cn } from '@/utils/cn'
 import { compactCount } from '@/utils/count'
@@ -24,16 +24,6 @@ const SPAN: Record<StoryPlace, string> = {
   ad: 'col-span-2 border-t-[3px] bg-backgroundSecondary',
   'wide-ad': 'col-span-3 border-t-[3px] bg-backgroundSecondary',
   classified: 'col-span-6 bg-backgroundSecondary'
-}
-
-const LEDGER = 'mt-3 flex min-h-[34px] flex-wrap items-center justify-between gap-x-2 border-y border-primaryStroke font-code text-[10.5px] text-textTertiary'
-
-function Sum({ value, word }: { value: number | undefined; word: string }) {
-  return (
-    <span>
-      <b className="font-semibold text-textPrimary">{value === undefined ? '\u2007' : compactCount(value)}</b> {word}
-    </span>
-  )
 }
 
 function wordsOf(item: BulletinItem): { head: string; lines: string[] } {
@@ -68,10 +58,10 @@ function Picture({ item, className, eager = false, small = false }: { item: Bull
   )
 }
 
-function Text({ lines, className }: { lines: string[]; className: string }) {
+function Text({ lines, typed, className }: { lines: string[]; typed?: string; className: string }) {
   if (lines.length === 0) return null
   return (
-    <span className={cn('overflow-hidden text-textSecondary [overflow-wrap:anywhere]', className)}>
+    <span className={cn('overflow-hidden text-textSecondary [overflow-wrap:anywhere]', className, typed)}>
       {lines.map((line, i) => (
         <span key={i} className={cn(greenLine(line) && 'block text-increase')}>
           {line}{' '}
@@ -111,13 +101,14 @@ const HEAD = 'line-clamp-3 font-bold tracking-[-0.02em] text-textPrimary [overfl
 
 function body(item: BulletinItem, place: StoryPlace): ReactNode {
   const { head, lines } = wordsOf(item)
+  const headTyped = item.subject ? undefined : item.typed
   if (place === 'lead') {
     return (
       <>
         <Kick item={item} hot />
         <Picture item={item} eager className="h-[156px] w-full" />
-        <span className={cn(HEAD, 'text-[28px] leading-[1.1] tracking-[-0.035em]')}>{head}</span>
-        <Text lines={lines} className="block h-[60px] columns-2 gap-3.5 text-sm leading-5 [column-rule:1px_solid_rgb(var(--primary-stroke))]" />
+        <span className={cn(HEAD, 'text-[28px] leading-[1.1] tracking-[-0.035em]', headTyped)}>{head}</span>
+        <Text lines={lines} typed={item.typed} className="block h-[60px] columns-2 gap-3.5 text-sm leading-5 [column-rule:1px_solid_rgb(var(--primary-stroke))]" />
         <Foot item={item} place={place} />
       </>
     )
@@ -127,8 +118,8 @@ function body(item: BulletinItem, place: StoryPlace): ReactNode {
       <>
         <Kick item={item} />
         <Picture item={item} eager className="h-[86px] w-full" />
-        <span className={cn(HEAD, 'text-[17px] leading-[1.15]')}>{head}</span>
-        <Text lines={lines} className="line-clamp-5 text-[13px] leading-[1.42]" />
+        <span className={cn(HEAD, 'text-[17px] leading-[1.15]', headTyped)}>{head}</span>
+        <Text lines={lines} typed={item.typed} className="line-clamp-5 text-[13px] leading-[1.42]" />
         <Foot item={item} place={place} />
       </>
     )
@@ -145,7 +136,9 @@ function body(item: BulletinItem, place: StoryPlace): ReactNode {
         )}
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <Kick item={item} />
-          <span className="truncate text-sm font-semibold leading-tight text-textPrimary">{head}</span>
+          <span className={cn('truncate text-sm font-semibold leading-tight text-textPrimary', headTyped)}>
+            <RowText text={head} />
+          </span>
         </span>
         <span className={cn('shrink-0 whitespace-nowrap text-textSecondary', MONO)}>
           <b className="font-semibold text-textPrimary">{compactCount(item.replies)}</b> re
@@ -158,7 +151,7 @@ function body(item: BulletinItem, place: StoryPlace): ReactNode {
       <Picture item={item} small className="h-[52px] w-full rounded-none border-0 border-b border-primaryStroke" />
       <span className="flex min-h-0 flex-1 flex-col gap-[5px] px-2 pb-2 pt-[7px]">
         <Kick item={item} />
-        <span className={cn(HEAD, 'text-[13px] font-semibold leading-tight tracking-[-0.005em]')}>{head}</span>
+        <span className={cn(HEAD, 'text-[13px] font-semibold leading-tight tracking-[-0.005em]', headTyped)}>{head}</span>
         <Foot item={item} place={place} />
       </span>
     </>
@@ -207,8 +200,6 @@ function FrontBones() {
 
 export function PhoneBulletin() {
   const { pool, held, show, failure, retry } = useBulletinSource()
-  const data = useBoards().data
-  const now = useNow(60_000)
   const fresh = new Map(pool.map((item) => [item.id, item]))
   const stories = (held ?? []).slice(0, FRONT_STORIES).map((item) => fresh.get(item.id) ?? item)
   const places = frontPage(stories.length)
@@ -216,10 +207,6 @@ export function PhoneBulletin() {
   const words = failure && show === 'tiles' ? failureOf(failure) : null
   return (
     <>
-      <div className="flex h-10 items-center justify-between gap-2 whitespace-nowrap border-b-[3px] border-double border-secondaryStroke">
-        <h2 className="text-[15px] font-bold italic tracking-[-0.01em] text-textPrimary">the bulletin</h2>
-        <span className="font-code text-[10px] text-textTertiary">{editionDay(new Date(now))} · hot by replies</span>
-      </div>
       {show === 'outline' && <FrontBones />}
       {(show === 'failed' || show === 'empty') && (
         <div id={`bulletin-box-${show}`} aria-live="polite" className="flex h-72 flex-col items-center justify-center gap-3 text-center">
@@ -232,31 +219,22 @@ export function PhoneBulletin() {
         </div>
       )}
       {show === 'tiles' && (
-        <>
-          <ul id="front-page" aria-label="hot threads" className="grid grid-cols-6 gap-px border-b border-primaryStroke bg-primaryStroke">
-            {stories.slice(0, stories.length - more).map((item, at) => (
-              <Story key={item.id} item={item} place={places[at] ?? 'classified'} />
-            ))}
-            {more > 0 && (
-              <li
-                aria-hidden
-                className="col-span-6 flex h-[34px] items-center gap-2 bg-background font-code text-[10px] tracking-[0.08em] text-textTertiary before:h-px before:flex-1 before:bg-secondaryStroke before:content-[''] after:h-px after:flex-1 after:bg-secondaryStroke after:content-['']"
-              >
-                classifieds · {more} more
-              </li>
-            )}
-            {stories.slice(stories.length - more).map((item, at) => (
-              <Story key={item.id} item={item} place={places[stories.length - more + at] ?? 'classified'} />
-            ))}
-          </ul>
-          <div id="home-stats" className={LEDGER}>
-            <Sum value={data?.totals.posts} word="posts" />
-            <Sum value={data?.totals.threads} word="threads" />
-            <Sum value={data?.totals.images} word="images" />
-            <Sum value={data?.boards.length} word="boards" />
-          </div>
-          <p className="flex h-11 items-center justify-center font-code text-[11px] text-textTertiary">end of today&apos;s edition · swipe for boards</p>
-        </>
+        <ul id="front-page" aria-label="hot threads" className="grid grid-cols-6 gap-px border-b border-primaryStroke bg-primaryStroke">
+          {stories.slice(0, stories.length - more).map((item, at) => (
+            <Story key={item.id} item={item} place={places[at] ?? 'classified'} />
+          ))}
+          {more > 0 && (
+            <li
+              aria-hidden
+              className="col-span-6 flex h-[34px] items-center gap-2 bg-background font-code text-[10px] tracking-[0.08em] text-textTertiary before:h-px before:flex-1 before:bg-secondaryStroke before:content-[''] after:h-px after:flex-1 after:bg-secondaryStroke after:content-['']"
+            >
+              classifieds · {more} more
+            </li>
+          )}
+          {stories.slice(stories.length - more).map((item, at) => (
+            <Story key={item.id} item={item} place={places[stories.length - more + at] ?? 'classified'} />
+          ))}
+        </ul>
       )}
       {words && <BoardError id="bulletin-failed" words={words} onClose={retry} retry />}
     </>

@@ -795,7 +795,7 @@ pub(crate) async fn refuse_public(db: &PgPool, group: &str, public: bool) -> Res
 }
 
 pub(crate) async fn tell_keepers(s: &AppState, group: &str, what: &str, data: Value, also: Option<&str>) {
-    let mut to = keepers_and_owners(&s.db, group).await.unwrap_or_default();
+    let mut to = crate::db_pool::follow_up(|| keepers_and_owners(&s.db, group)).await.unwrap_or_default();
     if let Some(also) = also {
         to.push(also.to_owned());
     }
@@ -968,7 +968,7 @@ pub(crate) async fn approve_core(db: &PgPool, group: &str, me: Uuid, name: &str,
          LEFT JOIN shield_keys k ON k.user_id = r.user_id WHERE r.group_name = $1 AND u.name = $2",
     )
     .bind(group)
-    .bind(name)
+    .bind(crate::askable(name))
     .fetch_optional(db)
     .await?;
     let (user, kid, ip_banned) = row.ok_or_else(no_such_request)?;
@@ -1002,7 +1002,7 @@ pub(crate) async fn approve_open(db: &PgPool, group: &str, me: Uuid, name: &str)
          WHERE r.group_name = $1 AND u.name = $2 AND r.ip_banned",
     )
     .bind(group)
-    .bind(name)
+    .bind(crate::askable(name))
     .fetch_optional(db)
     .await?;
     let user = row.ok_or_else(no_such_request)?;
@@ -1134,7 +1134,7 @@ async fn flip(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     log::info!("{}: made {group} private ({} wraps)", me.name, body.wraps.len());
     groups::tell(&s, &group, "access", json!({ "public": false })).await;
     groups::tell(&s, &group, "shield", json!({ "shield_id": sid, "epoch": 1 })).await;
-    groups::tell(&s, &group, "keepers", json!({ "keepers": keeper_names(&s.db, &group).await? })).await;
+    groups::tell(&s, &group, "keepers", json!({ "keepers": crate::db_pool::follow_up(|| keeper_names(&s.db, &group)).await? })).await;
     Ok(no_store(StatusCode::CREATED, json!({ "shield_id": sid, "epoch": 1 })))
 }
 
@@ -1281,7 +1281,8 @@ async fn make_invite(State(s): State<AppState>, Path(group): Path<String>, Me(me
     .bind(body.expires_in_secs)
     .execute(&s.db)
     .await?;
-    let row: InviteRow = sqlx::query_as(&format!("SELECT {INVITE_COLUMNS} WHERE i.code = $1")).bind(&code).fetch_one(&s.db).await?;
+    let sql = format!("SELECT {INVITE_COLUMNS} WHERE i.code = $1");
+    let row: InviteRow = crate::db_pool::follow_up(|| sqlx::query_as(&sql).bind(&code).fetch_one(&s.db)).await?;
     log::info!("{}: made an invite to {group}", me.name);
     Ok(no_store(StatusCode::CREATED, invite_json(row)))
 }
@@ -1336,7 +1337,7 @@ async fn list_invites(State(s): State<AppState>, Path(group): Path<String>, Me(m
 
 async fn revoke_invite(State(s): State<AppState>, Path((group, code)): Path<(String, String)>, Me(me): Me) -> Done {
     let (me, group) = keeper_of(&s, me, &group).await?;
-    let done = sqlx::query("UPDATE group_invites SET revoked_at = COALESCE(revoked_at, now()) WHERE code = $1 AND group_name = $2").bind(&code).bind(&group).execute(&s.db).await?;
+    let done = sqlx::query("UPDATE group_invites SET revoked_at = COALESCE(revoked_at, now()) WHERE code = $1 AND group_name = $2").bind(crate::askable(&code)).bind(&group).execute(&s.db).await?;
     if done.rows_affected() == 0 {
         return Err(err(StatusCode::NOT_FOUND, NO_INVITE));
     }
@@ -1380,19 +1381,22 @@ async fn redeem(State(s): State<AppState>, Path(code): Path<String>, Me(me): Me,
         Redeemed::Member => ok(json!({ "joined": true, "group": group })),
         Redeemed::Joined(name) => {
             let members = groups::member_count(&s.db, &group).await?;
-            groups::tell(&s, &group, "joined", json!({ "who": name, "members": members })).await;
+            groups::tell_also(&s, &group, "joined", json!({ "who": name, "members": members }), std::slice::from_ref(&name)).await;
             joined_with_keys(&s, &group, &name).await;
             log::info!("{name}: joined {group} by invite");
             ok(json!({ "joined": true, "group": group }))
         }
         Redeemed::Pending => {
             if !note.trim().is_empty() {
-                sqlx::query("UPDATE group_join_requests SET note = $3 WHERE group_name = $1 AND user_id = $2")
-                    .bind(&group)
-                    .bind(me.id)
-                    .bind(note.trim().chars().take(MAX_NOTE_CHARS).collect::<String>())
-                    .execute(&s.db)
-                    .await?;
+                let note: String = note.trim().chars().take(MAX_NOTE_CHARS).collect();
+                crate::db_pool::follow_up(|| {
+                    sqlx::query("UPDATE group_join_requests SET note = $3 WHERE group_name = $1 AND user_id = $2")
+                        .bind(&group)
+                        .bind(me.id)
+                        .bind(&note)
+                        .execute(&s.db)
+                })
+                .await?;
             }
             tell_keepers(&s, &group, "join_request", json!({ "name": me.name }), None).await;
             Ok(no_store(StatusCode::ACCEPTED, json!({ "pending": true, "group": group })))
@@ -1442,7 +1446,7 @@ async fn approve(State(s): State<AppState>, Path((group, name)): Path<(String, S
         let name = approve_open(&s.db, &group, me.id, &name).await?;
         log::info!("{}: let {name} into {group} past an ip ban", me.name);
         let members = groups::member_count(&s.db, &group).await?;
-        groups::tell(&s, &group, "joined", json!({ "who": name, "members": members })).await;
+        groups::tell_also(&s, &group, "joined", json!({ "who": name, "members": members }), std::slice::from_ref(&name)).await;
         tell_keepers(&s, &group, "join_handled", json!({ "name": name, "approved": true }), Some(&name)).await;
         return ok(json!({}));
     }
@@ -1450,9 +1454,9 @@ async fn approve(State(s): State<AppState>, Path((group, name)): Path<(String, S
     let (name, wrapped) = approve_core(&s.db, &group, me.id, &name, &body, s.shield.group_max).await?;
     log::info!("{}: let {name} into {group}", me.name);
     let members = groups::member_count(&s.db, &group).await?;
-    groups::tell(&s, &group, "joined", json!({ "who": name, "members": members })).await;
+    groups::tell_also(&s, &group, "joined", json!({ "who": name, "members": members }), std::slice::from_ref(&name)).await;
     if wrapped > 0 {
-        let epoch = shielded(&s.db, &group).await?.map_or(0, |g| g.epoch);
+        let epoch = crate::db_pool::follow_up(|| shielded(&s.db, &group)).await?.map_or(0, |g| g.epoch);
         groups::tell(&s, &group, "wrapped", json!({ "who": [name.clone()], "epoch": epoch })).await;
     } else {
         joined_with_keys(&s, &group, &name).await;
@@ -1466,7 +1470,7 @@ async fn deny(State(s): State<AppState>, Path((group, name)): Path<(String, Stri
     let name = name.trim().to_lowercase();
     let done = sqlx::query("DELETE FROM group_join_requests r USING users u WHERE u.id = r.user_id AND r.group_name = $1 AND u.name = $2")
         .bind(&group)
-        .bind(&name)
+        .bind(crate::askable(&name))
         .execute(&s.db)
         .await?;
     if done.rows_affected() > 0 {
@@ -1509,11 +1513,14 @@ pub(crate) async fn room_view(db: &PgPool, group: &str, user: Option<Uuid>, mine
     ))
 }
 
-type SealedRow = (i64, String, Option<Uuid>, String, Option<i64>, Value, bool, i64);
+type SealedRow = (i64, String, Option<Uuid>, String, Option<i64>, Value, bool, i64, Option<bool>);
 
-const SEALED_COLUMNS: &str = "l.id, l.channel, l.from_id, COALESCE(u.name, ''), (EXTRACT(EPOCH FROM u.avatar_at))::bigint, l.env, l.embed_hidden,
-                              (EXTRACT(EPOCH FROM l.sent_at) * 1000)::bigint
-                              FROM sealed_lines l LEFT JOIN users u ON u.id = l.from_id";
+const SEALED_COLUMNS: &str = concat!(
+    "l.id, l.channel, l.from_id, COALESCE(u.name, ''), (EXTRACT(EPOCH FROM u.avatar_at))::bigint, l.env, l.embed_hidden,
+                              (EXTRACT(EPOCH FROM l.sent_at) * 1000)::bigint, CASE WHEN u.id IS NOT NULL THEN ",
+    crate::about_blocks::has_page_sql!("u"),
+    " END FROM sealed_lines l LEFT JOIN users u ON u.id = l.from_id"
+);
 
 async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) -> Result<Vec<Value>, sqlx::Error> {
     let ids: Vec<i64> = rows.iter().map(|r| r.0).collect();
@@ -1532,7 +1539,7 @@ async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) ->
     let badges: HashMap<Uuid, Value> = groups::badges_by_id(db, &authors).await?.into_iter().map(|(id, b)| (id, json!([b]))).collect();
     Ok(rows
         .into_iter()
-        .map(|(id, channel, from_id, from, avatar, env, hidden, at)| {
+        .map(|(id, channel, from_id, from, avatar, env, hidden, at, has_page)| {
             let reactions: Vec<Value> = reacts
                 .iter()
                 .filter(|r| r.0 == id)
@@ -1552,6 +1559,7 @@ async fn sealed_json(db: &PgPool, viewer: Option<Uuid>, rows: Vec<SealedRow>) ->
                 "oauth_verified": false,
                 "groups": from_id.and_then(|u| badges.get(&u).cloned()).unwrap_or_else(|| json!([])),
                 "avatar": avatar,
+                "has_page": has_page,
                 "at": at,
                 "text": "",
                 "sealed": env,
@@ -1602,7 +1610,7 @@ fn say_refusal(r: crate::chat::Refused) -> Fail {
     let (words, wait) = r.parts();
     match wait {
         Some(wait) => Fail::Api(ApiError::new(StatusCode::TOO_MANY_REQUESTS, words).retry_after(wait.div_ceil(1000) as i64)),
-        None if words == "join the server first" => err(StatusCode::FORBIDDEN, words),
+        None if words == "join the group first" => err(StatusCode::FORBIDDEN, words),
         None => err(StatusCode::SERVICE_UNAVAILABLE, words),
     }
 }
@@ -1652,7 +1660,8 @@ async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Acc
     let mid = check_group_env(&body.sealed, &place, &Author { id: me.id, kid: &kid, ed: &ed })?;
     let id = insert_sealed(&s.db, &at, me.id, &body.sealed, &mid, &blobs).await?;
     saved.keep(&json!(id)).await;
-    let line = sealed_lines_by_id(&s.db, Some(me.id), &at.server, &[id]).await?.into_iter().next().ok_or_else(|| err(StatusCode::NOT_FOUND, "no such line"))?;
+    let ids = [id];
+    let line = crate::db_pool::follow_up(|| sealed_lines_by_id(&s.db, Some(me.id), &at.server, &ids)).await?.into_iter().next().ok_or_else(|| err(StatusCode::NOT_FOUND, "no such line"))?;
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
     let told = crate::notify::mentioned_sealed(&s.db, &s.redis, (&at.server, &at.channel), me.id, &mentions, &admins).await;
     crate::notify::channel_line_sealed(&s.db, &s.redis, &at.server, &at.channel, me.id, &admins, &told).await;
@@ -1752,7 +1761,7 @@ async fn react_sealed(State(s): State<AppState>, Path((group, channel, id)): Pat
     crate::auth::same_writer(&s.db, &me, body.wrote_as.as_deref()).await?;
     let at = sealed_channel(&s, &me, &group, &channel).await?;
     if !standing(&s.db, me.id, &at.server).await?.member {
-        return Err(err(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(err(StatusCode::FORBIDDEN, "join the group first"));
     }
     let timed_out: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM timeouts WHERE group_name = $1 AND user_id = $2 AND until > now())").bind(&at.server).bind(me.id).fetch_one(&s.db).await?;
     if timed_out {
@@ -1775,7 +1784,8 @@ async fn react_sealed(State(s): State<AppState>, Path((group, channel, id)): Pat
     }
     .rows_affected()
         > 0;
-    let line = sealed_lines_by_id(&s.db, Some(me.id), &at.server, &[id]).await?;
+    let ids = [id];
+    let line = crate::db_pool::follow_up(|| sealed_lines_by_id(&s.db, Some(me.id), &at.server, &ids)).await?;
     let reactions = line.first().map_or_else(|| json!([]), |l| l["reactions"].clone());
     if changed {
         groups::tell_channel(&s, &at.server, &at.channel, "sealed_react", json!({ "channel": at.channel, "id": format!("s{id}"), "emoji": emoji, "who": me.name, "on": body.on })).await;
@@ -2630,6 +2640,42 @@ mod tests {
             r.drop().await;
         }
 
+        fn envelope(sid: Uuid, cid: Uuid, by: &Who) -> Value {
+            let (mid, iv, ct) = (rand::random::<[u8; 16]>(), [6u8; 12], vec![7u8; MIN_CT]);
+            let mut msg = Vec::new();
+            enc(&mut msg, b"nodentity/shield/v1/sig");
+            msg.extend_from_slice(&group_header(sid, cid, 1, by.id, &mid, 1, &by.kid, &iv));
+            enc(&mut msg, &Sha256::digest(&ct));
+            json!({
+                "v": 1, "t": "group", "sid": sid.to_string(), "cid": cid.to_string(), "epoch": 1, "from": by.id.to_string(), "mid": B64U.encode(mid), "ts": 1,
+                "skid": B64U.encode(by.kid), "iv": B64U.encode(iv), "ct": B64U.encode(&ct), "sig": B64U.encode(by.sk.sign(&msg).to_bytes()),
+            })
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_sealed_line_whose_reading_back_is_cut_is_answered_and_told() {
+            use crate::auth::tests::let_go_after_a_cut;
+            let r = room("c").await;
+            let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));
+            flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
+            let cid: Uuid = sqlx::query_scalar("INSERT INTO channels (server, name) VALUES ($1, 'talk') RETURNING uid").bind(&r.group).fetch_one(&r.pool).await.unwrap();
+            let limited = crate::connect_postgres(&std::env::var("TEST_DATABASE_URL").unwrap(), true).await;
+            let s = crate::test_state(limited, shield::Config::from_vars(|k| k.starts_with("SHIELD_").then(|| "1".to_owned()))).await;
+            let mut held = r.pool.begin().await.unwrap();
+            sqlx::query("LOCK TABLE sealed_line_reactions IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await.unwrap();
+            let body: SealedBody = serde_json::from_value(json!({ "sealed": envelope(sid, cid, &r.owner) })).unwrap();
+            let post = send_sealed(State(s.clone()), Path((r.group.clone(), "talk".into())), Me(Some(r.account(0, &r.owner))), HeaderMap::new(), Ok(Json(body)));
+            let (sent, ()) = tokio::join!(post, let_go_after_a_cut(held));
+            let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM sealed_lines WHERE server = $1").bind(&r.group).fetch_one(&r.pool).await.unwrap();
+            let events: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut s.redis.clone(), crate::presence::EVENTS_KEY, "+", "-", 1000).await.unwrap();
+            let told = events.ids.iter().filter(|e| e.get::<String>("name").as_ref() == Some(&r.group) && e.get::<String>("what").as_deref() == Some("sealed")).count();
+            r.drop().await;
+            assert_eq!(kept, 1);
+            assert_eq!(sent.map(|r| r.status()).map_err(|e| e.status()), Ok(StatusCode::CREATED));
+            assert_eq!(told, 1);
+        }
+
         #[tokio::test]
         #[ignore]
         async fn send_again_a_sealed_line_in_a_new_envelope_is_one_line() {
@@ -2638,17 +2684,7 @@ mod tests {
             flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
             let cid: Uuid = sqlx::query_scalar("INSERT INTO channels (server, name) VALUES ($1, 'talk') RETURNING uid").bind(&r.group).fetch_one(&r.pool).await.unwrap();
             let s = crate::test_state(r.pool.clone(), shield::Config::from_vars(|k| k.starts_with("SHIELD_").then(|| "1".to_owned()))).await;
-            let envelope = |by: &Who| {
-                let (mid, iv, ct) = (rand::random::<[u8; 16]>(), [6u8; 12], vec![7u8; MIN_CT]);
-                let mut msg = Vec::new();
-                enc(&mut msg, b"nodentity/shield/v1/sig");
-                msg.extend_from_slice(&group_header(sid, cid, 1, by.id, &mid, 1, &by.kid, &iv));
-                enc(&mut msg, &Sha256::digest(&ct));
-                json!({
-                    "v": 1, "t": "group", "sid": sid.to_string(), "cid": cid.to_string(), "epoch": 1, "from": by.id.to_string(), "mid": B64U.encode(mid), "ts": 1,
-                    "skid": B64U.encode(by.kid), "iv": B64U.encode(iv), "ct": B64U.encode(&ct), "sig": B64U.encode(by.sk.sign(&msg).to_bytes()),
-                })
-            };
+            let envelope = |by: &Who| envelope(sid, cid, by);
             let key = Uuid::from_u128(rand::random()).to_string();
             let mut said = Vec::new();
             for (i, by, key) in [(0, &r.owner, Some(&key)), (0, &r.owner, Some(&key)), (1, &r.bob, Some(&key)), (1, &r.bob, None)] {

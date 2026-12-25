@@ -1,4 +1,4 @@
-const { chromium, request } = require('playwright');
+const { chromium, request } = require('./browser');
 const { execSync } = require('child_process');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const LOCAL = process.env.LOCAL === '1';
@@ -7,6 +7,7 @@ const RUN = Date.now().toString(36).slice(-5);
 const MAKER = 'maker' + RUN;
 const MEMBER = 'member' + RUN;
 const MANAGER = 'manager' + RUN;
+const GUEST = 'guest' + RUN;
 const GROUP = 'grp' + RUN;
 let slug = GROUP;
 const PW = 'correct horse battery 9!';
@@ -235,6 +236,12 @@ const dropAll = async (ctx, names) => {
     expect(privateGuest.roster === null && privateGuest.public === false && privateGuest.members === 2, `a guest's private room ${JSON.stringify(privateGuest)}`);
     const nobodyList = await anon.get(`/api/groups/${slug}/members`);
     expect(nobodyList.status() === 401, `GET members on a private group for nobody got ${nobodyList.status()}`);
+    const nobodyLines = await anon.get(`/api/groups/${slug}/messages`);
+    const nobodyHistory = await anon.get(`/chat/${slug}/general/before`);
+    expect(nobodyLines.status() === 404 && nobodyHistory.status() === 404, `a private group's lines for nobody got ${nobodyLines.status()} and ${nobodyHistory.status()}`);
+    const memberLines = await member.get(`/api/groups/${slug}/messages`);
+    const memberHistory = await member.get(`/chat/${slug}/general/before`);
+    expect(memberLines.status() === 200 && memberHistory.status() === 200, `a private group's lines for a member got ${memberLines.status()} and ${memberHistory.status()}`);
     const stillTheirs = await body(await member.get(`/api/groups/${slug}`));
     expect(Array.isArray(stillTheirs.roster) && stillTheirs.roster.length === 2, `the member's private roster ${JSON.stringify(stillTheirs.roster)}`);
     const shown = await maker.put(`/api/groups/${slug}/access`, { data: { public: true } });
@@ -244,7 +251,7 @@ const dropAll = async (ctx, names) => {
     expect(lines.status() === 200 && byChannel && Array.isArray(byChannel.general) && Object.keys(byChannel).length === guest.channels.filter((c) => c.kind !== 'voice').length, `messages got ${lines.status()} ${JSON.stringify(byChannel)}`);
     const none = await anon.get(`/api/groups/nosuch${RUN}/messages`);
     expect(none.status() === 404, `no such ${none.status()}`);
-    return `${guest.channels.length} channel(s), the roster anyone's while public, the members' once private`;
+    return `${guest.channels.length} channel(s), the roster anyone's while public, and the lines the members' once private`;
   });
 
   await step('the roster comes in pages: limit, the cursor, the end, the words; the room brings the first page when asked', async () => {
@@ -279,7 +286,7 @@ const dropAll = async (ctx, names) => {
     return 'two pages of one, the end, q, newest, and the room\'s first page';
   });
 
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true, args: ARGS });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
   const fresh = async () => (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
   let p;
 
@@ -290,6 +297,7 @@ const dropAll = async (ctx, names) => {
     await p.fill('#auth-password', PW);
     await p.click('#auth-submit');
     await p.waitForSelector('#chat[data-phase="open"]', { timeout: 15000 });
+    await p.waitForTimeout(1000);
     await p.fill('#chat-text', 'hi from a member');
     await p.click('#chat-send');
     await p.waitForFunction(
@@ -301,6 +309,41 @@ const dropAll = async (ctx, names) => {
     expect(badge.text === 'vip', `badge reads "${badge.text}"`);
     expect(/242,\s*204,\s*96/.test(badge.color), `badge colour is ${badge.color}`);
     return `${MEMBER} ✓ [${badge.text}]`;
+  });
+
+  await step('a private group\'s page tells a stranger to join, and joining there brings its lines with no reload', async () => {
+    const guest = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
+    const up = await guest.post('/api/signup', { data: { name: GUEST, password: PW } });
+    const hidden = await maker.put(`/api/groups/${slug}/access`, { data: { public: false } });
+    expect(up.status() === 201 && hidden.status() === 200, `signup got ${up.status()}, private ${hidden.status()}`);
+    const q = await fresh();
+    await q.goto(`${BASE}/login?next=/groups/${slug}`, { waitUntil: 'domcontentloaded' });
+    await q.fill('#auth-name', GUEST);
+    await q.fill('#auth-password', PW);
+    await q.click('#auth-submit');
+    await q.waitForSelector('#group-join', { timeout: 15000 });
+    await q.waitForFunction(() => document.querySelector('#chat-lines')?.textContent.includes('members only. join to read.'), null, { timeout: 10000 });
+    expect((await q.$$('#chat-lines [data-id]')).length === 0, 'a stranger sees lines of a private group');
+    await q.click('#group-join');
+    await q.waitForFunction(() => [...document.querySelectorAll('#chat-lines [data-id]')].some((l) => l.textContent.includes('hi from a member')), null, { timeout: 10000 });
+    const reads = (on) => q.waitForFunction((want) => {
+      const box = document.querySelector('#chat-lines');
+      const here = box?.textContent.includes('hi from a member') ?? false;
+      return want ? here : !here && (box?.textContent.includes('members only. join to read.') ?? false);
+    }, on, { timeout: 10000 });
+    const left = await guest.post(`/api/groups/${slug}/leave`);
+    await reads(false);
+    const shown = await maker.put(`/api/groups/${slug}/access`, { data: { public: true } });
+    await reads(true);
+    await q.waitForSelector('#group-members-private', { state: 'detached', timeout: 10000 });
+    const again = await maker.put(`/api/groups/${slug}/access`, { data: { public: false } });
+    await reads(false);
+    await q.waitForSelector('#group-members-private', { state: 'attached', timeout: 10000 });
+    const open = await maker.put(`/api/groups/${slug}/access`, { data: { public: true } });
+    await q.context().close();
+    await guest.dispose();
+    expect(left.status() === 204 && [shown, again, open].every((r) => r.status() === 200), `leaving got ${left.status()}, public, private, public ${shown.status()} ${again.status()} ${open.status()}`);
+    return 'join to read, then the lines; the page follows leaving, public and private';
   });
 
   await step('a watcher of group:<name> on the events socket hears a channel added, the channels put in order, one renamed, and one deleted', async () => {
@@ -999,7 +1042,7 @@ const dropAll = async (ctx, names) => {
     return 'switched twice, nothing asked, nothing opened';
   });
 
-  await step('a click on a member shows them over the room (the profile popup), and so does a name in the chat; its button goes to their page; turned off, the row is the link it was', async () => {
+  await step('a click on a member shows them over the room (the profile popup), and so does a name in the chat; its name goes to their page; turned off, the row is the link it was', async () => {
     const q = await fresh();
     await q.goto(`${BASE}/login?next=/groups/${slug}`, { waitUntil: 'domcontentloaded' });
     await q.fill('#auth-name', MEMBER);
@@ -1010,14 +1053,12 @@ const dropAll = async (ctx, names) => {
     await q.click(row);
     await q.waitForSelector(`#profile-popup[open][data-name="${MAKER}"]`, { timeout: 10000 });
     expect(new URL(q.url()).pathname === `/groups/${slug}`, `the click left the room for ${q.url()}`);
-    await q.waitForSelector('#profile-popup-tabs', { timeout: 15000 });
     const title = (await q.textContent('#profile-popup-title')) || '';
     expect(title.includes(MAKER), `the popup's head reads "${title}"`);
-    expect((await q.$('#profile-popup-follow')) && (await q.$('#profile-popup-followers')), 'the popup has no follow button, or no count beside it');
+    expect(await q.$('#profile-popup-follow'), 'the popup has no follow button');
+    expect(!(await q.$('#profile-popup-followers, #profile-popup [role="tab"]')), 'the popup still has a follower count or tabs');
     expect(!(await q.$('#profile-popup #chat')), 'the popup has a chat in it');
     await q.waitForSelector('#profile-popup-about', { timeout: 15000 });
-    await q.click('#profile-popup-tab-socials');
-    await q.waitForSelector('#profile-popup-socials', { timeout: 10000 });
     await q.keyboard.press('Escape');
     await q.waitForSelector('#profile-popup', { state: 'detached', timeout: 5000 });
     const back = await q.evaluate(() => document.activeElement?.closest('li')?.dataset.member || '');
@@ -1060,6 +1101,7 @@ const dropAll = async (ctx, names) => {
     await q.fill('#auth-name', MEMBER);
     await q.fill('#auth-password', PW);
     await q.click('#auth-submit');
+    await q.waitForURL((u) => u.pathname === '/', { timeout: 15000 });
     await q.waitForSelector('#user-panel', { timeout: 15000 });
     await q.hover('#user-panel');
     await q.waitForSelector('#user-panel[data-open="true"]', { timeout: 10000 });

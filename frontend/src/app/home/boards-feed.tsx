@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Ago } from '@/app/board/clock'
@@ -11,24 +11,27 @@ import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
 import { allows } from '@/contracts/board-filters'
 import { newsSlot } from '@/app/home/news-slot'
 import { newsPath } from '@/app/home/news-slug'
-import { NewsPreview } from '@/app/home/news-text'
+import { NewsWords } from '@/app/home/news-words'
 import { getSiteNews } from '@/contracts/get-site-news'
 import type { FeedPost } from '@/contracts/model'
+import { loadOptions, comesBack, useFirstLoad } from '@/infra/first-load'
+import { useReducedMotion } from '@/infra/mobile'
 import { olderThan } from '@/infra/tab-return'
-import { Button, buttonClassName } from '@/shared-components/Button'
+import { Button } from '@/shared-components/Button'
+import { RowText } from '@/shared-components/RowText'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
+import { HIDE_BARS } from '@/utils/hide-bars'
 
-const NEW_ROWS = 14
-const NEWS_ROWS = 12
-const PHONE_NEW_ROWS = 8
+const ROWS = 8
 const PHONE_NEWS_ROWS = 4
-const NEW_SLOTS = Array.from({ length: NEW_ROWS }, (_, i) => i)
-const NEWS_SLOTS = Array.from({ length: NEWS_ROWS }, (_, i) => i)
+const STILL_MS = 120
+const SLOTS = Array.from({ length: ROWS }, (_, i) => i)
 const TABLE = 'overflow-hidden font-code text-[11.5px] max-md:text-[11px]'
 const HEAD = 'grid h-5 items-center border-b border-secondaryStroke text-[10.5px] font-medium tracking-[0.02em] text-textTertiary'
 const ROW = 'h-6 shrink-0 odd:bg-backgroundSecondary max-md:h-8'
+const NEW_BOX = 'relative h-[13.25rem] scroll-pt-5 overflow-y-auto overflow-x-hidden font-code text-[11.5px] [overflow-anchor:none] max-md:h-[17.25rem] max-md:text-[11px]'
 const EMPTY_ROW = 'h-6 shrink-0 odd:bg-backgroundSecondary/45 max-md:h-8'
 const ROW_LINK =
   'grid h-full items-center rounded-card outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue'
@@ -72,83 +75,112 @@ function quoteOf(post: FeedPost): string | null {
 function NewPosts() {
   const posts = useFeedPosts()
   const { filters } = useFilters()
-  const shown = posts.filter((post) => allows(filters, `${post.subject} ${plainSnippet(post.text, 280)} ${quoteOf(post) ?? ''}`)).slice(0, NEW_ROWS)
+  const shown = posts.filter((post) => allows(filters, `${post.subject} ${plainSnippet(post.text, 280)} ${quoteOf(post) ?? ''}`))
   const arrived = useArrivals(shown.map((post) => post.postId))
+  const still = useReducedMotion()
+  const box = useRef<HTMLDivElement>(null)
+  const top = useRef<number | undefined>(undefined)
+  const settling = useRef<number | undefined>(undefined)
+  const first = shown[0]?.postId
+
+  useLayoutEffect(() => {
+    const el = box.current
+    const added = shown.findIndex((post) => post.postId === top.current)
+    if (el && added > 0 && el.scrollTop > 0) el.scrollTop += added * (el.querySelector('li')?.offsetHeight ?? 0)
+    top.current = first
+  }, [first])
 
   useEffect(() => () => setFeedHover(false), [])
 
+  const settle = (from: number) => {
+    const el = box.current
+    const row = el?.querySelector('li')?.getBoundingClientRect().height
+    if (!el || !row || el.scrollTop !== from) return
+    const top = Math.round(from / row) * row
+    if (Math.abs(top - from) >= 1) el.scrollTo({ top, behavior: still ? 'auto' : 'smooth' })
+  }
+
   return (
-    <div className={TABLE}>
-      <div aria-hidden className={cn(HEAD, NEW_COLS)}>
+    <div
+      ref={box}
+      id="home-feed"
+      className={cn(NEW_BOX, HIDE_BARS)}
+      onScrollEnd={(e) => {
+        window.clearTimeout(settling.current)
+        settling.current = window.setTimeout(settle, STILL_MS, e.currentTarget.scrollTop)
+      }}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'touch') return
+        setFeedHover(true)
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'touch') return
+        setFeedHover(false)
+      }}
+    >
+      <div aria-hidden className={cn(HEAD, NEW_COLS, 'sticky top-0 z-10 bg-background')}>
         <span className={CELL}>board</span>
         <span className={CELL}>subject</span>
         <span className={CELL}>text</span>
         <span />
         <span className={cn(CELL, 'text-right')}>age</span>
       </div>
-      <div
-        id="home-feed"
-        className="overflow-hidden"
-        onPointerEnter={(e) => {
-          if (e.pointerType === 'touch') return
-          setFeedHover(true)
-        }}
-        onPointerLeave={(e) => {
-          if (e.pointerType === 'touch') return
-          setFeedHover(false)
-        }}
-      >
-        <ul className="flex flex-col">
-          {NEW_SLOTS.map((slot) => {
-            const post = shown[slot]
-            const phone = slot >= PHONE_NEW_ROWS && 'max-md:hidden'
-            if (!post) return <li key={`slot-${slot}`} aria-hidden className={cn(EMPTY_ROW, phone)} />
-            const quote = quoteOf(post)
-            const lead = postLead(post)
-            return (
-              <li key={post.postId} className={cn(ROW, phone, arrived.has(post.postId) && 'motion-safe:animate-feed-in')}>
-                <Link to={`/board/${post.board}/${post.slug}#p${post.postId}`} className={cn(ROW_LINK, NEW_COLS)}>
-                  <span className={cn(CELL, 'font-semibold text-primaryBlue')}>/{post.board}/</span>
-                  <span className={cn(CELL, post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{post.subject}</span>
-                  <span className={cn(CELL, 'text-textSecondary')}>
-                    {quote && <span className="text-textTertiary">{`> ${quote} `}</span>}
-                    {plainSnippet(post.text, 280)}
-                  </span>
-                  <span className="flex items-center justify-center">
-                    {(lead.thumb || lead.video) && (
-                      <span className="relative h-4 w-[22px] overflow-hidden border border-secondaryStroke bg-background">
-                        <LeadThumb src={lead.thumb} video={lead.video} side={160} mark={null} />
-                      </span>
-                    )}
-                  </span>
-                  <span className={cn(CELL, AGE)}>
-                    <Tooltip content={new Date(post.at).toLocaleString()}>
-                      <Ago short at={post.at} />
-                    </Tooltip>
-                  </span>
-                </Link>
-              </li>
-            )
-          })}
-        </ul>
-      </div>
+      <ul className="flex flex-col">
+        {shown.map((post) => {
+          const quote = quoteOf(post)
+          const lead = postLead(post)
+          return (
+            <li key={post.postId} className={cn(ROW, arrived.has(post.postId) && 'motion-safe:animate-feed-in')}>
+              <Link to={`/board/${post.board}/${post.slug}#p${post.postId}`} className={cn(ROW_LINK, NEW_COLS)}>
+                <span className={cn(CELL, 'font-semibold text-primaryBlue')}>/{post.board}/</span>
+                <span className={cn(CELL, post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{post.subject}</span>
+                <span className={cn(CELL, 'text-textSecondary')}>
+                  {quote && <span className="text-textTertiary">{`> ${quote} `}</span>}
+                  <RowText text={plainSnippet(post.text, 280)} />
+                </span>
+                <span className="flex items-center justify-center">
+                  {(lead.thumb || lead.video) && (
+                    <span className="relative h-4 w-[22px] overflow-hidden border border-secondaryStroke bg-background">
+                      <LeadThumb src={lead.thumb} video={lead.video} side={160} mark={null} />
+                    </span>
+                  )}
+                </span>
+                <span className={cn(CELL, AGE)}>
+                  <Tooltip content={new Date(post.at).toLocaleString()}>
+                    <Ago short at={post.at} />
+                  </Tooltip>
+                </span>
+              </Link>
+            </li>
+          )
+        })}
+        {SLOTS.slice(shown.length).map((slot) => (
+          <li key={`slot-${slot}`} aria-hidden className={EMPTY_ROW} />
+        ))}
+      </ul>
     </div>
   )
 }
 
 
+const NEWS_KEY = ['site-news']
+
 export function useSiteNews() {
-  const query = useQuery({ queryKey: ['site-news'], queryFn: getSiteNews, refetchOnWindowFocus: olderThan(60_000) })
+  const query = useQuery({ queryKey: NEWS_KEY, queryFn: () => getSiteNews(loadOptions(NEWS_KEY)), refetchOnWindowFocus: olderThan(60_000), meta: comesBack() })
+  const { failure, retry } = useFirstLoad(NEWS_KEY, query.refetch)
+  const failed = !!failure || (query.isError && !query.data)
   return {
     posts: query.data?.posts ?? [],
-    loading: query.isPending && !query.isError,
-    failed: query.isError && !query.data,
-    retrying: query.isFetching,
-    retry: () => void query.refetch()
+    loading: query.isPending && !failed,
+    failed,
+    retrying: query.isFetching && !failure,
+    retry: () => void retry()
   }
 }
 
-const PANE = 'flex min-w-0 flex-col'
+const PANE = 'flex min-w-0 flex-col justify-between'
+const NEWS_LINK =
+  'outline-none hover:border-textPrimary focus-visible:border-textPrimary bubble:hover:bg-secondaryStroke bubble:focus-visible:bg-secondaryStroke'
 
 export function SiteNews() {
   const { posts: headlines, loading, failed, retrying, retry } = useSiteNews()
@@ -156,12 +188,9 @@ export function SiteNews() {
   return (
     <div className="grid shrink-0 gap-6 md:grid-cols-[minmax(0,4fr)_minmax(0,7fr)]">
       <section aria-labelledby="home-news-title" data-title="site news" className={PANE}>
-        <h2 className="flex min-h-9 items-center justify-between gap-2">
-          <span id="home-news-title" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm')}>
+        <h2 className="flex min-h-9 items-center">
+          <Link id="home-news-title" to="/news" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm', NEWS_LINK)}>
             site news
-          </span>
-          <Link id="home-news-all" to="/news" className={buttonClassName('secondary', 'shrink-0', 'sm')}>
-            all news
           </Link>
         </h2>
         <div className={TABLE}>
@@ -172,7 +201,7 @@ export function SiteNews() {
           </div>
           <div className="relative">
             <ul id="home-news" className="flex flex-col">
-              {NEWS_SLOTS.map((slot) => {
+              {SLOTS.map((slot) => {
                 const item = headlines[slot]
                 const phone = slot >= PHONE_NEWS_ROWS && 'max-md:hidden'
                 if (!item) return <li key={`slot-${slot}`} aria-hidden className={cn(EMPTY_ROW, phone)} />
@@ -181,7 +210,7 @@ export function SiteNews() {
                     <Link to={newsPath(item)} className={cn(ROW_LINK, NEWS_COLS)}>
                       <span className={cn(CELL, 'font-semibold text-textPrimary')}>{item.title}</span>
                       <span className={CELL}>
-                        <NewsPreview inline body={item.body} className="truncate" />
+                        <NewsWords body={item.body} />
                       </span>
                       <span className={cn(CELL, AGE)}>
                         <Tooltip content={new Date(item.publishedAt).toLocaleString()}>

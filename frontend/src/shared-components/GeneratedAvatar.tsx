@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { cn } from '@/utils/cn';
 import { AVATAR_SIZE } from './avatar-data';
 import { faceHash, faceKey, paintFace } from '@/infra/generated-face';
@@ -16,7 +16,7 @@ export function GeneratedAvatar({ name, className }: GeneratedAvatarProps) {
   const key = faceKey(name);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !key) return;
     const ctx = canvas.getContext('2d');

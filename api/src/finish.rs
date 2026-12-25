@@ -9,9 +9,14 @@ use axum::middleware::Next;
 use axum::response::Response;
 use futures_util::{stream, StreamExt};
 use tokio::runtime::Handle;
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{watch, Semaphore, SemaphorePermit};
+use tokio::time::{sleep_until, Instant};
+
+use crate::socket::{self, Drain};
 
 const MOST: u32 = 1 << 20;
+const LONGEST_SILENCE: Duration = Duration::from_secs(30);
+pub(crate) const LONGEST_SILENCE_AT_A_STOP: Duration = Duration::from_secs(10);
 pub(crate) const FINISH_LIMIT: Duration = Duration::from_secs(10);
 
 static UNFINISHED: Semaphore = Semaphore::const_new(MOST as usize);
@@ -25,6 +30,7 @@ type Work = Pin<Box<dyn Future<Output = Response> + Send>>;
 struct Write {
     here: Option<watch::Sender<()>>,
     work: Option<Work>,
+    unfinished: Option<SemaphorePermit<'static>>,
 }
 
 impl Future for Write {
@@ -44,7 +50,7 @@ impl Drop for Write {
     fn drop(&mut self) {
         drop(self.here.take());
         let (Some(work), Ok(runtime)) = (self.work.take(), Handle::try_current()) else { return };
-        let unfinished = UNFINISHED.try_acquire_many(1).ok();
+        let unfinished = self.unfinished.take();
         runtime.spawn(async move {
             work.await;
             drop(unfinished);
@@ -52,21 +58,45 @@ impl Drop for Write {
     }
 }
 
-fn whole(body: Body, caller: watch::Receiver<()>) -> Body {
+async fn silence(stop: &Drain) {
+    let since = Instant::now();
+    tokio::select! {
+        () = sleep_until(since + LONGEST_SILENCE) => {}
+        () = async {
+            stop.started().await;
+            sleep_until(since + LONGEST_SILENCE_AT_A_STOP).await;
+        } => {}
+    }
+}
+
+fn whole(body: Body, caller: watch::Receiver<()>, stop: &'static Drain) -> Body {
     if body.is_end_stream() {
         return body;
     }
     let end = stream::poll_fn(move |_| Poll::Ready(caller.has_changed().is_err().then(|| Err(axum::Error::new("the caller left")))));
-    Body::from_stream(body.into_data_stream().chain(end))
+    let sent = body.into_data_stream().chain(end);
+    Body::from_stream(stream::unfold(Some(sent), move |sent| async move {
+        let mut sent = sent?;
+        tokio::select! {
+            biased;
+            next = sent.next() => next.map(|part| (part, Some(sent))),
+            () = silence(stop) => Some((Err(axum::Error::new("the caller went silent")), None)),
+        }
+    }))
 }
 
 pub(crate) async fn writes(req: Request, next: Next) -> Response {
+    writes_until(socket::drain(), req, next).await
+}
+
+async fn writes_until(stop: &'static Drain, req: Request, next: Next) -> Response {
     if !crate::replica::is_write(req.method()) {
         return next.run(req).await;
     }
     let (here, caller) = watch::channel(());
-    let req = req.map(|body| whole(body, caller.clone()));
-    Write { here: Some(here), work: Some(Box::pin(CALLER.scope(caller, next.run(req)))) }.await
+    let req = req.map(|body| whole(body, caller.clone(), stop));
+    let unfinished = UNFINISHED.try_acquire_many(1).ok();
+    Write { here: Some(here), work: Some(Box::pin(CALLER.scope(caller, next.run(req)))), unfinished }.await
 }
 
 pub(crate) async fn while_here<T>(wait: impl Future<Output = T>) -> Option<T> {
@@ -94,15 +124,18 @@ pub(crate) mod tests {
     use axum::body::{to_bytes, Bytes};
     use axum::http::StatusCode;
     use axum::middleware::from_fn;
-    use axum::routing::{delete, get, post};
+    use axum::routing::{delete, get, post, MethodRouter};
     use axum::Router;
     use serde_json::{json, Value};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{duplex, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
     use tokio::net::{TcpListener, TcpStream};
-    use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
+    use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+    use tokio::task::JoinHandle;
     use uuid::Uuid;
 
     const SOON: Duration = Duration::from_secs(10);
+
+    static WAITS_FOR_ALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     pub(crate) async fn served(app: Router) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -122,8 +155,13 @@ pub(crate) mod tests {
         tokio::time::timeout(SOON, from.recv()).await.expect("an answer in time")
     }
 
+    async fn nothing_counts() -> bool {
+        tokio::time::timeout(Duration::from_secs(60), UNFINISHED.acquire_many(MOST)).await.is_ok()
+    }
+
     #[tokio::test]
     async fn an_action_that_was_saved_always_finishes_also_when_the_caller_hangs_up() {
+        let _alone = WAITS_FOR_ALL.lock().await;
         let (say, mut said) = unbounded_channel();
         let act = move || {
             let say = say.clone();
@@ -149,6 +187,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn an_action_that_only_reads_ends_when_the_caller_hangs_up() {
+        let _alone = WAITS_FOR_ALL.lock().await;
         let (say, mut said) = unbounded_channel();
         let say = Mutex::new(Some(say));
         let read = move || {
@@ -163,12 +202,14 @@ pub(crate) mod tests {
         let addr = served(Router::new().route("/read", get(move || read())).layer(from_fn(writes))).await;
         let caller = asked(addr, "GET /read", 0, b"").await;
         assert_eq!(heard(&mut said).await, Some("begun"));
+        assert!(nothing_counts().await, "a stop waits for a read");
         drop(caller);
         assert_eq!(heard(&mut said).await, None);
     }
 
     #[tokio::test]
     async fn an_action_whose_body_was_cut_short_is_refused() {
+        let _alone = WAITS_FOR_ALL.lock().await;
         let (say, mut said) = unbounded_channel();
         let act = move |body: Result<Bytes, axum::extract::rejection::BytesRejection>| {
             let say = say.clone();
@@ -181,16 +222,18 @@ pub(crate) mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         drop(caller);
         assert_eq!(heard(&mut said).await, Some("cut"));
+        assert!(nothing_counts().await, "a stop waits for an upload that was cut short");
 
         let sent = || Body::from_stream(stream::iter([Ok::<_, axum::Error>("body")]));
         let (here, caller) = watch::channel(());
-        assert_eq!(to_bytes(whole(sent(), caller.clone()), 9).await.unwrap(), "body");
+        assert_eq!(to_bytes(whole(sent(), caller.clone(), socket::drain()), 9).await.unwrap(), "body");
         drop(here);
-        assert!(to_bytes(whole(sent(), caller), 9).await.is_err());
+        assert!(to_bytes(whole(sent(), caller, socket::drain()), 9).await.is_err());
     }
 
     #[tokio::test]
     async fn an_action_that_panics_ends_there_and_holds_nothing() {
+        let _alone = WAITS_FOR_ALL.lock().await;
         let (say, mut said) = unbounded_channel();
         let act = move || {
             let say = say.clone();
@@ -208,12 +251,206 @@ pub(crate) mod tests {
         assert_eq!(heard(&mut said).await, Some("begun"));
         drop(caller);
         assert_eq!(heard(&mut said).await, Some("alone"));
-        assert!(tokio::time::timeout(SOON, UNFINISHED.acquire_many(MOST)).await.is_ok());
+        assert!(nothing_counts().await, "a stop waits for an action that broke alone");
         let mut answer = String::new();
         let _ = asked(addr, "POST /broken", 0, b"").await.read_to_string(&mut answer).await;
         assert_eq!(answer, "");
+        assert!(nothing_counts().await, "a stop waits for an action that broke");
         let fine = reqwest::Client::new().post(format!("http://{addr}/fine")).send().await.unwrap();
         assert_eq!((fine.status(), fine.text().await.unwrap().as_str()), (StatusCode::OK, "fine"));
+        assert!(nothing_counts().await, "a stop waits for an action that was answered");
+    }
+
+    struct Wires<W>(UnboundedReceiver<W>);
+
+    impl<W: AsyncRead + AsyncWrite + Unpin + Send + 'static> axum::serve::Listener for Wires<W> {
+        type Io = W;
+        type Addr = ();
+
+        async fn accept(&mut self) -> (W, ()) {
+            match self.0.recv().await {
+                Some(wire) => (wire, ()),
+                None => std::future::pending().await,
+            }
+        }
+
+        fn local_addr(&self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct SlowToGo {
+        wire: DuplexStream,
+        go: std::sync::mpsc::Receiver<()>,
+    }
+
+    impl Drop for SlowToGo {
+        fn drop(&mut self) {
+            let _ = tokio::task::block_in_place(|| self.go.recv());
+        }
+    }
+
+    impl AsyncRead for SlowToGo {
+        fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, into: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.wire).poll_read(cx, into)
+        }
+    }
+
+    impl AsyncWrite for SlowToGo {
+        fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, part: &[u8]) -> Poll<std::io::Result<usize>> {
+            Pin::new(&mut self.wire).poll_write(cx, part)
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.wire).poll_flush(cx)
+        }
+
+        fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.wire).poll_shutdown(cx)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_waits_for_a_write_whose_caller_hangs_up_as_the_server_ends() {
+        let _alone = WAITS_FOR_ALL.lock().await;
+        let (say, mut said) = unbounded_channel();
+        let act = move || {
+            let say = say.clone();
+            async move {
+                say.send("saved").unwrap();
+                while_here(std::future::pending::<()>()).await;
+                say.send("finished").unwrap();
+            }
+        };
+        let stop: &'static Drain = Box::leak(Box::new(Drain::new()));
+        let app = Router::new().route("/act", post(act)).layer(from_fn(move |req, next| writes_until(stop, req, next)));
+        let (wires, waiting) = unbounded_channel();
+        let server = tokio::spawn(async move { axum::serve(Wires(waiting), app).with_graceful_shutdown(stop.started()).await.unwrap() });
+        let (mut caller, wire) = duplex(1024);
+        let (let_go, go) = std::sync::mpsc::channel();
+        assert!(wires.send(SlowToGo { wire, go }).is_ok());
+        caller.write_all(b"POST /act HTTP/1.1\r\nhost: here\r\ncontent-length: 0\r\n\r\n").await.unwrap();
+        assert_eq!(heard(&mut said).await, Some("saved"));
+
+        stop.start();
+        drop(caller);
+        tokio::time::timeout(SOON, server).await.expect("the server ends").unwrap();
+        let mut end = std::pin::pin!(all(SOON));
+        assert!(tokio::time::timeout(Duration::ZERO, &mut end).await.is_err(), "the stop ended before the write");
+        assert!(said.try_recv().is_err());
+        drop(let_go);
+        end.await;
+        assert_eq!(said.try_recv().ok(), Some("finished"));
+    }
+
+    #[tokio::test]
+    async fn a_stop_ends_at_its_limit_while_a_write_still_runs() {
+        let _alone = WAITS_FOR_ALL.lock().await;
+        let (say, mut said) = unbounded_channel();
+        let act = move || {
+            let say = say.clone();
+            async move {
+                say.send("begun").unwrap();
+                std::future::pending::<()>().await;
+            }
+        };
+        let addr = served(Router::new().route("/act", post(act)).layer(from_fn(writes))).await;
+        let caller = asked(addr, "POST /act", 0, b"").await;
+        assert_eq!(heard(&mut said).await, Some("begun"));
+        drop(caller);
+        tokio::time::timeout(SOON, all(Duration::from_millis(50))).await.expect("a stop ends at its limit");
+    }
+
+    pub(crate) struct Uploads {
+        wires: UnboundedSender<DuplexStream>,
+        server: JoinHandle<()>,
+        stop: &'static Drain,
+    }
+
+    impl Uploads {
+        fn open() -> Uploads {
+            let up = |body: Result<Bytes, axum::extract::rejection::BytesRejection>| async move {
+                body.map(|body| body.len().to_string()).map_err(|_| (StatusCode::BAD_REQUEST, "cut short"))
+            };
+            Uploads::to(post(up))
+        }
+
+        pub(crate) fn to(up: MethodRouter) -> Uploads {
+            let stop: &'static Drain = Box::leak(Box::new(Drain::new()));
+            let app = Router::new().route("/up", up).layer(from_fn(move |req, next| writes_until(stop, req, next)));
+            let (wires, waiting) = unbounded_channel();
+            let server = tokio::spawn(async move { axum::serve(Wires(waiting), app).with_graceful_shutdown(stop.started()).await.unwrap() });
+            Uploads { wires, server, stop }
+        }
+
+        pub(crate) async fn begin(&self, len: usize, body: &[u8]) -> DuplexStream {
+            let (mut here, there) = duplex(64 * 1024);
+            self.wires.send(there).unwrap();
+            here.write_all(format!("POST /up HTTP/1.1\r\nhost: here\r\ncontent-length: {len}\r\n\r\n").as_bytes()).await.unwrap();
+            here.write_all(body).await.unwrap();
+            here
+        }
+    }
+
+    pub(crate) async fn answer(wire: &mut DuplexStream) -> String {
+        let mut got = String::new();
+        tokio::time::timeout(Duration::from_secs(600), wire.read_to_string(&mut got)).await.expect("the upload is ended").unwrap();
+        got
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_that_sends_nothing_for_a_while_is_ended() {
+        let uploads = Uploads::open();
+        for sent in [&b""[..], b"abc"] {
+            let begun = Instant::now();
+            let mut wire = uploads.begin(5000, sent).await;
+            let got = answer(&mut wire).await;
+            assert!(got.starts_with("HTTP/1.1 400 ") && got.ends_with("cut short"), "{got}");
+            assert_eq!(begun.elapsed().as_secs(), LONGEST_SILENCE.as_secs());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_upload_that_keeps_sending_is_never_cut_off() {
+        let uploads = Uploads::open();
+        let begun = Instant::now();
+        let mut wire = uploads.begin(200, b"").await;
+        for _ in 0..200 {
+            tokio::time::sleep(LONGEST_SILENCE - Duration::from_secs(1)).await;
+            wire.write_all(b"x").await.unwrap();
+        }
+        let mut got = vec![0; 4096];
+        let n = wire.read(&mut got).await.unwrap();
+        let got = String::from_utf8_lossy(&got[..n]);
+        assert!(got.starts_with("HTTP/1.1 200 ") && got.ends_with("200"), "{got}");
+        assert!(begun.elapsed() > Duration::from_secs(90 * 60));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_does_not_wait_for_a_silent_upload_but_does_for_a_slow_one() {
+        for quiet_before in [1, 9, 25] {
+            let uploads = Uploads::open();
+            let mut silent = uploads.begin(5000, b"abc").await;
+            tokio::time::sleep(Duration::from_secs(quiet_before)).await;
+            let told = Instant::now();
+            uploads.stop.start();
+            tokio::time::timeout(Duration::from_secs(600), uploads.server).await.expect("the server stops").unwrap();
+            assert_eq!(told.elapsed().as_secs(), LONGEST_SILENCE_AT_A_STOP.as_secs().saturating_sub(quiet_before));
+            assert!(answer(&mut silent).await.starts_with("HTTP/1.1 400 "));
+        }
+
+        let uploads = Uploads::open();
+        let mut slow = uploads.begin(10, b"").await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        uploads.stop.start();
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert!(!uploads.server.is_finished());
+            slow.write_all(b"x").await.unwrap();
+        }
+        let got = answer(&mut slow).await;
+        assert!(got.starts_with("HTTP/1.1 200 ") && got.ends_with("10"), "{got}");
+        tokio::time::timeout(SOON, uploads.server).await.expect("the server stops").unwrap();
     }
 
     type Orders = Arc<Mutex<Vec<Value>>>;

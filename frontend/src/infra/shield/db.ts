@@ -66,22 +66,27 @@ export const put = (store: Store, key: IDBValidKey, value: unknown) => run(store
 export const del = (store: Store, key: IDBValidKey) => run(store, 'readwrite', (s) => s.delete(key));
 export const within = <T>(store: Store, lo: string, hi: string) => run<T[]>(store, 'readonly', (s) => s.getAll(IDBKeyRange.bound(lo, hi)) as IDBRequest<T[]>);
 
-export const wipe = async (owner?: string): Promise<void> => {
+export const wipe = async (owner?: string, still?: () => boolean): Promise<boolean> => {
   try {
-    if (typeof indexedDB === 'undefined') return;
+    if (typeof indexedDB === 'undefined') return true;
     if (!opened && typeof indexedDB.databases === 'function') {
       const known = await indexedDB.databases();
-      if (!known.some((d) => d.name === DB)) return;
+      if (!known.some((d) => d.name === DB)) return true;
     }
     const db = await open();
     const names = [...db.objectStoreNames];
-    if (!names.length) return;
+    if (!names.length) return true;
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(names, 'readwrite');
       const clear = () => {
         for (const name of names) tx.objectStore(name).clear();
       };
-      if (owner === undefined || !names.includes('self')) clear();
+      if (still) {
+        const first = tx.objectStore(names[0]!).count();
+        first.onsuccess = () => {
+          if (still()) clear();
+        };
+      } else if (owner === undefined || !names.includes('self')) clear();
       else {
         const self = tx.objectStore('self').get('self') as IDBRequest<{ accountId: string } | undefined>;
         self.onsuccess = () => {
@@ -90,6 +95,10 @@ export const wipe = async (owner?: string): Promise<void> => {
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('indexeddb failed'));
+      tx.onabort = () => reject(tx.error ?? new Error('indexeddb aborted'));
     });
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 };

@@ -4,12 +4,14 @@ import { Link, useParams } from 'react-router-dom';
 
 import { type AboutPage, shownBlocks } from '@/infra/about-blocks';
 import { api, isMissingPage } from '@/infra/api';
+import { askUntilAnswered } from '@/infra/ask-until-answered';
 import { cleanName, isValidName } from '@/infra/names';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { NoSuchUser } from '@/shared-components/NoSuchUser';
 import { PageView } from '@/shared-components/about/PageView';
+import { useBarShift } from '@/shared-components/about/useBarShift';
 
 type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'none'; avatar: number | null } | { kind: 'gone' } | { kind: 'failed' };
 
@@ -20,21 +22,14 @@ function useLivePage(name: string): [Load, () => void] {
   const [tries, setTries] = useState(0);
   useEffect(() => {
     if (!isValidName(name)) return;
-    let live = true;
-    api
-      .aboutBlocks(name)
-      .then((page) => {
-        if (!live) return;
+    return askUntilAnswered(
+      (options) => api.aboutBlocks(name, options),
+      (page) => {
         const shown = shownBlocks(page.blocks, page.socials.links.length);
         setLoad(shown.length > 0 ? { kind: 'page', page } : { kind: 'none', avatar: page.avatar });
-      })
-      .catch((err: unknown) => {
-        if (!live) return;
-        setLoad(isMissingPage(err) ? { kind: 'gone' } : { kind: 'failed' });
-      });
-    return () => {
-      live = false;
-    };
+      },
+      (err) => setLoad(isMissingPage(err) ? { kind: 'gone' } : { kind: 'failed' })
+    );
   }, [name, tries]);
   const retry = () => {
     setLoad({ kind: 'loading' });
@@ -45,6 +40,7 @@ function useLivePage(name: string): [Load, () => void] {
 
 function Body({ name }: { name: string }) {
   const [load, retry] = useLivePage(name);
+  useBarShift();
   useTabTitle(load.kind === 'gone' ? 'no such user' : `${name} · about`);
   return (
     <div id="about-page" className="min-h-dvh bg-background" style={GLOW}>

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-use axum::extract::{DefaultBodyLimit, FromRequest, OriginalUri, Path, RawQuery, Request, State};
+use axum::extract::{DefaultBodyLimit, OriginalUri, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -14,6 +14,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::arriving::Arriving;
 use crate::auth::Me;
 use crate::chat::Peaks;
 use crate::chat_videos::{
@@ -68,8 +69,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     let peaks = peaks_of(query.as_deref()).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
     let kind = crate::vpn::upload_kind(query.as_deref());
     crate::vpn::upload(&s, me.id, &headers, kind, "chat audio upload").await?;
-    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
-    let body = match body {
+    let (file, _place) = Arriving(req).counted(&me.id.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big()),
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
@@ -163,7 +164,8 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad voice message"));
     };
     let viewer = me.map(|m| m.id);
-    let Some(access) = media::access(&s.db, Kind::Audio, id, viewer).await? else {
+    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
+    let Some(access) = media::access(&s.db, Kind::Audio, id, viewer, site_admin).await? else {
         return Err(media::missing(&s.db, Kind::Audio, id).await);
     };
     if let Some(no) = media::refused(&access) {
@@ -175,7 +177,6 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
         return Err(media::missing(&s.db, Kind::Audio, id).await);
     };
     let uploader = viewer.is_some() && by == viewer;
-    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
     let len = len.max(0) as u64;
     let key = key_of(id, &mime);
     let mut out = HeaderMap::new();
@@ -729,7 +730,7 @@ pub(crate) mod tests {
         have
     }
 
-    fn clip(scratch: &Scratch, seconds: u32, kind: &str) -> Vec<u8> {
+    pub(crate) fn clip(scratch: &Scratch, seconds: u32, kind: &str) -> Vec<u8> {
         let out = scratch.file(&format!("clip.{kind}"));
         let mut cmd = Command::new(bin("FFMPEG", "ffmpeg"));
         cmd.args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440"]).args(["-t", &seconds.to_string(), "-metadata", "title=SECRET-TITLE"]);

@@ -9,6 +9,7 @@ import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
 import { defineConfig, loadEnv, type Plugin, type ResolvedConfig } from 'vite';
 
+import { repairVirtuoso } from './scripts/repair-virtuoso.ts';
 import { shareShell } from './scripts/share-shell.ts';
 import tailwindConfig from './tailwind.config';
 
@@ -46,6 +47,14 @@ const techDocs = (dir: string): Plugin => ({
       const hit = changed.endsWith('.html') ? [relative(dir, changed)] : pages();
       for (const page of hit) server.hot.send({ type: 'full-reload', path: `/tech-docs/${page}` });
     });
+  }
+});
+
+const repairedVirtuoso = (): Plugin => ({
+  name: 'repaired-virtuoso',
+  transform(code, id) {
+    if (!/\/react-virtuoso\/dist\/index\.mjs(?:\?|$)/.test(id)) return null;
+    return { code: repairVirtuoso(code), map: null };
   }
 });
 
@@ -244,6 +253,34 @@ const deferStylesheet = (boot: BootParts, stylesheet: string, path: string): Plu
   };
 };
 
+const PRELOAD_HELPER = '\0vite/preload-helper.js';
+const PRELOAD_FAILED = 'e.payload = err;';
+const PART_IMPORT = /\bimport\((["'`])(\.\/[^"'`]+\.js)\1\)/g;
+
+const partDoors = (): Plugin => ({
+  name: 'part-doors',
+  apply: 'build',
+  transform(code, id) {
+    if (id !== PRELOAD_HELPER) return null;
+    if (code.split(PRELOAD_FAILED).length !== 2) throw new Error(`vite's preload helper changed shape: no single ${PRELOAD_FAILED}`);
+    return { code: code.replace(PRELOAD_FAILED, `${PRELOAD_FAILED} e.files = deps;`), map: null };
+  },
+  renderChunk(code) {
+    if (code.search(PART_IMPORT) < 0) return null;
+    return { code: code.replace(PART_IMPORT, '(globalThis.__mended?.["$2"]??$&)'), map: null };
+  },
+  generateBundle(_options, bundle) {
+    const chunks = Object.values(bundle).filter((file) => file.type === 'chunk');
+    if (!chunks.some((chunk) => chunk.code.includes('__mended?.['))) throw new Error('no part import asks for its mended copy');
+    for (const chunk of chunks) {
+      if (!chunk.isDynamicEntry) continue;
+      const from = `from"./${chunk.fileName.split('/').at(-1)}";\n`;
+      const source = `export*${from}${chunk.exports.includes('default') ? `export{default}${from}` : ''}`;
+      this.emitFile({ type: 'asset', fileName: chunk.fileName.replace(/\.js$/, '.again.js'), source });
+    }
+  }
+});
+
 const versionFile = (build: string, version: string): Plugin => ({
   name: 'version-file',
   apply: 'build',
@@ -296,12 +333,14 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       remixIcons(),
+      repairedVirtuoso(),
       react(),
       preloadFirstPage(boot, [
         { path: '^/$', module: '/src/app/home/HomePage.tsx' }
       ]),
       deferStylesheet(boot, join(here, 'src', 'app', 'globals.css'), '^/$'),
       bootScript(join(here, 'src', 'boot'), boot),
+      partDoors(),
       versionFile(build, version),
       shareShellFile(),
       showDocs && techDocs(docsDir)
@@ -313,6 +352,9 @@ export default defineConfig(({ mode }) => {
       alias: [
         { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) }
       ]
+    },
+    optimizeDeps: {
+      exclude: ['react-virtuoso']
     },
     server: {
       port: 42069,

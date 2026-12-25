@@ -12,7 +12,7 @@ test('the filter is a mod tab for anyone who kicks or bans', () => {
   assert.match(room, /type ManageTab = [^;]*'automod'/);
   assert.match(
     room,
-    /id: 'automod',\s*label: 'filter',\s*group: 'mod',\s*icon: <RiRobot2Line aria-hidden size=\{18\} \/>,\s*shown: \(room\) => room\.perms\.kick \|\| room\.perms\.ban/
+    /id: 'automod',\s*label: 'filter',\s*group: 'mod',\s*icon: RiRobot2Line,\s*shown: \(room\) => room\.perms\.kick \|\| room\.perms\.ban/
   );
   assert.ok(room.indexOf("id: 'automod'") > room.indexOf("id: 'bans'"));
   assert.match(room, /\{tab === 'automod' && <AutomodSection server=\{server\} \/>\}/);
@@ -67,13 +67,13 @@ test('the add button is a fixed plus and add, as tall as the field', () => {
   const button = section.slice(section.indexOf('<Button\n'), section.indexOf('</Button>') + '</Button>'.length);
   assert.match(button, /id="automod-word-add"/);
   assert.match(button, /variant="outline"/);
-  assert.match(button, /className="h-7 w-20 shrink-0 gap-1\.5 py-0 max-md:h-11"/);
+  assert.match(button, /className="h-7 w-20 shrink-0 gap-1\.5 py-0 max-md:h-11 slim:h-10"/);
   assert.match(button, />\s*<RiAddLine aria-hidden size=\{16\} className="shrink-0" \/>\s*add\s*<\/Button>/);
   assert.doesNotMatch(button, /\{term\}|\{draft\}|\{label\}|truncate|active:|scale/);
   assert.doesNotMatch(section, /addLabel|<Tooltip content=\{label\}>/);
   assert.doesNotMatch(src('app/explore/mod-lists.ts'), /addLabel/);
   const lists = src('app/explore/ModLists.tsx');
-  assert.match(lists, /export const MOD_FIELD =\s*'flex h-7 [^']*max-md:h-11'/);
+  assert.match(lists, /export const MOD_FIELD =\s*'flex h-7 [^']*max-md:h-11 slim:h-10'/);
   assert.match(src('shared-components/Button.tsx'), /active:scale-\[0\.97\]/);
 });
 

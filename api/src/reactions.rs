@@ -59,6 +59,7 @@ pub(crate) async fn may_put(db: &PgPool, user: Uuid, emoji: &str, group: Option<
 pub(crate) async fn drop_emote(db: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let id = id.to_string();
     let mut tx = db.begin().await?;
+    crate::db_pool::allow_big_change(&mut tx).await?;
     sqlx::query("DELETE FROM chat_reactions WHERE emoji = $1").bind(&id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM dm_reactions WHERE emoji = $1").bind(&id).execute(&mut *tx).await?;
     tx.commit().await
@@ -282,6 +283,7 @@ mod tests {
             groups: Vec::new(),
             avatar: None,
             oauth_verified: false,
+            has_page: None,
             user_id: Some(alice),
             at: 1729000000000,
             image: None,

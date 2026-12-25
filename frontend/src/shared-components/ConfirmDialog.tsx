@@ -7,9 +7,11 @@ import { Button } from '@/shared-components/Button';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { MODAL_BODY, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
+import { useEscapeHold, useWindowHold } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 const FOOT = 'mt-6 flex items-center justify-end';
+const BUSY_AFTER_MS = 300;
 
 interface ConfirmDialogProps {
   id: string;
@@ -29,6 +31,7 @@ interface ConfirmDialogProps {
   yesVariant?: 'danger' | 'primary' | 'secondary';
   onNoClick?: () => void;
   stayOpen?: boolean;
+  waits?: (wanted: () => boolean) => Promise<boolean>;
   alone?: boolean;
   busy?: boolean;
   error?: string;
@@ -70,6 +73,7 @@ function ConfirmBox({
   yesVariant = 'danger',
   onNoClick,
   stayOpen = false,
+  waits,
   alone = false,
   busy = false,
   error,
@@ -80,7 +84,14 @@ function ConfirmBox({
 }: ConfirmDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const yesRef = useSaveShortcut({ dirty, busy, enabled: !!onSave && stayOpen && !alone, press: false, save: () => onSave?.() });
+  const held = useWindowHold(busy);
+  useEscapeHold(dialogRef, held);
   const saidYes = useRef(false);
+  const yesButton = useRef<HTMLButtonElement | null>(null);
+  const working = useRef(false);
+  const swiped = useRef(false);
+  const [slow, setSlow] = useState(false);
+  const [refused, setRefused] = useState(0);
   const pressedBackdrop = useRef(false);
   const [closedError, setClosedError] = useState('');
   if (!error && closedError) setClosedError('');
@@ -97,6 +108,10 @@ function ConfirmBox({
     };
   }, []);
 
+  useLayoutEffect(() => {
+    if (refused > 0) yesButton.current?.focus();
+  }, [refused]);
+
   const said = message && (
     <p id={`${id}-message`} className={cn('text-textSecondary', closable && 'text-sm')}>
       {message}
@@ -104,12 +119,29 @@ function ConfirmBox({
   );
 
   const close = () => {
-    if (!busy) dialogRef.current?.close();
+    if (!held) dialogRef.current?.close();
+  };
+  const sayYes = () => {
+    saidYes.current = true;
+    close();
+  };
+  const waitThenYes = async (ready: NonNullable<typeof waits>) => {
+    if (working.current) return;
+    working.current = true;
+    const timer = setTimeout(() => setSlow(true), BUSY_AFTER_MS);
+    const wanted = () => dialogRef.current?.open === true && !swiped.current;
+    const done = await ready(wanted).catch(() => false);
+    clearTimeout(timer);
+    working.current = false;
+    if (!wanted()) return;
+    if (done) return sayYes();
+    setSlow(false);
+    setRefused((n) => n + 1);
   };
   const onCancel = (e: SyntheticEvent<HTMLDialogElement>) => {
-    if (busy) e.preventDefault();
+    if (held) e.preventDefault();
   };
-  useSheetBack(close);
+  useSheetBack(() => !held && close());
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget;
   };
@@ -139,7 +171,13 @@ function ConfirmBox({
         className
       )}
     >
-      <SheetGrab onDismiss={close} />
+      <SheetGrab
+        onDismiss={close}
+        busy={held}
+        onLetGo={() => {
+          swiped.current = true;
+        }}
+      />
       <h2
         id={`${id}-title`}
         className={cn('border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight', icon && 'flex items-center gap-2', closable && 'pr-10')}
@@ -148,7 +186,7 @@ function ConfirmBox({
         {title}
       </h2>
       {closable && (
-        <button id={`${id}-close`} type="button" aria-label="close" disabled={busy} onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
+        <button id={`${id}-close`} type="button" aria-label="close" disabled={held} onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
           <RiCloseLine size={14} aria-hidden />
         </button>
       )}
@@ -183,7 +221,7 @@ function ConfirmBox({
       ) : stayOpen && footer === 'split' ? (
         <div className={cn('mt-6 grid gap-3', no !== null && 'grid-cols-2')}>
           {no !== null && (
-            <Button id={`${id}-no`} size="sm" className="w-full" disabled={busy} onClick={onNoClick ?? close}>
+            <Button id={`${id}-no`} size="sm" className="w-full" disabled={onNoClick ? busy : held} onClick={onNoClick ?? close}>
               {no}
             </Button>
           )}
@@ -201,7 +239,7 @@ function ConfirmBox({
           {footerStart}
           <span className="ml-auto flex items-center gap-3">
             {no !== null && (
-              <Button id={`${id}-no`} size="sm" disabled={busy} onClick={onNoClick ?? close}>
+              <Button id={`${id}-no`} size="sm" disabled={onNoClick ? busy : held} onClick={onNoClick ?? close}>
                 {no}
               </Button>
             )}
@@ -228,15 +266,20 @@ function ConfirmBox({
             {no}
           </button>
           <Button
+            ref={yesButton}
             id={`${id}-yes`}
             variant="danger"
-            className="px-4 py-2"
-            onClick={() => {
-              saidYes.current = true;
-              close();
-            }}
+            className="relative px-4 py-2"
+            disabled={slow}
+            aria-busy={slow}
+            onClick={() => (waits ? void waitThenYes(waits) : sayYes())}
           >
-            {yes}
+            <span className={cn(slow && 'invisible')}>{yes}</span>
+            {slow && (
+              <span className="absolute inset-0 flex items-center justify-center">
+                <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />
+              </span>
+            )}
           </Button>
         </div>
       )}

@@ -284,11 +284,16 @@ test('words left in the box stay with their account when tried again before it i
 
 test('a line that was not sent stays with the account it was written as', async () => {
   const { room, leave } = await enter()
+  store.set(room.pendingAtom, [{ id: 'pending-0', from: 'ann', text: 'lost before', at: 1, verified: true, groups: [], avatar: null, images: [], channel: 'general', pending: 'failed' }])
+  const drawn = new Set<string>()
+  const off = store.sub(room.visibleLinesAtom, () => store.get(room.visibleLinesAtom).forEach((line) => drawn.add(line.text)))
   signIn('cat')
   await say(room, 'from ann')
-  await until(() => store.get(room.pendingAtom).some((line) => line.pending === 'failed'))
   await until(() => store.get(meAtom) === 'cat')
   assert.deepEqual(store.get(room.pendingAtom), [])
+  await settle(600)
+  off()
+  assert.equal(drawn.has('from ann'), false)
   leave()
   await settle(150)
 })
@@ -312,7 +317,7 @@ test('an encrypted line and a reaction carry the account they were written as', 
   room.seal = null
   await groupApi.send('group', 'general', { sealed: {} as never, blobs: [], mentions: [], as: 'ann' }, 'k')
   await groupApi.react('group', 'general', 's1', '🔥', true, 'ann')
-  await api.sendSealedDm('bob', {} as never, [], 'k', 'ann')
+  await api.sendSealedDm('bob', {} as never, [], 'k', 'ann', true)
   assert.deepEqual(calls.map((call) => call.body.as), ['ann', 'ann', 'ann'])
   leave()
   await settle(150)

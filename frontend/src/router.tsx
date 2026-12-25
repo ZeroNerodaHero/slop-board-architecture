@@ -1,30 +1,33 @@
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect, useSyncExternalStore } from 'react';
-import { Navigate, Outlet, createBrowserRouter, useLocation, useParams } from 'react-router-dom';
+import { type ComponentType, Suspense, use, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type Location, Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { CrashPage } from '@/app/CrashPage';
 import { NotFoundPage } from '@/app/NotFoundPage';
-import { authDialogAtom } from '@/infra/atoms/auth-atoms';
-import { cropRequestAtom } from '@/infra/atoms/crop-atoms';
-import { dmOpenAtom } from '@/infra/atoms/dm-atoms';
+import { type AccountOver, overArrived } from '@/infra/atoms/account-over';
+import { authDialogAtom, closeAuthDialog } from '@/infra/atoms/auth-atoms';
+import { cropRequestAtom, dropCrop } from '@/infra/atoms/crop-atoms';
+import { dmOpenAtom, hideDms } from '@/infra/atoms/dm-atoms';
 import { dmCallAtom, dmRingAtom } from '@/infra/atoms/dm-call-atoms';
-import { inspectorOpenAtom, timingsOpenAtom } from '@/infra/atoms/inspector-atoms';
-import { notificationsOpenAtom } from '@/infra/atoms/notification-atoms';
-import { profilePopupAtom } from '@/infra/atoms/profile-popup-atoms';
+import { closeInspector, closeTimings, inspectorOpenAtom, timingsOpenAtom } from '@/infra/atoms/inspector-atoms';
+import { closeNotifications, notificationsOpenAtom } from '@/infra/atoms/notification-atoms';
+import { closeProfilePopup, profilePopupAtom } from '@/infra/atoms/profile-popup-atoms';
 import { panelSideAtom, perfModeAtom } from '@/infra/atoms/settings-atoms';
-import { logoutToastAtom, shieldSetupAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
-import { userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
+import { closeShieldSetup, closeUnlockSheet, logoutToastAtom, shieldSetupAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
+import { closeUserModal, userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
-import { CodePartGate, codePart } from '@/infra/code-part';
 import { keyIn, pathIn, slugIn } from '@/infra/group-slug-map';
 import { groupSlugsAtom } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
+import { onBackOnline, pageBusy, pageShown, pageWaits, retryPages, stepsBackTo, subscribePages, trackHeldPages } from '@/infra/lazy-load';
 import { cleanName } from '@/infra/names';
 import { loadHomePage, loadServerPage } from '@/infra/prefetch';
+import { pressOnce } from '@/infra/press-once';
 import { trackBackTrails } from '@/infra/back-trail';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
-import { useWhoWait } from '@/infra/use-who-wait';
+import { trackSheetPages, watchSheetPages } from '@/infra/sheet-back';
 import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
+import { lazyPage, lazyPart, OfflineDialog, PartGate } from '@/shared-components/lazy-part';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
 import { loadFriends, UserPanel } from '@/shared-components/UserPanel';
 import { FriendManager } from '@/shared-components/FriendManager';
@@ -33,21 +36,28 @@ import { WhenUsed } from '@/shared-components/WhenUsed';
 import { strandedNotice, subscribeStranded } from '@/app/board/post-as';
 import { cn } from '@/utils/cn';
 
-const FriendChat = lazy(() => import('@/shared-components/FriendChat').then((m) => ({ default: m.FriendChat })));
-const Notifications = lazy(() => import('@/shared-components/Notifications').then((m) => ({ default: m.Notifications })));
-const Inspector = lazy(() => import('@/shared-components/Inspector').then((m) => ({ default: m.Inspector })));
-const TimingsWindow = lazy(() => import('@/shared-components/debug/TimingsWindow').then((m) => ({ default: m.TimingsWindow })));
-const PerfHud = lazy(() => import('@/shared-components/debug/PerfHud').then((m) => ({ default: m.PerfHud })));
-const UserModal = lazy(() => import('@/shared-components/UserModal').then((m) => ({ default: m.UserModal })));
-const AuthDialog = lazy(() => import('@/shared-components/AuthDialog').then((m) => ({ default: m.AuthDialog })));
-const ProfilePopup = lazy(() => import('@/shared-components/ProfilePopup').then((m) => ({ default: m.ProfilePopup })));
-const VoicePip = lazy(() => import('@/app/explore/VoicePip').then((m) => ({ default: m.VoicePip })));
-const CallRing = lazy(() => import('@/shared-components/CallRing').then((m) => ({ default: m.CallRing })));
-const ShieldUnlockSheet = lazy(() => import('@/shared-components/shield/ShieldUnlockSheet').then((m) => ({ default: m.ShieldUnlockSheet })));
-const ShieldSetupModal = lazy(() => import('@/shared-components/shield/ShieldSetupModal').then((m) => ({ default: m.ShieldSetupModal })));
-const ShieldToast = lazy(() => import('@/shared-components/shield/ShieldToast').then((m) => ({ default: m.ShieldToast })));
-const StrandedNotice = lazy(() => import('@/app/board/stranded-notice').then((m) => ({ default: m.StrandedNotice })));
-const CropDialog = lazy(() => import('@/shared-components/CropDialog').then((m) => ({ default: m.CropDialog })));
+function arriving(name: AccountOver, Sheet: ComponentType) {
+  return function Arriving() {
+    useLayoutEffect(() => overArrived(name), []);
+    return <Sheet />;
+  };
+}
+
+const FriendChat = lazyPart(() => import('@/shared-components/FriendChat').then((m) => ({ default: arriving('chat', m.FriendChat) })), hideDms);
+const Notifications = lazyPart(() => import('@/shared-components/Notifications').then((m) => ({ default: arriving('notifications', m.Notifications) })), closeNotifications);
+const Inspector = lazyPart(() => import('@/shared-components/Inspector').then((m) => ({ default: m.Inspector })), closeInspector);
+const TimingsWindow = lazyPart(() => import('@/shared-components/debug/TimingsWindow').then((m) => ({ default: m.TimingsWindow })), closeTimings);
+const PerfHud = lazyPart(() => import('@/shared-components/debug/PerfHud').then((m) => ({ default: m.PerfHud })), 'quiet');
+const UserModal = lazyPart(() => import('@/shared-components/UserModal').then((m) => ({ default: arriving('settings', m.UserModal) })), closeUserModal);
+const AuthDialog = lazyPart(() => import('@/shared-components/AuthDialog').then((m) => ({ default: arriving('login', m.AuthDialog) })), closeAuthDialog);
+const ProfilePopup = lazyPart(() => import('@/shared-components/ProfilePopup').then((m) => ({ default: m.ProfilePopup })), closeProfilePopup);
+const VoicePip = lazyPart(() => import('@/app/explore/VoicePip').then((m) => ({ default: m.VoicePip })), 'quiet');
+const CallRing = lazyPart(() => import('@/shared-components/CallRing').then((m) => ({ default: m.CallRing })), 'quiet');
+const ShieldUnlockSheet = lazyPart(() => import('@/shared-components/shield/ShieldUnlockSheet').then((m) => ({ default: m.ShieldUnlockSheet })), closeUnlockSheet);
+const ShieldSetupModal = lazyPart(() => import('@/shared-components/shield/ShieldSetupModal').then((m) => ({ default: m.ShieldSetupModal })), closeShieldSetup);
+const ShieldToast = lazyPart(() => import('@/shared-components/shield/ShieldToast').then((m) => ({ default: m.ShieldToast })), 'quiet');
+const StrandedNotice = lazyPart(() => import('@/app/board/stranded-notice').then((m) => ({ default: m.StrandedNotice })), 'quiet');
+const CropDialog = lazyPart(() => import('@/shared-components/CropDialog').then((m) => ({ default: m.CropDialog })), dropCrop);
 
 function FriendChatWhenUsed() {
   const open = useAtomValue(dmOpenAtom);
@@ -168,6 +178,51 @@ function CallRingWhenUsed() {
   );
 }
 
+function HeldPage() {
+  const here = useLocation();
+  const navigate = useNavigate();
+  const waits = useSyncExternalStore(subscribePages, pageWaits);
+  const busy = useSyncExternalStore(subscribePages, pageBusy);
+  const shown = useSyncExternalStore(subscribePages, pageShown);
+  const settled = useRef<Location | null>(null);
+  const [refused, setRefused] = useState(0);
+  const kept = router.state.location.key !== here.key;
+  const on = waits && (kept || !shown);
+  useEffect(() => {
+    if (pageShown()) settled.current = here;
+  }, [here, shown]);
+  useLayoutEffect(() => pressOnce(router, here), [here]);
+  useEffect(() => (on ? onBackOnline(retryPages) : undefined), [on]);
+  if (!on) return null;
+  const close = () => {
+    if (!pageWaits()) return;
+    const from = settled.current;
+    if (!from || from.key === router.state.location.key) return setRefused((n) => n + 1);
+    const steps = stepsBackTo(from.key);
+    if (steps === null) void navigate(from, { replace: true });
+    else void navigate(steps);
+  };
+  return <OfflineDialog key={refused} busy={busy} onRetry={retryPages} onClose={close} />;
+}
+
+const never = new Promise<never>(() => {});
+
+function PageGap() {
+  if (pageShown() && arrival.historyAction !== 'POP') use(never);
+  return null;
+}
+
+function Pages() {
+  return (
+    <>
+      <PartGate fallback={<PageGap />}>
+        <Outlet />
+      </PartGate>
+      <HeldPage />
+    </>
+  );
+}
+
 function Shell() {
   const side = useAtomValue(panelSideAtom);
   const perf = useAtomValue(perfModeAtom);
@@ -182,10 +237,10 @@ function Shell() {
         )}
       >
         <UserPanel />
-        <div className="relative min-w-0 flex-1">
-          <CodePartGate>
+        <div id="page" className="relative min-w-0 flex-1">
+          <PartGate fallback={<PageGap />}>
             <Outlet />
-          </CodePartGate>
+          </PartGate>
         </div>
         <FriendChatWhenUsed />
         <NotificationsWhenUsed />
@@ -212,22 +267,22 @@ function Shell() {
   );
 }
 
-const HomePage = codePart(() => loadHomePage().then((m) => m.HomePage));
-const BoardStage = codePart(() => import('@/app/board/stage').then((m) => m.BoardStage));
-const BoardIndex = codePart(() => import('@/app/board/index-page').then((m) => m.BoardIndex));
-const NewsPage = codePart(() => import('@/app/home/NewsPage').then((m) => m.NewsPage));
-const NewsPostPage = codePart(() => import('@/app/home/NewsPostPage').then((m) => m.NewsPostPage));
-const ExplorePage = codePart(() => import('@/app/explore/ExplorePage').then((m) => m.ExplorePage));
-const ServerPage = codePart(() => loadServerPage().then((m) => m.ServerPage));
-const AuthPage = codePart(() => import('@/app/auth/AuthPage').then((m) => m.AuthPage));
-const OAuthPage = codePart(() => import('@/app/auth/OAuthPage').then((m) => m.OAuthPage));
-const PeoplePage = codePart(() => import('@/app/people/PeoplePage').then((m) => m.PeoplePage));
-const AdminPage = codePart(() => import('@/app/admin/AdminPage').then((m) => m.AdminPage));
-const JoinPage = codePart(() => import('@/app/join/JoinPage').then((m) => m.JoinPage));
-const LinkPage = codePart(() => import('@/app/link/LinkPage').then((m) => m.LinkPage));
-const AboutMePage = codePart(() => import('@/app/about-me/AboutMePage').then((m) => m.AboutMePage));
-const FleetPage = codePart(() => import('@/app/fleet/FleetPage').then((m) => m.FleetPage));
-const ProfilePage = codePart(() => import('@/app/profile/ProfilePage').then((m) => m.ProfilePage));
+const HomePage = lazyPage(() => loadHomePage().then((m) => ({ default: m.HomePage })));
+const BoardStage = lazyPage(() => import('@/app/board/stage').then((m) => ({ default: m.BoardStage })));
+const BoardIndex = lazyPage(() => import('@/app/board/index-page').then((m) => ({ default: m.BoardIndex })));
+const NewsPage = lazyPage(() => import('@/app/home/NewsPage').then((m) => ({ default: m.NewsPage })));
+const NewsPostPage = lazyPage(() => import('@/app/home/NewsPostPage').then((m) => ({ default: m.NewsPostPage })));
+const ExplorePage = lazyPage(() => import('@/app/explore/ExplorePage').then((m) => ({ default: m.ExplorePage })));
+const ServerPage = lazyPage(() => loadServerPage().then((m) => ({ default: m.ServerPage })));
+const AuthPage = lazyPage(() => import('@/app/auth/AuthPage').then((m) => ({ default: m.AuthPage })));
+const OAuthPage = lazyPage(() => import('@/app/auth/OAuthPage').then((m) => ({ default: m.OAuthPage })));
+const PeoplePage = lazyPage(() => import('@/app/people/PeoplePage').then((m) => ({ default: m.PeoplePage })));
+const AdminPage = lazyPage(() => import('@/app/admin/AdminPage').then((m) => ({ default: m.AdminPage })));
+const JoinPage = lazyPage(() => import('@/app/join/JoinPage').then((m) => ({ default: m.JoinPage })));
+const LinkPage = lazyPage(() => import('@/app/link/LinkPage').then((m) => ({ default: m.LinkPage })));
+const AboutMePage = lazyPage(() => import('@/app/about-me/AboutMePage').then((m) => ({ default: m.AboutMePage })));
+const FleetPage = lazyPage(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
+const ProfilePage = lazyPage(() => import('@/app/profile/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 
 function useDesktopScrollSnap() {
   const mobile = useIsMobile();
@@ -239,12 +294,6 @@ function useDesktopScrollSnap() {
       root.style.scrollSnapType = '';
     };
   }, [mobile]);
-}
-
-function HomeRoute() {
-  const phone = useIsMobile();
-  const waiting = useWhoWait();
-  return phone && waiting ? null : <HomePage />;
 }
 
 function BoardRoute() {
@@ -264,65 +313,68 @@ function ServerRoute() {
   return <ServerPage key={key} server={key} />;
 }
 
+watchSheetPages();
 export const router = createBrowserRouter([
   {
-    path: '/fleet',
-    handle: FleetPage.load,
-    errorElement: <CrashPage />,
-    element: (
-      <CodePartGate>
-        <FleetPage />
-      </CodePartGate>
-    )
-  },
-  {
-    path: '/about-me/:name',
-    handle: AboutMePage.load,
-    errorElement: <CrashPage />,
-    element: (
-      <CodePartGate>
-        <AboutMePage />
-      </CodePartGate>
-    )
-  },
-  {
-    handle: loadFriends,
-    element: <Shell />,
+    element: <Pages />,
     errorElement: <CrashPage />,
     children: [
-      { path: '/', handle: HomePage.load, element: <HomeRoute /> },
-      { path: '/news', handle: NewsPage.load, element: <NewsPage /> },
-      { path: '/news/:slug', handle: NewsPostPage.load, element: <NewsPostPage /> },
-      { path: '/board', handle: BoardIndex.load, element: <BoardIndex /> },
       {
-        path: '/board/:board',
-        handle: BoardStage.load,
-        element: <BoardRoute />,
-        children: [
-          { index: true, element: null },
-          { path: 'archive', element: null },
-          { path: ':slug', element: null }
-        ]
+        path: '/fleet',
+        handle: FleetPage.load,
+        errorElement: <CrashPage />,
+        element: <FleetPage />
       },
-      { path: '/groups', handle: ExplorePage.load, element: <ExplorePage /> },
-      { path: '/groups/:server/:channel?', handle: ServerPage.load, element: <ServerRoute /> },
-      { path: '/login', handle: AuthPage.load, element: <AuthPage mode="login" /> },
-      { path: '/signup', handle: AuthPage.load, element: <AuthPage mode="signup" /> },
-      { path: '/oauth', handle: OAuthPage.load, element: <OAuthPage /> },
-      { path: '/people', handle: PeoplePage.load, element: <PeoplePage /> },
-      { path: '/profile/:name', handle: ProfilePage.load, element: <ProfilePage /> },
-      { path: '/join/:code', handle: JoinPage.load, element: <JoinPage /> },
-      { path: '/link', handle: LinkPage.load, element: <LinkPage /> },
-      { path: '/admin', handle: AdminPage.load, element: <AdminPage /> },
-      { path: '*', element: <NotFoundPage /> }
+      {
+        path: '/about-me/:name',
+        handle: AboutMePage.load,
+        errorElement: <CrashPage />,
+        element: <AboutMePage />
+      },
+      {
+        handle: loadFriends,
+        element: <Shell />,
+        errorElement: <CrashPage />,
+        children: [
+          { path: '/', handle: HomePage.load, element: <HomePage /> },
+          { path: '/news', handle: NewsPage.load, element: <NewsPage /> },
+          { path: '/news/:slug', handle: NewsPostPage.load, element: <NewsPostPage /> },
+          { path: '/board', handle: BoardIndex.load, element: <BoardIndex /> },
+          {
+            path: '/board/:board',
+            handle: BoardStage.load,
+            element: <BoardRoute />,
+            children: [
+              { index: true, element: null },
+              { path: 'archive', element: null },
+              { path: ':slug', element: null }
+            ]
+          },
+          { path: '/groups', handle: ExplorePage.load, element: <ExplorePage /> },
+          { path: '/groups/:server/:channel?', handle: ServerPage.load, element: <ServerRoute /> },
+          { path: '/login', handle: AuthPage.load, element: <AuthPage mode="login" /> },
+          { path: '/signup', handle: AuthPage.load, element: <AuthPage mode="signup" /> },
+          { path: '/oauth', handle: OAuthPage.load, element: <OAuthPage /> },
+          { path: '/people', handle: PeoplePage.load, element: <PeoplePage /> },
+          { path: '/profile/:name', handle: ProfilePage.load, element: <ProfilePage /> },
+          { path: '/join/:code', handle: JoinPage.load, element: <JoinPage /> },
+          { path: '/link', handle: LinkPage.load, element: <LinkPage /> },
+          { path: '/admin', handle: AdminPage.load, element: <AdminPage /> },
+          { path: '*', element: <NotFoundPage /> }
+        ]
+      }
     ]
   }
 ]);
+trackSheetPages(router);
 trackBackTrails(router);
 trackScroll(router);
+trackHeldPages(router);
+let arrival = router.state;
+router.subscribe((state) => {
+  if (state.location.key !== arrival.location.key) arrival = state;
+});
 
-export function loadFirstPage(): Promise<unknown> | undefined {
-  const parts = router.state.matches.flatMap(({ route }) => (route.handle ? [(route.handle as () => Promise<unknown>)()] : []));
-  for (const part of parts) part.catch(() => undefined);
-  return parts.at(-1);
+export function loadFirstParts(): void {
+  for (const { route } of router.state.matches) (route.handle as (() => Promise<unknown>) | undefined)?.().catch(() => undefined);
 }

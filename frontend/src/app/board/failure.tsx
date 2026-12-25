@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from 'react'
+
 import { HUMAN_BROKEN, HUMAN_FAILED, HUMAN_GONE } from '@/app/board/human'
 import { ApiError } from '@/infra/api'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
@@ -15,5 +17,15 @@ export function failureOf(err: unknown): string | null {
 }
 
 export function BoardError({ id, words, onClose, retry = false }: { id: string; words: string; onClose: () => void; retry?: boolean }) {
-  return <ConfirmDialog id={id} title={words} closable alone yes={retry ? 'try again' : 'ok'} onYes={onClose} onNo={onClose} />
+  const gone = useRef(false)
+  useLayoutEffect(() => {
+    gone.current = false
+    return () => {
+      gone.current = true
+    }
+  }, [])
+  const close = () => {
+    if (!(retry && gone.current)) onClose()
+  }
+  return <ConfirmDialog id={id} title={words} closable alone yes={retry ? 'try again' : 'ok'} onYes={close} onNo={close} />
 }

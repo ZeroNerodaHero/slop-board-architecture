@@ -4,17 +4,18 @@ import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useImper
 import { createPortal } from 'react-dom';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { ATTACH_CLOSED, ATTACH_TITLES, attachCount, attachEscape, type AttachNav, attachPick, attachToggle, type AttachView } from '@/infra/attach-menu';
+import { ATTACH_CLOSED, ATTACH_TITLES, attachBack, attachCount, type AttachNav, attachPick, attachToggle, type AttachView } from '@/infra/attach-menu';
 import type { Mood } from '@/infra/mascot';
 import { MOBILE_QUERY } from '@/infra/mobile';
-import { type AttachImages, AttachHeader, type AttachVoice, EmotesView, ImageView, VoiceView } from '@/shared-components/AttachViews';
+import { shouldIgnore } from '@/infra/save-shortcut';
+import { type AttachAction, AttachHeader, type AttachImages, attachPicked, type AttachVoice, EmotesView } from '@/shared-components/AttachViews';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
 import type { MoodGrid } from '@/shared-components/MoodGrid';
 import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
-export type { AttachImages, AttachVoice } from '@/shared-components/AttachViews';
+export type { AttachAction, AttachImages, AttachVoice } from '@/shared-components/AttachViews';
 
 export const ATTACH_GAP = 6;
 const EDGE = 4;
@@ -27,18 +28,7 @@ export interface AttachHandle {
   close: () => void;
 }
 
-interface Row {
-  key: Exclude<AttachView, 'menu'>;
-  label: string;
-  icon: ReactNode;
-}
-
-export interface AttachAction {
-  key: string;
-  label: string;
-  icon: ReactNode;
-  onPick: () => void;
-}
+type Row = AttachAction;
 
 type Focus = 'first' | 'view' | Exclude<AttachView, 'menu'> | null;
 
@@ -48,10 +38,10 @@ export function AttachMenu({
   iconSize = 20,
   images,
   voice,
+  picked = attachPicked(images, voice),
   composer,
   group,
   mood,
-  over = false,
   error,
   onError,
   handle,
@@ -64,10 +54,10 @@ export function AttachMenu({
   iconSize?: number;
   images?: AttachImages;
   voice?: AttachVoice;
+  picked?: boolean;
   composer?: RefObject<ComposerElement | null>;
   group?: string | null;
   mood?: { me: string; onPick: (mood: Mood) => void; Grid: typeof MoodGrid };
-  over?: boolean;
   error: string | null;
   onError: (words: string | null) => void;
   handle?: RefObject<AttachHandle | null>;
@@ -85,11 +75,10 @@ export function AttachMenu({
   const shown = nav.open && host !== null;
   const view = nav.view;
   const phase = voice?.recorder.phase ?? 'idle';
-  const busyVoice = phase !== 'idle';
   const count = attachCount({
     pictures: images?.pictures.length ?? 0,
     video: !!images?.video,
-    voice: !!voice?.pending || phase === 'stopped'
+    voice: !!voice?.pending || phase !== 'idle'
   });
   useStackedWindow(pop, 'attach', shown);
 
@@ -107,9 +96,15 @@ export function AttachMenu({
   };
 
   useImperativeHandle(handle, () => ({
-    show: (to: AttachView) => goTo(to, null),
+    show: (to: AttachView) => (nav.open && nav.view === to ? close(true) : goTo(to, 'view')),
     close: () => setNav(ATTACH_CLOSED)
   }));
+
+  const [wasPicked, setWasPicked] = useState(picked);
+  if (wasPicked !== picked) {
+    setWasPicked(picked);
+    if (picked && view === 'menu') setNav(ATTACH_CLOSED);
+  }
 
   const pictures = images?.pictures;
   const clip = images?.video;
@@ -130,11 +125,32 @@ export function AttachMenu({
     rows.push({
       key: 'image',
       label: boardFiles ? 'file' : 'image',
-      icon: boardFiles ? <RiAttachmentLine aria-hidden size={18} /> : <RiImageLine aria-hidden size={18} />
+      icon: boardFiles ? <RiAttachmentLine aria-hidden size={18} /> : <RiImageLine aria-hidden size={18} />,
+      onPick: () => {
+        close(true);
+        images.input.current?.click();
+      }
     });
-  if (voice) rows.push({ key: 'voice', label: 'voice message', icon: <RiMicLine aria-hidden size={18} /> });
-  if (mood) rows.push({ key: 'mood', label: 'mood', icon: <RiUserSmileLine aria-hidden size={18} /> });
-  if (composer && signedIn) rows.push({ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={18} /> });
+  if (voice)
+    rows.push({
+      key: 'voice',
+      label: 'voice message',
+      icon: <RiMicLine aria-hidden size={18} />,
+      onPick: () => {
+        close(true);
+        voice.onStart();
+      }
+    });
+  if (mood) rows.push({ key: 'mood', label: 'mood', icon: <RiUserSmileLine aria-hidden size={18} />, onPick: () => goTo('mood', 'view') });
+  if (composer && signedIn) rows.push({ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={18} />, onPick: () => goTo('emotes', 'view') });
+  for (const action of actions)
+    rows.push({
+      ...action,
+      onPick: () => {
+        close(true);
+        action.onPick();
+      }
+    });
 
   useLayoutEffect(() => {
     const el = pop.current;
@@ -146,7 +162,7 @@ export function AttachMenu({
       const vh = document.documentElement.clientHeight;
       const phone = window.matchMedia(MOBILE_QUERY).matches;
       const left = phone ? PHONE_INSET : Math.max(EDGE, Math.min(a.left, vw - el.offsetWidth - EDGE));
-      const bottom = a.top - ATTACH_GAP;
+      const bottom = (document.getElementById(`${id}-panel`)?.getBoundingClientRect().top ?? a.top) - ATTACH_GAP;
       el.style.maxHeight = `${Math.max(0, bottom - EDGE)}px`;
       el.style.left = `${left}px`;
       el.style.bottom = `${vh - bottom}px`;
@@ -162,13 +178,15 @@ export function AttachMenu({
     window.visualViewport?.addEventListener('resize', place);
     const kept = (target: EventTarget | null) =>
       target instanceof Node &&
-      (!!pop.current?.contains(target) || !!button.current?.contains(target) || (target instanceof Element && !!target.closest(`[id="${id}-error"]`)));
+      (!!pop.current?.contains(target) ||
+        !!button.current?.contains(target) ||
+        (target instanceof Element && !!target.closest(`[id="${id}-error"], [data-attach-opens="${view}"]`)));
     const outside = (e: PointerEvent) => {
       if (kept(e.target)) return;
       close();
     };
     const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e)) return;
       if (pop.current?.contains(document.activeElement) || kept(document.activeElement)) return;
       close();
     };
@@ -182,7 +200,7 @@ export function AttachMenu({
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('keydown', escape);
     };
-  }, [shown]);
+  }, [shown, view, id]);
 
   useLayoutEffect(() => {
     const el = pop.current;
@@ -197,15 +215,10 @@ export function AttachMenu({
   }, [shown, view]);
 
   function keys(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
       e.preventDefault();
       e.stopPropagation();
-      const next = attachEscape(nav);
-      if (next.focus === 'trigger') close(true);
-      else {
-        focusNext.current = next.focus;
-        setNav(next.nav);
-      }
+      back();
       return;
     }
     if (view !== 'menu' || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
@@ -215,10 +228,15 @@ export function AttachMenu({
     all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
   }
 
-  const back = () => {
-    focusNext.current = view === 'menu' ? null : view;
-    setNav(attachPick('menu'));
-  };
+  function back() {
+    const next = attachBack(nav, picked);
+    if (next.focus === 'trigger') {
+      close(true);
+      return;
+    }
+    focusNext.current = next.focus;
+    setNav(next.nav);
+  }
 
   return (
     <>
@@ -227,35 +245,28 @@ export function AttachMenu({
         id={id}
         type="button"
         aria-label="attach"
-        aria-haspopup="menu"
-        aria-expanded={nav.open}
+        aria-haspopup={picked ? undefined : 'menu'}
+        aria-expanded={picked ? undefined : nav.open}
         aria-controls={nav.open ? `${id}-menu` : undefined}
-        aria-describedby={count > 0 || busyVoice ? `${id}-count` : undefined}
+        aria-describedby={count > 0 ? `${id}-count` : undefined}
         data-attached={count > 0 ? count : undefined}
         data-recording={phase === 'recording' || undefined}
         onClick={() => {
-          const next = attachToggle(nav, busyVoice && !!voice);
+          if (picked) {
+            close();
+            images?.input.current?.click();
+            return;
+          }
+          const next = attachToggle(nav);
           if (next.open) setHost(hostNow());
-          focusNext.current = next.open ? (next.view === 'menu' ? 'first' : 'view') : null;
+          focusNext.current = next.open ? 'first' : null;
           setNav(next);
         }}
-        className={cn(className, 'relative', (nav.open || count > 0 || busyVoice) && 'text-primaryBlue', nav.open && 'bg-backgroundTertiary')}
+        className={cn(className, 'relative', (nav.open || count > 0) && 'text-primaryBlue', nav.open && 'bg-backgroundTertiary')}
       >
         <RiAddLine size={iconSize} aria-hidden />
-        {phase === 'recording' ? (
-          <span aria-hidden className="pointer-events-none absolute right-0.5 top-0.5 h-2 w-2 rounded-avatar bg-decrease motion-safe:animate-pulse" />
-        ) : (
-          count > 0 && (
-            <span
-              aria-hidden
-              className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-avatar bg-primaryBlue px-1 text-[10px] font-semibold leading-none tabular-nums text-background"
-            >
-              {count}
-            </span>
-          )
-        )}
       </button>
-      {(count > 0 || busyVoice) && (
+      {count > 0 && (
         <span id={`${id}-count`} className="sr-only">
           {phase === 'recording' ? 'recording' : `${count} attached`}
         </span>
@@ -266,7 +277,6 @@ export function AttachMenu({
             ref={pop}
             id={`${id}-menu`}
             data-attach-view={view}
-            data-over={over || undefined}
             onKeyDown={keys}
             onMouseDown={(e) => {
               if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
@@ -279,49 +289,16 @@ export function AttachMenu({
             }}
             className={cn(
               'fixed left-0 flex flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm transition-colors duration-100 motion-safe:animate-attach-in max-md:w-[calc(100vw-20px)]',
-              view === 'menu' ? 'w-[11.5rem] p-1' : view === 'mood' ? 'h-[272px] w-80 max-md:h-[300px]' : 'w-80',
-              over && 'border-primaryBlue bg-primaryBlue/5'
+              view === 'menu' ? 'w-[11.5rem] p-1' : view === 'mood' ? 'h-[272px] w-80 max-md:h-[300px]' : 'w-80'
             )}
           >
             {view === 'menu' ? (
               <ul role="menu" aria-label="attach" className="flex min-h-0 flex-col overflow-y-auto">
                 {rows.map((row) => (
                   <li key={row.key} role="none">
-                    <button
-                      role="menuitem"
-                      type="button"
-                      id={`${id}-${row.key}`}
-                      data-pick={row.key}
-                      className={ROW}
-                      onClick={() => {
-                        if (boardFiles && row.key === 'image') {
-                          images?.input.current?.click();
-                          close();
-                          return;
-                        }
-                        goTo(row.key, 'view');
-                      }}
-                    >
+                    <button role="menuitem" type="button" id={`${id}-${row.key}`} data-pick={row.key} className={ROW} onClick={row.onPick}>
                       <span className="flex text-textSecondary">{row.icon}</span>
                       {row.label}
-                    </button>
-                  </li>
-                ))}
-                {actions.map((action) => (
-                  <li key={action.key} role="none">
-                    <button
-                      role="menuitem"
-                      type="button"
-                      id={`${id}-${action.key}`}
-                      data-pick={action.key}
-                      className={ROW}
-                      onClick={() => {
-                        close(true);
-                        action.onPick();
-                      }}
-                    >
-                      <span className="flex text-textSecondary">{action.icon}</span>
-                      {action.label}
                     </button>
                   </li>
                 ))}
@@ -330,8 +307,6 @@ export function AttachMenu({
             ) : (
               <>
                 {view !== 'emotes' && <AttachHeader id={id} view={view} label={ATTACH_TITLES[view]} onBack={back} />}
-                {view === 'image' && images && <ImageView id={id} images={images} over={over} />}
-                {view === 'voice' && voice && <VoiceView id={id} voice={voice} onSent={() => close()} />}
                 {view === 'emotes' && composer && <EmotesView id={id} composer={composer} group={group} onBack={back} onDone={() => close()} />}
                 {view === 'mood' && mood && (
                   <div id={`${id}-mood-view`} role="group" aria-label="mood" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">

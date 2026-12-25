@@ -2,6 +2,9 @@ type Shown = string | null | undefined;
 
 const HEADER = 'x-page-account';
 
+export const PAGE = 1 + Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
+export const fromPage = { headers: { 'x-page': String(PAGE) } };
+
 let shown: () => Shown = () => undefined;
 
 export function pageShows(who: () => Shown): void {
@@ -24,6 +27,10 @@ export function isWriterChanged(data: unknown): boolean {
   return !!data && typeof data === 'object' && 'code' in data && data.code === 'post_as_changed';
 }
 
+export function tellWriterChanged(): void {
+  for (const run of askWho) run();
+}
+
 export function writerChanged(data: unknown): void {
-  if (isWriterChanged(data)) for (const run of askWho) run();
+  if (isWriterChanged(data)) tellWriterChanged();
 }

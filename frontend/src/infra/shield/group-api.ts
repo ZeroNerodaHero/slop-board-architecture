@@ -29,6 +29,7 @@ export type SealedLine = {
   groups: GroupBadge[];
   avatar: number | null;
   oauth_verified?: boolean;
+  has_page?: boolean | null;
   at: number;
   sealed: GroupWire;
   reactions: Reaction[];
@@ -91,7 +92,7 @@ export const groupApi = {
     const q = new URLSearchParams({ limit: String(query.limit) });
     if (query.before) q.set('before', query.before);
     if (query.around) q.set('around', query.around);
-    return linesInTime((timeoutMs) => request<{ lines: SealedLine[]; next: string | null }>('GET', `${c(group, channel)}/sealed?${q}`, undefined, { ...quiet, timeoutMs }));
+    return linesInTime((wait) => request<{ lines: SealedLine[]; next: string | null }>('GET', `${c(group, channel)}/sealed?${q}`, undefined, { ...quiet, ...wait }));
   },
   react: (group: string, channel: string, id: string, emoji: string, on: boolean, as: string) =>
     request<{ reactions: Reaction[] }>('PUT', `${c(group, channel)}/sealed/${encodeURIComponent(id)}/react`, { emoji, on, as }, quiet)

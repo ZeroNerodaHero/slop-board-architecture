@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { after, afterEach, beforeEach, test } from 'node:test'
+import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import ts from 'typescript'
@@ -21,6 +21,7 @@ registerHooks({
   }
 })
 await import('./alias.ts')
+const { pass, startClock } = await import('./clock.ts')
 
 const nothing = () => undefined
 type FakeNode = Record<string, unknown>
@@ -72,6 +73,8 @@ Object.assign(globalThis, {
   addEventListener: nothing,
   removeEventListener: nothing,
   dispatchEvent: nothing,
+  cancelAnimationFrame: nothing,
+  getComputedStyle: () => ({ overflowY: '' }),
   document: { ...page, documentElement: { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }, body: nodeOf('body'), querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, visibilityState: 'visible' }
 })
 
@@ -87,7 +90,7 @@ globalThis.fetch = (async (input: string | URL | Request) => {
   if (line) await new Promise<void>((done) => line.push(done))
   if (down) return Response.json({ error: 'down' }, { status: 503 })
   if (path.startsWith('/api/users/none')) return Response.json({ error: 'no such user' }, { status: 404 })
-  if (/^\/api\/users\/\w+$/.test(path)) return Response.json({ name: path.split('/').at(-1), followers: me === 'ann' ? 1 : 2, presence: 'offline', verified: true, avatar: null, following: me === 'ann' })
+  if (/^\/api\/users\/\w+$/.test(path)) return Response.json({ name: path.split('/').at(-1), followers: me === 'ann' ? 1 : me === 'bob' ? 3 : 2, presence: 'offline', verified: true, avatar: null, following: me === 'ann' })
   if (path.startsWith('/api/users/')) return Response.json({ blocks: [], cols: 12, meta: {}, socials: { links: [] }, avatar: null, joined: '2026-01-01T00:00:00Z', followers: 1 })
   return Response.json({})
 }) as typeof fetch
@@ -103,7 +106,17 @@ const { store } = await import('../src/infra/store.ts')
 const { ProfilePage } = await import('../src/app/profile/ProfilePage.tsx')
 const { useProfileCard } = await import('../src/shared-components/ProfilePopup.tsx')
 
-const pause = (ms = 60) => new Promise((done) => setTimeout(done, ms))
+startClock()
+
+const until = async (done: () => boolean, what: () => string) => {
+  for (let i = 0; i < 300 && !done(); i += 1) await pass(10)
+  assert.ok(done(), what())
+}
+const shows = async (wanted: string) => {
+  await until(() => drawn.at(-1) === wanted, () => `${drawn.at(-1)} instead of ${wanted}`)
+  await pass(60)
+  assert.equal(drawn.at(-1), wanted)
+}
 const cleanups: (() => void)[] = []
 const Panel = () => {
   const me = useAtomValue(meAtom)
@@ -141,23 +154,20 @@ beforeEach(() => {
   calls.length = 0
 })
 afterEach(() => cleanups.splice(0).forEach((run) => run()))
-after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref())
 
 for (const panelFirst of [false, true]) {
   const order = panelFirst ? 'the panel first' : 'the page first'
   for (const [what, name, next, then] of [
     ['logging out on a profile', 'cat', null, 'cat theirs 2'],
     ['logging out on your own profile', 'ann', null, 'ann theirs 2'],
-    ['switching account on a profile', 'cat', 'bob', 'cat theirs 2'],
-    ['switching to the account of the profile', 'bob', 'bob', 'bob mine 2']
+    ['switching account on a profile', 'cat', 'bob', 'cat theirs 3'],
+    ['switching to the account of the profile', 'bob', 'bob', 'bob mine 3']
   ] as const) {
     test(`${what} on a phone shows its card again, ${order}`, async () => {
       mount(name, ProfilePage, panelFirst)
-      await pause()
-      assert.equal(drawn.at(-1), `${name} ${name === 'ann' ? 'mine' : 'theirs'} 1`)
+      await shows(`${name} ${name === 'ann' ? 'mine' : 'theirs'} 1`)
       become(next)
-      await pause()
-      assert.equal(drawn.at(-1), then)
+      await shows(then)
       assert.equal(cards(name), 1, 'the card is asked for once')
     })
   }
@@ -165,41 +175,39 @@ for (const panelFirst of [false, true]) {
 
 test('opening a profile asks for its card once', async () => {
   mount('cat')
-  await pause()
+  await shows('cat theirs 1')
   assert.equal(cards(), 1)
 })
 
 test('an answer for the account before never shows after logging out', async () => {
   const line: (() => void)[] = []
   mount('cat')
-  await pause()
+  await shows('cat theirs 1')
   store.set(peeksAtom, {})
   held = line
   become('bob')
-  await pause()
+  await until(() => line.length > 0, () => 'never asked')
   held = null
   who = 'ann'
   drawn.length = 0
   become(null)
   line.forEach((done) => done())
-  await pause()
+  await shows('cat theirs 2')
   assert.deepEqual([...new Set(drawn)].filter((one) => one !== 'loading'), ['cat theirs 2'])
 })
 
 test('a card that cannot be loaded after logging out still shows the profile', async () => {
   mount('cat')
-  await pause()
+  await shows('cat theirs 1')
   down = true
   become(null)
-  await pause()
-  assert.equal(drawn.at(-1), 'cat theirs no card')
+  await shows('cat theirs no card')
 })
 
 test('a name nobody has stays nobody after logging out', async () => {
   mount('none', Card)
-  await pause()
-  assert.equal(drawn.at(-1), 'gone')
+  await shows('gone')
   become(null)
-  await pause()
-  assert.equal(drawn.at(-1), 'gone')
+  await until(() => cards('none') === 1, () => 'never asked again')
+  await shows('gone')
 })

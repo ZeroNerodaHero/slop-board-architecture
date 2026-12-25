@@ -321,7 +321,7 @@ under way, or gone. It never waits in postgres, so whoever finds it taken gives 
 `async fn begin_in`: A transaction holding channel `uid`, and the room its rows belong in now. It waits for a rename or a
 delete under way as long as its caller does. The channel's row is locked before its lines, here as in a rename and a delete.
 
-`const HOLDS`: Channels held at once in a process, of its 8 connections: a redis that does not answer keeps each held one
+`const HOLDS`: Channels held at once in a process, of its 8 connections (4 in a preview): a redis that does not answer keeps each held one
 for its timeout. The next one waits for a slot, without a connection.
 
 `async fn hold`: A channel by its `uid`, held the same way until `Held.tx` ends, with the room it is now; None when it
@@ -329,6 +329,9 @@ is gone, `chat is busy, try again` when neither a slot nor the channel is free w
 right after the transaction ends. Whatever is written by room name goes inside it: a line (chat.rs `accept`), a reaction (`react`), a deleted
 line (`remove_line`), a hidden link card (unfurl.rs `hide_line`). Ask only `Held.tx` while it is open, not the pool:
 enough holders waiting for a second connection would wait on each other.
+
+`mod testing`: Built for tests only: how often `hold` found a channel taken. Postgres shows no waiter for it, so a test counts here to know
+that a line waits.
 
 `async fn move_stream`: `RENAMENX`: the stream keeps its expiry and never lands on another one.
 
@@ -368,6 +371,45 @@ saved): out of the bucket and its row gone, no note kept.
 `pub`: The site admins (`ADMIN_NAMES`), the same check as emotes.rs's.
 
 `fn kind`: Webp (`RIFF….WEBP`) or jpeg (`FF D8 FF`). Anything else is refused: the page is meant to send one of these.
+
+## `api/src/arriving.rs`
+
+How every route that takes a file reads it: pictures, videos, voice messages and files of chat, boards, private chat,
+about pages, avatars, group icons and banners. The types keep the order: an `Arriving` is a file nobody has read yet,
+`counted` gives it a place and makes it a `Counted`, and only that has `all`.
+
+`fn once`: The route's own checks (who sends it, whether they may) before the file is read. Refused, the file is
+heard to its end without being kept, and then the answer goes out. A browser that is still sending may never show an
+answer that comes earlier.
+
+`struct Room`: The files arriving now, per api process, by the size they announce. `OWN_KB` is one visitor's share
+(an account, or an address without one): ten of the biggest pictures and one of the biggest files. `ALL_KB` is
+everybody's, and `SMALL_ONLY_KB` of it is kept for files of at most `SMALL_BYTES` (encoding.rs). Past either, the
+answer is 503 `try again`. While there is room, a file that has its place is read to its end however slow it is.
+
+`fn make_room`: A place is given up when others need it and the file hardly moves. When the next file does not fit in
+everybody's room, files that have been arriving for `TIME_TO_GET_GOING` (60 s) at under `HARDLY_MOVES` (4 KB/s) on
+average give up their place, the slowest first and only as many as needed. A big file takes the place of big ones
+before small ones. If that would not make enough room, nobody gives up a place and the next file gets the 503. A file
+past its sender's own share never takes a place from another. A file that gave up its place is answered like one that
+went silent, and nothing of it is kept.
+
+`fn announced`: A size that is missing or makes no sense counts as `BIGGEST`, a bit more than any route takes.
+
+`counted` hands out the place next to the `Counted`. The route holds on to it until the file is stored or refused, so a
+file keeps its place until it is stored. A file that is too big, broken off, silent (finish.rs) or given up ends the
+route, and its place is free again. Dropping the place is all it takes, so an error, a panic or a sender who leaves
+never keeps one.
+
+`fn keeps`: The file's bytes with the place inside them, for a file handed to storage (s3.rs `put_file`). The place is
+free once the route is done and the last of those bytes is gone.
+
+`fn arrived`: From here a file counts as big as it is, not as big as it announced.
+
+`fn move_arrived`: A file that is all there moves out of the room into the space beside it (`ARRIVED_KB`, what one line
+of encoding.rs holds when it is full) and out of its sender's share, so files waiting to be encoded take no room from
+files still arriving. Without space there it keeps its place in the room, and moves over once another one is stored. It
+no longer counts as slow and is never ended for another.
 
 ## `api/src/encoding.rs`
 
@@ -1156,7 +1198,8 @@ the primary. 401 for nobody.
 the room open hears `deleted`.
 
 `async fn remove`: `DELETE /api/groups/:group`: an owner, the one who made it, or an admin (`ADMIN_NAMES`).
-204; its members are out with it. 401 for nobody, 403 `not your group`, 404.
+204; its members are out with it, and the inbox rows of its channels go in the same transaction (notify.rs `drop_rooms`), as when
+the last one leaves. 401 for nobody, 403 `not your group`, 404.
 
 `pub`: A server and a channel, cleaned. The history words are not channels,
 or `/chat/vip/by/alice` would be a room and a search at once.
@@ -1235,8 +1278,9 @@ channels never wait for each other. `FOR NO KEY UPDATE`, so a mention does not w
 the top. The channels power, and a member. Every name must be a channel of the server, once;
 a channel not named (one added since the page read the list) keeps its place after the
 named ones. The group's row is held first (`hold_keeps`), so two orders sent at once take turns and the
-later one stands. Then the channels' rows, all of them in uid order before the first is written (`hold_channels`), so a rename at the
-same time waits or is waited for. → `{ order }`, the whole list as it now stands; the `channel_order` fact carries
+later one stands. Then the channels' rows, all of them in uid order before the first is written, as `hold_channels` does, so a rename at the
+same time waits or is waited for. The names sent are matched to uids before the locks, the channels are read again under them and
+written by uid, so a channel renamed in between still moves, and the answer and the fact carry its new name. → `{ order }`, the whole list as it now stands; the `channel_order` fact carries
 the channels each person sees (`tell_order`). 400 for a name that is not a channel or a name twice, 403 without the power.
 
 `async fn edit_channel`: `PUT /api/groups/:group/channels/:channel` `{ name?, about? }`: the channel is called `name`
@@ -1253,14 +1297,14 @@ in uid order first (`hold_channels`), as a new order does with every row it writ
 row: moving the lines can take seconds. The row is changed by its uid as well as its name, so a different channel
 that takes the name in between is left alone: 404 `no such channel`. Only what was sent is written: an `about` left
 out stays as the row has it when the rename lands, one another caller just saved too, and an empty one clears it. A change goes through even when the caller hangs up. Then whoever sits in a voice one is seated under the new name. → the channel as the room
-lists it; a `channel_renamed` fact (`channel` the old name, `name` the new) when the name
+lists it; a `channel_renamed` fact (`channel` the old name, `name` the new, `uid` the channel's own) when the name
 changed, then a `channel_about` fact (`channel`, `about`) when the line did, to every open
 room that sees the channel. A page on the channel moves to the new address. Nothing changed is 200 and nothing.
 
 `async fn delete_channel`: `DELETE /api/groups/:group/channels/:channel`: who made the channel, who made the server,
 or an admin. The home channel (`general`, under whatever name it has now) stays, and so does
 the server's last voice channel. For a voice channel the group's row is held first (`hold_keeps`), so two deletes sent at once take turns
-and the later one counts what is left. A text channel's delete holds only its own channel: moving its lines can take seconds, and no one leaving, kicked or given a role waits for that. Its kept lines are set aside in the same transaction (docs/chat.md "kept lines"). Its inbox rows go there too (notify.rs `drop_room`). The `unchannel` fact goes to who saw the channel, read from the
+and the later one counts what is left. A text channel's delete holds only its own channel: moving its lines can take seconds, and no one leaving, kicked or given a role waits for that. Its kept lines are set aside in the same transaction (docs/chat.md "kept lines"). Its inbox rows go there too (notify.rs `drop_room`). The `unchannel` fact (`channel`, `uid`) goes to who saw the channel, read from the
 roles it was kept to, which go in the same transaction (`seers_by_role`).
 
 `pub`: The channels of `server` this account has muted (docs/notifications.md), out of `seen`, the ones it
@@ -1293,6 +1337,11 @@ page strictly older than line `id`, in the same shape with the one key; a page s
 than the limit is the start of what redis keeps (the chat's `/before` goes on into
 postgres). 400 `bad id`, `before needs a channel`; 404 `no such channel` for one this
 login does not see.
+
+The answer's `x-lines-tag` is `lines_tag`: the limit and a hash of every channel and line
+as this login sees them. `?seen=<tag>` (`same_lines`) reads the last MESSAGES_PER_CHANNEL
+lines as ever and answers 204 with no body when the newest `<limit>` of every channel still
+hash the same, the whole answer otherwise.
 
 ## `api/src/main.rs`
 
@@ -1330,8 +1379,18 @@ everything else, not axum's plain-text page.
 
 `pub`: A name from the path.
 
-`pub`: The optional dependencies (debug db, the bucket, the emote count) get this long in /api/health,
-so a sick one cannot push the answer past docker's 3s healthcheck.
+`const OPTIONAL_PROBE`: How long the container's `/health` waits for redis, and a start for a real bucket.
+
+`const HEALTH_PART`: The debug db, the dropped reports and the emote count get this long in /api/health,
+less than fleet's 1.5s for a whole answer. The bucket has its own limit (s3.rs `HEALTH_PROBE`).
+
+`fn shared_connections`: The connections the whole process shares: 4 in a preview (`api slot`, which only `fleet/slots.yml`
+starts), 8 in every other. All pools full at once are 93 of the 100 postgres allows, and admin and blog are refused from
+97 on. A roll adds none: the old container is gone before the new one starts.
+
+`const RELEASE_PART`: What /api/health waits for the release deployed. After that it gives the last one read.
+
+`async fn ask_postgres`: One question on a connection of `health_db`, `LONGEST_STATEMENT` at most.
 
 `async fn health`: 200 when postgres and redis answer, 503 otherwise. The rest of the body is for
 a monitor: the release deployed (`version`, release.rs) and when, the bucket reachable,
@@ -1429,7 +1488,7 @@ anything for gets its row here too; an empty list clears it. → `{ name, social
 ## `api/src/schema.rs`
 
 The database is `api/migrations/NNNN-*.sql`, listed in `MIGRATIONS`, starting with
-`0001-baseline`. At boot the api applies each listed migration that `schema_migrations` does not
+`0001-baseline`. At boot, and in `api release` and `api passwd`, the api applies each listed migration that `schema_migrations` does not
 have yet, in order, each in its own transaction with its row, under an advisory lock. A fresh
 database gets every migration; an existing one gets only the new ones. Never edit a migration that
 has shipped: a change is a new file (api/migrations/README.md).
@@ -1437,7 +1496,9 @@ has shipped: a change is a new file (api/migrations/README.md).
 `const MIGRATIONS`: The migrations in order: `("NNNN-what", include_str!("../migrations/NNNN-what.sql"))`.
 Append only. A name is applied once, ever (`schema_migrations`).
 
-`pub`: Apply the migrations the database does not have yet. The chat process does not call this.
+`const GIVES_UP_ON_A_BUSY_TABLE`: The migrations that wait one second at most for their table, then roll back to be tried again (api/migrations/README.md).
+
+`pub`: Apply the migrations the database does not have yet. The api calls it at boot, `api release` and `api passwd` before their own work. Chat and events only wait for it.
 
 ## `api/src/voice.rs`
 

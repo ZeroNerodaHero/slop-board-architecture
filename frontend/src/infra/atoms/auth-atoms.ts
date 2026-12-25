@@ -1,12 +1,15 @@
 import { atom } from 'jotai';
 
+import { dropAllKept, guestKept, keepOnlyOf, markLeaving } from '@/infra/about-kept';
 import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
 import { renameFailed } from '@/infra/failed-lines';
 import { lastLogin, loginChangedSince, tellLogin } from '@/infra/login-mark';
-import { pageShows } from '@/infra/page-account';
+import { pageShows, tellWriterChanged } from '@/infra/page-account';
+import { dropReloadWords, giveBackWords } from '@/infra/reload-words';
 import { retryDelay } from '@/infra/rt/wire';
 import { sessionGoneWith } from '@/infra/session-check';
 import { wipe as wipeShield } from '@/infra/shield/db';
+import { clearLeft, clearNow, markPress, pressFailed } from '@/infra/shield/leave-mark';
 import { store } from '@/infra/store';
 
 export const meAtom = atom<string | null | undefined>(undefined);
@@ -29,6 +32,10 @@ pageShows(shownName);
 
 let named = store.get(meAtom);
 let known: { name: string; id: string } | null = null;
+let idLogin: string | null = null;
+
+export const idOfThisLogin = (): string | null => (idLogin === lastLogin() ? store.get(myIdAtom) : null);
+
 store.sub(meAtom, () => {
   const now = store.get(meAtom);
   if (now === named) return;
@@ -56,6 +63,11 @@ function takeName(name: string) {
 
 function setMeInfo(r: MeInfo) {
   known = r.id && r.name ? { name: r.name, id: r.id } : null;
+  if (r.id) keepOnlyOf(r.id);
+  else guestKept();
+  giveBackWords(r.id, r.name);
+  clearLeft(!!r.id, leaving !== null);
+  idLogin = lastLogin();
   store.set(myIdAtom, r.id ?? null);
   store.set(renamedAtAtom, r.renamed_at ?? null);
   store.set(hasPasswordAtom, r.has_password !== false);
@@ -67,6 +79,7 @@ export const authErrorAtom = atom('');
 
 const WHO_WAIT_MS = 10_000;
 const LEAVE_TRIES = 4;
+const LAST_SAVES_MS = 5_000;
 
 let asked: Promise<void> | null = null;
 let turn = 0;
@@ -210,6 +223,7 @@ export function loadMe(): Promise<void> {
 }
 
 function clearMe(name: null | undefined) {
+  dropReloadWords();
   turn += 1;
   asked = null;
   known = null;
@@ -223,6 +237,7 @@ function clearMe(name: null | undefined) {
 }
 
 export function forgetMe() {
+  guestKept();
   void wipeShield();
   clearMe(null);
 }
@@ -342,6 +357,19 @@ async function fillMeInfo(): Promise<void> {
   }
 }
 
+export async function whoIsLoggedIn(timeoutMs: number): Promise<MeInfo> {
+  for (;;) {
+    const from = turn;
+    const login = lastLogin();
+    const r = await api.me(timeoutMs);
+    if (login !== lastLogin()) continue;
+    if (from !== turn) return r;
+    if (r.name === store.get(meAtom)) setMeInfo(r);
+    else if (r.id === null || r.id !== store.get(myIdAtom)) tellWriterChanged();
+    return r;
+  }
+}
+
 export function newLogin(): Promise<void> {
   tellLogin('in');
   return reloadMe();
@@ -398,6 +426,13 @@ export async function register(name: string, password: string, turnstileToken?: 
 
 let leaving: { all: boolean; done: Promise<boolean> } | null = null;
 let leaves = 0;
+type Leaving = () => void | Promise<void>;
+const beforeLeaving = new Set<Leaving>();
+
+export function onLeaving(run: Leaving): () => void {
+  beforeLeaving.add(run);
+  return () => beforeLeaving.delete(run);
+}
 
 const saysNobody = (): Promise<boolean | null> =>
   api.me(WHO_WAIT_MS).then(
@@ -405,34 +440,71 @@ const saysNobody = (): Promise<boolean | null> =>
     (err: unknown) => (err instanceof ApiError && err.status === 401 ? true : null)
   );
 
-async function askedToLeave(ask: (timeoutMs: number) => Promise<unknown>): Promise<boolean> {
+function savedOrGone(saves: Promise<void>[]): Promise<void> {
+  return new Promise((done) => {
+    const go = () => {
+      clearTimeout(limit);
+      window.removeEventListener('pagehide', go);
+      document.removeEventListener('visibilitychange', hidden);
+      done();
+    };
+    const hidden = () => {
+      if (document.visibilityState === 'hidden') go();
+    };
+    const limit = setTimeout(go, LAST_SAVES_MS);
+    window.addEventListener('pagehide', go);
+    document.addEventListener('visibilitychange', hidden);
+    void Promise.allSettled(saves).then(go);
+  });
+}
+
+async function askedToLeave(ask: (timeoutMs: number) => Promise<unknown>, saves: Promise<void>[]): Promise<boolean> {
   const from = turn;
   const login = lastLogin();
   const mine = leaves;
   const overtaken = () => from !== turn || login !== lastLogin() || mine !== leaves;
+  const stayed = () => {
+    if (mine === leaves) pressFailed(login);
+    return false;
+  };
+  if (saves.length > 0) {
+    markPress(login);
+    await savedOrGone(saves);
+    if (overtaken()) return stayed();
+    markLeaving();
+  }
   for (let failures = 1; ; failures++) {
+    markPress(login);
     try {
       await ask(WHO_WAIT_MS);
       return true;
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return true;
     }
-    if (overtaken()) return false;
-    if (failures === LEAVE_TRIES) return (await saysNobody()) === true && !overtaken();
+    if (overtaken()) return stayed();
+    if (failures === LEAVE_TRIES) {
+      const nobody = await saysNobody();
+      if (nobody === false || overtaken()) return stayed();
+      return nobody === true;
+    }
     await new Promise((done) => setTimeout(done, retryDelay(failures, Math.random)));
-    if (overtaken()) return false;
+    if (overtaken()) return stayed();
   }
 }
 
 function leave(all: boolean): Promise<boolean> {
   if (leaving && (leaving.all || !all)) return leaving.done;
   const mine = ++leaves;
-  const done = askedToLeave(all ? api.logoutAll : api.logout)
+  markLeaving();
+  const saves = [...beforeLeaving].map((run) => run()).filter((save) => save instanceof Promise);
+  const login = lastLogin();
+  const done = askedToLeave(all ? api.logoutAll : api.logout, all ? [] : saves)
     .then(async (out) => {
       if (!out) return false;
       tellLogin('out');
-      if (all) void wipeShield();
-      else await wipeShield();
+      dropAllKept();
+      const cleared = clearNow(login);
+      if (!all) await cleared;
       clearMe(null);
       return true;
     })

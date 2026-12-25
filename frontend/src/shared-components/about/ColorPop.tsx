@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { cn } from '@/utils/cn';
 
 import { popAt } from './pop-place';
@@ -78,7 +79,7 @@ export function ColorPop({
   }, [anchorId, keep, align]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
       e.preventDefault();
       e.stopPropagation();
       onClose(true);

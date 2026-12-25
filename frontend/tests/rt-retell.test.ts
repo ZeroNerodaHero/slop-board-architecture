@@ -87,3 +87,46 @@ test('after a reconnect nothing stale is told: the new socket says it all again'
   b.send({ kind: 'set', topics: ['chat:cats'] });
   assert.equal(b.frames('count').length, 0);
 });
+
+const news = (what: string, id = 'c1') => ({ type: 'call', what, id, caller: 'bob', callee: 'ann', server: 'dm--0', channel: 'call' });
+const me = (name: string | null) => ({ type: 'me', name, presence: 'online', status: 'online' });
+const told = (port: { frames(type?: string): Record<string, unknown>[] }) => port.frames('call').map((f) => `${f.id} ${f.what}`);
+
+test('a tab that opens while it rings is told, and a late ring does not undo the end', () => {
+  const { tab, up } = rig();
+  tab();
+  const s = up();
+  s.hear(me('ann'));
+  s.hear(news('ringing'));
+  assert.deepEqual(told(tab()), ['c1 ringing']);
+  s.hear(news('accepted'));
+  s.hear(news('ringing'));
+  assert.deepEqual(told(tab()), ['c1 accepted']);
+  s.hear(news('ended'));
+  s.hear(news('accepted'));
+  s.hear(news('ringing', 'c2'));
+  assert.deepEqual(told(tab()), ['c1 ended', 'c2 ringing']);
+  s.hear({ type: 'call', what: 'voice', caller: 'bob', callee: 'ann', server: 'dm--0', who: 'bob', uid: 'u', channel: 'call' });
+  assert.deepEqual(told(tab()), ['c1 ended', 'c2 ringing']);
+});
+
+test('a call is forgotten with its account, with the link and when frames were lost', () => {
+  const { tab, up, clock, socket } = rig();
+  tab();
+  const s = up();
+  s.hear(me('ann'));
+  s.hear(news('ringing'));
+  s.hear(me('ann'));
+  assert.deepEqual(told(tab()), ['c1 ringing']);
+  s.hear(me('dan'));
+  assert.deepEqual(told(tab()), []);
+  s.hear(news('ringing', 'c2'));
+  s.hear({ type: 'behind' });
+  assert.deepEqual(told(tab()), []);
+  s.hear(news('ringing', 'c3'));
+  s.serverClose(1006);
+  clock.advance(RETRY_FIRST_MS);
+  assert.notEqual(socket(), s);
+  up();
+  assert.deepEqual(told(tab()), []);
+});

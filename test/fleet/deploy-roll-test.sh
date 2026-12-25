@@ -134,7 +134,7 @@ srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
 open(os.path.join(state, "port"), "w").write(str(srv.server_address[1]))
 srv.serve_forever()
 PY
-printf 'PUBLIC_IP=1.2.3.4\nOPS_TOKEN=opstoken-test\nCOMPOSE_FILE=docker-compose.yml:fleet/hub.yml\n' > "$D/repo/.env"
+printf 'PUBLIC_IP=127.0.0.1\nOPS_TOKEN=opstoken-test\nCOMPOSE_FILE=docker-compose.yml:fleet/hub.yml\n' > "$D/repo/.env"
 python3 -B "$D/fleet.py" "$S" "$D/log" "$D/repo/.env" &
 FLEET_PID=$!
 for _ in $(seq 1 50); do [ -s "$S/port" ] && break; sleep 0.1; done
@@ -189,7 +189,7 @@ fleet roll restarting $s 1/1
 up -d --no-deps --no-build --force-recreate $s
 fleet roll done $s 1/1
 fleet roll removing $s-2 1/1
-stop -t 30 $s-2
+stop -t 48 $s-2
 rm -f $s-2
 fleet replicas $s 1"
 done
@@ -251,7 +251,7 @@ up -d --no-deps --no-build --force-recreate chat
 TAG=rollback
 fleet roll rolled-back chat 1/1
 fleet roll removing chat-2 1/1
-stop -t 30 chat-2
+stop -t 48 chat-2
 rm -f chat-2
 fleet replicas chat 1"
 is_eq "chat goes back to the old image id, the surge goes, events is never touched" "$(steps | sed -n '/restarting chat 1\/1/,$p')" "$want"
@@ -284,7 +284,7 @@ has "naming what's missing" "$out" "need fleet to route and drain them"
 if [ -e "$D/repo/.replicas.json" ]; then bad "and nothing is generated"; else ok "and nothing is generated"; fi
 
 echo "== fleet down"
-printf 'PUBLIC_IP=1.2.3.4\nOPS_TOKEN=opstoken-test\nCOMPOSE_FILE=docker-compose.yml:fleet/hub.yml\n' > "$D/repo/.env"
+printf 'PUBLIC_IP=127.0.0.1\nOPS_TOKEN=opstoken-test\nCOMPOSE_FILE=docker-compose.yml:fleet/hub.yml\n' > "$D/repo/.env"
 reset
 kill "$FLEET_PID" 2>/dev/null || true
 wait "$FLEET_PID" 2>/dev/null || true

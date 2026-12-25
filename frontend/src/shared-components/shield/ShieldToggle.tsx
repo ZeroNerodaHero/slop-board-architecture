@@ -1,10 +1,12 @@
 import { RiDeleteBinLine, RiKey2Line, RiShieldCheckFill, RiShieldFill, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 
+import type { ShieldKey } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import {
   clearDmPrompt,
+  closeShieldScreen,
   deleteMyPlaintext,
   dmThreadsAtom,
   dropShieldAsk,
@@ -21,12 +23,14 @@ import { store } from '@/infra/store';
 import { ColorPop, popFocusables } from '@/shared-components/about/ColorPop';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { TurnOffChat } from '@/shared-components/shield/TurnOffChat';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
-const SafetyCodeDialog = lazy(() => import('@/shared-components/shield/SafetyCodeDialog').then((m) => ({ default: m.SafetyCodeDialog })));
-const ShieldOptinScreen = lazy(() => import('@/shared-components/shield/ShieldOptinScreen').then((m) => ({ default: m.ShieldOptinScreen })));
+const SafetyCodeDialog = lazyPart(() => import('@/shared-components/shield/SafetyCodeDialog').then((m) => ({ default: m.SafetyCodeDialog })), (props) => props.onClose());
+const ShieldOptinScreen = lazyPart(() => import('@/shared-components/shield/ShieldOptinScreen').then((m) => ({ default: m.ShieldOptinScreen })), closeShieldScreen);
 
 const PURGE_LABEL = 'delete my old unencrypted messages';
 
@@ -244,7 +248,9 @@ function ShieldPop({
   const state = useAtomValue(shieldStateAtom);
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
   const [open, setOpen] = useState(false);
-  const [modal, setModal] = useState<'code' | 'purge' | 'purging' | 'off' | null>(null);
+  const [modal, setModal] = useState<'purge' | 'purging' | 'off' | null>(null);
+  const purging = useWindowUp(modal === 'purging');
+  const [code, setCode] = useState<{ name: string; them: ShieldKey } | null>(null);
   const keep = useRef<HTMLSpanElement>(null);
   const them = thread?.keys?.them ?? null;
   const verified = !!thread?.verified;
@@ -259,7 +265,7 @@ function ShieldPop({
     if (back) document.getElementById('friend-chat-shield')?.focus();
   }
 
-  function pick(next: 'code' | 'purge' | 'off') {
+  function pick(next: 'purge' | 'off') {
     setOpen(false);
     setModal(next);
   }
@@ -302,7 +308,16 @@ function ShieldPop({
               </Button>
             )}
             {them && (
-              <Button id="friend-chat-safety-code" size="sm" className={POP_BUTTON} aria-haspopup="dialog" onClick={() => pick('code')}>
+              <Button
+                id="friend-chat-safety-code"
+                size="sm"
+                className={POP_BUTTON}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setOpen(false);
+                  setCode({ name, them });
+                }}
+              >
                 <RiKey2Line aria-hidden size={16} />
                 safety code
               </Button>
@@ -330,15 +345,20 @@ function ShieldPop({
           busy={modal === 'purging'}
           onYes={() => {
             setModal('purging');
-            void deleteMyPlaintext(name).then(() => setModal(null));
+            void deleteMyPlaintext(name).then(() => purging.current && setModal(null));
           }}
           onNo={() => setModal(null)}
         />
       )}
       {modal === 'off' && <TurnOffChat name={name} off={off} onDone={() => setModal(null)} />}
-      {modal === 'code' && them && (
+      {code && (
         <Suspense fallback={null}>
-          <SafetyCodeDialog name={name} them={them} verified={verified} onVerify={(sure) => void verifyPeer(name, sure)} onClose={() => setModal(null)} />
+          <SafetyCodeDialog
+            {...code}
+            verified={verified && code.name === name && code.them.kid === them?.kid}
+            onVerify={(sure) => void verifyPeer(code.name, sure, code.them)}
+            onClose={() => setCode(null)}
+          />
         </Suspense>
       )}
     </>

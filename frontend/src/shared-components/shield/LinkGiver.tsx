@@ -32,6 +32,7 @@ import { LinkSas } from '@/shared-components/shield/LinkSas';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { Checkbox, Status } from '@/shared-components/user-modal/parts';
+import { LET_GO_MS } from '@/shared-components/window-hold';
 
 const HOLD_MS = 3000;
 
@@ -205,9 +206,9 @@ export function LinkGiver() {
     given.seed.fill(0);
     try {
       const { iv, ct } = await sealPayload(joined.keys.key, payload, joined.transcript);
-      await api.sealShieldLink(at.id, b64u.encode(iv), b64u.encode(ct));
+      await api.sealShieldLink(at.id, b64u.encode(iv), b64u.encode(ct), LET_GO_MS);
     } catch (err) {
-      stop(stopOf(err));
+      if (live.current === at) stop(stopOf(err));
     } finally {
       payload.fill(0);
       joined.keys.key.fill(0);
@@ -245,7 +246,11 @@ export function LinkGiver() {
   async function cancel() {
     const at = live.current;
     if (at) await api.stopShieldLink(at.id, 'cancel').catch(() => undefined);
-    wipe(at);
+    letGo();
+  }
+
+  function letGo() {
+    wipe(live.current);
     setLink(null);
     setJoined(null);
     setPhase('idle');
@@ -259,6 +264,7 @@ export function LinkGiver() {
 
   const dismiss = () => {
     if (phase === 'done' || phase === 'stopped') setPhase('idle');
+    else if (phase === 'giving') letGo();
     else void cancel();
   };
 

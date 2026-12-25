@@ -12,6 +12,7 @@ bad() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; }
 
 STACKS=(
   "docker-compose.yml"
+  "docker-compose.yml test/ci/ports.yml"
   "docker-compose.yml fleet/hub.yml"
   "docker-compose.yml fleet/hub.yml fleet/edge.yml"
   "docker-compose.yml fleet/node.yml"

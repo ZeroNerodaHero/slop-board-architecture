@@ -4,10 +4,12 @@ on:
   pull_request:
     paths:
       - 'desktop/**'
+      - 'frontend/src/shared-components/player-hosts.ts'
       - '.github/workflows/desktop-check.yml'
   push:
     paths:
       - 'desktop/**'
+      - 'frontend/src/shared-components/player-hosts.ts'
       - '.github/workflows/desktop-check.yml'
 
 concurrency:

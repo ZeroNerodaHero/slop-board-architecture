@@ -1,13 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { boldHeads, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
+import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
+import { joinedLine, pickedLine } from '@/infra/about-lines';
+import { fitInsert } from '@/infra/composer-text';
 import { cn } from '@/utils/cn';
 
+import { drawCheaply } from './cheap-drawing.ts';
+import { untangle } from './directions.ts';
+import { tooDear, weightOf } from './drawing-cost.ts';
 import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, type Tool, toolState, type ToolState } from './format';
 import { FormatTools, useLinkEdit } from './FormatTools';
-import { SIZED } from './HtmlView';
+import { SIZED, TYPED } from './HtmlView';
+import { useRoom } from './room';
+import { atEdge, GAP, gapAt, keptSpot, lineAt, lineSpot, nodeAt, pickOver, placeCaret, spotIn } from './text-room';
 
-export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
+export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED} ${TYPED}`;
 
 export const EMPTY_HINT = 'data-[empty]:before:pointer-events-none data-[empty]:before:opacity-50 data-[empty]:before:content-[attr(data-placeholder)]';
 
@@ -96,12 +103,154 @@ function inlineShortcut(kit: Kit): boolean {
   return false;
 }
 
+const headsIn = (root: HTMLElement) => [...root.querySelectorAll('strong[data-head]')];
+
+function dropHeads(heads: Element[]) {
+  for (const el of heads) el.setAttribute('data-head', '0');
+}
+
 function resize(root: HTMLElement, level: number): boolean {
   const before = root.innerHTML;
   if (!applySize(root, levelSize(level))) return false;
   if (sizedCount(root) <= SPANS_MAX && htmlToMarkdown(root.innerHTML).length <= MD_MAX) return true;
   root.innerHTML = before;
   return false;
+}
+
+function takeBack(root: HTMLElement, html: string, further: boolean) {
+  const restore = keptSpot(root);
+  document.execCommand('undo');
+  if (further && htmlToMarkdown(root.innerHTML).length <= MD_MAX) return;
+  if (root.innerHTML !== html) root.innerHTML = html;
+  restore();
+}
+
+function fitText(root: HTMLElement, at: Parameters<typeof gapAt>[1], text: string): string {
+  const { copy, line } = gapAt(root, at);
+  const [before = '', after = ''] = copy.innerHTML.split(`<!--${GAP}-->`);
+  const [open = '', close = ''] = line.innerHTML.split(`<!--${GAP}-->`);
+  return fitGap(text, { before, line: close + open, after });
+}
+
+function cutCommit(root: HTMLElement, text: string) {
+  const at = caretText();
+  if (!at || !text || !root.contains(at[0])) return;
+  const [node, end] = at;
+  const start = end - text.length;
+  const plain = (s: string) => s.replace(/\u00a0/g, ' ');
+  if (start < 0 || plain(node.data.slice(start, end)) !== plain(text)) return;
+  const r = document.createRange();
+  r.setStart(node, start);
+  r.setEnd(node, end);
+  const cut = fitText(root, r, text);
+  if (!cut) return;
+  window.getSelection()?.setBaseAndExtent(node, start, node, end);
+  document.execCommand('insertText', false, cut);
+}
+
+type Split = { first: string; second: string; whole: string; at: number };
+
+const wordsOf = (...lines: HTMLElement[]) =>
+  lines
+    .map((line) => line.textContent ?? '')
+    .join('')
+    .replace(/[\s\u200b]+/g, '');
+
+function splitAt(root: HTMLElement): (() => Split | null) | null {
+  const at = spotIn(root);
+  const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
+  if (!at || !line) return null;
+  const whole = line.innerHTML;
+  const words = wordsOf(line);
+  const spot = lineSpot(line, at);
+  return () => {
+    const now = spotIn(root);
+    const second = now && lineAt(root, now.startContainer);
+    const first = second?.previousElementSibling;
+    if (!second || !(first instanceof HTMLElement) || wordsOf(first, second) !== words) return null;
+    return { first: first.innerHTML, second: second.innerHTML, whole, at: spot };
+  };
+}
+
+function joinLines(root: HTMLElement, splits: Split[], back: boolean): boolean {
+  const at = spotIn(root);
+  const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
+  const other = back ? line?.previousElementSibling : line?.nextElementSibling;
+  if (!at || !line || !(other instanceof HTMLElement) || other.tagName !== line.tagName || lineAt(root, other) !== other || !atEdge(line, at, back)) return false;
+  const [first, second] = back ? [other, line] : [line, other];
+  if (wordsOf(first) && !wordsOf(second)) return false;
+  const known = splits.findLast((s) => s.first === first.innerHTML && s.second === second.innerHTML);
+  const spot = known?.at ?? lineSpot(first);
+  const html = known?.whole ?? joinedLine(first.innerHTML, second.innerHTML);
+  window.getSelection()?.setBaseAndExtent(first, 0, second, second.childNodes.length);
+  splits.push({ first: first.innerHTML, second: second.innerHTML, whole: html, at: spot });
+  document.execCommand('insertHTML', false, html);
+  const now = spotIn(root);
+  const joined = now && lineAt(root, now.startContainer);
+  if (joined) placeCaret(joined, spot);
+  return true;
+}
+
+function dropPick(root: HTMLElement, splits: readonly Split[]) {
+  const at = spotIn(root);
+  const first = at && !at.collapsed ? lineAt(root, at.startContainer) : null;
+  const second = first?.nextElementSibling;
+  if (!at || !first || !(second instanceof HTMLElement) || lineAt(root, at.endContainer) !== second) return;
+  if (splits.some((s) => s.first === first.innerHTML && s.second === second.innerHTML)) placeCaret(second, 0);
+}
+
+type Pick = { was: string; joined: string; tip: string; split: string; from: [number, number]; to: [number, number]; at: [number, number] };
+
+const DELETES = /^delete(Content|Word|SoftLine|HardLine)(Back|For)ward$|^deleteByCut$/;
+
+const KINDS = 'li,blockquote';
+
+const spotOf = (root: HTMLElement, node: Node, offset: number): [number, number] => {
+  const line = lineAt(root, node);
+  const at = document.createRange();
+  at.setStart(node, offset);
+  return line ? [linesOf(root).indexOf(line), lineSpot(line, at)] : [-1, 0];
+};
+
+const linesOf = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('*')].filter((el) => lineAt(root, el) === el);
+
+function pickSpots(root: HTMLElement, from: [number, number], to: [number, number]) {
+  const lines = linesOf(root);
+  const first = lines[from[0]];
+  const last = lines[to[0]];
+  if (first && last) window.getSelection()?.setBaseAndExtent(...nodeAt(first, from[1]), ...nodeAt(last, to[1]));
+}
+
+function joinPicked(root: HTMLElement, picks: Pick[], spot: Parameters<typeof pickOver>[1], text: string): boolean {
+  const picked = pickOver(root, spot);
+  const at = spotIn(root);
+  if (!picked || !at) return false;
+  const { first, last, before, after } = picked;
+  const html = pickedLine(before.innerHTML, after.innerHTML, text);
+  if (html === null || (!wordsOf(before) && last.matches(KINDS) && !first.matches(KINDS))) return false;
+  const was = root.innerHTML;
+  const from = spotOf(root, at.startContainer, at.startOffset);
+  const to = spotOf(root, at.endContainer, at.endOffset);
+  window.getSelection()?.setBaseAndExtent(first, 0, last, last.childNodes.length);
+  document.execCommand('insertHTML', false, html);
+  const now = spotIn(root);
+  const joined = now && lineAt(root, now.startContainer);
+  if (joined) placeCaret(joined, lineSpot(joined) - lineSpot(after));
+  const caret = spotIn(root);
+  picks.push({ was, joined: root.innerHTML, tip: root.innerHTML, split: '', from, to, at: caret ? spotOf(root, caret.startContainer, caret.startOffset) : from });
+  return true;
+}
+
+function stepPick(root: HTMLElement, picks: readonly Pick[], before: string, back: boolean): boolean {
+  const now = root.innerHTML;
+  const pick = picks.findLast((p) =>
+    back ? (p.was === now && [p.joined, p.tip, p.split].includes(before)) || (p.joined === now && p.split === before) : p.was === before && p.joined === now
+  );
+  if (!pick) return false;
+  if (back && now === pick.was) pickSpots(root, pick.from, pick.to);
+  else if (pick.split) document.execCommand(back ? 'undo' : 'redo');
+  else pickSpots(root, pick.at, pick.at);
+  return true;
 }
 
 type Spot = { x: number; y: number; min: number; max: number };
@@ -153,39 +302,122 @@ export function RichText({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const last = useRef<string | null>(null);
+  const room = useRoom();
+  const drawn = useRef('');
+  const good = useRef('');
+  const composing = useRef(false);
+  const undoing = useRef(false);
+  const splits = useRef<Split[]>([]);
+  const split = useRef<ReturnType<typeof splitAt>>(null);
+  const picks = useRef<Pick[]>([]);
+  const joining = useRef(false);
+  const inserting = useRef(false);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
-  const emit = () => {
+  const tooLong = (next: string) => next.length > Math.max(MD_MAX, htmlToMarkdown(good.current).length);
+  const emit = (later = false, further = false) => {
     const el = ref.current;
-    if (!el) return;
-    const next = htmlToMarkdown(el.innerHTML);
-    if (next === last.current || next.length > MD_MAX) return;
+    if (!el || undoing.current || inserting.current) return;
+    let next = htmlToMarkdown(el.innerHTML);
+    if (composing.current) {
+      if (next.length > MD_MAX) return;
+    } else {
+      if (tooLong(next)) {
+        if (later) {
+          setTimeout(() => emit(false, further));
+          return;
+        }
+        undoing.current = true;
+        try {
+          takeBack(el, good.current, further);
+        } finally {
+          undoing.current = false;
+        }
+        next = htmlToMarkdown(el.innerHTML);
+      }
+      good.current = el.innerHTML;
+      if (next.length > MD_MAX) return;
+    }
+    if (next === last.current) return;
     last.current = next;
     onChange(next);
   };
-  const link = useLinkEdit(emit);
+  const insert = (text: string, later = false) => {
+    const nested = inserting.current;
+    inserting.current = true;
+    try {
+      document.execCommand('insertText', false, text);
+    } finally {
+      inserting.current = nested;
+      emit(later);
+    }
+  };
+  const link = useLinkEdit(() => emit());
 
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || last.current === md) return;
+    if (!el || (editable && last.current === md && drawn.current === '')) return;
+    const html = kit === 'marks' ? boldHeadsHtml(md) : markdownToHtml(md);
+    const cheap = !editable && tooDear(weightOf(html), room);
+    const how = cheap ? `${room.wide} ${room.share} ${room.parts} ${room.rare}` : '';
+    if (last.current === md && drawn.current === how) return;
     last.current = md;
-    el.innerHTML = markdownToHtml(kit === 'marks' ? boldHeads(md) : md);
-  }, [md, kit]);
+    drawn.current = how;
+    composing.current = false;
+    el.innerHTML = html;
+    if (!editable) untangle(el);
+    if (cheap) drawCheaply(el, room);
+    good.current = el.innerHTML;
+  }, [md, kit, editable, room]);
 
   useEffect(() => {
     const el = ref.current;
     if (!el || !editable) return;
+    const whole = (join: () => boolean) => {
+      joining.current = true;
+      try {
+        return join();
+      } finally {
+        joining.current = false;
+      }
+    };
     const cap = (e: InputEvent) => {
-      if (!e.inputType.startsWith('insert')) return;
-      const room = MD_MAX - (el.textContent ?? '').length + (window.getSelection()?.toString().length ?? 0);
-      const data = e.data ?? '';
-      if (room > 0 && data.length <= room) return;
+      if (joining.current) return;
+      split.current = e.inputType === 'insertParagraph' ? splitAt(el) : null;
+      const back = e.inputType === 'deleteContentBackward';
+      if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && whole(() => joinLines(el, splits.current, back)))
+        return e.preventDefault();
+      const over = e.cancelable && !composing.current ? e.getTargetRanges()[0] : undefined;
+      if (over && DELETES.test(e.inputType) && whole(() => joinPicked(el, picks.current, over, ''))) return e.preventDefault();
+      if (!e.inputType.startsWith('insert') || !e.cancelable) return;
+      if (composing.current && e.inputType === 'insertFromComposition') return;
+      const breaks = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak';
+      const data = breaks ? '\n' : (e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
+      const spot = e.getTargetRanges()[0] ?? spotIn(el);
+      if (!data || !spot) return;
+      if (over && breaks && whole(() => joinPicked(el, picks.current, over, ''))) {
+        e.preventDefault();
+        split.current = splitAt(el);
+        document.execCommand(e.inputType);
+        const pick = picks.current.at(-1);
+        if (pick) pick.split = pick.tip = el.innerHTML;
+        return;
+      }
+      const cut = fitText(el, spot, data);
+      if (over && e.inputType === 'insertText' && cut && whole(() => joinPicked(el, picks.current, over, cut))) {
+        e.preventDefault();
+        if (KIT_KEYS[kit].includes(cut) && inlineShortcut(kit)) emit();
+        return;
+      }
+      if (cut === data) return;
       e.preventDefault();
-      if (room > 0 && data) document.execCommand('insertText', false, data.slice(0, room));
+      if (!cut) return;
+      window.getSelection()?.setBaseAndExtent(spot.startContainer, spot.startOffset, spot.endContainer, spot.endOffset);
+      insert(cut, true);
     };
     el.addEventListener('beforeinput', cap);
     return () => el.removeEventListener('beforeinput', cap);
-  }, [editable]);
+  });
 
   useEffect(() => {
     const el = ref.current;
@@ -237,7 +469,27 @@ export function RichText({
           const native = e.nativeEvent as InputEvent;
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertText' && native.data && KIT_KEYS[kit].includes(native.data)) inlineShortcut(kit);
-          emit();
+          else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
+          const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
+          if (made) splits.current.push(made);
+          const back = native.inputType === 'historyUndo';
+          const stepped = (back || native.inputType === 'historyRedo') && stepPick(e.currentTarget, picks.current, good.current, back);
+          if (back && !stepped) dropPick(e.currentTarget, splits.current);
+          const pick = picks.current.at(-1);
+          if (pick && native.inputType === 'insertText' && pick.tip === good.current) pick.tip = e.currentTarget.innerHTML;
+          emit(true, native.inputType === 'historyUndo');
+        }}
+        onCompositionStart={() => {
+          composing.current = true;
+        }}
+        onCompositionEnd={(e) => {
+          const el = e.currentTarget;
+          try {
+            if (tooLong(htmlToMarkdown(el.innerHTML))) cutCommit(el, e.data);
+          } finally {
+            composing.current = false;
+          }
+          emit(true);
         }}
         onKeyDown={(e) => {
           const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
@@ -271,16 +523,27 @@ export function RichText({
         }}
         onPaste={(e) => {
           e.preventDefault();
-          const room = MD_MAX - (e.currentTarget.textContent ?? '').length;
-          if (room <= 0) return;
+          const el = e.currentTarget;
+          const spot = spotIn(el);
+          if (!spot) return;
           const html = e.clipboardData.getData('text/html');
           const text = e.clipboardData.getData('text/plain');
-          if (html && kit === 'full') document.execCommand('insertHTML', false, markdownToHtml(htmlToMarkdown(html).slice(0, room)));
-          else document.execCommand('insertText', false, text.slice(0, room));
+          if (html && kit === 'full')
+            document.execCommand('insertHTML', false, markdownToHtml(fitInsert(htmlToMarkdown(el.innerHTML), 0, 0, htmlToMarkdown(html), MD_MAX)));
+          else {
+            const heads = new Set(headsIn(el));
+            insert(fitText(el, spot, text.replace(/\r\n?/g, '\n')));
+            const added = headsIn(el).filter((head) => !heads.has(head));
+            if (!added.length) return;
+            dropHeads(added);
+            emit();
+          }
         }}
         className={cn(RICH, EMPTY_HINT, editable && 'pointer-events-auto cursor-text select-text', className)}
       />
-      {editable && bar && (spot || link.linking) && <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={emit} kit={kit} />}
+      {editable && bar && (spot || link.linking) && (
+        <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={() => emit()} kit={kit} />
+      )}
     </>
   );
 }

@@ -9,9 +9,9 @@ import { PhoneGroups, usePhoneGroups } from '@/app/home/phone-groups'
 import { PHONE_SHELL } from '@/infra/mobile'
 import { PhoneTop } from '@/shared-components/PhoneTop'
 import { cn } from '@/utils/cn'
+import { HIDE_BARS } from '@/utils/hide-bars'
 
 const SETTLE_MS = 140
-const HIDE_BARS = '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
 
 function still(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -55,7 +55,7 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
       setAt(here.current)
     }
     const settle = () => {
-      if (settled.current === here.current) return
+      if (settled.current === here.current || window.location.pathname !== '/') return
       settled.current = here.current
       void navigate(homePath(here.current), { replace: true, preventScrollReset: true })
     }
@@ -63,6 +63,9 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
       draw()
       window.clearTimeout(timer)
       timer = window.setTimeout(settle, SETTLE_MS)
+    }
+    const onClick = (e: MouseEvent) => {
+      if ((e.target as Element).closest('a')) settle()
     }
     const measure = () => {
       const left = row.getBoundingClientRect().left
@@ -82,10 +85,12 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
     watch.observe(row)
     for (const word of words) watch.observe(word)
     el.addEventListener('scroll', onScroll, { passive: true })
+    el.addEventListener('click', onClick, { capture: true })
     return () => {
       window.clearTimeout(timer)
       watch.disconnect()
       el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('click', onClick, { capture: true })
     }
   }, [pages, tabs, bar, fill, navigate])
 
@@ -168,7 +173,7 @@ export function PhoneHome() {
         <Page at={0} name="bulletin" restore={restore}>
           <PhoneBulletin />
         </Page>
-        <Page at={1} name="boards" restore={restore}>
+        <Page at={1} name="boards" restore={restore} className="flex min-h-full flex-col pb-[max(0.25rem,env(safe-area-inset-bottom))]">
           <PhoneBoards />
         </Page>
         <Page at={2} name="groups" restore={restore}>

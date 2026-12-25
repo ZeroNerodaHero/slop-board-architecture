@@ -1,79 +1,43 @@
-import { RiLinkM } from '@remixicon/react'
-import { useMemo } from 'react'
+import { memo, type ReactNode, useMemo } from 'react'
 
-import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
-import { POST_LINK } from '@/app/board/quotes'
-import { newsLinkShown } from '@/app/home/news-slug'
-import { ExternalLink } from '@/shared-components/ExternalLink'
+import { siteMarkdownToHtml } from '@/infra/markdown'
+import { HtmlView } from '@/shared-components/about/HtmlView'
 import { cn } from '@/utils/cn'
 
-const INERT = {
-  link: (_href: string, label: string, key: string) => (
-    <span key={key} className="text-primaryBlue">
-      {label}
-    </span>
-  ),
-  bare: (text: string, key: string) => (
-    <span key={key} className="text-primaryBlue">
-      {text}
-    </span>
-  )
+const PART = cn(
+  'gap-0 text-[0.9375rem] leading-6',
+  '[&_h2]:text-[0.9375rem] [&_h2]:font-semibold [&_h2]:leading-6 [&_h3]:font-code [&_h3]:text-xs [&_h3]:font-medium [&_h3]:leading-6 [&_h3]:text-textTertiary',
+  '[&_ul]:list-none [&_ul]:pl-0 [&_ol]:list-none [&_ol]:pl-0 [&_ol]:[counter-reset:n]',
+  '[&_li]:relative [&_li]:pl-6 [&_li]:before:absolute [&_li]:before:left-0 [&_li]:before:font-code [&_li]:before:text-xs [&_li]:before:leading-6 [&_li]:before:text-textTertiary',
+  "[&_ul>li]:before:content-['-'] [&_ol>li]:[counter-increment:n] [&_ol>li]:before:content-[counter(n)_'.']",
+  '[&_strong]:font-semibold [&_a]:rounded-card [&_a:hover]:text-primaryBlueHover'
+)
+
+export function newsParts(body: string): string[] {
+  return body
+    .replace(/\r\n?/g, '\n')
+    .replace(/^([^\S\n]*)##(?= +\S)/gm, '$1###')
+    .split(/\n(?:[^\S\n]*\n)+/)
+    .filter((part) => part.trim())
 }
 
-const INLINE = {
-  link: (_href: string, label: string, key: string) => (
-    <span key={key} className="text-primaryBlue underline underline-offset-2">
-      {label}
-    </span>
-  ),
-  bare: INERT.bare
-}
-
-const LIVE = {
-  link: (href: string, label: string, key: string, host: string | null) => (
-    <ExternalLink key={key} href={href} className={POST_LINK}>
-      {label}
-      {host && <span className="text-textTertiary">{` (${host})`}</span>}
-    </ExternalLink>
-  )
-}
-
-export function NewsPreview({ body, className, inline = false }: { body: string; className?: string; inline?: boolean }) {
-  const lines = useMemo(() => parsePost(body).flat().filter((line) => line.parts.length > 0), [body])
-  if (lines.length === 0) return null
+export const NewsBody = memo(function NewsBody({ id, body }: { id?: string; body: string }) {
+  const parts = useMemo(() => newsParts(body).map(siteMarkdownToHtml), [body])
   return (
-    <span className={cn('block text-textSecondary', !inline && 'break-words', className)}>
-      {lines.map((line, i) => (
-        <span key={i} className={cn(inline ? 'mr-[1ch]' : 'block', lineClass(line))}>
-          {renderInline(line.parts, inline ? INLINE : INERT, `${i}.`)}
-        </span>
-      ))}
-    </span>
-  )
-}
-
-export function NewsBody({ body }: { body: string }) {
-  const paras = useMemo(() => parsePost(body, location.origin), [body])
-  return (
-    <div id="news-post-body" className="flex flex-col gap-3 break-words text-[15px] leading-relaxed text-textPrimary">
-      {paras.map((para, i) => (
-        <p key={i} className="whitespace-pre-wrap">
-          {para.map((line, j) => (
-            <span key={j} className={cn('block', lineClass(line))}>
-              {renderInline(line.parts, LIVE, `${i}.${j}.`)}
-            </span>
-          ))}
-        </p>
+    <div id={id} className="flex flex-col gap-3">
+      {parts.map((html, i) => (
+        <HtmlView key={i} site html={html} from="posted in site news." className={PART} />
       ))}
     </div>
   )
-}
+})
 
-export function NewsLinkMark({ href }: { href: string }) {
+export function NewsCard({ heading, age, body }: { heading: ReactNode; age: ReactNode; body: string }) {
   return (
-    <span className="flex min-w-0 max-w-[45%] shrink items-center gap-1 text-primaryBlue">
-      <RiLinkM aria-hidden size={12} className="shrink-0" />
-      <span className="truncate">{newsLinkShown(href)}</span>
-    </span>
+    <article className="relative px-4 pb-4 pt-3 text-left">
+      <div className="font-code text-xs leading-5 text-textTertiary">{age}</div>
+      <h2 className="truncate text-[1.0625rem] font-semibold leading-[44px] text-textPrimary">{heading}</h2>
+      <NewsBody body={body} />
+    </article>
   )
 }

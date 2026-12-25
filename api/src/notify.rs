@@ -116,8 +116,8 @@ struct Made {
     sealed: bool,
 }
 
-async fn clip(db: &PgPool, users: &[Uuid]) -> Result<(), sqlx::Error> {
-    sqlx::query(
+async fn clip(db: &PgPool, users: &[Uuid]) {
+    let clipped = sqlx::query(
         "DELETE FROM notifications WHERE id IN (
             SELECT id FROM notifications WHERE id IN (
                 SELECT id FROM (
@@ -130,8 +130,10 @@ async fn clip(db: &PgPool, users: &[Uuid]) -> Result<(), sqlx::Error> {
     .bind(users)
     .bind(KEEP)
     .execute(db)
-    .await?;
-    Ok(())
+    .await;
+    if let Err(e) = clipped {
+        log::warn!("notify: old rows stay for now: {e}");
+    }
 }
 
 async fn tell(redis: &Redis, kind: Kind, actor: &Actor, made: &Made) {
@@ -158,6 +160,27 @@ async fn tell(redis: &Redis, kind: Kind, actor: &Actor, made: &Made) {
 type MadeRow = (i64, String, Uuid, i64);
 
 pub(crate) async fn followed(s: &AppState, followed: Uuid, followed_name: &str, follower: &Account) {
+    friend_asks_settled(s, followed, follower.id).await;
+    presence::publish_follows_changed(&mut s.redis.clone(), followed_name, None).await;
+    follow_noticed(s, followed, followed_name, follower).await;
+}
+
+pub(crate) async fn friend_accepted(s: &AppState, me: &Account, from: &Account, (followed, followed_back): (bool, bool)) {
+    if followed || followed_back {
+        friend_asks_settled(s, me.id, from.id).await;
+    }
+    for name in [&from.name, &me.name] {
+        presence::publish_follows_changed(&mut s.redis.clone(), name, None).await;
+    }
+    if followed {
+        follow_noticed(s, from.id, &from.name, me).await;
+    }
+    if followed_back {
+        follow_noticed(s, me.id, &me.name, from).await;
+    }
+}
+
+async fn follow_noticed(s: &AppState, followed: Uuid, followed_name: &str, follower: &Account) {
     if let Err(e) = follow_row(s, followed, followed_name, follower).await {
         log::warn!("notify: {} followed {followed_name}: {}", follower.name, e.message());
     }
@@ -168,24 +191,36 @@ async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower:
         return Ok(());
     }
     let Some(actor) = actor_by_id(&s.db, follower.id).await? else { return Ok(()) };
-    let row: Option<(i64, i64)> = sqlx::query_as(
+    let mut tx = s.db.begin().await?;
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(followed).execute(&mut *tx).await?;
+    let row: Option<(i64, i64)> = sqlx::query_as(&format!(
         "INSERT INTO notifications (user_id, kind, actor_id)
          SELECT u.id, 'follow', $2 FROM users u
          WHERE u.id = $1 AND u.password_hash IS NOT NULL
            AND COALESCE((u.notify->>'follow')::boolean, true)
            AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = $1 AND n.kind = 'follow' AND n.actor_id = $2)
+           AND (EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = $1 AND b.followed_id = $2) OR NOT EXISTS (
+             SELECT 1 FROM notifications n JOIN board_anon_requests r ON r.id = CASE n.kind WHEN 'friend_ask' THEN n.text::uuid END
+             WHERE n.user_id = $1 AND n.kind = 'friend_ask' AND n.actor_id = $2 AND {}
+           ))
          RETURNING id, (EXTRACT(EPOCH FROM at) * 1000)::bigint",
-    )
+        crate::boards::unsettled_ask_sql("r", "$3")
+    ))
     .bind(followed)
     .bind(actor.id)
-    .fetch_optional(&s.db)
+    .bind(crate::boards::ASK_DAYS as i32)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
-    clip(&s.db, &[followed]).await?;
+    clip(&s.db, &[followed]).await;
     let made = Made { to: HashMap::from([(followed_name.to_owned(), id)]), at_ms, text: String::new(), channel: None, sealed: false };
     tell(&s.redis, Kind::Follow, &actor, &made).await;
     Ok(())
 }
+
+const FOLLOW_WAITS: &str = "(EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $3 AND f.followed_id = $1)
+            AND NOT EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = $1 AND b.followed_id = $3))";
 
 pub(crate) async fn friend_asked(s: &AppState, to: Uuid, request: Uuid, from: Uuid) {
     if let Err(e) = friend_ask_row(s, to, request, from).await {
@@ -197,29 +232,110 @@ async fn friend_ask_row(s: &AppState, to: Uuid, request: Uuid, from: Uuid) -> Re
     let Some(actor) = actor_by_id(&s.db, from).await? else { return Ok(()) };
     let Some(target) = actor_by_id(&s.db, to).await? else { return Ok(()) };
     let text = request.to_string();
-    let row: Option<(i64, i64)> = sqlx::query_as(
+    let mut tx = s.db.begin().await?;
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE").bind(to).execute(&mut *tx).await?;
+    let row: Option<(i64, i64)> = sqlx::query_as(&format!(
         "INSERT INTO notifications (user_id, kind, actor_id, text)
          SELECT u.id, 'friend_ask', $3, $2 FROM users u
          WHERE u.id = $1 AND u.password_hash IS NOT NULL
+           AND NOT ({FOLLOW_WAITS} AND EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = $1 AND n.kind = 'follow' AND n.actor_id = $3))
          RETURNING id, (EXTRACT(EPOCH FROM at) * 1000)::bigint",
-    )
+    ))
     .bind(to)
     .bind(&text)
     .bind(from)
-    .fetch_optional(&s.db)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
-    clip(&s.db, &[to]).await?;
+    clip(&s.db, &[to]).await;
     let made = Made { to: HashMap::from([(target.name, id)]), at_ms, text, channel: None, sealed: false };
     tell(&s.redis, Kind::FriendAsk, &actor, &made).await;
     Ok(())
 }
 
-pub(crate) async fn friend_ask_done(s: &AppState, request: Uuid) {
-    let gone: Result<Vec<(i64, String)>, sqlx::Error> = sqlx::query_as(
-        "DELETE FROM notifications n USING users u WHERE u.id = n.user_id AND n.kind = 'friend_ask' AND n.text = $1 RETURNING n.id, u.name",
+pub(crate) async fn friend_ask_done(s: &AppState, request: Uuid, asked: Option<Uuid>) -> Vec<(Uuid, String, Uuid)> {
+    let gone: Result<Vec<(i64, Uuid, String, Uuid)>, sqlx::Error> = sqlx::query_as(
+        "DELETE FROM notifications n USING users u WHERE u.id = n.user_id AND n.kind = 'friend_ask' AND n.text = $1 RETURNING n.id, u.id, u.name, n.actor_id",
     )
     .bind(request.to_string())
+    .fetch_all(&s.db)
+    .await;
+    let mut told = Vec::new();
+    match gone {
+        Ok(rows) => {
+            for (id, to, name, from) in rows {
+                presence::publish_notify_removed(&mut s.redis.clone(), &name, id).await;
+                told.push((to, name, from));
+            }
+        }
+        Err(e) => log::warn!("notify: friend ask {request} done: {e}"),
+    }
+    if let Some(asked) = asked {
+        asks_changed(s, asked).await;
+    }
+    told
+}
+
+async fn asks_changed(s: &AppState, asked: Uuid) {
+    match sqlx::query_scalar::<_, String>("SELECT name FROM users WHERE id = $1").bind(asked).fetch_optional(&s.db).await {
+        Ok(Some(name)) => presence::publish_asks_changed(&mut s.redis.clone(), &name).await,
+        Ok(None) => {}
+        Err(e) => log::warn!("notify: friend asks of {asked} changed: {e}"),
+    }
+}
+
+async fn friend_asks_settled(s: &AppState, a: Uuid, b: Uuid) {
+    let settled: Result<Vec<(Uuid, Option<Uuid>)>, sqlx::Error> = sqlx::query_as(&format!(
+        "SELECT r.id, r.to_user FROM board_anon_requests r
+         WHERE ((r.from_user = $1 AND r.to_user = $2) OR (r.from_user = $2 AND r.to_user = $1)) AND r.status = 'pending' AND NOT {}
+           AND EXISTS (SELECT 1 FROM follows WHERE follower_id = $1 AND followed_id = $2)
+           AND EXISTS (SELECT 1 FROM follows WHERE follower_id = $2 AND followed_id = $1)",
+        crate::boards::unsettled_ask_sql("r", "$3")
+    ))
+    .bind(a)
+    .bind(b)
+    .bind(crate::boards::ASK_DAYS as i32)
+    .fetch_all(&s.db)
+    .await;
+    match settled {
+        Ok(requests) => {
+            for (request, asked) in requests {
+                friend_ask_done(s, request, asked).await;
+            }
+        }
+        Err(e) => log::warn!("notify: friend asks between {a} and {b}: {e}"),
+    }
+}
+
+pub(crate) async fn friend_ask_withdrawn(s: &AppState, request: Uuid, asked: Option<Uuid>) {
+    for (to, name, from) in friend_ask_done(s, request, asked).await {
+        let follower: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(
+            "SELECT u.name FROM follows f JOIN users u ON u.id = f.follower_id
+             WHERE f.follower_id = $1 AND f.followed_id = $2
+               AND NOT EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = $2 AND b.followed_id = $1)",
+        )
+        .bind(from)
+        .bind(to)
+        .fetch_optional(&s.db)
+        .await;
+        match follower {
+            Ok(Some(follower)) => follow_noticed(s, to, &name, &Account { id: from, name: follower }).await,
+            Ok(None) => {}
+            Err(e) => log::warn!("notify: friend ask {request} withdrawn: {e}"),
+        }
+    }
+}
+
+pub(crate) async fn friend_declined(s: &AppState, me: Uuid, from: Uuid) {
+    let gone: Result<Vec<(i64, String)>, sqlx::Error> = sqlx::query_as(
+        "DELETE FROM notifications n USING users u
+         WHERE n.user_id = $1 AND u.id = n.user_id AND n.kind = 'follow' AND n.actor_id = $2
+           AND NOT EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = $1 AND b.followed_id = $2)
+         RETURNING n.id, u.name",
+    )
+    .bind(me)
+    .bind(from)
     .fetch_all(&s.db)
     .await;
     match gone {
@@ -228,7 +344,7 @@ pub(crate) async fn friend_ask_done(s: &AppState, request: Uuid) {
                 presence::publish_notify_removed(&mut s.redis.clone(), &name, id).await;
             }
         }
-        Err(e) => log::warn!("notify: friend ask {request} done: {e}"),
+        Err(e) => log::warn!("notify: friend ask from {from} declined: {e}"),
     }
 }
 
@@ -251,7 +367,7 @@ async fn shield_row(s: &AppState, me: &Account, text: &str) -> Result<(), ApiErr
     .fetch_optional(&s.db)
     .await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
-    clip(&s.db, &[me.id]).await?;
+    clip(&s.db, &[me.id]).await;
     let made = Made { to: HashMap::from([(me.name.clone(), id)]), at_ms, text: words, channel: None, sealed: false };
     tell(&s.redis, Kind::Shield, &actor, &made).await;
     Ok(())
@@ -300,7 +416,7 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str, sealed: 
     .await?;
     tx.commit().await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
-    clip(&s.db, &[to.id]).await?;
+    clip(&s.db, &[to.id]).await;
     let made = Made { to: HashMap::from([(to.name.clone(), id)]), at_ms, text: words, channel: None, sealed };
     tell(&s.redis, Kind::Dm, &actor, &made).await;
     Ok(())
@@ -409,7 +525,7 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
         return Ok(());
     }
     let users: Vec<Uuid> = rows.iter().map(|r| r.2).collect();
-    clip(db, &users).await?;
+    clip(db, &users).await;
     let made = Made {
         to: rows.iter().map(|(id, login, _, _)| (login.clone(), *id)).collect(),
         at_ms: rows.first().map_or_else(presence::now_ms, |r| r.3),
@@ -528,7 +644,7 @@ async fn mention_notes(db: &PgPool, redis: &Redis, (server, channel): (&str, &st
         return Ok(Vec::new());
     }
     let users: Vec<Uuid> = rows.iter().map(|r| r.2).collect();
-    clip(db, &users).await?;
+    clip(db, &users).await;
     let made = Made {
         to: rows.iter().map(|(id, login, _, _)| (login.clone(), *id)).collect(),
         at_ms: rows.first().map_or_else(presence::now_ms, |r| r.3),
@@ -567,15 +683,15 @@ pub(crate) async fn channel_read(db: &PgPool, reader: Uuid, admin: bool, room: &
 
 pub(crate) type Gone = HashMap<String, Vec<i64>>;
 
-pub(crate) async fn drop_room(tx: &mut PgConnection, room: &str) -> Result<Gone, sqlx::Error> {
+pub(crate) async fn drop_rooms(tx: &mut PgConnection, rooms: &[String]) -> Result<Gone, sqlx::Error> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "WITH held AS (
-            SELECT id FROM notifications WHERE kind IN ('chat', 'mention') AND channel = $1 ORDER BY id FOR UPDATE
+            SELECT id FROM notifications WHERE kind IN ('chat', 'mention') AND channel = ANY($1) ORDER BY id FOR UPDATE
          )
          DELETE FROM notifications n USING held, users u WHERE n.id = held.id AND u.id = n.user_id
          RETURNING u.name, n.id",
     )
-    .bind(room)
+    .bind(rooms)
     .fetch_all(tx)
     .await?;
     let mut gone = Gone::new();
@@ -587,7 +703,7 @@ pub(crate) async fn drop_room(tx: &mut PgConnection, room: &str) -> Result<Gone,
 
 pub(crate) async fn rename_room(tx: &mut PgConnection, from: &str, to: &str) -> Result<Gone, sqlx::Error> {
     sqlx::query("SELECT 1 FROM notifications WHERE kind IN ('chat', 'mention') AND channel IN ($1, $2) ORDER BY id FOR UPDATE").bind(from).bind(to).execute(&mut *tx).await?;
-    let gone = drop_room(&mut *tx, to).await?;
+    let gone = drop_rooms(&mut *tx, &[to.to_owned()]).await?;
     sqlx::query("UPDATE notifications SET channel = $2 WHERE kind IN ('chat', 'mention') AND channel = $1").bind(from).bind(to).execute(&mut *tx).await?;
     Ok(gone)
 }
@@ -601,14 +717,28 @@ pub(crate) async fn tell_gone(redis: &Redis, gone: &Gone) {
 type ItemRow = (i64, String, String, bool, Option<i64>, i64, bool, String, Uuid, Option<String>, bool);
 
 async fn item_rows(db: &PgPool, me: Uuid, admin: bool) -> Result<Vec<ItemRow>, sqlx::Error> {
+    let open = crate::boards::unsettled_ask_sql("r", "$3");
     let sql = format!(
         "SELECT n.id, n.kind, a.name, a.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM a.avatar_at))::bigint,
-                (EXTRACT(EPOCH FROM n.at) * 1000)::bigint, n.read_at IS NOT NULL, n.text, a.id, n.channel, n.sealed
+                (EXTRACT(EPOCH FROM n.at) * 1000)::bigint, n.read_at IS NOT NULL,
+                CASE n.kind WHEN 'friend_ask' THEN COALESCE((
+                  SELECT r.id::text FROM board_anon_requests r WHERE r.to_user = $1 AND r.from_user = n.actor_id AND {open} ORDER BY r.created_at, r.id LIMIT 1
+                ), n.text) ELSE n.text END, a.id, n.channel, n.sealed
          FROM notifications n JOIN users a ON a.id = n.actor_id
          WHERE n.user_id = $1
            AND (n.kind <> 'friend_ask' OR EXISTS (
              SELECT 1 FROM board_anon_requests r
-             WHERE r.id = CASE n.kind WHEN 'friend_ask' THEN n.text::uuid END AND r.status = 'pending' AND r.created_at > now() - make_interval(days => $3::int)
+             WHERE r.id = CASE n.kind WHEN 'friend_ask' THEN n.text::uuid END AND {open}
+           ))
+           AND (n.kind NOT IN ('follow', 'friend_ask') OR NOT EXISTS (
+             SELECT 1 FROM notifications m
+             LEFT JOIN board_anon_requests r ON r.id = CASE m.kind WHEN 'friend_ask' THEN m.text::uuid END
+             WHERE m.user_id = $1 AND m.actor_id = n.actor_id AND m.id < n.id AND m.kind IN ('follow', 'friend_ask')
+               AND (m.kind = 'follow' OR {open})
+               AND ((m.kind = 'friend_ask' AND n.kind = 'friend_ask') OR (
+                 EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = n.actor_id AND f.followed_id = $1)
+                 AND NOT EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = $1 AND b.followed_id = n.actor_id)
+               ))
            ))
            AND (n.channel IS NULL OR {})
          ORDER BY n.id DESC
@@ -616,6 +746,16 @@ async fn item_rows(db: &PgPool, me: Uuid, admin: bool) -> Result<Vec<ItemRow>, s
         seen_channel_sql("$1", "$4")
     );
     sqlx::query_as(&sql).bind(me).bind(KEEP).bind(crate::boards::ASK_DAYS as i32).bind(admin).fetch_all(db).await
+}
+
+#[cfg(test)]
+pub(crate) async fn requests_shown(db: &PgPool, me: Uuid) -> Vec<(String, String)> {
+    item_rows(db, me, false).await.unwrap().into_iter().filter(|r| r.1 == "follow" || r.1 == "friend_ask").map(|r| (r.1, r.7)).collect()
+}
+
+#[cfg(test)]
+pub(crate) async fn ids_shown(db: &PgPool, me: Uuid) -> Vec<i64> {
+    item_rows(db, me, false).await.unwrap().into_iter().map(|r| r.0).collect()
 }
 
 fn item((id, kind, name, verified, avatar, at, read, text, actor, channel, sealed): ItemRow, badges: &HashMap<String, crate::groups::Badge>) -> Value {
@@ -669,7 +809,18 @@ async fn read(State(s): State<AppState>, Me(me): Me, body: Result<Json<IdBody>, 
 }
 
 async fn remove(db: &PgPool, user: Uuid, id: i64) -> Result<bool, sqlx::Error> {
-    let done = sqlx::query("DELETE FROM notifications WHERE id = $1 AND user_id = $2").bind(id).bind(user).execute(db).await?;
+    let done = sqlx::query(
+        "DELETE FROM notifications n USING notifications picked
+         WHERE picked.id = $1 AND picked.user_id = $2 AND n.user_id = $2
+           AND (n.id = picked.id OR (n.kind = 'friend_ask' AND picked.kind = 'friend_ask' AND n.actor_id = picked.actor_id)
+             OR (n.id > picked.id AND n.kind IN ('follow', 'friend_ask') AND picked.kind IN ('follow', 'friend_ask') AND n.actor_id = picked.actor_id
+                 AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = n.actor_id AND f.followed_id = $2)
+                 AND NOT EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = $2 AND b.followed_id = n.actor_id)))",
+    )
+    .bind(id)
+    .bind(user)
+    .execute(db)
+    .await?;
     Ok(done.rows_affected() > 0)
 }
 
@@ -1094,6 +1245,41 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn a_notification_is_told_live_even_when_the_trim_after_it_is_cut() {
+        use crate::auth::tests::{hold_rows, let_go_after_a_cut, row, test_db};
+        let pool = test_db().await;
+        let s = crate::test_state(crate::connect_postgres(&std::env::var("TEST_DATABASE_URL").unwrap(), true).await, crate::shield::Config::from_vars(|_| None)).await;
+        let run = format!("tcut{}", std::process::id());
+        let mut people = Vec::new();
+        for who in ["a", "b"] {
+            let name = format!("{run}-{who}");
+            people.push(Account { id: row(&pool, &name, Some("h")).await, name });
+        }
+        let (from, to) = (&people[0], &people[1]);
+        open_group(&pool, &run, &[from.id, to.id]).await;
+        sqlx::query("INSERT INTO notifications (user_id, kind, actor_id) SELECT $1, 'follow', $1 FROM generate_series(1, $2)").bind(to.id).bind(KEEP + 5).execute(&pool).await.unwrap();
+        let last: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut s.redis.clone(), presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+        let since = last.ids.first().map_or("0-0".to_owned(), |e| e.id.clone());
+        let held = hold_rows(&pool, &run, "DELETE ON notifications", &format!("OLD.kind = 'follow' AND OLD.user_id = '{}'", to.id)).await;
+        let (dm, chat, mention, ()) = tokio::join!(
+            dm_row(&s, to, from, "hi", false),
+            chat_rows(&s.db, &s.redis, &run, "general", from.id, "hi", &[], &[], false),
+            mention_notes(&s.db, &s.redis, (&run, "general"), from.id, "hi", std::slice::from_ref(&to.name), &[], false),
+            let_go_after_a_cut(held),
+        );
+        let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut s.redis.clone(), presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+        let mut told: Vec<String> = after.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some("notify") && e.get::<String>("actor") == Some(from.id.to_string())).filter_map(|e| e.get("kind")).collect();
+        told.sort();
+        sqlx::query(&format!("DROP FUNCTION {run} CASCADE")).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&run).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![from.id, to.id]).execute(&pool).await.unwrap();
+        assert_eq!(told, ["chat", "dm", "mention"]);
+        let words = |e: ApiError| e.message().to_owned();
+        assert_eq!((dm.map_err(words), chat.map_err(words), mention.map_err(words)), (Ok(()), Ok(()), Ok(vec![to.id])));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn trimming_an_inbox_does_not_wait_for_a_row_someone_else_holds() {
         use crate::auth::tests::{row, test_db};
         let pool = test_db().await;
@@ -1108,10 +1294,10 @@ mod tests {
         let left = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM notifications WHERE user_id = ANY($1) GROUP BY user_id ORDER BY 1").bind(&ids).fetch_all(&pool);
         let mut held_open = pool.begin().await.unwrap();
         sqlx::query("SELECT 1 FROM notifications WHERE id = (SELECT min(id) FROM notifications WHERE user_id = $1) FOR UPDATE").bind(ids[0]).execute(&mut *held_open).await.unwrap();
-        let trimmed = tokio::time::timeout(std::time::Duration::from_secs(1), clip(&pool, &ids)).await.is_ok_and(|done| done.is_ok());
+        let trimmed = tokio::time::timeout(std::time::Duration::from_secs(1), clip(&pool, &ids)).await.is_ok();
         held_open.rollback().await.unwrap();
         let first = left().await.unwrap();
-        clip(&pool, &ids).await.unwrap();
+        clip(&pool, &ids).await;
         let second = left().await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&ids).execute(&pool).await.unwrap();
         assert!(trimmed);

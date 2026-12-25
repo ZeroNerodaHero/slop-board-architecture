@@ -23,7 +23,7 @@ produces none either; .cursor/rules/no-box-shadow.mdc). A box is a 1px stroke.
 
 `export default defineConfig`: `npm run dev` serves the pages from here and forwards /api and the sockets (/chat, /events, /rt, /voice) to a running
 backend. Which one, in order:
-  1. BACKEND in the shell or in frontend/.env      e.g. BACKEND=https://192.81.135.162
+  1. BACKEND in the shell or in frontend/.env      e.g. BACKEND=https://<server ip>
   2. https://<PUBLIC_IP> from the repo's .env        the docker stack on this machine
   3. https://127.0.0.1
 The backend's cert is self-signed, so `secure: false`. Voice packets go straight to
@@ -58,4 +58,4 @@ the backend's udp 7883 the same way they would from its own pages.
 
 ## `frontend/.env.example`
 
-- where `npm run dev` sends /api and the sockets. copy to frontend/.env (gitignored). leave it out to use the docker stack on this machine (PUBLIC_IP from the repo's .env). (at `BACKEND=https://192.81.135.162`)
+- where `npm run dev` sends /api and the sockets. copy to frontend/.env (gitignored). leave it out to use the docker stack on this machine (PUBLIC_IP from the repo's .env). (at `BACKEND=https://<server ip>`)

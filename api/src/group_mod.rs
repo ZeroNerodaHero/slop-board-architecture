@@ -11,6 +11,7 @@ use image::{ImageFormat, ImageReader, Limits};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::arriving::Arriving;
 use crate::auth::Me;
 use crate::chat::clean_text;
 use crate::groups;
@@ -206,7 +207,7 @@ pub(crate) async fn server(db: &sqlx::PgPool, raw: &str) -> Result<String, ApiEr
 
 async fn account(db: &sqlx::PgPool, name: &str) -> Result<uuid::Uuid, ApiError> {
     let id: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = $1 AND password_hash IS NOT NULL")
-        .bind(name)
+        .bind(crate::askable(name))
         .fetch_optional(db)
         .await?;
     id.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such account"))
@@ -218,7 +219,7 @@ async fn member_id(db: &sqlx::PgPool, group: &str, name: &str) -> Result<(uuid::
          WHERE m.group_name = $1 AND u.name = $2",
     )
     .bind(group)
-    .bind(name)
+    .bind(crate::askable(name))
     .fetch_optional(db)
     .await?;
     row.ok_or_else(not_in_the_group)
@@ -550,38 +551,41 @@ async fn voice_in(s: &AppState, group: &str, seen: &[String]) -> Value {
     seated_by_channel(&fields, seen, &muted, &faces)
 }
 
-type Faces = std::collections::HashMap<String, (String, Option<i64>)>;
+type Faces = std::collections::HashMap<String, (String, Option<i64>, Option<bool>)>;
 
 async fn faces_of(db: &sqlx::PgPool, fields: &std::collections::HashMap<String, String>) -> Result<Faces, sqlx::Error> {
     let ids: Vec<uuid::Uuid> = fields.keys().filter_map(|uid| uuid::Uuid::parse_str(uid).ok()).collect();
     if ids.is_empty() {
         return Ok(Faces::new());
     }
-    let rows: Vec<(uuid::Uuid, String, Option<i64>)> = sqlx::query_as("SELECT id, name, (EXTRACT(EPOCH FROM avatar_at))::bigint FROM users WHERE id = ANY($1)")
+    let rows: Vec<(uuid::Uuid, String, Option<i64>, bool)> = sqlx::query_as(concat!("SELECT u.id, u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, ", crate::about_blocks::has_page_sql!("u"), " FROM users u WHERE u.id = ANY($1)"))
         .bind(&ids)
         .fetch_all(db)
         .await?;
-    Ok(rows.into_iter().map(|(id, name, avatar)| (id.to_string(), (name, avatar))).collect())
+    Ok(rows.into_iter().map(|(id, name, avatar, has_page)| (id.to_string(), (name, avatar, Some(has_page)))).collect())
 }
 
 fn seated_by_channel(fields: &std::collections::HashMap<String, String>, seen: &[String], muted: &std::collections::HashSet<String>, faces: &Faces) -> Value {
-    let mut by: std::collections::BTreeMap<&str, Vec<(i64, &str, String, Option<i64>)>> = std::collections::BTreeMap::new();
+    let mut by: std::collections::BTreeMap<&str, Vec<(i64, &str, String, Option<i64>, Option<bool>)>> = std::collections::BTreeMap::new();
     for (uid, raw) in fields {
         let Ok(v) = serde_json::from_str::<Value>(raw) else { continue };
         let (Some(channel), Some(name), Some(since)) = (v["channel"].as_str(), v["name"].as_str(), v["since"].as_i64()) else {
             continue;
         };
         let Some(channel) = seen.iter().find(|c| *c == channel) else { continue };
-        let (name, avatar) = faces.get(uid).cloned().unwrap_or_else(|| (name.to_string(), None));
-        by.entry(channel).or_default().push((since, uid, name, avatar));
+        let (name, avatar, has_page) = faces.get(uid).cloned().unwrap_or_else(|| (name.to_string(), None, None));
+        by.entry(channel).or_default().push((since, uid, name, avatar, has_page));
     }
     let mut out = serde_json::Map::new();
     for (channel, mut people) in by {
         people.sort();
         let list = people
             .into_iter()
-            .map(|(since, uid, name, avatar)| {
+            .map(|(since, uid, name, avatar, has_page)| {
                 let mut one = json!({ "name": name, "uid": uid, "since": since, "avatar": avatar });
+                if let Some(has_page) = has_page {
+                    one["has_page"] = json!(has_page);
+                }
                 if muted.contains(uid) {
                     one["muted"] = json!(true);
                 }
@@ -1002,7 +1006,7 @@ async fn update_role(
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
     set_role(&s.db, &group, id, &name, &color, perms, cooldown).await?;
-    let channels = kept_and_seen(&s.db, id, who.id, me.admin).await?;
+    let channels = crate::db_pool::follow_up(|| kept_and_seen(&s.db, id, who.id, me.admin)).await?;
     let role = role_json(id, &name, &color, perms, &channels, cooldown);
     groups::tell(&s, &group, "role", role_fact(id, &name, &color, perms, cooldown, false)).await;
     crate::voice::drop_unseeing(&s, &group, None).await;
@@ -1049,7 +1053,7 @@ fn changed_roles(was: &[uuid::Uuid], now: &[uuid::Uuid]) -> Vec<uuid::Uuid> {
 
 async fn channel_keeper(db: &mut sqlx::PgConnection, s: &AppState, who: uuid::Uuid, group: &str) -> Result<Shaper, ApiError> {
     if owns(db, group, who).await?.is_none() {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
     }
     let held = held(db, who, group).await?;
     let admin = s.admins.iter().any(|a| a.id == who);
@@ -1123,12 +1127,13 @@ async fn set_channel_roles(
     log::info!("{}: #{channel} in {group} is kept to {} role(s)", who.name, roles.len());
     crate::voice::drop_unseeing(&s, &group, Some(&channel)).await;
     if !changed.is_empty() {
-        let roles: Vec<(uuid::Uuid, String, String, i32, i32)> =
+        let roles: Vec<(uuid::Uuid, String, String, i32, i32)> = crate::db_pool::follow_up(|| {
             sqlx::query_as("SELECT id, name, color, perms, cooldown FROM roles WHERE group_name = $1 AND id = ANY($2) ORDER BY created_at, name")
                 .bind(&group)
                 .bind(&changed)
                 .fetch_all(&s.db)
-                .await?;
+        })
+        .await?;
         for (id, name, color, perms, cooldown) in roles {
             groups::tell(&s, &group, "role", role_fact(id, &name, &color, perms, cooldown, true)).await;
         }
@@ -1447,17 +1452,21 @@ async fn members_of(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&P
     members_where(db, group, order, page, None).await
 }
 
-async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&Page>, only: Option<&str>) -> Result<(Vec<Value>, Option<String>), sqlx::Error> {
-    let after = page.and_then(|p| p.after.as_ref());
-    #[allow(clippy::type_complexity)]
-    let mut rows: Vec<(String, bool, Option<i64>, i64, Option<i64>, i64)> = sqlx::query_as(
-        "SELECT name, owner, avatar, joined, timeout, j FROM (
+macro_rules! member_rows_sql {
+    ($columns:expr, $more:literal, $only:literal) => {
+        concat!(
+            "SELECT x.name, x.owner, x.avatar, x.joined, x.timeout, x.j",
+            $columns,
+            " FROM (
              SELECT u.name, m.owner, (EXTRACT(EPOCH FROM u.avatar_at))::bigint AS avatar, (EXTRACT(EPOCH FROM m.joined_at))::bigint AS joined,
                     (SELECT (EXTRACT(EPOCH FROM t.until))::bigint FROM timeouts t WHERE t.group_name = m.group_name AND t.user_id = m.user_id AND t.until > now()) AS timeout,
-                    (EXTRACT(EPOCH FROM m.joined_at) * 1000000)::bigint AS j
-             FROM memberships m JOIN users u ON u.id = m.user_id
+                    (EXTRACT(EPOCH FROM m.joined_at) * 1000000)::bigint AS j",
+            $more,
+            " FROM memberships m JOIN users u ON u.id = m.user_id
              WHERE m.group_name = $1
-               AND ($9::text IS NULL OR u.name = $9)
+               AND ($9::text IS NULL OR ",
+            $only,
+            ")
                AND ($7::text IS NULL OR u.name ILIKE $7 OR EXISTS (
                     SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
                     WHERE rm.user_id = m.user_id AND r.group_name = m.group_name AND r.name ILIKE $7))
@@ -1470,23 +1479,49 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
                   CASE WHEN $2 = 'newest' THEN j END DESC,
                   CASE WHEN $2 = 'oldest' THEN j END ASC,
                   name
-         LIMIT $8",
-    )
-    .bind(group)
-    .bind(order)
-    .bind(after.is_some())
-    .bind(after.is_some_and(|c| c.owner))
-    .bind(after.map_or(0, |c| c.joined))
-    .bind(after.map_or("", |c| c.name.as_str()))
-    .bind(page.and_then(|p| p.q.as_deref()).map(like_pattern))
-    .bind(page.map_or(i64::MAX, |p| p.limit + 1))
-    .bind(only)
-    .fetch_all(db)
-    .await?;
+         LIMIT $8"
+        )
+    };
+}
+
+const MEMBERS_PAGE: &str = concat!(
+    "SELECT x.name, x.owner, x.avatar, x.joined, x.timeout, x.j, ",
+    crate::about_blocks::has_page_sql!("u"),
+    " FROM (",
+    member_rows_sql!("", "", "u.name = $9"),
+    ") x JOIN users u ON u.name = x.name
+     ORDER BY x.owner DESC,
+              CASE WHEN $2 = 'newest' THEN x.j END DESC,
+              CASE WHEN $2 = 'oldest' THEN x.j END ASC,
+              x.name",
+);
+
+const MEMBERS_ALL: &str = member_rows_sql!(
+    concat!(", ", crate::about_blocks::has_page_sql!("x")),
+    ", u.password_hash, u.about_published, u.socials",
+    "m.user_id = (SELECT id FROM users WHERE name = $9)"
+);
+
+async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&Page>, only: Option<&str>) -> Result<(Vec<Value>, Option<String>), sqlx::Error> {
+    let after = page.and_then(|p| p.after.as_ref());
+    let sql = if page.is_some() { MEMBERS_PAGE } else { MEMBERS_ALL };
+    #[allow(clippy::type_complexity)]
+    let mut rows: Vec<(String, bool, Option<i64>, i64, Option<i64>, i64, bool)> = sqlx::query_as(sql)
+        .bind(group)
+        .bind(order)
+        .bind(after.is_some())
+        .bind(after.is_some_and(|c| c.owner))
+        .bind(after.map_or(0, |c| c.joined))
+        .bind(after.map_or("", |c| c.name.as_str()))
+        .bind(page.and_then(|p| p.q.as_deref()).map(like_pattern))
+        .bind(page.map_or(i64::MAX, |p| p.limit + 1))
+        .bind(only)
+        .fetch_all(db)
+        .await?;
     let next = match page {
         Some(p) if rows.len() as i64 > p.limit => {
             rows.truncate(p.limit as usize);
-            rows.last().map(|(name, owner, _, _, _, j)| Cursor { owner: *owner, joined: *j, name: name.clone() }.text())
+            rows.last().map(|(name, owner, _, _, _, j, _)| Cursor { owner: *owner, joined: *j, name: name.clone() }.text())
         }
         _ => None,
     };
@@ -1501,13 +1536,13 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
     .bind(&names)
     .fetch_all(db)
     .await?;
-    let out = rows.into_iter().map(|(name, owner, avatar, joined, timeout, _)| {
+    let out = rows.into_iter().map(|(name, owner, avatar, joined, timeout, _, has_page)| {
         let mine: Vec<Value> = roles
             .iter()
             .filter(|(n, _, _, _)| n == &name)
             .map(|(_, id, role, color)| json!({ "id": id, "name": role, "color": color }))
             .collect();
-        json!({ "name": name, "owner": owner, "avatar": avatar, "joined": joined, "roles": mine, "timeout": timeout })
+        json!({ "name": name, "owner": owner, "avatar": avatar, "joined": joined, "roles": mine, "timeout": timeout, "has_page": has_page })
     });
     Ok((out.collect(), next))
 }
@@ -1592,12 +1627,15 @@ async fn kick(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     if owner && !is_owner(&s.db, who.id, &group).await? {
         return Err(an_owner_stays());
     }
-    let Some((_, rotate)) = put_out(&s.db, &group, user, Some(who.id)).await? else { return Err(an_owner_stays()) };
+    let Some((gone, rotate)) = put_out(&s.db, &group, user, Some(who.id)).await? else { return Err(an_owner_stays()) };
     let members = groups::member_count(&s.db, &group).await?;
-    groups::tell(&s, &group, "left", json!({ "who": name, "by": "kick", "members": members })).await;
+    let to = if gone { std::slice::from_ref(&name) } else { &[] };
+    groups::tell_also(&s, &group, "left", json!({ "who": name, "by": "kick", "members": members }), to).await;
     crate::shield_groups::tell_rotate(&s, &group, "remove", rotate).await;
     crate::voice::drop_from_voice(&s, &group, user).await;
-    groups::delete_if_empty(&s, &group).await?;
+    if let Err(e) = crate::db_pool::follow_up(|| groups::delete_if_empty(&s, &group)).await {
+        log::warn!("{group}: not deleted if it is empty: {e}");
+    }
     log::info!("{}: kicked {name} from {group}", who.name);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1761,16 +1799,13 @@ async fn ban(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, b
         return Err(an_owner_stays());
     }
     let reason = groups::clean_about(&body.reason);
-    match put_ban(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason).await {
-        Ok(true) => {}
-        Ok(false) => return Err(an_owner_stays()),
-        Err(e) => {
-            let deleted = e.as_database_error().is_some_and(|d| d.constraint() == Some("bans_group_name_fkey"));
-            return Err(if deleted { groups::no_such_group() } else { e.into() });
-        }
+    if !put_ban(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason).await? {
+        return Err(an_owner_stays());
     }
     crate::voice::drop_from_voice(&s, &group, user).await;
-    groups::delete_if_empty(&s, &group).await?;
+    if let Err(e) = crate::db_pool::follow_up(|| groups::delete_if_empty(&s, &group)).await {
+        log::warn!("{group}: not deleted if it is empty: {e}");
+    }
     log::info!("{}: banned {name} from {group}", who.name);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1787,7 +1822,7 @@ pub(crate) async fn put_ban(
     groups::hold_memberships(&mut tx, user).await?;
     hold_keeps(&mut tx, group).await?;
     sqlx::query("SELECT 1 FROM users WHERE id = $1 OR id = $2 ORDER BY id FOR KEY SHARE").bind(user).bind(by).execute(&mut *tx).await?;
-    let Some((_, rotate)) = put_out_in(&mut tx, group, user, by).await? else { return Ok(false) };
+    let Some((gone, rotate)) = put_out_in(&mut tx, group, user, by).await? else { return Ok(false) };
     sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(&mut *tx).await?;
     sqlx::query(
         "INSERT INTO bans (group_name, user_id, by_id, reason) VALUES ($1, $2, $3, $4)
@@ -1803,7 +1838,8 @@ pub(crate) async fn put_ban(
     tx.commit().await?;
     let members = groups::member_count(db, group).await?;
     let mut r = redis.clone();
-    crate::presence::publish_group(&mut r, group, "banned", &json!({ "who": name, "reason": reason, "members": members })).await;
+    let to: Vec<String> = gone.then(|| name.to_owned()).into_iter().collect();
+    crate::presence::publish_group_and_tell(&mut r, group, "banned", &json!({ "who": name, "reason": reason, "members": members }), &to).await;
     crate::shield_groups::tell_rotate_on(&mut r, group, "ban", rotate).await;
     Ok(true)
 }
@@ -1915,7 +1951,7 @@ pub(crate) async fn moderated(s: &AppState, who: &crate::auth::Account, group: &
     Ok((user, name))
 }
 
-async fn sees_roster(s: &AppState, group: &str, me: Option<&crate::auth::Account>) -> Result<(), ApiError> {
+pub(crate) async fn sees_roster(s: &AppState, group: &str, me: Option<&crate::auth::Account>) -> Result<(), ApiError> {
     let (public, adult): (bool, bool) = sqlx::query_as("SELECT public, adult_content FROM groups WHERE name = $1").bind(group).fetch_one(&s.db).await?;
     if crate::moderate::roster_public(public, adult) {
         return Ok(());
@@ -2103,7 +2139,7 @@ async fn hide_embed(State(s): State<AppState>, Path((group, channel, id)): Path<
         return Ok(StatusCode::NO_CONTENT);
     }
     let Removable { group, channel, held, id, line } = removable(&s, &who, &group, &channel, &id).await?;
-    crate::unfurl::hide_line(held, &mut s.redis.clone(), &id).await?;
+    crate::unfurl::hide_line(held, &mut s.redis.clone(), &group, &id).await?;
     log::info!("{}: hid the embed on {}'s line {id} in #{channel} of {group}", who.name, line.from);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2128,6 +2164,7 @@ async fn delete_line(s: AppState, who: crate::auth::Account, group: String, chan
         .bind(&id)
         .execute(&mut *held.tx)
         .await?;
+    crate::media::line_deleted(&mut held.tx, &group, &held.room, &id, &crate::chat::media_on(&line)).await?;
     crate::chat::remove_line(held, &mut r, &id).await?;
     if unpinned.rows_affected() > 0 {
         groups::tell_channel(&s, &group, &channel, "unpin", json!({ "channel": channel, "id": id })).await;
@@ -2224,12 +2261,19 @@ async fn get_icon(State(s): State<AppState>, Path(group): Path<String>, RawQuery
     crate::media::versioned_cache(read_picture(&s, &group, &icon_key(&group), "icon_at").await, q.as_deref())
 }
 
-async fn put_icon(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
+async fn owner_of(s: &AppState, me: Option<crate::auth::Account>, group: &str) -> Result<(crate::auth::Account, String), ApiError> {
     let who = me.ok_or_else(login)?;
-    let group = server(&s.db, &group).await?;
-    need_owner(&s, who.id, &group).await?;
-    let body = picked(body, MAX_ICON, crate::pictures::Fit::Square(ICON_SIDE), MAX_STORED_ANIMATED_ICON_BYTES)?;
+    let group = server(&s.db, group).await?;
+    need_owner(s, who.id, &group).await?;
+    Ok((who, group))
+}
+
+async fn put_icon(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, mut file: Arriving) -> ApiResult {
+    let (who, group) = file.once(owner_of(&s, me, &group)).await?;
+    let (file, place) = file.counted(&who.id.to_string()).await?;
+    let body = picked(file.all().await, MAX_ICON, crate::pictures::Fit::Square(ICON_SIDE), MAX_STORED_ANIMATED_ICON_BYTES)?;
     let version = write_picture(&s, who, &headers, crate::moderate::UploadKind::GroupIcon, &group, &icon_key(&group), "icon_at", body).await?;
+    drop(place);
     groups::tell(&s, &group, "icon", json!({ "icon": version })).await;
     Ok(Json(json!({ "icon": version })))
 }
@@ -2418,13 +2462,13 @@ async fn get_banner(State(s): State<AppState>, Path(group): Path<String>, RawQue
     }
 }
 
-async fn put_banner(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
-    let who = me.ok_or_else(login)?;
-    let group = server(&s.db, &group).await?;
-    need_owner(&s, who.id, &group).await?;
-    let body = picked(body, MAX_BANNER, crate::pictures::Fit::Cover(ANIMATED_BANNER.0, ANIMATED_BANNER.1), MAX_STORED_ANIMATED_BANNER_BYTES)?;
+async fn put_banner(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, mut file: Arriving) -> ApiResult {
+    let (who, group) = file.once(owner_of(&s, me, &group)).await?;
+    let (file, place) = file.counted(&who.id.to_string()).await?;
+    let body = picked(file.all().await, MAX_BANNER, crate::pictures::Fit::Cover(ANIMATED_BANNER.0, ANIMATED_BANNER.1), MAX_STORED_ANIMATED_BANNER_BYTES)?;
     let before = banner_version(&s.db, &group).await?;
     let version = write_picture(&s, who, &headers, crate::moderate::UploadKind::GroupBanner, &group, &banner_key(&group), "banner_at", body).await?;
+    drop(place);
     for old in before.into_iter().chain([version]) {
         drop_banner_cuts(&s, &group, old).await;
     }
@@ -2500,6 +2544,59 @@ mod tests {
         let still = crate::pictures::tests::gif(&[[255, 0, 0]], 64, 64);
         assert_eq!(picked(Ok(Bytes::from(still)), MAX_ICON, fit, MAX_STORED_ANIMATED_ICON_BYTES).err().unwrap().0, StatusCode::BAD_REQUEST);
         assert_eq!(picked(Ok(Bytes::from(vec![0xff; MAX_ICON + 1])), MAX_ICON, fit, MAX_STORED_ANIMATED_ICON_BYTES).err().unwrap().0, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn pages_of_members_say_the_same_as_the_whole_list() {
+        let db = crate::auth::tests::test_db().await;
+        let run = std::process::id();
+        let group = format!("pg{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'PG', '#ffffff')").bind(&group).execute(&db).await.unwrap();
+        let mut ids = Vec::new();
+        for n in 0..9_i64 {
+            let name = format!("pg{run}-{n}");
+            let id = crate::auth::tests::row(&db, &name, (n != 4).then_some("h")).await;
+            let page = match n % 3 {
+                0 => json!({ "cols": 16, "blocks": [{ "kind": "text", "md": "hi" }] }),
+                1 => json!({ "cols": 16, "blocks": [{ "kind": "text", "md": "word ".repeat(900) }] }),
+                _ => json!({ "cols": 16, "blocks": [] }),
+            };
+            sqlx::query("UPDATE users SET about_published = $2 WHERE id = $1").bind(id).bind(page).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, joined_at, owner) VALUES ($1, $2, $3, now() - $4 * interval '1 minute', $5)")
+                .bind(&name)
+                .bind(&group)
+                .bind(id)
+                .bind((n * 5 % 9 / 2) as f64)
+                .bind(n == 7)
+                .execute(&db)
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+        for order in ["name", "newest", "oldest"] {
+            let (whole, _) = members_of(&db, &group, order, None).await.unwrap();
+            assert_eq!(whole.len(), 9, "{order}");
+            assert_eq!(whole[0]["name"], format!("pg{run}-7"), "{order}: the owner first");
+            for member in &whole {
+                let n: i64 = member["name"].as_str().unwrap().rsplit('-').next().unwrap().parse().unwrap();
+                assert_eq!(member["has_page"], n % 3 != 2 && n != 4, "{order}: {member}");
+                let (one, _) = members_where(&db, &group, "name", None, member["name"].as_str()).await.unwrap();
+                assert_eq!(&one, std::slice::from_ref(member), "{order}");
+            }
+            let mut paged = Vec::new();
+            let mut after = None;
+            loop {
+                let page = Page { limit: 2, after: after.take(), q: None };
+                let (rows, next) = members_of(&db, &group, order, Some(&page)).await.unwrap();
+                paged.extend(rows);
+                let Some(next) = next else { break };
+                after = Some(Cursor::read(&next).unwrap_or_else(|_| panic!("a cursor")));
+            }
+            assert_eq!(paged, whole, "{order}");
+        }
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&ids).execute(&db).await.unwrap();
     }
 
     #[tokio::test]
@@ -2765,11 +2862,11 @@ mod tests {
         fields.insert("u1".to_string(), seat("alice", 10));
         fields.insert("u2".to_string(), seat("bo", 20));
         let seen = vec!["lounge".to_string()];
-        let faces: Faces = [("u1".to_string(), ("alicia".to_string(), Some(1_700_000_000)))].into();
+        let faces: Faces = [("u1".to_string(), ("alicia".to_string(), Some(1_700_000_000), Some(true)))].into();
         assert_eq!(
             seated_by_channel(&fields, &seen, &std::collections::HashSet::new(), &faces),
             json!({ "lounge": [
-                { "name": "alicia", "uid": "u1", "since": 10, "avatar": 1_700_000_000 },
+                { "name": "alicia", "uid": "u1", "since": 10, "avatar": 1_700_000_000, "has_page": true },
                 { "name": "bo", "uid": "u2", "since": 20, "avatar": null }
             ] }),
             "a seat the database does not name keeps the name it sat with"
@@ -2794,10 +2891,10 @@ mod tests {
 
         let faces = faces_of(&pool, &fields).await.unwrap();
         assert_eq!(faces.len(), 2);
-        assert_eq!(faces[&renamed.to_string()], (now.clone(), Some(1_700_000_000)));
-        assert_eq!(faces[&plain.to_string()], (format!("vf{run}-c"), None));
+        assert_eq!(faces[&renamed.to_string()], (now.clone(), Some(1_700_000_000), Some(false)));
+        assert_eq!(faces[&plain.to_string()], (format!("vf{run}-c"), None, Some(false)));
         let voice = seated_by_channel(&fields, &["lounge".to_string()], &std::collections::HashSet::new(), &faces);
-        assert_eq!(voice["lounge"][0], json!({ "name": now, "uid": renamed.to_string(), "since": 10, "avatar": 1_700_000_000 }));
+        assert_eq!(voice["lounge"][0], json!({ "name": now, "uid": renamed.to_string(), "since": 10, "avatar": 1_700_000_000, "has_page": false }));
         assert_eq!(voice["lounge"][2]["name"], "gone");
         assert!(faces_of(&pool, &std::collections::HashMap::new()).await.unwrap().is_empty());
 
@@ -4170,6 +4267,36 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn the_one_put_out_hears_of_it_and_a_stranger_never_hears_of_a_private_group() {
+        let mut k = keeps("tko").await;
+        sqlx::query("UPDATE groups SET public = false WHERE name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+        let name = |who: &str| format!("{}-{who}", k.group);
+        let kicked = k.send("POST", "owner", "/kick", json!({ "name": name("helper") })).await.0;
+        let mut banned = Vec::new();
+        for who in ["member", "member", "stranger"] {
+            banned.push(k.send("POST", "owner", "/ban", json!({ "name": name(who), "reason": "spam" })).await.0);
+        }
+        let news: redis::streams::StreamRangeReply = redis::cmd("XRANGE").arg(crate::presence::EVENTS_KEY).arg("-").arg("+").query_async(&mut k.redis).await.unwrap();
+        let heard: Vec<(String, String, Option<String>)> = news
+            .ids
+            .iter()
+            .filter(|e| e.get::<String>("name").as_deref() == Some(k.group.as_str()))
+            .filter_map(|e| Some((e.get::<String>("what")?, serde_json::from_str::<Value>(&e.get::<String>("data")?).ok()?["who"].as_str()?.to_owned(), e.get::<String>("to"))))
+            .collect();
+        let told = |who: &str| Some(json!([name(who)]).to_string());
+        let want = [
+            ("left".to_owned(), name("helper"), told("helper")),
+            ("banned".to_owned(), name("member"), told("member")),
+            ("banned".to_owned(), name("member"), None),
+            ("banned".to_owned(), name("stranger"), None),
+        ];
+        k.done().await;
+        assert_eq!((kicked, banned), (StatusCode::NO_CONTENT, vec![StatusCode::NO_CONTENT; 3]));
+        assert_eq!(heard, want);
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn making_a_role_checks_its_channels_under_the_lock() {
         const LET_GO: &str = "DELETE FROM role_members rm USING roles r, users u WHERE r.id = rm.role_id AND u.id = rm.user_id AND r.group_name = $1 AND r.name IN ('shapers', 'keepers') AND u.name LIKE '%-shaper'";
         const GONE: &str = "DELETE FROM memberships WHERE group_name = $1 AND name LIKE '%-shaper'";
@@ -4192,7 +4319,7 @@ mod tests {
             ("delete", GONE, no_power),
             ("delete", LESS, past_reach),
             ("keep", LET_GO, (StatusCode::FORBIDDEN, "you can't say who sees a channel")),
-            ("keep", GONE, (StatusCode::FORBIDDEN, "join the server first")),
+            ("keep", GONE, (StatusCode::FORBIDDEN, "join the group first")),
             ("keep", LESS, past_reach),
         ]
         .into_iter()

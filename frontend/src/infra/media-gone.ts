@@ -8,5 +8,5 @@ export function accessKey(me: string | null | undefined, groups: readonly string
 
 export function goneNow(mark: GoneMark | null | undefined, access: string): MediaGone | null {
   if (!mark) return null;
-  return mark.why === 'members only' && mark.access !== access ? null : mark.why;
+  return mark.access !== access && mark.why !== 'removed' && mark.why !== 'hidden' ? null : mark.why;
 }

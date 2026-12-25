@@ -12,6 +12,9 @@ on:
       - 'scripts/kept-images.sh'
       - 'blog/docker-compose.yml'
       - 'api/src/checkout-release.sh'
+      - 'api/src/socket.rs'
+      - 'api/src/finish.rs'
+      - 'fleet/slots.yml'
       - 'test/fleet/checkout-release-test.sh'
       - 'test/fleet/release-record-test.sh'
       - 'test/fleet/pull-first-test.sh'
@@ -23,6 +26,19 @@ on:
       - 'test/fleet/workflow-timeouts-test.sh'
       - 'test/fleet/old-rerun-test.sh'
       - 'test/fleet/late-registry-test.sh'
+      - 'test/fleet/slot-stop-test.sh'
+      - 'docker-compose.yml'
+      - 'fleet/ctl-docker.cfg'
+      - 'scripts/node.sh'
+      - 'scripts/fleet/node.py'
+      - 'scripts/fleet/replicas.py'
+      - 'fleet/**.yml'
+      - 'api/src/fleet_ui.rs'
+      - 'api/src/fleet.rs'
+      - 'api/src/node_ctl.rs'
+      - 'api/src/script_run.rs'
+      - 'test/fleet/api-stop-test.sh'
+      - 'test/fleet/lower-count-test.sh'
       - '.github/workflows/**'
   push:
     branches: [main]
@@ -36,6 +52,9 @@ on:
       - 'scripts/kept-images.sh'
       - 'blog/docker-compose.yml'
       - 'api/src/checkout-release.sh'
+      - 'api/src/socket.rs'
+      - 'api/src/finish.rs'
+      - 'fleet/slots.yml'
       - 'test/fleet/checkout-release-test.sh'
       - 'test/fleet/release-record-test.sh'
       - 'test/fleet/pull-first-test.sh'
@@ -47,6 +66,19 @@ on:
       - 'test/fleet/workflow-timeouts-test.sh'
       - 'test/fleet/old-rerun-test.sh'
       - 'test/fleet/late-registry-test.sh'
+      - 'test/fleet/slot-stop-test.sh'
+      - 'docker-compose.yml'
+      - 'fleet/ctl-docker.cfg'
+      - 'scripts/node.sh'
+      - 'scripts/fleet/node.py'
+      - 'scripts/fleet/replicas.py'
+      - 'fleet/**.yml'
+      - 'api/src/fleet_ui.rs'
+      - 'api/src/fleet.rs'
+      - 'api/src/node_ctl.rs'
+      - 'api/src/script_run.rs'
+      - 'test/fleet/api-stop-test.sh'
+      - 'test/fleet/lower-count-test.sh'
       - '.github/workflows/**'
 
 concurrency:
@@ -84,3 +116,9 @@ jobs:
       - run: bash test/fleet/old-rerun-test.sh
 
       - run: bash test/fleet/late-registry-test.sh
+
+      - run: bash test/fleet/slot-stop-test.sh
+
+      - run: bash test/fleet/api-stop-test.sh
+
+      - run: bash test/fleet/lower-count-test.sh

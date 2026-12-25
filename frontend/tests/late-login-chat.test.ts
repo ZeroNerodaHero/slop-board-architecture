@@ -165,7 +165,7 @@ test('a line sent right after logging in waits until the connection knows who it
   const open = gate()
   become('ann')
   await say(room, 'first words')
-  await settle(60)
+  await until(() => words(room).length > 0)
   assert.equal(store.get(room.noticeAtom), null)
   assert.deepEqual(words(room), ['first words'])
   assert.equal(says.length, 0)

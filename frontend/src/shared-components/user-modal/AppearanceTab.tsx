@@ -18,6 +18,7 @@ import {
   textSizeAtom,
   themeAtom
 } from '@/infra/atoms/settings-atoms';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { type Shape } from '@/infra/shape';
 import {
   contrast,
@@ -129,7 +130,7 @@ function Swatch({ palette }: { palette: Palette }) {
 }
 
 const HEX_BOX =
-  'flex h-7 w-[6.5rem] shrink-0 items-center gap-1 rounded-control border border-primaryStroke bg-background px-2 font-sans text-sm tabular-nums focus-within:border-primaryBlue';
+  'flex h-7 slim:h-10 slim:w-24 w-[6.5rem] shrink-0 items-center gap-1 rounded-control border border-primaryStroke bg-background px-2 font-sans text-sm tabular-nums focus-within:border-primaryBlue';
 
 function HexField({
   id,
@@ -188,7 +189,7 @@ function HexField({
           setDraft(null);
         }}
         onKeyDown={(e) => {
-          if (readOnly) return;
+          if (readOnly || shouldIgnore(e.nativeEvent)) return;
           if (e.key === 'Enter') {
             const parsed = commit(text);
             if (parsed) setDraft(parsed.slice(1));
@@ -199,7 +200,7 @@ function HexField({
           }
         }}
         className={cn(
-          'w-full min-w-0 border-0 bg-transparent p-0 font-sans tabular-nums outline-none placeholder:text-textTertiary',
+          'slim:h-10 w-full min-w-0 border-0 bg-transparent p-0 font-sans tabular-nums outline-none placeholder:text-textTertiary',
           muted ? 'text-textTertiary' : 'text-textPrimary'
         )}
       />
@@ -211,7 +212,7 @@ function ColourChip({ id, label, value, disabled, onPick }: { id: string; label:
   return (
     <span
       className={cn(
-        'relative h-6 w-9 shrink-0 overflow-hidden rounded-control border border-primaryStroke focus-within:border-primaryBlue',
+        'relative h-6 w-9 shrink-0 overflow-hidden slim:overflow-visible rounded-control border border-primaryStroke focus-within:border-primaryBlue',
         !disabled && 'hover:border-secondaryStroke'
       )}
       style={{ backgroundColor: value }}
@@ -223,14 +224,14 @@ function ColourChip({ id, label, value, disabled, onPick }: { id: string; label:
         value={value}
         disabled={disabled}
         onChange={(e) => onPick(e.target.value)}
-        className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default slim:-top-[11px] slim:h-11"
       />
     </span>
   );
 }
 
-const ROW = 'flex min-h-[38px] items-center gap-3';
-const ROW_LABEL = 'w-20 shrink-0 text-sm text-textSecondary max-md:w-[4.5rem]';
+const ROW = 'flex min-h-[38px] items-center gap-3 slim:min-h-11 slim:flex-wrap slim:gap-x-2';
+const ROW_LABEL = 'w-20 shrink-0 text-sm text-textSecondary max-md:w-[4.5rem] slim:w-20';
 
 function ColourRow({
   slot,
@@ -329,7 +330,7 @@ function CustomColours({ theme, palette }: { theme: CustomTheme; palette: Palett
         <ColourRow slot="background" value={theme.background} />
         <ColourRow slot="accent" value={theme.accent} />
         <ColourRow slot="text" value={shownText} muted={auto} locked={auto}>
-          <label className="flex items-center gap-2 text-sm text-textSecondary">
+          <label className="flex items-center gap-2 text-sm text-textSecondary slim:min-h-11">
             <Switch id="color-text-auto" checked={auto} label="auto" onChange={(on) => setCustomColor('text', on ? null : hex(palette.textPrimary))} />
             auto
           </label>
@@ -426,7 +427,7 @@ export function AppearanceTab() {
 
       <fieldset className={FIELDSET}>
         <legend className={SECTION_TITLE}>size</legend>
-        <div role="presentation" className="mt-2 grid grid-cols-5 gap-1.5 md:gap-3">
+        <div role="presentation" className="mt-2 grid grid-cols-5 gap-1.5 slim:grid-cols-[repeat(auto-fill,minmax(3.5rem,1fr))] md:gap-3">
           {TEXT_SIZES.map((s) => (
             <OptionCard
               key={s}

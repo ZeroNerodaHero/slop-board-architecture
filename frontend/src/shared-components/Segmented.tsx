@@ -71,6 +71,7 @@ export function Segmented<T extends string>({
       className={cn(
         'relative inline-grid h-7 auto-cols-fr grid-flow-col rounded-control border border-primaryStroke bg-backgroundSecondary text-xs font-semibold',
         icons && 'max-md:h-10',
+        'slim:h-9',
         disabled && !grouped && 'opacity-50',
         className
       )}
@@ -102,6 +103,7 @@ export function Segmented<T extends string>({
             tabIndex={on || (none && i === 0) ? 0 : -1}
             onClick={() => (onPress ? onPress(o.value) : onChange(o.value))}
             className={cn(
+              'slim:px-2 slim:after:absolute slim:after:inset-x-0 slim:after:-inset-y-1.5',
               'relative rounded-control border border-transparent px-2.5 outline-none transition-colors duration-100 focus-visible:border-primaryBlue',
               iconOnly && 'flex w-7 items-center justify-center px-0 max-md:w-10',
               labeled && o.icon && 'flex min-w-0 items-center justify-center gap-1.5 px-2',

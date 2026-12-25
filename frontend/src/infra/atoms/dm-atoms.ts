@@ -1,9 +1,11 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, type DmThread, messageOf, type ShieldKey } from '@/infra/api';
-import { accountAtom, loginRefused, meAtom, onOwnRename, untilViewerSure, viewerSure } from '@/infra/atoms/auth-atoms';
+import { askAgain } from '@/infra/ask-again';
+import { accountAtom, loginRefused, meAtom, onOwnRename, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldDmsAtom, shieldLocksAtom, shieldStateAtom, shieldStill, unlockSheetAtom, untilShieldStill } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
+import { openChatUnasked } from '@/infra/atoms/chat-unasked';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
 import type { Presence } from '@/infra/atoms/presence-atoms';
 import { anyAttached, type Attached, Attachments, idsOf, type Sealing, wordsOf } from '@/infra/chat-attach';
@@ -18,12 +20,13 @@ import { isMyPlaintext, isNotice, lockedLine, lockedLines, NO_MEDIA, pendingFrom
 import { LateChanges } from '@/infra/late-changes';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
-import { eventsSteady, onEvents } from '@/infra/events';
+import { eventsSteady, linkTookOver, onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { sizesOf } from '@/infra/picture-size';
-import { type FailedLine, firstName, moveFailed, type Way } from '@/infra/failed-lines';
+import { type FailedLine, firstName, moveFailed, nextTurn, type Way } from '@/infra/failed-lines';
 import { holdsKey, letGo, NO_DRAFT_KEPT_MS, type SendKey, sendKey } from '@/infra/send-key';
+import { onePerKey } from '@/infra/one-per-key';
 import { store } from '@/infra/store';
 import { applyReaction, type Reaction, reacted, reactionsOf, redoReaction } from '@/shared-components/reaction-list';
 
@@ -37,6 +40,7 @@ export interface Dm {
   unread: number;
   last?: DmLine;
   shieldOn?: boolean;
+  has_page?: boolean;
 }
 
 export type Person = Omit<Dm, 'unread'>;
@@ -60,7 +64,8 @@ const PAGE = 50;
 const NOTICE_MS = FLASH_MS;
 const PROMPT_MS = 8000;
 const LEARN_MS = 20_000;
-const NOT_LOADED = 'could not load the chat';
+const READ_TRIES = 5;
+export const NOT_LOADED = 'could not load the chat';
 
 let sealing: Promise<typeof import('@/infra/shield/dm-crypto')> | null = null;
 const sealer = () => (sealing ??= import('@/infra/shield/dm-crypto').catch((err: unknown) => {
@@ -84,6 +89,7 @@ export const dmsAtom = atom<Dm[]>([]);
 export const shieldedDmsAtom = atom((get) => get(dmsAtom).filter((d) => d.shieldOn));
 export const dmActiveAtom = atom<string | null>(null);
 export const dmOpenAtom = atom(false);
+export const dmSheetAtom = atom(false);
 export const chatsFirstAtom = atom(false);
 export const dmThreadsAtom = atom<Record<string, Thread>>({});
 export interface DmNotice {
@@ -120,6 +126,13 @@ const lateDms = new LateChanges<DmLine>();
 let links = 0;
 let listAsks = 0;
 let listShown = 0;
+interface ListAsk {
+  account: number;
+  busy: boolean;
+  again: boolean;
+}
+
+let listAsked: ListAsk | null = null;
 const reads = new Map<string, { id: number; asks: number }>();
 
 function startLoad(name: string): Load {
@@ -164,8 +177,42 @@ function personFor(name: string): Person {
     : { id: '', name, avatar: null, verified: true, bio: '', presence: 'offline' };
 }
 
-function viewing(name: string): boolean {
-  return store.get(dmOpenAtom) && store.get(dmActiveAtom) === name && document.visibilityState === 'visible';
+let shown = false;
+let readOwed: number | null = null;
+let readGoing: { id: number } | null = null;
+const readAgain = askAgain(
+  () => markRead(store.get(dmActiveAtom)!),
+  () => viewerSure() && viewingDm(store.get(dmActiveAtom) ?? ''),
+  READ_TRIES
+);
+
+function stopReadAgain() {
+  readGoing = null;
+  readAgain.stop();
+}
+for (const changed of [accountAtom, dmActiveAtom, dmOpenAtom]) store.sub(changed, stopReadAgain);
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) readAgain.returned();
+});
+
+export function dmsShown(): () => void {
+  shown = true;
+  const active = store.get(dmActiveAtom);
+  const owed = readOwed === store.get(accountAtom);
+  readOwed = null;
+  if (owed && active && viewingDm(active)) markRead(active);
+  return () => {
+    shown = false;
+    stopReadAgain();
+  };
+}
+
+function onScreen(name: string): boolean {
+  return shown && store.get(dmOpenAtom) && store.get(dmActiveAtom) === name && document.visibilityState === 'visible';
+}
+
+export function viewingDm(name: string): boolean {
+  return onScreen(name) && !!store.get(dmThreadsAtom)[name]?.loaded;
 }
 
 export function openDm(person: Person) {
@@ -198,7 +245,7 @@ export function removeDm(name: string) {
     store.set(dmActiveAtom, next);
     if (next) {
       void loadThread(next);
-      if (viewing(next)) markRead(next);
+      if (viewingDm(next)) markRead(next);
     }
   }
   if (store.get(dmResultsAtom)?.name === name) clearDmResults();
@@ -251,30 +298,57 @@ export function closeAllDms() {
   asks++;
 }
 
+function cameSince(name: string, above: number, before: Record<string, Thread>): DmLine[] {
+  const had = new Set(before[name]?.lines.map((l) => l.id));
+  return (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.id > above && !had.has(l.id));
+}
+
 function unreadOf({ name, unread, last }: DmThread, ask: number, before: Record<string, Thread>): number {
   const newest = last?.id ?? 0;
   const read = reads.get(name);
   const upTo = read && read.asks >= ask ? read.id : 0;
-  const had = new Set(before[name]?.lines.map((l) => l.id));
-  const came = (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.from === name && l.id > Math.max(newest, upTo) && !had.has(l.id));
+  const came = cameSince(name, Math.max(newest, upTo), before).filter((l) => l.from === name);
   return (upTo > 0 && upTo >= newest ? 0 : unread) + came.length;
 }
+
+const listAgain = askAgain(
+  () => void loadDms(),
+  () => !!store.get(meAtom) && viewerSure()
+);
+onViewerChange(listAgain.stop);
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) listAgain.returned();
+});
 
 export async function loadDms(): Promise<void> {
   const me = store.get(meAtom);
   if (!me) return;
+  const login = lastLogin();
   const ask = ++listAsks;
+  const mine: ListAsk = { account: store.get(accountAtom), busy: true, again: false };
+  listAsked = mine;
   const before = store.get(dmThreadsAtom);
+  const stale = () => store.get(meAtom) !== me || mine.account !== store.get(accountAtom);
   let list;
   const late = lateDms.open();
+  const again = listAgain.missing();
+  listAgain.asking();
   try {
-    list = await api.dms();
-  } catch {
+    list = await api.dms(again);
+  } catch (err) {
+    if (mine.again) askListAgain(mine);
+    else if (mine === listAsked && !stale() && !listAgain.missed(err)) listAgain.stop();
     return;
   } finally {
     late.close();
+    mine.busy = false;
   }
-  if (store.get(meAtom) !== me || ask < listShown) return;
+  if (stale() || ask < listShown) return;
+  if (login !== lastLogin() || !viewerSure()) {
+    if (mine === listAsked) listAgain.missed(null);
+    return;
+  }
+  if (mine === listAsked) listAgain.stop();
   listShown = ask;
   let gone = false;
   const have = store.get(dmsAtom);
@@ -291,17 +365,23 @@ export async function loadDms(): Promise<void> {
       bio: t.bio,
       presence: t.presence,
       unread: lost ? (here?.unread ?? 0) : unreadOf(t, ask, before),
-      last: lost ? here?.last : last,
-      shieldOn: t.shield_on
+      last: lost ? here?.last : (cameSince(t.name, last?.id ?? 0, before).at(-1) ?? last),
+      shieldOn: t.shield_on,
+      has_page: t.has_page
     };
   });
   const names = new Set(fresh.map((d) => d.name));
   store.set(dmsAtom, [...fresh, ...have.filter((d) => !names.has(d.name))]);
   if (restoredFor !== me) restoreDmWindow(me);
   const active = store.get(dmActiveAtom);
-  if (active && viewing(active) && store.get(dmThreadsAtom)[active]?.loaded && find(active)?.unread) markRead(active);
+  if (active && viewingDm(active) && find(active)?.unread) markRead(active);
   for (const d of fresh) if (d.last?.sealed) openLast(d.name, d.last);
   if (gone) void loadDms();
+  else if (mine.again) askListAgain(mine);
+}
+
+function askListAgain(was: ListAsk | null) {
+  if (was === listAsked && was?.account === store.get(accountAtom)) void loadDms();
 }
 
 function renamedLine(line: DmLine, was: string, now: string): DmLine {
@@ -319,11 +399,12 @@ function sinceRenamed(lines: DmLine[], was: string | null | undefined): DmLine[]
   return was && now && was !== now ? lines.map((line) => renamedLine(line, was, now)) : lines;
 }
 
-function askThreadsAgain() {
+function askThreadsAgain(emptyStays = false) {
   const threads = store.get(dmThreadsAtom);
-  store.set(dmThreadsAtom, Object.fromEntries(Object.entries(threads).map(([name, t]) => [name, { ...t, loaded: false, seam: lastHeard(t) ?? 0 }])));
   const active = store.get(dmActiveAtom);
-  if (active) void loadThread(active);
+  const stays = (name: string, t: Thread) => emptyStays && name === active && t.loaded && t.lines.length === 0 && !loading.has(name);
+  store.set(dmThreadsAtom, Object.fromEntries(Object.entries(threads).map(([name, t]) => [name, { ...t, loaded: stays(name, t), seam: lastHeard(t) ?? 0 }])));
+  if (active) void (store.get(dmThreadsAtom)[active]?.loaded ? fetchThread(active, true) : loadThread(active));
 }
 
 onOwnRename((was, now) => {
@@ -347,8 +428,10 @@ function restoreDmWindow(me: string) {
   const kept = keptDmWindow(me);
   if (kept && !store.get(dmOpenAtom)) {
     if (kept.active && find(kept.active)) store.set(dmActiveAtom, kept.active);
-    if (kept.open && !kept.active && window.matchMedia(MOBILE_QUERY).matches) openChats();
-    else if (kept.open) showDms();
+    openChatUnasked(() => {
+      if (kept.open && !kept.active && window.matchMedia(MOBILE_QUERY).matches) openChats();
+      else if (kept.open) showDms();
+    });
   }
   keepWindow();
 }
@@ -360,16 +443,21 @@ function keepWindow() {
 }
 store.sub(dmOpenAtom, keepWindow);
 store.sub(dmActiveAtom, keepWindow);
+store.sub(dmOpenAtom, () => {
+  if (!store.get(dmOpenAtom)) store.set(chatsFirstAtom, false);
+});
 
 function setThread(name: string, next: (prev: Thread | undefined) => Thread) {
   const threads = store.get(dmThreadsAtom);
   store.set(dmThreadsAtom, { ...threads, [name]: next(threads[name]) });
 }
 
+const unmarked = (prev: Thread | undefined, keys: Thread['keys']): Partial<Thread> => (prev?.verified && keys?.them && keys.them.kid !== prev.keys?.them?.kid ? { verified: false } : {});
+
 export function patchThread(name: string, patch: Partial<Thread>) {
   const threads = store.get(dmThreadsAtom);
   const thread = threads[name];
-  if (thread) store.set(dmThreadsAtom, { ...threads, [name]: { ...thread, ...patch } });
+  if (thread) store.set(dmThreadsAtom, { ...threads, [name]: { ...thread, ...unmarked(thread, patch.keys), ...patch } });
 }
 
 export function patchShield(name: string, patch: Partial<DmShield>) {
@@ -499,13 +587,14 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
     const stateOf = (prev: Thread | undefined): Partial<Thread> => ({
       asked,
       ...(answer.shield ? { shield: newerShield(prev?.shield, was, answer.shield) } : {}),
-      ...(answer.keys ? { keys: answer.keys } : {})
+      ...(answer.keys ? { keys: answer.keys, ...unmarked(prev, answer.keys) } : {})
     });
     let lines = answer.lines.map(lineOf);
     let whole = lines.length < PAGE;
     const apart = () => !whole && lines[0]!.id > (lastHeard(store.get(dmThreadsAtom)[name]) ?? Infinity);
     while (apart() && store.get(dmReadingAtom) === name) {
       patchThread(name, stateOf(store.get(dmThreadsAtom)[name]));
+      if (answer.keys) void checkPeerKey(name, answer.keys.them);
       load.hear('state');
       const older = (await api.dmThread(name, lines[0]!.id)).lines.map(lineOf);
       if (passed()) return;
@@ -529,7 +618,8 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
     for (const id of held) if (!there.has(id) && (whole || id >= lines[0]!.id)) hearGone(name, id);
     if (answer.keys) void checkPeerKey(name, answer.keys.them);
     openThread(name);
-    if (viewing(name)) markRead(name);
+    if (viewingDm(name)) markRead(name);
+    else if (early && onScreen(name)) readUpTo(name, lines.at(-1)?.id);
   } catch (err) {
     if (passed()) return;
     load.error = err;
@@ -586,17 +676,25 @@ export function append(name: string, line: DmLine, heard = 0) {
   }));
 }
 
+const accountNow = () => store.get(accountAtom);
+
+const accountStays = () => {
+  const account = store.get(accountAtom);
+  return () => store.get(accountAtom) === account;
+};
+
 export async function sendMascot(name: string, mascot: Mascot): Promise<string | null> {
+  const same = accountStays();
   const me = store.get(meAtom);
   const sending = sendKey(`mood:${name}`, [me, mascot], NO_DRAFT_KEPT_MS);
   try {
-    const line = await api.mascotDm(name, mascot, sending.key, me ?? '');
+    const line = await api.mascotDm(name, mascot, sending.key, me ?? '', viewingDm(name));
     sending.sent();
-    append(name, lineOf(line));
+    if (same()) append(name, lineOf(line));
     return null;
   } catch (err) {
     sending.lost();
-    return refusedBy(err);
+    return same() ? refusedBy(err) : NOT_LOADED;
   }
 }
 
@@ -732,7 +830,8 @@ export async function sendDm(
   audio: string | null = null,
   parts: SealedParts | null = null,
   keyFor: (what: unknown) => SendKey = (what) => boxKey(name, what),
-  pressed?: Way
+  pressed?: Way,
+  press = nextTurn()
 ): Promise<string | null> {
   const text = trimBlankLines(raw);
   const me = store.get(meAtom);
@@ -768,19 +867,20 @@ export async function sendDm(
   const sending = keyFor([signer, route, text, images, reply, video, audio, parts]);
   const as = store.get(meAtom) ?? '';
   if (route === 'sealed') {
-    const failed = await sendSealed(name, text, reply, parts, sending.key, as);
+    const failed = await sendSealed(name, text, reply, parts, sending.key, as, press);
     if (failed) sending.lost();
     else sending.sent();
     return failed;
   }
   try {
-    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed', sending.key, as);
+    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed', sending.key, as, viewingDm(name));
     sending.sent();
     sentHere.add(line.id);
     if (store.get(accountAtom) === account) append(name, { ...lineOf(line), from: store.get(meAtom) ?? line.from });
     return null;
   } catch (err) {
     sending.lost();
+    if (store.get(accountAtom) !== account) return NOT_LOADED;
     const error = refusedBy(err);
     if (err instanceof ApiError && err.status === 409 && store.get(shieldDmsAtom) && viewerSure()) void fetchThread(name);
     return error;
@@ -797,30 +897,31 @@ function refused(error: string): string {
   return error;
 }
 
-async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null, key: string, as: string): Promise<string | null> {
+async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null, key: string, as: string, press: number): Promise<string | null> {
   try {
-    return await (await sealer()).sendSealed(name, text, reply, parts, key, as);
+    return await (await sealer()).sendSealed(name, text, reply, parts, key, as, press);
   } catch (err) {
     return refused(messageOf(err));
   }
 }
 
 export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'nudge' | 'failed'> {
+  const press = nextTurn();
   try {
-    return await (await sealer()).toggleShield(name, on);
+    return await (await sealer()).toggleShield(name, on, press);
   } catch (err) {
     refused(messageOf(err));
     return 'failed';
   }
 }
 
-export async function turnOffChatShield(name: string): Promise<string | null> {
+export const turnOffChatShield = onePerKey(accountNow, async (name: string): Promise<string | null> => {
   try {
     return await (await sealer()).shieldOff(name);
   } catch (err) {
     return messageOf(err);
   }
-}
+});
 
 export const shieldScreenAtom = atom<string | null>(null);
 let screenAfterUnlock: string | null = null;
@@ -856,40 +957,45 @@ function shieldAnswer(name: string, err: unknown): boolean {
   return true;
 }
 
-export async function askShield(name: string): Promise<boolean> {
+export const askShield = onePerKey(accountNow, async (name: string): Promise<boolean> => {
+  const same = accountStays();
   try {
     const answer = await api.askDmShield(name);
-    patchShield(name, { pending: answer.pending });
+    if (same()) patchShield(name, { pending: answer.pending });
     return true;
   } catch (err) {
+    if (!same()) return false;
     if (!shieldAnswer(name, err)) refused(messageOf(err));
     return false;
   }
-}
+});
 
-export async function dropShieldAsk(name: string, how: 'cancel' | 'decline'): Promise<boolean> {
+export const dropShieldAsk = onePerKey(accountNow, async (name: string, how: 'cancel' | 'decline'): Promise<boolean> => {
+  const same = accountStays();
   try {
     await (how === 'cancel' ? api.cancelDmShield(name) : api.declineDmShield(name));
-    patchShield(name, { pending: null });
+    if (same()) patchShield(name, { pending: null });
     return true;
   } catch (err) {
+    if (!same()) return false;
     refused(messageOf(err));
     if (err instanceof ApiError && err.status === 404) patchShield(name, { pending: null });
     return false;
   }
-}
+});
 
-export async function acceptShield(name: string): Promise<boolean> {
+export const acceptShield = onePerKey(accountNow, async (name: string): Promise<boolean> => {
   const me = store.get(meAtom);
+  const press = nextTurn();
   const done = await sealer()
-    .then((s) => s.acceptShield(name))
+    .then((s) => s.acceptShield(name, press))
     .catch((err: unknown) => {
       refused(messageOf(err));
       return false;
     });
   if (!done && store.get(meAtom) === me) void fetchThread(name);
   return done;
-}
+});
 
 function shieldAskOn(frame: ShieldReqFrame) {
   const me = store.get(meAtom);
@@ -901,23 +1007,28 @@ function shieldAskOn(frame: ShieldReqFrame) {
 }
 
 export async function nudgeShield(name: string): Promise<boolean> {
+  const same = accountStays();
   try {
     const line = await api.nudgeDmShield(name, store.get(meAtom) ?? '');
-    if (line) append(name, lineOf(line));
+    if (line && same()) append(name, lineOf(line));
     return true;
   } catch (err) {
-    refusedBy(err);
+    if (same()) refusedBy(err);
     return false;
   }
 }
 
-export async function verifyPeer(name: string, sure: boolean): Promise<void> {
-  if (!store.get(dmThreadsAtom)[name]?.keys?.them) return;
-  await (await sealer()).verifyPeer(name, sure);
+export async function verifyPeer(name: string, sure: boolean, them: ShieldKey): Promise<void> {
+  const same = accountStays();
+  const { verifyPeer: verify } = await sealer();
+  if (same()) await verify(name, sure, them);
 }
 
 export function seenKeysChanged(name: string) {
   patchThread(name, { keysChanged: false });
+  void sealer()
+    .then((s) => s.sawKeys(name))
+    .catch(() => undefined);
 }
 
 function checkPeerKey(name: string, them: ShieldKey | null): Promise<void> {
@@ -1004,15 +1115,32 @@ export function moveDmAttach(from: string, to: string) {
 }
 
 export function markRead(name: string) {
-  const dm = find(name);
-  const last = store.get(dmThreadsAtom)[name]?.lines.at(-1);
-  if (!dm || !last || (dm.unread === 0 && !viewing(name))) return;
-  setUnread(name, 0);
-  const read = { id: last.id, asks: Infinity };
+  if (!shown) {
+    readOwed = store.get(accountAtom);
+    return;
+  }
+  const thread = store.get(dmThreadsAtom)[name];
+  if (!thread?.loaded || (find(name)?.unread === 0 && !viewingDm(name))) return;
+  readUpTo(name, thread.lines.at(-1)?.id);
+}
+
+function readUpTo(name: string, id: number | undefined) {
+  if (!find(name) || !id) return;
+  setUnread(name, (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.from === name && l.id > id).length);
+  const read = { id, asks: Infinity };
   reads.set(name, read);
-  api.readDm(name, last.id).then(
-    () => void (read.asks = listAsks),
-    () => void (reads.get(name) === read && reads.delete(name))
+  readGoing = read;
+  readAgain.asking();
+  api.readDm(name, id).then(
+    () => {
+      read.asks = listAsks;
+      if (readGoing === read) stopReadAgain();
+    },
+    (err: unknown) => {
+      const newest = reads.get(name) === read;
+      if (newest) reads.delete(name);
+      if (readGoing === read && !(newest && onScreen(name) && readAgain.missed(err))) stopReadAgain();
+    }
   );
 }
 
@@ -1071,14 +1199,15 @@ export async function openDmLine(name: string, id: number): Promise<boolean> {
 }
 
 export async function reactDm(name: string, line: DmLine, emoji: string): Promise<void> {
+  const same = accountStays();
   const me = store.get(meAtom);
   const on = !(line.reactions ?? []).some((r) => r.emoji === emoji && reacted(r, me));
   try {
     const answer = await api.reactDm(name, line.id, emoji, on, me ?? '');
     const reactions = reactionsOf(answer.reactions);
-    touchLine(name, line.id, () => reactions);
+    if (same()) touchLine(name, line.id, () => reactions);
   } catch (err) {
-    refusedBy(err);
+    if (same()) refusedBy(err);
   }
 }
 
@@ -1109,9 +1238,11 @@ function embeddedOn(frame: { id: number; from: string; to: string; embed?: unkno
 }
 
 export function hideDmEmbed(peer: string, line: DmLine) {
+  const same = accountStays();
   const was = line.embed ?? null;
   setDmEmbed(peer, line.id, null);
   api.hideDmEmbed(peer, line.id).catch((err: unknown) => {
+    if (!same()) return;
     if (openNow(line) === line) setDmEmbed(peer, line.id, was);
     else hearLine(peer, line.id, (l) => ({ ...l, embedHidden: false }));
     showDmNotice(messageOf(err));
@@ -1157,6 +1288,7 @@ function dropDmLine(name: string, id: number) {
 }
 
 export async function deleteDm(name: string, line: DmLine): Promise<void> {
+  const same = accountStays();
   const thread = store.get(dmThreadsAtom)[name];
   const results = store.get(dmResultsAtom);
   const last = find(name)?.last;
@@ -1164,6 +1296,7 @@ export async function deleteDm(name: string, line: DmLine): Promise<void> {
   try {
     await api.deleteDm(name, line.id);
   } catch (err) {
+    if (!same()) return;
     if (thread && store.get(dmThreadsAtom)[name]) {
       const now = store.get(dmThreadsAtom)[name]!;
       const was = new Map(thread.lines.map((l) => [l.id, l]));
@@ -1199,18 +1332,20 @@ function dropDmLines(name: string, ids: ReadonlySet<number>) {
   }
 }
 
-export async function deleteMyPlaintext(name: string): Promise<boolean> {
+export const deleteMyPlaintext = onePerKey(accountNow, async (name: string): Promise<boolean> => {
+  const same = accountStays();
   try {
     await api.deleteDmPlaintext(name);
   } catch (err) {
-    showDmNotice(`could not delete them: ${messageOf(err)}`);
+    if (same()) showDmNotice(`could not delete them: ${messageOf(err)}`);
     return false;
   }
+  if (!same()) return true;
   const me = store.get(meAtom);
   const thread = store.get(dmThreadsAtom)[name];
   if (me && thread) dropDmLines(name, new Set(thread.lines.filter((l) => isMyPlaintext(l, me)).map((l) => l.id)));
   return true;
-}
+});
 
 function unsaidManyOn(frame: { ids: number[]; from: string; to: string }) {
   const me = store.get(meAtom);
@@ -1345,7 +1480,7 @@ function arrived(frame: {
   if (line.notice === 'shield_on' || line.notice === 'shield_off') patchShield(peer, { on: line.notice === 'shield_on', by: line.from, at: line.at });
   if (line.sealed) openThread(peer);
   if (frame.from === me) return;
-  if (viewing(peer)) markRead(peer);
+  if (viewingDm(peer)) markRead(peer);
   else {
     const dm = find(peer);
     if (dm && line.id > (dm.last?.id ?? 0)) setUnread(peer, dm.unread + 1);
@@ -1376,6 +1511,7 @@ function keysMoved(frame: { name: string; user_id: string; kid: string | null })
   }
   const thread = store.get(dmThreadsAtom)[frame.name];
   if (!thread) return;
+  const same = accountStays();
   const mine = thread.keys?.me ?? null;
   if (!frame.kid) {
     patchThread(frame.name, { keys: { me: mine, them: null } });
@@ -1385,16 +1521,29 @@ function keysMoved(frame: { name: string; user_id: string; kid: string | null })
   api
     .shieldKeysOf(frame.name)
     .then((them) => {
+      if (!same()) return;
       patchThread(frame.name, { keys: { me: mine, them } });
       return checkPeerKey(frame.name, them);
     })
-    .catch(() => patchThread(frame.name, { keys: { me: mine, them: null } }));
+    .catch(() => {
+      if (same()) patchThread(frame.name, { keys: { me: mine, them: null } });
+    });
+}
+
+function askSinceLink() {
+  if (listAsked?.busy) listAsked.again = true;
+  else askListAgain(listAsked);
+  askThreadsAgain(true);
 }
 
 let linkWasOpen = false;
 onEvents((event) => {
   if (event.type === 'dm') arrived(event);
-  else if (event.type === 'shield_keys') keysMoved(event);
+  else if (event.type === 'me') {
+    if (!event.name || event.name !== store.get(meAtom) || !linkTookOver()) return;
+    links++;
+    askSinceLink();
+  } else if (event.type === 'shield_keys') keysMoved(event);
   else if (event.type === 'dm_shield_req') shieldAskOn(event);
   else if (event.type === 'dm_react') reactedOn(event);
   else if (event.type === 'dm_embed') embeddedOn(event);
@@ -1403,11 +1552,12 @@ onEvents((event) => {
   else if (event.type === 'dm_read') readElsewhere(event);
   else if (event.type === 'link') {
     if (event.phase !== 'open') return;
-    if (linkWasOpen) links++;
-    if (linkWasOpen && store.get(meAtom)) {
-      void loadDms();
-      askThreadsAgain();
-    }
+    const first = !linkWasOpen;
     linkWasOpen = true;
+    links++;
+    if (!store.get(meAtom)) return;
+    if (first) return askSinceLink();
+    void loadDms();
+    askThreadsAgain();
   }
 });

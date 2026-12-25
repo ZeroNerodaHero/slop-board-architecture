@@ -53,6 +53,7 @@ export interface Author {
   avatar: number | null
   verified: boolean
   oauth_verified: boolean
+  has_page?: boolean
   groups: GroupBadge[]
 }
 
@@ -105,6 +106,7 @@ export interface ThreadCard {
   opText?: string
   opName?: string | null
   last?: LastReply[]
+  lastPostAt?: number
 }
 
 export interface LastReply {

@@ -77,7 +77,10 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   if (init.method === 'POST') return Response.json({ ...dmOf(mail.at(-1) ?? 0), from: 'ann', to: 'bob' }, { status: 201 })
   if (path === '/api/me') return Response.json({ name: store.get(meAtom) })
   const older = /^\/chat\/(.+)\/before$/.exec(path)
-  if (older) return Response.json({ lines: (rooms.get(older[1]!) ?? []).filter((n) => n < parseInt(url.searchParams.get('id') ?? '')).slice(-50).map(lineOf) })
+  if (older) {
+    const [ms, seq] = (url.searchParams.get('id') ?? '').split('-').map(Number)
+    return Response.json({ lines: (rooms.get(older[1]!) ?? []).filter((n) => n < ms! || (n === ms && seq! > 0)).slice(-50).map(lineOf), kept_from: '0-0' })
+  }
   const group = /^\/api\/groups\/([^/]+)\/messages$/.exec(path)
   const thread = /^\/api\/dm\/bob$/.test(path)
   if (!group && !thread) return Response.json([])
@@ -234,7 +237,7 @@ test('group: a live line heard before the missed ones does not hide the hole', a
   leave()
 })
 
-test('group: someone reading old lines keeps them, and gets the newest on the way back', async () => {
+test('group: someone reading old lines keeps all but the deleted one, and gets the newest on the way back', async () => {
   const { room, name, shown, unsay, say, top, leave } = await enter(range(1, 60))
   room.setFollowing(false)
   await cut(() => {
@@ -243,8 +246,8 @@ test('group: someone reading old lines keeps them, and gets the newest on the wa
   })
   say(401)
   const left = shown()
-  assert.deepEqual(left.slice(0, 60), range(1, 60))
-  assert.deepEqual(left, range(1, left.length))
+  assert.ok(left.length >= 59)
+  assert.deepEqual(left, range(1, left.length + 1).filter((n) => n !== 7))
   assert.equal(store.get(room.pinnedAtom), true)
   room.resume(false)
   assert.equal(shown().at(-1), 401)
@@ -288,7 +291,7 @@ test('direct message: nothing is dropped when the answer fails, and the next one
   assert.deepEqual(dms(), range(1, 81))
 })
 
-test('group: lines that came after the question, on their way, or shielded stay', async () => {
+test('group: lines that came after the question, on their way, or shielded stay, and an emptied channel keeps only the shielded', async () => {
   const { room, shown, say, server, leave } = await enter([1, 2, 3])
   room.addSealed('talk', { ...lineOf(9), id: '9', at: 2, sealed: {} } as never)
   store.set(room.pendingAtom, [{ ...lineOf(8), id: 'pending-1', channel: 'talk', pending: 'sending' }, { ...lineOf(8), id: 'pending-2', channel: 'talk', pending: 'failed' }])
@@ -300,7 +303,8 @@ test('group: lines that came after the question, on their way, or shielded stay'
   assert.equal(store.get(room.pendingAtom).length, 2)
   rooms.set(`${server}/talk`, [])
   await cut(() => undefined)
-  assert.deepEqual(shown(), [1, 2, 3, 9, 4])
+  assert.deepEqual(shown(), [9])
+  assert.equal(store.get(room.pendingAtom).length, 2)
   leave()
 })
 

@@ -12,9 +12,11 @@ import { getFeed, type GetFeedResponse } from '@/contracts/get-feed'
 import { getMine, getThread, viewThread } from '@/contracts/get-thread'
 import { getArchive } from '@/contracts/get-threads'
 import type { Board, BoardCounts, BoardPostRemoved, FeedPost, Post, ThreadCard } from '@/contracts/model'
-import { ApiError } from '@/infra/api'
+import { ApiError, type RequestOptions } from '@/infra/api'
+import { NoAnswer } from '@/infra/ask-beside'
 import { meAtom, viewerIs } from '@/infra/atoms/auth-atoms'
 import { eventsPhaseAtom, holdTopic, onEvents } from '@/infra/events'
+import { loadOptions, askNow, comesBack, heldFailure, useFirstLoad, useHeldFailures } from '@/infra/first-load'
 import type { ServerFrame } from '@/infra/frames'
 import { dropOnSignChange } from '@/infra/private-read'
 import { queryClient } from '@/infra/query-client'
@@ -43,12 +45,19 @@ function isMissing(err: unknown): boolean {
 }
 
 function retryUnlessMissing(count: number, err: unknown): boolean {
-  return count < 3 && !isMissing(err)
+  return count < 3 && !isMissing(err) && !(err instanceof NoAnswer)
 }
 
 function failed(query: { error: unknown; isFetching: boolean }): unknown {
   return query.error && !isMissing(query.error) && !query.isFetching ? query.error : null
 }
+
+function useFailure(queryKey: QueryKey, query: { error: unknown; isFetching: boolean; refetch: () => Promise<unknown> }) {
+  const { failure, retry } = useFirstLoad(queryKey, query.refetch)
+  return { failure: failure ?? failed(query), retry }
+}
+
+export const COMES_BACK = comesBack('board')
 
 export const FRAMED = { staleTime: Infinity, refetchOnWindowFocus: false } as const
 
@@ -60,14 +69,14 @@ const heldCounts = new Map<string, BoardCounts>()
 let countsTimer: ReturnType<typeof setTimeout> | null = null
 
 async function loadBoards(changed?: number): Promise<GetBoardsResponse> {
-  return applyCounts(await getBoards(changed), heldCounts)
+  return applyCounts(await getBoards(changed, loadOptions(boardKeys.boards)), heldCounts)
 }
 
-export const boardsQuery = { queryKey: boardKeys.boards, queryFn: () => loadBoards(), staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true }
+export const boardsQuery = { queryKey: boardKeys.boards, queryFn: () => loadBoards(), staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true, meta: COMES_BACK }
 
 export function useBoards() {
   const query = useQuery(boardsQuery)
-  return { data: query.data, failure: failed(query), retry: query.refetch }
+  return { data: query.data, ...useFailure(boardKeys.boards, query) }
 }
 
 function flushCounts() {
@@ -115,9 +124,9 @@ function fillAfter(mark: string, queryKey: QueryKey) {
   setTimeout(() => fillGap(mark, queryKey), 0)
 }
 
-async function withFrames<T>(mark: string, queryKey: QueryKey, ask: (seen: number) => Promise<T>, newest: (data: T) => number, land: (data: T, post: FeedPost) => T): Promise<T> {
+async function withFrames<T>(mark: string, queryKey: QueryKey, ask: (seen: number) => Promise<T>, newest: (data: T) => number, land: (data: T, post: FeedPost) => T, waiting = 0): Promise<T> {
   const held = queryClient.getQueryData<T>(queryKey)
-  const seen = held === undefined ? 0 : Math.max(newest(held), newestKnown(mark))
+  const seen = held === undefined ? 0 : Math.max(newest(held), newestKnown(mark), waiting)
   const frames = [...(arriving.get(mark) ?? [])]
   arriving.set(mark, frames)
   const answeredUpTo = asking(mark)
@@ -152,33 +161,37 @@ function withoutRemoved(cards: ThreadCard[]): ThreadCard[] {
   return leaveRemoved(cards, removedIds)
 }
 
-function listThreads(board: string, load: (board: string, seen: number) => Promise<ThreadCard[]>): Promise<ThreadCard[]> {
-  const ask = (seen: number) => load(board, seen).then(withoutRemoved)
+type LoadThreads = (board: string, seen: number, options?: RequestOptions) => Promise<ThreadCard[]>
+
+function listThreads(board: string, load: LoadThreads): Promise<ThreadCard[]> {
+  const options = loadOptions(boardKeys.threads(board))
+  const ask = (seen: number) => load(board, seen, options).then(withoutRemoved)
   return withFrames(listMark(board), boardKeys.threads(board), ask, newestCard, landCard)
 }
 
-export function loadFeed(): Promise<GetFeedResponse> {
+export function loadFeed(waiting = 0): Promise<GetFeedResponse> {
+  const options = loadOptions(boardKeys.feed)
   const ask = async (seen: number) => {
-    const data = await getFeed(seen)
+    const data = await getFeed(seen, options)
     return { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
   }
-  return withFrames(FEED_MARK, boardKeys.feed, ask, newestInFeed, (data, post) => prependFeed(data, [post], FEED_MAX) ?? data)
+  return withFrames(FEED_MARK, boardKeys.feed, ask, newestInFeed, (data, post) => prependFeed(data, [post], FEED_MAX) ?? data, waiting)
 }
 
 function newestInFeed(data: GetFeedResponse): number {
   return Math.max(0, ...data.posts.map((post) => post.postId))
 }
 
-function threadsQuery(board: string, listed: boolean, load: (board: string, seen: number) => Promise<ThreadCard[]> = everyThread) {
-  return { queryKey: boardKeys.threads(board), queryFn: () => listThreads(board, load), retry: retryUnlessMissing, retryOnMount: false, enabled: listed, ...FRAMED }
+function threadsQuery(board: string, listed: boolean, load: LoadThreads = everyThread) {
+  return { queryKey: boardKeys.threads(board), queryFn: () => listThreads(board, load), retry: retryUnlessMissing, retryOnMount: false, enabled: listed, meta: COMES_BACK, ...FRAMED }
 }
 
 function filled(board: string): boolean {
   return queryClient.getQueryData(boardKeys.threads(board)) !== undefined
 }
 
-function together(board: string, seen: number): Promise<ThreadCard[]> {
-  return sharedThreads(board, seen, filled)
+function together(board: string, seen: number, options?: RequestOptions): Promise<ThreadCard[]> {
+  return sharedThreads(board, seen, filled, options)
 }
 
 export function useThreads(board: string) {
@@ -191,12 +204,13 @@ export function useThreads(board: string) {
     retry: (count, err) => slotsOf(board) !== undefined && retryUnlessMissing(count, err),
     gcTime: listed ? undefined : 0
   })
+  const { failure, retry } = useFailure(boardKeys.threads(board), query)
   const unlisted = !listed && (boards.loaded || !!boards.failure)
   return {
     cards: (listed && query.data) || [],
-    settled: unlisted || (listed && (!!query.data || query.isError)),
-    failure: listed ? failed(query) : null,
-    retry: query.refetch
+    settled: unlisted || (listed && (!!query.data || query.isError || !!failure)),
+    failure: listed ? failure : null,
+    retry
   }
 }
 
@@ -215,20 +229,22 @@ export function useEveryBoardThreads(listed: readonly Board[] | undefined) {
     askEarly()
     return dropEarly
   }, [waits])
+  const heldRound = useHeldFailures()
   const combine = useCallback(
     (results: UseQueryResult<ThreadCard[]>[]) => {
-      const broken = results.filter((result) => failed(result))
+      const waiting = results.map((_, i) => heldFailure(boardKeys.threads(boards[i]?.slug ?? '')))
+      const failures = results.map((result, i) => waiting[i] ?? failed(result))
       return {
-        lists: boards.map((board, i) => ({ board, cards: results[i]?.data ?? NO_CARDS, failed: broken.includes(results[i]!) })),
-        settled: results.every(answered),
-        failure: broken[0]?.error ?? null,
+        lists: boards.map((board, i) => ({ board, cards: results[i]?.data ?? NO_CARDS, failed: !!failures[i] })),
+        settled: results.every((result, i) => !!waiting[i] || answered(result)),
+        failure: failures.find(Boolean) ?? null,
         retry: () => {
           freshRound()
-          for (const result of broken) void result.refetch()
+          results.forEach((result, i) => failures[i] && boards[i] && void askNow(boardKeys.threads(boards[i].slug), result.refetch))
         }
       }
     },
-    [boards]
+    [boards, heldRound]
   )
   return useQueries({ queries: boards.map((board) => threadsQuery(board.slug, true, together)), combine })
 }
@@ -236,22 +252,24 @@ export function useEveryBoardThreads(listed: readonly Board[] | undefined) {
 export function useArchive(board: string, on: boolean) {
   const query = useInfiniteQuery({
     queryKey: boardKeys.archive(board),
-    queryFn: ({ pageParam }) => getArchive(board, pageParam),
+    queryFn: ({ pageParam }) => getArchive(board, pageParam, loadOptions(boardKeys.archive(board))),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next,
     retry: retryUnlessMissing,
     retryOnMount: false,
     enabled: on,
+    meta: COMES_BACK,
     ...FRAMED
   })
+  const { failure, retry } = useFailure(boardKeys.archive(board), query)
   return {
     board: query.data?.pages[0]?.board ?? null,
     cards: query.data?.pages.flatMap((page) => page.threads) ?? [],
     pages: query.data?.pages.length ?? 0,
-    settled: !!query.data || query.isError,
+    settled: !!query.data || query.isError || !!failure,
     missing: isMissing(query.error),
-    failure: failed(query),
-    retry: query.refetch,
+    failure,
+    retry,
     more: query.hasNextPage && !query.isFetching && !query.isError,
     next: query.fetchNextPage
   }
@@ -302,7 +320,7 @@ async function threadPage(board: string, slug: string, after: number) {
   const seen = Math.max(after, heldPosts(board, slug).at(-1)?.id ?? 0, newestKnown(mark))
   const answeredUpTo = asking(mark)
   try {
-    const page = await getThread(board, slug, after, seen)
+    const page = await getThread(board, slug, after, seen, loadOptions(boardKeys.thread(board, slug)))
     answeredUpTo(page.thread.hasMoreAfter ? null : Math.max(seen, page.thread.posts.at(-1)?.id ?? 0))
     const cached = heldPosts(board, slug)
     return keepHeld(page, framedSince(cached, arrivals, since), after)
@@ -319,9 +337,11 @@ export function useThreadPosts(board: string, slug: string) {
     getNextPageParam: (last, _pages, lastParam) => (last.thread.hasMoreAfter ? (last.thread.posts.at(-1)?.id ?? lastParam) : undefined),
     retry: retryUnlessMissing,
     enabled: !!board && !!slug,
+    meta: COMES_BACK,
     ...FRAMED
   })
   useEffect(() => placeAhead(board, slug), [query.data, board, slug])
+  const { failure, retry } = useFailure(boardKeys.thread(board, slug), query)
   const pages = query.data?.pages ?? []
   const last = pages.at(-1)
   const { hasNextPage, fetchNextPage } = query
@@ -334,8 +354,8 @@ export function useThreadPosts(board: string, slug: string) {
     board: last?.board ?? null,
     thread: last ? { ...last.thread, posts: pages.flatMap((page) => page.thread.posts).filter((post) => !removedIds.has(post.id)) } : null,
     missing: isMissing(query.error),
-    failure: failed(query),
-    retry: query.refetch,
+    failure,
+    retry,
     more: hasNextPage && !query.isFetching && !query.isFetchNextPageError,
     loadMore,
     loadToEnd: async (): Promise<unknown> => {

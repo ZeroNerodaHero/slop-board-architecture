@@ -1,0 +1,1037 @@
+const playwright = require('./browser');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 2);
+const TIMES = Number(process.env.TIMES || 20);
+const SHOTS = process.env.SHOTS || '';
+const BEFORE = '/before';
+const NOW = Date.now();
+const SIZES = [
+  [320, 568],
+  [360, 740],
+  [390, 844],
+  [430, 932],
+  [740, 360]
+];
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const same = (now, want, what) => expect(JSON.stringify(now) === JSON.stringify(want), `${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
+const person = (name) => ({ name, bio: '', verified: true, avatar: null, presence: 'online', followed_at: '2026-12-01T00:00:00Z', mutual: true });
+const perms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
+const group = {
+  name: 'club', slug: 'club', title: 'club', tag: 100, badge: 'club', color: '#4f8bff', text_color: null, about: 'words', icon: null, banner: null, public: true, members: 2, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [],
+  channels: [{ name: 'general', about: 'talk', home: true, can_delete: false, can_edit: true }]
+};
+const members = ['ann', 'pal1'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1700000000000, roles: [], timeout: null }));
+const room = { ...group, owner: true, owner_role: 'owner', perms, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+const news = (id, kind, name, more) => ({ id, kind, name, actor: name, verified: true, avatar: null, at: NOW - (100 - id) * 60000, read: false, text: '', session: null, ...more });
+const NEWS = [
+  news(16, 'follow', 'pal2'),
+  news(15, 'dm', 'pal1', { text: 'hello there' }),
+  news(14, 'chat', 'pal1', { text: 'words', channel: 'club/general' }),
+  news(13, 'mention', 'fo3', { text: 'words for ann', channel: 'club/general' }),
+  news(12, 'shield', 'fo3', { text: 'a new phone' }),
+  news(11, 'friend_ask', 'pal3', { text: 'ask1' })
+];
+
+function answer(p) {
+  if (p === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
+  if (p === '/api/following') return ['fo3', ...Array.from({ length: 30 }, (_, i) => `pal${i}`)].map(person);
+  if (p === '/api/groups/club') return room;
+  if (p === '/api/groups/club/messages') return { general: [] };
+  if (p === '/api/groups/club/members') return { members, next: null };
+  if (p === '/api/groups/club/emotes') return { emotes: [], max: 50, manage: true };
+  if (p.endsWith('/pins')) return { pins: [] };
+  if (p === '/api/groups') return [group];
+  if (p === '/api/explore') return { yours: [group], discover: [] };
+  if (p === '/api/anon-requests') return { requests: [{ id: 'ask1', board: 'random', slug: 'hello', postId: 7, status: 'pending', incoming: true, from: { name: 'pal3', avatar: null, verified: true } }] };
+  if (p === '/api/anon-requests/ask1/accept') return { name: 'pal3' };
+  if (p === '/api/notifications/read' || /^\/api\/groups\/\w+\/channels\/\w+\/read$/.test(p)) return { ok: true };
+  if (p === '/api/notifications') return { settings: {}, items: NEWS };
+  if (p === '/api/boards') return { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
+  if (p === '/api/news') return { posts: [] };
+  if (p === '/api/dms') return [];
+  const dm = p.match(/^\/api\/dm\/(\w+)$/);
+  if (dm) return { name: dm[1], friends: true, lines: [] };
+  const user = p.match(/^\/api\/users\/(\w+)$/);
+  if (user) return { ...person(user[1]), followers: 3, joined_at: '2026-12-02T00:00:00Z', badge: null, socials: { layout: 'row', size: 'medium', links: [] } };
+  if (p.endsWith('/about-blocks')) return { cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, blocks: [] };
+  return null;
+}
+
+async function open(browser, engine, path, none = [], ready = 'button#user-drawer-open', slow = false, own = {}) {
+  const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
+  const context = await browser.newContext({ ...device, viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  const net = { sockets: new Set(), wait: null, off: false };
+  await context.routeWebSocket(/.*/, (socket) => {
+    socket.onMessage((data) => {
+      let type = '';
+      try {
+        type = JSON.parse(data).type;
+      } catch {
+        return;
+      }
+      if (type !== 'hello') return;
+      socket.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
+      net.sockets.add(socket);
+    });
+  });
+  const host = new URL(BASE).host;
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const at = new URL(route.request().url()).pathname;
+    if (at === '/api/following') await net.wait;
+    const body = own[at] ?? (none.includes(at) ? [] : answer(at));
+    return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+  });
+  const files = Object.fromEntries(
+    Object.keys(FILES).map((name) => {
+      const file = { asked: false };
+      file.held = new Promise((done) => (file.come = done));
+      return [name, file];
+    })
+  );
+  for (const [name, match] of slow ? Object.entries(FILES) : []) {
+    await context.route(match, async (route) => {
+      files[name].asked = true;
+      await files[name].held;
+      if (net.off) return route.abort('internetdisconnected').catch(() => undefined);
+      await route.continue().catch(() => undefined);
+    });
+  }
+  await context.route(
+    (url) => url.href === `${BASE}/`,
+    (route) => (net.off ? route.abort('internetdisconnected') : route.fallback())
+  );
+  await context.route(`${BASE}${BEFORE}`, (route) => route.fulfill({ contentType: 'text/html', body: '<title>before</title>' }));
+  const page = await context.newPage();
+  page.setDefaultTimeout(20000);
+  await page.goto(`${BASE}${BEFORE}`);
+  await page.goto(`${BASE}${path}`);
+  await page.waitForFunction((sel) => !!document.querySelector(sel) && !!document.querySelector('#user-drawer'), ready);
+  await wait(500);
+  return { context, page, net, files };
+}
+
+const shot = async (page, name) => {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
+const look = (page) =>
+  page.evaluate(() => {
+    const drawer = document.querySelector('#user-drawer');
+    const list = document.querySelector('#account-page');
+    const rows = list?.lastElementChild;
+    return {
+      open: !!document.querySelector('[data-drawer-open]') && getComputedStyle(drawer).visibility === 'visible',
+      left: drawer?.getBoundingClientRect().left,
+      scroll: list?.scrollTop,
+      tall: list?.scrollHeight,
+      held: rows?.style.minHeight,
+      folds: [...document.querySelectorAll('#friends [aria-expanded]')].map((b) => `${b.id}:${b.ariaExpanded}`).join(' ')
+    };
+  });
+const FILES = { chat: /\/FriendChat[-.][^/]*(js|tsx)(\?.*)?$/, news: /\/Notifications[-.][^/]*(js|tsx)(\?.*)?$/, settings: /\/UserModal[-.][^/]*(js|tsx)(\?.*)?$/ };
+const LAYERS = { news: '#notifications-panel', settings: '#user-modal', chat: '#friend-chat', account: '[data-drawer-open]', notice: '#offline' };
+const layers = (page) => page.evaluate((all) => Object.keys(all).filter((name) => document.querySelector(all[name])).join(' '), LAYERS);
+async function shows(page, want, when) {
+  await page.waitForFunction(([all, names]) => Object.keys(all).filter((name) => document.querySelector(all[name])).join(' ') === names, [LAYERS, want], { timeout: 8000 }).catch(() => undefined);
+  await wait(150);
+  same(await layers(page), want, when);
+}
+
+async function sideways(page) {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.locator('#user-panel').waitFor();
+  await wait(400);
+}
+
+async function upright(page) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => !!document.querySelector('#user-drawer'));
+  await wait(400);
+}
+
+async function account(page) {
+  await page.locator('#user-drawer-open').tap();
+  await page.waitForFunction(() => document.querySelector('[data-drawer-open]') && document.querySelector('#user-drawer').getBoundingClientRect().right <= innerWidth + 0.5);
+  await page.locator('#groups-list-fold').waitFor();
+}
+
+async function scrolledAndFolded(page) {
+  await account(page);
+  await page.evaluate(() => {
+    const at = document.querySelector('#account-page');
+    at.scrollTop += document.querySelector('#groups-list-fold').getBoundingClientRect().top - at.getBoundingClientRect().top - 150;
+  });
+  await wait(100);
+  await page.locator('#groups-list-fold').tap();
+  await wait(900);
+  const was = await look(page);
+  expect(was.scroll > 100 && /groups-list-fold:false/.test(was.folds) && was.held, `nothing to keep: ${JSON.stringify(was)}`);
+  return was;
+}
+
+const tell = (net, frame) => [...net.sockets].at(-1).send(JSON.stringify(frame));
+const back = (page) => page.evaluate(() => history.back());
+const WAYS = {
+  back,
+  'the close button': (page) => page.locator('#notifications-close').tap(),
+  'a tap outside': (page) => page.touchscreen.tap(200, 60),
+  'a tap on the strip': (page) => page.touchscreen.tap(8, 60),
+  'a drag': async (page, engine) => {
+    const box = await page.locator('#notifications-panel [data-sheet-grab]').boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + 10;
+    if (engine === 'chromium') {
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at === undefined ? [] : [{ x, y: at }] });
+      await touch('touchStart', y);
+      for (let by = 40; by <= 320; by += 40) {
+        await touch('touchMove', y + by);
+        await wait(20);
+      }
+      await wait(100);
+      await touch('touchMove', y + 321);
+      await touch('touchEnd');
+      return cdp.detach();
+    }
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 320, { steps: 8 });
+    await page.mouse.up();
+  },
+  escape: (page) => page.keyboard.press('Escape')
+};
+const BUTTONS = ['drawer-notifications', 'notifications-new'];
+const leaves = async (page, path = '/news') => {
+  const now = await page.evaluate(() => ({ path: location.pathname, held: !!history.state?.mobileSheet }));
+  same(now, { path, held: false }, 'the page after the last sheet');
+  await back(page);
+  await page.waitForURL(`**${BEFORE}`);
+};
+const SHEET_OF = { 'drawer-notifications': 'news', 'notifications-new': 'news', settings: 'settings', 'dms-open': 'chat', 'friends-manage': 'chat', 'friend-pal1': 'chat' };
+async function slowly(start, presses, order, turn) {
+  const { page, files } = await start('/news', [], undefined, true);
+  await account(page);
+  const steps = await page.evaluate(() => history.length);
+  for (const id of presses) {
+    await page.locator(`#${id}`).tap();
+    await wait(100);
+    same(await layers(page), 'account', `after pressing ${id} with its file on the way`);
+  }
+  for (const id of presses) expect(files[SHEET_OF[id]].asked, `the file behind ${id} was not asked for`);
+  for (const name of order) {
+    files[name].come();
+    await wait(400);
+  }
+  for (const file of Object.values(files)) file.come();
+  const top = SHEET_OF[presses.at(-1)];
+  await shows(page, `${top} account`, 'once the files came');
+  if (turn) {
+    await sideways(page);
+    await upright(page);
+    await shows(page, `${top} account`, 'after a turn');
+  }
+  same(await page.evaluate(() => history.length), steps, 'the steps with both open');
+  await back(page);
+  await shows(page, 'account', 'the first back');
+  await back(page);
+  await shows(page, '', 'the second back');
+  same(await page.evaluate(() => history.length), steps, 'the steps at the end');
+  await leaves(page);
+}
+async function offline(start, presses) {
+  const got = await start('/news', [], undefined, true);
+  await account(got.page);
+  await got.page.evaluate(() => (window.samePage = true));
+  got.net.off = true;
+  for (const id of presses) await got.page.locator(`#${id}`).tap();
+  return got;
+}
+const cutOff = (files) => Object.values(files).forEach((file) => file.come());
+const online = async (page, net) => {
+  net.off = false;
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+};
+async function opensOnline(page, top) {
+  await shows(page, `${top} account`, 'back online');
+  await wait(2500);
+  same(await layers(page), `${top} account`, 'a while after');
+  expect(await page.evaluate(() => window.samePage), 'the page loaded again');
+  await back(page);
+  await shows(page, 'account', 'the first back');
+  await back(page);
+  await shows(page, '', 'the second back');
+  await leaves(page);
+}
+const lines = [1, 2, 3].map((id) => ({ id, from: 'pal1', text: `line ${id}`, at: NOW - (4 - id) * 60000 }));
+async function withUnread(start, box = { read: 1, puts: 0, lines }) {
+  const own = {
+    get '/api/dms'() {
+      return [{ id: 'pal1', ...person('pal1'), last: box.lines.at(-1), unread: box.lines.filter((l) => l.id > box.read).length }];
+    },
+    get '/api/dm/pal1'() {
+      return { name: 'pal1', friends: true, lines: box.lines };
+    }
+  };
+  const got = await start('/news', [], undefined, true, own);
+  got.page.on('request', (request) => {
+    if (request.method() !== 'PUT' || !request.url().endsWith('/api/dm/pal1/read')) return;
+    box.puts += 1;
+    box.read = request.postDataJSON().id;
+  });
+  await account(got.page);
+  return { ...got, box };
+}
+const unread = (page) =>
+  page.evaluate(() => [document.querySelector('#dms-open span').textContent, document.querySelector('#friend-pal1').lastElementChild.textContent]);
+async function staysUnread(page, box) {
+  await wait(300);
+  same(box.puts, 0, 'the times the chat was marked read');
+  if (!(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
+  same(await unread(page), ['2', '2 new'], 'the unread numbers');
+  await page.reload();
+  await page.locator('#user-drawer-open').waitFor();
+  await wait(800);
+  same(box.puts, 0, 'the times it was marked read after a reload');
+  if (!(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
+  same(await unread(page), ['2', '2 new'], 'the unread numbers after a reload');
+}
+async function pressChat(page) {
+  const thread = page.waitForResponse('**/api/dm/pal1');
+  await page.locator('#friend-pal1').tap();
+  await thread;
+  await wait(150);
+}
+const word = (id, channel, text) => ({ id: `${id}-0`, from: 'pal1', channel, text, verified: true, groups: [], avatar: null, at: id, images: [] });
+const withGroups = () => {
+  const channels = [group.channels[0], { name: 'memes', about: '', home: false, can_delete: true, can_edit: true }, { name: 'talk', kind: 'voice', about: '', home: false, can_delete: true, can_edit: true }];
+  const [club, den] = ['club', 'den'].map((name) => ({ ...room, name, slug: name, title: name, badge: name, channels }));
+  const items = [news(14, 'chat', 'pal1', { text: 'words', channel: 'club/general' }), news(12, 'chat', 'pal1', { text: 'a joke', channel: 'club/memes' })];
+  return {
+    '/api/notifications': { settings: {}, items },
+    '/api/explore': { yours: [club, den], discover: [] },
+    '/api/groups/club': club,
+    '/api/groups/den': den,
+    '/api/groups/club/messages': { general: [word(NOW - 60000, 'general', 'words in club')], memes: [word(NOW - 90000, 'memes', 'a joke')] },
+    '/api/groups/den/messages': { general: [word(NOW - 60000, 'general', 'words in den')], memes: [word(NOW - 60000, 'memes', 'a den joke')] },
+    '/api/groups/den/members': { members, next: null },
+    '/api/groups/den/emotes': { emotes: [], max: 50, manage: true }
+  };
+};
+const readsOf = (page) => {
+  const reads = [];
+  page.on('request', (request) => {
+    const at = new URL(request.url()).pathname.match(/^\/api\/groups\/(\w+)\/channels\/(\w+)\/read$/);
+    if (at && request.method() === 'PUT') reads.push(`${at[1]}/${at[2]}`);
+  });
+  return reads;
+};
+const newLine = async (page, net) => {
+  tell(net, { type: 'notification', to: 'ann', ...news(20, 'chat', 'pal1', { text: 'more words', channel: 'club/general' }) });
+  await wait(500);
+};
+async function readsNothing(page, net, reads) {
+  await newLine(page, net);
+  same(reads, [], 'the channels marked read while the chat is not shown');
+}
+const groupUnread = (page, name) => page.evaluate((id) => Number(document.querySelector(id).ariaLabel.match(/(\d+) unread/)?.[1] ?? 0), `#sidebar-group-${name}`);
+const focused = (page) => page.evaluate(() => ({ id: document.activeElement.id, ring: document.activeElement.matches(':focus-visible') }));
+
+const CASES = {
+  'notifications open over the account sheet, and closing them shows it as it was': async (start, engine) => {
+    const { page } = await start('/news');
+    const was = await scrolledAndFolded(page);
+    await shot(page, `${engine}-account`);
+    for (const [way, close] of Object.entries(WAYS)) {
+      await page.locator('#drawer-notifications').tap();
+      await shows(page, 'news account', 'after pressing notifications');
+      same(await look(page), was, 'the account sheet under notifications');
+      const under = await page.evaluate(() => {
+        const drawer = document.querySelector('#user-drawer');
+        const on = (x, y) => document.elementFromPoint(x, y)?.id;
+        const sheet = document.querySelector('#notifications-panel').getBoundingClientRect();
+        return { inert: drawer.inert, modal: drawer.ariaModal, page: document.querySelector('#page').inert, above: [on(8, 30), on(200, 30)], sheet: !!document.elementFromPoint(200, sheet.top + 30).closest('#notifications-panel'), focus: !!document.activeElement.closest('#notifications-panel') };
+      });
+      same(under, { inert: true, modal: 'false', page: true, above: ['notifications-dim', 'notifications-dim'], sheet: true, focus: true }, 'what is under notifications');
+      await shot(page, `${engine}-over`);
+      await close(page, engine);
+      await shows(page, 'account', `closed by ${way}`);
+      same(await look(page), was, `the account sheet after ${way}`);
+      const now = await focused(page);
+      expect(now.id === 'drawer-notifications', `the focus is on "${now.id}" after ${way}`);
+      if (way !== 'escape') expect(!now.ring, `a ring is drawn after ${way}`);
+      expect(!(await page.evaluate(() => document.querySelector('#user-drawer').inert)), 'the account sheet takes no taps');
+      await shot(page, `${engine}-closed`);
+    }
+    await page.touchscreen.tap(8, 400);
+    await shows(page, '', 'a tap on the strip');
+    await leaves(page);
+  },
+  'the count opens them too, and shows the new number after': async (start) => {
+    const { page } = await start('/news');
+    await account(page);
+    const count = () => page.locator('#notifications-new span').first().textContent();
+    same(await count(), '6', 'the count before');
+    await page.locator('#notifications-new').tap();
+    await shows(page, 'news account', 'after pressing the count');
+    await page.locator('#notifications-close').tap();
+    await shows(page, 'account', 'after closing');
+    same(await count(), '0', 'the count after');
+    same((await focused(page)).id, 'notifications-new', 'the focus');
+  },
+  ...Object.fromEntries(
+    Object.entries(WAYS).filter(([way]) => way !== 'escape' && way !== 'a tap on the strip').map(([way, close]) => [
+      `both opened and closed ${TIMES} times by ${way}, no step is left`,
+      async (start, engine) => {
+        const { page } = await start('/news');
+        const steps = await page.evaluate(() => history.length);
+        for (let i = 0; i < TIMES; i += 1) {
+          await account(page);
+          await page.locator(`#${BUTTONS[i % 2]}`).tap();
+          await page.locator('#notifications-panel').waitFor();
+          await close(page, engine);
+          await page.waitForFunction(() => !document.querySelector('#notifications-panel'));
+          expect(await page.evaluate(() => !!document.querySelector('[data-drawer-open]') && history.state?.mobileSheet), `the account sheet went too, time ${i + 1}`);
+          if (way === 'back') await back(page);
+          else if (way === 'the close button') await page.locator('#user-drawer-back').tap();
+          else await page.touchscreen.tap(8, 400);
+          await page.waitForFunction(() => !document.querySelector('[data-drawer-open]') && getComputedStyle(document.querySelector('#user-drawer')).visibility === 'hidden' && !history.state?.mobileSheet);
+          same(await page.evaluate(() => history.length), steps + 1, `the steps after time ${i + 1}`);
+        }
+        await wait(100);
+        await leaves(page);
+      }
+    ])
+  ),
+  'back closes the top sheet first, turned or not': async (start) => {
+    for (const turns of [0, 1, 2]) {
+      const { page } = await start('/news');
+      await account(page);
+      await page.locator('#drawer-notifications').tap();
+      await shows(page, 'news account', 'both open');
+      for (let i = 0; i < turns; i += 1) {
+        await page.setViewportSize({ width: 844, height: 390 });
+        await page.locator('#user-panel').waitFor();
+        await wait(400);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.locator('#user-drawer').waitFor();
+        await shows(page, 'news account', `after turn ${i + 1}`);
+        same(await page.evaluate(() => [document.elementFromPoint(200, 30).id, !!document.elementFromPoint(200, 830).closest('#notifications-panel')]), ['notifications-dim', true], 'what is on top after a turn');
+      }
+      await back(page);
+      await shows(page, 'account', `the first back, ${turns} turns`);
+      await back(page);
+      await shows(page, '', `the second back, ${turns} turns`);
+      await leaves(page);
+    }
+  },
+  'every notification takes the person where it leads': async (start) => {
+    for (const [from, id, path, after] of [
+      ['/news', 16, '/profile/pal2', ''],
+      ['/news', 14, '/groups/club', ''],
+      ['/news', 13, '/groups/club', ''],
+      ['/groups/club', 13, '/groups/club', ''],
+      ['/news', 12, '/profile/fo3', ''],
+      ['/news', 15, '/news', 'chat account']
+    ]) {
+      const { page } = await start(from);
+      await account(page);
+      await page.locator('#drawer-notifications').tap();
+      await page.locator(`#notification-${id}`).tap();
+      await page.waitForURL(`**${path}`);
+      await shows(page, after, `after notification ${id} from ${from}`);
+      same(await page.evaluate(() => document.querySelector('#page').inert), after !== '', `the page out of reach after notification ${id}`);
+    }
+    for (const what of ['words', 'accept', 'name']) {
+      const { page } = await start('/news');
+      await account(page);
+      await page.locator('#drawer-notifications').tap();
+      const row = page.locator('#notification-11');
+      await (what === 'accept' ? page.locator('#notification-11-yes') : what === 'words' ? row.locator('text=wants to be friends') : row.locator('a')).tap();
+      await shows(page, what === 'name' ? '' : 'chat account', `after the friend request: ${what}`);
+      if (what === 'name') await page.waitForURL('**/profile/pal3');
+    }
+  },
+  'news that comes and lists that reload leave both sheets still': async (start) => {
+    const { page, net } = await start('/news');
+    const listed = page.waitForResponse('**/api/following');
+    await account(page);
+    await listed;
+    await page.locator('#user-drawer-back').tap();
+    await shows(page, '', 'closed to open again');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#user-drawer')).visibility === 'hidden');
+    await wait(100);
+    let answerNow;
+    net.wait = new Promise((done) => (answerNow = done));
+    const asked = page.waitForRequest('**/api/following', { timeout: 60000 });
+    const answered = page.waitForResponse('**/api/following', { timeout: 60000 });
+    answered.catch(() => undefined);
+    const was = await scrolledAndFolded(page);
+    await asked;
+    await page.locator('#drawer-notifications').tap();
+    await shows(page, 'news account', 'both open');
+    tell(net, { type: 'notification', ...news(17, 'follow', 'pal9'), read: undefined });
+    await page.locator('#notification-17').waitFor();
+    same(await look(page), was, 'after a new notification');
+    answerNow();
+    await answered;
+    const servers = page.waitForResponse('**/api/explore');
+    tell(net, { type: 'group', group: 'club', what: 'joined', who: 'ann' });
+    await servers;
+    await wait(500);
+    same(await layers(page), 'news account', 'after a reload');
+    same(await look(page), was, 'after a reload');
+    await back(page);
+    await shows(page, 'account', 'closed');
+    same(await look(page), was, 'closed after a reload');
+  },
+  'both fit at every width': async (start, engine) => {
+    const { page } = await start('/news');
+    for (const [width, height] of SIZES) {
+      await page.setViewportSize({ width, height });
+      await account(page);
+      await page.locator('#drawer-notifications').tap();
+      await shows(page, 'news account', `at ${width}`);
+      const now = await page.evaluate(() => {
+        const at = document.querySelector('#notifications-panel').getBoundingClientRect();
+        return { left: at.left, right: innerWidth - at.right, bottom: innerHeight - at.bottom, wide: document.documentElement.scrollWidth <= innerWidth };
+      });
+      same(now, { left: 0, right: 0, bottom: 0, wide: true }, `notifications at ${width}`);
+      await shot(page, `${engine}-over-${width}`);
+      await page.touchscreen.tap(8, 20);
+      await shows(page, 'account', `closed at ${width}`);
+      await page.touchscreen.tap(8, 20);
+      await shows(page, '', `both closed at ${width}`);
+    }
+  },
+  'settings open over the account sheet': async (start, engine) => {
+    const { page } = await start('/news');
+    const was = await scrolledAndFolded(page);
+    for (const close of [back, (p) => p.locator('#user-modal-close').tap()]) {
+      await page.locator('#settings').tap();
+      await shows(page, 'settings account', 'after pressing settings');
+      await shot(page, `${engine}-settings`);
+      await close(page);
+      await shows(page, 'account', 'after closing settings');
+      same(await look(page), was, 'the account sheet after settings');
+      same(await focused(page), { id: 'settings', ring: false }, 'the focus after settings');
+    }
+    await page.locator('#drawer-notifications').tap();
+    await page.locator('#notifications-settings').tap();
+    await shows(page, 'settings account', 'the gear on notifications');
+    await wait(300);
+    await back(page);
+    await shows(page, 'account', 'after the gear');
+    same(await focused(page), { id: 'drawer-notifications', ring: false }, 'the focus after the gear');
+    await back(page);
+    await shows(page, '', 'the account sheet closed');
+    await leaves(page);
+  },
+  ...Object.fromEntries(
+    [
+      ['drawer-notifications', 'settings'],
+      ['notifications-new', 'settings'],
+      ['settings', 'drawer-notifications'],
+      ['settings', 'notifications-new'],
+      ['dms-open', 'settings'],
+      ['friends-manage', 'settings'],
+      ['settings', 'dms-open'],
+      ['settings', 'friends-manage'],
+      ['drawer-notifications', 'dms-open'],
+      ['drawer-notifications', 'friends-manage'],
+      ['drawer-notifications', 'friend-pal1'],
+      ['dms-open', 'drawer-notifications'],
+      ['drawer-notifications', 'settings', 'drawer-notifications'],
+      ['drawer-notifications', 'drawer-notifications'],
+      ['settings', 'settings']
+    ].map((presses) => [
+      `a slow first load, ${presses.join(' then ')}: the last press wins and one back closes it`,
+      async (start) => {
+        const names = [...new Set(presses.map((id) => SHEET_OF[id]))];
+        for (const order of names.length > 1 ? [names, names.toReversed()] : [names]) {
+          for (const turn of [false, true]) await slowly(start, presses, order, turn);
+        }
+      }
+    ])
+  ),
+  ...Object.fromEntries(
+    ['drawer-notifications', 'settings', 'dms-open'].map((id) => [
+      `a slow first load, ${id}, then the account sheet is closed: nothing opens later`,
+      async (start) => {
+        for (const close of [back, (page) => page.touchscreen.tap(8, 400), (page) => page.locator('#user-drawer-back').tap()]) {
+          const { page, files } = await start('/news', [], undefined, true);
+          await account(page);
+          await page.locator(`#${id}`).tap();
+          await wait(100);
+          await close(page);
+          await shows(page, '', 'closed before the file came');
+          for (const file of Object.values(files)) file.come();
+          await wait(700);
+          same(await layers(page), '', 'once the file came');
+          await account(page);
+          await page.locator(`#${id}`).tap();
+          await shows(page, `${SHEET_OF[id]} account`, 'pressed again');
+          await back(page);
+          await shows(page, 'account', 'the first back');
+          await back(page);
+          await shows(page, '', 'the second back');
+          await leaves(page);
+        }
+      }
+    ])
+  ),
+  'a slow first load, notifications then pick a name: settings open alone': async (start) => {
+    const { page, files } = await start('/news', [], undefined, true, { '/api/me': { ...answer('/api/me'), name: 'Bad Name!' } });
+    await account(page);
+    await page.locator('#drawer-notifications').tap();
+    await wait(100);
+    await page.locator('#you').tap();
+    for (const name of ['settings', 'news', 'chat']) {
+      files[name].come();
+      await wait(400);
+    }
+    await shows(page, 'settings', 'once the files came');
+    await back(page);
+    await shows(page, '', 'the first back');
+    await leaves(page);
+  },
+  ...Object.fromEntries(
+    [
+      ['drawer-notifications', 'settings'],
+      ['settings', 'drawer-notifications'],
+      ['drawer-notifications', 'dms-open'],
+      ['dms-open', 'settings']
+    ].flatMap(([first, last]) => [
+      [
+        `offline, ${first} then ${last} at once: one notice, and only the last press opens later`,
+        async (start) => {
+          const { page, net, files } = await offline(start, [first, last]);
+          cutOff(files);
+          await shows(page, 'account notice', 'offline');
+          same(await page.locator('#offline').count(), 1, 'the notices');
+          await online(page, net);
+          await opensOnline(page, SHEET_OF[last]);
+        }
+      ],
+      [
+        `offline, the notice for ${first} closed, then ${last}: only the last press opens later`,
+        async (start) => {
+          const { page, net, files } = await offline(start, [first]);
+          cutOff(files);
+          await shows(page, 'account notice', 'offline');
+          await back(page);
+          await shows(page, 'account', 'the notice closed');
+          await page.locator(`#${last}`).tap();
+          await shows(page, 'account notice', 'the second press');
+          await online(page, net);
+          await opensOnline(page, SHEET_OF[last]);
+        }
+      ]
+    ])
+  ),
+  ...Object.fromEntries(
+    ['drawer-notifications', 'settings', 'dms-open'].flatMap((id) => [
+      [
+        `offline, ${id}, try again once the connection is back: it opens over the account sheet`,
+        async (start) => {
+          const { page, net, files } = await offline(start, [id]);
+          cutOff(files);
+          await shows(page, 'account notice', 'offline');
+          net.off = false;
+          await page.locator('#offline-yes').tap();
+          await opensOnline(page, SHEET_OF[id]);
+        }
+      ],
+      [
+        `offline, ${id}, then both closed: nothing opens when the connection is back`,
+        async (start) => {
+          for (const standing of [true, false]) {
+            const { page, net, files } = await offline(start, [id]);
+            if (standing) {
+              cutOff(files);
+              await shows(page, 'account notice', 'offline');
+              await back(page);
+              await shows(page, 'account', 'the notice closed');
+            }
+            await back(page);
+            await shows(page, '', 'the account sheet closed');
+            cutOff(files);
+            await wait(500);
+            same(await layers(page), '', 'once the file failed');
+            await online(page, net);
+            await wait(2500);
+            same(await layers(page), '', 'back online');
+            await account(page);
+            await page.locator(`#${id}`).tap();
+            await opensOnline(page, SHEET_OF[id]);
+          }
+        }
+      ]
+    ])
+  ),
+  ...Object.fromEntries(
+    [
+      ...['settings', 'drawer-notifications', 'dms-open'].map((id) => [
+        `${id} pressed before it opens`,
+        async (page, files) => {
+          await page.locator(`#${id}`).tap();
+          for (const file of Object.values(files)) file.come();
+          await shows(page, `${SHEET_OF[id]} account`, 'the last press');
+          await back(page);
+          await shows(page, 'account', 'closed again');
+        }
+      ]),
+      [
+        'the account sheet closed before it opens',
+        async (page, files) => {
+          await back(page);
+          await shows(page, '', 'closed');
+          for (const file of Object.values(files)) file.come();
+        }
+      ],
+      [
+        'its offline notice closed',
+        async (page, files, net) => {
+          net.off = true;
+          cutOff(files);
+          await shows(page, 'account notice', 'offline');
+          await back(page);
+          await shows(page, 'account', 'the notice closed');
+          await online(page, net);
+          await wait(2500);
+          same(await layers(page), 'account', 'back online');
+        }
+      ]
+    ].map(([what, end]) => [
+      `a chat with unread messages, ${what}: they stay unread, also after a reload`,
+      async (start) => {
+        const { page, files, net, box } = await withUnread(start);
+        await pressChat(page);
+        same(await layers(page), 'account', 'the chat on its way');
+        await end(page, files, net);
+        await staysUnread(page, box);
+      }
+    ])
+  ),
+  'a chat with unread messages that opens is marked read once': async (start) => {
+    for (const way of ['late', 'loaded', 'offline']) {
+      const { page, files, net, box } = await withUnread(start);
+      if (way !== 'late') for (const [name, file] of Object.entries(files)) if (way === 'loaded' || name !== 'chat') file.come();
+      if (way === 'loaded') {
+        await page.locator('#dms-open').tap();
+        await shows(page, 'chat account', 'the list of chats');
+        await back(page);
+        await shows(page, 'account', 'the list closed');
+      }
+      same(box.puts, 0, 'marked read before the press');
+      await pressChat(page);
+      if (way !== 'loaded') same(box.puts, 0, 'marked read before it opened');
+      net.off = way === 'offline';
+      cutOff(files);
+      if (way === 'offline') {
+        await shows(page, 'account notice', 'offline');
+        same(box.puts, 0, 'marked read behind the notice');
+        await online(page, net);
+      }
+      await shows(page, 'chat account', `open, ${way}`);
+      await page.locator('#friend-chat').getByText('line 3').first().waitFor();
+      await wait(300);
+      same([box.puts, box.read], [1, 3], `marked read, ${way}`);
+      await back(page);
+      await shows(page, 'account', 'closed');
+      same(await unread(page), ['0', 'dm'], `the unread numbers, ${way}`);
+    }
+  },
+  ...Object.fromEntries(
+    ['general', 'memes'].map((from) => [
+      `a group opened from #${from} of another one: the channel shown is marked read, the others stay unread`,
+      async (start) => {
+        const { page } = await start(`/groups/den${from === 'general' ? '' : `/${from}`}`, [], undefined, false, withGroups());
+        const reads = readsOf(page);
+        await page.getByText(from === 'general' ? 'words in den' : 'a den joke').first().waitFor();
+        await account(page);
+        same(await groupUnread(page, 'club'), 2, 'the unread number before');
+        await page.locator('#sidebar-group-club').tap();
+        await page.getByText('words in club').first().waitFor();
+        await wait(500);
+        same(reads, ['club/general'], 'the channels marked read');
+        await account(page);
+        same(await groupUnread(page, 'club'), 1, 'the unread number after');
+      }
+    ])
+  ),
+  'a group line that comes while its voice room is shown stays unread until the chat is back': async (start) => {
+    const { page, net } = await start('/groups/club', [], undefined, false, withGroups());
+    await page.getByText('words in club').first().waitFor();
+    await page.locator('#group-drawer-open').tap();
+    await page.locator('#group-voice-talk').first().tap();
+    await page.locator('#voice-room').waitFor();
+    await wait(500);
+    const reads = readsOf(page);
+    await readsNothing(page, net, reads);
+    await account(page);
+    same(await groupUnread(page, 'club'), 2, 'the unread number beside the voice room');
+    await back(page);
+    await wait(400);
+    await back(page);
+    await page.getByText('words in club').first().waitFor();
+    await wait(500);
+    same(reads, ['club/general'], 'the channels marked read once the chat is back');
+  },
+  'a group left before its lines came stays unread': async (start) => {
+    const { page, context } = await start('/news', [], undefined, false, withGroups());
+    let come;
+    const held = new Promise((done) => (come = done));
+    await context.route('**/api/groups/club/messages*', async (route) => {
+      await held;
+      await route.abort().catch(() => undefined);
+    });
+    const reads = readsOf(page);
+    await account(page);
+    await page.locator('#sidebar-group-club').tap();
+    await page.locator('#chat-lines').waitFor();
+    await wait(800);
+    same(await page.getByText('words in club').count(), 0, 'the lines shown');
+    await back(page);
+    await page.waitForURL('**/news');
+    await wait(500);
+    come();
+    same(reads, [], 'the channels marked read');
+    await account(page);
+    same(await groupUnread(page, 'club'), 2, 'the unread number');
+  },
+  'a group line that comes under a chat stays unread until the chat is closed': async (start) => {
+    const { page, net } = await start('/groups/club', [], undefined, false, withGroups());
+    await page.getByText('words in club').first().waitFor();
+    await account(page);
+    await page.locator('#friend-pal1').tap();
+    await shows(page, 'chat account', 'the chat over the group');
+    const reads = readsOf(page);
+    await readsNothing(page, net, reads);
+    await back(page);
+    await shows(page, 'account', 'the chat closed');
+    await wait(300);
+    same(reads, ['club/general'], 'the channels marked read once it is closed');
+  },
+  ...Object.fromEntries(
+    ['slow', 'failing'].map((line) => [
+      `a chat with unread messages and a live one, opened on a ${line} line: read once its messages are drawn`,
+      async (start) => {
+        const here = await withUnread(start);
+        const { page, box } = here;
+        const other = await withUnread(start, box);
+        const live = { id: 4, from: 'pal1', to: 'ann', text: 'line 4', at: NOW };
+        const bothUnread = async (when) => {
+          for (const at of [page, other.page]) {
+            await at.waitForFunction(() => document.querySelector('#friend-pal1')?.lastElementChild.textContent === '3 new', null, { timeout: 5000 }).catch(() => undefined);
+            same(await unread(at), ['3', '3 new'], `the unread numbers ${when}`);
+          }
+          same([box.puts, box.read], [0, 1], `marked read ${when}`);
+        };
+        box.lines = [...lines, live];
+        for (const one of [here, other]) {
+          cutOff(one.files);
+          tell(one.net, { type: 'dm', ...live });
+        }
+        await bothUnread('before the press');
+        let come;
+        const held = new Promise((done) => (come = done));
+        await page.route('**/api/dm/pal1', async (route) => {
+          if (line === 'failing') return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' });
+          await held;
+          return route.fallback();
+        });
+        const log = page.locator('#friend-chat-log');
+        await page.locator('#friend-pal1').tap();
+        await log.getByText('line 4').first().waitFor();
+        await wait(400);
+        same(await log.getByText('line 1').count(), 0, 'the older messages drawn');
+        await back(page);
+        await shows(page, 'account', 'closed before it loaded');
+        come();
+        await wait(300);
+        await bothUnread('closed again');
+        await page.unroute('**/api/dm/pal1');
+        await page.reload();
+        await page.locator('#user-drawer-open').waitFor();
+        await wait(800);
+        if (!(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
+        await bothUnread('after a reload');
+        await page.locator('#friend-pal1').tap();
+        await log.getByText('line 1').first().waitFor();
+        await wait(300);
+        same([box.puts, box.read], [1, 4], 'marked read once it loaded');
+      }
+    ])
+  ),
+  'a chat whose mark as read is lost sends it again while it stays open': async (start) => {
+    const { page, files, box } = await withUnread(start);
+    cutOff(files);
+    let lost = 0;
+    await page.route('**/api/dm/pal1/read', async (route) => {
+      if (lost) return route.fulfill({ status: 204 });
+      lost += 1;
+      await wait(50);
+      box.read = 1;
+      return route.abort('internetdisconnected');
+    });
+    await page.locator('#friend-pal1').tap();
+    await page.locator('#friend-chat').getByText('line 3').first().waitFor();
+    await wait(2500);
+    same([lost, box.puts, box.read], [1, 2, 3], 'the marks lost and sent, and the line read');
+    await back(page);
+    await shows(page, 'account', 'closed');
+    same(await unread(page), ['0', 'dm'], 'the unread numbers');
+    await page.reload();
+    await page.locator('#user-drawer-open').waitFor();
+    await wait(800);
+    if (!(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
+    same(await unread(page), ['0', 'dm'], 'the unread numbers after a reload');
+  },
+  'a message that comes while its chat is on its way counts under the bell': async (start) => {
+    const { page, files, net, box } = await withUnread(start);
+    const bell = () => page.evaluate(() => document.querySelector('#notifications-new span').textContent);
+    const live = { id: 4, from: 'pal1', to: 'ann', text: 'line 4', at: NOW };
+    const before = await bell();
+    await pressChat(page);
+    same(await layers(page), 'account', 'the chat on its way');
+    box.lines = [...lines, live];
+    tell(net, { type: 'dm', ...live });
+    tell(net, { type: 'notification', ...news(17, 'dm', 'pal1', { text: 'line 4' }), to: 'ann' });
+    await page.waitForFunction(() => document.querySelector('#friend-pal1').lastElementChild.textContent === '3 new');
+    await wait(150);
+    same(await bell(), before, 'the bell while the chat is on its way');
+    await back(page);
+    await shows(page, '', 'closed');
+    cutOff(files);
+    await account(page);
+    same([await bell(), box.puts], [before, 0], 'the bell and the marks after closing');
+  },
+  'a chat is marked read only while it is drawn, at each opening': async (start) => {
+    const { page, files, net, box } = await withUnread(start);
+    await page.evaluate(() => {
+      window.marks = [];
+      const real = window.fetch;
+      window.fetch = (...ask) => {
+        if (ask[1]?.method === 'PUT' && String(ask[0]).endsWith('/read')) window.marks.push(!!document.querySelector('#friend-chat'));
+        return real(...ask);
+      };
+    });
+    const marks = () => page.evaluate(() => window.marks.splice(0));
+    await pressChat(page);
+    await back(page);
+    await shows(page, '', 'closed before it opened');
+    files.chat.come();
+    await wait(500);
+    same([box.puts, await marks()], [0, []], 'marked read though it never opened');
+    for (const id of [4, 5]) {
+      await account(page);
+      await page.locator('#friend-pal1').tap();
+      await shows(page, 'chat account', `open before line ${id}`);
+      await wait(300);
+      same(await marks(), [true], `drawn when it was marked read, before line ${id}`);
+      await back(page);
+      await shows(page, 'account', 'closed again');
+      const live = { id, from: 'pal1', to: 'ann', text: `line ${id}`, at: NOW + id };
+      box.lines = [...box.lines, live];
+      tell(net, { type: 'dm', ...live });
+      await page.waitForFunction(() => document.querySelector('#friend-pal1').lastElementChild.textContent === '1 new');
+      same(await marks(), [], `marked read while closed, line ${id}`);
+      await back(page);
+      await shows(page, '', 'the sheet closed');
+    }
+  },
+  [`notifications and settings by turns ${TIMES} times, no step is left`]: async (start) => {
+    const { page } = await start('/news');
+    const steps = await page.evaluate(() => history.length);
+    await account(page);
+    for (let i = 0; i < TIMES; i += 1) {
+      const [id, name] = i % 2 ? ['settings', 'settings'] : ['drawer-notifications', 'news'];
+      await page.locator(`#${id}`).tap();
+      await page.waitForFunction((sel) => !!document.querySelector(sel), LAYERS[name]);
+      same(await layers(page), `${name} account`, `open, time ${i + 1}`);
+      await back(page);
+      await page.waitForFunction((sel) => !document.querySelector(sel) && history.state?.mobileSheet, LAYERS[name]);
+      same(await layers(page), 'account', `closed, time ${i + 1}`);
+      same(await page.evaluate(() => history.length), steps + 1, `the steps after time ${i + 1}`);
+    }
+    await back(page);
+    await shows(page, '', 'the account sheet closed');
+    await leaves(page);
+  },
+  'a link in settings shows its page, also from that page': async (start) => {
+    const { page } = await start('/groups', ['/api/groups']);
+    await account(page);
+    await page.locator('#settings').tap();
+    await page.locator('#tab-groups').tap();
+    await page.locator('#groups-find').tap();
+    await shows(page, '', 'after find groups');
+    same(await page.evaluate(() => [location.pathname, document.querySelector('#page').inert]), ['/groups', false], 'the page after find groups');
+  },
+  'the settings link to your own page closes both sheets there too': async (start) => {
+    const { page } = await start('/profile/ann', [], '#user-drawer');
+    await sideways(page);
+    await page.mouse.move(400, 200);
+    await page.mouse.move(30, 150);
+    await page.waitForFunction(() => document.querySelector('#user-panel').dataset.open === 'true');
+    await upright(page);
+    await shows(page, 'account', 'turned with the side panel open');
+    await page.locator('#settings').tap();
+    await page.locator('#tab-profile').tap();
+    await page.locator('#profile-your-page').tap();
+    await shows(page, '', 'after the link to your own page');
+    same(await page.evaluate(() => [location.pathname, document.querySelector('#page').inert]), ['/profile/ann', false], 'the page after the link');
+  },
+  'the settings link to the group you are in closes both sheets, turned sideways': async (start) => {
+    const { page } = await start('/groups/club');
+    await account(page);
+    await page.locator('#settings').tap();
+    await page.locator('#tab-groups').tap();
+    await sideways(page);
+    await page.locator('#group-goto-club').tap();
+    await shows(page, '', 'after the link to the group');
+    await upright(page);
+    await shows(page, '', 'after the turn back');
+    same(await page.evaluate(() => [location.pathname, document.querySelector('#page').inert]), ['/groups/club', false], 'the page after the link');
+  }
+};
+
+(async () => {
+  let failed = 0;
+  for (const engine of ENGINES) {
+    const browser = await playwright[engine].launch();
+    const jobs = Object.entries(CASES).filter(([name]) => ONLY.test(name));
+    await Promise.all(
+      Array.from({ length: LANES }, async () => {
+        for (let job = jobs.shift(); job; job = jobs.shift()) {
+          const contexts = [];
+          const start = async (path, none, ready, slow, own) => {
+            const got = await open(browser, engine, path, none, ready, slow, own);
+            contexts.push(got.context);
+            return got;
+          };
+          try {
+            await job[1](start, engine);
+            console.log(`PASS  ${engine}: ${job[0]}`);
+          } catch (e) {
+            failed += 1;
+            console.log(`FAIL  ${engine}: ${job[0]}: ${e.message.split('\n')[0]}`);
+          } finally {
+            await Promise.all(contexts.map((context) => context.close()));
+          }
+        }
+      })
+    );
+    await browser.close();
+  }
+  console.log(failed ? `${failed} failed` : 'all passed');
+  process.exit(failed ? 1 : 0);
+})();

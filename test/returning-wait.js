@@ -1,11 +1,11 @@
 const { existsSync, readFileSync } = require('fs');
 const http = require('http');
 const path = require('path');
-const { chromium } = require('playwright');
+const { chromium } = require('./browser');
 const DIST = path.resolve(process.env.DIST || path.join(__dirname, '../frontend/dist'));
 const UID = '00000000-0000-0000-0000-000000000001';
 const API_MS = 100;
-const LANES = 4;
+const LANES = Number(process.env.LANES || 4);
 const LIMIT_MS = 250;
 const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 1, posts: 1, images: 0, archived: 0, postMax: 2000 };
 const POST = { id: 1, text: 'first', at: 1765000000000, op: true, images: [], audio: null, file: null, reply: null };
@@ -18,6 +18,7 @@ const PAGES = [
   ['the groups page', '/groups'],
   ['a profile', '/profile/ann']
 ];
+const PICTURED = [...PAGES.filter(([, to]) => !/^\/(groups\/|profile)/.test(to)), ['the board list', '/board'], ['site news', '/news'], ['people', '/people']];
 const results = [];
 async function step(name, fn) {
   const t0 = Date.now();
@@ -75,7 +76,7 @@ async function open(browser, base, { login, phone }) {
     delete window.SharedWorker;
     window.__drawn = 0;
     const look = () => {
-      const area = document.querySelector('#root > div > .relative.min-w-0.flex-1');
+      const area = document.querySelector('#page');
       if (area && area.firstElementChild) window.__drawn = performance.now();
       else requestAnimationFrame(look);
     };
@@ -106,7 +107,7 @@ async function visit(page, url) {
   if (!existsSync(path.join(DIST, 'index.html'))) throw new Error(`no build in ${DIST}: run npm run build in frontend first`);
   await new Promise((ready) => site.listen(0, '127.0.0.1', ready));
   const base = `http://127.0.0.1:${site.address().port}`;
-  const browser = await chromium.launch({ headless: !process.env.HEADED, args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] });
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] });
   const jobs = [false, true].flatMap((phone) => [false, true].flatMap((login) => PAGES.map((page) => [phone, login, ...page])));
   const lane = async () => {
     for (let job; (job = jobs.shift()); ) {
@@ -136,16 +137,18 @@ async function visit(page, url) {
     });
   }
   for (const login of [false, true]) {
-    await step(`phone, ${login ? 'logged in' : 'logged out'}: home never shows a grey circle for your picture on return`, async () => {
-      const { context, page } = await open(browser, base, { login, phone: true });
-      await watch(page, '#phone-you [aria-label="loading who you are"], #phone-you .animate-pulse');
-      await page.goto(base + '/');
-      await page.goto(base + '/');
-      await page.waitForSelector('#phone-you #user-drawer-open');
-      const seen = await page.evaluate(() => window.__seen);
-      await context.close();
-      expect(!seen, 'the grey circle showed before the answer to who you are');
-    });
+    for (const [name, to] of PICTURED) {
+      await step(`phone, ${login ? 'logged in' : 'logged out'}: ${name} never shows a grey circle for your picture on return`, async () => {
+        const { context, page } = await open(browser, base, { login, phone: true });
+        await watch(page, '#phone-you [aria-label="loading who you are"], #phone-you .animate-pulse');
+        await page.goto(base + to);
+        await page.goto(base + to);
+        await page.waitForSelector('#phone-you #user-drawer-open');
+        const seen = await page.evaluate(() => window.__seen);
+        await context.close();
+        expect(!seen, 'the grey circle showed before the answer to who you are');
+      });
+    }
   }
   await step('logged in: people you follow never show as not followed', async () => {
     const { context, page } = await open(browser, base, { login: true });

@@ -4,6 +4,7 @@ mod admin_site;
 mod about_md;
 mod agent;
 mod architecture;
+mod arriving;
 mod auth;
 mod automod;
 mod board_files;
@@ -51,6 +52,7 @@ mod moderate;
 mod github_gate;
 mod monitor;
 mod monitor_backup;
+mod monitor_built;
 mod monitor_checks;
 mod monitor_events;
 mod monitor_follow_alerts;
@@ -87,6 +89,7 @@ mod rt;
 mod runner_follow;
 mod s3;
 mod script_run;
+mod sending;
 mod slot_ctl;
 mod slots;
 mod socket;
@@ -115,16 +118,19 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use futures_util::future::BoxFuture;
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::postgres::{PgConnectOptions, PgPool};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool};
 use sqlx::ConnectOptions;
 use tokio::time::sleep;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) db: PgPool,
+    health_db: PgPool,
+    release: release::Latest,
     pub(crate) debug: Option<PgPool>,
     pub(crate) redis: timings::Redis,
     pub(crate) http: reqwest::Client,
@@ -206,6 +212,10 @@ impl From<sqlx::Error> for ApiError {
             log::info!("postgres refused a value: {e}");
             return Self::new(StatusCode::BAD_REQUEST, "database error");
         }
+        if let Some(words) = refused_by(&e).and_then(gone) {
+            log::info!("{words} anymore: {e}");
+            return Self::new(StatusCode::NOT_FOUND, words);
+        }
         log::error!("postgres: {e}");
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "database error")
     }
@@ -213,6 +223,27 @@ impl From<sqlx::Error> for ApiError {
 
 fn unstorable_value(err: &sqlx::Error) -> bool {
     err.as_database_error().and_then(|e| e.code()).is_some_and(|code| matches!(&*code, "22021" | "22008"))
+}
+
+pub(crate) fn refused_by(err: &sqlx::Error) -> Option<&str> {
+    err.as_database_error().filter(|e| e.is_foreign_key_violation()).and_then(|e| e.constraint())
+}
+
+fn gone(foreign_key: &str) -> Option<&'static str> {
+    match foreign_key {
+        "bans_group_name_fkey"
+        | "channels_server_fkey"
+        | "group_automod_group_name_fkey"
+        | "group_banned_words_group_name_fkey"
+        | "group_emotes_group_name_fkey"
+        | "group_invites_group_name_fkey"
+        | "roles_group_name_fkey"
+        | "shield_blobs_place_group_fkey"
+        | "timeouts_group_name_fkey" => Some(rt::NO_SUCH_GROUP),
+        "channel_mutes_server_channel_fkey" | "sealed_lines_server_channel_fkey" => Some(rt::NO_SUCH_CHANNEL),
+        "dm_reactions_dm_id_fkey" | "sealed_line_reactions_line_id_fkey" => Some(chat::NO_SUCH_LINE),
+        _ => None,
+    }
 }
 
 pub(crate) fn unique_violation(err: &sqlx::Error) -> bool {
@@ -245,6 +276,14 @@ pub(crate) fn valid_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+pub(crate) fn askable(name: &str) -> &str {
+    if name.contains('\0') {
+        ""
+    } else {
+        name
+    }
 }
 
 const KEPT_NAMES: [&str; 2] = ["anon", "anonymous"];
@@ -282,24 +321,43 @@ struct BioBody {
 }
 
 pub(crate) const OPTIONAL_PROBE: Duration = Duration::from_millis(1500);
+pub(crate) const HEALTH_PART: Duration = Duration::from_millis(1000);
+const RELEASE_PART: Duration = Duration::from_millis(500);
+
+async fn ask_postgres<T>(db: PgPool, ask: for<'a> fn(&'a mut PgConnection) -> BoxFuture<'a, Result<T, sqlx::Error>>) -> Result<T, sqlx::Error> {
+    let until = tokio::time::Instant::now() + db_pool::LONGEST_STATEMENT;
+    let mut conn = tokio::time::timeout_at(until, db.acquire()).await.map_err(|_| sqlx::Error::PoolTimedOut)??;
+    match tokio::time::timeout_at(until, ask(&mut conn)).await {
+        Ok(read) => read,
+        Err(_) => {
+            drop(conn.detach());
+            Err(sqlx::Error::PoolTimedOut)
+        }
+    }
+}
+
+async fn answers(db: PgPool) -> bool {
+    ask_postgres(db, |conn| Box::pin(sqlx::query("SELECT 1").execute(conn))).await.is_ok()
+}
 
 async fn health(State(s): State<AppState>) -> Response {
-    let (deploy, redis, debug_db, errors_dropped, s3_ok, emotes, pages) = tokio::join!(
-        release::current(&s.db),
+    let (answers, deploy, redis, debug_db, errors_dropped, s3_ok, emotes, pages) = tokio::join!(
+        async { tokio::spawn(answers(s.health_db.clone())).await.unwrap_or(false) },
+        s.release.within(RELEASE_PART, ask_postgres(s.health_db.clone(), |conn| Box::pin(release::current(conn)))),
         async { redis::cmd("PING").query_async::<String>(&mut s.redis.clone()).await.is_ok() },
         async {
             match &s.debug {
-                Some(db) => tokio::time::timeout(OPTIONAL_PROBE, sqlx::query("SELECT 1").execute(db)).await.is_ok_and(|r| r.is_ok()),
+                Some(db) => tokio::time::timeout(HEALTH_PART, sqlx::query("SELECT 1").execute(db)).await.is_ok_and(|r| r.is_ok()),
                 None => false,
             }
         },
-        debug::dropped(&s),
+        async { tokio::time::timeout(HEALTH_PART, debug::dropped(&s)).await.unwrap_or(0) },
         s3::ready(&s.s3),
-        async { tokio::time::timeout(OPTIONAL_PROBE, emotes::total(&s.db)).await.ok().flatten() },
+        async { tokio::time::timeout(HEALTH_PART, emotes::total(&s.db)).await.ok().flatten() },
         release::pages_published(),
     );
-    let postgres = deploy.is_ok();
-    let deploy = deploy.ok().flatten();
+    let postgres = answers && db_pool::moves(&s.db, Instant::now());
+    let deploy = deploy.filter(|_| answers);
     let draining = socket::draining();
     let ok = postgres && redis && !draining;
     let mut body = json!({
@@ -390,7 +448,7 @@ async fn get_user(State(s): State<AppState>, Name(name): Name, me: Me, headers: 
         "name": p.name, "bio": p.bio, "avatar": p.avatar, "verified": p.verified, "oauth_verified": p.oauth_verified, "presence": presence,
         "socials": p.socials,
         "followers": follows.followers, "following": follows.following, "follows_you": follows.follows_you,
-        "joined_at": p.joined, "badge": badge,
+        "joined_at": p.joined, "badge": badge, "has_page": p.has_page,
     })))
 }
 
@@ -451,11 +509,20 @@ fn routes(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn connect_postgres(url: &str) -> PgPool {
-    let options = db_pool::options()
-        .max_connections(8)
+fn shared_connections(role: Option<&str>) -> u32 {
+    if role == Some("slot") {
+        4
+    } else {
+        8
+    }
+}
+
+async fn connect_postgres(url: &str, limited: bool) -> PgPool {
+    let options = db_pool::watched()
+        .max_connections(shared_connections(env::args().nth(1).as_deref()))
         .acquire_timeout(Duration::from_secs(5));
     let connect: PgConnectOptions = url.parse().expect("bad DATABASE_URL");
+    let connect = if limited { db_pool::with_limit(connect) } else { connect };
     let connect = connect.log_statements(log::LevelFilter::Info);
     loop {
         match options.clone().connect_with(connect.clone()).await {
@@ -594,7 +661,8 @@ async fn run_role() {
         .and_then(|p| p.parse::<u16>().ok())
         .unwrap_or(4000);
 
-    let db = connect_postgres(&database_url).await;
+    let one_command = matches!(env::args().nth(1).as_deref(), Some("migrate-additive" | "passwd" | "release"));
+    let db = connect_postgres(&database_url, !one_command).await;
 
     if env::args().nth(1).as_deref() == Some("migrate-additive") {
         match schema::ensure_additive(&db).await {
@@ -729,6 +797,8 @@ async fn run_role() {
     s3::ensure(&s3).await;
 
     let state = AppState {
+        health_db: db_pool::apart(&db),
+        release: release::Latest::default(),
         db,
         debug,
         redis,
@@ -777,6 +847,8 @@ async fn run_role() {
 pub(crate) async fn test_state(db: PgPool, shield: shield::Config) -> AppState {
     let url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
     AppState {
+        health_db: db_pool::apart(&db),
+        release: release::Latest::default(),
         db,
         debug: None,
         redis: connect_redis(&url).await,
@@ -815,6 +887,184 @@ mod tests {
         assert_eq!(bad.1, ApiError::bad_name().1);
     }
 
+    #[tokio::test]
+    async fn every_pool_full_still_leaves_postgres_room() {
+        let read = |path: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path)).unwrap();
+        let written = |path: &str, before: &str| -> u32 {
+            let text = read(path);
+            let (_, after) = text.split_once(before).unwrap_or_else(|| panic!("{path} has no {before}"));
+            after.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap()
+        };
+        let (live_apis, previews) = (3, slots::PREVIEW.len() as u32);
+        let shared = PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
+        let health = db_pool::apart(&shared).options().get_max_connections();
+        let reports = written("api/src/debug.rs", ".max_connections(");
+        let one_api = shared_connections(None) + health + reports;
+        let one_preview = shared_connections(Some("slot")) + health;
+        let fleet = written("api/src/fleet.rs", "db_pool::options().max_connections(");
+        let admin = written("admin/api/src/main.rs", "serving_pool(url, ") + written("admin/api/src/main.rs", "serving_pool(&rw_url, ");
+        let blog = written("blog/api/src/main.rs", "fn serving_pool(url: &str) -> sqlx::PgPool {\n    db_pool::options().max_connections(");
+        let all = live_apis * one_api + shared_connections(Some("chat")) + shared_connections(Some("events")) + previews * one_preview + fleet + admin + blog;
+        assert!(all <= 97, "{all} connections: {live_apis} apis of {one_api}, {previews} previews of {one_preview}, fleet {fleet}, admin {admin}, blog {blog}");
+        assert!(read("scripts/slot-up.sh").contains("|DEBUG_DATABASE_URL|"), "a preview has no error reports pool");
+    }
+
+    #[test]
+    fn only_a_preview_gets_the_small_pool() {
+        for live in [None, Some("chat"), Some("events"), Some("migrate-additive"), Some("release"), Some("passwd"), Some("slots-runner")] {
+            assert_eq!(shared_connections(live), 8, "{live:?}");
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let starts_a_preview = |path: &str| std::fs::read_to_string(root.join(path)).unwrap().contains(r#"command: ["slot"]"#);
+        assert!(starts_a_preview("fleet/slots.yml"));
+        for live in ["docker-compose.yml", "fleet/node.yml", "fleet/node-core.yml", "fleet/hub.yml", "fleet/edge.yml"] {
+            assert!(!starts_a_preview(live), "{live}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn every_statement_ends_within_its_limit() {
+        let url = env::var("TEST_DATABASE_URL").unwrap();
+        let pool = connect_postgres(&url, true).await;
+        let held = connect_postgres(&url, false).await;
+        let table = format!("limit_{}", std::process::id());
+        sqlx::query(&format!("CREATE TABLE {table} (n int)")).execute(&held).await.unwrap();
+        let mut holder = held.begin().await.unwrap();
+        sqlx::query(&format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")).execute(&mut *holder).await.unwrap();
+        let reads: Vec<_> = (1..pool.options().get_max_connections())
+            .map(|_| {
+                let (pool, sql) = (pool.clone(), format!("SELECT count(*) FROM {table}"));
+                tokio::spawn(async move { sqlx::query_scalar::<_, i64>(&sql).fetch_one(&pool).await })
+            })
+            .collect();
+        let (after_save, sql) = (pool.clone(), format!("SELECT count(*) FROM {table}"));
+        let follow_up = tokio::spawn(async move { db_pool::follow_up(|| sqlx::query_scalar::<_, i64>(&sql).fetch_one(&after_save)).await });
+        let waiting = "SELECT count(*) FROM pg_locks WHERE relation = $1::regclass AND NOT granted";
+        let soon = Instant::now() + Duration::from_secs(2);
+        while sqlx::query_scalar::<_, i64>(waiting).bind(&table).fetch_one(&held).await.unwrap() <= reads.len() as i64 && Instant::now() < soon {
+            sleep(Duration::from_millis(10)).await;
+        }
+        let asked = Instant::now();
+        let other: Result<i32, sqlx::Error> = sqlx::query_scalar("SELECT 1").fetch_one(&pool).await;
+        let took = asked.elapsed();
+        assert!(other.is_ok() && took < db_pool::LONGEST_STATEMENT + Duration::from_secs(1), "{other:?} after {took:?}");
+        for read in reads {
+            let ended = read.await.unwrap().unwrap_err();
+            assert_eq!(ended.as_database_error().and_then(|e| e.code()).as_deref(), Some("57014"), "{ended}");
+            let told = ApiError::from(ended);
+            assert_eq!((told.status(), told.message()), (StatusCode::INTERNAL_SERVER_ERROR, "database error"));
+        }
+        assert!(!follow_up.is_finished());
+        holder.rollback().await.unwrap();
+        assert_eq!(follow_up.await.unwrap().unwrap(), 0, "what follows a save waits its turn");
+
+        let mut half = pool.begin().await.unwrap();
+        sqlx::query(&format!("INSERT INTO {table} VALUES (1)")).execute(&mut *half).await.unwrap();
+        sqlx::query("SELECT pg_sleep($1)").bind(db_pool::LONGEST_STATEMENT.as_secs_f64() + 5.0).execute(&mut *half).await.unwrap_err();
+        drop(half);
+        let kept: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}")).fetch_one(&pool).await.unwrap();
+        sqlx::query(&format!("DROP TABLE {table}")).execute(&held).await.unwrap();
+        assert_eq!(kept, 0);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn health_has_a_connection_of_its_own() {
+        let pool = connect_postgres(&env::var("TEST_DATABASE_URL").unwrap(), true).await;
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let mut busy = Vec::new();
+        for _ in 0..pool.options().get_max_connections() {
+            busy.push(pool.acquire().await.unwrap());
+        }
+        let answer = tokio::time::timeout(Duration::from_secs(3), health(State(s.clone()))).await.expect("health answers");
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(body["postgres"], json!(true));
+        let later = Instant::now() + Duration::from_secs(60);
+        assert!(!db_pool::moves(&pool, later), "none was taken for a minute");
+        busy.pop();
+        sleep(Duration::from_millis(500)).await;
+        assert!(db_pool::moves(&pool, later), "one is free");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_emote_count_in_health_ends_within_its_own_limit() {
+        let shared = crate::auth::tests::test_db().await;
+        let own = format!("health_{}", &crate::github_gate::random_hex()[..16]);
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        let at = env::var("TEST_DATABASE_URL").unwrap().parse::<PgConnectOptions>().unwrap().database(&own);
+        let pool = db_pool::options().max_connections(2).connect_with(at.clone()).await.unwrap();
+        schema::ensure(&pool).await.unwrap();
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let other = db_pool::options().max_connections(1).connect_with(at).await.unwrap();
+        let mut held = other.begin().await.unwrap();
+        sqlx::query("LOCK TABLE group_emotes").execute(&mut *held).await.unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            let asked = Instant::now();
+            let answer = health(State(s.clone())).await;
+            let took = asked.elapsed();
+            let body: Value = serde_json::from_slice(&axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap()).unwrap();
+            seen.push((body["postgres"].clone(), body["emotes"].clone(), took < Duration::from_millis(1300), took));
+        }
+        let running: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND query LIKE '%FROM group_emotes'").fetch_one(&mut *held).await.unwrap();
+        held.rollback().await.unwrap();
+        let after = emotes::total(&pool).await;
+        pool.close().await;
+        other.close().await;
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
+        assert!(seen.iter().all(|(postgres, emotes, soon, _)| *postgres == json!(true) && emotes.is_null() && *soon), "{seen:?}");
+        assert_eq!((running, after), (0, Some(0)));
+    }
+
+    async fn asked_health(s: &AppState) -> (StatusCode, Value, Duration) {
+        let asked = Instant::now();
+        let answer = health(State(s.clone())).await;
+        let (status, took) = (answer.status(), asked.elapsed());
+        (status, serde_json::from_slice(&axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap()).unwrap(), took)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn health_reads_the_version_apart_from_the_database_check() {
+        let shared = crate::auth::tests::test_db().await;
+        let own = format!("health_{}", &crate::github_gate::random_hex()[..16]);
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        let at = env::var("TEST_DATABASE_URL").unwrap().parse::<PgConnectOptions>().unwrap().database(&own);
+        let other = db_pool::options().max_connections(2).connect_with(at.clone()).await.unwrap();
+        schema::ensure(&other).await.unwrap();
+        let pool = db_pool::options().max_connections(2).connect_with(db_pool::with_limit(at)).await.unwrap();
+        let no_shield = || crate::shield::Config::from_vars(|_| None);
+        let (s, fresh) = (crate::test_state(pool.clone(), no_shield()).await, crate::test_state(pool.clone(), no_shield()).await);
+        assert_eq!(asked_health(&s).await.1["version"], Value::Null);
+        release::insert(&other, "v901", "abc1234", "s", "b", "x").await.unwrap();
+        assert_eq!(asked_health(&s).await.1["version"], json!("v901"));
+        let mut held = other.begin().await.unwrap();
+        sqlx::query("LOCK TABLE deploys IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await.unwrap();
+        let mut seen = Vec::new();
+        for s in [&s, &s, &s, &s, &s, &fresh] {
+            let (status, body, took) = asked_health(s).await;
+            seen.push((status.as_u16(), body["postgres"].clone(), body["version"].clone(), took < Duration::from_millis(1300), took));
+        }
+        futures_util::future::join_all((0..20).map(|_| asked_health(&s))).await;
+        let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_locks WHERE relation = 'deploys'::regclass AND NOT granted").fetch_one(&other).await.unwrap();
+        held.rollback().await.unwrap();
+        release::insert(&other, "v902", "abc1235", "s", "b", "x").await.unwrap();
+        sleep(Duration::from_millis(300)).await;
+        let after = asked_health(&s).await.1["version"].clone();
+        pool.close().await;
+        other.close().await;
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
+        let (gone, body, took) = asked_health(&s).await;
+        let fine = |version: Value| move |(status, postgres, said, soon, _): &(u16, Value, Value, bool, Duration)| *status == 200 && *postgres == json!(true) && *said == version && *soon;
+        assert!(seen[..5].iter().all(fine(json!("v901"))) && seen[5..].iter().all(fine(Value::Null)), "{seen:?}");
+        assert!(waiting <= 2, "{waiting} reads wait, one for each api at most");
+        assert_eq!(after, json!("v902"));
+        assert_eq!((gone, &body["postgres"], &body["version"]), (StatusCode::SERVICE_UNAVAILABLE, &json!(false), &Value::Null));
+        assert!(took < db_pool::LONGEST_STATEMENT + Duration::from_millis(500), "{took:?}");
+    }
+
     async fn broken<T: serde::de::DeserializeOwned>() -> JsonRejection {
         use axum::extract::FromRequest;
         let req = axum::http::Request::builder().header("content-type", "application/json").body(axum::body::Body::from("{")).unwrap();
@@ -850,7 +1100,7 @@ mod tests {
         let (name, other) = (format!("nul-me-{run}"), format!("nul-other-{run}"));
         let me = crate::auth::tests::row(&db, &name, Some("h")).await;
         let peer = crate::auth::tests::row(&db, &other, Some("h")).await;
-        let token = format!("{run:064x}");
+        let token = format!("{:064x}", rand::random::<u128>());
         sqlx::query("INSERT INTO logins (token_hash, user_id, name, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), $2, $3, now() + interval '1 day')").bind(&token).bind(me).bind(&name).execute(&db).await.unwrap();
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -863,22 +1113,9 @@ mod tests {
         let (pair, card) = (b64(format!("{far}:{id}")), b64(format!("0:0:{far}:{id}")));
         let nul = "a\0b";
         let asks = [
-            ("GET", "/api/boards/a%00b/threads".to_owned(), Value::Null),
-            ("GET", "/api/boards/a%00b/archive".to_owned(), Value::Null),
-            ("GET", "/api/boards/random/threads/%00".to_owned(), Value::Null),
-            ("GET", "/api/boards/random/threads/%00/mine".to_owned(), Value::Null),
-            ("POST", "/api/boards/random/threads/%00/views".to_owned(), Value::Null),
             ("GET", format!("/api/boards/random/threads?cursor={card}"), Value::Null),
             ("GET", format!("/api/boards/random/archive?cursor={pair}"), Value::Null),
-            ("GET", "/api/feed?board=a%00b".to_owned(), Value::Null),
-            ("PUT", "/api/me/watches/random/%00".to_owned(), json!({})),
-            ("PUT", "/api/me/board-filters/boards/%00".to_owned(), Value::Null),
-            ("DELETE", "/api/me/board-filters/boards/%00".to_owned(), Value::Null),
-            ("DELETE", "/api/me/board-filters/words/%00".to_owned(), Value::Null),
-            ("PUT", "/api/me/board-filters/threads/random/%00".to_owned(), Value::Null),
             ("PUT", "/api/me/board-filters".to_owned(), json!({ "hiddenBoards": [nul], "words": [], "hiddenThreads": [] })),
-            ("GET", "/api/profile/a%00b".to_owned(), Value::Null),
-            ("GET", "/api/profile/a%00b/diary".to_owned(), Value::Null),
             ("GET", format!("/api/profile/{name}/diary?cursor={pair}"), Value::Null),
             ("GET", format!("/api/dm/{other}/search?q=a%00b"), Value::Null),
             ("POST", "/api/admin/boards".to_owned(), json!({ "slug": format!("nul{run}"), "title": nul })),
@@ -907,6 +1144,244 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn a_name_with_a_zero_byte_answers_like_a_name_nobody_has() {
+        for key in ["BOARD_ANON_KEY", "BOARD_POSTER_KEY"] {
+            if env::var(key).is_err() {
+                env::set_var(key, "board-test-key-0123456789");
+            }
+        }
+        let shield = crate::shield::Config::from_vars(|key| (key == "SHIELD_GROUPS").then(|| "on".to_owned()));
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, shield).await;
+        s.ops_token = Some("admin-test-token".into());
+        let db = s.db.clone();
+        let run = std::process::id();
+        let name = format!("zero-me-{run}");
+        let me = crate::auth::tests::row(&db, &name, Some("h")).await;
+        let token = format!("{:064x}", rand::random::<u128>());
+        sqlx::query("INSERT INTO logins (token_hash, user_id, name, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), $2, $3, now() + interval '1 day')").bind(&token).bind(me).bind(&name).execute(&db).await.unwrap();
+        let (open, sealed) = (format!("zero-open-{run}"), format!("zero-sealed-{run}"));
+        for (group, shield_id) in [(&open, None), (&sealed, Some(uuid::Uuid::from_u128(rand::random())))] {
+            sqlx::query("INSERT INTO groups (name, badge, color, created_by_id, public, shield_id, shield_epoch) VALUES ($1, 'ZER', '#5865f2', $2, $3::uuid IS NULL, $3, CASE WHEN $3::uuid IS NULL THEN NULL ELSE 1 END)").bind(group).bind(me).bind(shield_id).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, true)").bind(&name).bind(group).bind(me).execute(&db).await.unwrap();
+        }
+        let role: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'crew', '#5865f2') RETURNING id").bind(&open).fetch_one(&db).await.unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router(s)).await.unwrap() });
+
+        let none = uuid::Uuid::nil();
+        let (words, on) = (json!({ "text": "hi" }), json!({ "on": true }));
+        let mut asks: Vec<(&str, String, Value, u16)> = Vec::new();
+        for place in ["@/threads/x", "random/threads/@"] {
+            asks.extend([
+                ("GET", format!("/api/boards/{place}"), Value::Null, 404),
+                ("GET", format!("/api/boards/{place}/mine"), Value::Null, 404),
+                ("POST", format!("/api/boards/{place}/views"), Value::Null, 404),
+                ("POST", format!("/api/boards/{place}/posts"), words.clone(), 404),
+                ("POST", format!("/api/boards/{place}/posts/1/ask"), Value::Null, 404),
+                ("GET", format!("/api/boards/{place}/posts/1"), Value::Null, 404),
+                ("DELETE", format!("/api/boards/{place}/posts/1"), Value::Null, 404),
+                ("DELETE", format!("/api/boards/{place}/continuations/{none}"), Value::Null, 404),
+                ("DELETE", format!("/api/admin/boards/{place}"), Value::Null, 404),
+                ("GET", format!("/api/admin/boards/{place}/posts"), Value::Null, 404),
+                ("POST", format!("/api/admin/boards/{place}/restore"), Value::Null, 404),
+                ("POST", format!("/api/admin/boards/{place}/sticky"), on.clone(), 404),
+                ("POST", format!("/api/admin/boards/{place}/lock"), on.clone(), 404),
+                ("POST", format!("/api/admin/boards/{place}/sink"), on.clone(), 404),
+            ]);
+        }
+        for place in ["@/x", "random/@"] {
+            asks.extend([
+                ("PUT", format!("/api/me/watches/{place}"), json!({}), 404),
+                ("DELETE", format!("/api/me/watches/{place}"), Value::Null, 404),
+                ("POST", format!("/api/me/watches/{place}/seen"), json!({}), 404),
+                ("PUT", format!("/api/me/board-filters/threads/{place}"), Value::Null, 404),
+                ("DELETE", format!("/api/me/board-filters/threads/{place}"), Value::Null, 404),
+            ]);
+        }
+        asks.extend([
+            ("GET", "/api/boards/@/threads".to_owned(), Value::Null, 404),
+            ("POST", "/api/boards/@/threads".to_owned(), json!({ "subject": "hi", "text": "hi", "imageIds": [none] }), 404),
+            ("GET", "/api/boards/@/archive".to_owned(), Value::Null, 404),
+            ("GET", "/api/feed?board=@".to_owned(), Value::Null, 200),
+            ("PUT", "/api/me/board-filters/boards/@".to_owned(), Value::Null, 404),
+            ("DELETE", "/api/me/board-filters/boards/@".to_owned(), Value::Null, 204),
+            ("DELETE", "/api/me/board-filters/words/@".to_owned(), Value::Null, 204),
+            ("PATCH", "/api/admin/boards/@".to_owned(), json!({}), 404),
+            ("GET", "/api/admin/boards/@/threads".to_owned(), Value::Null, 404),
+            ("POST", "/api/admin/boards/@/archive".to_owned(), Value::Null, 404),
+            ("POST", "/api/admin/boards/@/restore".to_owned(), Value::Null, 404),
+            ("GET", "/api/profile/@".to_owned(), Value::Null, 404),
+            ("GET", "/api/profile/@/diary".to_owned(), Value::Null, 404),
+            ("DELETE", format!("/api/groups/{open}/automod/words/@"), Value::Null, 204),
+            ("DELETE", format!("/api/groups/{open}/roles/{role}/members/@"), Value::Null, 404),
+            ("DELETE", format!("/api/groups/{open}/owners/@"), Value::Null, 404),
+            ("DELETE", format!("/api/groups/{open}/timeout/@"), Value::Null, 404),
+            ("DELETE", format!("/api/groups/{open}/bans/@"), Value::Null, 404),
+            ("DELETE", format!("/api/groups/{sealed}/invites/@"), Value::Null, 404),
+        ]);
+        for group in [&open, &sealed] {
+            asks.push(("POST", format!("/api/groups/{group}/join-requests/@/approve"), json!({ "wraps": [] }), 404));
+            asks.push(("POST", format!("/api/groups/{group}/join-requests/@/deny"), Value::Null, 204));
+        }
+        let http = reqwest::Client::new();
+        let ask = async |method: &str, path: String, body: &Value| {
+            let mut ask = http.request(method.parse().unwrap(), format!("{base}{path}")).header("cookie", format!("login={token}")).bearer_auth("admin-test-token");
+            if !body.is_null() {
+                ask = ask.json(body);
+            }
+            let res = ask.send().await.unwrap();
+            (res.status().as_u16(), res.text().await.unwrap())
+        };
+        let connections = async || {
+            let (mut a, mut b) = tokio::try_join!(db.acquire(), db.acquire()).unwrap();
+            let mut pids: Vec<i32> = Vec::new();
+            for conn in [&mut a, &mut b] {
+                pids.push(sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut **conn).await.unwrap());
+            }
+            pids.sort_unstable();
+            pids
+        };
+        let mut wrong = Vec::new();
+        let mut nobody = Vec::new();
+        for (method, path, body, want) in &asks {
+            let said = ask(method, path.replace('@', "nobodyhasthis"), body).await;
+            if said.0 != *want {
+                wrong.push(format!("{method} {path} with a name nobody has: {said:?}, not {want}"));
+            }
+            nobody.push(said);
+        }
+        let before = connections().await;
+        for ((method, path, body, _), nobody) in asks.iter().zip(&nobody) {
+            for zero in ["%00", "a%00b", "random%00"] {
+                let got = ask(method, path.replace('@', zero), body).await;
+                if got != *nobody {
+                    wrong.push(format!("{method} {}: {got:?}, not {nobody:?}", path.replace('@', zero)));
+                }
+            }
+        }
+        let after = connections().await;
+        server.abort();
+        sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(vec![open, sealed]).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(me).execute(&db).await.unwrap();
+        assert!(wrong.is_empty(), "{} wrong answers:\n{}", wrong.len(), wrong.join("\n"));
+        assert_eq!(before, after, "a database connection was lost");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_write_to_something_deleted_in_the_same_moment_says_it_is_gone() {
+        crate::auth::tests::test_db().await;
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let s = crate::test_state(wide, crate::shield::Config::from_vars(|_| None)).await;
+        let db = s.db.clone();
+        let run = std::process::id();
+        let (name, other) = (format!("gone-me-{run}"), format!("gone-other-{run}"));
+        let me = crate::auth::tests::row(&db, &name, Some("h")).await;
+        let peer = crate::auth::tests::row(&db, &other, Some("h")).await;
+        let token = format!("a{run:063x}");
+        sqlx::query("INSERT INTO logins (token_hash, user_id, name, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), $2, $3, now() + interval '1 day')").bind(&token).bind(me).bind(&name).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2), ($2, $1)").bind(me).bind(peer).execute(&db).await.unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router(s)).await.unwrap() });
+        let http = reqwest::Client::new();
+
+        let (group_goes, channel_goes, i_leave) =
+            ("DELETE FROM groups WHERE name = $1", "DELETE FROM channels WHERE server = $1 AND name = 'memes'", "DELETE FROM memberships WHERE group_name = $1 AND NOT owner");
+        let line_goes = "DELETE FROM dms WHERE text = $1";
+        let settings = json!({ "enabled": true, "mode": "censor", "warns_before_timeout": 3, "window_minutes": 60, "timeout_seconds": 600, "warns_before_ban": 0 });
+        let asks = [
+            ("PUT", "/channels/memes/mute", Value::Null, channel_goes, (404, "no such channel")),
+            ("PUT", "/channels/memes/mute", Value::Null, group_goes, (404, "no such channel")),
+            ("POST", "/channels", json!({ "name": "fresh" }), group_goes, (404, "no such group")),
+            ("POST", "/roles", json!({ "name": "crew", "color": "#5865f2" }), group_goes, (404, "no such group")),
+            ("POST", "/favorite", Value::Null, group_goes, (404, "no such group")),
+            ("POST", "/favorite", Value::Null, i_leave, (403, "join it first")),
+            ("PUT", "/automod", settings, group_goes, (404, "no such group")),
+            ("POST", "/automod/words", json!({ "word": "badword" }), group_goes, (404, "no such group")),
+            ("POST", "/timeout", json!({ "name": other, "seconds": 60 }), group_goes, (404, "no such group")),
+            ("POST", "/ban", json!({ "name": other }), group_goes, (404, "no such group")),
+            ("PUT", "react", Value::Null, line_goes, (404, "no such line")),
+        ];
+        let mut wrong = Vec::new();
+        for (i, (method, path, mut body, goes, want)) in asks.into_iter().enumerate() {
+            let group = format!("gone{i}x{run}");
+            sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'GON', '#5865f2', $2)").bind(&group).bind(me).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $5, $2, $6), ($3, $5, $4, false)")
+                .bind(&name)
+                .bind(me)
+                .bind(&other)
+                .bind(peer)
+                .bind(&group)
+                .bind(goes != i_leave)
+                .execute(&db)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO channels (server, name, home) VALUES ($1, 'general', true), ($1, 'memes', false)").bind(&group).execute(&db).await.unwrap();
+            let line: i64 = sqlx::query_scalar("INSERT INTO dms (from_id, to_id, text) VALUES ($1, $2, $3) RETURNING id").bind(peer).bind(me).bind(&group).fetch_one(&db).await.unwrap();
+            let mut url = format!("{base}/api/groups/{group}{path}");
+            if path == "react" {
+                url = format!("{base}/api/dm/{other}/react");
+                body = json!({ "id": line, "emoji": "👍", "on": true });
+            }
+            let mut ask = http.request(method.parse().unwrap(), url).header("cookie", format!("login={token}"));
+            if !body.is_null() {
+                ask = ask.json(&body);
+            }
+            let mut going = db.begin().await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *going).await.unwrap();
+            sqlx::query(goes).bind(&group).execute(&mut *going).await.unwrap();
+            let asked = tokio::spawn(ask.send());
+            let _ = tokio::time::timeout(Duration::from_secs(10), crate::auth::tests::until_waiting_on(&db, pid)).await;
+            let waited = !asked.is_finished();
+            going.commit().await.unwrap();
+            let res = asked.await.unwrap().unwrap();
+            let status = res.status().as_u16();
+            let said: Value = res.json().await.unwrap_or_default();
+            if !waited || (status, said["error"].as_str()) != (want.0, Some(want.1)) {
+                wrong.push(format!("{method} {path} against {goes}: waited {waited}, {status} {said}"));
+            }
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        }
+        server.abort();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me, peer]).execute(&db).await.unwrap();
+        assert!(wrong.is_empty(), "not said to be gone:\n{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn only_a_row_someone_may_delete_answers_gone_and_the_rest_stays_a_fault() {
+        let db = crate::auth::tests::test_db().await;
+        let user = crate::auth::tests::row(&db, &format!("gone-raw-{}", std::process::id()), Some("h")).await;
+        let (gone, fault) = (StatusCode::NOT_FOUND, StatusCode::INTERNAL_SERVER_ERROR);
+        let asks = [
+            ("INSERT INTO group_emotes (group_name, name, key, created_by) VALUES ('no-group', 'a', '', $1)", gone, "no such group"),
+            ("INSERT INTO group_invites (code, group_name, created_by) VALUES ('AAAAAAAAAAAAAAAAAAAAAA', 'no-group', $1)", gone, "no such group"),
+            ("INSERT INTO shield_blobs (id, kind, bytes, created_by, token_id, place_kind, place_group) VALUES (gen_random_uuid(), 'image', 17, $1, 't', 'group', 'no-group')", gone, "no such group"),
+            ("INSERT INTO sealed_lines (server, channel, from_id, epoch, v, env, mid) VALUES ('no-group', 'no', $1, 1, 1, '{}', decode(repeat('00', 16), 'hex'))", gone, "no such channel"),
+            ("INSERT INTO sealed_line_reactions (line_id, emoji, user_id) VALUES (-1, 'a', $1)", gone, "no such line"),
+            ("INSERT INTO voice_sessions (server, channel, user_id) VALUES ('no-group', 'no', $1)", fault, "database error"),
+            ("INSERT INTO role_members (role_id, user_id) VALUES (gen_random_uuid(), $1)", fault, "database error"),
+            ("INSERT INTO follows (follower_id, followed_id) VALUES ($1, gen_random_uuid())", fault, "database error"),
+        ];
+        let mut wrong = Vec::new();
+        for (sql, status, words) in asks {
+            let refused = sqlx::query(sql).bind(user).execute(&db).await.unwrap_err();
+            let foreign = refused.as_database_error().is_some_and(|e| e.is_foreign_key_violation());
+            let said = ApiError::from(refused);
+            if !foreign || (said.status(), said.message()) != (status, words) {
+                wrong.push(format!("{sql}: foreign key {foreign}, {} {}", said.status(), said.message()));
+            }
+        }
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&db).await.unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn only_a_name_with_an_account_has_a_profile() {
         let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
         let run = std::process::id();
@@ -922,7 +1397,7 @@ mod tests {
         let Json(card) = ask(&real).await.expect("an account");
         let mut keys: Vec<&str> = card.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["avatar", "badge", "bio", "followers", "following", "follows_you", "joined_at", "name", "oauth_verified", "presence", "socials", "verified"]);
+        assert_eq!(keys, ["avatar", "badge", "bio", "followers", "following", "follows_you", "has_page", "joined_at", "name", "oauth_verified", "presence", "socials", "verified"]);
         assert_eq!(card["name"], real.as_str());
         assert_eq!(card["verified"], true);
         assert!(card["joined_at"].is_string());

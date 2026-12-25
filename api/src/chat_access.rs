@@ -49,7 +49,7 @@ pub(crate) struct Pass {
 }
 
 pub(crate) fn may_end_access(what: &str) -> bool {
-    matches!(what, "left" | "banned" | "deleted" | "role" | "unrole" | "unheld" | "owner" | "shield" | "unchannel" | "channel_renamed")
+    matches!(what, "access" | "left" | "banned" | "deleted" | "role" | "unrole" | "unheld" | "owner" | "shield" | "unchannel" | "channel_renamed")
 }
 
 impl Access {
@@ -198,7 +198,7 @@ mod tests {
 
     #[test]
     fn facts_that_can_end_access_ask_for_a_check() {
-        for what in ["left", "banned", "deleted", "role", "unrole", "unheld", "owner", "shield", "unchannel", "channel_renamed"] {
+        for what in ["access", "left", "banned", "deleted", "role", "unrole", "unheld", "owner", "shield", "unchannel", "channel_renamed"] {
             assert!(may_end_access(what), "{what}");
         }
         for what in ["joined", "held", "voice", "pin", "about", "timeout"] {
@@ -237,6 +237,17 @@ mod tests {
         pass.keep_only(&HashSet::new());
         access.changed("cats");
         assert_eq!(access.next_changed(), None);
+    }
+
+    #[tokio::test]
+    async fn a_change_wakes_the_keeper_at_once_only_for_a_group_read_here() {
+        let access = Access::default();
+        let mut pass = access.pass((None, false));
+        pass.follow("cats");
+        access.changed("dogs");
+        assert!(tokio::time::timeout(Duration::ZERO, access.0.nudge.notified()).await.is_err());
+        access.changed("cats");
+        assert!(tokio::time::timeout(Duration::ZERO, access.0.nudge.notified()).await.is_ok());
     }
 
     #[test]

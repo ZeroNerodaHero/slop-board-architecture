@@ -60,6 +60,11 @@ const prefetcherLoaders: Record<PrefetchRoute['kind'], () => Promise<unknown>> =
   group: () => import('@/infra/atoms/room-atoms')
 };
 
+export function loadFirstPage(): Promise<unknown> | null {
+  const route = prefetchRouteOf(location.pathname);
+  return route ? pageLoaders[route.kind]() : null;
+}
+
 export function warmOverlays(): void {
   let done = false;
   const load = () => {
@@ -83,6 +88,7 @@ export function warmOverlays(): void {
 interface Entry {
   answer: Promise<unknown>;
   ask: () => Promise<unknown>;
+  heard: () => boolean;
   topic: string | null;
   onFact: 'drop' | 'hold';
   frames: ServerFrame[];
@@ -100,23 +106,38 @@ function drop(key: string): void {
   if (entry.topic !== null) releasePresence(entry.topic);
 }
 
-export function prefetch<T>(key: string, topic: string | null, onFact: 'drop' | 'hold', ask: () => Promise<T>): void {
+export function prefetch<T>(key: string, topic: string | null, onFact: 'drop' | 'hold', ask: (heard: () => boolean) => Promise<T>): void {
   if (entries.has(key)) return;
   if (topic !== null) holdPresence(topic);
-  const answer = ask();
-  const entry: Entry = { answer, ask, topic, onFact, frames: [], me: store.get(meAtom), timer: setTimeout(() => drop(key), PREFETCH_TTL_MS) };
+  let entry: Entry | null = null;
+  const askNow = () => ask(() => entry?.heard() ?? true);
+  const answer = askNow();
+  entry = {
+    answer,
+    ask: askNow,
+    heard: () => entries.get(key) === entry,
+    topic,
+    onFact,
+    frames: [],
+    me: store.get(meAtom),
+    timer: setTimeout(() => drop(key), PREFETCH_TTL_MS)
+  };
   entries.set(key, entry);
   answer.catch(() => {
     if (entries.get(key) === entry) drop(key);
   });
 }
 
-export function takePrefetched<T>(key: string): { answer: Promise<T>; frames: ServerFrame[] } | null {
+export function takePrefetched<T>(key: string, heard: () => boolean = () => true): { answer: Promise<T>; frames: ServerFrame[] } | null {
   const entry = entries.get(key);
   if (!entry) return null;
   drop(key);
   if (entry.me !== store.get(meAtom)) return null;
-  const answer = entry.answer.catch(() => entry.ask()) as Promise<T>;
+  entry.heard = heard;
+  const answer = entry.answer.catch((err: unknown) => {
+    if (!heard()) throw err;
+    return entry.ask();
+  }) as Promise<T>;
   return { answer, frames: entry.frames };
 }
 

@@ -1,4 +1,4 @@
-const { chromium } = require('playwright');
+const { chromium } = require('./browser');
 const VOICE_URL = process.env.VOICE_URL || 'ws://127.0.0.1:7881/ws';
 const ROOM = 'vvideo/lounge';
 const HEALTH_URL = new URL('/health', VOICE_URL.replace(/^ws/, 'http')).href;
@@ -180,7 +180,7 @@ window.state = () => ({ connection: pc.connectionState, signaling: pc.signalingS
 
 const people = {};
 async function open(user) {
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED, args: ARGS });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
   const page = await (await browser.newContext()).newPage();
   page.on('pageerror', (e) => console.log(`      ${user} page error: ${e.message}`));
   await page.goto(HEALTH_URL);

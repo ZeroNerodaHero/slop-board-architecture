@@ -4,22 +4,23 @@ import { useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { accountAtom, loadMe, loadOAuthProviders, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { closeAllDms, dmOpenAtom, loadDms } from '@/infra/atoms/dm-atoms';
+import { closeAllDms, dmOpenAtom, dmSheetAtom, loadDms } from '@/infra/atoms/dm-atoms';
 import { forgetFollowing, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
 import { forgetMyServers, loadGroups, loadMyServers, myGroupsAtom, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms';
-import { forgetNotifications, loadNotifications } from '@/infra/atoms/notification-atoms';
+import { forgetNotifications, loadNotifications, notificationsOverAtom, notificationsSheetAtom } from '@/infra/atoms/notification-atoms';
 import { myPresenceAtom, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { loadMyProfile, myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
 import { panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
-import { CodePartGate, codePart } from '@/infra/code-part';
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { isValidName } from '@/infra/names';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { FriendsSkeleton, RAIL_FACE } from '@/shared-components/FriendsSkeleton';
+import { lazyPart, PartGate } from '@/shared-components/lazy-part';
 import { loadPhoneFriends, PhoneAccount } from '@/shared-components/PhoneAccount';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
@@ -52,7 +53,7 @@ const BOX = 'shrink-0 gap-1 px-2 py-0.5 font-normal';
 const ICON = 14;
 const YOU =
   "relative inline-flex shrink-0 rounded-avatar border border-transparent transition-colors duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:absolute max-md:after:-inset-[2px] max-md:after:content-['']";
-const Friends = codePart(() => import('@/shared-components/Friends').then((m) => m.Friends));
+const Friends = lazyPart(() => import('@/shared-components/Friends').then((m) => ({ default: m.Friends })));
 
 export const loadFriends = () => (window.matchMedia(MOBILE_QUERY).matches ? loadPhoneFriends() : Friends.load());
 
@@ -131,6 +132,9 @@ export function UserPanel() {
   const panel = useRef<HTMLElement | null>(null);
   const friendsOpen = useAtomValue(friendsOpenAtom);
   const chatting = useAtomValue(dmOpenAtom);
+  const sheetUp = useAtomValue(dmSheetAtom);
+  const newsOver = useAtomValue(notificationsOverAtom) !== null;
+  const newsUp = useAtomValue(notificationsSheetAtom);
   const leaving = useRef<number | null>(null);
   const hovered = useRef(false);
   const parked = useRef(false);
@@ -178,6 +182,11 @@ export function UserPanel() {
       leaving.current = null;
     }
     if (!friendsOpen) store.set(friendsOpenAtom, true);
+  }
+  function enter() {
+    hovered.current = true;
+    parked.current = false;
+    stayOpen();
   }
   function leaveSoon() {
     const active = document.activeElement;
@@ -321,10 +330,11 @@ export function UserPanel() {
         id="user-drawer"
         side="right"
         open={friendsOpen}
-        covered={chatting}
+        covered={(chatting && sheetUp) || (newsOver && newsUp)}
+        stacked={newsOver}
         onOpenChange={(to) => store.set(friendsOpenAtom, to)}
         label="your account"
-        className="w-full border-l-0"
+        strip
       >
         {(shown) => <PhoneAccount shown={shown} me={me} page={myPage} avatar={avatar} onClose={closeFriends} />}
       </SwipeDrawer>
@@ -338,22 +348,24 @@ export function UserPanel() {
       aria-label="you"
       data-side={side}
       data-open={friendsOpen}
-      onMouseEnter={() => {
-        hovered.current = true;
-        parked.current = false;
-        stayOpen();
+      onMouseEnter={enter}
+      onPointerMove={(e) => {
+        if (hovered.current || e.pointerType !== 'mouse' || (e.movementX === 0 && e.movementY === 0)) return;
+        if (e.currentTarget.contains(e.target as Node)) enter();
       }}
       onMouseLeave={() => {
         hovered.current = false;
         leaveSoon();
       }}
-      onFocusCapture={stayOpen}
+      onFocusCapture={(e) => {
+        if (hovered.current || e.target.matches(':focus-visible')) stayOpen();
+      }}
       onBlurCapture={(e) => {
         if (e.target instanceof HTMLElement && e.target.id === 'you' && e.relatedTarget) parked.current = false;
         if (!e.currentTarget.contains(e.relatedTarget as Node | null) && !hovered.current) leaveSoon();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && friendsOpen) {
+        if (e.key === 'Escape' && friendsOpen && !shouldIgnore(e.nativeEvent)) {
           e.stopPropagation();
           parked.current = true;
           closeFriends();
@@ -363,9 +375,9 @@ export function UserPanel() {
     >
       <div className={cn(panelClass(side), WIDEN, friendsOpen ? EXPANDED : COLLAPSED, side === 'left' && 'sidebar-edge-shadow')}>
         <div className="flex min-h-0 flex-1 flex-col">
-          <CodePartGate fallback={<FriendsSkeleton side={side} open={friendsOpen} />}>
+          <PartGate fallback={<FriendsSkeleton side={side} open={friendsOpen} />}>
             <Friends open={friendsOpen} side={side} onPick={closeFriends} />
-          </CodePartGate>
+          </PartGate>
         </div>
         {youRow}
       </div>

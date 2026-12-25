@@ -1,9 +1,9 @@
 import { atom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
 
 import { DEBUG_KEYS, migrateDebugSettings, PERF_KEY, type PerfMode, perfModeOf } from '@/infra/debug-flag';
 import { applyShapeTo, DEFAULT_SHAPE, type Shape, shapeOf } from '@/infra/shape';
 import { store } from '@/infra/store';
+import { storedAtom } from '@/infra/stored-atom';
 import {
   applyPalette,
   clearPalette,
@@ -28,7 +28,7 @@ export type PanelSide = 'left' | 'right';
 
 export const PANEL_SIDES: readonly PanelSide[] = ['left', 'right'];
 
-const storedPanelSideAtom = atomWithStorage<string>('settings.panelSide', 'left', undefined, { getOnInit: true });
+const storedPanelSideAtom = storedAtom<string>('settings.panelSide', 'left');
 export const panelSideAtom = atom((get) => {
   const side = get(storedPanelSideAtom);
   return (PANEL_SIDES as readonly string[]).includes(side) ? (side as PanelSide) : 'left';
@@ -38,9 +38,9 @@ export function setPanelSide(side: PanelSide) {
   store.set(storedPanelSideAtom, side);
 }
 
-export type SidebarList = 'friends' | 'following' | 'groups';
+export type SidebarList = 'friends' | 'groups';
 
-export const SIDEBAR_LISTS: readonly SidebarList[] = ['friends', 'following', 'groups'];
+export const SIDEBAR_LISTS: readonly SidebarList[] = ['friends', 'groups'];
 
 export interface SidebarListChoice {
   list: SidebarList;
@@ -49,7 +49,7 @@ export interface SidebarListChoice {
 
 const DEFAULT_SIDEBAR_LISTS: readonly SidebarListChoice[] = SIDEBAR_LISTS.map((list) => ({ list, on: true }));
 
-const storedSidebarListsAtom = atomWithStorage<unknown>('settings.sidebarLists', DEFAULT_SIDEBAR_LISTS, undefined, { getOnInit: true });
+const storedSidebarListsAtom = storedAtom<unknown>('settings.sidebarLists', DEFAULT_SIDEBAR_LISTS);
 export const sidebarListsAtom = atom((get) => validSidebarLists(get(storedSidebarListsAtom)));
 
 function validSidebarLists(raw: unknown): SidebarListChoice[] {
@@ -88,9 +88,9 @@ export function setSidebarListOn(list: SidebarList, on: boolean) {
 
 export type SidebarShares = Record<SidebarList, number>;
 
-const DEFAULT_SIDEBAR_SHARES: SidebarShares = { friends: 1, following: 1, groups: 1 };
+const DEFAULT_SIDEBAR_SHARES: SidebarShares = { friends: 1, groups: 1 };
 
-const storedSidebarSharesAtom = atomWithStorage<unknown>('settings.sidebarShares', DEFAULT_SIDEBAR_SHARES, undefined, { getOnInit: true });
+const storedSidebarSharesAtom = storedAtom<unknown>('settings.sidebarShares', DEFAULT_SIDEBAR_SHARES);
 export const sidebarSharesAtom = atom((get): SidebarShares => {
   const raw = get(storedSidebarSharesAtom);
   const kept = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
@@ -108,9 +108,9 @@ export function setSidebarShares(shares: Partial<SidebarShares>) {
 
 export type SidebarFolds = Record<SidebarList, boolean>;
 
-const DEFAULT_SIDEBAR_FOLDS: SidebarFolds = { friends: false, following: false, groups: false };
+const DEFAULT_SIDEBAR_FOLDS: SidebarFolds = { friends: false, groups: false };
 
-const storedSidebarFoldsAtom = atomWithStorage<unknown>('settings.sidebarFolds', DEFAULT_SIDEBAR_FOLDS, undefined, { getOnInit: true });
+const storedSidebarFoldsAtom = storedAtom<unknown>('settings.sidebarFolds', DEFAULT_SIDEBAR_FOLDS);
 export const sidebarFoldsAtom = atom((get): SidebarFolds => {
   const raw = get(storedSidebarFoldsAtom);
   const kept = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
@@ -123,28 +123,28 @@ export function setSidebarFolded(list: SidebarList, folded: boolean) {
   store.set(storedSidebarFoldsAtom, { ...store.get(sidebarFoldsAtom), [list]: folded });
 }
 
-export const roomMembersOpenAtom = atomWithStorage('settings.roomMembersOpen', true, undefined, { getOnInit: true });
+export const roomMembersOpenAtom = storedAtom('settings.roomMembersOpen', true);
 
 try {
   migrateDebugSettings(localStorage);
 } catch {
 }
 
-const storedMessagesAtom = atomWithStorage<unknown>(DEBUG_KEYS.messages, false, undefined, { getOnInit: true });
+const storedMessagesAtom = storedAtom<unknown>(DEBUG_KEYS.messages, false);
 export const messagesEnabledAtom = atom((get) => get(storedMessagesAtom) === true);
 
 export function setMessagesEnabled(on: boolean) {
   store.set(storedMessagesAtom, on);
 }
 
-const storedTimingsAtom = atomWithStorage<unknown>(DEBUG_KEYS.timings, false, undefined, { getOnInit: true });
+const storedTimingsAtom = storedAtom<unknown>(DEBUG_KEYS.timings, false);
 export const timingsEnabledAtom = atom((get) => get(storedTimingsAtom) === true);
 
 export function setTimingsEnabled(on: boolean) {
   store.set(storedTimingsAtom, on);
 }
 
-const storedPerfAtom = atomWithStorage<unknown>(PERF_KEY, 'off', undefined, { getOnInit: true });
+const storedPerfAtom = storedAtom<unknown>(PERF_KEY, 'off');
 export const perfModeAtom = atom((get) => perfModeOf(get(storedPerfAtom)));
 
 export function setPerfMode(mode: PerfMode) {
@@ -155,7 +155,7 @@ export type ChatStyle = 'log' | 'bubbles' | 'blocks';
 
 export const CHAT_STYLES: readonly ChatStyle[] = ['blocks', 'bubbles', 'log'];
 
-const storedChatStyleAtom = atomWithStorage<string>('settings.chatStyle', 'bubbles', undefined, { getOnInit: true });
+const storedChatStyleAtom = storedAtom<string>('settings.chatStyle', 'bubbles');
 export const chatStyleAtom = atom((get) => {
   const style = get(storedChatStyleAtom);
   return (CHAT_STYLES as readonly string[]).includes(style) ? (style as ChatStyle) : 'bubbles';
@@ -165,28 +165,28 @@ export function setChatStyle(style: ChatStyle) {
   store.set(storedChatStyleAtom, style);
 }
 
-const storedLinkWarningAtom = atomWithStorage<unknown>('settings.linkWarning', true, undefined, { getOnInit: true });
+const storedLinkWarningAtom = storedAtom<unknown>('settings.linkWarning', true);
 export const linkWarningAtom = atom((get) => get(storedLinkWarningAtom) !== false);
 
 export function setLinkWarning(on: boolean) {
   store.set(storedLinkWarningAtom, on);
 }
 
-const storedShowEmbedsAtom = atomWithStorage<unknown>('settings.showEmbeds', true, undefined, { getOnInit: true });
+const storedShowEmbedsAtom = storedAtom<unknown>('settings.showEmbeds', true);
 export const showEmbedsAtom = atom((get) => get(storedShowEmbedsAtom) !== false);
 
 export function setShowEmbeds(on: boolean) {
   store.set(storedShowEmbedsAtom, on);
 }
 
-const storedShieldPreviewsAtom = atomWithStorage<unknown>('settings.shieldPreviews', true, undefined, { getOnInit: true });
+const storedShieldPreviewsAtom = storedAtom<unknown>('settings.shieldPreviews', true);
 export const shieldPreviewsAtom = atom((get) => get(storedShieldPreviewsAtom) !== false);
 
 export function setShieldPreviews(on: boolean) {
   store.set(storedShieldPreviewsAtom, on);
 }
 
-const storedProfilePopupAtom = atomWithStorage<unknown>('settings.profilePopup', true, undefined, { getOnInit: true });
+const storedProfilePopupAtom = storedAtom<unknown>('settings.profilePopup', true);
 export const profilePopupEnabledAtom = atom((get) => get(storedProfilePopupAtom) !== false);
 
 export function setProfilePopupEnabled(on: boolean) {
@@ -199,7 +199,7 @@ export type ThemeChoice = { kind: 'preset'; name: PresetName } | CustomTheme;
 const DEFAULT_THEME: ThemeChoice = { kind: 'preset', name: 'dark' };
 const THEME_VARS_KEY = 'settings.themeVars';
 
-const storedThemeAtom = atomWithStorage<unknown>('settings.theme', DEFAULT_THEME, undefined, { getOnInit: true });
+const storedThemeAtom = storedAtom<unknown>('settings.theme', DEFAULT_THEME);
 
 export const themeAtom = atom<ThemeChoice>((get) => validTheme(get(storedThemeAtom)));
 
@@ -226,7 +226,7 @@ export function paletteOf(choice: ThemeChoice): Palette {
 
 export const paletteAtom = atom((get) => paletteOf(get(themeAtom)));
 
-const storedLastCustomAtom = atomWithStorage<unknown>('settings.lastCustomTheme', null, undefined, { getOnInit: true });
+const storedLastCustomAtom = storedAtom<unknown>('settings.lastCustomTheme', null);
 export const lastCustomAtom = atom((get) => customThemeOf(get(storedLastCustomAtom)));
 
 export function setTheme(choice: ThemeChoice) {
@@ -276,7 +276,7 @@ export function applyStoredTheme() {
 
 export { SHAPES, type Shape } from '@/infra/shape';
 
-const storedShapeAtom = atomWithStorage<unknown>('settings.shape', DEFAULT_SHAPE, undefined, { getOnInit: true });
+const storedShapeAtom = storedAtom<unknown>('settings.shape', DEFAULT_SHAPE);
 export const shapeAtom = atom((get): Shape => shapeOf(get(storedShapeAtom)));
 
 export function setShape(shape: Shape) {
@@ -297,7 +297,7 @@ export type TextSize = 80 | 90 | 100 | 110 | 125;
 
 export const TEXT_SIZES: readonly TextSize[] = [80, 90, 100, 110, 125];
 
-const storedTextSizeAtom = atomWithStorage<unknown>('settings.textSize', 100, undefined, { getOnInit: true });
+const storedTextSizeAtom = storedAtom<unknown>('settings.textSize', 100);
 export const textSizeAtom = atom((get): TextSize => {
   const size = get(storedTextSizeAtom);
   return (TEXT_SIZES as readonly unknown[]).includes(size) ? (size as TextSize) : 100;

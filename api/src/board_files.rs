@@ -1,14 +1,16 @@
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-use axum::extract::{FromRequest, OriginalUri, Path, RawQuery, Request, State};
+use axum::extract::{OriginalUri, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::arriving::{Arriving, Place};
 use crate::auth::{self, Me};
 use crate::automod::{self, Banned};
 use crate::boards::{self, HeldFile, Poster};
@@ -239,6 +241,7 @@ struct Claim<'a> {
     ip: &'a str,
     net: Option<String>,
     name: Option<String>,
+    place: &'a Arc<Place<'static>>,
 }
 
 fn refused() -> ApiError {
@@ -264,8 +267,8 @@ pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me)
     }
     let poster = boards::poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| boards::coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let name = name_of(&headers, req.uri().query());
-    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
-    let body = match body {
+    let (file, place) = Arriving(req).counted(&sender(poster.account, &ip)).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(boards::coded(StatusCode::PAYLOAD_TOO_LARGE, TOO_BIG, "file_too_big")),
         Err(_) => return Err(boards::coded(StatusCode::BAD_REQUEST, "bad body", "bad_body")),
@@ -275,7 +278,7 @@ pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me)
     auth::limit(&s, &format!("rl:board:file:ip:{}", crate::ratelimit::counted_as(&ip)), 600, 6, "slow down").await?;
     let sniffed = sniff(&body).map_err(|why| boards::coded(sniff_status(why), why, "bad_file"))?;
     let net = crate::net_hash::net_hash(&s.db, &ip).await?;
-    let claim = Claim { poster: &poster, ip: &ip, net, name };
+    let claim = Claim { poster: &poster, ip: &ip, net, name, place: &place };
     let file = match sniffed {
         Sniffed::Video => store_video(&s, &claim, body).await?,
         Sniffed::Pdf => store_pdf(&s, &claim, body).await?,
@@ -317,8 +320,8 @@ async fn insert_file(db: impl sqlx::PgExecutor<'_>, claim: &Claim<'_>, file: &He
     Ok(())
 }
 
-async fn put_and_record(s: &AppState, claim: &Claim<'_>, file: &HeldFile, sha: &str, key: &str, body: &[u8]) -> Result<(), ApiError> {
-    s3::put(&s.s3, key, body, &file.mime).await.map_err(|e| not_saved(&file.kind, e))?;
+async fn put_and_record(s: &AppState, claim: &Claim<'_>, file: &HeldFile, sha: &str, key: &str, body: &Bytes) -> Result<(), ApiError> {
+    s3::put_file(&s.s3, key, &claim.place.keeps(body.clone()), &file.mime).await.map_err(|e| not_saved(&file.kind, e))?;
     if let Err(e) = insert_file(&s.db, claim, file, sha, Some(key)).await {
         let _ = s3::delete(&s.s3, key).await;
         return Err(e.into());
@@ -352,11 +355,12 @@ async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Hel
         height: ready.size.and_then(|(_, h)| positive(h)),
         duration_ms: i32::try_from(ready.duration_ms).ok().filter(|ms| *ms > 0),
     };
+    let video = claim.place.keeps(Bytes::from(ready.video));
     let poster_key = chat_images::key_of(poster_id, WEBP);
     let video_key = chat_videos::key_of(video_id, ready.mime);
     let saved = async {
         s3::put(&s.s3, &poster_key, &ready.poster, WEBP).await.map_err(|e| not_saved("poster", e))?;
-        s3::put(&s.s3, &video_key, &ready.video, ready.mime).await.map_err(|e| not_saved("video", e))?;
+        s3::put_file(&s.s3, &video_key, &video, ready.mime).await.map_err(|e| not_saved("video", e))?;
         let mut tx = s.db.begin().await?;
         sqlx::query(
             "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height)
@@ -596,7 +600,7 @@ pub(crate) mod tests {
     async fn db_insert_file_sets_a_claim_that_expires_in_claim_minutes() {
         let db = crate::auth::tests::test_db().await;
         let poster = Poster { hash: vec![7; 32], account: None, set_cookie: None };
-        let claim = Claim { poster: &poster, ip: "203.0.113.9", net: Some("net".into()), name: None };
+        let claim = Claim { poster: &poster, ip: "203.0.113.9", net: Some("net".into()), name: None, place: &crate::arriving::tests::a_place() };
         let file = HeldFile {
             id: Uuid::from_u128(rand::random()),
             kind: "pdf".into(),

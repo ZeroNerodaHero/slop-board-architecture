@@ -17,7 +17,7 @@ test('the update dialog loads once a native update is found, before install', ()
   const banner = source('shared-components/UpdateBanner.tsx');
   assert.doesNotMatch(banner, /import \{ UpdateDialog \}/);
   assert.match(banner, /const loadUpdateDialog = \(\) => import\('@\/shared-components\/UpdateDialog'\)/);
-  assert.match(banner, /lazy\(\(\) => loadUpdateDialog\(\)/);
+  assert.match(banner, /lazyPart\(\(\) => loadUpdateDialog\(\)/);
   assert.match(banner, /if \(native\) loadUpdateDialog\(\)/);
 });
 

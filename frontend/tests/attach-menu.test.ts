@@ -4,20 +4,19 @@ import { test } from 'node:test';
 
 import {
   ATTACH_CLOSED,
+  attachBack,
   attachCount,
-  attachEscape,
-  attachOpen,
   attachPick,
   attachToggle,
   emoteRow,
   filterSections,
   fitPictures,
-  imageState,
   rowMove,
   uploadPercent,
   voiceClock,
   voiceState
 } from '../src/infra/attach-menu.ts';
+import { nearestTo } from '../src/infra/media-row.ts';
 import type { Emote, EmoteBadge, MineSection } from '../src/infra/emote-text.ts';
 
 const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
@@ -30,23 +29,29 @@ const SECTIONS: MineSection[] = [
 ];
 
 test('the + opens the menu, a row swaps to its view, esc goes back then closes', () => {
-  const open = attachOpen(false);
+  const open = attachToggle(ATTACH_CLOSED);
   assert.deepEqual(open, { open: true, view: 'menu' });
-  const image = attachPick('image');
-  assert.deepEqual(image, { open: true, view: 'image' });
-  const back = attachEscape(image);
+  assert.deepEqual(attachToggle(open), ATTACH_CLOSED);
+  const emotes = attachPick('emotes');
+  const back = attachBack(emotes, false);
   assert.deepEqual(back.nav, { open: true, view: 'menu' });
-  assert.equal(back.focus, 'image', 'focus lands on the row it came from');
-  const closed = attachEscape(back.nav);
+  assert.equal(back.focus, 'emotes', 'focus lands on the row it came from');
+  const closed = attachBack(back.nav, false);
   assert.deepEqual(closed.nav, ATTACH_CLOSED);
   assert.equal(closed.focus, 'trigger');
-  assert.deepEqual(attachEscape(ATTACH_CLOSED), { nav: ATTACH_CLOSED, focus: null });
+  assert.deepEqual(attachBack(ATTACH_CLOSED, false), { nav: ATTACH_CLOSED, focus: null });
 });
 
-test('the + toggles, and reopens on the voice view while a recording is alive', () => {
-  assert.deepEqual(attachToggle(ATTACH_CLOSED, false), { open: true, view: 'menu' });
-  assert.deepEqual(attachToggle(ATTACH_CLOSED, true), { open: true, view: 'voice' });
-  assert.deepEqual(attachToggle(attachPick('emotes'), false), ATTACH_CLOSED);
+test('while something is picked, esc in the emotes closes them instead of opening the menu', () => {
+  assert.deepEqual(attachBack(attachPick('emotes'), true), { nav: ATTACH_CLOSED, focus: 'trigger' });
+});
+
+test('a tile dragged over a wrapped panel lands on the nearest place', () => {
+  const places = [0, 1, 2, 3, 4].map((n) => ({ x: 40 + (n % 3) * 88, y: 40 + Math.floor(n / 3) * 88 }));
+  assert.equal(nearestTo(places, 40, 40), 0);
+  assert.equal(nearestTo(places, 50, 120), 3);
+  assert.equal(nearestTo(places, 400, 60), 2);
+  assert.equal(nearestTo(places, 400, 400), 4);
 });
 
 test('the row moves left, right, home and end, and stays inside its ends', () => {
@@ -105,9 +110,6 @@ test('the voice clock reads m:ss against the max and never runs past it', () => 
 });
 
 test('view states follow what is pending', () => {
-  assert.equal(imageState([]), 'empty');
-  assert.equal(imageState(['ready', 'ready']), 'picked');
-  assert.equal(imageState(['ready', 'uploading']), 'uploading');
   assert.equal(voiceState('idle', null), 'idle');
   assert.equal(voiceState('recording', null), 'recording');
   assert.equal(voiceState('stopped', null), 'recorded');
@@ -126,7 +128,7 @@ test('counts, percents and the picture cap', () => {
   assert.deepEqual(fitPictures(10, 1, 10), { take: 0, over: true });
 });
 
-test('the panel is flat: no strip above the composer, no shadow, ring, z-index or comments', () => {
+test('the panel is flat: no top row, no shadow, ring, z-index or comments', () => {
   const menu = read('shared-components/AttachMenu.tsx');
   const views = read('shared-components/AttachViews.tsx');
   for (const src of [menu.replace(/<NoticeDialog[\s\S]*?\/>/g, ''), views]) {
@@ -136,7 +138,10 @@ test('the panel is flat: no strip above the composer, no shadow, ring, z-index o
   assert.match(menu, /data-attach-view=\{view\}/);
   assert.match(menu, /useStackedWindow\(pop, 'attach', shown\)/);
   assert.match(menu, /motion-safe:animate-attach-in/);
-  assert.match(views, /data-attach-state=\{state\}/);
+  const panel = views.slice(views.indexOf('export function AttachPanel('), views.indexOf('function SendIcon('));
+  assert.doesNotMatch(panel, /AttachHeader|ATTACH_TITLES|data-attach-back/, 'the picked things have no top row');
+  assert.match(panel, /role="group"\s+aria-label="attached"/);
+  assert.match(panel, /flex flex-wrap/);
   assert.match(views, /<Remove\s+label="remove image"/);
   assert.match(views, /<Tooltip content="remove">/);
   assert.match(views, /<SearchInput\b/);
@@ -145,13 +150,14 @@ test('the panel is flat: no strip above the composer, no shadow, ring, z-index o
   assert.match(views, /<Bone\b/);
   assert.match(views, /id=\{`\$\{id\}-attach-row`\} data-attach-row=""/);
   assert.match(views, /data-attach-tile=""/);
-  assert.doesNotMatch(views, /grid-cols|flex-wrap|gridMove/);
-  assert.equal((views.match(/<AttachRow\b/g) ?? []).length, 3, 'image, voice and emotes share one row');
+  assert.doesNotMatch(views, /grid-cols|gridMove/);
+  assert.equal((views.match(/<AttachRow\b/g) ?? []).length, 1, 'only the emotes sit in the sideways row');
   assert.doesNotMatch(menu, /'h-\[272px\] w-80 max-md:h-\[300px\]',/);
   assert.doesNotMatch(views, /useAttachEmotes|useMyEmotes\b|emoteSections\(/);
   for (const path of ['shared-components/ChatPanel.tsx', 'shared-components/FriendChat.tsx']) {
     const src = read(path);
     assert.doesNotMatch(src, /PendingThumb|PendingVoiceChip|PendingVideo|VoiceBar|picture-preview/);
     assert.match(src, /error=\{attachError\}/);
+    assert.match(src, /<AttachPanel\b/);
   }
 });

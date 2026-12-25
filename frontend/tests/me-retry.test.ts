@@ -638,8 +638,8 @@ test('a refresh that hangs through a rename still ends, and the next one counts'
 const GUEST_LIST = JSON.stringify([{ name: 'cat', at: '2026-01-01T00:00:00.000Z' }])
 
 for (const [press, name, note] of [
-  ['follow', 'bob', 'not followed: could not reach the server'],
-  ['unfollow', 'cat', 'not unfollowed: could not reach the server']
+  ['follow', 'bob', 'not added: could not reach the server'],
+  ['unfollow', 'cat', 'not removed: could not reach the server']
 ] as const) {
   test(`${press} while the name is unknown touches nothing and says so`, async () => {
     kept.set('follows', GUEST_LIST)

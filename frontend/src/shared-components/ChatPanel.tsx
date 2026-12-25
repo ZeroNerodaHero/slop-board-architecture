@@ -19,9 +19,9 @@ import { createPortal } from 'react-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { accountAtom, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { CHAT_TIER, type ChatLine, type ChatRoom, chars, MAX_CHAT_CHARS, MAX_CHAT_IMAGES, serverChat } from '@/infra/atoms/chat-atoms';
+import { CHAT_TIER, type ChatLine, type ChatRoom, chars, chatShown, MAX_CHAT_CHARS, MAX_CHAT_IMAGES, serverChat } from '@/infra/atoms/chat-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
-import { roleColorsAtom } from '@/infra/atoms/room-atoms';
+import { roleColorsAtom, roomNameAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { openShieldSetup, openUnlockSheet, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
@@ -53,7 +53,8 @@ import { useMediaFlush, useMediaPending, useOpenMedia } from '@/shared-component
 import { MediaBox, SKELETON } from '@/shared-components/MediaBox';
 import { MediaGallery } from '@/shared-components/MediaGallery';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
-import { type AttachHandle, AttachMenu } from '@/shared-components/AttachMenu';
+import { type AttachHandle, type AttachImages, AttachMenu, type AttachVoice } from '@/shared-components/AttachMenu';
+import { AttachPanel } from '@/shared-components/AttachViews';
 import { fitPictures } from '@/infra/attach-menu';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { Face } from '@/shared-components/Face';
@@ -74,9 +75,10 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
-import { backTo, type Place, placeIn } from '@/infra/keep-place';
-import { forgetScroll, keepFocus, userScrolling, watchScrollIntent } from '@/infra/keyboard';
+import { backTo, type LineSpot, lineSpotIn, type Place, placeIn, showLineSpot } from '@/infra/keep-place';
+import { forgetScroll, handOn, keepFocus, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf } from '@/infra/rt/wire';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { cn } from '@/utils/cn';
 
@@ -92,6 +94,7 @@ interface ChatPanelProps {
   lineActions?: (line: ChatLine) => ReactNode;
   lineMenu?: (line: ChatLine) => LineMenuItem[];
   embedMod?: (line: ChatLine) => boolean;
+  emptyWords?: string;
   className?: string;
 }
 
@@ -135,7 +138,8 @@ function useSpeakerPress(line: ChatLine) {
         name: line.from,
         verified: line.verified,
         oauth_verified: line.oauth_verified,
-        avatar: line.avatar
+        avatar: line.avatar,
+        has_page: line.has_page
       });
   };
   return { popup, pressable: popup && line.verified, press };
@@ -452,7 +456,7 @@ const ChatRow = memo(function ChatRow({
                 <ChatAudioPlayer audio={line.audio} />
               </SealedMedia>
             )}
-            <ChatEmbeds text={line.text} />
+            <ChatEmbeds text={line.text} card={line.sealed ? null : line.embed} />
             <SealedMedia
               media={line.sealedMedia}
               ids={line.embed?.image ? [line.embed.image.id] : []}
@@ -540,6 +544,13 @@ const OLDER_PX = 900;
 const AIM_MS = 1300;
 const STALL_MS = 100;
 const CUT_FRAMES = 6;
+const CALM_FRAMES = 6;
+const REST_MS = 200;
+const CHASE_MS = 3000;
+const MOSTLY = 0.9;
+const HANDS = ['wheel', 'touchstart', 'pointerdown'] as const;
+const TYPING = ['keydown', 'input'] as const;
+const ROWS = '[data-testid="virtuoso-item-list"]';
 
 interface RowCtx {
   room: ChatRoom;
@@ -618,13 +629,15 @@ function useRowCtx(
   return { room, shape, flash, me, roleColor, ...extra };
 }
 
-function gapOnceCentered(el: HTMLElement, id: string): number | null {
+function rowAim(el: HTMLElement, id: string): { off: number; gap: number; seen: boolean } | null {
   const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
   if (!row) return null;
   const box = el.getBoundingClientRect();
   const at = row.getBoundingClientRect();
   const most = el.scrollHeight - el.clientHeight;
-  return Math.min(most, most - el.scrollTop + (box.top + box.bottom - at.top - at.bottom) / 2);
+  const off = (at.top + at.bottom - box.top - box.bottom) / 2;
+  const shown = Math.min(at.bottom, box.bottom) - Math.max(at.top, box.top);
+  return { off, gap: Math.min(most, most - el.scrollTop - off), seen: shown >= Math.min(at.bottom - at.top, box.bottom - box.top) * MOSTLY };
 }
 
 const ChatLog = memo(function ChatLog({
@@ -656,16 +669,29 @@ const ChatLog = memo(function ChatLog({
   const vref = useRef<VirtuosoHandle | null>(null);
   const scroller = useRef<HTMLElement | null>(null);
   const resizer = useRef<ResizeObserver | null>(null);
-  const following = useRef(true);
+  const [back] = useState(() => {
+    const spot = room.lineSpot();
+    const index = spot ? lines.findIndex((l) => l.id === spot.id) : -1;
+    return spot && index >= 0 ? { index, spot } : null;
+  });
+  const following = useRef(!back);
+  const shown = useRef(lines);
+  const wide = useRef(0);
+  const settled = useRef<number | null>(null);
   const gliding = useRef(false);
   const glideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unhook = useRef<(() => void) | null>(null);
   const aim = useRef<string | null>(null);
   const aimTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const landing = useRef(0);
+  const listAims = useRef(false);
+  const hand = useRef(false);
+  const landing = useRef(back ? -1 : 0);
+  const unplace = useRef<(() => void) | null>(null);
+  const cameDown = useRef(false);
   const kept = useRef<Place | null>(null);
   const lastTop = useRef(0);
   const snapFrame = useRef(0);
+  const glideFrame = useRef(0);
   const touch = useTouchChat();
 
   const firstId = lines[0]?.id;
@@ -674,9 +700,11 @@ const ChatLog = memo(function ChatLog({
   const [drawn, setDrawn] = useState(lines);
   if (lines !== drawn) setDrawn(lines);
   if (firstId !== pre.firstId) {
-    const oldIdx = pre.firstId !== undefined ? lines.findIndex((l) => l.id === pre.firstId) : -1;
-    const cut = oldIdx < 0 && paused ? drawn.findIndex((l) => l.id === firstId) : 0;
-    setPre({ firstId, restore: oldIdx > 0, cut: cut > 0, index: pre.index - Math.max(0, oldIdx) + Math.max(0, cut) });
+    const firstAt = pre.firstId !== undefined ? lines.findIndex((l) => l.id === pre.firstId) : -1;
+    const have = new Set(firstAt < 0 && paused ? lines.map((l) => l.id) : []);
+    const gone = Math.max(0, drawn.findIndex((l) => have.has(l.id)));
+    const oldIdx = gone > 0 ? lines.findIndex((l) => l.id === drawn[gone]!.id) : firstAt;
+    setPre({ firstId, restore: oldIdx > 0, cut: gone > 0 && oldIdx === 0, index: pre.index - Math.max(0, oldIdx) + gone });
   }
 
   const toBottom = useCallback(() => {
@@ -704,14 +732,93 @@ const ChatLog = memo(function ChatLog({
     snapFrame.current = requestAnimationFrame(() => pass(4));
   }, [toBottom]);
 
+  const endGlide = useCallback(() => {
+    cancelAnimationFrame(glideFrame.current);
+    let calm = 0;
+    let was = 0;
+    const look = () => {
+      const el = scroller.current;
+      if (!el || !following.current || gliding.current || (el.scrollTop < was && userScrolling(el))) return;
+      calm = el.scrollTop === was && !userScrolling(el) ? calm + 1 : 0;
+      was = el.scrollTop;
+      if (calm < CALM_FRAMES) glideFrame.current = requestAnimationFrame(look);
+      else if (el.scrollHeight - was - el.clientHeight > 1) toBottom();
+    };
+    glideFrame.current = requestAnimationFrame(look);
+  }, [toBottom]);
+
   const settle = useCallback(() => {
     const el = scroller.current;
     if (!touch || !el || following.current || gliding.current || landing.current) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX) return;
     following.current = true;
+    room.keepSpot(null);
     room.setFollowing(true);
     toBottom();
   }, [touch, room, toBottom]);
+
+  const loadOlder = useCallback(() => {
+    if (!aim.current && !landing.current) void room.loadOlder();
+  }, [room]);
+
+  const stopLanding = useCallback(() => {
+    cancelAnimationFrame(landing.current);
+    landing.current = 0;
+    unplace.current?.();
+    unplace.current = null;
+  }, []);
+
+  const noteSpot = useCallback(() => {
+    const el = scroller.current;
+    const list = el?.querySelector(ROWS);
+    if (!el || !list || following.current || landing.current || el.clientWidth !== wide.current) return;
+    if (room.lineSpot() && el.scrollTop === settled.current) return;
+    settled.current = null;
+    const spot = lineSpotIn(el, list);
+    if (spot) room.keepSpot(spot);
+  }, [room]);
+
+  const goBackTo = useCallback(
+    (place: LineSpot, drawnAnew: boolean) => {
+      const el = scroller.current;
+      if (!el) return;
+      stopLanding();
+      stopGlide();
+      forgetScroll(el);
+      following.current = false;
+      const until = performance.now() + AIM_MS;
+      let calm = 0;
+      let lost = 0;
+      const put = () => !userScrolling(el) && showLineSpot(el, place);
+      const list = el.querySelector(ROWS);
+      if (drawnAnew && list) {
+        const seen = new ResizeObserver(put);
+        seen.observe(list);
+        unplace.current = () => seen.disconnect();
+      }
+      const look = () => {
+        const was = el.scrollTop;
+        if (put()) calm = Math.abs(el.scrollTop - was) < 1 ? calm + 1 : 0;
+        else if (++lost % CALM_FRAMES === 0) {
+          const index = shown.current.findIndex((l) => l.id === place.id);
+          if (index >= 0) vref.current?.scrollToIndex({ index, align: 'start' });
+        }
+        if (calm < CALM_FRAMES && !userScrolling(el) && performance.now() < until) {
+          landing.current = requestAnimationFrame(look);
+          return;
+        }
+        stopLanding();
+        const near = el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX;
+        following.current = near;
+        room.setFollowing(near);
+        if (near) toBottom();
+        else if (el.scrollTop < OLDER_PX) loadOlder();
+        settled.current = el.scrollTop;
+      };
+      landing.current = requestAnimationFrame(look);
+    },
+    [room, stopLanding, stopGlide, toBottom, loadOlder]
+  );
 
   useEffect(() => {
     const view = window.visualViewport;
@@ -731,6 +838,17 @@ const ChatLog = memo(function ChatLog({
     };
   }, [touch, repin, settle]);
 
+  const letGo = useCallback(() => {
+    hand.current = true;
+    aim.current = null;
+    const el = scroller.current;
+    if (!el || !listAims.current) return;
+    listAims.current = false;
+    el.scrollTo = () => void el.dispatchEvent(Object.assign(new Event('scroll'), { suppressFlushSync: true }));
+    vref.current?.scrollToIndex({ index: 0, align: 'start', offset: el.scrollTop, behavior: 'smooth' });
+    Reflect.deleteProperty(el, 'scrollTo');
+  }, []);
+
   const setScroller = useCallback(
     (el: HTMLElement | null) => {
       scroller.current = el;
@@ -738,7 +856,13 @@ const ChatLog = memo(function ChatLog({
       unhook.current?.();
       unhook.current = null;
       if (!el) return;
+      wide.current = el.clientWidth;
       resizer.current = new ResizeObserver((seen) => {
+        if (el.clientWidth !== wide.current) {
+          wide.current = el.clientWidth;
+          const spot = room.lineSpot();
+          if (spot) goBackTo(spot, false);
+        }
         if (following.current && !gliding.current && !userScrolling(el)) el.scrollTop = el.scrollHeight;
         if (seen.some((s) => s.target === el)) {
           repin();
@@ -746,9 +870,10 @@ const ChatLog = memo(function ChatLog({
         }
       });
       resizer.current.observe(el);
-      const rows = el.querySelector('[data-testid="virtuoso-item-list"]');
+      const rows = el.querySelector(ROWS);
       if (rows) resizer.current.observe(rows);
       const grab = () => {
+        cancelAnimationFrame(glideFrame.current);
         if (!gliding.current) return;
         stopGlide();
         following.current = false;
@@ -771,6 +896,7 @@ const ChatLog = memo(function ChatLog({
           const slip = off && held;
           held = !off;
           if (slip && following.current && !gliding.current && !userScrolling(el)) el.scrollTop = el.scrollHeight;
+          noteSpot();
         });
       };
       el.addEventListener('wheel', grab, { passive: true });
@@ -778,10 +904,15 @@ const ChatLog = memo(function ChatLog({
       el.addEventListener('touchstart', grab, { passive: true });
       el.addEventListener('pointerdown', grab);
       el.addEventListener('scroll', hold, { passive: true });
-      const unwatch = watchScrollIntent(el);
+      for (const type of HANDS) el.addEventListener(type, letGo, { passive: true });
+      for (const type of TYPING) window.addEventListener(type, letGo, true);
+      const unwatch = watchScrollIntent(el, () => following.current);
+      if (landing.current < 0 && back) goBackTo(back.spot, true);
       unhook.current = () => {
         unwatch();
         el.removeEventListener('scroll', hold);
+        for (const type of HANDS) el.removeEventListener(type, letGo);
+        for (const type of TYPING) window.removeEventListener(type, letGo, true);
         cancelAnimationFrame(holdFrame);
         el.removeEventListener('wheel', grab);
         el.removeEventListener('wheel', unstall);
@@ -789,14 +920,17 @@ const ChatLog = memo(function ChatLog({
         el.removeEventListener('pointerdown', grab);
       };
     },
-    [repin, settle, stopGlide, room]
+    [repin, settle, stopGlide, room, goBackTo, noteSpot, letGo, back]
   );
 
   const scrollerRef = useCallback((el: HTMLElement | Window | null) => setScroller(el instanceof HTMLElement ? el : null), [setScroller]);
 
-  const loadOlder = useCallback(() => {
-    if (!aim.current) void room.loadOlder();
-  }, [room]);
+  const aimAgain = useCallback((id: string) => {
+    const index = shown.current.findIndex((l) => l.id === id);
+    if (index < 0) return;
+    listAims.current = true;
+    vref.current?.scrollToIndex({ index, align: 'center' });
+  }, []);
 
   const aimAt = useCallback(
     (id: string) => {
@@ -810,34 +944,72 @@ const ChatLog = memo(function ChatLog({
     [loadOlder]
   );
 
-  const stopLanding = useCallback(() => {
-    cancelAnimationFrame(landing.current);
-    landing.current = 0;
-  }, []);
+  const reachEnd = useCallback(() => {
+    if (gliding.current) endGlide();
+    stopGlide();
+    if (!following.current) room.keepSpot(null);
+    following.current = true;
+    room.setFollowing(true);
+  }, [room, stopGlide, endGlide]);
 
   const land = useCallback(
     (id: string) => {
       stopLanding();
-      const until = performance.now() + AIM_MS;
+      cameDown.current = false;
+      const start = performance.now();
+      let found = false;
+      let calm = 0;
+      let rested = start;
+      let was: number | null = null;
+      hand.current = false;
       const look = () => {
         const el = scroller.current;
-        const gap = el && gapOnceCentered(el, id);
-        if (el && gap === null && performance.now() < until) {
-          landing.current = requestAnimationFrame(look);
+        const row = el && rowAim(el, id);
+        const held = !!el && pressing(el);
+        if (held && row?.seen) letGo();
+        const now = performance.now();
+        const late = now - start >= AIM_MS;
+        const still = row && was !== null ? Math.abs(row.off - was) < 1 : !row && was === null;
+        calm = still ? calm + 1 : 0;
+        if (!still) rested = now;
+        was = row ? row.off : null;
+        if (!found && (row || late || hand.current || !el)) {
+          found = true;
+          const near = !el || (row && !hand.current ? row.gap : el.scrollHeight - el.scrollTop - el.clientHeight) <= FOLLOW_PX;
+          landing.current = 0;
+          if (near) {
+            aim.current = null;
+            if (el && !hand.current) forgetScroll(el);
+          }
+          following.current = near;
+          if (near) room.keepSpot(null);
+          else noteSpot();
+          room.setFollowing(near);
+          if (near) {
+            stopLanding();
+            const check = setTimeout(() => {
+              if (el && !hand.current && !rowAim(el, id)?.seen) repin();
+            }, REST_MS);
+            unplace.current = () => clearTimeout(check);
+            return;
+          }
+        }
+        if (!el || (found && hand.current) || (row?.seen ? late || calm >= CALM_FRAMES : now - start >= CHASE_MS)) {
+          stopLanding();
+          if (cameDown.current) reachEnd();
+          else noteSpot();
           return;
         }
-        landing.current = 0;
-        const near = !el || (gap ?? el.scrollHeight - el.scrollTop - el.clientHeight) <= FOLLOW_PX;
-        if (near) {
-          aim.current = null;
-          if (el) forgetScroll(el);
+        if (!hand.current && !held && !row?.seen && now - rested > REST_MS) {
+          if (row) el.scrollTop += row.off;
+          else aimAgain(id);
+          rested = now;
         }
-        following.current = near;
-        room.setFollowing(near);
+        landing.current = requestAnimationFrame(look);
       };
       look();
     },
-    [room, stopLanding]
+    [room, stopLanding, noteSpot, repin, reachEnd, aimAgain, letGo]
   );
 
   const onScroll = useCallback(
@@ -850,14 +1022,20 @@ const ChatLog = memo(function ChatLog({
         following.current = false;
         room.setFollowing(false);
       }
+      noteSpot();
     },
-    [room, loadOlder]
+    [room, loadOlder, noteSpot]
   );
 
   useLayoutEffect(() => {
+    if (following.current && lines.at(-1)?.id !== shown.current.at(-1)?.id) room.keepSpot(null);
+    shown.current = lines;
+  }, [lines, room]);
+
+  useLayoutEffect(() => {
     const el = scroller.current;
-    const list = el?.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]');
-    if (!pre.restore || !el || !list || following.current || aim.current) return;
+    const list = el?.querySelector<HTMLElement>(ROWS);
+    if (!pre.restore || !el || !list || following.current || aim.current || landing.current) return;
     const edge = el.getBoundingClientRect().top;
     const row = [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top >= edge);
     if (!row) return;
@@ -920,13 +1098,13 @@ const ChatLog = memo(function ChatLog({
   useInsertionEffect(() => {
     const el = scroller.current;
     if (!pre.cut || !el || following.current || aim.current) return;
-    const list = el.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]');
+    const list = el.querySelector<HTMLElement>(ROWS);
     if (!list) return;
     const place = placeIn(el);
     let left = CUT_FRAMES;
     let frame = 0;
     const beforePaint = new ResizeObserver(() => {
-      if (!following.current && !aim.current && (left === CUT_FRAMES - 1 || !userScrolling(el))) backTo(el, place);
+      if (!following.current && !aim.current && !handOn(el)) backTo(el, place);
     });
     const watch = () => {
       beforePaint.disconnect();
@@ -941,12 +1119,18 @@ const ChatLog = memo(function ChatLog({
     };
   }, [pre]);
 
+  useEffect(() => stopLanding, [room, stopLanding]);
+
+  useEffect(() => room.watchHand(() => !!scroller.current && handOn(scroller.current)), [room]);
+
   useEffect(() => {
     const plan = room.takeScrollPlan();
     const v = vref.current;
     if (!v || !plan) return;
     if (plan === 'bottom' || plan === 'smooth') {
       aim.current = null;
+      listAims.current = false;
+      room.keepSpot(null);
       stopLanding();
     }
     if (plan === 'bottom') {
@@ -972,14 +1156,15 @@ const ChatLog = memo(function ChatLog({
       if (id && idx >= 0) {
         stopGlide();
         following.current = false;
-        v.scrollToIndex({ index: idx, align: 'center' });
+        aimAgain(id);
         if (plan !== 'keep') {
+          room.keepSpot(null);
           aimAt(id);
           land(id);
         }
       } else if (plan !== 'keep') room.setFollowing(following.current);
     }
-  }, [room, lines, scrollTick, toBottom, stopGlide, aimAt, land, stopLanding]);
+  }, [room, lines, scrollTick, toBottom, stopGlide, aimAgain, aimAt, land, stopLanding]);
 
   useEffect(
     () => () => {
@@ -988,6 +1173,7 @@ const ChatLog = memo(function ChatLog({
       stopGlide();
       stopLanding();
       cancelAnimationFrame(snapFrame.current);
+      cancelAnimationFrame(glideFrame.current);
       if (aimTimer.current) clearTimeout(aimTimer.current);
     },
     [stopGlide, stopLanding]
@@ -1000,18 +1186,13 @@ const ChatLog = memo(function ChatLog({
       style={{ height: '100%' }}
       data={lines as ChatLine[]}
       firstItemIndex={pre.index}
-      initialTopMostItemIndex={{ index: Math.max(0, lines.length - 1), align: 'end' }}
+      initialTopMostItemIndex={back ? { index: back.index, align: 'start' } : { index: Math.max(0, lines.length - 1), align: 'end' }}
       followOutput={false}
       atBottomThreshold={FOLLOW_PX}
       atBottomStateChange={(atBottom) => {
-        if (!atBottom) {
-          repin();
-          return;
-        }
-        if (landing.current) return;
-        stopGlide();
-        following.current = true;
-        room.setFollowing(true);
+        cameDown.current = atBottom;
+        if (!atBottom) repin();
+        else if (!landing.current) reachEnd();
       }}
       totalListHeightChanged={repin}
       startReached={loadOlder}
@@ -1027,7 +1208,18 @@ const ChatLog = memo(function ChatLog({
   );
 });
 
-export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineActions, lineMenu, embedMod, className }: ChatPanelProps) {
+export function ChatPanel({
+  name,
+  channel,
+  onChannel,
+  headerEnd,
+  lineMark,
+  lineActions,
+  lineMenu,
+  embedMod,
+  emptyWords = 'nothing yet. say something.',
+  className
+}: ChatPanelProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const textRef = useRef<ComposerElement | null>(null);
   const linesRef = useRef<HTMLDivElement | null>(null);
@@ -1065,10 +1257,24 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
   const scrollTick = useAtomValue(room.scrollAtom);
   const shake = useAtomValue(room.shakeAtom);
   const wait = useCountdown(useAtomValue(room.waitAtom));
-  const emotes = useEmoteComplete({ value: draft, onChange: (next) => room.setDraft(next), input: textRef, id: 'chat-emotes', group: name });
+  const awaiting = useAtomValue(room.awaitingAnswerAtom);
+  const dockRef = useRef<HTMLElement | null>(null);
+  const dockHeight = useRef(0);
+  useLayoutEffect(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    dock.style.minHeight = awaiting ? `${dockHeight.current}px` : '';
+    if (awaiting) return;
+    const seen = new ResizeObserver(() => {
+      dockHeight.current = dock.offsetHeight;
+    });
+    seen.observe(dock);
+    return () => seen.disconnect();
+  }, [awaiting]);
+  const emotes = useEmoteComplete({ value: draft, onChange: (next, edit) => room.setDraft(next, edit), input: textRef, id: 'chat-emotes', group: name });
   const mentions = useMentionComplete({
     value: draft,
-    onChange: (next) => room.setDraft(next),
+    onChange: (next, edit) => room.setDraft(next, edit),
     input: textRef,
     id: 'chat-mentions',
     emotes,
@@ -1092,6 +1298,9 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
   useEffect(() => room.join(), [room, me]);
 
   useEffect(() => room.showChannel(channel), [room, channel]);
+
+  const landed = useAtomValue(roomNameAtom) === name;
+  useEffect(() => (landed && !store.get(room.waitingAtom) ? chatShown(name) : undefined), [landed, name, room, channel, waiting]);
 
   const { cancel } = recorder;
   useEffect(() => store.sub(accountAtom, cancel), [cancel]);
@@ -1133,7 +1342,6 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
     const fit = fitPictures(pictures.length, still.length, MAX_CHAT_IMAGES);
     if (fit.over) showAttachError(`${MAX_CHAT_IMAGES} pictures at most`);
     room.addPictures(still.slice(0, fit.take));
-    if (clip || fit.take > 0) attachRef.current?.show('image');
   }
 
   const composerState: ComposerState =
@@ -1144,13 +1352,32 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
         : READY;
   const stopped = fieldDisabled(composerState);
   const left = MAX_CHAT_CHARS - chars(trimBlankLines(draft));
-  const canUpload = !stopped && !recording;
+  const canUpload = !stopped;
   const takeDropped = (files: File[]) => {
     textRef.current?.focus();
     pickFiles(files);
   };
   const deferred = useOfferDrop(takeDropped, canUpload);
   const drop = useFileDrop(canUpload && !deferred ? takeDropped : null);
+  const images: AttachImages = {
+    pictures,
+    video,
+    max: MAX_CHAT_IMAGES,
+    input: fileRef,
+    onRemovePicture: (key) => room.removePicture(key),
+    onRetryPicture: (key) => room.attach.retryPicture(key),
+    onMovePicture: (key, to) => room.attach.movePicture(key, to),
+    onRemoveVideo: () => room.removeVideo(),
+    onRetryVideo: () => room.attach.retryVideo()
+  };
+  const voiceNote: AttachVoice = {
+    recorder,
+    pending: voice,
+    onStart: pickVoice,
+    onSend: sendVoice,
+    onRemove: () => room.attach.removeVoice(),
+    onRetry: () => room.attach.retryVoice()
+  };
 
   return (
     <aside
@@ -1191,7 +1418,7 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
             {waiting && <ChatSkeleton shape={shape} />}
             {!waiting && lines.length === 0 && (
               <div className={cn('flex flex-1 flex-col', shape === 'log' ? 'gap-1' : shape === 'bubbles' ? 'gap-px' : 'gap-0.5')}>
-                <ChatEmpty>nothing yet. say something.</ChatEmpty>
+                <ChatEmpty>{emptyWords}</ChatEmpty>
               </div>
             )}
             {!waiting && lines.length > 0 && (
@@ -1245,7 +1472,7 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
         )}
       </div>
 
-      <footer data-dock className="border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]">
+      <footer ref={dockRef} data-dock data-attach-dock="" className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', awaiting && 'flex flex-col justify-end')}>
         <label htmlFor="chat-text" className="sr-only">
           your message
         </label>
@@ -1278,6 +1505,14 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
             </Tooltip>
           </div>
         )}
+        <AttachPanel
+          id="chat-picture"
+          images={images}
+          voice={voiceNote}
+          over={drop.over}
+          locked={stopped}
+          onEmotes={me ? () => attachRef.current?.show('emotes') : undefined}
+        />
         <ComposerSlot
           id="chat"
           state={composerState}
@@ -1306,28 +1541,10 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
               id="chat-picture"
               handle={attachRef}
               className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-              images={{
-                pictures,
-                video,
-                max: MAX_CHAT_IMAGES,
-                input: fileRef,
-                onRemovePicture: (key) => room.removePicture(key),
-                onRetryPicture: (key) => room.attach.retryPicture(key),
-                onMovePicture: (key, to) => room.attach.movePicture(key, to),
-                onRemoveVideo: () => room.removeVideo(),
-                onRetryVideo: () => room.attach.retryVideo()
-              }}
-              voice={{
-                recorder,
-                pending: voice,
-                onStart: pickVoice,
-                onSend: sendVoice,
-                onRemove: () => room.attach.removeVoice(),
-                onRetry: () => room.attach.retryVoice()
-              }}
+              images={images}
+              voice={voiceNote}
               composer={textRef}
               group={name}
-              over={drop.over}
               error={attachError}
               onError={setAttachError}
             />
@@ -1339,13 +1556,13 @@ export function ChatPanel({ name, channel, onChannel, headerEnd, lineMark, lineA
               value={draft}
               {...mentions.box}
               onChange={(e) => {
-                room.setDraft(e.target.value);
+                room.setDraft(e.target.value, e);
                 mentions.box.onSelect(e);
                 room.clearNotice();
               }}
               onKeyDown={(e) => {
                 if (mentions.box.onKeyDown(e)) return;
-                if (e.key === 'Escape' && replyTo) {
+                if (e.key === 'Escape' && replyTo && !shouldIgnore(e.nativeEvent)) {
                   e.preventDefault();
                   e.stopPropagation();
                   room.setReply(null);

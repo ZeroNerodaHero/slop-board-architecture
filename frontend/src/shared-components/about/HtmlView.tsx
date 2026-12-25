@@ -1,13 +1,21 @@
 import { type ReactNode, useMemo } from 'react';
 
-import { httpUrl, textSize } from '@/infra/about-blocks';
+import { httpUrl, sitePath, textSize } from '@/infra/markdown';
 import { ExternalLink } from '@/shared-components/ExternalLink';
+import { SiteLink } from '@/shared-components/SiteLink';
 import { cn } from '@/utils/cn';
+
+import { drawCheaply } from './cheap-drawing.ts';
+import { untangle } from './directions.ts';
+import { tooDear, weightOf } from './drawing-cost.ts';
+import { useRoom } from './room';
 
 export const FROM = 'posted on this profile.';
 
 export const SIZED =
-  '[&_[data-size="xs"]]:text-[length:0.75em] [&_[data-size="sm"]]:text-[length:0.875em] [&_[data-size="lg"]]:text-[length:1.25em] [&_[data-size="xl"]]:text-[length:1.5em] [&_[data-size="2xl"]]:text-[length:2em]';
+  '[&_[data-size="xs"]]:text-[length:0.75em] [&_[data-size="sm"]]:text-[length:0.875em] [&_[data-size="lg"]]:text-[length:min(1.25em,8rem)] [&_[data-size="xl"]]:text-[length:min(1.5em,8rem)] [&_[data-size="2xl"]]:text-[length:min(2em,8rem)] [&:not([contenteditable])_[data-size]_[data-size]_[data-size]_[data-size]]:contents';
+
+export const TYPED = '[&_[data-typed]]:[unicode-bidi:isolate-override]';
 
 const TAGS: Record<string, string> = {
   p: '',
@@ -22,26 +30,44 @@ const TAGS: Record<string, string> = {
   em: 'italic',
   i: 'italic',
   u: 'underline underline-offset-2',
-  s: 'line-through'
+  s: 'line-through',
+  code: 'rounded-control bg-backgroundTertiary px-1 py-0.5 font-code text-[0.875em] text-textPrimary'
 };
 
-function render(node: Node, key: string, plain: boolean): ReactNode {
+const LINK = 'text-primaryBlue underline-offset-2 hover:underline';
+
+interface Look {
+  plain: boolean;
+  site: boolean;
+  from: string;
+}
+
+function render(node: Node, key: string, look: Look): ReactNode {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent;
   if (!(node instanceof Element)) return null;
   const tag = node.tagName.toLowerCase();
-  const kids = Array.from(node.childNodes, (child, i) => render(child, `${key}.${i}`, plain));
+  const kids = Array.from(node.childNodes, (child, i) => render(child, `${key}.${i}`, look));
   if (tag === 'br') return <br key={key} />;
+  if (tag === 'wbr') return <wbr key={key} />;
   if (tag === 'a') {
-    const href = httpUrl(node.getAttribute('href') ?? '');
+    const raw = node.getAttribute('href') ?? '';
+    const path = look.site ? sitePath(raw) : null;
+    const href = path ?? httpUrl(raw);
     if (!href) return <span key={key}>{kids}</span>;
-    if (plain)
+    if (look.plain)
       return (
         <span data-link key={key} className="text-primaryBlue">
           {kids}
         </span>
       );
+    if (path)
+      return (
+        <SiteLink data-link key={key} href={path} className={LINK}>
+          {kids}
+        </SiteLink>
+      );
     return (
-      <ExternalLink data-link key={key} href={href} from={FROM} className="text-primaryBlue underline-offset-2 hover:underline">
+      <ExternalLink data-link key={key} href={href} from={look.from} className={LINK}>
         {kids}
       </ExternalLink>
     );
@@ -57,17 +83,24 @@ function render(node: Node, key: string, plain: boolean): ReactNode {
   if (cls === undefined) return <span key={key}>{kids}</span>;
   const Tag = tag as 'p';
   return (
-    <Tag key={key} className={cls || undefined}>
+    <Tag key={key} data-typed={node.hasAttribute('data-typed') ? '' : undefined} className={cls || undefined}>
       {kids}
     </Tag>
   );
 }
 
-export function HtmlView({ html, className, plain = false }: { html: string; className?: string; plain?: boolean }) {
+export function HtmlView({ html, className, plain = false, site = false, from = FROM }: { html: string; className?: string } & Partial<Look>) {
+  const room = useRoom();
+  const dear = useMemo(() => tooDear(weightOf(html), room), [html, room]);
+  const cheap = dear ? room : null;
   const nodes = useMemo(() => {
     if (!html) return [];
     const doc = new DOMParser().parseFromString(html, 'text/html');
-    return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), plain));
-  }, [html, plain]);
-  return <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, className)}>{nodes}</div>;
+    untangle(doc.body);
+    if (cheap) drawCheaply(doc.body, cheap);
+    return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), { plain, site, from }));
+  }, [html, plain, site, from, cheap]);
+  return (
+    <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, TYPED, className)}>{nodes}</div>
+  );
 }

@@ -1,11 +1,11 @@
-# edge and data node (no GCP)
+# edge and data node
 
 Two machines run the site.
 
 | machine | where | runs | keeps |
 | --- | --- | --- | --- |
-| **edge**: OVH b3-8 `40.160.95.7` | Virginia | caddy (TLS, routing), nginx edge cache, fleet, voice, stats, agent | nothing that matters: pages, caches, stats history, backups of the node |
-| **data node**: the ThinkPad `eve-thinkpad-t490` | home | api ×3, chat, events, postgres, redis, seaweedfs (s3), agent, node-ctl | every account, chat, upload |
+| **edge**: the edge machine, `<edge ip>` | a data center | caddy (TLS, routing), nginx edge cache, fleet, voice, stats, agent | nothing that matters: pages, caches, stats history, backups of the node |
+| **data node**: the home machine | home | api ×3, chat, events, postgres, redis, seaweedfs (s3), agent, node-ctl | every account, chat, upload |
 
 They talk over WireGuard `10.66.7.0/24`: the edge is `10.66.7.1` (`wg0`, udp 51820), the node
 dials out to it (`wg-slop`, keepalive 25 s, `wg-quick@wg-slop` enabled at boot). The home router
@@ -13,7 +13,7 @@ forwards nothing.
 
 ```
 browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/* ─ nginx cache ─ caddy :8081 ─┐
-                                        ├─ everything else (api, chat, events) ───────────────┤─ wg ─ ThinkPad
+                                        ├─ everything else (api, chat, events) ───────────────┤─ wg ─ home
                                         └─ /voice ─ voice (on the edge)                      ┘
 ```
 
@@ -38,7 +38,7 @@ browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/* ─ n
   node's tunnel address for the edge's fleet.
 - `scripts/backup-pull.sh`: the edge pulls a backup from the node every night.
 - `scripts/node-host.sh`: once on the node. lid close and sleep do nothing, and docker keeps its
-  data in `/home/docker` (`/var` is 22 GB, `/home` 833 GB).
+  data in `/home/docker`.
 
 ## edge cache
 
@@ -253,6 +253,18 @@ answer a 503. And it needs caddy 2.11.6 or newer: 2.8 to 2.11.4 know `fails` but
 reloads, so two reloads close together can still answer a few. Older than 2.8 refuses fleet's whole push.
 `test/fleet/reload-test.py` makes both kinds of reload (one during a routine check, two back to back) under load.
 
+A reload also opens a new listener on `:443` and closes the old one. By default Linux resets every connection that is
+still opening on the old one, and Cloudflare shows the visitor a 525. So `fleet/edge.yml` sets
+`net.ipv4.tcp_migrate_req=1` on `frontend`, which hands those connections to the new listener. It needs Linux 5.14 or
+newer: on an older one the container does not start. The setting belongs to the container, not to the machine, and a
+change to it recreates the container. A promote does not do that by itself; `deploy.sh stats`, a full `deploy.sh` and a
+changed `Caddyfile.edge` do, and the site is away for half a second, or up to 11 when a visitor's request is still
+running. `test/edge/handshake-test.sh` counts the lost connections with and without it.
+
+The setting does nothing for connections that are already open. At every change caddy closes the ones that are idle at
+that moment, and a request already on its way gets no answer. With HTTP/2 caddy says which requests it did not take, so
+the other side can safely send them again; with HTTP/1.1 the connection just closes. The same test prints both counts.
+
 When fleet starts without its state (`fleet.json` is missing, unreadable or doesn't parse), the hub dials would be the
 only routes it knows, and nothing listens there. So with `FLEET_HUB_HAS_SERVICES=0` it first reads caddy's routes: every
 dial on a trusted paired node's address and service port counts as registered and healthy, as it would from a good file.
@@ -283,24 +295,21 @@ They are the **link to the edge** chart on the node's Host tab of https://stats.
 machine that pushes isn't pulled; one that stops pushing for 45 s is pulled again, and after
 `DOWN_AFTER` failed pulls it shows `agent DOWN`. No webhook alerts.
 
-## ssh to the ThinkPad from the edge
+## ssh to the home machine from the edge
 
 ```
-ssh debian@40.160.95.7
-ssh thinkpad            # eve@10.66.7.2 over the tunnel
+ssh <user>@<edge ip>
+ssh thinkpad            # the home machine, over the tunnel
 ```
 
-`~/.ssh/config` on the edge has `Host thinkpad` (`HostName 10.66.7.2`, `User eve`,
-`IdentityFile ~/.ssh/id_ed25519`). The key is in eve's `~/.ssh/authorized_keys` with
-`from="10.66.7.1"`, so it only works from the edge over the tunnel. eve runs `sudo` without a password
-only for `git`, `docker`, `systemctl` and `~/STREAM/slop-stream-architecture/scripts/*`. The node's
-firewall lets only `10.66.7.1` open connections to `10.66.7.2`. The old GCP tunnel is still up on
-the node as `wg-gcp` until GCP is gone: `sudo systemctl disable --now wg-quick@wg-gcp`.
+`thinkpad` is a name in the edge's `~/.ssh/config` for the home machine's tunnel address. `deploy.sh`
+(`NODE_PAGES_SSH`) and `backup-pull.sh` (`SLOP_BACKUP_HOST`) use it when nothing else is set, and so do the commands
+below. The home machine takes connections only from the edge, over the tunnel.
 
 ## backups
 
 `slop-backup.timer` on the edge (03:17 America/Chicago, `systemctl list-timers slop-backup.timer`)
-runs `scripts/backup-pull.sh` as `debian`. It pulls `nodentity.dump`, `debug.dump`, `blog.dump` (pg_dump `-Fc`), `s3.tar.gz` and `admin-audit.tar.gz` into `/srv/backups/<date>`, keeps
+runs `scripts/backup-pull.sh` as the edge's own login. It pulls `nodentity.dump`, `debug.dump`, `blog.dump` (pg_dump `-Fc`), `s3.tar.gz` and `admin-audit.tar.gz` into `/srv/backups/<date>`, keeps
 14 days, `/srv/backups/latest` is the newest. The `debug` and `blog` databases are skipped only when the node
 answers that they do not exist. When the question itself fails three times, 10 seconds apart, the run fails and
 `latest` stays where it was. `test/edge/backup-dbs-test.sh` checks this.
@@ -340,7 +349,7 @@ Stats mounts that one folder read-only (`monitor/beside-app.yml`, `STATS_BACKUP_
   and again only after a newer backup has turned old. A webhook that never took it in about an hour gets it anew. Stats remembers the last time it read (`backup-last-ok` in its data
   folder), so a file that disappears later still ends in that post. `unknown` from the start posts nothing.
 
-The folder has to belong to `debian`: `sudo install -d -o debian -g debian -m 0755 /srv/backup-status`. When it is missing,
+The folder has to belong to the login the backup runs as: as that login, `sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0755 /srv/backup-status`. When it is missing,
 docker makes it as root on the first start, stats runs, and the script cannot write to it until that command is run. Do not
 delete the folder and make it again while stats runs: the container keeps the deleted one until it is recreated.
 `test/fleet/backup-status-test.sh` checks the script and the mount.
@@ -529,7 +538,7 @@ rolls nothing; if ssh fails the deploy warns with the command to run. A run that
 
 ```
 ssh thinkpad
-cd ~/STREAM/slop-stream-architecture
+cd <repo>
 sudo git pull --ff-only
 sudo ./scripts/slop-node --allow-primary --start        # add --tag <tag> to pin one
 ```
@@ -546,4 +555,4 @@ The edge's hub released the three primary locks to the node first
 
 ## firewall (edge)
 
-Open to the internet: tcp 22, 80, 443; udp 7883 (voice), 51820 (WireGuard). Everything else listens on `10.66.7.1` or `127.0.0.1` only. The monitor's own network (`monitor_default`) may also open tcp 3099 on `10.66.7.1`, the slots runner (docs/slots.md).
+Open to the internet: ssh, http and https, voice (udp 7883) and WireGuard. Everything else listens on `10.66.7.1` or `127.0.0.1` only. The monitor's own network (`monitor_default`) may also open tcp 3099 on `10.66.7.1`, the slots runner (docs/slots.md).

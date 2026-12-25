@@ -67,6 +67,6 @@ test('the color picker floats in a popover and never renders inline', () => {
   assert.match(pop, /new ResizeObserver\(follow\)/);
   assert.match(pop, /addEventListener\('pointerdown', outside, true\)/);
   assert.match(pop, /keep\.current\?\.contains\(e\.target\)/);
-  assert.match(pop, /e\.key === 'Escape'\) \{\s*e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*onClose\(true\);/);
+  assert.match(pop, /e\.key === 'Escape' && !shouldIgnore\(e\.nativeEvent\)\) \{\s*e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*onClose\(true\);/);
   for (const src of [pop, tools, read('Segmented.tsx')]) assert.doesNotMatch(src, /shadow|ring-|\btitle=|<select|zIndex/);
 });

@@ -70,6 +70,7 @@ e run -d --name pd-hub --hostname pd-hub --network "$NET" --ip "$HUB" --cap-add 
 e run -d --name pd-node --hostname pd-node --network "$NET" --ip "$NODE" --privileged --init --cgroupns=private \
   -v "$ROOT:/repo:ro" -v "$W:/images:ro" "$NODE_IMAGE" sleep infinity >/dev/null
 e run -d --name pd-other --hostname pd-other --network "$NET" --ip "$OTHER" --cap-add NET_ADMIN "$HUB_IMAGE" sleep infinity >/dev/null
+for c in pd-hub pd-node pd-other; do x "$c" ip route add unreachable 10.66.0.0/16 metric 4000; done
 x pd-hub sh -c 'mkdir -p /root/.ssh && chmod 700 /root/.ssh && /usr/sbin/sshd'
 x pd-hub sh -c 'mkdir -p /root/slop-stream-architecture && printf "RATE_LIMITS=\nTAG=t1\nPOSTGRES_PASSWORD=hub-only-secret\n" > /root/slop-stream-architecture/.env'
 

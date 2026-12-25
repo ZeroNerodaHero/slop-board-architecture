@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright');
+const { chromium } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const SHOTS = process.env.SHOTS || '';
 const UID = '00000000-0000-0000-0000-000000000001';
@@ -119,7 +119,7 @@ const cells = (page) =>
     })
   );
 (async () => {
-  const browser = await chromium.launch({ headless: !process.env.HEADED });
+  const browser = await chromium.launch();
   for (const [label, viewport, mobile] of [
     ['desktop', { width: 1280, height: 900 }, false],
     ['390', { width: 390, height: 844 }, true]

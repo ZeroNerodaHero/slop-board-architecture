@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { editionDay, frontPage, homePath, HOME_VIEWS, railAt, smallStories, viewAt } = await import('../src/app/home/front-page.ts')
+const { frontPage, homePath, HOME_VIEWS, railAt, smallStories, viewAt } = await import('../src/app/home/front-page.ts')
 const { isValidName } = await import('../src/infra/names.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
@@ -37,10 +37,6 @@ test('the bulletin is the first view and every view has an address', () => {
   for (const at of [1, 2]) assert.equal(viewAt(new URLSearchParams(homePath(at).slice(2)).get('view')), at)
 })
 
-test('the masthead carries the day', () => {
-  assert.equal(editionDay(new Date(2026, 11, 22)), 'tue 22 dec')
-})
-
 test('an anonymous story takes its face from the thread number, never a name', () => {
   const src = read('app/home/phone-bulletin.tsx')
   assert.equal(isValidName('no.4812'), false)
@@ -49,7 +45,7 @@ test('an anonymous story takes its face from the thread number, never a name', (
 })
 
 test('no view on the phone home starts a thread', () => {
-  for (const path of ['app/home/PhoneHome.tsx', 'app/home/phone-boards.tsx', 'app/home/phone-bulletin.tsx', 'app/home/phone-lists.tsx', 'app/home/phone-groups.tsx', 'shared-components/PhoneTop.tsx']) {
+  for (const path of ['app/home/PhoneHome.tsx', 'app/home/phone-boards.tsx', 'app/home/phone-bulletin.tsx', 'app/home/phone-lists.tsx', 'app/home/phone-groups.tsx', 'shared-components/PhoneTop.tsx', 'shared-components/PhoneYou.tsx']) {
     assert.doesNotMatch(read(path), /new thread|new-thread/, path)
   }
 })
@@ -71,9 +67,14 @@ test('the rail block rests under a word and stretches between two', () => {
 })
 
 test('the phone header has the three words and your picture, no title and no counts', () => {
-  const top = read('shared-components/PhoneTop.tsx')
+  const top = read('shared-components/PhoneTop.tsx') + read('shared-components/PhoneYou.tsx')
   const home = read('app/home/PhoneHome.tsx')
   assert.doesNotMatch(top, /nodentity|icon-192|compactCount|dmUnreadAtom/)
   assert.doesNotMatch(home, /compactCount|useBoards/)
   assert.match(top, /aria-label="you, friends and dms"/)
+})
+
+test('the phone bulletin ends at its last story, with no counts and no hint to swipe', () => {
+  assert.doesNotMatch(read('app/home/phone-bulletin.tsx'), /home-stats|totals|edition|swipe/)
+  for (const path of ['app/home/PhoneHome.tsx', 'app/home/phone-boards.tsx', 'app/home/phone-groups.tsx', 'app/home/phone-lists.tsx']) assert.doesNotMatch(read(path), /swipe/, path)
 })

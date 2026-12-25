@@ -78,6 +78,9 @@ class Socket {
     this.readyState = 3
   }
 }
+const { WATCHDOG_MS } = await import('../src/infra/rt/wire.ts')
+const realTimeout = globalThis.setTimeout
+globalThis.setTimeout = ((run: () => void, ms?: number) => realTimeout(ms === WATCHDOG_MS ? () => undefined : run, ms)) as typeof setTimeout
 Object.assign(globalThis, {
   __BUILD__: 'test',
   window: Object.assign(new EventTarget(), { location: new URL('http://localhost/'), matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }) }),
@@ -123,9 +126,13 @@ let on = false
 let asked = false
 let refusesEvery = false
 let failing: ((path: string) => boolean) | null = null
-let hold: ((path: string) => Promise<unknown> | null) | null = null
+let hold: ((path: string, method: string) => Promise<unknown> | null) | null = null
 let answers: ((path: string) => Response | null) | null = null
 let calls: string[] = []
+let sentFor: string[] = []
+let onScreen: unknown[] = []
+let lines: Record<string, unknown[]> = {}
+let media = false
 
 const did = (what: string) => calls.filter((call) => call === what).length
 const ACCEPT = 'PUT /api/dm/ben/shield'
@@ -136,27 +143,34 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   const method = init.method ?? 'GET'
   const who = cookie
   calls.push(`${method} ${path}`)
-  await hold?.(path)
+  await hold?.(path, method)
   if (failing?.(path)) return Response.json({ error: 'try later' }, { status: 503 })
   const said = answers?.(path)
   if (said) return said
   if (path.includes('/rt/ticket')) return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
   if (path === '/api/me' || path === '/api/login') return Response.json({ id: who.id, name: who.name })
   if (path === '/api/shield/config')
-    return Response.json({ enabled: { keys: true, dms: true, media: false, groups: false, unfurl: false, passkeys: false, link: false, optin: true }, allowed: true, moderation_keys: [], rp_id: 'localhost' })
+    return Response.json({ enabled: { keys: true, dms: true, media, groups: false, unfurl: false, passkeys: false, link: false, optin: true }, allowed: true, moderation_keys: [], rp_id: 'localhost' })
   if (path === '/api/shield/me') return Response.json({ key: who.wire, history: [], logins: 1 })
   if (path === '/api/shield/keys/ben') return bensKey ? Response.json(bensKey) : Response.json({ error: 'no private messaging yet' }, { status: 404 })
   if (path === '/api/dms') return Response.json([{ id: BEN.id, name: 'ben', avatar: null, verified: true, bio: '', presence: 'online', unread: 0 }, { id: DAN, name: 'dan', avatar: null, verified: true, bio: '', presence: 'online', unread: 0 }])
   if (path === '/api/dm/dan') return Response.json({ name: 'dan', friends: true, lines: [] })
   if (path === '/api/dm/ben/shield' && method === 'PUT') {
+    onScreen.push((JSON.parse(String(init.body)) as Frame).viewing)
     if (!bensKey || refusesEvery) return Response.json({ error: "they haven't set up private messaging", nudge: true }, { status: 409 })
     if (!asked) return Response.json({ error: 'ask first', code: 'ask_first' }, { status: 409 })
     on = true
     asked = false
     return Response.json({ on, by: who.name, at: 2, id: 1 })
   }
+  if (path === '/api/dm/ben' && method === 'POST') {
+    const { sealed, text, viewing } = JSON.parse(String(init.body)) as { sealed?: { keys: { kid: string }[] }; text?: string; viewing?: boolean }
+    onScreen.push(viewing)
+    sentFor.push(sealed?.keys.find(({ kid }) => kid !== who.wire.kid)?.kid ?? `plain: ${text}`)
+    return Response.json({ id: 50 + sentFor.length, from: who.name, to: 'ben', text: '', at: Date.now(), images: [], reply: null, sealed }, { status: 201 })
+  }
   if (path === '/api/dm/ben')
-    return Response.json({ name: 'ben', friends: true, lines: [], shield: { on, by: null, at: null, optin: true, pending: asked ? { by: 'ben', at: 1 } : null }, keys: { me: who.wire.kid, them: bensKey } })
+    return Response.json({ name: 'ben', friends: true, lines: lines[who.name] ?? [], shield: { on, by: null, at: null, optin: true, pending: asked ? { by: 'ben', at: 1 } : null }, keys: { me: who.wire.kid, them: bensKey } })
   return Response.json({})
 }) as typeof fetch
 
@@ -164,7 +178,7 @@ const settle = async (rounds = 60) => {
   for (let i = 0; i < rounds; i++) await new Promise((done) => setImmediate(done))
 }
 const until = async (what: () => boolean, why: string) => {
-  for (let i = 0; i < 600; i++) {
+  for (let i = 0; i < 5000; i++) {
     if (what()) return
     await new Promise((done) => setTimeout(done, 1))
   }
@@ -184,8 +198,8 @@ async function open() {
   profile.followLogin()
   store.sub(auth.meAtom, dms.closeAllDms)
   await auth.loadMe()
-  await until(() => store.get(state.shieldStateAtom) === 'locked', 'the shield never loaded')
-  assert.equal(await shield.unlockShield(ANN.phrase), 'ok')
+  await until(() => ['locked', 'ready'].includes(store.get(state.shieldStateAtom)), 'the shield never loaded')
+  if (store.get(state.shieldStateAtom) === 'locked') assert.equal(await shield.unlockShield(ANN.phrase), 'ok')
   await dms.loadDms()
   dms.selectDm('ben')
   await until(() => !!store.get(dms.dmThreadsAtom).ben?.loaded, 'the chat never loaded')
@@ -198,11 +212,12 @@ async function open() {
     await until(() => store.get(rtPhaseAtom) === 'open', 'the socket never opened')
     await settle()
   }
-  return { listen, auth, dms, shield, store, thread, words: () => store.get(dms.dmNoticeAtom)?.words, prompt: () => store.get(dms.dmPromptAtom).ben }
+  return { src, state, listen, auth, dms, shield, store, thread, words: () => store.get(dms.dmNoticeAtom)?.words, prompt: () => store.get(dms.dmPromptAtom).ben }
 }
 
-async function askedAfterOpening(key: Wire = BEN.wire) {
+async function askedAfterOpening(key: Wire = BEN.wire, connected = false) {
   const tab = await open()
+  if (connected) await tab.listen()
   assert.equal(tab.thread()?.keys?.them, null)
   bensKey = key
   asked = true
@@ -225,6 +240,10 @@ beforeEach(async () => {
   holdPeer = null
   answers = null
   calls = []
+  sentFor = []
+  onScreen = []
+  lines = {}
+  media = false
 })
 
 after(() => setTimeout(() => process.exit(), 50).unref())
@@ -336,6 +355,7 @@ async function catComesIn(tab: Awaited<ReturnType<typeof open>>, key: Wire | nul
   cookie = CAT
   await tab.auth.login('cat', 'password')
   await until(() => tab.store.get(tab.auth.myIdAtom) === CAT.id, 'cat never came in')
+  await until(() => tab.store.get(tab.state.shieldStateAtom) === 'locked', 'the shield never loaded for cat')
   assert.equal(await tab.shield.unlockShield(CAT.phrase), 'ok')
   bensKey = key
   await tab.dms.loadDms()
@@ -373,8 +393,7 @@ const gate = () => {
 }
 
 async function movedWhileWaiting(before: (tab: Awaited<ReturnType<typeof open>>) => void = () => undefined) {
-  const tab = await askedAfterOpening()
-  await tab.listen()
+  const tab = await askedAfterOpening(BEN.wire, true)
   disk.get('peers')!.set(BEN.id, pinned(OLD_BEN.wire))
   before(tab)
   const gates: (() => void)[] = []
@@ -522,3 +541,780 @@ test('a turn off that fails still says why', async () => {
   assert.equal(await tab.dms.toggleShield('ben', false), 'failed')
   assert.equal(tab.words(), 'try later')
 })
+
+const TAP_AGAIN = 'keys changed. tap send again'
+const TOO_LONG = 'that took too long. try again'
+const pinIs = (key: Wire) => (disk.get('peers')!.get(BEN.id) as { kid: string }).kid === key.kid
+
+async function shielded() {
+  bensKey = OLD_BEN.wire
+  on = true
+  const tab = await open()
+  await tab.listen()
+  return { ...tab, socket: sockets.at(-1)!, send: () => tab.dms.sendDm('ben', 'hello') }
+}
+type Tab = Awaited<ReturnType<typeof shielded>>
+
+async function newKey(...tabs: Tab[]) {
+  bensKey = BEN.wire
+  for (const tab of tabs) tab.socket.hear({ type: 'shield_keys', name: 'ben', user_id: BEN.id, kid: BEN.wire.kid })
+  await until(() => tabs.every((tab) => tab.thread()?.keys?.them?.kid === BEN.wire.kid), 'the new key never came')
+}
+
+const slowCheck = () => {
+  const { wait, open: go } = gate()
+  holdPeer = wait
+  return () => {
+    holdPeer = null
+    go()
+  }
+}
+
+async function waitsOut<T>(work: (tooLate: () => Promise<void>) => Promise<T>): Promise<T> {
+  const real = globalThis.setTimeout
+  const waits: (() => void)[] = []
+  globalThis.setTimeout = ((run: () => void, ms?: number) => (ms === 10_000 ? void waits.push(run) : real(run, ms))) as typeof setTimeout
+  try {
+    return await work(async () => {
+      await settle()
+      for (const run of waits.splice(0)) run()
+    })
+  } finally {
+    globalThis.setTimeout = real
+  }
+}
+
+const timedOut = <T>(send: () => Promise<T>) =>
+  waitsOut(async (tooLate) => {
+    const sending = send()
+    await tooLate()
+    return sending
+  })
+
+test('a message with a key that did not change goes out at once', async () => {
+  const tab = await shielded()
+  assert.equal(await tab.send(), null)
+  assert.deepEqual([sentFor, tab.words(), tab.thread()?.keysChanged], [[OLD_BEN.wire.kid], undefined, undefined])
+})
+
+for (const slow of [false, true])
+  test(`a message waits for the check of a new key before sending${slow ? ', also a slow one' : ''}`, async () => {
+    const tab = await shielded()
+    const go = slowCheck()
+    await newKey(tab)
+    const sending = tab.send()
+    if (slow) {
+      await settle(200)
+      assert.deepEqual([sentFor, tab.words()], [[], undefined])
+    }
+    go()
+    assert.equal(await sending, TAP_AGAIN)
+    assert.deepEqual([sentFor, tab.words(), tab.thread()?.keysChanged], [[], TAP_AGAIN, true])
+    assert.equal(await tab.send(), null)
+    assert.deepEqual(sentFor, [BEN.wire.kid])
+  })
+
+for (const slow of [false, true])
+  test(`a message pressed while its chat loads waits for the check of a new key${slow ? ', also a slow one' : ''}`, async () => {
+    const tab = await shielded()
+    tab.store.set(tab.dms.dmThreadsAtom, {})
+    bensKey = BEN.wire
+    const go = slow ? slowCheck() : () => undefined
+    const loading = tab.dms.loadThread('ben')
+    const sending = tab.send()
+    await settle(200)
+    if (slow) assert.deepEqual([sentFor, tab.words()], [[], undefined])
+    go()
+    assert.equal(await sending, TAP_AGAIN)
+    await loading
+    assert.deepEqual([sentFor, tab.thread()?.keysChanged], [[], true])
+    assert.equal(await tab.send(), null)
+    assert.deepEqual(sentFor, [BEN.wire.kid])
+  })
+
+test('a message pressed before the words about a new key came up waits for another press', async () => {
+  const tab = await shielded()
+  const { nextTurn } = await tab.src<typeof import('../src/infra/failed-lines.ts')>('failed-lines.ts')
+  const press = nextTurn()
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  assert.equal(await tab.dms.sendDm('ben', 'hello', [], null, null, null, null, undefined, undefined, press), TAP_AGAIN)
+  assert.deepEqual(sentFor, [])
+  assert.equal(await tab.send(), null)
+  assert.deepEqual(sentFor, [BEN.wire.kid])
+})
+
+test('a message pressed with the words about a new key up goes out', async () => {
+  const tab = await shielded()
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  assert.equal(await tab.send(), null)
+  assert.deepEqual(sentFor, [BEN.wire.kid])
+})
+
+test('a second new key is checked too, with the words about the first still up', async () => {
+  const tab = await shielded()
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  const go = slowCheck()
+  const next = person('ben', BEN.id).wire
+  bensKey = next
+  tab.socket.hear({ type: 'shield_keys', name: 'ben', user_id: BEN.id, kid: next.kid })
+  await until(() => tab.thread()?.keys?.them?.kid === next.kid, 'the second key never came')
+  const sending = tab.send()
+  await settle()
+  go()
+  assert.equal(await sending, TAP_AGAIN)
+  assert.equal(await tab.send(), null)
+  assert.deepEqual(sentFor, [next.kid])
+})
+
+test('a new key the server names is told once, and the next press goes out', async () => {
+  const tab = await shielded()
+  answers = (path) => (path === '/api/dm/ben' ? Response.json({ error: 'keys changed', keys: { me: ANN.wire, them: BEN.wire } }, { status: 409 }) : null)
+  assert.equal(await tab.send(), TAP_AGAIN)
+  answers = null
+  assert.equal(tab.thread()?.keysChanged, true)
+  assert.equal(await tab.send(), null)
+  assert.deepEqual(sentFor, [BEN.wire.kid])
+})
+
+test('a check that never ends sends nothing, says so, and is asked again', async () => {
+  const tab = await shielded()
+  const go = slowCheck()
+  await newKey(tab)
+  assert.equal(await timedOut(tab.send), TOO_LONG)
+  assert.deepEqual([sentFor, tab.words(), did('POST /api/dm/ben')], [[], TOO_LONG, 0])
+  assert.equal(await timedOut(tab.send), TOO_LONG)
+  go()
+  await until(() => pinIs(BEN.wire), 'the check never ended')
+  await settle()
+  tab.dms.seenKeysChanged('ben')
+  await settle()
+  assert.deepEqual([sentFor, did('POST /api/dm/ben')], [[], 0])
+  assert.equal(await tab.send(), null)
+  assert.deepEqual(sentFor, [BEN.wire.kid])
+})
+
+test('a check that breaks sends nothing until it works again', async () => {
+  const tab = await shielded()
+  const peers = disk.get('peers')!
+  disk.delete('peers')
+  await newKey(tab)
+  assert.ok(await tab.send())
+  assert.ok(tab.words())
+  assert.deepEqual([sentFor, did('POST /api/dm/ben')], [[], 0])
+  disk.set('peers', peers)
+  assert.equal(await tab.send(), TAP_AGAIN)
+  assert.equal(await tab.send(), null)
+  assert.deepEqual(sentFor, [BEN.wire.kid])
+})
+
+test('a new key one tab checked first still stops the first press in the other', async () => {
+  const one = await shielded()
+  const two = await shielded()
+  await newKey(one)
+  await until(() => !!one.thread()?.keysChanged, 'the words never came')
+  await newKey(two)
+  await settle()
+  assert.equal(await two.send(), TAP_AGAIN)
+  assert.deepEqual([sentFor, two.words(), two.thread()?.keysChanged], [[], TAP_AGAIN, true])
+  assert.equal(await two.send(), null)
+  assert.equal(await one.send(), null)
+  assert.deepEqual(sentFor, [BEN.wire.kid, BEN.wire.kid])
+})
+
+test('a new key both tabs check at once stops the first press in each', async () => {
+  const one = await shielded()
+  const two = await shielded()
+  const go = slowCheck()
+  await newKey(one, two)
+  const sending = [one.send(), two.send()]
+  await settle()
+  go()
+  assert.deepEqual(await Promise.all(sending), [TAP_AGAIN, TAP_AGAIN])
+  assert.deepEqual(sentFor, [])
+})
+
+test('a tab opened after another one checked a new key says it once', async () => {
+  const one = await shielded()
+  await newKey(one)
+  await until(() => !!one.thread()?.keysChanged, 'the words never came')
+  const two = await open()
+  assert.equal(two.thread()?.keysChanged, undefined)
+  assert.equal(await two.dms.sendDm('ben', 'hello'), TAP_AGAIN)
+  await settle()
+  const three = await open()
+  assert.equal(await three.dms.sendDm('ben', 'hello'), null)
+  assert.deepEqual(sentFor, [BEN.wire.kid])
+})
+
+for (const [what, close] of [
+  ['ok', (tab: Tab) => tab.dms.seenKeysChanged('ben')],
+  ['a matching safety code', (tab: Tab) => void tab.dms.verifyPeer('ben', true, BEN.wire)]
+] as const)
+  test(`a new key answered with ${what} is told in every tab`, async () => {
+    const one = await shielded()
+    await newKey(one)
+    await until(() => !!one.thread()?.keysChanged, 'the words never came')
+    close(one)
+    await settle()
+    assert.equal(one.thread()?.keysChanged, false)
+    const two = await open()
+    assert.equal(two.thread()?.verified, what !== 'ok')
+    assert.equal(await two.dms.sendDm('ben', 'hello'), null)
+    assert.equal(await one.send(), null)
+    assert.deepEqual(sentFor, [BEN.wire.kid, BEN.wire.kid])
+  })
+
+for (const slow of [false, true])
+  test(`turning private chat on waits for the check of a new key${slow ? ', also a slow one' : ''}`, async () => {
+    const tab = await shielded()
+    on = false
+    asked = true
+    const go = slowCheck()
+    await newKey(tab)
+    const turning = tab.dms.toggleShield('ben', true)
+    if (slow) {
+      await settle(200)
+      assert.equal(did(ACCEPT), 0)
+    }
+    go()
+    assert.equal(await turning, 'failed')
+    assert.deepEqual([did(ACCEPT), on, tab.words(), tab.thread()?.keysChanged], [0, false, 'keys changed. try again', true])
+    assert.equal(await tab.dms.toggleShield('ben', true), 'ok')
+    assert.equal(did(ACCEPT), 1)
+  })
+
+async function hears(tab: Tab, key: Wire | null) {
+  if (key) bensKey = key
+  tab.socket.hear({ type: 'shield_keys', name: 'ben', user_id: BEN.id, kid: key?.kid ?? null })
+  await until(() => tab.thread()?.keys?.them?.kid === key?.kid, 'the key never came')
+}
+
+const acts: [string, (tab: Tab) => Promise<unknown>, unknown, unknown][] = [
+  ['a message', (tab) => tab.send(), TAP_AGAIN, null],
+  ['turning private chat on', (tab) => tab.dms.toggleShield('ben', true), 'failed', 'ok']
+]
+const replies: [string, (tab: Tab) => unknown, boolean?][] = [
+  ['ok', (tab) => tab.dms.seenKeysChanged('ben')],
+  ['a matching safety code', (tab) => tab.dms.verifyPeer('ben', true, tab.thread()!.keys!.them!), true],
+  ['nothing', () => undefined]
+]
+for (const [what, act, first, second] of acts) {
+  for (const [said, reply, told] of replies)
+    test(`checks that end in another order: ${what}, after ${said}`, async () => {
+      const tab = await shielded()
+      asked = true
+      const go = slowCheck()
+      await hears(tab, BEN.wire)
+      await settle()
+      holdPeer = null
+      await hears(tab, OLD_BEN.wire)
+      await settle()
+      go()
+      await until(() => pinIs(BEN.wire), 'the check never ended')
+      await settle()
+      await reply(tab)
+      await hears(tab, BEN.wire)
+      await settle()
+      if (!told) assert.equal(await act(tab), first)
+      assert.deepEqual([sentFor, did(ACCEPT), tab.thread()?.keysChanged, !!tab.thread()?.verified], [[], 0, true, false])
+      assert.equal(await act(tab), second)
+      assert.deepEqual([sentFor.filter((kid) => kid !== BEN.wire.kid), sentFor.length + did(ACCEPT)], [[], 1])
+    })
+
+  test(`a check that ends with no key on show: ${what}`, async () => {
+    const tab = await shielded()
+    asked = true
+    const go = slowCheck()
+    await hears(tab, BEN.wire)
+    await settle()
+    await hears(tab, null)
+    go()
+    holdPeer = null
+    await until(() => pinIs(BEN.wire), 'the check never ended')
+    await settle()
+    await hears(tab, BEN.wire)
+    await settle()
+    assert.equal(await act(tab), first)
+    assert.deepEqual([sentFor, did(ACCEPT), tab.thread()?.keysChanged], [[], 0, true])
+    assert.equal(await act(tab), second)
+  })
+}
+
+const pin = () => disk.get('peers')!.get(BEN.id) as { kid: string; verified_kid: string | null }
+const third = () => person('ben', BEN.id).wire
+
+for (const checked of [false, true])
+  test(`mark verified belongs to the code that was open${checked ? ', also with the next key checked' : ''}`, async () => {
+    const tab = await shielded()
+    await newKey(tab)
+    await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+    const next = third()
+    const go = checked ? () => undefined : slowCheck()
+    await hears(tab, next)
+    await settle()
+    await tab.dms.verifyPeer('ben', true, BEN.wire)
+    assert.deepEqual([!!tab.thread()?.verified, tab.thread()?.keysChanged, pin().verified_kid], [false, true, null])
+    go()
+    await until(() => pinIs(next), 'the check never ended')
+    await settle()
+    assert.deepEqual([!!tab.thread()?.verified, tab.thread()?.keysChanged, pin().verified_kid], [false, true, null])
+    assert.equal(await tab.send(), TAP_AGAIN)
+    assert.deepEqual(sentFor, [])
+    assert.equal(await tab.send(), null)
+    assert.deepEqual(sentFor, [next.kid])
+  })
+
+test('mark verified for the code that was open brings up the words about the next key', async () => {
+  const tab = await shielded()
+  const go = slowCheck()
+  await hears(tab, BEN.wire)
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  assert.deepEqual([!!tab.thread()?.verified, tab.thread()?.keysChanged], [false, true])
+  go()
+  await settle()
+  assert.equal(await tab.send(), TAP_AGAIN)
+  assert.equal(await tab.send(), null)
+})
+
+test('two messages pressed after a mark for an older code both wait', async () => {
+  const tab = await shielded()
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  assert.deepEqual(await Promise.all([tab.send(), tab.send()]), [TAP_AGAIN, TAP_AGAIN])
+  assert.equal(await tab.send(), null)
+})
+
+test('mark verified on the new code after one for the old lets the next message go', async () => {
+  const tab = await shielded()
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  await tab.dms.verifyPeer('ben', true, BEN.wire)
+  assert.deepEqual([tab.thread()?.verified, tab.thread()?.keysChanged, pin().verified_kid], [true, false, BEN.wire.kid])
+  assert.equal(await tab.send(), null)
+})
+
+test('mark verified holds when the key that was open is on show again', async () => {
+  const tab = await shielded()
+  await hears(tab, BEN.wire)
+  await settle()
+  await hears(tab, OLD_BEN.wire)
+  await settle()
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  assert.deepEqual([tab.thread()?.verified, tab.thread()?.keysChanged, pin().verified_kid], [true, false, OLD_BEN.wire.kid])
+  assert.equal(await tab.send(), null)
+})
+
+test('mark verified pressed while the key is checked is kept, also after a reload', async () => {
+  const tab = await shielded()
+  const go = slowCheck()
+  await newKey(tab)
+  const marking = tab.dms.verifyPeer('ben', true, BEN.wire)
+  await settle()
+  assert.equal(!!tab.thread()?.verified, false)
+  go()
+  await marking
+  await settle()
+  assert.deepEqual([tab.thread()?.verified, tab.thread()?.keysChanged, pin().kid, pin().verified_kid], [true, false, BEN.wire.kid, BEN.wire.kid])
+  assert.equal((await open()).thread()?.verified, true)
+  assert.equal(await tab.send(), null)
+})
+
+test('a key that moves while mark verified waits is not marked', async () => {
+  const tab = await shielded()
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  const go = slowCheck()
+  const marking = tab.dms.verifyPeer('ben', true, BEN.wire)
+  await settle()
+  const next = third()
+  await hears(tab, next)
+  go()
+  await marking
+  await settle()
+  assert.deepEqual([!!tab.thread()?.verified, tab.thread()?.keysChanged, pin().verified_kid], [false, true, null])
+  assert.equal(await tab.send(), TAP_AGAIN)
+  assert.equal(await tab.send(), null)
+  assert.deepEqual(sentFor, [next.kid])
+})
+
+test('a key that moves while the check of mark verified never ends is told', async () => {
+  const tab = await shielded()
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  const go = slowCheck()
+  await waitsOut(async (tooLate) => {
+    const marking = tab.dms.verifyPeer('ben', true, BEN.wire)
+    await settle()
+    await hears(tab, OLD_BEN.wire)
+    await tooLate()
+    await marking
+  })
+  assert.deepEqual([!!tab.thread()?.verified, tab.thread()?.keysChanged], [false, true])
+  go()
+  await settle()
+  assert.equal(await tab.send(), TAP_AGAIN)
+  assert.equal(await tab.send(), null)
+  assert.deepEqual(sentFor, [OLD_BEN.wire.kid])
+})
+
+for (const [what, late] of [
+  ['breaks', false],
+  ['never ends', true]
+] as const)
+  test(`mark verified shows nothing when the check ${what}`, async () => {
+    const tab = await shielded()
+    const peers = disk.get('peers')!
+    const go = late ? slowCheck() : () => undefined
+    if (!late) disk.delete('peers')
+    await newKey(tab)
+    await waitsOut(async (tooLate) => {
+      const marking = tab.dms.verifyPeer('ben', true, BEN.wire)
+      if (late) await tooLate()
+      await marking
+    })
+    assert.equal(!!tab.thread()?.verified, false)
+    disk.set('peers', peers)
+    go()
+    await settle()
+    assert.deepEqual([!!tab.thread()?.verified, pin().verified_kid], [false, null])
+    const first = await tab.send()
+    if (first !== null) assert.equal(await tab.send(), null)
+    assert.deepEqual(sentFor, [BEN.wire.kid])
+  })
+
+test('not verified takes the mark away, also after a reload', async () => {
+  const tab = await shielded()
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  assert.deepEqual([tab.thread()?.verified, pin().verified_kid], [true, OLD_BEN.wire.kid])
+  await tab.dms.verifyPeer('ben', false, OLD_BEN.wire)
+  assert.deepEqual([tab.thread()?.verified, pin().verified_kid], [false, null])
+  assert.equal(!!(await open()).thread()?.verified, false)
+  assert.equal(await tab.send(), null)
+})
+
+test('not verified for an older code leaves the words about the next key up', async () => {
+  const tab = await shielded()
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  await newKey(tab)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  await tab.dms.verifyPeer('ben', false, OLD_BEN.wire)
+  assert.deepEqual([tab.thread()?.verified, tab.thread()?.keysChanged], [false, true])
+})
+
+for (const reads of [false, true])
+  test(`a mark for one key never shows on the next while it is checked${reads ? ', also when the chat loads again' : ''}`, async () => {
+    const tab = await shielded()
+    await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+    const go = slowCheck()
+    if (reads) {
+      bensKey = BEN.wire
+      tab.dms.patchThread('ben', { loaded: false })
+      await tab.dms.loadThread('ben')
+    } else await newKey(tab)
+    assert.deepEqual([tab.thread()?.keys?.them?.kid, tab.thread()?.verified], [BEN.wire.kid, false])
+    go()
+    await settle()
+    assert.deepEqual([tab.thread()?.verified, tab.thread()?.keysChanged], [false, true])
+  })
+
+test('another account never gets a mark from this one', async () => {
+  const tab = await shielded()
+  const go = slowCheck()
+  const marking = tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  await settle()
+  holdPeer = null
+  await catComesIn(tab, OLD_BEN.wire)
+  const was = tab.thread()
+  go()
+  await marking
+  await settle()
+  assert.deepEqual([tab.thread(), !!was?.verified, pin().verified_kid], [was, false, null])
+})
+
+test('a badge belongs to the key on show', async () => {
+  const tab = await shielded()
+  await tab.dms.verifyPeer('ben', true, OLD_BEN.wire)
+  await settle()
+  const go = slowCheck()
+  tab.dms.patchThread('ben', { loaded: false })
+  void tab.dms.loadThread('ben')
+  await settle()
+  holdPeer = null
+  await hears(tab, BEN.wire)
+  await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+  go()
+  await settle()
+  assert.deepEqual([tab.thread()?.verified, tab.thread()?.keysChanged], [false, true])
+})
+
+test('a chat still loading older lines looks at its key too', async () => {
+  lines = { ann: [row(1, 'ben', 'hi')] }
+  const tab = await shielded()
+  const { wait, open: go } = gate()
+  tab.store.set(tab.dms.dmReadingAtom, 'ben')
+  tab.dms.patchThread('ben', { loaded: false })
+  lines = { ann: Array.from({ length: 100 }, (_, i) => row(500 + i, 'ben', 'hi')) }
+  bensKey = BEN.wire
+  let asks = 0
+  hold = (path) => (path === '/api/dm/ben' && ++asks > 1 ? wait : null)
+  const loading = tab.dms.loadThread('ben')
+  await until(() => asks === 2, 'never asked for older lines')
+  await settle()
+  assert.deepEqual([tab.thread()?.keys?.them?.kid, tab.thread()?.keysChanged], [BEN.wire.kid, true])
+  hold = null
+  lines = { ann: [] }
+  go()
+  await loading
+})
+
+test('turning private chat on sends nothing when the check never ends', async () => {
+  const tab = await shielded()
+  on = false
+  asked = true
+  const go = slowCheck()
+  await newKey(tab)
+  assert.equal(await timedOut(() => tab.dms.toggleShield('ben', true)), 'failed')
+  assert.deepEqual([did(ACCEPT), on, tab.words()], [0, false, TOO_LONG])
+  go()
+})
+
+test('locking while a key is checked sends nothing', async () => {
+  const tab = await shielded()
+  const go = slowCheck()
+  const sending = tab.send()
+  await settle()
+  await tab.shield.lockShield()
+  go()
+  assert.equal(await sending, 'unlock private messages first')
+  assert.deepEqual([sentFor, tab.prompt()], [[], 'unlock'])
+})
+
+for (const [what, ends] of [
+  ['works', false],
+  ['never ends', true]
+] as const)
+  test(`another account never gets a message or words from a check that ${what}`, async () => {
+    const tab = await shielded()
+    const go = slowCheck()
+    await newKey(tab)
+    await waitsOut(async (tooLate) => {
+      const sending = tab.send()
+      await settle()
+      holdPeer = null
+      await catComesIn(tab, BEN.wire)
+      const was = tab.thread()
+      if (ends) await tooLate()
+      else go()
+      assert.equal(await sending, 'could not load the chat')
+      await settle()
+      assert.deepEqual([sentFor, tab.words(), tab.prompt(), tab.thread()], [[], undefined, undefined, was])
+    })
+    go()
+    assert.equal(await tab.send(), null)
+    assert.deepEqual(sentFor, [BEN.wire.kid])
+  })
+
+const NOT_LOADED = 'could not load the chat'
+const CHAT = '/api/dm/ben'
+const row = (id: number, from: string, text: string, more: Frame = {}) => ({ id, from, to: from === 'ben' ? cookie.name : 'ben', text, at: id, images: [], reply: null, ...more })
+const file = (mime: string) => ({ id: '55555555-5555-4555-8555-555555555555', key: 'k'.repeat(43), iv: 'i'.repeat(16), sha256: 'a'.repeat(64), mime, bytes: 9, token: 'token' })
+const picture = { images: [file('image/webp')], video: null, audio: null }
+const voice = { images: [], video: null, audio: { ...file('audio/webm'), duration_ms: 900, peaks: [1, 2] } }
+const cached = () => [...(disk.get('cache') ?? [])]
+const keysChanged = () => Response.json({ error: 'keys changed', keys: { me: ANN.wire, them: BEN.wire } }, { status: 409 })
+const later = () => Response.json({ error: 'try later' }, { status: 503 })
+
+type Opened = Awaited<ReturnType<typeof open>>
+interface Ask {
+  what: string
+  path: string
+  press: (tab: Opened) => Promise<unknown> | void
+  shield?: boolean
+  yes?: () => Response
+}
+const mine = (tab: Opened) => tab.thread()!.lines.find((line) => line.id === 7)!
+const sealedAsks: Ask[] = [
+  { what: 'a private message', path: CHAT, shield: true, press: (tab) => tab.dms.sendDm('ben', 'hello') },
+  { what: 'a private picture', path: CHAT, shield: true, press: (tab) => tab.dms.sendDm('ben', '', [], null, null, null, picture) },
+  { what: 'a private voice message', path: CHAT, shield: true, press: (tab) => tab.dms.sendDm('ben', '', [], null, null, null, voice) }
+]
+const asks: Ask[] = [
+  ...sealedAsks,
+  { what: 'a readable message', path: CHAT, press: (tab) => tab.dms.sendDm('ben', 'hello') },
+  { what: 'a readable picture', path: CHAT, press: (tab) => tab.dms.sendDm('ben', '', ['55555555-5555-4555-8555-555555555555']) },
+  { what: 'a readable voice message', path: CHAT, press: (tab) => tab.dms.sendDm('ben', '', [], null, null, '55555555-5555-4555-8555-555555555555') },
+  { what: 'a mood', path: CHAT, press: (tab) => tab.dms.sendMascot('ben', 'wave'), yes: () => Response.json(row(60, 'ann', '', { mascot: 'wave' }), { status: 201 }) },
+  { what: 'a nudge', path: `${SHIELD}/nudge`, press: (tab) => tab.dms.nudgeShield('ben'), yes: () => Response.json(row(60, 'ann', 'nudge'), { status: 201 }) },
+  { what: 'an ask for private chat', path: `${SHIELD}/request`, press: (tab) => tab.dms.askShield('ben'), yes: () => Response.json({ pending: { by: 'ann', at: 5 } }) },
+  { what: 'an ask taken back', path: `${SHIELD}/cancel`, press: (tab) => tab.dms.dropShieldAsk('ben', 'cancel') },
+  { what: 'private chat turned off in settings', path: `${SHIELD}/off`, shield: true, press: (tab) => tab.dms.turnOffChatShield('ben'), yes: () => Response.json({ on: false, by: 'ann', at: 5, id: 60 }) },
+  { what: 'a reaction', path: `${CHAT}/react`, press: (tab) => tab.dms.reactDm('ben', mine(tab), 'wave'), yes: () => Response.json({ id: 7, reactions: [] }) },
+  { what: 'a hidden link card', path: `${CHAT}/embed/hide`, press: (tab) => tab.dms.hideDmEmbed('ben', mine(tab)) },
+  { what: 'a deleted message', path: `${CHAT}/delete`, press: (tab) => tab.dms.deleteDm('ben', mine(tab)) },
+  { what: 'old messages deleted', path: `${CHAT}/delete-plaintext`, press: (tab) => tab.dms.deleteMyPlaintext('ben') }
+]
+
+async function pressed({ path, press, shield = false }: Ask) {
+  bensKey = OLD_BEN.wire
+  on = shield
+  media = true
+  lines = { ann: [row(7, 'ann', 'from ann')], cat: [row(8, 'ben', 'hi cat'), row(9, 'cat', 'hi ben')] }
+  const tab = await open()
+  const { wait, open: go } = gate()
+  let held = false
+  hold = (asked, method) => {
+    if (asked !== path || method === 'GET' || held) return null
+    held = true
+    return wait
+  }
+  const done = press(tab)
+  await until(() => held, 'never sent')
+  hold = null
+  asked = false
+  return { tab, done, go }
+}
+
+async function landsNowhere(tab: Opened, done: unknown, go: () => void, path: string, says: (() => Response) | undefined) {
+  const was = tab.thread()
+  const last = tab.store.get(tab.dms.dmsAtom)
+  const kept = cached()
+  if (says) answers = (asks) => (asks === path ? says() : null)
+  go()
+  const result = await done
+  await settle()
+  answers = null
+  assert.deepEqual([tab.thread(), tab.words(), tab.prompt(), tab.store.get(tab.dms.dmsAtom)], [was, undefined, undefined, last])
+  assert.deepEqual(cached(), kept)
+  return result
+}
+
+for (const ask of asks)
+  for (const [answer, says] of [
+    ['yes', ask.yes],
+    ['a refusal', later]
+  ] as const)
+    test(`an answer belongs to the account that asked: ${ask.what}, ${answer}`, async () => {
+      const { tab, done, go } = await pressed(ask)
+      await catComesIn(tab, BEN.wire)
+      await landsNowhere(tab, done, go, ask.path, says)
+    })
+
+for (const ask of sealedAsks) {
+  test(`an answer belongs to the account that asked: ${ask.what}, keys changed`, async () => {
+    const { tab, done, go } = await pressed(ask)
+    await catComesIn(tab, OLD_BEN.wire)
+    const pins = new Map(disk.get('peers'))
+    assert.equal(await landsNowhere(tab, done, go, ask.path, keysChanged), NOT_LOADED)
+    assert.deepEqual(disk.get('peers'), pins)
+  })
+
+  test(`an answer belongs to the account that asked: ${ask.what}, signed out`, async () => {
+    const { tab, done, go } = await pressed(ask)
+    await tab.auth.logout()
+    await settle()
+    assert.equal(await landsNowhere(tab, done, go, ask.path, undefined), null)
+    assert.equal(tab.thread(), undefined)
+  })
+
+  for (const [when, breaks] of [
+    ['still locked', false],
+    ['with the refresh failing', true]
+  ] as const)
+    test(`an answer belongs to the account that asked: ${ask.what}, the next account ${when}`, async () => {
+      const { tab, done, go } = await pressed(ask)
+      await tab.auth.logout()
+      cookie = CAT
+      if (breaks) failing = (path) => path !== '/api/login' && path !== CHAT
+      await tab.auth.login('cat', 'password')
+      if (!breaks) await until(() => tab.store.get(tab.state.shieldStateAtom) === 'locked', 'the shield never loaded for cat')
+      tab.dms.openDmWith('ben')
+      await until(() => !!tab.thread()?.loaded, 'the chat never loaded')
+      await settle()
+      assert.equal(await landsNowhere(tab, done, go, ask.path, undefined), null)
+    })
+}
+
+test('an answer belongs to the account that asked: a search finds only its own words', async () => {
+  const { tab, done, go } = await pressed(sealedAsks[0]!)
+  await catComesIn(tab, BEN.wire)
+  await landsNowhere(tab, done, go, CHAT, undefined)
+  const { searchHere } = await tab.src<typeof import('../src/infra/shield/dm-crypto.ts')>('shield/dm-crypto.ts')
+  assert.deepEqual(await searchHere('ben', 'hello'), [])
+})
+
+test('an answer belongs to the account that asked: a key that moved', async () => {
+  const tab = await shielded()
+  const { wait, open: go } = gate()
+  hold = (path) => (path === '/api/shield/keys/ben' ? wait : null)
+  tab.socket.hear({ type: 'shield_keys', name: 'ben', user_id: BEN.id, kid: BEN.wire.kid })
+  await until(() => did(BENS_KEY) === 1, 'never asked for their key')
+  hold = null
+  await catComesIn(tab, BEN.wire)
+  await landsNowhere(tab, null, go, BENS_KEY, undefined)
+  assert.equal(tab.thread()?.keys?.me, CAT.wire.kid)
+})
+
+for (const ask of asks.slice(0, 8))
+  test(`an answer still lands for the account that asked: ${ask.what}`, async () => {
+    const { tab, done, go } = await pressed(ask)
+    const { yes } = ask
+    if (yes) answers = (path) => (path === ask.path ? yes() : null)
+    go()
+    assert.ok([null, true].includes((await done) as null | true))
+    assert.equal(tab.thread()?.lines.length, 2)
+    assert.equal(tab.thread()?.lines.at(-1)?.from, 'ann')
+    if (ask.shield) assert.equal(cached().length, 1)
+  })
+
+const PLACES: { where: string; sees: boolean; go: (tab: Opened) => void }[] = [
+  { where: 'its chat open', sees: true, go: () => undefined },
+  { where: 'another chat open', sees: false, go: (tab) => tab.dms.selectDm('dan') },
+  { where: 'the chat closed', sees: false, go: (tab) => tab.dms.hideDms() },
+  { where: 'the tab hidden', sees: false, go: () => void Object.assign(document, { visibilityState: 'hidden' }) }
+]
+for (const { where, sees, go } of PLACES) {
+  const from = async (tab: Opened, press: () => Promise<unknown>, wait?: { over: () => void; begun: () => Promise<void> }) => {
+    try {
+      tab.dms.dmsShown()
+      tab.dms.openDmWith('ben')
+      await settle()
+      if (!wait) go(tab)
+      const done = press()
+      if (wait) {
+        await wait.begun()
+        go(tab)
+        wait.over()
+      }
+      return await done
+    } finally {
+      Object.assign(document, { visibilityState: 'visible' })
+    }
+  }
+
+  test(`a readable message and a mood say whether they are sent with ${where}`, async () => {
+    const tab = await open()
+    assert.equal(await from(tab, () => tab.dms.sendDm('ben', 'hello')), null)
+    assert.equal(await from(tab, () => tab.dms.sendMascot('ben', 'wave')), null)
+    assert.deepEqual(onScreen, [sees, sees])
+  })
+
+  test(`a private message that waits for the key check says whether it goes with ${where}`, async () => {
+    const tab = await shielded()
+    assert.equal(await from(tab, tab.send, { over: slowCheck(), begun: settle }), null)
+    assert.deepEqual([sentFor, onScreen], [[OLD_BEN.wire.kid], [sees]])
+  })
+
+  test(`an accept that waits for their key says whether it goes with ${where}`, async () => {
+    const tab = await askedAfterOpening()
+    const key = gate()
+    let waits = false
+    hold = (path) => (path === '/api/shield/keys/ben' ? ((waits = true), key.wait) : null)
+    const accepted = await from(tab, () => tab.dms.acceptShield('ben'), { over: key.open, begun: () => until(() => waits, 'never asked for their key') })
+    assert.deepEqual([accepted, on, onScreen], [true, true, [sees]])
+  })
+}

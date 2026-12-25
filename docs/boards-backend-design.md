@@ -337,6 +337,18 @@ A hit refuses new threads and replies with 403 `banned` (code `board_banned`). A
 
 Check `from_hash <> to_hash`. Unique `(to_post_id, from_hash)` where status is `pending`, so one open ask per post per asker.
 
+### board_anon_request_posts
+
+| column | type | notes |
+| --- | --- | --- |
+| id | uuid pk | the ask id its asker was given |
+| request_id | uuid not null | fk requests, deleted with it |
+| thread_id | uuid not null | |
+| to_public_id | bigint not null | the post that was asked |
+| created_at | timestamptz not null | |
+
+Unique `(request_id, to_public_id)`. Empty until one person asks the same person twice: then every post they asked has a row here, the first one included, and the request itself stays one row.
+
 ### board_anon_chats
 
 | column | type | notes |
@@ -377,7 +389,7 @@ Index `(chat_id, id)`.
 | slug | text unique not null | |
 | title | text not null | |
 | body | text not null default `''` | |
-| href | text null | optional link. empty means no link |
+| href | text null | no longer shown or written by the site or admin. links go in `body` |
 | published_at | timestamptz null | null is a draft |
 | created_by | uuid null | |
 | created_at | timestamptz not null | |
@@ -405,7 +417,7 @@ A ghost profile does not list these, even if the row is still there, once offboa
 
 ## Public endpoints
 
-Auth words: `none` means a cookie is optional. `poster` means the poster cookie is set if missing, and a login is used when present. `account` means a login is required. Errors are `{ "error": "..." }`, lowercase, short. 429 also sends `retry_after` seconds, same as the rest of the API.
+Auth words: `none` means a cookie is optional. `poster` means the poster cookie is set if missing, and a login is used when present. `account` means a login is required. Errors are `{ "error": "..." }`, lowercase, short. 429 also sends `retry_after` seconds, same as the rest of the API. A board, thread, account or word in the address that holds a zero byte (`%00`) answers like one nobody has, without a database error.
 
 Reads use the existing read tier, 600 per minute per account or IP, unless a row below says otherwise.
 
@@ -675,7 +687,7 @@ Auth none. Published site news, newest first, 200 max. Cache 60 seconds.
 
 Auth none. One published post, as `{ "post": { … } }` with the fields above. `:slug` matches the id, the stored slug, or the cleaned slug of a stored one, newest first. 404 `no such news` for a draft or no match. Cache 60 seconds.
 
-The site shows a post's body with the boards' small markdown (`post-format.ts`), never as html: on home, three cards with the title, time, link host and two lines; at `/news`, every post with three lines; at `/news/:slug`, the whole body, the date and the link.
+The site draws a post's body as markdown with the about page's parser and its limits (`siteMarkdownToHtml` in `frontend/src/infra/markdown.ts`, drawn by `HtmlView.tsx`), never as html: headings, bold, italic, lists, quotes, links and line breaks as in `about.md`, and on news also `` `code` `` and links to a path on this site (`[boards](/board/tech)`). Any other address (`javascript:`, `//host`) leaves the words without a link. `/news` shows every post whole, `/news/:slug` one post with its date, and home one row a post with the words and no marks (`newsLine`). `href` is still stored and sent, but nothing shows or writes it any more: links go in the text.
 
 ### GET /api/blog
 
@@ -739,7 +751,11 @@ Auth account. Replaces the whole set. Words are trimmed, lowercased, 1 to 32 cha
 
 ### POST /api/boards/:slug/threads/:threadSlug/posts/:postId/ask
 
-Auth an account: the "add friend" on a post. Rate 10 per hour per poster hash. Asks the author of that post to be friends. 201 `{ "id" }`. 400 `that is you` (also when the post is your own account's). 401 `sign_in` when logged out. 403 `banned`. 404 `no such post`. 409 `already asked`. When the post has an account, that account gets a `friend_ask` notification whose actor is the asker.
+Auth an account: the "add friend" on a post. Rate 10 per hour per poster hash. Asks the author of that post to be friends. 201 `{ "id" }`. 400 `that is you` (also when the post is your own account's). 401 `sign_in` when logged out. 403 `banned`. 404 `no such post`. When the post has an account, that account gets a `friend_ask` notification whose actor is the asker.
+
+One person has one pending request to another. A second ask, from any other post of theirs, joins the open request as long as the target still sees it (`boards::send_ask`, in a transaction that holds the asker's `users` row): the target keeps one row with the first post on it, gets no second notification, and the 7 days start again. The asker gets the same 201 with an id of its own, and their list keeps one row per post, each with its own 7 days and its own cancel. Asking the same post again answers 201 with the id it already has. Pending duplicates from before this are left in the table and read as one: the target's list and notifications show the oldest. Accept and decline settle every pending request from that asker to the target. After a decline the asker sees only the first post as declined; the others read `pending` until their own 7 days end, so nobody learns that two anonymous posts are one person. Until then they act like any other pending request: asking that post again answers with the id it already has, and cancel, expiry and the sweep work the same (`boards::waiting_post_sql` says which posts still wait). A request is also hidden from the target once the two became friends after it was sent. When the target's own request to the asker was accepted after it was sent, it stays hidden after they unfriend too; the asker's own list does not change, since that would tell whose post they asked. Asking the same post again after unfriending reaches them: the request shows again and rings once, unless another request from that person is already open (`boards::show_again`). It still ends 7 days after the post was first asked, on both sides. When that post's own 7 days are over, asking it again is a new request.
+
+A follow and an ask from the same person share one notification too: whichever came first stays, and the other adds none. If the ask is cancelled or expires while the follow still waits, its notification is removed and the follow gets one of its own, told live like any other. An accept makes both follows first and then tells them; when the two had asked each other, the other request's notification is removed too. Following each other by hand does the same: once both follow, the request's notification is removed and told live, so the bell and its number agree. The request itself stays.
 
 The target sees an ask when its poster hash is the post's, or its account wrote the post. A logged-out target sees asks with the same cookie. A logged-in target sees asks for their account, for their cookie, and for any post their account wrote, so a post made before signing in still finds them. Signing in or up, by password or with a provider, first gives the guest cookie's pending asks to that account (`boards::claim_asks`), since password sign-in clears the cookie. An ask with a `to_user` belongs to that account alone, and the cookie no longer opens it. When the browser was already signed in, the asks go to the account it was signed in as; when it holds a login that no longer works, nobody gets them. A provider sign-in keeps the guest cookie, but only for as long as its own login lasts, and clears it when the browser last belonged to another account or to a dead login. A cookie one account has claimed asks from never pays out to another account, and nobody is given an ask they sent themselves. Asking shows the asker: the target's `GET /api/anon-requests` row has `from` (name, avatar, verified) and the `friend_ask` notification's actor is the asker. The asker never learns the target's account before an accept; their rows have `from: null`.
 
@@ -753,7 +769,7 @@ Auth poster.
 
 ### POST /api/anon-requests/:id/accept
 
-Auth the target, signed in. Makes the two accounts friends (each follows the other) and opens the anon chat. 200 `{ "chatId": "uuid", "name": "asker" }`. 401 `sign_in` for a logged-out target. 403 `not yours`. 409 `not pending`, or `no_account` when the asker has none.
+Auth the target, signed in. Makes the two accounts friends (each follows the other) and opens the anon chat. 200 `{ "chatId": "uuid", "name": "asker" }`. 401 `sign_in` for a logged-out target. 404 `no such ask` for anyone else. 403 `500 is the max. remove one` when either of the two already follows 500 people: the follows are part of the same transaction (`follows::befriend`), so the ask keeps waiting. 409 `not pending`, or `no_account` when the asker has none.
 
 ### POST /api/anon-requests/:id/decline
 
@@ -761,11 +777,11 @@ Auth the target, by cookie or account. 204.
 
 ### POST /api/anon-requests/:id/cancel
 
-Auth the asker, by cookie or account. Deletes a pending ask. 204. 404 `no such ask`.
+Auth the asker, by cookie or account. Deletes a pending ask, or only that post of a request with several. 204. 404 `no such ask`.
 
-A pending ask lives 7 days from `created_at`. After that it is gone at read time: `GET /api/anon-requests` leaves it out (live rows carry `expiresAt`), its `friend_ask` notification is left out of the list, and accept, decline and cancel answer 410 `expired` ("request expired"). An hourly sweep (`boards::sweep_asks`, one box at a time under a redis lease) deletes expired pending rows and their notifications, and asking the same post again clears the old one first.
+A pending ask lives 7 days from `created_at`, and no longer than the newest post on it (`boards::live_ask_sql`). After that it is gone at read time: `GET /api/anon-requests` leaves it out (live rows carry `expiresAt`), its `friend_ask` notification is left out of the list, and accept, decline and cancel answer 410 `expired` ("request expired"). An hourly sweep (`boards::sweep_asks`, one box at a time under a redis lease) deletes expired pending rows and their notifications, and the expired posts that still waited under another request, and asking the same post again clears the old one first.
 
-Each ask to a post with an account is one `friend_ask` notification whose text is the ask id. Accept, decline and cancel delete it and send `notify_removed`, so every tab drops it.
+Each request to a post with an account is one `friend_ask` notification whose text is the request id. Accept, decline and cancel delete it and send `notify_removed`, so every tab drops it. Whether or not that notification is still there (it may have been dismissed), the end of a request also sends `asks_changed` to the person it was sent to, so an open page reads the requests again (docs/notifications.md); the asker is told nothing by it.
 
 ### GET /api/anon-chats/:id
 

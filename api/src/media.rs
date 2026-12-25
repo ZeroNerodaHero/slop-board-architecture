@@ -190,28 +190,121 @@ pub(crate) enum Access {
     Public,
     Private,
     LogIn,
+    Banned,
+    Adult,
     Refused,
 }
 
-pub(crate) async fn access(db: &PgPool, kind: Kind, id: Uuid, viewer: Option<Uuid>) -> Result<Option<Access>, sqlx::Error> {
-    let sql = format!(
+#[derive(sqlx::FromRow)]
+struct AccessRow {
+    posted_kind: Option<String>,
+    created_by: Option<Uuid>,
+    belongs: Option<bool>,
+    readable: Option<bool>,
+    banned: Option<bool>,
+    adult: Option<bool>,
+}
+
+fn access_sql(kind: Kind) -> String {
+    let sees = crate::groups::sees_sql("$2", "$3");
+    let posted_in = "c.server = x.posted_group AND c.name = split_part(x.posted_channel, '/', 2) AND c.kind = 'text' AND c.created_at <= x.posted_at";
+    let near = "BETWEEN x.posted_at - interval '1 minute' AND x.posted_at + interval '5 minutes'";
+    let moved_embed = match kind {
+        Kind::Image => format!(
+            "OR EXISTS (SELECT 1 FROM channels c JOIN chat_embeds e ON e.channel = c.server || '/' || c.name
+                        WHERE c.server = x.posted_group AND c.kind = 'text' AND e.created_at {near} AND e.embed->'image'->>'id' = x.id::text AND {sees})"
+        ),
+        _ => String::new(),
+    };
+    format!(
         "SELECT x.posted_kind, x.created_by,
                 (x.posted_kind = 'dm' AND $2::uuid IN (x.posted_dm_a, x.posted_dm_b))
-                 OR (x.posted_kind = 'group' AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $2 AND m.group_name = x.posted_group))
+                 OR (x.posted_kind = 'group' AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $2 AND m.group_name = x.posted_group)
+                     AND NOT EXISTS (SELECT 1 FROM channels c WHERE {posted_in} AND NOT {sees})) AS belongs,
+                x.posted_kind = 'group' AND EXISTS (SELECT 1 FROM groups g WHERE g.name = x.posted_group AND g.public)
+                 AND (EXISTS (SELECT 1 FROM channels c WHERE {posted_in} AND {sees})
+                      OR (strpos(x.posted_channel, '~') = 0 AND NOT EXISTS (SELECT 1 FROM channels c WHERE {posted_in})
+                          AND (EXISTS (SELECT 1 FROM channels c JOIN chat_lines l ON l.channel = c.server || '/' || c.name
+                                       WHERE c.server = x.posted_group AND c.kind = 'text' AND l.at {near}
+                                         AND strpos(concat_ws(',', l.image, l.video, l.audio), x.id::text) > 0 AND {sees})
+                               {moved_embed}))) AS readable,
+                x.posted_kind = 'group' AND EXISTS (SELECT 1 FROM bans b WHERE b.group_name = x.posted_group AND b.user_id = $2) AS banned,
+                x.posted_kind = 'group' AND EXISTS (SELECT 1 FROM groups g WHERE g.name = x.posted_group AND g.adult_content) AS adult
          FROM {} x WHERE x.id = $1",
         kind.table()
-    );
-    let row: Option<(Option<String>, Option<Uuid>, Option<bool>)> = sqlx::query_as(&sql).bind(id).bind(viewer).fetch_optional(db).await?;
-    let Some((posted, by, belongs)) = row else { return Ok(None) };
-    if posted.as_deref() == Some("public") {
+    )
+}
+
+pub(crate) async fn access(db: &PgPool, kind: Kind, id: Uuid, viewer: Option<Uuid>, site_admin: bool) -> Result<Option<Access>, sqlx::Error> {
+    let row: Option<AccessRow> = sqlx::query_as(&access_sql(kind)).bind(id).bind(viewer).bind(site_admin).fetch_optional(db).await?;
+    let Some(row) = row else { return Ok(None) };
+    let is = |fact: Option<bool>| fact == Some(true);
+    if row.posted_kind.as_deref() == Some("public") {
         return Ok(Some(Access::Public));
     }
-    let Some(viewer) = viewer else { return Ok(Some(Access::LogIn)) };
-    Ok(Some(if by == Some(viewer) || belongs == Some(true) { Access::Private } else { Access::Refused }))
+    if (viewer.is_some() && row.created_by == viewer) || is(row.belongs) {
+        return Ok(Some(Access::Private));
+    }
+    if is(row.readable) {
+        return Ok(Some(if is(row.banned) {
+            Access::Banned
+        } else if is(row.adult) && !site_admin {
+            Access::Adult
+        } else {
+            Access::Private
+        }));
+    }
+    Ok(Some(if viewer.is_some() { Access::Refused } else { Access::LogIn }))
+}
+
+fn set_aside_sql(kind: Kind) -> String {
+    let visitor = crate::groups::sees_sql("NULL::uuid", "false");
+    let open = format!("c.server = $2 AND c.kind = 'text' AND ({visitor} OR c.server || '/' || c.name = x.posted_channel)");
+    let since = "x.created_at - interval '1 minute'";
+    let on_a_kept_card = match kind {
+        Kind::Image => format!(
+            "AND NOT EXISTS (SELECT 1 FROM channels c JOIN chat_embeds e ON e.channel = c.server || '/' || c.name
+                             WHERE {open} AND (e.channel, e.line_id) IS DISTINCT FROM ($4, $5) AND e.created_at >= {since}
+                               AND NOT e.hidden AND e.embed->'image'->>'id' = x.id::text)"
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "UPDATE {} x SET posted_channel = $3 WHERE x.id = $1 AND x.posted_kind = 'group' AND x.posted_group = $2
+         AND NOT EXISTS (SELECT 1 FROM channels c JOIN chat_lines l ON l.channel = c.server || '/' || c.name
+                         WHERE {open} AND (l.channel, l.id) IS DISTINCT FROM ($4, $5) AND l.at >= {since}
+                           AND strpos(concat_ws(',', l.image, l.video, l.audio), x.id::text) > 0)
+         {on_a_kept_card}",
+        kind.table()
+    )
+}
+
+async fn set_aside(tx: &mut sqlx::PgConnection, group: &str, room: &str, deleted: Option<&str>, media: impl Iterator<Item = (Kind, &str)>) -> Result<(), sqlx::Error> {
+    let gone = crate::set_aside::aside(room, Uuid::from_u128(rand::random()));
+    let mut media: Vec<(Kind, Uuid)> = media.filter_map(|(kind, id)| Some((kind, Uuid::parse_str(id).ok()?))).collect();
+    media.sort_by_key(|(kind, id)| (kind.table(), *id));
+    media.dedup();
+    for (kind, id) in media {
+        sqlx::query(&format!("SELECT 1 FROM {} WHERE id = $1 FOR NO KEY UPDATE", kind.table())).bind(id).execute(&mut *tx).await?;
+        sqlx::query(&set_aside_sql(kind)).bind(id).bind(group).bind(&gone).bind(room).bind(deleted).execute(&mut *tx).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn line_deleted(tx: &mut sqlx::PgConnection, group: &str, room: &str, line: &str, media: &[(Kind, &str)]) -> Result<(), sqlx::Error> {
+    let card: Option<String> = sqlx::query_scalar("SELECT embed->'image'->>'id' FROM chat_embeds WHERE channel = $1 AND line_id = $2 FOR UPDATE").bind(room).bind(line).fetch_optional(&mut *tx).await?.flatten();
+    set_aside(tx, group, room, Some(line), media.iter().copied().chain(card.as_deref().map(|id| (Kind::Image, id)))).await
+}
+
+pub(crate) async fn card_hidden(tx: &mut sqlx::PgConnection, group: &str, room: &str, picture: &str) -> Result<(), sqlx::Error> {
+    set_aside(tx, group, room, None, std::iter::once((Kind::Image, picture))).await
 }
 
 pub(crate) async fn missing(db: &PgPool, kind: Kind, id: Uuid) -> ApiError {
-    let removed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM media_removed WHERE id = $1)").bind(id).fetch_one(db).await.unwrap_or(false);
+    let removed: bool = match sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM media_removed WHERE id = $1)").bind(id).fetch_one(db).await {
+        Ok(removed) => removed,
+        Err(e) => return e.into(),
+    };
     if removed {
         ApiError::new(StatusCode::GONE, "removed")
     } else {
@@ -230,6 +323,8 @@ pub(crate) async fn missing(db: &PgPool, kind: Kind, id: Uuid) -> ApiError {
 pub(crate) fn refused(access: &Access) -> Option<ApiError> {
     match access {
         Access::LogIn => Some(ApiError::new(StatusCode::UNAUTHORIZED, "log in to see this")),
+        Access::Banned => Some(ApiError::new(StatusCode::FORBIDDEN, "you are banned")),
+        Access::Adult => Some(ApiError::new(StatusCode::FORBIDDEN, "nsfw. join to see")),
         Access::Refused => Some(ApiError::new(StatusCode::FORBIDDEN, "not yours to see")),
         Access::Public | Access::Private => None,
     }
@@ -491,64 +586,460 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    #[ignore]
-    async fn private_media_is_for_members_and_participants() {
+    const KINDS: [Kind; 3] = [Kind::Image, Kind::Video, Kind::Audio];
+
+    struct Town {
+        db: PgPool,
+        group: String,
+        people: std::collections::HashMap<&'static str, Uuid>,
+    }
+
+    async fn town(tag: &str) -> Town {
         use crate::auth::tests::{row, test_db};
 
-        let pool = test_db().await;
-        let run = std::process::id();
-        let group = format!("med{run}");
-        let alice = row(&pool, &format!("alice-v{run}"), Some("h")).await;
-        let bob = row(&pool, &format!("bob-v{run}"), Some("h")).await;
-        let carol = row(&pool, &format!("carol-v{run}"), Some("h")).await;
-        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'MED', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
-        for who in [alice, bob] {
-            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2")
-                .bind(&group)
-                .bind(who)
-                .execute(&pool)
+        let db = test_db().await;
+        let group = format!("{tag}{}", std::process::id());
+        let mut people = std::collections::HashMap::new();
+        for who in ["poster", "member", "staff", "stranger", "banned", "admin"] {
+            people.insert(who, row(&db, &format!("{group}-{who}"), Some("h")).await);
+        }
+        sqlx::query("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'TWN', '#5865f2', true)").bind(&group).execute(&db).await.unwrap();
+        for channel in ["general", "clips", "staff"] {
+            sqlx::query("INSERT INTO channels (server, name, home) VALUES ($1, $2, $2 = 'general')").bind(&group).bind(channel).execute(&db).await.unwrap();
+        }
+        let role: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'staff', '#ffffff', 0) RETURNING id").bind(&group).fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2)").bind(role).bind(people["staff"]).execute(&db).await.unwrap();
+        for who in ["poster", "member", "staff"] {
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2").bind(&group).bind(people[who]).execute(&db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO bans (group_name, user_id) VALUES ($1, $2)").bind(&group).bind(people["banned"]).execute(&db).await.unwrap();
+        let town = Town { db, group, people };
+        town.keep_to_staff("staff").await;
+        town
+    }
+
+    impl Town {
+        async fn run(&self, sql: &str) {
+            sqlx::query(sql).bind(&self.group).execute(&self.db).await.unwrap();
+        }
+
+        async fn keep_to_staff(&self, channel: &str) {
+            sqlx::query("INSERT INTO channel_roles (server, channel, role_id) SELECT $1, $2, id FROM roles WHERE group_name = $1").bind(&self.group).bind(channel).execute(&self.db).await.unwrap();
+        }
+
+        async fn posted(&self, kind: Kind, channel: &str) -> Uuid {
+            let id = upload(&self.db, kind, self.people["poster"]).await;
+            mark_posted(&self.db, kind, &[&id.to_string()], &Place::group(&format!("{}/{channel}", self.group), &self.group)).await.unwrap();
+            id
+        }
+
+        async fn line(&self, channel: &str, line: &str, kind: Kind, id: Uuid) {
+            let id = id.to_string();
+            let (video, audio) = (format!("{id},{}", Uuid::nil()), format!("{id},1000"));
+            let (image, video, audio) = match kind {
+                Kind::Image => (Some(id.as_str()), None, None),
+                Kind::Video => (None, Some(video.as_str()), None),
+                _ => (None, None, Some(audio.as_str())),
+            };
+            crate::history::store(&self.db, &format!("{}/{channel}", self.group), line, ("x", None), "hi", image, (video, audio), false, &[], None, &[]).await.unwrap();
+        }
+
+        async fn card(&self, channel: &str, line: &str, picture: Uuid) {
+            sqlx::query("INSERT INTO chat_embeds (channel, line_id, embed) VALUES ($1, $2, $3)")
+                .bind(format!("{}/{channel}", self.group))
+                .bind(line)
+                .bind(serde_json::json!({ "url": "https://example.com", "image": { "id": picture.to_string(), "width": 1, "height": 1 } }))
+                .execute(&self.db)
                 .await
                 .unwrap();
         }
-        for kind in [Kind::Image, Kind::Video, Kind::Audio] {
-            let id = upload(&pool, kind, alice).await;
-            assert_eq!(access(&pool, kind, id, Some(alice)).await.unwrap(), Some(Access::Private));
-            assert_eq!(access(&pool, kind, id, Some(bob)).await.unwrap(), Some(Access::Refused));
-            assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));
 
-            mark_posted(&pool, kind, &[&id.to_string()], &Place::group(&format!("{group}/general"), &group)).await.unwrap();
-            assert_eq!(access(&pool, kind, id, Some(bob)).await.unwrap(), Some(Access::Private));
-            assert_eq!(access(&pool, kind, id, Some(carol)).await.unwrap(), Some(Access::Refused));
-            assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));
-            sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2").bind(bob).bind(&group).execute(&pool).await.unwrap();
-            assert_eq!(access(&pool, kind, id, Some(bob)).await.unwrap(), Some(Access::Refused));
-            sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2").bind(alice).bind(&group).execute(&pool).await.unwrap();
-            assert_eq!(access(&pool, kind, id, Some(alice)).await.unwrap(), Some(Access::Private));
-            for who in [alice, bob] {
-                sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2")
-                    .bind(&group)
-                    .bind(who)
-                    .execute(&pool)
-                    .await
-                    .unwrap();
-            }
-
-            let id = upload(&pool, kind, carol).await;
-            mark_posted(&pool, kind, &[&id.to_string()], &Place::dm(carol, alice)).await.unwrap();
-            assert_eq!(access(&pool, kind, id, Some(alice)).await.unwrap(), Some(Access::Private));
-            assert_eq!(access(&pool, kind, id, Some(carol)).await.unwrap(), Some(Access::Private));
-            assert_eq!(access(&pool, kind, id, Some(bob)).await.unwrap(), Some(Access::Refused));
-            assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::LogIn));
-
-            let id = upload(&pool, kind, bob).await;
-            sqlx::query(&format!("UPDATE {} SET posted_kind = 'public', posted_at = now() WHERE id = $1", kind.table())).bind(id).execute(&pool).await.unwrap();
-            assert_eq!(access(&pool, kind, id, None).await.unwrap(), Some(Access::Public));
-            assert_eq!(access(&pool, kind, id, Some(carol)).await.unwrap(), Some(Access::Public));
-
-            assert_eq!(access(&pool, kind, Uuid::from_u128(rand::random()), Some(alice)).await.unwrap(), None);
+        async fn delete(&self, channel: &str, line: &str, media: &[(Kind, &str)]) {
+            let room = format!("{}/{channel}", self.group);
+            let mut tx = self.db.begin().await.unwrap();
+            line_deleted(&mut tx, &self.group, &room, line, media).await.unwrap();
+            sqlx::query("DELETE FROM chat_lines WHERE channel = $1 AND id = $2").bind(&room).bind(line).execute(&mut *tx).await.unwrap();
+            sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(&room).bind(line).execute(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
         }
 
+        async fn hide(&self, redis: &mut crate::timings::Redis, channel: &str, line: &str) {
+            let uid: Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&self.group).bind(channel).fetch_one(&self.db).await.unwrap();
+            let held = crate::set_aside::hold(&self.db, uid).await.unwrap().expect("a channel");
+            crate::unfurl::hide_line(held, redis, &self.group, line).await.unwrap();
+        }
+
+        async fn see(&self, kind: Kind, id: Uuid, who: &str) -> Access {
+            access(&self.db, kind, id, self.people.get(who).copied(), who == "admin").await.unwrap().expect("a row")
+        }
+
+        async fn check(&self, when: &str, kind: Kind, id: Uuid, want: [(&str, Access); 7]) {
+            for (who, want) in want {
+                assert_eq!(self.see(kind, id, who).await, want, "{when}: {kind:?} to {who}");
+            }
+        }
+
+        async fn done(self) {
+            for table in ["chat_videos", "chat_audio", "chat_images"] {
+                sqlx::query(&format!("DELETE FROM {table} WHERE created_by = $1")).bind(self.people["poster"]).execute(&self.db).await.unwrap();
+            }
+            self.run("DELETE FROM chat_lines WHERE starts_with(channel, $1 || '/')").await;
+            self.run("DELETE FROM chat_embeds WHERE starts_with(channel, $1 || '/')").await;
+            self.run("DELETE FROM groups WHERE name = $1").await;
+            sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(self.people.values().copied().collect::<Vec<_>>()).execute(&self.db).await.unwrap();
+        }
+    }
+
+    fn to_all(outside: Access, nobody: Access, banned: Access) -> [(&'static str, Access); 7] {
+        [
+            ("poster", Access::Private),
+            ("member", Access::Private),
+            ("staff", Access::Private),
+            ("admin", Access::Private),
+            ("stranger", outside),
+            ("nobody", nobody),
+            ("banned", banned),
+        ]
+    }
+
+    fn to_members() -> [(&'static str, Access); 7] {
+        let mut out = to_all(Access::Refused, Access::LogIn, Access::Refused);
+        out[3].1 = Access::Refused;
+        out
+    }
+
+    fn to_the_role() -> [(&'static str, Access); 7] {
+        let mut out = to_all(Access::Refused, Access::LogIn, Access::Refused);
+        out[1].1 = Access::Refused;
+        out
+    }
+
+    fn to_everyone() -> [(&'static str, Access); 7] {
+        to_all(Access::Private, Access::Private, Access::Banned)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn whoever_reads_a_line_sees_what_is_in_it() {
+        let t = town("rln").await;
+        for kind in KINDS {
+            let waiting = upload(&t.db, kind, t.people["poster"]).await;
+            let mut only_the_uploader = to_members();
+            only_the_uploader[1].1 = Access::Refused;
+            only_the_uploader[2].1 = Access::Refused;
+            t.check("not posted yet", kind, waiting, only_the_uploader).await;
+
+            let id = t.posted(kind, "clips").await;
+            t.check("a public group", kind, id, to_everyone()).await;
+            t.check("a channel kept to a role", kind, t.posted(kind, "staff").await, to_the_role()).await;
+
+            t.keep_to_staff("clips").await;
+            t.check("the channel is limited later", kind, id, to_the_role()).await;
+            t.run("DELETE FROM channel_roles WHERE server = $1 AND channel = 'clips'").await;
+            t.check("and opened again", kind, id, to_everyone()).await;
+
+            t.run("UPDATE groups SET public = false WHERE name = $1").await;
+            t.check("the group turned private", kind, id, to_members()).await;
+            t.run("UPDATE groups SET public = true WHERE name = $1").await;
+            t.check("and public again", kind, id, to_everyone()).await;
+
+            t.run("UPDATE groups SET adult_content = true WHERE name = $1").await;
+            t.check("adult content is on", kind, id, to_all(Access::Adult, Access::Adult, Access::Banned)).await;
+            t.run("UPDATE groups SET adult_content = false WHERE name = $1").await;
+
+            let dm = upload(&t.db, kind, t.people["poster"]).await;
+            mark_posted(&t.db, kind, &[&dm.to_string()], &Place::dm(t.people["poster"], t.people["member"])).await.unwrap();
+            let mut the_two = to_members();
+            the_two[2].1 = Access::Refused;
+            t.check("a direct message", kind, dm, the_two).await;
+
+            let board = upload(&t.db, kind, t.people["poster"]).await;
+            sqlx::query(&format!("UPDATE {} SET posted_kind = 'public', posted_at = now() WHERE id = $1", kind.table())).bind(board).execute(&t.db).await.unwrap();
+            assert_eq!(t.see(kind, board, "nobody").await, Access::Public);
+            assert_eq!(access(&t.db, kind, Uuid::from_u128(rand::random()), None, false).await.unwrap(), None);
+        }
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn media_follow_their_channel_and_their_line() {
+        let t = town("fcl").await;
+        let room = |channel: &str| format!("{}/{channel}", t.group);
+        for kind in KINDS {
+            let id = t.posted(kind, "clips").await;
+            let mut tx = t.db.begin().await.unwrap();
+            crate::set_aside::move_rows(&mut tx, &room("clips"), &room("shots")).await.unwrap();
+            tx.commit().await.unwrap();
+            t.run("UPDATE channels SET name = 'shots' WHERE server = $1 AND name = 'clips'").await;
+            t.check("the channel is renamed", kind, id, to_everyone()).await;
+            t.keep_to_staff("shots").await;
+            t.run("INSERT INTO channels (server, name) VALUES ($1, 'clips')").await;
+            t.check("renamed, limited, and its old name is used again", kind, id, to_the_role()).await;
+            t.run("DELETE FROM channel_roles WHERE server = $1 AND channel = 'shots'").await;
+
+            let deleted = t.posted(kind, "shots").await;
+            let mut tx = t.db.begin().await.unwrap();
+            line_deleted(&mut tx, &t.group, &room("shots"), "1-0", &[(kind, &deleted.to_string())]).await.unwrap();
+            tx.commit().await.unwrap();
+            t.check("its line is deleted", kind, deleted, to_members()).await;
+            t.check("another line is not", kind, id, to_everyone()).await;
+
+            let mut tx = t.db.begin().await.unwrap();
+            crate::set_aside::move_rows(&mut tx, &room("shots"), &crate::set_aside::aside(&room("shots"), Uuid::from_u128(1))).await.unwrap();
+            tx.commit().await.unwrap();
+            t.run("DELETE FROM channels WHERE server = $1 AND name = 'shots'").await;
+            t.check("the channel is deleted", kind, id, to_members()).await;
+        }
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn deleting_a_line_closes_its_link_card_picture() {
+        let t = town("dlc").await;
+        t.card("clips", "1-0", t.posted(Kind::Image, "clips").await).await;
+        let card = t.posted(Kind::Image, "clips").await;
+        t.card("clips", "2-0", card).await;
+        t.check("a link card", Kind::Image, card, to_everyone()).await;
+        t.delete("clips", "2-0", &[]).await;
+        t.check("the line of the link card is deleted", Kind::Image, card, to_members()).await;
+
+        let shared = t.posted(Kind::Image, "clips").await;
+        t.card("clips", "3-0", shared).await;
+        t.card("general", "4-0", shared).await;
+        t.delete("clips", "3-0", &[]).await;
+        t.check("another link card names it", Kind::Image, shared, to_everyone()).await;
+        t.delete("general", "4-0", &[]).await;
+        t.check("no link card names it", Kind::Image, shared, to_members()).await;
+
+        let hidden = t.posted(Kind::Image, "clips").await;
+        t.card("clips", "5-0", hidden).await;
+        t.card(&crate::set_aside::aside("clips", Uuid::from_u128(1)), "6-0", hidden).await;
+        t.delete("clips", "5-0", &[]).await;
+        t.check("only a link card set aside names it", Kind::Image, hidden, to_members()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn deleting_one_of_two_lines_leaves_what_they_share_open() {
+        let t = town("two").await;
+        let now = chrono::Utc::now().timestamp_millis();
+        for (i, kind) in KINDS.into_iter().enumerate() {
+            let id = t.posted(kind, "clips").await;
+            let line = |n: usize| format!("{now}-{}", i * 10 + n);
+            t.line("clips", &line(0), kind, id).await;
+            t.line("clips", &line(1), kind, id).await;
+            t.line(&crate::set_aside::aside("clips", Uuid::from_u128(1)), &line(2), kind, id).await;
+            t.delete("clips", &line(0), &[(kind, &id.to_string())]).await;
+            t.check("the other line names it", kind, id, to_everyone()).await;
+            t.delete("clips", &line(1), &[(kind, &id.to_string())]).await;
+            t.check("only a line set aside names it", kind, id, to_members()).await;
+        }
+        let both = t.posted(Kind::Image, "clips").await;
+        let (line, card) = (format!("{now}-90"), format!("{now}-91"));
+        t.line("clips", &line, Kind::Image, both).await;
+        t.card("clips", &card, both).await;
+        t.delete("clips", &card, &[]).await;
+        t.check("a line names what a deleted link card did", Kind::Image, both, to_everyone()).await;
+        t.card("clips", &card, both).await;
+        t.delete("clips", &line, &[(Kind::Image, &both.to_string())]).await;
+        t.check("a link card names what a deleted line did", Kind::Image, both, to_everyone()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn deleting_both_lines_at_once_closes_what_they_share() {
+        let t = town("bth").await;
+        let shared = t.posted(Kind::Image, "clips").await;
+        t.card("clips", "1-0", shared).await;
+        t.card("clips", "2-0", shared).await;
+        let room = format!("{}/clips", t.group);
+        let mut first = t.db.begin().await.unwrap();
+        line_deleted(&mut first, &t.group, &room, "1-0", &[]).await.unwrap();
+        let second = t.delete("clips", "2-0", &[]);
+        let finish = async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = '1-0'").bind(&room).execute(&mut *first).await.unwrap();
+            first.commit().await.unwrap();
+        };
+        tokio::join!(second, finish);
+        t.check("both are deleted", Kind::Image, shared, to_members()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn hiding_a_link_card_closes_its_picture() {
+        let t = town("hlc").await;
+        let mut redis = crate::test_state(t.db.clone(), crate::shield::Config::from_vars(|_| None)).await.redis;
+        let now = chrono::Utc::now().timestamp_millis();
+        let line = |n: usize| format!("{now}-{n}");
+
+        let card = t.posted(Kind::Image, "clips").await;
+        t.card("clips", &line(1), card).await;
+        t.check("a link card", Kind::Image, card, to_everyone()).await;
+        t.hide(&mut redis, "clips", &line(1)).await;
+        t.check("the link card is hidden", Kind::Image, card, to_members()).await;
+        let row: (Option<serde_json::Value>, bool) = sqlx::query_as("SELECT embed, hidden FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(format!("{}/clips", t.group)).bind(line(1)).fetch_one(&t.db).await.unwrap();
+        assert_eq!(row, (None, true), "the card stays hidden and empty");
+        t.hide(&mut redis, "clips", &line(1)).await;
+        t.hide(&mut redis, "clips", &line(2)).await;
+
+        let shared = t.posted(Kind::Image, "clips").await;
+        t.card("clips", &line(3), shared).await;
+        t.card("general", &line(4), shared).await;
+        t.hide(&mut redis, "clips", &line(3)).await;
+        t.check("another link card shows it", Kind::Image, shared, to_everyone()).await;
+        t.hide(&mut redis, "general", &line(4)).await;
+        t.check("both link cards are hidden", Kind::Image, shared, to_members()).await;
+
+        let covered = t.posted(Kind::Image, "clips").await;
+        t.card("clips", &line(5), covered).await;
+        t.card("clips", &line(6), covered).await;
+        sqlx::query("UPDATE chat_embeds SET hidden = true WHERE channel = $1 AND line_id = $2").bind(format!("{}/clips", t.group)).bind(line(6)).execute(&t.db).await.unwrap();
+        t.hide(&mut redis, "clips", &line(5)).await;
+        t.check("a hidden link card does not show it", Kind::Image, covered, to_members()).await;
+
+        let own = t.posted(Kind::Image, "clips").await;
+        t.line("clips", &line(7), Kind::Image, own).await;
+        t.card("clips", &line(7), own).await;
+        t.hide(&mut redis, "clips", &line(7)).await;
+        t.check("the line of the hidden link card shows it itself", Kind::Image, own, to_everyone()).await;
+
+        let limited = t.posted(Kind::Image, "clips").await;
+        t.card("clips", &line(8), limited).await;
+        t.card("staff", &line(9), limited).await;
+        t.hide(&mut redis, "clips", &line(8)).await;
+        t.check("the other link card is kept to a role", Kind::Image, limited, to_members()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_copy_kept_to_a_role_leaves_nothing_open() {
+        let t = town("cpr").await;
+        let now = chrono::Utc::now().timestamp_millis();
+        for (i, kind) in KINDS.into_iter().enumerate() {
+            let line = |n: usize| format!("{now}-{}", i * 10 + n);
+            let id = t.posted(kind, "clips").await;
+            t.line("clips", &line(0), kind, id).await;
+            t.line("general", &line(1), kind, id).await;
+            t.line("staff", &line(2), kind, id).await;
+            t.delete("clips", &line(0), &[(kind, &id.to_string())]).await;
+            t.check("a line everyone reads names it", kind, id, to_everyone()).await;
+            t.delete("general", &line(1), &[(kind, &id.to_string())]).await;
+            t.check("only a line kept to a role names it", kind, id, to_members()).await;
+
+            let inside = t.posted(kind, "staff").await;
+            t.line("staff", &line(3), kind, inside).await;
+            t.line("staff", &line(4), kind, inside).await;
+            t.delete("staff", &line(3), &[(kind, &inside.to_string())]).await;
+            t.check("posted to a role and still on a line there", kind, inside, to_the_role()).await;
+        }
+        let id = t.posted(Kind::Image, "clips").await;
+        t.card("clips", "1-0", id).await;
+        t.card("staff", "2-0", id).await;
+        t.delete("clips", "1-0", &[]).await;
+        t.run("DELETE FROM channel_roles WHERE server = $1 AND channel = 'staff'").await;
+        t.check("the channel kept to a role is opened later", Kind::Image, id, to_members()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn media_of_a_channel_renamed_before_this_are_found_by_their_line() {
+        let t = town("frn").await;
+        let now = chrono::Utc::now().timestamp_millis();
+        for (i, kind) in KINDS.into_iter().enumerate() {
+            let id = t.posted(kind, "clips").await;
+            let lost = t.posted(kind, "clips").await;
+            let old = format!("old{i}");
+            t.run("DELETE FROM channels WHERE server = $1 AND name = 'clips'").await;
+            t.run(&format!("INSERT INTO channels (server, name) VALUES ($1, '{old}')")).await;
+            let named = format!("{},{id},1000", Uuid::nil());
+            let (image, video, audio) = match kind {
+                Kind::Image => (None, Some(named.as_str()), None),
+                Kind::Video => (None, Some(named.as_str()), None),
+                _ => (None, None, Some(named.as_str())),
+            };
+            crate::history::store(&t.db, &format!("{}/{old}", t.group), &format!("{now}-{i}"), ("x", None), "hi", image, (video, audio), false, &[], None, &[]).await.unwrap();
+            t.check("a line of the renamed channel names it", kind, id, to_everyone()).await;
+            t.check("no line names it", kind, lost, to_members()).await;
+            t.keep_to_staff(&old).await;
+            let mut kept = to_members();
+            kept[3].1 = Access::Private;
+            t.check("the renamed channel is limited", kind, id, kept).await;
+            t.run("INSERT INTO channels (server, name, created_at) VALUES ($1, 'clips', now() + interval '1 second')").await;
+            t.check("a newer channel has the old name", kind, lost, to_members()).await;
+            t.run("DELETE FROM channels WHERE server = $1 AND name = 'clips'").await;
+            t.run("INSERT INTO channels (server, name, created_at) VALUES ($1, 'clips', now() - interval '1 hour')").await;
+        }
+        let card = t.posted(Kind::Image, "gone").await;
+        t.check("no card names it", Kind::Image, card, to_members()).await;
+        sqlx::query("INSERT INTO chat_embeds (channel, line_id, embed) VALUES ($1, '1-0', $2)")
+            .bind(format!("{}/general", t.group))
+            .bind(serde_json::json!({ "url": "https://example.com", "image": { "id": card.to_string() } }))
+            .execute(&t.db)
+            .await
+            .unwrap();
+        t.check("a link card names it", Kind::Image, card, to_everyone()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_visitors_answer_is_never_kept_and_the_content_rules_hold() {
+        let t = town("ans").await;
+        let s = crate::test_state(t.db.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let app = axum::Router::new().merge(crate::chat_images::routes()).merge(crate::chat_videos::routes()).merge(crate::chat_audio::routes()).with_state(s);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let ask = |kind: Kind, id: Uuid, query: &'static str| {
+            let url = format!("{base}/api/{}/{id}{query}", kind.route());
+            async move {
+                let res = reqwest::Client::new().get(url).header(header::IF_NONE_MATCH, "*").header(header::RANGE, "bytes=999999-").send().await.unwrap();
+                let cache = res.headers().get(header::CACHE_CONTROL).map(|v| v.to_str().unwrap().to_owned()).unwrap_or_default();
+                (res.status().as_u16(), cache, res.text().await.unwrap())
+            }
+        };
+        for kind in KINDS {
+            let id = t.posted(kind, "general").await;
+            if kind == Kind::Image {
+                sqlx::query("UPDATE chat_images SET width = 1, height = 1 WHERE id = $1").bind(id).execute(&t.db).await.unwrap();
+            }
+            let (status, cache, _) = ask(kind, id, "").await;
+            assert_eq!((status, cache.as_str()), (if kind == Kind::Image { 304 } else { 416 }, PRIVATE_CACHE), "{kind:?} got past every rule");
+            t.run("UPDATE groups SET public = false WHERE name = $1").await;
+            assert_eq!(ask(kind, id, "").await.0, 401, "{kind:?} closes at once");
+            t.run("UPDATE groups SET public = true WHERE name = $1").await;
+            remember_removed(&t.db, kind, id, None).await.unwrap();
+            assert_eq!(ask(kind, id, "").await.0, 410, "{kind:?} taken down");
+            sqlx::query("DELETE FROM media_removed WHERE id = $1").bind(id).execute(&t.db).await.unwrap();
+        }
+        let id = t.posted(Kind::Image, "general").await;
+        sqlx::query("UPDATE chat_images SET graphic = true, width = 1, height = 1 WHERE id = $1").bind(id).execute(&t.db).await.unwrap();
+        assert_eq!(ask(Kind::Image, id, "").await.0, 409, "graphic is covered first");
+        assert_eq!(ask(Kind::Image, id, "?show=1").await.0, 304);
+        sqlx::query("UPDATE chat_images SET graphic = false, nsfw = true WHERE id = $1").bind(id).execute(&t.db).await.unwrap();
+        let (status, _, said) = ask(Kind::Image, id, "?show=1").await;
+        assert!(status == 403 && said.contains("hidden"), "{status} {said}");
+        t.run("UPDATE groups SET adult_content = true WHERE name = $1").await;
+        let (status, _, said) = ask(Kind::Image, id, "?show=1").await;
+        assert!(status == 403 && said.contains("nsfw. join to see"), "{status} {said}");
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_poster_taken_down_leaves_its_video_without_one() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let alice = row(&pool, &format!("alice-v{}", std::process::id()), Some("h")).await;
         let video = upload(&pool, Kind::Video, alice).await;
         let poster: Uuid = sqlx::query_scalar("SELECT poster FROM chat_videos WHERE id = $1").bind(video).fetch_one(&pool).await.unwrap();
         remember_removed(&pool, Kind::Image, poster, Some(alice)).await.unwrap();

@@ -12,12 +12,15 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 
 use crate::about_blocks::locked;
+use crate::arriving::Arriving;
 use crate::auth::Me;
 use crate::s3;
 use crate::{valid_name, ApiError, ApiResult, AppState, Name};
 
 const TEXT_MAX: usize = 10_000;
 pub(crate) const BLOCKS_MAX: usize = 60;
+pub(crate) const PAGE_HTML_MAX: usize = 300_000;
+pub(crate) const TEXT_HTML_LEAST: usize = 10_000;
 pub(crate) const FILES_MAX: usize = 60;
 const FILES_STORED_MAX: i64 = 4 * FILES_MAX as i64;
 const MAX_IMAGE: usize = 2 * 1024 * 1024;
@@ -105,12 +108,17 @@ async fn put_file(
     me: Me,
     q: Result<Query<FileQuery>, QueryRejection>,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    mut file: Arriving,
 ) -> ApiResult {
-    let q = q.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video"))?.0;
-    let row = crate::auth::may_act_as(&name, &me)?.id;
-    room_for_one(&mut *s.db.acquire().await?, &name).await?;
-    let body = match body {
+    let allowed = async {
+        let q = q.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad type. one of image, video"))?.0;
+        let row = crate::auth::may_act_as(&name, &me)?.id;
+        room_for_one(&mut *s.db.acquire().await?, &name).await?;
+        Ok((q, row))
+    };
+    let (q, row) = file.once(allowed).await?;
+    let (file, place) = file.counted(&row.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
             return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "file too big"));
@@ -129,6 +137,7 @@ async fn put_file(
         }
         _ => crate::moderate::Passed::default(),
     };
+    let body = place.keeps(body);
     for _ in 0..2 {
         let id = ((OsRng.next_u64() >> 11) as i64).max(1);
         let (who, mime, bytes) = (name.clone(), kind.mime, body.len());
@@ -136,7 +145,7 @@ async fn put_file(
         if !added {
             continue;
         }
-        if let Err(e) = s3::put(&s.s3, &about_key(row, id, kind.ext), &body, kind.mime).await {
+        if let Err(e) = s3::put_file(&s.s3, &about_key(row, id, kind.ext), &body, kind.mime).await {
             if let Err(drop) = sqlx::query("DELETE FROM about_files WHERE name = $1 AND id = $2")
                 .bind(&name)
                 .bind(id)
@@ -266,29 +275,33 @@ pub(crate) fn ext_of(mime: &str) -> &'static str {
 }
 
 pub(crate) fn sanitize_html(raw: &str) -> String {
+    sanitize_within(raw, PAGE_HTML_MAX)
+}
+
+pub(crate) fn sanitize_within(raw: &str, bytes_max: usize) -> String {
     let mut out = String::new();
     let mut budget = TEXT_MAX;
     let mut i = 0;
     let mut stack: Vec<&'static str> = Vec::new();
     let mut spans = 0;
-    while i < raw.len() && budget > 0 && out.len() < TEXT_MAX {
+    while i < raw.len() && budget > 0 && out.len() < bytes_max {
         let rest = &raw[i..];
         match rest.find('<') {
             None => {
-                push_text(&mut out, rest, &mut budget);
+                push_text(&mut out, rest, &mut budget, bytes_max);
                 break;
             }
             Some(0) => {
                 let n = eat_tag(rest, &mut out, &mut stack, &mut spans);
                 if n == 0 {
-                    push_text(&mut out, "<", &mut budget);
+                    push_text(&mut out, "<", &mut budget, bytes_max);
                     i += '<'.len_utf8();
                 } else {
                     i += n;
                 }
             }
             Some(rel) => {
-                push_text(&mut out, &rest[..rel], &mut budget);
+                push_text(&mut out, &rest[..rel], &mut budget, bytes_max);
                 i += rel;
             }
         }
@@ -385,7 +398,7 @@ fn eat_tag(s: &str, out: &mut String, stack: &mut Vec<&'static str>, spans: &mut
         return consumed;
     }
     if tag == "a" {
-        let Some(href) = href_of(attrs).and_then(|h| http_url(&h)) else {
+        let Some(href) = href_of(attrs).and_then(|h| http_url(&unescaped(&h))) else {
             return consumed;
         };
         out.push_str("<a href=\"");
@@ -496,6 +509,10 @@ fn attr_of(attrs: &str, key: &str) -> Option<String> {
     None
 }
 
+fn unescaped(value: &str) -> String {
+    value.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+}
+
 pub(crate) fn http_url(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() || raw.chars().count() > 500 {
@@ -523,9 +540,9 @@ fn push_attr(out: &mut String, value: &str) {
     }
 }
 
-fn push_text(out: &mut String, text: &str, budget: &mut usize) {
+fn push_text(out: &mut String, text: &str, budget: &mut usize, bytes_max: usize) {
     for ch in decode_entities(text).chars() {
-        if *budget == 0 || out.len() >= TEXT_MAX {
+        if *budget == 0 || out.len() >= bytes_max {
             *budget = 0;
             return;
         }
@@ -631,6 +648,73 @@ mod tests {
         );
         assert_eq!(sanitize_html("<a href=\"javascript:alert(1)\">x</a>"), "x");
         assert_eq!(sanitize_html("<a href=\"https://user:pw@evil.example/\">x</a>"), "x");
+    }
+
+    #[test]
+    fn a_link_keeps_its_address() {
+        let https = |rest: &str| format!("<a href=\"https://x.example/{rest}\">x</a>");
+        for kept in ["?a=1&amp;b=2&amp;c=3", "?a=1&amp;amp;b=2", "?a=1&amp;lt;b", "?a=1&amp;quot;b", "?a=1&amp;#106;b", "?a=1&amp;copy=2"] {
+            assert_eq!(sanitize_html(&https(kept)), https(kept));
+        }
+        assert_eq!(sanitize_html(&https("?a=&quot;&lt;b&gt;")), https("?a=%22%3Cb%3E"));
+        let start = "https://x.example/?".len();
+        let full = format!("?{}", "&amp;".repeat(500 - start));
+        assert_eq!(sanitize_html(&https(&full)), https(&full));
+        assert_eq!(sanitize_html(&https(&format!("{full}&amp;"))), "x");
+    }
+
+    #[test]
+    fn a_hostile_address_is_refused_after_decoding() {
+        let schemes = ["javascript:", "JavaScript:", "data:text/html,", "vbscript:", "blob:https://x.example/", "file:///", "//x.example/", "/", "?", "\\\\x.example/", ""];
+        let written = |scheme: &str| {
+            [
+                scheme.to_owned(),
+                scheme.replace(':', "&#58;"),
+                scheme.replace(':', "&colon;"),
+                scheme.replace(':', "&amp;colon;"),
+                scheme.replacen('a', "&#97;", 1),
+                scheme.replacen('a', "&#x61;", 1),
+                scheme.replacen('a', "&amp;#97;", 1),
+                scheme.replacen('a', "&amp;amp;#97;", 1),
+                scheme.replacen('a', "a\t", 1),
+                scheme.replacen('a', "a\n", 1),
+                scheme.replacen('a', "a&#9;", 1),
+                scheme.replacen('a', "a&Tab;", 1),
+                scheme.replacen('a', "a\u{200b}", 1),
+                scheme.replacen(':', "&amp;:", 1),
+                scheme.replacen(':', "&quot;:", 1),
+                scheme.replacen(':', "&lt;:", 1),
+                format!("&quot;{scheme}"),
+                format!("&amp;{scheme}"),
+                format!("\u{1}{scheme}"),
+            ]
+        };
+        for scheme in schemes {
+            for scheme in written(scheme) {
+                let html = format!("<a href=\"{scheme}alert(1)&amp;b=2\">x</a>");
+                assert_eq!(sanitize_html(&html), "x", "{html}");
+            }
+        }
+        for address in [
+            "https://ann@x.example/?a&amp;b",
+            "https://ann:pw@x.example/?a&amp;b",
+            "https://x.example&amp;@y.example/",
+            "https://x.example&amp;amp;@y.example/",
+            "https://x.example&lt;.y.example/",
+            "https://x y.example/?a&amp;b",
+            "h&#116;tps://x.example/",
+            "h&amp;#116;tps://x.example/",
+            "h&#9;ttps://x.example/",
+            "https&#58;//x.example/",
+            "https&amp;://x.example/",
+        ] {
+            assert_eq!(sanitize_html(&format!("<a href=\"{address}\">x</a>")), "x", "{address}");
+        }
+        assert_eq!(sanitize_html("<a href=\"https://x&quot;y.example/\">x</a>"), "<a href=\"https://x&quot;y.example/\">x</a>");
+        assert_eq!(
+            sanitize_html("<a href=\"https://x.example/?a&quot; onclick=&quot;alert(1)&amp;b c\">x</a>"),
+            "<a href=\"https://x.example/?a%22%20onclick=%22alert(1)&amp;b%20c\">x</a>"
+        );
     }
 
     #[test]

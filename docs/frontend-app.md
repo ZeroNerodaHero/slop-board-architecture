@@ -129,6 +129,9 @@ focus along the tabs and open the one landed on, Home and End go to the ends. Th
 `onKeyDown`. The profile popup's tabs; the user modal's do the same
 from its own list of tabs.
 
+`export const PHONE_TAB`: How a tab of the user modal and of the group manage window looks under 640px: an icon over
+its name, at least 44px each way.
+
 ## `frontend/src/app/explore/ServerRoom.tsx`
 
 `export function ServerPage`: A group as a server: `/groups/<server>` and `/groups/<server>/<channel>`, one page, keyed
@@ -154,22 +157,59 @@ the scroll alone. The landing is redone every frame, before paint, until the roo
 skeleton) has held still for a few frames or the person scrolls, taps or types, so the room never
 jumps when the real group replaces the skeleton.
 
+A page whose code still loads already has its address and its place in history, while the old page stays on
+screen (`PageGap` in `router.tsx`). A plain press on a link to that same address does nothing more
+(`infra/press-once.ts`), so one back returns to the old page. Any other press works as usual: a key held, the
+middle button, another address or hash, and every press once the page failed to load offline. A `<Link state>`
+names its state's keys in `data-brings`, so a press that brings something else still counts.
+
+A sheet has an entry of its own with the same key as its page, so closing one is a `POP` that goes nowhere.
+`PageGap` holds the old page by how the current entry was reached (`arrival`), not by the last history action, so
+such a `POP` keeps it on screen. React draws a `popstate` at once instead of waiting for the page, so the outer
+`PartGate` in `Pages` has to hold too, or the whole shell goes blank. A real step back or forward to a page whose
+code is not there yet still leaves the old page at once.
+
+A plain press on a link to the page still on screen gives up every page on its way: it steps back to the shown
+entry (`stepsBackTo`, `stepTo`), so its key, scroll place and back trail stay. `stepTo` shares the `closing` flag
+with the sheets, so a sheet that closes with the press, or a second press, never adds a step. When the shown
+entry was replaced there is nothing to step back to, and the link replaces as usual.
+
+A tab so old that a file it needs is gone reloads itself (`infra/chunk-reload.ts`). The words typed in a public
+group's boxes outlive that reload (`infra/reload-words.ts`): they are written to the tab's `sessionStorage` as the
+page unloads, and taken out again with the first answer about who is logged in. Only the same account in the same
+login gets them back, in the same channel. A log out, another account or a guest drops them. Private and encrypted
+groups and direct messages are never written, so their words are still lost; pictures and the line replied to are too.
+Boards keep replies and new threads as drafts, and the about editor keeps its own copy.
+
 ## `frontend/src/app/board/banner-wait.ts`
 
 A board and its thread sidebar open scrolled just past the banner, which is a full-size picture. While
 the banner is out of sight, `BoardHead` picks it but does not ask for it until every picture on screen
 has loaded or failed and no skeleton is left, 4 seconds have passed, or the person starts to scroll up,
 whichever comes first. A banner in sight, or one asked for earlier in this tab, is asked for at once.
-The pick itself does not change with the wait, and the box keeps its size.
+The pick itself does not change with the wait, and the box keeps its size. A banner that failed is asked for
+again at the moments of `picture-moments.ts`, with the same wait while it is out of sight.
 
 ## `frontend/src/app/board/compose.tsx`
 
 The board's two composers over one private hook, `useDraft`: the text, the held files, the voice
 take, post as, the flash and the send (upload each file with a fresh human token, then the clip,
-then `onSend`; a stale upload id is sent again once). `BoardComposer` is the reply bar under a
+then `onSend`; a stale upload id is sent again once). An upload the server never answers is given up,
+by the page or by Cloudflare with a 524 (`infra/upload-limit.ts`), shows the same failure as a lost connection, and goes up again only when
+send is pressed, not with the next autosave. `BoardComposer` is the reply bar under a
 thread, the group composer with the attach menu. Its + menu has a `format` row under file and
 voice message that opens the format dialog (`format-help.tsx`); the bar itself has no format
 button, so it keeps its height.
+
+Pictures and files added to a comment sit inside its box, in one row above the typing line, each a
+card with its file name under it. The row has one fixed height, so the box grows once when the first
+is added and shrinks back when the last goes. In a long thread it grows upward and `ThreadPage`
+keeps the last post right above it for a reader at the end; a reader further up keeps their scroll
+place. In a short window the row gives way first, so the typing line and send stay in view.
+
+Words are saved 600 ms after the last key, and at once when the page goes away or is hidden
+(`pagehide` and `visibilitychange` in `useDraft`). Only what still waits is written then, so a draft
+that was sent, deleted or changed in another tab stays as it is there.
 
 Attached files live in the tab's memory in `kept-files.ts`, because a saved draft can only store
 their names and thumbs. A file is let go as soon as no open composer shows it and no saved draft
@@ -186,12 +226,16 @@ A picture uploaded by the send itself still asks to be added again after a reloa
 keeps the upload id and a hash of the file (`sent`). When the same file is added again and the words
 were not touched, `redo.ts` gives it its old place back, so the send uses the first id and key.
 
-`export function NewThreadDialog`: the new thread box, opened from a board's `new thread` button or
-a file dropped on the board. A native `<dialog>` (a bottom sheet on phones). From 1024px it is
+`export function NewThreadDialog`: the new thread box, opened from a board's + (`new-thread-button.tsx`, shared by
+the desktop toolbar and the phone bar) or a file dropped on the board. A native `<dialog>` (a bottom sheet on phones). From 1024px it is
 880px wide and split in two: subject, post, the media tray with its four buttons (add image, add
 file, record voice, clear media) and post as on the left; a live op card on the right
 (`thread-preview.tsx`). Under 1024px it is one column with no preview, 520px wide or the phone
-sheet.
+sheet. `BoardStage` draws it beside the page,
+so it stays open, with its words, files and cursor, when the window crosses the phone width.
+A draft of another board, picked in the box, waits in `drafts.ts` until the box is on screen there:
+the box only reads it while it draws (`resumeWaiting`), because React may start that drawing over,
+and lets it go once shown (`resumeShown`).
 
 What is typed is a draft from the press of start thread, not only from the 600ms autosave. The open
 box does not list that early copy, so nothing on screen changes. Closing the box while it sends
@@ -358,7 +402,8 @@ Under the phone breakpoint `HomePage` draws `PhoneHome` (`src/app/home/PhoneHome
 a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by side that swipe and snap.
 
 - The address says which page is open: `/` is the bulletin, `/?view=boards` and `/?view=groups` the others. A swipe or a tap
-  replaces the address once it settles, so back from a board or a thread lands on the page it was opened from. A back
+  replaces the address once it settles, or at once when a link on the page is pressed, so back from a board or a thread
+  lands on the page it was opened from. Once the address has left `/`, nothing here replaces it any more. A back
   control that wants the boards list links to `/?view=boards`.
 - Each page scrolls by itself, so the window's scroll memory does not see it. `kept-top.ts` keeps the three positions for
   the tab and restores them on back, on reload and on an address with `view`.
@@ -370,16 +415,24 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   every tile at least 44px and grows the map when it has to. `DESK`, the default frame, is what the desktop column draws.
   A tile's faint picture is the newest one among that board's thread cards, already loaded for the bulletin; a board with
   none is plain. A thread with a hidden word gives neither the picture nor the words, and until the hidden words are known
-  no thread does. A tap on a tile only changes the strip under the map; the strip's button opens the board. The strip starts
-  on the board with the most threads and never closes; the chosen board is kept for the tab (`kept-board.ts`).
+  no thread does. A tile is a link: one tap opens the board. The site stats under the map take the rest of the screen, their
+  rows sharing the height evenly; on a short screen a row keeps its 30px and the page scrolls.
   A busier board weighs more, and `bigTiles` gives the big number and the title to boards with at least a fifth of the
-  busiest one's threads. The frame also keeps a tile wide enough for its category's name. `StillImage` draws one frame of the
+  busiest one's threads. On the phone a board is never drawn smaller than one with half its threads or fewer, and the
+  busiest boards always have room for the big number. When the first layout breaks that, `ranked` evens the drawn areas out
+  to the weights and grows the map until it holds; full-width rows are the last resort. The frame also keeps a tile wide enough for its category's name. The
+  space inside a tile is fixed in px, as the layout counts it, so names stay whole at every text size; a small number
+  grows with the text only as far as `countRoom` allows. `StillImage` draws one frame of the
   tile's picture, so an animated one does not move there.
-  The strip is sticky, so it rests under the map when the map fits and stays at the bottom of the screen when it does not.
   New thread counts change the numbers but not the places: `keptTiles` holds the counts the map was laid out with until a
   board is added or removed or the page is opened again. A picture that fails gives way to the next newest of that board
-  (the eight newest are tried), then the strip draws the bury of the thread number. A board whose list failed offers try
-  again in the strip. The tile, strip and site pictures are asked for once the page starts to come into view (`page-shown.ts`).
+  (the eight newest are tried), then the tile is plain. Each tile keeps its own tries (`picture-tries.ts`): failed pictures are
+  asked for again at 0, 2, 6 and 15 seconds after the browser is online again or the tab is back in view
+  (`picture-moments.ts`), then not until the next such moment. A try goes on top of what is drawn, so a drawn picture never goes
+  away for one that fails. The tile and site pictures are asked for once the page starts to come into view (`page-shown.ts`).
+  Every other lead picture (`LeadThumb` and `RowThumb`: the catalog, the board list, the thread lists, the board index, the phone board, both bulletins, new posts) is asked for
+  again at the same moments after it fails, never oftener (`lost-picture.ts`). One that loaded is left alone, and a video keeps its
+  film tile under the new try until the picture is there. `RowThumb` keeps its failed picture in place between tries.
 - The groups page (`phone-groups.tsx`) is a two-column deck of cards in trending order. A card is two siblings in a column: the
   link that opens the group, then join. Neither is inside or over the other, so a tap can only do one of the two. `joined` is a
   mark, not a control: leaving is done in the group. It still takes its own taps, because a phone gives a tap on a dead area to
@@ -389,23 +442,66 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   (`page-shown.ts`), and one that fails to load gives way to the bury wall. A group with no banner or icon gets the bury wall and bury mark of its name.
 - `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 56px: the three words, and the viewer's
   picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
-  loading, and holds a log in button when nobody is signed in: it
-  opens the same page, which then has sign up, log in, search and settings.
+  loading (empty for up to 400ms, then a grey circle, so a quick answer never flashes one), and holds a log in button when nobody is signed in: it
+  opens the same page, which then has sign up, log in, search and settings. The cell is `PhoneYou`
+  (`src/shared-components/PhoneYou.tsx`), one part for every phone header that shows it: home, boards, the archive, threads
+  (`PhoneBar`), a site news post, and the pages that ask `PageFrame` for it with `phoneYou` (site news, the board list, groups,
+  people), where it takes the place of the menu button. It is always 56px square in the top right corner, and its picture is
+  drawn in the first frame (`ready` on `Face`), so it neither moves nor blinks from page to page. Group chat, dms, profiles and
+  settings keep their own buttons there.
 - `railAt` in `front-page.ts` places the blue block under the words from the scroll position, so it follows the finger. It
   rests under a word and is longer between two.
+
+## `frontend/src/app/home/NewsLog.tsx`
+
+The parts `/news` and `/news/:slug` share: a 7.5rem date gutter with a thin line and square nodes, blue on the
+newest post and red when the news did not load, the words beside it, and the `latest` rail. From 768 px up the
+gutter and the rail show; under it the gutter folds into a date line above the title and the rail is hidden.
+Loading, empty and failed are rows of the same gutter, so they sit where the list lands. A row is never lower
+than the title and three lines (two on a phone), the height of a loading row.
+
+Every body is drawn by `NewsBody` (`news-text.tsx`, copied to the admin preview, see `admin.md`), one part for
+each stretch between blank lines (`newsParts`), so only a blank line makes a gap. The parser gives `#` and `##` the same tag, so `newsParts`
+hands `##` on as `###`, which keeps the small mono heading apart from the big one.
+
+On the list a press in the rail scrolls to the post and keeps it marked until the reader scrolls by hand. On a
+post page the rail, `newer` and `older` come from the same list, asked for once the post is there.
 
 ## `frontend/src/app/board/phone-board.tsx` and `phone-thread.tsx`
 
 Under 768px a board and a thread are pages of their own, drawn by `stage.tsx` inside `PageFrame`'s `phoneBar`
-in place of the usual phone header. The bar itself is `shared-components/PhoneBar.tsx`: a back control named
-after where it goes, and on a thread a `/board/` link.
+in place of the usual phone header. Both use `shared-components/PhoneBar.tsx`, one 56px row: the back arrow and the
+board's name are one link, with a rule in the board's colour under the row.
 
-- Back: `usePhoneBack` (`infra/back-trail.ts`) steps back through history to the page the thread or board was
-  opened from. After a reload or a shared link there is no such page, so a thread goes to its board and a board
-  to `/?view=boards`. The board link on a thread opened from that board steps back too, so the list keeps its place.
+- Back: `usePhoneBack` (`infra/back-trail.ts`) steps back through history to the page the thread or board was opened
+  from. After a reload or a shared link a board goes to `/?view=boards` and a thread to its board. A thread always
+  goes to its own board, since that is the name on the control: opened from the board or its archive it steps back, so
+  the list keeps its place. Opened from anywhere else, the board takes the thread's place in history and keeps its
+  trail, so back on the board goes to where the thread was opened from. After a reload a thread opened from its board
+  or archive still steps back, so the board is not in history twice. Any other reloaded thread, and one from a shared
+  link, gives its place to the board, whose back then goes to the boards list and never to the thread. The phone's own
+  back is plain history: it goes to where the thread was opened from, before and after the control is used. A thread
+  opened from another keeps that one's way out and counts the steps back to it, two when it was opened from a sheet:
+  the sheet's own history entry stays below the new page (`openedOnSheet` in `infra/sheet-back.ts`).
 - `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row and a fresh visit starts
   at the top. It always sorts by bump and ignores the desktop search and sort; hidden words still apply.
-- `PhoneBoardBar` holds the only new-thread button on a phone. The archive has none.
+- `PhoneBar` ends with `PhoneYou`, the picture of the home header. A long board name is cut before it reaches the buttons.
+  The arrow, the name and the + sit on the picture's centre line, 25.5px from the top of the row.
+- `PhoneBoardBar` adds the only new-thread button on a phone, a + left of the picture. The archive has none, and has the small word `archive` behind the name.
+- Left of the + is the search button, on the archive too. It turns the row into `BoardSearchBox`, the desktop's field with its kept words
+  (`useBoardQuery`) and rules (`threadMatches`), with an arrow that closes it; the picture stays. The field holds a step in the
+  history like a sheet (`useSheetBack`), so phone back closes it first. Closing takes the words out. The list keeps its scroll by
+  history entry and words, so the whole list and the results each have their own place, and back from a thread opens the results
+  again. As on the desktop only loaded threads are searched: a board has all of its threads, the archive loads on while the results do
+  not fill the screen.
+- `PhoneThreadBar` has the name and the picture only. A thread's counts are on its row in the board list.
 - `PhonePost` floats a lone picture or clip beside the text; several files keep the attachment row. Anonymous
   posts draw no face, since a bury would name the account.
 - `ThreadPage` takes `phone`: the reply dock is always at the foot, everything else is shared with desktop.
+- An open thread is one `ThreadPage` on both sides of 768px: `stage.tsx` gives it the key `thread` in both layouts and
+  `PageFrame` wraps `fit` content in one box in both. So a turned phone keeps the comment box with its words, files, reply
+  target, voice clip and running uploads. `ThreadPage` keeps the reading place (`rowSpotIn` in `infra/keep-place.ts`) and
+  puts it back when its width changes. `useIsMobile` tells everyone in one step, and until then a part
+  drawn again still gets the old answer: with a newer one `PageFrame` would draw the new layout with the old content first
+  and build the thread anew. The place is kept as soon as the posts are drawn, so a thread that was never scrolled by hand
+  has one too, and a scroll caused by the turn itself counts neither as a new place nor as scrolling away from a sent comment.

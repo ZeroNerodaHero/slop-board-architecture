@@ -1,0 +1,545 @@
+const playwright = require('./browser');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINE = process.env.ENGINE || 'chromium';
+const ONLY = new RegExp(process.env.ONLY || '');
+const UID = '00000000-0000-0000-0000-000000000001';
+const MAX = 10000;
+const FIRST = 'tttttttttt1';
+const SECOND = 'tttttttttt2';
+const block = (id, col, md) => ({
+  id, kind: 'text', col, row: 1, w: 8, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
+  font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md, file: 0, bg: 0
+});
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const until = async (cond, what) => {
+  for (let i = 0; i < 200; i += 1) {
+    if (await cond()) return;
+    await wait(50);
+  }
+  throw new Error(`never: ${what}`);
+};
+const box = (id) => `#about-modal-ink-${id}-md`;
+const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+
+async function open(browser, phone, md) {
+  const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  const host = new URL(BASE).host;
+  await context.routeWebSocket(/.*/, () => {});
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const live = { cols: 16, pcols: 3, blocks: [block(FIRST, 1, md), block(SECOND, 9, 'second')] };
+  const api = { draft: live, saves: 0, refused: 0 };
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+    const page = (doc, changed) => ({ ...doc, changed, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] } });
+    if (p === '/api/me') return json({ id: UID, name: 'billy', renamed_at: null, has_password: true, held: [], oauth_verified: true });
+    if (p === '/api/users/billy') return json({ name: 'billy', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
+    if (p === '/api/users/billy/about-blocks' && req.method() === 'PUT') {
+      const { blocks, cols, pcols } = req.postDataJSON();
+      if (blocks.some((b) => !b.md.isWellFormed())) {
+        api.refused += 1;
+        return json({ error: 'bad json body' }, 400);
+      }
+      api.saves += 1;
+      api.draft = { blocks: blocks.map((b) => ({ ...b, md: [...b.md].slice(0, MAX).join('').trimEnd() })), cols, pcols };
+      return json(page(api.draft, true));
+    }
+    if (p === '/api/users/billy/about-blocks/draft') return json(page(api.draft, api.draft !== live));
+    if (p === '/api/users/billy/about-blocks/presets') return json([null, null, null]);
+    if (p === '/api/users/billy/about-blocks') return json(page(live, false));
+    if (p === '/api/notifications') return json({ settings: {}, items: [] });
+    if (['/api/following', '/api/groups', '/api/dms'].includes(p)) return json([]);
+    return json(null, req.method() === 'GET' ? 404 : 403);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const at = { context, page, api, phone };
+  await enter(at);
+  return at;
+}
+
+async function enter({ page }) {
+  await page.goto(`${BASE}/profile/billy`, { waitUntil: 'domcontentloaded' });
+  await page.locator('#about-edit').click();
+  await page.locator(`#about-canvas [data-block="${FIRST}"]`).waitFor();
+}
+
+async function edit({ page }, id, from = -1, to = from) {
+  if (!(await page.locator(box(id)).count())) {
+    if (await page.locator('#about-modal-close').count()) await page.locator('#about-modal-close').click();
+    await page.locator(`#about-canvas [data-block="${id}"] > [role=button]`).focus();
+    await page.keyboard.press('Enter');
+  }
+  await page.locator(box(id)).first().waitFor();
+  await page.evaluate(([what, start, end]) => {
+    const el = document.querySelector(what);
+    el.focus();
+    const spot = (n) => {
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let last = [el, el.childNodes.length];
+      for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+        last = [t, t.length];
+        if (n >= 0 && n <= t.length) return [t, n];
+        if (n >= 0) n -= t.length;
+      }
+      return last;
+    };
+    getSelection().setBaseAndExtent(...spot(start), ...spot(end));
+  }, [box(id), from, to]);
+}
+
+const paste = ({ page }, id, text) =>
+  page.evaluate(([what, words]) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', words);
+    document.querySelector(what).dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+  }, [box(id), text]);
+
+const reads = ({ page }, id, how, text) =>
+  page.evaluate(([what, type, words]) => {
+    const el = document.querySelector(what);
+    const real = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+    let count = 0;
+    Object.defineProperty(el, 'innerHTML', { configurable: true, set: real.set, get() {
+      count += 1;
+      return real.get.call(this);
+    } });
+    const data = new DataTransfer();
+    data.setData('text/plain', words);
+    const init = { bubbles: true, cancelable: true };
+    el.dispatchEvent(type === 'paste' ? new ClipboardEvent('paste', { ...init, clipboardData: data }) : new InputEvent('beforeinput', { ...init, inputType: 'insertFromDrop', data: words }));
+    delete el.innerHTML;
+    return count;
+  }, [box(id), how, text]);
+
+const breaks = ({ page }, command, lands = false) =>
+  page.evaluate(([name, runs]) => {
+    window.broke = [];
+    addEventListener('error', (e) => window.broke.push(e.message));
+    document.execCommand = function (...args) {
+      if (args[0] !== name) return Document.prototype.execCommand.apply(this, args);
+      delete document.execCommand;
+      if (runs) document.execCommand(...args);
+      throw new Error(`${name} broke`);
+    };
+  }, [command, lands]);
+
+const broke = async ({ page }, command) => {
+  const errors = await page.evaluate(() => window.broke);
+  expect(errors.length === 1 && errors[0].includes(`${command} broke`), `the errors were ${JSON.stringify(errors)}`);
+};
+
+const once = (count) => expect(count > 0 && count <= 2, `the text was read ${count} times`);
+
+const shown = ({ page }, id) =>
+  page.evaluate((what) => {
+    const el = document.querySelector(what);
+    const lines = [...el.querySelectorAll('p,li')].map((p) => p.textContent.replace(/[\u00a0\s]+/g, ' ').replace(/\u200b/g, '').trim()).filter(Boolean);
+    const marks = [...el.querySelectorAll('b,strong,i,em,s,strike,a,span[data-size]')].map((m) => m.textContent).filter(Boolean).sort();
+    return JSON.stringify([lines.length ? lines : [el.textContent], marks]);
+  }, box(id));
+
+const md = ({ api }, id) => api.draft.blocks.find((b) => b.id === id).md;
+
+async function kept(at, id, changed = true) {
+  await wait(900);
+  if (changed) await until(() => at.api.saves > 0, 'the edit was saved');
+  expect(at.api.refused === 0, `${at.api.refused} saves were refused`);
+  expect(md(at, id).length <= MAX, `saved ${md(at, id).length} characters`);
+  const before = await shown(at, id);
+  await enter(at);
+  await edit(at, id);
+  const after = await shown(at, id);
+  expect(before === after, `the screen had ${before.length} characters, a reload shows ${after.length}`);
+}
+
+const words = (n) => 'abcd efgh '.repeat(Math.ceil(n / 10)).slice(0, n - 1) + 'z';
+const near = (n, least = 12) => expect(n <= MAX && n > MAX - least, `saved ${n} characters`);
+
+const LETTERS = ['n', 'ni', 'nih', 'niha', 'nihao', 'nihaom', 'nihaoma'];
+
+async function compose(at, letters, text) {
+  const cdp = await at.context.newCDPSession(at.page);
+  for (const part of letters) await cdp.send('Input.imeSetComposition', { text: part, selectionStart: part.length, selectionEnd: part.length });
+  await cdp.send('Input.insertText', { text });
+}
+
+const composeEvents = ({ page }, id, order, letters, text, held = '') =>
+  page.evaluate(([what, how, parts, end, start]) => {
+    const el = document.querySelector(what);
+    let now = start;
+    const put = (next) => {
+      const s = getSelection();
+      if (!s.isCollapsed) s.deleteFromDocument();
+      let node = s.anchorNode;
+      let from = s.anchorOffset - now.length;
+      if (node.nodeType === Node.TEXT_NODE && node.data.slice(Math.max(0, from), s.anchorOffset) !== now) {
+        now = '';
+        from = s.anchorOffset;
+      }
+      if (node.nodeType !== Node.TEXT_NODE) {
+        const line = node;
+        node = document.createTextNode('');
+        line.replaceChildren(node);
+        from = 0;
+      }
+      node.replaceData(from, now.length, next);
+      s.collapse(node, from + next.length);
+      now = next;
+    };
+    const change = (inputType, data, isComposing, cancelable = false) => {
+      const go = el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable, inputType, data, isComposing }));
+      if (go) put(data ?? '');
+      return () => go && el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType, data, isComposing }));
+    };
+    const done = () => el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: end }));
+    el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: getSelection().toString() }));
+    for (const part of parts) change('insertCompositionText', part, true)();
+    if (how === 'firefox') {
+      const input = change('insertCompositionText', end, false);
+      done();
+      input();
+      return;
+    }
+    if (how === 'end first') done();
+    change('deleteCompositionText', null, false)();
+    change('insertFromComposition', end, false, true)();
+    if (how === 'safari') done();
+  }, [box(id), order, letters, text, held]);
+
+const saves = async (at, text) => {
+  await kept(at, FIRST);
+  expect(md(at, FIRST) === text, `saved ${md(at, FIRST).length} characters, ending ${JSON.stringify(md(at, FIRST).slice(-14))}`);
+};
+
+const ordered = (order) => ({
+  [`events as in ${order}: a commit over the limit is cut`]: [words(MAX - 5), async (at) => {
+    await edit(at, FIRST);
+    await composeEvents(at, FIRST, order, LETTERS, '你好吗朋友们');
+    await saves(at, `${words(MAX - 5)}你好吗朋友`);
+  }],
+  [`events as in ${order}: a commit over picked text is cut`]: [words(MAX), async (at) => {
+    await edit(at, FIRST, MAX - 9, MAX);
+    await composeEvents(at, FIRST, order, LETTERS, '你好吗朋友们一二三四');
+    await saves(at, `${words(MAX).slice(0, -9)}你好吗朋友们一二三`);
+  }],
+  [`events as in ${order}: a commit that fits stays`]: [words(MAX - 5), async (at) => {
+    await edit(at, FIRST);
+    await composeEvents(at, FIRST, order, LETTERS, '你好吗');
+    await saves(at, `${words(MAX - 5)}你好吗`);
+  }]
+});
+
+const tests = {
+  'a long paste of many paragraphs is cut and saved': ['twelve chars', async (at) => {
+    await edit(at, FIRST);
+    await paste(at, FIRST, Array.from({ length: 120 }, (_, i) => `${i} `.padEnd(82, 'word ').slice(0, 81) + 'x').join('\n'));
+    await kept(at, FIRST);
+    near(md(at, FIRST).length);
+  }],
+  'a paste of many lines reads the text once': ['one two', async (at) => {
+    await edit(at, FIRST, 3);
+    once(await reads(at, FIRST, 'paste', Array.from({ length: 300 }, (_, i) => `ore ${i}`).join('\n')));
+    await at.page.keyboard.type('!');
+    await kept(at, FIRST);
+    expect(md(at, FIRST) === `one${Array.from({ length: 300 }, (_, i) => `ore ${i}`).join('\n\n')}! two`, `saved ${md(at, FIRST).slice(-30)}`);
+  }],
+  'a long paste into a heading with marks is cut, not dropped': ['## head with *it* end', async (at) => {
+    await edit(at, FIRST);
+    await paste(at, FIRST, `xxx\n${words(MAX)}`);
+    await kept(at, FIRST);
+    near(md(at, FIRST).length);
+  }],
+  'a drop of many lines over the limit reads the text once': [words(MAX - 1500), async (at) => {
+    await edit(at, FIRST);
+    once(await reads(at, FIRST, 'drop', Array.from({ length: 300 }, (_, i) => `ore ${i}`).join('\n')));
+    await kept(at, FIRST);
+    near(md(at, FIRST).length);
+  }],
+  'a paste of many lines goes and comes back in one press': ['one two', async (at) => {
+    const long = `one${Array.from({ length: 100 }, (_, i) => `ore ${i}`).join('\n\n')} two`;
+    await edit(at, FIRST, 3);
+    await paste(at, FIRST, Array.from({ length: 100 }, (_, i) => `ore ${i}`).join('\n'));
+    await until(() => md(at, FIRST) === long, 'the paste was saved');
+    await at.page.keyboard.press(`${mod}+z`);
+    await until(() => md(at, FIRST) === 'one two', 'the undo was saved');
+    await at.page.keyboard.press(`${mod}+Shift+z`);
+    await until(() => md(at, FIRST) === long, 'the redo was saved');
+  }],
+  'typing is saved after a paste that broke': ['one two', async (at) => {
+    await edit(at, FIRST);
+    await breaks(at, 'insertText');
+    await paste(at, FIRST, ' three');
+    await broke(at, 'insertText');
+    await at.page.keyboard.type('!');
+    await saves(at, 'one two!');
+  }],
+  'a paste that landed and then broke is saved': ['one two', async (at) => {
+    await edit(at, FIRST);
+    await breaks(at, 'insertText', true);
+    await paste(at, FIRST, ' three');
+    await broke(at, 'insertText');
+    await saves(at, 'one two three');
+  }],
+  'typing is saved after taking bold back broke': [words(MAX - 3), async (at) => {
+    await edit(at, FIRST, 5, 9);
+    await breaks(at, 'undo');
+    await at.page.keyboard.press(`${mod}+b`);
+    await broke(at, 'undo');
+    await at.page.keyboard.type('E');
+    await kept(at, FIRST);
+  }],
+  'typing stays after cutting a commit broke': [words(MAX - 5), async (at) => {
+    await edit(at, FIRST);
+    await breaks(at, 'insertText');
+    await composeEvents(at, FIRST, 'safari', LETTERS, '你好吗朋友们');
+    await broke(at, 'insertText');
+    await at.page.keyboard.type('ghijk');
+    await until(() => md(at, FIRST) === `${words(MAX - 5)}ghijk`, 'the typing was saved');
+    await edit(at, FIRST, 5, 6);
+    await composeEvents(at, FIRST, 'safari', ['h'], '🎉');
+    await wait(100);
+    await saves(at, `${words(MAX - 5)}ghijk`);
+  }],
+  'windows line ends count the same': ['twelve chars', async (at) => {
+    await edit(at, FIRST);
+    await paste(at, FIRST, Array.from({ length: 400 }, () => 'some words that fill one line').join('\r\n\r\n'));
+    await kept(at, FIRST);
+    near(md(at, FIRST).length, 4);
+  }],
+  'a paste into bold sized text counts the marks of each line': ['**{lg|start}** end', async (at) => {
+    await edit(at, FIRST, 3);
+    await paste(at, FIRST, Array.from({ length: 400 }, () => 'some words that fill one line').join('\n'));
+    await kept(at, FIRST);
+    near(md(at, FIRST).length, 30);
+  }],
+  'a paste over picked paragraphs takes their room': [`**${words(3000)}**\n\n${words(3000)}\n\n${words(3000)}`, async (at) => {
+    await edit(at, FIRST, 100, 5000);
+    await paste(at, FIRST, words(9000));
+    await kept(at, FIRST);
+    near(md(at, FIRST).length);
+  }],
+  'emoji are never cut in half and other blocks still save': ['odd', async (at) => {
+    await edit(at, FIRST);
+    await paste(at, FIRST, '🎉'.repeat(5100));
+    await wait(900);
+    await edit(at, SECOND);
+    await at.page.keyboard.type(' more');
+    await until(() => md(at, SECOND) === 'second more', 'the other block was saved');
+    await edit(at, FIRST);
+    await kept(at, FIRST);
+    expect(md(at, FIRST) === `odd${'🎉'.repeat(4998)}`, `saved ${md(at, FIRST).length}`);
+  }],
+  'typing stops at the limit': [words(MAX - 5), async (at) => {
+    await edit(at, FIRST);
+    await at.page.keyboard.type('ghijklmnop');
+    await kept(at, FIRST);
+    expect(md(at, FIRST) === `${words(MAX - 5)}ghijk`, `saved ${md(at, FIRST).slice(-12)}`);
+  }],
+  'a space before the last letter does not go over': [words(MAX - 1), async (at) => {
+    await edit(at, FIRST);
+    await at.page.keyboard.type(' yy');
+    await kept(at, FIRST, false);
+  }],
+  'typing in a page of many paragraphs stops at the limit': [`${'ab\n\n'.repeat(2490)}${words(30)}`, async (at) => {
+    await edit(at, FIRST);
+    await at.page.keyboard.type('ghijklmnopqrstuvwxyz');
+    await kept(at, FIRST);
+    near(md(at, FIRST).length, 1);
+  }],
+  'an emoji does not fit in one place': [words(MAX - 1), async (at) => {
+    await edit(at, FIRST);
+    await at.page.keyboard.insertText('🎉');
+    await kept(at, FIRST, false);
+    expect(md(at, FIRST) === words(MAX - 1), 'the text changed');
+  }],
+  'a new line in the middle does not go over': [words(MAX), async (at) => {
+    await edit(at, FIRST, 5000);
+    await at.page.keyboard.press('Enter');
+    await at.page.keyboard.press('Shift+Enter');
+    await kept(at, FIRST, false);
+  }],
+  'bold that fits is saved': [words(MAX - 4), async (at) => {
+    await edit(at, FIRST, 5, 9);
+    await at.page.keyboard.press(`${mod}+b`);
+    await kept(at, FIRST);
+    expect(md(at, FIRST).includes('**') && md(at, FIRST).length === MAX, `saved ${md(at, FIRST).slice(0, 30)}`);
+  }],
+  'bold that does not fit is not shown': [words(MAX - 3), async (at) => {
+    await edit(at, FIRST, 5, 9);
+    await at.page.keyboard.press(`${mod}+b`);
+    await wait(100);
+    expect((await at.page.evaluate(() => getSelection().toString())) === 'efgh', 'the picked words changed');
+    await at.page.keyboard.type('EFGH');
+    await kept(at, FIRST);
+    expect(md(at, FIRST) === words(MAX - 3).replace('efgh', 'EFGH'), `saved ${md(at, FIRST).slice(0, 30)}`);
+  }],
+  'bold switched on before typing at the limit': [words(MAX - 3), async (at) => {
+    await edit(at, FIRST);
+    await at.page.keyboard.press(`${mod}+b`);
+    await at.page.keyboard.type('q');
+    await kept(at, FIRST, false);
+  }],
+  'links count in full': [`[site](https://wolf.example/${'a'.repeat(400)}) ${words(MAX - 440)}`, async (at) => {
+    await edit(at, FIRST);
+    await at.page.keyboard.type('ghijklmnop'.repeat(3));
+    await kept(at, FIRST);
+    near(md(at, FIRST).length, 1);
+  }],
+  'typing over picked words at the limit': [words(MAX), async (at) => {
+    await edit(at, FIRST, 5, 9);
+    await at.page.keyboard.type('WXYZ!');
+    await kept(at, FIRST);
+    expect(md(at, FIRST) === words(MAX).replace('efgh', 'WXYZ'), `saved ${md(at, FIRST).slice(0, 30)}`);
+  }],
+  'a full text can still be made shorter': [words(MAX), async (at) => {
+    await edit(at, FIRST);
+    for (let i = 0; i < 3; i += 1) await at.page.keyboard.press('Backspace');
+    await kept(at, FIRST);
+    expect(md(at, FIRST) === words(MAX).slice(0, -3).trimEnd(), `saved ${md(at, FIRST).length}`);
+  }],
+  'a phone keyboard that builds words stops at the limit': [words(MAX - 5), async (at) => {
+    await edit(at, FIRST);
+    const cdp = await at.context.newCDPSession(at.page);
+    for (const text of ['gh', 'ghij', 'ghijkl', 'ghijklm']) await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    await cdp.send('Input.insertText', { text: 'ghijklm' });
+    await kept(at, FIRST);
+    near(md(at, FIRST).length, 8);
+  }],
+  'cdp: a commit over the limit is cut': [words(MAX - 5), async (at) => {
+    await edit(at, FIRST);
+    await compose(at, LETTERS, '你好吗朋友们');
+    await saves(at, `${words(MAX - 5)}你好吗朋友`);
+  }],
+  'cdp: a commit over picked text is cut': [words(MAX), async (at) => {
+    await edit(at, FIRST, MAX - 10, MAX);
+    await compose(at, LETTERS.slice(0, 3), '你好吗朋友们一二三四五');
+    await saves(at, `${words(MAX).slice(0, -10)}你好吗朋友们一二三四`);
+  }],
+  'cdp: a commit that fits stays': [words(MAX - 5), async (at) => {
+    await edit(at, FIRST);
+    await compose(at, LETTERS, '你好吗');
+    await saves(at, `${words(MAX - 5)}你好吗`);
+  }],
+  'cdp: a commit never ends in half an emoji': [words(MAX - 4), async (at) => {
+    await edit(at, FIRST);
+    await compose(at, ['h', 'ha'], '好🎉🎉');
+    await saves(at, `${words(MAX - 4)}好🎉`);
+  }],
+  'cdp: picked text comes back when nothing fits': [words(MAX), async (at) => {
+    await edit(at, FIRST, 5, 6);
+    await compose(at, ['h'], '🎉');
+    await kept(at, FIRST, false);
+    expect(md(at, FIRST) === words(MAX), `saved ${md(at, FIRST).slice(0, 14)}`);
+  }],
+  'cdp: a commit in the middle is cut in its place': [`${words(5000)}\n\n**${words(MAX - 5011)}**`, async (at) => {
+    await edit(at, FIRST, 5010);
+    await compose(at, LETTERS, '你好吗朋友们再见');
+    const bold = words(MAX - 5011);
+    await saves(at, `${words(5000)}\n\n**${bold.slice(0, 10)}你好吗朋友${bold.slice(10)}**`);
+  }],
+  'cdp: a commit on a new line is cut on that line': [`${words(MAX - 7)}`, async (at) => {
+    await edit(at, FIRST);
+    await at.page.keyboard.press('Enter');
+    await compose(at, LETTERS, '你好吗朋友们');
+    await saves(at, `${words(MAX - 7)}\n\n你好吗朋友`);
+  }],
+  'cdp: typing goes on after a cut commit': [words(MAX - 5), async (at) => {
+    await edit(at, FIRST);
+    await compose(at, LETTERS, '你好吗朋友们');
+    await at.page.keyboard.press('Backspace');
+    await at.page.keyboard.type('xy');
+    await saves(at, `${words(MAX - 5)}你好吗朋x`);
+  }],
+  ...ordered('safari'),
+  ...ordered('firefox'),
+  ...(ENGINE === 'webkit' ? ordered('end first') : {}),
+  'events: a word taken up again by the keyboard is cut': [words(MAX - 2), async (at) => {
+    await edit(at, FIRST);
+    await composeEvents(at, FIRST, 'firefox', ['efghz'], 'efghzabcd', words(MAX - 2).slice(-5));
+    await saves(at, `${words(MAX - 2).slice(0, -5)}efghzab`);
+  }],
+  'cdp: undo goes on after bold was taken back': [words(MAX - 3), async (at) => {
+    await edit(at, FIRST);
+    await at.page.keyboard.type('q');
+    await edit(at, FIRST, 5, 9);
+    await at.page.keyboard.press(`${mod}+b`);
+    await wait(100);
+    expect((await at.page.evaluate(() => getSelection().toString())) === 'efgh', 'the picked words changed');
+    await at.page.keyboard.press(`${mod}+z`);
+    await saves(at, words(MAX - 3));
+  }],
+  'cdp: undo goes on after a commit was taken back': [words(MAX - 1), async (at) => {
+    await edit(at, FIRST);
+    await at.page.keyboard.type('q');
+    await edit(at, FIRST, 5, 6);
+    await compose(at, ['h'], '🎉');
+    await wait(100);
+    await at.page.keyboard.press(`${mod}+z`);
+    await saves(at, words(MAX - 1));
+  }],
+  'cdp: undo goes on after a commit was cut': [words(MAX - 6), async (at) => {
+    await edit(at, FIRST, 5);
+    await at.page.keyboard.type('q');
+    await edit(at, FIRST);
+    await compose(at, LETTERS, '你好吗朋友们');
+    await at.page.keyboard.press(`${mod}+z`);
+    await wait(100);
+    expect((await at.page.locator(box(FIRST)).textContent()).trim() === words(MAX - 6).replace('efgh', 'qefgh'), 'the commit was not undone alone');
+    await at.page.keyboard.press(`${mod}+z`);
+    await wait(100);
+    expect((await at.page.locator(box(FIRST)).textContent()).trim() === words(MAX - 6), 'the letter was not undone');
+    await at.page.keyboard.press(`${mod}+Shift+z`);
+    await saves(at, words(MAX - 6).replace('efgh', 'qefgh'));
+  }],
+  'redo of what did not fit is taken back too': [words(MAX - 3), async (at) => {
+    await edit(at, FIRST);
+    await at.page.keyboard.type('q');
+    await edit(at, FIRST, 5, 9);
+    await at.page.keyboard.press(`${mod}+b`);
+    await at.page.keyboard.press(`${mod}+Shift+z`);
+    await saves(at, `${words(MAX - 3)}q`);
+  }],
+  'undo goes on after bold typing was taken back': [words(MAX - 3), async (at) => {
+    await edit(at, FIRST);
+    await at.page.keyboard.type('q');
+    await at.page.keyboard.press(`${mod}+b`);
+    await at.page.keyboard.type('r');
+    await at.page.keyboard.press(`${mod}+z`);
+    await saves(at, words(MAX - 3));
+  }]
+};
+
+(async () => {
+  const browser = await playwright[ENGINE].launch();
+  const jobs = [false, true].flatMap((phone) => Object.entries(tests).map(([name, [start, run]]) => [`${phone ? 'phone' : 'desktop'}: ${name}`, phone, start, run])).filter(([name]) => ONLY.test(name) && (ENGINE === 'chromium' || !/phone keyboard|cdp:/.test(name)));
+  expect(jobs.length, `no test is called ${ONLY}`);
+  let failed = 0;
+  const line = async () => {
+    for (let job = jobs.shift(); job; job = jobs.shift()) {
+      const [name, phone, start, run] = job;
+      const at = await open(browser, phone, start).catch((e) => ({ broken: e }));
+      try {
+        if (at.broken) throw at.broken;
+        await run(at);
+        console.log(`PASS  ${name}`);
+      } catch (e) {
+        failed += 1;
+        console.log(`FAIL  ${name}: ${e.message.split('\n')[0]}`);
+      } finally {
+        await at.context?.close();
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Number(process.env.PAGES) || 6 }, line));
+  await browser.close();
+  process.exit(failed ? 1 : 0);
+})();

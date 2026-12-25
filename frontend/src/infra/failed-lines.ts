@@ -56,6 +56,39 @@ export function stillHolds(now: string, words: string): boolean {
   return said !== '' && (has.startsWith(said) || has.endsWith(said));
 }
 
+export interface Span {
+  start: number;
+  end: number;
+}
+
+export type Replaced = false | 'gone' | 'swapped';
+
+export function replacedBy(before: Replaced, was: string, now: string, words: string, took?: Span | null): Replaced {
+  if (before === 'gone') return before;
+  if (now.trim() === words.trim()) return false;
+  if (!stillHolds(now, words)) return 'gone';
+  if (before || !took || took.start === took.end) return before;
+  const said = words.trim();
+  const at = was.trim().startsWith(said) ? was.length - was.trimStart().length : was.trimEnd().length - said.length;
+  return took.start < at + said.length && took.end > at && 'swapped';
+}
+
+export interface Edit {
+  took: Span | null;
+  left?: object;
+  back?: object | null;
+}
+
+export interface Marked {
+  replaced: Replaced;
+  marks: WeakMap<object, Replaced>;
+}
+
+export function markEdit(out: Marked, was: string, now: string, words: string, edit?: Edit) {
+  if (edit?.left) out.marks.set(edit.left, out.replaced);
+  out.replaced = edit?.back ? (out.marks.get(edit.back) ?? replacedBy(false, was, now, words)) : replacedBy(out.replaced, was, now, words, edit?.took);
+}
+
 export function typedSince(now: string, words: string): string {
   if (!stillHolds(now, words)) return now;
   const [has, said] = [now.trim(), words.trim()];

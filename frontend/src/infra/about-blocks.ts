@@ -1,4 +1,26 @@
+import { longestTitleWord } from './about-letters.ts';
+import { fitInsert } from './composer-text.ts';
+import { escapeAll, httpUrl, MD_MAX, textSize, type TextSize } from './markdown.ts';
 import type { Socials } from './socials.ts';
+
+export {
+  boldHeadsHtml,
+  httpUrl,
+  inline,
+  levelSize,
+  LINK_MAX,
+  markdownToHtml,
+  MD_MAX,
+  sameSize,
+  SIZE_BASE,
+  SIZE_LEVELS,
+  SIZE_WORDS,
+  sizeLevel,
+  SPANS_MAX,
+  TEXT_SIZES,
+  textSize,
+  type TextSize
+} from './markdown.ts';
 
 export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
@@ -164,8 +186,6 @@ const TIGHT_GAP = 4;
 export const BLOCKS_MAX = 60;
 export const TITLE_MAX = 80;
 export const SUB_MAX = 160;
-export const MD_MAX = 10_000;
-export const LINK_MAX = 500;
 
 export const GRID_PRESET_NAMES = Object.keys(GRID_PRESETS) as GridPreset[];
 
@@ -293,6 +313,10 @@ export interface AboutPage {
   followers?: number;
   joined?: string | null;
   changed?: boolean;
+  version?: string | null;
+  age?: number | null;
+  now?: number | null;
+  owner?: string | null;
 }
 
 export interface Wants {
@@ -493,6 +517,17 @@ export function freeSpot(blocks: readonly (Rect & { id: string })[], w: number, 
   return { col: 1, row: usedRows(blocks) + 1, w, h };
 }
 
+export function addSpot(blocks: readonly (Rect & { id: string })[], h: number, cols: number): Rect {
+  const under = freeSpot(blocks, cols, h, cols, usedRows(blocks) + 1);
+  if (fits(blocks, under, cols)) return under;
+  for (let tall = h; tall > 0; tall -= 1)
+    for (let wide = cols; wide > 0; wide -= 1) {
+      const spot = freeSpot(blocks, wide, tall, cols);
+      if (fits(blocks, spot, cols)) return spot;
+    }
+  return under;
+}
+
 export function without<T extends { id: string }>(blocks: readonly T[], id: string): T[] {
   return blocks.filter((b) => b.id !== id);
 }
@@ -532,21 +567,146 @@ export function readingOrder<T extends Rect>(blocks: readonly T[]): T[] {
   return [...blocks].sort((a, b) => a.row - b.row || a.col - b.col);
 }
 
-export function rescaled<T extends Rect & { id: string }>(blocks: readonly T[], from: number, to: number): T[] {
+export type Round = { w: (n: number) => number; h: (n: number) => number };
+export const NEAREST: Round = { w: Math.round, h: Math.round };
+
+export function sizeIn(b: Pick<Rect, 'w' | 'h'>, from: number, to: number, round = NEAREST): Pick<Rect, 'w' | 'h'> {
+  const k = to / from;
+  return { w: Math.min(to, Math.max(1, round.w(b.w * k))), h: Math.min(hMax(to), Math.max(1, round.h(b.h * k))) };
+}
+
+type Across = Map<string, { col: number; w: number; apart?: boolean }>;
+const NARROWEST = 0.8;
+export type Rows = 'titled' | 'readable' | 'tight' | 'loose';
+const NEEDS_WIDTH: ReadonlySet<string | undefined> = new Set<BlockKind>(['heading', 'schedule']);
+type Worded = Rect & { id: string } & Partial<Pick<AboutBlock, 'kind' | 'fill' | 'title' | 'file' | 'font'>>;
+const TITLE_SIDES_PX = 25;
+const SURELY = 0.85;
+const TITLE_VIEWS = [
+  { em: 18, narrow: 72.4, wide: 135.4 },
+  { em: 22.5, narrow: 80.4, wide: 135 }
+];
+const longest = new WeakMap<Worded, number>();
+const titleWide = (b: Worded, cells: number, to: number) => {
+  const { kind, fill, title, file, font = 'geist' } = b;
+  if (kind !== 'panel' || !title || !(file || fill === 'accent' || fill === 'image')) return 0;
+  const k = to / GRID_PRESETS.small;
+  const word = longest.get(b) ?? longestTitleWord(title, font);
+  longest.set(b, word);
+  const needs = TITLE_VIEWS.map(({ em, narrow, wide }) => {
+    const px = word * em;
+    return px * SURELY + TITLE_SIDES_PX > (cells / k) * wide ? 0 : ((px + TITLE_SIDES_PX) / narrow) * k;
+  });
+  return Math.min(Math.ceil(cells), Math.ceil(Math.max(...needs)));
+};
+const leastWide = (b: Worded, cells: number, to: number, rows: Rows) => {
+  const least = cells < 1.5 ? 1 : Math.max(2, Math.min(Math.floor(cells), Math.ceil(cells * 0.7)));
+  return NEEDS_WIDTH.has(b.kind) ? Math.max(least, Math.min(Math.round(cells), to / 2)) : Math.max(least, rows === 'titled' ? titleWide(b, cells, to) : 0);
+};
+
+export function across(blocks: readonly Worded[], from: number, to: number, round = NEAREST, rows: Rows = 'readable'): Across {
+  const k = to / from;
+  const at = (col: number) => Math.round((col - 1) * k);
+  if (rows === 'loose')
+    return new Map(
+      blocks.map((b) => {
+        const w = Math.max(b.w * k < 1.5 ? 1 : 2, sizeIn(b, from, to, round).w);
+        return [b.id, { col: Math.min(to - w, at(b.col)) + 1, w }];
+      })
+    );
+  const pictures = blocks.filter((b) => b.kind === 'image');
+  const all = [...blocks]
+    .sort((a, b) => a.col - b.col)
+    .map((b) => {
+      const least = rows === 'tight' ? 1 : leastWide(b, b.w * k, to, rows);
+      const w = Math.max(least, sizeIn(b, from, to, round).w);
+      return { id: b.id, row: b.row, end: b.row + b.h, col: b.col, edge: b.col + b.w, w, wide: w, least, picture: pictures.some((p) => p.col === b.col && p.w === b.w), start: 0, left: 0, right: 0 };
+    });
+  type Box = (typeof all)[number];
+  const beside = (a: Box, b: Box) => a.row < b.end && b.row < a.end;
+  const room = (list: Box[]) => {
+    list.forEach((b, i) => {
+      b.left = Math.max(0, ...list.slice(0, i).map((a) => (beside(a, b) && a.edge <= b.col ? a.left + a.w : 0)));
+    });
+    list.reduceRight<Box[]>((after, b) => {
+      b.right = Math.max(0, ...after.map((c) => (beside(b, c) && b.edge <= c.col ? c.right + c.w : 0)));
+      return [b, ...after];
+    }, []);
+    return list.filter((b) => b.left + b.w + b.right > to);
+  };
+  const lined = new Set<Box>();
+  const over = room(all);
+  const halfDown = (col: number) => -Math.round((1 - col) * k);
+  const thinned = (side: typeof at) => over.filter((b) => b.picture && side(b.edge) - side(b.col) < b.w).length;
+  const line = thinned(halfDown) < thinned(at) ? halfDown : at;
+  while (over.length > 0) {
+    const group = over.splice(0, 1);
+    for (const b of group) for (const c of over.filter((o) => beside(o, b))) group.push(...over.splice(over.indexOf(c), 1));
+    if (group.every((b) => line(b.edge) - line(b.col) >= Math.max(b.least, NARROWEST * (b.edge - b.col) * k))) group.forEach((b) => lined.add(b));
+  }
+  for (const b of lined) b.w = Math.max(1, Math.min(b.w, line(b.edge) - line(b.col)));
+  const first = new Map(all.map((b) => [b, b.w]));
+  let list = all;
+  for (let full = room(list); full.length > 0; full = room(list)) {
+    const loss = (b: Box) => (b.w - 1) / (b.edge - b.col);
+    const spare = full.filter((b) => b.w > b.least);
+    if (spare.length > 0) spare.reduce((a, b) => (loss(b) > loss(a) || (loss(b) === loss(a) && a.picture) ? b : a)).w -= 1;
+    else {
+      full.forEach((b) => {
+        b.w = b.wide;
+        b.start = Math.min(to - b.w, at(b.col));
+      });
+      list = list.filter((b) => !full.includes(b));
+      for (const b of list) b.w = first.get(b) ?? b.w;
+    }
+  }
+  list.forEach((b, i) => {
+    const near = Math.max(b.left, Math.min(to - b.w - b.right, at(b.col)));
+    b.start = Math.max(near, ...list.slice(0, i).map((a) => (beside(a, b) && a.edge <= b.col ? a.start + a.w : 0)));
+  });
+  return new Map(all.map((b) => [b.id, { col: b.start + 1, w: b.w, apart: !list.includes(b) }]));
+}
+
+function rowsAdded(blocks: readonly (Rect & { id: string })[], from: number, to: number, round: Round, cols: Across): number[] {
+  const k = to / from;
+  const at = (row: number) => Math.round((row - 1) * k);
+  const starts = blocks.flatMap((b) => {
+    const { w, h } = sizeIn(b, from, to, round);
+    if ((cols.get(b.id)?.w ?? w) >= w) return [];
+    const end = b.row + b.h;
+    const next = Math.min(...blocks.filter((c) => c.row >= end && c.col < b.col + b.w && b.col < c.col + c.w).map((c) => c.row));
+    return next > end && next < Infinity && at(next) <= at(b.row) + h ? [next] : [];
+  });
+  return [...new Set(starts)];
+}
+
+function freeCell(placed: (Rect & { id: string })[], to: number): Rect {
+  for (;;) {
+    const cell = freeSpot(placed, 1, 1, to);
+    if (fits(placed, cell, to)) return cell;
+    const i = placed.reduce((big, b, n) => (b.w * b.h > placed[big]!.w * placed[big]!.h ? n : big), 0);
+    const b = placed[i]!;
+    placed[i] = b.h > 1 ? { ...b, h: b.h - 1 } : { ...b, w: b.w - 1 };
+  }
+}
+
+export function rescaled<T extends Rect & { id: string }>(blocks: readonly T[], from: number, to: number, round = NEAREST, roomy = false, rows: Rows = 'readable'): T[] {
   if (from === to) return [...blocks];
   const k = to / from;
   const placed: T[] = [];
+  const cols = across(blocks, from, to, round, rows);
+  const added = roomy ? rowsAdded(blocks, from, to, round, cols) : [];
   for (const b of readingOrder(blocks)) {
-    const w = Math.min(to, Math.max(1, Math.round(b.w * k)));
-    const h = Math.min(hMax(to), Math.max(1, Math.round(b.h * k)));
-    const r = { ...b, w, h, col: Math.min(to - w + 1, Math.max(1, Math.round((b.col - 1) * k) + 1)), row: Math.max(1, Math.round((b.row - 1) * k) + 1) };
+    const { w: wide, h } = sizeIn(b, from, to, round);
+    const { col, w } = cols.get(b.id) ?? { col: 1, w: wide };
+    const r = { ...b, w, h, col, row: Math.max(1, Math.round((b.row - 1) * k) + 1) + added.filter((row) => row <= b.row).length };
     while (r.row + h - 1 <= rowsMax(to) && placed.some((p) => overlaps(p, r))) r.row += 1;
     if (fits(placed, r, to)) {
       placed.push(r);
       continue;
     }
-    const spot = [freeSpot(placed, w, h, to), freeSpot(placed, 1, 1, to)].find((s) => fits(placed, s, to));
-    if (spot) placed.push({ ...b, ...spot });
+    const spot = freeSpot(placed, w, h, to);
+    placed.push({ ...b, ...(fits(placed, spot, to) ? spot : freeCell(placed, to)) });
   }
   const at = new Map(placed.map((b) => [b.id, b]));
   return blocks.flatMap((b) => at.get(b.id) ?? []);
@@ -636,18 +796,6 @@ export function starterBlock(kind: BlockKind, cols: number): AboutBlock {
   return blankBlock(kind, { w: cols, ...starterParts(kind) });
 }
 
-export function httpUrl(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > LINK_MAX) return null;
-  try {
-    const url = new URL(trimmed);
-    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname || url.username || url.password) return null;
-    return url.href.length <= LINK_MAX ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
 export function cleanLink(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return '';
@@ -686,284 +834,6 @@ export function filesOf(blocks: readonly AboutBlock[]): number[] {
   return blocks.flatMap((b) => [b.file, b.bg, ...(b.items ?? []).map((i) => i.file)]).filter((id) => id > 0);
 }
 
-function escapeText(c: string): string {
-  if (c === '&') return '&amp;';
-  if (c === '<') return '&lt;';
-  if (c === '>') return '&gt;';
-  if (c === '"') return '&quot;';
-  return c;
-}
-
-function escapeAll(s: string): string {
-  let out = '';
-  for (const c of s) out += escapeText(c);
-  return out;
-}
-
-const PUNCT = '\\`*_{}[]()#+-.!~>|<&"\'';
-
-function findClose(s: string, from: number, mark: string): number {
-  let i = from;
-  while (i < s.length) {
-    if (s[i] === '\\') {
-      i += 2;
-      continue;
-    }
-    if (s.startsWith(mark, i)) {
-      if (mark.length === 1 && s.startsWith(mark, i + 1)) {
-        i += 2;
-        continue;
-      }
-      return i;
-    }
-    i += 1;
-  }
-  return -1;
-}
-
-const WORD = /[\p{L}\p{N}]/u;
-const isWord = (c: string | undefined) => c !== undefined && WORD.test(c);
-
-const MARKS: readonly [string, string][] = [
-  ['__', 'u'],
-  ['~~', 's'],
-  ['_', 'em']
-];
-
-function starRun(s: string, i: number): number {
-  let n = 0;
-  while (s[i + n] === '*') n += 1;
-  return n;
-}
-
-function starClose(s: string, from: number, strong: boolean): [number, boolean] | null {
-  let i = from;
-  let other = false;
-  while (i < s.length) {
-    if (s[i] === '\\') {
-      i += 2;
-      continue;
-    }
-    if (s[i] !== '*') {
-      i += 1;
-      continue;
-    }
-    const n = starRun(s, i);
-    if (n >= 3) return [other ? i + (strong ? 1 : 2) : i, true];
-    if (n === (strong ? 2 : 1)) return [i, !other];
-    other = !other;
-    i += n;
-  }
-  return null;
-}
-
-function starSpan(s: string, i: number, strong: boolean, links: boolean): [string, number, boolean] | null {
-  const len = strong ? 2 : 1;
-  const start = i + len;
-  const hit = starClose(s, start, strong);
-  if (!hit) return null;
-  const inner = s.slice(start, hit[0]);
-  if (!inner || /^\s/u.test(inner) || /\s$/u.test(inner)) return null;
-  const tag = strong ? 'strong' : 'em';
-  return [`<${tag}>${inline(inner, links)}</${tag}>`, hit[0] + len, hit[1]];
-}
-
-function stars(s: string, i: number, links: boolean): [string, number] | null {
-  const n = starRun(s, i);
-  const order = n >= 3 ? [true, false] : [n === 2];
-  let pick: [string, number, boolean] | null = null;
-  for (const strong of order) {
-    const hit = starSpan(s, i, strong, links);
-    if (hit?.[2]) return [hit[0], hit[1]];
-    pick ??= hit;
-  }
-  return pick && [pick[0], pick[1]];
-}
-
-function emphasis(s: string, i: number, links: boolean): [string, number] | null {
-  if (s[i] === '*') return stars(s, i, links);
-  for (const [mark, tag] of MARKS) {
-    if (!s.startsWith(mark, i)) continue;
-    if (mark.length === 1 && s.startsWith(mark, i + 1)) continue;
-    const start = i + mark.length;
-    if (mark === '_' && isWord(s[i - 1])) return null;
-    const end = findClose(s, start, mark);
-    if (end < 0) return null;
-    const inner = s.slice(start, end);
-    if (!inner || /^\s/u.test(inner) || /\s$/u.test(inner)) return null;
-    const after = end + mark.length;
-    if (mark === '_' && isWord(s[after])) return null;
-    return [`<${tag}>${inline(inner, links)}</${tag}>`, after];
-  }
-  return null;
-}
-
-export const TEXT_SIZES = ['xs', 'sm', 'lg', 'xl', '2xl'] as const;
-export type TextSize = (typeof TEXT_SIZES)[number];
-export const SIZE_LEVELS = ['xs', 'sm', '', 'lg', 'xl', '2xl'] as const;
-export const SIZE_BASE = SIZE_LEVELS.indexOf('');
-export const SPANS_MAX = 200;
-
-export const SIZE_WORDS = ['xs', 'sm', 'md', 'lg', 'xl', '2xl'] as const;
-
-export function textSize(raw: string | null | undefined): TextSize | null {
-  return TEXT_SIZES.find((s) => s === raw) ?? null;
-}
-
-export function sizeLevel(size: TextSize | null): number {
-  return size ? SIZE_LEVELS.indexOf(size) : SIZE_BASE;
-}
-
-export function levelSize(level: number): TextSize | null {
-  return textSize(SIZE_LEVELS[Math.min(SIZE_LEVELS.length - 1, Math.max(0, Math.round(level)))]);
-}
-
-export function sameSize(sizes: readonly (TextSize | null)[]): TextSize | null {
-  const first = sizes[0] ?? null;
-  return sizes.every((s) => s === first) ? first : null;
-}
-
-function sizeHead(s: string): TextSize | null {
-  return TEXT_SIZES.find((size) => s.startsWith(`${size}|`)) ?? null;
-}
-
-function braceClose(s: string, from: number): number {
-  let depth = 0;
-  for (let i = from; i < s.length; i += 1) {
-    const c = s[i];
-    if (c === '\\') i += 1;
-    else if (c === '{') depth += 1;
-    else if (c === '}') {
-      if (depth === 0) return i;
-      depth -= 1;
-    }
-  }
-  return -1;
-}
-
-function sized(s: string, i: number, links: boolean): [string, number] | null {
-  const size = sizeHead(s.slice(i + 1, i + 5));
-  if (!size) return null;
-  const start = i + size.length + 2;
-  const end = braceClose(s, start);
-  if (end < 0) return null;
-  const inner = s.slice(start, end);
-  if (!inner.trim()) return null;
-  return [`<span data-size="${size}">${inline(inner, links)}</span>`, end + 1];
-}
-
-function bracketLink(s: string, i: number, links: boolean): [string, number] | null {
-  const close = findClose(s, i + 1, ']');
-  if (close < 0 || s[close + 1] !== '(') return null;
-  const end = s.indexOf(')', close + 1);
-  if (end < 0) return null;
-  const target = s.slice(close + 2, end).trim();
-  const label = inline(s.slice(i + 1, close), false);
-  const href = links ? httpUrl(target) : null;
-  if (!href) return [label, end + 1];
-  return [`<a href="${escapeAll(href)}">${label || escapeAll(href)}</a>`, end + 1];
-}
-
-function bareLink(s: string, i: number): [string, number] | null {
-  const rest = s.slice(i);
-  if (!rest.startsWith('https://') && !rest.startsWith('http://')) return null;
-  if (isWord(s[i - 1])) return null;
-  let end = rest.search(/[\s<>"]/u);
-  if (end < 0) end = rest.length;
-  while (end > 0 && ".,;:!?)'*_~".includes(rest[end - 1] ?? '')) end -= 1;
-  const href = httpUrl(rest.slice(0, end));
-  if (!href) return null;
-  return [`<a href="${escapeAll(href)}">${escapeAll(rest.slice(0, end))}</a>`, i + end];
-}
-
-export function inline(s: string, links = true): string {
-  let out = '';
-  let i = 0;
-  while (i < s.length) {
-    const c = s[i] ?? '';
-    if (c === '\\' && i + 1 < s.length && PUNCT.includes(s[i + 1] ?? '')) {
-      out += escapeText(s[i + 1] ?? '');
-      i += 2;
-      continue;
-    }
-    const hit =
-      c === '['
-        ? bracketLink(s, i, links)
-        : c === '{'
-          ? sized(s, i, links)
-          : c === '*' || c === '_' || c === '~'
-            ? emphasis(s, i, links)
-            : links && c === 'h'
-              ? bareLink(s, i)
-              : null;
-    if (hit) {
-      out += hit[0];
-      i = hit[1];
-      continue;
-    }
-    out += escapeText(c);
-    i += 1;
-  }
-  return out;
-}
-
-type Open = { kind: 'p' | 'blockquote'; lines: string[] } | { kind: 'ul' | 'ol'; lines: string[] } | null;
-
-function closeOpen(open: Open): string {
-  if (!open) return '';
-  if (open.kind === 'p') return `<p>${open.lines.join('<br>')}</p>`;
-  if (open.kind === 'blockquote') return `<blockquote>${open.lines.join('<br>')}</blockquote>`;
-  return `<${open.kind}>${open.lines.map((l) => `<li>${l}</li>`).join('')}</${open.kind}>`;
-}
-
-export function markdownToHtml(md: string): string {
-  if (!md.trim()) return '';
-  let out = '';
-  let open: Open = null;
-  const push = (kind: 'p' | 'blockquote' | 'ul' | 'ol', line: string) => {
-    const cur: Open = open;
-    if (cur && cur.kind === kind) {
-      cur.lines.push(line);
-      return;
-    }
-    out += closeOpen(cur);
-    open = { kind, lines: [line] };
-  };
-  for (const raw of md.replace(/\r\n?/g, '\n').split('\n')) {
-    const line = raw.trim();
-    if (!line) {
-      out += closeOpen(open);
-      open = null;
-      continue;
-    }
-    const head = /^(#{1,6}) +(.*)$/.exec(line);
-    if (head && head[2]?.trim()) {
-      out += closeOpen(open);
-      open = null;
-      const tag = (head[1] ?? '').length <= 2 ? 'h2' : 'h3';
-      out += `<${tag}>${inline(head[2].trim())}</${tag}>`;
-      continue;
-    }
-    const quote = /^> ?(.*)$/.exec(line);
-    if (quote && quote[1]?.trim()) {
-      push('blockquote', inline(quote[1].trim()));
-      continue;
-    }
-    const bullet = /^[-*+] (.*)$/.exec(line);
-    if (bullet && bullet[1]?.trim()) {
-      push('ul', inline(bullet[1].trim()));
-      continue;
-    }
-    const numbered = /^\d{1,3}[.)] (.*)$/.exec(line);
-    if (numbered && numbered[1]?.trim()) {
-      push('ol', inline(numbered[1].trim()));
-      continue;
-    }
-    push('p', inline(line));
-  }
-  return out + closeOpen(open);
-}
-
 export function moved<T>(list: readonly T[], from: number, to: number): T[] {
   const next = [...list];
   if (from < 0 || from >= next.length) return next;
@@ -972,7 +842,7 @@ export function moved<T>(list: readonly T[], from: number, to: number): T[] {
   return next;
 }
 
-export function withoutSocials(page: AboutPage): AboutPage {
+export function withoutSocials<T extends Pick<AboutPage, 'socials'>>(page: T): T {
   return { ...page, socials: { ...page.socials, links: [] } };
 }
 
@@ -1019,7 +889,7 @@ export function blockWord(b: AboutBlock): string {
   return word ? `${kindWord(b.kind)} · ${word.slice(0, 40)}` : kindWord(b.kind);
 }
 
-type HNode = string | { tag: string; href: string; size: TextSize | null; kids: HNode[] };
+type HNode = string | { tag: string; href: string; size: TextSize | null; head: number; kids: HNode[] };
 type HEl = Exclude<HNode, string>;
 
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'meta', 'link', 'input', 'wbr']);
@@ -1060,7 +930,7 @@ function decodeEntities(s: string): string {
 }
 
 function parseHtml(html: string): HNode[] {
-  const root: HEl = { tag: '#root', href: '', size: null, kids: [] };
+  const root: HEl = { tag: '#root', href: '', size: null, head: -1, kids: [] };
   const stack: HEl[] = [root];
   let skip = 0;
   const re = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>|([^<]+|<)/g;
@@ -1084,14 +954,21 @@ function parseHtml(html: string): HNode[] {
     }
     const href = /href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[3] ?? '');
     const size = tag === 'span' ? /(?:^|\s)data-size\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>/]+))/i.exec(m[3] ?? '') : null;
-    const el: HEl = { tag, href: decodeEntities(href?.[1] ?? href?.[2] ?? href?.[3] ?? ''), size: textSize(size?.[1] ?? size?.[2] ?? size?.[3]), kids: [] };
+    const head = tag === 'strong' || tag === 'span' ? /(?:^|\s)data-head="([0-6])"/.exec(m[3] ?? '') : null;
+    const el: HEl = {
+      tag,
+      href: decodeEntities(href?.[1] ?? href?.[2] ?? href?.[3] ?? ''),
+      size: textSize(size?.[1] ?? size?.[2] ?? size?.[3]),
+      head: Number(head?.[1] ?? -1),
+      kids: []
+    };
     top.kids.push(el);
     if (!VOID_TAGS.has(tag) && !/\/\s*$/.test(m[3] ?? '')) stack.push(el);
   }
   return root.kids;
 }
 
-const MD_MARKS: Record<string, string> = { b: '**', strong: '**', i: '*', em: '*', u: '__', s: '~~', strike: '~~', del: '~~' };
+const MD_MARKS: Record<string, string> = { i: '*', em: '*', u: '__', s: '~~', strike: '~~', del: '~~' };
 
 function wrapMark(mark: string, inner: string, end = mark): string {
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner);
@@ -1099,7 +976,29 @@ function wrapMark(mark: string, inner: string, end = mark): string {
   return `${m[1]}${mark}${m[2]}${end}${m[3]}`;
 }
 
-function inlineMd(nodes: HNode[], sized = false): string {
+type Bold = 'line' | 'mark' | 'done';
+
+const isBold = (n: HEl) => n.tag === 'b' || n.tag === 'strong';
+
+function headLevel(nodes: HNode[]): number {
+  let level = -1;
+  const allBold = (list: HNode[], bold: boolean, head: number): boolean =>
+    list.every((n) => {
+      if (typeof n !== 'string') return allBold(n.kids, bold || isBold(n), Math.max(head, n.head));
+      if (!n.replace(/\u200b/g, '').trim()) return true;
+      if (level < 0) level = head;
+      return bold;
+    });
+  return allBold(nodes, false, 0) ? Math.max(0, level) : 0;
+}
+
+function boldMd(n: HEl, sized: boolean, bold: Bold): string {
+  if (bold === 'line') return inlineMd(n.kids, sized, 'mark');
+  if (bold === 'done') return inlineMd(n.kids, sized, 'done');
+  return wrapMark('**', inlineMd(n.kids, sized, n.head < 0 ? 'mark' : 'done'));
+}
+
+function inlineMd(nodes: HNode[], sized = false, bold: Bold = 'mark'): string {
   let out = '';
   for (const n of nodes) {
     if (typeof n === 'string') {
@@ -1115,7 +1014,11 @@ function inlineMd(nodes: HNode[], sized = false): string {
       out += '\n';
       continue;
     }
-    const inner = inlineMd(n.kids, sized || (n.tag === 'span' && n.size !== null));
+    if (isBold(n)) {
+      out += boldMd(n, sized, bold);
+      continue;
+    }
+    const inner = inlineMd(n.kids, sized || (n.tag === 'span' && n.size !== null), bold);
     const mark = MD_MARKS[n.tag];
     if (mark) out += wrapMark(mark, inner);
     else if (n.tag === 'span' && n.size) out += wrapMark(`{${n.size}|`, inner, '}');
@@ -1162,8 +1065,9 @@ function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
       if (lines.length) out.push({ kind: 'quote', lines });
     } else if (n.kids.some((k) => typeof k !== 'string' && BLOCK_TAGS.has(k.tag))) mdBlocks(n.kids, out);
     else {
-      const lines = linesOf(inlineMd(n.kids));
-      if (lines.length) out.push({ kind: 'p', lines });
+      const level = headLevel(n.kids);
+      const lines = linesOf(inlineMd(n.kids, false, level ? 'line' : 'mark'));
+      if (lines.length) out.push({ kind: 'p', lines: level ? lines.map((l, i) => (i && !l.includes('**') ? `**${l}**` : `${'#'.repeat(level)} ${l}`)) : lines });
     }
   }
   flush();
@@ -1183,28 +1087,30 @@ export function htmlToMarkdown(html: string): string {
     .join('\n\n');
 }
 
-export function boldHeads(md: string): string {
-  const out: string[] = [];
-  for (const raw of md.replace(/\r\n?/g, '\n').split('\n')) {
-    const head = /^\s*#{1,6} +(.*\S)\s*$/.exec(raw);
-    if (!head) {
-      out.push(raw);
-      continue;
-    }
-    const text = (head[1] ?? '').replace(/^\*\*(.+)\*\*$/, '$1');
-    if (out.length && out[out.length - 1]?.trim()) out.push('');
-    out.push(`**${text}**`, '');
-  }
-  return out
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .replace(/^\n+|\n+$/g, '');
-}
-
 export function capLines(s: string, max: number): string {
   return [...s.replace(/\r\n?/g, '\n').replace(/\t/g, ' ')].slice(0, max).join('');
 }
 
 export function capText(s: string, max: number): string {
   return [...s.replace(/[\r\n]+/g, ' ')].slice(0, max).join('');
+}
+
+export interface Gap {
+  before: string;
+  line: string;
+  after: string;
+}
+
+export function fitGap(text: string, gap: Gap): string {
+  const sizeWith = (cut: string) => htmlToMarkdown(gap.before + escapeAll(cut).split('\n').join(gap.line) + gap.after).length;
+  const whole = fitInsert('', 0, 0, text, Math.max(0, MD_MAX - sizeWith('')));
+  if (!whole || sizeWith(whole) <= MD_MAX) return whole;
+  let low = 0;
+  let high = whole.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (sizeWith(whole.slice(0, mid)) <= MD_MAX) low = mid;
+    else high = mid - 1;
+  }
+  return fitInsert('', 0, 0, whole, low);
 }

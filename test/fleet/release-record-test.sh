@@ -42,6 +42,14 @@ case " $* " in
       fail) echo "error returned from database: permission denied for table deploys" >&2; exit 1 ;;
       hang) sleep 5; exit 0 ;;
       dup) echo "v826 already recorded"; exit 0 ;;
+      migrated)
+        echo "[2026-12-23T10:02:55Z INFO  hub api::schema] migration 0008-board-file-after-ten-pictures applied" >&2
+        echo "[2026-12-23T10:02:55Z INFO  hub api::schema] migration 0009-next applied" >&2
+        echo v826; exit 0 ;;
+      half)
+        echo "[2026-12-23T10:02:55Z INFO  hub api::schema] migration 0008-board-file-after-ten-pictures applied" >&2
+        echo "schema: migration 0009-next: error returned from database: canceling statement due to lock timeout" >&2
+        exit 101 ;;
       *) echo v826; exit 0 ;;
     esac ;;
   " inspect "*)
@@ -101,6 +109,22 @@ has "the subject is the release commit's" "$log" "DEPLOY_SUBJECT=stats: the rele
 has "the deployer is named" "$log" "DEPLOYED_BY=tester"
 has "and it says so" "$out" "release v826 ${TAGGED:0:8} recorded"
 is_eq "one call" "$(grep -c 'api release' "$D/log")" 1
+has "with nothing waiting it says no migration was applied" "$out" "migrations applied by the release step: none"
+has "the call lets the migration lines through" "$log" "RUST_LOG=warn,api::schema=info"
+
+echo "== the migrations the release step applied are named"
+reset fleet
+echo migrated > "$D/state/mode"
+out="$(run eval 'RELEASE=v826; record_release' 2>&1)" || bad "a record that migrated ended well ($out)"
+has "both, in order" "$out" "migrations applied by the release step: 0008-board-file-after-ten-pictures 0009-next"
+has "and the release is recorded" "$out" "release v826 ${TAGGED:0:8} recorded"
+reset fleet
+echo half > "$D/state/mode"
+code=0; out="$(run eval 'RELEASE=v826; record_release' 2>&1)" || code=$?
+is_eq "a migration that misses its lock fails the record" "$code" 1
+has "the one before it is still named" "$out" "migrations applied by the release step: 0008-board-file-after-ten-pictures"
+has "the missed one is the reason" "$out" "migration 0009-next: error returned from database: canceling statement due to lock timeout"
+lacks "it never says none" "$out" "release step: none"
 
 echo "== a hub records through api"
 hub
@@ -136,7 +160,7 @@ echo hang > "$D/state/mode"
 start="$(date +%s)"
 code=0; out="$(RECORD_TIMEOUT=1 run eval 'RELEASE=v826; record_release' 2>&1)" || code=$?
 is_eq "it fails" "$code" 1
-has "says why" "$out" "no answer in 1s"
+has "says why" "$out" "why: no answer in 1s: postgres did not answer, or a migration is still running"
 [ $(( $(date +%s) - start )) -lt 5 ] && ok "within the limit" || bad "within the limit"
 
 echo "== deploy.sh release v<n>"

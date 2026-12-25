@@ -3,7 +3,7 @@ import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from
 
 import { clockOf } from '@/infra/chat-audio';
 import { type MediaGone, pictureSrc, posterSrc, shownSrc, videoSrc, whyGone } from '@/infra/chat-video';
-import { sealedSensitive } from '@/infra/sealed-urls';
+import { isBlobUrl, sealedSensitive } from '@/infra/sealed-urls';
 import { DOWNLOAD_FORMATS, type DownloadFormat } from '@/infra/media-download';
 import { type MediaItem, mediaKey } from '@/infra/media-gallery';
 import { downloadMedia } from '@/infra/media-save';
@@ -40,7 +40,12 @@ export function MediaView({ items, at, shown: shownAtFirst = [], onStep, onClose
   const pressedBeside = useRef(false);
   const [ratios, setRatios] = useState<Record<string, number>>({});
   const [status, setStatus] = useState<Record<string, Status>>(() =>
-    Object.fromEntries(items.filter((i) => sealedSensitive(shownKey(i)) && !shownAtFirst.includes(shownKey(i))).map((i) => [mediaKey(i), 'sensitive' as const]))
+    Object.fromEntries(
+      items.flatMap((i): [string, Status][] => {
+        if (i.kind === 'video' && isBlobUrl(i.video.id)) return [[mediaKey(i), 'ok']];
+        return sealedSensitive(shownKey(i)) && !shownAtFirst.includes(shownKey(i)) ? [[mediaKey(i), 'sensitive']] : [];
+      })
+    )
   );
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set(shownAtFirst));
   const [note, setNote] = useState<string | null>(null);
@@ -110,7 +115,10 @@ export function MediaView({ items, at, shown: shownAtFirst = [], onStep, onClose
       id="chat-picture-view"
       tabIndex={-1}
       aria-label={many ? `${word} ${at + 1} of ${items.length}` : word}
-      onClose={onClose}
+      onClose={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
       onPointerDown={(e) => {
         pressedBeside.current = beside(e.target);
       }}
@@ -168,7 +176,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], onStep, onClose
               <VideoStage
                 key={key}
                 src={videoSrc(item.video.id)}
-                poster={posterUrl(item.video.poster)}
+                poster={item.video.poster ? posterUrl(item.video.poster) : undefined}
                 ratio={ratio ?? (item.video.width && item.video.height ? item.video.width / item.video.height : undefined)}
                 seconds={item.video.duration_ms ? item.video.duration_ms / 1000 : 0}
                 onSize={measured}
@@ -254,7 +262,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], onStep, onClose
 
 interface VideoStageProps {
   src: string;
-  poster: string;
+  poster: string | undefined;
   ratio: number | undefined;
   seconds: number;
   onSize: (w: number, h: number) => void;

@@ -256,10 +256,6 @@ fn manager_gate(allowed: bool) -> Result<(), ApiError> {
     }
 }
 
-fn is_admin(s: &AppState, who: Uuid) -> bool {
-    s.admins.iter().any(|a| a.id == who)
-}
-
 type EmoteRow = (Uuid, String, Option<String>, i64);
 
 fn emote_json((id, name, by, at): &EmoteRow) -> Value {
@@ -283,16 +279,21 @@ fn emote_id(raw: &str) -> Result<Uuid, ApiError> {
 }
 
 async fn list(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> ApiResult {
-    let who = me.ok_or_else(login)?;
     let group = group_mod::server(&s.db, &group).await?;
-    if !crate::groups::member(&s.db, who.id, &group).await? && !is_admin(&s, who.id) {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
+    group_mod::sees_roster(&s, &group, me.as_ref()).await?;
+    if let Some(who) = &me {
+        if group_mod::banned(&s.db, who.id, &group).await? {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "you are banned"));
+        }
     }
     let rows: Vec<EmoteRow> = sqlx::query_as(&format!("{EMOTE_SELECT} WHERE e.group_name = $1 ORDER BY e.created_at, e.name"))
         .bind(&group)
         .fetch_all(&s.db)
         .await?;
-    let manage = group_mod::allows(&s, who.id, &group, EMOTES).await?;
+    let manage = match &me {
+        Some(who) => group_mod::allows(&s, who.id, &group, EMOTES).await?,
+        None => false,
+    };
     Ok(Json(json!({ "emotes": rows.iter().map(emote_json).collect::<Vec<_>>(), "max": MAX_PER_GROUP, "manage": manage })))
 }
 
@@ -369,7 +370,7 @@ async fn take(s: &AppState, group: &str, Me(me): Me, headers: &HeaderMap, mut fo
     }
     crate::moderate::set_key(&s.db, looked.row, &key).await;
     log::info!("{}: new emote :{name}: in {group}, {} bytes", who.name, webp.len());
-    let row = one(&s.db, &group, id).await?;
+    let row = crate::db_pool::follow_up(|| one(&s.db, &group, id)).await?;
     Ok((StatusCode::CREATED, Json(emote_json(&row))))
 }
 
@@ -393,7 +394,7 @@ async fn rename(State(s): State<AppState>, Path((group, id)): Path<(String, Stri
         Err(e) => return Err(e.into()),
     }
     log::info!("{}: renamed emote {id} in {group} to :{name}:", who.name);
-    Ok(Json(emote_json(&one(&s.db, &group, id).await?)))
+    Ok(Json(emote_json(&crate::db_pool::follow_up(|| one(&s.db, &group, id)).await?)))
 }
 
 async fn remove(State(s): State<AppState>, Path((group, id)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -404,7 +405,9 @@ async fn remove(State(s): State<AppState>, Path((group, id)): Path<(String, Stri
     let id = emote_id(&id)?;
     let key: Option<String> = sqlx::query_scalar("DELETE FROM group_emotes WHERE group_name = $1 AND id = $2 RETURNING key").bind(&group).bind(id).fetch_optional(&s.db).await?;
     let Some(key) = key else { return Err(ApiError::new(StatusCode::NOT_FOUND, NO_SUCH_EMOTE)) };
-    crate::reactions::drop_emote(&s.db, id).await?;
+    if let Err(e) = crate::db_pool::follow_up(|| crate::reactions::drop_emote(&s.db, id)).await {
+        log::warn!("emote {id}: its reactions stay: {e}");
+    }
     if let Err(e) = s3::delete(&s.s3, &key).await {
         log::warn!("s3 emote {key}: {e}");
     }
@@ -423,8 +426,12 @@ pub(crate) async fn drop_files(s: &AppState, rows: &[(Uuid, String)]) {
     crate::cf_purge::purge(rows.iter().map(|(id, _)| format!("/api/emotes/{id}")).collect());
 }
 
+const TOTAL_LIMIT: Duration = Duration::from_millis(500);
+
 pub(crate) async fn total(db: &PgPool) -> Option<i64> {
-    sqlx::query_scalar("SELECT count(*) FROM group_emotes").fetch_one(db).await.ok()
+    let left = TOTAL_LIMIT.as_millis();
+    let mut tx = db.begin_with(format!("BEGIN; SET LOCAL statement_timeout = {left}")).await.ok()?;
+    sqlx::query_scalar("SELECT count(*) FROM group_emotes").fetch_one(&mut *tx).await.ok()
 }
 
 type Described = (Uuid, String, String, Option<String>);
@@ -585,6 +592,40 @@ mod tests {
         assert_eq!(settle(&db, None, &text, None).await, "hey :pog:!");
         assert_eq!(settle(&db, None, "no emotes", None).await, "no emotes");
         assert_eq!(settle(&db, None, &text, Some("lobby")).await, "hey :pog:!", "a nick in a group room too");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_public_groups_emotes_are_listed_for_anyone() {
+        use crate::auth::tests::{row, test_db};
+
+        let db = test_db().await;
+        let group = format!("eml{}", std::process::id());
+        let s = crate::test_state(db.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        sqlx::query("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'EML', '#5865f2', true)").bind(&group).execute(&db).await.unwrap();
+        let mut people = Vec::new();
+        for who in ["member", "stranger", "banned"] {
+            let name = format!("{group}-{who}");
+            people.push(crate::auth::Account { id: row(&db, &name, Some("h")).await, name });
+        }
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&people[0].name).bind(&group).bind(people[0].id).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO bans (group_name, user_id) VALUES ($1, $2)").bind(&group).bind(people[2].id).execute(&db).await.unwrap();
+        for (public, adult, want) in [(true, false, [200, 200, 200, 403]), (false, false, [401, 200, 403, 403]), (true, true, [401, 200, 403, 403])] {
+            sqlx::query("UPDATE groups SET public = $2, adult_content = $3 WHERE name = $1").bind(&group).bind(public).bind(adult).execute(&db).await.unwrap();
+            let mut got = Vec::new();
+            for who in std::iter::once(None).chain(people.iter().cloned().map(Some)) {
+                got.push(match list(State(s.clone()), Path(group.clone()), Me(who)).await {
+                    Ok(Json(said)) => {
+                        assert_eq!(said["manage"], json!(false));
+                        200
+                    }
+                    Err(e) => e.status().as_u16(),
+                });
+            }
+            assert_eq!(got, want, "public {public}, adult {adult}");
+        }
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(people.iter().map(|p| p.id).collect::<Vec<_>>()).execute(&db).await.unwrap();
     }
 
     #[test]

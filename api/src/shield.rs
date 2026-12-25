@@ -631,7 +631,7 @@ pub(crate) async fn put_keys(State(s): State<AppState>, Me(me): Me, body: Result
     }
     log::info!("{}: shield keys set ({})", me.name, hex_prefix(&key.kid));
     tell_keys(&s, &me, Some(&B64U.encode(key.kid))).await;
-    let row = key_of(&s.db, me.id).await?.ok_or_else(not_found)?;
+    let row = crate::db_pool::follow_up(|| key_of(&s.db, me.id)).await?.ok_or_else(not_found)?;
     Ok(no_store(json!({ "key": row.json() })))
 }
 

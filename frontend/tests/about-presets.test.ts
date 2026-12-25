@@ -117,11 +117,14 @@ test('history keeps at most its limit and steps nothing when empty', () => {
 
 test('the editor wires reset, presets and the split publish', () => {
   const ed = src('shared-components/about/AboutEditor.tsx');
-  assert.match(ed, /pushed\(past\.current, snap\(\), HISTORY\)/);
-  assert.match(ed, /stepped\(from\.current, to\.current, snap\(\), HISTORY\)/);
+  const desk = src('infra/about-desk.ts');
+  assert.match(desk, /pushed\(this\.past, this\.now\(\), HISTORY\)/);
+  assert.match(desk, /stepped\(back \? this\.past : this\.future, back \? this\.future : this\.past, this\.now\(\), HISTORY\)/);
+  assert.match(ed, /desk\.remember\(/);
+  assert.match(ed, /desk\.step\(way\)/);
   assert.match(ed, /const removeAll = \(\) => \{[\s\S]*?record\(\);\s*apply\(\[\]\);/);
   assert.match(ed, /const loadPreset = [\s\S]*?presetSnap\(slot\);[\s\S]*?record\(\);\s*apply\(next\.blocks, next\.cols\);/);
-  assert.match(ed, /saveAboutPreset\(name, i \+ 1, latest\.current\.map\(wireBlock\), latestCols\.current, keptPcols\)/);
+  assert.match(ed, /const blocks = latest\.current\.map\(wireBlock\);\s*const \{ current \} = latestCols;\s*desk\s*\.asOwner\(\(\) => api\.saveAboutPreset\(name, i \+ 1, blocks, current, keptPcols\)\)/);
   assert.match(ed, /<SplitPublish\s+id="about-save-preset"/);
   assert.match(ed, /onDiscard=\{\(\) => setAsking\(true\)\}/);
   const settings = src('shared-components/about/AboutSettings.tsx');
@@ -139,7 +142,7 @@ test('the editor wires reset, presets and the split publish', () => {
   assert.match(parts, /<PresetSlotMenu/);
   assert.doesNotMatch(parts, /height: string|border-l-background/);
   const menu = src('shared-components/about/PresetSlotMenu.tsx');
-  assert.match(menu, /label="save to preset"/);
+  assert.match(menu, /label=\{items\.length > 0 \? 'save to preset or discard draft' : 'save to preset'\}/);
   assert.match(menu, /id=\{`\$\{id\}-\$\{i \+ 1\}`\}/);
   assert.match(menu, /role="menuitem"/);
   assert.match(menu, /<Tooltip content=\{label\}>/);

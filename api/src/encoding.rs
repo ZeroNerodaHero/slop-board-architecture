@@ -13,15 +13,15 @@ use uuid::Uuid;
 use crate::finish::while_here;
 use crate::ApiError;
 
-const AT_ONCE: usize = 2;
-const WAITING_KB: usize = 128 * 1024;
+pub(crate) const AT_ONCE: usize = 2;
+pub(crate) const WAITING_KB: usize = 128 * 1024;
 const SMALL_ONLY_KB: usize = 8 * 1024;
 const OWN_KB: usize = WAITING_KB / 2;
-const SMALL_BYTES: usize = 1024 * 1024;
+pub(crate) const SMALL_BYTES: usize = 1024 * 1024;
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 const ASIDE_WAIT: Duration = Duration::from_secs(10);
 const BUSY: &str = "too many pictures right now, try again";
-const TRY_AGAIN: &str = "try again";
+pub(crate) const TRY_AGAIN: &str = "try again";
 const LOST: &str = "could not read the picture";
 
 static UPLOADS: Line = Line::new(AT_ONCE, WAITING_KB, LONGEST_WAIT);
@@ -506,7 +506,17 @@ pub(crate) mod tests {
         assert_eq!(free(line), (1, 1, WAITING_KB));
     }
 
-    #[tokio::test]
+    async fn in_time<T>(job: JoinHandle<T>, late: &str) -> T {
+        let from = std::time::Instant::now();
+        while !job.is_finished() {
+            assert!(from.elapsed() < Duration::from_secs(120), "{late}");
+            std::thread::sleep(Duration::from_millis(1));
+            yield_now().await;
+        }
+        job.await.unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn pictures_from_aside_never_take_more_than_two_places() {
         let line = line(2, WAITING_KB);
         let mut aside = Vec::new();
@@ -522,15 +532,14 @@ pub(crate) mod tests {
         assert_eq!(line.waiting_kb.available_permits(), WAITING_KB - 1);
         small_go.send(()).unwrap();
         aside[0].0.send(()).unwrap();
-        let ran = tokio::time::timeout(SOON, small).await.expect("an upload waits behind all the pictures from aside");
-        assert_eq!(ran.unwrap(), Ok(KB));
+        assert_eq!(in_time(small, "an upload waits behind all the pictures from aside").await, Ok(KB));
         for (_, job) in aside.split_off(5) {
             job.abort();
             assert!(job.await.unwrap_err().is_cancelled());
         }
         for (go, job) in aside {
             let _ = go.send(());
-            assert!(job.await.unwrap().unwrap());
+            assert!(in_time(job, "a picture from aside never gets its place").await.unwrap());
         }
         assert_eq!((line.aside.available_permits(), free(line)), (2, (2, 2, WAITING_KB)));
     }

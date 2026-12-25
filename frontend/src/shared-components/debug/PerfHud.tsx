@@ -1,5 +1,4 @@
 import { useAtom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
 import { createElement, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import {
@@ -14,6 +13,7 @@ import {
   sparkLines
 } from '@/infra/debug/perf-hud';
 import type { PerfMode } from '@/infra/debug-flag';
+import { storedAtom } from '@/infra/stored-atom';
 import { clampPip, parsePipAt } from '@/infra/voice-pip';
 import { GRIP } from '@/shared-components/debug/useDialogBox';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
@@ -147,7 +147,7 @@ const HUD = cn(
 );
 
 const PERF_HUD_AT_KEY = 'settings.perfHudAt';
-const hudAtAtom = atomWithStorage<unknown>(PERF_HUD_AT_KEY, null, undefined, { getOnInit: true });
+const hudAtAtom = storedAtom<unknown>(PERF_HUD_AT_KEY, null);
 
 interface HudAt {
   right: number;

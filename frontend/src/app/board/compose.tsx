@@ -1,19 +1,18 @@
 import {
-  RiAddLine,
   RiAlertLine,
-  RiArrowLeftLine,
   RiArrowRightLine,
   RiArrowUpLine,
   RiCheckLine,
   RiCloseLine,
   RiComputerLine,
   RiDeleteBinLine,
+  RiDownloadLine,
   RiFileLine,
+  RiFileTextLine,
   RiImageLine,
   RiMicLine,
   RiPauseFill,
   RiPlayFill,
-  RiStopFill,
   RiText,
   RiUpload2Line,
   RiUserLine,
@@ -33,6 +32,7 @@ import {
   type PointerEvent,
   type ReactNode,
   type Ref,
+  type RefObject,
   type SetStateAction,
   useCallback,
   useEffect,
@@ -42,22 +42,26 @@ import {
   useState,
   useSyncExternalStore
 } from 'react'
+import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 
 import { boardKeys, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, DOC_ACCEPT, fileSize, PICTURE_ACCEPT, refusalOf, VIDEO_ACCEPT } from '@/app/board/files'
 import { Ago } from '@/app/board/clock'
-import { dropDraft, dropSent, type DraftMedia, findDraft, readDrafts, replyDraftId, resumeLater, type SavedDraft, saveDraft, type SentDraft, type SentFile, setDraftKey, setDraftMediaId, setDraftMediaSent, subscribeDrafts, subscribeSent, takeResume, thumbOf, unsentFiles, unsentWords } from '@/app/board/drafts'
+import { type BoxWords, dropDraft, dropSent, type DraftMedia, findDraft, landInBox, readDrafts, replyDraftId, resumeLater, resumeShown, resumeWaiting, type SavedDraft, saveDraft, sendStarts, type SentDraft, type SentFile, setDraftKey, setDraftMediaId, setDraftMediaSent, subscribeDrafts, subscribeSent, thumbOf, typedOn, typeInBox, unlessSent, unsentFiles, updateDraft, withoutLanded, wordsLeft } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
-import { leadFirst, movedIn, orderBody, removedFrom, starred } from '@/app/board/attach-order'
+import { arranged, leadFirst, movedIn, orderBody, removedFrom, withPrimary } from '@/app/board/attach-order'
 import { dropClip, holdFiles, keepClip, keptClip, keptFile, releaseFiles } from '@/app/board/kept-files'
 import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
+import { MediaMenu } from '@/app/board/media-menu'
+import { PickedPlayer, ShotTile } from '@/app/board/picked-shot'
+import { lookAt, lookedAt, shotOf, toLookAt } from '@/app/board/picked-video'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
-import { StarButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
+import { PrimaryButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
 import { ThreadPreview } from '@/app/board/thread-preview'
-import { finishUpload, forgetUploads, hasUpload, startUpload } from '@/app/board/upload-once'
+import { finishUpload, forgetUploads, hasUpload, startUpload, wentUnanswered } from '@/app/board/upload-once'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
@@ -72,12 +76,13 @@ import { store } from '@/infra/store'
 import { trimBlankLines } from '@/infra/code-text'
 import { identityChanged, myAvatarVersionAtom } from '@/infra/atoms/profile-atoms'
 import { queryClient } from '@/infra/query-client'
+import type { ChatVideo } from '@/infra/chat-video'
 import { MAX_CHAT_IMAGES, type PendingPicture } from '@/infra/chat-attach'
-import { AttachMenu } from '@/shared-components/AttachMenu'
-import { AttachTile } from '@/shared-components/AttachViews'
+import { type AttachAction, type AttachImages, AttachMenu, type AttachVoice } from '@/shared-components/AttachMenu'
+import { AttachAdd, VoiceTiles } from '@/shared-components/AttachViews'
 import { Button } from '@/shared-components/Button'
 import { quoteWords } from '@/shared-components/ChatLine'
-import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox'
+import { type CaretSource, type CaretTarget, ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox'
 import { ComposerSlot } from '@/shared-components/ComposerSlot'
 import { Face } from '@/shared-components/Face'
 import { isFileDrag } from '@/infra/file-drop'
@@ -91,8 +96,10 @@ import { BusySpinner, shake, SHAKE } from '@/shared-components/Motion'
 import { DragHandle } from '@/shared-components/Reorderable'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { useVoiceRecorder, type RecordedClip, type VoiceRecorder } from '@/shared-components/useVoiceRecorder'
+import { useEscapeHold } from '@/shared-components/window-hold'
 import { WaveBars } from '@/shared-components/ChatAudioPlayer'
 import { barsOf, clockOf } from '@/infra/chat-audio'
+import { shouldIgnore } from '@/infra/save-shortcut'
 import { HUMAN_GONE, HumanCheck, useHumanTokens } from '@/app/board/human'
 import { cn } from '@/utils/cn'
 import { TAB, TAB_OFF, TAB_ON } from '@/utils/tabs'
@@ -100,6 +107,10 @@ import { TAB, TAB_OFF, TAB_ON } from '@/utils/tabs'
 const CHANGED = new PostAsChanged().message
 const freshMe = () => void reloadMe().then(identityChanged)
 const SEND = cn('h-8 w-8 shrink-0 px-0 py-0', FIELD_BUTTON, FIELD_BUTTON_SQUARE)
+const BOX = '-m-1 flex min-h-0 flex-col rounded-card border bg-background p-[3px] bubble:m-0 bubble:p-1 bubble:max-md:p-[3px]'
+const BOX_EDGE = 'border-primaryStroke focus-within:border-primaryBlue'
+const IN_BOX = 'border-transparent bg-transparent focus:border-transparent'
+const CARD = 'relative flex h-full w-[120px] shrink-0 flex-col overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary max-md:w-[104px]'
 const STALE_UPLOAD = new Set(['image', 'audio', 'file'].flatMap((kind) => [`${kind}_missing`, `${kind}_used`, `${kind}_not_yours`]))
 
 type TakeFiles = (files: File[]) => void
@@ -211,6 +222,8 @@ interface Held {
   gone?: boolean
   print?: string
   sent?: SentFile
+  plays?: boolean
+  served?: boolean | 'gone'
 }
 
 export interface DraftPlace {
@@ -341,9 +354,12 @@ function PostAsChip({
   )
 }
 
+type WordBox = HTMLElement & CaretSource & CaretTarget & { readonly value: string }
+
 function useDraft({
   mode,
   board,
+  box,
   seed,
   take,
   place,
@@ -352,10 +368,12 @@ function useDraft({
   setSubject,
   images = MAX_CHAT_IMAGES,
   single = false,
+  onStart,
   onSend
 }: {
   mode: 'thread' | 'reply'
   board: string
+  box: RefObject<WordBox | null>
   seed?: File | null
   take: TakeToken
   place?: DraftPlace | null
@@ -364,6 +382,7 @@ function useDraft({
   setSubject?: Dispatch<SetStateAction<string>>
   images?: number
   single?: boolean
+  onStart?: () => void
   onSend: OnSend
 }) {
   const account = useAccount()
@@ -372,7 +391,9 @@ function useDraft({
   const shown = shownOf(me, stored)
   const boardDrop = useContext(BoardAttachContext)
   const [opened] = useState(() => (place?.id ? findDraft(place.id) : null))
-  const [text, setText] = useState(opened?.text ?? '')
+  const [inBox, setInBox] = useState<BoxWords>({ typed: opened?.text ?? '', landed: [] })
+  const text = useMemo(() => withoutLanded(inBox), [inBox])
+  const setText = (next: SetStateAction<string>) => setInBox((prev) => (typeof next === 'string' ? typeInBox(prev, next) : { typed: next(withoutLanded(prev)), landed: [] }))
   const [start] = useState(() => {
     const held = heldOf(opened?.media ?? [])
     return { held, sign: signOf(opened?.subject ?? '', opened?.text ?? '', held) }
@@ -387,6 +408,7 @@ function useDraft({
   const [voice, setVoice] = useState<{ clip: RecordedClip; id: string } | null>(null)
   const [flash, setFlash] = useState<ComposerFlash | null>(null)
   const [busy, setBusy] = useState(false)
+  const [opening, setOpening] = useState<{ key: string; video: ChatVideo } | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const filesRef = useRef(files)
   const redo = useRef<Redo | null>(redoOf(opened, start.held))
@@ -499,6 +521,27 @@ function useDraft({
     []
   )
 
+  const looking = useRef(new Set<string>())
+  useEffect(() => {
+    for (const item of files) {
+      const src = toLookAt(item)
+      if (!src || looking.current.has(src)) continue
+      looking.current.add(src)
+      void lookAt(src, isFile(item.file) && item.url === src && !item.thumb).then((look) => {
+        looking.current.delete(src)
+        if (here.current) setFiles((prev) => prev.map((one) => (one.key === item.key ? lookedAt(one, src, look) : one)))
+      })
+    }
+  }, [files])
+
+  const play = useCallback((key: string) => {
+    const item = filesRef.current.find((one) => one.key === key)
+    const video = item && shotOf(item).play
+    if (video) setOpening({ key, video })
+  }, [])
+  const stopPlaying = useCallback(() => setOpening(null), [])
+  const playing = opening && files.some((item) => item.key === opening.key) ? opening.video : null
+
   const ready = !busy && (mode === 'thread' ? files.length > 0 : text.trim().length > 0 || files.length > 0 || !!recorder.clip)
 
   const sign = signOf(subject, text, files)
@@ -517,9 +560,10 @@ function useDraft({
     written.current = { id: saveId, own: sign.own }
     if (was.id !== saveId || was.own === sign.own) return
     letGoKeys(saveId)
+    typedOn(saveId, text)
     const same = storedAs(saveId, sign.own)
     if (same) setDraftKey(same, undefined)
-  }, [saveId, sign.own])
+  }, [saveId, sign.own, text])
 
   const words = wordsOf(subject, text)
   useLayoutEffect(() => {
@@ -530,7 +574,7 @@ function useDraft({
     if (typeof store.get(meAtom) !== 'string') return
     const saved = findDraft(savedId)
     for (const item of list) {
-      if (item.id || item.gone || !isFile(item.file)) continue
+      if (item.id || item.gone || !isFile(item.file) || wentUnanswered(item.key)) continue
       if (saved?.media.find((one) => one.key === item.key)?.id) continue
       const file = item.file
       void startUpload(item.key, () => uploadHeld(item.kind, file))
@@ -545,7 +589,8 @@ function useDraft({
   const write = (to: DraftPlace) => {
     const at = Date.now()
     const stored = changed ? null : findDraft(saveId)
-    saveDraft(stored ? { ...stored, media: refreshed(stored.media, files), at } : { id: saveId, mode, board, boardTitle: to.boardTitle, slug: to.slug, title: to.title, subject, text, media: mediaOf(files), at, sendKey: storedAs(saveId, sign.own)?.sendKey })
+    if (stored) updateDraft({ ...stored, media: refreshed(stored.media, files), at })
+    else saveDraft({ id: saveId, mode, board, boardTitle: to.boardTitle, slug: to.slug, title: to.title, subject, text, media: mediaOf(files), at, sendKey: storedAs(saveId, sign.own)?.sendKey })
     return at
   }
 
@@ -580,8 +625,12 @@ function useDraft({
   }
 
   const commitRef = useRef(commit)
+  const goneRef = useRef(() => {})
   useLayoutEffect(() => {
     commitRef.current = commit
+    goneRef.current = () => {
+      if (saving && !(sending.current && storedAs(saveId, sign.own))) flushSync(() => commit('leaving'))
+    }
     leaveRef.current = () => {
       commit('leaving')
       parkClip()
@@ -594,21 +643,73 @@ function useDraft({
     return () => window.clearTimeout(timer)
   }, [saving, sign.all, busy])
 
+  useEffect(() => {
+    const gone = () => goneRef.current()
+    const hidden = () => {
+      if (document.visibilityState === 'hidden') gone()
+    }
+    window.addEventListener('pagehide', gone)
+    document.addEventListener('visibilitychange', hidden)
+    return () => {
+      window.removeEventListener('pagehide', gone)
+      document.removeEventListener('visibilitychange', hidden)
+    }
+  }, [])
+
+  const composing = useRef(false)
+  const caret = useRef<{ start: number; end: number } | null>(null)
+  useLayoutEffect(() => {
+    const at = caret.current
+    caret.current = null
+    if (at) box.current?.setSelectionRange(at.start, at.end)
+  }, [box, inBox])
+
+  const inBoxNow = useRef(inBox)
+  useLayoutEffect(() => {
+    inBoxNow.current = inBox
+  }, [inBox])
+
+  const takeWords = useCallback((sent?: SentDraft) => {
+    const left = (now: BoxWords) => (sent ? wordsLeft(withoutLanded(now), sent) : withoutLanded(now))
+    const el = box.current
+    const rest = el ? left({ ...inBoxNow.current, typed: el.value }) : ''
+    if (el && rest && rest !== el.value && el.ownerDocument.activeElement === el) {
+      const cut = el.value.length - rest.length
+      caret.current = { start: Math.max(0, (el.selectionStart ?? 0) - cut), end: Math.max(0, (el.selectionEnd ?? 0) - cut) }
+    }
+    setInBox((prev) => ({ typed: left(prev), landed: [] }))
+  }, [box])
+
+  const composition = {
+    onCompositionStart: () => {
+      composing.current = true
+    },
+    onCompositionEnd: () => {
+      composing.current = false
+      window.setTimeout(() => {
+        if (!composing.current && inBoxNow.current.landed.length > 0) takeWords()
+      }, 0)
+    }
+  }
+
   const letGo = useCallback((sent: SentDraft) => {
     for (const item of filesRef.current) if (sent.files.has(item.key)) URL.revokeObjectURL(item.url)
     setFiles((prev) => leadFirst(unsentFiles(prev, sent)))
-    setText((prev) => unsentWords(prev, sent.text))
-    setSubject?.((prev) => unsentWords(prev, sent.subject))
+    if (composing.current) setInBox((prev) => landInBox(prev, sent))
+    else takeWords(sent)
+    setSubject?.((prev) => unlessSent(prev, sent.subject))
     if (sent.voice && latestClip.current?.blob === sent.voice) discardClip()
-  }, [setSubject, discardClip])
+  }, [takeWords, setSubject, discardClip])
 
-  const watchId = placeId ?? draftId
-  useEffect(() => {
-    if (!watchId) return
-    return subscribeSent((sent) => {
-      if (sent.id === watchId) letGo(sent)
-    })
-  }, [watchId, letGo])
+  useEffect(
+    () =>
+      subscribeSent((sent) => {
+        if (sent.id !== openId.current) return
+        if (dropped.current) letGo(sent)
+        else flushSync(() => letGo(sent))
+      }),
+    [letGo]
+  )
 
   const load = (draft: SavedDraft | null) => {
     dropped.current = false
@@ -623,11 +724,12 @@ function useDraft({
     redo.current = redoOf(draft, held)
     setSavedSign(signOf(draft?.subject ?? '', draft?.text ?? '', held))
     setFiles(held)
-    setText(draft?.text ?? '')
+    setInBox({ typed: draft?.text ?? '', landed: [] })
     setDraftId(draft?.id ?? null)
     setNextId(crypto.randomUUID())
     setSavedAt(draft?.at ?? null)
     setFlash(null)
+    setOpening(null)
   }
 
   const forget = () => {
@@ -687,10 +789,12 @@ function useDraft({
     const draft = storedAs(saveId, sign.own)
     setBusy(true)
     sending.current = true
+    onStart?.()
     const pressed = shown
     const remembered = files.some((item) => item.id || item.sent || hasUpload(item.key)) || (!!clip && voice?.clip === clip)
     const { key, kept, sent } = sendKeyOf({ draft: saveId, mode, board, slug: place?.slug, subject, text, files: files.map((item) => item.key), voice: clip?.blob ?? null, replyTo, as: pressed }, draft?.sendKey ?? redo.current?.sendKey)
     if (draft) setDraftKey(draft, kept)
+    sendStarts(key, saveId, text)
     try {
       const saved = await send(clip, false, pressed, key).catch((err: unknown) => {
         if (!remembered || !STALE_UPLOAD.has(errorCodeOf(err) ?? '')) throw err
@@ -705,7 +809,7 @@ function useDraft({
         return send(clip, true, pressed, key)
       })
       sent()
-      const gone: SentDraft = { id: saveId, subject, text, files: new Set(files.map((item) => item.key)), voice: clip?.blob }
+      const gone: SentDraft = { id: saveId, key, subject, text, files: new Set(files.map((item) => item.key)), voice: clip?.blob }
       if (clip && latestClip.current?.blob === clip.blob) {
         recorder.discard()
         latestClip.current = null
@@ -719,7 +823,6 @@ function useDraft({
       dropSent(gone)
       forgetUploads(files.map((item) => item.key))
       setSavedSign(signOf('', '', []))
-      letGo(gone)
       setVoice(null)
       setDraftId(null)
       setSavedAt(null)
@@ -768,9 +871,9 @@ function useDraft({
     settle()
   }
 
-  const starFile = (key: string) => setFiles((prev) => starred(prev, key))
+  const makePrimary = (key: string) => setFiles((prev) => withPrimary(prev, key))
 
-  const moveFile = (key: string, to: number) => setFiles((prev) => movedIn(prev, key, to))
+  const moveFile = (key: string, to: number) => setFiles((prev) => (mode === 'thread' ? arranged : movedIn)(prev, key, to))
 
   const pictures: PendingPicture[] = files.flatMap((item) => (isFile(item.file) ? [{ key: item.key, file: item.file, previewUrl: item.url, status: 'ready' as const }] : []))
 
@@ -780,7 +883,9 @@ function useDraft({
     shown,
     stored,
     text,
+    typed: inBox.typed,
     setText,
+    composition,
     files,
     flash,
     setFlash,
@@ -795,7 +900,10 @@ function useDraft({
     addFiles,
     paste,
     removeFile,
-    starFile,
+    play,
+    playing,
+    stopPlaying,
+    makePrimary,
     moveFile,
     clearFiles,
     blank: blankNow,
@@ -821,10 +929,10 @@ function BoardComposer({
   reply,
   quoteAt,
   take,
-  trayBelow,
   onTray,
   onClearReply,
   place,
+  onStart,
   onSend
 }: {
   id: string
@@ -834,19 +942,37 @@ function BoardComposer({
   reply?: ReplyTarget | null
   quoteAt?: { id: number; n: number } | null
   take: TakeToken
-  trayBelow?: boolean
   onTray?: (open: boolean) => void
   onClearReply?: () => void
   place?: DraftPlace
+  onStart?: () => void
   onSend: OnSend
 }) {
-  const { account, me, shown, stored, text, setText, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, starFile, moveFile, over } =
-    useDraft({ mode, board, seed, take, place, replyTo: reply?.id, onSend })
   const textRef = useRef<ComposerElement | null>(null)
-  const trayOpen = files.length > 0
+  const { account, me, shown, stored, typed, setText, composition, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, play, playing, stopPlaying, makePrimary, moveFile, over } =
+    useDraft({ mode, board, box: textRef, seed, take, place, replyTo: reply?.id, onStart, onSend })
+  const images: AttachImages = {
+    pictures,
+    video: null,
+    max: MAX_CHAT_IMAGES,
+    input: fileRef,
+    onRemovePicture: removeFile,
+    onRetryPicture: () => undefined,
+    onRemoveVideo: () => undefined,
+    onRetryVideo: () => undefined
+  }
+  const voice: AttachVoice = {
+    recorder,
+    pending: null,
+    onStart: () => recorder.start(),
+    onSend: (clip) => void publish(clip),
+    onRemove: () => undefined,
+    onRetry: () => undefined
+  }
+  const trayOpen = files.length > 0 || recorder.phase !== 'idle'
   const strip = useStrip(files, moveFile)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onTray?.(trayOpen)
   }, [onTray, trayOpen])
 
@@ -859,6 +985,7 @@ function BoardComposer({
 
   const [quoted, setQuoted] = useState(quoteAt)
   const [formatOpen, setFormatOpen] = useState(false)
+  const format: AttachAction = { key: 'format', label: 'format', icon: <RiText aria-hidden size={18} />, onPick: () => setFormatOpen(true) }
   const replyWords = useMemo(() => (reply ? plainPost(reply.text) : ''), [reply])
   if (quoted !== quoteAt) {
     setQuoted(quoteAt)
@@ -875,189 +1002,185 @@ function BoardComposer({
   const tray = trayOpen && (
     <div
       id={`${id}-tray`}
-      data-tray={trayBelow ? 'below' : 'above'}
+      data-tray=""
       {...strip.list}
-      className="pointer-events-auto relative flex max-w-full gap-2 overflow-x-auto rounded-panel border border-primaryStroke bg-backgroundSecondary p-2"
+      className="relative flex h-[136px] min-h-0 gap-2 overflow-x-auto overflow-y-hidden px-1 pb-2 pt-1 [scrollbar-width:thin] max-md:h-[120px]"
     >
       {strip.order.flatMap((key) => {
         const item = files.find((one) => one.key === key)
         if (!item) return []
         return (
-          <AttachTile key={item.key} {...strip.item(item.key)} data-media={item.kind} data-primary={strip.primary === item.key || undefined}>
-            {item.kind === 'image' && item.url ? (
-              <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
-            ) : item.kind === 'video' && isFile(item.file) ? (
-              <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-            ) : (
-              <span className="flex h-full w-full items-center justify-center px-1 text-center text-xs text-textSecondary">{item.file.name}</span>
-            )}
-            {item.gone && <GoneMark />}
-            {item.kind === 'image' && <StarButton id={`${id}-star-${item.key}`} primary={strip.primary === item.key} onStar={() => starFile(item.key)} />}
-            {strip.movable(item.key) && <DragHandle id={`${id}-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
-            <Tooltip content="remove">
-              <button
-                type="button"
-                aria-label="remove"
-                className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-control bg-background/85 text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-                onClick={() => removeFile(item.key)}
-              >
-                <RiCloseLine aria-hidden size={14} />
-              </button>
-            </Tooltip>
-          </AttachTile>
-        )
-      })}
-      {strip.status}
-    </div>
-  )
-
-  return (
-    <div className="relative" onPaste={paste}>
-      {(reply || (trayOpen && !trayBelow)) && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-full mb-3 flex flex-col items-start gap-1.5 max-md:gap-3">
-          {trayOpen && !trayBelow && tray}
-          {trayOpen && !trayBelow && !reply && <div aria-hidden className="h-7 w-full shrink-0" />}
-          {reply && (
-            <div
-              id="chat-replying"
-              data-reply-to={reply.id}
-              className="pointer-events-auto flex w-full items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
-            >
-              <span className="min-w-0 flex-1 truncate text-textSecondary">
-                replying to <span className="font-semibold text-textPrimary">{reply.name}</span>
-                <span className="text-textTertiary">: {quoteWords({ text: replyWords, images: reply.images, file: reply.file, audio: reply.audio })}</span>
-              </span>
-              <Tooltip content="cancel reply">
+          <div key={item.key} {...strip.item(item.key)} data-attach-tile="" data-media={item.kind} data-primary={strip.primary === item.key || undefined} className={cn(CARD, strip.primary === item.key && 'border-primaryBlue')}>
+            <div className="relative min-h-0 flex-1 rounded-t-[inherit] bg-backgroundTertiary">
+              {item.kind === 'image' && item.url ? (
+                <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
+              ) : item.kind === 'video' ? (
+                <ShotTile id={`${id}-play-${item.key}`} shot={shotOf(item)} onPlay={() => play(item.key)} />
+              ) : (
+                <span aria-hidden className="flex h-full w-full items-center justify-center text-textSecondary">
+                  <KindIcon kind={item.kind} />
+                </span>
+              )}
+              {item.gone && item.kind !== 'video' && <GoneMark />}
+              {item.kind === 'image' && <PrimaryButton id={`${id}-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} onPrimary={() => makePrimary(item.key)} />}
+              {strip.movable(item.key) && <DragHandle id={`${id}-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
+              <Tooltip content="remove">
                 <button
-                  id="chat-reply-cancel"
                   type="button"
-                  aria-label="cancel reply"
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:-my-2.5 max-md:h-11 max-md:w-11"
-                  onClick={() => {
-                    onClearReply?.()
-                    textRef.current?.focus()
-                  }}
+                  aria-label="remove"
+                  className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-control bg-background/85 text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+                  onClick={() => removeFile(item.key)}
                 >
                   <RiCloseLine aria-hidden size={14} />
                 </button>
               </Tooltip>
             </div>
-          )}
+            <span data-attach-name="" className="shrink-0 truncate px-2 text-xs leading-6 text-textSecondary">
+              {item.file.name}
+            </span>
+          </div>
+        )
+      })}
+      <VoiceTiles id={`${id}-attach`} voice={voice} className="h-full max-md:h-full" />
+      <AttachAdd id={`${id}-attach`} images={images} voice={voice} extras={[format]} over={over} className="h-full max-md:h-full" />
+      {strip.status}
+    </div>
+  )
+
+  return (
+    <div className={cn('relative', trayOpen && 'flex min-h-0 flex-col')} onPaste={paste}>
+      {playing && <PickedPlayer video={playing} onClose={stopPlaying} />}
+      {reply && (
+        <div
+          id="chat-replying"
+          data-reply-to={reply.id}
+          className="absolute inset-x-0 bottom-full mb-3 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
+        >
+          <span className="min-w-0 flex-1 truncate text-textSecondary">
+            replying to <span className="font-semibold text-textPrimary">{reply.name}</span>
+            <span className="text-textTertiary">: {quoteWords({ text: replyWords, images: reply.images, file: reply.file, audio: reply.audio })}</span>
+          </span>
+          <Tooltip content="cancel reply">
+            <button
+              id="chat-reply-cancel"
+              type="button"
+              aria-label="cancel reply"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue max-md:-my-2.5 max-md:h-11 max-md:w-11"
+              onClick={() => {
+                onClearReply?.()
+                textRef.current?.focus()
+              }}
+            >
+              <RiCloseLine aria-hidden size={14} />
+            </button>
+          </Tooltip>
         </div>
       )}
-      {trayOpen && trayBelow && <div className="pointer-events-none absolute inset-x-0 top-full mt-3 flex">{tray}</div>}
-      <ComposerSlot
-        id={id}
-        state={READY}
-        flash={flash}
-        onFlashClear={() => setFlash(null)}
-        empty={!text}
-        count={left}
-        countId={`${id}-left`}
-        placeholder="comment"
-        className={cn('flex items-end gap-2', PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card')}
-        slotClassName={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-        sendClassName={SEND}
-        actionClassName={SEND}
-        fieldClassName={FIELD_TAP}
-        lead={
-          <input
-            ref={fileRef}
-            id={`${id}-image-file`}
-            type="file"
-            accept={BOARD_ACCEPT}
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              const picked = [...(e.target.files ?? [])]
-              e.target.value = ''
-              addFiles(picked)
-            }}
-          />
-        }
-        attach={
-          <>
-            <PostAsChip id={`${id}-as`} board={board} me={me} account={account} shown={shown} stored={stored} size="reply" />
-            <AttachMenu
-            id={`${id}-attach`}
-            className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-            boardFiles
-            images={{
-              pictures,
-              video: null,
-              max: MAX_CHAT_IMAGES,
-              input: fileRef,
-              onRemovePicture: removeFile,
-              onRetryPicture: () => undefined,
-              onRemoveVideo: () => undefined,
-              onRetryVideo: () => undefined
-            }}
-            voice={{
-              recorder,
-              pending: null,
-              onStart: () => recorder.start(),
-              onSend: (clip) => void publish(clip),
-              onRemove: () => undefined,
-              onRetry: () => undefined
-            }}
-            over={over}
-            error={null}
-            onError={fail}
-            actions={[{ key: 'format', label: 'format', icon: <RiText aria-hidden size={18} />, onPick: () => setFormatOpen(true) }]}
-          />
-          {formatOpen && <FormatDialog id={`${id}-format-dialog`} onClose={() => setFormatOpen(false)} />}
-          </>
-        }
-        field={(slot) => (
-          <ChatTextBox
-            ref={textRef}
-            id={`${id}-text`}
-            value={text}
-            emotes={false}
-            placeholder={slot.placeholder}
-            disabled={slot.disabled}
-            aria-describedby={slot['aria-describedby']}
-            aria-invalid={slot['aria-invalid']}
-            data-shake={slot['data-shake']}
-            aria-label="comment"
-            autoComplete="off"
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && reply) {
+      <div className={cn(trayOpen && [BOX, flash?.kind === 'error' ? 'border-decrease' : BOX_EDGE])}>
+        {tray}
+        <ComposerSlot
+          id={id}
+          state={READY}
+          flash={flash}
+          onFlashClear={() => setFlash(null)}
+          empty={!typed}
+          count={left}
+          countId={`${id}-left`}
+          placeholder="comment"
+          className={cn('flex items-end gap-2', trayOpen ? 'shrink-0 bubble:gap-1' : [PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card'])}
+          slotClassName={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+          sendClassName={SEND}
+          actionClassName={SEND}
+          fieldClassName={FIELD_TAP}
+          lead={
+            <input
+              ref={fileRef}
+              id={`${id}-image-file`}
+              type="file"
+              accept={BOARD_ACCEPT}
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const picked = [...(e.target.files ?? [])]
+                e.target.value = ''
+                addFiles(picked)
+              }}
+            />
+          }
+          attach={
+            <>
+              <PostAsChip id={`${id}-as`} board={board} me={me} account={account} shown={shown} stored={stored} size="reply" />
+              <AttachMenu
+              id={`${id}-attach`}
+              className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+              boardFiles
+              images={images}
+              voice={voice}
+              picked={trayOpen}
+              error={null}
+              onError={fail}
+              actions={[format]}
+            />
+            {formatOpen && <FormatDialog id={`${id}-format-dialog`} onClose={() => setFormatOpen(false)} />}
+            </>
+          }
+          field={(slot) => (
+            <ChatTextBox
+              ref={textRef}
+              id={`${id}-text`}
+              value={typed}
+              emotes={false}
+              placeholder={slot.placeholder}
+              disabled={slot.disabled}
+              aria-describedby={slot['aria-describedby']}
+              aria-invalid={slot['aria-invalid']}
+              data-shake={slot['data-shake']}
+              aria-label="comment"
+              autoComplete="off"
+              onChange={(e) => setText(e.target.value)}
+              {...composition}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && reply && !shouldIgnore(e.nativeEvent)) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  onClearReply?.()
+                  return
+                }
+                if (!isSendKey(e)) return
                 e.preventDefault()
-                e.stopPropagation()
-                onClearReply?.()
-                return
-              }
-              if (!isSendKey(e)) return
-              e.preventDefault()
-              if (ready) void publish(recorder.clip)
-            }}
-            className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', IN_PILL, slot.className)}
-          />
-        )}
-        send={
-          <Tooltip content="send">
-            <Button id={`${id}-send`} variant="primary" aria-label="send" disabled={!ready} onClick={() => void publish(recorder.clip)} className={SEND}>
-              <RiArrowUpLine aria-hidden size={18} />
-            </Button>
-          </Tooltip>
-        }
-      />
+                if (ready) void publish(recorder.clip)
+              }}
+              className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', IN_PILL, slot.className, trayOpen && IN_BOX)}
+            />
+          )}
+          send={
+            <Tooltip content="send">
+              <Button id={`${id}-send`} variant="primary" aria-label="send" disabled={!ready} onClick={() => void publish(recorder.clip)} className={SEND}>
+                <RiArrowUpLine aria-hidden size={18} />
+              </Button>
+            </Tooltip>
+          }
+        />
+      </div>
     </div>
   )
 }
 
 const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] text-textTertiary'
 const FORMAT_BUTTON = 'h-[30px] py-0 text-xs font-normal text-textSecondary hover:text-textPrimary'
-const MEDIA_AREA = 'relative flex h-[108px] shrink-0 items-center overflow-hidden rounded-card border bg-background px-3 max-md:px-2'
-const MEDIA_THUMB = 'relative h-[72px] w-[72px] shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-backgroundTertiary max-md:h-16 max-md:w-16'
-const MEDIA_CHIP =
-  'relative flex h-[72px] w-[220px] shrink-0 items-center gap-2 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary pl-2 pr-8 max-md:h-16 max-md:w-[136px] max-md:pl-1 max-md:pr-6'
-const PICK_BUTTON = 'h-9 gap-1.5 px-3 py-0 text-[13px] font-normal max-md:h-11 max-md:px-2.5 aria-disabled:cursor-not-allowed aria-disabled:opacity-40'
+const MEDIA_AREA = 'relative flex h-[108px] shrink-0 items-center overflow-hidden rounded-card border bg-background px-2.5 max-md:px-1.5'
+const MEDIA_TILE = 'relative h-[72px] shrink-0 rounded-card bg-backgroundTertiary max-md:h-16'
+const MEDIA_THUMB = cn(MEDIA_TILE, 'w-[72px] border-2 border-transparent max-md:w-16')
+const MEDIA_CHIP = cn(MEDIA_TILE, 'w-[148px] overflow-hidden border border-primaryStroke max-md:w-auto max-md:min-w-16 max-md:max-w-[142px] max-md:flex-1')
+const MEDIA_LIFT = 'z-[1] -translate-y-2 scale-[1.06] outline outline-1 outline-textPrimary'
+const MEDIA_HANDLE = 'absolute bottom-0.5 left-0.5 h-[18px] w-[18px] bg-background/85 p-0 text-textPrimary after:absolute after:-inset-[4px] max-md:after:-bottom-[22px] max-md:after:-left-1 max-md:after:-right-1.5 max-md:after:-top-1 [&_svg]:h-3.5 [&_svg]:w-3.5'
+const THUMB_REMOVE = 'max-md:after:-bottom-1 max-md:after:-left-1.5 max-md:after:-right-1 max-md:after:-top-[22px]'
+const CHIP_REMOVE = 'max-md:after:-bottom-6 max-md:after:-left-6 max-md:after:-right-1 max-md:after:-top-1'
+const RECORD_BUTTON = 'h-9 shrink-0 gap-1.5 px-3.5 py-0 text-[13px] font-normal max-md:h-11 max-md:px-3'
 const VOICE_BARS = 24
+const LIVE_BARS = 48
 
-function TileRemove({ onRemove }: { onRemove: () => void }) {
+function TileRemove({ onRemove, className }: { onRemove: () => void; className?: string }) {
   return (
     <Tooltip content="remove">
       <button
@@ -1065,12 +1188,21 @@ function TileRemove({ onRemove }: { onRemove: () => void }) {
         data-icon14=""
         aria-label="remove"
         onClick={onRemove}
-        className="absolute right-[3px] top-[3px] flex h-[18px] w-[18px] items-center justify-center rounded-control border border-secondaryStroke bg-background/90 text-textPrimary after:absolute after:-inset-[5px] hover:border-decrease hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:-inset-[13px]"
+        className={cn(
+          'absolute right-0.5 top-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-control border border-transparent bg-background/85 text-textPrimary after:absolute after:-inset-[5px] hover:bg-decrease hover:text-background focus-visible:border-primaryBlue focus-visible:outline-none',
+          className
+        )}
       >
-        <RiCloseLine aria-hidden size={11} />
+        <RiCloseLine aria-hidden size={14} />
       </button>
     </Tooltip>
   )
+}
+
+function KindIcon({ kind }: { kind: BoardKind }) {
+  if (kind === 'image') return <RiImageLine size={36} />
+  if (kind === 'video') return <RiVideoOnLine size={36} />
+  return kind === 'text' ? <RiFileTextLine size={36} /> : <RiFileLine size={36} />
 }
 
 function GoneMark() {
@@ -1093,7 +1225,7 @@ export function NewThreadDialog({
   const navigate = useNavigate()
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const pressedBackdrop = useRef(false)
-  const [resumeId] = useState(() => takeResume(board))
+  const [resumeId] = useState(() => resumeWaiting(board))
   const allDrafts = useSyncExternalStore(subscribeDrafts, readDrafts, readDrafts)
   const [tab, setTab] = useState<'new' | 'drafts'>(() => (!initialFile && !resumeId && readDrafts().length > 0 ? 'drafts' : 'new'))
   const [pickedId, setPickedId] = useState<string | null>(() => readDrafts()[0]?.id ?? null)
@@ -1107,9 +1239,11 @@ export function NewThreadDialog({
   const subjectRef = useRef<HTMLInputElement | null>(null)
   const me = useAtomValue(meAtom)
   const human = useHumanTokens('thread-turnstile', true, true)
+  const textRef = useRef<HTMLTextAreaElement | null>(null)
   const draft = useDraft({
     mode: 'thread',
     board,
+    box: textRef,
     seed: initialFile,
     take: human.take,
     place,
@@ -1130,6 +1264,8 @@ export function NewThreadDialog({
   const drafts = allDrafts.filter((item) => item.id !== draft.unlistedId)
   const drop = useBoardDrop(draft.addFiles, true)
 
+  useLayoutEffect(() => resumeShown(board), [board])
+
   useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (!dialog || dialog.open) return
@@ -1144,12 +1280,17 @@ export function NewThreadDialog({
   useEffect(() => () => releaseVpn.current?.(), [])
 
   useSheetBack(onClose)
+  useEscapeHold(dialogRef, true)
 
   const close = () => dialogRef.current?.close()
   const onNew = tab === 'new'
   const leave = () => {
     if (!onNew || draft.blank || draft.busy) close()
     else setAsking('leave')
+  }
+  const stay = () => {
+    setAsking(null)
+    if (dialogRef.current) dialogRef.current.style.transform = ''
   }
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget
@@ -1274,6 +1415,7 @@ export function NewThreadDialog({
       onPointerDown={onPointerDown}
       onClick={onClick}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return
         e.preventDefault()
         if (!asking && !human.check) leave()
       }}
@@ -1360,12 +1502,14 @@ export function NewThreadDialog({
                     post
                   </label>
                   <span className="tabular-nums">
-                    {draft.text.length}/{postMax}
+                    {draft.typed.length}/{postMax}
                   </span>
                 </div>
                 <textarea
+                  ref={textRef}
+                  {...draft.composition}
                   id="thread-text"
-                  value={draft.text}
+                  value={draft.typed}
                   maxLength={postMax}
                   placeholder="post"
                   onChange={(e) => {
@@ -1382,11 +1526,13 @@ export function NewThreadDialog({
                 files={draft.files}
                 recorder={recorder}
                 voiceOn={voiceOn}
+                over={drop.over}
                 invalid={badLead}
                 shakeAt={shakeAt}
                 onAdd={draft.addFiles}
                 onRemove={draft.removeFile}
-                onStar={draft.starFile}
+                onPlay={draft.play}
+                onPrimary={draft.makePrimary}
                 onMove={draft.moveFile}
                 onClear={draft.clearFiles}
                 onRefuse={draft.fail}
@@ -1400,7 +1546,7 @@ export function NewThreadDialog({
                 <FormatButton id="thread-format" className={FORMAT_BUTTON} />
               </div>
             </div>
-            <ThreadPreview boardTitle={boardTitle} subject={subject} text={draft.text} tiles={tiles} name={postName} />
+            <ThreadPreview boardTitle={boardTitle} subject={subject} text={draft.text} tiles={tiles} name={postName} onPlay={draft.play} />
           </div>
           <div
             className={cn(
@@ -1519,9 +1665,10 @@ export function NewThreadDialog({
               setAsking(null)
               close()
             }}
-            onStay={() => setAsking(null)}
+            onStay={stay}
           />
         )}
+        {draft.playing && <PickedPlayer video={draft.playing} onClose={draft.stopPlaying} />}
         <HumanCheck id="thread-human" human={human} />
         {asking && asking !== 'leave' && <DeleteDraftDialog draft={asking} onDelete={() => remove(asking)} onClose={() => setAsking(null)} />}
         {drop.over && (
@@ -1529,9 +1676,12 @@ export function NewThreadDialog({
             id="new-thread-drop"
             data-drop-target=""
             aria-hidden
-            className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-[inherit] border-2 border-dashed border-primaryBlue bg-primaryBlue/[0.08] font-code text-[13px] text-primaryBlue"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-[inherit] border-2 border-dashed border-primaryBlue bg-primaryBlue/[0.08] max-md:bottom-[calc(-1.25rem-env(safe-area-inset-bottom))]"
           >
-            drop to attach
+            <span className="flex items-center gap-2 rounded-control bg-primaryBlue px-4 py-2.5 text-sm font-semibold text-background">
+              <RiDownloadLine aria-hidden size={16} />
+              drop to attach
+            </span>
           </div>
         )}
       </div>
@@ -1539,13 +1689,22 @@ export function NewThreadDialog({
   )
 }
 
-function PickButton({ id, label, off, onPick, children }: { id: string; label: string; off: boolean; onPick: () => void; children: ReactNode }) {
-  return (
-    <Button id={id} size="sm" aria-disabled={off || undefined} onClick={onPick} className={PICK_BUTTON}>
-      {children}
-      {label}
-    </Button>
-  )
+function ClipTime({ src }: { src: string }) {
+  const [ms, setMs] = useState(0)
+  useEffect(() => {
+    const video = document.createElement('video')
+    video.muted = true
+    video.preload = 'metadata'
+    video.onloadedmetadata = () => setMs(Number.isFinite(video.duration) ? video.duration * 1000 : 0)
+    video.src = src
+    return () => {
+      video.onloadedmetadata = null
+      video.removeAttribute('src')
+      video.load()
+    }
+  }, [src])
+  if (ms <= 0) return null
+  return <span className="pointer-events-none absolute bottom-0.5 right-[3px] rounded-control bg-background/80 px-[3px] font-code text-[10px] leading-[14px] tabular-nums">{clockOf(ms)}</span>
 }
 
 function VoiceChip({ clip, children }: { clip: RecordedClip; children: ReactNode }) {
@@ -1586,20 +1745,20 @@ function VoiceChip({ clip, children }: { clip: RecordedClip; children: ReactNode
           setAt(0)
         }}
       />
+      <WaveBars bars={bars} lit={lit} tall={22} className="absolute left-2 right-[26px] top-1.5 max-md:right-6" />
       <Tooltip content={on ? 'pause' : 'play'}>
-        <Button id="thread-voice-play" variant="primary" data-icon14="" aria-label={on ? 'pause' : 'play'} onClick={toggle} className="h-9 w-9 shrink-0 p-0 max-md:h-11 max-md:w-11">
-          {on ? <RiPauseFill aria-hidden size={16} /> : <RiPlayFill aria-hidden size={16} />}
+        <Button
+          id="thread-voice-play"
+          variant="primary"
+          data-icon14=""
+          aria-label={on ? 'pause' : 'play'}
+          onClick={toggle}
+          className="absolute bottom-1 left-1.5 h-5 w-5 p-0 after:absolute after:-inset-1 max-md:after:-bottom-1 max-md:after:-left-1.5 max-md:after:-right-[18px] max-md:after:-top-5"
+        >
+          {on ? <RiPauseFill aria-hidden size={12} /> : <RiPlayFill aria-hidden size={12} />}
         </Button>
       </Tooltip>
-      <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
-        <WaveBars bars={bars} lit={lit} tall={20} className="w-full flex-none" />
-        <span className="truncate font-code text-[11px] leading-3 text-textSecondary tabular-nums">
-          <span className="max-md:hidden">
-            {clockOf(at)} / {clockOf(clip.durationMs)}
-          </span>
-          <span className="md:hidden">{clockOf(on || at > 0 ? at : clip.durationMs)}</span>
-        </span>
-      </span>
+      <span className="pointer-events-none absolute bottom-1 left-8 font-code text-[11px] leading-5 text-textSecondary tabular-nums">{clockOf(on || at > 0 ? at : clip.durationMs)}</span>
       {children}
     </div>
   )
@@ -1609,11 +1768,13 @@ function ThreadMedia({
   files,
   recorder,
   voiceOn,
+  over,
   invalid: badLead,
   shakeAt,
   onAdd,
   onRemove,
-  onStar,
+  onPlay,
+  onPrimary,
   onMove,
   onClear,
   onRefuse,
@@ -1622,11 +1783,13 @@ function ThreadMedia({
   files: readonly Held[]
   recorder: VoiceRecorder
   voiceOn: boolean
+  over: boolean
   invalid: boolean
   shakeAt: number
   onAdd: TakeFiles
   onRemove: (key: string) => void
-  onStar: (key: string) => void
+  onPlay: (key: string) => void
+  onPrimary: (key: string) => void
   onMove: (key: string, to: number) => void
   onClear: () => void
   onRefuse: (words: string) => void
@@ -1635,48 +1798,48 @@ function ThreadMedia({
   const imageRef = useRef<HTMLInputElement | null>(null)
   const videoRef = useRef<HTMLInputElement | null>(null)
   const docRef = useRef<HTMLInputElement | null>(null)
-  const [addingAt, setAddingAt] = useState<string | null>(null)
+  const [menu, setMenu] = useState(false)
   const strip = useStrip(files, onMove)
   const images = files.filter((item) => item.kind === 'image').length
   const doc = files.find((item) => item.kind !== 'image')
   const filled = files.length > 0 || voiceOn
-  const sign = `${files.map((item) => item.key).join()}:${voiceOn}`
-  const adding = filled && addingAt === sign
   const fullImages = images >= THREAD_IMAGES
   const clipTaken = !!doc || recorder.phase !== 'idle'
   const full = fullImages && clipTaken
   const recording = recorder.phase === 'recording'
-  const counts = [`${images}/${THREAD_IMAGES} images`, ...(doc ? [doc.kind === 'video' ? '1 video' : '1 file'] : []), ...(voiceOn ? ['1 voice'] : [])]
+  const imageCount = `${images}/${THREAD_IMAGES}`
+  const clipCount = `${clipTaken ? 1 : 0}/1`
+  if (menu && (full || recording || over)) setMenu(false)
 
   const pick = (e: ChangeEvent<HTMLInputElement>) => {
     const picked = [...(e.target.files ?? [])]
     e.target.value = ''
     onAdd(picked)
   }
-  const open = (input: HTMLInputElement | null, off: boolean, words: string) => {
-    if (off) onRefuse(words)
-    else input?.click()
-  }
+  const rows = [
+    { id: 'thread-add-image', label: 'image', icon: <RiImageLine aria-hidden size={16} />, count: imageCount, off: fullImages, refusal: `${THREAD_IMAGES} pictures at most`, onPick: () => imageRef.current?.click() },
+    { id: 'thread-add-video', label: 'video', icon: <RiVideoOnLine aria-hidden size={16} />, count: clipCount, off: clipTaken, refusal: ONE_CLIP, onPick: () => videoRef.current?.click() },
+    { id: 'thread-add-file', label: 'file', icon: <RiFileLine aria-hidden size={16} />, count: clipCount, off: clipTaken, refusal: ONE_CLIP, onPick: () => docRef.current?.click() },
+    { id: 'thread-voice', label: 'voice', icon: <RiMicLine aria-hidden size={16} />, count: clipCount, off: clipTaken, refusal: ONE_CLIP, onPick: () => recorder.start() }
+  ]
 
   return (
     <div>
       <div className={LABEL}>
         <span className="text-textSecondary">media</span>
-        <span className="flex items-center gap-2.5">
-          <span className="tabular-nums">{filled ? counts.join(' · ') : `up to ${THREAD_IMAGES} images · 1 file or clip`}</span>
-          {filled && !recording && (
-            <Button
-              id="thread-clear-media"
-              size="sm"
-              aria-label="clear media"
-              onClick={onClear}
-              className="relative h-4 min-h-0 gap-1 border-transparent bg-transparent px-0.5 py-0 font-code text-[11px] font-normal text-textSecondary after:absolute after:-inset-y-1.5 after:-inset-x-1 hover:border-transparent hover:bg-transparent hover:text-decrease max-md:min-h-0 max-md:after:-inset-y-3.5"
-            >
-              <RiDeleteBinLine aria-hidden size={12} />
-              clear
-            </Button>
-          )}
-        </span>
+        {filled && !recording && (
+          <Button
+            id="thread-clear-media"
+            size="sm"
+            data-icon14=""
+            aria-label="clear media"
+            onClick={onClear}
+            className="relative h-4 min-h-0 gap-1 border-transparent bg-transparent px-0.5 py-0 font-code text-[11px] font-normal text-textTertiary after:absolute after:-inset-y-1.5 after:-inset-x-1 hover:border-transparent hover:bg-transparent hover:text-decrease max-md:min-h-0 max-md:after:-inset-y-3.5"
+          >
+            <RiDeleteBinLine aria-hidden size={12} />
+            clear
+          </Button>
+        )}
       </div>
       <input ref={imageRef} id="thread-image-file" type="file" accept={PICTURE_ACCEPT} multiple className="hidden" onChange={pick} />
       <input ref={videoRef} id="thread-video-file" type="file" accept={VIDEO_ACCEPT} className="hidden" onChange={pick} />
@@ -1688,129 +1851,71 @@ function ThreadMedia({
         aria-invalid={badLead || undefined}
         data-shake={badLead ? shakeAt : undefined}
         data-filled={filled || undefined}
-        className={cn(MEDIA_AREA, filled && !adding && !recording ? 'border-primaryStroke' : 'border-dashed border-secondaryStroke', badLead && ['border-decrease', SHAKE])}
+        className={cn(MEDIA_AREA, filled && !menu ? 'border-primaryStroke' : 'border-dashed border-secondaryStroke', badLead && ['border-decrease', SHAKE])}
       >
         {recording ? (
-          <div className="flex w-full items-center justify-center gap-3">
+          <div className="flex w-full items-center gap-2.5">
             <span aria-hidden className="h-2.5 w-2.5 shrink-0 bg-decrease" />
-            <span className="min-w-9 font-code text-[13px] tabular-nums">{voiceClock(recorder.elapsedMs).now}</span>
-            <WaveBars bars={barsOf(recorder.levels, VOICE_BARS)} lit={VOICE_BARS} tall={18} className="max-w-[120px] max-md:hidden" />
-            <Button id="thread-voice-stop" size="sm" variant="primary" aria-label="stop recording" onClick={() => recorder.stop()} className={PICK_BUTTON}>
-              <RiStopFill aria-hidden size={16} />
+            <span className="min-w-9 shrink-0 font-code text-[13px] tabular-nums">{voiceClock(recorder.elapsedMs).now}</span>
+            <WaveBars bars={barsOf(recorder.levels, LIVE_BARS)} lit={0} tall={36} className="[&>span]:bg-primaryBlue" />
+            <Button id="thread-voice-stop" size="sm" variant="primary" aria-label="stop recording" onClick={() => recorder.stop()} className={RECORD_BUTTON}>
               stop
             </Button>
-            <Button id="thread-voice-cancel" size="sm" onClick={() => recorder.cancel()} className={PICK_BUTTON}>
+            <Button id="thread-voice-cancel" size="sm" onClick={() => recorder.cancel()} className={RECORD_BUTTON}>
               cancel
             </Button>
           </div>
-        ) : !filled || adding ? (
-          <div className="flex w-full flex-col items-center gap-2">
-            <span className="flex flex-col items-center leading-4">
-              <span className="text-sm font-medium">{adding ? 'add more' : 'add media'}</span>
-              <span className="font-code text-[11px] text-textTertiary">drop or paste anywhere</span>
-            </span>
-            <span className="flex items-center gap-2 max-md:gap-1.5">
-              <PickButton id="thread-add-image" label="image" off={fullImages} onPick={() => open(imageRef.current, fullImages, `${THREAD_IMAGES} pictures at most`)}>
-                <RiImageLine aria-hidden size={16} />
-              </PickButton>
-              <PickButton id="thread-add-video" label="video" off={clipTaken} onPick={() => open(videoRef.current, clipTaken, ONE_CLIP)}>
-                <RiVideoOnLine aria-hidden size={16} />
-              </PickButton>
-              <PickButton id="thread-add-file" label="file" off={clipTaken} onPick={() => open(docRef.current, clipTaken, ONE_CLIP)}>
-                <RiFileLine aria-hidden size={16} />
-              </PickButton>
-              <Button
-                id="thread-voice"
-                size="sm"
-                aria-disabled={clipTaken || undefined}
-                disabled={recorder.phase === 'asking'}
-                onClick={() => (clipTaken ? onRefuse(ONE_CLIP) : recorder.start())}
-                className={PICK_BUTTON}
-              >
-                <RiMicLine aria-hidden size={16} />
-                voice
-              </Button>
-            </span>
-            {adding && (
-              <Tooltip content="back">
-                <Button
-                  id="thread-add-back"
-                  size="sm"
-                  data-icon14=""
-                  aria-label="back"
-                  onClick={() => setAddingAt(null)}
-                  className="absolute right-1.5 top-1.5 h-[30px] w-[30px] p-0 max-md:right-0.5 max-md:top-0.5 max-md:h-11 max-md:w-11"
-                >
-                  <RiArrowLeftLine aria-hidden size={14} />
-                </Button>
-              </Tooltip>
-            )}
-          </div>
         ) : (
-          <div {...strip.list} className="flex w-full items-center gap-2 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]">
-            {strip.order.flatMap((key) => {
-              const item = files.find((one) => one.key === key)
-              if (!item) return []
-              const tools = (
-                <>
-                  {item.kind === 'image' && <StarButton id={`thread-star-${item.key}`} primary={strip.primary === item.key} onStar={() => onStar(item.key)} />}
-                  {strip.movable(item.key) && <DragHandle id={`thread-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
-                  <TileRemove onRemove={() => onRemove(item.key)} />
-                </>
-              )
-              return item.kind === 'image' || item.kind === 'video' ? (
-                <div key={item.key} {...strip.item(item.key)} data-media={item.kind} data-primary={strip.primary === item.key || undefined} className={cn(MEDIA_THUMB, strip.primary === item.key && 'border-primaryBlue')}>
-                  {item.kind === 'image' ? (
-                    <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
-                  ) : (
-                    <>
-                      <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-                      <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center text-white">
-                        <RiPlayFill size={22} />
-                      </span>
-                    </>
-                  )}
-                  {item.gone && <GoneMark />}
-                  {tools}
-                </div>
-              ) : (
-                <div key={item.key} {...strip.item(item.key)} data-media={item.kind} className={cn(MEDIA_CHIP, strip.movable(item.key) && 'pl-8 max-md:pl-8')}>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary">
-                    <RiFileLine aria-hidden size={16} />
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
-                    <span className="truncate text-xs leading-[14px]">{item.file.name}</span>
-                    <span className="truncate font-code text-[11px] leading-3 text-textSecondary">{isFile(item.file) ? fileSize(item.file.size) : item.kind}</span>
-                  </span>
-                  {item.gone && <GoneMark />}
-                  {tools}
-                </div>
-              )
-            })}
-            {voiceOn && recorder.clip && (
-              <VoiceChip clip={recorder.clip}>
-                <TileRemove
-                  onRemove={() => {
-                    recorder.cancel()
-                    onCalm()
-                  }}
-                />
-              </VoiceChip>
-            )}
-            {!full && (
-              <Tooltip content="add media">
-                <button
-                  id="thread-add-more"
-                  type="button"
-                  aria-label="add media"
-                  onClick={() => setAddingAt(sign)}
-                  className="flex h-[72px] w-11 shrink-0 items-center justify-center rounded-card border border-dashed border-secondaryStroke text-textSecondary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none max-md:h-16"
-                >
-                  <RiAddLine aria-hidden size={16} />
-                </button>
-              </Tooltip>
-            )}
-          </div>
+          <>
+            {!full && <MediaMenu id="thread-add-more" count={imageCount} lit={over} open={menu} onOpen={setMenu} rows={rows} onRefuse={onRefuse} />}
+            <div {...strip.list} className={cn('flex h-full min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] max-md:gap-1', !full && 'pl-1.5 max-md:pl-1')}>
+              {strip.order.flatMap((key) => {
+                const item = files.find((one) => one.key === key)
+                if (!item) return []
+                return item.kind === 'image' || item.kind === 'video' ? (
+                  <div
+                    key={item.key}
+                    {...strip.item(item.key)}
+                    data-media={item.kind}
+                    data-primary={strip.primary === item.key || undefined}
+                    className={cn(MEDIA_THUMB, strip.primary === item.key && 'border-primaryBlue', strip.held === item.key && MEDIA_LIFT)}
+                  >
+                    <span className="absolute inset-0 overflow-hidden rounded-[inherit]">
+                      {item.kind === 'image' && <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />}
+                      {item.kind === 'video' && <ShotTile id={`thread-play-${item.key}`} shot={shotOf(item)} onPlay={() => onPlay(item.key)} />}
+                      {item.kind === 'video' && shotOf(item).play && !shotOf(item).word && <ClipTime src={shotOf(item).play?.id ?? ''} />}
+                      {item.gone && item.kind === 'image' && <GoneMark />}
+                    </span>
+                    {item.kind === 'image' && <PrimaryButton id={`thread-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} onPrimary={() => onPrimary(item.key)} />}
+                    <DragHandle id={`thread-drag-${item.key}`} {...strip.handle(item.key)} className={MEDIA_HANDLE} />
+                    <TileRemove onRemove={() => onRemove(item.key)} className={THUMB_REMOVE} />
+                  </div>
+                ) : (
+                  <div key={item.key} {...strip.item(item.key)} data-media={item.kind} className={cn(MEDIA_CHIP, 'flex flex-col justify-end pb-1.5 pl-[26px] pr-2')}>
+                    <RiFileLine aria-hidden size={16} className="absolute left-2 top-2 text-textSecondary" />
+                    <Tooltip content={item.file.name}>
+                      <span className="truncate text-xs leading-4">{item.file.name}</span>
+                    </Tooltip>
+                    <span className={cn('truncate font-code text-[11px] leading-[14px]', item.gone ? 'text-decrease' : 'text-textTertiary')}>
+                      {item.gone ? 're-add' : isFile(item.file) ? fileSize(item.file.size) : item.kind}
+                    </span>
+                    <TileRemove onRemove={() => onRemove(item.key)} className={CHIP_REMOVE} />
+                  </div>
+                )
+              })}
+              {voiceOn && recorder.clip && (
+                <VoiceChip clip={recorder.clip}>
+                  <TileRemove
+                    onRemove={() => {
+                      recorder.cancel()
+                      onCalm()
+                    }}
+                    className={CHIP_REMOVE}
+                  />
+                </VoiceChip>
+              )}
+            </div>
+          </>
         )}
         {strip.status}
       </div>
@@ -1825,9 +1930,9 @@ export function ReplyComposer({
   reply,
   quoteAt,
   take,
-  trayBelow,
   onTray,
   onClearReply,
+  onStart,
   onSent
 }: {
   board: string
@@ -1836,10 +1941,10 @@ export function ReplyComposer({
   reply: ReplyTarget | null
   quoteAt?: { id: number; n: number } | null
   take: TakeToken
-  trayBelow: boolean
   onTray: (open: boolean) => void
   onClearReply: () => void
-  onSent: () => Promise<unknown>
+  onStart: () => void
+  onSent: (id: number) => Promise<unknown>
 }) {
   const here = useRef(true)
   useEffect(() => {
@@ -1857,15 +1962,15 @@ export function ReplyComposer({
       reply={reply}
       quoteAt={quoteAt}
       take={take}
-      trayBelow={trayBelow}
       onTray={onTray}
       onClearReply={onClearReply}
       place={place}
+      onStart={onStart}
       onSend={async (draft, postAs, key) => {
         const made = await postReply(board, slug, { ...draft, replyTo: reply?.id, turnstileToken: await take(), ...(await postAs()) }, key)
         takePost(board, slug, made.post)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
-        return here.current ? { reload: onSent() } : null
+        return here.current ? { reload: onSent(made.post.id) } : null
       }}
     />
   )

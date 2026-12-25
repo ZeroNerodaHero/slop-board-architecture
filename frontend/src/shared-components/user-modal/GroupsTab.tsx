@@ -18,7 +18,7 @@ import {
   myServersAtom,
   setPrimaryGroup
 } from '@/infra/atoms/groups-atoms';
-import { closeUserModal } from '@/infra/atoms/user-modal-atoms';
+import { leaveUserModal } from '@/infra/atoms/user-modal-atoms';
 import { groupPath } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { Button, buttonClassName } from '@/shared-components/Button';
@@ -90,7 +90,7 @@ export function GroupsTab() {
           <div id="groups-empty" className="flex flex-col items-center gap-2 rounded-card border border-dashed border-secondaryStroke px-4 py-8 text-sm text-textTertiary">
             <RiGroupLine aria-hidden size={28} />
             no groups yet
-            <Link id="groups-find" to="/groups" onClick={closeUserModal} className={buttonClassName('outline', undefined, 'sm')}>
+            <Link id="groups-find" to="/groups" onClick={leaveUserModal} className={buttonClassName('outline', undefined, 'sm')}>
               find groups
             </Link>
           </div>
@@ -141,7 +141,7 @@ function GroupPick({ group, server, busy, mobile }: { group: Group; server: Serv
           compact
           corner={
             primary && (
-              <span className="absolute right-2 top-2 rounded-control bg-primaryBlue px-1.5 py-0.5 text-xs font-semibold text-white md:group-hover/sq:opacity-0 md:group-focus-within/sq:opacity-0 max-md:right-14">
+              <span className="absolute right-2 top-2 rounded-control bg-primaryBlue px-1.5 py-0.5 text-xs font-semibold text-white md:group-hover/sq:opacity-0 md:group-focus-within/sq:opacity-0 max-md:right-14 slim:right-[calc(2.75rem+2px)] slim:px-1 slim:text-[11px] slim:leading-4">
                 primary
               </span>
             )
@@ -154,7 +154,7 @@ function GroupPick({ group, server, busy, mobile }: { group: Group; server: Serv
         id={`group-favorite-${group.name}`}
         className={
           mobile
-            ? 'absolute right-2 top-2 h-10 w-10 border-white/15 bg-black/55 text-white hover:border-white/50 hover:bg-black/75'
+            ? 'absolute right-2 top-2 h-10 w-10 slim:h-9 slim:w-9 slim:after:absolute slim:after:-inset-[5px] border-white/15 bg-black/55 text-white hover:border-white/50 hover:bg-black/75'
             : 'absolute right-[4.5rem] top-2 h-7 w-7 border-primaryStroke bg-background/90 text-textSecondary opacity-0 hover:text-textPrimary focus-visible:opacity-100 group-hover/sq:opacity-100 group-focus-within/sq:opacity-100'
         }
       />
@@ -163,7 +163,7 @@ function GroupPick({ group, server, busy, mobile }: { group: Group; server: Serv
           <Link
             id={`group-goto-${group.name}`}
             to={groupPath(group.name)}
-            onClick={closeUserModal}
+            onClick={leaveUserModal}
             aria-label={`go to ${words.title}`}
             className={buttonClassName(
               'secondary',

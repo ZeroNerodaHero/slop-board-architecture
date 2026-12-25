@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-use axum::extract::{DefaultBodyLimit, FromRequest, OriginalUri, Path, RawQuery, Request, State};
+use axum::extract::{DefaultBodyLimit, OriginalUri, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -15,6 +15,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::arriving::Arriving;
 use crate::auth::Me;
 use crate::encoding::Line;
 use crate::media::{self, Kind};
@@ -66,8 +67,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     let me = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "log in to send a video"))?;
     let kind = crate::vpn::upload_kind(query.as_deref());
     crate::vpn::upload(&s, me.id, &headers, kind, "chat video upload").await?;
-    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
-    let body = match body {
+    let (file, place) = Arriving(req).counted(&me.id.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big(CHAT_LIMITS)),
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
@@ -102,7 +103,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
             return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the video"));
         }
     };
-    if let Err(e) = s3::put(&s.s3, &key_of(id, ready.mime), &ready.video, ready.mime).await {
+    let video = place.keeps(Bytes::from(ready.video));
+    if let Err(e) = s3::put_file(&s.s3, &key_of(id, ready.mime), &video, ready.mime).await {
         let _ = sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&s.db).await;
         chat_images::discard(&s, poster, WEBP).await;
         log::warn!("{}: chat video: {e}", me.name);
@@ -112,7 +114,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
         "{}: chat video {id} ({} bytes in, {} kept, {} ms, {}{})",
         me.name,
         ready.bytes_in,
-        ready.video.len(),
+        video.len(),
         ready.duration_ms,
         ready.mime,
         if ready.encoded { ", encoded again" } else { "" }
@@ -123,7 +125,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
         "duration_ms": ready.duration_ms,
         "width": ready.size.map(|(w, _)| w),
         "height": ready.size.map(|(_, h)| h),
-        "bytes": ready.video.len()
+        "bytes": video.len()
     })))
 }
 
@@ -183,7 +185,8 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad video"));
     };
     let viewer = me.map(|m| m.id);
-    let Some(access) = media::access(&s.db, Kind::Video, id, viewer).await? else {
+    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
+    let Some(access) = media::access(&s.db, Kind::Video, id, viewer, site_admin).await? else {
         return Err(media::missing(&s.db, Kind::Video, id).await);
     };
     if let Some(no) = media::refused(&access) {
@@ -203,7 +206,6 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
     };
     let (nsfw, graphic) = poster_flags(poster_present, nsfw, graphic);
     let uploader = viewer.is_some() && by == viewer;
-    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
     let exempt = uploader || site_admin;
     if crate::moderate::hidden(nsfw, in_group, adult_now.unwrap_or(false), exempt) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, crate::moderate::HIDDEN));
@@ -273,9 +275,9 @@ async fn take_down(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>
     };
     remove_without_poster(&s, &me, id, &mime, posted.as_deref()).await?;
     if let Some(poster) = poster {
-        let mime: Option<String> = sqlx::query_scalar("SELECT mime FROM chat_images WHERE id = $1").bind(poster).fetch_optional(&s.db).await?;
+        let mime: Option<String> = crate::db_pool::follow_up(|| sqlx::query_scalar("SELECT mime FROM chat_images WHERE id = $1").bind(poster).fetch_optional(&s.db)).await?;
         if let Some(mime) = mime {
-            chat_images::remove(&s, &me, poster, &mime).await?;
+            crate::db_pool::follow_up(|| chat_images::remove(&s, &me, poster, &mime)).await?;
         }
     }
     log::info!("{}: took down chat video {id}", me.name);
@@ -1029,7 +1031,7 @@ fn probe_webm(b: &[u8]) -> Result<Probe, &'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn mp4_box(kind: &[u8; 4], inside: &[u8]) -> Vec<u8> {
@@ -1221,7 +1223,7 @@ mod tests {
         have
     }
 
-    fn clip(scratch: &Scratch, seconds: u32, webm: bool) -> Vec<u8> {
+    pub(crate) fn clip(scratch: &Scratch, seconds: u32, webm: bool) -> Vec<u8> {
         let out = scratch.file(if webm { "clip.webm" } else { "clip.mp4" });
         let mut cmd = Command::new(bin("FFMPEG", "ffmpeg"));
         cmd.args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=5", "-f", "lavfi", "-i", "sine=frequency=440"])

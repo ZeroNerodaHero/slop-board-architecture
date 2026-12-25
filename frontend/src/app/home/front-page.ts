@@ -19,10 +19,6 @@ export function smallStories(count: number): number {
   return Math.max(0, count - BIG_STORIES)
 }
 
-export function editionDay(now: Date): string {
-  return now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '').toLowerCase()
-}
-
 export const HOME_VIEWS = ['bulletin', 'boards', 'groups'] as const
 
 export type HomeView = (typeof HOME_VIEWS)[number]

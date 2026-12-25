@@ -3,8 +3,10 @@ import { cn } from '@/utils/cn';
 
 const GONE_WORDS: Record<MediaGone, string> = {
   removed: 'removed',
-  'members only': 'members only',
-  hidden: 'hidden: adult content is off in this group'
+  hidden: 'hidden: adult content is off in this group',
+  banned: 'you are banned',
+  nsfw: 'nsfw. join to see',
+  closed: 'not available'
 };
 
 export function MediaGoneNote({ why, className }: { why: MediaGone; className?: string }) {

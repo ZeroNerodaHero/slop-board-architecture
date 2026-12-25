@@ -11,7 +11,7 @@ Object.defineProperty(globalThis, 'localStorage', {
   value: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) }
 })
 
-const { DRAFTS_KEY, dropDraft, dropSent, readDrafts, saveDraft } = await import('../src/app/board/drafts.ts')
+const { DRAFTS_KEY, dropDraft, dropSent, readDrafts, saveDraft, sendStarts } = await import('../src/app/board/drafts.ts')
 const { holdFiles, keptFile, releaseFiles } = await import('../src/app/board/kept-files.ts')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve))
@@ -61,7 +61,8 @@ test('sent files go and a file added meanwhile stays in the draft', async () => 
   releaseFiles(box)
   await settle()
   assert.deepEqual(alive(['a', 'b']), ['a', 'b'])
-  dropSent({ id: 'd', text: 'hi', files: new Set(['a']) })
+  sendStarts('k', 'd', 'hi')
+  dropSent({ id: 'd', key: 'k', text: 'hi', files: new Set(['a']) })
   await settle()
   assert.deepEqual(alive(['a', 'b']), ['b'])
 })

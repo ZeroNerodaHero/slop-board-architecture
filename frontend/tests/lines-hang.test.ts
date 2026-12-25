@@ -45,7 +45,7 @@ const lineOf = (n: number) => ({ id: `${n}-0`, from: 'ann', text: `line ${n}`, a
 const dmOf = (n: number) => ({ id: n, from: 'bob', to: 'ann', text: `dm ${n}`, at: n, images: [], reply: null })
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
 
-interface Ask { path: string; first: boolean; at: number; answer: () => void; fail: () => void; refuse: () => void; cut: (reason?: Error) => void; over: boolean }
+interface Ask { path: string; first: boolean; at: number; answer: () => void; trickle: (forMs: number, stopAfterMs?: number) => void; fail: () => void; refuse: () => void; cut: (reason?: Error) => void; over: boolean }
 let asks: Ask[] = []
 let hang: (path: string) => boolean = () => false
 let pages: Record<string, number[]> = {}
@@ -76,6 +76,30 @@ globalThis.fetch = ((input: string, init: RequestInit = {}) => {
     const ask: Ask = {
       path: url.pathname, first: url.searchParams.has('limit'), at: Date.now(), over: false,
       answer: () => ((ask.over = true), done(new Response(said))),
+      trickle: (forMs, stopAfterMs = forMs) => {
+        const bytes = new TextEncoder().encode(said)
+        const steps = Math.ceil(forMs / 1000)
+        const size = Math.ceil(bytes.length / steps)
+        done(new Response(new ReadableStream({
+          start(body) {
+            let sent = 0
+            const drip = setInterval(() => {
+              body.enqueue(bytes.slice(sent * size, (sent + 1) * size))
+              sent += 1
+              if (sent === steps) {
+                ask.over = true
+                body.close()
+              }
+              if (sent === steps || sent * 1000 >= stopAfterMs) clearInterval(drip)
+            }, 1000)
+            init.signal?.addEventListener('abort', () => {
+              if (sent === steps) return
+              clearInterval(drip)
+              body.error(init.signal!.reason)
+            })
+          }
+        })))
+      },
       fail: () => ((ask.over = true), fail(new TypeError('Failed to fetch'))),
       refuse: () => ((ask.over = true), done(Response.json({ error: 'not allowed' }, { status: 403 }))),
       cut: (reason = new TypeError('Failed to fetch')) => {
@@ -715,3 +739,252 @@ for (const [how, reason, words] of [['a lost connection', () => new TypeError('L
     assert.equal(store.get(chat().resultsAtom), null)
   })
 }
+
+const long = { general: range(1, 100).map((n) => n + 1000) }
+
+test('group: lines that keep trickling in for longer than every limit land, are asked for once, then checked once', async () => {
+  pages = long
+  hang = () => lineAsks().length === 1
+  await enter()
+  lineAsks()[0]!.trickle(70_000)
+  await pass(69_000)
+  assert.equal(lineAsks().length, 1)
+  assert.equal(lineAsks()[0]!.over, false)
+  assert.equal(waiting(), true)
+  await pass(1_500)
+  assert.deepEqual(numbers(), long.general)
+  await pass(60_000)
+  assert.deepEqual(lineAsks().map((ask) => ask.first), [true, false])
+})
+
+test('group: lines asked for on the press that keep trickling in land, are asked for once, then checked once', async () => {
+  pages = long
+  hang = () => lineAsks().length === 1
+  server = `hang${++rooms}`
+  prefetchRoute(`/groups/${server}`)
+  await settle()
+  lineAsks()[0]!.trickle(70_000)
+  await pass(2_000)
+  await enter(server)
+  await pass(67_000)
+  assert.equal(lineAsks().length, 1)
+  await pass(2_000)
+  assert.deepEqual(numbers(), long.general)
+  assert.deepEqual(lineAsks().map((ask) => ask.first), [true, false])
+})
+
+test('group: an answer that stops halfway is asked again ten seconds after its last byte, and ends after thirty', async () => {
+  pages = long
+  hang = () => lineAsks().length === 1
+  await enter()
+  lineAsks()[0]!.trickle(70_000, 20_000)
+  await pass(29_500)
+  assert.equal(lineAsks().length, 1)
+  await pass(3_000)
+  assert.equal(lineAsks().length, 2)
+  assert.deepEqual(numbers(), long.general)
+  assert.equal(lineAsks()[0]!.over, false)
+  await pass(18_000)
+  assert.equal(lineAsks()[0]!.over, true)
+  assert.equal(notes, 0)
+})
+
+test('group: the lines of a gap that trickle in for longer than the limit close the hole, asked for once', async () => {
+  await enter()
+  hang = () => true
+  link(false)
+  await pass(100)
+  pages = { general: range(1, 300) }
+  link(true)
+  await settle()
+  const before = lineAsks().length
+  lineAsks().at(-1)!.trickle(45_000)
+  await pass(46_000)
+  assert.equal(lineAsks().length, before)
+  assert.deepEqual(numbers(), range(201, 300))
+})
+
+for (const [what, away] of [
+  ['leaving the group', () => leaveRoom()],
+  ['opening another group', () => enterRoom(`hang${++rooms}`)]
+] as const)
+  for (const how of ['open', 'press', 'gap'] as const)
+    test(`${what} stops lines still trickling in (${how})`, async () => {
+      if (how === 'gap') await enter()
+      pages = long
+      hang = () => true
+      if (how === 'gap') {
+        link(false)
+        await pass(100)
+        link(true)
+        await settle()
+      } else if (how === 'press') {
+        server = `hang${++rooms}`
+        prefetchRoute(`/groups/${server}`)
+        await settle()
+        await enter(server)
+      } else await enter()
+      const old = lineAsks().at(-1)!
+      const path = old.path
+      const before = lineAsks().filter((ask) => ask.path === path).length
+      old.trickle(70_000)
+      await pass(5_000)
+      assert.equal(old.over, false)
+      away()
+      await pass(1_100)
+      assert.equal(old.over, true)
+      await pass(60_000)
+      assert.equal(lineAsks().filter((ask) => ask.path === path).length, before)
+    })
+
+test('lines asked for on a press that opened nothing stop trickling in', async () => {
+  pages = long
+  hang = () => true
+  prefetchRoute(`/groups/hang${++rooms}`)
+  await settle()
+  const [old] = lineAsks()
+  old!.trickle(70_000)
+  await pass(4_500)
+  assert.equal(old!.over, false)
+  await pass(2_000)
+  assert.equal(old!.over, true)
+  await pass(30_000)
+  assert.equal(lineAsks().length, 1)
+})
+
+for (const [what, from, to] of [
+  ['signing out', 'ann', null],
+  ['signing in', null, 'ann'],
+  ['switching accounts', 'ann', 'bob']
+] as const)
+  for (const fails of [false, true])
+    test(`${what} while the lines trickle in: they stop and never show${fails ? ', also when the new asks fail' : ''}`, async () => {
+      store.set(meAtom, from)
+      pages = long
+      hang = () => true
+      await enter()
+      const old = lineAsks()[0]!
+      old.trickle(70_000)
+      await pass(5_000)
+      store.set(meAtom, to)
+      pages = { general: [7] }
+      leaveRoom()
+      await enter(server)
+      const fresh = lineAsks().slice(1)
+      assert.ok(fresh.length > 0)
+      if (fails) for (const ask of fresh) ask.fail()
+      await pass(1_100)
+      assert.equal(old.over, true)
+      hang = () => false
+      if (!fails) for (const ask of fresh) ask.answer()
+      await pass(70_000)
+      assert.deepEqual(numbers(), [7])
+    })
+
+test('older lines and direct messages that trickle in for longer than the limit land', async () => {
+  pages = { general: range(1, 300) }
+  await enter()
+  hang = (path) => path.startsWith('/chat/') || path === '/api/dm/bob'
+  void chat().loadOlder()
+  await settle()
+  asks.at(-1)!.trickle(45_000)
+  openDmWith('bob')
+  await settle()
+  asks.at(-1)!.trickle(45_000)
+  await pass(46_000)
+  assert.equal(numbers()[0], 151)
+  assert.deepEqual(store.get(dmThreadsAtom).bob?.lines.map((line) => line.id), [1, 2, 3])
+})
+
+const searchAsks = () => asks.filter((ask) => ask.path.endsWith('/search'))
+const found = () => store.get(chat().resultsAtom)?.map((line) => Number.parseInt(line.id)) ?? null
+async function slowSearch(q: string, lines: number[]) {
+  pages = { general: lines }
+  hang = (path) => path.endsWith('/search')
+  void chat().search(q)
+  await settle()
+  return searchAsks().at(-1)!
+}
+
+for (const how of ['answer', 'fail'] as const)
+  test(`a search that ${how}s after a newer one changes nothing`, async () => {
+    await enter()
+    const older = await slowSearch('a', [1])
+    const newer = await slowSearch('b', [2])
+    newer.answer()
+    await settle()
+    older[how]()
+    await settle()
+    assert.deepEqual(found(), [2])
+    assert.equal(store.get(chat().resultsForAtom), 'b')
+    assert.equal(store.get(chat().noticeAtom), null)
+  })
+
+for (const [what, away] of [
+  ['the results are closed', async () => chat().clearResults()],
+  ['the group is left and opened again', async () => {
+    leaveRoom()
+    await enter(server)
+  }],
+  ['the account is switched', async () => {
+    store.set(meAtom, 'bob')
+    await settle()
+  }]
+] as const) {
+  for (const how of ['answer', 'fail'] as const)
+    test(`a search that ${how}s after ${what} changes nothing`, async () => {
+      await enter()
+      const room = chat()
+      const old = await slowSearch('a', [1])
+      await away()
+      assert.equal(chat(), room)
+      old[how]()
+      await settle()
+      assert.equal(found(), null)
+      assert.equal(store.get(chat().resultsForAtom), '')
+      assert.equal(store.get(chat().noticeAtom), null)
+    })
+
+  test(`a search still trickling in ends at the next piece after ${what}`, async () => {
+    await enter()
+    const old = await slowSearch('a', range(1, 100))
+    old.trickle(70_000)
+    await pass(5_000)
+    assert.equal(old.over, false)
+    await away()
+    await pass(1_100)
+    assert.equal(old.over, true)
+    assert.equal(found(), null)
+    assert.equal(store.get(chat().noticeAtom), null)
+  })
+}
+
+test('a search still trickling in ends at the next piece after a newer one', async () => {
+  await enter()
+  const older = await slowSearch('a', range(1, 100))
+  older.trickle(70_000)
+  await pass(5_000)
+  const newer = await slowSearch('b', [2])
+  await pass(1_100)
+  assert.equal(older.over, true)
+  newer.answer()
+  await settle()
+  assert.deepEqual(found(), [2])
+  assert.equal(store.get(chat().noticeAtom), null)
+})
+
+for (const [what, change] of [
+  ['a reconnect of the same login', async () => chat().reconnect()],
+  ['an own rename', async () => assert.equal(await renameMe('anna', 'secret'), true)]
+] as const)
+  test(`a search running through ${what} still shows its hits`, async () => {
+    await enter()
+    const old = await slowSearch('a', [1])
+    await change()
+    await settle()
+    hang = () => false
+    old.answer()
+    await settle()
+    assert.deepEqual(found(), [1])
+    assert.equal(store.get(chat().resultsForAtom), 'a')
+  })

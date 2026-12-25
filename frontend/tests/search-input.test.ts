@@ -20,7 +20,7 @@ test('the one search field: glass on the left, one word, the shared box', () => 
   assert.match(field, /SEARCH_ICON = 'pointer-events-none absolute/);
   assert.match(field, /left-\[9px\]/);
   assert.match(field, /pl-9 pr-1 max-md:pl-10/);
-  assert.match(field, /placeholder=\{bare \? undefined : 'search'\}/);
+  assert.match(field, /placeholder=\{bare \? undefined : named \? label : 'search'\}/);
   assert.match(field, /type="search"/);
   assert.match(field, /rounded-control border border-primaryStroke/);
   assert.match(field, /focus-within:border-primaryBlue/);

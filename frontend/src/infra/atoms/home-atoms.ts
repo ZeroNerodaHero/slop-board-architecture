@@ -1,13 +1,17 @@
 import { api, type Trending } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
+import { loadOptions } from '@/infra/first-load';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import { queryClient } from '@/infra/query-client';
 import { store } from '@/infra/store';
 import { olderThanOrRegrouped } from '@/infra/tab-return';
 
-export const homeGroups = () => takePrefetched<Trending>('home:trending')?.answer ?? api.trendingGroups();
+const TRENDING = ['trending'];
+const askTrending = () => api.trendingGroups(loadOptions(TRENDING));
 
-export const trendingQuery = { queryKey: ['trending'], queryFn: homeGroups, refetchInterval: 60_000, refetchOnWindowFocus: olderThanOrRegrouped(60_000) };
+export const homeGroups = () => takePrefetched<Trending>('home:trending')?.answer ?? askTrending();
+
+export const trendingQuery = { queryKey: TRENDING, queryFn: homeGroups, refetchInterval: 60_000, refetchOnWindowFocus: olderThanOrRegrouped(60_000) };
 
 let me = store.get(meAtom);
 store.sub(meAtom, () => {
@@ -21,5 +25,5 @@ store.sub(meAtom, () => {
 });
 
 onPrefetch('home', () => {
-  prefetch('home:trending', null, 'drop', () => api.trendingGroups());
+  prefetch('home:trending', null, 'drop', askTrending);
 });
