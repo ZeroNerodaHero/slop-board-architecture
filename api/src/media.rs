@@ -258,37 +258,46 @@ pub(crate) async fn access(db: &PgPool, kind: Kind, id: Uuid, viewer: Option<Uui
 }
 
 fn set_aside_sql(kind: Kind) -> String {
-    let live = "c.server = $2 AND c.kind = 'text'";
+    let visitor = crate::groups::sees_sql("NULL::uuid", "false");
+    let open = format!("c.server = $2 AND c.kind = 'text' AND ({visitor} OR c.server || '/' || c.name = x.posted_channel)");
     let since = "x.created_at - interval '1 minute'";
     let on_a_kept_card = match kind {
         Kind::Image => format!(
             "AND NOT EXISTS (SELECT 1 FROM channels c JOIN chat_embeds e ON e.channel = c.server || '/' || c.name
-                             WHERE {live} AND (e.channel, e.line_id) <> ($4, $5) AND e.created_at >= {since} AND e.embed->'image'->>'id' = x.id::text)"
+                             WHERE {open} AND (e.channel, e.line_id) IS DISTINCT FROM ($4, $5) AND e.created_at >= {since}
+                               AND NOT e.hidden AND e.embed->'image'->>'id' = x.id::text)"
         ),
         _ => String::new(),
     };
     format!(
         "UPDATE {} x SET posted_channel = $3 WHERE x.id = $1 AND x.posted_kind = 'group' AND x.posted_group = $2
          AND NOT EXISTS (SELECT 1 FROM channels c JOIN chat_lines l ON l.channel = c.server || '/' || c.name
-                         WHERE {live} AND (l.channel, l.id) <> ($4, $5) AND l.at >= {since}
+                         WHERE {open} AND (l.channel, l.id) IS DISTINCT FROM ($4, $5) AND l.at >= {since}
                            AND strpos(concat_ws(',', l.image, l.video, l.audio), x.id::text) > 0)
          {on_a_kept_card}",
         kind.table()
     )
 }
 
-pub(crate) async fn line_deleted(tx: &mut sqlx::PgConnection, group: &str, room: &str, line: &str, media: &[(Kind, &str)]) -> Result<(), sqlx::Error> {
+async fn set_aside(tx: &mut sqlx::PgConnection, group: &str, room: &str, deleted: Option<&str>, media: impl Iterator<Item = (Kind, &str)>) -> Result<(), sqlx::Error> {
     let gone = crate::set_aside::aside(room, Uuid::from_u128(rand::random()));
-    let card: Option<String> = sqlx::query_scalar("SELECT embed->'image'->>'id' FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(room).bind(line).fetch_optional(&mut *tx).await?.flatten();
-    let named = media.iter().copied().chain(card.as_deref().map(|id| (Kind::Image, id)));
-    let mut media: Vec<(Kind, Uuid)> = named.filter_map(|(kind, id)| Some((kind, Uuid::parse_str(id).ok()?))).collect();
+    let mut media: Vec<(Kind, Uuid)> = media.filter_map(|(kind, id)| Some((kind, Uuid::parse_str(id).ok()?))).collect();
     media.sort_by_key(|(kind, id)| (kind.table(), *id));
     media.dedup();
     for (kind, id) in media {
         sqlx::query(&format!("SELECT 1 FROM {} WHERE id = $1 FOR NO KEY UPDATE", kind.table())).bind(id).execute(&mut *tx).await?;
-        sqlx::query(&set_aside_sql(kind)).bind(id).bind(group).bind(&gone).bind(room).bind(line).execute(&mut *tx).await?;
+        sqlx::query(&set_aside_sql(kind)).bind(id).bind(group).bind(&gone).bind(room).bind(deleted).execute(&mut *tx).await?;
     }
     Ok(())
+}
+
+pub(crate) async fn line_deleted(tx: &mut sqlx::PgConnection, group: &str, room: &str, line: &str, media: &[(Kind, &str)]) -> Result<(), sqlx::Error> {
+    let card: Option<String> = sqlx::query_scalar("SELECT embed->'image'->>'id' FROM chat_embeds WHERE channel = $1 AND line_id = $2 FOR UPDATE").bind(room).bind(line).fetch_optional(&mut *tx).await?.flatten();
+    set_aside(tx, group, room, Some(line), media.iter().copied().chain(card.as_deref().map(|id| (Kind::Image, id)))).await
+}
+
+pub(crate) async fn card_hidden(tx: &mut sqlx::PgConnection, group: &str, room: &str, picture: &str) -> Result<(), sqlx::Error> {
+    set_aside(tx, group, room, None, std::iter::once((Kind::Image, picture))).await
 }
 
 pub(crate) async fn missing(db: &PgPool, kind: Kind, id: Uuid) -> ApiError {
@@ -654,6 +663,12 @@ mod tests {
             tx.commit().await.unwrap();
         }
 
+        async fn hide(&self, redis: &mut crate::timings::Redis, channel: &str, line: &str) {
+            let uid: Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&self.group).bind(channel).fetch_one(&self.db).await.unwrap();
+            let held = crate::set_aside::hold(&self.db, uid).await.unwrap().expect("a channel");
+            crate::unfurl::hide_line(held, redis, &self.group, line).await.unwrap();
+        }
+
         async fn see(&self, kind: Kind, id: Uuid, who: &str) -> Access {
             access(&self.db, kind, id, self.people.get(who).copied(), who == "admin").await.unwrap().expect("a row")
         }
@@ -852,6 +867,84 @@ mod tests {
         };
         tokio::join!(second, finish);
         t.check("both are deleted", Kind::Image, shared, to_members()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn hiding_a_link_card_closes_its_picture() {
+        let t = town("hlc").await;
+        let mut redis = crate::test_state(t.db.clone(), crate::shield::Config::from_vars(|_| None)).await.redis;
+        let now = chrono::Utc::now().timestamp_millis();
+        let line = |n: usize| format!("{now}-{n}");
+
+        let card = t.posted(Kind::Image, "clips").await;
+        t.card("clips", &line(1), card).await;
+        t.check("a link card", Kind::Image, card, to_everyone()).await;
+        t.hide(&mut redis, "clips", &line(1)).await;
+        t.check("the link card is hidden", Kind::Image, card, to_members()).await;
+        let row: (Option<serde_json::Value>, bool) = sqlx::query_as("SELECT embed, hidden FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(format!("{}/clips", t.group)).bind(line(1)).fetch_one(&t.db).await.unwrap();
+        assert_eq!(row, (None, true), "the card stays hidden and empty");
+        t.hide(&mut redis, "clips", &line(1)).await;
+        t.hide(&mut redis, "clips", &line(2)).await;
+
+        let shared = t.posted(Kind::Image, "clips").await;
+        t.card("clips", &line(3), shared).await;
+        t.card("general", &line(4), shared).await;
+        t.hide(&mut redis, "clips", &line(3)).await;
+        t.check("another link card shows it", Kind::Image, shared, to_everyone()).await;
+        t.hide(&mut redis, "general", &line(4)).await;
+        t.check("both link cards are hidden", Kind::Image, shared, to_members()).await;
+
+        let covered = t.posted(Kind::Image, "clips").await;
+        t.card("clips", &line(5), covered).await;
+        t.card("clips", &line(6), covered).await;
+        sqlx::query("UPDATE chat_embeds SET hidden = true WHERE channel = $1 AND line_id = $2").bind(format!("{}/clips", t.group)).bind(line(6)).execute(&t.db).await.unwrap();
+        t.hide(&mut redis, "clips", &line(5)).await;
+        t.check("a hidden link card does not show it", Kind::Image, covered, to_members()).await;
+
+        let own = t.posted(Kind::Image, "clips").await;
+        t.line("clips", &line(7), Kind::Image, own).await;
+        t.card("clips", &line(7), own).await;
+        t.hide(&mut redis, "clips", &line(7)).await;
+        t.check("the line of the hidden link card shows it itself", Kind::Image, own, to_everyone()).await;
+
+        let limited = t.posted(Kind::Image, "clips").await;
+        t.card("clips", &line(8), limited).await;
+        t.card("staff", &line(9), limited).await;
+        t.hide(&mut redis, "clips", &line(8)).await;
+        t.check("the other link card is kept to a role", Kind::Image, limited, to_members()).await;
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_copy_kept_to_a_role_leaves_nothing_open() {
+        let t = town("cpr").await;
+        let now = chrono::Utc::now().timestamp_millis();
+        for (i, kind) in KINDS.into_iter().enumerate() {
+            let line = |n: usize| format!("{now}-{}", i * 10 + n);
+            let id = t.posted(kind, "clips").await;
+            t.line("clips", &line(0), kind, id).await;
+            t.line("general", &line(1), kind, id).await;
+            t.line("staff", &line(2), kind, id).await;
+            t.delete("clips", &line(0), &[(kind, &id.to_string())]).await;
+            t.check("a line everyone reads names it", kind, id, to_everyone()).await;
+            t.delete("general", &line(1), &[(kind, &id.to_string())]).await;
+            t.check("only a line kept to a role names it", kind, id, to_members()).await;
+
+            let inside = t.posted(kind, "staff").await;
+            t.line("staff", &line(3), kind, inside).await;
+            t.line("staff", &line(4), kind, inside).await;
+            t.delete("staff", &line(3), &[(kind, &inside.to_string())]).await;
+            t.check("posted to a role and still on a line there", kind, inside, to_the_role()).await;
+        }
+        let id = t.posted(Kind::Image, "clips").await;
+        t.card("clips", "1-0", id).await;
+        t.card("staff", "2-0", id).await;
+        t.delete("clips", "1-0", &[]).await;
+        t.run("DELETE FROM channel_roles WHERE server = $1 AND channel = 'staff'").await;
+        t.check("the channel kept to a role is opened later", Kind::Image, id, to_members()).await;
         t.done().await;
     }
 

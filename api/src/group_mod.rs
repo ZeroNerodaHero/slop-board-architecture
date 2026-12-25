@@ -2139,7 +2139,7 @@ async fn hide_embed(State(s): State<AppState>, Path((group, channel, id)): Path<
         return Ok(StatusCode::NO_CONTENT);
     }
     let Removable { group, channel, held, id, line } = removable(&s, &who, &group, &channel, &id).await?;
-    crate::unfurl::hide_line(held, &mut s.redis.clone(), &id).await?;
+    crate::unfurl::hide_line(held, &mut s.redis.clone(), &group, &id).await?;
     log::info!("{}: hid the embed on {}'s line {id} in #{channel} of {group}", who.name, line.from);
     Ok(StatusCode::NO_CONTENT)
 }
