@@ -205,7 +205,11 @@ const apiPublish = async (screen: Doc, turn: Turn) => {
 };
 const puts = () => calls.filter((c) => c.method === 'PUT' && !c.refused);
 const keptIds = () => [...disk].filter(([k]) => k.startsWith('about-kept:') || k.startsWith('about-edit:')).map(([k, v]) => [k, idsOf(JSON.parse(v) as Doc)] as const);
-const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+let walks: ((ms: number) => void) | null = null;
+const wait = async (ms: number) => {
+  await new Promise((done) => setTimeout(done, ms));
+  walks?.(ms);
+};
 
 const stillClock = (t: TestContext) => {
   let tick = performance.now();
@@ -215,6 +219,9 @@ const stillClock = (t: TestContext) => {
   return (ms: number) => {
     tick += ms;
   };
+};
+const clockOfWaits = (t: TestContext) => {
+  walks = stillClock(t);
 };
 
 const started = new Set<ReturnType<typeof setTimeout>>();
@@ -248,6 +255,7 @@ beforeEach(async () => {
   calls = [];
   held = null;
   onPublish = null;
+  walks = null;
   stamps = true;
   age = null;
   clocked = true;
@@ -3663,7 +3671,8 @@ test('a press on retry in another tab after the typing is not gone over', async 
   assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
 });
 
-test('what another device saved after the typing is not gone over, also behind an older edit of this one', async () => {
+test('what another device saved after the typing is not gone over, also behind an older edit of this one', async (t) => {
+  clockOfWaits(t);
   const { two, second, queued } = await typedOverQueued((e) => e.set(true, 'a', 'one', 'two', 'three'));
   queued();
   await wait(5);
@@ -3746,7 +3755,8 @@ test('a press that waits for a save of its own is not gone over by what another 
 });
 
 for (const how of ['presses retry', 'types'] as const) {
-  test(`who ${how} after the clock was set back is not gone over by what another tab typed before`, async () => {
+  test(`who ${how} after the clock was set back is not gone over by what another tab typed before`, async (t) => {
+    clockOfWaits(t);
     const real = Date.now;
     try {
       const two = await (await openTab()).edit();
@@ -3918,7 +3928,8 @@ test('a discard on a full device stays after leaving by a link', async () => {
   assert.deepEqual(idsOf(draft), ['a']);
 });
 
-test('an edit the device had no room for gives way to a draft saved later elsewhere', async () => {
+test('an edit the device had no room for gives way to a draft saved later elsewhere', async (t) => {
+  clockOfWaits(t);
   const { tab, e } = await failedWithoutRoom(refusing['is full']!, 'a', 'mine');
   await leaveBy(e);
   draft = doc('a', 'theirs');
@@ -4046,7 +4057,8 @@ const clockFast = async (ms: number, work: () => Promise<unknown>) => {
   }
 };
 
-test('a clock that ran ahead and is corrected never puts an old edit over a newer draft', async () => {
+test('a clock that ran ahead and is corrected never puts an old edit over a newer draft', async (t) => {
+  clockOfWaits(t);
   for (const ahead of [6000, 300_000, 3_600_000]) {
     disk.clear();
     draft = null;
@@ -4954,7 +4966,8 @@ test('a press that failed is made good by leaving the editor once the network is
   assert.deepEqual([idsOf(draft), keptIds()], [['a', 'mine'], []]);
 });
 
-test('what another device saves after the press stays, and the pressed text is one undo away', async () => {
+test('what another device saves after the press stays, and the pressed text is one undo away', async (t) => {
+  clockOfWaits(t);
   for (const end of ['undo', 'type', 'undo and redo'] as const)
     for (const left of ['closed', 'left with the network back'] as const) {
       disk.clear();
@@ -5050,7 +5063,8 @@ test('a press whose time cannot be told is asked for again, not dropped', async 
   }
 });
 
-test('a press on retry of a discard still discards after a reload', async () => {
+test('a press on retry of a discard still discards after a reload', async (t) => {
+  clockOfWaits(t);
   const e = await (await openTab()).edit();
   await typed(e, 'a', 'mine');
   save = 'cut';
@@ -5068,7 +5082,8 @@ test('a press on retry of a discard still discards after a reload', async () => 
   assert.deepEqual([shows(back.desk), idsOf(draft), keptIds()], [['a'], ['a'], []]);
 });
 
-test('a pressed text that lost to a later draft does not keep another tab from keeping its own', async () => {
+test('a pressed text that lost to a later draft does not keep another tab from keeping its own', async (t) => {
+  clockOfWaits(t);
   for (const way of ['press', 'no press'] as const) {
     disk.clear();
     draft = null;
@@ -5373,19 +5388,24 @@ test('a publish pressed during the look at a refused save is not sent once anoth
   }
 });
 
+const until = async (check: () => boolean) => {
+  for (let looks = 0; !check(); looks++) {
+    assert.ok(looks < 5000);
+    await wait(1);
+  }
+};
+
 async function undoneThenTypedOn() {
   const e = await (await openTab()).edit();
   e.set(true, 'a', 'one');
-  await wait(5);
-  await settle();
+  await until(() => e.seen.saved === 1);
   const slow: (() => void)[] = (answers = []);
   e.set(true, 'a');
-  await wait(5);
-  await settle();
+  await until(() => slow.length === 1);
   e.set(false, 'a', 'half');
   slow.forEach((go) => go());
   answers = null;
-  await settle();
+  await until(() => e.seen.saved === 2);
   return e;
 }
 
@@ -5393,8 +5413,7 @@ test('an answer to an older save never says nothing changed while newer words wa
   const e = await undoneThenTypedOn();
   assert.deepEqual([idsOf(draft), e.desk.changed], [['a'], true]);
   e.set(true, 'a');
-  await wait(5);
-  await settle();
+  await until(() => e.seen.saved === 3);
   assert.equal(e.desk.changed, false);
 });
 
@@ -5834,7 +5853,8 @@ test('words typed after a pick win over an older edit another tab sends late, al
   assert.deepEqual(draft?.blocks.map((b) => [b.id, b.file]), [['a', 7], ['mine', 0]]);
 });
 
-test('a press on retry after the pick is still known when the picture lands in an editor opened again', async () => {
+test('a press on retry after the pick is still known when the picture lands in an editor opened again', async (t) => {
+  clockOfWaits(t);
   const tab = await openTab();
   const e = await tab.edit();
   save = 'fail';
@@ -6027,7 +6047,8 @@ test('with a steady clock words typed last still go over an older save an older 
 
 for (const by of [0, -300, -4000, -60_000, -3_600_000])
   for (const again of [false, true])
-    test(`one press on retry saves after the server clock went ${by} ms right after another device saved${again ? ', also after a reload' : ''}`, async () => {
+    test(`one press on retry saves after the server clock went ${by} ms right after another device saved${again ? ', also after a reload' : ''}`, async (t) => {
+      if (by === 0) clockOfWaits(t);
       const tab = await openTab();
       const e = await tab.edit();
       await typed(e, 'a', 'one');
