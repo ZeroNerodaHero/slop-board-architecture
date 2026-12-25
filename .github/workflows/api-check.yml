@@ -5,12 +5,34 @@ on:
     paths: &paths
       - 'api/**'
       - 'admin/api/**'
+      - 'blog/api/src/main.rs'
+      - 'voice/src/voice.rs'
+      - 'voice/Cargo.toml'
       - 'frontend/tests/video-link-cases.json'
+      - 'frontend/tests/about-md-cases.json'
+      - 'frontend/tests/shield-vectors.json'
+      - 'frontend/src/infra/about-blocks.ts'
+      - 'frontend/src/shared-components/reaction-list.ts'
+      - 'frontend/Caddyfile'
+      - 'docker-compose.yml'
+      - 'fleet/edge.yml'
+      - 'fleet/hub.yml'
+      - 'fleet/node.yml'
+      - 'fleet/node-core.yml'
+      - 'fleet/slots.yml'
+      - 'docs/slots.md'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'scripts/admin.sh'
+      - 'scripts/kept-images.sh'
+      - 'admin/docker-compose.yml'
+      - 'scripts/seed-boards.sql'
+      - 'scripts/slot-apply.sh'
+      - 'scripts/slot-up.sh'
+      - 'scripts/stats-follow.sh'
       - 'test/ci/api-tests.sh'
       - 'test/ci/api-skip.txt'
+      - 'test/ci/check-paths.test.mjs'
       - '.github/workflows/api-check.yml'
   push:
     branches: [main]
@@ -112,3 +134,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: test/ci/api-tests.sh admin
+
+      - name: every file the tests read starts this check
+        if: success() || failure()
+        run: node --test test/ci/check-paths.test.mjs

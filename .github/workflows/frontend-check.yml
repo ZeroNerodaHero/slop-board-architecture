@@ -2,14 +2,22 @@ name: frontend-check
 
 on:
   pull_request:
-    paths:
+    paths: &paths
       - 'frontend/**'
+      - 'api/src/about_blocks.rs'
+      - 'api/src/boards.rs'
+      - 'api/src/voice.rs'
+      - 'admin/web/src/site/**'
+      - 'admin/web/src/BoardForms.tsx'
+      - 'admin/web/Caddyfile'
+      - 'monitor/Caddyfile'
+      - 'desktop/src-tauri/tauri.conf.json'
+      - 'scripts/word-guard.mjs'
+      - 'test/ci/check-paths.test.mjs'
       - '.github/workflows/frontend-check.yml'
   push:
     branches: [main]
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/frontend-check.yml'
+    paths: *paths
 
 concurrency:
   group: frontend-check-${{ github.ref }}
@@ -44,3 +52,7 @@ jobs:
       - run: node --test --experimental-strip-types tests/shield-vectors.test.ts tests/shield-envelope.test.ts
 
       - run: npm test
+
+      - name: every file the tests read starts this check
+        if: success() || failure()
+        run: node --test ../test/ci/check-paths.test.mjs

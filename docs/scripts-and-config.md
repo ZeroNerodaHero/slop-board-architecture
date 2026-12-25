@@ -356,12 +356,15 @@ the node manager (docs/fleet.md, node manager). what replicas and rolls added:
 
 ## `.github/workflows/api-check.yml`
 
-- runs the api and admin api tests on pull requests and pushes to main that touch `api/`, `admin/api/`, the cargo files, `scripts/admin.sh` or the check itself. a newer push to a pull request cancels its older run. read only, no secrets: every password in it belongs to a database that is gone when the job ends
+- runs the api and admin api tests on pull requests and pushes to main that touch `api/`, `admin/api/`, the cargo files, `scripts/admin.sh`, a file elsewhere that these tests read, or the check itself. a newer push to a pull request cancels its older run. read only, no secrets: every password in it belongs to a database that is gone when the job ends
 - `api`: in the image the api is built in (`rust:1-bookworm`), with the ffmpeg and poppler of the same debian as the live image, and `postgres:17-alpine` and `redis:7-alpine` as in `docker-compose.yml`. first the tests that need nothing, then the `#[ignore]` ones, which need postgres and redis
 - `admin`: makes the tables from `api/migrations` and the roles with `scripts/admin.sh role`, so the grants are the real ones, then runs every test
 - `test/ci/api-tests.sh api plain`, `api services` and `admin` run the same parts by hand; it names the variables it misses
 - `test/ci/api-skip.txt`: the tests that do not run there, one per line: crate, full test name, reason. a name that no longer exists fails the check, and the run's summary on github lists what was skipped
 - no `cargo fmt` (`docs/rolling-deploys.md`) and no clippy, which has old warnings in both crates
+- `test/ci/check-paths.test.mjs`, the last step here and in `frontend-check.yml`: collects the files the tests of `api/`, `admin/api/` and `frontend/` read outside their own folder and fails when one is missing from the `paths` of its check, with the path to add and where. by hand: `node --test test/ci/check-paths.test.mjs`, under a second, no install. it reads the test text, so a test writes the whole path from the top of the repo (`read("fleet/hub.yml")`); a test that leaves its folder without naming any file fails too
+- `scripts/kept-images.sh`, `admin/docker-compose.yml` (both used by `scripts/admin.sh role`) and `voice/Cargo.toml` (in the same cargo workspace) are on the list by hand: the jobs need them, no test names them
+- what it does not cover: a folder a test walks beside files it names, and what a workflow step or `npm run lint` reads by itself. so `frontend/tests/word-guard.test.ts` reads every file in the repo and the lint step `no-box-shadow.sh` reads all of `api/src`, but `frontend-check` starts only for the files on its list
 
 ## shell comments inside YAML
 
