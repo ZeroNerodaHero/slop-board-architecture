@@ -984,25 +984,6 @@ export function ServerPage({ server }: { server: string }) {
         </p>
       )}
       <TextNotice id="group-action-error" text={actionError} onClose={() => setActionError('')} />
-      {mine && leaving && (
-        <ConfirmDialog
-          id="room-leave-confirm"
-          title={`leave ${words.title}?`}
-          heroIcon={RiLogoutBoxRLine}
-          heroDanger={lastMember}
-          message={lastMember ? "you're the last one, so it's deleted." : room.public === false ? "it's private. rejoining needs its link." : 'you can rejoin later.'}
-          no="keep"
-          yes={lastMember ? 'leave and delete' : 'leave'}
-          stayOpen
-          busy={busy}
-          error={leaveError}
-          onYes={() => void leave()}
-          onNo={() => {
-            setLeaving(false);
-            setLeaveError('');
-          }}
-        />
-      )}
     </>
   );
   const channelList = (
@@ -1163,16 +1144,39 @@ export function ServerPage({ server }: { server: string }) {
               )}
             </SwipeDrawer>
           )}
-          <GroupModHost server={server} />
         </>
       )}
+    </PageFrame>
+  );
+  return (
+    <>
+      {mobile ? <div className={PHONE_SHELL}>{page}</div> : page}
+      {!noChannel && mine && leaving && (
+        <ConfirmDialog
+          id="room-leave-confirm"
+          title={`leave ${words.title}?`}
+          heroIcon={RiLogoutBoxRLine}
+          heroDanger={lastMember}
+          message={lastMember ? "you're the last one, so it's deleted." : room.public === false ? "it's private. rejoining needs its link." : 'you can rejoin later.'}
+          no="keep"
+          yes={lastMember ? 'leave and delete' : 'leave'}
+          stayOpen
+          busy={busy}
+          error={leaveError}
+          onYes={() => void leave()}
+          onNo={() => {
+            setLeaving(false);
+            setLeaveError('');
+          }}
+        />
+      )}
+      {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
       {adding && <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} place={channelPlace} onClose={() => setAdding(null)} />}
       {editing && <ChannelDialog server={server} channels={room.channels ?? []} editing={editing} place={channelPlace} onClose={() => setEditing(null)} />}
       {manageStays && <ManageDialog server={server} channel={channel} room={room} me={me ?? null} onClose={() => setManaging(false)} onDeleted={() => here.current && navigate('/groups')} />}
-    </PageFrame>
+    </>
   );
-  return mobile ? <div className={PHONE_SHELL}>{page}</div> : page;
 }
 
 function ChannelList({

@@ -142,6 +142,11 @@ events socket keeps it: every change arrives as a `group` frame and lands in pla
 (room-atoms). The chat is one socket for the whole server; the channel list swaps what the
 panel shows. The banner and the picture sit over the channel list and the chat.
 
+A phone and a desktop draw the room as two different trees, so crossing 768 px (a turned phone, a computer window
+made narrow) builds it again. The windows the page opens (manage, share, a channel's dialog, leave, and GroupModHost's
+ban, timeout and member info) are drawn beside that tree and not inside it, so they stay open with the words in them.
+The message box keeps its words, pictures and voice message in the chat's atoms. `test/room-turn.js` checks both.
+
 The page is two views, and snaps between them: the room, the height of the window under the
 title row (ROOM_HEIGHT), which is where the page lands when it opens, and the top, the banner,
 the picture, the name and the line about it, a scroll up away. The window is the
