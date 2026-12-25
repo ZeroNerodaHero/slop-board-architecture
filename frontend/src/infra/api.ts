@@ -979,10 +979,10 @@ export const api = {
   addSiteJanny: (who: string) => request<null>('POST', '/api/jannies', { name: who }),
   removeSiteJanny: (who: string) => request<null>('DELETE', `/api/jannies/${encodeURIComponent(who)}`),
   user: (name: string, options?: RequestOptions) => request<UserCard>('GET', `/api/users/${name}`, undefined, options),
-  following: (again = false, timeoutMs?: number) => request<Followed[]>('GET', '/api/following', undefined, { report: !again, timeoutMs }),
+  following: (options?: RequestOptions) => request<Followed[]>('GET', '/api/following', undefined, options),
   follow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/follow`),
   unfollow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/unfollow`),
-  search: (q: string, again = false, timeoutMs?: number) => request<SearchHit[]>('GET', `/api/search?q=${encodeURIComponent(q)}`, undefined, { report: !again, timeoutMs }),
+  search: (q: string, options?: RequestOptions) => request<SearchHit[]>('GET', `/api/search?q=${encodeURIComponent(q)}`, undefined, options),
   mentions: (ctx: string, q: string, limit: number, signal?: AbortSignal) =>
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
   uploadChatImage: (picture: Blob, kind: UploadKind, onProgress?: Progress) =>

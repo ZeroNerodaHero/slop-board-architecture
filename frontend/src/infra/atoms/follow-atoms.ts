@@ -1,8 +1,8 @@
 import { atom } from 'jotai';
 
-import { api, cleanSearch, type Followed, isMissingPage, messageOf, nameMatches, type RequestOptions, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
-import { askAgain } from '@/infra/ask-again';
-import { Stay } from '@/infra/ask-beside';
+import { api, cleanSearch, type Followed, isMissingPage, linesInTime, messageOf, nameMatches, quietly, type RequestOptions, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
+import { askAgain, SLOW_MS } from '@/infra/ask-again';
+import { NoAnswer, Stay } from '@/infra/ask-beside';
 import { loadMe, meAtom, onViewerChange, refusedForMs, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { PRESENCE_RANK } from '@/infra/atoms/presence-atoms';
 import { onEvents } from '@/infra/events';
@@ -36,13 +36,13 @@ export interface SearchAnswer {
 export const searchResultsAtom = atom<SearchAnswer>({ hits: [], settled: true });
 
 const TRIES = 5;
-const ANSWER_WAIT_MS = 10_000;
 const CATCH_UP_MS = 1_000;
 
 const SEARCH_WAIT_MS = 200;
 const SEARCH_FRESH_MS = 30_000;
 const answers = new Map<string, { hits: SearchHit[]; at: number }>();
 let searchTimer: number | undefined;
+let searchStay: Stay | null = null;
 
 export interface Peek {
   card: UserCard;
@@ -60,9 +60,12 @@ onViewerChange(() => {
   viewer += 1;
   catchingUp = false;
   peeking.clear();
+  dropFollowingAsk();
+  searchStay?.end();
 });
 
 let asking: Promise<void> | null = null;
+let followingStay: Stay | null = null;
 const followingAgain = askAgain(
   () => void askFollowing(),
   () => !!store.get(meAtom) && viewerSure(),
@@ -79,9 +82,17 @@ function askNow() {
   searchAgain.returned();
 }
 
+function dropFollowingAsk() {
+  asking = null;
+  followingStay?.end();
+  followingStay = null;
+}
+
 let linkWasOpen = false;
+let linksOpened = 0;
 onEvents((event) => {
   if (event.type !== 'link' || event.phase !== 'open') return;
+  linksOpened += 1;
   if (linkWasOpen && !followingAgain.missing() && (asking || store.get(loginFollowingAtom))) void catchUpFollowing();
   askNow();
   linkWasOpen = true;
@@ -103,10 +114,18 @@ export function loadFollowing(): Promise<void> {
 function askFollowing(): Promise<void> {
   const me = store.get(meAtom);
   const login = lastLogin();
+  const link = linksOpened;
   const again = followingAgain.missing();
+  const wanted = () => asking === promise;
+  const slow = setTimeout(() => {
+    if (wanted()) store.set(followingFailedAtom, true);
+  }, SLOW_MS);
+  const answered = () => clearTimeout(slow);
+  const stay = new Stay(wanted);
+  followingStay = stay;
   followingAgain.asking();
-  const promise: Promise<void> = api
-    .following(again, ANSWER_WAIT_MS)
+  const answer = again ? linesInTime((wait) => api.following({ ...wait, answered, report: false }), wanted) : api.following({ beside: stay, answered });
+  const promise: Promise<void> = answer
     .then((list) => {
       if (asking !== promise || store.get(meAtom) !== me) return;
       if (login !== lastLogin() || !viewerSure()) throw new Error('login changed');
@@ -118,8 +137,10 @@ function askFollowing(): Promise<void> {
       if (asking !== promise || store.get(meAtom) !== me) return;
       store.set(followingFailedAtom, true);
       if (!followingAgain.missed(err)) followingAgain.stop();
+      else if (link !== linksOpened) followingAgain.returned();
     })
     .finally(() => {
+      clearTimeout(slow);
       if (asking === promise) asking = null;
     });
   asking = promise;
@@ -127,7 +148,7 @@ function askFollowing(): Promise<void> {
 }
 
 export function forgetFollowing() {
-  asking = null;
+  dropFollowingAsk();
   followingAgain.stop();
   store.set(loginFollowingAtom, undefined);
   store.set(pressedAtom, []);
@@ -191,8 +212,8 @@ function markPeek(name: string, following: boolean) {
 }
 
 export function askAfterChange(): Promise<void> {
-  asking = null;
-  return loadFollowing();
+  dropFollowingAsk();
+  return Promise.race([loadFollowing(), new Promise<void>((done) => setTimeout(done, SLOW_MS))]);
 }
 
 export async function catchUpFollowing(): Promise<void> {
@@ -311,6 +332,8 @@ export function setSearchQuery(raw: string) {
   window.clearTimeout(searchTimer);
   searchTimer = undefined;
   searchAgain.stop();
+  searchStay?.leave();
+  searchStay = null;
   const q = cleanSearch(raw);
   if (recall(q)) return;
   searchTimer = window.setTimeout(() => void search(q), SEARCH_WAIT_MS);
@@ -318,10 +341,13 @@ export function setSearchQuery(raw: string) {
 
 async function search(q: string): Promise<void> {
   const from = viewer;
+  const link = linksOpened;
   const again = searchAgain.missing();
+  const stay = new Stay();
+  searchStay = stay;
   searchAgain.asking();
   try {
-    const hits = await api.search(q, again, ANSWER_WAIT_MS);
+    const hits = await api.search(q, again ? quietly(true) : { beside: stay });
     if (from !== viewer) return;
     const now = Date.now();
     for (const [letters, answer] of answers) {
@@ -334,9 +360,10 @@ async function search(q: string): Promise<void> {
     if (held === q || !shown.settled) recall(held, held !== q && shown.failed);
   } catch (err) {
     const shown = store.get(searchResultsAtom);
-    if (from !== viewer || shown.settled || cleanSearch(store.get(searchQueryAtom)) !== q) return;
+    if (from !== viewer || stay !== searchStay || shown.settled) return;
     if (!searchAgain.missed(err)) searchAgain.stop();
-    if (!searchAgain.waiting() || refusedForMs(err) > 0) store.set(searchResultsAtom, { ...shown, failed: true });
+    else if (link !== linksOpened) searchAgain.returned();
+    if (!searchAgain.waiting() || refusedForMs(err) > 0 || err instanceof NoAnswer) store.set(searchResultsAtom, { ...shown, failed: true });
   }
 }
 

@@ -507,7 +507,7 @@ for (const [what, start] of [
     await follow('eve')
     failure = null
     line = null
-    await pass(15_000)
+    await pass(21_000)
     assert.deepEqual(friends(), ['cat', 'eve'])
     assert.equal(pressed('eve'), true)
     assert.match(profile(), /friends ✓/)
@@ -585,26 +585,26 @@ test('an unfollow with no ask running makes none', async () => {
   assert.equal(asks.length, 1)
 })
 
-test('a list of friends that never answers counts as a miss and is asked for again', async () => {
+test('a list of friends that never answers is asked for again beside the first ask', async () => {
   hold()
   void loadFollowing()
   await pass(9_000)
   assert.equal(asks.length, 1)
   assert.equal(store.get(followingFailedAtom), false)
   line = null
-  await pass(5_000)
+  await pass(12_000)
   assert.equal(asks.length, 2)
   assert.deepEqual(friends(), ['cat'])
   assert.match(profile(), /friends ✓/)
 })
 
-test('a search that never answers counts as a miss and is asked for again', async () => {
+test('a search that never answers is asked again beside the first ask', async () => {
   hold()
   setSearchQuery('cat')
   await pass(9_000)
   assert.equal(asks.length, 1)
   line = null
-  await pass(5_000)
+  await pass(12_000)
   assert.equal(asks.length, 2)
   assert.match(results(), /id="result-cat"/)
 })
@@ -613,16 +613,16 @@ for (const [what, start] of [
   ['the list of friends', () => void loadFollowing()],
   ['a search', () => setSearchQuery('cat')]
 ] as const) {
-  test(`${what} on a dead connection is asked for five times, then left alone until it is back`, async () => {
+  test(`${what} on a dead connection gets five tries, the first one two asks, then is left alone until it is back`, async () => {
     hold()
     start()
-    await pass(120_000)
-    assert.equal(asks.length, 5)
+    await pass(300_000)
+    assert.equal(asks.length, 6)
     line = null
     link(false)
     link(true)
     await pass(100)
-    assert.equal(asks.length, 6)
+    assert.equal(asks.length, 7)
   })
 }
 
