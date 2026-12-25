@@ -708,6 +708,7 @@ test('a save that fails while a press waits for an upload shows retry as before'
   await press('about-done');
   assert.equal(at('about-done')!.textContent, 'publishing…');
   await until(() => desk.unsaved, 'the save failed');
+  await settle();
   assert.equal(at('about-retry-save')!.textContent, 'retry');
   desk.dropUploads();
   await settle();
