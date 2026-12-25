@@ -43,12 +43,14 @@ interface Fake {
   modal?: boolean
   holds?: unknown
   after?: boolean
+  rows?: ReturnType<typeof box>[]
 }
-const element = ({ at, z = 'auto', visibility = 'visible', modal = false, holds, after = true }: Fake) => ({
+const element = ({ at, z = 'auto', visibility = 'visible', modal = false, holds, after = true, rows = [] }: Fake) => ({
   parentElement: null,
   style: { zIndex: z, visibility },
   after,
   getBoundingClientRect: () => at,
+  querySelectorAll: () => rows.map((row) => ({ getBoundingClientRect: () => row })),
   contains: (other: unknown) => other === holds,
   closest: () => (modal ? {} : null),
   compareDocumentPosition: (other: { after: boolean }) => (other.after ? 4 : 2)
@@ -105,6 +107,35 @@ test('a strip of the lines past a window counts as covered only when the window 
 
 test('only the part of the lines inside the page counts', () => {
   assert.equal(covered(element({ at: box(0, 60, 390, 1200) }), [element({ at: ALL })]), true)
+})
+
+test('a cover that ends in the empty room under the last line covers the lines', () => {
+  const upTo = (bottom: number) => [element({ at: box(0, 0, 390, bottom) })]
+  const rows = [box(8, 600, 200, 640), box(8, 700, 200, 745)]
+  assert.equal(covered(element({ at: PHONE, rows }), upTo(746)), true)
+  assert.equal(covered(element({ at: PHONE, rows }), upTo(740)), false)
+  assert.equal(covered(element({ at: PHONE }), upTo(746)), false)
+  assert.equal(covered(element({ at: PHONE, rows }), [element({ at: box(0, 650, 390, 844) })]), false)
+})
+
+test('a last line scrolled out of its box changes nothing', () => {
+  const lines = (last: ReturnType<typeof box>) => element({ at: PHONE, rows: [last] })
+  assert.equal(covered(lines(box(8, 900, 200, 940)), [element({ at: box(0, 0, 390, 750) })]), false)
+  assert.equal(covered(lines(box(8, 900, 200, 940)), [element({ at: ALL })]), true)
+  assert.equal(covered(lines(box(8, 10, 200, 40)), [element({ at: box(0, 0, 390, 750) })]), false)
+})
+
+test('a newest line below the page is not on the screen, one that shows is', () => {
+  const lines = (top: number) => element({ at: box(0, 60, 390, 1200), rows: [box(8, 100, 200, 140), box(8, top, 200, top + 40)] })
+  assert.equal(covered(lines(844)), true)
+  assert.equal(covered(lines(820)), false)
+  assert.equal(covered(lines(1200)), false)
+})
+
+test('a newest line above the page changes nothing', () => {
+  const lines = element({ at: box(0, -500, 390, 300), rows: [box(8, -400, 200, -360)] })
+  assert.equal(covered(lines), false)
+  assert.equal(covered(lines, [element({ at: box(0, 0, 390, 100) })]), false)
 })
 
 test('a video on the full screen covers the lines unless they are in it', () => {

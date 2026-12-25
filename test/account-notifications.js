@@ -517,6 +517,11 @@ const COVERS = {
     uncover: async (page) => (await back(page), await wait(300), await back(page))
   },
   'search results on a computer': { size: DESK, cover: search, uncover: noHits },
+  'group manage, pressed where it is on a computer': {
+    size: [1280, 850],
+    cover: async (page) => (await page.locator('#group-manage-open').click(), page.locator('#group-manage').waitFor()),
+    uncover: gone('#group-manage')
+  },
   'a small window on a computer': { size: DESK, seen: true, cover: async (page) => (await page.locator('#room-leave').click(), page.locator('#room-leave-confirm').waitFor()), uncover: gone('#room-leave-confirm') }
 };
 const groupUnread = (page, name) => page.evaluate((id) => Number(document.querySelector(id).ariaLabel.match(/(\d+) unread/)?.[1] ?? 0), `#sidebar-group-${name}`);
@@ -1516,6 +1521,29 @@ const CASES = {
       }
     ])
   ),
+  'a group line below the screen of a computer stays unread until the page is scrolled to it': async (start) => {
+    const own = withGroups();
+    own['/api/groups/club/messages'].general = Array.from({ length: 40 }, (_, i) => word(NOW - (60 - i) * 60000, 'general', `words ${i} in club`));
+    const { page, net } = await start('/groups/club', [], undefined, false, own, { wide: true });
+    await page.getByText('words 39 in club').first().waitFor();
+    await wait(3500);
+    const reads = readsOf(page);
+    const newest = () => page.evaluate(() => [...document.querySelectorAll('#chat-lines [data-id]')].at(-1).getBoundingClientRect().top - innerHeight);
+    const scroll = async (far) => {
+      await page.mouse.move(640, 60);
+      await page.mouse.wheel(0, far);
+      await wait(700);
+    };
+    await scroll(-3000);
+    same((await newest()) >= 0, true, 'the newest line is below the screen');
+    await newLine(page, net);
+    await wait(700);
+    same(reads, [], 'the channels marked read while the line is below the screen');
+    await scroll(3000);
+    same((await newest()) < 0, true, 'the newest line is on the screen');
+    await wait(500);
+    same(reads, ['club/general'], 'the channels marked read once it is on the screen');
+  },
   'a message that comes while its chat is on its way counts under the bell': async (start) => {
     const { page, files, net, box } = await withUnread(start);
     const bell = () => page.evaluate(() => document.querySelector('#notifications-new span').textContent);

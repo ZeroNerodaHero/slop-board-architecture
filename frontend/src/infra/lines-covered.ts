@@ -14,10 +14,16 @@ export function hides(cover: Box, lines: Box, blocks = false): boolean {
   return beyond <= (blocks ? (lines.bottom - lines.top) * STRIP : 0) && beside <= (lines.right - lines.left) * STRIP + HAIR;
 }
 
-function onScreen(el: HTMLElement): Box | null {
+function onScreen(el: HTMLElement): { -readonly [side in keyof Box]: number } | null {
   const { left, top, right, bottom } = el.getBoundingClientRect();
   const seen = { left: Math.max(0, left), top: Math.max(0, top), right: Math.min(window.innerWidth, right), bottom: Math.min(window.innerHeight, bottom) };
   return seen.right > seen.left && seen.bottom > seen.top ? seen : null;
+}
+
+function newestRow(lines: HTMLElement): Box | null {
+  const row = [...lines.querySelectorAll('[data-id]')].at(-1)?.getBoundingClientRect();
+  const { top, bottom } = lines.getBoundingClientRect();
+  return row && row.bottom > top && row.top < bottom ? row : null;
 }
 
 const hidden = (el: Element) => getComputedStyle(el).visibility !== 'visible';
@@ -43,6 +49,9 @@ export function linesCovered(lines: Lines): boolean {
   if (!box) return false;
   const full = document.fullscreenElement;
   if (hidden(el) || (full && !full.contains(el))) return true;
+  const newest = newestRow(el);
+  if (newest && newest.top >= window.innerHeight - HAIR) return true;
+  if (newest && newest.bottom > box.top) box.bottom = Math.min(box.bottom, newest.bottom);
   return [...document.querySelectorAll(COVERS)].some((cover) => hides(cover.getBoundingClientRect(), box, blocksPage(cover)) && !hidden(cover) && above(cover, el));
 }
 
