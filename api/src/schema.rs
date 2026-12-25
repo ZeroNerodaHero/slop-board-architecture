@@ -18,6 +18,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0014-chat-lines-speaker-index", include_str!("../migrations/0014-chat-lines-speaker-index.sql")),
     ("0015-notification-line", include_str!("../migrations/0015-notification-line.sql")),
     ("0016-deleted-channels", include_str!("../migrations/0016-deleted-channels.sql")),
+    ("0017-hidden-channels", include_str!("../migrations/0017-hidden-channels.sql")),
 ];
 
 const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
@@ -28,6 +29,7 @@ const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
     "0013-channel-lines-key",
     "0014-chat-lines-speaker-index",
     "0015-notification-line",
+    "0017-hidden-channels",
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
@@ -338,6 +340,8 @@ mod tests {
         assert_eq!(refused(&[*ask_posts]), None);
         let deleted = MIGRATIONS.iter().find(|(n, _)| *n == "0016-deleted-channels").unwrap();
         assert_eq!(refused(&[*deleted]), None);
+        let hidden = MIGRATIONS.iter().find(|(n, _)| *n == "0017-hidden-channels").unwrap();
+        assert_eq!(refused(&[*hidden]), None);
     }
 
     #[test]

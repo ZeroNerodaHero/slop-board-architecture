@@ -1349,6 +1349,7 @@ interface ChannelDraft {
   from: string;
   name: string;
   roles: string[];
+  opened?: boolean;
   cooldown: number;
   was?: { roles: string[]; cooldown: number };
 }
@@ -1377,6 +1378,11 @@ function freshChannelName(channels: Channel[], kind: ChannelKind = 'text'): stri
   return `${word}-${n}`;
 }
 
+function seersChanged(draft: ChannelDraft, was: string[], item: Channel): boolean {
+  if ([...draft.roles].sort().join(' ') !== [...was].sort().join(' ')) return true;
+  return draft.roles.length === 0 && draft.opened === true && item.hidden === true;
+}
+
 function withinKind(channels: Channel[], voice: boolean, kindOrder: string[]): string[] {
   let i = 0;
   return channels.map((item) => (isVoice(item) === voice ? (kindOrder[i++] ?? item.name) : item.name));
@@ -1393,14 +1399,16 @@ function ChannelWord({ item, name }: { item: Channel; name: string }) {
   );
 }
 
-function SeersMark({ roles }: { roles: GroupRole[] }) {
-  if (roles.length === 0)
+function SeersMark({ roles, hidden }: { roles: GroupRole[]; hidden?: boolean }) {
+  if (roles.length === 0) {
+    const Mark = hidden ? RiLockLine : RiGlobalLine;
     return (
       <span className="flex shrink-0 items-center gap-1 text-xs text-textTertiary">
-        <RiGlobalLine aria-hidden size={14} />
-        everyone
+        <Mark aria-hidden size={14} />
+        {hidden ? 'hidden' : 'everyone'}
       </span>
     );
+  }
   const words = `only ${roles.map((role) => role.name).join(', ')}`;
   return (
     <Tooltip content={words}>
@@ -1468,8 +1476,9 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const openWas = open && openItem ? baseOf(open, openItem) : null;
   const channelDirty =
     !!open &&
+    !!openItem &&
     !!openWas &&
-    (cleanName(open.name) !== open.from || open.cooldown !== openWas.cooldown || [...open.roles].sort().join(' ') !== [...openWas.roles].sort().join(' '));
+    (cleanName(open.name) !== open.from || open.cooldown !== openWas.cooldown || seersChanged(open, openWas.roles, openItem));
   const channelSaveRef = useSaveShortcut({ dirty: channelDirty, busy: saving, enabled: !!open, press: false, save: () => persist(true) });
 
   async function add(kind: ChannelKind) {
@@ -1494,16 +1503,20 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     setSaving(true);
     try {
       await run(async () => {
-        if (orders && [...open.roles].sort().join(' ') !== [...was.roles].sort().join(' ')) {
+        if (orders && seersChanged(open, was.roles, item)) {
           const done = await api.setChannelRoles(server, open.from, open.roles);
-          patchRoom(server, (now) => ({ ...now, roles: keptBy(now.roles, open.from, done.roles) }));
+          patchRoom(server, (now) => ({
+            ...now,
+            channels: now.channels?.map((c) => (c.name === open.from ? { ...c, hidden: false } : c)),
+            roles: keptBy(now.roles, open.from, done.roles)
+          }));
         }
         if (orders && !isVoice(item) && open.cooldown !== was.cooldown) await api.setChannelCooldown(server, open.from, open.cooldown);
         if (clean !== open.from) await editChannel(server, open.from, { name: clean });
         if (openNow.current?.from !== open.from) return;
         if (stay && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
         setDraft((now) =>
-          stay && now ? { ...now, from: clean, name: now.name === open.name ? clean : now.name, was: { roles: open.roles, cooldown: open.cooldown } } : null
+          stay && now ? { ...now, opened: false, from: clean, name: now.name === open.name ? clean : now.name, was: { roles: open.roles, cooldown: open.cooldown } } : null
         );
       });
     } finally {
@@ -1538,7 +1551,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
       const ok = isValidName(clean) && fault === '';
       const cooldowns = COOLDOWNS.includes(open.cooldown) ? COOLDOWNS : [...COOLDOWNS, open.cooldown].sort((a, b) => a - b);
       const shown = room.roles.filter((role) => open.roles.includes(role.id));
-      const everyone = open.roles.length === 0;
+      const everyone = open.roles.length === 0 && (open.opened === true || !item.hidden);
       const canDelete = item.can_delete && !isHome && !(isVoice(item) && voiceCount === 1);
       return (
         <li key={name} data-channel={name} data-open {...reorder.item(name)} className="rounded-card border border-primaryBlue bg-background">
@@ -1548,7 +1561,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
               <span className="flex min-w-0 flex-1 text-[15px] font-semibold slim:basis-auto slim:text-[0.9375rem]">
                 <ChannelWord item={item} name={clean || name} />
               </span>
-              <SeersMark roles={shown} />
+              <SeersMark roles={shown} hidden={!everyone} />
               {canDelete && (
                 <Button id="channel-delete" size="sm" variant="outline-danger" className="gap-1 border-decrease/40 px-2 py-1 text-xs slim:ml-auto slim:px-3 slim:text-sm" onClick={() => setSure(name)}>
                   <RiDeleteBinLine aria-hidden size={14} />
@@ -1619,7 +1632,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
                         aria-disabled={isHome || undefined}
                         className={cn('gap-1.5 font-semibold', everyone ? 'border-primaryBlue text-primaryBlue hover:border-primaryBlue' : 'text-textTertiary')}
                         onClick={() => {
-                          if (!isHome) setDraft({ ...open, roles: [] });
+                          if (!isHome) setDraft({ ...open, roles: [], opened: true });
                         }}
                       >
                         <RiGlobalLine aria-hidden size={14} />
@@ -1639,7 +1652,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
                             aria-disabled={why !== null || undefined}
                             className={cn('gap-1.5 font-semibold', !on && 'text-textTertiary', why !== null && 'cursor-not-allowed opacity-50')}
                             style={on ? { color: roleInk(role.color), borderColor: role.color } : undefined}
-                            onClick={() => why === null && setDraft({ ...open, roles: on ? open.roles.filter((id) => id !== role.id) : [...open.roles, role.id] })}
+                            onClick={() => why === null && setDraft({ ...open, opened: false, roles: on ? open.roles.filter((id) => id !== role.id) : [...open.roles, role.id] })}
                           >
                             <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
                             {role.name}
@@ -1699,7 +1712,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         <span className="flex min-w-0 flex-1 font-semibold slim:basis-auto slim:text-[0.9375rem]">
           <ChannelWord item={item} name={name} />
         </span>
-        <SeersMark roles={keptTo(room, name)} />
+        <SeersMark roles={keptTo(room, name)} hidden={item.hidden} />
         {!isVoice(item) && (
           <span data-cooldown={seconds} className="flex shrink-0 items-center gap-1 text-xs text-textTertiary">
             <RiTimeLine aria-hidden size={14} />

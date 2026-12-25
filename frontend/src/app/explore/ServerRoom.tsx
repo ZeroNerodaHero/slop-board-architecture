@@ -224,9 +224,9 @@ function CooldownMark({ item }: { item: Channel }) {
   );
 }
 
-function KeptMark({ roles }: { roles: GroupRole[] }) {
-  if (roles.length === 0) return null;
-  const words = `only ${roles.map((role) => role.name).join(', ')}`;
+function KeptMark({ roles, hidden }: { roles: GroupRole[]; hidden?: boolean }) {
+  if (roles.length === 0 && !hidden) return null;
+  const words = roles.length === 0 ? 'hidden' : `only ${roles.map((role) => role.name).join(', ')}`;
   return (
     <Tooltip content={words}>
       <span role="img" aria-label={words} className="flex shrink-0 text-textTertiary">
@@ -1284,7 +1284,7 @@ function ChannelList({
                   #{item.name}
                 </Link>
               )}
-              <KeptMark roles={keptTo(room, item.name)} />
+              <KeptMark roles={keptTo(room, item.name)} hidden={item.hidden} />
               <CooldownMark item={item} />
               {canEditChannel(item) && (
                 <Tooltip content="edit">

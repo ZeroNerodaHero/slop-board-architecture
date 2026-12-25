@@ -321,7 +321,7 @@ the ones of `channels_lines_key_idx`.
 
 `async fn key_of`: The key of a room by its name now, None when there is no such channel.
 
-`async fn channel_deleted`: Keeps a deleted channel's key and whether it was kept to roles, for its media (media.rs `access`). In the
+`async fn channel_deleted`: Keeps a deleted channel's key and whether it was kept to roles or hidden, for its media (media.rs `access`). In the
 transaction that deletes the channel. A key deleted twice stays kept to roles when it was once.
 
 `async fn group_deleted`: Those rows of a deleted group go with it.
@@ -930,18 +930,21 @@ to the role stay as they are: `channels` in the body is accepted and not read
 (`kept_and_seen`), and the `role` fact says `channels_changed` false.
 
 `async fn delete_role`: `DELETE /api/groups/:group/roles/:id`: the same reach as making it. 403 and nothing
-changed when the role alone keeps a channel the asker does not see (`alone_keeps_unseen`). The
-check and the delete are one transaction under `hold_keeps`. An `unrole` fact. 204.
+changed when the role alone keeps a channel the asker does not see (`alone_keeps_unseen`). A channel
+no other role keeps is hidden first (`hide_what_it_alone_keeps`: `channels.hidden`), so it does not
+open. The channels are locked by uid before that, as a rename locks them, and the names are read
+after, so one renamed at that moment is hidden too. The checks, the hiding and the delete are one
+transaction under `hold_keeps`. An `unrole` fact. 204.
 
 `fn changed_roles`: The roles in one list and not the other: the ones a channel's save keeps it to, or lets go.
 
 `async fn set_channel_roles`: `PUT /api/groups/:group/channels/:channel/roles` `{ roles: [id, …] }`: who sees the channel
 (docs/groups.md), from the channel's side. The channel is kept to exactly these roles, in
-one transaction under `hold_keeps`; an empty list is everyone's (no `channel_roles` rows). The channels power,
+one transaction under `hold_keeps`; an empty list is everyone's (no `channel_roles` rows). A hidden channel is hidden no more, whatever the list. The channels power,
 and a member. Each role kept or let go must be within the caller's reach, as with a role's
 own save: nobody hands a channel to, or takes one from, a role carrying a power they do not
 hold. → `{ channel, roles }`, and a `role` fact for each role whose channels changed, so an
-open room asks again who sees what. 400 for the home channel (everyone's), 404 for no such channel
+open room asks again who sees what; a `seers` fact when no role's did and the channel was hidden. 400 for the home channel (everyone's), 404 for no such channel
 or a role not of this group, 403 without the power or out of reach. Whether it is the home channel and its
 uid are read from one row, and the uid is checked again under the lock, so a channel that takes the name in
 between is left alone.
@@ -1237,10 +1240,13 @@ or `/chat/vip/by/alice` would be a room and a search at once.
 `pub`: Whether this account is in the group. Speaking in a channel asks; reading does not.
 
 `pub`: The sql for "this viewer sees channel `c`" (docs/groups.md): a channel kept to no role is
-everyone's; one kept to roles (`channel_roles`) is seen by whoever holds one of them; an
-owner, the channels power and a site admin see every channel. A role counts only while its holder is in the group. `c` is the `channels` row in
+everyone's; one kept to roles (`channel_roles`) is seen by whoever holds one of them, and a hidden one
+(`channels.hidden`, its last role deleted) by no role; an owner, the channels power and a site admin see every channel. A role counts only while its holder is in the group. `c` is the `channels` row in
 the query this goes into, `user` the placeholder of the viewer's id (null for nobody) and
 `admin` the placeholder of whether they are a site admin.
+
+`pub`: `KEPT`: the sql for "channel `c` is not everyone's": it is hidden, or a role keeps it. Every
+query that asks this uses it.
 
 `pub`: `member_sees_sql`: the same as `sees_sql`, for a query whose `user` is already a row of the
 group's `memberships`, so it is not asked again.

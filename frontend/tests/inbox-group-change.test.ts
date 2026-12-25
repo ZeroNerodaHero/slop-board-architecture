@@ -110,6 +110,7 @@ for (const [what, more] of [
   ['banned', { who: 'ann' }],
   ['unheld', { who: 'ann' }],
   ['unrole', { id: 'r', channels_changed: false }],
+  ['seers', {}],
   ['role', { role: { id: 'r' }, channels_changed: true }],
   ['access', { public: false }]
 ] as [string, Frame][]) {

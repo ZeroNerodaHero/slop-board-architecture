@@ -358,10 +358,7 @@ pub(crate) fn kept_fact(server: &str, what: &str, data: &Value, only: &[Uuid]) -
 }
 
 async fn kept_to(db: &sqlx::PgPool, server: &str, channel: &str) -> Result<(Option<bool>, Vec<Uuid>), sqlx::Error> {
-    let kept: Option<bool> = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM channel_roles cr WHERE cr.server = c.server AND cr.channel = c.name)
-         FROM channels c WHERE c.server = $1 AND c.name = $2",
-    )
+    let kept: Option<bool> = sqlx::query_scalar(&format!("SELECT {} FROM channels c WHERE c.server = $1 AND c.name = $2", crate::groups::KEPT))
     .bind(server)
     .bind(channel)
     .fetch_optional(db)
@@ -1627,6 +1624,13 @@ mod tests {
         assert_eq!((kept, seers), (Some(true), want), "never the plain member, never someone outside");
         assert_eq!(kept_to(&pool, &group, "lounge").await.unwrap(), (Some(false), vec![]), "an open channel names nobody");
         assert_eq!(kept_to(&pool, &group, "gone").await.unwrap(), (None, vec![]), "a channel that is gone");
+        sqlx::query("UPDATE channels SET hidden = true WHERE server = $1 AND name = 'staff'").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM roles WHERE id = $1").bind(inner).execute(&pool).await.unwrap();
+        let (kept, mut seers) = kept_to(&pool, &group, "staff").await.unwrap();
+        seers.sort();
+        let mut want = vec![owner, shaper];
+        want.sort();
+        assert_eq!((kept, seers), (Some(true), want), "hidden, its last role gone");
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind([holder, plain, owner, shaper, outside]).execute(&pool).await.unwrap();

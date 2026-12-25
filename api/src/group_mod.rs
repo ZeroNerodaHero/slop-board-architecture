@@ -861,7 +861,7 @@ async fn kept_channels<'e>(
 async fn hold_channels(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str, channels: &[(String, uuid::Uuid)]) -> Result<(), ApiError> {
     let uids: Vec<uuid::Uuid> = channels.iter().map(|(_, uid)| *uid).collect();
     let held: Vec<(String, uuid::Uuid)> =
-        sqlx::query_as("SELECT name, uid FROM channels WHERE server = $1 AND uid = ANY($2) ORDER BY uid FOR KEY SHARE").bind(group).bind(&uids).fetch_all(&mut **tx).await?;
+        sqlx::query_as("SELECT name, uid FROM channels WHERE server = $1 AND uid = ANY($2) ORDER BY uid FOR NO KEY UPDATE").bind(group).bind(&uids).fetch_all(&mut **tx).await?;
     match channels.iter().find(|channel| !held.contains(channel)) {
         Some((name, _)) => Err(ApiError::new(StatusCode::NOT_FOUND, format!("no such channel: {name}"))),
         None => Ok(()),
@@ -875,6 +875,27 @@ async fn keep_channels(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &s
         .bind(id)
         .execute(&mut **tx)
         .await?;
+    sqlx::query("UPDATE channels SET hidden = false WHERE server = $1 AND name = ANY($2) AND hidden").bind(group).bind(channels).execute(&mut **tx).await?;
+    Ok(())
+}
+
+async fn hide_what_it_alone_keeps(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: uuid::Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT 1 FROM channels WHERE uid = ANY(ARRAY(
+             SELECT c.uid FROM channel_roles kept JOIN channels c ON c.server = kept.server AND c.name = kept.channel WHERE kept.role_id = $1
+         )) ORDER BY uid FOR NO KEY UPDATE",
+    )
+    .bind(id)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE channels c SET hidden = true FROM channel_roles kept
+         WHERE kept.role_id = $1 AND kept.server = c.server AND kept.channel = c.name AND NOT c.home AND NOT c.hidden
+           AND NOT EXISTS (SELECT 1 FROM channel_roles other WHERE other.server = c.server AND other.channel = c.name AND other.role_id <> $1)",
+    )
+    .bind(id)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -1071,6 +1092,7 @@ async fn delete_role(State(s): State<AppState>, Path((group, id)): Path<(String,
     if alone_keeps_unseen(&mut tx, id, who.id, me.admin).await? {
         return Err(keeps_what_you_miss());
     }
+    hide_what_it_alone_keeps(&mut tx, id).await?;
     let done: Option<bool> = sqlx::query_scalar("DELETE FROM roles WHERE id = $1 AND group_name = $2 RETURNING EXISTS (SELECT 1 FROM channel_roles cr WHERE cr.role_id = roles.id)")
         .bind(id)
         .bind(&group)
@@ -1129,15 +1151,13 @@ async fn set_channel_roles(
     let mut tx = s.db.begin().await?;
     hold_keeps(&mut tx, &group).await?;
     let me = channel_keeper(&mut tx, &s, who.id, &group).await?;
-    let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE uid = $1 AND server = $2 AND name = $3 FOR KEY SHARE")
+    let there: Option<bool> = sqlx::query_scalar("SELECT hidden FROM channels WHERE uid = $1 AND server = $2 AND name = $3 FOR NO KEY UPDATE")
         .bind(uid)
         .bind(&group)
         .bind(&channel)
         .fetch_optional(&mut *tx)
         .await?;
-    if there.is_none() {
-        return Err(no_such_channel());
-    }
+    let was_hidden = there.ok_or_else(no_such_channel)?;
     let known: Vec<(uuid::Uuid, i32)> = sqlx::query_as("SELECT id, perms FROM roles WHERE group_name = $1 AND id = ANY($2)")
         .bind(&group)
         .bind(&roles)
@@ -1165,6 +1185,9 @@ async fn set_channel_roles(
         .bind(&roles)
         .execute(&mut *tx)
         .await?;
+    if was_hidden {
+        sqlx::query("UPDATE channels SET hidden = false WHERE uid = $1").bind(uid).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
     log::info!("{}: #{channel} in {group} is kept to {} role(s)", who.name, roles.len());
     crate::voice::drop_unseeing(&s, &group, Some(&channel)).await;
@@ -1179,6 +1202,8 @@ async fn set_channel_roles(
         for (id, name, color, perms, cooldown) in roles {
             groups::tell(&s, &group, "role", role_fact(id, &name, &color, perms, cooldown, true)).await;
         }
+    } else if was_hidden {
+        groups::tell(&s, &group, "seers", json!({})).await;
     }
     Ok(Json(json!({ "channel": channel, "roles": roles })))
 }
@@ -4017,6 +4042,186 @@ mod tests {
 
         k.done().await;
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    const SEES_ALL: [&str; 3] = ["owner", "keeper", "admin"];
+
+    impl Keeps {
+        async fn opened(&self, who: &str, picture: uuid::Uuid) -> Vec<(&'static str, bool)> {
+            let get = |url: String| {
+                let cookie = self.people.iter().find(|p| p.0 == who).map(|p| format!("login={}", p.2)).unwrap_or_default();
+                async move {
+                    let res = reqwest::Client::new().get(url).header("cookie", cookie).send().await.unwrap();
+                    (res.status(), res.json::<Value>().await.unwrap_or_default())
+                }
+            };
+            let site = self.base.replace(&format!("/groups/{}", self.group), "");
+            let named = |channels: &Value| channels.as_array().into_iter().flatten().any(|c| c["name"] == "staff");
+            let (_, room) = get(self.base.clone()).await;
+            let (_, all) = get(format!("{site}/explore")).await;
+            let listing = ["yours", "discover"].iter().flat_map(|part| all[part].as_array().into_iter().flatten()).find(|g| g["name"] == json!(self.group)).cloned().unwrap_or_default();
+            let (_, inbox) = get(format!("{site}/notifications")).await;
+            let (lines, _) = get(format!("{}/messages?channel=staff", self.base)).await;
+            let (_, every) = get(format!("{}/messages", self.base)).await;
+            let (pins, _) = get(format!("{}/channels/staff/pins", self.base)).await;
+            let (voice, _) = self.send("POST", who, "/voice/den/join", json!({})).await;
+            let id = self.people.iter().find(|p| p.0 == who).map(|p| p.1);
+            let picture = crate::media::access(&self.db, crate::media::Kind::Image, picture, id, who == "admin").await.unwrap().unwrap();
+            vec![
+                ("the list", named(&room["channels"])),
+                ("the explorer", named(&listing["channels"])),
+                ("the lines", lines == StatusCode::OK),
+                ("every channel's lines", every.get("staff").is_some()),
+                ("the pins", pins == StatusCode::OK),
+                ("voice", !matches!(voice, StatusCode::NOT_FOUND | StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED)),
+                ("a picture", picture == crate::media::Access::Private),
+                ("the inbox", inbox["items"].as_array().into_iter().flatten().any(|n| n["channel"] == json!(format!("{}/staff", self.group)))),
+            ]
+        }
+
+        async fn seen_by(&self, when: &str, public: bool, picture: uuid::Uuid, extra: Option<&[&str]>) -> Vec<String> {
+            let mut wrong = Vec::new();
+            for who in ["owner", "holder", "helper", "shaper", "keeper", "member", "admin", "stranger", "nobody"] {
+                let sees = SEES_ALL.contains(&who) || extra.is_none_or(|extra| extra.contains(&who));
+                let inside = !matches!(who, "admin" | "stranger" | "nobody");
+                for (what, open) in self.opened(who, picture).await {
+                    let want = sees
+                        && match what {
+                            "the list" => true,
+                            "the explorer" | "a picture" => public || inside,
+                            "voice" => inside,
+                            "the inbox" => who != "nobody" && (public || inside || who == "admin"),
+                            _ => public || inside || who == "admin",
+                        };
+                    if open != want {
+                        wrong.push(format!("{when}, public {public}: {what} is open to {who}: {open}"));
+                    }
+                }
+            }
+            wrong
+        }
+
+        async fn hidden(&self) -> Vec<String> {
+            sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 AND hidden ORDER BY name").bind(&self.group).fetch_all(&self.db).await.unwrap()
+        }
+
+        async fn told_since(&self, since: &str) -> Vec<(String, Option<Vec<uuid::Uuid>>)> {
+            let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut self.redis.clone(), crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+            after
+                .ids
+                .iter()
+                .filter(|e| e.get::<String>("name").as_deref() == Some(self.group.as_str()))
+                .map(|e| (e.get::<String>("what").unwrap(), e.get::<String>("only").map(|ids| serde_json::from_str(&ids).unwrap())))
+                .collect()
+        }
+    }
+
+    async fn a_channel_loses_its_last_role(public: bool) {
+        let mut k = keeps(if public { "rlo" } else { "rlp" }).await;
+        let id = |k: &Keeps, who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let (owner, staff, helpers) = (id(&k, "owner"), k.roles["staff"], k.roles["helpers"]);
+        sqlx::query("UPDATE groups SET public = $2 WHERE name = $1").bind(&k.group).bind(public).execute(&k.db).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, kind) VALUES ($1, 'den', 'voice')").bind(&k.group).execute(&k.db).await.unwrap();
+        sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'den', $2)").bind(&k.group).bind(staff).execute(&k.db).await.unwrap();
+        let picture: uuid::Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, created_by) VALUES (gen_random_uuid(), 'image/webp', $1) RETURNING id").bind(owner).fetch_one(&k.db).await.unwrap();
+        let room = format!("{}/staff", k.group);
+        crate::media::mark_posted(&k.db, crate::media::Kind::Image, &[&picture.to_string()], &crate::media::Place::group(&room, &k.group)).await.unwrap();
+        for (_, user, _) in &k.people {
+            sqlx::query("INSERT INTO notifications (user_id, kind, actor_id, text, channel) VALUES ($1, 'mention', $2, 'psst', $3)").bind(user).bind(owner).bind(&room).execute(&k.db).await.unwrap();
+        }
+        let mut wrong = k.seen_by("kept to a role", public, picture, Some(&["holder"])).await;
+        let marks = |room: &Value| room["channels"].as_array().unwrap().iter().filter(|c| c["hidden"] == json!(true)).map(|c| c["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let of_room = |k: &Keeps, who: &'static str| k.ask("GET", who, "").send();
+        assert_eq!(marks(&of_room(&k, "owner").await.unwrap().json().await.unwrap()), Vec::<String>::new());
+
+        assert_eq!(k.send("DELETE", "owner", &format!("/roles/{staff}"), json!({})).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(k.hidden().await, ["den", "staff"], "both keeps its other role");
+        assert_eq!(told(&k.facts().await), [("unrole", Some(true))]);
+        assert_eq!(k.all_kept().await, [("both".to_owned(), helpers)]);
+        wrong.extend(k.seen_by("its last role is deleted", public, picture, Some(&[])).await);
+        assert_eq!(marks(&of_room(&k, "owner").await.unwrap().json().await.unwrap()), ["staff", "den"]);
+
+        for who in ["holder", "shaper", "member", "stranger", "nobody"] {
+            for path in ["/channels/staff/roles", "/channels/den/roles"] {
+                assert!(k.send("PUT", who, path, json!({ "roles": [] })).await.0.is_client_error(), "{who} opens nothing");
+            }
+        }
+        let (status, _) = k.send("POST", "shaper", "/roles", json!({ "name": "sly", "color": "#ffffff", "channels": ["staff"] })).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "a role maker who does not see it cannot take it");
+        assert_eq!(k.hidden().await, ["den", "staff"]);
+
+        for channel in ["staff", "den"] {
+            let since = k.since.clone();
+            assert_eq!(k.send("PUT", "keeper", &format!("/channels/{channel}/roles"), json!({ "roles": [] })).await.0, StatusCode::OK);
+            assert_eq!(k.told_since(&since).await, [("seers".to_owned(), None)], "the rooms open ask again, and nothing names the channel");
+            k.since = redis::AsyncCommands::xrevrange_count::<_, _, _, _, redis::streams::StreamRangeReply>(&mut k.redis.clone(), crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap().ids[0].id.clone();
+        }
+        assert_eq!(k.hidden().await, Vec::<String>::new());
+        wrong.extend(k.seen_by("opened to everyone", public, picture, None).await);
+
+        for channel in ["staff", "den"] {
+            assert_eq!(k.send("PUT", "owner", &format!("/channels/{channel}/roles"), json!({ "roles": [helpers] })).await.0, StatusCode::OK);
+        }
+        assert_eq!(k.send("DELETE", "owner", &format!("/roles/{helpers}"), json!({})).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(k.hidden().await, ["both", "den", "staff"]);
+        let (status, made) = k.send("POST", "owner", "/roles", json!({ "name": "fresh", "color": "#ffffff", "channels": ["staff"] })).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let fresh: uuid::Uuid = serde_json::from_value(made["id"].clone()).unwrap();
+        assert_eq!(k.send("PUT", "owner", "/channels/den/roles", json!({ "roles": [fresh] })).await.0, StatusCode::OK);
+        assert_eq!(k.hidden().await, ["both"], "a new role ends it, made with the channel or picked for it");
+        k.hold("member", fresh).await;
+        wrong.extend(k.seen_by("kept to a new role", public, picture, Some(&["member"])).await);
+
+        assert_eq!(k.send("DELETE", "owner", &format!("/roles/{fresh}"), json!({})).await.0, StatusCode::NO_CONTENT);
+        let since = redis::AsyncCommands::xrevrange_count::<_, _, _, _, redis::streams::StreamRangeReply>(&mut k.redis.clone(), crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap().ids[0].id.clone();
+        assert_eq!(k.send("DELETE", "owner", "/channels/staff", json!({})).await.0, StatusCode::NO_CONTENT);
+        let gone: Vec<_> = k.told_since(&since).await.into_iter().filter(|(what, _)| what == "unchannel").collect();
+        let mut only = gone[0].1.clone().expect("not told to everyone");
+        only.sort();
+        let mut want = SEES_ALL.map(|who| id(&k, who)).to_vec();
+        want.sort();
+        assert_eq!((gone.len(), only), (1, want));
+        let had: bool = sqlx::query_scalar("SELECT had_roles FROM deleted_channels WHERE server = $1").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        assert!(had, "deleted while hidden, it stays closed");
+        for who in ["holder", "member", "stranger", "nobody"] {
+            let viewer = k.people.iter().find(|p| p.0 == who).map(|p| p.1);
+            let got = crate::media::access(&k.db, crate::media::Kind::Image, picture, viewer, false).await.unwrap().unwrap();
+            if got == crate::media::Access::Private {
+                wrong.push(format!("the channel is deleted, public {public}: a picture is open to {who}"));
+            }
+        }
+        sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(picture).execute(&k.db).await.unwrap();
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_public_groups_channel_stays_hidden_when_its_last_role_goes() {
+        a_channel_loses_its_last_role(true).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_private_groups_channel_stays_hidden_when_its_last_role_goes() {
+        a_channel_loses_its_last_role(false).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_renamed_as_its_last_role_goes_stays_hidden() {
+        let k = keeps("rlr").await;
+        let mut hold = k.db.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+        sqlx::query("UPDATE channels SET name = 'moved' WHERE server = $1 AND name = 'staff'").bind(&k.group).execute(&mut *hold).await.unwrap();
+        let path = format!("/roles/{}", k.roles["staff"]);
+        let release = async {
+            k.waiting(holder, 1).await;
+            hold.commit().await.unwrap();
+        };
+        let (deleted, ()) = tokio::join!(k.send("DELETE", "owner", &path, json!({})), release);
+        assert_eq!((deleted.0, k.hidden().await), (StatusCode::NO_CONTENT, vec!["moved".to_owned()]));
+        k.done().await;
     }
 
     #[tokio::test]

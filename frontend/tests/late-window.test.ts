@@ -141,6 +141,7 @@ const spot = (Page: () => unknown) => () => createElement(Fragment, null, create
 const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/groups/:server/:channel?': spot(Server), '/elsewhere': spot(() => null) }
 
 const said: string[] = []
+const seers: string[][] = []
 let waits: { ask: string; go: () => void }[] = []
 let slow: RegExp | null = null
 let refused: RegExp | null = null
@@ -152,6 +153,10 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
   if (slow?.test(ask)) await new Promise<void>((next) => waits.push({ ask, go: next }))
   if (refused?.test(ask)) return says(400, refusal)
   if (init?.method === 'PUT' && /\/channels\/\w+$/.test(ask)) return says(200, channelOf(JSON.parse(String(init.body)).name, { uid: ask.split('/').at(-1) }))
+  if (init?.method === 'PUT' && /\/channels\/\w+\/roles$/.test(ask)) {
+    seers.push(JSON.parse(String(init.body)).roles)
+    return says(200, { channel: ask.split('/').at(-2), roles: seers.at(-1) })
+  }
   if (init?.method === 'POST' && ask === 'POST /api/groups') owned.push(groupOf('new', true))
   if (init?.method === 'POST' && ask.endsWith('/channels')) return says(201, channelOf(JSON.parse(String(init.body)).name))
   if (init?.method === 'DELETE' && ask.includes('/channels/')) room = { ...room, channels: room.channels.filter((one) => !ask.endsWith(`/${one.name}`)) }
@@ -202,6 +207,7 @@ const move = async (to: string) => {
 beforeEach(() => {
   nodes = []
   said.length = 0
+  seers.length = 0
   uploads.length = 0
   owned = []
   cap = 2
@@ -1061,3 +1067,60 @@ for (const who of ['bob', null])
     await pass(500)
     assert.deepEqual(stage.shown, [])
   })
+
+type Drawn = { child: Drawn | null; sibling: Drawn | null; memoizedProps: unknown }
+const wordsOf = (channel: string) => {
+  let top = own(find('group-manage')!, '__reactFiber$') as Fiber
+  while (top.return) top = top.return
+  const words: string[] = []
+  const walk = (one: Drawn | null, inside: boolean) => {
+    for (; one; one = one.sibling) {
+      const props = one.memoizedProps as Props | string | null
+      const here = inside || (typeof props === 'object' && props?.['data-channel' as never] === channel)
+      const text = typeof props === 'string' ? props : props?.children
+      if (here && typeof text === 'string') words.push(text)
+      walk(one.child, here)
+    }
+  }
+  walk((top.stateNode as unknown as { current: Drawn }).current, false)
+  return words
+}
+const seenAs = (channel: string) => wordsOf(channel).find((word) => ['everyone', 'hidden', '1 role', '2 roles'].includes(word))
+const pressed = (id: string) => propsAt(id)['aria-pressed' as never] as unknown as boolean
+
+test('manage says hidden for a channel whose last role was deleted, and everyone only when it is picked', async () => {
+  room = { ...room, roles: [{ ...role('red'), channels: ['one', 'two'] as never }, { ...role('blue'), channels: ['two'] as never }] }
+  await manage('/groups/slop', 'channels')
+  assert.deepEqual(['general', 'one', 'two'].map(seenAs), ['everyone', '1 role', '2 roles'])
+
+  room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, hidden: true } : one)), roles: [{ ...role('blue'), channels: ['two'] as never }] }
+  heard({ what: 'unrole', id: 'red', channels_changed: true })
+  assert.deepEqual(['general', 'one', 'two'].map(seenAs), ['everyone', 'hidden', '1 role'])
+  await pass(500)
+  assert.deepEqual(['general', 'one', 'two'].map(seenAs), ['everyone', 'hidden', '1 role'])
+
+  await press('channel-open-one')
+  assert.deepEqual([seenAs('one'), pressed('channel-seers-everyone'), pressed('channel-role-blue')], ['hidden', false, false])
+  await press('channel-role-blue')
+  assert.deepEqual([seenAs('one'), pressed('channel-seers-everyone'), pressed('channel-role-blue')], ['1 role', false, true])
+  await press('channel-role-blue')
+  assert.deepEqual([seenAs('one'), pressed('channel-seers-everyone')], ['hidden', false])
+  await submit('channel-name')
+  assert.deepEqual(seers, [])
+
+  await press('channel-open-one')
+  await press('channel-seers-everyone')
+  assert.deepEqual([seenAs('one'), pressed('channel-seers-everyone')], ['everyone', true])
+  await submit('channel-name')
+  assert.deepEqual([seers, seenAs('one')], [[[]], 'everyone'])
+})
+
+test('a hidden channel given a role in manage is that role\'s', async () => {
+  room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, hidden: true } : one)) }
+  await manage('/groups/slop', 'channels')
+  assert.deepEqual(seenAs('one'), 'hidden')
+  await press('channel-open-one')
+  await press('channel-role-blue')
+  await submit('channel-name')
+  assert.deepEqual([seers, seenAs('one')], [[['blue']], '1 role'])
+})

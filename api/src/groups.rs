@@ -571,8 +571,8 @@ async fn tell_only(s: &AppState, server: &str, what: &str, data: Value, only: Re
     }
 }
 
-async fn seers_by_role(s: &AppState, server: &str, roles: &[Uuid]) -> Result<Option<Vec<Uuid>>, sqlx::Error> {
-    if roles.is_empty() {
+async fn seers_by_role(s: &AppState, server: &str, kept: bool, roles: &[Uuid]) -> Result<Option<Vec<Uuid>>, sqlx::Error> {
+    if !kept {
         return Ok(None);
     }
     let mut seers: Vec<Uuid> = sqlx::query_scalar(
@@ -616,12 +616,11 @@ fn orders_of(order: &[String], open: &HashSet<String>, seen: Vec<(Uuid, Vec<Stri
 }
 
 async fn tell_order(s: &AppState, server: &str, order: &[String]) -> Result<(), sqlx::Error> {
-    let kept = "EXISTS (SELECT 1 FROM channel_roles k WHERE k.server = c.server AND k.channel = c.name)";
     let sql = format!(
-        "SELECT NULL::uuid, COALESCE(array_agg(c.name), '{{}}') FROM channels c WHERE c.server = $1 AND NOT {kept}
+        "SELECT NULL::uuid, COALESCE(array_agg(c.name), '{{}}') FROM channels c WHERE c.server = $1 AND NOT {KEPT}
          UNION ALL
          SELECT m.user_id, array_agg(c.name) FROM memberships m JOIN channels c ON c.server = m.group_name
-         WHERE m.group_name = $1 AND {kept} AND {}
+         WHERE m.group_name = $1 AND {KEPT} AND {}
          GROUP BY m.user_id",
         member_sees_sql("m.user_id", "false")
     );
@@ -1109,6 +1108,8 @@ pub(crate) async fn member<'e>(db: impl sqlx::PgExecutor<'e>, user: Uuid, group:
         .await
 }
 
+pub(crate) const KEPT: &str = "(c.hidden OR EXISTS (SELECT 1 FROM channel_roles k WHERE k.server = c.server AND k.channel = c.name))";
+
 pub(crate) fn sees_sql(user: &str, admin: &str) -> String {
     sees_with(user, admin, "JOIN memberships hm ON hm.user_id = rm.user_id AND hm.group_name = c.server")
 }
@@ -1124,7 +1125,7 @@ fn sees_with(user: &str, admin: &str, in_group: &str) -> String {
           OR EXISTS (SELECT 1 FROM memberships om WHERE om.group_name = c.server AND om.user_id = {user} AND om.owner)
           OR EXISTS (SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id {in_group}
                      WHERE r.group_name = c.server AND rm.user_id = {user} AND (r.perms & {channels_bit}) <> 0)
-          OR NOT EXISTS (SELECT 1 FROM channel_roles cr WHERE cr.server = c.server AND cr.channel = c.name)
+          OR NOT {KEPT}
           OR EXISTS (SELECT 1 FROM channel_roles cr JOIN role_members rm ON rm.role_id = cr.role_id {in_group}
                      WHERE cr.server = c.server AND cr.channel = c.name AND rm.user_id = {user}))"
     )
@@ -1202,13 +1203,15 @@ pub(crate) struct ChannelView {
     user_limit: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     uid: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hidden: Option<bool>,
 }
 
-type ChannelRow = (String, String, Option<Uuid>, Option<String>, i32, String, i32, bool, Uuid);
+type ChannelRow = (String, String, Option<Uuid>, Option<String>, i32, String, i32, bool, Uuid, bool);
 
 pub(crate) async fn channels_of<'e>(db: impl sqlx::PgExecutor<'e>, server: &str, user: Option<Uuid>, admin: bool, may_manage: bool) -> Result<Vec<ChannelView>, sqlx::Error> {
     let sql = format!(
-        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid FROM channels c
+        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid, c.hidden FROM channels c
          LEFT JOIN users maker ON maker.id = c.created_by_id
          WHERE c.server = $1 AND {} ORDER BY c.position, c.created_at, c.name",
         sees_sql("$2", "$3")
@@ -1216,11 +1219,11 @@ pub(crate) async fn channels_of<'e>(db: impl sqlx::PgExecutor<'e>, server: &str,
     let rows: Vec<ChannelRow> = sqlx::query_as(&sql).bind(server).bind(user).bind(admin).fetch_all(db).await?;
     Ok(rows
         .into_iter()
-        .map(|(name, about, made_by_id, made_by, cooldown, kind, user_limit, home, uid)| {
+        .map(|(name, about, made_by_id, made_by, cooldown, kind, user_limit, home, uid, hidden)| {
             let mine = user.is_some() && made_by_id == user;
             let can_edit = mine || may_manage || admin;
             let can_delete = !home && can_edit;
-            ChannelView { home, can_delete, can_edit, made_by: made_by.filter(|_| !home), name, about, cooldown, kind, user_limit, uid: Some(uid) }
+            ChannelView { home, can_delete, can_edit, made_by: made_by.filter(|_| !home), name, about, cooldown, kind, user_limit, uid: Some(uid), hidden: Some(hidden) }
         })
         .collect())
 }
@@ -1409,7 +1412,8 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 cooldown: row.cooldown.unwrap_or(0),
                 kind: row.kind.unwrap_or_else(|| "text".into()),
                 user_limit: row.user_limit.unwrap_or(0),
-                uid: None
+                uid: None,
+                hidden: None
             });
         }
     }
@@ -1639,7 +1643,7 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
         None => channel.clone(),
     };
     let row: Option<ChannelRow> = sqlx::query_as(
-        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid FROM channels c
+        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid, c.hidden FROM channels c
          LEFT JOIN users maker ON maker.id = c.created_by_id
          WHERE c.server = $1 AND c.name = $2",
     )
@@ -1647,7 +1651,7 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
     .bind(&channel)
     .fetch_optional(&s.db)
     .await?;
-    let Some((_, was_about, made_by_id, made_by, cooldown, kind, user_limit, home, uid)) = row else {
+    let Some((_, was_about, made_by_id, made_by, cooldown, kind, user_limit, home, uid, hidden)) = row else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     };
     if made_by_id != Some(who.id) && !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
@@ -1666,6 +1670,7 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
             kind: kind.clone(),
             user_limit,
             uid: Some(uid),
+            hidden: Some(hidden),
         })
     };
     let renaming = name != channel;
@@ -1770,6 +1775,7 @@ pub(crate) async fn delete_channel_and_tell(s: AppState, server: String, channel
     if there.is_none() {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     }
+    let kept: bool = sqlx::query_scalar(&format!("SELECT {KEPT} FROM channels c WHERE c.uid = $1")).bind(uid).fetch_one(&mut *tx).await?;
     let roles: Vec<Uuid> = sqlx::query_scalar("DELETE FROM channel_roles WHERE server = $1 AND channel = $2 RETURNING role_id").bind(&server).bind(&channel).fetch_all(&mut *tx).await?;
     let deleted: Option<(Uuid, String)> = sqlx::query_as(concat!(
         "DELETE FROM channels c WHERE c.server = $1 AND c.name = $2
@@ -1784,14 +1790,14 @@ pub(crate) async fn delete_channel_and_tell(s: AppState, server: String, channel
     let Some((uid, key)) = deleted else {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "the last voice channel stays"));
     };
-    crate::set_aside::channel_deleted(&mut tx, &server, &key, !roles.is_empty()).await?;
+    crate::set_aside::channel_deleted(&mut tx, &server, &key, kept).await?;
     let room = format!("{server}/{channel}");
     let gone = notify::drop_rooms(&mut tx, std::slice::from_ref(&room)).await?;
     tx.commit().await?;
     notify::tell_gone(&s.redis, &gone).await;
     log::info!("{by}: removed #{channel} from {server}");
     crate::voice::drop_channel_from_voice(&s, &server, Some(&channel)).await;
-    let only = seers_by_role(&s, &server, &roles).await;
+    let only = seers_by_role(&s, &server, kept, &roles).await;
     tell_only(&s, &server, "unchannel", json!({ "channel": channel, "uid": uid }), only).await;
     Ok(())
 }

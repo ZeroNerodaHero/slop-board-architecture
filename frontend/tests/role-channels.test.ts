@@ -78,6 +78,27 @@ test('a deleted role that kept a channel asks the room again, one that kept none
   assert.deepEqual(names(), ['general', 'staff'])
 })
 
+const hidden = () => store.get(roomAtom)?.channels?.filter((c) => c.hidden).map((c) => c.name)
+
+test('a channel whose last role goes is hidden at once, one with another role is not', async () => {
+  const zoo = { name: 'zoo', about: '', home: false }
+  await keeping([general, staff, zoo], [crew(['staff', 'zoo']), { ...crew(['zoo']), id: 'r2' }])
+  room = roomWith([general, { ...staff, hidden: true }, zoo], [{ ...crew(['zoo']), id: 'r2' }])
+  const lift = shut()
+  await hear({ what: 'unrole', id: 'r1', channels_changed: true })
+  assert.deepEqual(hidden(), ['staff'])
+  await lift()
+  assert.deepEqual([names(), hidden()], [['general', 'staff', 'zoo'], ['staff']])
+})
+
+test('a hidden channel opened on purpose shows up for everyone', async () => {
+  await keeping([general], [])
+  room = roomWith([general, { ...staff, hidden: false }], [])
+  await hear({ what: 'seers' })
+  assert.equal(roomAsks(), 1)
+  assert.deepEqual([names(), hidden()], [['general', 'staff'], []])
+})
+
 test('a renamed role keeps the channels it listed and asks nothing', async () => {
   leaveRoom()
   room = roomWith([general, staff], [crew(['staff'])])
