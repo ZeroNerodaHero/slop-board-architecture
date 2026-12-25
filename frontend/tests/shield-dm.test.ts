@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { createElement } from 'react';
@@ -156,6 +157,15 @@ test('error reports never carry shield fields', () => {
   const text = JSON.stringify({ sealed: { ct: 'x' }, env: 1, text: 'secret', key: 'k', phrase: 'abandon', ok: 'kept', nested: { Text: 'hidden' } }, redactShield);
   assert.ok(!text.includes('secret') && !text.includes('abandon') && !text.includes('hidden') && !text.includes('"ct"'), text);
   assert.ok(text.includes('kept'));
+});
+
+test('has:video finds every link that gets a player', () => {
+  const cases = JSON.parse(readFileSync(new URL('./video-link-cases.json', import.meta.url), 'utf8')) as { link: string; player: string | null }[];
+  const played = cases.filter((c) => c.player).map((c, id) => ({ id, from: 'alice', at: 0, text: c.link, images: 0, video: false }));
+  const parsed = parseLocalSearch('has:video');
+  assert.ok('search' in parsed);
+  const found = new Set(searchLocal(played, parsed.search).map((e) => e.id));
+  assert.deepEqual(played.filter((e) => !found.has(e.id)).map((e) => e.text), []);
 });
 
 test('U-17: local search speaks the server grammar', () => {

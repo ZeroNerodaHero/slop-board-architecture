@@ -47,7 +47,7 @@ const TWITCH_PAGES = new Set([
 ]);
 const STREAMABLE_PAGES = new Set(['login', 'privacy', 'terms']);
 const VIMEO_VIDEO =
-  /^(?:video\/|manage\/videos\/|progressive_redirect\/playback\/|(?:channels|ondemand)\/[^/]+\/|(?:groups|event)\/[^/]+\/videos\/|(?:album|showcase)\/[^/]+\/video\/|[^/]+\/review\/)?(\d+)(?:\/([^/]+))?(?:\/|$)/;
+  /^(?:video\/|manage\/videos\/|progressive_redirect\/playback\/|(?:channels|ondemand)\/[^/]+\/|(?:groups|event|reviews)\/[^/]+\/videos\/|(?:album|showcase)\/[^/]+\/video\/|[^/]+\/review\/)?(\d+)(?:\/([^/]+))?(?:\/|$)/;
 
 export function startOf(t: string | null): number {
   if (!t) return 0;
@@ -84,7 +84,8 @@ export function embedOf(href: string): Embed | null {
   }
 
   if (host === 'vimeo.com' || host === 'player.vimeo.com') {
-    const video = VIMEO_VIDEO.exec(segs.join('/'));
+    const picked = segs.length === 2 && segs[0] === 'showcase' ? /^\d+$/.exec(q.get('video') ?? '')?.[0] : undefined;
+    const video = VIMEO_VIDEO.exec(picked ?? segs.join('/'));
     if (!video) return null;
     const hash = q.get('h') ?? (/^[0-9a-f]{6,}$/i.test(video[2] ?? '') ? video[2] : null);
     return { provider: 'vimeo', href, player: `${PLAYERS.vimeo}/video/${video[1]}?autoplay=1&dnt=1${hash ? `&h=${hash}` : ''}`, tall: false };
