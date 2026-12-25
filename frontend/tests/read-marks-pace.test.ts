@@ -37,6 +37,8 @@ let order: string[] = []
 let fails: Fails | null = null
 let putGate: Promise<void> | null = null
 let whoFails = false
+let down: string[] = []
+let listed: Record<string, number> = {}
 
 globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
   const path = decodeURIComponent(input)
@@ -46,7 +48,7 @@ globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
     const by = (init.headers as Record<string, string>)['x-page-account']!
     puts.push({ chat: chat[1] ?? `${chat[2]}/${chat[3]}`, id, by, at: Date.now() - began, keepalive: init.keepalive === true })
     order.push(`read ${id}`)
-    const fail = fails
+    const fail = down.includes(puts.at(-1)!.chat) ? { status: 503 } : fails
     await putGate
     if (fail === 'cut') throw new TypeError('Failed to fetch')
     return fail ? Response.json(fail.body ?? { error: 'no' }, { status: fail.status }) : new Response(null, { status: 204 })
@@ -62,7 +64,7 @@ globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
     : path === '/api/notifications' ? { settings: {}, items: [] }
     : path.includes('/messages') ? { general: [], memes: [] }
     : path === '/api/explore' ? { yours: [], discover: [] }
-    : path === '/api/dms' ? (me ? ['bob', 'cat'].map(person) : [])
+    : path === '/api/dms' ? (me ? ['bob', 'cat'].map((name) => ({ ...person(name), unread: listed[name] ?? 0 })) : [])
     : path.startsWith('/api/dm/') ? { name: path.slice(8), friends: true, lines: [said(1, path.slice(8), me ?? '')] }
     : path === '/api/groups' ? []
     : {}
@@ -159,11 +161,12 @@ after(() => {
 beforeEach(async () => {
   covers = []
   page.visibilityState = 'visible'
-  ;[fails, putGate, whoFails] = [null, null, false]
+  ;[fails, putGate, whoFails, down, listed] = [null, null, false, [], {}]
   await signIn('ann')
 })
 afterEach(async () => {
   fails = null
+  down = []
   store.set(viewerUnsureAtom, false)
   for (const away of leave.splice(0)) away()
   hideDms()
@@ -355,3 +358,179 @@ test('a mark of a page from before, with no line, still reads the whole channel'
   await hear({ type: 'chat_read', name: 'ann', channel: 'club/general' })
   assert.deepEqual(bell(), [])
 })
+
+const GENERAL = 'club/general'
+const MEMES = 'club/memes'
+const memesLine = (id: number) => hear({ type: 'notification', id, kind: 'chat', name: 'bob', actor: 'u-bob', verified: true, avatar: null, at: id, text: 'hi', session: null, channel: MEMES })
+const goTo = async (channel: string) => {
+  serverChat('club').showChannel(channel)
+  await settle()
+}
+const unreadRows = () => bell().toSorted((a, b) => a - b)
+function gate(): () => void {
+  let come = nothing as () => void
+  putGate = new Promise((done) => (come = done))
+  return () => {
+    putGate = null
+    come()
+  }
+}
+
+for (const count of [1, 3])
+  test(`the open channel's lost mark is sent again, with ${count} lines read in the channel before it`, async () => {
+    await shown(club)
+    await memesLine(90)
+    await burst(count, 50, club)
+    down = [MEMES]
+    await goTo('memes')
+    down = []
+    assert.deepEqual(ids(MEMES), [90])
+    await pass(10_000)
+    assert.deepEqual(ids(MEMES), [90, 90])
+    assert.deepEqual(ids(GENERAL), count === 1 ? [101] : [101, 103])
+    assert.deepEqual(bell(), [])
+  })
+
+test('the open channel gets its five tries whatever the channel before it used up', async () => {
+  await shown(club)
+  await memesLine(90)
+  down = [GENERAL, MEMES]
+  await club.line(101)
+  await pass(3000)
+  assert.ok(ids(GENERAL).length >= 2)
+  await goTo('memes')
+  await pass(90_000, 250)
+  assert.equal(ids(MEMES).length, 5)
+  assert.deepEqual(bell(), [101])
+})
+
+test('a mark that fails after its channel was left gives its row back', async () => {
+  await shown(club)
+  await memesLine(90)
+  down = [GENERAL]
+  const come = gate()
+  await club.line(101)
+  await goTo('memes')
+  come()
+  await pass(10_000)
+  assert.deepEqual([ids(GENERAL), ids(MEMES)], [[101], [90]])
+  assert.deepEqual(bell(), [101])
+})
+
+test('a lost mark that waits for its next try gives its row back when another channel is opened', async () => {
+  await shown(club)
+  await memesLine(90)
+  down = [GENERAL]
+  await club.line(101)
+  await goTo('memes')
+  await pass(10_000)
+  assert.deepEqual([ids(GENERAL), ids(MEMES)], [[101], [90]])
+  assert.deepEqual(bell(), [101])
+})
+
+test('two channels fail together: the open one is sent again, the left one gives its rows back', async () => {
+  await shown(club)
+  await memesLine(90)
+  await burst(3, 50, club)
+  down = [GENERAL, MEMES]
+  await goTo('memes')
+  assert.deepEqual([ids(GENERAL), ids(MEMES)], [[101, 103], [90]])
+  assert.deepEqual(unreadRows(), [102, 103])
+  down = []
+  await pass(10_000)
+  assert.deepEqual([ids(GENERAL), ids(MEMES)], [[101, 103], [90, 90]])
+  assert.deepEqual(unreadRows(), [102, 103])
+  await goTo('general')
+  assert.equal(ids(GENERAL).at(-1), 103)
+  assert.deepEqual(bell(), [])
+})
+
+for (const later of ['lands', 'fails too'])
+  test(`a left channel's mark fails with a later one of it sent: when that one ${later}, the rows are ${later === 'lands' ? 'read' : 'all given back'}`, async () => {
+    await shown(club)
+    down = [GENERAL]
+    const first = gate()
+    await burst(3, 50, club)
+    if (later === 'lands') down = []
+    const second = gate()
+    await goTo('memes')
+    assert.deepEqual(ids(GENERAL), [101, 103])
+    first()
+    await settle()
+    assert.deepEqual(bell(), [])
+    second()
+    await pass(10_000)
+    assert.deepEqual(ids(GENERAL), [101, 103])
+    assert.deepEqual(unreadRows(), later === 'lands' ? [] : [101, 102, 103])
+  })
+
+test('a later mark that fails gives back only the rows the first one did not read', async () => {
+  await shown(club)
+  const first = gate()
+  await burst(3, 50, club)
+  down = [GENERAL]
+  const second = gate()
+  await goTo('memes')
+  first()
+  await settle()
+  second()
+  await settle()
+  assert.deepEqual(unreadRows(), [102, 103])
+})
+
+test('a mark that fails once its channel is open again is sent again', async () => {
+  await shown(club)
+  await memesLine(90)
+  down = [GENERAL]
+  const come = gate()
+  await club.line(101)
+  await goTo('memes')
+  await goTo('general')
+  come()
+  await settle()
+  down = []
+  await pass(10_000)
+  assert.deepEqual([ids(GENERAL), ids(MEMES)], [[101, 101], [90]])
+  assert.deepEqual(bell(), [])
+})
+
+test('a mark that fails after its channel was renamed is sent again under the new name', async () => {
+  await shown(club)
+  fails = { status: 503 }
+  const come = gate()
+  await club.line(101)
+  await hear({ type: 'group', group: 'club', what: 'channel_renamed', channel: 'general', name: 'lobby' })
+  fails = null
+  come()
+  await pass(10_000)
+  assert.deepEqual([ids(GENERAL), ids('club/lobby')], [[101], [101]])
+  assert.deepEqual(bell(), [])
+})
+
+test("the open private chat's lost mark is sent again, whatever the one before it does", async () => {
+  await shown(bob)
+  await hear({ type: 'dm', ...said(90, 'cat') })
+  await burst(3, 50, bob)
+  down = ['bob', 'cat']
+  selectDm('cat')
+  await settle()
+  assert.ok(ids('cat').length > 0)
+  const tries = ids('cat').length
+  down = []
+  await pass(10_000)
+  assert.equal(ids('cat').length, tries + 1)
+})
+
+for (const [what, onItsWay] of [['on its way', true], ['waiting for its next try', false]] as const)
+  test(`a private chat left with its mark ${what} shows its number again when the mark is lost`, async () => {
+    await shown(bob)
+    down = ['bob']
+    listed = { bob: 1 }
+    const come = onItsWay ? gate() : nothing
+    await bob.line(101)
+    selectDm('cat')
+    come()
+    await pass(5000)
+    assert.deepEqual(ids('bob'), [101])
+    assert.equal(bob.unread(), 1)
+  })

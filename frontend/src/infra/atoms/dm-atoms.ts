@@ -193,6 +193,7 @@ let shown = false;
 let shownLines: Lines = () => null;
 let readOwed: number | null = null;
 let readGoing: Read | null = null;
+let readLost: string | null = null;
 const readTurns = readPace<Read>(sendRead, (_, newer) => newer);
 const readAgain = askAgain(
   () => {
@@ -210,11 +211,13 @@ const readOnceUncovered = lookAgain(() => {
 
 function stopReadAgain() {
   readGoing = null;
+  readLost = null;
   readAgain.stop();
 }
 
 function readsLeft() {
   readTurns.flush();
+  if (readLost) listSoon.unsure(readLost);
   stopReadAgain();
 }
 store.sub(accountAtom, stopReadAgain);
@@ -1180,6 +1183,7 @@ function readUpTo(name: string, id: number | undefined, mark = readTurns.mark) {
 
 function sendRead(name: string, read: Read): Promise<void> {
   readGoing = read;
+  readLost = null;
   readAgain.asking();
   return api.readDm(name, read.id).then(
     () => {
@@ -1190,7 +1194,10 @@ function sendRead(name: string, read: Read): Promise<void> {
       readTurns.hold(name, refusedForMs(err));
       const newest = reads.get(name) === read;
       if (newest) reads.delete(name);
-      if (readGoing === read && !(newest && onScreen(name) && readAgain.missed(err))) stopReadAgain();
+      if (newest && !onScreen(name)) listSoon.unsure(name);
+      if (readGoing !== read) return;
+      if (newest && onScreen(name) && readAgain.missed(err)) readLost = name;
+      else stopReadAgain();
     }
   );
 }

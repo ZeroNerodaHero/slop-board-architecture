@@ -325,13 +325,19 @@ interface RoomRead {
 
 const both = (older: RoomRead, newer: RoomRead): RoomRead => ({ upTo: Math.max(older.upTo, newer.upTo), ids: new Set([...older.ids, ...newer.ids]) });
 const roomReads = readPace<RoomRead>(sendRoomRead, both);
-let roomGoing: RoomRead | null = null;
-let roomLost: { room: string; read: RoomRead } | null = null;
+interface RoomGoing {
+  room: string;
+  read: RoomRead;
+  lost: boolean;
+}
+
+const roomGoing = new Map<string, RoomGoing>();
+let roomTried: RoomGoing | null = null;
 const roomAgain = askAgain(
   () => {
-    if (roomLost) roomReads.markNow(roomLost.room, roomLost.read);
+    if (roomTried) roomReads.markNow(roomTried.room, roomTried.read);
   },
-  () => viewerSure() && !!roomLost && roomLost.room === shownRoom(),
+  () => viewerSure() && !!roomTried?.lost && roomTried.room === shownRoom(),
   READ_TRIES
 );
 store.sub(viewerUnsureAtom, () => {
@@ -339,11 +345,13 @@ store.sub(viewerUnsureAtom, () => {
 });
 
 function stopRoomAgain() {
-  roomGoing = null;
-  roomLost = null;
+  roomTried = null;
   roomAgain.stop();
 }
-store.sub(accountAtom, stopRoomAgain);
+store.sub(accountAtom, () => {
+  roomGoing.clear();
+  stopRoomAgain();
+});
 
 function shownRoom(): string | null {
   const viewed = viewedRoom();
@@ -355,28 +363,58 @@ function markRoomRead(room: string, ids: number[]) {
 }
 
 function sendRoomRead(room: string, mark: RoomRead): Promise<void> {
-  const read = roomLost?.room === room ? both(roomLost.read, mark) : mark;
+  const going = roomGoing.get(room) ?? { room, read: mark, lost: false };
+  const read = both(going.read, mark);
+  going.read = read;
+  going.lost = false;
+  roomGoing.set(room, going);
+  if (room === shownRoom()) tryRoom(going);
+  if (roomTried === going) roomAgain.asking();
   const same = sameAccount();
   const { server, channel } = roomOf({ kind: 'chat', channel: room })!;
-  roomGoing = read;
-  roomLost = null;
-  roomAgain.asking();
   return api.readChannel(server, channel, read.upTo).then(
     () => {
-      if (roomGoing === read) stopRoomAgain();
+      if (!same()) return;
+      if (going.read !== read) {
+        for (const id of read.ids) going.read.ids.delete(id);
+        return;
+      }
+      roomGoing.delete(going.room);
+      if (roomTried === going) stopRoomAgain();
     },
     (err: unknown) => {
       if (!same()) return;
-      roomReads.hold(room, refusedForMs(err));
-      if (roomGoing !== read) return;
-      if (shownRoom() === room && roomAgain.missed(err)) {
-        roomLost = { room, read };
-        return;
+      roomReads.hold(going.room, refusedForMs(err));
+      if (going.read !== read) return;
+      if (shownRoom() === going.room) {
+        tryRoom(going);
+        going.lost = roomAgain.missed(err);
+        if (going.lost) return;
       }
-      stopRoomAgain();
-      if (!roomReads.left(room)) unreadAgain(read.ids);
+      if (roomTried === going) stopRoomAgain();
+      giveBack(going);
     }
   );
+}
+
+function tryRoom(going: RoomGoing) {
+  if (roomTried === going) return;
+  leaveTriedRoom();
+  stopRoomAgain();
+  roomTried = going;
+}
+
+function leaveTriedRoom() {
+  const left = roomTried;
+  if (!left || left.room === shownRoom()) return;
+  stopRoomAgain();
+  if (left.lost) giveBack(left);
+}
+
+function giveBack({ room, read }: RoomGoing) {
+  if (roomReads.left(room)) return;
+  roomGoing.delete(room);
+  unreadAgain(read.ids);
 }
 
 function unreadAgain(ids: ReadonlySet<number>) {
@@ -389,12 +427,8 @@ function unreadAgain(ids: ReadonlySet<number>) {
 }
 
 function leaveOtherRooms() {
-  const room = shownRoom();
-  roomReads.flush(room);
-  if (!roomLost || roomLost.room === room) return;
-  const { ids } = roomLost.read;
-  stopRoomAgain();
-  unreadAgain(ids);
+  roomReads.flush(shownRoom());
+  leaveTriedRoom();
 }
 
 function roomChanged() {
@@ -432,7 +466,12 @@ function withRenamed(list: Notification[], from: string, to: string): Notificati
 function channelRenamed(from: string, to: string) {
   if (asking) asking.crossed = true;
   roomReads.move(from, to);
-  if (roomLost?.room === from) roomLost.room = to;
+  const going = roomGoing.get(from);
+  if (going) {
+    roomGoing.delete(from);
+    going.room = to;
+    roomGoing.set(to, going);
+  }
   pending = withRenamed(pending, from, to);
   const list = store.get(notificationsAtom);
   if (list) store.set(notificationsAtom, withRenamed(list, from, to));
