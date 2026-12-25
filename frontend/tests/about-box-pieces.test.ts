@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { compose, html, open, pick, picked, press, redo, resize, show, text, undo } from './fake-editor.ts';
+
+const { mendMarks } = await import('../src/infra/about-mend.ts');
+const { MD_MAX } = await import('../src/infra/about-blocks.ts');
+
+const lg = (words: string) => `<span data-size="lg">${words}</span>`;
+const lines = (...words: string[]) => words.map((line) => `<p>${line}</p>`).join('');
+const link = (words: string) => lg(`<a href="https://x.example/a">${words}</a>`);
+const LG = 3;
+
+test('the open box draws a mark an old save broke over two lines whole again', () => {
+  open('{lg|net\ntea}');
+  assert.equal(html(), lines(`${lg('net')}<br>${lg('tea')}`));
+});
+
+test('a text already on the page is drawn again when its box opens', () => {
+  open('');
+  show('{lg|net\ntea}', false);
+  assert.ok(html().includes('{lg|net'));
+  show('{lg|net\ntea}', true);
+  assert.equal(html(), lines(`${lg('net')}<br>${lg('tea')}`));
+});
+
+test('marks that are whole on one line stay as they are', () => {
+  for (const md of ['~~*net~~\ntea*', '{lg|*net}\ntea*']) assert.equal(mendMarks(md), md);
+});
+
+test('a size for the whole text leaves the caret between its letters', () => {
+  open('one two');
+  pick([0, 3]);
+  resize(LG);
+  assert.equal(html(), lines(lg('one two')));
+  assert.deepEqual(picked(), [
+    [0, 3],
+    [0, 3]
+  ]);
+});
+
+test('an empty new line takes the size too, with the caret in it', () => {
+  open('one');
+  pick([0, 3]);
+  press('insertParagraph');
+  resize(LG);
+  assert.equal(html(), lines(lg('one'), lg('<br>')));
+  assert.equal(picked()[0]![0], 1);
+});
+
+test('a size that does not fit leaves the caret on its line', () => {
+  const md = `${'a'.repeat(MD_MAX - 5)}\n\nb`;
+  open(md);
+  const was = html();
+  pick([1, 0]);
+  resize(LG);
+  assert.equal(html(), was);
+  assert.deepEqual(picked(), [
+    [1, 0],
+    [1, 0]
+  ]);
+});
+
+test('spaces that are not drawn are left out when two lines become one', () => {
+  open('one\n\ntwo');
+  pick([1, 3]);
+  press('insertText', ' ');
+  pick([1, 0]);
+  assert.equal(press('deleteContentBackward'), false);
+  assert.equal(html(), lines('onetwo'));
+});
+
+test('a line split twice is whole again after two joins', () => {
+  open('{lg|one two}');
+  pick([0, 3]);
+  press('insertParagraph');
+  pick([1, 0]);
+  press('insertParagraph');
+  pick([2, 0]);
+  press('deleteContentBackward');
+  assert.equal(html(), lines(lg('one'), lg('two')));
+  pick([1, 0]);
+  press('deleteContentBackward');
+  assert.equal(html(), lines(lg('one two')));
+});
+
+test('an empty second line is left to the browser', () => {
+  open('one');
+  pick([0, 3]);
+  press('insertParagraph');
+  pick([1, 0]);
+  assert.equal(press('deleteContentBackward'), true);
+  assert.equal(html(), lines('one', '<br>'));
+});
+
+test('redo of a join puts the caret where the lines met', () => {
+  open('one\n\ntwo');
+  pick([1, 0]);
+  press('deleteContentBackward');
+  undo([0, 0]);
+  assert.equal(html(), lines('one', 'two'));
+  redo([0, 0], [0, 6]);
+  assert.equal(html(), lines('onetwo'));
+  assert.deepEqual(picked(), [
+    [0, 3],
+    [0, 3]
+  ]);
+});
+
+test('undo right after a split leaves no picked break behind', () => {
+  open('onetwo');
+  pick([0, 3]);
+  press('insertParagraph');
+  press('insertText', 'Q');
+  undo([0, 3], [1, 0]);
+  assert.equal(html(), lines('one', 'two'));
+  assert.deepEqual(picked(), [
+    [1, 0],
+    [1, 0]
+  ]);
+});
+
+const composed = () => {
+  open('{lg|one two}\n\n{lg|six ten}');
+  pick([0, 5], [1, 4]);
+  compose('Q', lines(`${lg('one tQ')}ten`), [0, 6]);
+};
+
+test('a word composed over a picked break keeps the size of both lines', () => {
+  composed();
+  assert.equal(html(), lines(lg('one tQten')));
+  assert.equal(text(), '{lg|one tQten}');
+});
+
+test('one undo takes a composed word back with its pick', () => {
+  composed();
+  undo([0, 0]);
+  assert.equal(html(), lines(lg('one two'), lg('six ten')));
+  assert.deepEqual(picked(), [
+    [0, 5],
+    [1, 4]
+  ]);
+});
+
+test('a word composed into an almost full text keeps all its letters', () => {
+  const two = '{lg|[one two](https://x.example/a)}\n\nsix ten';
+  const long = 'a'.repeat(MD_MAX - two.length - 10);
+  open(`${long}\n\n${two}`);
+  pick([1, 5], [2, 4]);
+  const left = lines(long, `${link('one tQQQQQQQQQQQQ')}ten`);
+  compose('QQQQQQQQQQQQ', left, [1, 17]);
+  assert.ok(html() === left, html().slice(long.length));
+});
+
+test('a word composed from a line start into a list is left to the browser', () => {
+  open('{lg|one}\n- {lg|six ten}');
+  pick([0, 0], [1, 4]);
+  const left = lines('Qten');
+  compose('Q', left, [0, 1]);
+  assert.equal(html(), left);
+});
