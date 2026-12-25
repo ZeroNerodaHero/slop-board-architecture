@@ -12,6 +12,7 @@ const DEDUPE_MS = 30_000;
 const MAX_PER_LOAD: Record<ReportKind, number> = { crash: 20, error: 20, rejection: 20, soft: 20, api: 5 };
 const MAX_MESSAGE = 500;
 const MAX_STACK = 8000;
+const MAX_FOREIGN = 120;
 const STATS_WAIT_MS = 300;
 
 const lastSent = new Map<string, number>();
@@ -21,11 +22,31 @@ const SECRET_KEYS = /^(sealed|sealedMedia|env|text|key|iv|token|phrase|seed|ct|p
 
 export const redactShield = (key: string, value: unknown): unknown => (SECRET_KEYS.test(key) ? '…' : value);
 
+const QUOTED = /"[^"]*"?|`[^`]*`?|“[^”]*”?|(^|\W)'[^']*'?/g;
+
+function plainWord(word: string): string {
+  const site = /[a-z][a-z0-9+.-]*:\/\/[^\s/?#]*/i.exec(word)?.[0];
+  if (site) return site.replace(/\/\/.*@/, '//');
+  return /[/\\?#=@%&]|^\W*(?:data|blob):|\S{32}/i.test(word) ? '…' : word;
+}
+
+function foreignOf(err: object): string {
+  const tag = Object.prototype.toString.call(err).slice(8, -1);
+  const { name, message, constructor: made } = err as { name?: unknown; message?: unknown; constructor?: { name?: unknown } };
+  const failure = /(?:Error|Exception)$/.test(tag);
+  const said = failure ? name : tag === 'Object' ? made?.name : tag;
+  const kind = typeof said === 'string' && /^[\w$]{1,40}$/.test(said) ? said : tag;
+  if (!failure || typeof message !== 'string') return kind;
+  const words = message.slice(0, MAX_MESSAGE).replace(QUOTED, (_all, before = '') => `${before}…`).split(/\s+/).filter(Boolean).map(plainWord).join(' ');
+  return words ? `${kind}: ${words.length > MAX_FOREIGN ? `${words.slice(0, MAX_FOREIGN)}…` : words}` : kind;
+}
+
 function messageOf(err: unknown): string {
   if (err instanceof Error) return err.message || err.name;
   if (typeof err === 'string') return err;
   try {
-    return JSON.stringify(err, redactShield) ?? String(err);
+    const text = JSON.stringify(err, redactShield) ?? String(err);
+    return text === '{}' ? foreignOf(err as object) : text;
   } catch {
     return '[unprintable]';
   }
