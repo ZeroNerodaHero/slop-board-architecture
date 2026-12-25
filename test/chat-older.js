@@ -7,6 +7,8 @@ const PULL_LINES = 10;
 const WHEEL_PULL_LINES = 3;
 const PICTURE_MS = 250;
 const HASTY_MS = [150, 5];
+const HELD_MS = 70;
+const TICK_LOST = process.env.WEBKIT ? 24 : 16;
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
 const ROOM = { name: NAME, badge: 'old', color: '#f2cc60', about: '', members: 1, mine: false, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }, { name: 'small', about: '', home: false, can_delete: false }], roster: [], roster_next: null };
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
@@ -98,7 +100,7 @@ const look = (page) =>
     const box = list.getBoundingClientRect();
     const rows = [...list.querySelectorAll('[data-id]')].map((r) => ({ id: r.getAttribute('data-id'), top: r.getBoundingClientRect().top - box.top, bottom: r.getBoundingClientRect().bottom - box.top }));
     const seen = rows.filter((r) => r.bottom > 0 && r.top < box.height);
-    return { top: list.scrollTop, height: list.scrollHeight, client: list.clientHeight, rows, seen };
+    return { top: list.scrollTop, height: list.scrollHeight - (parseFloat(list.querySelector('[data-testid="virtuoso-item-list"]')?.style.marginTop) || 0), client: list.clientHeight, rows, seen };
   });
 
 async function wheel(page, dy) {
@@ -124,7 +126,8 @@ const watchPaint = (page) =>
         const at = (row) => row.getBoundingClientRect().top - list.getBoundingClientRect().top;
         const id = [...list.querySelectorAll('[data-id]')].find((row) => at(row) > 20).getAttribute('data-id');
         const tops = [];
-        const tall = list.scrollHeight;
+        const height = () => list.scrollHeight - (parseFloat(list.querySelector('[data-testid="virtuoso-item-list"]').style.marginTop) || 0);
+        const tall = height();
         const end = performance.now() + 5000;
         const kick = document.createElement('div');
         kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
@@ -146,7 +149,7 @@ const watchPaint = (page) =>
         const tick = () => {
           flip = !flip;
           kick.style.width = flip ? '2px' : '1px';
-          if (list.scrollHeight > tall + 500 || performance.now() > end) left -= 1;
+          if (height() > tall + 500 || performance.now() > end) left -= 1;
           if (left > 0) return requestAnimationFrame(tick);
           first.disconnect();
           last.disconnect();
@@ -193,16 +196,16 @@ const topOf = (page, id) =>
     return row ? row.getBoundingClientRect().top - list.getBoundingClientRect().top : null;
   }, id);
 
-async function wheelsFull(page, dy, ticks, hearOne, slack = 16) {
+async function wheelsFull(page, dy, ticks, each, slack = 16, rest = 400) {
   const { seen, client } = await look(page);
   const id = seen[seen.length >> 1].id;
   const from = await topOf(page, id);
   for (let i = 0; i < ticks; i++) {
     await wheel(page, dy / ticks);
     await page.waitForTimeout(50);
-    await hearOne?.();
+    await each?.(i);
   }
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(rest);
   const to = await topOf(page, id);
   expect(to !== null, `line ${numberOf(id)} is gone after a wheel of ${dy}px in ${client}px`);
   const off = Math.abs(to - from + dy);
@@ -628,6 +631,55 @@ const LOADED = {
   }
 };
 
+const holdFrames = (page) =>
+  page.evaluate((ms) => {
+    const real = window.requestAnimationFrame;
+    const dropped = new Set();
+    let last = 0;
+    window.requestAnimationFrame = (frame) => {
+      const id = ++last;
+      setTimeout(() => real((at) => dropped.delete(id) || frame(at)), ms);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => dropped.add(id);
+  }, HELD_MS);
+
+const UNDRAWN = {
+  'the first wheel up through lines never drawn goes its full way': async ({ page }) => {
+    const start = await loadMany(page);
+    await holdFrames(page);
+    const off = [];
+    for (const [n, ticks] of [[130, 1], [240, 1], [350, 10]]) {
+      await tell(page, [{ jump: lineOf(start + n).id }]);
+      await page.waitForTimeout(3300);
+      off.push(await wheelsFull(page, -200, ticks, null, TICK_LOST, 1500));
+    }
+    return `off by ${Math.max(...off).toFixed(1)}px at most`;
+  },
+  'a wheel up through lines never drawn goes its full way as new lines come': async ({ page }) => {
+    await loadMany(page);
+    await holdFrames(page);
+    await tell(page, [{ jump: lineOf(1236).id }]);
+    await page.waitForTimeout(3300);
+    const off = await wheelsFull(page, -200, 10, (i) => hear(page, 1262 + i, 1), TICK_LOST, 1500);
+    return `off by ${off.toFixed(1)}px`;
+  },
+  'a wheel up through lines never drawn goes its full way as an older page lands': async ({ page, net }) => {
+    const start = await loadMany(page);
+    let open;
+    net.gate = new Promise((done) => (open = done));
+    await holdFrames(page);
+    await tell(page, [{ jump: lineOf(start + 25).id }]);
+    await page.waitForTimeout(3300);
+    const asked = page.evaluate(async (name) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).loadOlder(), NAME);
+    const off = await wheelsFull(page, -200, 10, (i) => i === 3 && open(), TICK_LOST, 1500);
+    await asked;
+    const first = numberOf(await hear(page, 0, 0));
+    expect(first < start, 'the older page did not arrive');
+    return `off by ${off.toFixed(1)}px`;
+  }
+};
+
 const HASTY = {
   'a jump the list gives up on early still lands': async ({ page }) => {
     const start = await loadMany(page);
@@ -857,6 +909,7 @@ const SHORT = {
     [QUOTES, 262],
     [BACK, 262],
     [LOADED, 812],
+    [UNDRAWN, 812],
     [HASTY, 812, true],
     [AWAY, 812],
     [DRAG, 262],
