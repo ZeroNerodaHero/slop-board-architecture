@@ -805,6 +805,69 @@
   .links button:hover, .links button[aria-pressed="true"] { border-color: var(--t3); background: var(--bg3); }
   .links button i { display: inline-block; width: 8px; height: 2px; flex: none; align-self: center; }
   .links .what { color: var(--t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
+  .mbar .btn { white-space: nowrap; }
+  .mchecked { margin-left: auto; font-size: 12px; color: var(--t2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mchecked.old { color: var(--warn); }
+  .mapw { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--stroke); }
+  .mapc { position: relative; display: flex; flex-wrap: wrap; gap: 10px; padding: 10px; min-height: 100%; align-content: flex-start; }
+  .mapc > svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+  .mapc > svg.mtop { z-index: var(--z-readout); }
+  .mplace { flex: 1 1 100%; min-width: 0; border: 1px solid var(--stroke); padding: 6px 9px 9px; }
+  .mplace[data-place="people"], .mplace[data-place="front"] { flex: 1 1 140px; }
+  .mplace[data-place="between"] { flex: 0 1 auto; } .mplace[data-place="outside"] { flex: 1 1 auto; }
+  .mplace[data-place="edge"], .mplace[data-place="home"] { border-color: var(--t3); }
+  .mplace h3 { display: inline; margin: 0; font-size: 12px; font-weight: 600; color: var(--t1); }
+  .mplace .mabout { margin-left: 8px; font-size: 11px; color: var(--t3); }
+  .mgroups { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 4px; }
+  .mgrp { min-width: 0; }
+  .mgrp .mlabel { height: 15px; font-size: 10.5px; line-height: 13px; color: var(--t3); }
+  .mtiles { display: flex; flex-wrap: wrap; gap: 8px; }
+  .mtile { position: relative; z-index: var(--z-raised); display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 109px; min-height: 42px; padding: 4px 14px 4px 7px; background: var(--bg3); border: 1px solid var(--t3); color: var(--t1); font-size: 12px; line-height: 1.25; text-align: left; overflow-wrap: anywhere; }
+  .mtile .mcode { font: 9.5px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--t3); }
+  .mtile .mdot { position: absolute; right: 5px; top: 5px; width: 6px; height: 6px; background: transparent; }
+  .mtile.s-ok .mdot { background: var(--up); } .mtile.s-warn .mdot { background: var(--orange); } .mtile.s-bad .mdot { background: var(--down); } .mtile.s-done .mdot, .mtile.s-none .mdot { background: var(--t3); }
+  .mtile.s-warn { border-color: var(--orange); } .mtile.s-bad { border-color: var(--down); }
+  .mtile.spare { border-style: dashed; background: var(--bg); color: var(--t2); }
+  .mtile:hover { background: rgb(40 45 58); }
+  .mapc.focus .mtile:not(.hot) { color: var(--t3); border-color: var(--stroke); background: var(--bg2); }
+  .mapc.focus .mtile:not(.hot) .mcode { color: rgb(110 118 132 / .6); }
+  .mapc .mtile.hot { border-color: var(--t2); }
+  .mapc .mtile.picked { border-color: var(--blue); outline: 1px solid var(--blue); }
+  .mline path { fill: none; }
+  .mline .mwire { stroke: var(--t3); stroke-width: 1; opacity: .28; }
+  .mline .mhit { stroke: transparent; stroke-width: 11; pointer-events: stroke; cursor: pointer; }
+  .mapc.focus .mline:not(.hot) .mwire { opacity: .07; }
+  .mline.hot .mwire { stroke: var(--blue); stroke-width: 1.75; opacity: 1; }
+  .mline.hot.dimmed .mwire { opacity: .35; }
+  .mstep circle { fill: var(--blue); stroke: var(--bg); stroke-width: 1.5; }
+  .mstep text { fill: var(--bg); font: 700 10.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-anchor: middle; }
+  .mstep.dimmed { opacity: .35; }
+  .mapv > .side h3 { margin: 12px 0 2px; }
+  .mapv > .side p { margin: 0; font-size: 13px; color: var(--t2); }
+  .mapv > .side p.lead { margin-top: 8px; color: var(--t1); }
+  .mapv > .side .links { margin: 0 -7px; }
+  .mapv > .side .links button { width: 100%; color: var(--t1); }
+  .mapv > .side .links button b { flex: none; max-width: 46%; font-weight: 500; }
+  .mapv > .side .links .what { white-space: normal; color: var(--t2); }
+  .mapv > .side .links .n { flex: none; width: 1.6em; color: var(--blue); font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+  .mapv > .side .links.steps button { padding: 5px 7px; font-size: 13px; }
+  @media (max-width: 720px) {
+    .archv.mapv { overflow: hidden; }
+    .mapv > .archl { flex: 1 1 58%; }
+    .mapv > .side { flex: 1 1 42%; overflow: auto; }
+    .mbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-height: 32px; }
+    .mbar::-webkit-scrollbar { display: none; }
+    .mchecked { margin-left: 0; }
+    .cseg button { padding: 3px 6px; white-space: nowrap; }
+    .mapc { gap: 8px; padding: 8px; }
+    .mplace { padding: 6px 7px 8px; }
+    .mplace[data-place="between"], .mplace[data-place="outside"] { flex: 1 1 100%; }
+    .mtiles { gap: 6px; }
+    .mgroups { gap: 8px 6px; }
+    .mgrp { flex: 1 1 100%; }
+    .mtile { width: calc((100vw - 74px) / 3); min-height: 44px; padding: 4px 12px 4px 6px; font-size: 11.5px; }
+  }
 </style>
 </head>
 <body>
@@ -995,6 +1058,24 @@
     edges: list(d.edges).filter((e) => e && typeof e === 'object' && e.from && e.to).map((e) => ({ ...e, what: str(e.what), dir: ['in', 'out', 'inter'].includes(e.dir) ? e.dir : 'inter' })),
     networks: list(d.networks).filter((n) => n && n.name).map((n) => ({ ...n, members: list(n.members) })),
   });
+  const words = (v) => list(v).filter((x) => typeof x === 'string' && x);
+  const normMap = (raw) => {
+    const d = obj(raw);
+    const services = obj(d.services);
+    const boxes = Object.entries(services).filter(([, b]) => b && typeof b === 'object').map(([id, b]) => ({ id, name: str(b.name) || id, place: str(b.place), group: str(b.group), about: str(b.description), down: str(b.down), used: words(b.used), runs: words(b.runs), spare: b.spare === true, service: str(b.service) }));
+    const known = new Set(boxes.map((b) => b.id));
+    const arrows = list(d.edges).filter((e) => e && known.has(e.from) && known.has(e.to)).map((e) => ({ id: `${e.from}>${e.to}`, from: e.from, to: e.to, what: str(e.what), about: str(e.about), down: str(e.down), used: words(e.used) }));
+    const joins = (s) => arrows.find((a) => a.from === s.from && a.to === s.to) || arrows.find((a) => a.from === s.to && a.to === s.from);
+    return {
+      checked: { on: str(obj(d.checked).on), version: str(obj(d.checked).version) },
+      places: list(d.places).filter((p) => p && p.id).map((p) => ({ id: str(p.id), name: str(p.name), about: str(p.about) })),
+      groups: obj(d.groups),
+      slots: list(d.slots).filter((s) => s && s.id).map((s) => ({ id: str(s.id), name: str(s.name) || str(s.id), about: str(s.about), boxes: words(s.boxes) })),
+      paths: list(d.paths).filter((p) => p && p.id).map((p) => ({ id: str(p.id), name: str(p.name), steps: list(p.steps).filter((s) => s && joins(s)).map((s) => ({ from: s.from, to: s.to, say: str(s.say), arrow: joins(s).id })) })),
+      boxes,
+      arrows,
+    };
+  };
   const normSeries = (d) => ({ ...d, t: list(d.t), host: obj(d.host), containers: obj(d.containers), zones: obj(d.zones) });
   const problems = new Map();
   const guard = (what, fn) => {
@@ -1014,7 +1095,7 @@
   const cardId = (r) => `${r.dir}|${cardKey(r)}`;
   const kindLabel = (k) => KIND_LABEL[k] || k;
 
-  const sel = { box: null, range: '1h', tab: 'host', cview: 'machines', ctr: null, cq: '', af: { m: [], t: [], c: [] }, ag: 'machine', fold: [] };
+  const sel = { box: null, range: '1h', tab: 'host', cview: 'machines', ctr: null, cq: '', af: { m: [], t: [], c: [] }, ag: 'machine', fold: [], see: '' };
   const views = {
     endpoints: { name: 'endpoints', q: '', pick: new Set(), errs: '', sort: DEFAULT_SORT, dir: -1, open: null, detail: null, ui: null },
     calls: { name: 'calls', q: '', pick: new Set(), errs: '', sort: DEFAULT_SORT, dir: -1, open: null, detail: null, ui: null },
@@ -1029,6 +1110,7 @@
   const ctrBuilt = new Map();
   const tm = { data: null, error: null, at: 0, key: '' };
   const mc = { data: null, error: null, at: 0 };
+  const am = { data: null, error: null, at: 0, built: null };
   const MACHINES_EVERY = 5000;
   const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, open: '', picker: '', slots: null, pick: '', go: '', busy: {}, promote: '', choice: '', held: false, sub: 'deploys', drawer: null, grip: null, dsig: '', order: [], shown: null, rows: [] };
   const DEPLOYS_SHOWN = 100;
@@ -1135,8 +1217,9 @@
       tab = kind && kind !== 'http' ? 'calls' : p.has('q') || kind === 'http' ? 'endpoints' : 'host';
     }
     sel.tab = tab;
-    sel.cview = ['arch', 'table'].includes(p.get('view')) ? p.get('view') : tab === 'containers' && p.has('q') ? 'table' : 'machines';
+    sel.cview = ['arch', 'table', 'map'].includes(p.get('view')) ? p.get('view') : tab === 'containers' && p.has('q') ? 'table' : 'machines';
     if (tab === 'containers') sel.cq = p.get('q') || '';
+    if (tab === 'containers' && sel.cview === 'map') sel.see = p.get('see') || '';
     if (tab === 'containers' && sel.cview === 'arch') {
       const csv = (k) => [...new Set((p.get(k) || '').split(',').filter(Boolean))];
       sel.af = { m: csv('am'), t: csv('at').filter((t) => TAG_COLOR[t]), c: csv('ac') };
@@ -1172,6 +1255,7 @@
     if (sel.range !== '1h') p.set('range', sel.range);
     if (sel.tab === 'containers' && sel.cview !== 'machines') p.set('view', sel.cview);
     if (sel.tab === 'containers' && sel.cview === 'table' && sel.cq) p.set('q', sel.cq);
+    if (sel.tab === 'containers' && sel.cview === 'map' && sel.see) p.set('see', sel.see);
     if (sel.tab === 'containers' && sel.cview === 'arch') {
       if (sel.af.m.length) p.set('am', sel.af.m.join(','));
       if (sel.af.t.length) p.set('at', sel.af.t.join(','));
@@ -2268,10 +2352,10 @@
   function containersTab(shown, now) {
     if (!ctrBar) {
       const bar = el('div', 'row');
-      const seg = el('div', 'seg');
+      const seg = el('div', 'seg cseg');
       seg.setAttribute('role', 'group');
       seg.setAttribute('aria-label', 'containers view');
-      for (const [id, label] of [['machines', 'machines'], ['table', 'table and graphs'], ['arch', 'architecture']]) {
+      for (const [id, label] of [['machines', 'machines'], ['table', 'table and graphs'], ['arch', 'live graph'], ['map', 'architecture']]) {
         const b = button(null, label, () => choose({ cview: id }));
         b.dataset.view = id;
         seg.append(b);
@@ -2281,7 +2365,12 @@
     }
     const { bar, seg } = ctrBar;
     for (const b of seg.children) b.setAttribute('aria-pressed', String(sel.cview === b.dataset.view));
-    if (sel.cview === 'arch') return [bar, guard('architecture', () => archSection(now, bar))];
+    if (sel.cview === 'arch') return [bar, guard('live graph', () => archSection(now, bar))];
+    if (sel.cview === 'map') {
+      const map = guard('architecture', () => mapSection(now));
+      placeKids(bar, am.built ? [seg, am.built.checked] : [seg]);
+      return [bar, map];
+    }
     placeKids(bar, [seg]);
     if (sel.cview === 'machines') return [bar, guard('machines', () => machinesView(shown, now))];
     return [bar, guard('containers', () => containerTable(now))];
@@ -3337,6 +3426,370 @@
     if (built) built.unwatch();
     archBuilt.set(K, built2);
     return shell;
+  }
+
+  const MAP_OLD_DAYS = 14;
+  const vNum = (v) => (/^v\d+$/.test(str(v)) ? Number(str(v).slice(1)) : null);
+  function mapChecked(c, now) {
+    const at = Date.parse(`${c.on}T12:00:00Z`);
+    if (Number.isNaN(at)) return { text: 'never checked', old: true };
+    const day = new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).toLowerCase();
+    const live = Math.max(0, ...(state ? state.targets.map((t) => vNum(obj(t.health).version) || 0) : []));
+    const since = live - (vNum(c.version) || Infinity);
+    return { text: `checked ${day} at ${c.version || 'no version'}${since > 0 ? ` · ${since} version${since === 1 ? '' : 's'} ago` : ''}`, old: now - at > MAP_OLD_DAYS * 86400000 };
+  }
+
+  function mapSection(now) {
+    if (!am.data) {
+      const wait = el('div', 'archv grow wait');
+      const left = el('div', 'archl');
+      if (am.error) left.append(el('p', 'note', am.error));
+      left.append(el('p', 'empty', 'loading'));
+      wait.append(left);
+      am.wait = part(am.wait, 'architecture', () => wait);
+      return am.wait;
+    }
+    if (!am.built) am.built = buildMap(am.data);
+    am.built.update(now);
+    return am.built.shell;
+  }
+
+  function buildMap(map) {
+    const boxOf = new Map(map.boxes.map((b) => [b.id, b]));
+    const arrowOf = new Map(map.arrows.map((a) => [a.id, a]));
+    const shell = el('div', 'archv grow mapv');
+    const left = el('div', 'archl');
+    const side = el('aside', 'side');
+    side.dataset.scroll = 'map-side';
+    const mbar = el('div', 'mbar');
+    mbar.setAttribute('role', 'group');
+    mbar.setAttribute('aria-label', 'follow a path');
+    const wrap = el('div', 'mapw');
+    wrap.dataset.scroll = 'map';
+    const canvas = el('div', 'mapc');
+    const under = sv('svg', { class: 'munder', 'aria-hidden': 'true' });
+    const over = sv('svg', { class: 'mtop', 'aria-hidden': 'true' });
+    const defs = sv('defs');
+    const head = sv('marker', { id: 'mhead', viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 8, markerHeight: 8, markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse' });
+    head.append(sv('path', { d: 'M0 0.5 L8 4 L0 7.5z', fill: COLORS.blue }));
+    defs.append(head);
+    const lines = sv('g');
+    under.append(defs, lines);
+    canvas.append(under);
+    wrap.append(canvas);
+    left.append(mbar, wrap);
+    shell.append(left, side);
+
+    const see = () => {
+      const i = sel.see.indexOf(':');
+      const kind = sel.see.slice(0, i), id = sel.see.slice(i + 1);
+      if (kind === 'box' && boxOf.has(id)) return { kind, box: boxOf.get(id) };
+      if (kind === 'arrow' && arrowOf.has(id)) return { kind, arrow: arrowOf.get(id) };
+      if (kind === 'path') { const path = map.paths.find((p) => p.id === id); if (path) return { kind, path }; }
+      if (kind === 'copy') { const copy = map.slots.find((s) => s.id === id); if (copy) return { kind, copy }; }
+      return { kind: '' };
+    };
+    const pick = (next) => {
+      sel.see = sel.see === next ? '' : next;
+      step = -1;
+      writeHash();
+      show();
+    };
+    const show = () => {
+      hover = null;
+      side.scrollTop = 0;
+      paint();
+      fillSide();
+      const s = see();
+      if (s.kind === 'box') bring([s.box.id]);
+      else if (s.kind === 'arrow') bring([s.arrow.from, s.arrow.to]);
+      else if (s.kind === 'path' && s.path.steps.length) bring([s.path.steps[0].from]);
+      else if (s.kind === 'copy') bring(s.copy.boxes);
+    };
+    const bring = (ids) => {
+      const rs = ids.filter((id) => tiles.has(id)).map((id) => tiles.get(id).getBoundingClientRect());
+      if (!rs.length || !rs[0].width) return;
+      const v = wrap.getBoundingClientRect(), room = 28;
+      let top = Math.min(...rs.map((r) => r.top)) - room, bottom = Math.max(...rs.map((r) => r.bottom)) + room;
+      if (bottom - top > v.height) { top = rs[0].top - room; bottom = rs[0].bottom + room; }
+      if (top < v.top) wrap.scrollTop += top - v.top;
+      else if (bottom > v.bottom) wrap.scrollTop += bottom - v.bottom;
+    };
+    let laid = false;
+    let step = -1, hover = null, live = new Map(), known = false;
+
+    const tiles = new Map();
+    for (const p of map.places) {
+      const mine = map.boxes.filter((b) => b.place === p.id);
+      if (!mine.length) continue;
+      const sec = el('section', 'mplace');
+      sec.dataset.place = p.id;
+      sec.append(el('h3', null, p.name));
+      if (p.about) sec.append(el('span', 'mabout', p.about));
+      const groups = el('div', 'mgroups');
+      for (const g of [...new Set(mine.map((b) => b.group))]) {
+        const box = el('div', 'mgrp');
+        const label = str(map.groups[g]);
+        if (label) box.append(el('div', 'mlabel', label));
+        const row = el('div', 'mtiles');
+        for (const b of mine.filter((x) => x.group === g)) {
+          const t = button('mtile', null, () => pick(`box:${b.id}`));
+          t.dataset.id = b.id;
+          t.append(el('span', 'mword', b.name));
+          const code = b.service || b.id;
+          if (b.runs.length && code !== b.name) t.append(el('span', 'mcode', code));
+          t.append(el('i', 'mdot'));
+          t.addEventListener('mouseenter', () => { hover = { box: b }; paint(); });
+          t.addEventListener('mouseleave', () => { hover = null; paint(); });
+          tiles.set(b.id, t);
+          row.append(t);
+        }
+        box.append(row);
+        groups.append(box);
+      }
+      sec.append(groups);
+      canvas.append(sec);
+    }
+    canvas.append(over);
+    canvas.addEventListener('click', (e) => { if (sel.see && !e.target.closest('.mtile, .mline')) pick(sel.see); });
+
+    const wires = new Map();
+    for (const a of map.arrows) {
+      const g = sv('g', { class: 'mline', 'data-id': a.id });
+      const wire = sv('path', { class: 'mwire' }), hit = sv('path', { class: 'mhit' });
+      g.append(wire, hit);
+      hit.addEventListener('mouseenter', () => { hover = { arrow: a }; paint(); });
+      hit.addEventListener('mouseleave', () => { hover = null; paint(); });
+      hit.addEventListener('click', () => pick(`arrow:${a.id}`));
+      lines.append(g);
+      wires.set(a.id, { g, wire, hit });
+    }
+
+    const lay = () => {
+      const o = canvas.getBoundingClientRect();
+      if (!o.width) return;
+      for (const s of [under, over]) { s.setAttribute('width', canvas.scrollWidth); s.setAttribute('height', canvas.scrollHeight); }
+      const at = new Map([...tiles].map(([id, t]) => { const r = t.getBoundingClientRect(); return [id, { x: r.left - o.left + r.width / 2, y: r.top - o.top + r.height / 2, w: r.width / 2, h: r.height / 2 }]; }));
+      const lean = (from, to) => Math.max(-from.w * 0.7, Math.min(from.w * 0.7, (to.x - from.x) * 0.18));
+      for (const a of map.arrows) {
+        const s = at.get(a.from), t = at.get(a.to);
+        if (!s || !t) continue;
+        const x1 = s.x + lean(s, t), x2 = t.x + lean(t, s);
+        let d;
+        if (Math.abs(t.y - s.y) > s.h + t.h) {
+          const down = t.y > s.y ? 1 : -1;
+          const y1 = s.y + down * s.h, y2 = t.y - down * t.h, k = Math.max(14, Math.abs(y2 - y1) * 0.45);
+          d = `M${x1} ${y1} C${x1} ${y1 + down * k} ${x2} ${y2 - down * k} ${x2} ${y2}`;
+        } else {
+          const y1 = s.y - s.h, y2 = t.y - t.h, k = Math.min(30, 9 + Math.abs(x2 - x1) * 0.06);
+          d = `M${x1} ${y1} C${x1} ${y1 - k} ${x2} ${y2 - k} ${x2} ${y2}`;
+        }
+        const w = wires.get(a.id);
+        w.wire.setAttribute('d', d);
+        w.hit.setAttribute('d', d);
+      }
+      if (laid) paint(); else { laid = true; show(); }
+    };
+
+    const steps = (path) => {
+      const taken = [];
+      const free = (p) => taken.every((q) => Math.hypot(p.x - q.x, p.y - q.y) > 19);
+      path.steps.forEach((s, i) => {
+        const w = wires.get(s.arrow).wire;
+        if (!w.getAttribute('d')) return;
+        const len = w.getTotalLength();
+        const back = arrowOf.get(s.arrow).from !== s.from;
+        const spots = [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9].map((f) => w.getPointAtLength(len * (back ? 1 - f : f)));
+        const p = spots.find(free) || spots[0];
+        taken.push(p);
+        const g = sv('g', { class: `mstep${step >= 0 && step !== i ? ' dimmed' : ''}`, transform: `translate(${p.x} ${p.y})` });
+        g.append(sv('circle', { r: 9 }), sv('text', { y: 3.8 }, i + 1));
+        over.append(g);
+      });
+    };
+
+    const paint = () => {
+      const s = see();
+      const hot = new Set(), on = new Map(), dim = new Set();
+      const light = (a, back) => { const was = on.get(a.id); on.set(a.id, was !== undefined && was !== back ? 'both' : back); hot.add(a.from).add(a.to); };
+      const around = (b) => { hot.add(b.id); for (const a of map.arrows) if (a.from === b.id || a.to === b.id) light(a, false); };
+      let picked = '';
+      over.replaceChildren();
+      if (hover && s.kind !== 'path') {
+        if (hover.box) around(hover.box); else light(hover.arrow, false);
+      } else if (s.kind === 'box') around(s.box);
+      else if (s.kind === 'arrow') light(s.arrow, false);
+      else if (s.kind === 'copy') for (const id of s.copy.boxes) hot.add(id);
+      else if (s.kind === 'path') {
+        s.path.steps.forEach((x, i) => {
+          const a = arrowOf.get(x.arrow);
+          light(a, a.from !== x.from);
+          if (step >= 0 && step !== i) dim.add(a.id);
+        });
+        if (step >= 0 && s.path.steps[step]) dim.delete(s.path.steps[step].arrow);
+        steps(s.path);
+      }
+      if (s.kind === 'box') picked = s.box.id;
+      canvas.classList.toggle('focus', hot.size > 0);
+      for (const [id, t] of tiles) {
+        t.classList.toggle('hot', hot.has(id));
+        t.classList.toggle('picked', id === picked);
+        t.setAttribute('aria-pressed', String(id === picked));
+      }
+      for (const [id, w] of wires) {
+        const v = on.get(id);
+        w.g.classList.toggle('hot', v !== undefined);
+        w.g.classList.toggle('dimmed', dim.has(id));
+        if (v === false || v === 'both') w.wire.setAttribute('marker-end', 'url(#mhead)'); else w.wire.removeAttribute('marker-end');
+        if (v === true || v === 'both') w.wire.setAttribute('marker-start', 'url(#mhead)'); else w.wire.removeAttribute('marker-start');
+        if (v !== undefined && w.g.nextSibling) lines.append(w.g);
+      }
+      for (const b of mbar.children) b.setAttribute('aria-pressed', String(sel.see === `path:${b.dataset.path}`));
+    };
+
+    for (const p of map.paths) {
+      const b = button('btn fill', p.name, () => { pick(`path:${p.id}`); b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+      b.dataset.path = p.id;
+      mbar.append(b);
+    }
+    const checked = el('span', 'mchecked');
+
+    const WORD = { ok: 'healthy', warn: 'has trouble', bad: 'not working', done: 'done, stopped', none: 'running' };
+    const RANK = ['bad', 'warn', 'ok', 'none', 'done'];
+    const stateOf = (b) => {
+      const mine = live.get(b.id) || [];
+      return mine.length ? RANK.find((g) => mine.some((n) => n.g === g)) || 'none' : '';
+    };
+    const nameOf = (id) => boxOf.get(id).name;
+    const say = (title, text) => { if (text) side.append(el('h3', null, title), el('p', null, text)); };
+    const titleLine = (name, pill) => {
+      const h = el('div', 'np-head');
+      h.append(el('span', 'name', name));
+      if (pill) h.append(pill);
+      const x = button('btn npx', '✕', () => pick(sel.see));
+      x.setAttribute('aria-label', 'close');
+      h.append(x);
+      side.append(h);
+    };
+    const arrowList = (title, arrows, other) => {
+      if (!arrows.length) return;
+      side.append(el('h3', null, title));
+      const box = el('div', 'links');
+      for (const a of arrows) {
+        const b = button(null, null, () => pick(`arrow:${a.id}`));
+        b.append(el('b', null, nameOf(other(a))), el('span', 'what', a.what));
+        b.addEventListener('mouseenter', () => { hover = { arrow: a }; paint(); });
+        b.addEventListener('mouseleave', () => { hover = null; paint(); });
+        box.append(b);
+      }
+      side.append(box);
+    };
+    const boxList = (title, ids, words2) => {
+      side.append(el('h3', null, title));
+      const box = el('div', 'links');
+      for (const id of ids) {
+        const b = button(null, null, () => pick(`box:${id}`));
+        b.append(el('b', null, nameOf(id)), el('span', 'what', words2(boxOf.get(id))));
+        box.append(b);
+      }
+      side.append(box);
+    };
+    const fillSide = () => {
+      side.replaceChildren();
+      const s = see();
+      if (s.kind === 'box') {
+        const b = s.box, g = stateOf(b), mine = live.get(b.id) || [];
+        const pill = g ? el('span', `pill ${g}`, WORD[g]) : b.spare ? el('span', 'pill', 'spare') : null;
+        titleLine(b.name, pill);
+        side.append(el('p', 'lead', b.about));
+        say('when it is down', b.down);
+        say('used by', b.used.join(', '));
+        arrowList('talks to', map.arrows.filter((a) => a.from === b.id), (a) => a.to);
+        arrowList('asked by', map.arrows.filter((a) => a.to === b.id), (a) => a.from);
+        if (mine.length) {
+          side.append(el('h3', null, 'running now'));
+          const box = el('div', 'links');
+          for (const n of mine) {
+            const go = button(null, null, () => { pinned.set(ALL, n.id); choose({ cview: 'arch' }); });
+            go.append(el('b', null, n.name), el('span', 'what', `${WORD[n.g] || n.state}, on ${n.machine || 'this machine'}`));
+            box.append(go);
+          }
+          side.append(box);
+        }
+      } else if (s.kind === 'arrow') {
+        const a = s.arrow;
+        titleLine(`${nameOf(a.from)} → ${nameOf(a.to)}`);
+        side.append(el('p', 'lead', a.about));
+        say('when it breaks', a.down);
+        say('used by', a.used.join(', '));
+        boxList('the two ends', [a.from, a.to], (b) => b.about);
+      } else if (s.kind === 'path') {
+        titleLine(s.path.name);
+        const box = el('div', 'links steps');
+        s.path.steps.forEach((x, i) => {
+          const b = button(null, null, () => {
+            step = step === i ? -1 : i;
+            for (const [k, y] of [...box.children].entries()) y.setAttribute('aria-pressed', String(k === step));
+            if (step >= 0) bring([x.to, x.from]);
+            paint();
+          });
+          b.setAttribute('aria-pressed', 'false');
+          b.append(el('span', 'n', i + 1), el('span', null, x.say));
+          box.append(b);
+        });
+        side.append(box);
+      } else if (s.kind === 'copy') {
+        titleLine(s.copy.name);
+        side.append(el('p', 'lead', s.copy.about));
+        boxList('made of', s.copy.boxes.filter((id) => boxOf.has(id)), (b) => b.about);
+      } else {
+        side.append(el('h3', null, 'copies of the site'));
+        const box = el('div', 'links');
+        for (const c of map.slots) {
+          const b = button(null, null, () => pick(`copy:${c.id}`));
+          b.append(el('b', null, c.name), el('span', 'what', c.about));
+          box.append(b);
+        }
+        side.append(box);
+      }
+      sideSig = sigNow();
+      sideSee = sel.see;
+    };
+
+    let sideSig = '', sideSee = null;
+    const sigNow = () => `${sel.see}|${JSON.stringify([...live].filter(([id]) => sel.see === `box:${id}`))}`;
+    new ResizeObserver(lay).observe(canvas);
+    return {
+      shell,
+      checked,
+      update(now) {
+        const A = archCache.get(ALL), data = A && A.data;
+        if (data) {
+          known = true;
+          live = new Map();
+          for (const n of data.nodes) {
+            const id = str(n.map);
+            if (!id || n.outside) continue;
+            if (!live.has(id)) live.set(id, []);
+            live.get(id).push({ id: n.id, name: n.name, machine: n.machine || '', state: str(n.state), g: nodeState(n, Date.parse(n.at || data.at)) });
+          }
+        }
+        for (const b of map.boxes) {
+          const t = tiles.get(b.id);
+          if (!t) continue;
+          const g = stateOf(b);
+          const cls = `${g ? `s-${g}` : ''}${b.spare && !g && known ? ' spare' : ''}`.trim();
+          if (t.dataset.state !== cls) {
+            for (const c of ['s-ok', 's-warn', 's-bad', 's-done', 's-none', 'spare']) t.classList.toggle(c, cls.split(' ').includes(c));
+            t.dataset.state = cls;
+          }
+        }
+        const c = mapChecked(map.checked, now);
+        if (checked.textContent !== c.text) checked.textContent = c.text;
+        checked.classList.toggle('old', c.old);
+        if (sel.see !== sideSee) { step = -1; show(); } else if (sigNow() !== sideSig) fillSide();
+      },
+    };
   }
 
   const REP_NUM = /-([2-8])$/;
@@ -7561,6 +8014,20 @@
     return true;
   }
 
+  async function loadMap() {
+    if (am.data || Date.now() - am.at < ARCH_EVERY) return false;
+    am.at = Date.now();
+    try {
+      am.data = normMap(await getJson('/api/monitor/architecture/map'));
+      am.error = null;
+      problems.delete('map');
+    } catch (e) {
+      am.error = `could not load the architecture: ${e.message}`;
+      problems.set('map', am.error);
+    }
+    return true;
+  }
+
   async function loadMachines(force) {
     if (!force && Date.now() - mc.at < MACHINES_EVERY) return false;
     mc.at = Date.now();
@@ -7713,6 +8180,7 @@
         const m = pinnedMachine();
         if (m) jobs.push(loadSpark(m, false));
       }
+      else if (sel.cview === 'map') jobs.push(loadMap(), loadArch(force));
       else if (sel.cview === 'machines') jobs.push(loadMachines(force));
       else for (const b of boxesShown()) jobs.push(loadSeries(b, force));
     }
