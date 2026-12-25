@@ -11,6 +11,7 @@ import { HOME_SEARCH_OPENER, PhoneHomeFound, PhoneHomeSearch, useHomeSearch } fr
 import { PHONE_SHELL } from '@/infra/mobile'
 import { PhoneSearchButton } from '@/shared-components/PhoneSearch'
 import { PhoneTop } from '@/shared-components/PhoneTop'
+import { SearchTurnContext, useSearchTurn } from '@/shared-components/search-turn'
 import { cn } from '@/utils/cn'
 import { HIDE_BARS } from '@/utils/hide-bars'
 
@@ -157,6 +158,9 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
   const [restore] = useState(arrived === 'POP' || named)
   const groups = usePhoneGroups()
   const search = useHomeSearch()
+  const main = useRef<HTMLElement>(null)
+  const turn = useSearchTurn(main, search.on)
+  const covered = turn.on && !turn.turning
 
   const onKey = (e: KeyboardEvent) => {
     if (RING_KEYS.includes(e.key)) ring(true)
@@ -169,71 +173,73 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
   }
 
   return (
-    <main className={PHONE_SHELL}>
-      <PhoneTop>
-        <div className="flex min-w-0 flex-1 [container-type:inline-size]">
-          <div
-            ref={tabs}
-            role="tablist"
-            aria-label="home pages"
-            inert={search.on}
-            onKeyDown={onKey}
-            onKeyUp={(e) => e.key === 'Tab' && ring(true)}
-            onPointerDown={() => ring(false)}
-            className={cn('group/tabs relative flex min-w-0 flex-1 overflow-x-auto overflow-y-hidden overscroll-x-contain', WORD_SIZES, HIDE_BARS, search.on && 'invisible')}
-          >
-            {HOME_VIEWS.map((view, i) => (
-              <button
-                key={view}
-                id={`home-tab-${i}`}
-                type="button"
-                role="tab"
-                aria-selected={at === i}
-                aria-controls={`home-page-${i}`}
-                tabIndex={at === i ? 0 : -1}
-                onClick={() => go(i)}
-                className={cn(
-                  'group/tab flex h-full shrink-0 items-center px-[calc(var(--gap)/2)] pb-[calc(5px-0.25rem)] outline-none first:pl-2.5 last:pr-[5px]',
-                  at === i ? 'text-textPrimary' : 'text-textTertiary'
-                )}
-              >
-                <span
-                  data-word=""
-                  className="whitespace-nowrap rounded-control text-[length:var(--word)] font-bold leading-none tracking-[-0.015em] outline-offset-[3px] outline-primaryBlue group-focus-visible/tab:outline group-focus-visible/tab:outline-2 group-data-[ring=off]/tabs:outline-none"
+    <SearchTurnContext value={turn}>
+      <main ref={main} className={PHONE_SHELL}>
+        <PhoneTop>
+          <div data-search-away="" className="flex min-w-0 flex-1 [container-type:inline-size]">
+            <div
+              ref={tabs}
+              role="tablist"
+              aria-label="home pages"
+              inert={search.on}
+              onKeyDown={onKey}
+              onKeyUp={(e) => e.key === 'Tab' && ring(true)}
+              onPointerDown={() => ring(false)}
+              className={cn('group/tabs relative flex min-w-0 flex-1 overflow-x-auto overflow-y-hidden overscroll-x-contain', WORD_SIZES, HIDE_BARS, covered && 'invisible')}
+            >
+              {HOME_VIEWS.map((view, i) => (
+                <button
+                  key={view}
+                  id={`home-tab-${i}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={at === i}
+                  aria-controls={`home-page-${i}`}
+                  tabIndex={at === i ? 0 : -1}
+                  onClick={() => go(i)}
+                  className={cn(
+                    'group/tab flex h-full shrink-0 items-center px-[calc(var(--gap)/2)] pb-[calc(5px-0.25rem)] outline-none first:pl-2.5 last:pr-[5px]',
+                    at === i ? 'text-textPrimary' : 'text-textTertiary'
+                  )}
                 >
-                  {view}
-                </span>
-              </button>
-            ))}
+                  <span
+                    data-word=""
+                    className="whitespace-nowrap rounded-control text-[length:var(--word)] font-bold leading-none tracking-[-0.015em] outline-offset-[3px] outline-primaryBlue group-focus-visible/tab:outline group-focus-visible/tab:outline-2 group-data-[ring=off]/tabs:outline-none"
+                  >
+                    {view}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
+          <div className={cn('flex h-14 shrink-0 items-center', search.on && 'invisible')}>
+            <PhoneSearchButton id={HOME_SEARCH_OPENER} onClick={search.open} />
+          </div>
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1.5">
+            <span className="absolute inset-x-0 bottom-0 h-px bg-secondaryStroke" />
+            <span ref={fill} data-search-away="" className={cn('absolute bottom-0 left-0 h-px bg-primaryBlue', covered && 'invisible')} />
+            <span ref={bar} data-search-away="" className={cn('absolute bottom-0 left-0 h-1.5 bg-primaryBlue will-change-transform', covered && 'invisible')} />
+          </div>
+          {(turn.on || turn.turning) && <PhoneHomeSearch {...search} />}
+        </PhoneTop>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div ref={pages} id="home-pages" inert={search.on} className={cn(covered && 'invisible', 'flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain', HIDE_BARS)}>
+            <Page at={0} name="bulletin" restore={restore}>
+              <PhoneBulletin />
+            </Page>
+            <Page at={1} name="boards" restore={restore} className="flex min-h-full flex-col pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+              <PhoneBoards />
+            </Page>
+            <Page at={2} name="groups" restore={restore}>
+              <PhoneGroups {...groups} text={groupSearch} onText={onGroupSearch} />
+            </Page>
+            <Page at={PROFILE} name="profile" restore={restore} className="flex min-h-full flex-col px-0 [&_.overflow-x-auto]:overscroll-x-contain">
+              <PhoneProfileTab near={near} />
+            </Page>
+          </div>
+          {(turn.on || turn.turning) && <PhoneHomeFound on={turn.on} opening={search.opening} words={search.words} />}
         </div>
-        <div className={cn('flex h-14 shrink-0 items-center', search.on && 'invisible')}>
-          <PhoneSearchButton id={HOME_SEARCH_OPENER} onClick={search.open} />
-        </div>
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1.5">
-          <span className="absolute inset-x-0 bottom-0 h-px bg-secondaryStroke" />
-          <span ref={fill} className={cn('absolute bottom-0 left-0 h-px bg-primaryBlue', search.on && 'invisible')} />
-          <span ref={bar} className={cn('absolute bottom-0 left-0 h-1.5 bg-primaryBlue will-change-transform', search.on && 'invisible')} />
-        </div>
-        {search.on && <PhoneHomeSearch {...search} />}
-      </PhoneTop>
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <div ref={pages} id="home-pages" inert={search.on} className={cn(search.on && 'invisible', 'flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain', HIDE_BARS)}>
-          <Page at={0} name="bulletin" restore={restore}>
-            <PhoneBulletin />
-          </Page>
-          <Page at={1} name="boards" restore={restore} className="flex min-h-full flex-col pb-[max(0.25rem,env(safe-area-inset-bottom))]">
-            <PhoneBoards />
-          </Page>
-          <Page at={2} name="groups" restore={restore}>
-            <PhoneGroups {...groups} text={groupSearch} onText={onGroupSearch} />
-          </Page>
-          <Page at={PROFILE} name="profile" restore={restore} className="flex min-h-full flex-col px-0 [&_.overflow-x-auto]:overscroll-x-contain">
-            <PhoneProfileTab near={near} />
-          </Page>
-        </div>
-        {search.on && <PhoneHomeFound words={search.words} />}
-      </div>
-    </main>
+      </main>
+    </SearchTurnContext>
   )
 }

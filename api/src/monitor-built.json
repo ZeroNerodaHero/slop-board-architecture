@@ -3949,17 +3949,19 @@
       "date": "2026-12-25",
       "pr": 1886,
       "how": [
+        "Before you type it lists the threads you opened or posted in, newest first, and only you see that list.",
         "Results come while you type, up to 5 of each kind, and a + after the number means there are more.",
         "Archived threads count too, and a reply opens its thread at that reply.",
-        "Private and nsfw groups only show for their members, and your hidden words stay hidden.",
-        "It never looks in private messages or group chats."
+        "Private and nsfw groups only show for their members, hidden words stay hidden, and it never looks in private messages or group chats."
       ],
       "also": [
         "global search",
         "site search",
         "find a post",
         "find a reply",
-        "search everything"
+        "search everything",
+        "your threads",
+        "recent threads"
       ]
     },
     {

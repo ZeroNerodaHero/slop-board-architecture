@@ -25,6 +25,7 @@ import { forgetScroll, pressing, userScrolling, watchScrollIntent } from '@/infr
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
 import { mediaKey, stepIn } from '@/infra/media-gallery'
 import { isWriterChanged } from '@/infra/page-account'
+import { keepOpened, useKeepOpened } from '@/infra/my-threads'
 import { queryClient } from '@/infra/query-client'
 import { Badge } from '@/shared-components/Badge'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
@@ -264,6 +265,8 @@ export function ThreadPage({
   const { thread: found, missing, failure, retry, more, rest, loadMore, loadToEnd } = useThreadPosts(board, slug)
   const mine = useMine(board, slug)
   useThreadView(board, slug)
+  const opened = found && { board, slug, hue: spec.hue, subject: found.subject, archived: found.archived, text: found.posts[0]?.op ? found.posts[0].text : '' }
+  useKeepOpened(opened, missing ? { board, slug } : null)
   const asked = askedPosts(useAsks().data, board, slug)
   const closed = !!found && (found.closed || found.archived)
   const covered = useThreadCovered(`${board}/${slug}`) && phone
@@ -723,6 +726,7 @@ export function ThreadPage({
                     held.current = scroller.current?.scrollTop ?? 0
                   }}
                   onSent={(id) => {
+                    if (opened) keepOpened(opened)
                     sent.current = id
                     if (live.current.phone && !away.current) pinEnd(false)
                     else follow()
