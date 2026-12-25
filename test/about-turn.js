@@ -382,6 +382,21 @@ const backAndForth = async (at) => {
   await onSpot(at, THIRD, 'after six fast changes');
   await removes(at, THIRD);
 };
+const widthLate = async (at) => {
+  const { page } = at;
+  const hold = await page.addStyleTag({ content: '#about-editor { width: 600px }' });
+  await wait(300);
+  await byArrows(4)(at);
+  await onSpot(at, THIRD, 'before');
+  for (let i = 0; i < 2; i += 1) {
+    await at.turn();
+    await at.settled();
+  }
+  await hold.evaluate((el) => el.remove());
+  await wait(300);
+  await onSpot(at, THIRD, 'after the width is known');
+  await removes(at, THIRD);
+};
 const sameCases = () =>
   Object.fromEntries(
     Object.entries(REACH).flatMap(([what, [reach, want]]) => [
@@ -907,6 +922,7 @@ const CASES = {
   ...focusCases(),
   ...sameCases(),
   'same: the third block, a window made narrow and wide fast': { desktop: true, blocks: COLUMN, run: backAndForth },
+  'same: the third block, a window made narrow and wide before its width is known': { desktop: true, blocks: COLUMN, run: widthLate },
   ...Object.fromEntries([[700, 450], [450], [450, 1280]].map((widths) => [`focus: nothing has it, a window made ${widths.join(', then ')} px`, { desktop: true, blocks: COLUMN, run: leftAlone(widths) }])),
   ...Object.fromEntries([[1280, 700, 450], [1280, 450], [1280, 450, 1280], [450, 1280]].map((widths) => [`held: a delete key in the friends search, a window of ${widths.join(', then ')} px`, { desktop: true, blocks: COLUMN, run: heldKey(...widths) }])),
   ...backCases(),

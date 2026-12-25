@@ -408,7 +408,7 @@ export function AboutEditor({
   const again = useRef(false);
   useEffect(
     () => () => {
-      again.current = opened.current;
+      again.current ||= opened.current;
       opened.current = false;
     },
     [keepNotice]
