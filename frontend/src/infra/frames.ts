@@ -45,6 +45,7 @@ export type GroupChange =
     }
   | { what: 'timeout'; who: string; until: number | null }
   | { what: 'unrole'; id: string; channels_changed?: boolean }
+  | { what: 'seers' }
   | { what: 'held'; who: string; role: HeldRole }
   | { what: 'unheld'; who: string; id: string }
   | { what: 'owner'; who: string; owner: boolean }

@@ -2611,6 +2611,7 @@
       "pr": 68,
       "how": [
         "Pick the roles that see it. Others do not see the channel at all.",
+        "If its last role is deleted, the channel stays hidden until you open it or pick a role.",
         "Voice channels work the same way."
       ],
       "also": [

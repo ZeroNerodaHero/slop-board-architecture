@@ -824,8 +824,9 @@ async fn mention_notes(db: &PgPool, redis: &Redis, (server, channel): (&str, &st
 fn seen_channel_sql(user: &str, admin: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM channels c WHERE c.server = split_part(n.channel, '/', 1) AND c.name = split_part(n.channel, '/', 2)
-           AND (NOT EXISTS (SELECT 1 FROM channel_roles k WHERE k.server = c.server AND k.channel = c.name) OR {})
+           AND (NOT {} OR {})
            AND {})",
+        crate::groups::KEPT,
         crate::groups::sees_sql(user, admin),
         crate::groups::shield_sql(user, admin)
     )
@@ -1332,6 +1333,14 @@ mod tests {
 
         assert!(channel_read(&pool, sees, false, &room, None).await.unwrap(), "reading the channel reads its mention");
         assert_eq!(mention_count(&pool, sees, &room).await, (1, 0));
+        assert_eq!(item_ids(&pool, sees, false).await.len(), 1);
+
+        sqlx::query("UPDATE channels SET hidden = true WHERE server = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM roles WHERE id = $1").bind(role).execute(&pool).await.unwrap();
+        assert_eq!(says(&pool, place, sender, &everyone, "still here").await, Vec::<Uuid>::new(), "hidden, its last role gone");
+        assert_eq!(item_ids(&pool, sees, false).await, Vec::<i64>::new(), "what was in the inbox is hidden with it");
+        sqlx::query("UPDATE memberships SET owner = true WHERE group_name = $1 AND user_id = $2").bind(&group).bind(blind).execute(&pool).await.unwrap();
+        assert_eq!(says(&pool, place, sender, &everyone, "owner").await, vec![blind], "its owners still hear of it");
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![sender, sees, blind, muted, banned, outside]).execute(&pool).await.unwrap();

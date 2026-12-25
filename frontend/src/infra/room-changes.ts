@@ -26,6 +26,12 @@ export function withoutKept(roles: GroupRole[], channel: string): GroupRole[] {
   return roles.map((role) => (role.channels?.includes(channel) ? { ...role, channels: role.channels.filter((c) => c !== channel) } : role));
 }
 
+export function hiddenWithout(room: GroupRoom, id: string): Channel[] | undefined {
+  const left = new Set(room.roles.flatMap((role) => (role.id === id ? [] : (role.channels ?? []))));
+  const alone = new Set((room.roles.find((role) => role.id === id)?.channels ?? []).filter((name) => !left.has(name)));
+  return alone.size === 0 ? room.channels : room.channels?.map((c) => (alone.has(c.name) ? { ...c, hidden: true } : c));
+}
+
 export function takenByAnother(channels: Channel[] | undefined, name: string, uid: string | undefined): boolean {
   const held = channels?.find((c) => c.name === name)?.uid;
   return !!uid && !!held && held !== uid;
@@ -162,6 +168,7 @@ export function withGroupChange(room: GroupRoom, change: GroupChange, me: Me): G
     case 'unrole':
       return {
         ...room,
+        channels: hiddenWithout(room, change.id),
         roles: room.roles.filter((r) => r.id !== change.id),
         roster: room.roster?.map((m) => ({ ...m, roles: m.roles.filter((r) => r.id !== change.id) })) ?? room.roster,
         holders: room.holders ? Object.fromEntries(Object.entries(room.holders).filter(([id]) => id !== change.id)) : room.holders
@@ -231,6 +238,7 @@ export function mustAsk(room: GroupRoom, change: GroupChange, me: Me): 'room' | 
     case 'join_handled':
       return orNot(isMe(change.name, me));
     case 'shield':
+    case 'seers':
       return 'room';
     case 'channel_order':
       return orNot(leavesOut(room, change.order));

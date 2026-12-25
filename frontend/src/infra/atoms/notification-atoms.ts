@@ -453,6 +453,7 @@ function changesWhatIsSeen(event: GroupChange & { group: string }): boolean {
       break;
     case 'access':
     case 'unrole':
+    case 'seers':
       break;
     default:
       return false;

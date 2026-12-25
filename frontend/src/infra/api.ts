@@ -271,6 +271,7 @@ export interface Channel {
   kind?: ChannelKind;
   user_limit?: number;
   uid?: string;
+  hidden?: boolean;
 }
 
 export type ChannelKind = 'text' | 'voice';

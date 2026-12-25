@@ -4116,9 +4116,12 @@ mod tests {
     const KINDS: [Kind; 4] = [Kind::One, Kind::Every, Kind::RtOne, Kind::RtEvery];
 
     async fn club(tag: &str) -> Club {
+        club_on(rig().await, tag).await
+    }
+
+    async fn club_on(rig: Rig, tag: &str) -> Club {
         use crate::auth::tests::row;
 
-        let rig = rig().await;
         let shield = crate::shield::Config::default();
         let state = crate::test_state(rig.pool.clone(), shield).await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4130,7 +4133,7 @@ mod tests {
         let mut cookies = HashMap::new();
         let mut names = HashMap::new();
         let mut ids = HashMap::new();
-        for who in ["owner", "ann", "bob", "cy"] {
+        for who in ["owner", "ann", "bob", "cy", "dee"] {
             let login = format!("{who}{tag}{run}");
             let id = row(&rig.pool, &login, Some("h")).await;
             cookies.insert(who, cookie_of(&rig.pool, id, &login).await);
@@ -4394,6 +4397,72 @@ mod tests {
         let less = serde_json::json!({ "name": "others", "color": "#ffffff", "perms": {}, "channels": ["staff"] });
         c.ends("cy", "lounge", false, c.act("PUT", &format!("/roles/{}", c.others), less)).await;
         c.done().await;
+    }
+
+    async fn a_channel_that_lost_its_roles(public: bool) {
+        let c = club_on(rig_of(true).await, if public { "lastpub" } else { "lastpriv" }).await;
+        sqlx::query("UPDATE groups SET public = $2 WHERE name = $1").bind(&c.name).bind(public).execute(&c.rig.pool).await.unwrap();
+        let line = "1700000000000-0";
+        let key = format!("{}/staff", c.name);
+        history::store(&c.rig.pool, &key, line, ("bob", None), "zebracrossing", None, (None, None), false, &[], None, &[]).await.unwrap();
+        let mut wrong = Vec::new();
+        let mut check = async |when: &str, sees: &[&str]| {
+            for who in ["owner", "ann", "bob", "cy", "dee", "visitor"] {
+                let cookie = c.cookies.get(who).map(String::as_str);
+                let mut open = Vec::new();
+                for path in ["staff/before", &format!("staff/around/{line}"), "staff/search?q=zebracrossing", "general/search?q=channel:staff%20zebracrossing", "general/search?q=zebracrossing"] {
+                    let (status, _, body) = latest_of(&c.rig, &format!("/chat/{}/{path}", c.name), cookie).await;
+                    open.push((path.to_owned(), status == 200 && body.to_string().contains("zebracrossing")));
+                }
+                wrong.extend(open.into_iter().filter(|(_, open)| *open != sees.contains(&who)).map(|(path, open)| format!("{when}, public {public}: {path} is open to {who}: {open}")));
+            }
+        };
+        let nothing = || serde_json::json!({});
+        let keep_to = |roles: serde_json::Value| c.act("PUT", "/channels/staff/roles", serde_json::json!({ "roles": roles }));
+        check("kept to two roles", &["owner", "ann", "bob", "cy"]).await;
+        c.ends("cy", "staff", false, c.act("DELETE", &format!("/roles/{}", c.others), nothing())).await;
+        check("one of two is deleted", &["owner", "ann", "bob"]).await;
+
+        let mut owners = c.open_all("owner", "staff").await;
+        c.ends("ann", "staff", false, c.act("DELETE", &format!("/roles/{}", c.staffers), nothing())).await;
+        check("the last is deleted", &["owner"]).await;
+        c.say("staff", "owners still hear").await;
+        for (kind, ws) in &mut owners {
+            heard_until(ws, &format!("{kind:?} of an owner"), |f| f["text"] == "owners still hear").await;
+        }
+
+        keep_to(serde_json::json!([])).await;
+        let all = ["owner", "ann", "bob", "cy", "dee", "visitor"];
+        check("opened on purpose", if public { &all } else { &all[..5] }).await;
+        let mut again = c.open_all("dee", "staff").await;
+        c.say("staff", "open again").await;
+        for (kind, ws) in &mut again {
+            heard_until(ws, &format!("{kind:?} of a member"), |f| f["text"] == "open again").await;
+        }
+
+        for holder in ["bob", "dee"] {
+            let id: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'fresh', '#ffffff') RETURNING id").bind(&c.name).fetch_one(&c.rig.pool).await.unwrap();
+            c.act("POST", &format!("/roles/{id}/members"), serde_json::json!({ "name": c.names[holder] })).await;
+            keep_to(serde_json::json!([id])).await;
+            check("a new role", &["owner", holder]).await;
+            c.act("DELETE", &format!("/roles/{id}"), nothing()).await;
+            check("and gone again", &["owner"]).await;
+        }
+        sqlx::query("DELETE FROM chat_lines WHERE channel = $1").bind(&key).execute(&c.rig.pool).await.unwrap();
+        c.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_public_channel_that_lost_its_roles_is_read_by_its_owners() {
+        a_channel_that_lost_its_roles(true).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_private_channel_that_lost_its_roles_is_read_by_its_owners() {
+        a_channel_that_lost_its_roles(false).await;
     }
 
     #[tokio::test]
