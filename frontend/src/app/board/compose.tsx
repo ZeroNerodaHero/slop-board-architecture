@@ -44,6 +44,7 @@ import {
   useState,
   useSyncExternalStore
 } from 'react'
+import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 
 import { boardKeys, takePost } from '@/app/board/data'
@@ -596,8 +597,12 @@ function useDraft({
   }
 
   const commitRef = useRef(commit)
+  const goneRef = useRef(() => {})
   useLayoutEffect(() => {
     commitRef.current = commit
+    goneRef.current = () => {
+      if (saving && !(sending.current && storedAs(saveId, sign.own))) flushSync(() => commit('leaving'))
+    }
     leaveRef.current = () => {
       commit('leaving')
       parkClip()
@@ -609,6 +614,19 @@ function useDraft({
     const timer = window.setTimeout(() => commitRef.current('idle'), AUTOSAVE_MS)
     return () => window.clearTimeout(timer)
   }, [saving, sign.all, busy])
+
+  useEffect(() => {
+    const gone = () => goneRef.current()
+    const hidden = () => {
+      if (document.visibilityState === 'hidden') gone()
+    }
+    window.addEventListener('pagehide', gone)
+    document.addEventListener('visibilitychange', hidden)
+    return () => {
+      window.removeEventListener('pagehide', gone)
+      document.removeEventListener('visibilitychange', hidden)
+    }
+  }, [])
 
   const composing = useRef(false)
   const caret = useRef<{ start: number; end: number } | null>(null)
@@ -658,7 +676,9 @@ function useDraft({
   useEffect(
     () =>
       subscribeSent((sent) => {
-        if (sent.id === openId.current) letGo(sent)
+        if (sent.id !== openId.current) return
+        if (dropped.current) letGo(sent)
+        else flushSync(() => letGo(sent))
       }),
     [letGo]
   )

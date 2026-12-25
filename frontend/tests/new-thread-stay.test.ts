@@ -29,6 +29,9 @@ await import('./alias.ts')
 const TALL = 600
 const SLIDE = 200
 const nothing = () => undefined
+const heard = new Map<string, Set<() => void>>()
+const hear = (name: string, fn: () => void) => void heard.set(name, (heard.get(name) ?? new Set()).add(fn))
+const unhear = (name: string, fn: () => void) => void heard.get(name)?.delete(fn)
 type Props = Record<string, unknown>
 type FakeNode = Record<string, unknown> & { style: Record<string, unknown>; open: boolean; close: () => void }
 const made: FakeNode[] = []
@@ -83,10 +86,12 @@ Object.assign(globalThis, {
     disconnect = nothing
   },
   matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }),
-  addEventListener: nothing,
-  removeEventListener: nothing,
+  addEventListener: hear,
+  removeEventListener: unhear,
   document: {
     ...page,
+    addEventListener: hear,
+    removeEventListener: unhear,
     documentElement: { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } },
     querySelector: () => null,
     querySelectorAll: () => [],
@@ -186,3 +191,36 @@ for (const [id, kept] of [['thread-keep-yes', ['my words']], ['thread-keep-no', 
       kept
     )
   })
+
+const subjects = () => readDrafts().map((draft) => draft.subject)
+const type = (value: string) => flushSync(() => (propsOf(live('thread-subject'))!.onChange as (e: unknown) => void)({ target: { value } }))
+const pageGoes = () => [...(heard.get('pagehide') ?? [])].forEach((fn) => fn())
+
+test('a discarded thread stays gone when the page goes away', () => {
+  press('new-thread-close')
+  press('thread-keep-no')
+  pageGoes()
+  assert.deepEqual(subjects(), [])
+})
+
+test('an open draft deleted from the list stays gone when the page goes away', () => {
+  pass(600)
+  type('my words and more')
+  press('thread-tab-drafts')
+  assert.deepEqual(subjects(), ['my words'])
+  press('thread-draft-delete')
+  press('draft-delete-yes')
+  pass(1)
+  assert.deepEqual(subjects(), [])
+  pageGoes()
+  assert.deepEqual(subjects(), [])
+})
+
+test('words waiting in the form are saved once when the page goes away', () => {
+  type('my words and more')
+  pageGoes()
+  assert.deepEqual(subjects(), ['my words and more'])
+  for (const draft of readDrafts()) dropDraft(draft.id)
+  pageGoes()
+  assert.deepEqual(subjects(), [])
+})

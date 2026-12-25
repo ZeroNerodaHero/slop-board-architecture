@@ -29,6 +29,9 @@ await import('./alias.ts')
 await import('./fetch-xhr.ts')
 
 const nothing = () => undefined
+const heard = new Map<string, Set<() => void>>()
+const hear = (name: string, fn: () => void) => void heard.set(name, (heard.get(name) ?? new Set()).add(fn))
+const unhear = (name: string, fn: () => void) => void heard.get(name)?.delete(fn)
 type FakeNode = Record<string, unknown>
 const page: FakeNode = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null }
 const nodeOf = (name: string): FakeNode => ({
@@ -62,9 +65,9 @@ Object.assign(globalThis, {
       queueMicrotask(() => this.onerror())
     }
   },
-  addEventListener: nothing,
-  removeEventListener: nothing,
-  document: { ...page, documentElement, createElement: nodeOf, querySelector: () => null, getElementById: () => null, visibilityState: 'visible' }
+  addEventListener: hear,
+  removeEventListener: unhear,
+  document: { ...page, addEventListener: hear, removeEventListener: unhear, documentElement, createElement: nodeOf, querySelector: () => null, getElementById: () => null, visibilityState: 'visible' }
 })
 
 const { QueryClientProvider } = await import('@tanstack/react-query')
@@ -75,7 +78,7 @@ const { createRoot } = await import('react-dom/client')
 const { ReplyComposer } = await import('../src/app/board/compose.tsx')
 const { clearStrandedNotice, readPostAs, strandedNotice, writePostAs } = await import('../src/app/board/post-as.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { dropDraft, findDraft, replyDraftId, saveDraft, updateDraft } = await import('../src/app/board/drafts.ts')
+const { dropDraft, findDraft, replyDraftId, saveDraft, subscribeSent, updateDraft } = await import('../src/app/board/drafts.ts')
 const { forgetUploads } = await import('../src/app/board/upload-once.ts')
 const { letGoKeys } = await import('../src/app/board/send-key.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
@@ -1161,4 +1164,125 @@ test('a reply picture cloudflare gives up on goes up again only when send is pre
   await press()
   assert.equal(asked, 2)
   await arrive()
+})
+
+const tell = (name: string) => [...(heard.get(name) ?? [])].forEach((fn) => fn())
+const seen = (state: 'visible' | 'hidden') => {
+  Object.assign(document, { visibilityState: state })
+  tell('visibilitychange')
+}
+const goes = {
+  'the page goes away': () => tell('pagehide'),
+  'the page is hidden': () => {
+    seen('hidden')
+    Object.assign(document, { visibilityState: 'visible' })
+  }
+}
+const ways = Object.entries(goes)
+
+for (const [what, go] of ways) {
+  test(`the last words typed in a reply are a draft the moment ${what}`, () => {
+    type('some')
+    type('some long words')
+    assert.equal(findDraft(DRAFT), null)
+    go()
+    assert.equal(findDraft(DRAFT)?.text, 'some long words')
+  })
+
+  test(`a reply emptied just before ${what} leaves no draft`, () => {
+    type('first')
+    go()
+    type('')
+    go()
+    assert.equal(findDraft(DRAFT), null)
+  })
+
+  test(`words saved once when ${what} never come back after another tab sent or deleted them`, () => {
+    type('first')
+    go()
+    dropDraft(DRAFT)
+    go()
+    tell('pagehide')
+    assert.equal(findDraft(DRAFT), null)
+  })
+
+  test(`an unchanged reply box writes nothing over another tab when ${what}`, () => {
+    type('older')
+    go()
+    saveDraft({ ...findDraft(DRAFT)!, text: 'newer' })
+    go()
+    assert.equal(findDraft(DRAFT)?.text, 'newer')
+    dropDraft(DRAFT)
+    go()
+    assert.equal(findDraft(DRAFT), null)
+  })
+
+  test(`a reply on its way keeps its key when ${what}`, async () => {
+    type('ok')
+    await press()
+    go()
+    reloadPage()
+    assert.equal(box().value, 'ok')
+    await press()
+    assert.ok(keys[0])
+    assert.equal(keys[1], keys[0])
+    await arrive()
+    assert.equal(findDraft(DRAFT), null)
+  })
+
+  test(`words typed on while a reply sends are kept when ${what}, without the sent ones once it lands`, async () => {
+    type('first')
+    await press()
+    type('first and more')
+    go()
+    assert.equal(findDraft(DRAFT)?.text, 'first and more')
+    await arrive()
+    assert.equal(box().value, 'and more')
+    assert.equal(findDraft(DRAFT)?.text, 'and more')
+  })
+
+  test(`sent words stay out of the draft when ${what} right as the reply lands`, async () => {
+    type('first')
+    await press()
+    type('first and more')
+    const off = subscribeSent(go)
+    await arrive()
+    off()
+    assert.equal(findDraft(DRAFT)?.text, 'and more')
+  })
+
+  test(`a reply that landed leaves no draft when ${what}`, async () => {
+    type('first')
+    await press()
+    const off = subscribeSent(go)
+    await arrive()
+    off()
+    go()
+    assert.equal(findDraft(DRAFT), null)
+  })
+
+  test(`a draft gone before a log out stays gone when ${what}`, () => {
+    store.set(meAtom, 'ann')
+    try {
+      type('first')
+      go()
+      assert.equal(findDraft(DRAFT)?.text, 'first')
+      dropDraft(DRAFT)
+      flushSync(() => store.set(meAtom, null))
+      go()
+      assert.equal(findDraft(DRAFT), null)
+    } finally {
+      store.set(meAtom, null)
+    }
+  })
+}
+
+test('coming back to the page saves nothing early, and a closed reply box listens no more', () => {
+  type('some')
+  seen('visible')
+  assert.equal(findDraft(DRAFT), null)
+  leave()
+  dropDraft(DRAFT)
+  tell('pagehide')
+  assert.equal(findDraft(DRAFT), null)
 })

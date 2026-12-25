@@ -29,6 +29,9 @@ await import('./alias.ts')
 await import('./fetch-xhr.ts')
 
 const nothing = () => undefined
+const heard = new Map<string, Set<() => void>>()
+const hear = (name: string, fn: () => void) => void heard.set(name, (heard.get(name) ?? new Set()).add(fn))
+const unhear = (name: string, fn: () => void) => void heard.get(name)?.delete(fn)
 type Props = Record<string, unknown>
 type FakeNode = Record<string, unknown>
 const made: FakeNode[] = []
@@ -88,9 +91,9 @@ Object.assign(globalThis, {
     }
   },
   matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }),
-  addEventListener: nothing,
-  removeEventListener: nothing,
-  document: { ...page, documentElement, body: nodeOf('body'), querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, visibilityState: 'visible' }
+  addEventListener: hear,
+  removeEventListener: unhear,
+  document: { ...page, addEventListener: hear, removeEventListener: unhear, documentElement, body: nodeOf('body'), querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, visibilityState: 'visible' }
 })
 
 let said = ''
@@ -120,7 +123,7 @@ const { flushSync } = await import('react-dom')
 const { createRoot } = await import('react-dom/client')
 const { MemoryRouter, useLocation } = await import('react-router-dom')
 const { NewThreadDialog } = await import('../src/app/board/compose.tsx')
-const { dropDraft, readDrafts, resumeLater, saveDraft } = await import('../src/app/board/drafts.ts')
+const { dropDraft, readDrafts, resumeLater, saveDraft, subscribeSent } = await import('../src/app/board/drafts.ts')
 const { keptClip, keptFile } = await import('../src/app/board/kept-files.ts')
 const { letGoKeys } = await import('../src/app/board/send-key.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
@@ -1077,5 +1080,72 @@ for (const status of [429, 503, 504, 520, 522, 523]) {
     assert.deepEqual(posted[0]?.imageIds, ['up-1'])
     answer(false)
     await wait(30)
+  })
+}
+
+const tell = (name: string) => [...(heard.get(name) ?? [])].forEach((fn) => fn())
+const seen = (state: 'visible' | 'hidden') => {
+  Object.assign(document, { visibilityState: state })
+  tell('visibilitychange')
+}
+const goes = {
+  'the page goes away': () => tell('pagehide'),
+  'the page is hidden': () => {
+    seen('hidden')
+    Object.assign(document, { visibilityState: 'visible' })
+  }
+}
+const ways = Object.entries(goes)
+
+for (const [what, go] of ways) {
+  test(`the last words typed in a new thread are a draft the moment ${what}`, () => {
+    type('thread-subject', 'hello')
+    type('thread-text', 'some long words')
+    assert.deepEqual(drafts(), [])
+    go()
+    assert.deepEqual(drafts(), [['hello', 'some long words']])
+  })
+
+  test(`nothing on screen changes when ${what} while a new thread sends`, async () => {
+    await fill()
+    await start()
+    const before = listed()
+    go()
+    await wait(30)
+    assert.equal(listed(), before)
+    assert.deepEqual(drafts(), [['hello', 'first']])
+    answer(true)
+    await until(() => board.path === '/board/tech/made')
+    go()
+    assert.deepEqual(drafts(), [])
+  })
+
+  test(`words typed on while a new thread sends are kept when ${what}, without the sent ones once it lands`, async () => {
+    await fill()
+    await start()
+    type('thread-text', 'first and more')
+    go()
+    assert.deepEqual(drafts(), [['hello', 'first and more']])
+    const off = subscribeSent(go)
+    answer(true)
+    await until(() => board.path === '/board/tech/made')
+    off()
+    go()
+    assert.deepEqual(drafts(), [['', 'and more']])
+  })
+
+  test(`a second box of a thread that lands lets go of the sent words when ${what} right then`, async () => {
+    await fill()
+    await start()
+    const id = readDrafts()[0]!.id
+    await close()
+    board.show(true)
+    resume(id)
+    type('thread-text', 'first and more')
+    const off = subscribeSent(go)
+    answer(true)
+    await wait(50)
+    off()
+    assert.deepEqual(drafts(), [['', 'and more']])
   })
 }
