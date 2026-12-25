@@ -13,6 +13,7 @@ import { TOOL } from './tool';
 import { BlockView, type PageMeta } from './BlockView';
 import { MarkRow } from './FormatTools';
 import { KIND_ICON } from './GridParts';
+import { caretToEnd } from './text-room';
 
 type Fit = { w: number; h: number; k: number };
 
@@ -27,12 +28,7 @@ function typeIn(host: HTMLElement | null): boolean {
   const editable = host?.querySelector<HTMLElement>('[contenteditable="true"]');
   if (!editable) return false;
   editable.focus({ preventScroll: true });
-  const r = document.createRange();
-  r.selectNodeContents(editable);
-  r.collapse(false);
-  const s = window.getSelection();
-  s?.removeAllRanges();
-  s?.addRange(r);
+  caretToEnd(editable);
   return true;
 }
 

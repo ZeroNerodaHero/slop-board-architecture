@@ -74,6 +74,13 @@ export function placeCaret(line: HTMLElement, spot: number) {
   window.getSelection()?.collapse(...nodeAt(line, spot));
 }
 
+export function caretToEnd(root: HTMLElement) {
+  let last: Node = root;
+  while (last.lastChild) last = last.lastChild;
+  const line = lineAt(root, last) ?? root;
+  placeCaret(line, lineSpot(line));
+}
+
 export function breakBefore(root: HTMLElement): Spot | null {
   const at = spotIn(root);
   const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
