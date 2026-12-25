@@ -181,6 +181,41 @@ test('in safari a long unbroken stretch that mixes scripts, numbers or marks is 
   for (const text of [...REAL, ...PEOPLE, ...lists.map((words) => fill(words, 1_990))]) assert.equal(markedPieces(text), text, text.slice(0, 30))
 })
 
+test('in safari letters that join stay joined where a long text is drawn in pieces', async () => {
+  const { markedPieces } = await import('../src/shared-components/direction-marks.ts')
+  const glued = (n: number, sign: string, words: string[]) => fill(words.join(sign) + sign, n)
+  const arabic = ['السلام', 'عليكم', 'ورحمة', 'الله', 'وبركاته', 'مدرسة', 'كتاب', 'صديقي', 'بيت', 'شمس']
+  const voweled = ['مُحَمَّدٌ', 'كِتَابٌ', 'مَدْرَسَةٌ', 'بَيْتٌ', 'شَمْسٌ']
+  const texts = [
+    glued(1_500, '', arabic),
+    glued(230, '', voweled),
+    glued(600, '', voweled),
+    glued(600, '،', voweled),
+    glued(1_400, '', ['می\u200cخواهم', 'کتاب\u200cها', 'نمی\u200cدانم']),
+    glued(1_400, '', ['گرمی', 'خوبصورت', 'پاکستان', 'زندگی', 'ہے', 'لڑکے']),
+    glued(1_400, '', ['کوردستان', 'ئەمە', 'زمانی', 'پێشمەرگە', 'خۆشەویستی']),
+    glued(1_300, '', ['ܫܠܡܐ', 'ܟܬܒܐ', 'ܡܕܝܢܬܐ']),
+    glued(700, '߸', ['ߒߞߏ', 'ߟߐ߫ߛߌ', 'ߓߊߡߊ']),
+    glued(700, '᠂', ['ᠮᠣᠩᠭᠣᠯ', 'ᠪᠢᠴᠢᠭ']),
+    glued(700, '⹁', ['𞤢𞤣𞤤𞤢𞤥', '𞤆𞤵𞤤𞤢𞤪'])
+  ]
+  const free = /[،߸᠂⹁\u200cءاأإآدذرزژڑوۆةەےܐܕܬ]\p{M}*$/u
+  for (const text of texts) {
+    const pieces = [markedPieces(text)].flat()
+    assert.equal(pieces.join(''), text)
+    assert.ok(pieces.length > 1, text.slice(0, 30))
+    for (const piece of pieces.slice(0, -1)) {
+      assert.match(piece, free)
+      assert.ok(piece.length >= 32 && piece.length <= 66, `${piece.length}: ${piece}`)
+    }
+  }
+  for (const unit of ['ه', 'ߒ', 'ᠮ', 'بَ']) {
+    const pieces = [markedPieces(fill(unit, 1_990))].flat()
+    assert.ok(pieces.length >= 30, `${unit}: ${pieces.length}`)
+    assert.ok(Math.max(...pieces.map((piece) => piece.length)) <= 65, unit)
+  }
+})
+
 test('every place that shows what people write draws it in those pieces', () => {
   for (const file of ['app/board/post-format.ts', 'app/board/quotes.tsx', 'app/board/thread-row.tsx', 'app/board/catalog.tsx', 'app/home/news-words.tsx', 'app/search/SearchResults.tsx', 'shared-components/RowText.tsx', 'shared-components/BoundText.tsx', 'shared-components/LinkedText.tsx', 'shared-components/ChatCode.tsx'])
     assert.match(src(file), /markedPieces\(/, file)

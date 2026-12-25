@@ -17,6 +17,8 @@ const ARMENIAN_FACE = -2;
 const SOLID = /[\p{L}\p{N}]/u;
 const ARMENIAN = /[\u0531-\u058f]/;
 const TURNS = /(?=\p{L})[\u0590-\u08ff\ufb1d-\ufefc]/u;
+const STANDS_FREE =
+  /(?:(?![\0-\u00a0\u1807\u180a])\p{P}|[\u200c\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2\u06d3\u06d5\u06ee\u06ef\u0710\u0715-\u0719\u071e\u0728\u072a\u072c\u072f\u074d\u0759-\u075b\u076b\u076c\u0771\u0773\u0774\u0778\u0779\u0840\u0846\u0847\u0849\u0854\u0856-\u0858\u0867\u0869\u086a\u0870-\u0882\u088e\u08aa-\u08ae\u08b1\u08b2\u08b9])\p{M}{0,11}$/u;
 const phrases = 'Segmenter' in Intl ? new Intl.Segmenter('th', { granularity: 'word' }) : null;
 
 const alone: boolean[] = [];
@@ -98,13 +100,15 @@ function cut(stretch: string): string[] {
   const pieces: string[] = [];
   let piece = '';
   let plain = false;
+  let last = '';
   for (const cluster of clustersOf(stretch)) {
     const own = cluster < '\u00a1';
-    if (piece.length >= PIECE_MOST || (piece.length >= PIECE && own !== plain)) {
+    if (piece.length >= PIECE_MOST || (piece.length >= PIECE && (own !== plain || STANDS_FREE.test(last)))) {
       pieces.push(piece);
       piece = '';
     }
     piece += cluster;
+    last = cluster;
     plain = own;
   }
   return [...pieces, piece];
