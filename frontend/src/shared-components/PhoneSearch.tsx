@@ -3,15 +3,14 @@ import type { KeyboardEvent, ReactNode } from 'react'
 
 import { shouldIgnore } from '@/infra/save-shortcut'
 import { Button } from '@/shared-components/Button'
+import { BAR_BUTTON } from '@/shared-components/PhoneBar'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
-
-export const PHONE_ROUND = "relative mx-1 mb-[5px] size-9 shrink-0 px-0 py-0 after:absolute after:-inset-[5px] after:content-[''] max-md:min-h-9"
 
 export function PhoneSearchButton({ id, disabled, onClick, className }: { id: string; disabled?: boolean; onClick: () => void; className?: string }) {
   return (
     <Tooltip content="search" hideOnPress>
-      <Button id={id} size="sm" aria-label="search" disabled={disabled} onClick={onClick} className={cn(PHONE_ROUND, className)}>
+      <Button id={id} size="sm" aria-label="search" disabled={disabled} onClick={onClick} className={cn(BAR_BUTTON, className)}>
         <RiSearchLine aria-hidden size={18} />
       </Button>
     </Tooltip>

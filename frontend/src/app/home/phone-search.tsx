@@ -46,7 +46,7 @@ export function useHomeSearch() {
 
 export function PhoneHomeSearch({ words, type, close }: { words: string; type: (words: string) => void; close: () => void }) {
   return (
-    <div className="absolute bottom-0 left-0 right-14 h-14">
+    <div className="absolute left-0 right-14 top-[var(--safe-top,0px)] h-14">
       <PhoneSearchRow id="home-search-close" onClose={close}>
         <SearchBox id={FIELD} label="search" value={words} onChange={type} maxLength={SEARCH_LETTERS} className="h-11" />
       </PhoneSearchRow>

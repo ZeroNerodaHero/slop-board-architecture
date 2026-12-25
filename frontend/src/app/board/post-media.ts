@@ -15,3 +15,13 @@ export function postMedia(post: Pick<Post, 'images' | 'file' | 'fileAt' | 'audio
     return [];
   });
 }
+
+export interface ThreadShot {
+  key: string;
+  post: number;
+  item: MediaItem;
+}
+
+export function threadMedia(posts: readonly Post[]): ThreadShot[] {
+  return posts.flatMap((post) => postMedia(post).map((item, i) => ({ key: `${post.id}:${i}`, post: post.id, item })));
+}

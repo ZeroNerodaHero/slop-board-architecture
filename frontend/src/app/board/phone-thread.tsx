@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, type ReactNode } from 'react'
 
 import { Ago } from '@/app/board/clock'
 import { rowOf } from '@/app/board/attach-order'
@@ -25,9 +25,13 @@ import { cn } from '@/utils/cn'
 const TALL = "relative after:absolute after:inset-x-0 after:-bottom-2 after:-top-1.5 after:content-['']"
 const NAME = 'inline-flex h-[30px] min-w-11 items-center gap-1 font-code text-[11px] font-semibold text-primaryBlue'
 
-export function PhoneThreadBar({ board }: { board: Board | null }) {
+export function PhoneThreadBar({ board, children }: { board: Board | null; children?: ReactNode }) {
   const back = usePhoneBack()
-  return <PhoneBar back={back} name={board && `/${board.slug}/`} color={board ? boardColor(board.hue) : undefined} />
+  return (
+    <PhoneBar back={back} name={board && `/${board.slug}/`} color={board ? boardColor(board.hue) : undefined}>
+      {children}
+    </PhoneBar>
+  )
 }
 
 export function PhoneThreadHead({ subject }: { subject: string }) {

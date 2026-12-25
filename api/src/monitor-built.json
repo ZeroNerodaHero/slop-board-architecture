@@ -1153,14 +1153,15 @@
       "id": "picture-viewer",
       "group": "posting",
       "name": "picture viewer",
-      "what": "Opens a picture or video big over the page.",
-      "where": "any thread, press a picture or video",
+      "what": "Opens a picture or video big, and goes through all of a thread.",
+      "where": "any thread, press a picture, or the pictures button in the header",
       "date": "2026-12-17",
       "pr": 914,
       "how": [
-        "The arrows go only through the pictures and videos of that post.",
-        "The download button saves a picture as png, jpg, webp or the original.",
-        "Press beside it or press Escape to close."
+        "The pictures button goes through every picture and video of the thread.",
+        "A press on a picture goes only through the ones of that post.",
+        "Swipe on a phone, or use the arrows, the arrow keys or the mouse wheel.",
+        "The download button saves a picture as png, jpg, webp or the original."
       ],
       "also": [
         "lightbox",
@@ -1168,7 +1169,9 @@
         "zoom",
         "gallery",
         "download image",
-        "image viewer"
+        "image viewer",
+        "all pictures",
+        "swipe"
       ]
     },
     {
@@ -3870,6 +3873,7 @@
       "where": "home page on a phone, the round search button next to your picture",
       "link": "https://nodentity.xyz/",
       "date": "2026-12-25",
+      "pr": 1886,
       "how": [
         "Results come while you type, up to 5 of each kind, and a + after the number means there are more.",
         "Archived threads count too, and a reply opens its thread at that reply.",
@@ -3972,12 +3976,13 @@
       "id": "phone-home-header",
       "group": "phone",
       "name": "phone home header",
-      "what": "Switches between bulletin, boards and groups at the top of the home page.",
+      "what": "Switches between bulletin, boards, groups and your profile at the top of the home page.",
       "where": "home page on a phone",
       "date": "2026-12-23",
       "pr": 1432,
       "how": [
         "Press a word or swipe sideways to change page, and a bar moves under the word you are on.",
+        "The profile page is your own profile, or \"sign up\" and \"log in\" when you are logged out.",
         "Your pfp is on the right, or \"log in\" when you are logged out."
       ],
       "also": [

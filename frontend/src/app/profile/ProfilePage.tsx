@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { KeepPlace } from '@/app/profile/KeepPlace';
 import { PhoneProfile, PhoneProfileLoading, ProfileEmpty } from '@/app/profile/PhoneProfile';
@@ -22,6 +22,7 @@ import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { NoSuchUser } from '@/shared-components/NoSuchUser';
 import { PageFrame } from '@/shared-components/PageFrame';
+import { profilePath } from '@/shared-components/ProfileLink';
 import { useProfileCard } from '@/shared-components/ProfilePopup';
 import { cn } from '@/utils/cn';
 
@@ -120,17 +121,34 @@ function Loaded({
   );
 }
 
-function Body({ name }: { name: string }) {
+function InTab({ phoneBar, children }: { phoneBar: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      {phoneBar}
+      {children}
+    </>
+  );
+}
+
+const wantsEditor = (state: unknown) => (state as { edit?: boolean } | null)?.edit === true;
+
+function Body({ name, tab = false }: { name: string; tab?: boolean }) {
   const { load, retry, published, reread } = usePage(name);
   useBarShift();
   const me = useAtomValue(meAtom);
   const mine = me === name;
   const mobile = useIsMobile();
   const back = usePhoneBack();
-  const [editing, setEditing] = useState(false);
+  const navigate = useNavigate();
+  const { state: asked } = useLocation();
+  const [editing, setEditing] = useState(!tab && wantsEditor(asked));
   const [pending, setPending] = useState(false);
   const [held] = useState(deskHold);
+  useEffect(() => {
+    if (!tab && wantsEditor(asked)) void navigate(profilePath(name), { replace: true, state: null, preventScrollReset: true });
+  }, [tab, asked, name, navigate]);
   const edit = () => {
+    if (tab) return void navigate(profilePath(name), { state: { edit: true } });
     held.set(null);
     setEditing(true);
   };
@@ -151,16 +169,17 @@ function Body({ name }: { name: string }) {
     if (!mine) setEditing(false);
   }
   const waiting = load.kind === 'loading' || (load.kind === 'page' && me === undefined);
-  useTabTitle(load.kind === 'gone' ? 'no such user' : name);
+  useTabTitle(tab ? null : load.kind === 'gone' ? 'no such user' : name);
+  const Frame = tab ? InTab : PageFrame;
   return (
-    <PageFrame
+    <Frame
       title={name}
       titleId="profile-title"
       wide
       phoneBar={
         <PhoneProfileBar
           name={name}
-          back={back}
+          back={tab ? null : back}
           state={load.kind}
           known={me !== undefined}
           mine={mine}
@@ -225,7 +244,7 @@ function Body({ name }: { name: string }) {
         </div>
       </div>
       <KeepPlace editing={editing && mine} />
-    </PageFrame>
+    </Frame>
   );
 }
 
@@ -233,4 +252,8 @@ export function ProfilePage() {
   const { name } = useParams<{ name: string }>();
   const clean = cleanName(name);
   return <Body key={clean} name={clean} />;
+}
+
+export function ProfileTab({ name }: { name: string }) {
+  return <Body key={name} name={name} tab />;
 }

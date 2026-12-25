@@ -14,8 +14,8 @@ import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
 import { useSheetBack } from '@/shared-components/MobileSheet'
-import { PhoneBar } from '@/shared-components/PhoneBar'
-import { PHONE_ROUND, PhoneSearchButton, PhoneSearchRow } from '@/shared-components/PhoneSearch'
+import { BAR_BUTTON, PhoneBar } from '@/shared-components/PhoneBar'
+import { PhoneSearchButton, PhoneSearchRow } from '@/shared-components/PhoneSearch'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { shortCount } from '@/utils/count'
 
@@ -78,7 +78,7 @@ export function PhoneBoardBar({ slug, board, archive, onCompose }: { slug: strin
     >
       <PhoneSearchButton id={OPENER} disabled={!board} onClick={open} />
       {!archive && (
-        <NewThreadButton disabled={!board} onClick={onCompose} className={PHONE_ROUND} />
+        <NewThreadButton disabled={!board} onClick={onCompose} className={BAR_BUTTON} />
       )}
     </PhoneBar>
   )

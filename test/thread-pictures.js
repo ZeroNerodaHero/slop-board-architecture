@@ -1,0 +1,429 @@
+const playwright = require('./browser');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 3);
+const SHOTS = process.env.SHOTS;
+const NOW = Date.now();
+const LONG = 'a-board-with-a-very-long-name-that-never-fits';
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const many = (n, of) => Array.from({ length: n }, (_, i) => of(i));
+const boards = ['tech', LONG].map((slug, i) => ({ slug, title: slug, hue: 120 + i * 90, slots: 100, threads: 4, posts: 50, images: 9, archived: 0, category: 'main' }));
+const image = (n) => ({ id: `pic${n}`, src: `/api/chat-images/pic${n}`, aspect: n % 2 ? 1.5 : 0.75 });
+const clip = { id: 'f1', kind: 'video', name: 'clip.mp4', size: 9, src: '/f1', videoId: 'clip', posterId: 'pic4', poster: '/api/chat-images/pic4', w: 600, h: 400, durationMs: 4000 };
+const post = (id, pictures = [], over = {}) => ({ id, text: `post ${id} with a few words`, at: NOW - 9e6 + id * 60000, op: id === 1, images: pictures.map(image), audio: null, file: null, reply: null, ...over });
+const page1 = many(40, (i) => post(i + 1, { 1: [1], 6: [2, 3], 20: [5], 30: [6, 7] }[i + 1], i + 1 === 12 ? { file: clip, fileAt: 0 } : {}));
+const page2 = many(30, (i) => post(i + 41, { 45: [8], 60: [9, 10], 70: [11] }[i + 41]));
+const THREADS = {
+  many: (after) => (after ? { posts: page2, hasMoreAfter: false } : { posts: page1, hasMoreAfter: true }),
+  one: () => ({ posts: many(5, (i) => post(i + 1, i === 1 ? [1] : [])), hasMoreAfter: false }),
+  none: () => ({ posts: many(5, (i) => post(i + 1)), hasMoreAfter: false })
+};
+const card = (board, slug, i) => ({
+  slug, board, subject: `${slug} pictures`, opNum: 1, opName: null, createdAt: NOW - i * 60000, bumpedAt: NOW - i * 60000, lastPostAt: NOW - i * 60000, replies: 4, images: 0, views: 9, sticky: false, sunk: false,
+  excerpt: 'a few words', opText: 'a few words', thumb: null, last: []
+});
+const drawing = (id) => {
+  const n = Number(id.replace('pic', ''));
+  const [w, h] = n % 2 ? [900, 600] : [600, 800];
+  const hue = (n * 47) % 360;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="hsl(${hue} 45% 35%)"/><circle cx="${w * 0.7}" cy="${h * 0.3}" r="90" fill="hsl(${hue + 40} 70% 65%)"/><path d="M0 ${h} L${w * 0.35} ${h * 0.45} L${w * 0.6} ${h * 0.8} L${w * 0.75} ${h * 0.6} L${w} ${h}Z" fill="hsl(${hue + 160} 35% 25%)"/><text x="50%" y="55%" font-family="sans-serif" font-size="120" fill="white" text-anchor="middle">${n}</text></svg>`;
+};
+
+function answer(url, me, state) {
+  const p = url.pathname;
+  if (p === '/api/me') return me ? { id: '00000000-0000-0000-0000-000000000001', name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true } : null;
+  if (p === '/api/boards') return { boards, totals: { threads: 8, posts: 50, images: 9, archived: 0 }, at: NOW };
+  const [, slug, rest] = p.match(/^\/api\/boards\/([^/]+)\/(.+)$/) || [];
+  const board = boards.find((one) => one.slug === slug);
+  if (board && rest === 'threads') return { board, threads: Object.keys(THREADS).map((name, i) => card(slug, name, i)), next: null };
+  const name = rest?.match(/^threads\/(\w+)$/)?.[1];
+  const after = Number(url.searchParams.get('after') || 0);
+  if (board && after) state.pages = (state.pages ?? 0) + 1;
+  if (board && THREADS[name]) return { board, thread: { subject: `${name} pictures`, archived: false, closed: false, replies: 4, views: 9, ...THREADS[name](after) } };
+  if (p.endsWith('/mine')) return { postIds: [] };
+  if (p === '/api/news') return { posts: [] };
+  if (p === '/api/feed') return { posts: [] };
+  if (p === '/api/me/board-filters') return { hiddenBoards: [], words: [], hiddenThreads: [] };
+  if (p === '/api/notifications') return { settings: {}, items: [] };
+  if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
+  if (p === '/api/oauth/providers') return { providers: [] };
+  if (['/api/groups', '/api/following', '/api/dms', '/api/people'].includes(p)) return [];
+  return undefined;
+}
+
+async function open(browser, { width = 390, me = 'ann', settings = {}, state = {} } = {}) {
+  const { defaultBrowserType, ...phone } = playwright.devices['iPhone 13'];
+  const size = { viewport: { width, height: width < 768 ? 760 : 800 } };
+  const context = await browser.newContext({ ...(width < 768 ? phone : {}), ...size, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript((name) => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+    for (const [key, value] of Object.entries(name)) localStorage.setItem(`settings.${key}`, JSON.stringify(value));
+  }, settings);
+  await context.routeWebSocket(/.*/, () => {});
+  await context.routeWebSocket(/\/rt$/, (ws) => {
+    state.push = (frame) => ws.send(JSON.stringify(frame));
+    ws.onMessage((raw) => {
+      const said = JSON.parse(String(raw));
+      if (said.type === 'hello') state.push({ type: 'ready' });
+      if (said.type === 'sub') state.push({ type: 'subbed', rev: said.rev, topics: said.topics, refused: [], evicted: [] });
+      state.live ||= said.type === 'sub' && said.topics.some((topic) => topic.startsWith('board:tech'));
+    });
+  });
+  const host = new URL(BASE).host;
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
+    const url = new URL(route.request().url());
+    const picture = url.pathname.match(/^\/api\/chat-images\/(pic\d+)$/)?.[1];
+    if (picture) {
+      (state.asked ??= []).push(picture);
+      return route.fulfill({ status: 200, contentType: 'image/svg+xml', headers: { 'cache-control': 'public, max-age=600' }, body: drawing(picture) }).catch(() => undefined);
+    }
+    const body = answer(url, me, state);
+    if (state.broken && url.searchParams.has('after') && url.searchParams.get('after') !== '0') return route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }).catch(() => undefined);
+    const status = url.pathname === '/api/me' && !me ? 401 : body === undefined ? 404 : 200;
+    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  return page;
+}
+
+const BUTTON = '#thread-pictures';
+const VIEW = '#chat-picture-view';
+const visit = async (page, name = 'many', board = 'tech') => {
+  await page.goto(`${BASE}/board/${board}/${name}`);
+  await page.locator('[data-post]').first().waitFor();
+  await page.locator('#user-drawer-open, #notifications').first().waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await wait(150);
+};
+const seen = (page) =>
+  page.evaluate(() => {
+    const box = (selector) => {
+      const at = document.querySelector(selector)?.getBoundingClientRect();
+      return at ? { left: at.left, top: at.top, right: at.right, bottom: at.bottom, width: at.width, height: at.height, middle: (at.top + at.bottom) / 2 } : null;
+    };
+    const el = document.querySelector('#thread-pictures');
+    const at = el?.getBoundingClientRect();
+    const [x, y] = at ? [(at.left + at.right) / 2, (at.top + at.bottom) / 2] : [];
+    const style = (selector) => {
+      const one = document.querySelector(selector);
+      const css = one && getComputedStyle(one);
+      return css && [css.borderRadius, css.borderColor, css.backgroundColor, css.width, css.height].join();
+    };
+    return {
+      count: document.querySelector('#chat-picture-count')?.textContent ?? null,
+      picture: document.querySelector('#chat-picture-view img:not(.hidden)')?.getAttribute('src')?.split('/').pop() ?? null,
+      video: !!document.querySelector('#chat-video-view'),
+      open: !!document.querySelector('#chat-picture-view'),
+      sheet: !!document.querySelector('[data-drawer-open]'),
+      on: document.activeElement?.id,
+      button: box('#thread-pictures'),
+      bell: box('#notifications'),
+      you: box('#user-drawer-open canvas') ?? box('#user-drawer-open'),
+      cell: box('#phone-you'),
+      name: box('#phone-back'),
+      looks: [style('#thread-pictures'), style('#notifications')],
+      reach: !!at && [[-21, 0], [21, 0], [0, -21], [0, 21]].every(([dx, dy]) => el.contains(document.elementFromPoint(x + dx, y + dy))),
+      top: document.querySelector('#thread')?.scrollTop,
+      wide: document.documentElement.scrollWidth - innerWidth,
+      path: location.pathname
+    };
+  });
+const until = async (page, good, what) => {
+  let now;
+  for (const end = Date.now() + 8000; Date.now() < end; await wait(50)) {
+    now = await seen(page);
+    if (good(now)) return now;
+  }
+  throw new Error(`${what}: ${JSON.stringify(now)}`);
+};
+const at = (page, count) => until(page, (now) => (count.endsWith('/') ? now.count?.startsWith(count) : now.count === count), `not at ${count}`);
+const steady = async (page, count) => {
+  await wait(350);
+  const now = await seen(page);
+  expect(count.endsWith('/') ? now.count?.startsWith(count) : now.count === count, `moved on from ${count} to ${now.count}`);
+};
+const start = async (page, count) => {
+  await page.locator(BUTTON).click();
+  await at(page, count);
+};
+const swipe = (page, from, to, y = 380) =>
+  page.evaluate(
+    async ([from, to, y]) => {
+      const target = document.elementFromPoint(from, y);
+      const send = (type, x) => {
+        const touch = { identifier: 1, target, clientX: x, clientY: y };
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : [touch] });
+        Object.defineProperty(event, 'changedTouches', { value: [touch] });
+        target.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      const held = [send('touchstart', from)];
+      for (let i = 1; i <= 6; i += 1) {
+        await new Promise((next) => setTimeout(next, 12));
+        held.push(send('touchmove', from + ((to - from) * i) / 6));
+      }
+      send('touchend', to);
+      return held;
+    },
+    [from, to, y]
+  );
+const flick = (page, sign, axis = 'deltaY') =>
+  page.evaluate(
+    async ([sign, axis]) => {
+      const target = document.querySelector('#chat-picture-view');
+      let kept = true;
+      for (const delta of [2, 9, 30, 70, 90, 80, 66, 54, 44, 35, 28, 22, 17, 13, 10, 7, 5, 3, 2, 1, 1]) {
+        const event = new WheelEvent('wheel', { [axis]: sign * delta, bubbles: true, cancelable: true });
+        target.dispatchEvent(event);
+        kept &&= event.defaultPrevented;
+        await new Promise((next) => setTimeout(next, 12));
+      }
+      return kept;
+    },
+    [sign, axis]
+  );
+const shoot = async (page, name) => {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
+const scrollTo = async (page, id) => {
+  await page.evaluate((to) => document.querySelector(to).scrollIntoView({ block: 'start' }), id);
+  await wait(200);
+};
+
+const CLOSES = {
+  escape: (page) => page.keyboard.press('Escape'),
+  'the x': (page) => page.locator('#chat-picture-close').click(),
+  'a press beside': (page) => page.mouse.click(page.viewportSize().width / 2, page.viewportSize().height - 12)
+};
+
+const TESTS = {
+  ...Object.fromEntries(
+    [320, 390].flatMap((width) =>
+      ['ann', null].map((me) => [
+        `${width} wide, signed ${me ? 'in' : 'out'}: the button is left of the picture, whole, beside a long name`,
+        async (open) => {
+          const page = await open({ width, me });
+          await visit(page, 'none', LONG);
+          const without = await seen(page);
+          expect(!without.button, 'a button with no pictures');
+          await visit(page, 'many', LONG);
+          const now = await until(page, (one) => one.button, 'no button');
+          expect(now.button.width === 36 && now.button.height === 36, `the button is ${now.button.width} by ${now.button.height}`);
+          expect(now.reach, 'less than 44 to press');
+          expect(Math.abs(now.button.middle - now.you.middle) < 1, 'not on the line of the picture');
+          expect(now.button.right <= now.cell.left && now.name.right <= now.button.left, 'over its neighbours');
+          expect(now.wide <= 0, 'wider than the page');
+          expect(JSON.stringify(now.cell) === JSON.stringify(without.cell), 'the picture moved');
+          expect(now.name.left === without.name.left, 'the name moved');
+          await shoot(page, `long-name-${width}-${me ? 'in' : 'out'}`);
+        }
+      ])
+    )
+  ),
+  'a computer: the button is left of the bell and looks like it': async (open) => {
+    const page = await open({ width: 1280 });
+    await visit(page, 'none');
+    const without = await seen(page);
+    expect(!without.button, 'a button with no pictures');
+    await visit(page);
+    const now = await until(page, (one) => one.button, 'no button');
+    expect(now.looks[0] === now.looks[1], `looks differ: ${now.looks.join(' and ')}`);
+    expect(now.button.right < now.bell.left && now.button.top === now.bell.top, 'not left of the bell');
+    expect(JSON.stringify(now.bell) === JSON.stringify(without.bell), 'the bell moved');
+  },
+  'one picture: no count, no arrows': async (open) => {
+    const page = await open();
+    await visit(page, 'one');
+    await page.locator(BUTTON).click();
+    const now = await until(page, (one) => one.picture === 'pic1', 'the picture is not open');
+    expect(now.count === null, 'a count for one picture');
+    expect((await page.locator('#chat-picture-next').count()) === 0, 'arrows for one picture');
+  },
+  'every picture, over both pages of posts, by key': async (open) => {
+    const state = {};
+    const page = await open({ width: 1280, state });
+    await visit(page);
+    await start(page, '1 / 7+');
+    expect((await page.locator('#chat-picture-prev').getAttribute('aria-disabled')) === 'true', 'previous is on at the first');
+    await page.keyboard.press('ArrowLeft');
+    await steady(page, '1 / 7+');
+    const order = [];
+    for (let i = 1; i <= 11; i += 1) {
+      const now = await until(page, (one) => one.count?.startsWith(`${i} /`) && (one.video || one.picture), `not at ${i}`);
+      order.push(now.video ? 'clip' : now.picture);
+      await page.keyboard.press('ArrowRight');
+    }
+    expect(order.join() === 'pic1,pic2,pic3,clip,pic5,pic6,pic7,pic8,pic9,pic10,pic11', `order: ${order}`);
+    await steady(page, '11 / 11');
+  },
+  'only the next and the previous one are loaded ahead': async (open) => {
+    const state = {};
+    const page = await open({ width: 1280, state });
+    await visit(page);
+    await scrollTo(page, '#p1');
+    await wait(400);
+    state.asked = [];
+    await start(page, '1 / 7+');
+    await wait(400);
+    expect(state.asked.every((id) => ['pic1', 'pic2'].includes(id)), `asked ahead: ${state.asked}`);
+  },
+  'it opens at the picture on screen, else the next one below': async (open) => {
+    const page = await open();
+    await visit(page);
+    await scrollTo(page, '#p20');
+    await start(page, '5 /');
+    await page.keyboard.press('Escape');
+    await until(page, (now) => !now.open, 'still open');
+    await scrollTo(page, '#p8');
+    await start(page, '4 /');
+  },
+  'a page that fails is asked for again by next at the last one': async (open) => {
+    const state = { broken: true };
+    const page = await open({ width: 1280, state });
+    await visit(page);
+    await scrollTo(page, '#p20');
+    await page.locator(BUTTON).click();
+    await until(page, (now) => now.count?.endsWith('/ 7+'), 'not open');
+    for (let i = 0; i < 2; i += 1) await page.keyboard.press('ArrowRight');
+    await at(page, '7 / 7+');
+    for (const end = Date.now() + 15000; state.pages < 4 && Date.now() < end; ) await wait(50);
+    await wait(300);
+    state.broken = false;
+    await page.keyboard.press('ArrowRight');
+    await at(page, '8 / 11');
+  },
+  'a live picture joins at the end, a removed one goes and the next takes its place': async (open) => {
+    const state = {};
+    const page = await open({ width: 1280, state });
+    await visit(page, 'one');
+    for (const end = Date.now() + 8000; !state.live && Date.now() < end; ) await wait(50);
+    await page.locator(BUTTON).click();
+    await until(page, (now) => now.picture === 'pic1', 'the picture is not open');
+    const on = { board: 'tech', slug: 'one' };
+    state.push({ type: 'board_post', ...on, post: post(6, [8, 9]), closed: false });
+    const now = await at(page, '1 / 3');
+    expect(now.picture === 'pic1', `the open picture went to ${now.picture}`);
+    await page.keyboard.press('ArrowRight');
+    await at(page, '2 / 3');
+    state.push({ type: 'board_post_removed', ...on, postId: 2, images: 1 });
+    expect((await at(page, '1 / 2')).picture === 'pic8', 'the open picture moved');
+    state.push({ type: 'board_post_removed', ...on, postId: 6, images: 2 });
+    await until(page, (one) => !one.open && !one.button, 'the viewer or the button is still there');
+  },
+  'a swipe is one step and keeps to the viewer, at the edge of the screen too': async (open) => {
+    const page = await open();
+    await visit(page);
+    await start(page, '1 / 7+');
+    expect((await swipe(page, 300, 120)).slice(2).every(Boolean), 'the page got the swipe');
+    await at(page, '2 / 7+');
+    await steady(page, '2 / 7+');
+    expect((await swipe(page, 4, 200, 700)).every(Boolean), 'the page got the edge swipe');
+    await at(page, '1 / 7+');
+    await swipe(page, 4, 200, 700);
+    await steady(page, '1 / 7+');
+    const now = await seen(page);
+    expect(now.open && !now.sheet && now.path === '/board/tech/many', 'the swipe went to the page');
+  },
+  'a flick of the wheel is one step': async (open) => {
+    const page = await open({ width: 1280 });
+    await visit(page);
+    await start(page, '1 / 7+');
+    expect(await flick(page, 1), 'the page got the wheel');
+    await steady(page, '2 / 7+');
+    await flick(page, 1, 'deltaX');
+    await steady(page, '3 /');
+    await flick(page, -1);
+    await steady(page, '2 /');
+  },
+  ...Object.fromEntries(
+    [390, 1280].flatMap((width) =>
+      Object.entries(CLOSES).map(([name, close]) => [
+        `${width} wide: ${name} closes it, back on the button, the thread in its place`,
+        async (open) => {
+          const page = await open({ width });
+          await visit(page);
+          await scrollTo(page, '#p20');
+          const before = await seen(page);
+          await page.locator(BUTTON).click();
+          await at(page, '5 /');
+          await page.keyboard.press('ArrowRight');
+          await until(page, (now) => now.count?.startsWith('6 /'), 'not at 6');
+          await close(page);
+          const now = await until(page, (one) => !one.open, 'still open');
+          expect(now.on === 'thread-pictures', `focus is on ${now.on}`);
+          expect(now.top === before.top, `the thread went from ${before.top} to ${now.top}`);
+        }
+      ])
+    )
+  ),
+  'phone back closes only the viewer, then leaves the thread': async (open) => {
+    const page = await open();
+    await page.goto(`${BASE}/board/tech`);
+    await page.locator('#phone-board-list a[href$="/many"]').click();
+    await page.locator(BUTTON).waitFor();
+    await start(page, '1 / 7+');
+    await page.evaluate(() => history.back());
+    const now = await until(page, (one) => !one.open, 'still open');
+    expect(now.path === '/board/tech/many' && now.on === 'thread-pictures', `at ${now.path}, focus on ${now.on}`);
+    await wait(300);
+    await page.evaluate(() => history.back());
+    await until(page, (one) => one.path === '/board/tech', 'still in the thread');
+  },
+  'a picture in a post opens only that post, a turned phone keeps the open one': async (open) => {
+    const page = await open();
+    await visit(page);
+    await page.locator('#p6-media button').first().click();
+    await at(page, '1 / 2');
+    await swipe(page, 300, 120);
+    await at(page, '2 / 2');
+    await page.keyboard.press('Escape');
+    await until(page, (now) => !now.open, 'still open');
+    await scrollTo(page, '#p1');
+    await start(page, '1 / 7+');
+    await page.keyboard.press('ArrowRight');
+    await at(page, '2 / 7+');
+    await page.setViewportSize({ width: 844, height: 390 });
+    await wait(300);
+    const now = await seen(page);
+    expect(now.open && now.count?.startsWith('2 /'), `after the turn: ${now.count}`);
+  }
+};
+
+(async () => {
+  let failed = 0;
+  for (const engine of ENGINES) {
+    const browser = await playwright[engine].launch();
+    const jobs = Object.entries(TESTS).filter(([name]) => ONLY.test(name));
+    await Promise.all(
+      many(LANES, async () => {
+        for (let job = jobs.shift(); job; job = jobs.shift()) {
+          const [name, run] = job;
+          const pages = [];
+          try {
+            await run(async (options) => {
+              const page = await open(browser, options);
+              pages.push(page);
+              return page;
+            });
+            console.log(`PASS  ${engine}: ${name}`);
+          } catch (e) {
+            failed += 1;
+            console.log(`FAIL  ${engine}: ${name}  ${e.message}`);
+          }
+          await Promise.all(pages.map((page) => page.context().close()));
+        }
+      })
+    );
+    await browser.close();
+  }
+  console.log(failed ? `${failed} FAILED` : 'ALL PASS');
+  process.exit(failed ? 1 : 0);
+})();
