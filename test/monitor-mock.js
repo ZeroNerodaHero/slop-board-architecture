@@ -3871,6 +3871,8 @@ async function mapArrowsAndPaths(browser) {
     expect(spot, 'no arrow can be clicked');
     await page.mouse.click(spot.x, spot.y);
     expect((await mapNow(page)).see === `arrow:${spot.id}`, `a click on the arrow ${spot.id} did not pick it`);
+    await page.mouse.move(640, 20);
+    await page.waitForFunction((id) => { const lit = document.querySelectorAll('.mline.hot'); return lit.length === 1 && lit[0].dataset.id === id; }, spot.id, { timeout: 5000 });
     for (const e of MAP_FILE.edges) {
       const id = `${e.from}>${e.to}`;
       await page.evaluate((h) => { location.hash = h; }, mapAt(`arrow:${id}`));
