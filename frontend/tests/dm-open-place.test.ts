@@ -95,7 +95,7 @@ class FakeElement {
   all(): FakeElement[] {
     return this.children.flatMap((child) => (child instanceof FakeElement ? [child, ...child.all()] : []))
   }
-  querySelectorAll = () => []
+  querySelectorAll = (what?: string) => (what === '[data-id]' ? this.all().filter((node) => node.attributes['data-id']) : [])
   querySelector = (what: string) => {
     const id = /^\[data-id="(\d+)"\]$/.exec(what)?.[1]
     return (id && this.all().find((node) => node.attributes['data-id'] === id)) || null
@@ -107,7 +107,8 @@ class FakeElement {
   getBoundingClientRect = () => {
     const log = this.row?.parentElement
     const top = log ? log.children.indexOf(this.row!) * ROW - log.scrollTop : 0
-    return { top, bottom: top + this.offsetHeight, left: 0, width: 0, height: this.offsetHeight }
+    const height = this.props?.id === LOG ? VIEW : this.offsetHeight
+    return { top, bottom: top + height, left: 0, width: 0, height }
   }
 }
 
@@ -148,6 +149,8 @@ class Sizes {
 Object.assign(globalThis, {
   window: globalThis,
   innerWidth: 1280,
+  CSS: { escape: String },
+  getComputedStyle: () => ({ rowGap: '0px' }),
   requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
   cancelAnimationFrame: (id: number) => clearTimeout(id),
   innerHeight: 800,
@@ -179,11 +182,15 @@ let lateOlder: Promise<void> | null = null
 let slowSend: Promise<void> | null = null
 globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
   const url = new URL(String(input), 'http://localhost')
-  const peer = /^\/api\/dm\/(\w+)$/.exec(url.pathname)?.[1]
+  const [, peer, after] = /^\/api\/dm\/(\w+)(\/after)?$/.exec(url.pathname) ?? []
   if (!peer) return Response.json({})
   if (init.method === 'POST') {
     await slowSend
     return Response.json(raw(NEWEST + 50, peer, 'ann'), { status: 201 })
+  }
+  if (after) {
+    const id = Number(url.searchParams.get('id'))
+    return Response.json({ lines: Array.from({ length: Math.min(PAGE, NEWEST - id) }, (_, i) => raw(id + 1 + i, peer)) })
   }
   const before = Number(url.searchParams.get('before') ?? NEWEST + 1)
   if (before <= NEWEST) await lateOlder
@@ -482,16 +489,17 @@ test('the words of the locked line being answered are there again after its chat
     return bar && [bar, ...bar.all()].map((node) => node.textContent + node.children.map((child) => (child as unknown as { nodeValue?: string }).nodeValue ?? '').join('')).join(' ')
   }
   await reading()
+  scrollTo(log().scrollHeight)
   act(() => {
     store.set(shieldStateAtom, 'ready')
-    for (let id = NEWEST + 1; id <= NEWEST + 700; id++) append('bob', { ...lineOf(raw(id, 'bob')), ...(id === NEWEST + 5 ? { text: 'the old secret', sealed: { mid: 'x' }, lock: 'ok' as const } : {}) }, id)
+    for (let id = NEWEST + 1; id <= NEWEST + 100; id++) append('bob', { ...lineOf(raw(id, 'bob')), ...(id === NEWEST + 5 ? { text: 'the old secret', sealed: { mid: 'x' }, lock: 'ok' as const } : {}) }, id)
   })
   const row = log().all().find((node) => node.attributes['data-id'] === String(NEWEST + 5))!
   act(() => (row.all().find((node) => String(node.props?.['aria-label']).startsWith('reply'))!.props!.onClick as () => void)())
   assert.match(answering()!, /the old secret/)
   act(hideDms)
   act(showDms)
-  assert.equal(held('bob'), 500)
+  assert.equal(held('bob'), PAGE)
   assert.match(answering()!, /the old secret/)
   act(() => store.set(shieldStateAtom, 'locked'))
   assert.doesNotMatch(answering()!, /the old secret/)

@@ -6,6 +6,27 @@ export function placeIn(el: HTMLElement): Place {
   return rows.filter((row) => row.top >= 0 && row.top < box.height);
 }
 
+export type Held = { scroll: number; rows: Place };
+
+export function heldPlace(el: HTMLElement): Held {
+  const { top: edge, height } = el.getBoundingClientRect();
+  const all = [...el.querySelectorAll<HTMLElement>('[data-id]')];
+  const seen = all.flatMap((row, at) => {
+    const { top, bottom } = row.getBoundingClientRect();
+    return bottom > edge && top < edge + height ? [{ id: row.dataset.id ?? '', top: top - edge, first: at === 0 }] : [];
+  });
+  const last = (row: { top: number; first: boolean }) => (row.first ? 2 : row.top < 0 ? 1 : 0);
+  return { scroll: el.scrollTop, rows: seen.sort((a, b) => last(a) - last(b)).map(({ id, top }) => ({ id, top: top + el.scrollTop })) };
+}
+
+export function movedBy(el: HTMLElement, { rows }: Held): number | null {
+  for (const { id, top } of rows) {
+    const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    if (row) return row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - top;
+  }
+  return null;
+}
+
 export function backTo(el: HTMLElement, place: Place): void {
   for (const { id, top } of place) {
     const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
@@ -94,28 +115,4 @@ export function showLineSpot(el: HTMLElement, { id, into, below }: LineSpot): bo
   if (!row) return false;
   bring(el, row, into, below);
   return true;
-}
-
-const SHORTEST_THUMBS = [17, 26] as const;
-const TRIES = 50;
-
-export function thumbTop(view: number, tall: number, thumb: number): number {
-  const over = tall - view;
-  return Math.trunc(Math.fround(Math.fround(over * (view - thumb)) / over));
-}
-
-export function cutUnseen(el: HTMLElement | null, ids: number[], from: number, opens: (at: number) => boolean): number {
-  const rows = [...(el?.querySelectorAll<HTMLElement>('[data-id]') ?? [])];
-  if (!el?.clientHeight || rows.length !== ids.length || Number(rows[0]?.dataset.id) !== ids[0]) return from;
-  const topOf = (at: number) => rows[at]!.getBoundingClientRect().top;
-  const [view, tall, top, end] = [el.clientHeight, el.scrollHeight, topOf(0), rows.at(-1)!.getBoundingClientRect().bottom];
-  const sameThumb = (left: number) => SHORTEST_THUMBS.every((thumb) => thumbTop(view, left, thumb) === thumbTop(view, tall, thumb));
-  let enough = 0;
-  for (let at = from; at > 0 && at > enough - TRIES; at--) {
-    const off = topOf(at) - top;
-    if (end - top - off < view ** 2 / SHORTEST_THUMBS[0] || !sameThumb(Math.round(tall - off))) continue;
-    enough ||= at;
-    if (opens(at) && Math.abs(off - Math.round(off)) < 0.01) return at;
-  }
-  return enough;
 }

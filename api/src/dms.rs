@@ -273,6 +273,11 @@ pub(crate) struct BeforeQuery {
     before: Option<i64>,
 }
 
+#[derive(Deserialize)]
+struct AfterQuery {
+    id: i64,
+}
+
 pub(crate) async fn thread(State(s): State<AppState>, Name(name): Name, Me(me): Me, q: Result<Query<BeforeQuery>, QueryRejection>) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
     let Query(q) = q?;
@@ -286,16 +291,35 @@ pub(crate) async fn thread(State(s): State<AppState>, Name(name): Name, Me(me): 
     );
     let mut rows: Vec<LineRow> = sqlx::query_as(&sql).bind(me.id).bind(other.id).bind(q.before).bind(PAGE).fetch_all(&s.db).await?;
     rows.reverse();
+    thread_page(&s, me, other, rows).await
+}
+
+async fn after(State(s): State<AppState>, Name(name): Name, Me(me): Me, q: Result<Query<AfterQuery>, QueryRejection>) -> ApiResult {
+    let me = me.ok_or_else(not_logged_in)?;
+    let Query(q) = q?;
+    let other = peer(&s.db, &me, name).await?;
+    let sql = format!(
+        "{LINE_SELECT}
+         WHERE LEAST(d.from_id, d.to_id) = LEAST($1, $2) AND GREATEST(d.from_id, d.to_id) = GREATEST($1, $2)
+           AND d.id > $3
+         ORDER BY d.id
+         LIMIT $4"
+    );
+    let rows: Vec<LineRow> = sqlx::query_as(&sql).bind(me.id).bind(other.id).bind(q.id).bind(PAGE).fetch_all(&s.db).await?;
+    thread_page(&s, me, other, rows).await
+}
+
+async fn thread_page(s: &AppState, me: Account, other: Account, rows: Vec<LineRow>) -> ApiResult {
     let friends = follows::friends(&s.db, me.id, other.id).await?;
     let mut lines: Vec<Value> = rows.iter().map(line_json).collect();
     with_sizes(&s.db, &mut lines).await;
     let mut out = json!({ "name": other.name, "friends": friends, "lines": lines });
-    if shield::gate(&s, Some(me.clone()), s.shield.dms).is_ok() {
+    if shield::gate(s, Some(me.clone()), s.shield.dms).is_ok() {
         let (on, by, at) = shield_of(&s.db, me.id, other.id).await?;
         let mine = shield::current_key(&s.db, me.id).await?.map(|(kid, _, _)| B64U.encode(kid));
         let theirs = if friends { shield::key_json(&s.db, other.id).await? } else { None };
         out["shield"] = json!({ "on": on, "by": by, "at": at });
-        if shield_optin::on_for(&s, &me) {
+        if shield_optin::on_for(s, &me) {
             let pending = shield_optin::pending(&s.db, me.id, other.id).await?;
             out["shield"]["pending"] = shield_optin::pending_json(pending.as_ref());
             out["shield"]["optin"] = json!(true);
@@ -1364,6 +1388,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/dm/{name}/embed/hide", post(hide_embed))
         .route("/api/dm/{name}/delete", post(delete))
         .route("/api/dm/{name}/delete-plaintext", post(delete_plaintext))
+        .route("/api/dm/{name}/after", get(after))
         .route("/api/dm/{name}/search", get(search))
         .route("/api/dm/{name}/shield", put(set_shield))
         .route("/api/dm/{name}/shield/nudge", post(nudge))
@@ -1613,6 +1638,36 @@ mod tests {
         .fetch_one(&s.db)
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_thread_reads_on_from_a_line_as_it_reads_back() {
+        let (s, me, friend) = sending("af").await;
+        let (_, other, _) = sending("ao").await;
+        let mut ids = Vec::new();
+        for n in 0..120 {
+            let (from, to) = if n % 3 == 0 { (me.id, friend.id) } else { (friend.id, me.id) };
+            ids.push(insert(&s.db, from, to, &format!("line {n}"), None, None, (None, None), &[]).await.unwrap().0);
+        }
+        insert(&s.db, friend.id, other.id, "not yours", None, None, (None, None), &[]).await.unwrap();
+        let ids_of = |answer: &Value| answer["lines"].as_array().unwrap().iter().map(|l| l["id"].as_i64().unwrap()).collect::<Vec<_>>();
+        let on = |id: i64| after(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Query(AfterQuery { id })));
+
+        let Json(first) = on(ids[0]).await.unwrap();
+        let mut read = ids_of(&first);
+        assert_eq!(read, ids[1..51], "one page, oldest first");
+        while let next @ [_, ..] = ids_of(&on(*read.last().unwrap()).await.unwrap().0).as_slice() {
+            read.extend_from_slice(next);
+        }
+        assert_eq!(read, ids[1..], "to the newest line, none missing or twice");
+        let Json(back) = thread(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Query(BeforeQuery { before: Some(ids[51]) }))).await.unwrap();
+        let nobody = after(State(s.clone()), Name(friend.name.clone()), Me(None), Ok(Query(AfterQuery { id: 0 }))).await;
+        let nowhere = after(State(s.clone()), Name("nobody-by-that-name".to_owned()), Me(Some(me.clone())), Ok(Query(AfterQuery { id: 0 }))).await;
+        forget(&s, &[&me, &friend, &other]).await;
+        assert_eq!(first, back, "the same lines in the same shape as the page read back");
+        assert_eq!(nobody.err().map(|e| e.into_response().status()), Some(StatusCode::UNAUTHORIZED));
+        assert_eq!(nowhere.err().map(|e| e.into_response().status()), Some(StatusCode::FORBIDDEN));
     }
 
     #[tokio::test]

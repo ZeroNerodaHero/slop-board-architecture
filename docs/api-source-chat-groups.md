@@ -676,6 +676,9 @@ newest page without `before`, the page before a line with it. A line is `id`, `f
 line may be sent now; the thread reads either way, so an old conversation is not lost
 with the follow.
 
+`async fn after`: `GET /api/dm/:name/after?id=<id>`: the page right after that line, oldest first, in the shape
+and with the checks of `thread`.
+
 `async fn search`: `GET /api/dm/:name/search?q=`: the lines of the thread with `name` that match, newest first,
 50 at most, `{ lines: [{ id, from, text, at, images }] }`, a line as the thread has it. The
 box is the room chat's (history.rs `read_search`): the words, a quoted phrase, and the filters

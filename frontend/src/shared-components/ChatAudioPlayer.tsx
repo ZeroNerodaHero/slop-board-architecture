@@ -4,6 +4,7 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } fr
 import { audioSrc, barsOf, type ChatAudio, clockOf, markPlayed, PEAK_COUNT, wasPlayed } from '@/infra/chat-audio';
 import { type MediaGone, whyGone } from '@/infra/chat-video';
 import { goneNow, useMediaAccess } from '@/infra/media-access';
+import { useLineInUse } from '@/shared-components/line-in-use';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -85,6 +86,7 @@ export function AudioPlayer({
   const bars = barsOf(peaks, count);
   const lit = at > 0 ? Math.round(part * bars.length) : 0;
   const look = SIZES[size];
+  useLineInUse(on);
 
   useEffect(
     () => () => {

@@ -804,6 +804,8 @@ test('search hits lock and open again, also those from older pages', async () =>
   const one = await open()
   await one.shield.unlockShield(ANN.phrase)
   await until(() => one.lines().every((l) => l.lock === 'ok'), 'not open')
+  one.store.set(one.dms.dmActiveAtom, 'ben')
+  one.store.set(one.dms.dmOpenAtom, true)
   await one.dms.loadOlderDm('ben')
   await until(() => one.lines().length === PAGE + 5 && one.lines().every((l) => l.lock === 'ok'), 'older not open')
   one.dms.patchThread('ben', { lines: one.lines().slice(5), start: false })

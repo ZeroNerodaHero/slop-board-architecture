@@ -201,6 +201,8 @@ redis. A request older than the oldest id redis still has comes from postgres, s
 older than the id the client sent, so a line kept in both is not returned twice.
 
 `GET /chat/<server>/<channel>/before?id=`  older lines, oldest first. redis, then postgres.
+`GET /chat/<server>/<channel>/after?id=`   the 50 lines right after one, oldest first: redis and postgres
+from that id on, joined by id, so a line is there once wherever it is kept.
 `GET /chat/<server>/<channel>/search?q=`   matching lines, newest first. off: `search is off`.
                                 the box takes filters among the words (`parse_search`): `from:<name>`,
                                 `has:image`, `has:link`, `has:video`, `before:<day>`, `after:<day>`,

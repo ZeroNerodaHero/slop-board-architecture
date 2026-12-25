@@ -436,7 +436,10 @@ export function useBottomPin(list: RefObject<HTMLElement | null>, stuck: { curre
     seen.observe(el);
     for (const row of el.children) seen.observe(row);
     const rows = new MutationObserver((changes) => {
-      for (const change of changes) for (const node of change.addedNodes) if (node instanceof Element) seen.observe(node);
+      for (const change of changes) {
+        for (const node of change.removedNodes) if (node instanceof Element) seen.unobserve(node);
+        for (const node of change.addedNodes) if (node instanceof Element) seen.observe(node);
+      }
     });
     rows.observe(el, { childList: true });
     return () => {

@@ -3845,6 +3845,11 @@ mod tests {
             let new = say_in(&desk.rig.redis, &room, &[("from", "ann"), ("text", "back"), ("v", "0")]).await;
             let (_, _, latest) = get(format!("/chat/{room}/before")).await;
             let (_, _, older) = get(format!("/chat/{room}/before?id={}", ids[30])).await;
+            let mut down = vec![ids[30].clone()];
+            while let next @ [_, ..] = ids_of(&get(format!("/chat/{room}/after?id={}", down.last().unwrap())).await.2).as_slice() {
+                assert!(next.len() <= 50, "a page at a time");
+                down.extend_from_slice(next);
+            }
             let (_, _, around) = get(format!("/chat/{room}/around/{}", ids[229])).await;
             let (_, _, around_new) = get(format!("/chat/{room}/around/{new}")).await;
             seen.push([quiet.len(), ids_of(&latest).len(), ids_of(&older).len(), ids_of(&around).len(), ids_of(&around_new).len()]);
@@ -3852,6 +3857,7 @@ mod tests {
                 assert_eq!(quiet, ids[30..], "the newest 200, oldest first");
                 assert_eq!(ids_of(&latest), [&ids[31..], std::slice::from_ref(&new)].concat(), "one new line does not hide the old ones");
                 assert_eq!(ids_of(&older), ids[..30], "and the first line is reached");
+                assert_eq!(down, [&ids[30..], std::slice::from_ref(&new)].concat(), "down from an old line to the new one, saved and live, none missing or twice");
                 assert_eq!(ids_of(&around_new).last(), Some(&new));
                 let page = desk.reads("general").await[3].clone();
                 assert_eq!(page.len(), 100, "the group's first lines are filled too");
@@ -4040,6 +4046,10 @@ mod tests {
         let (status, _, older) = latest_of(&rig, &format!("/chat/{room}/before?id={two}"), None).await;
         assert_eq!((status, ids_of(&older)), (200, vec![one.clone()]), "an id still pages back");
         assert_eq!(latest_of(&rig, &format!("/chat/{room}/before?id=garbage"), None).await.0, 400);
+        let (status, cache, newer) = latest_of(&rig, &format!("/chat/{room}/after?id={one}"), Some(&ann_cookie)).await;
+        assert_eq!((status, cache.as_str(), ids_of(&newer).first()), (200, "private, no-store", Some(&two)), "an id pages on, oldest first");
+        assert_eq!(latest_of(&rig, &format!("/chat/{room}/after?id=garbage"), None).await.0, 400);
+        assert_eq!(latest_of(&rig, &format!("/chat/{room}/after"), None).await.0, 400);
         let (status, _, empty) = latest_of(&rig, &format!("/chat/{server}/quiet/before"), None).await;
         assert_eq!((status, ids_of(&empty).len()), (200, 0), "a channel with nothing said is empty, not missing");
 
@@ -4063,9 +4073,15 @@ mod tests {
         assert!(ids_of(&answer).is_empty());
         let (status, _, answer) = latest_of(&rig, &format!("/chat/{server}/staff/before"), Some(&cy_cookie)).await;
         assert_eq!((status, answer["error"].as_str()), (404, Some("no such channel")), "nor for a member without the role");
+        let after = format!("/chat/{server}/staff/after?id=1-0");
+        for cookie in [None, Some(cy_cookie.as_str())] {
+            let (status, _, answer) = latest_of(&rig, &after, cookie).await;
+            assert_eq!((status, answer["error"].as_str()), (404, Some("no such channel")), "and its newer lines are kept the same way");
+        }
         sqlx::query("INSERT INTO role_members (user_id, role_id) VALUES ($1, $2)").bind(cy).bind(staffers).execute(&rig.pool).await.unwrap();
         let (status, _, answer) = latest_of(&rig, &format!("/chat/{server}/staff/before"), Some(&cy_cookie)).await;
-        assert_eq!((status, ids_of(&answer)), (200, vec![secret]), "with the role it reads as the socket would");
+        assert_eq!((status, ids_of(&answer)), (200, vec![secret.clone()]), "with the role it reads as the socket would");
+        assert_eq!(ids_of(&latest_of(&rig, &after, Some(&cy_cookie)).await.2), vec![secret]);
         assert_eq!(latest_of(&rig, &format!("/chat/{server}/nope/before"), None).await.0, 404);
     }
 

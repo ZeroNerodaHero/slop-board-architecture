@@ -402,6 +402,7 @@ mod tests {
         assert_eq!(api_rule(&del, "/api/groups/{group}/channels/{channel}/messages/{id}"), MODERATE);
         assert_eq!(api_rule(&post, "/api/groups/{group}/channels/{channel}/messages/{id}/embed/hide"), MODERATE);
         assert_eq!(api_rule(&get, "/api/dm/{name}"), READ);
+        assert_eq!(api_rule(&get, "/api/dm/{name}/after"), READ);
         assert_eq!(api_rule(&get, "/api/dms"), READ);
         assert_eq!(api_rule(&put, "/api/users/{name}"), WRITE);
         assert_eq!(api_rule(&post, "/api/groups/{group}/voice/{channel}/join"), WRITE);
@@ -412,6 +413,7 @@ mod tests {
     fn the_other_processes() {
         assert_eq!(chat_rule(&Method::GET, "/chat/{server}/{channel}"), CHAT_SOCKET);
         assert_eq!(chat_rule(&Method::GET, "/chat/{server}/{channel}/before").tier, "history");
+        assert_eq!(chat_rule(&Method::GET, "/chat/{server}/{channel}/after").tier, "history");
         assert_eq!(chat_rule(&Method::GET, "/chat/{server}/{channel}/search").key, Key::Ip);
         assert_eq!(events_rule(&Method::GET, "/events"), EVENTS_SOCKET);
         assert_eq!(chat_rule(&Method::GET, "/rt"), RT_SOCKET);

@@ -1,0 +1,432 @@
+const { chromium, webkit } = require('./browser');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const PAGE = 50;
+const MOST = 300;
+const KEPT = 200;
+const LEFT = 50;
+const STILL_PX = 1;
+const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
+const WORDS = ['that turn was clean', 'lol', 'gg', 'what car is that', 'the rev match tho', 'first time here hi', 'pog', 'a longer line that wraps onto a second row in a narrow chat panel for sure, and then onto a third'];
+const PEERS = ['bob', 'cat', 'dan', 'eve'];
+const results = [];
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+async function until(ready, what, ms = 15000) {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(25)) if (await ready()) return;
+  throw new Error(`never: ${typeof what === 'function' ? await what() : what}`);
+}
+
+const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="#557"/></svg>';
+const wav = (() => {
+  const rate = 8000;
+  const size = rate * 60;
+  const out = Buffer.alloc(44 + size, 128);
+  out.write('RIFF', 0);
+  out.writeUInt32LE(36 + size, 4);
+  out.write('WAVEfmt ', 8);
+  out.writeUInt32LE(16, 16);
+  out.writeUInt16LE(1, 20);
+  out.writeUInt16LE(1, 22);
+  out.writeUInt32LE(rate, 24);
+  out.writeUInt32LE(rate, 28);
+  out.writeUInt16LE(1, 32);
+  out.writeUInt16LE(8, 34);
+  out.write('data', 36);
+  out.writeUInt32LE(size, 40);
+  return out;
+})();
+
+function lineOf(n, peer, media) {
+  const from = n % 5 < 2 ? 'ann' : peer;
+  const line = { id: n, from, to: from === 'ann' ? peer : 'ann', text: `${WORDS[n % 8]} ${n}`, at: T0 + n * 60000, images: [], reply: null };
+  if (media && n % 10 === 0) return { ...line, images: [`${peer}${n}`], sizes: { [`${peer}${n}`]: [320, 240] } };
+  if (media && n % 25 === 1) return { ...line, text: '', audio: { id: `${peer}${n}`, duration_ms: 60000 } };
+  return line;
+}
+
+async function open(browser, { count = 1200, phone = false, media = false, unread = 0, delay = 30 } = {}) {
+  const mail = Object.fromEntries(PEERS.map((peer) => [peer, Array.from({ length: peer === 'bob' ? count : 400 }, (_, i) => i + 1)]));
+  const net = { asked: [], gate: null, sockets: [], mail };
+  const host = new URL(BASE).host;
+  const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' } : { viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+    localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name: 'dark' }));
+  });
+  await context.routeWebSocket(/.*/, (ws) => {
+    net.sockets.push(ws);
+    ws.onMessage((raw) => {
+      const frame = JSON.parse(String(raw));
+      if (frame.type === 'hello') ws.send(JSON.stringify({ type: 'ready', v: 1, beat: 25000 }));
+      if (frame.type === 'sub') ws.send(JSON.stringify({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] }));
+    });
+  });
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const last = (peer) => lineOf(mail[peer].at(-1), peer, media);
+  const row = (peer) => ({ id: `d-${peer}`, name: peer, verified: true, avatar: null, bio: '', presence: 'online', last: last(peer), unread: peer === 'bob' ? unread : 0 });
+  const answer = (path) => {
+    if (path === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
+    if (path.includes('/rt/ticket')) return { ticket: 'a'.repeat(32), ttl: 30 };
+    if (path === '/api/following') return PEERS.map((name) => ({ name, bio: '', verified: true, oauth_verified: false, avatar: null, presence: 'online', following: true, followed_at: '2026-12-02T00:00:00Z', mutual: true }));
+    if (path === '/api/dms') return PEERS.map(row);
+    if (path === '/api/groups') return [];
+    if (path === '/api/notifications') return { settings: { follow: true, dm: true, chat: true, mention: true }, items: [] };
+    if (path === '/api/oauth/providers') return { providers: [] };
+    if (path === '/api/news') return { posts: [] };
+    return undefined;
+  };
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const url = new URL(route.request().url());
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+    if (url.pathname.startsWith('/api/chat-images/')) return route.fulfill({ status: 200, contentType: 'image/svg+xml', headers: { 'cache-control': 'max-age=600' }, body: PICTURE }).catch(() => undefined);
+    if (url.pathname.startsWith('/api/chat-audio')) return route.fulfill({ status: 200, contentType: 'audio/wav', headers: { 'accept-ranges': 'bytes' }, body: wav }).catch(() => undefined);
+    if (/^\/api\/dm\/\w+\/read$/.test(url.pathname)) return route.fulfill({ status: 204, body: '' }).catch(() => undefined);
+    const [, peer, after] = /^\/api\/dm\/(\w+)(\/after)?$/.exec(url.pathname) ?? [];
+    if (peer && route.request().method() === 'GET') {
+      const before = Number(url.searchParams.get('before') ?? Infinity);
+      const id = Number(url.searchParams.get('id'));
+      const ask = after ? `after ${id}` : before === Infinity ? 'newest' : `before ${before}`;
+      net.asked.push(`${peer} ${ask}`);
+      await wait(delay);
+      if (ask !== 'newest') await net.gate;
+      const ids = after ? mail[peer].filter((n) => n > id).slice(0, PAGE) : mail[peer].filter((n) => n < before).slice(-PAGE);
+      return json({ name: peer, friends: true, lines: ids.map((n) => lineOf(n, peer, media)) });
+    }
+    const body = answer(url.pathname);
+    return json(body ?? { error: 'none' }, body === undefined ? 404 : 200);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(60000);
+  const at = { page, context, net, phone, media };
+  at.arrives = (peer, n = 1) => {
+    const lines = Array.from({ length: n }, () => {
+      mail[peer].push(mail[peer].at(-1) + 1);
+      return last(peer);
+    });
+    for (const line of lines) net.sockets.at(-1).send(JSON.stringify({ type: 'dm', from_id: `d-${line.from}`, ...line }));
+  };
+  at.store = (peer = 'bob') =>
+    page.evaluate(async (peer) => {
+      const { store } = await import('/src/infra/store.ts');
+      const { dmThreadsAtom, dmsAtom } = await import('/src/infra/atoms/dm-atoms.ts');
+      const thread = store.get(dmThreadsAtom)[peer];
+      return { ids: (thread?.lines ?? []).map((l) => l.id), away: !!thread?.missed, start: !!thread?.start, loaded: !!thread?.loaded, unread: store.get(dmsAtom).find((d) => d.name === peer)?.unread };
+    }, peer);
+  at.look = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('#friend-chat-log');
+      if (!el) return null;
+      const box = el.getBoundingClientRect();
+      const rows = [...el.querySelectorAll('[data-id]')].map((r) => ({ id: Number(r.dataset.id), top: r.getBoundingClientRect().top - box.top, bottom: r.getBoundingClientRect().bottom - box.top }));
+      const button = document.querySelector('#friend-chat-latest');
+      return { rows: rows.length, seen: rows.filter((r) => r.bottom > 0 && r.top < box.height), top: el.scrollTop, gap: el.scrollHeight - el.scrollTop - el.clientHeight, high: el.clientHeight, fresh: Number(button?.dataset.count ?? 0), paused: button?.dataset.paused === 'true' };
+    });
+  at.open = async (peer = 'bob') => {
+    await page.evaluate(async (peer) => (await import('/src/infra/atoms/dm-atoms.ts')).openDmWith(peer), peer);
+    await page.waitForFunction((peer) => document.querySelector('#friend-chat')?.dataset.with === peer && document.querySelectorAll('#friend-chat-log [data-id]').length > 0, peer);
+    await wait(200);
+  };
+  at.leave = () => page.evaluate(async () => (await import('/src/infra/atoms/dm-atoms.ts')).hideDms());
+  at.scroll = (to) =>
+    page.evaluate((to) => {
+      const el = document.querySelector('#friend-chat-log');
+      el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: to === 'end' ? 1 : -1 }));
+      el.scrollTop = to === 'end' ? el.scrollHeight : to;
+    }, to);
+  at.nearEnd = async () =>
+    at.scroll(
+      await page.evaluate(() => {
+        const el = document.querySelector('#friend-chat-log');
+        return el.scrollHeight - el.clientHeight - 1300;
+      })
+    );
+  at.press = () => page.evaluate(() => document.querySelector('#friend-chat-latest').click());
+  await page.goto(`${BASE}/news`, { waitUntil: 'domcontentloaded' });
+  await until(() => net.sockets.length > 0, 'the live link opens', 60000);
+  await until(async () => (await at.store()).unread !== undefined, 'the list of chats is in', 60000);
+  return at;
+}
+
+const inOrder = (ids) => ids.every((id, i) => i === 0 || id === ids[i - 1] + 1);
+
+async function holds(at, most, when) {
+  const { ids } = await at.store();
+  const { rows } = await at.look();
+  expect(inOrder(ids), `${when}: a line is missing or twice`);
+  expect(ids.length <= most, `${when}: ${ids.length} lines are held, ${most} at most`);
+  expect(rows <= most, `${when}: ${rows} lines are drawn, ${most} at most`);
+  return ids;
+}
+
+async function readUp(at, to, most = MOST) {
+  for (let i = 0; ; i++) {
+    const { ids } = await at.store();
+    if (ids[0] <= to) return ids;
+    expect(i < 400, `reading up stops at line ${ids[0]}`);
+    await at.scroll(0);
+    await until(async () => (await at.store()).ids[0] < ids[0], () => `older lines than ${ids[0]}`);
+    if (most) await holds(at, most, `reading up at ${ids[0]}`);
+  }
+}
+
+async function readDown(at) {
+  for (let i = 0; ; i++) {
+    const { ids, away } = await at.store();
+    if (!away) return ids;
+    expect(i < 400, `reading down stops at line ${ids.at(-1)}`);
+    await at.scroll('end');
+    await until(async () => (await at.store()).ids.at(-1) > ids.at(-1) || !(await at.store()).away, () => `newer lines than ${ids.at(-1)}`);
+    await holds(at, MOST, `reading down at ${ids.at(-1)}`);
+  }
+}
+
+const watch = (at, ms) =>
+  at.page.evaluate(
+    (ms) =>
+      new Promise((done) => {
+        const el = document.querySelector('#friend-chat-log');
+        const place = (row) => row.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        const id = [...el.querySelectorAll('[data-id]')].find((row) => place(row) > el.clientHeight / 3).dataset.id;
+        const kick = document.createElement('div');
+        kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden';
+        document.body.appendChild(kick);
+        const tops = [];
+        const seen = new ResizeObserver(() => {
+          const row = el.querySelector(`[data-id="${id}"]`);
+          tops.push(row ? place(row) : null);
+        });
+        seen.observe(kick);
+        let wide = false;
+        const end = performance.now() + ms;
+        const tick = () => {
+          wide = !wide;
+          kick.style.width = wide ? '2px' : '1px';
+          if (performance.now() < end) return requestAnimationFrame(tick);
+          seen.disconnect();
+          kick.remove();
+          done({ id: Number(id), tops });
+        };
+        requestAnimationFrame(tick);
+      }),
+    ms
+  );
+
+async function still(at, act, landed, what) {
+  let free;
+  at.net.gate = new Promise((done) => (free = done));
+  const asked = at.net.asked.length;
+  await act();
+  await until(() => at.net.asked.length > asked, `${what}: a page is asked for`);
+  await wait(150);
+  const was = (await at.store()).ids;
+  const drawn = watch(at, 900);
+  await wait(200);
+  at.net.gate = null;
+  free();
+  const { id, tops } = await drawn;
+  const now = (await at.store()).ids;
+  expect(landed(was, now), `${what}: the page did not land, ${was[0]}-${was.at(-1)} to ${now[0]}-${now.at(-1)}`);
+  expect(!tops.includes(null), `${what}: line ${id} went away while it was on screen`);
+  const moved = Math.max(...tops.map((top) => Math.abs(top - tops[0])));
+  expect(moved <= STILL_PX, `${what}: the line being read moved ${moved.toFixed(1)}px`);
+  return moved;
+}
+
+const finger = (at, down) =>
+  at.page.evaluate((down) => {
+    const el = document.querySelector('#friend-chat-log');
+    if (down) el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+    else window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+  }, down);
+
+const CASES = {
+  'at the newest line a chat holds the newest 200': async (browser) => {
+    const at = await open(browser);
+    await at.open();
+    await readUp(at, 901);
+    await readDown(at);
+    await at.scroll('end');
+    await until(async () => (await at.store()).ids.length === KEPT && (await at.look()).gap <= 1, async () => `the older lines go, ${(await at.store()).ids.length} held`);
+    const asked = at.net.asked.length;
+    for (let i = 0; i < 6; i++) {
+      at.arrives('bob', 5);
+      const newest = at.net.mail.bob.at(-1);
+      await until(async () => (await at.store()).ids.at(-1) === newest, 'new lines come in');
+    }
+    await wait(300);
+    const ids = await holds(at, KEPT, 'after 30 new lines');
+    expect(ids[0] === 1031 && ids.at(-1) === 1230, `${ids[0]} to ${ids.at(-1)} are held`);
+    expect((await at.look()).gap <= 1, 'the newest line is on screen');
+    expect(at.net.asked.length === asked, `asked for ${at.net.asked.slice(asked)}`);
+    return at;
+  },
+  'reading back to the first line and down again never holds more': async (browser) => {
+    const at = await open(browser);
+    await at.open();
+    await readUp(at, 1);
+    expect((await at.store()).away, 'the newest lines were let go');
+    await readDown(at);
+    const ids = (await at.store()).ids;
+    expect(ids.at(-1) === 1200, `the newest held is ${ids.at(-1)}`);
+    const pages = at.net.asked.filter((ask) => ask !== 'bob newest');
+    expect(new Set(pages).size === pages.length, 'a page was asked for twice');
+    at.arrives('bob');
+    await until(async () => (await at.store()).ids.at(-1) === 1201, 'live lines join in again');
+    await holds(at, MOST, 'after a new line');
+    return at;
+  },
+  'lines that come in while reading back are counted, and one press goes to the newest': async (browser) => {
+    const at = await open(browser);
+    await at.open();
+    await readUp(at, 601);
+    await at.scroll(700);
+    await wait(200);
+    const was = await at.store();
+    const place = await at.look();
+    at.arrives('bob', 230);
+    await until(async () => (await at.look()).fresh === 230, async () => `230 new, ${(await at.look()).fresh} counted`);
+    expect(JSON.stringify((await at.store()).ids) === JSON.stringify(was.ids), 'the lines held changed');
+    expect(Math.abs((await at.look()).seen[0].top - place.seen[0].top) <= STILL_PX, 'the text moved');
+    const asked = at.net.asked.length;
+    await at.press();
+    await until(async () => (await at.look()).seen.at(-1)?.id === 1430, 'the newest line is on screen');
+    await wait(400);
+    const now = await at.look();
+    expect(now.gap <= 1 && now.fresh === 0 && !now.paused, `at the end: ${JSON.stringify({ ...now, seen: undefined })}`);
+    expect(JSON.stringify(at.net.asked.slice(asked)) === '["bob newest"]', `asked for ${at.net.asked.slice(asked)}`);
+    await holds(at, KEPT, 'after the press');
+    return at;
+  },
+  'leaving keeps the newest 50, and opening again draws them at once': async (browser) => {
+    const at = await open(browser);
+    await at.open();
+    await readUp(at, 301);
+    await at.leave();
+    await until(async () => (await at.store()).loaded, 'the newest lines are kept');
+    let { ids } = await at.store();
+    expect(ids.length <= LEFT && ids.at(-1) === 1200, `${ids.length} lines are held after leaving, up to ${ids.at(-1)}`);
+    await at.open();
+    const now = await at.look();
+    expect(now.gap <= 1 && now.rows >= 20, `opened again with ${now.rows} lines, ${now.gap}px from the end`);
+    await readUp(at, 951);
+    await at.scroll('end');
+    await wait(300);
+    await at.leave();
+    await until(async () => (await at.store()).loaded, 'the newest lines are kept');
+    ({ ids } = await at.store());
+    expect(ids.length === LEFT && ids.at(-1) === 1200, `${ids.length} lines are held after leaving at the newest`);
+    return at;
+  },
+  'a jump to an old line lands on it with lines on both sides': async (browser) => {
+    const at = await open(browser);
+    await at.open();
+    await at.page.evaluate(async () => (await import('/src/infra/atoms/dm-atoms.ts')).openDmLine('bob', 400));
+    await until(async () => (await at.look()).seen.some((row) => row.id === 400), 'the old line is on screen');
+    const ids = await holds(at, MOST, 'after the jump');
+    expect(ids[0] < 400 && ids.at(-1) > 400, `${ids[0]} to ${ids.at(-1)} are held`);
+    await readDown(at);
+    return at;
+  },
+  'a voice message keeps playing when its line is let go': async (browser) => {
+    const at = await open(browser, { media: true });
+    await at.open();
+    const heard = await at.page.evaluate(async () => {
+      const audio = [...document.querySelectorAll('#friend-chat-log audio')].at(-1);
+      window.heard = audio;
+      audio.muted = true;
+      await audio.play().catch((e) => (window.refused = String(e)));
+      return window.refused ?? 'plays';
+    });
+    if (heard !== 'plays') return at;
+    await readUp(at, 501);
+    const on = await at.page.evaluate(() => ({ paused: window.heard.paused, there: window.heard.isConnected, away: document.querySelectorAll('[data-put-away]').length }));
+    expect(!on.paused && on.there && on.away === 1, JSON.stringify(on));
+    await at.page.evaluate(() => window.heard.pause());
+    await until(async () => at.page.evaluate(() => document.querySelectorAll('[data-put-away]').length === 0), 'the line goes once it is quiet');
+    return at;
+  }
+};
+
+for (const phone of [false, true]) {
+  const on = phone ? 'on a phone' : 'in the window';
+  CASES[`nothing moves as lines come and go at either end ${on}`] = async (browser) => {
+    const at = await open(browser, { phone });
+    await at.open();
+    const moved = [];
+    for (let i = 0; i < 7; i++) moved.push(await still(at, () => at.scroll(i % 2 ? 0 : 30), (was, now) => now[0] < was[0], `older page ${i + 1}`));
+    expect((await at.store()).away, 'the newest lines were let go');
+    const first = (await at.store()).ids[0];
+    for (let i = 0; i < 5 && (await at.store()).away; i++)
+      moved.push(
+        await still(
+          at,
+          at.nearEnd,
+          (was, now) => now.at(-1) > was.at(-1),
+          `newer page ${i + 1}`
+        )
+      );
+    expect((await at.store()).ids[0] > first, 'the oldest lines were let go');
+    return Object.assign(at, { info: `${Math.max(...moved).toFixed(2)}px` });
+  };
+  CASES[`nothing moves under a finger ${on}`] = async (browser) => {
+    const at = await open(browser, { phone });
+    await at.open();
+    await readUp(at, 701);
+    await wait(700);
+    const moved = [];
+    await finger(at, true);
+    for (let i = 0; i < 5 && (await at.store()).away; i++) {
+      moved.push(await still(at, at.nearEnd, (was, now) => now.at(-1) > was.at(-1), `newer page ${i + 1}`));
+    }
+    const drawn = watch(at, 1200);
+    await wait(100);
+    await finger(at, false);
+    const { tops } = await drawn;
+    moved.push(...tops.map((top) => Math.abs(top - tops[0])));
+    expect(Math.max(...moved) <= STILL_PX, `the text moved ${Math.max(...moved)}px once the finger was up`);
+    const room = await at.page.evaluate(() => document.querySelector('#friend-chat-log').dataset.room);
+    expect(room === undefined, `${room}px are still kept free above the lines`);
+    return Object.assign(at, { info: `${Math.max(...moved).toFixed(2)}px` });
+  };
+}
+
+async function main() {
+  const jobs = [];
+  for (const engine of ENGINES) {
+    const browser = await { chromium, webkit }[engine].launch(engine === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
+    jobs.push(
+      (async () => {
+        const left = Object.entries(CASES).filter(([name]) => ONLY.test(name));
+        const lane = async () => {
+          for (let next = left.shift(); next; next = left.shift()) {
+            const [name, run] = next;
+            const t0 = Date.now();
+            let at;
+            try {
+              at = await run(browser);
+              results.push(true);
+              console.log(`PASS  ${engine.padEnd(8)} ${name}  ${Date.now() - t0} ms  ${at.info ?? ''}`);
+            } catch (e) {
+              results.push(false);
+              console.log(`FAIL  ${engine.padEnd(8)} ${name}  ${Date.now() - t0} ms\n      ${e.message}`);
+            }
+            await at?.context.close();
+          }
+        };
+        await Promise.all(Array.from({ length: Number(process.env.LANES || 2) }, lane));
+        await browser.close();
+      })()
+    );
+  }
+  await Promise.all(jobs);
+  console.log(`${results.filter(Boolean).length}/${results.length} passed`);
+  process.exit(results.every(Boolean) ? 0 : 1);
+}
+
+module.exports = { open, readUp, readDown, until, wait, lineOf };
+if (require.main === module) void main();

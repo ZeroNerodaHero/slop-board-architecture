@@ -6,6 +6,7 @@ import { showEmbedsAtom } from '@/infra/atoms/settings-atoms';
 import { codeFree } from '@/infra/code-text';
 import { embedImageSrc, type LinkEmbed } from '@/infra/link-embed';
 import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
+import { useLineInUse } from '@/shared-components/line-in-use';
 import { splitLinks, TALK_FROM } from '@/shared-components/LinkedText';
 import { MediaBox } from '@/shared-components/MediaBox';
 import { PLAYERS } from '@/shared-components/player-hosts';
@@ -166,6 +167,7 @@ function EmbedCard({ embed, picture }: { embed: Embed; picture: string | null })
   const video = useRef<HTMLVideoElement>(null);
   useLeftVideo(video);
   const [playing, setPlaying] = useState(false);
+  useLineInUse(playing);
   const [broken, setBroken] = useState<string | null>(null);
   const poster = picture === broken ? null : picture;
   const { name, bg, Icon } = LOOKS[embed.provider];
@@ -173,12 +175,12 @@ function EmbedCard({ embed, picture }: { embed: Embed; picture: string | null })
   return (
     <span
       data-embed={embed.provider}
-      data-playing={playing || undefined}
+      data-playing={(playing && embed.player !== null) || undefined}
       className={cn('flex max-w-full flex-col overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary', embed.tall ? 'w-[12rem]' : 'w-[28rem]')}
     >
       <span className={cn('relative block w-full overflow-hidden bg-black', embed.tall ? 'aspect-[9/16]' : 'aspect-video')}>
         {embed.player === null ? (
-          <video ref={video} src={embed.href} controls preload="none" className="absolute inset-0 h-full w-full object-contain" />
+          <video ref={video} src={embed.href} controls preload="none" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} className="absolute inset-0 h-full w-full object-contain" />
         ) : playing ? (
           <iframe
             src={embed.player}

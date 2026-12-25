@@ -68,7 +68,9 @@ import {
   hideDmEmbed,
   hideDms,
   lastDmId,
+  latestDm,
   letGoDm,
+  loadNewerDm,
   loadOlderDm,
   loadThread,
   markRead,
@@ -85,6 +87,7 @@ import {
   selectDm,
   sendDm,
   sendMascot,
+  settleDm,
   shieldMediaAtom,
   showDmNotice
 } from '@/infra/atoms/dm-atoms';
@@ -97,7 +100,7 @@ import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/
 import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { useUnlockOnOpen } from '@/shared-components/shield/useUnlockOnOpen';
 import { FACE_SIZE } from '@/infra/chat-face';
-import { keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
+import { handOn, keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
 import { beforeTurn, COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
 import { EASE_OUT_CLASS } from '@/infra/motion';
@@ -126,6 +129,7 @@ import { Face } from '@/shared-components/Face';
 import { DropTarget, useFileDrop } from '@/shared-components/FileDrop';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { useMentionComplete } from '@/shared-components/MentionComplete';
+import { LineInUse } from '@/shared-components/line-in-use';
 import { LinkedText } from '@/shared-components/LinkedText';
 import { SHEET_FLICK, SHEET_MS, SHEET_SNAP, useSheetBack } from '@/shared-components/MobileSheet';
 import { panelClassName } from '@/shared-components/Panel';
@@ -156,7 +160,7 @@ import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
-import { backTo, type Place, placeIn, showSpot, type Spot, spotIn } from '@/infra/keep-place';
+import { type Held, heldPlace, movedBy, showSpot, type Spot, spotIn } from '@/infra/keep-place';
 import { cantGrab } from '@/infra/modal-guard';
 import { shouldIgnore } from '@/infra/save-shortcut';
 
@@ -170,6 +174,46 @@ const MIN_W = 300;
 const MIN_H = 260;
 const PEEK_MS = 100;
 const MAX_CHARS = 1500;
+const OLDER_PX = 48;
+const NEWER_PX = 1500;
+const NEWER_AGAIN_MS = 3100;
+const REST_MS = 150;
+const ANCHOR_MS = 60;
+const MOST_IN_USE = 3;
+const PUT_AWAY: CSSProperties = { position: 'absolute', height: 0, minHeight: 0, padding: 0, overflow: 'hidden', visibility: 'hidden', pointerEvents: 'none' };
+
+const roomIn = (el: HTMLElement) => Number(el.dataset.room ?? 0);
+
+function giveRoom(el: HTMLElement, px: number) {
+  if (px === roomIn(el)) return;
+  if (px > 0) {
+    el.dataset.room = String(px);
+    el.style.setProperty('--room', `${px - (parseFloat(getComputedStyle(el).rowGap) || 0)}px`);
+  } else delete el.dataset.room;
+}
+
+function takeRoom(el: HTMLElement) {
+  const [room, at] = [roomIn(el), el.scrollTop];
+  if (room === 0) return;
+  giveRoom(el, 0);
+  el.scrollTop = Math.max(0, at - room);
+}
+
+function holdStill(el: HTMLElement, held: Held): boolean {
+  const moved = movedBy(el, held);
+  if (moved === null) return false;
+  const cut = el.scrollTop < held.scroll && el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+  const from = cut ? held.scroll : el.scrollTop;
+  if (moved < 0 && handOn(el)) {
+    giveRoom(el, roomIn(el) - moved);
+    if (cut) el.scrollTop = from;
+    return true;
+  }
+  const taken = moved > 0 ? Math.min(roomIn(el), moved) : 0;
+  giveRoom(el, roomIn(el) - taken);
+  if (cut || Math.abs(moved - taken) > 0.01) el.scrollTop = from + moved - taken;
+  return true;
+}
 
 const SQUARE = 'relative block shrink-0 border transition-[border-color] duration-150 focus-visible:outline-none';
 const SQUARE_OFF = 'border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue';
@@ -628,8 +672,10 @@ interface DmRowProps {
   last: boolean;
   flashed: boolean;
   shieldVerified: boolean;
+  away: boolean;
   onReply: (line: DmLine) => void;
   onJump: (id: number) => void;
+  onUse: (line: DmLine, on: boolean) => void;
 }
 
 const DmRow = memo(function DmRow({
@@ -646,14 +692,21 @@ const DmRow = memo(function DmRow({
   last,
   flashed,
   shieldVerified,
+  away,
   onReply,
-  onJump
+  onJump,
+  onUse
 }: DmRowProps) {
+  const now = useRef(line);
+  useLayoutEffect(() => {
+    now.current = line;
+  }, [line]);
+  const use = useCallback((on: boolean) => onUse(now.current, on), [onUse]);
   const person = { name: line.from, verified: mine || dmVerified, avatar: mine ? myAvatar : dmAvatar };
   const mascot = line.kind === 'mascot' && isMascot(line.mascot) ? line.mascot : null;
   const locked = line.sealed && line.lock && line.lock !== 'ok' ? line.lock : null;
   const text = mascot ? '' : line.text;
-  return (
+  const row = (
     <ChatLineShape
       shape={shape}
       mine={mine}
@@ -745,17 +798,22 @@ const DmRow = memo(function DmRow({
         )
       }
       flash={flashed}
-      attrs={{
-        'data-id': line.id,
-        'data-mine': mine || undefined,
-        'data-reply-to': line.reply?.id,
-        'data-sealed': line.sealed ? '1' : undefined
-      }}
+      attrs={
+        away
+          ? { 'data-put-away': line.id, 'aria-hidden': true, style: PUT_AWAY }
+          : {
+              'data-id': line.id,
+              'data-mine': mine || undefined,
+              'data-reply-to': line.reply?.id,
+              'data-sealed': line.sealed ? '1' : undefined
+            }
+      }
       first={first}
       bucket={bucket}
       last={last}
     />
   );
+  return <LineInUse.Provider value={use}>{row}</LineInUse.Provider>;
 });
 
 function WaveHello({ name }: { name: string }) {
@@ -989,18 +1047,22 @@ export function FriendChat() {
   const stop = useRef<(() => void) | null>(null);
   const stuck = useRef(true);
   const settling = useRef(false);
-  const shownLength = useRef(0);
   const [paused, setPaused] = useState(false);
   const [fresh, setFresh] = useState(0);
-  const hold = useRef(0);
-  const prepending = useRef(false);
-  const anchor = useRef<Place>([]);
+  const anchor = useRef<Held | null>(null);
+  const lastThread = useRef<unknown>(undefined);
+  const away = useRef(false);
+  const wantEnd = useRef(false);
+  const counted = useRef(0);
+  const drawnAs = useRef('');
+  const rests = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reads = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const freed = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spot = useRef<Spot | null>(null);
   const landed = useRef<number | null>(null);
   const wide = useRef(0);
   const sentJump = useRef(new Set<string>());
   const shownThread = useRef<string | undefined>(undefined);
-  const oldestShown = useRef<number | undefined>(undefined);
   const jumped = useRef(0);
   const people = dms.map((d) => {
     const now = following?.find((f) => f.name === d.name);
@@ -1011,6 +1073,19 @@ export function FriendChat() {
   useTabTitle(open ? (name ? `@${name}` : 'dms') : null);
   const thread = name ? threads[name] : undefined;
   const lines = thread?.lines ?? [];
+  const beyond = !!thread?.missed;
+  const came = thread?.came ?? 0;
+  const [inUse, setInUse] = useState<{ peer: string; line: DmLine }[]>([]);
+  const useLine = useCallback(
+    (line: DmLine, on: boolean) => {
+      if (name) setInUse((prev) => [...prev.filter((one) => one.line.id !== line.id), ...(on ? [{ peer: name, line }] : [])].slice(-MOST_IN_USE));
+    },
+    [name]
+  );
+  const outside = (id: number) => lines.length > 0 && (id < lines[0]!.id || id > lines.at(-1)!.id);
+  const putAway = inUse.filter((one) => one.peer === name && outside(one.line.id)).map((one) => one.line);
+  const drawnLines = putAway.length > 0 ? [...lines, ...putAway].sort((a, b) => a.id - b.id) : lines;
+  const beside = (at: number) => (drawnLines[at] && !outside(drawnLines[at].id) ? drawnLines[at] : undefined);
   const waiting = !thread?.loaded && (lines.length === 0 || !thread?.drawn);
   const olderFailed = waiting && lines.length > 0 && !!thread?.failed;
   const [lowered, setLowered] = useState<string | null>(null);
@@ -1046,7 +1121,7 @@ export function FriendChat() {
   const [opened, setOpened] = useState<Record<string, DmLine>>({});
   if (shieldState !== 'ready' && Object.keys(opened).length > 0) setOpened({});
   if (shieldState === 'ready' && name && answered && opened[name] !== answered) setOpened({ ...opened, [name]: answered });
-  const above = name && replyTo && replyTo.id < (lines[0]?.id ?? 0) && opened[name]?.id === replyTo.id ? opened[name] : undefined;
+  const above = name && replyTo && outside(replyTo.id) && opened[name]?.id === replyTo.id ? opened[name] : undefined;
   const replied = answered ?? above ?? replyTo;
   const latest = useRef({ drafts, replies });
   useLayoutEffect(() => {
@@ -1185,16 +1260,17 @@ export function FriendChat() {
   }, [name, me, boxEmpty, recording, sending, failed, fillBox]);
 
   useEffect(() => {
-    const back = name ? backs.current[name] : undefined;
-    if (!name || !back || !me || nameNow(back.who, back.turn) !== me || sending) return;
-    const [here, box] = [dmPlace(name), boxOf(name)];
-    const sign = dmSign(name, back.who, box);
-    if (!holdsKey(here, sign, back.key) || !dmArrived(name, { ...back, ...box, who: me })) return;
-    takeKey(here, sign);
-    delete backs.current[name];
-    releaseAttached(dmAttach(name).take());
-    fillBox(name, null);
-  }, [name, me, sending, thread?.lines, boxOf, fillBox]);
+    for (const [peer, back] of Object.entries(backs.current)) {
+      if (!me || nameNow(back.who, back.turn) !== me || sendingTo.includes(peer)) continue;
+      const [here, box] = [dmPlace(peer), boxOf(peer)];
+      const sign = dmSign(peer, back.who, box);
+      if (!holdsKey(here, sign, back.key) || !dmArrived(peer, { ...back, ...box, who: me })) continue;
+      takeKey(here, sign);
+      delete backs.current[peer];
+      releaseAttached(dmAttach(peer).take());
+      fillBox(peer, null);
+    }
+  }, [name, me, sendingTo, threads, boxOf, fillBox]);
 
   const emotes = useEmoteComplete({ value: draft, onChange: setDraft, input, id: 'friend-chat-emotes' });
   const mentions = useMentionComplete({ value: draft, onChange: setDraft, input, id: 'friend-chat-mentions', emotes, ctx: null, first: dm });
@@ -1267,14 +1343,13 @@ export function FriendChat() {
     wide.current = el.clientWidth;
     settling.current = false;
     const shown = !!spot.current && showSpot(el, spot.current);
-    stuck.current = !shown || el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX;
+    stuck.current = !away.current && (!shown || el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX);
     if (stuck.current) el.scrollTop = el.scrollHeight;
     if (!shown) spot.current = null;
-    if (stuck.current) setFresh(0);
+    if (stuck.current) caughtUp();
     setPaused(!stuck.current);
     landed.current = el.scrollTop;
-    hold.current = el.scrollHeight;
-    anchor.current = [];
+    anchor.current = null;
   }, []);
 
   useLayoutEffect(() => {
@@ -1289,46 +1364,61 @@ export function FriendChat() {
     pad.style.height = `${Math.ceil(tall) - tall}px`;
   }, [thread?.lines, low, waiting]);
 
+  const held = thread?.lines;
   useLayoutEffect(() => {
+    away.current = beyond;
     const el = log.current;
+    const was = anchor.current;
+    anchor.current = null;
+    if (el && was) {
+      el.style.overflowAnchor = 'none';
+      if (freed.current) clearTimeout(freed.current);
+      freed.current = setTimeout(() => {
+        if (!anchor.current) el.style.overflowAnchor = '';
+      }, ANCHOR_MS);
+    }
     if (!el) {
       shownThread.current = undefined;
-      prepending.current = false;
+      wantEnd.current = false;
       sentJump.current.clear();
       return;
     }
-    if (shownThread.current !== name) prepending.current = false;
-    const oldest = lines[0]?.id;
-    const older = shownThread.current === name && oldestShown.current !== undefined && oldest !== undefined && oldest < oldestShown.current;
-    for (const peer of sentJump.current) if (peer !== name) sentJump.current.delete(peer);
-    if (sentJump.current.size > 0 && shownThread.current === name) {
-      sentJump.current.clear();
-      el.scrollTop = el.scrollHeight;
-      stuck.current = true;
-      unpause();
-    } else if (prepending.current || older) {
-      el.scrollTop += el.scrollHeight - hold.current;
-      prepending.current = false;
-    } else if (stuck.current || shownThread.current !== name) {
-      wide.current = el.clientWidth;
-      el.scrollTop = el.scrollHeight;
-      stuck.current = true;
-      unpause();
-    } else if (lines.length > shownLength.current) {
-      const added = lines.length - shownLength.current;
-      setFresh((n) => n + added);
-    }
-    hold.current = el.scrollHeight;
-    shownLength.current = lines.length;
+    const turned = shownThread.current !== name;
+    const drawn = `${lines[0]?.id}:${lines.at(-1)?.id}:${lines.length}:${came}`;
+    const changed = turned || drawn !== drawnAs.current;
     shownThread.current = name;
-    oldestShown.current = oldest;
-  }, [lines.length, name, open]);
+    drawnAs.current = drawn;
+    if (turned) {
+      giveRoom(el, 0);
+      wantEnd.current = false;
+    }
+    for (const peer of sentJump.current) if (peer !== name) sentJump.current.delete(peer);
+    const sent = changed && sentJump.current.size > 0;
+    if (sent) sentJump.current.clear();
+    if (beyond) {
+      stuck.current = false;
+      if (was) holdStill(el, was);
+      setFresh(Math.max(0, came - counted.current));
+      if (sent) toLatest();
+      return;
+    }
+    const lost = !!was && was.rows.length > 0 && !holdStill(el, was);
+    if (!turned && !sent && !wantEnd.current && !lost && !(changed && stuck.current)) {
+      if (!stuck.current) setFresh(Math.max(0, came - counted.current));
+      return;
+    }
+    wantEnd.current = false;
+    wide.current = el.clientWidth;
+    giveRoom(el, 0);
+    el.scrollTop = el.scrollHeight;
+    stuck.current = true;
+    unpause();
+  }, [held, came, beyond, name, open]);
 
-  const held = thread?.lines;
-  useLayoutEffect(() => {
-    if (log.current && !stuck.current) backTo(log.current, anchor.current);
-    anchor.current = [];
-  }, [held]);
+  useEffect(() => {
+    if (beyond) readOn();
+    restSoon();
+  }, [held, beyond]);
 
   useLayoutEffect(() => {
     const el = log.current;
@@ -1336,6 +1426,7 @@ export function FriendChat() {
     const node = el.querySelector(`[data-id="${jump.id}"]`);
     if (!(node instanceof HTMLElement)) return;
     jumped.current = jump.n;
+    giveRoom(el, 0);
     el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - (el.clientHeight - node.offsetHeight) / 2;
     stuck.current = false;
     settling.current = false;
@@ -1364,7 +1455,14 @@ export function FriendChat() {
   useEffect(
     () =>
       store.sub(dmThreadsAtom, () => {
-        anchor.current = log.current && !stuck.current ? placeIn(log.current) : [];
+        const el = log.current;
+        const now = store.get(dmThreadsAtom)[store.get(dmActiveAtom) ?? ''];
+        if (now === lastThread.current) return;
+        lastThread.current = now;
+        anchor.current = el && !stuck.current ? heldPlace(el) : null;
+        if (!el || !anchor.current) return;
+        el.style.overflowAnchor = 'none';
+        restSoon();
       }),
     []
   );
@@ -1379,7 +1477,7 @@ export function FriendChat() {
   const retryFocus = useRetryFocus(input, log, touch);
   const logGap = useCallback(() => {
     const el = log.current;
-    return el ? el.scrollHeight - el.scrollTop - el.clientHeight : null;
+    return el ? gapIn(el) : null;
   }, []);
   const settled = useSettledPause(paused, logGap, touch);
 
@@ -1392,11 +1490,10 @@ export function FriendChat() {
       frame = requestAnimationFrame(() => {
         const el = log.current;
         if (!el || settling.current) return;
-        if (!stuck.current && el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX) return;
+        if (!stuck.current && gapIn(el) > FOLLOW_PX) return;
         stuck.current = true;
         el.scrollTop = el.scrollHeight;
-        setPaused(false);
-        setFresh(0);
+        unpause();
       });
     };
     view.addEventListener('resize', again);
@@ -1406,7 +1503,15 @@ export function FriendChat() {
     };
   }, [touch]);
 
-  useEffect(() => () => stop.current?.(), []);
+  useEffect(
+    () => () => {
+      stop.current?.();
+      if (rests.current) clearTimeout(rests.current);
+      if (reads.current) clearTimeout(reads.current);
+      if (freed.current) clearTimeout(freed.current);
+    },
+    []
+  );
 
   useEffect(() => {
     if (replyTo) input.current?.focus();
@@ -1637,44 +1742,101 @@ export function FriendChat() {
     void deliver({ peer, line, sending: null, boxed: false, aside: false, replaced: false, marks: new WeakMap(), keys: new Set(), held: null, uploading: false, press: nextTurn() }, Date.now());
   }
 
+  function gapIn(el: HTMLElement) {
+    return away.current ? Infinity : el.scrollHeight - el.scrollTop - el.clientHeight;
+  }
+
+  function caughtUp() {
+    const active = store.get(dmActiveAtom);
+    counted.current = (active && store.get(dmThreadsAtom)[active]?.came) || 0;
+    setFresh(0);
+  }
+
   function unpause() {
     spot.current = null;
     setPaused(false);
-    setFresh(0);
+    caughtUp();
+  }
+
+  function toLatest() {
+    if (!name) return;
+    wantEnd.current = true;
+    void latestDm(name).then((there) => {
+      if (!there) wantEnd.current = false;
+    });
   }
 
   function resume() {
     const el = log.current;
     if (!el) return;
+    if (away.current) {
+      toLatest();
+      return;
+    }
     const smooth = touch ? smoothOnPhone() : smoothResume(el);
     stuck.current = true;
     settling.current = smooth;
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
     unpause();
+    restSoon();
+  }
+
+  function noRoom(el: HTMLElement) {
+    takeRoom(el);
+    if (anchor.current) anchor.current = heldPlace(el);
+  }
+
+  function restSoon() {
+    if (rests.current) return;
+    rests.current = setTimeout(() => {
+      rests.current = null;
+      const el = log.current;
+      const active = store.get(dmActiveAtom);
+      if (!el || !active) return;
+      if (handOn(el) || settling.current) {
+        restSoon();
+        return;
+      }
+      noRoom(el);
+      el.style.overflowAnchor = '';
+      if (stuck.current && store.get(dmReadingAtom) !== active) settleDm(active);
+    }, REST_MS);
+  }
+
+  function readOn() {
+    const el = log.current;
+    const active = store.get(dmActiveAtom);
+    const now = active ? store.get(dmThreadsAtom)[active] : undefined;
+    if (!el || !active || !now?.loaded || shownThread.current !== active) return;
+    if (el.scrollTop - roomIn(el) < OLDER_PX && !now.start) void loadOlderDm(active);
+    else if (now.missed && el.scrollHeight - el.scrollTop - el.clientHeight < NEWER_PX)
+      void loadNewerDm(active).then((came) => {
+        if (came || reads.current) return;
+        reads.current = setTimeout(() => {
+          reads.current = null;
+          readOn();
+        }, NEWER_AGAIN_MS);
+      });
   }
 
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
     if (el.clientWidth !== wide.current) return;
     if (settling.current) {
-      if (el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX) settling.current = false;
+      if (gapIn(el) <= FOLLOW_PX) settling.current = false;
       return;
     }
-    stuck.current = stuckAfterScroll(el, stuck.current, FOLLOW_PX);
-    if (stuck.current && el.scrollHeight - el.scrollTop - el.clientHeight > 1 && !userScrolling(el)) el.scrollTop = el.scrollHeight;
+    stuck.current = !away.current && stuckAfterScroll(el, stuck.current, FOLLOW_PX);
+    if (stuck.current && gapIn(el) > 1 && !userScrolling(el)) el.scrollTop = el.scrollHeight;
     if (el.scrollTop !== landed.current) {
       landed.current = null;
       spot.current = stuck.current ? null : spotIn(el);
       if (stuck.current) unpause();
       else setPaused(true);
     }
-    if (el.scrollTop < 48 && name && thread?.loaded && !thread.start && !prepending.current) {
-      prepending.current = true;
-      hold.current = el.scrollHeight;
-      void loadOlderDm(name).then((came) => {
-        if (!came) prepending.current = false;
-      });
-    }
+    if (el.scrollTop < roomIn(el) + el.clientHeight / 2) noRoom(el);
+    readOn();
+    restSoon();
   }
 
   function press(e: ReactPointerEvent, kind: 'move' | 'resize', sx = 0, sy = 0) {
@@ -1945,17 +2107,17 @@ export function FriendChat() {
                 role="log"
                 aria-live="polite"
                 data-style={shape}
-                className={cn('isolate flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-sm', shape === 'log' ? 'gap-1' : 'gap-0.5', low && cn('overflow-y-scroll', shape === 'bubbles' && '[&>[data-id]]:min-h-6 [&>[data-id]]:shrink-0', shape === 'blocks' && 'max-md:[&>:last-child_[data-line-actions]]:top-auto max-md:[&>:last-child_[data-line-actions]]:-bottom-2.5'), hits && 'invisible')}
+                className={cn("relative isolate flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-sm data-[room]:before:mt-[var(--room)] data-[room]:before:shrink-0 data-[room]:before:content-['']", shape === 'log' ? 'gap-1' : 'gap-0.5', low && cn('overflow-y-scroll', shape === 'bubbles' && '[&>[data-id]]:min-h-6 [&>[data-id]]:shrink-0', shape === 'blocks' && 'max-md:[&>:last-child_[data-line-actions]]:top-auto max-md:[&>:last-child_[data-line-actions]]:-bottom-2.5'), hits && 'invisible')}
               >
                 {waiting && !thread?.failed && <ChatSkeleton shape={shape} above={lines.length > 0} className={cn(lines.length > 0 && OLDER_ROW)} />}
                 {waiting && thread?.failed && (lines.length === 0 ? <ThreadFailed name={name} focus={retryFocus} /> : <OlderFailed name={name} focus={retryFocus} />)}
                 {thread?.loaded && lines.length === 0 && <WaveHello name={name} />}
                 {low && !waiting && lines.length > 0 && <div ref={spacer} aria-hidden className={cn('mt-auto shrink-0', shape === 'log' ? '-mb-1' : '-mb-0.5')} />}
-                {lines.map((line, i) => {
+                {drawnLines.map((line, i) => {
                   const mine = line.from === me;
-                  const prev = lines[i - 1];
+                  const prev = beside(i - 1);
                   const place = placeOf(line.at, prev?.at, prev?.from === line.from && !prev?.call && !prev?.notice);
-                  const next = lines[i + 1];
+                  const next = beside(i + 1);
                   if (line.call) return <CallLine key={line.id} line={line} />;
                   if (line.notice) return <NoticeLine key={line.id} line={line} me={me} />;
                   return (
@@ -1974,8 +2136,10 @@ export function FriendChat() {
                       last={!next || !!next.call || !!next.notice || placeOf(next.at, line.at, next.from === line.from && !line.call).first}
                       flashed={flash === line.id}
                       shieldVerified={!!thread?.verified}
+                      away={outside(line.id)}
                       onReply={setReply}
                       onJump={jumpTo}
+                      onUse={useLine}
                     />
                   );
                 })}
