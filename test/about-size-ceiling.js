@@ -209,6 +209,68 @@ async function longRuns(browser, phone, place) {
   }
 }
 
+const SONGS = Array.from({ length: 55 }, (_, i) => `## my favourite songs ${i}\n${fill('- three short words\n- a longer line of a song\n', 1200)}`);
+
+async function longPage(browser, phone) {
+  const { context, page } = await open(browser, phone, 100, SONGS.map((md, i) => ({ ...block(md, i), row: 1 + 2 * Math.floor(i / 2), h: 2 })));
+  try {
+    const enter = () => PLACES.public(page, block('', SONGS.length - 1).id);
+    await enter();
+    const bottom = () => page.evaluate(() => Math.round(document.documentElement.scrollHeight - innerHeight - scrollY));
+    if (phone) await page.evaluate(() => scrollTo(0, 1e9));
+    else await page.keyboard.press('End');
+    await page.waitForTimeout(800);
+    expect((await bottom()) <= 1, `the end is ${await bottom()}px further down`);
+    const thrown = await page.evaluate(async () => {
+      let most = 0;
+      for (let i = 0; i < 60 && scrollY > 0; i += 1) {
+        const line = [...document.querySelectorAll('.about-md li')].find((li) => li.getBoundingClientRect().top > innerHeight * 0.4);
+        const was = line.getBoundingClientRect().top;
+        const from = scrollY;
+        scrollBy({ top: -400, behavior: 'instant' });
+        await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 40)));
+        const moved = line.getBoundingClientRect().top - was;
+        if (from > 400) most = Math.max(most, Math.abs(moved - 400));
+      }
+      return Math.round(most);
+    });
+    expect(thrown <= 1, `the text moves ${thrown}px under the reader`);
+    const spot = () =>
+      page.evaluate(() => {
+        const cell = [...document.querySelectorAll('[data-kind]')].find((el) => el.getBoundingClientRect().bottom > innerHeight * 0.4);
+        return `${cell.id} at ${Math.round(cell.getBoundingClientRect().top)}`;
+      });
+    await page.evaluate(() => scrollTo({ top: 9000, behavior: 'instant' }));
+    await page.waitForTimeout(800);
+    const before = await spot();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator(`#about-${NAME}-${block('', SONGS.length - 1).id}`).waitFor({ state: 'attached' });
+    await page.waitForTimeout(1200);
+    await page.evaluate(() => scrollTo({ top: 9000, behavior: 'instant' }));
+    await page.waitForTimeout(800);
+    const after = await spot();
+    expect(after === before, `after a reload the same height shows ${after}, not ${before}`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function oddWaits(browser, phone) {
+  const texts = ['ordinary words '.repeat(600), fill('W'), deep('2xl'), fill('aא')];
+  const { context, page } = await open(browser, phone, 100, texts.map(block));
+  try {
+    await PLACES.public(page, block('', texts.length - 1).id);
+    const seen = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-kind]')].map((cell) => [getComputedStyle(cell).contentVisibility, Number.parseFloat(getComputedStyle(cell).containIntrinsicHeight.replace('auto', ''))])
+    );
+    const want = 'visible auto auto auto';
+    expect(seen.map(([how]) => how).join(' ') === want, `the blocks are ${seen.map(([how]) => how).join(' ')}`);
+    expect(seen[1][1] > (phone ? 3000 : 1500) && seen[1][1] < (phone ? 6000 : 6000), `a waiting block is guessed ${seen[1][1]}px tall`);
+  } finally {
+    await context.close();
+  }
+}
+
 async function directions(browser, phone, place) {
   const run = async (texts) => {
     const { context, page } = await open(browser, phone, 100, texts.map(block));
@@ -310,6 +372,17 @@ async function enterInDeepMarks(browser, phone) {
       const name = `${ENGINE} ${phone ? 'phone' : 'desktop'} ${place}: long addresses and words stay whole`;
       try {
         await longRuns(browser, phone, place);
+        console.log(`ok   ${name}`);
+      } catch (err) {
+        failed += 1;
+        console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+      }
+    }
+  for (const phone of [true, false])
+    for (const [what, run] of [['a long page of lists stays still', longPage], ['only blocks nobody writes wait', oddWaits]]) {
+      const name = `${ENGINE} ${phone ? 'phone' : 'desktop'} public: ${what}`;
+      try {
+        await run(browser, phone);
         console.log(`ok   ${name}`);
       } catch (err) {
         failed += 1;
