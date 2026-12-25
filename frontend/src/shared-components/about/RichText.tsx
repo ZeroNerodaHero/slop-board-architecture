@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { boldHeads, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
+import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
 import { fitInsert } from '@/infra/composer-text';
 import { cn } from '@/utils/cn';
 
@@ -98,6 +98,10 @@ function inlineShortcut(kit: Kit): boolean {
     return true;
   }
   return false;
+}
+
+function dropEmptyHeads(root: HTMLElement) {
+  for (const el of root.querySelectorAll('strong[data-head]')) if (!el.textContent?.replace(/\u200b/g, '').trim()) el.removeAttribute('data-head');
 }
 
 function resize(root: HTMLElement, level: number): boolean {
@@ -225,7 +229,7 @@ export function RichText({
     if (!el || last.current === md) return;
     last.current = md;
     composing.current = false;
-    el.innerHTML = markdownToHtml(kit === 'marks' ? boldHeads(md) : md);
+    el.innerHTML = kit === 'marks' ? boldHeadsHtml(md) : markdownToHtml(md);
     if (!editable) {
       untangle(el);
       splitLongWords(el);
@@ -304,6 +308,7 @@ export function RichText({
           const native = e.nativeEvent as InputEvent;
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertText' && native.data && KIT_KEYS[kit].includes(native.data)) inlineShortcut(kit);
+          else if (native.inputType === 'insertParagraph') dropEmptyHeads(e.currentTarget);
           emit(true, native.inputType === 'historyUndo');
         }}
         onCompositionStart={() => {

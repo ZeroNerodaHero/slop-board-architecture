@@ -57,6 +57,7 @@
     { "script": "sheets-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 80 },
     { "script": "thread-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 110 },
     { "script": "words-fit", "on": "dev", "engines": ["chromium"], "mac": ["chromium"], "seconds": 45 },
+    { "script": "about-words", "on": "stack", "engines": ["chromium", "webkit"], "seconds": 40, "env": { "LANES": "2" } },
     { "script": "auth", "on": "stack", "engines": ["chromium"], "seconds": 125 },
     { "script": "dms", "on": "stack", "engines": ["chromium"], "seconds": 25 },
     { "script": "errors", "on": "stack", "engines": ["chromium"], "seconds": 5 },
