@@ -23,7 +23,7 @@ change their own password from either site.
   are no stronger than the login form (the same argon2 check, the same dummy hash for unknown or
   removed names, the same per-ip and per-username counters and lockout), and a stats token only
   reads `{username, level}` or changes the holder's own password, which needs the old one.
-- **GitHub stays the owner's way in.** An allowlisted GitHub id (`19499098`) is full edit on both
+- **GitHub stays the owner's way in.** An allowlisted GitHub id may sign in and is full edit on both
   sites, and only a counted GitHub session (standalone, or bound to the password session it was
   started from) is a **manager**. No password account, whatever its levels, can manage accounts.
 - **The env logins stay.** `ADMIN_LOGIN_USER`/`ADMIN_LOGIN_PASSWORD` are view on admin,

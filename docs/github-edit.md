@@ -41,11 +41,11 @@ apps need no edit.
 |---|---|
 | `ADMIN_GITHUB_CLIENT_ID` | the admin app's client id |
 | `ADMIN_GITHUB_CLIENT_SECRET` | the admin app's client secret. never in the repo |
-| `ADMIN_GITHUB_ALLOWED_IDS` | numeric GitHub user ids that may sign in and edit, comma separated. Billy's is `19499098` |
+| `ADMIN_GITHUB_ALLOWED_IDS` | numeric GitHub user ids, comma separated. an allowlisted GitHub id may sign in and edit |
 | `ADMIN_GITHUB_CALLBACK_URL` | empty: `https://admin.nodentity.xyz/api/github/callback` |
 | `STATS_GITHUB_CLIENT_ID` | the stats app's client id |
 | `STATS_GITHUB_CLIENT_SECRET` | the stats app's client secret. never in the repo |
-| `STATS_GITHUB_ALLOWED_IDS` | as above. Billy's is `19499098` |
+| `STATS_GITHUB_ALLOWED_IDS` | numeric GitHub user ids, comma separated. an allowlisted GitHub id may sign in and edit |
 | `STATS_GITHUB_CALLBACK_URL` | empty: `https://stats.nodentity.xyz/api/monitor/github/callback` |
 
 The allowlist holds ids, never usernames: a login can be renamed and taken by someone else, an id
@@ -214,7 +214,7 @@ change (bound to a password session) keep working as bound sessions until they e
 `cargo test` in `admin/api`, and `cargo test --bin api github_gate` and `cargo test --bin api monitor`
 in `api`. They point the token and api urls at a mock GitHub (axum on `127.0.0.1:0`) and check:
 
-- standalone sign-in with the allowed `19499098` gets a session that reads and writes, with no
+- standalone sign-in with an allowlisted GitHub id gets a session that reads and writes, with no
   password session; stats runs the whole route chain (`start`, `callback`, `finish`, the data
   routes, `me`, logout) through the router
 - an id off the list gets no session and goes to `/?github=denied`, from the login screen and as a
