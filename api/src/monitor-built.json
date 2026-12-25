@@ -797,7 +797,7 @@
         "Press + and pick image, video, file or voice, or drop or paste a file anywhere in the box.",
         "A thread can start with up to 4 pictures, plus one video, file or voice clip.",
         "A row in the menu goes dim when that kind is full.",
-        "\"clear\" removes them all."
+        "\"clear\" removes them all. What you take out while the thread is still uploading is not posted."
       ],
       "also": [
         "attach",
@@ -940,7 +940,8 @@
       "pr": 1663,
       "how": [
         "Remove them there, or drag them into the order you want, before you send.",
-        "With more files than fit, the row scrolls sideways."
+        "With more files than fit, the row scrolls sideways.",
+        "A picture you take out while the comment is still uploading is not posted."
       ],
       "also": [
         "image tray",

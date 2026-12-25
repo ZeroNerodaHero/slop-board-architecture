@@ -21,7 +21,7 @@ export interface KeptKey {
 const unsent = new Map<string, Map<string, string>>()
 const voices = new WeakMap<Blob, string>()
 
-function voiceId(blob: Blob): string {
+export function voiceId(blob: Blob): string {
   const id = voices.get(blob) ?? crypto.randomUUID()
   voices.set(blob, id)
   return id

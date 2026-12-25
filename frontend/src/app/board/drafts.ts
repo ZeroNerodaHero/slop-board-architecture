@@ -166,6 +166,13 @@ export function sendStarts(key: string, id: string, text: string) {
   if (!flying.has(key)) flying.set(key, { id, text, rewritten: false })
 }
 
+export function sendTurns(from: string, to: string) {
+  const flight = flying.get(from)
+  if (!flight || from === to) return
+  flying.delete(from)
+  if (!flying.has(to)) flying.set(to, flight)
+}
+
 export function typedOn(id: string, text: string) {
   for (const flight of flying.values()) if (flight.id === id && !text.startsWith(flight.text.trimEnd())) flight.rewritten = true
 }

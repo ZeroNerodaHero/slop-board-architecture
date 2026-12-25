@@ -10,12 +10,12 @@ function human(token: string | undefined): Record<string, string> {
   return token ? { 'x-turnstile-token': token } : {}
 }
 
-export function uploadImage(image: Blob, token?: string): Promise<Uploaded> {
-  return uploadInTime<Uploaded>('/api/board-images', image, human(token))
+export function uploadImage(image: Blob, token?: string, gone?: AbortSignal): Promise<Uploaded> {
+  return uploadInTime<Uploaded>('/api/board-images', image, human(token), undefined, gone)
 }
 
-export function uploadAudio(audio: Blob, peaks: readonly number[] | undefined, token?: string): Promise<Uploaded> {
-  return uploadInTime<Uploaded>(`/api/board-audio${peaksQuery(peaks)}`, audio, human(token))
+export function uploadAudio(audio: Blob, peaks: readonly number[] | undefined, token?: string, gone?: AbortSignal): Promise<Uploaded> {
+  return uploadInTime<Uploaded>(`/api/board-audio${peaksQuery(peaks)}`, audio, human(token), undefined, gone)
 }
 
 export function uploadFile(file: File, token?: string, onProgress?: (sent: number) => void, gone?: AbortSignal): Promise<Uploaded> {
