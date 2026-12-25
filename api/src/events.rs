@@ -10,7 +10,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use crate::timings::Redis;
-use redis::streams::{StreamId, StreamReadOptions, StreamReadReply};
+use redis::streams::{StreamId, StreamRangeReply, StreamReadOptions, StreamReadReply};
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -34,6 +34,7 @@ pub(crate) const OUT_QUEUE: usize = 1024;
 const MAX_WATCHES: usize = 1000;
 const MAX_WATCH_FRAMES_PER_MIN: u32 = 2000;
 const GROUP_TOPIC: &str = "group:";
+const TOLD_LOOK: usize = 200;
 
 fn group_topic(watch: &str) -> Option<&str> {
     watch.strip_prefix(GROUP_TOPIC).filter(|name| valid_name(name))
@@ -77,6 +78,24 @@ impl Audience {
 
     fn has(&self, account: Option<Uuid>) -> bool {
         self.only.as_ref().is_none_or(|only| account.is_some_and(|id| only.contains(&id))) && !account.is_some_and(|id| self.except.contains(&id))
+    }
+}
+
+fn nothing_missed(news: &[StreamId], group: &str, since: &str, name: Option<&str>, account: Option<Uuid>) -> bool {
+    let Some((read, after)) = news.split_first() else { return false };
+    read.id == since && news.len() < TOLD_LOOK && !after.iter().any(|entry| concerns(entry, group, name, account))
+}
+
+fn concerns(entry: &StreamId, group: &str, name: Option<&str>, account: Option<Uuid>) -> bool {
+    let about = entry.get::<String>("name").as_deref() == Some(group);
+    match entry.get::<String>("type").as_deref() {
+        Some("renamed") => true,
+        Some("group") => about && Audience::of(entry.get("only"), entry.get("except")).has(account),
+        Some("group_tell") => {
+            let to: Vec<String> = entry.get::<String>("to").and_then(|to| serde_json::from_str(&to).ok()).unwrap_or_default();
+            about && name.is_some_and(|name| to.iter().any(|one| one == name))
+        }
+        _ => false,
     }
 }
 
@@ -572,6 +591,21 @@ impl Gateway {
 
     pub(crate) fn admitted(&self, seat: &Seat, key: &str) -> bool {
         self.registry.lock().watchers.get(key).is_some_and(|set| set.contains(&seat.id))
+    }
+
+    pub(crate) async fn told_all(&self, seat: &Seat, group: &str, since: &str) -> bool {
+        if !self.admitted(seat, &format!("{GROUP_TOPIC}{group}")) {
+            return false;
+        }
+        let Some((name, account)) = self.registry.lock().by_id.get(&seat.id).map(|e| (e.name.clone(), e.account)) else { return false };
+        let news: Result<StreamRangeReply, redis::RedisError> = self.redis.clone().xrange_count(EVENTS_KEY, since, "+", TOLD_LOOK).await;
+        match news {
+            Ok(news) => nothing_missed(&news.ids, group, since, name.as_deref(), account),
+            Err(e) => {
+                log::warn!("events: cannot read what {group} was told since {since}: {e}");
+                false
+            }
+        }
     }
 
     pub(crate) fn refreshes(&self) -> Arc<Notify> {
@@ -1588,6 +1622,36 @@ pub(crate) mod tests {
         let rest = Audience::of(None, ids);
         assert!(!rest.has(Some(seer)), "someone told on their own is not told twice");
         assert!(rest.has(Some(other)) && rest.has(None));
+    }
+
+    #[test]
+    fn nothing_was_missed_only_when_every_fact_since_is_there_and_none_was_for_this_reader() {
+        let me = Uuid::from_u128(1);
+        let entry = |id: &str, fields: &[(&str, &str)]| StreamId {
+            id: id.into(),
+            map: fields.iter().map(|(k, v)| ((*k).to_owned(), redis::Value::BulkString(v.as_bytes().to_vec()))).collect(),
+            ..Default::default()
+        };
+        let read = || entry("5-0", &[("type", "group"), ("name", "club"), ("what", "title")]);
+        let sees = |after: Vec<StreamId>| nothing_missed(&[vec![read()], after].concat(), "club", "5-0", Some("ann"), Some(me));
+        let (mine, theirs) = (json!([me]).to_string(), json!([Uuid::from_u128(2)]).to_string());
+        assert!(sees(vec![]), "the newest fact is the one the answer was read after");
+        for (why, whole, fields) in [
+            ("a rename of the group", false, vec![("type", "group"), ("name", "club"), ("what", "title")]),
+            ("another group", true, vec![("type", "group"), ("name", "other"), ("what", "title")]),
+            ("a fact kept to others", true, vec![("type", "group"), ("name", "club"), ("what", "channel"), ("only", &theirs)]),
+            ("a fact kept to me too", false, vec![("type", "group"), ("name", "club"), ("what", "channel"), ("only", &mine)]),
+            ("a fact told to me apart", true, vec![("type", "group"), ("name", "club"), ("what", "channel_order"), ("except", &mine)]),
+            ("a word to me", false, vec![("type", "group_tell"), ("name", "club"), ("what", "left"), ("to", r#"["ann"]"#)]),
+            ("a word to someone else", true, vec![("type", "group_tell"), ("name", "club"), ("what", "left"), ("to", r#"["bob"]"#)]),
+            ("someone's new name", false, vec![("type", "renamed"), ("name", "bob"), ("to", "rob")]),
+            ("someone coming", true, vec![("type", "seen"), ("name", "club"), ("here", "1")]),
+        ] {
+            assert_eq!(sees(vec![entry("6-0", &fields)]), whole, "{why}");
+        }
+        assert!(!nothing_missed(&[], "club", "5-0", Some("ann"), Some(me)), "no facts kept at all");
+        assert!(!nothing_missed(&[entry("6-0", &[("type", "seen")])], "club", "5-0", Some("ann"), Some(me)), "the one it was read after is gone, others may be too");
+        assert!(!sees((0..TOLD_LOOK).map(|n| entry(&format!("6-{n}"), &[("type", "seen")])).collect()), "more than are looked through");
     }
 
     #[test]

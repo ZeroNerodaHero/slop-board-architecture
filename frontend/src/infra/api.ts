@@ -387,6 +387,12 @@ export interface GroupRoom {
   ban_count?: number | null;
   shield?: GroupShield | null;
   join?: { pending: boolean } | null;
+  told?: Told | null;
+}
+
+export interface Told {
+  id: string;
+  to: string | null;
 }
 
 export interface GroupShield {
@@ -923,8 +929,8 @@ export const api = {
   favoriteGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/favorite`),
   unfavoriteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/favorite`),
   deleteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}`).finally(tellGroupsChanged),
-  group: (name: string, roster?: number, again = false) =>
-    request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`, undefined, {
+  group: (name: string, roster?: number, again = false, seen?: string) =>
+    request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}${seen ? `&seen=${seen}` : ''}`}`, undefined, {
       tellsTime: true,
       ...askedAgain(again)
     }).then(learnedOne),
