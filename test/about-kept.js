@@ -9,6 +9,7 @@ const words = (md) => ({
   id: 'tttttttttt1', kind: 'text', col: 1, row: 1, w: 16, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
   font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md, file: 0, bg: 0
 });
+const frame = { ...words(''), id: 'pppppppppp2', kind: 'image', row: 5 };
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (got, want, what) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
@@ -22,11 +23,11 @@ async function until(check, what) {
 }
 
 function server() {
-  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, who: { id: ID, name: 'ann' } };
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', who: { id: ID, name: 'ann' } };
   api.now = () => Date.now() + api.shift;
   api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
-    blocks: [words(api.md)], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
+    blocks: [words(api.md), ...(api.picture ? [frame] : [])], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
     changed: api.md !== 'start', ...(api.bare ? {} : { version: api.version, owner: ID, age: api.now() - api.at, now: api.now() })
   });
   api.answer = async (route) => {
@@ -60,7 +61,8 @@ function server() {
     if (p === '/api/users/ann/about-blocks/publish') {
       api.published.push(req.postDataJSON().blocks[0].md);
       if (api.who.id !== ID) return json({ error: 'the account changed', code: 'post_as_changed' }, 409);
-      api.save(api.published.at(-1), req.postDataJSON().stamp);
+      api.live = api.published.at(-1);
+      api.save(api.live, req.postDataJSON().stamp);
       return json({ ...api.says(), changed: false });
     }
     if (p === '/api/users/ann/about-blocks/draft') {
@@ -69,8 +71,13 @@ function server() {
       await api.read;
       return json(said).catch(() => undefined);
     }
-    if (p === '/api/users/ann/about-blocks/presets') return json([null, null, null]);
-    if (p === '/api/users/ann/about-blocks') return json({ ...api.says(), blocks: [words('start')] });
+    if (p === '/api/users/ann/about-blocks/presets') return json({ slots: [{ blocks: [words('preset')], cols: 16, pcols: 3 }, null, null] });
+    if (p === '/api/users/ann/about-file') {
+      api.uploads += 1;
+      await api.upload;
+      return json({ id: 77, type: 'image', src: '' }).catch(() => undefined);
+    }
+    if (p === '/api/users/ann/about-blocks') return json({ ...api.says(), blocks: [words(api.live), ...(api.picture ? [frame] : [])] });
     if (p === '/api/notifications') return json({ settings: {}, items: [] });
     if (['/api/following', '/api/groups', '/api/dms'].includes(p)) return json([]);
     return json(null, req.method() === 'GET' ? 404 : 403);
@@ -349,7 +356,41 @@ const leaves = (outage) => async ({ api, open, phone }) => {
   await until(() => page.evaluate(() => !Object.keys(localStorage).some((key) => key.startsWith('about-'))), 'nothing left on the device');
 };
 
+const dropPicture = (page) =>
+  page.evaluate(async (id) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 60;
+    canvas.height = 40;
+    canvas.getContext('2d').fillRect(0, 0, 60, 40);
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/png'));
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([blob], 'p.png', { type: 'image/png' }));
+    const el = document.querySelector(`#about-canvas [data-block="${id}"]`);
+    for (const type of ['dragover', 'drop']) el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+  }, frame.id);
+
+const doneThenPreset = async ({ api, open, context }) => {
+  api.picture = true;
+  const page = await open();
+  let answer;
+  api.upload = new Promise((done) => (answer = done));
+  await dropPicture(page);
+  await until(() => api.uploads === 1, 'the upload on its way');
+  same(await page.locator('#about-done').innerText(), 'done', 'the button');
+  await page.locator('#about-done').click();
+  await page.locator('#about-settings').click();
+  await page.locator('#about-preset-1').click();
+  await until(() => api.md === 'preset', 'the preset saved');
+  answer();
+  await wait(1500);
+  const live = await (await context.newPage()).goto(`${BASE}/robots.txt`).then(() => context.pages().at(-1).evaluate(() => fetch('/api/users/ann/about-blocks').then((said) => said.json())));
+  same([api.published, live.blocks[0].md, api.md], [[], 'start', 'preset'], 'published, public and draft');
+  await page.locator('#about-settings-done').click();
+  same([(await seen(page)).text, await page.locator('#about-done').innerText()], ['preset', 'publish'], 'the editor stays on the preset');
+};
+
 const CASES = {
+  'a press on done never publishes a preset loaded while a picture uploads': doneThenPreset,
   'the last words are saved before a log out': leaves(false),
   'the last words are saved by a log out after an outage': leaves(true),
   'words typed after a refused save while an api without stamps is replaced are kept': rollout,

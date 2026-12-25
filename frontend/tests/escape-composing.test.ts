@@ -20,7 +20,7 @@ const NO_TEXT_BOX: Record<string, number> = {
   'shared-components/Select.tsx': 1,
   'shared-components/Tooltip.tsx': 1,
   'shared-components/UpdateDialog.tsx': 1,
-  'shared-components/about/AboutEditor.tsx': 3,
+  'shared-components/about/AboutEditor.tsx': 4,
   'shared-components/about/AboutPreview.tsx': 1,
   'shared-components/peek.ts': 2,
   'shared-components/user-modal/VoiceTab.tsx': 2

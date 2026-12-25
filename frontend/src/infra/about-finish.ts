@@ -10,6 +10,7 @@ export type Finished =
   { close: true; live: AboutPage | null; draft?: true } | { close: false; status: string };
 
 export type FinishSteps = {
+  meant?: FinishWord;
   uploads?: () => Promise<boolean>;
   flush: (again: boolean) => Promise<void>;
   changed: () => boolean;
@@ -26,7 +27,7 @@ export function notPublished(err: unknown): string {
 }
 
 export async function finish(steps: FinishSteps): Promise<Finished> {
-  const asked = steps.changed();
+  const asked = steps.meant !== "done" && steps.changed();
   let landed = false;
   try {
     landed = (await steps.uploads?.()) ?? false;
@@ -38,8 +39,10 @@ export async function finish(steps: FinishSteps): Promise<Finished> {
   } catch {
     return { close: false, status: NOT_SAVED };
   }
-  if (!asked && !steps.changed()) return { close: true, live: steps.live };
-  if (landed && !asked) return { close: true, live: steps.live, draft: true };
+  if (!asked) {
+    if (!steps.changed()) return { close: true, live: steps.live };
+    return landed ? { close: true, live: steps.live, draft: true } : { close: false, status: "" };
+  }
   try {
     return { close: true, live: await steps.publish() };
   } catch (err: unknown) {

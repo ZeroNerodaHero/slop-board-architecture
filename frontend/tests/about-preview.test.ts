@@ -11,7 +11,7 @@ test('preview opens a stacked modal instead of swapping the editor', () => {
   const editor = src('shared-components/about/AboutEditor.tsx');
   assert.doesNotMatch(editor, /about-preview-page/);
   assert.match(editor, /onClick=\{\(\) => setPreview\(true\)\}/);
-  assert.match(editor, /onPublish=\{\(e\) => \{\s*if \(finger\.take\(e, 1\) === 'go'\) void done\(\);/);
+  assert.match(editor, /onPublish=\{\(e\) => \{\s*if \(finger\.take\(e, 1\) === 'go'\) void done\(word\);/);
   const modal = src('shared-components/about/AboutPreview.tsx');
   assert.ok(STACK_IDS.includes('about-preview'));
   assert.match(modal, /useStackedWindow\(root, 'about-preview'\)/);

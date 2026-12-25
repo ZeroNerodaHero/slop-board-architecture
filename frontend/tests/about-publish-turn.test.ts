@@ -48,7 +48,7 @@ registerHooks({
 });
 await import('./alias.ts');
 
-type Button = { disabled: boolean; 'aria-busy': boolean; onClick: (e: unknown) => void };
+type Button = { onPointerDownCapture?: () => void; onKeyDownCapture?: (e: { key: string; repeat: boolean; preventDefault: () => void }) => void; disabled: boolean; 'aria-busy': boolean; onClick: (e: unknown) => void };
 type Confirm = { onYes: () => void | Promise<void>; onNo: () => void; error: string };
 type Modal = { id: string; onPatch: (part: { md: string }) => void };
 const seen = { saw: [] as string[], more: [] as { key: string; onPick: () => void }[], confirm: null as Confirm | null, modal: null as Modal | null, modals: 0, press: () => undefined as void, phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null };
@@ -317,6 +317,44 @@ for (const phone of [true, false]) {
     line.forEach(({ go }) => go(true));
     await settle();
     assert.equal(seen.page, 'new', 'the profile goes back to the page from before the publish');
+  });
+
+  for (const by of ['mouse', 'space']) {
+    test(`${where}: a press that began on done publishes nothing when the word turns before it ends, ${by}`, async () => {
+      await opened();
+      await until(() => desk !== undefined, 'the editor is up');
+      const { button } = seen;
+      const down = () => (by === 'mouse' ? button!.onPointerDownCapture?.() : button!.onKeyDownCapture?.({ key: ' ', repeat: false, preventDefault: nothing }));
+      down();
+      flushSync(() => {
+        desk.remember(true);
+        desk.edit(doc('new').blocks, 16, true);
+      });
+      assert.equal(desk.changed, true);
+      seen.button!.onClick({ detail: by === 'mouse' ? 1 : 0 });
+      await new Promise((done) => setTimeout(done, 5));
+      await settle();
+      assert.deepEqual([publishes.length, desk.finishing, draft && idsOf(draft)], [0, false, 'new']);
+      await becomes(false);
+      press();
+      await until(() => publishes.length === 1, 'a press on publish goes out');
+      await answer(true);
+      await shows('new');
+    });
+  }
+
+  test(`${where}: enter held on done does not go on to publish`, async () => {
+    await opened();
+    await until(() => desk !== undefined, 'the editor is up');
+    let stopped = 0;
+    const down = (repeat: boolean) => seen.button!.onKeyDownCapture?.({ key: 'Enter', repeat, preventDefault: () => (stopped += 1) });
+    down(false);
+    flushSync(() => desk.edit(doc('new').blocks, 16, true));
+    down(true);
+    assert.equal(stopped, 1);
+    down(false);
+    down(true);
+    assert.equal(stopped, 1);
   });
 
   test(`${where}: done with nothing published elsewhere draws the page once`, async () => {
