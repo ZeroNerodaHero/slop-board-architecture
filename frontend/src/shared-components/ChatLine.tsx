@@ -437,7 +437,7 @@ export function ChatLineShape({
           <span aria-hidden className="invisible shrink-0 text-xs tabular-nums">
             {clock(at)}
           </span>
-          <span className="flex min-w-0 flex-1 [&_[data-reply-tie]]:ml-[7px] [&_[data-reply-tie]]:w-3">{quote}</span>
+          <span className="flex min-w-0 flex-1 [&_[data-reply-tie]]:ml-2 [&_[data-reply-tie]]:w-3">{quote}</span>
         </span>
       ) : (
         quote
@@ -451,7 +451,7 @@ export function ChatLineShape({
           <Stamp at={at}>
             <span className="shrink-0 text-xs tabular-nums text-textTertiary">{clock(at)}</span>
           </Stamp>
-          {shown && <span className="-mr-0.5 mt-0.5 flex shrink-0 self-start">{face}</span>}
+          {shown && <span className="-mr-0.5 mt-px flex shrink-0 self-start">{face}</span>}
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             <span className="mr-1.5">{who}</span>
             {words}

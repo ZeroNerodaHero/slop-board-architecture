@@ -2,11 +2,12 @@ import { RiUserLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 
 import { type GroupBadge, groupImage } from '@/infra/api';
-import { heardBanner } from '@/infra/group-image';
-import { groupBannersAtom, groupColorsAtom, groupIconsAtom, groupInksAtom, groupTickersAtom } from '@/infra/atoms/groups-atoms';
+import { bannerless, heardBanner } from '@/infra/group-image';
+import { groupBannersAtom, groupColorsAtom, groupIconsAtom, groupInksAtom, groupsLoadedAtom, groupTickersAtom } from '@/infra/atoms/groups-atoms';
 import { groupInk } from '@/infra/group-ink';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
+import { BuryWall } from '@/shared-components/bury-wall';
 import { groupTitle, memberWords } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -70,6 +71,7 @@ function Pill({ group, className }: { group: GroupBadge; className?: string }) {
 
 function GroupCard({ group, icon, banner: version }: { group: GroupBadge; icon: number | null | undefined; banner: number | null | undefined }) {
   const banner = groupImage(group.name, 'banner', version);
+  const plain = bannerless(version, group, useAtomValue(groupsLoadedAtom) !== undefined);
   const members = typeof group.members === 'number' ? group.members : null;
   const title = groupTitle(group);
   const band = `light-dark(color-mix(in srgb, ${group.color} 14%, rgb(var(--background-secondary))), color-mix(in srgb, ${group.color} 20%, rgb(var(--background-secondary))))`;
@@ -78,7 +80,9 @@ function GroupCard({ group, icon, banner: version }: { group: GroupBadge; icon: 
       {banner ? (
         <img src={banner} alt="" loading="lazy" decoding="async" className="h-[104px] w-full border-b border-primaryStroke object-cover" />
       ) : (
-        <span id="group-badge-band" aria-hidden className="block h-[104px] w-full border-b border-primaryStroke" style={{ backgroundColor: band }} />
+        <span id="group-badge-band" aria-hidden className="block h-[104px] w-full border-b border-primaryStroke" style={{ backgroundColor: band }}>
+          {plain && <BuryWall color={group.color} seed={group.name} className="block h-full w-full" />}
+        </span>
       )}
       <span className="flex flex-col px-[14px] pb-[22px]" style={{ backgroundColor: band }}>
         <span className="flex gap-3">
