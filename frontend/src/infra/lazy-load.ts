@@ -194,6 +194,7 @@ export function trackHeldPages(router: Routed): void {
   router.subscribe(({ location }) => {
     if (location.key === last.key) return;
     last = location;
+    for (const [key, place] of places) if (place === placeNow()) places.delete(key);
     places.set(location.key, placeNow());
     for (const page of held) page.drop();
   });

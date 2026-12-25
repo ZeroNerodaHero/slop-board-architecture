@@ -163,6 +163,11 @@ screen (`PageGap` in `router.tsx`). A plain press on a link to that same address
 middle button, another address or hash, and every press once the page failed to load offline. A `<Link state>`
 names its state's keys in `data-brings`, so a press that brings something else still counts.
 
+A plain press on a link to the page still on screen gives up every page on its way: it steps back to the shown
+entry (`stepsBackTo`, `stepTo`), so its key, scroll place and back trail stay. `stepTo` shares the `closing` flag
+with the sheets, so a sheet that closes with the press, or a second press, never adds a step. When the shown
+entry was replaced there is nothing to step back to, and the link replaces as usual.
+
 ## `frontend/src/app/board/banner-wait.ts`
 
 A board and its thread sidebar open scrolled just past the banner, which is a full-size picture. While
