@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 
-import { down, event, hold, leave, link, openPage, pass, release, says, setStage, stage } from './fake-page.ts'
+import { down, event, FAILURES, hold, leave, link, openPage, pass, release, says, setStage, stage } from './fake-page.ts'
 
 await setStage(
   [
@@ -16,7 +16,7 @@ const { createElement, useLayoutEffect } = await import('react')
 const { startEvents } = await import('../src/infra/events.ts')
 const { asksChanged } = await import('../src/infra/atoms/ask-atoms.ts')
 const { reloadMe, meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { followingAtom, followingFailedAtom, follow, forgetFollowing, loadFollowing, unfollow } = await import('../src/infra/atoms/follow-atoms.ts')
+const { followingAtom, followingFailedAtom, follow, followNoteAtom, forgetFollowing, loadFollowing, unfollow } = await import('../src/infra/atoms/follow-atoms.ts')
 const { forgetNotifications, loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { addedYouWords } = await import('../src/infra/friend-words.ts')
 const { tellLogin } = await import('../src/infra/login-mark.ts')
@@ -36,6 +36,8 @@ let accepted = false
 let removed = false
 let added = false
 let failing: (() => Response) | null = null
+let lost: (() => Response) | null = null
+let reaches = true
 let requests: string[] = []
 let sent: string[] = []
 let known: string | null = null
@@ -49,12 +51,12 @@ stage.answer = (path) => {
   if (path === '/api/notifications') return says(200, { settings: {}, items: requests.map((id, i) => ({ id: 900 + i, kind: 'friend_ask', name: 'eve', actor: 'id-eve', verified: true, avatar: null, at: START, read: false, text: id, session: null, channel: null })) })
   if (path === ASKS) return says(200, { requests: [...requests, ...sent].map((id) => ({ id, board: 'tech', slug: 'a', postId: 1, status: 'pending', incoming: !sent.includes(id) })) })
   if (path.endsWith('/unfollow')) {
-    removed = true
-    return new Response(null, { status: 204 })
+    if (reaches) removed = true
+    return lost ?? new Response(null, { status: 204 })
   }
   if (path.endsWith('/follow')) {
-    added = true
-    return new Response(null, { status: 204 })
+    if (reaches) added = true
+    return lost ?? new Response(null, { status: 204 })
   }
   return says(200, path === '/api/dms' ? [] : {})
 }
@@ -110,6 +112,8 @@ beforeEach(async () => {
   removed = false
   added = false
   failing = null
+  lost = null
+  reaches = true
   requests = []
   sent = []
   known = null
@@ -418,3 +422,150 @@ for (const to of ['cat', null, 'ann'] as const)
       assert.deepEqual(names(), mine)
       assert.equal(count(FOLLOWING), (late === 'waits' ? 0 : 1) + (to ? 1 : 0))
     })
+
+const PRESSES = [
+  { what: 'add', press: () => follow('dan'), path: '/api/users/dan/follow', after: ['bob false', 'dan false'], refused: 'not added: ' },
+  { what: 'remove', press: () => unfollow('bob'), path: '/api/users/bob/unfollow', after: [] as string[], refused: 'not removed: ' }
+]
+const GONE_WRONG: [string, () => Response][] = [...FAILURES, ['a 504', () => new Response('', { status: 504 })], ['a 524', () => new Response('', { status: 524 })]]
+const mine = (path: string) => changed('ann', undefined, pageOf(path)[0])
+const note = () => store.get(followNoteAtom)
+
+for (const { what, press, path, after, refused } of PRESSES) {
+  for (const [how, failure] of GONE_WRONG)
+    test(`${what}: an answer lost to ${how} is made up for by one read, and the line goes`, async () => {
+      lost = failure
+      assert.equal(await press(), false)
+      assert.ok(note().startsWith(refused))
+      await pass(10_000)
+      assert.equal(count(FOLLOWING), 1)
+      assert.deepEqual(names(), after)
+      assert.equal(note(), '')
+    })
+
+  for (const when of ['before', 'just after'] as const)
+    test(`${what}: a lost answer and the frame ${when} it make one read`, async () => {
+      lost = down
+      stage.holds = /follow$/
+      const held = hold()
+      const pressed = press()
+      await pass(100)
+      if (when === 'before') mine(path)
+      await pass(2_000)
+      assert.equal(count(FOLLOWING), 0)
+      await release(held)
+      assert.equal(await pressed, false)
+      if (when !== 'before') mine(path)
+      await pass(10_000)
+      assert.equal(count(FOLLOWING), 1)
+      assert.deepEqual(names(), after)
+    })
+
+  test(`${what}: a press the server finishes long after the failure is read when the frame comes`, async () => {
+    lost = down
+    reaches = false
+    await press()
+    await pass(10_000)
+    assert.equal(count(FOLLOWING), 1)
+    assert.deepEqual(names(), ['bob false'])
+    assert.ok(note().startsWith(refused))
+    if (what === 'add') added = true
+    else removed = true
+    mine(path)
+    await pass(10_000)
+    assert.equal(count(FOLLOWING), 2)
+    assert.deepEqual(names(), after)
+    assert.equal(note(), '')
+  })
+
+  for (const [status, error] of [[400, 'that is you'], [403, '500 is the max. remove one'], [429, 'too many changes. wait an hour']] as const)
+    test(`${what}: a refusal with ${status} reads nothing and keeps its line`, async () => {
+      lost = () => says(status, { error })
+      reaches = false
+      assert.equal(await press(), false)
+      await pass(10_000)
+      assert.equal(count(FOLLOWING), 0)
+      assert.equal(note(), refused + error)
+    })
+
+  for (const to of ['cat', null, 'ann'] as const)
+    for (const late of ['before', 'after'] as const)
+      test(`${what}: an answer lost ${late} ${to ? `signing in as ${to}` : 'signing out'} leaves the right list`, async () => {
+        lost = down
+        stage.holds = /follow$/
+        const held = hold()
+        const pressed = press()
+        await pass(100)
+        if (late === 'before') {
+          await release(held)
+          await pressed
+          await pass(500)
+        }
+        await become(null)
+        if (to) await become(to)
+        if (late === 'after') {
+          await release(held)
+          await pressed
+        }
+        await pass(20_000)
+        assert.deepEqual(names(), to === 'cat' ? ['catpal true'] : to ? after : [])
+        assert.equal(count(FOLLOWING), to === 'ann' && late === 'after' ? 2 : to ? 1 : 0)
+      })
+
+  test(`${what}: a lost answer while the list is on its way is read after it`, async () => {
+    await become(null)
+    stage.asks.length = 0
+    const held = hold()
+    await become('ann')
+    assert.equal(names(), undefined)
+    assert.equal(count(FOLLOWING), 1)
+    lost = down
+    await press()
+    await pass(3_000)
+    await release(held)
+    await pass(10_000)
+    assert.equal(count(FOLLOWING), 2)
+    assert.deepEqual(names(), after)
+  })
+
+  test(`${what}: a press made again after a lost answer costs no more than a normal one`, async () => {
+    lost = down
+    reaches = false
+    await press()
+    await pass(10_000)
+    stage.asks.length = 0
+    lost = null
+    reaches = true
+    assert.equal(await press(), true)
+    mine(path)
+    await pass(10_000)
+    assert.equal(count(FOLLOWING), what === 'add' ? 1 : 0)
+    assert.deepEqual(names(), after)
+    assert.equal(note(), '')
+  })
+}
+
+test('the line of a later refused press stays when an earlier lost one went through', async () => {
+  lost = down
+  await follow('dan')
+  lost = () => says(429, { error: 'too many changes. wait an hour' })
+  reaches = false
+  await unfollow('bob')
+  await pass(10_000)
+  assert.deepEqual(names(), ['bob false', 'dan false'])
+  assert.equal(note(), 'not removed: too many changes. wait an hour')
+})
+
+test('a lost press that never went through costs later presses no read once its frame can no longer come', async () => {
+  lost = down
+  reaches = false
+  await follow('dan')
+  await pass(150_000)
+  stage.asks.length = 0
+  lost = null
+  reaches = true
+  await unfollow('bob')
+  mine('/api/users/bob/unfollow')
+  await pass(10_000)
+  assert.equal(count(FOLLOWING), 0)
+})
