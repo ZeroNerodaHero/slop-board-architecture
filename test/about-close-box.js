@@ -2,7 +2,7 @@ const playwright = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINE = process.env.ENGINE || 'chromium';
 const NAME = 'ann';
-const FREEZE_MOST = 2000;
+const FREEZE_MOST = 1000;
 const COUNT = 60;
 const RUN = 'Wewalkedalongtheriveruntiltheraincameandthenweranhome'.repeat(200).slice(0, 9900);
 const box = (i) => ({
@@ -15,7 +15,7 @@ const WORDS = `#about-modal-ink-${id}-md`;
 const WAYS = {
   'the x': (page) => page.locator('#about-modal-close').click(),
   escape: (page) => page.keyboard.press('Escape'),
-  'a press beside it': (page) => page.mouse.click(5, 5)
+  'a press beside it': (page) => page.mouse.click(5, 5, { delay: 100 })
 };
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
