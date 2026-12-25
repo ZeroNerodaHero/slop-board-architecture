@@ -1994,7 +1994,8 @@
       "how": [
         "Drag it to move, and drag an edge to resize. It opens in the same place next time.",
         "Open chats are faces in a row, with new chat and close this chat.",
-        "Click it and it comes in front of other windows."
+        "Click it and it comes in front of other windows.",
+        "If older messages do not load, try again loads them in place."
       ],
       "also": [
         "friend chat",

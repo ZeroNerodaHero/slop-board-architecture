@@ -797,6 +797,19 @@ function ThreadFailed({ name }: { name: string }) {
   );
 }
 
+const OLDER_ROW = 'min-h-[calc(2rem+2px)] max-md:min-h-11';
+
+function OlderFailed({ name }: { name: string }) {
+  return (
+    <div id="friend-chat-older-failed" className={cn('mb-auto flex shrink-0 items-center justify-center gap-2 text-xs text-textTertiary', OLDER_ROW)}>
+      <span className="min-w-0 truncate">older messages did not load</span>
+      <Button id="friend-chat-older-retry" size="sm" className="shrink-0" onClick={() => void loadThread(name)}>
+        try again
+      </Button>
+    </div>
+  );
+}
+
 function MascotWords({ line, kind, me }: { line: DmLine; kind: MascotKind; me: string | null | undefined }) {
   const color = useMascotColor(line.from);
   return (
@@ -946,6 +959,7 @@ export function FriendChat() {
   const searchInput = useRef<HTMLInputElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const log = useRef<HTMLDivElement | null>(null);
+  const spacer = useRef<HTMLDivElement | null>(null);
   const stop = useRef<(() => void) | null>(null);
   const stuck = useRef(true);
   const settling = useRef(false);
@@ -971,6 +985,10 @@ export function FriendChat() {
   useTabTitle(open ? (name ? `@${name}` : 'dms') : null);
   const thread = name ? threads[name] : undefined;
   const lines = thread?.lines ?? [];
+  const waiting = !thread?.loaded && (lines.length === 0 || !thread?.drawn);
+  const [lowered, setLowered] = useState<string | null>(null);
+  const low = name && open && (lowered === name || (waiting && lines.length > 0)) ? name : null;
+  if (low !== lowered) setLowered(low);
   const shieldOn = thread?.shield?.on;
   const draft = (name && drafts[name]) || '';
   const attach = dmAttach(name ?? '');
@@ -1229,6 +1247,14 @@ export function FriendChat() {
   useLayoutEffect(() => {
     if (log.current && shownThread.current === name) keepSpot(log.current);
   }, [mobile]);
+
+  useLayoutEffect(() => {
+    const pad = spacer.current;
+    const end = log.current?.lastElementChild;
+    if (!pad || !end) return;
+    const tall = end.getBoundingClientRect().bottom - pad.getBoundingClientRect().bottom;
+    pad.style.height = `${Math.ceil(tall) - tall}px`;
+  }, [thread?.lines, low, waiting]);
 
   useLayoutEffect(() => {
     const el = log.current;
@@ -1883,11 +1909,12 @@ export function FriendChat() {
                 role="log"
                 aria-live="polite"
                 data-style={shape}
-                className={cn('isolate flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-sm', shape === 'log' ? 'gap-1' : 'gap-0.5', hits && 'invisible')}
+                className={cn('isolate flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-sm', shape === 'log' ? 'gap-1' : 'gap-0.5', low && cn('overflow-y-scroll', shape === 'bubbles' && '[&>[data-id]]:min-h-6 [&>[data-id]]:shrink-0'), hits && 'invisible')}
               >
-                {!thread?.loaded && !thread?.failed && lines.length === 0 && <ChatSkeleton shape={shape} />}
-                {!thread?.loaded && thread?.failed && lines.length === 0 && <ThreadFailed name={name} />}
+                {waiting && !thread?.failed && <ChatSkeleton shape={shape} above={lines.length > 0} className={cn(lines.length > 0 && OLDER_ROW)} />}
+                {waiting && thread?.failed && (lines.length === 0 ? <ThreadFailed name={name} /> : <OlderFailed name={name} />)}
                 {thread?.loaded && lines.length === 0 && <WaveHello name={name} />}
+                {low && !waiting && lines.length > 0 && <div ref={spacer} aria-hidden className={cn('mt-auto shrink-0', shape === 'log' ? '-mb-1' : '-mb-0.5')} />}
                 {lines.map((line, i) => {
                   const mine = line.from === me;
                   const prev = lines[i - 1];

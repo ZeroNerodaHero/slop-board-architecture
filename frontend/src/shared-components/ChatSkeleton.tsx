@@ -18,19 +18,19 @@ interface Row {
   two: boolean;
 }
 
-function useRowCount(pitch: number) {
+function useRowCount(pitch: number, above: boolean) {
   const ref = useRef<HTMLDivElement>(null);
-  const [count, setCount] = useState(MIN_ROWS);
+  const [tall, setTall] = useState(0);
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const fit = () => setCount(Math.max(MIN_ROWS, Math.ceil(el.clientHeight / pitch) + 1));
+    const room = ref.current?.parentElement;
+    if (!room) return;
+    const fit = () => setTall((was) => Math.max(above ? was : 0, room.clientHeight));
     fit();
     const ro = new ResizeObserver(fit);
-    ro.observe(el);
+    ro.observe(room);
     return () => ro.disconnect();
-  }, [pitch]);
-  return [ref, count] as const;
+  }, [above]);
+  return [ref, Math.max(MIN_ROWS, Math.ceil(tall / pitch) + 1), above ? tall : undefined] as const;
 }
 
 function buildRows(count: number): Row[] {
@@ -99,16 +99,17 @@ function SkeletonRow({ shape, i, lead, last, two }: Row & { shape: ChatStyle }) 
   );
 }
 
-export function ChatSkeleton({ shape: forced, className }: { shape?: ChatStyle; className?: string }) {
+export function ChatSkeleton({ shape: forced, above = false, className }: { shape?: ChatStyle; above?: boolean; className?: string }) {
   const chosen = useAtomValue(chatStyleAtom);
   const shape = forced ?? chosen;
-  const [ref, count] = useRowCount(shape === 'log' ? 23 : 34);
+  const [ref, count, tall] = useRowCount(shape === 'log' ? 23 : 34, above);
   const rows = buildRows(count);
   return (
     <Skeleton id="chat-loading" label="loading the chat" className={cn('h-full min-h-0 flex-1 overflow-hidden', className)}>
       <div
         ref={ref}
         data-chat-skeleton={shape}
+        style={{ minHeight: tall }}
         className={cn('flex h-full flex-col justify-end overflow-hidden', shape === 'bubbles' ? 'gap-0.5' : shape === 'blocks' ? 'gap-1' : 'gap-0')}
       >
         {rows.map((r) => (
