@@ -913,7 +913,7 @@
       "how": [
         "A reply can have words, up to 10 pictures and one file.",
         "The attach button has files and voice messages. After you pick something, a square + adds more files.",
-        "You can also paste or drop files anywhere on the thread.",
+        "You can also paste or drop files anywhere on the thread. On a phone a press on the box brings the last post right above it.",
         "It is gone on closed threads, which say \"comments closed\"."
       ],
       "also": [
@@ -1153,14 +1153,15 @@
       "id": "picture-viewer",
       "group": "posting",
       "name": "picture viewer",
-      "what": "Opens a picture or video big over the page.",
-      "where": "any thread, press a picture or video",
+      "what": "Opens a picture or video big, and goes through all of a thread.",
+      "where": "any thread, press a picture, or the pictures button in the header",
       "date": "2026-12-17",
       "pr": 914,
       "how": [
-        "The arrows go only through the pictures and videos of that post.",
-        "The download button saves a picture as png, jpg, webp or the original.",
-        "Press beside it or press Escape to close."
+        "The pictures button goes through every picture and video of the thread.",
+        "A press on a picture goes only through the ones of that post.",
+        "Swipe on a phone, or use the arrows, the arrow keys or the mouse wheel.",
+        "The download button saves a picture as png, jpg, webp or the original."
       ],
       "also": [
         "lightbox",
@@ -1168,7 +1169,9 @@
         "zoom",
         "gallery",
         "download image",
-        "image viewer"
+        "image viewer",
+        "all pictures",
+        "swipe"
       ]
     },
     {
@@ -2546,7 +2549,8 @@
       "how": [
         "Up to 20 text and 4 voice channels.",
         "You can add, rename, reorder by dragging and delete them. The last voice channel stays.",
-        "Owners and roles with the channels power can do it."
+        "Owners and roles with the channels power can do it.",
+        "Renaming or deleting one is quick, however many messages it has. A renamed one keeps them."
       ],
       "also": [
         "rooms",
@@ -3280,7 +3284,8 @@
       "how": [
         "It knows # headings, lists, > quotes, **bold**, *italic*, __underline__, ~~strike~~ and [words](address).",
         "Your own html, scripts and styles do not work.",
-        "The limit is 10,000 characters for one text."
+        "The limit is 10,000 characters for one text.",
+        "On a very full page visitors see the start of each long text, ending in three dots."
       ],
       "also": [
         "markdown",
@@ -3367,7 +3372,8 @@
       "how": [
         "It publishes what was on your screen when you pressed.",
         "The button says \"done\" when there is nothing new.",
-        "If it fails it says \"not published\" and why, and your draft is kept."
+        "If it fails it says \"not published\" and why, and your draft is kept.",
+        "A page too long to show whole says \"too long: visitors see part\" by the button, and can still be published."
       ],
       "also": [
         "publish",
@@ -3829,14 +3835,13 @@
       "group": "search",
       "name": "search threads on a board",
       "what": "Finds threads on the board you have open as you type.",
-      "where": "any board on a computer, the \"search\" box",
+      "where": "any board, the \"search\" box; on a phone, the round search button",
       "date": "2026-12-17",
       "pr": 914,
       "how": [
         "It looks in the subject and about the first 140 characters of the first post.",
         "It does not look in replies or other boards.",
-        "\"no threads match\" means nothing was found, and Escape clears the box.",
-        "It is not on the phone board page."
+        "\"no threads match\" means nothing was found, and Escape clears the box."
       ],
       "also": [
         "find thread",
@@ -3861,6 +3866,29 @@
         "side search",
         "magnifier",
         "thread list search"
+      ]
+    },
+    {
+      "id": "phone-home-search",
+      "group": "search",
+      "name": "search the whole site on a phone",
+      "what": "Finds boards, threads, replies, groups and people in one box.",
+      "where": "home page on a phone, the round search button next to your picture",
+      "link": "https://nodentity.xyz/",
+      "date": "2026-12-25",
+      "pr": 1886,
+      "how": [
+        "Results come while you type, up to 5 of each kind, and a + after the number means there are more.",
+        "Archived threads count too, and a reply opens its thread at that reply.",
+        "Private and nsfw groups only show for their members, and your hidden words stay hidden.",
+        "It never looks in private messages or group chats."
+      ],
+      "also": [
+        "global search",
+        "site search",
+        "find a post",
+        "find a reply",
+        "search everything"
       ]
     },
     {
@@ -3951,12 +3979,13 @@
       "id": "phone-home-header",
       "group": "phone",
       "name": "phone home header",
-      "what": "Switches between bulletin, boards and groups at the top of the home page.",
+      "what": "Switches between bulletin, boards, groups and your profile at the top of the home page.",
       "where": "home page on a phone",
       "date": "2026-12-23",
       "pr": 1432,
       "how": [
         "Press a word or swipe sideways to change page, and a bar moves under the word you are on.",
+        "The profile page is your own profile, or \"sign up\" and \"log in\" when you are logged out.",
         "Your pfp is on the right, or \"log in\" when you are logged out."
       ],
       "also": [

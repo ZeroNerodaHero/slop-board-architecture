@@ -16,7 +16,14 @@ export const NAME = 'truncate text-[0.9375rem] font-semibold leading-[1.125rem]'
 export const BIO = 'truncate text-left text-[0.8125rem] leading-[1.125rem] text-textSecondary';
 const SLOT = 'rounded-control empty:bg-backgroundTertiary';
 
-function Bar({ back, children }: { back: PhoneBack; children?: ReactNode }) {
+function Bar({ back, children }: { back: PhoneBack | null; children?: ReactNode }) {
+  if (!back) {
+    return (
+      <div id="phone-profile-bar" className="flex h-16 min-w-0 items-center pl-3 pr-4 [&_[data-presence]]:border-background">
+        {children}
+      </div>
+    );
+  }
   return (
     <div
       id="phone-profile-bar"
@@ -123,7 +130,7 @@ function EditButton({ pending, ready, wasEditing, onEdit }: { pending: boolean; 
 
 interface PhoneProfileBarProps {
   name: string;
-  back: PhoneBack;
+  back: PhoneBack | null;
   state: 'loading' | 'page' | 'gone' | 'failed';
   known: boolean;
   mine: boolean;

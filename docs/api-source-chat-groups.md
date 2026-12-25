@@ -256,9 +256,9 @@ answer and this socket (or across a drop, on the reconnect). Lines go out as `me
 channel added since.
 
 `fn remember`: The row for a line redis already accepted. Its own task: the socket goes back to the room.
-The row goes where the channel is by then (set_aside.rs `begin_in`, by the channel's `uid`): under its new name
-after a rename, set aside when it is gone. It takes turns with a delete of the line (`reactions::lock_line`) and
-writes nothing for a line with a `deleted_key`.
+The row goes under the channel's key (set_aside.rs `begin_in`, by the channel's `uid`), whatever its name is by then,
+and under a key no channel has when it is gone. It takes turns with a delete of the line (`reactions::lock_line`) and
+writes nothing for a line with a `deleted_key`, nor when redis cannot say whether there is one.
 
 `fn deleted_key`: `deleted:<channel uid>:<id>` in redis, for `DELETED_SECS`: a line `remove_line` took out. By `uid`, so it
 holds through a rename. A row is written within 2 seconds or not at all, so a minute is enough.
@@ -308,25 +308,32 @@ sequences and several scripts spell with those.
 
 ## `api/src/set_aside.rs`
 
-Where the lines of a channel that is gone go: kept, under a room no channel can have.
+A channel's key, which its lines are under for good, and holding a channel while something is written to it.
 
 `fn aside`: `<server>/<channel>~<uid>`: a channel's name has no `~`.
 
-`async fn move_rows`: `chat_lines`, `chat_reactions` and `chat_embeds` from one room to another.
+`macro key_sql`: A channel's key: `lines_key`, or `<server>/<name>` for one made before that column and never renamed. The words are
+the ones of `channels_lines_key_idx`.
+
+`macro named_sql`: The `channels` row of a room's name, `<server>/<channel>`, through the table's primary key.
+
+`const RENAME_KEEPS_KEY`: What a rename writes beside the name, so the key stays what it was.
+
+`async fn key_of`: The key of a room by its name now, None when there is no such channel.
 
 `async fn look`: One try at a channel's row (`FOR KEY SHARE SKIP LOCKED`): held, taken by a rename, a delete or a pin
 under way, or gone. It never waits in postgres, so whoever finds it taken gives the connection back, sleeps
 (`FIRST_PAUSE`, doubled up to `LONGEST_PAUSE`) and looks again.
 
-`async fn begin_in`: A transaction holding channel `uid`, and the room its rows belong in now. It waits for a rename or a
+`async fn begin_in`: A transaction holding channel `uid`, its key, and its room now, None when it is gone. It waits for a rename or a
 delete under way as long as its caller does. The channel's row is locked before its lines, here as in a rename and a delete.
 
 `const HOLDS`: Channels held at once in a process, of its 8 connections (4 in a preview): a redis that does not answer keeps each held one
 for its timeout. The next one waits for a slot, without a connection.
 
-`async fn hold`: A channel by its `uid`, held the same way until `Held.tx` ends, with the room it is now; None when it
+`async fn hold`: A channel by its `uid`, held the same way until `Held.tx` ends, with its key and the room it is now; None when it
 is gone, `chat is busy, try again` when neither a slot nor the channel is free within `HOLD_WAIT`. `Held.slot` is let go
-right after the transaction ends. Whatever is written by room name goes inside it: a line (chat.rs `accept`), a reaction (`react`), a deleted
+right after the transaction ends. Whatever is written by room name or key goes inside it: a line (chat.rs `accept`), a reaction (`react`), a deleted
 line (`remove_line`), a hidden link card (unfurl.rs `hide_line`). Ask only `Held.tx` while it is open, not the pool:
 enough holders waiting for a second connection would wait on each other.
 
@@ -335,7 +342,7 @@ that a line waits.
 
 `async fn move_stream`: `RENAMENX`: the stream keeps its expiry and never lands on another one.
 
-`async fn free_name`: Sets aside whatever is under a room's name: the rows, and in redis the lines and the reactions stream,
+`async fn free_streams`: Sets aside whatever redis has under a room's name, the lines and the reactions stream,
 under `aside:chat:…` and `aside:chatr:…`. Called with the name's `channels` row held, so nobody else can take the name.
 
 ## `api/src/chat_images.rs`
@@ -1261,7 +1268,7 @@ each kind counted on its own (`add_channel`).
 has its kind's cap already (`channels_full`; each kind counts only its own), 409 `name taken`.
 The group's row is held while it counts and adds, so two adds at once cannot both slip under
 the cap. Every way a channel is made after the group's first two comes through here. A new channel starts empty,
-whatever its name was used for before: `free_name` (set_aside.rs) runs before the commit, and when it fails no
+whatever its name was used for before: its key is new, and `free_streams` (set_aside.rs) runs before the commit, and when it fails no
 channel is made. `make_group` does the same for the first two. Answers with the new row's `uid`, which the
 `channel` fact carries.
 
@@ -1289,12 +1296,12 @@ channel, or the channels power; text or voice, the home channel too (it stays th
 under its new name). The name goes through the door a new channel's does (the name rule, the
 history words, 409 for one the server has). Everything that knows the channel by its name
 follows it in one transaction: the row, the mutes, pins and voice stays on it (the foreign
-keys cascade), the inbox rows for its lines (`notifications.channel`) and the lines kept for
-search with their reactions and link cards (`move_rows`); the chat's stream in redis is renamed before the commit,
-so the history reads on, and a rename that cannot move it changes nothing. What the new name was used for before is
-set aside first (`free_name`). A rename holds the row of the channel, and of one that has the new name,
+keys cascade), the inbox rows for its lines (`notifications.channel`). The lines kept for search, their reactions and link cards
+are under the channel's key and stay as they are; the chat's stream in redis is renamed before the commit,
+so the history reads on, and a rename that cannot move it changes nothing. A stream the new name was used for before is
+set aside first (`free_streams`). A rename holds the row of the channel, and of one that has the new name,
 in uid order first (`hold_channels`), as a new order does with every row it writes, so the two take turns. It does not hold the group's
-row: moving the lines can take seconds. The row is changed by its uid as well as its name, so a different channel
+row. The row is changed by its uid as well as its name, so a different channel
 that takes the name in between is left alone: 404 `no such channel`. Only what was sent is written: an `about` left
 out stays as the row has it when the rename lands, one another caller just saved too, and an empty one clears it. A change goes through even when the caller hangs up. Then whoever sits in a voice one is seated under the new name. → the channel as the room
 lists it; a `channel_renamed` fact (`channel` the old name, `name` the new, `uid` the channel's own) when the name
@@ -1304,7 +1311,7 @@ room that sees the channel. A page on the channel moves to the new address. Noth
 `async fn delete_channel`: `DELETE /api/groups/:group/channels/:channel`: who made the channel, who made the server,
 or an admin. The home channel (`general`, under whatever name it has now) stays, and so does
 the server's last voice channel. For a voice channel the group's row is held first (`hold_keeps`), so two deletes sent at once take turns
-and the later one counts what is left. A text channel's delete holds only its own channel: moving its lines can take seconds, and no one leaving, kicked or given a role waits for that. Its kept lines are set aside in the same transaction (docs/chat.md "kept lines"). Its inbox rows go there too (notify.rs `drop_room`). The `unchannel` fact (`channel`, `uid`) goes to who saw the channel, read from the
+and the later one counts what is left. A text channel's delete holds only its own channel, so no one leaving, kicked or given a role waits for it. Its kept lines stay under its key, which no channel has then (docs/chat.md). Its inbox rows go there too (notify.rs `drop_room`). The `unchannel` fact (`channel`, `uid`) goes to who saw the channel, read from the
 roles it was kept to, which go in the same transaction (`seers_by_role`).
 
 `pub`: The channels of `server` this account has muted (docs/notifications.md), out of `seen`, the ones it

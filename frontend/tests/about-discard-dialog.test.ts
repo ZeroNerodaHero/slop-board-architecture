@@ -224,7 +224,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (init?.method === 'PUT') {
     const sent = JSON.parse(String(init.body)) as { blocks: AboutBlock[]; stamp: string };
     saves.push(sent.blocks[0]!.md!);
-    return Response.json({ ...doc(sent.blocks[0]!.md!), changed: true, version: sent.stamp });
+    return Response.json({ ...doc(sent.blocks[0]!.md!), changed: true, cut: sent.blocks[0]!.md === 'long', version: sent.stamp });
   }
   const what = pathname.endsWith('/publish') ? 'publish' : pathname.endsWith('/draft') ? 'draft' : pathname.endsWith('/about-blocks') ? 'page' : null;
   if (what === null) return Response.json(pathname.endsWith('/presets') ? { slots: [null, null, null] } : {});
@@ -246,6 +246,7 @@ const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
 const { store } = await import('../src/infra/store.ts');
 const { AboutDesk } = await import('../src/infra/about-desk.ts');
 const { AboutEditor } = await import('../src/shared-components/about/AboutEditor.tsx');
+const { AboutBar } = await import('../src/shared-components/about/AboutBar.tsx');
 
 const DIALOG = 'about-discard-confirm';
 const settle = async () => {
@@ -306,6 +307,53 @@ test('a refused publish says it was not published', async () => {
   await asks[0]!.answer({ error: 'the draft changed since', code: 'draft_moved', version: 'other-1', age: 0 }, 409);
   assert.match(at('about-draft')!.textContent, /^not published/, `after a refused publish the bar says "${at('about-draft')!.textContent}"`);
 });
+
+const PART = 'too long: visitors see part';
+const retyped = async (md: string) => {
+  desk.edit(doc(md).blocks, 16, true);
+  await new Promise((done) => setTimeout(done, 5));
+  await settle();
+  assert.equal(saves.at(-1), md);
+};
+const barred = (compact: boolean, cut: boolean) => {
+  const [start, end, note] = ['start', 'end', 'note'].map((id) => {
+    const slot = new Node('div');
+    slot.setAttribute('id', id);
+    body.appendChild(slot);
+    return slot;
+  });
+  desk = new AboutDesk('ann', { ...doc('old'), changed: true, cut, version: 'v1' });
+  const frameNode = body.appendChild(new Node('main'));
+  const root = createRoot(frameNode as unknown as Element);
+  const slots = { start, end, note: compact ? null : note, compact } as unknown as { start: HTMLElement; end: HTMLElement; note: HTMLElement | null; compact: boolean };
+  flushSync(() => root.render(createElement(AboutBar.Provider, { value: slots }, createElement(AboutEditor, { name: 'ann', desk, meta: doc('old'), onClose: nothing }))));
+  quit = () => {
+    flushSync(() => root.unmount());
+    for (const one of [start, end, note, frameNode]) body.removeChild(one!);
+  };
+};
+
+for (const compact of [false, true]) {
+  const seen = () => at(compact ? 'about-too-long' : 'about-draft')?.textContent ?? '';
+  const where = compact ? 'a phone' : 'a wide screen';
+
+  test(`${where} says a page is too long while it is, and not after`, async () => {
+    barred(compact, false);
+    assert.notEqual(seen(), PART);
+    await retyped('long');
+    assert.equal(seen(), PART, 'the page is cut and nothing in the bar says so');
+    assert.equal(at('about-draft')!.textContent, PART);
+    await retyped('short');
+    assert.notEqual(seen(), PART, 'the page fits again and the notice is still there');
+    assert.equal(at('about-draft')!.textContent, 'draft');
+  });
+
+  test(`${where} says a page is too long as soon as the editor opens`, async () => {
+    barred(compact, true);
+    assert.equal(seen(), PART);
+    assert.ok(!at('about-done')!.attrs.has('disabled'), 'a page that is too long cannot be published');
+  });
+}
 
 test('the discard dialog stays until the published page is there', async () => {
   await discarding();

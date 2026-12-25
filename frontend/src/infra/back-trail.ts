@@ -122,7 +122,7 @@ export interface PhoneBack {
 const PHONE_BOARDS = '/?view=boards';
 
 export function phoneBackLabel(origin: string): string {
-  if (homeOrigin(origin)) return /[?&]view=(boards|groups)\b/.exec(origin)?.[1] ?? 'bulletin';
+  if (homeOrigin(origin)) return /[?&]view=(boards|groups|profile)\b/.exec(origin)?.[1] ?? 'bulletin';
   const path = origin.split(/[?#]/)[0] ?? '';
   if (path === '/board') return 'boards';
   if (boardOfThread(path) !== null) return 'thread';

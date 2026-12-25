@@ -6,6 +6,8 @@ import type { PhoneBack } from '@/infra/back-trail';
 import { PhoneYou } from '@/shared-components/PhoneYou';
 import { Bone } from '@/shared-components/Skeleton';
 
+export const BAR_BUTTON = "relative mx-1 mb-[5px] size-9 shrink-0 px-0 py-0 after:absolute after:-inset-[5px] after:content-[''] max-md:min-h-9";
+
 export function PhoneBar({ back, name, color, titleId, tag, search, children }: { back: PhoneBack; name: string | null; color?: string; titleId?: string; tag?: string; search?: ReactNode; children?: ReactNode }) {
   const Name = titleId ? 'h1' : 'span';
   const goesTo = `back to ${back.label === 'back' ? 'last page' : back.label}`;

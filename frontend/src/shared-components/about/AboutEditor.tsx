@@ -62,7 +62,7 @@ import {
 } from '@/infra/about-blocks';
 import type { AboutDesk, DeskWatch } from '@/infra/about-desk';
 import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
-import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED } from '@/infra/about-finish';
+import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, TOO_LONG } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
@@ -169,6 +169,7 @@ export function AboutEditor({
   const bar = useAboutBar();
   const keepNotice = bar?.compact === true;
   const [changed, setChanged] = useState(desk.changed);
+  const [cut, setCut] = useState(desk.cut);
   const [publishing, setPublishing] = useState(desk.finishing);
   const [status, setStatus] = useState('');
   const uploads = useUploads();
@@ -311,6 +312,7 @@ export function AboutEditor({
           setCols(desk.latestCols.current);
           setSteps({ back: desk.past.length, ahead: desk.future.length });
           setChanged(desk.changed);
+          setCut(desk.cut);
           setUnsaved(desk.unsaved);
           if (desk.unsaved && !failed.current) setStatus('');
           failed.current = desk.unsaved;
@@ -1668,7 +1670,7 @@ export function AboutEditor({
   const retrying = bar !== null && unsaved;
   const off = !unsaved && !publishing && finger.held;
   const unpublished = status.startsWith(NOT_PUBLISHED);
-  const sayNow = unsaved && !unpublished ? NOT_SAVED : status || (changed ? 'draft' : '');
+  const sayNow = unsaved && !unpublished ? NOT_SAVED : status || (cut ? TOO_LONG : changed ? 'draft' : '');
   const retryButton = unsaved && (
     <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
       retry
@@ -1837,6 +1839,13 @@ export function AboutEditor({
 
   return (
     <div ref={setFrame} id="about-editor" className={cn('flex flex-col gap-3', scaled && 'pb-16')}>
+      {compact && sayNow === TOO_LONG && (
+        <div aria-hidden className="pointer-events-none sticky top-[calc(var(--sticky-top,var(--banner-h,0px))+var(--title-row,4rem)+0.75rem)] z-20 -mb-3 h-0">
+          <span id="about-too-long" className="absolute bottom-0 right-0 whitespace-nowrap bg-background px-1 font-code text-[0.6875rem] leading-3 text-decrease">
+            {TOO_LONG}
+          </span>
+        </div>
+      )}
       {bar ? (
         <>
           {bar.start && createPortal(barStart, bar.start)}

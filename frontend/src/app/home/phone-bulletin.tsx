@@ -3,7 +3,7 @@ import { type CSSProperties, memo, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
-import { Ago } from '@/app/board/clock'
+import { Ago, useAgoBrief } from '@/app/board/clock'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import type { BulletinItem } from '@/app/home/bulletin-service'
@@ -40,7 +40,8 @@ function Kick({ item, place }: { item: BulletinItem; place: StoryPlace }) {
         <span className="max-w-full truncate font-semibold" style={{ color: item.color }}>
           /{item.board}/
         </span>
-        <span className={cn('max-w-max grow basis-[5ch] truncate', narrow ? 'ml-px min-[430px]:ml-[3px]' : 'ml-1')}>no.{item.opNum}</span>
+        {narrow && <span className="w-1 max-w-1 grow basis-[1.8px]" />}
+        <span className={cn('shrink-0', !narrow && 'ml-1')}>no.{item.opNum}</span>
       </span>
       {place === 'lead' && (
         <span className="inline-flex shrink-0 items-center gap-[3px] text-caution">
@@ -50,12 +51,12 @@ function Kick({ item, place }: { item: BulletinItem; place: StoryPlace }) {
       )}
       <span className={cn(FITS, "-ml-1 flex-1 justify-end before:h-3.5 before:w-0 before:content-['']")}>
         {!item.by && <GeneratedAvatar name={`no.${item.opNum}`} className="ml-1 h-3.5 w-3.5 border-0" />}
-        <span className="ml-1 flex min-w-0 max-w-max grow basis-[7ch]">
-          <span className="truncate">{item.by ?? 'anon'}</span>
-          <span className="shrink-0 whitespace-pre"> ·</span>
+        <span className="ml-1 flex min-w-0 max-w-max grow basis-[calc(6ch+4px)] justify-end gap-1">
+          <span className="max-w-[calc(round(down,100%_-_1ch_-_3.9px,1ch)_+_0.3px)] truncate">{item.by ?? 'anon'}</span>
+          <span className="shrink-0">·</span>
         </span>
       </span>
-      <Ago brief at={item.at} className={cn('shrink-0 whitespace-pre text-right', !narrow && 'min-w-[3ch]')} />
+      <Ago brief at={item.at} className="shrink-0" />
     </span>
   )
 }
@@ -146,10 +147,11 @@ const INNER: Record<StoryPlace, string> = {
 }
 
 const Story = memo(function Story({ item, place }: { item: BulletinItem; place: StoryPlace }) {
+  const age = useAgoBrief(item.at)
   const tint: CSSProperties | undefined = place === 'ad' || place === 'wide-ad' ? { borderTopColor: item.color } : undefined
   return (
     <li className={cn('min-w-0', SPAN[place])} style={tint}>
-      <Link to={`/board/${item.board}/${item.slug}`} aria-label={`open thread: ${wordsOf(item).head}`} data-story={place} className={cn(STORY, INNER[place])}>
+      <Link to={`/board/${item.board}/${item.slug}`} aria-label={`open thread: ${wordsOf(item).head}, ${item.by ?? 'anon'}, ${age}`} data-story={place} className={cn(STORY, INNER[place])}>
         {body(item, place)}
       </Link>
     </li>

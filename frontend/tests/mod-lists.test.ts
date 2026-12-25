@@ -197,13 +197,16 @@ test('search is debounced, abortable and keyset paged', () => {
 test('cards hold a face, a name, one muted line and a boxed action', () => {
   assert.match(lists, /className="flex h-14 min-w-0 items-center gap-2\.5 rounded-card border border-primaryStroke bg-background px-2\.5"/);
   assert.match(lists, /<Face name=\{name\} version=\{avatar\} className="h-8 w-8 shrink-0" \/>/);
-  assert.match(lists, /<div className="truncate text-sm font-semibold">/);
   assert.match(lists, /<div className="truncate text-xs text-textTertiary">\{line\}<\/div>/);
   assert.match(lists, /const CARD_GRID = 'grid grid-cols-2 content-start gap-2 p-2\.5 max-sm:grid-cols-1';/);
   assert.match(lists, /export const CARD_ACTION = '!h-6 !px-2 !py-0 text-xs max-md:!min-h-0 slim:!h-9 slim:!px-2\.5 slim:text-sm';/);
   assert.match(timeouts, /<span className="inline-grid tabular-nums text-decrease">\s*<span aria-hidden className="invisible col-start-1 row-start-1">\s*\{clockShape\(secs\)\} left\s*<\/span>\s*<span className="col-start-1 row-start-1">\{clockWords\(secs\)\} left<\/span>/);
   assert.doesNotMatch(timeouts + lists, /min-w-\[\d+ch\]/);
-  assert.match(lists, /<div className="truncate text-sm font-semibold">\{head \? head\(marked\) : marked\}<\/div>/);
+  assert.match(
+    lists,
+    /<div className=\{cn\('truncate text-sm font-semibold', head && 'slim:overflow-visible'\)\}>\s*\{head \? head\(<span className="block truncate">\{marked\}<\/span>\) : marked\}\s*<\/div>/
+  );
+  assert.doesNotMatch(room.match(/const NAME_MENU =\s*'([^']*)'/)?.[1] ?? 'truncate', /truncate|overflow-hidden|(^|[ :])relative/);
   assert.match(timeouts, /\{!item\.member && ' · left group'\}/);
   assert.match(bans, /line=\{`\$\{item\.reason \|\| 'no reason'\} · \$\{dayWords\(item\.banned_at, now\)\}`\}/);
 });

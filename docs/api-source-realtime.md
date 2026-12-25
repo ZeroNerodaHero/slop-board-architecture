@@ -260,7 +260,7 @@ there). The channel in the path must be one they see, as for every read of it.
 The chat process reads it at its start, the api process when it fills a group's first lines.
 
 `pub`: One accepted line, after its XADD. A conflict (the same id twice) is fine.
-The caller tries again (`saved_lines::save_with_tries`) and does not tell the sender: the line is already in the room.
+`key` is the channel's key (set_aside.rs `key_sql`), not its name. The caller tries again (`saved_lines::save_with_tries`) and does not tell the sender: the line is already in the room.
 The account id is dropped when the account is gone.
 
 `pub`: The box as a search: trimmed, at most `SEARCH_CHARS`, its filters taken out from among the
@@ -288,11 +288,17 @@ search (dms.rs) binds the same three kinds after its pair.
 
 `fn placeholder`: The next placeholder: the room is $1, so a bind pushed here is $(its count + 1).
 
+`const ROOMS`: The rooms asked for ($1, their names now) with the keys their lines are under (set_aside.rs `key_sql`). A
+name no channel has gives no lines.
+
+`fn lines_sql`: The newest lines of those rooms: up to the limit from each channel, in the order of its index, and then the
+newest of them, so no channel is read whole.
+
 `fn search_sql`: The query for a search: the rooms (one, or a server's channels, as a text array), then one
 clause per thing asked, each bound in the order returned, and the limit last. `simple`: the
 words as written, not stems; websearch so a quoted phrase stays a phrase. `has:image` and
 `has:link` are the partial indexes of 0001-baseline.sql; `has:video` is a regex over the linked
-lines; the dates are the room index.
+lines; the dates are the room index; `from:` is the index of 0014-chat-lines-speaker-index.sql, and the account's own.
 
 `async fn older`: Lines strictly older than `id`, oldest first, one page.
 A full page from redis is still inside the window, and postgres is not asked.

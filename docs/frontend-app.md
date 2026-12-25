@@ -398,13 +398,13 @@ formatter.
 ## The home page on a phone
 
 Under the phone breakpoint `HomePage` draws `PhoneHome` (`src/app/home/PhoneHome.tsx`) instead of the desktop columns. It is
-a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by side that swipe and snap.
+a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by side that swipe and snap: bulletin, boards, groups and profile.
 
-- The address says which page is open: `/` is the bulletin, `/?view=boards` and `/?view=groups` the others. A swipe or a tap
+- The address says which page is open: `/` is the bulletin, `/?view=boards`, `/?view=groups` and `/?view=profile` the others. A swipe or a tap
   replaces the address once it settles, or at once when a link on the page is pressed, so back from a board or a thread
   lands on the page it was opened from. Once the address has left `/`, nothing here replaces it any more. A back
   control that wants the boards list links to `/?view=boards`.
-- Each page scrolls by itself, so the window's scroll memory does not see it. `kept-top.ts` keeps the three positions for
+- Each page scrolls by itself, so the window's scroll memory does not see it. `kept-top.ts` keeps the four positions for
   the tab and restores them on back, on reload and on an address with `view`.
 - `front-page.ts` picks the place of each story by rank: one lead, two halves, then small ads in threes. The last row is
   widened so that no cell is left empty.
@@ -412,8 +412,10 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   name without a picture, because a thread card carries no avatar version.
 - A story's header is one line: board and number on the left, writer and short age on the right (`Kick` in
   `phone-bulletin.tsx`). There is no row under the words and no reply or view count. When the line is too narrow the writer's
-  name goes first, then the face, then the number, then the end of the board name. The age always shows whole and minutes and
-  hours take three characters, so a tick moves nothing. `FrontBones` uses the same paddings and heights as the cards.
+  name goes first, then the face, then the number, then the end of the board name. A name is cut with dots while four letters of
+  it fit, and dropped below that. A number is never cut: it is whole or left out, and on a card a third wide the gap after
+  the board tightens from 4px to 1.8px before that. The age always shows whole; one that gets longer pushes the writer to the left and never
+  changes a card's height. `FrontBones` uses the same paddings and heights as the cards.
 - The boards page (`phone-boards.tsx`) is the desktop treemap: `fit` in `treemap.ts` with the `PHONE` frame, which keeps
   every tile at least 44px and grows the map when it has to. `DESK`, the default frame, is what the desktop column draws.
   A tile's faint picture is the newest one among that board's thread cards, already loaded for the bulletin; a board with
@@ -443,17 +445,31 @@ a fixed shell: `PhoneTop` with the switcher inside it, then three pages side by 
   the text size setting, and the loading boxes use the same sum as a card. The count and the rank mix the group's colour into the text
   colour, with less of it when it would not reach 4.5:1 (`group-card-ink.ts`). Banners are asked for once the page comes into view
   (`page-shown.ts`), and one that fails to load gives way to the bury wall. A group with no banner or icon gets the bury wall and bury mark of its name.
-- `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 56px: the three words, and the viewer's
-  picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
+- `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 52px: the four words, the 44px
+  search button, and the viewer's picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
   loading (empty for up to 400ms, then a grey circle, so a quick answer never flashes one), and holds a log in button when nobody is signed in: it
   opens the same page, which then has sign up, log in, search and settings. The cell is `PhoneYou`
   (`src/shared-components/PhoneYou.tsx`), one part for every phone header that shows it: home, boards, the archive, threads
   (`PhoneBar`), a site news post, and the pages that ask `PageFrame` for it with `phoneYou` (site news, the board list, groups,
-  people), where it takes the place of the menu button. It is always 56px square in the top right corner, and its picture is
+  people), where it takes the place of the menu button. It is always 56px square in the top right corner (over the home header's 52px it hangs 4px out, so the picture is where every other page has it), and its picture is
   drawn in the first frame (`ready` on `Face`), so it neither moves nor blinks from page to page. Group chat, dms, profiles and
   settings keep their own buttons there.
+- The round search button left of the picture (`phone-search.tsx`) turns the header into a field, as on a phone board, and
+  puts the results over the pages, which stay where they were. The words, the last answer and the scroll place are kept
+  while you open a result and come back; the arrow, escape and phone back close it and forget them. See `site-search.md`.
 - `railAt` in `front-page.ts` places the blue block under the words from the scroll position, so it follows the finger. It
   rests under a word and is longer between two.
+- The words sit together at the left, on the edge of the page under them. Their size and the gap between them come from the
+  width of their row (`WORD_SIZES` in `PhoneHome.tsx`): 17px and 16px from 390 up, 13.5px and 7.5px at 320. Where 13px still
+  does not fit (320 with text size 125) the row scrolls sideways: `rowAt` keeps the picked word whole, and a word that is not
+  whole is not drawn. The press area of a word is the full height of the row and reaches half way to its neighbours. The focus
+  ring is round the word and only shows for the keyboard: a press puts it away until the next tab, arrow, enter or space.
+- The profile page (`phone-profile-tab.tsx`) is `ProfileTab` of `ProfilePage.tsx`, the viewer's own `/profile/<name>` with no
+  `PageFrame`: the bar's picture, name, bell and edit are the first row of the page and scroll with it. Its file and its answers
+  are asked for once the groups page is reached, never with the bulletin or the boards. Edit about opens `/profile/<name>` in the
+  editor (`state.edit`, taken out of the history entry at once), because the editor needs the whole screen; back returns to the
+  tab. Signed out it has sign up and log in, and an account that has no name yet has `pick a name`. Rows on it that scroll
+  sideways keep their swipe and do not hand it on to the pages.
 
 ## `frontend/src/app/home/NewsLog.tsx`
 
@@ -469,6 +485,29 @@ hands `##` on as `###`, which keeps the small mono heading apart from the big on
 
 On the list a press in the rail scrolls to the post and keeps it marked until the reader scrolls by hand. On a
 post page the rail, `newer` and `older` come from the same list, asked for once the post is there.
+
+## `frontend/src/app/board/thread-gallery.tsx`
+
+The pictures button (`#thread-pictures`) is left of the bell on a desktop and left of the picture on a phone. It is there
+once a loaded post of the thread has a picture or a video, and takes no space before that. It opens `MediaView` with
+every picture and video of the thread in order (`threadMedia` in `post-media.ts`), from the first one that is on screen
+or below it (`firstInView`), else the first of the thread. A press on a picture inside a post still opens only that post's.
+
+- `stage.tsx` holds it, beside the page and not in it, so a turned phone keeps the picture that is open.
+- A step is a place in the thread, not a picture id, so the same picture in two posts counts twice. It does not go round
+  at the ends.
+- Within five of the last loaded one it asks for the next page of posts, until the thread is whole. Until then the count
+  ends in `+`. A press on next at the last loaded one is kept and goes on when the page lands. A page that fails is
+  asked for again by next at the last one, and only that failure shows a window.
+- A picture that arrives live joins at the end. When the post of the open one is removed the next one takes its place, and the
+  viewer closes when none is left.
+- Nothing counts as already shown, so a picture that has to be asked for shows its `sensitive` box here too.
+
+`infra/media-steps.ts` gives every `MediaView` with more than one item its swipe and wheel: one step for a swipe, and one
+for a flick with its whole tail (`wheelSteps`). A second flick over the tail, a turn back, or a notch after a short rest steps
+again. Both keep the event from the page, a touch that starts at the screen's edge too, so neither goes back a page. With
+two fingers or a zoomed page they do nothing. The viewer loads only the next and the previous one ahead, a video's
+poster and not the video.
 
 ## `frontend/src/app/board/phone-board.tsx` and `phone-thread.tsx`
 
@@ -497,10 +536,14 @@ board's name are one link, with a rule in the board's colour under the row.
   history entry and words, so the whole list and the results each have their own place, and back from a thread opens the results
   again. As on the desktop only loaded threads are searched: a board has all of its threads, the archive loads on while the results do
   not fill the screen.
-- `PhoneThreadBar` has the name and the picture only. A thread's counts are on its row in the board list.
+- `PhoneThreadBar` has the name, the pictures button and the picture. A thread's counts are on its row in the board list.
 - `PhonePost` floats a lone picture or clip beside the text; several files keep the attachment row. Anonymous
   posts draw no face, since a bury would name the account.
 - `ThreadPage` takes `phone`: the reply dock is always at the foot, everything else is shared with desktop.
+- On a phone `ThreadPage` holds one of three places while the pane changes size (`pin`): the end, the bottom of one post, or
+  the bottom edge the reader had. A press in the comment box holds the end. When posts are still to load it holds the
+  reader's edge until the last page is in, then goes to the end once. `reply` and a post number hold that post. A scroll away
+  lets go, a scroll back to the end while typing holds it again. The room under the last post is 6px, and 36px while the reply line is up.
 - An open thread is one `ThreadPage` on both sides of 768px: `stage.tsx` gives it the key `thread` in both layouts and
   `PageFrame` wraps `fit` content in one box in both. So a turned phone keeps the comment box with its words, files, reply
   target, voice clip and running uploads. `ThreadPage` keeps the reading place (`rowSpotIn` in `infra/keep-place.ts`) and

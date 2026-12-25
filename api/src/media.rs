@@ -132,13 +132,13 @@ pub(crate) fn purge(kind: Kind, id: Uuid) {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Place {
-    Group { room: String, group: String },
+    Group { key: String, group: String },
     Dm { a: Uuid, b: Uuid },
 }
 
 impl Place {
-    pub(crate) fn group(room: &str, group: &str) -> Place {
-        Place::Group { room: room.to_owned(), group: group.to_owned() }
+    pub(crate) fn group(key: &str, group: &str) -> Place {
+        Place::Group { key: key.to_owned(), group: group.to_owned() }
     }
 
     pub(crate) fn dm(x: Uuid, y: Uuid) -> Place {
@@ -147,7 +147,7 @@ impl Place {
 
     fn columns(&self) -> (&'static str, Option<&str>, Option<&str>, Option<Uuid>, Option<Uuid>) {
         match self {
-            Place::Group { room, group } => ("group", Some(room), Some(group), None, None),
+            Place::Group { key, group } => ("group", Some(key), Some(group), None, None),
             Place::Dm { a, b } => ("dm", None, None, Some(*a), Some(*b)),
         }
     }
@@ -205,13 +205,15 @@ struct AccessRow {
     adult: Option<bool>,
 }
 
+const KEY: &str = crate::set_aside::key_sql!("c");
+
 fn access_sql(kind: Kind) -> String {
     let sees = crate::groups::sees_sql("$2", "$3");
-    let posted_in = "c.server = x.posted_group AND c.name = split_part(x.posted_channel, '/', 2) AND c.kind = 'text' AND c.created_at <= x.posted_at";
+    let posted_in = format!("c.server = x.posted_group AND {KEY} = x.posted_channel AND c.kind = 'text' AND c.created_at <= x.posted_at");
     let near = "BETWEEN x.posted_at - interval '1 minute' AND x.posted_at + interval '5 minutes'";
     let moved_embed = match kind {
         Kind::Image => format!(
-            "OR EXISTS (SELECT 1 FROM channels c JOIN chat_embeds e ON e.channel = c.server || '/' || c.name
+            "OR EXISTS (SELECT 1 FROM channels c JOIN chat_embeds e ON e.channel = {KEY}
                         WHERE c.server = x.posted_group AND c.kind = 'text' AND e.created_at {near} AND e.embed->'image'->>'id' = x.id::text AND {sees})"
         ),
         _ => String::new(),
@@ -224,7 +226,7 @@ fn access_sql(kind: Kind) -> String {
                 x.posted_kind = 'group' AND EXISTS (SELECT 1 FROM groups g WHERE g.name = x.posted_group AND g.public)
                  AND (EXISTS (SELECT 1 FROM channels c WHERE {posted_in} AND {sees})
                       OR (strpos(x.posted_channel, '~') = 0 AND NOT EXISTS (SELECT 1 FROM channels c WHERE {posted_in})
-                          AND (EXISTS (SELECT 1 FROM channels c JOIN chat_lines l ON l.channel = c.server || '/' || c.name
+                          AND (EXISTS (SELECT 1 FROM channels c JOIN chat_lines l ON l.channel = {KEY}
                                        WHERE c.server = x.posted_group AND c.kind = 'text' AND l.at {near}
                                          AND strpos(concat_ws(',', l.image, l.video, l.audio), x.id::text) > 0 AND {sees})
                                {moved_embed}))) AS readable,
@@ -259,11 +261,11 @@ pub(crate) async fn access(db: &PgPool, kind: Kind, id: Uuid, viewer: Option<Uui
 
 fn set_aside_sql(kind: Kind) -> String {
     let visitor = crate::groups::sees_sql("NULL::uuid", "false");
-    let open = format!("c.server = $2 AND c.kind = 'text' AND ({visitor} OR c.server || '/' || c.name = x.posted_channel)");
+    let open = format!("c.server = $2 AND c.kind = 'text' AND ({visitor} OR {KEY} = x.posted_channel)");
     let since = "x.created_at - interval '1 minute'";
     let on_a_kept_card = match kind {
         Kind::Image => format!(
-            "AND NOT EXISTS (SELECT 1 FROM channels c JOIN chat_embeds e ON e.channel = c.server || '/' || c.name
+            "AND NOT EXISTS (SELECT 1 FROM channels c JOIN chat_embeds e ON e.channel = {KEY}
                              WHERE {open} AND (e.channel, e.line_id) IS DISTINCT FROM ($4, $5) AND e.created_at >= {since}
                                AND NOT e.hidden AND e.embed->'image'->>'id' = x.id::text)"
         ),
@@ -271,7 +273,7 @@ fn set_aside_sql(kind: Kind) -> String {
     };
     format!(
         "UPDATE {} x SET posted_channel = $3 WHERE x.id = $1 AND x.posted_kind = 'group' AND x.posted_group = $2
-         AND NOT EXISTS (SELECT 1 FROM channels c JOIN chat_lines l ON l.channel = c.server || '/' || c.name
+         AND NOT EXISTS (SELECT 1 FROM channels c JOIN chat_lines l ON l.channel = {KEY}
                          WHERE {open} AND (l.channel, l.id) IS DISTINCT FROM ($4, $5) AND l.at >= {since}
                            AND strpos(concat_ws(',', l.image, l.video, l.audio), x.id::text) > 0)
          {on_a_kept_card}",
@@ -279,25 +281,25 @@ fn set_aside_sql(kind: Kind) -> String {
     )
 }
 
-async fn set_aside(tx: &mut sqlx::PgConnection, group: &str, room: &str, deleted: Option<&str>, media: impl Iterator<Item = (Kind, &str)>) -> Result<(), sqlx::Error> {
-    let gone = crate::set_aside::aside(room, Uuid::from_u128(rand::random()));
+async fn set_aside(tx: &mut sqlx::PgConnection, group: &str, key: &str, deleted: Option<&str>, media: impl Iterator<Item = (Kind, &str)>) -> Result<(), sqlx::Error> {
+    let gone = crate::set_aside::aside(key, Uuid::from_u128(rand::random()));
     let mut media: Vec<(Kind, Uuid)> = media.filter_map(|(kind, id)| Some((kind, Uuid::parse_str(id).ok()?))).collect();
     media.sort_by_key(|(kind, id)| (kind.table(), *id));
     media.dedup();
     for (kind, id) in media {
         sqlx::query(&format!("SELECT 1 FROM {} WHERE id = $1 FOR NO KEY UPDATE", kind.table())).bind(id).execute(&mut *tx).await?;
-        sqlx::query(&set_aside_sql(kind)).bind(id).bind(group).bind(&gone).bind(room).bind(deleted).execute(&mut *tx).await?;
+        sqlx::query(&set_aside_sql(kind)).bind(id).bind(group).bind(&gone).bind(key).bind(deleted).execute(&mut *tx).await?;
     }
     Ok(())
 }
 
-pub(crate) async fn line_deleted(tx: &mut sqlx::PgConnection, group: &str, room: &str, line: &str, media: &[(Kind, &str)]) -> Result<(), sqlx::Error> {
-    let card: Option<String> = sqlx::query_scalar("SELECT embed->'image'->>'id' FROM chat_embeds WHERE channel = $1 AND line_id = $2 FOR UPDATE").bind(room).bind(line).fetch_optional(&mut *tx).await?.flatten();
-    set_aside(tx, group, room, Some(line), media.iter().copied().chain(card.as_deref().map(|id| (Kind::Image, id)))).await
+pub(crate) async fn line_deleted(tx: &mut sqlx::PgConnection, group: &str, key: &str, line: &str, media: &[(Kind, &str)]) -> Result<(), sqlx::Error> {
+    let card: Option<String> = sqlx::query_scalar("SELECT embed->'image'->>'id' FROM chat_embeds WHERE channel = $1 AND line_id = $2 FOR UPDATE").bind(key).bind(line).fetch_optional(&mut *tx).await?.flatten();
+    set_aside(tx, group, key, Some(line), media.iter().copied().chain(card.as_deref().map(|id| (Kind::Image, id)))).await
 }
 
-pub(crate) async fn card_hidden(tx: &mut sqlx::PgConnection, group: &str, room: &str, picture: &str) -> Result<(), sqlx::Error> {
-    set_aside(tx, group, room, None, std::iter::once((Kind::Image, picture))).await
+pub(crate) async fn card_hidden(tx: &mut sqlx::PgConnection, group: &str, key: &str, picture: &str) -> Result<(), sqlx::Error> {
+    set_aside(tx, group, key, None, std::iter::once((Kind::Image, picture))).await
 }
 
 pub(crate) async fn missing(db: &PgPool, kind: Kind, id: Uuid) -> ApiError {
@@ -627,9 +629,14 @@ mod tests {
             sqlx::query("INSERT INTO channel_roles (server, channel, role_id) SELECT $1, $2, id FROM roles WHERE group_name = $1").bind(&self.group).bind(channel).execute(&self.db).await.unwrap();
         }
 
+        async fn key(&self, channel: &str) -> String {
+            let room = format!("{}/{channel}", self.group);
+            crate::set_aside::key_of(&self.db, &room).await.unwrap().unwrap_or(room)
+        }
+
         async fn posted(&self, kind: Kind, channel: &str) -> Uuid {
             let id = upload(&self.db, kind, self.people["poster"]).await;
-            mark_posted(&self.db, kind, &[&id.to_string()], &Place::group(&format!("{}/{channel}", self.group), &self.group)).await.unwrap();
+            mark_posted(&self.db, kind, &[&id.to_string()], &Place::group(&self.key(channel).await, &self.group)).await.unwrap();
             id
         }
 
@@ -641,12 +648,12 @@ mod tests {
                 Kind::Video => (None, Some(video.as_str()), None),
                 _ => (None, None, Some(audio.as_str())),
             };
-            crate::history::store(&self.db, &format!("{}/{channel}", self.group), line, ("x", None), "hi", image, (video, audio), false, &[], None, &[]).await.unwrap();
+            crate::history::store(&self.db, &self.key(channel).await, line, ("x", None), "hi", image, (video, audio), false, &[], None, &[]).await.unwrap();
         }
 
         async fn card(&self, channel: &str, line: &str, picture: Uuid) {
             sqlx::query("INSERT INTO chat_embeds (channel, line_id, embed) VALUES ($1, $2, $3)")
-                .bind(format!("{}/{channel}", self.group))
+                .bind(self.key(channel).await)
                 .bind(line)
                 .bind(serde_json::json!({ "url": "https://example.com", "image": { "id": picture.to_string(), "width": 1, "height": 1 } }))
                 .execute(&self.db)
@@ -655,7 +662,7 @@ mod tests {
         }
 
         async fn delete(&self, channel: &str, line: &str, media: &[(Kind, &str)]) {
-            let room = format!("{}/{channel}", self.group);
+            let room = self.key(channel).await;
             let mut tx = self.db.begin().await.unwrap();
             line_deleted(&mut tx, &self.group, &room, line, media).await.unwrap();
             sqlx::query("DELETE FROM chat_lines WHERE channel = $1 AND id = $2").bind(&room).bind(line).execute(&mut *tx).await.unwrap();
@@ -765,29 +772,22 @@ mod tests {
     #[ignore]
     async fn media_follow_their_channel_and_their_line() {
         let t = town("fcl").await;
-        let room = |channel: &str| format!("{}/{channel}", t.group);
         for kind in KINDS {
             let id = t.posted(kind, "clips").await;
-            let mut tx = t.db.begin().await.unwrap();
-            crate::set_aside::move_rows(&mut tx, &room("clips"), &room("shots")).await.unwrap();
-            tx.commit().await.unwrap();
-            t.run("UPDATE channels SET name = 'shots' WHERE server = $1 AND name = 'clips'").await;
+            t.run(&format!("UPDATE channels SET name = 'shots', {} WHERE server = $1 AND name = 'clips'", crate::set_aside::RENAME_KEEPS_KEY)).await;
             t.check("the channel is renamed", kind, id, to_everyone()).await;
             t.keep_to_staff("shots").await;
-            t.run("INSERT INTO channels (server, name) VALUES ($1, 'clips')").await;
+            t.run("INSERT INTO channels (server, name, lines_key) VALUES ($1, 'clips', $1 || '/clips~' || gen_random_uuid())").await;
             t.check("renamed, limited, and its old name is used again", kind, id, to_the_role()).await;
             t.run("DELETE FROM channel_roles WHERE server = $1 AND channel = 'shots'").await;
 
             let deleted = t.posted(kind, "shots").await;
             let mut tx = t.db.begin().await.unwrap();
-            line_deleted(&mut tx, &t.group, &room("shots"), "1-0", &[(kind, &deleted.to_string())]).await.unwrap();
+            line_deleted(&mut tx, &t.group, &t.key("shots").await, "1-0", &[(kind, &deleted.to_string())]).await.unwrap();
             tx.commit().await.unwrap();
             t.check("its line is deleted", kind, deleted, to_members()).await;
             t.check("another line is not", kind, id, to_everyone()).await;
 
-            let mut tx = t.db.begin().await.unwrap();
-            crate::set_aside::move_rows(&mut tx, &room("shots"), &crate::set_aside::aside(&room("shots"), Uuid::from_u128(1))).await.unwrap();
-            tx.commit().await.unwrap();
             t.run("DELETE FROM channels WHERE server = $1 AND name = 'shots'").await;
             t.check("the channel is deleted", kind, id, to_members()).await;
         }

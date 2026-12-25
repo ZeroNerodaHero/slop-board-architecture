@@ -16,7 +16,7 @@ use crate::media::{self, Kind, Place};
 use crate::moderate::UploadKind;
 use crate::og::{self, Page, Poster};
 use crate::ssrf::{self, Overflow, Want};
-use crate::set_aside::Held;
+use crate::set_aside::{key_sql, named_sql, Held};
 use crate::timings::Redis;
 use crate::{ApiError, AppState};
 
@@ -165,9 +165,14 @@ async fn run(s: &AppState, job: Job) {
             if !fresh(at) {
                 return;
             }
-            let place = Place::group(&room, &server);
+            let key = match crate::set_aside::key_of(&s.db, &room).await {
+                Ok(Some(key)) => key,
+                Ok(None) => return,
+                Err(e) => return log::warn!("unfurl: {room} {id}: {e}"),
+            };
+            let place = Place::group(&key, &server);
             let Some(embed) = build(s, user, &url, &place).await else { return };
-            if let Err(e) = keep_line(s, &room, &id, &embed).await {
+            if let Err(e) = keep_line(s, (&room, &key), &id, &embed).await {
                 log::warn!("unfurl: {room} {id}: {}", e.message());
             }
         }
@@ -291,7 +296,7 @@ async fn html_page(url: &Url) -> Option<Page> {
 
 fn place_key(place: &Place) -> String {
     match place {
-        Place::Group { room, .. } => format!("group:{room}"),
+        Place::Group { key, .. } => format!("group:{key}"),
         Place::Dm { a, b } => format!("dm:{a}:{b}"),
     }
 }
@@ -438,10 +443,10 @@ fn flat_webp(picture: &DynamicImage, quality: u8) -> Option<Vec<u8>> {
     crate::webp::still_rgb(rgb.as_raw(), rgb.width(), rgb.height(), f32::from(quality))
 }
 
-async fn keep_line(s: &AppState, room: &str, id: &str, embed: &Embed) -> Result<(), crate::ApiError> {
+async fn keep_line(s: &AppState, (room, key): (&str, &str), id: &str, embed: &Embed) -> Result<(), crate::ApiError> {
     let value = serde_json::to_value(embed).map_err(|_| crate::ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "embed"))?;
     let added = sqlx::query("INSERT INTO chat_embeds (channel, line_id, embed) VALUES ($1, $2, $3) ON CONFLICT (channel, line_id) DO NOTHING")
-        .bind(room)
+        .bind(key)
         .bind(id)
         .bind(value)
         .execute(&s.db)
@@ -451,7 +456,7 @@ async fn keep_line(s: &AppState, room: &str, id: &str, embed: &Embed) -> Result<
     }
     let mut r = s.redis.clone();
     if crate::db_pool::follow_up(|| async { crate::history::line_at(&s.db, &mut s.redis.clone(), room, id).await }).await?.is_none() {
-        crate::db_pool::follow_up(|| sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(room).bind(id).execute(&s.db)).await?;
+        crate::db_pool::follow_up(|| sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(key).bind(id).execute(&s.db)).await?;
         return Ok(());
     }
     crate::chat::publish_embed(&mut r, room, id, Some(embed)).await?;
@@ -491,19 +496,19 @@ pub(crate) fn from_row(embed: Option<serde_json::Value>, hidden: bool) -> Option
     embed.and_then(|v| serde_json::from_value(v).ok())
 }
 
-pub(crate) async fn hide_line(Held { mut tx, room, slot, .. }: Held, r: &mut Redis, group: &str, id: &str) -> Result<(), crate::ApiError> {
+pub(crate) async fn hide_line(Held { mut tx, room, key, slot, .. }: Held, r: &mut Redis, group: &str, id: &str) -> Result<(), crate::ApiError> {
     let picture: Option<String> = sqlx::query_scalar(
         "INSERT INTO chat_embeds (channel, line_id, embed, hidden) VALUES ($1, $2, NULL, true)
          ON CONFLICT (channel, line_id) DO UPDATE SET hidden = true
          RETURNING embed->'image'->>'id'",
     )
-    .bind(&room)
+    .bind(&key)
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("UPDATE chat_embeds SET embed = NULL WHERE channel = $1 AND line_id = $2").bind(&room).bind(id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE chat_embeds SET embed = NULL WHERE channel = $1 AND line_id = $2").bind(&key).bind(id).execute(&mut *tx).await?;
     if let Some(picture) = picture {
-        crate::media::card_hidden(&mut tx, group, &room, &picture).await?;
+        crate::media::card_hidden(&mut tx, group, &key, &picture).await?;
     }
     tx.commit().await?;
     drop(slot);
@@ -523,10 +528,14 @@ pub(crate) async fn with_embeds<'a>(db: &PgPool, lines: impl IntoIterator<Item =
     let ids: Vec<String> = lines.iter().map(|(_, line)| line.id.clone()).collect();
     let rows: Vec<(String, String, serde_json::Value)> = match tokio::time::timeout(
         Duration::from_secs(2),
-        sqlx::query_as(
-            "SELECT e.channel, e.line_id, e.embed FROM chat_embeds e
-             WHERE (e.channel, e.line_id) IN (SELECT * FROM unnest($1::text[], $2::text[])) AND NOT e.hidden AND e.embed IS NOT NULL",
-        )
+        sqlx::query_as(concat!(
+            "SELECT a.room, a.id, e.embed FROM (SELECT DISTINCT * FROM unnest($1::text[], $2::text[])) a(room, id)
+             JOIN channels c ON ",
+            named_sql!("c", "a.room"),
+            " JOIN chat_embeds e ON e.channel = ",
+            key_sql!("c"),
+            " AND e.line_id = a.id WHERE NOT e.hidden AND e.embed IS NOT NULL"
+        ))
         .bind(&rooms)
         .bind(&ids)
         .fetch_all(db),

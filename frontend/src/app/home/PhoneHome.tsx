@@ -1,17 +1,24 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 
-import { HOME_VIEWS, homePath, type RailMark, railAt, viewAt } from '@/app/home/front-page'
+import { HOME_VIEWS, homePath, type RailMark, railAt, rowAt, viewAt, wordShows } from '@/app/home/front-page'
 import { useKeptTop } from '@/app/home/kept-top'
 import { PhoneBoards } from '@/app/home/phone-boards'
 import { PhoneBulletin } from '@/app/home/phone-bulletin'
 import { PhoneGroups, usePhoneGroups } from '@/app/home/phone-groups'
+import { PhoneProfileTab } from '@/app/home/phone-profile-tab'
+import { HOME_SEARCH_OPENER, PhoneHomeFound, PhoneHomeSearch, useHomeSearch } from '@/app/home/phone-search'
 import { PHONE_SHELL } from '@/infra/mobile'
+import { PhoneSearchButton } from '@/shared-components/PhoneSearch'
 import { PhoneTop } from '@/shared-components/PhoneTop'
 import { cn } from '@/utils/cn'
 import { HIDE_BARS } from '@/utils/hide-bars'
 
 const SETTLE_MS = 140
+const WORD_PAD = 5
+const PROFILE = HOME_VIEWS.indexOf('profile')
+const WORD_SIZES = '[--word:clamp(13px,calc(4.71cqw+3.2px),17px)] [--gap:clamp(6px,calc(12cqw-18.9px),16px)]'
+const RING_KEYS = ['Tab', 'ArrowLeft', 'ArrowRight', 'Enter', ' ']
 
 function still(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -37,16 +44,26 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
     let marks: RailMark[] = []
     let timer = 0
     let width = 0
+    const rail = () => {
+      const block = railAt(marks, el.scrollLeft / (el.clientWidth || 1))
+      const x = block.x - row.scrollLeft
+      if (bar.current && fill.current) {
+        bar.current.style.transform = `translateX(${x}px)`
+        bar.current.style.width = `${block.w}px`
+        fill.current.style.width = `${Math.max(0, x)}px`
+      }
+      const cut = row.scrollWidth > row.clientWidth + 1
+      words.forEach((word, i) => {
+        const mark = marks[i]
+        word.style.opacity = cut && mark && !wordShows(mark, row.scrollLeft, row.clientWidth) ? '0' : ''
+      })
+    }
     const draw = () => {
       const last = HOME_VIEWS.length - 1
       const pulled = el.scrollLeft / (el.clientWidth || 1)
       const part = Math.max(0, Math.min(last, pulled))
-      const block = railAt(marks, pulled)
-      if (bar.current && fill.current) {
-        bar.current.style.transform = `translateX(${block.x}px)`
-        bar.current.style.width = `${block.w}px`
-        fill.current.style.width = `${block.x}px`
-      }
+      if (row.scrollWidth > row.clientWidth + 1) row.scrollLeft = rowAt(marks, part, row.clientWidth, WORD_PAD)
+      rail()
       words.forEach((word, i) => {
         const lit = Math.max(0, 1 - Math.abs(part - i)) * 100
         word.style.color = `color-mix(in srgb, rgb(var(--text-primary)) ${lit}%, rgb(var(--text-tertiary)))`
@@ -68,7 +85,7 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
       if ((e.target as Element).closest('a')) settle()
     }
     const measure = () => {
-      const left = row.getBoundingClientRect().left
+      const left = row.getBoundingClientRect().left - row.scrollLeft
       marks = words.map((word) => {
         const box = word.getBoundingClientRect()
         return { x: box.left - left, w: box.width }
@@ -86,11 +103,13 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
     for (const word of words) watch.observe(word)
     el.addEventListener('scroll', onScroll, { passive: true })
     el.addEventListener('click', onClick, { capture: true })
+    row.addEventListener('scroll', rail, { passive: true })
     return () => {
       window.clearTimeout(timer)
       watch.disconnect()
       el.removeEventListener('scroll', onScroll)
       el.removeEventListener('click', onClick, { capture: true })
+      row.removeEventListener('scroll', rail)
     }
   }, [pages, tabs, bar, fill, navigate])
 
@@ -124,12 +143,22 @@ export function PhoneHome() {
   const bar = useRef<HTMLSpanElement>(null)
   const fill = useRef<HTMLSpanElement>(null)
   const { at, named } = usePager(pages, tabs, bar, fill)
-  const go = (to: number) => slide(pages.current, to)
+  const [near, setNear] = useState(at >= PROFILE - 1)
+  if (!near && at >= PROFILE - 1) setNear(true)
+  const go = (to: number) => {
+    if (to === PROFILE) setNear(true)
+    slide(pages.current, to)
+  }
+  const ring = (on: boolean) => {
+    if (tabs.current) tabs.current.dataset.ring = on ? 'on' : 'off'
+  }
   const arrived = useNavigationType()
   const [restore] = useState(arrived === 'POP' || named)
   const groups = usePhoneGroups()
+  const search = useHomeSearch()
 
   const onKey = (e: KeyboardEvent) => {
+    if (RING_KEYS.includes(e.key)) ring(true)
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
     if (!step) return
     const to = Math.max(0, Math.min(HOME_VIEWS.length - 1, at + step))
@@ -141,44 +170,68 @@ export function PhoneHome() {
   return (
     <main className={PHONE_SHELL}>
       <PhoneTop>
-        <div ref={tabs} role="tablist" aria-label="home pages" onKeyDown={onKey} className="flex min-w-0 flex-1">
-          {HOME_VIEWS.map((view, i) => (
-            <button
-              key={view}
-              id={`home-tab-${i}`}
-              type="button"
-              role="tab"
-              aria-selected={at === i}
-              aria-controls={`home-page-${i}`}
-              tabIndex={at === i ? 0 : -1}
-              onClick={() => go(i)}
-              className={cn(
-                'flex h-14 min-w-0 flex-1 items-center rounded-control pb-[5px] pl-3 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
-                at === i ? 'text-textPrimary' : 'text-textTertiary'
-              )}
-            >
-              <span data-word="" className="whitespace-nowrap text-[19px] font-bold leading-none tracking-[-0.015em]">
-                {view}
-              </span>
-            </button>
-          ))}
+        <div className="flex min-w-0 flex-1 [container-type:inline-size]">
+          <div
+            ref={tabs}
+            role="tablist"
+            aria-label="home pages"
+            inert={search.on}
+            onKeyDown={onKey}
+            onKeyUp={(e) => e.key === 'Tab' && ring(true)}
+            onPointerDown={() => ring(false)}
+            className={cn('group/tabs relative flex min-w-0 flex-1 overflow-x-auto overflow-y-hidden overscroll-x-contain', WORD_SIZES, HIDE_BARS, search.on && 'invisible')}
+          >
+            {HOME_VIEWS.map((view, i) => (
+              <button
+                key={view}
+                id={`home-tab-${i}`}
+                type="button"
+                role="tab"
+                aria-selected={at === i}
+                aria-controls={`home-page-${i}`}
+                tabIndex={at === i ? 0 : -1}
+                onClick={() => go(i)}
+                className={cn(
+                  'group/tab flex h-full shrink-0 items-center px-[calc(var(--gap)/2)] pb-[calc(5px-0.25rem)] outline-none first:pl-2.5 last:pr-[5px]',
+                  at === i ? 'text-textPrimary' : 'text-textTertiary'
+                )}
+              >
+                <span
+                  data-word=""
+                  className="whitespace-nowrap rounded-control text-[length:var(--word)] font-bold leading-none tracking-[-0.015em] outline-offset-[3px] outline-primaryBlue group-focus-visible/tab:outline group-focus-visible/tab:outline-2 group-data-[ring=off]/tabs:outline-none"
+                >
+                  {view}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className={cn('flex h-14 shrink-0 items-center', search.on && 'invisible')}>
+          <PhoneSearchButton id={HOME_SEARCH_OPENER} onClick={search.open} />
         </div>
         <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1.5">
           <span className="absolute inset-x-0 bottom-0 h-px bg-secondaryStroke" />
-          <span ref={fill} className="absolute bottom-0 left-0 h-px bg-primaryBlue" />
-          <span ref={bar} className="absolute bottom-0 left-0 h-1.5 bg-primaryBlue will-change-transform" />
+          <span ref={fill} className={cn('absolute bottom-0 left-0 h-px bg-primaryBlue', search.on && 'invisible')} />
+          <span ref={bar} className={cn('absolute bottom-0 left-0 h-1.5 bg-primaryBlue will-change-transform', search.on && 'invisible')} />
         </div>
+        {search.on && <PhoneHomeSearch {...search} />}
       </PhoneTop>
-      <div ref={pages} id="home-pages" className={cn('flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain', HIDE_BARS)}>
-        <Page at={0} name="bulletin" restore={restore}>
-          <PhoneBulletin />
-        </Page>
-        <Page at={1} name="boards" restore={restore} className="flex min-h-full flex-col pb-[max(0.25rem,env(safe-area-inset-bottom))]">
-          <PhoneBoards />
-        </Page>
-        <Page at={2} name="groups" restore={restore}>
-          <PhoneGroups {...groups} />
-        </Page>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={pages} id="home-pages" inert={search.on} className={cn(search.on && 'invisible', 'flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain', HIDE_BARS)}>
+          <Page at={0} name="bulletin" restore={restore}>
+            <PhoneBulletin />
+          </Page>
+          <Page at={1} name="boards" restore={restore} className="flex min-h-full flex-col pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+            <PhoneBoards />
+          </Page>
+          <Page at={2} name="groups" restore={restore}>
+            <PhoneGroups {...groups} />
+          </Page>
+          <Page at={PROFILE} name="profile" restore={restore} className="flex min-h-full flex-col px-0 [&_.overflow-x-auto]:overscroll-x-contain">
+            <PhoneProfileTab near={near} />
+          </Page>
+        </div>
+        {search.on && <PhoneHomeFound words={search.words} />}
       </div>
     </main>
   )

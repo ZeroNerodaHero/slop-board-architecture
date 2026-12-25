@@ -1,0 +1,303 @@
+const playwright = require('./browser');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 3);
+const SHOTS = process.env.SHOTS;
+const NOW = Date.now();
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const many = (n, of) => Array.from({ length: n }, (_, i) => of(i));
+const LONG = 'averyveryverylongboardslugthatis';
+const board = (slug, i = 0) => ({ slug, title: slug, hue: 120 + i * 90, slots: 100, threads: 30, posts: 50, images: 0, archived: 3, category: 'main' });
+const boards = ['tech', LONG].map(board);
+const post = (i) => ({ id: i + 1, text: `post ${i} with a few words`, at: NOW - 9e6 + i * 60000, op: i === 0, images: [], audio: null, file: null, reply: null });
+const thread = (i) => ({ board: i % 2 ? LONG : 'tech', hue: 120 + (i % 2) * 90, slug: i ? `t${i}` : 'one', subject: i % 2 ? 'an apple title that goes on and on until it does not fit on any phone' : 'apple pie', archived: i === 2, at: NOW - i * 9e7, line: i === 3 ? 'words before the apple in the text' : null });
+const kind = (items, more = false) => ({ items, more });
+const none = { boards: kind([]), threads: kind([]), replies: kind([]), groups: kind([]), people: kind([]) };
+const everything = {
+  boards: kind([{ slug: 'apples', title: 'all about apples', hue: 10 }, { slug: 'tech', title: 'tech', hue: 120 }]),
+  threads: kind(many(5, thread), true),
+  replies: kind(many(5, (i) => ({ ...thread(i), id: 30 + i, line: `reply ${i} says **apple** is good` })), true),
+  groups: kind(many(3, (i) => ({ name: `orchard${i}`, slug: `orchard${i}-0042`, title: i ? 'the apple orchard with a long name' : 'apples', tag: 42, color: '#5865f2', icon: null, mine: false, line: 'we grow an apple and talk about it all day long' }))),
+  people: kind(many(5, (i) => ({ name: `apple${i}`, verified: true, oauth_verified: i === 0, avatar: null, following: false })), true)
+};
+
+function answer(p, me) {
+  if (p === '/api/me') return me ? { id: '00000000-0000-0000-0000-000000000001', name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true } : null;
+  if (p === '/api/boards') return { boards, totals: { threads: 60, posts: 50, images: 0, archived: 6 }, at: NOW };
+  if (p === '/api/board-threads') return { boards: boards.map(({ slug }) => ({ slug, threads: [], next: null })) };
+  if (p === '/api/boards/tech/threads/one') return { board: boards[0], thread: { subject: 'apple pie', archived: false, closed: false, replies: 39, views: 9, posts: many(40, post), hasMoreAfter: false } };
+  if (p === '/api/boards/tech/threads') return { board: boards[0], threads: [], next: null };
+  if (p === '/api/news') return { posts: [] };
+  if (p === '/api/feed') return { posts: [] };
+  if (p === '/api/trending') return { updated_at: NOW / 1000, groups: [] };
+  if (p === '/api/explore') return { yours: [], discover: [], groups_per_owner: 2 };
+  if (p === '/api/me/board-filters') return { hiddenBoards: [], words: ['rotten'], hiddenThreads: [] };
+  if (p === '/api/notifications') return { settings: {}, items: [] };
+  if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
+  if (p === '/api/oauth/providers') return { providers: [] };
+  if (p.startsWith('/api/users/')) return { name: p.split('/')[3], bio: '', verified: true, avatar: null, presence: 'online', followers: 0, joined_at: '2026-01-01T00:00:00Z', badge: null, socials: { layout: 'row', size: 'medium', links: [] } };
+  if (['/api/groups', '/api/following', '/api/dms', '/api/people'].includes(p)) return [];
+  return undefined;
+}
+
+async function open(browser, me, { width = 390, height = 760, scheme = 'dark', found = () => everything } = {}) {
+  const { defaultBrowserType, ...phone } = playwright.devices['iPhone 13'];
+  const context = await browser.newContext({ ...phone, viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: scheme });
+  await context.addInitScript((theme) => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+    if (theme !== 'dark') localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name: theme }));
+  }, scheme);
+  await context.routeWebSocket(/.*/, () => {});
+  const host = new URL(BASE).host;
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const asked = [];
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const url = new URL(route.request().url());
+    const p = url.pathname;
+    let body;
+    if (p === '/api/search/all') {
+      const q = url.searchParams.get('q');
+      asked.push(q);
+      body = await found(q, asked.length);
+      if (body === 'offline') return route.abort('internetdisconnected').catch(() => undefined);
+    } else body = answer(p, me);
+    const status = p === '/api/me' && !me ? 401 : body === undefined ? 404 : 200;
+    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  page.asked = asked;
+  return page;
+}
+
+const OPENER = '#home-search-open';
+const FIELD = '#home-search';
+const visit = async (page, path = '/') => {
+  await page.goto(BASE + path);
+  await page.locator('#home-tab-1').waitFor();
+  await page.locator('#user-drawer-open').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+};
+const seen = (page) =>
+  page.evaluate(() => {
+    const box = (selector) => {
+      const at = document.querySelector(selector)?.getBoundingClientRect();
+      return at ? { left: at.left, top: at.top, right: at.right, bottom: at.bottom, middle: (at.top + at.bottom) / 2 } : null;
+    };
+    const reach = (selector) => {
+      const el = document.querySelector(selector);
+      const at = el?.getBoundingClientRect();
+      const [x, y] = at ? [(at.left + at.right) / 2, (at.top + at.bottom) / 2] : [];
+      return !!at && [[-21, 0], [21, 0], [0, -21], [0, 21]].every(([dx, dy]) => el.contains(document.elementFromPoint(x + dx, y + dy)));
+    };
+    const field = document.querySelector('#home-search');
+    const list = document.querySelector('#home-found');
+    return {
+      face: box('#user-drawer-open canvas') ?? box('#user-drawer-open'),
+      you: box('#phone-you'),
+      header: box('header'),
+      pages: box('#home-pages'),
+      opener: box('#home-search-open'),
+      tabs: [...document.querySelectorAll('[data-word]')].map((word) => word.getBoundingClientRect().right),
+      close: box('#home-search-close'),
+      field: field && box('#home-search'),
+      font: field && parseFloat(getComputedStyle(field).fontSize),
+      reach: ['#home-search-open', '#home-search-close'].filter(reach).join(' '),
+      words: field?.value,
+      on: document.activeElement?.id,
+      top: list?.scrollTop,
+      kinds: [...document.querySelectorAll('[data-found]')].map((part) => part.querySelector('h2').textContent).join(' '),
+      marks: document.querySelectorAll('#search-results mark').length,
+      rows: [...document.querySelectorAll('#search-results li a')].map((row) => row.getAttribute('href')),
+      high: [...new Set([...document.querySelectorAll('#search-results li a')].map((row) => row.getBoundingClientRect().height))],
+      text: list?.textContent,
+      wide: Math.max(document.documentElement.scrollWidth - innerWidth, list ? list.scrollWidth - list.clientWidth : 0),
+      path: location.pathname + location.hash
+    };
+  });
+const until = async (page, good, what) => {
+  let now;
+  for (const end = Date.now() + 8000; Date.now() < end; await wait(60)) {
+    now = await seen(page);
+    if (good(now)) return now;
+  }
+  throw new Error(`${what}: ${JSON.stringify(now)}`);
+};
+const start = async (page, words) => {
+  await page.locator(OPENER).tap();
+  await until(page, (now) => now.on === 'home-search', 'the field has no focus');
+  if (words) await page.keyboard.type(words);
+};
+const ALL = 'boards2 threads5+ replies5+ groups3 people5+';
+const results = (now) => now.words === 'apple' && now.kinds === ALL;
+const plain = (now) => !now.field && now.on === 'home-search-open' && now.path === '/';
+const shot = async (page, name) => {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
+
+const WAYS = {
+  'the arrow': (page) => page.locator('#home-search-close').tap(),
+  escape: async (page) => {
+    await page.locator(FIELD).focus();
+    await page.keyboard.press('Escape');
+    if ((await seen(page)).field) await page.keyboard.press('Escape');
+  },
+  'phone back': (page) => page.evaluate(() => history.back())
+};
+
+const TESTS = {
+  ...Object.fromEntries(
+    [320, 390, 430].flatMap((width) =>
+      [['ann', 'dark'], [null, 'light']].map(([me, scheme]) => [
+        `${width} wide, ${scheme}, signed ${me ? 'in' : 'out'}: the button, the field in the same row, the results`,
+        async (open) => {
+          const page = await open(me, { width, scheme, found: (q) => (q === 'apple' ? everything : none) });
+          await visit(page);
+          const before = await seen(page);
+          await shot(page, `${width}-${scheme}-header`);
+          expect(before.reach === OPENER, `44px to press: ${before.reach}`);
+          expect(before.opener.right <= before.you.left && Math.abs(before.opener.middle - before.face.middle) < 0.3, `the button is at ${JSON.stringify(before.opener)}`);
+          expect(before.wide <= 0, 'the page is too wide');
+          expect(Math.max(...before.tabs) <= before.opener.left, `a word runs under the button: ${before.tabs} ${before.opener.left}`);
+          await start(page);
+          const now = await seen(page);
+          expect(JSON.stringify([now.you, now.face, now.header, now.pages]) === JSON.stringify([before.you, before.face, before.header, before.pages]), 'the page moved');
+          expect(now.close.left === 0 && now.reach === '#home-search-close', `the arrow: ${JSON.stringify(now.close)} ${now.reach}`);
+          expect(now.field.left === 44 && now.field.right === now.you.left - 4 && Math.abs(now.field.middle - now.face.middle) < 0.3, `the field is at ${JSON.stringify(now.field)}`);
+          expect(now.font >= 16 && now.text === undefined, `${now.font}px, ${now.text}`);
+          await page.keyboard.type('apple');
+          const full = await until(page, results, 'the results');
+          await shot(page, `${width}-${scheme}-results`);
+          expect(full.high.join() === '44' && full.wide <= 0 && full.marks >= 20, `rows ${full.high}, ${full.wide} too wide, ${full.marks} marks`);
+          expect(full.text.includes('archive') && full.text.includes('says apple is good'), 'the archive mark or the plain line');
+          await page.locator(FIELD).fill('zzz');
+          await until(page, (at) => at.text === 'nothing found', 'nothing found');
+          await shot(page, `${width}-${scheme}-nothing`);
+        }
+      ])
+    )
+  ),
+  ...Object.fromEntries(
+    Object.entries(WAYS).map(([name, close]) => [
+      `${name} closes the search and leaves the page as it was`,
+      async (open) => {
+        const page = await open('ann');
+        await visit(page);
+        const steps = await page.evaluate(() => history.length);
+        for (const words of ['apple', '']) {
+          await start(page, words);
+          if (words) await until(page, results, 'the results');
+          await close(page);
+          await until(page, plain, `closed after "${words}"`);
+          await page.waitForFunction(() => !history.state?.mobileSheet);
+          await wait(100);
+        }
+        expect((await page.evaluate(() => history.length)) === steps + 1, 'steps are left in the history');
+        await start(page);
+        expect((await seen(page)).words === '', 'the words came back');
+      }
+    ])
+  ),
+  'a reply opens its thread at that reply, and back shows the same words at the same place': async (open) => {
+    const page = await open('ann', { height: 560 });
+    await visit(page);
+    await start(page, 'apple');
+    await until(page, results, 'the results');
+    for (let time = 0; time < 2; time += 1) {
+      await page.evaluate(() => (document.querySelector('#home-found').scrollTop = 240));
+      await wait(200);
+      await page.locator('#search-results a[href="/board/tech/one#p30"]').evaluate((link) => link.click());
+      await page.locator('#p30').waitFor();
+      await wait(300);
+      const at = await page.locator('#p30').evaluate((el) => el.getBoundingClientRect().top);
+      expect(at > 0 && at < 560, `the reply is at ${at}`);
+      if (time) {
+        await page.locator('#phone-back').tap();
+        await page.waitForFunction(() => location.pathname === '/board/tech');
+        await page.locator('#board-search-open').waitFor();
+        await page.locator('#phone-back').tap();
+      } else await page.evaluate(() => history.back());
+      await until(page, (now) => results(now) && now.top === 240 && now.on !== 'home-search', 'the results again');
+      await wait(400);
+      await until(page, (now) => results(now) && now.top === 240, 'the results a moment later');
+    }
+    await page.evaluate(() => history.back());
+    await until(page, plain, 'one back closes the search');
+  },
+  'every row leads to its page': async (open) => {
+    const page = await open(null);
+    await visit(page);
+    await start(page, 'apple');
+    const { rows } = await until(page, results, 'the results');
+    for (const to of ['/board/apples', '/board/tech/one', '/board/tech/one#p30', '/groups/orchard0-0042', '/profile/apple0']) expect(rows.includes(to), `no row to ${to}: ${rows}`);
+  },
+  'a late answer never replaces a newer one, and the last results stay until then': async (open) => {
+    const only = (slug) => ({ ...none, boards: kind([{ slug, title: slug, hue: 10 }]) });
+    const page = await open('ann', { found: async (q) => (q === 'slow' ? (await wait(1500), only('slow')) : (q === 'slower' && (await wait(500)), only(q))) });
+    await visit(page);
+    await start(page, 'first');
+    await until(page, (now) => now.text?.includes('/first/'), 'the first');
+    await page.locator(FIELD).fill('slow');
+    await wait(400);
+    expect((await seen(page)).text.includes('/first/'), 'the last results went away');
+    await page.locator(FIELD).fill('slower');
+    await until(page, (now) => now.text?.includes('/slower/'), 'the newer');
+    await wait(1500);
+    expect((await seen(page)).text.includes('/slower/'), 'the late answer came over the newer one');
+    expect(page.asked.filter((q) => q.startsWith('first')).length === 1, `asked ${page.asked}`);
+  },
+  'no connection says so, and try again asks again': async (open) => {
+    let on = false;
+    const page = await open('ann', { found: () => (on ? everything : 'offline') });
+    await visit(page);
+    await start(page, 'apple');
+    await until(page, (now) => now.text === 'could not reach the servertry again', 'the failure');
+    await shot(page, 'offline');
+    on = true;
+    await page.locator('#search-failed button').tap();
+    await until(page, results, 'the results');
+  },
+  'a hidden word keeps its threads and replies out': async (open) => {
+    const rotten = { ...thread(0), subject: 'rotten apple' };
+    const page = await open('ann', { found: () => ({ ...none, threads: kind([rotten, thread(1)]), replies: kind([{ ...thread(0), id: 30, line: 'a rotten apple' }]) }) });
+    await visit(page);
+    await start(page, 'apple');
+    await until(page, (now) => now.kinds === 'threads1', 'the hidden word');
+  }
+};
+
+(async () => {
+  let failed = 0;
+  for (const engine of ENGINES) {
+    const browser = await playwright[engine].launch();
+    const jobs = Object.entries(TESTS).filter(([name]) => ONLY.test(name));
+    await Promise.all(
+      many(LANES, async () => {
+        for (let job = jobs.shift(); job; job = jobs.shift()) {
+          const [name, run] = job;
+          const pages = [];
+          try {
+            await run(async (me, how) => {
+              const page = await open(browser, me, how);
+              pages.push(page);
+              return page;
+            });
+            console.log(`PASS  ${engine}: ${name}`);
+          } catch (e) {
+            failed += 1;
+            console.log(`FAIL  ${engine}: ${name}  ${e.message}`);
+          }
+          await Promise.all(pages.map((page) => page.context().close()));
+        }
+      })
+    );
+    await browser.close();
+  }
+  console.log(failed ? `${failed} FAILED` : 'ALL PASS');
+  process.exit(failed ? 1 : 0);
+})();

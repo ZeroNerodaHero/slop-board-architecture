@@ -157,6 +157,7 @@ export class AboutDesk {
   past: Snap[] = [];
   future: Snap[] = [];
   changed: boolean;
+  cut = false;
   unsaved = false;
   sending = false;
   finishing = false;
@@ -220,6 +221,7 @@ export class AboutDesk {
     this.pcols = draft.pcols;
     this.owner = this.id ?? draft.owner ?? null;
     this.changed = Boolean(draft.changed);
+    this.cut = Boolean(draft.cut);
     this.base = versionOf(draft);
     this.opened = PRINT + printOf(draft);
     this.bare = !draft.version;
@@ -749,6 +751,7 @@ export class AboutDesk {
 
   private heard(page: AboutPage, stamp: string): void {
     const later = this.since(stamp);
+    this.cut = Boolean(page.cut);
     this.bare = !page.version;
     this.opened = PRINT + printOf(page);
     this.prints = [this.opened, ...(later > 0 ? this.prints.slice(-later) : [])];

@@ -4,6 +4,7 @@ export type FinishWord = "publish" | "done";
 
 export const NOT_SAVED = "not saved";
 export const NOT_PUBLISHED = "not published";
+export const TOO_LONG = "too long: visitors see part";
 export const NOT_LOADED = "could not load this page";
 
 export type Finished =
