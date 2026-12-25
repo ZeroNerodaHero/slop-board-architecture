@@ -11,6 +11,7 @@ export const LINES: Record<string, number> = { p: 1, li: 2, h2: 1, h3: 1, blockq
 const GAP = /[\t\n\r\f \u00ad\u0f0b\u1361\u1680\u2000-\u2006\u2008-\u200b\u205f\u3000]/;
 const MARK = /[\p{M}\p{EMod}]/u;
 const JOINS = /[\u00a0\u2007\u200c\u2011\u202f\u2060\ufeff]|\u034f|\u200d/;
+const JOINT = /[\u00a0\u2007\u200c\u2011\u202f]/;
 const TILE = /[\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Emoji_Presentation}\p{RI}]/u;
 const STAYS =
   /[\u1100-\u11ff\u23e9-\u23f3\u25fd\u25fe\u2600-\u27bf\u2b1b\u2b1c\u2b50\u2b55\u3164\ua960-\ua97c\ud7b0-\ud7fb\uffa0\u{18b00}-\u{18cff}\u{1aff0}-\u{1affe}\u{1f18e}\u{1f191}-\u{1f19a}\u{1f3b5}\u{1f3b6}\u{1f3bc}\u{1f4a0}\u{1f4a2}\u{1f4a4}\u{1f4af}\u{1f4b1}\u{1f4b2}\u{1f500}-\u{1f506}\u{1f517}-\u{1f524}\u{1f532}-\u{1f53d}]/u;
@@ -67,6 +68,7 @@ const SIGN_MS = 0.003;
 const SIGN_NS = 0.22;
 const STRANGER_NS = 16_000;
 const STRANGER_WIDE = 1.5;
+const JOINT_NS = 5_000;
 const STRANGER_MS = 0.06;
 const FONTLESS_TIMES = 4;
 const STACK_NS = 90;
@@ -126,6 +128,7 @@ interface Run {
   turns: number;
   strangers: number;
   broad: number;
+  joints: number;
   stacked: number;
   hops: number;
   signs: number;
@@ -304,7 +307,7 @@ export function lineBreaks(): (next: Letter) => boolean {
   };
 }
 
-const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, turns: 0, strangers: 0, broad: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
+const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, turns: 0, strangers: 0, broad: 0, joints: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
 const matters = (run: Run) => run.letters > (run.kind === 'plain' ? 8 : 1) || run.boxes > 2;
 
 export function weigh(html: string): Weight {
@@ -413,6 +416,10 @@ export function weigh(html: string): Weight {
       if (hop && run.letters > 0) run.hops += 1;
       if (!letter.mark) inkBefore = c;
       run.letters += c === DOUBLE ? 2 : 1;
+      if (letter.joins && base.kind !== 'plain' && !base.tile && !base.picture && JOINT.test(c)) {
+        run.joints += 1;
+        run.broad += size;
+      }
       if (letter.mark) {
         if (looseMark(c, letter, base.home, before, stack)) run.stacked += 1;
         stack = withMark(stack, c);
@@ -445,12 +452,12 @@ export function weigh(html: string): Weight {
   return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, strangers, rare };
 }
 
-function runMs({ letters, ems, boxes, bare, turns, strangers, broad, stacked, hops, signs, kind }: Run, wide: number): number {
+function runMs({ letters, ems, boxes, bare, turns, strangers, broad, joints, stacked, hops, signs, kind }: Run, wide: number): number {
   const lines = Math.min(letters, (ems * FONT) / wide);
   const drawn = kind === 'joined' ? Math.min(letters, lines * JOINED_WIDER) : lines;
   const loose = stacked > STACK_LEAST ? 3 * stacked : 0;
   const marks = STACK_NS * Math.min(letters, loose) * letters + (kind === 'other' && lines <= 1 ? letters ** 2 * 5 : 0);
-  const foreign = ((ems + broad) * FONT) / wide > 1 ? (STRANGER_NS * strangers * letters) / Math.max(1, lines) : 0;
+  const foreign = ((ems + broad) * FONT) / wide > 1 ? ((STRANGER_NS * strangers + JOINT_NS * joints) * letters) / Math.max(1, lines) : 0;
   if (lines <= 1) return (marks + foreign) / 1e6;
   const fits = letters / lines;
   const blink = LINE_NS[kind] * drawn + (LETTER_NS[kind] + (BARE_NS * bare) / letters) * letters * drawn;

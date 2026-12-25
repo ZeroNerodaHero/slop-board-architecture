@@ -161,6 +161,24 @@ test('a variation sign or an accent on a letter whose font lacks it counts like 
     assert.ok(cost(fill(words), DESK.wide) < 25 && !dear(fill(words), QUARTER), words);
 });
 
+test('a sign that joins costs what safari takes beside arabic, indian, thai and mongolian letters, in words it does not', () => {
+  for (const [unit, gap] of [
+    ['ب\u00a0', '字'],
+    ['ب\u200c', ' '],
+    ['ب\u202f', ' '],
+    ['क\u00a0', ' '],
+    ['ก\u2011', ' '],
+    ['ᠮ\u202f', ' ']
+  ] as const) {
+    const text = fill(unit.repeat(100) + gap);
+    assert.ok(cost(text, DESK.wide) > PAGE_MOST, unit);
+    assert.ok(cheapPieces(text, DESK).length > 100, unit);
+  }
+  for (const words of ['من امروز به مدرسه می\u200cروم و کتاب می\u200cخوانم. ', 'क्\u200cष नमस्ते\u00a0दुनिया ', 'ᠮᠣᠩᠭᠣᠯ\u202fᠤᠨ ᠬᠡᠯᠡ ', 'ක්\u200dෂ ශ්\u200dරී ', '👨\u200d👩\u200d👧'])
+    assert.ok(cost(fill(words), DESK.wide) < 25 && !dear(fill(words), QUARTER), words);
+  assert.ok(cost(fill('a\u200c'.repeat(100) + ' '), DESK.wide) < 25);
+});
+
 test('a text of marks that no font has ends in an ellipsis', () => {
   const kept = (unit: string) => cheapPieces(fill(unit), DESK).join('').length;
   for (const mark of ['\u0c04', '\u0d00', '\u0afa', '\u08d3']) assert.ok(kept(`a${mark} `) > 1_500 && kept(`a${mark} `) < 6_000, mark);
