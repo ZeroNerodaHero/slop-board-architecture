@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
-import { asksChanged, asksChangedSoon, asksStale, receivedAsksChangedSoon, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
+import { asksChanged, asksChangedSoon, asksStale, asksWait, receivedAsksChangedSoon, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
 import { idOfThisLogin, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom, chatCovered, chatShownAtom } from '@/infra/atoms/chat-atoms';
 import { dmSheetAtom, viewingDm } from '@/infra/atoms/dm-atoms';
@@ -85,7 +85,7 @@ function askNotifications(): Promise<void> {
   listAgain.asking();
   const promise: Promise<void> = api
     .notifications(undefined, again)
-    .then(({ settings, items }) => {
+    .then(({ settings, items, asks_wait }) => {
       if (store.get(meAtom) !== me) return;
       if (asking?.promise !== promise) return;
       if (login !== lastLogin() || !viewerSure()) {
@@ -108,6 +108,7 @@ function askNotifications(): Promise<void> {
       store.set(notificationsFailedAtom, false);
       listAgain.stop();
       if (had && list.some((n) => n.kind === 'friend_ask' && !had.some((h) => h.id === n.id))) asksChanged();
+      else if (asks_wait) asksWait();
       readViewed();
       if (asking.again) return askOnceMore();
     })

@@ -37,10 +37,13 @@ let removed = false
 let added = false
 let failing: (() => Response) | null = null
 let asksFailing: (() => Response) | null = null
+let bellFailing: (() => Response) | null = null
 let lost: (() => Response) | null = null
 let reaches = true
 let requests: string[] = []
 let sent: string[] = []
+let rowless: string[] = []
+let oldApi = false
 let known: string | null = null
 let manage: number | undefined
 let waits: number | undefined
@@ -49,8 +52,8 @@ const lists = () => (who === 'ann' || who === 'anna' ? [...(removed ? [] : [row(
 stage.answer = (path) => {
   if (path === '/api/me') return says(200, { name: who, account: true, ...(known && { id: known }) })
   if (path === FOLLOWING) return failing ?? says(200, lists())
-  if (path === '/api/notifications') return says(200, { settings: {}, items: requests.map((id, i) => ({ id: 900 + i, kind: 'friend_ask', name: 'eve', actor: 'id-eve', verified: true, avatar: null, at: START, read: false, text: id, session: null, channel: null })) })
-  if (path === ASKS) return asksFailing ?? says(200, { requests: [...requests, ...sent].map((id) => ({ id, board: 'tech', slug: 'a', postId: 1, status: 'pending', incoming: !sent.includes(id) })) })
+  if (path === '/api/notifications') return bellFailing ?? says(200, { settings: {}, items: requests.map((id, i) => ({ id: 900 + i, kind: 'friend_ask', name: 'eve', actor: 'id-eve', verified: true, avatar: null, at: START, read: false, text: id, session: null, channel: null })), ...(!oldApi && { asks_wait: requests.length + rowless.length > 0 }) })
+  if (path === ASKS) return asksFailing ?? says(200, { requests: [...requests, ...rowless, ...sent].map((id) => ({ id, board: 'tech', slug: 'a', postId: 1, status: 'pending', incoming: !sent.includes(id) })) })
   if (path.endsWith('/unfollow')) {
     if (reaches) removed = true
     return lost ?? new Response(null, { status: 204 })
@@ -119,6 +122,7 @@ link(true)
 
 beforeEach(async () => {
   asksFailing = null
+  bellFailing = null
   accepted = false
   removed = false
   added = false
@@ -127,6 +131,8 @@ beforeEach(async () => {
   reaches = true
   requests = []
   sent = []
+  rowless = []
+  oldApi = false
   known = null
   stage.line = null
   stage.holds = /^\/api\/following$/
@@ -640,6 +646,109 @@ test('a request read cut off with the link is made again', async () => {
   await pass(3_000)
   assert.equal(manage, 0)
 })
+
+const away = async (then: () => void) => {
+  link(false)
+  await pass(1_000)
+  then()
+  link(true)
+}
+
+test('a request with no bell row that came while the link was down shows when it is back', async () => {
+  await receive()
+  await away(() => (rowless = ['q1']))
+  await pass(5_000)
+  assert.equal(manage, 1)
+  assert.equal(count(ASKS), 1)
+  relink()
+  await pass(5_000)
+  rowless = []
+  relink()
+  await pass(5_000)
+  assert.equal(manage, 0)
+  assert.equal(count(ASKS), 3)
+  relink()
+  await pass(5_000)
+  assert.equal(count(ASKS), 3)
+})
+
+test('a request with a bell row of its own that came while the link was down makes one ask', async () => {
+  await receive()
+  await away(() => (requests = ['r1']))
+  await pass(5_000)
+  assert.equal(manage, 1)
+  assert.equal(count(ASKS), 1)
+})
+
+test('a request told as the link comes back makes one ask', async () => {
+  await receive()
+  await away(() => (rowless = ['q1']))
+  asked()
+  await pass(5_000)
+  assert.equal(manage, 1)
+  assert.equal(count(ASKS), 1)
+})
+
+test('an api that says nothing about waiting requests costs no ask', async () => {
+  oldApi = true
+  await receive()
+  await away(() => (rowless = ['q1']))
+  await pass(10_000)
+  assert.equal(manage, 0)
+  assert.equal(count(ASKS), 0)
+  oldApi = false
+  relink()
+  await pass(5_000)
+  assert.equal(manage, 1)
+  assert.equal(count(ASKS), 1)
+})
+
+test('a missed request is shown after its read, or the read of the bell, failed once', async () => {
+  await receive()
+  asksFailing = () => {
+    asksFailing = null
+    return down()
+  }
+  await away(() => (rowless = ['q1']))
+  await pass(10_000)
+  assert.equal(manage, 1)
+  assert.equal(count(ASKS), 2)
+  rowless = []
+  relink()
+  await pass(5_000)
+  assert.equal(manage, 0)
+  bellFailing = () => {
+    bellFailing = null
+    return down()
+  }
+  await away(() => (rowless = ['q2']))
+  await pass(60_000)
+  assert.equal(manage, 1)
+})
+
+for (const to of ['cat', null, 'ann'] as const)
+  for (const [what, path] of [['bell', /^\/api\/notifications$/], ['requests', /^\/api\/anon-requests$/]] as const)
+    for (const late of ['lands', 'fails'] as const)
+      test(`a missed request whose read of the ${what} ${late} after ${to ? `signing in as ${to}` : 'signing out'} shows nothing of ann's`, async () => {
+        await receive()
+        stage.holds = path
+        if (late === 'fails') bellFailing = asksFailing = down
+        if (what === 'requests') bellFailing = null
+        const held = hold()
+        await away(() => (rowless = ['q1', 'q2']))
+        await pass(1_000)
+        assert.equal(count(ASKS), what === 'bell' ? 0 : 1)
+        bellFailing = asksFailing = null
+        rowless = to === 'cat' ? ['c1', 'c2', 'c3'] : to ? ['q1'] : []
+        const mine = rowless.length
+        await become(null)
+        assert.ok(!manage)
+        if (to) await become(to)
+        assert.notEqual(manage, 2)
+        await release(held)
+        await pass(20_000)
+        assert.equal(manage ?? 0, mine)
+      })
 
 test('a request whose bell row was dismissed leaves the number when it ends', async () => {
   await receive('r1')

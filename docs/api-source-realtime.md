@@ -439,7 +439,7 @@ fact the caller publishes then tells the reader's other devices.
 
 `type ItemRow`: id, kind, actor name, actor verified, actor avatar, at (ms), read, text, actor id, channel, sealed
 
-`async fn list`: `GET /api/notifications`: `{ settings, items }`. The login's rows, newest first, the last
+`async fn list`: `GET /api/notifications`: `{ settings, items, asks_wait }`. The login's rows, newest first, the last
 KEEP, each with who did it as they are now (`name`, and `actor`, the id), whether it has
 been read, and a `chat` row's `channel` and its group's `badge` (null once the group is gone); and which kinds are kept. 401 for nobody.
 

@@ -46,6 +46,12 @@ export function receivedAsksChangedSoon() {
   changedSoonIfShown(incomingAsks);
 }
 
+export function asksWait() {
+  const shown = queryClient.getQueryCache().findAll({ queryKey: ASKS_KEY, type: 'active' });
+  const unseen = shown.some(({ state }) => state.fetchStatus === 'idle' && state.data !== undefined && incomingAsks(state.data as GetAsksResponse).length === 0);
+  if (unseen) asksChangedSoon();
+}
+
 export function asksStale() {
   void queryClient.invalidateQueries({ queryKey: ASKS_KEY, refetchType: 'none' });
 }
