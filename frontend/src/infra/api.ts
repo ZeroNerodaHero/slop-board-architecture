@@ -1044,10 +1044,10 @@ export const api = {
         wait
       )
     ),
-  sendSealedDm: (name: string, sealed: DmWire, blobs: string[], key: string, as: string) =>
-    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs, as }, { report: false, ...keyed(key) }),
-  setDmShield: (name: string, on: boolean, sealed: DmWire) =>
-    request<DmShield & { id: number }>('PUT', `/api/dm/${encodeURIComponent(name)}/shield`, { on, sealed }, { report: false }),
+  sendSealedDm: (name: string, sealed: DmWire, blobs: string[], key: string, as: string, viewing: boolean) =>
+    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs, as, viewing }, { report: false, ...keyed(key) }),
+  setDmShield: (name: string, on: boolean, sealed: DmWire, viewing: boolean) =>
+    request<DmShield & { id: number }>('PUT', `/api/dm/${encodeURIComponent(name)}/shield`, { on, sealed, viewing }, { report: false }),
   offDmShield: (name: string, sealed: DmWire) =>
     request<DmShield & { id: number | null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/off`, { sealed }, { report: false }),
   askDmShield: (name: string) =>
@@ -1055,7 +1055,7 @@ export const api = {
   cancelDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/cancel`, undefined, { report: false }),
   declineDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/decline`, undefined, { report: false }),
   nudgeDmShield: (name: string, as: string) => request<(DmLine & { to: string }) | null>('POST', `/api/dm/${encodeURIComponent(name)}/shield/nudge`, { as }, { report: false }),
-  sendDm: (name: string, text: string, images: string[], reply: number | null, video: string | null, audio: string | null, unsealed: boolean, key: string, as: string) =>
+  sendDm: (name: string, text: string, images: string[], reply: number | null, video: string | null, audio: string | null, unsealed: boolean, key: string, as: string, viewing: boolean) =>
     request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, {
       ...(unsealed ? { kind: 'plain' } : {}),
       text,
@@ -1063,9 +1063,10 @@ export const api = {
       ...(reply === null ? {} : { reply }),
       ...(video === null ? {} : { video }),
       ...(audio === null ? {} : { audio }),
-      as
+      as,
+      viewing
     }, keyed(key)),
-  mascotDm: (name: string, mascot: Mascot, key: string, as: string) => request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'mascot', mascot, as }, keyed(key)),
+  mascotDm: (name: string, mascot: Mascot, key: string, as: string, viewing: boolean) => request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'mascot', mascot, as, viewing }, keyed(key)),
   reactDm: (name: string, id: number, emoji: string, on: boolean, as: string) =>
     request<{ id: number; reactions: unknown }>('PUT', `/api/dm/${encodeURIComponent(name)}/react`, { id, emoji, on, as }),
   readDm: (name: string, id: number) => request<null>('PUT', `/api/dm/${encodeURIComponent(name)}/read`, { id }),

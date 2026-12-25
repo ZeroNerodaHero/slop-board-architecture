@@ -1,6 +1,6 @@
 import { api, ApiError, type DmLine, type DmReply, messageOf, type ShieldKey } from '@/infra/api';
 import { loginRefused, meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
-import { append, dmActiveAtom, dmResultsAtom, dmsAtom, dmThreadsAtom, find, lineOf, NOT_LOADED, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice } from '@/infra/atoms/dm-atoms';
+import { append, dmActiveAtom, dmResultsAtom, dmsAtom, dmThreadsAtom, find, lineOf, NOT_LOADED, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice, viewingDm } from '@/infra/atoms/dm-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { loadShield, shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
@@ -180,7 +180,7 @@ export async function sendSealed(name: string, text: string, reply: number | nul
   }
   if (!same()) return NOT_LOADED;
   try {
-    const answer = await api.sendSealedDm(name, sealed, blobsOf(inner), key, as);
+    const answer = await api.sendSealedDm(name, sealed, blobsOf(inner), key, as, viewingDm(name));
     if (!same()) return null;
     await remember(name, answer.id, answer.at, midOf(answer.sealed) ?? sealed.mid, inner);
     if (!same()) return null;
@@ -216,7 +216,7 @@ export async function toggleShield(name: string, on: boolean, press = nextTurn()
     const signer = shieldSigner();
     if (!signer) return locked();
     const { wire } = await sealDm(signer, them, controlInner(on ? 'on' : 'off'));
-    const answer = await api.setDmShield(name, on, wire);
+    const answer = await api.setDmShield(name, on, wire, viewingDm(name));
     if (!same()) return 'failed';
     patchShield(name, { on: answer.on, by: answer.by, at: answer.at });
     await remember(name, answer.id, answer.at ?? Date.now(), wire.mid, null);

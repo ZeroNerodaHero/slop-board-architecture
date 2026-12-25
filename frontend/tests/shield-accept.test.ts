@@ -130,6 +130,7 @@ let hold: ((path: string, method: string) => Promise<unknown> | null) | null = n
 let answers: ((path: string) => Response | null) | null = null
 let calls: string[] = []
 let sentFor: string[] = []
+let onScreen: unknown[] = []
 let lines: Record<string, unknown[]> = {}
 let media = false
 
@@ -155,6 +156,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   if (path === '/api/dms') return Response.json([{ id: BEN.id, name: 'ben', avatar: null, verified: true, bio: '', presence: 'online', unread: 0 }, { id: DAN, name: 'dan', avatar: null, verified: true, bio: '', presence: 'online', unread: 0 }])
   if (path === '/api/dm/dan') return Response.json({ name: 'dan', friends: true, lines: [] })
   if (path === '/api/dm/ben/shield' && method === 'PUT') {
+    onScreen.push((JSON.parse(String(init.body)) as Frame).viewing)
     if (!bensKey || refusesEvery) return Response.json({ error: "they haven't set up private messaging", nudge: true }, { status: 409 })
     if (!asked) return Response.json({ error: 'ask first', code: 'ask_first' }, { status: 409 })
     on = true
@@ -162,7 +164,8 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     return Response.json({ on, by: who.name, at: 2, id: 1 })
   }
   if (path === '/api/dm/ben' && method === 'POST') {
-    const { sealed, text } = JSON.parse(String(init.body)) as { sealed?: { keys: { kid: string }[] }; text?: string }
+    const { sealed, text, viewing } = JSON.parse(String(init.body)) as { sealed?: { keys: { kid: string }[] }; text?: string; viewing?: boolean }
+    onScreen.push(viewing)
     sentFor.push(sealed?.keys.find(({ kid }) => kid !== who.wire.kid)?.kid ?? `plain: ${text}`)
     return Response.json({ id: 50 + sentFor.length, from: who.name, to: 'ben', text: '', at: Date.now(), images: [], reply: null, sealed }, { status: 201 })
   }
@@ -238,6 +241,7 @@ beforeEach(async () => {
   answers = null
   calls = []
   sentFor = []
+  onScreen = []
   lines = {}
   media = false
 })
@@ -1266,3 +1270,51 @@ for (const ask of asks.slice(0, 8))
     assert.equal(tab.thread()?.lines.at(-1)?.from, 'ann')
     if (ask.shield) assert.equal(cached().length, 1)
   })
+
+const PLACES: { where: string; sees: boolean; go: (tab: Opened) => void }[] = [
+  { where: 'its chat open', sees: true, go: () => undefined },
+  { where: 'another chat open', sees: false, go: (tab) => tab.dms.selectDm('dan') },
+  { where: 'the chat closed', sees: false, go: (tab) => tab.dms.hideDms() },
+  { where: 'the tab hidden', sees: false, go: () => void Object.assign(document, { visibilityState: 'hidden' }) }
+]
+for (const { where, sees, go } of PLACES) {
+  const from = async (tab: Opened, press: () => Promise<unknown>, wait?: { over: () => void; begun: () => Promise<void> }) => {
+    try {
+      tab.dms.dmsShown()
+      tab.dms.openDmWith('ben')
+      await settle()
+      if (!wait) go(tab)
+      const done = press()
+      if (wait) {
+        await wait.begun()
+        go(tab)
+        wait.over()
+      }
+      return await done
+    } finally {
+      Object.assign(document, { visibilityState: 'visible' })
+    }
+  }
+
+  test(`a readable message and a mood say whether they are sent with ${where}`, async () => {
+    const tab = await open()
+    assert.equal(await from(tab, () => tab.dms.sendDm('ben', 'hello')), null)
+    assert.equal(await from(tab, () => tab.dms.sendMascot('ben', 'wave')), null)
+    assert.deepEqual(onScreen, [sees, sees])
+  })
+
+  test(`a private message that waits for the key check says whether it goes with ${where}`, async () => {
+    const tab = await shielded()
+    assert.equal(await from(tab, tab.send, { over: slowCheck(), begun: settle }), null)
+    assert.deepEqual([sentFor, onScreen], [[OLD_BEN.wire.kid], [sees]])
+  })
+
+  test(`an accept that waits for their key says whether it goes with ${where}`, async () => {
+    const tab = await askedAfterOpening()
+    const key = gate()
+    let waits = false
+    hold = (path) => (path === '/api/shield/keys/ben' ? ((waits = true), key.wait) : null)
+    const accepted = await from(tab, () => tab.dms.acceptShield('ben'), { over: key.open, begun: () => until(() => waits, 'never asked for their key') })
+    assert.deepEqual([accepted, on, onScreen], [true, true, [sees]])
+  })
+}
