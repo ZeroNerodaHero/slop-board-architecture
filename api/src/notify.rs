@@ -161,7 +161,7 @@ type MadeRow = (i64, String, Uuid, i64);
 
 pub(crate) async fn followed(s: &AppState, followed: Uuid, followed_name: &str, follower: &Account) {
     friend_asks_settled(s, followed, follower.id).await;
-    presence::publish_follows_changed(&mut s.redis.clone(), followed_name).await;
+    presence::publish_follows_changed(&mut s.redis.clone(), followed_name, None).await;
     follow_noticed(s, followed, followed_name, follower).await;
 }
 
@@ -170,7 +170,7 @@ pub(crate) async fn friend_accepted(s: &AppState, me: &Account, from: &Account, 
         friend_asks_settled(s, me.id, from.id).await;
     }
     for name in [&from.name, &me.name] {
-        presence::publish_follows_changed(&mut s.redis.clone(), name).await;
+        presence::publish_follows_changed(&mut s.redis.clone(), name, None).await;
     }
     if followed {
         follow_noticed(s, from.id, &from.name, me).await;

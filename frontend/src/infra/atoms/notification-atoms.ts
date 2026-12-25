@@ -11,6 +11,7 @@ import { roomAtom } from '@/infra/atoms/room-atoms';
 import { linkTookOver, onEvents } from '@/infra/events';
 import type { NotificationKind } from '@/infra/frames';
 import { lastLogin } from '@/infra/login-mark';
+import { PAGE } from '@/infra/page-account';
 import { store } from '@/infra/store';
 
 export const KEEP = 30;
@@ -538,7 +539,7 @@ onEvents((event) => {
   } else if (event.type === 'notify_read') readElsewhere(event);
   else if (event.type === 'notify_removed') removedElsewhere(event);
   else if (event.type === 'follows_changed') {
-    if (forThisLogin(event)) followsChanged();
+    if (event.by !== PAGE && forThisLogin(event)) followsChanged();
   } else if (event.type === 'dm_read') dmReadElsewhere(event);
   else if (event.type === 'chat_read') chatReadElsewhere(event);
   else if (event.type === 'group') {

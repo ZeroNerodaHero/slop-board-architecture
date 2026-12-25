@@ -131,7 +131,7 @@ export type ServerFrame =
     }
   | { type: 'notify_read'; name: string; id: number }
   | { type: 'notify_removed'; name: string; id: number }
-  | { type: 'follows_changed'; to: string; to_id?: string }
+  | { type: 'follows_changed'; to: string; to_id?: string; by?: number }
   | { type: 'chat_read'; name: string; channel: string }
   | ({ type: 'group'; group: string } & GroupChange)
   | ({ type: 'call'; caller: string; callee: string } & CallChange)

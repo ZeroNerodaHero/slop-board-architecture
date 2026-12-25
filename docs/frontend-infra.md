@@ -139,7 +139,7 @@ Who the login follows (docs/follows.md), and the panel in the corner that shows 
 list comes from `GET /api/following` each time the panel opens, so the words beside the names
 (online, offline) are fresh; a follow or an unfollow changes the list at once and
 asks again behind it. A `follow` notification, a `follows_changed` frame (docs/notifications.md: it comes
-with no notification too), and a connection that comes back, reads the list
+with no notification too, and for a follow or an unfollow made on another page or device of this login), and a connection that comes back, reads the list
 too (`catchUpFollowing`), so a friend who accepts is a friend on the open page: a second later,
 since accepting writes the two follows one after the other, once for however many notices came
 in that second, and after any ask already under way. The friend requests are read again with it only

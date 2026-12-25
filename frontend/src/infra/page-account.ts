@@ -2,6 +2,9 @@ type Shown = string | null | undefined;
 
 const HEADER = 'x-page-account';
 
+export const PAGE = 1 + Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
+export const fromPage = { headers: { 'x-page': String(PAGE) } };
+
 let shown: () => Shown = () => undefined;
 
 export function pageShows(who: () => Shown): void {
