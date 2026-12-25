@@ -164,6 +164,49 @@ test('a chat left scrolled up in a busy channel stays bounded', () => {
   assert.equal(store.get(room.linesAtom).length, 500)
 })
 
+const kept = (room: Room, channel: string) => (room as unknown as { tails: Map<string, { id: string }[]> }).tails.get(channel)!.map((one) => at(one.id))
+const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i)
+
+test('a channel read far back keeps only its newest 500 lines once another is shown', async () => {
+  const room = enter(850)
+  room.setFollowing(false)
+  for (let i = 0; i < 17; i++) await room.loadOlder()
+  inOrder(room, 0, 900)
+  room.showChannel('other')
+  assert.deepEqual(kept(room, 'general'), range(400, 900))
+  room.showChannel('general')
+  inOrder(room, 400, 900)
+  assert.equal(room.lineSpot(), null)
+  assert.equal(room.takeScrollPlan(), 'bottom')
+  assert.equal(store.get(room.behindAtom), 0)
+  room.setFollowing(false)
+  await room.loadOlder()
+  assert.deepEqual(kept(room, 'general'), range(400, 900))
+  for (let i = 0; i < 8; i++) await room.loadOlder()
+  inOrder(room, 0, 900)
+})
+
+test('a channel left at an old line it jumped to keeps the newest 500 lines', async () => {
+  const room = enter(850)
+  room.setFollowing(false)
+  for (let i = 0; i < 12; i++) await room.loadOlder()
+  inOrder(room, 250, 900)
+  await room.openLine(all[100]!.id)
+  inOrder(room, 75, 125)
+  room.showChannel('other')
+  assert.deepEqual(kept(room, 'general'), range(400, 900))
+  room.showChannel('general')
+  inOrder(room, 400, 900)
+  assert.equal(store.get(room.pinnedAtom), false)
+})
+
+test('a short channel is kept whole when another is shown', () => {
+  const room = enter(400)
+  room.showChannel('other')
+  room.showChannel('general')
+  inOrder(room, 400, 900)
+})
+
 test('lines wait to be cut while a hand is on the chat, up to a limit', () => {
   const room = enter(850)
   const count = () => store.get(room.linesAtom).length
@@ -250,6 +293,17 @@ for (const [pages, name] of [
     sealedInOrder(room, 401, 901)
     await readUp(room, 11)
     sealedInOrder(room, 0, 901)
+  })
+
+  test(`a shielded channel read back in ${name} and left keeps 500 lines and reads back without a hole`, async () => {
+    const room = enterSealed()
+    await readUp(room, pages)
+    room.showChannel('other')
+    assert.equal(kept(room, 'general').length, 500)
+    room.showChannel('general')
+    sealedInOrder(room, 400, 900)
+    await readUp(room, 11)
+    sealedInOrder(room, 0, 900)
   })
 
   test(`a shielded channel read back in ${name} and cut by a merge reads back without a hole`, async () => {

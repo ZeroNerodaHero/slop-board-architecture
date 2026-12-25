@@ -1751,7 +1751,7 @@ export class ChatRoom {
     this.unbox();
     this.park();
     this.recording = false;
-    if (this.channel) this.tails.set(this.channel, this.liveTail());
+    if (this.channel) this.tails.set(this.channel, this.trim(this.channel, this.liveTail(), KEEP_LINES));
     this.channel = next;
     store.set(this.channelAtom, next);
     store.set(this.replyAtom, null);
