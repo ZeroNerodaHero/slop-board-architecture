@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
 import { joinedLine, pickedLine } from '@/infra/about-lines';
+import { mendMarks } from '@/infra/about-mend';
 import { fitInsert } from '@/infra/composer-text';
 import { cn } from '@/utils/cn';
 
@@ -356,9 +357,10 @@ export function RichText({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || (editable && last.current === md && drawn.current === '')) return;
-    const html = kit === 'marks' ? boldHeadsHtml(md) : markdownToHtml(md);
+    const mended = kit === 'marks' ? mendMarks(md) : md;
+    const html = kit === 'marks' ? boldHeadsHtml(editable ? mended : md) : markdownToHtml(md);
     const cheap = !editable && tooDear(weightOf(html), room);
-    const how = cheap ? `${room.wide} ${room.share} ${room.parts} ${room.rare}` : '';
+    const how = cheap ? `${room.wide} ${room.share} ${room.parts} ${room.rare}` : editable || mended === md ? '' : 'raw';
     if (last.current === md && drawn.current === how) return;
     last.current = md;
     drawn.current = how;

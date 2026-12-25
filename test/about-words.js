@@ -238,6 +238,45 @@ for (const [what, md, act] of [
 ])
   CASES.push([what, async (browser, user) => void (await edit(browser, user, false, md, act))]);
 
+for (const phone of [false, true])
+  for (const [mark, before = '', level = ''] of [
+    [(w) => `{lg|${w}}`], [(w) => `**${w}**`], [(w) => `*${w}*`], [(w) => `~~${w}~~`], [(w) => `[${w}]${LINK}`], [(w) => `{lg|**${w}**}`], [(w) => `**{xl|*${w}*}**`],
+    [(w) => `**${w}**`, 'My '], [(w) => `**${w}**`, 'My ', '# '], [(w) => `{lg|${w}}`, 'My ', '## ']
+  ].slice(0, phone ? 3 : undefined)) {
+    const md = `${level}${before}${mark('summer holidays')}`;
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: shift and enter in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        const html = await edit(browser, user, phone, md, async ({ page, caret }) => {
+          await caret('summer');
+          await page.keyboard.press('Shift+Enter');
+          const end = (await page.locator(`${INK} br`).count()) ? '\n' : '\n\n';
+          return `${level}${before}${mark('summer')}${end}${level}${mark('holidays')}`;
+        });
+        expect(!/[*{}~[\]]/.test(html), `the page has ${html}`);
+      }
+    ]);
+  }
+for (const [md, last, whole] of [
+  ['{lg|summer\nholidays}', 'holidays', '{lg|summer}\n{lg|holidaysQ}'],
+  ['\\{lg|summer\nholidays}', 'holidays', '{lg|summer}\n{lg|holidaysQ}'],
+  ['we had **summer\nholidays** there', ' there', 'we had **summer**\n**holidays** thereQ'],
+  ['# My **summer\n# holidays**', 'holidays', '# My **summer**\n\n# **holidaysQ**'],
+  [`[summer\nholidays]${LINK} now`, ' now', `[summer]${LINK}\n[holidays]${LINK} nowQ`]
+])
+  for (const typed of [true, false])
+    CASES.push([
+      `${JSON.stringify(md)} ${typed ? 'is whole after a letter' : 'opened and closed is not saved'}`,
+      async (browser, user) => {
+        await edit(browser, user, false, md, async ({ page, caret, seen }) => {
+          expect(!/[*{}~[\]]/.test(seen), `the editor shows ${JSON.stringify(seen)}`);
+          await caret(last);
+          if (typed) await page.keyboard.type('Q');
+          return typed ? whole : md;
+        });
+      }
+    ]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
   const todo = CASES.filter(([name]) => ONLY.test(name));
