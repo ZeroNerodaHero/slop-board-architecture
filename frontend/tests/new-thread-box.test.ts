@@ -149,7 +149,8 @@ test('a video alone starts a thread and leads the preview', () => {
   assert.equal(leadsThread([pdf]), false)
   assert.equal(leadsThread([{ kind: 'text' }]), false)
   assert.equal(leadsThread([]), false)
-  assert.deepEqual(previewRow([{ ...mp4, key: 'mp4' }], null), [{ key: 'mp4', kind: 'video', url: 'blob:mp4' }])
+  const picked = new File(['x'], 'clip.mp4')
+  assert.deepEqual(previewRow([{ ...mp4, file: picked, key: 'mp4' }], null), [{ key: 'mp4', kind: 'video', shot: { frame: null, play: { id: 'blob:mp4', poster: '' }, word: null } }])
   assert.deepEqual(
     previewRow([{ ...mp4, key: 'mp4' }, { ...png, key: 'png' }], null).map((tile) => tile.kind),
     ['image', 'video']

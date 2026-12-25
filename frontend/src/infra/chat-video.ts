@@ -18,7 +18,10 @@ export const MAX_VIDEO_SECONDS = 30;
 const SLACK_SECONDS = 0.5;
 const READ_MS = 15_000;
 
+const isPicked = (id: string) => isBlobUrl(id) || id.startsWith('data:image/') || id.startsWith('/api/board-files/');
+
 export function videoSrc(id: string): string {
+  if (isPicked(id)) return id;
   return sealedUrl(id) ?? `/api/chat-videos/${encodeURIComponent(id)}`;
 }
 
@@ -30,6 +33,7 @@ export function pictureSrc(id: string): string {
 }
 
 export function posterSrc(id: string): string {
+  if (isPicked(id)) return id;
   return sealedUrl(id) ?? `/api/chat-images/${encodeURIComponent(id)}`;
 }
 

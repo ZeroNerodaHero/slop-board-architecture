@@ -256,23 +256,27 @@ export function resumeShown(board: string) {
 
 const THUMB_PX = 480
 
+export function jpegOf(source: CanvasImageSource, width: number, height: number): string {
+  const scale = Math.min(1, THUMB_PX / Math.max(width, height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(width * scale))
+  canvas.height = Math.max(1, Math.round(height * scale))
+  canvas.getContext('2d')?.drawImage(source, 0, 0, canvas.width, canvas.height)
+  return canvas.toDataURL('image/jpeg', 0.72)
+}
+
 export function thumbOf(file: File, kind: BoardKind): Promise<string | null> {
   if (kind !== 'image') return Promise.resolve(null)
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file)
     const img = new Image()
     img.onload = () => {
-      const scale = Math.min(1, THUMB_PX / Math.max(img.naturalWidth, img.naturalHeight))
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
-      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
-      canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height)
-      URL.revokeObjectURL(url)
       try {
-        resolve(canvas.toDataURL('image/jpeg', 0.72))
+        resolve(jpegOf(img, img.naturalWidth, img.naturalHeight))
       } catch {
         resolve(null)
       }
+      URL.revokeObjectURL(url)
     }
     img.onerror = () => {
       URL.revokeObjectURL(url)
