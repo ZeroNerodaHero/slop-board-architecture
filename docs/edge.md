@@ -261,6 +261,10 @@ change to it recreates the container. A promote does not do that by itself; `dep
 changed `Caddyfile.edge` do, and the site is away for half a second, or up to 11 when a visitor's request is still
 running. `test/edge/handshake-test.sh` counts the lost connections with and without it.
 
+The setting does nothing for connections that are already open. At every change caddy closes the ones that are idle at
+that moment, and a request already on its way gets no answer. With HTTP/2 caddy says which requests it did not take, so
+the other side can safely send them again; with HTTP/1.1 the connection just closes. The same test prints both counts.
+
 When fleet starts without its state (`fleet.json` is missing, unreadable or doesn't parse), the hub dials would be the
 only routes it knows, and nothing listens there. So with `FLEET_HUB_HAS_SERVICES=0` it first reads caddy's routes: every
 dial on a trusted paired node's address and service port counts as registered and healthy, as it would from a good file.
