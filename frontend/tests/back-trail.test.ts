@@ -37,6 +37,6 @@ test('a profile goes back to the page it was opened from, a thread included', ()
 });
 
 test('the phone back control names the page it goes to', () => {
-  const words = { '/': 'bulletin', '/?view=boards': 'boards', '/?view=groups': 'groups', '/board/tech': '/tech/', '/board/tech/archive': 'archive', '/board/tech/hello': 'thread', '/groups/slop': 'group', '/profile/ann': 'ann' };
+  const words = { '/': 'bulletin', '/?view=boards': 'boards', '/?view=groups': 'groups', '/?view=profile': 'profile', '/board/tech': '/tech/', '/board/tech/archive': 'archive', '/board/tech/hello': 'thread', '/groups/slop': 'group', '/profile/ann': 'ann' };
   for (const [path, word] of Object.entries(words)) assert.equal(phoneBackLabel(path), word, path);
 });

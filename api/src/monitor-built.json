@@ -3948,12 +3948,13 @@
       "id": "phone-home-header",
       "group": "phone",
       "name": "phone home header",
-      "what": "Switches between bulletin, boards and groups at the top of the home page.",
+      "what": "Switches between bulletin, boards, groups and your profile at the top of the home page.",
       "where": "home page on a phone",
       "date": "2026-12-23",
       "pr": 1432,
       "how": [
         "Press a word or swipe sideways to change page, and a bar moves under the word you are on.",
+        "The profile page is your own profile, or \"sign up\" and \"log in\" when you are logged out.",
         "Your pfp is on the right, or \"log in\" when you are logged out."
       ],
       "also": [
