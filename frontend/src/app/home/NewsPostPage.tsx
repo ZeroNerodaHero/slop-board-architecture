@@ -1,9 +1,9 @@
-import { RiExternalLinkLine, RiNewspaperLine } from '@remixicon/react'
+import { RiNewspaperLine } from '@remixicon/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 
 import { Ago } from '@/app/board/clock'
-import { findNews, newsLinkShown } from '@/app/home/news-slug'
+import { findNews } from '@/app/home/news-slug'
 import { NewsBody } from '@/app/home/news-text'
 import { getNewsPost, type GetSiteNewsResponse } from '@/contracts/get-site-news'
 import { ApiError } from '@/infra/api'
@@ -11,33 +11,10 @@ import { NoAnswer } from '@/infra/ask-beside'
 import { loadOptions, comesBack, useFirstLoad } from '@/infra/first-load'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { Button, buttonClassName } from '@/shared-components/Button'
-import { ExternalLink } from '@/shared-components/ExternalLink'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 
 const SLOT = 'flex flex-col items-center justify-center gap-3 py-16 text-center'
-const LINK_BUTTON = buttonClassName('outline', 'max-w-full gap-1.5 self-start', 'sm')
-
-function NewsLinkButton({ href }: { href: string }) {
-  const inner = (
-    <>
-      <RiExternalLinkLine aria-hidden size={14} className="shrink-0" />
-      <span className="truncate">{newsLinkShown(href)}</span>
-    </>
-  )
-  if (href.startsWith('/')) {
-    return (
-      <Link id="news-post-link" to={href} className={LINK_BUTTON}>
-        {inner}
-      </Link>
-    )
-  }
-  return (
-    <ExternalLink id="news-post-link" href={href} className={LINK_BUTTON}>
-      {inner}
-    </ExternalLink>
-  )
-}
 
 export function NewsPostPage() {
   const { slug = '' } = useParams()
@@ -71,8 +48,9 @@ export function NewsPostPage() {
               <Ago at={post.publishedAt} />
             </p>
           </header>
-          {post.body.trim() && <NewsBody body={post.body} />}
-          {post.href && <NewsLinkButton href={post.href} />}
+          <div id="news-post-body">
+            <NewsBody body={post.body} className="gap-3 text-[15px] text-textPrimary [&_h2]:text-xl [&_h3]:text-base" />
+          </div>
           <Link id="news-post-all" to="/news" className={buttonClassName('secondary', 'self-start', 'sm')}>
             all news
           </Link>

@@ -7,7 +7,8 @@ await setStage(
   [
     [/\/Button\.tsx$/, `export const buttonClassName = () => ''; export const Button = ({ children, onClick, disabled }) => { if (children === 'try again') globalThis.stage.press = () => disabled || onClick(); return shows(children + (disabled ? ' (off)' : '')) }`],
     [/\/Skeleton\.tsx$/, `export const Bone = () => null; export const Skeleton = () => shows('loading')`],
-    [/\/news-text\.tsx$/, `export const NewsBody = ({ body }) => shows('post ' + body); export const NewsPreview = ({ body }) => shows('row ' + body); export const NewsLinkMark = () => null`],
+    [/\/news-text\.tsx$/, `export const NewsBody = ({ body }) => shows('post ' + body); export const NewsCard = ({ body }) => shows('row ' + body)`],
+    [/\/news-words\.tsx$/, `export const NewsWords = ({ body }) => shows('row ' + body)`],
     [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ children }) => children'],
     [/\/(Tooltip|ExternalLink|clock|lead-thumb)\.tsx$/, 'const none = () => null; export { none as ExternalLink, none as Ago, none as LastPost, none as LeadThumb }; export const Tooltip = ({ children }) => children ?? null']
   ],

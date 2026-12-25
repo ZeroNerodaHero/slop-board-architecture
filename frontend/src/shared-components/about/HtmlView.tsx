@@ -1,7 +1,8 @@
 import { type ReactNode, useMemo } from 'react';
 
-import { httpUrl, textSize } from '@/infra/about-blocks';
+import { httpUrl, sitePath, textSize } from '@/infra/markdown';
 import { ExternalLink } from '@/shared-components/ExternalLink';
+import { SiteLink } from '@/shared-components/SiteLink';
 import { cn } from '@/utils/cn';
 
 import { untangle } from './directions';
@@ -27,10 +28,19 @@ const TAGS: Record<string, string> = {
   em: 'italic',
   i: 'italic',
   u: 'underline underline-offset-2',
-  s: 'line-through'
+  s: 'line-through',
+  code: 'rounded-control bg-backgroundTertiary px-1 py-0.5 font-code text-[0.875em] text-textPrimary'
 };
 
-function render(node: Node, key: string, plain: boolean): ReactNode {
+const LINK = 'text-primaryBlue underline-offset-2 hover:underline';
+
+interface Look {
+  plain: boolean;
+  site: boolean;
+  from: string;
+}
+
+function render(node: Node, key: string, look: Look): ReactNode {
   if (node.nodeType === Node.TEXT_NODE) {
     return textRuns(node.textContent ?? '').map((run, i) =>
       typeof run === 'string' ? (
@@ -44,19 +54,27 @@ function render(node: Node, key: string, plain: boolean): ReactNode {
   }
   if (!(node instanceof Element)) return null;
   const tag = node.tagName.toLowerCase();
-  const kids = Array.from(node.childNodes, (child, i) => render(child, `${key}.${i}`, plain));
+  const kids = Array.from(node.childNodes, (child, i) => render(child, `${key}.${i}`, look));
   if (tag === 'br') return <br key={key} />;
   if (tag === 'a') {
-    const href = httpUrl(node.getAttribute('href') ?? '');
+    const raw = node.getAttribute('href') ?? '';
+    const path = look.site ? sitePath(raw) : null;
+    const href = path ?? httpUrl(raw);
     if (!href) return <span key={key}>{kids}</span>;
-    if (plain)
+    if (look.plain)
       return (
         <span data-link key={key} className="text-primaryBlue">
           {kids}
         </span>
       );
+    if (path)
+      return (
+        <SiteLink data-link key={key} href={path} className={LINK}>
+          {kids}
+        </SiteLink>
+      );
     return (
-      <ExternalLink data-link key={key} href={href} from={FROM} className="text-primaryBlue underline-offset-2 hover:underline">
+      <ExternalLink data-link key={key} href={href} from={look.from} className={LINK}>
         {kids}
       </ExternalLink>
     );
@@ -78,13 +96,13 @@ function render(node: Node, key: string, plain: boolean): ReactNode {
   );
 }
 
-export function HtmlView({ html, className, plain = false }: { html: string; className?: string; plain?: boolean }) {
+export function HtmlView({ html, className, plain = false, site = false, from = FROM }: { html: string; className?: string } & Partial<Look>) {
   const nodes = useMemo(() => {
     if (!html) return [];
     const doc = new DOMParser().parseFromString(html, 'text/html');
     untangle(doc.body);
-    return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), plain));
-  }, [html, plain]);
+    return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), { plain, site, from }));
+  }, [html, plain, site, from]);
   return (
     <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, TYPED, CUT, className)}>{nodes}</div>
   );

@@ -691,7 +691,7 @@ test('a text block with a link is one anchor through the leave check and never s
   assert.doesNotMatch(text, /MoreLink|shortLink/);
   assert.doesNotMatch(text, /title=|shadow|ring-/);
   const html = fs.readFileSync(path.join(import.meta.dirname, '../src/shared-components/about/HtmlView.tsx'), 'utf8');
-  assert.match(html, /if \(plain\)\s*return \(\s*<span data-link/);
+  assert.match(html, /if \(look\.plain\)\s*return \(\s*<span data-link/);
   const ext = fs.readFileSync(path.join(import.meta.dirname, '../src/shared-components/ExternalLink.tsx'), 'utf8');
   assert.match(ext, /store\.get\(linkWarningAtom\)/);
 });

@@ -389,7 +389,7 @@ Index `(chat_id, id)`.
 | slug | text unique not null | |
 | title | text not null | |
 | body | text not null default `''` | |
-| href | text null | optional link. empty means no link |
+| href | text null | no longer shown or written by the site or admin. links go in `body` |
 | published_at | timestamptz null | null is a draft |
 | created_by | uuid null | |
 | created_at | timestamptz not null | |
@@ -687,7 +687,7 @@ Auth none. Published site news, newest first, 200 max. Cache 60 seconds.
 
 Auth none. One published post, as `{ "post": { … } }` with the fields above. `:slug` matches the id, the stored slug, or the cleaned slug of a stored one, newest first. 404 `no such news` for a draft or no match. Cache 60 seconds.
 
-The site shows a post's body with the boards' small markdown (`post-format.ts`), never as html: on home, three cards with the title, time, link host and two lines; at `/news`, every post with three lines; at `/news/:slug`, the whole body, the date and the link.
+The site draws a post's body as markdown with the about page's parser and its limits (`siteMarkdownToHtml` in `frontend/src/infra/markdown.ts`, drawn by `HtmlView.tsx`), never as html: headings, bold, italic, lists, quotes, links and line breaks as in `about.md`, and on news also `` `code` `` and links to a path on this site (`[boards](/board/tech)`). Any other address (`javascript:`, `//host`) leaves the words without a link. `/news` shows every post whole, `/news/:slug` one post with its date, and home one row a post with the words and no marks (`newsLine`). `href` is still stored and sent, but nothing shows or writes it any more: links go in the text.
 
 ### GET /api/blog
 
