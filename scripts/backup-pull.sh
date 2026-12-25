@@ -89,15 +89,44 @@ use strict;
 use warnings;
 no warnings 'portable';
 $SIG{PIPE} = 'IGNORE';
-my ($to, $before, $share) = @ARGV;
+my ($to, $before, $share, $need) = @ARGV;
 my $size = 1 << 20;
 my $zeros = "\0" x 1024;
 my ($n, $linked, $end, $held) = (0, 0, '', '');
 my %old;
-if (opendir my $d, $before) {
-  for (readdir $d) { $old{$1} = "$before/$_" if /^[0-9]+-([0-9a-f]{16}-[0-9]+)\.gz$/ && !-l "$before/$_" }
-}
 sub stop { print STDERR "backup-pull: $_[0]\n"; exit 1 }
+sub note {
+  my ($word, $text) = @_;
+  print STDERR "backup-pull: $text\n";
+  open my $f, '>', "$to/$word" or stop("noting $word failed: $!");
+}
+sub tight {
+  my $extra = shift;
+  my $last = '';
+  if (open my $df, '-|', 'df', '-Pk', $to) {
+    $last = $_ while readline $df;
+    close $df;
+  }
+  my (undef, $all, undef, $free) = split ' ', $last;
+  for ($extra, $all, $free) { return 1 unless defined $_ && /^[0-9]+$/ }
+  return $free - $extra < $all / 10;
+}
+sub share_if_tight {
+  return unless %old && $share eq 'no' && tight($_[0]);
+  $share = 'yes';
+  note('no-room', 'no room for the weekly fresh copy, so this backup shares pieces with older ones');
+}
+if (opendir my $d, $before) {
+  my ($count, $highest) = (0, 0);
+  for (readdir $d) {
+    next unless /^([0-9]+)-([0-9a-f]{16}-[0-9]+)\.gz$/;
+    $count++;
+    $highest = $1 if $1 > $highest;
+    $old{$2} = "$before/$_" unless -l "$before/$_";
+  }
+  note('damaged', "$before is damaged, pieces are gone") if $count != $highest && -d $before;
+}
+share_if_tight($need);
 sub slurp {
   open my $f, '<:raw', $_[0] or return '';
   local $/;
@@ -117,6 +146,7 @@ sub take {
   return $got;
 }
 sub keep {
+  share_if_tight(0);
   my $new = "$to/new";
   open my $gz, '|-', 'sh', '-c', 'exec gzip -n -1 > "$1"', 'sh', $new or stop("gzip did not start: $!");
   binmode $gz;
@@ -135,10 +165,7 @@ sub keep {
       unlink $new or stop("removing a spare piece failed: $!");
       return;
     }
-    if (!$same && -e $was) {
-      print STDERR "backup-pull: $was is damaged, this backup has its own copy\n";
-      open my $f, '>', "$to/damaged" or stop("noting a damaged piece failed: $!");
-    }
+    note('damaged', "$was is damaged, this backup has its own copy") if !$same && -e $was && system('gzip', '-tq', $was);
   }
   rename $new, $name or stop("naming a piece of the files failed: $!");
 }
@@ -174,36 +201,23 @@ print STDERR "backup-pull: the files are $n pieces, $linked of them shared with 
 PERL
 )"
 
-room_for_fresh() {
-  local size all free
-  [ -d "$1" ] || return 0
-  size="$(du -sk "$1" | cut -f1)"
-  read -r all free < <(df -Pk "$DIR" | awk 'END { print $2, $4 }')
-  [ $((free - size)) -ge $((all / 10)) ]
-}
-
 pull_files() {
-  local to="$part/unfinished-s3" before now since share=yes
+  local to="$part/unfinished-s3" before now since need=0 share=yes
   before="$(cd -P "$DIR/latest/s3" 2>/dev/null && pwd || true)"
   now="$(date +%s)"
   since="$([ -z "$before" ] || cat "$before/fresh" 2>/dev/null || true)"
   [[ "$since" =~ ^[1-9][0-9]{9}$ ]] || since=0
   if [ "$since" -gt "$now" ] || [ $((now - since)) -ge "$FRESH_AFTER" ]; then
-    if room_for_fresh "$before"; then
-      share=no
-      since="$now"
-    else
-      trouble=no-room
-      printf 'backup-pull: no room for the weekly fresh copy, so this backup still shares pieces with older ones\n' >&2
-    fi
+    share=no
+    [ -z "$before" ] || need="$(du -sk "$before" | cut -f1)"
   fi
   mkdir "$to"
-  "${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | perl -e "$CUT" "$to" "$before" "$share" | cksum > "$to/cksum" || die "copying the s3 data failed"
+  "${SSH[@]}" 'sudo docker exec s3 tar -C /data -cf - .' | perl -e "$CUT" "$to" "$before" "$share" "$need" | cksum > "$to/cksum" || die "copying the s3 data failed"
   (cd "$to" && find . -name '*.gz' | sort | xargs cat) | gzip -dc | cksum | cmp -s - "$to/cksum" || die "the s3 data is broken"
-  if [ -e "$to/damaged" ]; then
-    trouble=damaged
-    rm "$to/damaged"
-  fi
+  [ "$share" = yes ] || [ -e "$to/no-room" ] || since="$now"
+  [ ! -e "$to/no-room" ] || trouble=no-room
+  [ ! -e "$to/damaged" ] || trouble=damaged
+  rm -f "$to/no-room" "$to/damaged"
   printf '%s\n' "$since" > "$to/fresh"
   mv "$to" "$part/s3"
 }
@@ -270,12 +284,13 @@ if has_db debug; then pull_dump debug; fi
 if has_db blog; then pull_dump blog; fi
 drop_older_partials
 if command -v perl >/dev/null 2>&1; then pull_files; else pull_files_in_one; fi
+[ -d "$part/s3" ] || [ -f "$part/s3.tar.gz" ] || die "there are no files in this backup"
 
 trap '' TERM INT HUP
 trap - EXIT
 mv "$part" "$DIR/$stamp"
-ln -sfn "$DIR/$stamp" "$DIR/latest"
 mark_trouble || true
+ln -sfn "$DIR/$stamp" "$DIR/latest"
 pruned=yes
 find "$DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' -mtime +"$KEEP_DAYS" -exec rm -rf {} + || pruned=no
 trap : TERM INT HUP

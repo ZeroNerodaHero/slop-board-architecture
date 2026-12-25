@@ -35,8 +35,8 @@ async fn trouble(dir: &Path, now: DateTime<Utc>) -> Option<(DateTime<Utc>, &'sta
     let (at, word) = raw.trim().split_once(' ')?;
     let at = past(at, now).filter(|at| !is_old(*at, now))?;
     match word {
-        "damaged" => Some((at, "damaged", "DAMAGED: the backup before this one has a broken piece, this one has its own whole copy")),
-        "no-room" => Some((at, "no-room", "NO ROOM for the weekly fresh copy: this one is whole but shares pieces with older ones")),
+        "damaged" => Some((at, "damaged", "DAMAGED: a piece is broken or gone in the backup before it, and in the older ones that share it. This one is whole")),
+        "no-room" => Some((at, "no-room", "NO ROOM for the weekly fresh copy. This one is whole, but shares pieces with older ones")),
         _ => None,
     }
 }

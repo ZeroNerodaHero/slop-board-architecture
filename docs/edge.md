@@ -325,19 +325,21 @@ Once a week a night is written fresh and links nothing, so one bad piece can nev
 (in seconds since 1970) of the last fresh night, and every night that shares takes it over from `latest`. When it is six and a
 half days old or more, missing, not a time or in the future, the night is fresh. So a missed night only moves it to the next
 one that runs, and more runs on one day do not bring it forward. With 14 days kept and a run every night, the nights on the
-disk always come from three fresh ones: what is older than the newest fresh night is there at least twice, independently. What
-was added since then is there once, until the next fresh night. All nights together take about three full copies of the
-uploaded files, plus what changed.
+disk always come from three fresh ones: what the site still had on the newest fresh night and already had on the one before is
+there at least twice, independently. What was added since then is there once, until the next fresh night, and so is a file that
+was there for less than a week. All nights together take about three full copies of the uploaded files, plus what changed,
+and four while a fresh night is being made, before the oldest nights go. Eight or more nights missed in a row can leave one.
 
-A fresh night may not leave less than a tenth of the disk free, because the edge serves the site too. If it would, the night
-shares as before and is whole, the log says `no room for the weekly fresh copy`, stats is told (below), and the next night tries
+A fresh night may not leave less than a tenth of the disk free, because the edge serves the site too. The script looks before
+it starts, with the size of the night before, and again before every piece. When it gets tight, the rest of the night shares as
+before. It is whole, the log says `no room for the weekly fresh copy`, stats is told (below), and the next night tries
 again.
 
 How safe it is:
 
 - Every piece is made anew from what the node sent. Only when the old piece holds exactly the same bytes is it linked. A
   piece that is damaged, cut off or gone in the backup before is written again, the log says `is damaged` and stats is told
-  (below). A fresh night checks the night before too. The nights
+  (below). A fresh night checks the night before too. Only the night before is checked, not the ones further back. The nights
   that share the damaged piece stay damaged: the script never writes into an older backup.
 - `s3/cksum` is the checksum of the tar as it came in. The pieces are read back and must give the same one, and the tar must
   have its end. Otherwise the run fails.
@@ -356,7 +358,7 @@ or the service is stopped) still exits non-zero, and leaves the dumps it finishe
 `latest` never points there, and a partial run never prunes a complete backup. Only the newest partial folder is kept,
 so failing every night cannot fill the disk: a run removes the older one as soon as its own dumps are verified, before it
 copies the s3 data. When the main dump itself fails, the older partial folder stays. A run killed outright (`kill -9`,
-power loss) leaves a hidden `.<date>.part` instead, which nothing removes.
+power loss) leaves a hidden `.<date>.part` instead, which nothing removes. From a fresh night that can be a full copy.
 `test/edge/backup-partial-test.sh` checks this.
 
 `admin-audit.tar.gz` is the admin log, the `admin_admin-audit` volume (`docs/admin.md`), read with `tar` inside the running
