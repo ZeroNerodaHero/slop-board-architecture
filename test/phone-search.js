@@ -145,9 +145,9 @@ const TESTS = {
             const before = await seen(page);
             const line = [before.search, before.plus, before.name].map((box) => box.middle);
             expect(line.every((at) => Math.abs(at - before.face.middle) < 0.3), `not on one line: ${line}, picture ${before.face.middle}`);
-            expect(before.search.right - before.search.left === 36 && before.plus.left - before.search.right === 8, `the button is at ${JSON.stringify(before.search)}`);
+            expect(before.search.right - before.search.left === 36 && before.search.left - before.plus.right === 8 && before.you.left - before.search.right === 4, `the button is at ${JSON.stringify(before.search)}`);
             expect(before.reach === '#board-search-open #board-new-thread', `44px to press: ${before.reach}`);
-            expect(before.name.right <= before.search.left && before.wide <= 0, 'the name runs into the button');
+            expect(before.name.right <= before.plus.left && before.wide <= 0, 'the name runs into the button');
             await start(page);
             const now = await seen(page);
             expect(JSON.stringify([now.you, now.face, now.header, now.list]) === JSON.stringify([before.you, before.face, before.header, before.list]), `the page moved: ${JSON.stringify([now.header, now.list])}`);

@@ -509,7 +509,7 @@ post page the rail, `newer` and `older` come from the same list, asked for once 
 
 ## `frontend/src/app/board/thread-gallery.tsx`
 
-The pictures button (`#thread-pictures`) is left of the bell on a desktop and left of the picture on a phone. It is there
+The pictures button (`#thread-pictures`) is left of the bell on a desktop and left of the search button on a phone. It is there
 once a loaded post of the thread has a picture or a video, and takes no space before that. It opens `MediaView` with
 every picture and video of the thread in order (`threadMedia` in `post-media.ts`), from the first one that is on screen
 or below it (`firstInView`), else the first of the thread. A press on a picture inside a post still opens only that post's.
@@ -550,14 +550,21 @@ board's name are one link, with a rule in the board's colour under the row.
   at the top. It always sorts by bump and ignores the desktop search and sort; hidden words still apply.
 - `PhoneBar` ends with `PhoneYou`, the picture of the home header. A long board name is cut before it reaches the buttons.
   The arrow, the name and the + sit on the picture's centre line, 25.5px from the top of the row.
-- `PhoneBoardBar` adds the only new-thread button on a phone, a + left of the picture. The archive has none, and has the small word `archive` behind the name.
-- Left of the + is the search button, on the archive too. It turns the row into `BoardSearchBox`, the desktop's field with its kept words
+- `PhoneBoardBar` adds the only new-thread button on a phone, a + left of the search button. The archive has none, and has the small word `archive` behind the name.
+- Between the + and the picture is the search button, on the archive too. It turns the row into `BoardSearchBox`, the desktop's field with its kept words
   (`useBoardQuery`) and rules (`threadMatches`), with an arrow that closes it; the picture stays. The field holds a step in the
   history like a sheet (`useSheetBack`), so phone back closes it first. Closing takes the words out. The list keeps its scroll by
   history entry and words, so the whole list and the results each have their own place, and back from a thread opens the results
   again. As on the desktop only loaded threads are searched: a board has all of its threads, the archive loads on while the results do
   not fill the screen.
-- `PhoneThreadBar` has the name, the pictures button and the picture. A thread's counts are on its row in the board list.
+- `PhoneThreadBar` has the name, the pictures button, the search button and the picture. A thread's counts are on its row in the board list.
+- The search of a thread is `thread-search.tsx`. Its place and words are one atom, so a letter draws the field and the results
+  again and not the thread. From one word of two letters on, `ThreadFound` lies over the thread, which stays as it is under it
+  (`inert`, with its scroll, reply and files). A post counts when it has every word (`holdsWords`, the rule of the site search,
+  on the text as it is shown); the first post also counts by the subject. Posts with a hidden word are left out. A press on a found
+  post closes the search and calls `jump`. The search is on the page: no request, except that a thread with more than 200 posts
+  loads its other pages one after the other once there are words, and those posts stay in the thread. New ones join at the
+  end of the results, so nothing moves. The arrow, escape and phone back close it, and leaving the thread or the account empties it.
 - `PhonePost` floats a lone picture or clip beside the text; several files keep the attachment row. Anonymous
   posts draw no face, since a bury would name the account.
 - `ThreadPage` takes `phone`: the reply dock is always at the foot, everything else is shared with desktop.

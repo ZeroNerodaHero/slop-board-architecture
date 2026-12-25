@@ -3918,6 +3918,28 @@
       ]
     },
     {
+      "id": "thread-search",
+      "group": "search",
+      "name": "search inside a thread on a phone",
+      "what": "Finds the posts of the thread you are reading.",
+      "where": "any thread on a phone, the round search button next to your picture",
+      "date": "2026-12-25",
+      "pr": 0,
+      "how": [
+        "Results come while you type, in the order of the thread, with the found words marked.",
+        "Press one to go to that post in the thread.",
+        "It looks through every post, also in a long thread that is not loaded to the end yet.",
+        "Your hidden words stay hidden, and a reply you were writing stays."
+      ],
+      "also": [
+        "find in thread",
+        "search replies",
+        "search comments",
+        "find a post",
+        "magnifier"
+      ]
+    },
+    {
       "id": "phone-home-search",
       "group": "search",
       "name": "search the whole site on a phone",

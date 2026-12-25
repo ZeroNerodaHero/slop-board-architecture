@@ -217,6 +217,6 @@ test('in safari letters that join stay joined where a long text is drawn in piec
 })
 
 test('every place that shows what people write draws it in those pieces', () => {
-  for (const file of ['app/board/post-format.ts', 'app/board/quotes.tsx', 'app/board/thread-row.tsx', 'app/board/catalog.tsx', 'app/home/news-words.tsx', 'app/search/SearchResults.tsx', 'shared-components/RowText.tsx', 'shared-components/BoundText.tsx', 'shared-components/LinkedText.tsx', 'shared-components/ChatCode.tsx'])
+  for (const file of ['app/board/post-format.ts', 'app/board/quotes.tsx', 'app/board/thread-row.tsx', 'app/board/catalog.tsx', 'app/home/news-words.tsx', 'app/search/Marked.tsx', 'shared-components/RowText.tsx', 'shared-components/BoundText.tsx', 'shared-components/LinkedText.tsx', 'shared-components/ChatCode.tsx'])
     assert.match(src(file), /markedPieces\(/, file)
 })

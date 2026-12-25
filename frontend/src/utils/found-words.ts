@@ -6,6 +6,8 @@ export interface Piece {
 const ANYWHERE_FROM = 3
 const WORD_CHAR = /[\p{L}\p{N}]$/u
 const PLAIN = /^[a-z0-9]+$/i
+const LINE_LEAD = 24
+const LINE_MOST = 200
 
 export function wordsOf(query: string): string[] {
   return [...new Set(query.trim().split(/\s+/).filter(Boolean))]
@@ -17,21 +19,39 @@ export function enoughToSearch(query: string): boolean {
 
 const startsOnly = (word: string) => word.length < ANYWHERE_FROM && PLAIN.test(word)
 
-export function foundPieces(text: string, query: string): Piece[] {
-  const words = wordsOf(query).sort((a, b) => b.length - a.length)
-  if (words.length === 0) return [{ text, found: false }]
+function* hitsOf(text: string, words: string[]): Generator<{ at: number; word: string }> {
+  if (words.length === 0) return
   const any = new RegExp(words.map((word) => word.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&')).join('|'), 'gi')
-  const pieces: Piece[] = []
-  let done = 0
   for (let hit = any.exec(text); hit; hit = any.exec(text)) {
     const [word] = hit
-    if (startsOnly(word) && WORD_CHAR.test(text.slice(0, hit.index))) {
-      any.lastIndex = hit.index + 1
-      continue
-    }
-    if (hit.index > done) pieces.push({ text: text.slice(done, hit.index), found: false })
+    if (startsOnly(word) && WORD_CHAR.test(text.slice(Math.max(0, hit.index - 2), hit.index))) any.lastIndex = hit.index + 1
+    else yield { at: hit.index, word }
+  }
+}
+
+export function holdsWords(text: string, query: string): boolean {
+  const words = wordsOf(query)
+  return words.length > 0 && words.every((word) => !hitsOf(text, [word]).next().done)
+}
+
+export function foundLine(text: string, query: string): string {
+  const letters = [...text]
+  const first = hitsOf(text, wordsOf(query)).next()
+  const at = first.done ? 0 : Array.from(text.slice(0, first.value.at)).length
+  let from = Math.max(0, at - LINE_LEAD)
+  const gap = from > 0 ? letters.indexOf(' ', from) : -1
+  if (gap >= 0 && gap < at) from = gap + 1
+  const to = from + LINE_MOST
+  return `${from > 0 ? '\u2026' : ''}${letters.slice(from, to).join('')}${to < letters.length ? '\u2026' : ''}`
+}
+
+export function foundPieces(text: string, query: string): Piece[] {
+  const pieces: Piece[] = []
+  let done = 0
+  for (const { at, word } of hitsOf(text, wordsOf(query).sort((a, b) => b.length - a.length))) {
+    if (at > done) pieces.push({ text: text.slice(done, at), found: false })
     pieces.push({ text: word, found: true })
-    done = hit.index + word.length
+    done = at + word.length
   }
   if (done < text.length || pieces.length === 0) pieces.push({ text: text.slice(done), found: false })
   return pieces

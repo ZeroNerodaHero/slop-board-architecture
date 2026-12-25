@@ -76,10 +76,10 @@ export function PhoneBoardBar({ slug, board, archive, onCompose }: { slug: strin
         ) : undefined
       }
     >
-      <PhoneSearchButton id={OPENER} disabled={!board} onClick={open} />
       {!archive && (
         <NewThreadButton disabled={!board} onClick={onCompose} className={BAR_BUTTON} />
       )}
+      <PhoneSearchButton id={OPENER} disabled={!board} onClick={open} />
     </PhoneBar>
   )
 }

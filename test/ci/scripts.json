@@ -68,6 +68,7 @@
     { "script": "phone-picture", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "phone-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "thread-pictures", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
+    { "script": "thread-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "press-twice", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
     { "script": "page-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40 },
     { "script": "phone-home-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 50 },
