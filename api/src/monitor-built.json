@@ -757,6 +757,7 @@
       "how": [
         "The words of a draft stay, but its uploaded files are only held for 30 minutes.",
         "A file that is gone is marked \"re-add\".",
+        "A picture that finished uploading is not marked, even if the browser drops the page while it sends.",
         "A voice clip in a draft is lost when you close or reload the tab."
       ],
       "also": [
