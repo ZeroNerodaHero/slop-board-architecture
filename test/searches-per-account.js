@@ -5,6 +5,7 @@ const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 3);
 const NOW = Date.now();
 const WORD = 'zebra';
+const GROUP = 'quokka';
 const PHONE = { width: 390, height: 844 };
 const TABLET = { width: 900, height: 860 };
 const DESK = { width: 1280, height: 860 };
@@ -66,15 +67,17 @@ async function open(browser, size, me, path) {
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const server = { me, down: false, told: 0, held: null };
+  const server = { me, down: false, told: 0, held: null, nobody: false, making: null };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const p = new URL(route.request().url()).pathname;
     if (p === '/api/me') server.told += 1;
     if (p === '/api/me' && server.down) return route.abort('internetdisconnected').catch(() => undefined);
     if (p === '/api/search') await server.held;
     if (p === '/api/login') server.me = route.request().postDataJSON().name;
-    const body = p === '/api/login' ? { name: server.me } : answer(p, server.me);
-    const status = p === '/api/me' && !server.me ? 401 : body === undefined ? 404 : 200;
+    const makes = p === '/api/groups' && route.request().method() === 'POST';
+    const refused = makes && (await server.making) === 'refused';
+    const body = p === '/api/login' ? { name: server.me } : refused ? { error: 'not now' } : makes ? groupOf(GROUP) : p === '/api/search' && server.nobody ? [] : answer(p, server.me);
+    const status = refused ? 409 : p === '/api/me' && !server.me ? 401 : body === undefined ? 404 : 200;
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
   });
   await context.route(`${BASE}/other-tab`, (route) => route.fulfill({ contentType: 'text/html', body: '<title>other</title>' }));
@@ -166,7 +169,7 @@ const logIn = async (page, name) => {
   await wait(700);
 };
 const type = async (page, box) => {
-  if (!(await shown(page, box.field))) await box.reach(page);
+  if (!(await shown(page, box.field))) await (box.reach ? box.reach(page) : page.locator(box.field).last().waitFor());
   await page.locator(box.field).last().fill(WORD);
   await wait(400);
   expect((await typed(page)).length > 0, 'the word was not typed');
@@ -264,6 +267,108 @@ TESTS['the groups page: the people it found leave with the word'] = async (start
   await elsewhere(page, null);
   expect((await hits(page)) === 0, 'the people of the old search are listed');
 };
+
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const FORM = '#groups-make';
+const formOf = (page) =>
+  page.evaluate(() => {
+    const form = document.querySelector('#groups-make');
+    return form && { typed: ['name', 'badge', 'about'].map((id) => form.querySelector(`#groups-make-${id}`).value).join('|'), pictures: form.querySelectorAll('img[src^="blob:"]').length };
+  });
+const formFrom = {
+  'a search': async (page) => {
+    page.server.nobody = true;
+    await page.locator('#groups-search').fill(GROUP);
+    await click(page, '#groups-miss-create');
+    await page.locator(FORM).waitFor();
+    expect((await formOf(page)).typed === `${GROUP}||`, 'the form does not open with the word');
+  },
+  'a link': async (page) => {
+    await page.evaluate(() => window.history.replaceState({ usr: { make: true }, key: 'linked', idx: 0 }, ''));
+    await page.reload();
+    await page.locator(FORM).waitFor();
+    await page.locator('#groups-make-name').fill(GROUP);
+  }
+};
+const fillForm = async (page) => {
+  await page.locator('#groups-make-badge').fill('quo');
+  await page.locator('#groups-make-about').fill('words of ann');
+  await page.locator('#groups-make-banner-pick').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: PIXEL });
+  await page.locator('#crop-use:not([disabled]):not([aria-disabled=true])').click();
+  await page.locator('#crop').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.querySelector('#groups-make img[src^="blob:"]'));
+  await wait(400);
+};
+const formGone = async (page, who) => {
+  const form = await formOf(page);
+  expect(form === null, `${who}: the form is still open with ${JSON.stringify(form)}`);
+};
+const FORM_PAGES = { 'the group form': FAULTY['the groups page'], 'the group form on a phone': FAULTY['the groups page on a phone'] };
+for (const [name, box] of Object.entries(FORM_PAGES))
+  for (const [way, openForm] of Object.entries(formFrom)) {
+    for (const [next, who] of [
+      ['bob', 'another account'],
+      [null, 'a log out']
+    ])
+      TESTS[`${name} from ${way}: gone after ${who}`] = async (start) => {
+        const page = await start('ann', box);
+        await openForm(page);
+        await fillForm(page);
+        await elsewhere(page, next);
+        await formGone(page, who);
+        expect(!(await shown(page, '#auth-dialog')), 'the log in window opened by itself');
+        expect(new URL(page.url()).pathname === '/groups', `the page is ${page.url()}`);
+        await page.reload();
+        await page.locator('#groups').waitFor({ state: 'attached' });
+        await wait(700);
+        await formGone(page, `${who}, page loaded again`);
+        if (!next) return;
+        await formFrom['a search'](page);
+        expect((await formOf(page)).pictures === 0, 'the picture is back');
+      };
+    TESTS[`${name} from ${way}: stays for the same account and without an answer`] = async (start) => {
+      const page = await start('ann', box);
+      await openForm(page);
+      await fillForm(page);
+      const before = JSON.stringify(await formOf(page));
+      const { server } = page;
+      server.down = true;
+      await elsewhere(page, 'ann');
+      expect(JSON.stringify(await formOf(page)) === before, 'the form changed without an answer');
+      await answered(server);
+      expect(JSON.stringify(await formOf(page)) === before, 'the form changed for the same account');
+    };
+  }
+TESTS['the group form: a picture being cropped leaves with it'] = async (start) => {
+  const page = await start('ann', FAULTY['the groups page']);
+  await formFrom['a search'](page);
+  await page.locator('#groups-make-icon-pick').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: PIXEL });
+  await page.locator('#crop').waitFor();
+  await elsewhere(page, 'bob');
+  await formGone(page, 'another account');
+  expect((await page.locator('#crop').count()) === 0, 'the picture is still being cropped');
+};
+for (const end of ['made', 'refused'])
+  TESTS[`the group form: a group ${end} after the account left`] = async (start) => {
+    const page = await start('ann', FAULTY['the groups page']);
+    const faults = [];
+    page.on('pageerror', (e) => faults.push(e.message));
+    await formFrom['a search'](page);
+    await page.locator('#groups-make-badge').fill('quo');
+    let answerNow;
+    page.server.making = new Promise((done) => (answerNow = done));
+    const asked = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/groups'));
+    await click(page, '#groups-make-submit');
+    await asked;
+    await elsewhere(page, 'bob');
+    await formGone(page, 'another account');
+    answerNow(end);
+    if (end === 'refused') await page.locator('#groups-join-error').waitFor();
+    await wait(1500);
+    expect(new URL(page.url()).pathname === '/groups', `the page is ${page.url()}`);
+    expect(faults.length === 0, faults[0]);
+    await formGone(page, 'after the answer');
+  };
 
 (async () => {
   let failed = 0;
