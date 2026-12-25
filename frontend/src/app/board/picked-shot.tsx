@@ -20,7 +20,7 @@ export function ShotFace({ shot, mark, className }: { shot: Shot; mark: LeadMark
       ) : shot.play ? (
         <video src={shot.play.id} muted playsInline preload="metadata" className={cn('object-cover', className)} />
       ) : (
-        <span aria-hidden className="flex h-full w-full items-center justify-center text-textSecondary">
+        <span aria-hidden className="flex h-full w-full items-center justify-center pb-7 text-textSecondary">
           <RiVideoOnLine size={24} />
         </span>
       )}
