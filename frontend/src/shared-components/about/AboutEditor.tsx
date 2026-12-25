@@ -93,6 +93,8 @@ import { TYPING, useFocusAcross } from './useFocusAcross';
 import { usePressGuard } from './usePressGuard';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
+import { DESIGN_WIDTH } from './drawing-cost';
+import { editorLimits } from './editor-room';
 import { tapOpens, whileHeld } from './gesture';
 import { SplitPublish, splitSide } from './PresetParts';
 import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, KIND_ICON, MarkerLayer } from './GridParts';
@@ -109,7 +111,6 @@ const DRAW_HOLD = 150;
 const CROP_LONG = 1600;
 const NO_GRAB_SOLE = 'input, textarea, select, button, a, [role=slider], [role=toolbar]';
 const TOUCH_CELL = 28;
-const DESIGN_WIDTH = 800;
 const COALESCE_MS = 1000;
 const EDGE = 64;
 const CELL = '[data-block] > [role=button]';
@@ -749,6 +750,7 @@ export function AboutEditor({
   const foot = moving ? { rect: moving.rect, bad: moving.bad } : paint ? paint : pickRect ? { rect: pickRect, bad: false } : null;
   const skip = moving && !moving.keys ? moving.id : undefined;
   const occ = useMemo(() => occupancy(blocks, cols), [blocks, cols]);
+  const limits = useMemo(() => editorLimits(blocks, cols, scaled), [blocks, cols, scaled]);
   useLayoutEffect(() => {
     occCache.current = { list: blocks, cols, occ };
   }, [blocks, cols, occ]);
@@ -1461,6 +1463,7 @@ export function AboutEditor({
         busy={cellUpload(b.id)}
         pill={pill?.id === b.id ? pill.on : null}
         docked={scaled}
+        limits={limits}
         h={h}
       />
     );

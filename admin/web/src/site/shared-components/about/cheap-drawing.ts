@@ -1,4 +1,5 @@
-import { CHEAP_MOST, FONT, INLINE, JOINED_WIDER, letterOf, lineBreaks, LINES, type Room, SLIM, swapMs } from './drawing-cost.ts';
+import { turnReader } from './directions.ts';
+import { CHEAP_MOST, FONT, INLINE, JOINED_WIDER, letterOf, lineBreaks, LINES, type Room, SLIM, swapMs, TURN_MS } from './drawing-cost.ts';
 
 const LINKS = '[\\u094d\\u09cd\\u0a4d\\u0acd\\u0b4d\\u0bcd\\u0c4d\\u0ccd\\u0d4d\\u0dca\\u1039\\u17d2\\u1a60\\u1b44\\ua9c0]';
 const MARKS = '(?:[\\p{M}\\p{EMod}\\u0e33\\u0eb3\\u1160-\\u11ff\\uff9e\\uff9f\\u{e0020}-\\u{e007f}]|\\u200d[^]?){0,12}';
@@ -28,6 +29,7 @@ function letterMs(cluster: string, wide: number, deep: number): number {
 function cutter({ wide, share, parts, pieces: piecesMost, rare }: Room) {
   const pieceLetters = Math.max(4, Math.min(40, Math.round(wide / 20)));
   const seen = new Set<string>();
+  const reader = turnReader();
   let breaks = lineBreaks();
   let made = 0;
   let ms = 0;
@@ -57,6 +59,7 @@ function cutter({ wide, share, parts, pieces: piecesMost, rare }: Room) {
         ms += letterMs(cluster, wide, deep);
         const letters = [...cluster];
         letters.forEach(see);
+        for (const c of letters) ms += reader.read(c) * TURN_MS;
         const next = letterOf(letters[0] ?? '').face;
         if (next > 0) {
           if (face > 0 && next !== face) ms += swapMs(wide);

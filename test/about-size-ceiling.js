@@ -46,6 +46,16 @@ const TANGLED = [
   `> ${fill('سa', 9000)}`,
   (fill('س', 32) + 'a').repeat(300)
 ];
+const glued = (n, item) => Array.from({ length: n }, (_, i) => item(i)).join(',');
+const PAIRS = ['tree=עץ', 'car=מכונית', 'milk=חלב', 'door=דלת', 'moon=ירח'];
+const LISTS = [
+  `רשימת הטלפונים של הכיתה\n${glued(27, (i) => `${['דנה', 'אורי', 'מאיה'][i % 3]}+052-${3456789 + i * 4321}`)}`,
+  `מילים לשיעור אנגלית\n${glued(45, (i) => PAIRS[i % 5])}`,
+  `המחירים שלנו לקיץ\n${glued(36, (i) => `${['חולצה', 'כובע', 'תיק', 'נעליים'][i % 4]}-${25 + i * 5}₪`)}`,
+  `תשובות למבחן\n${glued(62, (i) => `${i + 1}${'אבגד'[(i * 3) % 4]}`)}`,
+  `מילים לשיעור אנגלית\n${glued(200, (i) => PAIRS[i % 5])}`,
+  `قائمة الصف الأول\n${glued(200, (i) => ['tree=شجرة', 'car=سيارة', 'milk=حليب', 'door=باب', 'moon=قمر'][i % 5])}`
+];
 const BILINGUAL = [
   'שלום hello עולם, נפגש ב-5:30 ביום 24.12.2024 😀 [האתר שלי](https://x.example/חדשות/2024) תודה!',
   'مرحبا hello بالعالم، رقمي ١٢٣٤ أو 5678 (GitHub) و**bold كلمة** 😀 https://x.example/مرحبا?a=1',
@@ -131,6 +141,7 @@ const drawn = (page, root) =>
   page.evaluate((where) => {
     const order = (el) => {
       const out = [];
+      const from = el.getBoundingClientRect();
       const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       const range = document.createRange();
       for (let t = walk.nextNode(); t; t = walk.nextNode())
@@ -138,21 +149,22 @@ const drawn = (page, root) =>
           range.setStart(t, i);
           range.setEnd(t, i + 1);
           const r = range.getBoundingClientRect();
-          out.push(`${Math.round(r.x)},${Math.round(r.y)}`);
+          out.push(`${Math.round(r.x - from.x)},${Math.round(r.y - from.y)}`);
         }
       return out.join(' ');
     };
     return [...document.querySelectorAll(`${where} .about-md`)].map((el) => {
       const parts = [...el.querySelectorAll('p,h2,h3,li,blockquote')];
       const typed = parts.filter((part) => getComputedStyle(part).unicodeBidi === 'isolate-override').length;
-      if (typed) return { typed, same: false };
+      const cuts = el.querySelectorAll('wbr').length;
+      if (typed) return { typed, cuts, same: false };
       const before = order(el);
       const plain = el.cloneNode(true);
       for (const part of plain.querySelectorAll('*')) part.style.unicodeBidi = part.matches('p,h2,h3,li,blockquote,ul,ol') ? 'isolate' : 'normal';
       el.replaceWith(plain);
       const same = order(plain) === before;
       plain.replaceWith(el);
-      return { typed, same };
+      return { typed, cuts, same };
     });
   }, root);
 
@@ -282,11 +294,14 @@ const HEAVY = {
   'arabic letters': ['ب'.repeat(5000), 12],
   'loud letters': [nest(['2xl', '2xl', '2xl'], 'W'.repeat(9900)), 60],
   'thai letters': ['ก'.repeat(9900), 60],
-  'one-letter items': [fill('- a\n'), 60]
+  'one-letter items': [fill('- a\n'), 60],
+  'arabic and latin letters': [fill('سa'), 6, 2500],
+  'arabic letters and digits': [fill("س1'"), 6, 2500],
+  'hebrew and latin letters': [fill('אa'), 6, 2500]
 };
 
 async function freezes(browser, phone) {
-  for (const [what, [md, count]] of Object.entries(HEAVY)) {
+  for (const [what, [md, count, most = FREEZE_MOST]] of Object.entries(HEAVY)) {
     const slim = !phone && count === 60;
     const place = (i) => (slim ? { col: 1 + (i % 30), row: 1 + 4 * Math.floor(i / 30), w: 1, h: 4, pad: 0 } : { col: 1, row: 1 + 2 * i, w: 16, h: 2 });
     const { context, page } = await open(browser, phone, 100, Array.from({ length: count }, (_, i) => ({ ...block(md, i), ...place(i) })), slim ? 32 : 16);
@@ -310,7 +325,7 @@ async function freezes(browser, phone) {
         }
       });
       const ms = Math.round(await page.evaluate(() => window.frozen));
-      expect(ms < FREEZE_MOST, `${what} freeze the page for ${ms} ms`);
+      expect(ms < most, `${what} freeze the page for ${ms} ms`);
     } finally {
       await context.close();
     }
@@ -331,11 +346,12 @@ async function directions(browser, phone, place) {
   };
   const tangled = await run(TANGLED);
   expect(tangled.seen.length === TANGLED.length, `${tangled.seen.length} tangled texts drawn`);
-  tangled.seen.forEach((t, i) => expect(t.typed === 1, `tangled text ${i} is drawn in ${t.typed} plain lines`));
+  tangled.seen.forEach((t, i) => expect(t.typed === 0 && t.same, `tangled text ${i} changed its order`));
   expect(tangled.ms < 20000, `the tangled page took ${tangled.ms} ms`);
-  const bilingual = await run(BILINGUAL);
-  expect(bilingual.seen.length === BILINGUAL.length, `${bilingual.seen.length} bilingual texts drawn`);
-  bilingual.seen.forEach((t, i) => expect(t.typed === 0 && t.same, `bilingual text ${i} changed its order`));
+  const ordinary = [...BILINGUAL, ...LISTS];
+  const bilingual = await run(ordinary);
+  expect(bilingual.seen.length === ordinary.length, `${bilingual.seen.length} bilingual texts drawn`);
+  bilingual.seen.forEach((t, i) => expect(t.typed === 0 && t.same && t.cuts === 0, `bilingual text ${i} is drawn with ${t.cuts} cuts, ${t.same ? 'same' : 'another'} order`));
 }
 
 async function enterInDeepMarks(browser, phone) {
