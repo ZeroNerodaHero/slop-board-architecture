@@ -223,8 +223,10 @@ function onScreen(name: string): boolean {
   return shown && store.get(dmOpenAtom) && store.get(dmActiveAtom) === name && document.visibilityState === 'visible';
 }
 
+const whole = (thread: Thread | undefined): boolean => !!thread?.loaded && thread.seam === undefined;
+
 function drawn(name: string): boolean {
-  return onScreen(name) && !!store.get(dmThreadsAtom)[name]?.loaded;
+  return onScreen(name) && whole(store.get(dmThreadsAtom)[name]);
 }
 
 export function viewingDm(name: string): boolean {
@@ -419,7 +421,7 @@ function askThreadsAgain(emptyStays = false) {
   const threads = store.get(dmThreadsAtom);
   const active = store.get(dmActiveAtom);
   const stays = (name: string, t: Thread) => emptyStays && name === active && t.loaded && t.lines.length === 0 && !loading.has(name);
-  store.set(dmThreadsAtom, Object.fromEntries(Object.entries(threads).map(([name, t]) => [name, { ...t, loaded: stays(name, t), seam: lastHeard(t) ?? 0 }])));
+  store.set(dmThreadsAtom, Object.fromEntries(Object.entries(threads).map(([name, t]) => [name, { ...t, loaded: stays(name, t), drawn: t.drawn && t.lines.length > 0, seam: lastHeard(t) ?? 0 }])));
   if (active) void (store.get(dmThreadsAtom)[active]?.loaded ? fetchThread(active, true) : loadThread(active));
 }
 
@@ -606,15 +608,15 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
       ...(answer.keys ? { keys: answer.keys, ...unmarked(prev, answer.keys) } : {})
     });
     let lines = answer.lines.map(lineOf);
-    let whole = lines.length < PAGE;
-    const apart = () => !whole && lines[0]!.id > (lastHeard(store.get(dmThreadsAtom)[name]) ?? Infinity);
+    let start = lines.length < PAGE;
+    const apart = () => !start && lines[0]!.id > (lastHeard(store.get(dmThreadsAtom)[name]) ?? Infinity);
     while (apart() && store.get(dmReadingAtom) === name) {
       patchThread(name, stateOf(store.get(dmThreadsAtom)[name]));
       if (answer.keys) void checkPeerKey(name, answer.keys.them);
       load.hear('state');
       const older = (await api.dmThread(name, lines[0]!.id)).lines.map(lineOf);
       if (passed()) return;
-      whole = older.length < PAGE;
+      start = older.length < PAGE;
       lines = [...older, ...lines];
     }
     const from = apart() ? lines[0]!.id : 0;
@@ -624,7 +626,7 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
       lines: merge((prev?.lines ?? []).filter((l) => l.id >= from), late.redo(sinceRenamed(lines, me))),
       loaded: !early,
       drawn: true,
-      start: whole,
+      start,
       failed: false,
       heard: Math.max(prev?.heard ?? 0, lines.at(-1)?.id ?? 0),
       seam: early ? prev?.seam : undefined,
@@ -632,7 +634,7 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
     }));
     load.hear('state');
     const there = new Set(lines.map((l) => l.id));
-    for (const id of held) if (!there.has(id) && (whole || id >= lines[0]!.id)) hearGone(name, id);
+    for (const id of held) if (!there.has(id) && (start || id >= lines[0]!.id)) hearGone(name, id);
     if (answer.keys) void checkPeerKey(name, answer.keys.them);
     openThread(name);
     if (drawn(name)) markRead(name);
@@ -640,8 +642,8 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
   } catch (err) {
     if (passed()) return;
     load.error = err;
-    if (quiet && store.get(dmThreadsAtom)[name]?.loaded) return;
-    setThread(name, (prev) => ({ ...prev, lines: prev?.lines ?? [], loaded: prev?.loaded ?? false, start: prev?.start ?? false, failed: true }));
+    if (quiet && whole(store.get(dmThreadsAtom)[name])) return;
+    setThread(name, (prev) => ({ ...prev, lines: prev?.lines ?? [], loaded: whole(prev), start: prev?.start ?? false, failed: true }));
     const failed = store.get(dmThreadsAtom)[name];
     if (failed?.loaded || (failed?.lines.length && failed.drawn)) showDmNotice(`${NOT_LOADED}: ${messageOf(err)}`);
   } finally {
@@ -687,7 +689,7 @@ export function append(name: string, line: DmLine, heard = 0) {
   setThread(name, (prev) => ({
     ...prev,
     lines: merge(prev?.lines ?? [], [line]),
-    loaded: prev?.loaded ?? false,
+    loaded: whole(prev),
     start: prev?.start ?? false,
     ...(heard > (prev?.heard ?? 0) ? { heard } : {})
   }));
@@ -1137,7 +1139,7 @@ export function markRead(name: string) {
     return;
   }
   const thread = store.get(dmThreadsAtom)[name];
-  if (!thread?.loaded || (find(name)?.unread === 0 && !drawn(name))) return;
+  if (!thread || !whole(thread) || (find(name)?.unread === 0 && !drawn(name))) return;
   if (drawn(name) && !viewingDm(name)) readOnceUncovered();
   else readUpTo(name, thread.lines.at(-1)?.id);
 }
@@ -1451,7 +1453,8 @@ function retarget(fromId: string, peer: string) {
     const next = { ...threads };
     delete next[old];
     const there = next[peer];
-    next[peer] = there ? { ...moved, ...there, lines: merge(there.lines, moved.lines), loaded: there.loaded || moved.loaded, start: there.start && moved.start } : moved;
+    const loaded = whole(there) || whole(moved);
+    next[peer] = there ? { ...moved, ...there, lines: merge(there.lines, moved.lines), loaded, seam: loaded ? undefined : (there.seam ?? moved.seam), start: there.start && moved.start } : moved;
     store.set(dmThreadsAtom, next);
   }
   store.set(

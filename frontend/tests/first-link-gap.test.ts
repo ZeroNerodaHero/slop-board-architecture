@@ -13,7 +13,7 @@ registerHooks({
 })
 
 type Row = Record<string, unknown>
-interface Ask { path: string; who: string | null; answer: () => Promise<void>; fail: () => Promise<void> }
+interface Ask { path: string; who: string | null; answer: () => Promise<void>; answerNow: () => Promise<void>; fail: () => Promise<void> }
 
 Object.assign(globalThis, {
   window: globalThis,
@@ -39,6 +39,7 @@ let who: string | null = 'ann'
 let hold = false
 let asks: Ask[] = []
 let seen: string[] = []
+let marks: number[] = []
 let lines: Row[] = []
 let notes: (Row & { owner: string })[] = []
 let readTo: Record<string, number> = {}
@@ -62,15 +63,20 @@ const settle = async () => {
 
 globalThis.fetch = ((input: string | URL | Request, init: RequestInit = {}) => {
   const path = new URL(String(input), 'http://local').pathname
-  if ((init.method ?? 'GET') !== 'GET') return Promise.resolve(new Response(null, { status: 204 }))
+  if ((init.method ?? 'GET') !== 'GET') {
+    if (path.endsWith('/read')) marks.push((JSON.parse(String(init.body)) as { id: number }).id)
+    return Promise.resolve(new Response(null, { status: 204 }))
+  }
   seen.push(path)
-  const said = JSON.stringify(answerTo(path, who ?? ''))
+  const asker = who ?? ''
+  const said = JSON.stringify(answerTo(path, asker))
   if (!hold) return Promise.resolve(new Response(said))
   return new Promise<Response>((done) =>
     asks.push({
       path,
       who,
       answer: () => (done(new Response(said)), settle()),
+      answerNow: () => (done(new Response(JSON.stringify(answerTo(path, asker)))), settle()),
       fail: () => (done(new Response('{"error":"down"}', { status: 503 })), settle())
     })
   )
@@ -151,6 +157,7 @@ beforeEach(() => {
   hold = false
   asks = []
   seen = []
+  marks = []
   lines = []
   notes = []
   readTo = {}
@@ -320,6 +327,55 @@ test('an empty open chat does not go back to loading when the page connects', as
   await next('/api/dm/bob').answer()
   assert.equal(page.said()?.length, 1)
 })
+
+const WAYS: Record<string, [() => ReturnType<typeof newPage>, (page: Awaited<ReturnType<typeof newPage>>) => Promise<void>]> = {
+  'the page connects': [async () => {
+    const page = await newPage()
+    page.start()
+    return page
+  }, (page) => page.link()],
+  'the link becomes this login': [() => guest(), (page) => page.hear(linkIs('ann'))]
+}
+for (const [when, [fresh, connect]] of Object.entries(WAYS)) {
+  const emptyOpen = async () => {
+    const page = await fresh()
+    await page.be('ann')
+    page.dms.dmsShown()
+    page.dms.openDmWith('bob')
+    await settle()
+    hold = true
+    const missed = [say(), say(), say()].map((line) => Number(line.id))
+    await connect(page)
+    return { page, missed }
+  }
+
+  test(`an empty open chat asked again when ${when} marks nothing read before its lines are here`, async () => {
+    const { page, missed } = await emptyOpen()
+    await next('/api/dms').answer()
+    const live = say()
+    await page.hear(live)
+    assert.deepEqual([page.said(), marks, page.unread(), page.thread()?.loaded], [[live.id], [], 4, false])
+    await next('/api/dm/bob').answerNow()
+    assert.deepEqual([page.said(), marks, page.unread()], [[...missed, live.id], [live.id], 0])
+  })
+
+  for (const heard of [true, false])
+    test(`an empty open chat that fails to load again when ${when} ${heard ? 'under a new line ' : ''}says so, marks nothing and loads at the next opening`, async () => {
+      const { page, missed } = await emptyOpen()
+      await next('/api/dms').answer()
+      const live = heard ? say() : null
+      if (live) await page.hear(live)
+      await next('/api/dm/bob').fail()
+      const all = [...missed, ...(live ? [Number(live.id)] : [])]
+      const { loaded, drawn, failed } = page.thread()!
+      assert.deepEqual([loaded, !!drawn, failed, marks, page.unread()], [false, false, true, [], all.length])
+      page.dms.hideDms()
+      page.dms.openDmWith('bob')
+      await settle()
+      await next('/api/dm/bob').answer()
+      assert.deepEqual([page.said(), marks, page.unread()], [all, [all.at(-1)], 0])
+    })
+}
 
 for (const to of ['cat', null, 'ann'] as const)
   test(`ann's extra ask never lands after ${to ? `signing in as ${to}` : 'signing out'}`, async () => {

@@ -62,16 +62,16 @@ function answer(p) {
   return null;
 }
 
-async function open(browser, engine, path, none = [], ready = 'button#user-drawer-open', slow = false, own = {}) {
+async function open(browser, engine, path, none = [], ready = 'button#user-drawer-open', slow = false, own = {}, { wide = false, linked = null } = {}) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
-  const context = await browser.newContext({ ...device, viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const context = await browser.newContext({ ...(wide ? { viewport: { width: 1280, height: 850 } } : { ...device, viewport: { width: 390, height: 844 } }), serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
   });
   const net = { sockets: new Set(), wait: null, off: false };
   await context.routeWebSocket(/.*/, (socket) => {
-    socket.onMessage((data) => {
+    socket.onMessage(async (data) => {
       let type = '';
       try {
         type = JSON.parse(data).type;
@@ -79,6 +79,7 @@ async function open(browser, engine, path, none = [], ready = 'button#user-drawe
         return;
       }
       if (type !== 'hello') return;
+      await linked;
       socket.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
       net.sockets.add(socket);
     });
@@ -115,7 +116,7 @@ async function open(browser, engine, path, none = [], ready = 'button#user-drawe
   page.setDefaultTimeout(20000);
   await page.goto(`${BASE}${BEFORE}`);
   await page.goto(`${BASE}${path}`);
-  await page.waitForFunction((sel) => !!document.querySelector(sel) && !!document.querySelector('#user-drawer'), ready);
+  await page.waitForFunction((sel) => !!document.querySelector(sel) && !!document.querySelector('#user-drawer, #user-panel'), wide ? '#user-panel' : ready);
   await wait(500);
   return { context, page, net, files };
 }
@@ -303,6 +304,52 @@ async function staysUnread(page, box) {
   same(box.puts, 0, 'the times it was marked read after a reload');
   if (!(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
   same(await unread(page), ['2', '2 new'], 'the unread numbers after a reload');
+}
+const BOTH_SIZES = [['a phone', false], ['a computer', true]];
+const drawnLines = (page) => page.evaluate(() => (document.querySelector('#friend-chat-log')?.innerText.match(/line \d+/g) ?? []).map((line) => Number(line.slice(5))));
+const settled = async (read, want, what) => {
+  const end = Date.now() + 8000;
+  for (let now = await read(); ; now = await read()) {
+    if (JSON.stringify(now) === JSON.stringify(want) || Date.now() > end) return same(now, want, what);
+    await wait(50);
+  }
+};
+async function besideList(start, wide, box, how = {}) {
+  const got = await start('/news', [], undefined, false, {
+    get '/api/dms'() {
+      return [{ id: 'pal1', ...person('pal1'), last: box.lines.at(-1), unread: box.lines.filter((l) => l.from === 'pal1' && l.id > box.read).length }];
+    },
+    get '/api/dm/pal1'() {
+      return { name: 'pal1', friends: true, lines: box.lines };
+    }
+  }, { ...how, wide });
+  const { page } = got;
+  box.marks ??= [];
+  page.on('request', (request) => {
+    if (request.method() !== 'PUT' || !request.url().endsWith('/api/dm/pal1/read')) return;
+    box.read = Math.max(box.read, request.postDataJSON().id);
+    box.marks.push(request.postDataJSON().id);
+  });
+  const list = async () => {
+    if (!wide && !(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
+  };
+  return {
+    ...got,
+    openChat: async () => {
+      await list();
+      await page.locator('#friend-pal1').hover();
+      await page.locator(wide ? '#friend-chat-pal1' : '#friend-pal1').click();
+      await page.locator('#friend-chat').waitFor();
+    },
+    closeChat: async () => {
+      await page.locator('#friend-chat-close').click();
+      await page.waitForFunction(() => !document.querySelector('#friend-chat'));
+    },
+    fresh: async () => {
+      await list();
+      return page.evaluate((wide) => Number((wide ? document.querySelector('#friend-pal1-unread') : document.querySelector('#friend-pal1'))?.innerText.match(/(\d+)(?= new|$)/)?.[1] ?? 0), wide);
+    }
+  };
 }
 async function pressChat(page) {
   const thread = page.waitForResponse('**/api/dm/pal1');
@@ -1246,6 +1293,57 @@ const CASES = {
     if (!(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
     same(await unread(page), ['0', 'dm'], 'the unread numbers after a reload');
   },
+  ...Object.fromEntries(
+    BOTH_SIZES.flatMap(([size, wide]) =>
+      [false, true].map((fails) => [
+        `an empty chat opened before the first link, its second load ${fails ? 'fails' : 'is slow'}, on ${size}`,
+        async (start) => {
+          let link = () => undefined;
+          let answer = () => undefined;
+          const linked = new Promise((done) => (link = done));
+          const held = new Promise((done) => (answer = done));
+          const box = { read: 0, lines: [] };
+          const { page, net, openChat, closeChat, fresh } = await besideList(start, wide, box, { linked });
+          await openChat();
+          await page.locator('#friend-chat').getByText('wave').first().waitFor();
+          const say = (id) => box.lines.push({ id, from: 'pal1', to: 'ann', text: `line ${id}`, at: NOW + id });
+          [1, 2, 3].forEach(say);
+          let asks = 0;
+          await page.route('**/api/dm/pal1', async (route) => {
+            asks += 1;
+            if (asks > 1) return route.fallback();
+            await held;
+            return fails ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' }) : route.fallback();
+          });
+          link();
+          await settled(() => asks, 1, 'the second load');
+          expect(await page.locator('#friend-chat').getByText('wave').count(), 'the empty chat went back to loading');
+          say(4);
+          tell(net, { type: 'dm', ...box.lines.at(-1) });
+          await settled(() => drawnLines(page), [4], 'the new message');
+          const top = () => page.evaluate(() => Math.round(document.querySelector('#friend-chat-log [data-id="4"]').getBoundingClientRect().top));
+          await wait(300);
+          const at = await top();
+          same(box.marks, [], 'the marks before the messages are drawn');
+          answer();
+          if (!fails) {
+            await settled(() => drawnLines(page), [1, 2, 3, 4], 'the messages');
+            return settled(() => box.marks, [4], 'the marks');
+          }
+          await page.locator('#friend-chat-older-failed').waitFor();
+          await wait(300);
+          same(await top(), at, 'the place of the new message once the load failed');
+          await shot(page, `first-link-${wide ? 'wide' : 'phone'}`);
+          await wait(300);
+          await closeChat();
+          same([box.marks, await fresh()], [[], 4], 'the marks and the number after a load that failed');
+          await openChat();
+          await settled(() => drawnLines(page), [1, 2, 3, 4], 'the messages when opened again');
+          await settled(() => box.marks, [4], 'the marks when opened again');
+        }
+      ])
+    )
+  ),
   'a message that comes while its chat is on its way counts under the bell': async (start) => {
     const { page, files, net, box } = await withUnread(start);
     const bell = () => page.evaluate(() => document.querySelector('#notifications-new span').textContent);
@@ -1363,8 +1461,8 @@ const CASES = {
       Array.from({ length: LANES }, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
           const contexts = [];
-          const start = async (path, none, ready, slow, own) => {
-            const got = await open(browser, engine, path, none, ready, slow, own);
+          const start = async (path, none, ready, slow, own, how) => {
+            const got = await open(browser, engine, path, none, ready, slow, own, how);
             contexts.push(got.context);
             return got;
           };
