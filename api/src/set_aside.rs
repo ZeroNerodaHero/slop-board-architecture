@@ -29,37 +29,44 @@ fn aside_key(key: &str, uid: Uuid) -> String {
     format!("aside:{}", aside(key, uid))
 }
 
-pub(crate) async fn move_rows(tx: &mut PgConnection, from: &str, to: &str) -> Result<(), sqlx::Error> {
-    crate::db_pool::allow_big_change(tx).await?;
-    for sql in [
-        "UPDATE chat_lines SET channel = $2 WHERE channel = $1",
-        "UPDATE chat_reactions SET channel = $2 WHERE channel = $1",
-        "UPDATE chat_embeds SET channel = $2 WHERE channel = $1",
-        "UPDATE chat_images SET posted_channel = $2 WHERE posted_channel = $1",
-        "UPDATE chat_videos SET posted_channel = $2 WHERE posted_channel = $1",
-        "UPDATE chat_audio SET posted_channel = $2 WHERE posted_channel = $1",
-    ] {
-        sqlx::query(sql).bind(from).bind(to).execute(&mut *tx).await?;
-    }
-    Ok(())
+macro_rules! key_sql {
+    ($c:literal) => {
+        concat!("COALESCE(", $c, ".lines_key, ", $c, ".server || '/' || ", $c, ".name)")
+    };
+}
+pub(crate) use key_sql;
+
+macro_rules! named_sql {
+    ($c:literal, $room:literal) => {
+        concat!($c, ".server = split_part(", $room, ", '/', 1) AND ", $c, ".name = split_part(", $room, ", '/', 2)")
+    };
+}
+pub(crate) use named_sql;
+
+pub(crate) const RENAME_KEEPS_KEY: &str = "lines_key = COALESCE(lines_key, server || '/' || name)";
+
+pub(crate) async fn key_of(db: impl sqlx::PgExecutor<'_>, room: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(concat!("SELECT ", key_sql!("c"), " FROM channels c WHERE ", named_sql!("c", "$1"))).bind(room).fetch_optional(db).await
 }
 
 enum Look {
-    Held(String),
+    Held(String, String),
     Taken,
     Gone,
 }
 
 async fn look(tx: &mut PgConnection, uid: Uuid) -> Result<Look, sqlx::Error> {
-    let (there, room): (bool, Option<String>) = sqlx::query_as(
-        "WITH held AS (SELECT server || '/' || name AS room FROM channels WHERE uid = $1 FOR KEY SHARE SKIP LOCKED)
-         SELECT EXISTS (SELECT 1 FROM channels WHERE uid = $1), (SELECT room FROM held)",
-    )
+    let (there, room, key): (bool, Option<String>, Option<String>) = sqlx::query_as(concat!(
+        "WITH held AS (SELECT c.server || '/' || c.name AS room, ",
+        key_sql!("c"),
+        " AS key FROM channels c WHERE c.uid = $1 FOR KEY SHARE SKIP LOCKED)
+         SELECT EXISTS (SELECT 1 FROM channels WHERE uid = $1), (SELECT room FROM held), (SELECT key FROM held)"
+    ))
     .bind(uid)
     .fetch_one(tx)
     .await?;
-    Ok(match room {
-        Some(room) => Look::Held(room),
+    Ok(match room.zip(key) {
+        Some((room, key)) => Look::Held(room, key),
         None if there => Look::Taken,
         None => Look::Gone,
     })
@@ -75,13 +82,19 @@ impl Pause {
     }
 }
 
-pub(crate) async fn begin_in(db: &PgPool, room: &str, uid: Uuid) -> Result<(Transaction<'static, Postgres>, String), sqlx::Error> {
+pub(crate) struct Begun {
+    pub(crate) tx: Transaction<'static, Postgres>,
+    pub(crate) room: Option<String>,
+    pub(crate) key: String,
+}
+
+pub(crate) async fn begin_in(db: &PgPool, room: &str, uid: Uuid) -> Result<Begun, sqlx::Error> {
     let mut pause = Pause(FIRST_PAUSE);
     loop {
         let mut tx = db.begin().await?;
         match look(&mut tx, uid).await? {
-            Look::Held(room) => return Ok((tx, room)),
-            Look::Gone => return Ok((tx, aside(room, uid))),
+            Look::Held(room, key) => return Ok(Begun { tx, room: Some(room), key }),
+            Look::Gone => return Ok(Begun { tx, room: None, key: aside(room, uid) }),
             Look::Taken => tx.rollback().await?,
         }
         sleep(pause.next()).await;
@@ -92,6 +105,7 @@ pub(crate) struct Held {
     pub(crate) uid: Uuid,
     pub(crate) tx: Transaction<'static, Postgres>,
     pub(crate) room: String,
+    pub(crate) key: String,
     pub(crate) slot: SemaphorePermit<'static>,
 }
 
@@ -102,7 +116,7 @@ pub(crate) async fn hold(db: &PgPool, uid: Uuid) -> Result<Option<Held>, ApiErro
         let Ok(Ok(slot)) = timeout_at(until, SLOTS.acquire()).await else { return Err(busy()) };
         let mut tx = db.begin().await?;
         match look(&mut tx, uid).await? {
-            Look::Held(room) => return Ok(Some(Held { uid, tx, room, slot })),
+            Look::Held(room, key) => return Ok(Some(Held { uid, tx, room, key, slot })),
             Look::Gone => return Ok(None),
             Look::Taken => tx.rollback().await?,
         }
@@ -136,9 +150,8 @@ pub(crate) async fn move_stream_back(redis: &Redis, from: &str, to: &str) {
     }
 }
 
-pub(crate) async fn free_name(tx: &mut PgConnection, redis: &Redis, room: &str) -> Result<(), ApiError> {
+pub(crate) async fn free_streams(redis: &Redis, room: &str) -> Result<(), ApiError> {
     let uid = Uuid::from_u128(rand::random());
-    move_rows(tx, room, &aside(room, uid)).await?;
     for key in [room_key(room), react_key(room)] {
         move_key(redis, &key, &aside_key(&key, uid)).await?;
     }
@@ -164,8 +177,14 @@ pub(crate) mod testing {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) async fn open_room(db: &PgPool, room: &str) {
+        let (group, channel) = room.split_once('/').unwrap();
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'RM', '#5865f2') ON CONFLICT DO NOTHING").bind(group).execute(db).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name) VALUES ($1, $2)").bind(group).bind(channel).execute(db).await.unwrap();
+    }
 
     #[test]
     fn a_set_aside_room_is_no_channels_name() {

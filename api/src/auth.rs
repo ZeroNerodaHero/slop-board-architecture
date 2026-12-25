@@ -761,14 +761,16 @@ pub(crate) async fn take_free_row(conn: &mut PgConnection, free: Uuid, me: Uuid,
 }
 
 async fn hold_rooms(conn: &mut PgConnection, me: &str, new: &str) -> Result<(), sqlx::Error> {
-    let rooms: Vec<String> = sqlx::query_scalar(
+    let rooms: Vec<String> = sqlx::query_scalar(concat!(
         "SELECT DISTINCT r.room FROM users u CROSS JOIN LATERAL (
              SELECT channel FROM notifications WHERE user_id = u.id
              UNION ALL SELECT channel FROM notifications WHERE actor_id = u.id
-             UNION ALL SELECT channel FROM chat_lines WHERE user_id = u.id
+             UNION ALL SELECT c.server || '/' || c.name FROM (SELECT DISTINCT channel FROM chat_lines WHERE user_id = u.id) l JOIN channels c ON ",
+        crate::set_aside::key_sql!("c"),
+        " = l.channel
              UNION ALL SELECT server || '/' || name FROM channels WHERE created_by_id = u.id
-         ) r(room) WHERE u.name = $1 AND u.password_hash IS NULL AND r.room IS NOT NULL",
-    )
+         ) r(room) WHERE u.name = $1 AND u.password_hash IS NULL AND r.room IS NOT NULL"
+    ))
     .bind(new)
     .fetch_all(&mut *conn)
     .await?;

@@ -8,7 +8,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::chat::{line_from, room_key, Line};
-use crate::set_aside::{aside, begin_in};
+use crate::set_aside::{begin_in, key_sql, Begun};
 use crate::timings::{Dir, Outcome, Redis};
 
 const COPY_EVERY: Duration = Duration::from_secs(60);
@@ -67,7 +67,7 @@ fn count(took: Duration, fail: Option<&Fail>) {
 
 pub(crate) async fn save_with_tries<F, Fut>(room: &str, id: &str, save: F) -> bool
 where
-    F: Fn(bool) -> Fut,
+    F: Fn() -> Fut,
     Fut: std::future::Future<Output = Result<(), Fail>>,
 {
     let mut pauses = PAUSES.iter();
@@ -76,7 +76,7 @@ where
         tries += 1;
         let pause = pauses.next();
         let started = Instant::now();
-        let saved = within(TRY_LIMIT, save(pause.is_none())).await;
+        let saved = within(TRY_LIMIT, save()).await;
         count(started.elapsed(), saved.as_ref().err());
         let Err(e) = saved else { return true };
         let Some(pause) = pause else {
@@ -105,45 +105,56 @@ pub(crate) async fn keep_copying(db: PgPool, redis: Redis, mut shutdown: watch::
     }
 }
 
+#[derive(sqlx::FromRow)]
+pub(crate) struct Room {
+    pub(crate) uid: Uuid,
+    pub(crate) name: String,
+    pub(crate) key: String,
+}
+
+pub(crate) async fn text_rooms(db: &PgPool) -> Result<Vec<Room>, sqlx::Error> {
+    sqlx::query_as(concat!("SELECT c.uid, c.server || '/' || c.name AS name, ", key_sql!("c"), " AS key FROM channels c WHERE c.kind = 'text' ORDER BY c.uid")).fetch_all(db).await
+}
+
 async fn copy_all(db: &PgPool, redis: &Redis, copied: &mut Copied) -> Result<usize, Fail> {
-    let rooms: Vec<(Uuid, String)> = sqlx::query_as("SELECT uid, server || '/' || name FROM channels WHERE kind = 'text' ORDER BY uid").fetch_all(db).await?;
-    let there: HashSet<Uuid> = rooms.iter().map(|(uid, _)| *uid).collect();
+    let rooms = text_rooms(db).await?;
+    let there: HashSet<Uuid> = rooms.iter().map(|room| room.uid).collect();
     copied.retain(|uid, _| there.contains(uid));
     copy_rooms(db, redis, &rooms, copied).await
 }
 
-pub(crate) async fn copy_rooms(db: &PgPool, redis: &Redis, rooms: &[(Uuid, String)], copied: &mut Copied) -> Result<usize, Fail> {
+pub(crate) async fn copy_rooms(db: &PgPool, redis: &Redis, rooms: &[Room], copied: &mut Copied) -> Result<usize, Fail> {
     if crate::slots::is_preview() {
         return Ok(0);
     }
     let mut saved = 0;
     for some in rooms.chunks(ROOMS_AT_ONCE) {
         let mut pipe = redis::pipe();
-        for (_, room) in some {
-            pipe.cmd("XREVRANGE").arg(room_key(room)).arg("+").arg("-").arg("COUNT").arg(1);
+        for room in some {
+            pipe.cmd("XREVRANGE").arg(room_key(&room.name)).arg("+").arg("-").arg("COUNT").arg(1);
         }
         let newest: Vec<StreamRangeReply> = pipe.query_async(&mut redis.clone()).await?;
-        for ((uid, room), newest) in some.iter().zip(newest) {
+        for (room, newest) in some.iter().zip(newest) {
             let Some(newest) = newest.ids.into_iter().next() else { continue };
-            if copied.get(uid) == Some(&newest.id) {
+            if copied.get(&room.uid) == Some(&newest.id) {
                 continue;
             }
-            let (lines, last) = copy_room(db, redis, *uid, room, copied.get(uid).map(String::as_str)).await?;
+            let (lines, last) = copy_room(db, redis, room, copied.get(&room.uid).map(String::as_str)).await?;
             saved += lines;
             if let Some(last) = last {
-                copied.insert(*uid, last);
+                copied.insert(room.uid, last);
             }
         }
     }
     Ok(saved)
 }
 
-async fn copy_room(db: &PgPool, redis: &Redis, uid: Uuid, room: &str, after: Option<&str>) -> Result<(usize, Option<String>), Fail> {
+async fn copy_room(db: &PgPool, redis: &Redis, room: &Room, after: Option<&str>) -> Result<(usize, Option<String>), Fail> {
     let mut last = after.map(str::to_owned);
     let mut saved = 0;
     loop {
         let from = last.as_ref().map_or_else(|| "-".to_owned(), |id| format!("({id}"));
-        let page: StreamRangeReply = redis.clone().xrange_count(room_key(room), from, "+", COPY_LINES).await?;
+        let page: StreamRangeReply = redis.clone().xrange_count(room_key(&room.name), from, "+", COPY_LINES).await?;
         let ids: Vec<String> = page.ids.into_iter().map(|line| line.id).collect();
         let Some(newest) = ids.last() else { return Ok((saved, last)) };
         last = Some(newest.clone());
@@ -151,27 +162,27 @@ async fn copy_room(db: &PgPool, redis: &Redis, uid: Uuid, room: &str, after: Opt
             "SELECT id FROM unnest($2::text[]) WITH ORDINALITY AS asked(id, n)
               WHERE NOT EXISTS (SELECT 1 FROM chat_lines l WHERE l.channel = $1 AND l.id = asked.id) ORDER BY n",
         )
-        .bind(room)
+        .bind(&room.key)
         .bind(&ids)
         .fetch_all(db)
         .await?;
-        saved += copy_lines(db, redis, uid, room, &missing).await?;
+        saved += copy_lines(db, redis, room, &missing).await?;
     }
 }
 
-async fn copy_lines(db: &PgPool, redis: &Redis, uid: Uuid, room: &str, ids: &[String]) -> Result<usize, Fail> {
-    match within(COPY_LIMIT, copy_together(db, redis, uid, room, ids)).await {
+async fn copy_lines(db: &PgPool, redis: &Redis, room: &Room, ids: &[String]) -> Result<usize, Fail> {
+    match within(COPY_LIMIT, copy_together(db, redis, room, ids)).await {
         Err(e) if e.is_the_lines() => {}
         done => return done,
     }
     let mut saved = 0;
     for id in ids {
         let started = Instant::now();
-        match within(COPY_LIMIT, copy_together(db, redis, uid, room, std::slice::from_ref(id))).await {
+        match within(COPY_LIMIT, copy_together(db, redis, room, std::slice::from_ref(id))).await {
             Ok(lines) => saved += lines,
             Err(e) if e.is_the_lines() => {
                 count(started.elapsed(), Some(&e));
-                log::error!("{room}: line {id} cannot be saved: {}", e.why());
+                log::error!("{}: line {id} cannot be saved: {}", room.name, e.why());
             }
             Err(e) => return Err(e),
         }
@@ -179,30 +190,27 @@ async fn copy_lines(db: &PgPool, redis: &Redis, uid: Uuid, room: &str, ids: &[St
     Ok(saved)
 }
 
-async fn copy_together(db: &PgPool, redis: &Redis, uid: Uuid, room: &str, ids: &[String]) -> Result<usize, Fail> {
+async fn copy_together(db: &PgPool, redis: &Redis, room: &Room, ids: &[String]) -> Result<usize, Fail> {
     let (Some(first), Some(last)) = (ids.first(), ids.last()) else { return Ok(0) };
-    let (mut tx, now) = begin_in(db, room, uid).await?;
-    if now == aside(room, uid) {
-        return Ok(0);
-    }
-    crate::reactions::lock_lines(&mut tx, &now, ids).await?;
+    let Begun { mut tx, room: Some(now), key } = begin_in(db, &room.name, room.uid).await? else { return Ok(0) };
+    crate::reactions::lock_lines(&mut tx, &key, ids).await?;
     let still: StreamRangeReply = redis.clone().xrange(room_key(&now), first, last).await?;
     let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut saved = 0;
     for line in still.ids.into_iter().filter(|entry| wanted.contains(entry.id.as_str())).filter_map(line_from) {
-        store_line(&mut tx, &now, &line).await?;
+        store_line(&mut tx, &key, &line).await?;
         saved += 1;
     }
     tx.commit().await?;
     Ok(saved)
 }
 
-async fn store_line(tx: &mut sqlx::PgConnection, room: &str, line: &Line) -> Result<(), sqlx::Error> {
+async fn store_line(tx: &mut sqlx::PgConnection, key: &str, line: &Line) -> Result<(), sqlx::Error> {
     let image = (!line.images.is_empty()).then(|| line.images.join(","));
     let video = line.video.as_ref().map(crate::chat::Video::stored);
     let audio = line.audio.as_ref().map(crate::chat::Audio::stored);
     let media = (video.as_deref(), audio.as_deref());
-    crate::history::store(tx, room, &line.id, (&line.from, line.user_id), &line.text, image.as_deref(), media, line.verified, &line.groups, line.reply.as_ref(), &line.mentions).await
+    crate::history::store(tx, key, &line.id, (&line.from, line.user_id), &line.text, image.as_deref(), media, line.verified, &line.groups, line.reply.as_ref(), &line.mentions).await
 }
 
 #[cfg(test)]
@@ -213,15 +221,13 @@ mod tests {
     #[tokio::test]
     async fn a_line_that_will_not_save_is_tried_four_times_and_counted() {
         let tries = AtomicUsize::new(0);
-        let last = AtomicUsize::new(0);
-        let saved = save_with_tries("cats/general", "1-0", |last_try| {
+        let saved = save_with_tries("cats/general", "1-0", || {
             tries.fetch_add(1, Ordering::Relaxed);
-            last.fetch_add(usize::from(last_try), Ordering::Relaxed);
             async { Err(Fail::Db(sqlx::Error::PoolTimedOut)) }
         })
         .await;
         assert!(!saved);
-        assert_eq!((tries.load(Ordering::Relaxed), last.load(Ordering::Relaxed)), (4, 1));
+        assert_eq!(tries.load(Ordering::Relaxed), 4);
         let shown = crate::timings::snapshot().to_string();
         assert!(shown.contains("a group chat line"), "the failures are counted: {shown}");
     }
@@ -229,7 +235,7 @@ mod tests {
     #[tokio::test]
     async fn a_line_that_saves_at_last_is_not_tried_again() {
         let tries = AtomicUsize::new(0);
-        let saved = save_with_tries("cats/general", "2-0", |_| {
+        let saved = save_with_tries("cats/general", "2-0", || {
             let n = tries.fetch_add(1, Ordering::Relaxed);
             async move {
                 if n < 2 {

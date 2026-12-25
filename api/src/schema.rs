@@ -14,9 +14,18 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0010-about-draft-stamp", include_str!("../migrations/0010-about-draft-stamp.sql")),
     ("0011-ask-posts", include_str!("../migrations/0011-ask-posts.sql")),
     ("0012-search-indexes", include_str!("../migrations/0012-search-indexes.sql")),
+    ("0013-channel-lines-key", include_str!("../migrations/0013-channel-lines-key.sql")),
+    ("0014-chat-lines-speaker-index", include_str!("../migrations/0014-chat-lines-speaker-index.sql")),
 ];
 
-const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &["0009-notifications-channel-index", "0010-about-draft-stamp", "0011-ask-posts", "0012-search-indexes"];
+const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
+    "0009-notifications-channel-index",
+    "0010-about-draft-stamp",
+    "0011-ask-posts",
+    "0012-search-indexes",
+    "0013-channel-lines-key",
+    "0014-chat-lines-speaker-index",
+];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
     locked(db, MIGRATIONS, false).await.map(|_| ())
