@@ -231,7 +231,11 @@ What goes out is what the box shows when the post request leaves, not what it sh
 that draft, also one closed and opened again. A file or voice clip taken out before then is not
 posted and its upload stops (`dropUpload` in `upload-once.ts`, also a second try after a cut), and
 a move or a new primary counts. A file added after the press, the same one again too, waits for the
-next press. If nothing that can lead a thread is left, the send stops, the words stay and the box
+next press. A video or pdf is read before it shows in the box, for 15 seconds at most
+(`refusalOf` in `files.ts`). Post pressed meanwhile waits for it (`picked-check.ts`) in the sending
+state and sends it along, also when the form was closed. If the file is refused, the send stops with
+those words and the text stays. Chats show a picked file at once and read it as part of its upload.
+If nothing that can lead a thread is left, the send stops, the words stay and the box
 says `add image or video`; a comment with words goes out with the words alone, one without is not
 sent. While the request itself is out, its files cannot be removed or moved, so the box never shows
 another post than the one that was sent; after a failure they can be again. The send key is made

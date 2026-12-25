@@ -15,7 +15,7 @@ export interface ChatVideo {
 export const MAX_VIDEO_BYTES = 10 * 1024 * 1024;
 export const MAX_VIDEO_SECONDS = 30;
 const SLACK_SECONDS = 0.5;
-const READ_MS = 15_000;
+export const READ_MS = 15_000;
 
 const isPicked = (id: string) => isBlobUrl(id) || id.startsWith('data:image/') || id.startsWith('/api/board-files/');
 

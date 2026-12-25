@@ -339,8 +339,8 @@ test('the composers take asAccount and asName only from the check, last, after t
   assert.doesNotMatch(/const as = await asAccountAt[\s\S]+?\n  \}\n/.exec(compose)?.[0].slice(20) ?? 'await', /await/)
   assert.match(compose, /const freshMe = \(\) => void reloadMe\(\)\.then\(identityChanged\)/)
   assert.match(compose, /const pressed = shown\n/)
-  assert.match(compose, /send\(clip, false, pressed, flight, keyNow\)/)
-  assert.match(compose, /send\(clip, true, pressed, flight, keyNow\)/)
+  assert.match(compose, /send\(row, clip, false, pressed, flight, keyNow, back\)/)
+  assert.match(compose, /send\(row, clip, true, pressed, flight, keyNow, back\)/)
   assert.doesNotMatch(compose, /localStorage|useState\(\(\) => readPostAs/)
 })
 

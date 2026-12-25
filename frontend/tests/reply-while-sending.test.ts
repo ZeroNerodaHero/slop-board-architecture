@@ -1360,6 +1360,203 @@ test('a thread left after post was pressed still sends the second try and the re
   assert.equal(findDraft(DRAFT), null)
 })
 
+interface Checked {
+  duration: number
+  onloadedmetadata?: () => void
+  onerror?: () => void
+}
+const checked: Checked[] = []
+let holding = false
+const holdChecks = () => {
+  checked.length = 0
+  holding = true
+}
+afterEach(() => {
+  holding = false
+})
+const plain = document.createElement
+Object.assign(document, {
+  createElement: (name: string) => {
+    if (name !== 'video' || !holding) return plain.call(document, name)
+    const video = { ...nodeOf('video'), duration: 5, load: nothing, currentTime: 0 }
+    checked.push(video as unknown as Checked)
+    return video
+  }
+})
+const asking = () => checked.filter((video) => video.onloadedmetadata)
+const checkEnds = async (seconds = 5, at = -1) => {
+  const video = asking().at(at)!
+  video.duration = seconds
+  flushSync(() => video.onloadedmetadata!())
+  await rest()
+}
+const clip = (name = 'clip.mp4') => new File(['a clip'], name, { type: 'video/mp4' })
+const choose = (...files: File[]) => probe().lead.props.onChange({ target: { files, value: '' } })
+const hurry = async (words = 'first') => {
+  holdChecks()
+  type(words)
+  choose(clip())
+  assert.ok(!pictures().includes('clip.mp4'))
+  send()
+  await rest()
+}
+
+test('a comment sent while its video is checked waits and goes out once with it', async () => {
+  await hurry()
+  assert.deepEqual([posted.length, canSend()], [0, false])
+  send()
+  await rest()
+  await checkEnds()
+  await until(() => posted.length === 1)
+  assert.deepEqual([posted[0]?.text, posted[0]?.fileId, fileTokens.length], ['first', 'file-1', 1])
+  await arrive()
+  await rest()
+  assert.deepEqual([posted.length, box().value, pictures(), findDraft(DRAFT)], [1, '', [], null])
+})
+
+test('a video the check refuses stops the comment, says so and keeps the words', async () => {
+  await hurry()
+  await checkEnds(200)
+  await until(canSend)
+  assert.equal(words(), 'video too long. 2 minutes at most')
+  assert.deepEqual([box().value, pictures(), posted.length, fileTokens.length], ['first', [], 0, 0])
+  await press()
+  assert.equal(posted[0]?.fileId, undefined)
+  await arrive()
+})
+
+test('a check that never ends holds the comment for 15 seconds, then it goes out with the video', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  await hurry()
+  await pass(14)
+  assert.deepEqual([posted.length, canSend()], [0, false])
+  await pass(1)
+  await until(() => posted.length === 1)
+  assert.equal(posted[0]?.fileId, 'file-1')
+  await arrive()
+})
+
+test('a thread left while the video is checked still gets the comment with it', async () => {
+  await hurry()
+  leave()
+  await checkEnds()
+  await until(() => posted.length === 1)
+  assert.deepEqual([posted[0]?.text, posted[0]?.fileId], ['first', 'file-1'])
+  await land()
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('a comment that fails after its thread was left during the check keeps words and video', async () => {
+  await hurry()
+  leave()
+  await checkEnds()
+  await until(() => posted.length === 1)
+  await land(false)
+  assert.equal(findDraft(DRAFT)?.media.length, 1)
+  open()
+  assert.deepEqual([box().value, pictures()], ['first', ['clip.mp4']])
+  await press()
+  assert.equal(keys[1], keys[0])
+  await arrive()
+})
+
+test('a video refused after the thread was left is told on the page', async () => {
+  await hurry()
+  leave()
+  await checkEnds(200)
+  assert.deepEqual(strandedNotice(), { title: 'video too long. 2 minutes at most', kept: true })
+  assert.equal(findDraft(DRAFT)?.text, 'first')
+  assert.equal(posted.length, 0)
+})
+
+for (const [what, from, to] of [['logging out', 'ann', null], ['switching accounts', 'ann', 'bob'], ['logging in', null, 'ann']] as const) {
+  test(`${what} while the video is checked sends and uploads nothing`, async () => {
+    store.set(meAtom, from)
+    writePostAs('tech', true)
+    try {
+      await hurry()
+      flushSync(() => store.set(meAtom, to))
+      await checkEnds()
+      await until(canSend)
+      assert.deepEqual([posted.length, box().value, pictures()], [0, 'first', ['clip.mp4']])
+      assert.ok(words())
+    } finally {
+      writePostAs('tech', false)
+    }
+  })
+}
+
+test('a picture taken out while the video is checked stays out', async () => {
+  await pick('one.png')
+  await pick('two.png')
+  await hurry()
+  takeOut(probe().attach.props.children[1].props.images.pictures[0]!.key)
+  await checkEnds()
+  await until(() => posted.length === 1)
+  assert.equal((posted[0]!.imageIds as string[]).length, 1)
+  assert.equal(posted[0]!.fileId, 'file-1')
+  await arrive()
+})
+
+test('words typed while the video is checked stay for the next comment', async () => {
+  await hurry()
+  type('first and more')
+  await checkEnds()
+  await until(() => posted.length === 1)
+  assert.equal(posted[0]?.text, 'first')
+  await arrive()
+  assert.equal(box().value, 'and more')
+})
+
+test('two files picked one after the other both have to pass before the comment goes', async () => {
+  holdChecks()
+  type('first')
+  choose(clip('one.mp4'))
+  choose(clip('two.mp4'))
+  send()
+  await rest()
+  await checkEnds(5, 1)
+  assert.equal(posted.length, 0)
+  await checkEnds(200, 0)
+  await until(canSend)
+  assert.equal(words(), 'video too long. 2 minutes at most')
+  assert.deepEqual([posted.length, pictures()], [0, ['two.mp4']])
+})
+
+test('a refused file picked with a good one stops the comment and leaves the good one in the box', async () => {
+  holdChecks()
+  type('first')
+  choose(new File(['x'], 'one.png', { type: 'image/png' }), clip())
+  send()
+  await rest()
+  await checkEnds(200)
+  await until(canSend)
+  assert.equal(words(), 'video too long. 2 minutes at most')
+  assert.deepEqual([posted.length, pictures()], [0, ['one.png']])
+})
+
+test('a file picked after the press waits for the next one', async () => {
+  await hurry()
+  choose(new File(['x'], 'late.png', { type: 'image/png' }))
+  await until(() => pictures().includes('late.png'))
+  await checkEnds()
+  await until(() => posted.length === 1)
+  assert.deepEqual([posted[0]?.imageIds ?? [], posted[0]?.fileId], [[], 'file-1'])
+  await arrive()
+  assert.deepEqual(pictures(), ['late.png'])
+})
+
+test('a lost picture picked again and sent at once is still the same comment', async () => {
+  const key = await losePicture('ok')
+  takeOut(key)
+  choose(new File(['first picture'], 'again.png', { type: 'image/png' }))
+  await press()
+  assert.equal(keys[1], keys[0])
+  assert.deepEqual(posted[1]?.imageIds, posted[0]?.imageIds)
+  await arrive()
+  assert.deepEqual([pictures(), findDraft(DRAFT)], [[], null])
+})
+
 const tell = (name: string) => [...(heard.get(name) ?? [])].forEach((fn) => fn())
 const seen = (state: 'visible' | 'hidden') => {
   Object.assign(document, { visibilityState: state })

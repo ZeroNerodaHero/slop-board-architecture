@@ -1098,6 +1098,132 @@ test('the autosave after a picture cloudflare gave up on does not send it again'
   assert.equal(asked, 1)
 })
 
+interface Checked {
+  duration: number
+  onloadedmetadata?: () => void
+  onerror?: () => void
+}
+const checked: Checked[] = []
+let holding = false
+const holdChecks = () => {
+  checked.length = 0
+  holding = true
+}
+afterEach(() => {
+  holding = false
+})
+const plain = document.createElement
+Object.assign(document, {
+  createElement: (name: string) => {
+    if (name !== 'video' || !holding) return plain.call(document, name)
+    const video = { ...nodeOf('video'), duration: 5, load: nothing, currentTime: 0 }
+    checked.push(video as unknown as Checked)
+    return video
+  }
+})
+const asking = () => checked.filter((video) => video.onloadedmetadata)
+const checkEnds = async (seconds = 5, at = -1) => {
+  const video = asking().at(at)!
+  video.duration = seconds
+  flushSync(() => video.onloadedmetadata!())
+  await wait(30)
+}
+const clip = (name = 'clip.mp4') => new File(['a clip'], name, { type: 'video/mp4' })
+const choose = (file: File) => {
+  const input = made.findLast((node) => propsOf(node)?.type === 'file')!
+  ;(propsOf(input)!.onChange as (e: unknown) => void)({ target: { files: [file], value: '' } })
+}
+const hurry = async () => {
+  holdChecks()
+  type('thread-subject', 'hello')
+  type('thread-text', 'first')
+  choose(clip())
+  press('thread-send')
+  await wait(30)
+}
+
+test('a thread started while its video is checked waits and goes out once with it', async () => {
+  await hurry()
+  assert.deepEqual([sending(), notice(), posted.length], [true, undefined, 0])
+  press('thread-send')
+  await checkEnds()
+  await until(() => posted.length === 1)
+  assert.deepEqual([posted[0]?.subject, posted[0]?.text, posted[0]?.fileId], ['hello', 'first', 'up-1'])
+  answer(true)
+  await until(() => board.path === '/board/tech/made')
+  assert.deepEqual([posted.length, drafts()], [1, []])
+})
+
+test('a thread whose video the check refuses is not started, says so and keeps the words', async () => {
+  await hurry()
+  await checkEnds(200)
+  await until(() => !sending())
+  assert.equal(notice(), 'video too long. 2 minutes at most')
+  assert.deepEqual([posted.length, uploads, drafts()], [0, 0, [['hello', 'first']]])
+})
+
+test('a form closed while its video is checked still starts one thread with it', async () => {
+  await hurry()
+  await close()
+  await checkEnds()
+  await until(() => posted.length === 1)
+  assert.equal(posted[0]?.fileId, 'up-1')
+  answer(true)
+  await until(() => drafts().length === 0)
+  assert.deepEqual([posted.length, board.path], [1, '/board/tech'])
+})
+
+test('a form closed during the check keeps words and video when the thread fails', async () => {
+  await hurry()
+  await close()
+  await checkEnds()
+  await until(() => posted.length === 1)
+  answer(false)
+  await wait(50)
+  assert.deepEqual([drafts(), readDrafts()[0]!.media.length], [[['hello', 'first']], 1])
+  board.show(true)
+  press('thread-resume')
+  await start()
+  assert.deepEqual([posted[1]?.fileId, keys[1]], ['up-1', keys[0]])
+  answer(false)
+  await wait(30)
+})
+
+test('media cleared while a video is checked leaves the video out', async () => {
+  await fill()
+  holdChecks()
+  choose(clip())
+  press('thread-send')
+  await wait(30)
+  press('thread-clear-media')
+  await until(() => !sending())
+  assert.equal(notice(), 'add image or video')
+  await checkEnds()
+  assert.deepEqual([tiles(), posted.length], [[], 0])
+})
+
+test('a video checked while another draft is open goes with its own thread', async () => {
+  saveOther()
+  await hurry()
+  resume('other')
+  await checkEnds()
+  await until(() => posted.length === 1)
+  assert.deepEqual([posted[0]?.subject, posted[0]?.fileId], ['hello', 'up-1'])
+  assert.deepEqual(tiles(), [])
+  answer(true)
+  await wait(50)
+  assert.deepEqual(drafts(), [['other', 'theirs']])
+})
+
+test('a text file alone still does not start a thread while it is picked', async () => {
+  type('thread-subject', 'hello')
+  choose(new File(['x'], 'notes.txt', { type: 'text/plain' }))
+  press('thread-send')
+  await wait(50)
+  assert.equal(notice(), 'image or video needed')
+  assert.equal(posted.length, 0)
+})
+
 for (const status of [429, 503, 504, 520, 522, 523]) {
   test(`a waiting send still sends a picture again after a ${status}`, async () => {
     uploadStatuses = [status]

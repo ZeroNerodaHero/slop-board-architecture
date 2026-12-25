@@ -25,6 +25,18 @@ export function leadsThread(files: readonly { kind: string }[]): boolean {
   return nonImages.length === 1 && nonImages[0]?.kind === 'video'
 }
 
+export function fitIn<T extends { kind: string }>(prev: readonly T[], held: readonly T[], { images, single, voice }: { images: number; single: boolean; voice: boolean }): { files: T[]; words: string | null } {
+  const docs = held.filter((item) => item.kind !== 'image')
+  const pictures = held.filter((item) => item.kind === 'image')
+  const taken = single && (voice || prev.some((item) => item.kind !== 'image'))
+  const doc = taken ? undefined : docs.at(-1)
+  const kept = doc ? prev.filter((item) => item.kind === 'image') : prev
+  const room = Math.max(0, images - kept.filter((item) => item.kind === 'image').length)
+  const files = [...kept, ...pictures.slice(0, room), ...(doc ? [doc] : [])]
+  if (pictures.length > room) return { files, words: `${images} pictures at most` }
+  return { files, words: single && docs.length > (taken ? 0 : 1) ? ONE_CLIP : null }
+}
+
 export function previewRow(files: readonly LeadFile[], voice: string | null): PreviewTile[] {
   const tiles = files.flatMap((item): PreviewTile[] => {
     if (item.kind === 'image') return item.url ? [{ key: item.key, kind: 'image', url: item.url }] : []
