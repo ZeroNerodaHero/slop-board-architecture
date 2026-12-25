@@ -3,7 +3,7 @@ import { type CSSProperties, memo, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
-import { Ago } from '@/app/board/clock'
+import { Ago, useAgoBrief } from '@/app/board/clock'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import type { BulletinItem } from '@/app/home/bulletin-service'
@@ -33,13 +33,15 @@ function wordsOf(item: BulletinItem): { head: string; lines: string[] } {
 }
 
 function Kick({ item, place }: { item: BulletinItem; place: StoryPlace }) {
+  const narrow = place === 'ad'
   return (
     <span data-kick className={cn('flex h-3.5 min-w-0 shrink-0 gap-1 whitespace-nowrap text-textTertiary', MONO)}>
       <span className={FITS}>
         <span className="max-w-full truncate font-semibold" style={{ color: item.color }}>
           /{item.board}/
         </span>
-        <span className="ml-1 max-w-max grow basis-[5ch] truncate">no.{item.opNum}</span>
+        {narrow && <span className="w-1 max-w-1 grow basis-[1.8px]" />}
+        <span className={cn('shrink-0', !narrow && 'ml-1')}>no.{item.opNum}</span>
       </span>
       {place === 'lead' && (
         <span className="inline-flex shrink-0 items-center gap-[3px] text-caution">
@@ -145,10 +147,11 @@ const INNER: Record<StoryPlace, string> = {
 }
 
 const Story = memo(function Story({ item, place }: { item: BulletinItem; place: StoryPlace }) {
+  const age = useAgoBrief(item.at)
   const tint: CSSProperties | undefined = place === 'ad' || place === 'wide-ad' ? { borderTopColor: item.color } : undefined
   return (
     <li className={cn('min-w-0', SPAN[place])} style={tint}>
-      <Link to={`/board/${item.board}/${item.slug}`} aria-label={`open thread: ${wordsOf(item).head}`} data-story={place} className={cn(STORY, INNER[place])}>
+      <Link to={`/board/${item.board}/${item.slug}`} aria-label={`open thread: ${wordsOf(item).head}, ${item.by ?? 'anon'}, ${age}`} data-story={place} className={cn(STORY, INNER[place])}>
         {body(item, place)}
       </Link>
     </li>
