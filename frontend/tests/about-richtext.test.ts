@@ -36,6 +36,28 @@ test('editor html with strike and sizes turns into markdown', () => {
   assert.equal(markdownToHtml(htmlToMarkdown('<p>{lg|typed}</p>')), '<p>{lg|typed}</p>');
 });
 
+test('a look the browser wrote as a style on a sized word or a link is kept', () => {
+  const sm = (style: string, words = 'c') => `<span data-size="sm" style="${style}">${words}</span>`;
+  const xs = '<span data-size="xs" style="">de</span>';
+  assert.equal(htmlToMarkdown(`<p>${sm('font-weight: bold;')}${xs}</p>`), '**{sm|c}**{xs|de}');
+  assert.equal(htmlToMarkdown(`<p>${sm('font-style: italic;')}${xs}</p>`), '*{sm|c}*{xs|de}');
+  assert.equal(htmlToMarkdown(`<p>${sm('text-decoration-line: line-through;')}${xs}</p>`), '~~{sm|c}~~{xs|de}');
+  assert.equal(htmlToMarkdown(`<p>${sm('text-decoration: line-through;')}${xs}</p>`), '~~{sm|c}~~{xs|de}');
+  assert.equal(htmlToMarkdown(`<p>${sm('font-weight: bold; font-style: italic;')}${xs}</p>`), '***{sm|c}***{xs|de}');
+  assert.equal(htmlToMarkdown('<p><a href="https://x.example/a" style="font-weight: bold;">c</a>d</p>'), '**[c](https://x.example/a)**d');
+  assert.equal(htmlToMarkdown('<p><em style="font-weight: bold;">c</em>d</p>'), '***c***d');
+});
+
+test('a look that is there as a tag and as a style is written once', () => {
+  assert.equal(htmlToMarkdown('<p>a <strong style="font-weight: bold;">b</strong></p>'), 'a **b**');
+  assert.equal(htmlToMarkdown('<p>a <strong><span data-size="sm" style="font-weight: bold;">b</span></strong></p>'), 'a **{sm|b}**');
+});
+
+test('a style that is no look, or stands on pasted words, changes nothing', () => {
+  assert.equal(htmlToMarkdown('<p><span data-size="sm" style="font-weight: normal; font-size: 14px;">c</span></p>'), '{sm|c}');
+  assert.equal(htmlToMarkdown('<p><span style="font-weight: bold;">c</span></p>'), 'c');
+});
+
 test('unsafe or unknown spans are dropped', () => {
   assert.equal(htmlToMarkdown('<span style="font-size:90px" onclick="x()">a</span>'), 'a');
   assert.equal(htmlToMarkdown('<span data-size="huge">a</span>'), 'a');

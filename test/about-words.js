@@ -986,6 +986,47 @@ if (ENGINE === 'chromium')
       async (browser, user) => void (await edit(browser, user, false, softLines(mark('one two'), mark('six ten')), async (box) => (await composeOver(box, 7), want)))
     ]);
 
+const looks = (root) =>
+  root.evaluate((el) => {
+    const seen = [];
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      const { fontWeight, fontStyle } = getComputedStyle(t.parentElement);
+      let struck = false;
+      for (let up = t.parentElement; up !== el.parentElement; up = up.parentElement) struck ||= getComputedStyle(up).textDecorationLine.includes('line-through');
+      for (const c of t.data) if (/[a-z]/i.test(c)) seen.push(c + (Number(fontWeight) >= 600 ? 'b' : '') + (fontStyle === 'italic' ? 'i' : '') + (struck ? 's' : ''));
+    }
+    return seen.join(' ');
+  });
+const MARK_KEYS = [['b', bold], ['i', lean], ['Shift+x', (w) => `~~${w}~~`]];
+for (const [key, mark] of MARK_KEYS)
+  for (const [what, md, from, count, more, want] of [
+    ['one of two sized words', mark('{sm|c}{xs|de}'), 'de', 2, [], `${mark('{sm|c}')}{xs|de}`],
+    ['one of two sized words, undone and redone,', mark('{sm|c}{xs|de}'), 'de', 2, [UNDO, REDO], `${mark('{sm|c}')}{xs|de}`],
+    ['one of two sized words, undone,', mark('{sm|c}{xs|de}'), 'de', 2, [UNDO], mark('{sm|c}{xs|de}')],
+    ['the middle one of three sized words', mark('{sm|ab}{xl|cd}{xs|ef}'), 'cd', 2, [], `${mark('{sm|ab}')}{xl|cd}${mark('{xs|ef}')}`],
+    ['a sized word before a link', mark(`{sm|cd}[ef]${LINK}`), 'cd', 2, [], `{sm|cd}${mark(`[ef]${LINK}`)}`]
+  ])
+    CASES.push([
+      `${key} takes the look off ${what} in ${JSON.stringify(md)} and leaves the rest`,
+      async (browser, user) => {
+        let shown = '';
+        const html = await edit(browser, user, false, md, async ({ page, caret }) => {
+          await caret(from, 0);
+          for (let i = 0; i < count; i += 1) await page.keyboard.press('Shift+ArrowRight');
+          await presses(page, `ControlOrMeta+${key}`, ...more);
+          shown = await looks(page.locator(INK));
+          return want;
+        });
+        const context = await browser.newContext();
+        const page = await context.newPage();
+        await page.setContent(`<div id="live">${html}</div>`);
+        const live = await looks(page.locator('#live'));
+        await context.close();
+        expect(live === shown, `the editor shows ${shown}, the page ${live}`);
+      }
+    ]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
   const todo = CASES.filter(([name]) => ONLY.test(name));
