@@ -10,6 +10,7 @@ import type { BulletinItem } from '@/app/home/bulletin-service'
 import { useBulletinSource } from '@/app/home/bulletin-window'
 import { FRONT_STORIES, frontPage, smallStories, type StoryPlace } from '@/app/home/front-page'
 import { Button } from '@/shared-components/Button'
+import { markedPieces } from '@/shared-components/direction-marks'
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar'
 import { RowText } from '@/shared-components/RowText'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
@@ -70,13 +71,13 @@ function Picture({ item, className, eager = false, small = false }: { item: Bull
   )
 }
 
-function Text({ lines, typed, className }: { lines: string[]; typed?: string; className: string }) {
+function Text({ lines, breaks, className }: { lines: string[]; breaks?: string; className: string }) {
   if (lines.length === 0) return null
   return (
-    <span className={cn('overflow-hidden text-textSecondary [overflow-wrap:anywhere]', className, typed)}>
+    <span className={cn('overflow-hidden text-textSecondary [overflow-wrap:anywhere]', className, breaks)}>
       {lines.map((line, i) => (
         <span key={i} className={cn(greenLine(line) && 'block text-increase')}>
-          {line}{' '}
+          {markedPieces(line)}{' '}
         </span>
       ))}
     </span>
@@ -87,14 +88,14 @@ const HEAD = 'line-clamp-3 font-bold tracking-[-0.02em] text-textPrimary [overfl
 
 function body(item: BulletinItem, place: StoryPlace): ReactNode {
   const { head, lines } = wordsOf(item)
-  const headTyped = item.subject ? undefined : item.typed
+  const headBreaks = item.subject ? undefined : item.breaks
   if (place === 'lead') {
     return (
       <>
         <Kick item={item} place={place} />
         <Picture item={item} eager className="h-[156px] w-full" />
-        <span className={cn(HEAD, 'text-[28px] leading-[1.1] tracking-[-0.035em]', headTyped)}>{head}</span>
-        <Text lines={lines} typed={item.typed} className="block h-[60px] columns-2 gap-3.5 text-sm leading-5 [column-rule:1px_solid_rgb(var(--primary-stroke))]" />
+        <span className={cn(HEAD, 'text-[28px] leading-[1.1] tracking-[-0.035em]', headBreaks)}>{head}</span>
+        <Text lines={lines} breaks={item.breaks} className="block h-[60px] columns-2 gap-3.5 text-sm leading-5 [column-rule:1px_solid_rgb(var(--primary-stroke))]" />
       </>
     )
   }
@@ -103,8 +104,8 @@ function body(item: BulletinItem, place: StoryPlace): ReactNode {
       <>
         <Kick item={item} place={place} />
         <Picture item={item} eager className="h-[86px] w-full" />
-        <span className={cn(HEAD, 'text-[17px] leading-[1.15]', headTyped)}>{head}</span>
-        <Text lines={lines} typed={item.typed} className="line-clamp-5 text-[13px] leading-[1.42]" />
+        <span className={cn(HEAD, 'text-[17px] leading-[1.15]', headBreaks)}>{head}</span>
+        <Text lines={lines} breaks={item.breaks} className="line-clamp-5 text-[13px] leading-[1.42]" />
       </>
     )
   }
@@ -120,7 +121,7 @@ function body(item: BulletinItem, place: StoryPlace): ReactNode {
         )}
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <Kick item={item} place={place} />
-          <span className={cn('truncate text-sm font-semibold leading-tight text-textPrimary', headTyped)}>
+          <span className={cn('truncate text-sm font-semibold leading-tight text-textPrimary', headBreaks)}>
             <RowText text={head} />
           </span>
         </span>
@@ -132,7 +133,7 @@ function body(item: BulletinItem, place: StoryPlace): ReactNode {
       <Picture item={item} small className="h-[52px] w-full rounded-none border-0 border-b border-primaryStroke" />
       <span className="flex min-h-0 flex-1 flex-col gap-[5px] px-2 pb-2 pt-[7px]">
         <Kick item={item} place={place} />
-        <span className={cn(HEAD, 'text-[13px] font-semibold leading-tight tracking-[-0.005em]', headTyped)}>{head}</span>
+        <span className={cn(HEAD, 'text-[13px] font-semibold leading-tight tracking-[-0.005em]', headBreaks)}>{head}</span>
       </span>
     </>
   )

@@ -35,7 +35,7 @@ export interface BulletinItem {
   by: string | null
   subject: string
   lines: string[]
-  typed?: string
+  breaks?: string
   replies: number
   views: number
   image: string | null
@@ -137,7 +137,7 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
     by: card.opName ?? null,
     subject,
     lines,
-    typed: bound.className,
+    breaks: bound.className,
     replies: card.replies,
     views: card.views,
     image,

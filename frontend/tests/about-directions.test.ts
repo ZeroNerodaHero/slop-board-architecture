@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import './alias.ts';
 
 const { markdownToHtml } = await import('../src/infra/about-blocks.ts');
-const { loadOf } = await import('../src/shared-components/about/directions.ts');
+const { turnReader } = await import('../src/shared-components/about/directions.ts');
 const { BLOCK_MOST, calm, costOf, NO_LIMITS, roomOf, tooDear, weigh } = await import('../src/shared-components/about/drawing-cost.ts');
 const { cheapPieces } = await import('../src/shared-components/about/cheap-drawing.ts');
 
@@ -17,6 +17,11 @@ const PHONE = roomOf(366, 1, 12);
 const DESK = roomOf(1_000, 1, 12);
 const QUARTER = roomOf(1_000, 1 / 4, 12, { ...NO_LIMITS, calm: true });
 const cost = (md: string, wide: number) => costOf(weigh(markdownToHtml(md)), wide);
+const turnsOf = (text: string) =>
+  text.split(' ').reduce((sum, word) => {
+    const reader = turnReader();
+    return [...word].reduce((turns, c) => turns + reader.read(c), sum);
+  }, 0);
 const dear = (md: string) => tooDear(weigh(markdownToHtml(md)), DESK);
 
 const TONGUES: Record<string, { names: string[]; words: string[]; coin: string; answers: string; title: string }> = {
@@ -112,11 +117,11 @@ test('switches between words cost little, however long the text', () => {
 });
 
 test('a separator inside a number is no switch, two signs between digits are', () => {
-  assert.equal(loadOf('ב 12.5,3:4/5-6'), 0);
-  assert.equal(loadOf('ב ١٢٫٥٠٠,٣'), 0);
+  assert.equal(turnsOf('ב 12.5,3:4/5-6'), 0);
+  assert.equal(turnsOf('ב ١٢٫٥٠٠,٣'), 0);
   for (const unit of ["1'", '1(', '1..', '1\u00a0\u00a0', '-٢', '߁1', '\u{1e950}1', 'א\u{18b00}', 'א\u{1aff0}', '٣،2', '٣:2:', '٣.2.', '٣1', '۴٣', '۴.٣'])
-    assert.ok(loadOf(`א ${fill(unit)}`) > 1, unit);
-  assert.ok(loadOf("ב 1'1") > 0);
+    assert.ok(turnsOf(`א${fill(unit)}`) > 3_000, unit);
+  assert.ok(turnsOf("ב 1'1") > 0);
 });
 
 test('a text box that is being edited is left alone', () => {

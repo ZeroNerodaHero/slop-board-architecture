@@ -32,6 +32,14 @@ const REAL = [
   'да\n'.repeat(300),
   'วันนี้อากาศดีมากเราจึงไปเดินเล่นที่สวนสาธารณะกับเพื่อนแล้วก็กินข้าวด้วยกัน'.repeat(10)
 ];
+const glued = (n, words) => many(n, (i) => words[i % words.length]).join(',');
+const TONGUES = [
+  ['מילים לשיעור אנגלית', ['tree=עץ', 'car=מכונית', 'milk=חלב', 'door=דלת', 'moon=ירח'], ['דנה+052-3456789', 'אורי+054-1234567', 'מאיה+050-7654321']],
+  ['قائمة الصف الأول', ['tree=شجرة', 'car=سيارة', 'milk=حليب', 'door=باب', 'moon=قمر'], ['سارة+052-3456789', 'عمر+054-1234567', 'ليلى+050-7654321']],
+  ['واژه های درس اول', ['tree=درخت', 'car=ماشین', 'milk=شیر', 'door=در', 'moon=ماه'], ['مریم+052-3456789', 'رضا+054-1234567', 'نگار+050-7654321']]
+];
+const LISTS = TONGUES.flatMap(([title, words, people]) => [...[27, 45, 62, 200].map((n) => `${title}\n${glued(n, words)}`), `${title}\n${glued(45, people)}`]);
+const LEAK = '\u2069\u202c\u202ehello there';
 const TEXTS = {
   letters: (n) => () => fill('aא', n),
   arabic: (n) => () => fill('aאا', n),
@@ -39,6 +47,10 @@ const TEXTS = {
   mongolian: (n) => () => fill('ᠠ', n),
   marks: (n) => () => fill('\u202e\u2067aאا\u2066', n),
   sentences: (n) => () => fill('مرحبا بالعالم اليوم ', n),
+  near: (n) => () => fill('سa', Math.min(n, 390)),
+  under: (n) => () => fill('سa', Math.min(n, 520)),
+  lists: (n) => (i) => LISTS[i % LISTS.length].slice(0, n),
+  leak: () => () => LEAK,
   plain: (n) => () => fill('ab ', n),
   real: () => (i) => REAL[i % REAL.length]
 };
@@ -59,7 +71,7 @@ const card = (text, i) => ({
   excerpt: text.slice(0, 140), opText: text, thumb: null, last: [{ no: 900 + i, name: 'fo3', at: NOW - i * 60000, text: text.slice(0, 300), thumb: null }]
 });
 
-const news = (text, i) => ({ postId: 5000 + i, board: 'art', slug: `t${i % 50}-art`, subject: `thread ${i}`, kind: 'reply', text: text.slice(0, 280), images: [], reply: null, at: NOW + i * 1000, closed: false, sunk: false });
+const news = (text, i) => ({ postId: 5000 + i, board: 'art', slug: `t${i % 50}-art`, subject: `thread ${i}`, kind: 'reply', text: text.slice(0, 280), images: [], reply: { text: REAL.includes(text) ? text : LEAK }, at: NOW + i * 1000, closed: false, sunk: false });
 const post = (text, i) => ({ id: i + 1, text, at: NOW + i * 60000, op: i === 0, images: [], audio: null, file: null, reply: null });
 
 function answer(p, words) {
@@ -131,18 +143,19 @@ const openChat = async (page) => {
   await page.evaluate(() => document.querySelector('#friends-manage').click());
   await page.locator('#friend-row-fo3-chat').click();
 };
-const home = { n: 2000, path: '/', few: 3, part: true, more: ['unbroken', 'sentences'], go: async () => undefined };
+const home = { n: 2000, path: '/', few: 3, more: ['unbroken', 'sentences'], go: async () => undefined };
 const club = { n: 1490, path: '/groups/club' };
 const PLACES = {
-  thread,
+  thread: { ...thread, copy: true },
   'thread, phone': { ...thread, phone: true },
-  'group chat': { ...club, rows: '#chat [data-id]', few: 0, go: async () => undefined },
+  'group chat': { ...club, copy: true, rows: '#chat [data-id]', few: 0, go: async () => undefined },
   'group chat, phone': { ...club, path: '/groups/club/general', phone: true, rows: '#chat [data-id]', few: 0, go: async () => undefined },
-  'private chat': { ...club, path: '/profile/fo3', rows: '#friend-chat [data-id]', ready: '#friends-manage', go: openChat },
+  'private chat': { ...club, copy: true, path: '/profile/fo3', rows: '#friend-chat [data-id]', ready: '#friends-manage', go: openChat },
   'board list': { ...board50, rows: '#board-list article', go: async () => undefined },
   'board list, phone': { ...board50, phone: true, rows: '#phone-board-list > li', go: async () => undefined },
   home: { ...home, shape: 'block', rows: '[data-title=bulletin] a[data-size]' },
   'home, rounded': { ...home, rows: '[data-title=bulletin] a[data-size]' },
+  'new posts': { ...home, few: 3, more: [], shown: 280, rows: '#home-feed li' },
   'home, phone': { ...home, phone: true, rows: '#front-page > li' },
   'group search': {
     ...club,
@@ -200,6 +213,105 @@ async function show(browser, place, kind, look = {}) {
   return { context, page, rows, gap };
 }
 
+const ordered = (page, rows, texts) =>
+  page.evaluate(
+    ([rows, texts]) => {
+      const HIDDEN = /[\u200b\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+      const nodesIn = (el) => {
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const out = [];
+        for (let node = walk.nextNode(); node; node = walk.nextNode()) out.push(node);
+        return out;
+      };
+      const spots = (node, row, most) => {
+        const range = document.createRange();
+        const from = row.getBoundingClientRect();
+        let bottom = from.bottom;
+        for (let up = node.parentElement; up !== row; up = up.parentElement) if (getComputedStyle(up).overflowY !== 'visible') bottom = Math.min(bottom, up.getBoundingClientRect().bottom);
+        const out = [];
+        for (let i = 0; i < node.length && out.length < most; i += 1) {
+          if (HIDDEN.test(node.data[i])) continue;
+          range.setStart(node, i);
+          range.setEnd(node, i + 1);
+          const { x, y, width } = range.getBoundingClientRect();
+          if (y > bottom - 4) break;
+          out.push([x - from.x, y - from.y, width]);
+        }
+        return out;
+      };
+      const seen = { lines: 0, wrong: [] };
+      const found = [...document.querySelectorAll(rows)];
+      const units = [...new Set(texts.flatMap((text) => [text, text.replaceAll('\n', ' '), ...text.split('\n')]))].sort((a, b) => a.length - b.length);
+      const done = new Set();
+      for (const row of found) {
+        for (const node of nodesIn(row)) {
+          const words = node.data.replaceAll('\u200b', '');
+          const line = words.trim().length > 8 && units.find((unit) => unit.startsWith(words.trimEnd()));
+          if (!line || done.has(line)) continue;
+          done.add(line);
+          const el = node.parentElement;
+          for (let up = el; up !== row.parentElement; up = up.parentElement) if (getComputedStyle(up).contentVisibility === 'auto') up.style.contentVisibility = 'visible';
+          const before = spots(node, row, 3000);
+          for (let up = el; up !== row.parentElement; up = up.parentElement) {
+            up.style.lineBreak = 'auto';
+            if (getComputedStyle(up).unicodeBidi === 'isolate-override') up.style.unicodeBidi = getComputedStyle(up).display === 'inline' ? 'normal' : 'isolate';
+          }
+          const kept = node.data;
+          node.data = line;
+          const plain = spots(node, row, before.length);
+          node.data = kept;
+          const off = before.findIndex((spot, i) => !plain[i] || spot.some((n, j) => Math.abs(n - plain[i][j]) > 0.1));
+          seen.lines += 1;
+          if (before.length < 8 || off >= 0) seen.wrong.push(`${line.length} letters "${line.slice(0, 10)}" from letter ${off} of ${before.length}`);
+        }
+      }
+      return seen;
+    },
+    [rows, texts]
+  );
+
+const copied = (page, rows, texts) =>
+  page.evaluate(
+    ([rows, texts]) => {
+      for (const row of document.querySelectorAll(rows)) for (const el of row.querySelectorAll('*')) if (getComputedStyle(el).contentVisibility === 'auto') el.style.contentVisibility = 'visible';
+      const lost = new Set();
+      for (const row of document.querySelectorAll(rows)) {
+        getSelection().selectAllChildren(row);
+        const words = getSelection().toString();
+        for (const text of texts) if (row.textContent.replaceAll('\u200b', '').includes(text) && !words.includes(text)) lost.add(text.slice(0, 20));
+      }
+      return [...lost];
+    },
+    [rows, texts]
+  );
+
+const turned = (page, rows, leak) =>
+  page.evaluate(
+    ([rows, leak]) => {
+      const range = document.createRange();
+      const out = new Set();
+      for (const row of document.querySelectorAll(rows)) {
+        const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+        for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+          if (node.data.includes(leak) || node.length < 2) continue;
+          let last;
+          for (let i = 0; i < node.length; i += 1) {
+            range.setStart(node, i);
+            range.setEnd(node, i + 1);
+            const box = range.getBoundingClientRect();
+            if (last && box.width > 0 && Math.abs(box.y - last.y) < 2 && box.x < last.x - 0.5) {
+              out.add(node.data.slice(0, 20));
+              break;
+            }
+            if (box.width > 0) last = box;
+          }
+        }
+      }
+      return [...out];
+    },
+    [rows, leak]
+  );
+
 module.exports = { PLACES, show };
 
 const CASES = Object.fromEntries(
@@ -207,24 +319,37 @@ const CASES = Object.fromEntries(
     place,
     async (browser) => {
       const seen = {};
-      const { part, inline, more = [] } = PLACES[place];
-      const kinds = process.env.KINDS ? process.env.KINDS.split(',') : ['plain', 'letters', 'arabic', ...more, 'real'];
+      const { n, shown = n, copy, inline, more = [] } = PLACES[place];
+      const kinds = process.env.KINDS ? process.env.KINDS.split(',') : ['plain', 'letters', 'arabic', 'marks', 'near', 'under', ...more, 'lists', 'leak', 'real'];
       for (const kind of kinds) {
         const { context, page, rows, gap } = await show(browser, place, kind);
         seen[kind] = gap;
-        const { all, typed, waiting } = await page.locator(rows).evaluateAll((found) => ({
-          all: found.length,
+        const { typed, waiting } = await page.locator(rows).evaluateAll((found) => ({
           typed: found.filter((row) => [...row.querySelectorAll('*')].some((el) => getComputedStyle(el).unicodeBidi === 'isolate-override')).length,
           waiting: found.filter((row) => [...row.querySelectorAll('*')].some((el) => getComputedStyle(el).contentVisibility === 'auto')).length
         }));
         if (process.env.MEASURE) seen[`${kind} typed`] = typed;
-        else if (kind === 'real') {
-          expect(typed === 0, `${typed} rows people write are drawn as typed`);
+        else expect(typed === 0, `${typed} ${kind} rows have their letters forced into one direction`);
+        if (kind === 'real' && !process.env.MEASURE) {
           if (inline) expect(waiting === 0, `${waiting} rows people write are not drawn behind the name`);
-        } else if (kind === 'letters' || kind === 'arabic') expect(part ? typed > 0 : typed === all, `${typed} of ${all} ${kind} rows are drawn as typed`);
+        }
+        if (kind === 'lists') {
+          const { lines, wrong } = await ordered(page, rows, LISTS.map((text) => text.slice(0, shown)));
+          seen['lines compared'] = lines;
+          expect(lines > 0, 'no line of a list was found');
+          expect(wrong.length === 0, `${wrong.length} of ${lines} lines of lists are not where an unprotected text has them: ${wrong.slice(0, 3).join('; ')}`);
+        }
+        if (kind === 'leak' || kind === 'plain') {
+          const others = await turned(page, rows, LEAK.slice(-5));
+          expect(others.length === 0, `direction marks turn the text beside them: ${others.join(', ')}`);
+        }
+        if (copy && ['lists', 'marks', 'letters'].includes(kind)) {
+          const lost = await copied(page, rows, kind === 'lists' ? LISTS.flatMap((text) => text.slice(0, n).split('\n')) : [TEXTS[kind](n)(0)]);
+          expect(lost.length === 0, `${kind}: ${lost.length} texts are copied with other letters: ${lost.slice(0, 3).join('; ')}`);
+        }
         await context.close();
       }
-      if (!process.env.MEASURE) for (const kind of kinds.filter((kind) => kind !== 'plain' && kind !== 'real')) expect(seen[kind] < seen.plain + MOST, `${kind} stopped the page for ${seen[kind]} ms, plain words for ${seen.plain}`);
+      if (!process.env.MEASURE) for (const kind of kinds.filter((kind) => !['plain', 'real', 'lists', 'leak'].includes(kind))) expect(seen[kind] < seen.plain + MOST, `${kind} stopped the page for ${seen[kind]} ms, plain words for ${seen.plain}`);
       return JSON.stringify(seen);
     }
   ])
