@@ -1337,7 +1337,7 @@
       "how": [
         "In a DM only the person who sent a message can delete it.",
         "In a group, owners and roles with the kick power can delete other people's messages too, but a role cannot delete an owner's message.",
-        "A pinned message that is deleted is also unpinned.",
+        "Its pictures, video and voice message are deleted for good, unless something else still uses them. A pinned one is also unpinned.",
         "There is no way to edit a sent message."
       ],
       "also": [
@@ -2779,7 +2779,7 @@
         "You must join to send, react or go in a voice channel.",
         "A channel that only some roles can see stays hidden, with its pictures too.",
         "Private groups are for members only.",
-        "Once a message is deleted or its link card is hidden, visitors can't open the pictures that went, unless another message they can read still shows them."
+        "A deleted message takes its files with it. Once a link card is hidden, visitors can't open its picture, unless another message they can read still shows it."
       ],
       "also": [
         "guest",

@@ -2238,8 +2238,11 @@ async fn delete_line(s: AppState, who: crate::auth::Account, group: String, chan
         .bind(&id)
         .execute(&mut *held.tx)
         .await?;
-    crate::media::line_deleted(&mut held.tx, &group, &held.key, &id, &crate::chat::media_on(&line)).await?;
-    crate::chat::remove_line(held, &mut r, &id).await?;
+    crate::reactions::lock_line(&mut held.tx, &format!("{} {id}", held.key)).await?;
+    let files = crate::media::line_deleted(&mut held.tx, &group, &held.key, &id, &crate::chat::media_on(&line)).await?;
+    let removed = crate::chat::remove_line(held, &mut r, &id).await;
+    crate::let_go::of_a_group_line(&s, files).await;
+    removed?;
     if unpinned.rows_affected() > 0 {
         groups::tell_channel(&s, &group, &channel, "unpin", json!({ "channel": channel, "id": id })).await;
     }

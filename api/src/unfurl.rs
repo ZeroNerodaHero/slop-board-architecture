@@ -171,9 +171,13 @@ async fn run(s: &AppState, job: Job) {
                 Err(e) => return log::warn!("unfurl: {room} {id}: {e}"),
             };
             let place = Place::group(&key, &server);
-            let Some(embed) = build(s, user, &url, &place).await else { return };
-            if let Err(e) = keep_line(s, (&room, &key), &id, &embed).await {
-                log::warn!("unfurl: {room} {id}: {}", e.message());
+            for _ in 0..CARD_TRIES {
+                let Some(embed) = build(s, user, &url, &place).await else { return };
+                match keep_line(s, (&room, &key), &id, &embed).await {
+                    Ok(Card::PictureGone) => {}
+                    Ok(Card::Settled) => return,
+                    Err(e) => return log::warn!("unfurl: {room} {id}: {}", e.message()),
+                }
             }
         }
         Job::Dm { id, from, to, url, at } => {
@@ -324,9 +328,14 @@ async fn picture_for(s: &AppState, user: Uuid, raw: &str, place: &Place) -> Opti
 }
 
 async fn was_closed(db: &PgPool, id: &str, place: &Place) -> bool {
-    let (Place::Group { key, .. }, Ok(id)) = (place, Uuid::parse_str(id)) else { return false };
+    let Ok(id) = Uuid::parse_str(id) else { return false };
+    let key = match place {
+        Place::Group { key, .. } => Some(key),
+        Place::Dm { .. } => None,
+    };
     let closed = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM chat_images i WHERE i.id = $1 AND i.posted_channel IS DISTINCT FROM $2 AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = i.id))",
+        "SELECT NOT EXISTS (SELECT 1 FROM media_removed WHERE id = $1)
+            AND NOT EXISTS (SELECT 1 FROM chat_images i WHERE i.id = $1 AND i.posted_at IS NOT NULL AND ($2::text IS NULL OR i.posted_channel = $2))",
     )
     .bind(id)
     .bind(key)
@@ -469,28 +478,50 @@ fn flat_webp(picture: &DynamicImage, quality: u8) -> Option<Vec<u8>> {
     crate::webp::still_rgb(rgb.as_raw(), rgb.width(), rgb.height(), f32::from(quality))
 }
 
-async fn keep_line(s: &AppState, (room, key): (&str, &str), id: &str, embed: &Embed) -> Result<(), crate::ApiError> {
+const CARD_TRIES: usize = 2;
+
+#[derive(Debug, PartialEq)]
+enum Card {
+    Settled,
+    PictureGone,
+}
+
+fn picture_of(embed: &Embed) -> Option<Uuid> {
+    embed.image.as_ref().and_then(|image| Uuid::parse_str(&image.id).ok())
+}
+
+async fn keep_line(s: &AppState, (room, key): (&str, &str), id: &str, embed: &Embed) -> Result<Card, crate::ApiError> {
     let value = serde_json::to_value(embed).map_err(|_| crate::ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "embed"))?;
+    let mut r = s.redis.clone();
+    let mut tx = s.db.begin().await?;
+    crate::reactions::lock_line(&mut tx, &format!("{key} {id}")).await?;
+    if crate::history::line_at(&mut *tx, &mut r, room, id).await?.is_none() {
+        tx.rollback().await?;
+        crate::let_go::of_a_group_line(s, picture_of(embed).map(|id| (Kind::Image, id)).into_iter().collect()).await;
+        return Ok(Card::Settled);
+    }
+    if crate::let_go::card_picture_gone(&mut tx, picture_of(embed)).await? {
+        return Ok(Card::PictureGone);
+    }
     let added = sqlx::query("INSERT INTO chat_embeds (channel, line_id, embed) VALUES ($1, $2, $3) ON CONFLICT (channel, line_id) DO NOTHING")
         .bind(key)
         .bind(id)
         .bind(value)
-        .execute(&s.db)
+        .execute(&mut *tx)
         .await?;
-    if added.rows_affected() == 0 {
-        return Ok(());
+    tx.commit().await?;
+    if added.rows_affected() > 0 {
+        crate::chat::publish_embed(&mut r, room, id, Some(embed)).await?;
     }
-    let mut r = s.redis.clone();
-    if crate::db_pool::follow_up(|| async { crate::history::line_at(&s.db, &mut s.redis.clone(), room, id).await }).await?.is_none() {
-        crate::db_pool::follow_up(|| sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(key).bind(id).execute(&s.db)).await?;
-        return Ok(());
-    }
-    crate::chat::publish_embed(&mut r, room, id, Some(embed)).await?;
-    Ok(())
+    Ok(Card::Settled)
 }
 
 async fn keep_dm(s: &AppState, id: i64, embed: &Embed) -> Result<(), sqlx::Error> {
     let value = serde_json::to_value(embed).unwrap_or(serde_json::Value::Null);
+    let mut tx = s.db.begin().await?;
+    if crate::let_go::card_picture_gone(&mut tx, picture_of(embed)).await? {
+        return Ok(());
+    }
     let names: Option<(String, String)> = sqlx::query_as(
         "UPDATE dms d SET embed = $2 FROM users f, users t
          WHERE d.id = $1 AND d.embed IS NULL AND NOT d.embed_hidden AND f.id = d.from_id AND t.id = d.to_id
@@ -498,8 +529,9 @@ async fn keep_dm(s: &AppState, id: i64, embed: &Embed) -> Result<(), sqlx::Error
     )
     .bind(id)
     .bind(value)
-    .fetch_optional(&s.db)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
     if let Some((from, to)) = names {
         publish_dm(&mut s.redis.clone(), &from, &to, id, Some(embed)).await;
     }
@@ -691,6 +723,57 @@ mod tests {
         }
         assert!(!may_fetch(&s, user).await, "one past the cap");
         assert!(may_fetch(&s, Uuid::from_bytes(rand::random())).await, "someone else is counted apart");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_card_never_names_a_deleted_picture_and_a_late_one_leaves_none() {
+        let db = crate::auth::tests::test_db().await;
+        let mut s = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+        let (bucket, store) = crate::s3::tests::Bucket::open().await;
+        s.s3 = store;
+        let mut r = s.redis.clone();
+        let group = format!("clp{}", std::process::id());
+        let channel = format!("{group}/general");
+        let place = Place::group(&channel, &group);
+        let user = crate::auth::tests::row(&db, &format!("{group}-u"), Some("h")).await;
+        sqlx::query("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'CLP', '#5865f2', true)").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, home) VALUES ($1, 'general', true)").bind(&group).execute(&db).await.unwrap();
+        let line = "1729000000000-0";
+        crate::history::store(&db, &channel, line, ("someone", Some(user)), "a link", None, (None, None), true, &[], None, &[]).await.unwrap();
+        let picture = async || {
+            let id: Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, created_by) VALUES (gen_random_uuid(), 'image/webp', $1) RETURNING id").bind(user).fetch_one(&db).await.unwrap();
+            media::mark_posted(&db, Kind::Image, &[&id.to_string()], &place).await.unwrap();
+            bucket.put(crate::chat_images::key_of(id, "image/webp"));
+            id
+        };
+        let card = |id: Uuid| Embed { url: "https://example.com/".into(), site: None, title: Some("t".into()), description: None, image: Some(EmbedImage { id: id.to_string(), width: 7, height: 5 }), color: None };
+        let cards = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM chat_embeds WHERE channel = $1").bind(&channel).fetch_one(&db).await.unwrap();
+
+        let old = picture().await;
+        let raw = format!("http://127.0.0.1/{group}/old.png");
+        remember(&mut r, &picture_key(&raw, &place), card(old).image.as_ref()).await;
+        assert!(!was_closed(&db, &old.to_string(), &place).await);
+        crate::let_go::of_a_group_line(&s, vec![(Kind::Image, old)]).await;
+        assert!(!bucket.holds(old));
+        assert!(was_closed(&db, &old.to_string(), &place).await, "the kept copy of the link is not used again");
+        assert_eq!(keep_line(&s, (&channel, &channel), line, &card(old)).await.ok().unwrap(), Card::PictureGone);
+        assert_eq!(cards().await, 0);
+
+        let shown = picture().await;
+        assert_eq!(keep_line(&s, (&channel, &channel), line, &card(shown)).await.ok().unwrap(), Card::Settled);
+        crate::let_go::of_a_group_line(&s, vec![(Kind::Image, shown)]).await;
+        assert!(bucket.holds(shown) && cards().await == 1, "a card keeps its picture");
+
+        let late = picture().await;
+        assert_eq!(keep_line(&s, (&channel, &channel), "1729000000001-0", &card(late)).await.ok().unwrap(), Card::Settled);
+        assert!(!bucket.holds(late) && cards().await == 1, "its line was deleted first");
+        for sql in ["DELETE FROM chat_embeds WHERE channel = $1", "DELETE FROM chat_lines WHERE channel = $1"] {
+            sqlx::query(sql).bind(&channel).execute(&db).await.unwrap();
+        }
+        sqlx::query("DELETE FROM chat_images WHERE created_by = $1").bind(user).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&db).await.unwrap();
     }
 
     #[tokio::test]
