@@ -1649,6 +1649,147 @@ test('a press during a save also saves what was typed since', async () => {
   assert.deepEqual(idsOf(draft), ['a', 'b', 'typed']);
 });
 
+const pressedThenTyped = async (after: (e: Awaited<ReturnType<Awaited<ReturnType<typeof openTab>>['edit']>>, tab: Awaited<ReturnType<typeof openTab>>) => unknown = () => undefined, noRoom = false) => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  full = noRoom;
+  const line: (() => void)[] = [];
+  held = line;
+  e.set(true, 'a', 'b');
+  await wait(5);
+  e.desk.finish(true);
+  const saved = e.desk.flush(true);
+  e.set(false, 'a', 'b', 'typed');
+  await after(e, tab);
+  held = null;
+  line.splice(0).forEach((go) => go());
+  assert.equal(await saved, true);
+  return { tab, e };
+};
+const goesOut = () => calls.filter((c) => !c.refused && (c.method === 'PUT' || c.url.endsWith('/publish'))).map((c) => `${c.method} ${c.blocks.join()}`);
+
+test('what is typed after a press on publish is saved as the draft and not published', async () => {
+  const { e } = await pressedThenTyped();
+  assert.deepEqual([idsOf(draft), keptIds().map(([, ids]) => ids)], [['a', 'b'], [['a', 'b', 'typed']]]);
+  await e.desk.goLive(apiPublish);
+  assert.deepEqual([idsOf(live), e.desk.waits()], [['a', 'b'], true]);
+  e.close();
+  await settle();
+  assert.deepEqual([idsOf(live), idsOf(draft), keptIds().length], [['a', 'b'], ['a', 'b', 'typed'], 0]);
+  assert.deepEqual(goesOut(), ['PUT a,b', 'POST a,b', 'PUT a,b,typed']);
+  const back = await (await openTab()).edit();
+  assert.deepEqual([shows(back.desk), back.desk.changed], [['a', 'b', 'typed'], true]);
+});
+
+test('a press on publish with nothing typed after it saves and publishes once and leaves no copy', async () => {
+  const e = await (await openTab()).edit();
+  e.set(true, 'a', 'b');
+  await wait(5);
+  e.desk.finish(true);
+  assert.equal(await e.desk.flush(true), true);
+  await e.desk.goLive(apiPublish);
+  e.close();
+  await settle();
+  assert.deepEqual([idsOf(live), draft, keptIds().length, calls.filter((c) => c.url.endsWith('/publish')).length], [['a', 'b'], null, 0, 1]);
+});
+
+test('what was typed after the press is at the next visit when the page ends right after the publish', async () => {
+  for (const mode of ['ok', 'lost'] as const) {
+    disk.clear();
+    draft = null;
+    live = doc('a');
+    const { e } = await pressedThenTyped();
+    publish = mode;
+    save = 'cut';
+    await e.desk.goLive(apiPublish).catch(() => undefined);
+    await settle();
+    assert.deepEqual([idsOf(live), draft, keptIds().map(([, ids]) => ids)], [['a', 'b'], null, [['a', 'b', 'typed']]], mode);
+    publish = 'ok';
+    save = 'ok';
+    const back = await (await openTab()).edit();
+    assert.deepEqual(shows(back.desk), ['a', 'b', 'typed'], mode);
+    e.close();
+    back.close();
+    await settle();
+    assert.deepEqual([idsOf(live), idsOf(draft)], [['a', 'b'], ['a', 'b', 'typed']], mode);
+  }
+});
+
+test('a publish that fails after more was typed keeps what was typed and publishes nothing by itself', async () => {
+  const { e } = await pressedThenTyped();
+  publish = 'fail';
+  await assert.rejects(e.desk.goLive(apiPublish));
+  e.desk.stop('not published');
+  await wait(800);
+  await settle();
+  assert.deepEqual([idsOf(live), idsOf(draft), shows(e.desk), e.desk.unsaved, e.desk.sending], [['a'], ['a', 'b', 'typed'], ['a', 'b', 'typed'], false, false]);
+  publish = 'ok';
+  e.desk.finish(true);
+  assert.equal(await e.desk.flush(true), true);
+  await e.desk.goLive(apiPublish);
+  assert.deepEqual([idsOf(live), draft], [['a', 'b', 'typed'], null]);
+});
+
+test('a page hidden between the press and the publish keeps what was typed after the press', async () => {
+  const { e, tab } = await pressedThenTyped((_, at) => at.hide());
+  const { answer, free } = once();
+  const pressed = e.desk.goLive(apiPublish).catch((err: Error) => err.message);
+  await settle();
+  await tab.hide();
+  answer();
+  await pressed;
+  free();
+  e.close();
+  await settle();
+  assert.equal(idsOf(live)!.includes('typed'), false);
+  assert.deepEqual(shows((await (await openTab()).edit()).desk), ['a', 'b', 'typed']);
+});
+
+test('without room on the device what was typed after the press is saved and nothing goes live until the next press', async () => {
+  const { e } = await pressedThenTyped(() => undefined, true);
+  await assert.rejects(e.desk.goLive(apiPublish), /the draft changed since/);
+  e.desk.stop('not published');
+  await wait(800);
+  await settle();
+  assert.deepEqual([idsOf(live), idsOf(draft), e.desk.unsaved], [['a'], ['a', 'b', 'typed'], false]);
+  e.desk.finish(true);
+  assert.equal(await e.desk.flush(true), true);
+  await e.desk.goLive(apiPublish);
+  full = false;
+  assert.deepEqual([idsOf(live), draft], [['a', 'b', 'typed'], null]);
+});
+
+test('an editor left and opened again during a slow publish keeps what was typed after the press', async () => {
+  const { e, tab } = await pressedThenTyped();
+  stalled = [];
+  const pressed = e.desk.goLive(apiPublish);
+  await settle();
+  const line = stalled;
+  e.close();
+  const again = await tab.edit();
+  save = 'fail';
+  stalled = null;
+  line.splice(0).forEach((go) => go());
+  await pressed;
+  await settle();
+  save = 'ok';
+  again.close();
+  await wait(50);
+  await settle();
+  assert.deepEqual([idsOf(live), shows((await (await openTab()).edit()).desk)], [['a', 'b'], ['a', 'b', 'typed']]);
+});
+
+test('what was typed after the press is not sent under another login', async () => {
+  const { e } = await pressedThenTyped();
+  cookie = OTHER_ANN;
+  calls = [];
+  await assert.rejects(e.desk.goLive(apiPublish), /not logged in/);
+  e.desk.stop('not published: not logged in');
+  e.close();
+  await settle();
+  assert.deepEqual(sentTo(), []);
+});
+
 test('a pressed log out whose answer was never heard still clears the edit', async () => {
   const { tab } = await failedEdit('a', 'secret');
   save = 'fail';

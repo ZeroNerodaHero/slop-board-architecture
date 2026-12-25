@@ -597,7 +597,7 @@ export function AboutEditor({
   const heldOn = useRef<FinishWord | null>(null);
   const done = async (meant: FinishWord) => {
     if (desk.finishing || unsaved) return;
-    desk.finish();
+    desk.finish(meant === 'publish' && desk.changed);
     const out = await finish({
       meant,
       uploads: () =>

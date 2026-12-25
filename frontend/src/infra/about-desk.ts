@@ -17,7 +17,8 @@ export type Snap = { blocks: AboutBlock[]; cols: number };
 export type FilePart = Pick<AboutBlock, 'file' | 'video'>;
 export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void; stopped: (why: string) => void };
 export type Carry = <T>(send: (seen: () => void) => Promise<T>) => Promise<T>;
-type Carried = { from: Edited; desk: AboutDesk; id: string; was: number | undefined; seen: number; failed: boolean; dropped: boolean; quit: () => void; done: Promise<void> };
+type Carried = { from: Edited; desk: AboutDesk; id: string; was: number | undefined; seen: number; failed: boolean; dropped: boolean; ended: boolean; part: FilePart | null; quit: () => void; done: Promise<void> };
+type OnPress = Snap & { nth: number; runs: Carried[]; saved: boolean; over: boolean };
 type Found = 'same' | 'ours' | 'newer' | 'unsure';
 type Tries = { name: string; id: string | null; nth: number; key: string; n: number; sent: string[]; prints: string[] };
 type Other = Written & { version: string };
@@ -202,6 +203,7 @@ export class AboutDesk {
   private went = false;
   private placing: Edited | null = null;
   private reset: Reset | null = null;
+  private onPress: OnPress | null = null;
   private wentLive: string[] = [];
   private curable = false;
   private linkReturned = false;
@@ -252,6 +254,25 @@ export class AboutDesk {
 
   private now(): Snap {
     return { blocks: this.latest.current, cols: this.latestCols.current };
+  }
+
+  private pressedScreen(): Snap | null {
+    if (!this.onPress || this.onPress.over) return null;
+    const { blocks, cols, runs } = this.onPress;
+    if (blocks === this.latest.current && cols === this.latestCols.current) return null;
+    const parts = runs.filter((run) => run.part);
+    const screen = { cols, blocks: parts.length === 0 ? blocks : blocks.map((b) => ({ ...b, ...parts.find((run) => run.id === b.id)?.part })) };
+    return printOf(screen) === printOf(this.now()) ? null : screen;
+  }
+
+  private waitsForPress(): boolean {
+    if (!this.onPress || !this.pressedScreen()) return false;
+    this.onPress.over = !this.stored;
+    return this.stored;
+  }
+
+  private savedIs(saved: Snap): void {
+    if (this.onPress && printOf(saved) === printOf(this.pressedScreen() ?? this.now())) this.onPress.saved = true;
   }
 
   private mine(): boolean {
@@ -386,8 +407,9 @@ export class AboutDesk {
     this.listen();
   }
 
-  finish(): void {
+  finish(goes = false): void {
     this.finishing = true;
+    this.onPress = goes ? { ...this.now(), nth: this.edited.nth, runs: this.carrying(), saved: false, over: false } : null;
     this.went = false;
     store.set(unsentAtom, null);
     this.tell();
@@ -395,9 +417,15 @@ export class AboutDesk {
 
   stop(why: string): void {
     this.finishing = false;
+    this.letGo();
     if (!this.went && (this.refused || !this.mine())) store.set(unsentAtom, { name: this.name, why });
     this.tell();
     this.watch?.stopped(why);
+  }
+
+  private letGo(): void {
+    this.onPress = null;
+    if (this.dirty && this.timer === null) this.wait(SAVE_WAIT_MS);
   }
 
   private stopTimer(): void {
@@ -407,7 +435,10 @@ export class AboutDesk {
 
   private wait(ms: number): void {
     this.stopTimer();
-    this.timer = setTimeout(() => void this.put(false), ms);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (!this.waitsForPress()) void this.put(false);
+    }, ms);
   }
 
   edit(blocks: AboutBlock[], cols: number, now: boolean, live?: { draft: AboutPage; version: string; changed: boolean; at: Edited; own: Record<string, number>; beside: string[] }): void {
@@ -473,7 +504,7 @@ export class AboutDesk {
     }
   }
 
-  private turn(screen: Snap, goes = false, ahead = false): DraftTurn {
+  private turn(screen: Snap, goes = false, ahead = false, typed = Math.max(this.edited.nth, this.noted)): DraftTurn {
     const { mark } = this;
     if (mark.n === 0) {
       Object.assign(mark, { name: this.name, id: this.id });
@@ -484,7 +515,7 @@ export class AboutDesk {
     mark.n += 1;
     const stamp = `${mark.key}-${mark.n.toString(36)}`;
     const id = this.keeper();
-    if (id !== null) noteSent(id, mark.key, mark.n, Math.max(this.edited.nth, this.noted));
+    if (id !== null) noteSent(id, mark.key, mark.n, typed);
     this.sent = [...this.sent, stamp].slice(-SENT_MAX);
     if (goes) this.wentLive = [...this.wentLive, stamp].slice(-SENT_MAX);
     this.prints = [...this.prints, PRINT + printOf(screen)].slice(-PRINTS_MAX);
@@ -512,6 +543,7 @@ export class AboutDesk {
     if (!this.sent.includes(turn.stamp) || (!page.version && ahead)) return;
     this.answered = Math.max(this.answered, typings);
     this.took(page, turn.stamp, now());
+    this.savedIs({ blocks, cols });
   }
 
   private lost(sure: boolean): void {
@@ -544,8 +576,10 @@ export class AboutDesk {
           throw new Overtaken('newer');
         }
         if (printOf(page) !== printOf(this.now())) {
+          const pressed = this.onPress?.blocks === this.latest.current ? this.onPress : null;
           this.latest.current = gridded(page.blocks, page.cols);
           this.latestCols.current = colsOf(page.cols);
+          if (pressed) Object.assign(pressed, this.now());
           this.tell();
         }
         reset.version = ask ? '' : version;
@@ -601,6 +635,7 @@ export class AboutDesk {
     const read = await this.read().catch(() => null);
     if (read?.draft.version !== other.version || printOf(read.draft) !== printOf({ blocks, cols }) || !this.mine() || !latest()) return false;
     this.took(read.draft, `${this.mark.key}-${n.toString(36)}`, true);
+    this.savedIs({ blocks, cols });
     return true;
   }
 
@@ -645,7 +680,7 @@ export class AboutDesk {
 
   private put(pressed: boolean, careful = false, again = false, from = rightNow()): Promise<boolean> {
     this.stopTimer();
-    this.dirty = false;
+    this.dirty = this.pressedScreen() !== null;
     if (this.asks && !pressed) {
       this.sending = false;
       this.unsaved = true;
@@ -669,7 +704,7 @@ export class AboutDesk {
           return false;
         }
         if (careful || (before && this.away)) this.careful = true;
-        const { blocks, cols } = this.now();
+        const { blocks, cols } = this.pressedScreen() ?? this.now();
         await this.save(blocks, cols, pressed, from);
         if (!again) this.watch?.saved();
         return true;
@@ -741,7 +776,8 @@ export class AboutDesk {
     const press = this.press();
     if (this.unsaved) this.dirty = true;
     this.pressedAt = press;
-    if (again || this.dirty || this.sending) {
+    if (this.onPress) this.onPress.saved = false;
+    if (!this.pressedScreen() && (again || this.dirty || this.sending)) {
       this.chosen = press;
       if (!this.asks && (this.dirty || this.sending)) this.keep(false);
     }
@@ -749,19 +785,27 @@ export class AboutDesk {
     let run: Promise<boolean>;
     let saved: boolean;
     do {
-      if (this.dirty) void this.put(true, false, false, isAfter(this.edited, press) ? this.edited : press);
+      const later = this.pressedScreen() !== null;
+      if (later ? !lines.has(this.name) : this.dirty) void this.put(true, false, false, !later && isAfter(this.edited, press) ? this.edited : press);
       run = this.last;
       saved = await run;
-    } while (run !== this.last || this.dirty);
+    } while (run !== this.last || (this.pressedScreen() ? saved && !this.onPress?.saved : this.dirty));
     return saved;
   }
 
   async goLive(send: (screen: Snap, turn: DraftTurn, timeoutMs: number) => Promise<AboutPage>): Promise<AboutPage> {
-    const screen = this.now();
-    const { typings } = this;
+    const over = this.onPress?.over;
+    const pressed = this.pressedScreen();
+    const typed = pressed ? this.onPress?.nth : undefined;
+    this.letGo();
+    if (over) throw movedOn();
+    const screen = pressed ?? this.now();
+    const typings = pressed ? 0 : this.typings;
     let turn: DraftTurn = {} as DraftTurn;
     const ask = async (left: number): Promise<AboutPage> => {
-      turn = this.turn(screen, true);
+      turn = this.turn(screen, true, false, typed);
+      if (pressed) this.keep(false);
+      if (pressed && !this.stored) throw movedOn();
       this.asking = true;
       await this.sure().finally(() => (this.asking = false));
       if (this.since(turn.stamp) > 0) throw movedOn();
@@ -824,6 +868,8 @@ export class AboutDesk {
         if (carried.get(id) === run) carried.delete(id);
         stop();
       },
+      ended: false,
+      part: null,
       done: Promise.resolve()
     };
     const seen = () => {
@@ -833,8 +879,10 @@ export class AboutDesk {
     run.done = send((ask) => Promise.race([ask(seen), stopped]), () => run.dropped)
       .catch(() => null)
       .then(async (part) => {
+        run.part = run.dropped ? null : part;
         if (part) await this.land(run, part);
         else run.failed = true;
+        run.ended = true;
         if (carried.get(id) === run) carried.delete(id);
       });
     return run.done;
@@ -899,14 +947,16 @@ export class AboutDesk {
   async settled(): Promise<boolean> {
     const from = Date.now();
     const went = new Map<string, Carried>();
-    for (let left = this.carrying(); left.length > 0; left = this.carrying()) {
+    const pressed = this.onPress?.runs;
+    const running = () => pressed?.filter((run) => !run.ended && !run.failed) ?? this.carrying();
+    for (let left = running(); left.length > 0; left = running()) {
       for (const run of left) went.set(run.id, run);
       await Promise.race([...left.map((run) => run.done), new Promise((done) => setTimeout(done, LOOK_MS))]);
-      for (const run of this.carrying()) if (Date.now() - Math.max(from, run.seen) >= QUIET_MS) run.quit();
+      for (const run of running()) if (Date.now() - Math.max(from, run.seen) >= QUIET_MS) run.quit();
     }
-    const kept = [...went.values()].filter((run) => !run.dropped);
+    const kept = pressed ?? [...went.values()].filter((run) => !run.dropped);
     if (kept.length === 0) return false;
-    const lost = kept.some((run) => run.failed && this.latest.current.some((b) => b.id === run.id));
+    const lost = kept.some((run) => run.failed && (pressed || this.latest.current.some((b) => b.id === run.id)));
     if (lost || !this.own() || newest.get(this.name) !== this) throw new Error('lost');
     return true;
   }
@@ -924,6 +974,7 @@ export class AboutDesk {
   }
 
   async saveLast(): Promise<void> {
+    if (this.onPress) this.onPress.over = true;
     if (!this.dirty) await this.last;
     for (let left = LAST_TRIES; left > 0 && this.owes(); left--) {
       const saved = await (this.dirty || !this.sending ? this.put(false, this.away, !this.dirty) : this.last);
@@ -934,6 +985,7 @@ export class AboutDesk {
 
   private leave(): void {
     if (!this.mine()) return this.setAside();
+    if (this.waitsForPress()) return;
     if (this.dirty || (this.unsaved && !this.sending)) void this.put(false, this.away);
   }
 

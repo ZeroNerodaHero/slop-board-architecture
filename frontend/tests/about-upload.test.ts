@@ -663,6 +663,47 @@ test('an upload after a discard works on the same block, before and after the ol
   assert.deepEqual(idsOf(draft), ['a:2']);
 });
 
+const goLive = (desk: Desk) =>
+  desk.goLive(async (screen, turn) => (await (await fetch('/api/users/ann/about-blocks/publish', { method: 'POST', body: JSON.stringify({ ...screen, ...turn }) })).json()) as AboutPage);
+
+for (const [what, after] of [
+  ['nothing', null],
+  ['more words', ['a', 'typed']],
+  ['its block removed', ['b']]
+] as const)
+  test(`a press on publish during an upload puts the picture live, ${what} after the press`, async () => {
+    live = doc('a', 'b');
+    const e = await (await openTab()).edit();
+    const { done, end } = uploading(e.desk, 'a');
+    e.desk.finish(true);
+    if (after) e.set(true, ...after);
+    const said = await went(e.desk);
+    assert.equal(said(), null);
+    end(77);
+    await done;
+    await settle();
+    assert.equal(said(), true);
+    assert.equal(await e.desk.flush(true), true);
+    await goLive(e.desk);
+    e.close();
+    await settle();
+    assert.deepEqual([idsOf(live), idsOf(draft)], [['a:77', 'b'], after ? after.map((id) => (id === 'a' ? 'a:77' : id)) : null]);
+  });
+
+test('a press on publish whose picture was dropped by a preset puts nothing live', async () => {
+  const e = await (await openTab()).edit();
+  const { end } = uploading(e.desk, 'a');
+  e.desk.finish(true);
+  const said = await went(e.desk);
+  replaced(e.desk, doc('preset'));
+  end(77);
+  await settle();
+  assert.equal(said(), 'lost');
+  e.desk.stop('not published: upload failed');
+  assert.equal(await e.desk.flush(), true);
+  assert.deepEqual([idsOf(live), idsOf(draft), e.desk.changed], [['a'], ['preset'], true]);
+});
+
 test('an upload discarded before it was sent knows it', async () => {
   const e = await (await openTab()).edit();
   let ready = (): void => undefined;
