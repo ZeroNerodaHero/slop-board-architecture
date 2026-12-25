@@ -31,6 +31,7 @@ import {
   spotIn,
   spotsAfter
 } from './text-room';
+import { nameSizes, refillSizes } from './typed-size.ts';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
 
@@ -200,6 +201,10 @@ function dropPick(root: HTMLElement, splits: readonly Split[]) {
 type Pick = { was: string; joined: string; tip: string; split: string; composed?: boolean; undone?: boolean; from: [number, number]; to: [number, number]; at: [number, number] };
 
 const DELETES = /^delete(Content|Word|SoftLine|HardLine)(Back|For)ward$|^deleteByCut$/;
+
+const SIZE_INPUTS = new Set(['insertText', 'insertReplacementText', 'insertFromDrop', 'historyRedo']);
+
+const roomIn = (node: Node) => (node instanceof Text ? node.length : node.childNodes.length);
 
 const KINDS = 'li,blockquote';
 
@@ -441,6 +446,14 @@ export function RichText({
     last.current = next;
     onChange(next);
   };
+  const keepSizes = (el: HTMLElement, again = false) => {
+    if (kit !== 'marks' || composing.current || inserting.current) return;
+    const at = spotIn(el);
+    const { startContainer: from, startOffset, endContainer: to, endOffset } = at ?? document.createRange();
+    const left = () => SPANS_MAX - sizedCount(el);
+    const fits = () => !tooLong(htmlToMarkdown(el.innerHTML));
+    if ((again ? refillSizes(el) : nameSizes(el, left, fits)) && at) window.getSelection()?.setBaseAndExtent(from, Math.min(startOffset, roomIn(from)), to, Math.min(endOffset, roomIn(to)));
+  };
   const insert = (text: string, later = false) => {
     const nested = inserting.current;
     inserting.current = true;
@@ -448,6 +461,7 @@ export function RichText({
       document.execCommand('insertText', false, text);
     } finally {
       inserting.current = nested;
+      if (ref.current) keepSizes(ref.current);
       emit(later);
     }
   };
@@ -594,6 +608,7 @@ export function RichText({
         onFocus={() => document.execCommand('defaultParagraphSeparator', false, 'p')}
         onInput={(e) => {
           const native = e.nativeEvent as InputEvent;
+          if (SIZE_INPUTS.has(native.inputType)) keepSizes(e.currentTarget, native.inputType === 'historyRedo');
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertText' && native.data && KIT_KEYS[kit].includes(native.data)) inlineShortcut(kit);
           else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
@@ -627,6 +642,7 @@ export function RichText({
           } finally {
             composing.current = false;
           }
+          keepSizes(el);
           emit(true);
         }}
         onBlur={finishStep}

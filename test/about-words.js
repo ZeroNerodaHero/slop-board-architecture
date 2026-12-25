@@ -1105,6 +1105,126 @@ for (const [key, mark] of MARK_KEYS)
       }
     ]);
 
+const SEE = [(w) => `{lg|${w}}`, (w) => `{sm|${w}}`, (w) => `{2xl|{sm|${w}}}`, (w) => `{lg|{lg|${w}}}`];
+const thrice = (key) => [key, key, key];
+const RETYPED = [
+  ['a wrong letter on a new line taken back', (m) => m('see'), ['Enter', 'x', 'Backspace'], (m) => `${m('see')}\n\n${m('at sea')}`],
+  ['a word at the end of a line taken back', (m) => `one ${m('see')}`, thrice('Backspace'), (m) => `one ${m('at sea')}`],
+  ['a line taken back', (m) => `${m('one')}\n\n${m('see')}`, thrice('Backspace'), (m) => `${m('one')}\n\n${m('at sea')}`],
+  ['a word deleted back', (m) => `${m('one')}\n\n${m('see')}`, [WORD_BACK], (m) => `${m('one')}\n\n${m('at sea')}`],
+  ['a list line taken back', (m) => `- ${m('one')}\n- ${m('see')}`, thrice('Backspace'), (m) => `- ${m('one')}\n- ${m('at sea')}`],
+  ['all words deleted', (m) => m('see'), ['ControlOrMeta+a', 'Backspace'], (m) => m('at sea')]
+];
+for (const phone of [false, true])
+  for (const mark of phone ? SEE.slice(0, 1) : SEE)
+    for (const [what, text, keys, want] of RETYPED) {
+      const md = text(mark);
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: ${what} and another word typed in ${JSON.stringify(md)}`,
+        async (browser, user) =>
+          void (await edit(browser, user, phone, md, async (box) => {
+            await box.caret('see');
+            await presses(box.page, ...keys);
+            await box.page.keyboard.type('at sea');
+            return want(mark);
+          }))
+      ]);
+    }
+for (const mark of SEE)
+  CASES.push([
+    `undo and redo of a word typed again in ${JSON.stringify(mark('see'))}`,
+    async (browser, user) =>
+      void (await edit(browser, user, false, mark('see'), async (box) => {
+        const was = await wordsIn(box.page);
+        await box.caret('see');
+        await presses(box.page, ...thrice('Backspace'));
+        await box.page.keyboard.type('at sea');
+        const now = await wordsIn(box.page);
+        await presses(box.page, ...Array(10).fill(UNDO));
+        expect((await wordsIn(box.page)) === was, `undo leaves ${await wordsIn(box.page)}`);
+        await presses(box.page, ...Array(10).fill(REDO));
+        expect((await wordsIn(box.page)) === now, `redo leaves ${await wordsIn(box.page)}`);
+        await box.page.keyboard.type('s');
+        return mark('at seas');
+      }))
+  ]);
+
+CASES.push([
+  'a sized letter typed again in a text of exactly 10,000 letters',
+  async (browser, user) => {
+    const rest = `${'words '.repeat(1700).slice(0, 9990)}see `;
+    const full = `${rest}{lg|a}`;
+    expect(full.length === 10_000, `the text is ${full.length}`);
+    await edit(browser, user, false, full, async (box) => {
+      await box.caret('a');
+      await presses(box.page, 'Backspace');
+      await box.page.keyboard.type('b');
+      return `${rest}{lg|b}`;
+    });
+  }
+]);
+
+CASES.push([
+  'many lines pasted over a sized word taken back look as they are saved',
+  async (browser, user) =>
+    void (await edit(browser, user, false, '{lg|see}', async ({ page, caret }) => {
+      await caret('see');
+      await presses(page, ...thrice('Backspace'));
+      const words = Array.from({ length: 230 }, (_, i) => `line ${i}`);
+      const large = await page.evaluate(
+        ([where, text]) => {
+          const clipboardData = new DataTransfer();
+          clipboardData.setData('text/plain', text);
+          const el = document.querySelector(where);
+          el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+          const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const found = [];
+          for (let t = walk.nextNode(); t; t = walk.nextNode()) if (parseFloat(getComputedStyle(t.parentElement).fontSize) > 15) found.push(t.data);
+          return found;
+        },
+        [INK, words.join('\n')]
+      );
+      expect(large.length === 200, `${large.length} lines are large`);
+      return words.map((line) => (large.includes(line) ? `{lg|${line}}` : line)).join('\n\n');
+    }))
+]);
+CASES.push([
+  'a sized word dragged to the end of its line keeps its size',
+  async (browser, user) =>
+    void (await edit(browser, user, false, 'one {lg|big see} two', async ({ page }) => {
+      await page.waitForTimeout(800);
+      const [from, to] = await page.evaluate((where) => {
+        const el = document.querySelector(where);
+        el.focus();
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const spots = {};
+        for (let t = walk.nextNode(); t; t = walk.nextNode())
+          for (const word of ['see', 'two']) {
+            const i = t.data.indexOf(word);
+            if (i < 0) continue;
+            const r = document.createRange();
+            r.setStart(t, i);
+            r.setEnd(t, i + 3);
+            if (word === 'see') getSelection().setBaseAndExtent(t, i, t, i + 3);
+            spots[word] = r.getBoundingClientRect();
+          }
+        const middle = (box) => box.top + box.height / 2;
+        return [
+          [(spots.see.left + spots.see.right) / 2, middle(spots.see)],
+          [spots.two.right - 2, middle(spots.two)]
+        ];
+      }, INK);
+      await page.mouse.move(...from);
+      await page.mouse.down();
+      await page.waitForTimeout(700);
+      await page.mouse.move(from[0] + 12, from[1], { steps: 6 });
+      await page.mouse.move(...to, { steps: 10 });
+      await page.waitForTimeout(300);
+      await page.mouse.up();
+      return 'one {lg|big} two{lg|see}';
+    }))
+]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
   const todo = CASES.filter(([name]) => ONLY.test(name));
