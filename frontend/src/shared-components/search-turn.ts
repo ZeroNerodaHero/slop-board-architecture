@@ -47,13 +47,14 @@ function growth(root: HTMLElement): { ring: [Frame, Frame]; field: [Frame, Frame
 function move(root: HTMLElement, on: boolean, moves: Moves) {
   const all = (name: string) => [...root.querySelectorAll(`[data-search-${name}]`)]
   const small = growth(root)
+  const late = small ? [small.input, ...all('words')] : []
   const rest = { transform: 'translate(0px, -50%) scale(1)' }
   const plan: [Element[], Frame, Frame][] = [
     [all('away'), { opacity: '1' }, { opacity: '0' }],
     [all('comes'), { opacity: '0' }, { opacity: '1' }]
   ]
   if (small) {
-    plan.push([all('ring'), ...small.ring], [all('field'), ...small.field], [all('fill'), ...small.field], [[small.input], { opacity: '0' }, { opacity: '1' }])
+    plan.push([all('ring'), ...small.ring], [all('field'), ...small.field], [all('fill'), ...small.field], [late, { opacity: '0' }, { opacity: '1' }])
     plan.push([[small.glass], { opacity: '0' }, { opacity: '0' }])
     plan.push([all('icon-field'), { ...small.icon, opacity: '0' }, { ...rest, opacity: '1' }])
     plan.push([all('icon-button'), { ...small.icon, opacity: '1' }, { ...rest, opacity: '0' }])
@@ -62,7 +63,7 @@ function move(root: HTMLElement, on: boolean, moves: Moves) {
     els.map((el) => {
       const [from, to] = on ? [shut, open] : [open, shut]
       const now = moves.has(el) ? getComputedStyle(el) : null
-      return { el, to, words: el === small?.input, from: now ? Object.fromEntries(Object.keys(to).map((key) => [key, now[key as keyof Frame]])) : from }
+      return { el, to, words: late.includes(el), from: now ? Object.fromEntries(Object.keys(to).map((key) => [key, now[key as keyof Frame]])) : from }
     })
   )
   for (const { el, from, to, words } of steps) {

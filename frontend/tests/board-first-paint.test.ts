@@ -54,7 +54,7 @@ test('seen filters round trip through this browser', () => {
 })
 
 test('useFilters says when the filters are known and remembers them', () => {
-  assert.match(prefs, /return \{ filters, ready: known !== null, change \}/)
+  assert.match(prefs, /return \{ filters, hiddenBoards: remote\.data\?\.hiddenBoards, ready: known !== null, change \}/)
   assert.match(prefs, /const seen = useMemo\(\(\) => readSeenFilters\(\), \[me\]\)/)
   assert.match(prefs, /setTimeout\(\(\) => setGaveUp\(\{ me \}\), FILTERS_WAIT_MS\)/)
   assert.match(prefs, /writeSeenFilters\(\{ me, words: remote\.data\.words \}\)/)

@@ -67,8 +67,9 @@ async function open(browser, me, { width = 390, height = 760, scheme = 'dark', m
     let body;
     if (p === '/api/search/all') {
       const q = url.searchParams.get('q');
-      asked.push(q);
-      body = await found(q, asked.length);
+      const board = url.searchParams.get('board');
+      asked.push(board === null ? q : `/${board}/ ${q}`);
+      body = await found(q, asked.length, board);
       if (body === 'offline') return route.abort('internetdisconnected').catch(() => undefined);
     } else if (p === '/api/me/threads') {
       const places = url.searchParams.get('opened').split(',').filter(Boolean);
@@ -110,7 +111,7 @@ const seen = (page) =>
       return !!at && [[-21, 0], [21, 0], [0, -21], [0, 21]].every(([dx, dy]) => el.contains(document.elementFromPoint(x + dx, y + dy)));
     };
     const field = document.querySelector('#home-search');
-    const list = document.querySelector('#home-found');
+    const list = document.querySelector('[data-search-found]');
     return {
       face: box('#user-drawer-open canvas') ?? box('#user-drawer-open'),
       you: box('#phone-you'),
@@ -122,7 +123,9 @@ const seen = (page) =>
       field: field && box('#home-search'),
       font: field && parseFloat(getComputedStyle(field).fontSize),
       reach: ['#home-search-open', '#home-search-close'].filter(reach).join(' '),
-      words: field?.value,
+      words: field?.value.replace('\u200b', ''),
+      chip: document.querySelector('#home-search-chip')?.textContent,
+      names: [...document.querySelectorAll('[data-found=threads] li a')].filter((row) => /^\/\w+\//.test(row.textContent)).length,
       on: document.activeElement?.id,
       top: list?.scrollTop,
       kinds: [...document.querySelectorAll('[data-found]')].map((part) => part.querySelector('h2').textContent).join(' '),
@@ -132,8 +135,8 @@ const seen = (page) =>
       text: list?.textContent,
       wide: Math.max(document.documentElement.scrollWidth - innerWidth, list ? list.scrollWidth - list.clientWidth : 0),
       path: location.pathname + location.hash,
-      yours: [...document.querySelectorAll('#home-yours li a')].map((row) => row.getAttribute('href').split('/').at(-1)).join(' '),
-      yoursTop: document.querySelector('#home-yours')?.scrollTop,
+      yours: [...document.querySelectorAll('[data-search-yours] li a')].map((row) => row.getAttribute('href').split('/').at(-1)).join(' '),
+      yoursTop: document.querySelector('[data-search-yours]')?.scrollTop,
       moving: document.getAnimations().filter((one) => [...(one.effect?.target?.attributes ?? [])].some(({ name }) => name.startsWith('data-search'))).length
     };
   });
@@ -150,7 +153,7 @@ const start = async (page, words) => {
   await until(page, (now) => now.on === 'home-search', 'the field has no focus');
   if (words) await page.keyboard.insertText(words);
 };
-const ALL = 'boards2 threads5+ replies5+ groups3 people5+';
+const ALL = 'boards2 threads5+ groups3 people5+';
 const results = (now) => now.words === 'apple' && now.kinds === ALL;
 const plain = (now) => !now.field && now.on === 'home-search-open' && now.path === '/';
 const shot = async (page, name) => {
@@ -278,8 +281,8 @@ const TESTS = {
           await page.keyboard.type('apple');
           const full = await until(page, results, 'the results');
           await shot(page, `${width}-${scheme}-results`);
-          expect(full.high.join() === '44' && full.wide <= 0 && full.marks >= 20, `rows ${full.high}, ${full.wide} too wide, ${full.marks} marks`);
-          expect(full.text.includes('archive') && full.text.includes('says apple is good'), 'the archive mark or the plain line');
+          expect(full.high.join() === '44' && full.wide <= 0 && full.marks >= 15, `rows ${full.high}, ${full.wide} too wide, ${full.marks} marks`);
+          expect(full.text.includes('archive') && full.text.includes('before the apple') && !full.text.includes('says'), 'the archive mark or the plain line');
           await page.locator(FIELD).fill('zzz');
           await until(page, (at) => at.text === 'nothing found', 'nothing found');
           await shot(page, `${width}-${scheme}-nothing`);
@@ -308,19 +311,17 @@ const TESTS = {
       }
     ])
   ),
-  'a reply opens its thread at that reply, and back shows the same words at the same place': async (open) => {
+  'a thread opens, and back shows the same words at the same place': async (open) => {
     const page = await open('ann', { height: 560 });
     await visit(page);
     await start(page, 'apple');
     await until(page, results, 'the results');
     for (let time = 0; time < 2; time += 1) {
-      await page.evaluate(() => (document.querySelector('#home-found').scrollTop = 240));
+      await page.evaluate(() => (document.querySelector('[data-search-found]').scrollTop = 240));
       await wait(200);
-      await page.locator('#search-results a[href="/board/tech/one#p30"]').evaluate((link) => link.click());
-      await page.locator('#p30').waitFor();
+      await page.locator('#search-results a[href="/board/tech/one"]').evaluate((link) => link.click());
+      await page.locator('#p1').waitFor();
       await wait(300);
-      const at = await page.locator('#p30').evaluate((el) => el.getBoundingClientRect().top);
-      expect(at > 0 && at < 560, `the reply is at ${at}`);
       if (time) {
         await page.locator('#phone-back').tap();
         await page.waitForFunction(() => location.pathname === '/board/tech');
@@ -340,7 +341,7 @@ const TESTS = {
     const steps = await page.evaluate(() => history.length);
     await start(page, 'apple');
     await until(page, results, 'the results');
-    await page.evaluate(() => (document.querySelector('#home-found').scrollTop = 240));
+    await page.evaluate(() => (document.querySelector('[data-search-found]').scrollTop = 240));
     await wait(200);
     await logOut(page);
     await emptied(page, 'after the log out');
@@ -355,13 +356,13 @@ const TESTS = {
     await visit(page);
     await start(page, 'apple');
     await until(page, results, 'the results');
-    await page.evaluate(() => (document.querySelector('#home-found').scrollTop = 240));
+    await page.evaluate(() => (document.querySelector('[data-search-found]').scrollTop = 240));
     await wait(200);
-    await page.locator('#search-results a[href="/board/tech/one#p30"]').evaluate((link) => link.click());
-    await page.locator('#p30').waitFor();
+    await page.locator('#search-results a[href="/board/tech/one"]').evaluate((link) => link.click());
+    await page.locator('#p1').waitFor();
     await logOut(page);
     await closeSheets(page);
-    await page.locator('#p30').waitFor();
+    await page.locator('#p1').waitFor();
     await page.evaluate(() => history.back());
     await page.locator('#home-tab-1').waitFor();
     await wait(300);
@@ -432,7 +433,7 @@ const TESTS = {
     await shot(page, 'yours');
     const looks = (selector) =>
       page.locator(selector).first().evaluate((row) => [row, ...row.children].map((el) => [el.tagName, el.className, getComputedStyle(el).font, row === el ? row.getBoundingClientRect().height : 0].join()).join('|'));
-    const mine = await looks('#home-yours li a');
+    const mine = await looks('[data-search-yours] li a');
     await page.keyboard.insertText('a');
     await yours(page, 'own1 t4 t2 t1 own3', 'one letter finds nothing yet');
     await page.keyboard.insertText('pple');
@@ -446,9 +447,9 @@ const TESTS = {
     await visit(page);
     await start(page);
     const { yours: before } = await until(page, (now) => now.yours.split(' ').length === 20, 'the list');
-    await page.evaluate(() => (document.querySelector('#home-yours').scrollTop = 176));
+    await page.evaluate(() => (document.querySelector('[data-search-yours]').scrollTop = 176));
     await wait(200);
-    await page.locator('#home-yours a[href$="/t5"]').tap();
+    await page.locator('[data-search-yours] a[href$="/t5"]').tap();
     await page.locator('#p1').waitFor();
     await wait(300);
     await page.evaluate(() => history.back());
@@ -470,7 +471,7 @@ const TESTS = {
     await start(page);
     await yours(page, 't4 t2 t1', 'the kept rows');
     await wait(400);
-    const finger = (kind) => page.locator('#home-yours li a').nth(2).evaluate((row, type) => {
+    const finger = (kind) => page.locator('[data-search-yours] li a').nth(2).evaluate((row, type) => {
       const touch = { identifier: 1, target: row, clientX: 50, clientY: 200 };
       const event = new Event(type, { bubbles: true, cancelable: true });
       Object.defineProperty(event, 'touches', { value: type === 'touchstart' ? [touch] : [] });
@@ -493,7 +494,7 @@ const TESTS = {
     await wait(500);
     const empty = await seen(page);
     expect(empty.yours === '' && empty.kinds === '' && page.server.yoursAsked.length === 0, `nothing known: ${JSON.stringify(empty)}`);
-    expect((await page.locator('#home-yours').textContent()) === '', 'words on the empty page');
+    expect((await page.locator('[data-search-yours]').textContent()) === '', 'words on the empty page');
     await readThread(page, 't1');
     await visit(page);
     await start(page);
@@ -505,7 +506,7 @@ const TESTS = {
     await visit(page);
     await start(page);
     await yours(page, 't1 own1', 'the list of the first account');
-    await page.locator('#home-yours a[href$="/t1"]').tap();
+    await page.locator('[data-search-yours] a[href$="/t1"]').tap();
     await page.locator('#p1').waitFor();
     await logOut(page);
     await closeSheets(page);
@@ -575,12 +576,39 @@ const TESTS = {
       expect(JSON.stringify((await seen(page)).opener) === JSON.stringify(before.opener), 'the button is not back');
     }
   },
+  'a board named between slashes becomes the chip, and only its threads are found': async (open) => {
+    const mine = { ...none, threads: kind([thread(0), thread(2)]) };
+    const page = await open('ann', { found: (_, time, board) => (board === 'tech' ? mine : everything) });
+    await visit(page);
+    await start(page);
+    expect((await seen(page)).chip === undefined, 'the search of the whole site starts with a chip');
+    await page.keyboard.type('/nope/ ');
+    await wait(300);
+    const no = await seen(page);
+    expect(no.chip === undefined && no.words === '/nope/ ', `a chip of a board that is not there: ${JSON.stringify([no.chip, no.words])}`);
+    await page.locator(FIELD).fill('');
+    await page.keyboard.type('/tech/');
+    await wait(100);
+    expect((await seen(page)).chip === undefined, 'the chip came before the space');
+    await page.keyboard.type(' apple');
+    const now = await until(page, (at) => at.chip === '/tech/' && at.words === 'apple' && at.kinds === 'threads2', 'the threads of the board');
+    expect(now.names === 0 && now.on === 'home-search' && page.asked.at(-1) === '/tech/ apple', `${now.names} rows with the name, asked ${page.asked}`);
+    await page.locator('#search-results a[href="/board/tech/one"]').tap();
+    await page.locator('#p1').waitFor();
+    await page.evaluate(() => history.back());
+    await until(page, (at) => at.chip === '/tech/' && at.words === 'apple' && at.kinds === 'threads2', 'the chip and the words again');
+    await page.locator('#home-search-chip-drop').tap();
+    await until(page, results, 'the results of the whole site');
+    await closed(page);
+    await start(page);
+    expect((await seen(page)).chip === undefined, 'the chip came back on the home page');
+  },
   'every row leads to its page': async (open) => {
     const page = await open(null);
     await visit(page);
     await start(page, 'apple');
     const { rows } = await until(page, results, 'the results');
-    for (const to of ['/board/apples', '/board/tech/one', '/board/tech/one#p30', '/groups/orchard0-0042', '/profile/apple0']) expect(rows.includes(to), `no row to ${to}: ${rows}`);
+    for (const to of ['/board/apples', '/board/tech/one', '/groups/orchard0-0042', '/profile/apple0']) expect(rows.includes(to), `no row to ${to}: ${rows}`);
   },
   'a late answer never replaces a newer one, and the last results stay until then': async (open) => {
     const only = (slug) => ({ ...none, boards: kind([{ slug, title: slug, hue: 10 }]) });
@@ -608,9 +636,9 @@ const TESTS = {
     await page.locator('#search-failed button').tap();
     await until(page, results, 'the results');
   },
-  'a hidden word keeps its threads and replies out': async (open) => {
+  'a hidden word keeps its threads out': async (open) => {
     const rotten = { ...thread(0), subject: 'rotten apple' };
-    const page = await open('ann', { found: () => ({ ...none, threads: kind([rotten, thread(1)]), replies: kind([{ ...thread(0), id: 30, line: 'a rotten apple' }]) }) });
+    const page = await open('ann', { found: () => ({ ...none, threads: kind([rotten, thread(1)]), replies: kind([{ ...thread(0), id: 30, line: 'an apple' }]) }) });
     await visit(page);
     await start(page, 'apple');
     await until(page, (now) => now.kinds === 'threads1', 'the hidden word');
@@ -624,15 +652,6 @@ const TESTS = {
     const { rows } = await until(page, (now) => now.kinds === 'threads2', 'the hidden word');
     expect(rows.join(' ') === `/board/tech/t2 /board/tech/t4`, `the rows are ${rows}`);
   },
-  'a hidden word in the first text keeps the replies of a thread out too': async (open) => {
-    const texts = { t1: 'a **rotten** core', t2: null, t3: 'a good core' };
-    const replies = [1, 2, 3].map((i) => ({ ...thread(i), id: 30 + i, line: 'an apple', excerpt: texts[`t${i}`] }));
-    const page = await open('ann', { found: () => ({ ...none, replies: kind(replies) }) });
-    await visit(page);
-    await start(page, 'apple');
-    const { rows } = await until(page, (now) => now.kinds === 'replies2', 'the hidden word');
-    expect(rows.every((row) => !row.includes('/t1')), `the rows are ${rows}`);
-  }
 };
 
 (async () => {

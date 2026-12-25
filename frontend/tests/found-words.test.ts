@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { enoughToSearch, foundLine, foundPieces, holdsWords } from '../src/utils/found-words.ts'
+import { enoughToSearch, foundLine, foundPieces, holdsWords, namedBoard } from '../src/utils/found-words.ts'
 
 const marked = (text: string, query: string) =>
   foundPieces(text, query)
@@ -53,4 +53,17 @@ test('the line starts near the found word', () => {
   assert.ok(line.indexOf('Needle') < 40, line)
   assert.ok([...line].length <= 202, line)
   assert.equal(foundLine('\u{1f600}'.repeat(300), '\u{1f600}\u{1f600}'), `${'\u{1f600}'.repeat(200)}\u2026`)
+})
+
+test('a board between slashes and a space is that board, and the other words stay', () => {
+  const named = (typed: string) => {
+    const hit = namedBoard(typed, (slug) => slug === 'tech' || slug === 'ai')
+    return hit && `${hit.slug}|${hit.rest}`
+  }
+  assert.equal(named('/tech/ '), 'tech|')
+  assert.equal(named('/Tech/ debian'), 'tech|debian')
+  assert.equal(named('debian /tech/ '), 'tech|debian ')
+  assert.equal(named('old /tech/ laptop'), 'tech|old laptop')
+  assert.equal(named('/nope/ /ai/ x'), 'ai|/nope/ x')
+  for (const typed of ['/tech/', '/tech', 'tech ', '/nope/ ', 'a/tech/ ', '//tech// ', '']) assert.equal(named(typed), null, typed)
 })

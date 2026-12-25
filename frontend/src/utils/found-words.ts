@@ -17,6 +17,16 @@ export function enoughToSearch(query: string): boolean {
   return wordsOf(query).some((word) => [...word].length >= 2)
 }
 
+const BOARD_NAMED = /(?:^|\s)\/([a-z0-9]{1,32})\/(?=\s)/gi
+
+export function namedBoard(typed: string, known: (slug: string) => boolean): { slug: string; rest: string } | null {
+  for (const hit of typed.matchAll(BOARD_NAMED)) {
+    const slug = (hit[1] ?? '').toLowerCase()
+    if (known(slug)) return { slug, rest: `${typed.slice(0, hit.index)} ${typed.slice(hit.index + hit[0].length + 1)}`.trimStart() }
+  }
+  return null
+}
+
 const startsOnly = (word: string) => word.length < ANYWHERE_FROM && PLAIN.test(word)
 
 function* hitsOf(text: string, words: string[]): Generator<{ at: number; word: string }> {

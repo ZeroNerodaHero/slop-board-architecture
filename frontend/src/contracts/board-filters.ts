@@ -12,8 +12,8 @@ export function wordOk(word: string): boolean {
   return WORD.test(word)
 }
 
-export function getFilters(): Promise<BoardFilters> {
-  return request<BoardFilters>('GET', '/api/me/board-filters')
+export function getFilters(): Promise<BoardFilters & { hiddenBoards: string[] }> {
+  return request('GET', '/api/me/board-filters')
 }
 
 export function hideWord(word: string): Promise<null> {

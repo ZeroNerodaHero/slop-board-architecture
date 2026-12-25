@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { type InfiniteData, keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 import { ApiError, request } from '@/infra/api';
@@ -21,11 +21,7 @@ export interface FoundThread {
   at: number;
   line: string | null;
   excerpt?: string | null;
-}
-
-export interface FoundReply extends FoundThread {
-  id: number;
-  line: string;
+  no?: number;
 }
 
 export interface FoundGroup {
@@ -55,13 +51,13 @@ export interface FoundKind<T> {
 export interface SiteFound {
   boards: FoundKind<FoundBoard>;
   threads: FoundKind<FoundThread>;
-  replies: FoundKind<FoundReply>;
   groups: FoundKind<FoundGroup>;
   people: FoundKind<FoundPerson>;
 }
 
 export interface SiteAnswer extends SiteFound {
   words: string;
+  board: string | null;
 }
 
 export const SEARCH_LETTERS = 64;
@@ -69,39 +65,60 @@ const WAIT_MS = 200;
 const LONGEST_MS = 10_000;
 const KEY = 'search-all';
 
+type Asked = Pick<SiteAnswer, 'words' | 'board'>;
+
+const keyOf = ({ words, board }: Asked) => [KEY, board, words];
+
 dropOnSignChange({ queryKey: [KEY] });
 
-async function ask(words: string, signal: AbortSignal): Promise<SiteAnswer> {
+async function ask({ words, board }: Asked, before: number | null, signal: AbortSignal): Promise<SiteAnswer> {
   const cut = new AbortController();
   const stop = () => cut.abort();
   signal.addEventListener('abort', stop);
   const limit = window.setTimeout(stop, LONGEST_MS);
   try {
-    const found = await request<SiteFound>('GET', `/api/search/all?q=${encodeURIComponent(words)}`, undefined, { signal: cut.signal });
+    const which = new URLSearchParams({ q: words, ...(board !== null && { board }), ...(before !== null && { before: `${before}` }) });
+    const found = await request<SiteFound>('GET', `/api/search/all?${which}`, undefined, { signal: cut.signal });
     learnSlugs(found.groups.items);
-    return { words, ...found };
+    return { words, board, ...found };
   } finally {
     window.clearTimeout(limit);
     signal.removeEventListener('abort', stop);
   }
 }
 
-export function useSiteSearch(typed: string) {
+function joined({ pages }: InfiniteData<SiteAnswer>): SiteAnswer | undefined {
+  const [first] = pages;
+  return first && { ...first, threads: { items: pages.flatMap((page) => page.threads.items), more: pages.at(-1)?.threads.more ?? false } };
+}
+
+export function useSiteSearch(typed: string, board: string | null) {
   const words = typed.trim().replace(/\s+/g, ' ');
-  const [asked, setAsked] = useState(() => (queryClient.getQueryData([KEY, words]) ? words : ''));
+  const [asked, setAsked] = useState<Asked>(() => ({ words: queryClient.getQueryData(keyOf({ words, board })) ? words : '', board }));
+  if (asked.board !== board) setAsked({ words, board });
   useEffect(() => {
-    if (words === asked) return;
-    const timer = window.setTimeout(() => setAsked(words), WAIT_MS);
+    if (words === asked.words) return;
+    const timer = window.setTimeout(() => setAsked({ words, board }), WAIT_MS);
     return () => window.clearTimeout(timer);
-  }, [words, asked]);
-  const query = useQuery({
-    queryKey: [KEY, asked],
-    queryFn: ({ signal }) => ask(asked, signal),
-    enabled: asked !== '',
+  }, [words, board, asked]);
+  const query = useInfiniteQuery({
+    queryKey: keyOf(asked),
+    queryFn: ({ pageParam, signal }) => ask(asked, pageParam, signal),
+    initialPageParam: null as number | null,
+    getNextPageParam: ({ board: only, threads }) => (only !== null && threads.more ? threads.items.at(-1)?.no : undefined),
+    select: joined,
+    enabled: asked.words !== '',
     placeholderData: keepPreviousData,
     networkMode: 'always',
     staleTime: 30_000,
     retry: (count, err) => count < 1 && !(err instanceof ApiError)
   });
-  return { found: query.data, failure: query.isError && !query.data ? query.error : null, retry: () => void query.refetch() };
+  return {
+    found: query.data,
+    failure: query.isError && !query.data ? query.error : null,
+    retry: () => void query.refetch(),
+    more: query.hasNextPage && !query.isFetching && !query.isPlaceholderData,
+    broken: query.isFetchNextPageError,
+    next: () => void query.fetchNextPage()
+  };
 }
