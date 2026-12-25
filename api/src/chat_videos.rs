@@ -185,7 +185,8 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad video"));
     };
     let viewer = me.map(|m| m.id);
-    let Some(access) = media::access(&s.db, Kind::Video, id, viewer).await? else {
+    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
+    let Some(access) = media::access(&s.db, Kind::Video, id, viewer, site_admin).await? else {
         return Err(media::missing(&s.db, Kind::Video, id).await);
     };
     if let Some(no) = media::refused(&access) {
@@ -205,7 +206,6 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
     };
     let (nsfw, graphic) = poster_flags(poster_present, nsfw, graphic);
     let uploader = viewer.is_some() && by == viewer;
-    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
     let exempt = uploader || site_admin;
     if crate::moderate::hidden(nsfw, in_group, adult_now.unwrap_or(false), exempt) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, crate::moderate::HIDDEN));

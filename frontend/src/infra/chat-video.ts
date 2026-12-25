@@ -37,7 +37,7 @@ export function posterSrc(id: string): string {
   return sealedUrl(id) ?? `/api/chat-images/${encodeURIComponent(id)}`;
 }
 
-export type MediaGone = 'removed' | 'members only' | 'hidden';
+export type MediaGone = 'removed' | 'hidden' | 'banned' | 'nsfw' | 'closed';
 
 export type MediaSensitive = 'sensitive';
 
@@ -45,14 +45,19 @@ export function shownSrc(src: string): string {
   return isBlobUrl(src) ? src : `${src}?show=1`;
 }
 
+const CLOSED_WHY: Record<string, MediaGone> = {
+  hidden: 'hidden',
+  'you are banned': 'banned',
+  'nsfw. join to see': 'nsfw'
+};
+
 export async function whyGone(src: string): Promise<MediaGone | MediaSensitive | null> {
   if (isBlobUrl(src)) return null;
   try {
     const res = await fetch(src, { method: 'HEAD', credentials: 'same-origin' });
     if (res.status === 409) return 'sensitive';
     if (res.status === 410 || res.status === 404) return 'removed';
-    if (res.status === 403 && (await errorWord(src)) === 'hidden') return 'hidden';
-    if (res.status === 401 || res.status === 403) return 'members only';
+    if (res.status === 401 || res.status === 403) return CLOSED_WHY[(await errorWord(src)) ?? ''] ?? 'closed';
   } catch {
     return null;
   }

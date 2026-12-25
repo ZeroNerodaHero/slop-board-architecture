@@ -6,16 +6,18 @@ import { accessKey, goneNow } from '../src/infra/media-gone.ts';
 const before = accessKey('bunni', ['art']);
 const joined = accessKey('bunni', ['art', 'memes']);
 
-test('a members only picture unlocks once you join, with no reload', () => {
-  const mark = { why: 'members only' as const, access: before };
-  assert.equal(goneNow(mark, before), 'members only');
-  assert.equal(goneNow(mark, joined), null);
-});
+for (const why of ['closed', 'banned', 'nsfw'] as const) {
+  test(`a ${why} picture is asked for again once you join, with no reload`, () => {
+    const mark = { why, access: before };
+    assert.equal(goneNow(mark, before), why);
+    assert.equal(goneNow(mark, joined), null);
+  });
 
-test('a members only picture unlocks once you log in', () => {
-  const mark = { why: 'members only' as const, access: accessKey(null, []) };
-  assert.equal(goneNow(mark, accessKey('bunni', [])), null);
-});
+  test(`a ${why} picture is asked for again once you log in`, () => {
+    const mark = { why, access: accessKey(null, []) };
+    assert.equal(goneNow(mark, accessKey('bunni', [])), null);
+  });
+}
 
 test('removed and hidden media stay gone after a join', () => {
   assert.equal(goneNow({ why: 'removed', access: before }, joined), 'removed');

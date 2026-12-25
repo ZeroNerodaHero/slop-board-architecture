@@ -18,7 +18,7 @@ and for how long, is still the origin's `Cache-Control`:
 | --- | --- |
 | `/assets/*` (frontend build) | long-lived, hashed file names |
 | public chat picture / video (`/api/chat-images/*`, `/api/chat-videos/*`) | `public, max-age=86400` |
-| private (group or DM) chat picture / video | `private, no-store` (never kept) |
+| group (public ones too) or DM chat picture / video / voice message | `private, no-store` (never kept) |
 | `/api/emotes/*`, `/api/users/*/avatar` | `public, max-age=86400` |
 | `/api/users/*/about-file/*` | `public, max-age=31536000, immutable` |
 | html shell: `/`, `/groups`, `/groups/*`, `/login`, `/signup` (`frontend/Caddyfile`) | `public, max-age=0, s-maxage=60, must-revalidate` |
@@ -104,8 +104,9 @@ Deploy the three rules, then run the checklist.
 Use `curl -sI` (or `curl -s -D- -o /dev/null`) against `https://nodentity.xyz` and read
 `cf-cache-status`, `cache-control` and `age`. Pick real ids from the site.
 
-**Private media is never cached.** For a picture and a video posted in a private group and in a
-DM, request each url three ways, several times each:
+**Group and DM media are never cached.** A public group's are open to anyone, but the group can
+turn private, so they carry `private, no-store` as well and are never `HIT`. For a picture and a
+video posted in a private group and in a DM, request each url three ways, several times each:
 
 - [ ] no cookie: denied (no media body), `cf-cache-status` is never `HIT`
 - [ ] a member's session cookie: 200 with the media, `cache-control: private, no-store`,
@@ -165,7 +166,7 @@ something down:
   `$PUBLIC_URL` + the path.
 - Runs on its own task with a 3 s timeout; it never delays or fails the delete request. A failure
   is a `warn` log line (`cf purge ...`).
-- Never purges private (group or DM) urls: they are `private, no-store` and the edge never had
+- Never purges group (public or private) or DM urls: they are `private, no-store` and the edge never had
   them.
 - Env vars (api service):
   - `CF_PURGE_TOKEN`: the API token (scope below)
