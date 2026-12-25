@@ -441,6 +441,8 @@ struct TextBody {
     blobs: Option<Vec<String>>,
     #[serde(default, rename = "as")]
     wrote_as: Option<String>,
+    #[serde(default)]
+    viewing: Option<bool>,
 }
 
 fn asked_mascot(body: &TextBody) -> Result<Option<Mascot>, &'static str> {
@@ -513,7 +515,7 @@ async fn mood_turn(redis: &crate::timings::Redis, name: &str) -> Result<(), ApiE
     Ok(())
 }
 
-async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot, saved: &Saved) -> Result<(StatusCode, Json<Value>), ApiError> {
+async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot, viewing: Option<bool>, saved: &Saved) -> Result<(StatusCode, Json<Value>), ApiError> {
     let other = peer(&s.db, me, name).await?;
     if !follows::friends(&s.db, me.id, other.id).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, NOT_FRIENDS));
@@ -525,7 +527,7 @@ async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot, s
     let (id, at) = insert_mascot(&s.db, me.id, other.id, mascot).await?.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, MASCOT_FIRST))?;
     saved.keep(&json!(id)).await;
     let text = mascot.words();
-    let passed = read_own(&s.db, me.id, other.id, id).await;
+    let passed = read_viewed(&s.db, viewing, me.id, other.id, id).await;
     notify::messaged(s, &other, me, text).await;
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &me.name, &other.name, id, text, (&[], &Default::default()), (None, None), at, &me.id.to_string(), None, &[], None, Some(mascot.name())).await;
@@ -566,7 +568,7 @@ async fn post_dm(s: AppState, name: String, me: Option<Account>, body: Result<Js
         return send_sealed(&s, me, name, body, &saved).await;
     }
     if let Some(mascot) = asked_mascot(&body).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))? {
-        return send_mascot(&s, &me, name, mascot, &saved).await;
+        return send_mascot(&s, &me, name, mascot, body.viewing, &saved).await;
     }
     let text = clean_lines(&body.text);
     let images = picture_ids(body.image, body.images).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
@@ -627,7 +629,7 @@ async fn post_dm(s: AppState, name: String, me: Option<Account>, body: Result<Js
     let image = if images.is_empty() { None } else { Some(images.join(",")) };
     let (id, at) = insert(&s.db, me.id, other.id, &text, image.as_deref(), body.reply, (video.as_ref(), audio.as_ref()), &mentions).await?;
     saved.keep(&json!(id)).await;
-    let passed = read_own(&s.db, me.id, other.id, id).await;
+    let passed = read_viewed(&s.db, body.viewing, me.id, other.id, id).await;
     notify::messaged(&s, &other, &me, &text).await;
     let sizes = if images.is_empty() { Default::default() } else { crate::chat_images::sizes(&s.db, &images.iter().map(String::as_str).collect::<Vec<_>>()).await };
     let mut r = s.redis.clone();
@@ -958,6 +960,13 @@ async fn read_own(db: &PgPool, me: Uuid, peer: Uuid, id: i64) -> Option<i64> {
     }
 }
 
+async fn read_viewed(db: &PgPool, viewing: Option<bool>, me: Uuid, peer: Uuid, id: i64) -> Option<i64> {
+    if viewing == Some(false) {
+        return None;
+    }
+    read_own(db, me, peer, id).await
+}
+
 async fn tell_own_read(r: &mut crate::timings::Redis, me: &Account, other: &Account, passed: Option<i64>) {
     if let Some(id) = passed {
         presence::publish_dm_read(r, &me.name, &other.name, &other.id.to_string(), id).await;
@@ -1097,6 +1106,8 @@ async fn thread_marks(db: &PgPool, me: Uuid, last_ids: &[i64]) -> Result<Marks, 
 pub(crate) struct ShieldBody {
     on: bool,
     sealed: Value,
+    #[serde(default)]
+    viewing: Option<bool>,
 }
 
 pub(crate) const DMSHIELD_PER_HOUR: i64 = 30;
@@ -1145,6 +1156,7 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody, sa
     let other = friend_of(s, &me, name).await?;
     crate::auth::limit(s, &format!("rl:dm:name:{}", me.name), RATE_WINDOW_SECS, RATE_PER_MINUTE, "slow down").await?;
     let blobs = crate::shield_media::blob_ids(body.blobs.as_deref().unwrap_or_default())?;
+    let viewing = body.viewing;
     let env = body.sealed.ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad envelope"))?;
     let (Some(mine), Some(theirs)) = (shield::current_key(&s.db, me.id).await?, shield::current_key(&s.db, other.id).await?) else {
         return Err(ApiError::new(StatusCode::CONFLICT, SHIELD_FIRST));
@@ -1160,7 +1172,7 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody, sa
     crate::shield_media::attach_dm(&mut tx, &blobs, me.id, other.id, id).await?;
     tx.commit().await?;
     saved.keep(&json!(id)).await;
-    let passed = read_own(&s.db, me.id, other.id, id).await;
+    let passed = read_viewed(&s.db, viewing, me.id, other.id, id).await;
     notify::messaged_sealed(s, &other, &me).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&env), None).await;
@@ -1223,7 +1235,7 @@ pub(crate) async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(m
             Flipped::KeysMoved => return keys_moved(&s.db, me.id, other.id).await,
         }
     };
-    let passed = read_own(&s.db, me.id, other.id, id).await;
+    let passed = read_viewed(&s.db, body.viewing, me.id, other.id, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&body.sealed), Some(notice)).await;
     tell_own_read(&mut r, &me, &other, passed).await;
@@ -1596,6 +1608,108 @@ mod tests {
         assert_eq!(told().await, nobody, "a call that ends is not an answer");
 
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me.id, friend.id, third.id]).execute(&s.db).await.unwrap();
+    }
+
+    async fn sealing(s: &AppState, a: &Account, b: &Account) -> impl Fn() -> Value {
+        let mut keys = Vec::new();
+        for who in [a, b] {
+            let sk = ed25519_dalek::SigningKey::from_bytes(&rand::random());
+            let kid: [u8; 16] = rand::random();
+            sqlx::query("INSERT INTO shield_keys (user_id, kid, x25519, ed25519, binding_sig, created_ms) VALUES ($1, $2, $3, $4, $5, 1)")
+                .bind(who.id)
+                .bind(&kid[..])
+                .bind(&rand::random::<[u8; 32]>()[..])
+                .bind(&sk.verifying_key().to_bytes()[..])
+                .bind(&[0u8; 64][..])
+                .execute(&s.db)
+                .await
+                .unwrap();
+            keys.push((sk, kid));
+        }
+        let (from, to) = (a.id, b.id);
+        move || shield::test_env(&keys[0].0, from, to, &keys[0].1, &keys[1].1, rand::random())
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_send_from_a_chat_that_is_not_on_screen_reads_nothing() {
+        let (s, me, friend) = sending("aw").await;
+        let envelope = sealing(&s, &me, &friend).await;
+        let mut ears = crate::events::tests::Ears::of(&[&me.name, &friend.name]).await;
+        let mut told = async || ears.heard("dm_read").await.iter().map(|frames| frames.iter().map(|f| f["id"].as_i64().unwrap()).collect()).collect::<Vec<Vec<i64>>>();
+        let left = async || -> (i64, i64) {
+            sqlx::query_as(
+                "SELECT (SELECT count(*) FROM dms WHERE from_id = $2 AND to_id = $1 AND id > COALESCE((SELECT last_read_id FROM dm_reads WHERE reader_id = $1 AND peer_id = $2), 0)),
+                        (SELECT count(*) FROM notifications WHERE user_id = $1 AND actor_id = $2 AND kind = 'dm' AND read_at IS NULL)",
+            )
+            .bind(me.id)
+            .bind(friend.id)
+            .fetch_one(&s.db)
+            .await
+            .unwrap()
+        };
+        let turn = async |on: bool, viewing: Option<bool>| {
+            let mut body = json!({ "on": on, "sealed": envelope() });
+            if let Some(viewing) = viewing {
+                body["viewing"] = json!(viewing);
+            }
+            let (status, Json(now)) = set_shield(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Json(serde_json::from_value(body).unwrap()))).await.unwrap();
+            assert_eq!(status, StatusCode::OK);
+            now["id"].as_i64().unwrap()
+        };
+        let nobody: Vec<Vec<i64>> = vec![vec![], vec![]];
+        let mut wrong = Vec::new();
+
+        for (what, words) in [("text", json!({ "text": "mine" })), ("mascot", json!({ "kind": "mascot", "mascot": "heart" })), ("sealed", json!({ "kind": "sealed" }))] {
+            if what == "sealed" {
+                turn(true, None).await;
+            }
+            for viewing in [Some(false), Some(true), None] {
+                let mut words = words.clone();
+                if what == "sealed" {
+                    words["sealed"] = envelope();
+                }
+                if let Some(viewing) = viewing {
+                    words["viewing"] = json!(viewing);
+                }
+                dm(&s, &friend, &me, None, if what == "sealed" { json!({ "kind": "plain", "text": "theirs" }) } else { json!({ "text": "theirs" }) }).await.unwrap();
+                told().await;
+                assert_eq!(left().await, (1, 1), "{what} {viewing:?}: their line is new");
+                let () = redis::cmd("DEL").arg(format!("rl:dmmood:name:{}", me.name)).query_async(&mut s.redis.clone()).await.unwrap();
+                let key = Uuid::from_u128(rand::random()).to_string();
+                let mine = dm(&s, &me, &friend, Some(&key), words.clone()).await.unwrap()["id"].as_i64().unwrap();
+                let (heard, now) = (told().await, left().await);
+                let away = viewing == Some(false);
+                if (heard.clone(), now) != if away { (nobody.clone(), (1, 1)) } else { (vec![vec![mine], vec![]], (0, 0)) } {
+                    wrong.push(format!("{what} {viewing:?}: told {heard:?}, left {now:?}"));
+                }
+                if away {
+                    words["viewing"] = json!(true);
+                    let again = dm(&s, &me, &friend, Some(&key), words).await.unwrap()["id"].as_i64().unwrap();
+                    let found = (again, told().await, left().await);
+                    if found != (mine, nobody.clone(), now) {
+                        wrong.push(format!("{what} found again: {found:?}"));
+                    }
+                    read(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Json(IdBody { id: mine }))).await.unwrap();
+                    told().await;
+                }
+                assert_eq!(left().await, (0, 0), "{what} {viewing:?}: all read before the next");
+            }
+        }
+
+        for (on, viewing) in [(false, Some(false)), (true, Some(false)), (false, Some(true)), (true, None)] {
+            dm(&s, &friend, &me, None, json!({ "kind": "plain", "text": "theirs" })).await.unwrap();
+            told().await;
+            let before = left().await;
+            let id = turn(on, viewing).await;
+            let (heard, now) = (told().await, left().await);
+            if (heard.clone(), now) != if viewing == Some(false) { (nobody.clone(), before) } else { (vec![vec![id], vec![]], (0, 0)) } {
+                wrong.push(format!("shield {on} {viewing:?}: told {heard:?}, left {now:?}"));
+            }
+        }
+
+        forget(&s, &[&me, &friend]).await;
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[tokio::test]
@@ -2100,23 +2214,9 @@ mod tests {
     #[ignore]
     async fn send_again_a_sealed_dm_in_a_new_envelope_is_one_message() {
         let (s, ann, bob) = sending("ds").await;
-        let mut keys = Vec::new();
-        for who in [&ann, &bob] {
-            let sk = ed25519_dalek::SigningKey::from_bytes(&rand::random());
-            let kid: [u8; 16] = rand::random();
-            sqlx::query("INSERT INTO shield_keys (user_id, kid, x25519, ed25519, binding_sig, created_ms) VALUES ($1, $2, $3, $4, $5, 1)")
-                .bind(who.id)
-                .bind(&kid[..])
-                .bind(&rand::random::<[u8; 32]>()[..])
-                .bind(&sk.verifying_key().to_bytes()[..])
-                .bind(&[0u8; 64][..])
-                .execute(&s.db)
-                .await
-                .unwrap();
-            keys.push((sk, kid));
-        }
+        let sealed = sealing(&s, &ann, &bob).await;
         sqlx::query("INSERT INTO dm_shield (a, b, enabled, changed_by, changed_at) VALUES (LEAST($1, $2), GREATEST($1, $2), true, $1, now())").bind(ann.id).bind(bob.id).execute(&s.db).await.unwrap();
-        let envelope = || json!({ "kind": "sealed", "sealed": shield::test_env(&keys[0].0, ann.id, bob.id, &keys[0].1, &keys[1].1, rand::random()) });
+        let envelope = || json!({ "kind": "sealed", "sealed": sealed() });
         let key = Uuid::from_u128(rand::random()).to_string();
         let first = dm(&s, &ann, &bob, Some(&key), envelope()).await.unwrap();
         let again = dm(&s, &ann, &bob, Some(&key), envelope()).await.unwrap();

@@ -666,7 +666,7 @@ export async function sendMascot(name: string, mascot: Mascot): Promise<string |
   const me = store.get(meAtom);
   const sending = sendKey(`mood:${name}`, [me, mascot], NO_DRAFT_KEPT_MS);
   try {
-    const line = await api.mascotDm(name, mascot, sending.key, me ?? '');
+    const line = await api.mascotDm(name, mascot, sending.key, me ?? '', viewingDm(name));
     sending.sent();
     if (same()) append(name, lineOf(line));
     return null;
@@ -851,7 +851,7 @@ export async function sendDm(
     return failed;
   }
   try {
-    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed', sending.key, as);
+    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed', sending.key, as, viewingDm(name));
     sending.sent();
     sentHere.add(line.id);
     if (store.get(accountAtom) === account) append(name, { ...lineOf(line), from: store.get(meAtom) ?? line.from });

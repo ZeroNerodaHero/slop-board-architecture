@@ -93,6 +93,7 @@ let downThreads = false
 let threadAsks: { answer: () => void }[] | null = null
 let posts: { fail: boolean; answer: () => void }[] | null = null
 const letters: { as: unknown; to: string; text: unknown; audio: unknown; reply: unknown; images: unknown; key: string | null }[] = []
+const onScreen: unknown[] = []
 const sockets: Socket[] = []
 const phases: string[] = []
 const windows: string[] = []
@@ -241,6 +242,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     if (init.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>
       letters.push({ as: body.as, to, text: body.text, audio: body.audio ?? null, reply: body.reply ?? null, images: body.images ?? [], key: new Headers(init.headers).get('Idempotency-Key') })
+      onScreen.push(body.viewing)
       if (ACCOUNTS[String(body.as)] !== mine) return Response.json({ error: 'someone else is signed in' }, { status: 409 })
       const post = { fail: false, answer: nothing as () => void }
       if (posts) await new Promise<void>((answer) => posts!.push(Object.assign(post, { answer })))
@@ -371,7 +373,7 @@ beforeEach(async () => {
   flushSync(() => recorder()!.cancel())
   type('')
   await settle()
-  for (const list of [letters, tracks, uploads]) list.length = 0
+  for (const list of [letters, onScreen, tracks, uploads]) list.length = 0
   clear()
 })
 
@@ -743,3 +745,26 @@ test('a voice message for a friend still uploading waits for its account after a
   assert.deepEqual(letters, [])
   assert.deepEqual(store.get(failedLinesAtom).map((line) => line.who), ['ann'])
 })
+
+for (const [where, sees, go] of [
+  ['its chat still open', true, nothing],
+  ['another chat open', false, () => dms.selectDm('cat')],
+  ['the chat closed', false, () => dms.hideDms()],
+  ['the tab hidden', false, () => void Object.assign(document, { visibilityState: 'hidden' })]
+] as const)
+  test(`a voice message whose upload ends with ${where} says so`, async () => {
+    try {
+      holdUploads = true
+      await record()
+      press()
+      await until(() => uploads.length === 1)
+      flushSync(go)
+      await settle()
+      uploads[0]!.finish()
+      await until(() => letters.length === 1, 'the voice message is lost')
+      assert.deepEqual([letters[0]!.to, letters[0]!.audio, onScreen], ['ben', 'voice-1', [sees]])
+      await settle()
+    } finally {
+      Object.assign(document, { visibilityState: 'visible' })
+    }
+  })

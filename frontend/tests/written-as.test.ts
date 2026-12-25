@@ -312,7 +312,7 @@ test('an encrypted line and a reaction carry the account they were written as', 
   room.seal = null
   await groupApi.send('group', 'general', { sealed: {} as never, blobs: [], mentions: [], as: 'ann' }, 'k')
   await groupApi.react('group', 'general', 's1', '🔥', true, 'ann')
-  await api.sendSealedDm('bob', {} as never, [], 'k', 'ann')
+  await api.sendSealedDm('bob', {} as never, [], 'k', 'ann', true)
   assert.deepEqual(calls.map((call) => call.body.as), ['ann', 'ann', 'ann'])
   leave()
   await settle(150)
