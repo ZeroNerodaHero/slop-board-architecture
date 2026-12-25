@@ -697,6 +697,7 @@ async fn ws(State(s): State<ChatState>, headers: HeaderMap, upgrade: WebSocketUp
     upgrade
         .max_message_size(MAX_FRAME_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
+        .read_buffer_size(4 * 1024)
         .on_upgrade(move |socket| crate::timings::session("ws", "/rt", async move {
             let _slot = slot;
             handle(s, ip, headers, socket).await

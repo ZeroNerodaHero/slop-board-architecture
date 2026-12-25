@@ -1130,6 +1130,7 @@ async fn ws(State(g): State<Gateway>, headers: HeaderMap, upgrade: WebSocketUpgr
     upgrade
         .max_message_size(MAX_FRAME_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
+        .read_buffer_size(4 * 1024)
         .on_upgrade(move |socket| crate::timings::session("ws", "/events", async move {
             let _slot = slot;
             handle(g, headers, socket).await

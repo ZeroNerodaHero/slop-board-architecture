@@ -740,7 +740,7 @@ async fn ws_channel(State(s): State<ChatState>, Path((server, channel)): Path<(S
         Ok(slot) => slot,
         Err(refused) => return refused,
     };
-    let upgrade = upgrade.max_message_size(MAX_FRAME_BYTES).max_frame_size(MAX_FRAME_BYTES);
+    let upgrade = upgrade.max_message_size(MAX_FRAME_BYTES).max_frame_size(MAX_FRAME_BYTES).read_buffer_size(4 * 1024);
     let ip = client_ip(&headers);
     if channel == EVERY_CHANNEL {
         return match server_of(&s.db, &server).await {
@@ -3560,6 +3560,54 @@ mod tests {
 
     fn ids_of(answer: &serde_json::Value) -> Vec<String> {
         answer["lines"].as_array().map(|lines| lines.iter().map(|l| l["id"].as_str().unwrap_or("").to_owned()).collect()).unwrap_or_default()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_quiet_socket_takes_under_100_kb() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, protocol::WebSocketConfig, Message};
+
+        if std::env::var_os("HEAP_FRESH_PROCESS").is_none() {
+            let name = "chat::tests::a_quiet_socket_takes_under_100_kb";
+            let run = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name, "--ignored", "--nocapture"]).env("HEAP_FRESH_PROCESS", "1").output().unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let (state, _stop) = test_state().await;
+        let server = format!("quiet{}", std::process::id());
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'QT', '#5865f2')").bind(&server).execute(&state.db).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, home) VALUES ($1, 'general', true)").bind(&server).execute(&state.db).await.unwrap();
+        let limits = crate::ratelimit::ByIp { redis: state.redis.clone(), rule: crate::ratelimit::chat_rule };
+        let events = crate::events::routes(state.gateway.clone());
+        let mut addrs = Vec::new();
+        for app in [router(state, limits), events] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            addrs.push(listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        }
+        let run: u8 = rand::random();
+        let mut each = Vec::new();
+        for (kind, (addr, path)) in [(addrs[0], "/rt".to_owned()), (addrs[1], "/events".to_owned()), (addrs[0], format!("/chat/{server}/general"))].into_iter().enumerate() {
+            let mut open = Vec::new();
+            let mut before = 0;
+            for n in 0..=200 {
+                let mut ask = format!("ws://{addr}{path}").into_client_request().unwrap();
+                ask.headers_mut().insert("x-forwarded-for", format!("10.{run}.{kind}.{n}").parse().unwrap());
+                let small = WebSocketConfig::default().read_buffer_size(1024);
+                let (mut ws, _) = tokio_tungstenite::connect_async_with_config(ask, Some(small), false).await.unwrap();
+                ws.send(Message::text(r#"{"type":"hello","v":1}"#)).await.unwrap();
+                tokio::time::timeout(Duration::from_secs(10), ws.next()).await.expect("an answer to the hello").unwrap().unwrap();
+                open.push(ws);
+                if n == 0 {
+                    before = crate::heap::counted::in_use();
+                }
+            }
+            each.push((path, (crate::heap::counted::in_use() - before) / 200 / 1024));
+        }
+        println!("KB each: {each:?}");
+        assert!(each.iter().all(|(_, kb)| *kb < 100), "KB for each open socket: {each:?}");
     }
 
     #[tokio::test]
