@@ -4951,6 +4951,33 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_server_that_stops_in_the_middle_of_a_rename_loses_no_line() {
+        for before in [true, false] {
+            let desk = Desk::open("mid").await;
+            if before {
+                desk.add_from_before("cats").await;
+            } else {
+                assert_eq!(desk.add("cats", "text").await, 201);
+            }
+            let mut ids = vec![desk.say("cats", "first words").await, desk.say("cats", "more words").await];
+            crate::set_aside::move_stream(&desk.rig.redis, &desk.room("cats"), &desk.room("dogs")).await.ok().unwrap();
+            let same = |ids: &[String]| -> [Vec<String>; 4] {
+                let newest_first = ids.iter().rev().cloned().collect();
+                [ids.to_vec(), ids.to_vec(), newest_first, ids.to_vec()]
+            };
+            assert_eq!(desk.reads("cats").await, same(&ids), "before {before}: the stream moved and the name did not");
+            ids.push(desk.say("cats", "words after the start").await);
+            assert_eq!(desk.reads("cats").await, same(&ids), "before {before}: and it goes on");
+            assert_eq!(desk.rename("cats", "dogs").await, 200, "the rename can be asked for again");
+            assert_eq!(desk.reads("dogs").await, same(&ids), "before {before}: every line once, under the new name");
+            let rooms = rooms_of(&desk.rig.pool, &desk.server).await;
+            assert!(matches!(crate::saved_lines::copy_rooms(&desk.rig.pool, &desk.rig.redis, &rooms, &mut Default::default()).await, Ok(0)));
+            desk.close().await;
+        }
+    }
+
     #[tokio::test]
     #[ignore]
     async fn a_name_whose_lines_belong_to_a_renamed_channel_is_not_given_out_without_a_new_key() {

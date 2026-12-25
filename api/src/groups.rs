@@ -2445,7 +2445,7 @@ mod tests {
         for way in ["delete", "rename"] {
             for read_first in [true, false] {
                 for whole in [true, false] {
-                    sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'memes') ON CONFLICT DO NOTHING").bind(&it.group).execute(&it.s.db).await.unwrap();
+                    sqlx::query("INSERT INTO channels (server, name, lines_key) VALUES ($1, 'memes', $1 || '/memes~' || gen_random_uuid()) ON CONFLICT DO NOTHING").bind(&it.group).execute(&it.s.db).await.unwrap();
                     let (low, high) = (it.old_row("memes").await, it.old_row("memes").await);
                     sqlx::query("WITH gone AS (DELETE FROM notifications WHERE id = $1 RETURNING *) INSERT INTO notifications SELECT * FROM gone").bind(low).execute(&it.s.db).await.unwrap();
                     let mut held = it.s.db.begin().await.unwrap();
