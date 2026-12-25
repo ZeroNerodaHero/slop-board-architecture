@@ -80,8 +80,10 @@ function px(value: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-export function fitComposer(el: HTMLElement, atEnd: boolean) {
+export function fitComposer(el: HTMLElement, atEnd: boolean, holdRow = false) {
   const top = el.scrollTop;
+  const row = holdRow && el.hasAttribute('data-multi') ? el.parentElement : null;
+  if (row) row.style.minHeight = `${row.getBoundingClientRect().height}px`;
   el.style.height = '';
   el.style.paddingTop = '';
   el.style.paddingBottom = '';
@@ -108,6 +110,7 @@ export function fitComposer(el: HTMLElement, atEnd: boolean) {
     el.style.height = `${Math.min(natural, max)}px`;
     el.style.overflowY = natural > max + 0.5 ? 'auto' : 'hidden';
   }
+  if (row) row.style.minHeight = '';
   el.scrollTop = atEnd ? el.scrollHeight : top;
 }
 
@@ -123,6 +126,7 @@ type Props = Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'onSelect' | 'onK
   autoComplete?: string;
   emoteGroup?: string | null;
   emotes?: boolean;
+  holdRow?: boolean;
 };
 
 interface Tip {
@@ -163,6 +167,7 @@ export function ChatTextBox({
   autoComplete: _autoComplete,
   emoteGroup,
   emotes = true,
+  holdRow = false,
   className,
   ...rest
 }: Props) {
@@ -244,7 +249,7 @@ export function ChatTextBox({
 
   const fit = () => {
     const el = box.current;
-    if (el) fitComposer(el, sel.current.end >= current().length);
+    if (el) fitComposer(el, sel.current.end >= current().length, holdRow);
   };
 
   const sync = (took: Span | null = null) => {

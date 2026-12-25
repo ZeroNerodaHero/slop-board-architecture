@@ -919,7 +919,7 @@
       "how": [
         "A reply can have words, up to 10 pictures and one file.",
         "The attach button has files and voice messages. After you pick something, a square + adds more files.",
-        "You can also paste or drop files anywhere on the thread. On a phone a press on the box brings the last post right above it.",
+        "You can also paste or drop files anywhere on the thread. On a phone a press on the box brings the last post right above it, and it stays there while you type more lines.",
         "It is gone on closed threads, which say \"comments closed\"."
       ],
       "also": [

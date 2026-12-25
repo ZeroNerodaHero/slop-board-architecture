@@ -1134,6 +1134,7 @@ function BoardComposer({
               id={`${id}-text`}
               value={typed}
               emotes={false}
+              holdRow
               placeholder={slot.placeholder}
               disabled={slot.disabled}
               aria-describedby={slot['aria-describedby']}
