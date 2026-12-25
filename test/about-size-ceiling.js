@@ -297,7 +297,13 @@ const HEAVY = {
   'one-letter items': [fill('- a\n'), 60],
   'arabic and latin letters': [fill('سa'), 6, 2500],
   'arabic letters and digits': [fill("س1'"), 6, 2500],
-  'hebrew and latin letters': [fill('אa'), 6, 2500]
+  'hebrew and latin letters': [fill('אa'), 6, 2500],
+  'hebrew and arabic letters': [fill('בا', 4900), 40, 2500],
+  'latin letters with a mark of another script': [fill('a\u1712'), 6, 2500],
+  'latin letters with burmese marks': [fill('a\u102b'), 6, 2500],
+  'burmese marks alone': [fill('\u102b'), 6, 2500],
+  'closing signs': [fill('\uff60', 5000), 6, 2500],
+  'tibetan dots': [fill('\u0f0b'), 40, 2500]
 };
 
 async function freezes(browser, phone) {

@@ -29,6 +29,10 @@ const LAO = /\p{Script=Lao}/u;
 const BARE = /(?!\p{M})\p{Script=Myanmar}/u;
 const JOINED = /[\u0600-\u07bf\u0860-\u08ff\ufb50-\ufdff\ufe70-\ufefc]/;
 const SIMPLE = /[\u00a1-\u02af\u0370-\u052f\u05be\u05d0-\u05ea\u2000-\u206f\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const ANYWHERE = /[\u0300-\u036f\ufe00-\ufe0f]/;
+const DOT = '\u0f0b';
+export const KEYCAP = /^[0-9#*]\ufe0f?\u20e3$/;
+const DOUBLE = '\u0620';
 const GIANT = /[\ufdfa\ufdfb\ufdfd\u{12000}-\u{1254f}\u{13000}-\u{1345f}]/u;
 
 export const DESIGN_WIDTH = 800;
@@ -53,6 +57,13 @@ const ODD_MS = 0.02;
 export const SLIM = 64;
 const SWAP_MS = 0.004;
 const SIGN_MS = 0.003;
+const SIGN_NS = 0.22;
+const STRANGER_NS = 380;
+const STACK_NS = 45;
+const STACK_LEAST = 6;
+const DOT_NS = 290;
+const HOP_NS = 140_000;
+const HOP_WIDE = 960;
 
 export const BLOCK_MOST = 250;
 export const ROW_MOST = 500;
@@ -68,6 +79,7 @@ interface Letter {
   ems: number;
   kind: Kind;
   face: number;
+  home: number;
   bare: boolean;
   gap: boolean;
   space: boolean;
@@ -89,6 +101,10 @@ interface Run {
   boxes: number;
   bare: number;
   turns: number;
+  strangers: number;
+  stacked: number;
+  hops: number;
+  signs: number;
   kind: Kind;
 }
 export interface Weight {
@@ -99,6 +115,7 @@ export interface Weight {
   parts: number;
   directions: number;
   signs: number;
+  dots: number;
   rare: ReadonlySet<string>;
 }
 
@@ -114,6 +131,16 @@ function faceOf(c: string): number {
   return 3 + (script < 0 ? SCRIPTS.length + (code >> 7) : script);
 }
 
+function homeOf(c: string): number {
+  const code = c.codePointAt(0) ?? 0;
+  if (ANYWHERE.test(c)) return 0;
+  if (WORDED.test(c) && code < 0x10a0 && code >= 0x1000) return 0x20;
+  if (code >= 0xf00 && code < 0x1000) return 0x1e;
+  return code >> 7;
+}
+
+export const strange = (letter: Letter, home: number): boolean => letter.mark && letter.home > 0 && letter.home !== home;
+
 const known = new Map<string, Letter>();
 export function letterOf(c: string): Letter {
   const seen = known.get(c);
@@ -125,6 +152,7 @@ export function letterOf(c: string): Letter {
     ems: GIANT.test(c) ? WIDE : kind === 'joined' && !mark ? NARROW : plainLetter(c, 'geist'),
     kind,
     face: faceOf(c),
+    home: homeOf(c),
     bare: BARE.test(c),
     gap: GAP.test(c),
     space: /[ \t\n\r\f]/.test(c),
@@ -184,7 +212,7 @@ export function lineBreaks(): (next: Letter) => boolean {
   };
 }
 
-const emptyRun = (): Run => ({ letters: 0, ems: 0, boxes: 0, bare: 0, turns: 0, kind: 'plain' });
+const emptyRun = (): Run => ({ letters: 0, ems: 0, boxes: 0, bare: 0, turns: 0, strangers: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
 const matters = (run: Run) => run.letters > (run.kind === 'plain' ? 8 : 1) || run.boxes > 2;
 
 export function weigh(html: string): Weight {
@@ -194,6 +222,10 @@ export function weigh(html: string): Weight {
   let odd = 0;
   let swaps = 0;
   let signs = 0;
+  let dots = 0;
+  let stack = 0;
+  let home = 0;
+  let before = '';
   let face = 0;
   let open = 0;
   let deep = 0;
@@ -252,18 +284,34 @@ export function weigh(html: string): Weight {
     for (const c of text) {
       const letter = letterOf(c);
       ems += letter.ems * size;
+      let hop = false;
       if (letter.face > 0 && letter.face !== face) {
         if (face > 0) swaps += 1;
+        hop = face > 0;
         face = letter.face;
       }
       if (letter.rare > 0) rare.add(c);
-      if (c > '\u2fff' && (letter.opens || letter.closes)) signs += 1;
+      const sign = c > '\u2fff' && (letter.opens || letter.closes);
+      if (sign) signs += 1;
+      if (c === DOT && before === DOT) dots += 1;
       if (breaks(letter)) endRun();
+      if (sign) run.signs += 1;
       if (letter.gap) {
         last = undefined;
+        before = c;
         continue;
       }
-      run.letters += 1;
+      if (hop && run.letters > 0) run.hops += 1;
+      run.letters += c === DOUBLE ? 2 : 1;
+      if (letter.mark) {
+        stack += 1;
+        if (letter.kind === 'worded' && stack >= STACK_LEAST) run.stacked += 2 * stack;
+        if (strange(letter, home) && !KEYCAP.test(before + c)) run.strangers += 1;
+      } else {
+        stack = 0;
+        home = letter.home;
+      }
+      before = letter.mark && before.length < 4 ? before + c : c;
       if (reader) {
         const turns = reader.read(c);
         run.turns += turns;
@@ -277,28 +325,30 @@ export function weigh(html: string): Weight {
     }
   }
   endLine();
-  return { runs, rows, odd, swaps, parts, directions, signs, rare };
+  return { runs, rows, odd, swaps, parts, directions, signs, dots, rare };
 }
 
-function runMs({ letters, ems, boxes, bare, turns, kind }: Run, wide: number): number {
+function runMs({ letters, ems, boxes, bare, turns, strangers, stacked, hops, signs, kind }: Run, wide: number): number {
   const lines = Math.min(letters, (ems * FONT) / wide);
   const drawn = kind === 'joined' ? Math.min(letters, lines * JOINED_WIDER) : lines;
-  const marks = kind === 'other' && lines <= 1 ? letters ** 2 * 5 : 0;
+  const marks = kind === 'other' && lines <= 1 ? letters ** 2 * 5 : STACK_NS * stacked;
   if (lines <= 1) return marks / 1e6;
   const fits = letters / lines;
   const blink = LINE_NS[kind] * drawn + (LETTER_NS[kind] + (BARE_NS * bare) / letters) * letters * drawn;
+  const hopped = kind === 'plain' ? 0 : HOP_NS * hops * (wide / HOP_WIDE) ** 4;
   const webkit = kind === 'joined' || kind === 'lao' ? 2 * letters * fits ** 2 : kind === 'other' ? 100 * letters * fits : 0;
-  return (Math.max(blink, webkit + TURN_NS * turns * letters * lines) + BOX_NS * boxes * lines) / 1e6;
+  return (Math.max(blink, webkit + hopped + TURN_NS * turns * letters * lines + STRANGER_NS * strangers * fits ** 1.5) + marks + SIGN_NS * signs ** 2 * lines + BOX_NS * boxes * lines) / 1e6;
 }
 
 export const swapMs = (wide: number): number => SWAP_MS * (1 + 80 / (wide + 8));
 
-export function costOf({ runs, rows, odd, swaps, parts, directions, signs }: Weight, wide: number): number {
+export function costOf({ runs, rows, odd, swaps, parts, directions, signs, dots }: Weight, wide: number): number {
   const room = Math.max(8, wide);
   const words = runs.reduce((ms, run) => ms + runMs(run, room), 0);
   const boxes = rows.reduce((ms, { ems, deep }) => ms + ((ems * FONT) / room) * deep * DEEP_MS, 0);
   const marks = parts * PART_MS;
-  return words + boxes + signs * SIGN_MS + Math.max(directions, swaps * swapMs(room)) + (marks > PARTS_FREE_MS ? marks : 0) + (room < SLIM ? odd * ODD_MS : 0);
+  const row = (dots * DOT_NS * room) / FONT / 1e6;
+  return words + boxes + row + signs * SIGN_MS + Math.max(directions, swaps * swapMs(room)) + (marks > PARTS_FREE_MS ? marks : 0) + (room < SLIM ? odd * ODD_MS : 0);
 }
 
 export function tallOf(weight: Weight, wide: number): number {
