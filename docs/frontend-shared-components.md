@@ -1071,6 +1071,9 @@ The pages off screen stay real inputs (hidden from readers and out of the tab or
 so a password manager can still fill new and again together. A wrong current password goes back to
 the first page; any other failure stays where it is, ready to press again. It does not close while
 it saves until `useWindowHold` lets go; an answer after that shows on the row or in a notice.
+When the row is gone too (the phone was turned, settings were closed) the notice waits in
+`passwordStatusAtom`: the tab clears it when it goes, not when it comes, so the next open shows it.
+It is for the account that asked (`passwordTeller`) and goes with it.
 
 A save whose answer is lost may have gone through (`askPassword`, auth-atoms.ts, the desktop form
 too). It asks once, with the new password as the current one: a yes is the done page. No answer to

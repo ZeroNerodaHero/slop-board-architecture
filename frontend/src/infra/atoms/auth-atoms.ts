@@ -41,6 +41,7 @@ store.sub(meAtom, () => {
   if (now === named) return;
   named = now;
   store.set(accountAtom, store.get(accountAtom) + 1);
+  store.set(passwordStatusAtom, '');
 });
 
 type OwnRename = (was: string, now: string) => void;
@@ -539,6 +540,13 @@ export function closeAuthDialog() {
 export const passwordBusyAtom = atom(false);
 export const passwordStatusAtom = atom('');
 
+export function passwordTeller(): (text: string) => void {
+  const account = store.get(accountAtom);
+  return (text) => {
+    if (account === store.get(accountAtom)) store.set(passwordStatusAtom, text);
+  };
+}
+
 export type PasswordAnswer = { ok: true } | { ok: false; err: unknown; unsure: boolean };
 
 export const isWrongPassword = (err: unknown): boolean => err instanceof ApiError && err.status === 403 && err.message === 'wrong password';
@@ -568,15 +576,17 @@ async function savePassword(old: string, next: string, unsure: boolean): Promise
 export async function askPassword(old: string, next: string, unsure: boolean): Promise<PasswordAnswer> {
   store.set(passwordBusyAtom, true);
   store.set(passwordStatusAtom, '');
+  const account = store.get(accountAtom);
   const answer = await savePassword(old, next, unsure);
-  if (answer.ok) store.set(hasPasswordAtom, true);
+  if (answer.ok && account === store.get(accountAtom)) store.set(hasPasswordAtom, true);
   store.set(passwordBusyAtom, false);
   return answer;
 }
 
 export async function changePassword(old: string, next: string, unsure: boolean): Promise<PasswordAnswer> {
+  const tell = passwordTeller();
   const answer = await askPassword(old, next, unsure);
-  if (!answer.ok) store.set(passwordStatusAtom, `not changed: ${messageOf(answer.err)}`);
+  if (!answer.ok) tell(`not changed: ${messageOf(answer.err)}`);
   return answer;
 }
 

@@ -1,12 +1,11 @@
 import { RiArrowLeftLine, RiArrowRightSLine, RiCheckLine, RiCloseLine, RiEyeLine, RiEyeOffLine, RiLockLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type FormEvent, type MouseEvent, type PointerEvent, type ReactNode, type Ref, useLayoutEffect, useRef, useState } from 'react';
+import { type FormEvent, type MouseEvent, type PointerEvent, type ReactNode, type Ref, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 
 import { ApiError } from '@/infra/api';
-import { askPassword, clearPasswordStatus, hasPasswordAtom, isWrongPassword, passwordBusyAtom, passwordStatusAtom } from '@/infra/atoms/auth-atoms';
+import { askPassword, clearPasswordStatus, hasPasswordAtom, isWrongPassword, passwordBusyAtom, passwordStatusAtom, passwordTeller } from '@/infra/atoms/auth-atoms';
 import { passwordChecks, passwordOk } from '@/infra/password';
-import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { SHEET_DIALOG, useSheetBack } from '@/shared-components/MobileSheet';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -37,6 +36,7 @@ export function PasswordRow({ me }: { me: string }) {
   const status = useAtomValue(passwordStatusAtom);
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<Saved | null>(null);
+  const here = useWindowUp();
 
   return (
     <section className="relative py-4 first:pt-0 last:pb-0">
@@ -67,7 +67,7 @@ export function PasswordRow({ me }: { me: string }) {
         )}
       </button>
       <Status id="sec-status" text={status} quiet />
-      {open && createPortal(<PasswordSheet me={me} hasPassword={hasPassword} onSaved={setSaved} onClose={() => setOpen(false)} />, document.body)}
+      {open && createPortal(<PasswordSheet me={me} hasPassword={hasPassword} rowHere={here} onSaved={setSaved} onClose={() => setOpen(false)} />, document.body)}
     </section>
   );
 }
@@ -75,11 +75,12 @@ export function PasswordRow({ me }: { me: string }) {
 interface PasswordSheetProps {
   me: string;
   hasPassword: boolean;
+  rowHere: RefObject<boolean>;
   onSaved: (saved: Saved) => void;
   onClose: () => void;
 }
 
-function PasswordSheet({ me, hasPassword, onSaved, onClose }: PasswordSheetProps) {
+function PasswordSheet({ me, hasPassword, rowHere, onSaved, onClose }: PasswordSheetProps) {
   const [had] = useState(hasPassword);
   const fields: FieldKey[] = had ? ['old', 'new', 'again'] : ['new', 'again'];
   const pages = fields.length + 1;
@@ -139,17 +140,20 @@ function PasswordSheet({ me, hasPassword, onSaved, onClose }: PasswordSheetProps
 
   async function send() {
     setFailed(null);
+    const tell = passwordTeller();
     const answer = await askPassword(had ? typed.old : '', typed.new, unsure.current);
     unsure.current = !answer.ok && answer.unsure;
     if (answer.ok) {
-      onSaved(had ? 'changed' : 'set');
+      const saved = had ? 'changed' : 'set';
+      if (rowHere.current) onSaved(saved);
+      else tell(`password ${saved}`);
       if (!here.current) return;
       setTyped(EMPTY);
       goTo(fields.length);
       return;
     }
     if (!here.current) {
-      store.set(passwordStatusAtom, notChanged(answer.err));
+      tell(notChanged(answer.err));
       return;
     }
     if (had && isWrongPassword(answer.err)) {

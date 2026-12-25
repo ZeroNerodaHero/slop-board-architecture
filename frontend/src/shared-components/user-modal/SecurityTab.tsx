@@ -15,7 +15,8 @@ import {
   logoutAll,
   meAtom,
   passwordBusyAtom,
-  passwordStatusAtom
+  passwordStatusAtom,
+  passwordTeller
 } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { addShieldPasskey, shieldBusyAtom, shieldErrorAtom } from '@/infra/atoms/shield-atoms';
@@ -166,13 +167,14 @@ function PasswordForm({ me }: { me: string }) {
 
   async function change() {
     if (!ready || busy) return;
+    const tell = passwordTeller();
     const answer = await changePassword(hasPassword ? old : '', fresh, unsure.current);
     unsure.current = !answer.ok && answer.unsure;
     if (answer.ok) {
       setOld('');
       setFresh('');
       setAgain('');
-      store.set(passwordStatusAtom, hasPassword ? 'password changed' : 'password set');
+      tell(hasPassword ? 'password changed' : 'password set');
     }
   }
 
@@ -253,9 +255,7 @@ function LoggedIn({ me }: { me: string }) {
   const warnKind = useAtomValue(logoutWarnKindAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
 
-  useEffect(() => {
-    clearPasswordStatus();
-  }, []);
+  useEffect(() => clearPasswordStatus, []);
 
   return (
     <>

@@ -233,6 +233,51 @@ async function lost(browser) {
   }
 }
 
+async function late(browser) {
+  const told = async (page) => {
+    const notice = page.locator('#sec-status-dialog');
+    await notice.waitFor({ timeout: 5000 }).catch(() => undefined);
+    return { status: await page.locator('#sec-status').textContent(), notice: await notice.isVisible() };
+  };
+  const right = (now) => now.status === 'password changed' && now.notice;
+  const { context, page, errors, state } = await start(browser);
+  let go;
+  state.hold = new Promise((done) => (go = done));
+  await walk(page);
+  await next(page);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.locator('#panel-security form').waitFor();
+  go();
+  let now = await told(page);
+  check('turned while it saves: the notice says how it ended', right(now), now);
+  check('turned while it saves: no page errors', errors.length === 0, errors);
+  await context.close();
+
+  const wide = await start(browser, { width: 1280 });
+  wide.state.hold = new Promise((done) => (go = done));
+  for (const [key, value] of [['old', OLD], ['new', NOW], ['again', NOW]]) await wide.page.locator(`#sec-${key}`).fill(value);
+  await wide.page.locator('#sec-change').click();
+  await wide.page.locator('#user-modal-close').first().click();
+  await wide.page.locator('#user-modal').waitFor({ state: 'detached' });
+  const answered = wide.page.waitForResponse(/\/api\/password$/);
+  go();
+  await answered;
+  const reopen = async () => {
+    await wide.page.locator('#settings').first().dispatchEvent('click');
+    await wide.page.locator('#user-modal').waitFor();
+    await show(wide.page, 'security', false);
+  };
+  await reopen();
+  now = await told(wide.page);
+  check('settings closed while it saves: the next open says how it ended', right(now), now);
+  if (now.notice) await wide.page.keyboard.press('Escape');
+  await wide.page.locator('#user-modal-close').first().click();
+  await wide.page.locator('#user-modal').waitFor({ state: 'detached' });
+  await reopen();
+  check('settings closed while it saves: it is said once', (await wide.page.locator('#sec-status').textContent()) === '' && (await wide.page.locator('#sec-status-dialog').count()) === 0);
+  await wide.context.close();
+}
+
 async function desktop(browser) {
   const { context, page, shot } = await start(browser, { width: 1280 });
   check('desktop keeps its three fields in the tab', (await page.locator('#panel-security form input[type="password"]').count()) === 3 && (await page.locator('#sec-password').count()) === 0);
@@ -242,7 +287,7 @@ async function desktop(browser) {
 
 (async () => {
   const browser = await playwright[ENGINE].launch();
-  const jobs = [() => whole(browser, 'dark', 'bubble'), () => whole(browser, 'light', 'bubble'), () => whole(browser, 'dark', 'block'), () => ways(browser), () => first(browser), () => lost(browser), () => desktop(browser)];
+  const jobs = [() => whole(browser, 'dark', 'bubble'), () => whole(browser, 'light', 'bubble'), () => whole(browser, 'dark', 'block'), () => ways(browser), () => first(browser), () => lost(browser), () => late(browser), () => desktop(browser)];
   await Promise.all(Array.from({ length: 3 }, async () => {
     for (let job = jobs.shift(); job; job = jobs.shift()) await job();
   }));
