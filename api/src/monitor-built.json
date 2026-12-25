@@ -6825,6 +6825,13 @@
   ],
   "removed": [
     {
+      "id": "phone-tabs-sheet",
+      "name": "sheet of all tabs in phone settings",
+      "what": "Pressing the tab's name at the top opened it. The name is now a plain heading.",
+      "date": "2026-12-25",
+      "pr": 1862
+    },
+    {
       "id": "following-list",
       "name": "following list in the sidebar",
       "what": "People you asked are now in manage friends, under requests sent.",
