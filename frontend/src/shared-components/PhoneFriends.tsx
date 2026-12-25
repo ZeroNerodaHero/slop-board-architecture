@@ -1,4 +1,4 @@
-import { RiArrowDownSLine, RiArrowRightSLine, RiUserAddLine } from '@remixicon/react';
+import { RiArrowDownSLine, RiUserAddLine } from '@remixicon/react';
 import { useAtom, useAtomValue } from 'jotai';
 import { type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router-dom';
@@ -53,11 +53,11 @@ function AccountSection({ id, word, note, folded, onFold, children }: { id: stri
   );
 }
 
-function RowFace({ person, dot = false }: { person: Followed; dot?: boolean }) {
+function RowFace({ person }: { person: Followed }) {
   return (
     <span className="relative block shrink-0">
       <Face name={person.name} version={person.avatar} className="block h-8 w-8 border-secondaryStroke bg-backgroundSecondary text-sm" />
-      {dot && <PresenceSquare status={person.presence} className="border-background" />}
+      <PresenceSquare status={person.presence} className="border-background" />
     </span>
   );
 }
@@ -79,22 +79,10 @@ function FriendRow({ person }: { person: Followed }) {
         onClick={() => openOverAccount(() => openDmWith(person.name))}
         className={ROW}
       >
-        <RowFace person={person} dot />
+        <RowFace person={person} />
         <PhoneWords name={person.name} note={word} />
         <RowEnd unread={unread}>dm</RowEnd>
       </button>
-    </li>
-  );
-}
-
-function PersonLink({ person, onPick }: { person: Followed; onPick: () => void }) {
-  return (
-    <li>
-      <Link id={`friend-${person.name}`} to={`/profile/${encodeURIComponent(person.name)}`} onClick={onPick} draggable={false} data-presence={person.presence} className={ROW}>
-        <RowFace person={person} />
-        <PhoneWords name={person.name} note={PRESENCE_WORD[person.presence]} />
-        <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary" />
-      </Link>
     </li>
   );
 }
@@ -167,9 +155,8 @@ export function PhoneFriends({ open, onPick }: { open: boolean; onPick: () => vo
   }, [searching]);
 
   const friends = all?.filter((f) => f.mutual) ?? [];
-  const rest = all?.filter((f) => !f.mutual) ?? [];
   const groups = me ? (servers ?? []) : [];
-  const loading = all === undefined || (!!me && groupsOn && servers === undefined);
+  const loading = me !== null && (all === undefined || (groupsOn && servers === undefined));
   const on = new Set(choices.filter((c) => c.on).map((c) => c.list));
   const fold = (kind: SidebarList) => ({ folded: folds[kind], onFold: () => setSidebarFolded(kind, !folds[kind]) });
 
@@ -178,13 +165,6 @@ export function PhoneFriends({ open, onPick }: { open: boolean; onPick: () => vo
       <AccountSection key="friends" id="mutual-list" word="friends" note={`${friends.filter((f) => f.presence !== 'offline').length} online`} {...fold('friends')}>
         {[...friends.filter((f) => f.presence !== 'offline'), ...friends.filter((f) => f.presence === 'offline')].map((f) => (
           <FriendRow key={f.name} person={f} />
-        ))}
-      </AccountSection>
-    ),
-    following: rest.length > 0 && (
-      <AccountSection key="following" id="friends-list" word="following" note={compactCount(rest.length)} {...fold('following')}>
-        {rest.map((f) => (
-          <PersonLink key={f.name} person={f} onPick={onPick} />
         ))}
       </AccountSection>
     ),
@@ -197,7 +177,7 @@ export function PhoneFriends({ open, onPick }: { open: boolean; onPick: () => vo
     )
   };
   const shown = choices.filter((c) => c.on && c.list !== 'friends').map((c) => sections[c.list]);
-  const hidden = (!on.has('friends') && friends.length > 0) || (!on.has('following') && rest.length > 0) || (!on.has('groups') && groups.length > 0);
+  const hidden = (!on.has('friends') && friends.length > 0) || (!on.has('groups') && groups.length > 0);
   const empty = !(on.has('friends') && friends.length > 0) && shown.every((s) => !s);
 
   let body: ReactNode;
@@ -220,7 +200,7 @@ export function PhoneFriends({ open, onPick }: { open: boolean; onPick: () => vo
         {empty && (
           <div id="friends-empty" className="flex flex-col items-center justify-center gap-2 px-3 py-12 text-center text-textTertiary">
             <RiUserAddLine aria-hidden size={40} />
-            <p className="text-sm">{hidden ? 'your lists are hidden' : 'no one added yet'}</p>
+            <p className="text-sm">{hidden ? 'your lists are hidden' : 'no friends yet'}</p>
           </div>
         )}
       </div>

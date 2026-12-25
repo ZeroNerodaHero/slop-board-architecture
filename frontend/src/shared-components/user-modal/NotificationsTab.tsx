@@ -22,7 +22,7 @@ import { cn } from '@/utils/cn';
 const KINDS: readonly { kind: Exclude<NotificationKind, 'shield' | 'friend_ask'>; label: string; icon: ReactNode }[] = [
   {
     kind: 'follow',
-    label: 'new follower',
+    label: 'friend requests',
     icon: <RiUserFollowLine aria-hidden size={24} />
   },
   {

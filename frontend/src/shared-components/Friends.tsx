@@ -1,4 +1,4 @@
-import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiRefreshLine, RiUserAddLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
+import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiRefreshLine, RiUserAddLine, RiUserHeartLine } from '@remixicon/react';
 import { useAtom, useAtomValue } from 'jotai';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -489,7 +489,7 @@ function GroupRow({ id, server, side, open, onPick }: GroupRowProps) {
   );
 }
 
-type Block = { kind: 'friends' | 'following'; people: Followed[] } | { kind: 'groups'; servers: Server[] };
+type Block = { kind: 'friends'; people: Followed[] } | { kind: 'groups'; servers: Server[] };
 
 function lengthOf(block: Block): number {
   return block.kind === 'groups' ? block.servers.length : block.people.length;
@@ -497,7 +497,6 @@ function lengthOf(block: Block): number {
 
 const LIST_WORDS: Record<SidebarList, { icon: typeof RiUserHeartLine; word: string; id: string }> = {
   friends: { icon: RiUserHeartLine, word: 'friends', id: 'mutual-list' },
-  following: { icon: RiUserFollowLine, word: 'following', id: 'friends-list' },
   groups: { icon: RiGroupLine, word: 'groups', id: 'groups-list' }
 };
 
@@ -566,7 +565,7 @@ function Lists({ side, open, onPick, stack, rows, face, head, spacing, shares, f
                   ))
                 : block.people.map((f) => (
                     <Row key={f.name} id={`friend-${f.name}`} person={f} side={side} open={open} onPick={onPick}>
-                      {block.kind === 'friends' && <Chat id={`friend-chat-${f.name}`} person={f} />}
+                      <Chat id={`friend-chat-${f.name}`} person={f} />
                       <Unfollow id={`friend-unfollow-${f.name}`} person={f} />
                     </Row>
                   ))}
@@ -712,12 +711,11 @@ export function Friends({ open, side, onPick }: FriendsProps) {
   }, [searching]);
 
   const friends = all?.filter((f) => f.mutual) ?? [];
-  const rest = all?.filter((f) => !f.mutual) ?? [];
   const groups = me ? (servers ?? []) : [];
-  const holds: Record<SidebarList, number> = { friends: friends.length, following: rest.length, groups: groups.length };
+  const holds: Record<SidebarList, number> = { friends: friends.length, groups: groups.length };
   const blocks: Block[] = choices
     .filter((c) => c.on && holds[c.list] > 0)
-    .map((c): Block => (c.list === 'groups' ? { kind: 'groups', servers: groups } : { kind: c.list, people: c.list === 'friends' ? friends : rest }));
+    .map((c): Block => (c.list === 'groups' ? { kind: 'groups', servers: groups } : { kind: 'friends', people: friends }));
   const faces = searching || blocks.length > 0;
   const fit = measure(room, searching ? 0 : blocks.length, faces, sizes);
   const rows = splitRows(
@@ -727,7 +725,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
   );
   const spacing = spend(fit, searching ? [] : rows);
 
-  const loading = all === undefined || (!!me && groupsOn && servers === undefined);
+  const loading = me !== null && (all === undefined || (groupsOn && servers === undefined));
   let words: ReactNode = null;
   if (!loading && blocks.length === 0) {
     if (choices.some((c) => !c.on && holds[c.list] > 0)) {
@@ -743,7 +741,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
       words = (
         <div id="friends-empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-3 text-center text-textTertiary">
           <RiUserAddLine aria-hidden size={40} />
-          <p className="text-sm">no one added yet</p>
+          <p className="text-sm">no friends yet</p>
         </div>
       );
     } else {
@@ -759,7 +757,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
   }
 
   return (
-    <div id="friends" role="region" aria-label="following and groups" className="flex min-h-0 flex-1 flex-col">
+    <div id="friends" role="region" aria-label="friends and groups" className="flex min-h-0 flex-1 flex-col">
       <div ref={stack} className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div
           className={cn('shrink-0 transition-[padding]', SLIDE, INSET[side])}

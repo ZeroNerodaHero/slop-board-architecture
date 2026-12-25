@@ -38,9 +38,9 @@ export function setPanelSide(side: PanelSide) {
   store.set(storedPanelSideAtom, side);
 }
 
-export type SidebarList = 'friends' | 'following' | 'groups';
+export type SidebarList = 'friends' | 'groups';
 
-export const SIDEBAR_LISTS: readonly SidebarList[] = ['friends', 'following', 'groups'];
+export const SIDEBAR_LISTS: readonly SidebarList[] = ['friends', 'groups'];
 
 export interface SidebarListChoice {
   list: SidebarList;
@@ -88,7 +88,7 @@ export function setSidebarListOn(list: SidebarList, on: boolean) {
 
 export type SidebarShares = Record<SidebarList, number>;
 
-const DEFAULT_SIDEBAR_SHARES: SidebarShares = { friends: 1, following: 1, groups: 1 };
+const DEFAULT_SIDEBAR_SHARES: SidebarShares = { friends: 1, groups: 1 };
 
 const storedSidebarSharesAtom = storedAtom<unknown>('settings.sidebarShares', DEFAULT_SIDEBAR_SHARES);
 export const sidebarSharesAtom = atom((get): SidebarShares => {
@@ -108,7 +108,7 @@ export function setSidebarShares(shares: Partial<SidebarShares>) {
 
 export type SidebarFolds = Record<SidebarList, boolean>;
 
-const DEFAULT_SIDEBAR_FOLDS: SidebarFolds = { friends: false, following: false, groups: false };
+const DEFAULT_SIDEBAR_FOLDS: SidebarFolds = { friends: false, groups: false };
 
 const storedSidebarFoldsAtom = storedAtom<unknown>('settings.sidebarFolds', DEFAULT_SIDEBAR_FOLDS);
 export const sidebarFoldsAtom = atom((get): SidebarFolds => {

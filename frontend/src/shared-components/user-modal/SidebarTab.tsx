@@ -1,4 +1,4 @@
-import { RiGroupLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
+import { RiGroupLine, RiUserHeartLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 
 import { type PanelSide, type SidebarList, moveSidebarList, panelSideAtom, setPanelSide, setSidebarListOn, sidebarListsAtom } from '@/infra/atoms/settings-atoms';
@@ -34,7 +34,6 @@ function YouPreview({ side }: { side: PanelSide }) {
 
 const SIDEBAR_LIST_WORDS: Record<SidebarList, { icon: typeof RiUserHeartLine; label: string }> = {
   friends: { icon: RiUserHeartLine, label: 'friends' },
-  following: { icon: RiUserFollowLine, label: 'following' },
   groups: { icon: RiGroupLine, label: 'groups' }
 };
 
