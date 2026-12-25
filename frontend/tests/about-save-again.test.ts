@@ -646,18 +646,30 @@ const landed = () => saves.filter((save) => save.landed).map((save) => [save.by,
 const left = (tab: Tab) => [outs.length, tab.store.get(tab.auth.meAtom), [...disk.keys()].filter((key) => key.startsWith('about-'))];
 const GONE = [1, null, []];
 
-for (const out of ['logout', 'logoutAll'] as const)
-  test(`log out: words typed right before ${out} are saved first`, async () => {
+test('log out: words typed right before it are saved first', async () => {
+  const tab = await openTab();
+  const e = await tab.edit();
+  typing(e, 'a', 'last');
+  line = [];
+  const done = tab.auth.logout();
+  await pass(1_000);
+  assert.deepEqual([saves.map((save) => save.ids), outs], [[['a', 'last']], []]);
+  await release();
+  assert.equal(await loggingOut(done), true);
+  assert.deepEqual([landed(), idsOf(draft), left(tab)], [[['ann', ['a', 'last']]], ['a', 'last'], GONE]);
+});
+
+for (const answered of [true, false])
+  test(`log out everywhere goes out in the same moment with words waiting, their save ${answered ? 'answered' : 'never answered'}`, async () => {
     const tab = await openTab();
     const e = await tab.edit();
+    if (!answered) failure = 'silent';
     typing(e, 'a', 'last');
-    line = [];
-    const done = tab.auth[out]();
-    await pass(1_000);
-    assert.deepEqual([saves.map((save) => save.ids), outs], [[['a', 'last']], []]);
-    await release();
-    assert.equal(await loggingOut(done), true);
-    assert.deepEqual([landed(), idsOf(draft), left(tab)], [[['ann', ['a', 'last']]], ['a', 'last'], GONE]);
+    const done = tab.auth.logoutAll();
+    assert.equal(outs.length, 1);
+    assert.equal(await done, true);
+    await pass(30_000);
+    assert.deepEqual(left(tab), GONE);
   });
 
 test('log out: words typed while an older save is answered are saved first', async () => {
@@ -844,14 +856,16 @@ test('log out: a login that ends elsewhere while it waits leaves nothing on the 
   assert.deepEqual(kept(), []);
 });
 
-test('log out: a second press for every device while the first waits ends the login once', async () => {
+test('log out everywhere goes out in the same moment while a plain log out waits', async () => {
   const tab = await openTab();
   const e = await tab.edit();
   failure = 'silent';
   typing(e, 'a', 'last');
   const one = tab.auth.logout();
   await pass(1_000);
+  assert.equal(outs.length, 0);
   const all = tab.auth.logoutAll();
+  assert.equal(outs.length, 1);
   await pass(5_100);
   assert.deepEqual([await one, await all, left(tab)], [false, true, GONE]);
 });
