@@ -99,7 +99,7 @@ import { useUnlockOnOpen } from '@/shared-components/shield/useUnlockOnOpen';
 import { FACE_SIZE } from '@/infra/chat-face';
 import { keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
-import { COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
+import { beforeTurn, COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
@@ -970,6 +970,18 @@ export function FriendChat() {
   }, [open, mobile]);
   const input = useRef<ComposerElement | null>(null);
   const searchInput = useRef<HTMLInputElement | null>(null);
+  useLayoutEffect(() => {
+    const letGoOfBox = () => {
+      for (const box of [input.current, searchInput.current]) if (box && box === document.activeElement) box.blur();
+    };
+    const left = () => {
+      if (!store.get(dmOpenAtom) || store.get(dmActiveAtom) === null) letGoOfBox();
+    };
+    const stops = [store.sub(dmOpenAtom, left), store.sub(dmActiveAtom, left), beforeTurn(letGoOfBox)];
+    return () => {
+      for (const stopped of stops) stopped();
+    };
+  }, []);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const log = useRef<HTMLDivElement | null>(null);
   const spacer = useRef<HTMLDivElement | null>(null);
@@ -1028,7 +1040,12 @@ export function FriendChat() {
     if (noMedia && !mediaOn && !sending && attach.dropRefused(NO_MEDIA)) showDmNotice(NO_MEDIA);
   }, [noMedia, mediaOn, sending, attach, pictures, video, voice]);
   const replyTo = (name && replies[name]) || null;
-  const replied = replyTo?.sealed ? (lines.find((l) => l.id === replyTo.id) ?? replyTo) : replyTo;
+  const answered = replyTo?.sealed ? lines.find((l) => l.id === replyTo.id) : undefined;
+  const [opened, setOpened] = useState<Record<string, DmLine>>({});
+  if (shieldState !== 'ready' && Object.keys(opened).length > 0) setOpened({});
+  if (shieldState === 'ready' && name && answered && opened[name] !== answered) setOpened({ ...opened, [name]: answered });
+  const above = name && replyTo && replyTo.id < (lines[0]?.id ?? 0) && opened[name]?.id === replyTo.id ? opened[name] : undefined;
+  const replied = answered ?? above ?? replyTo;
   const latest = useRef({ drafts, replies });
   useLayoutEffect(() => {
     latest.current = { drafts, replies };
@@ -1201,6 +1218,7 @@ export function FriendChat() {
     setSearching(false);
     search.setQuery('');
     setReplies({});
+    setOpened({});
   }
 
   useEffect(() => {
@@ -1409,7 +1427,9 @@ export function FriendChat() {
   const jumpTo = useCallback(
     async (id: number) => {
       if (!name) return;
-      if (!(await openDmLine(name, id))) {
+      const there = await openDmLine(name, id);
+      if (there === null) return;
+      if (!there) {
         showDmNotice('that line is not here any more');
         return;
       }

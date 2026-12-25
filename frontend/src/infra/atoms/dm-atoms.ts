@@ -18,6 +18,7 @@ import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { callMarkOf } from '@/infra/dm-call';
 import { encodeEmotes } from '@/infra/emotes';
 import { isMyPlaintext, isNotice, lockedLine, lockedLines, NO_MEDIA, pendingFromFrame, plainHere, type SealedState, sendRoute, type ShieldReqFrame, UNLOCK_FIRST, withoutLines } from '@/infra/shield/dm-logic';
+import { cutUnseen } from '@/infra/keep-place';
 import { LateChanges } from '@/infra/late-changes';
 import { type Lines, linesCovered, lookAgain } from '@/infra/lines-covered';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
@@ -65,6 +66,7 @@ export interface Thread {
 }
 
 const PAGE = 50;
+const KEEP_LINES = 500;
 const NOTICE_MS = FLASH_MS;
 const PROMPT_MS = 8000;
 const LEARN_MS = 20_000;
@@ -120,6 +122,7 @@ interface Load {
   done: Promise<void>;
   end: () => void;
   late: boolean;
+  older: boolean;
   error?: unknown;
 }
 
@@ -147,12 +150,12 @@ const listSoon = askSoon(() => {
   else void loadDms();
 });
 
-function startLoad(name: string): Load {
+function startLoad(name: string, older = false): Load {
   let hear!: Load['hear'];
   let end!: Load['end'];
   const heard = new Promise<Heard>((tell) => (hear = tell));
   const done = new Promise<void>((tell) => (end = tell));
-  const load: Load = { heard, hear, done, end, late: false };
+  const load: Load = { heard, hear, done, end, late: false, older };
   loading.set(name, load);
   return load;
 }
@@ -514,6 +517,31 @@ export function patchShield(name: string, patch: Partial<DmShield>) {
   }
 }
 
+function keepNewest(name: string) {
+  const lines = store.get(dmThreadsAtom)[name]?.lines ?? [];
+  const unread = find(name)?.unread ?? 0;
+  const theirs = unread > 0 ? lines.filter((l) => l.from === name) : [];
+  const unseen = theirs.at(-unread) ?? theirs[0];
+  const from = Math.min(lines.length - KEEP_LINES, unseen ? lines.indexOf(unseen) : Infinity);
+  const ids = lines.map((l) => l.id);
+  const cut = from > 0 ? cutUnseen(shownLines(), ids, from, (at) => lines[at]!.from !== lines[at - 1]!.from) : 0;
+  if (cut > 0) patchThread(name, { lines: lines.slice(cut), start: false });
+}
+
+const shownDm = () => (store.get(dmOpenAtom) ? store.get(dmActiveAtom) : null);
+let showing = shownDm();
+let leaves = 0;
+
+function noteLeft() {
+  const left = showing;
+  showing = shownDm();
+  if (left === null || left === showing) return;
+  leaves++;
+  if (loading.get(left)?.older) loading.delete(left);
+  keepNewest(left);
+}
+for (const changed of [dmOpenAtom, dmActiveAtom]) store.sub(changed, noteLeft);
+
 type RawLine = Omit<DmLine, 'images' | 'sizes' | 'call' | 'embed' | 'kind' | 'mascot' | 'sealed' | 'notice' | 'lock'> & {
   images?: unknown;
   sizes?: unknown;
@@ -661,6 +689,7 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
     const there = new Set(lines.map((l) => l.id));
     for (const id of held) if (!there.has(id) && (start || id >= lines[0]!.id)) hearGone(name, id);
     if (answer.keys) void checkPeerKey(name, answer.keys.them);
+    if (showing !== name) keepNewest(name);
     openThread(name);
     if (drawn(name)) markRead(name);
     else if (early && onScreen(name) && !covered(name)) readUpTo(name, lines.at(-1)?.id);
@@ -692,7 +721,7 @@ export async function loadOlderDm(name: string): Promise<boolean> {
   const me = store.get(meAtom);
   const account = store.get(accountAtom);
   const link = links;
-  const load = startLoad(name);
+  const load = startLoad(name, true);
   const late = lateDms.open();
   try {
     const lines = (await api.dmThread(name, oldest.id)).lines.map(lineOf);
@@ -701,7 +730,7 @@ export async function loadOlderDm(name: string): Promise<boolean> {
     openThread(name);
     return lines.length > 0;
   } catch (err) {
-    showDmNotice(`could not load older lines: ${messageOf(err)}`);
+    if (loading.get(name) === load) showDmNotice(`could not load older lines: ${messageOf(err)}`);
     return false;
   } finally {
     late.close();
@@ -1231,10 +1260,11 @@ export function clearDmResults() {
   store.set(dmResultsAtom, null);
 }
 
-export async function openDmLine(name: string, id: number): Promise<boolean> {
+export async function openDmLine(name: string, id: number): Promise<boolean | null> {
+  const before = leaves;
   const lines = () => store.get(dmThreadsAtom)[name]?.lines ?? [];
   const loaded = () => lines().some((l) => l.id === id);
-  while (!loaded()) {
+  while (!loaded() && leaves === before) {
     const thread = store.get(dmThreadsAtom)[name];
     const oldest = thread?.lines[0];
     if (!thread?.loaded || thread.start || !oldest || oldest.id < id) break;
@@ -1244,6 +1274,7 @@ export async function openDmLine(name: string, id: number): Promise<boolean> {
     }
     if (!(await loadOlderDm(name))) break;
   }
+  if (leaves !== before) return null;
   if (!loaded()) return false;
   store.set(dmJumpAtom, { name, id, n: ++jumps });
   return true;
@@ -1351,8 +1382,10 @@ export async function deleteDm(name: string, line: DmLine): Promise<void> {
     if (thread && store.get(dmThreadsAtom)[name]) {
       const now = store.get(dmThreadsAtom)[name]!;
       const was = new Map(thread.lines.map((l) => [l.id, l]));
-      const back = [...now.lines.filter((l) => l.id !== line.id).map((l) => was.get(l.id) ?? l), line].map(openNow).sort((x, y) => x.id - y.id);
-      setThread(name, () => ({ ...now, lines: back }));
+      const next = thread.lines.find((l) => l.id > line.id);
+      const apart = !!next && (now.lines[0]?.id ?? 0) > next.id;
+      const back = [...now.lines.filter((l) => l.id !== line.id).map((l) => was.get(l.id) ?? l), ...(apart ? [] : [line])].map(openNow).sort((x, y) => x.id - y.id);
+      setThread(name, () => ({ ...now, lines: back, start: now.start && !apart }));
     }
     if (results && store.get(dmResultsAtom)?.name === name) store.set(dmResultsAtom, { ...results, lines: results.lines.map(openNow) });
     if (last?.id === line.id)
