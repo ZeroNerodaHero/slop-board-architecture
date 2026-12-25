@@ -111,9 +111,15 @@ function dropHeads(heads: Element[]) {
 
 function resize(root: HTMLElement, level: number): boolean {
   const before = root.innerHTML;
+  const restore = keptSpot(root);
+  const at = spotIn(root);
+  const from = at ? spotOf(root, at.startContainer, at.startOffset) : null;
+  const to = at ? spotOf(root, at.endContainer, at.endOffset) : null;
   if (!applySize(root, levelSize(level))) return false;
   if (sizedCount(root) <= SPANS_MAX && htmlToMarkdown(root.innerHTML).length <= MD_MAX) return true;
   root.innerHTML = before;
+  restore();
+  if (from && to) pickSpots(root, from, to);
   return false;
 }
 
