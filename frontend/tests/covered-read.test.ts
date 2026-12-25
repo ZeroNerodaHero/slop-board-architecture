@@ -5,8 +5,10 @@ await import('./alias.ts')
 mock.timers.enable({ apis: ['setTimeout', 'Date'] })
 
 const nothing = () => undefined
-const at = { left: 0, top: 60, right: 390, bottom: 760 }
-const element = { parentElement: null, style: { zIndex: 'auto', visibility: 'visible' }, contains: () => false, closest: () => ({}), getBoundingClientRect: () => at }
+const SEEN = { left: 0, top: 60, right: 390, bottom: 760 }
+const GONE = { left: 0, top: 900, right: 390, bottom: 1600 }
+let place = SEEN
+const element = { parentElement: null, style: { zIndex: 'auto', visibility: 'visible' }, contains: () => false, closest: () => ({}), getBoundingClientRect: () => place }
 const lines = () => element as unknown as HTMLElement
 let covers: (typeof element)[] = []
 const page = Object.assign(new EventTarget(), { visibilityState: 'visible', fullscreenElement: null, querySelectorAll: () => covers })
@@ -62,7 +64,7 @@ const { store } = await import('../src/infra/store.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { enterRoom, leaveRoom } = await import('../src/infra/atoms/room-atoms.ts')
 const { chatShown, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
-const { closeAllDms, dmsAtom, dmsShown, hideDms, loadDms, openDmWith } = await import('../src/infra/atoms/dm-atoms.ts')
+const { closeAllDms, dmResultsAtom, dmsAtom, dmsShown, hideDms, loadDms, openDmWith, pickDm, selectDm } = await import('../src/infra/atoms/dm-atoms.ts')
 const { forgetNotifications, loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 
 const READ = '/api/groups/club/channels/general/read'
@@ -116,6 +118,8 @@ after(() => {
 
 beforeEach(async () => {
   uncover()
+  place = SEEN
+  store.set(dmResultsAtom, null)
   page.visibilityState = 'visible'
   ;[items, thread, unreadThere, down, lost, held] = [{}, [said(1)], 0, false, false, null]
   await signIn('ann')
@@ -227,8 +231,40 @@ for (const fails of [false, true])
     assert.deepEqual([bell(), puts], [[], []])
   })
 
+for (const [what, go, back] of [
+  ['its lines slide away', () => void (place = GONE), () => void (place = SEEN)],
+  ['its chat is left and picked again', pickDm, () => selectDm('bob')],
+  ['its chat is closed and opened again', hideDms, () => openDmWith('bob')]
+] as const)
+  test(`a private message behind open search results stays unread when ${what}, until they close`, async () => {
+    await showDm()
+    await pass(4000)
+    puts = []
+    store.set(dmResultsAtom, { name: 'bob', query: 'line', lines: [] })
+    await write(2)
+    go()
+    await write(3)
+    await pass(1000)
+    back()
+    await pass(1000)
+    assert.deepEqual([count(), puts], [2, []])
+    store.set(dmResultsAtom, null)
+    await pass(1000)
+    assert.deepEqual([count(), puts], [0, ['/api/dm/bob/read 3']])
+  })
+
+test('search results of another chat hide nothing of this one', async () => {
+  await showDm()
+  await pass(4000)
+  puts = []
+  store.set(dmResultsAtom, { name: 'cat', query: 'line', lines: [] })
+  await write(2)
+  assert.deepEqual([count(), puts], [0, ['/api/dm/bob/read 2']])
+})
+
 test('a private message under a cover stays unread, and is read once when the cover goes', async () => {
   await showDm()
+  await pass(4000)
   puts = []
   cover()
   await write(2)

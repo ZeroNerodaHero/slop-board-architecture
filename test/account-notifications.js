@@ -354,7 +354,7 @@ async function setUpToChatPrivately(page) {
 async function besideList(start, wide, box, how = {}) {
   const got = await start('/news', [], undefined, false, {
     get '/api/dms'() {
-      return [{ id: 'pal1', ...person('pal1'), last: box.lines.at(-1), unread: box.lines.filter((l) => l.from === 'pal1' && l.id > box.read).length }];
+      return [{ id: 'pal1', ...person('pal1'), last: box.lines.at(-1), unread: box.lines.filter((l) => l.from === 'pal1' && l.id > box.read).length }, ...(box.others ?? [])];
     },
     get '/api/dm/pal1'() {
       return { name: 'pal1', friends: true, lines: box.lines, ...box.thread };
@@ -370,13 +370,31 @@ async function besideList(start, wide, box, how = {}) {
   const list = async () => {
     if (!wide && !(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
   };
+  const say = () => {
+    const id = box.lines.at(-1).id + 1;
+    const line = { id, from: 'pal1', to: 'ann', text: `line ${id}`, at: NOW + id };
+    box.lines = [...box.lines, line];
+    tell(got.net, { type: 'dm', ...line });
+  };
   return {
     ...got,
-    openChat: async () => {
+    say,
+    openChat: async (name = 'pal1') => {
       await list();
-      await page.locator('#friend-pal1').hover();
-      await page.locator(wide ? '#friend-chat-pal1' : '#friend-pal1').click();
+      await page.locator(`#friend-${name}`).hover();
+      await page.locator(wide ? `#friend-chat-${name}` : `#friend-${name}`).click();
       await page.locator('#friend-chat').waitFor();
+    },
+    pickChat: async (name) => {
+      if (!wide) await page.locator('#friend-chat-back').click();
+      await page.locator(wide ? `#friend-chat-tab-${name}` : `#friend-chat-pick-${name}`).click();
+    },
+    searchChat: async () => {
+      await page.route('**/api/dm/pal1/search*', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ lines }) }));
+      await page.locator('#friend-chat-search-open').click();
+      await page.locator('#friend-chat-search').fill('line');
+      await page.locator('#friend-chat-search').press('Enter');
+      await page.locator('#friend-chat-results').waitFor();
     },
     closeChat: async () => {
       await page.locator('#friend-chat-close').click();
@@ -996,7 +1014,7 @@ const CASES = {
         await page.setViewportSize({ width: size[0], height: size[1] });
         await page.reload();
         await page.getByText('words in club').first().waitFor();
-        await wait(500);
+        await wait(3500);
         const reads = readsOf(page);
         await cover(page);
         await wait(500);
@@ -1433,6 +1451,53 @@ const CASES = {
         }
       ])
     )
+  ),
+  ...Object.fromEntries(
+    BOTH_SIZES.map(([size, wide]) => [
+      `messages behind open search hits stay new when the chat is closed and opened again, on ${size}`,
+      async (start) => {
+        const box = { read: 1, lines };
+        const { page, say, openChat, closeChat, searchChat, fresh } = await besideList(start, wide, box);
+        await openChat();
+        await settled(() => box.read, 3, 'the messages read');
+        await searchChat();
+        say();
+        say();
+        for (let i = 0; i < 3; i++) {
+          await wait(450 + i * 70);
+          await closeChat();
+          same([box.read, await fresh()], [3, 2], 'the last message read and the number after closing');
+          await openChat();
+          await page.locator('#friend-chat-results').waitFor();
+        }
+        await page.locator('#friend-chat-results-close').click();
+        await settled(() => box.read, 5, 'the last message read once the hits are closed');
+      }
+    ])
+  ),
+  ...Object.fromEntries(
+    BOTH_SIZES.map(([size, wide]) => [
+      `messages behind open search hits stay new when another chat is looked at and left again, on ${size}`,
+      async (start) => {
+        const box = { read: 1, lines, others: [{ id: 'pal2', ...person('pal2'), last: { ...lines[0], from: 'pal2' }, unread: 0 }] };
+        const { page, say, openChat, pickChat, searchChat } = await besideList(start, wide, box);
+        await openChat();
+        await settled(() => box.read, 3, 'the messages read');
+        await searchChat();
+        if (wide) await openChat('pal2');
+        else await pickChat('pal2');
+        await page.locator('#friend-chat-results').waitFor({ state: 'detached' });
+        say();
+        say();
+        await wait(400);
+        await pickChat('pal1');
+        await page.locator('#friend-chat-results').waitFor();
+        await wait(600);
+        same(box.read, 3, 'the last message read behind the hits');
+        await page.locator('#friend-chat-results-close').click();
+        await settled(() => box.read, 5, 'the last message read once the hits are closed');
+      }
+    ])
   ),
   ...Object.fromEntries(
     BOTH_SIZES.map(([size, wide]) => [
