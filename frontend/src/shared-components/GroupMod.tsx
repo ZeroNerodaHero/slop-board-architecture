@@ -23,6 +23,7 @@ import { memberRoles, type Pending, settled } from '@/infra/member-roles';
 import { type ModPowers, modPowers, NONE, readsLog } from '@/infra/mod-powers';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
+import { BoundText } from '@/shared-components/BoundText';
 import { Button } from '@/shared-components/Button';
 import { type LineMenuItem, quoteWords, when } from '@/shared-components/ChatLine';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -542,7 +543,9 @@ function LogLine({ line }: { line: MemberLine }) {
           </span>
         </span>
       )}
-      <span className="whitespace-pre-wrap break-words">{words}</span>
+      <span className="whitespace-pre-wrap break-words">
+        <BoundText text={words} />
+      </span>
     </li>
   );
 }

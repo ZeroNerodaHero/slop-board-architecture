@@ -1,5 +1,5 @@
 import { RiArchiveLine, RiChat3Line, RiCloseLine, RiImageLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
-import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
 import { afterPictures, inSight } from '@/app/board/banner-wait'
@@ -12,6 +12,7 @@ import { TOP_VIEW } from '@/infra/page-snap'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
+import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 import { counted } from '@/utils/count'
@@ -32,12 +33,13 @@ export function opLines(text: string): string[] {
 }
 
 export function OpText({ text }: { text: string }) {
-  const lines = opLines(text).slice(0, 6)
+  const bound = useMemo(() => previewBound(text), [text])
+  const lines = opLines(bound.text).slice(0, 6)
   if (lines.length === 0) return null
   return (
     <>
       {lines.map((line, i) => (
-        <span key={i} className={cn('block', greenLine(line) && 'text-increase')}>
+        <span key={i} className={cn('block', greenLine(line) && 'text-increase', bound.className)}>
           {line}
         </span>
       ))}

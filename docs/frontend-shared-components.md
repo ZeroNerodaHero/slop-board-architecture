@@ -482,6 +482,16 @@ board posts, direct messages and group channels. Three things:
 
 No text is cut into pieces here: a post has 2 000 letters at most, under the `RUN_MAX` of the about pages.
 
+`export function wordsBound`: the same for a place that shows a whole text inside a row of other words. A text of
+latin letters alone is left to flow there, since a long run of them costs next to nothing. `BoundText.tsx` draws it: search
+results of both chats, pinned messages, and the messages in a member's window.
+
+`export function previewBound`: the same for a place that shows a few lines of a text, the board's list on a computer
+(`thread-row.tsx`) and on a phone (`OpText` in `catalog.tsx`). A line clamp hides the rest of a text but the browser
+still lays all of it out, so a text over the bound gives only its first 800 letters, with a zero width space after every 40 letters
+without a gap: Safari takes seconds to break a run with arabic letters into wide lines, and next to nothing with
+places to break.
+
 ## `frontend/src/shared-components/MakeGroupDialog.tsx`
 
 `export function MakeGroupDialog`: The dialog that makes a group (docs/groups.md): the name, the word on the badge, a colour,
