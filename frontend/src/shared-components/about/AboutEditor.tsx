@@ -1716,7 +1716,8 @@ export function AboutEditor({
       </div>
     </>
   );
-  const retrying = bar !== null && unsaved && !(publishing && finishes);
+  const failing = unsaved && !(publishing && finishes);
+  const retrying = bar !== null && failing;
   const off = !unsaved && !publishing && finger.held;
   const refused = compact && refusal === NOT_PUBLISHED ? '' : refusal;
   const told = (status !== NOT_SAVED && status) || refused || status;
@@ -1931,13 +1932,18 @@ export function AboutEditor({
           changed={changed}
           busy={publishing || unsaved}
           held={finger.held}
+          failed={failing}
+          note={unpublished ? (compact ? '' : told) : unsaved && !sending ? NOT_SAVED : ''}
+          sending={unsaved && sending && !unpublished}
           publishWord={publishWord}
           presets={presets}
           onSavePreset={savePreset}
           onDiscard={() => setAsking(true)}
           press={finger.on}
           onPublish={(e) => {
-            if (finger.take(e, 1) === 'go') void done(word);
+            const means = finger.take(e, 1);
+            if (means === 'retry') retry();
+            else if (means === 'go') void done(word);
           }}
           onClose={() => setPreview(false)}
         />

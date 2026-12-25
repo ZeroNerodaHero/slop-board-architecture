@@ -142,8 +142,8 @@ test('back closes the about preview through the same code', () => {
 
 test('the preview footer takes a second row before its link gets too narrow', () => {
   const preview = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutPreview.tsx'), 'utf8');
-  assert.match(preview, /id="about-preview-link" className="flex min-w-\[5\.5rem\] max-w-\[380px\] flex-1 bubble:min-w-\[5\.75rem\]"/);
-  assert.match(preview, /id="about-preview-footer"\s+className="flex shrink-0 flex-wrap /);
+  assert.match(preview, /id="about-preview-link" className=\{cn\('flex min-w-\[5\.5rem\] max-w-\[380px\] flex-1 bubble:min-w-\[5\.75rem\] /);
+  assert.match(preview, /id="about-preview-footer"\s+className="relative flex shrink-0 flex-wrap /);
 });
 
 test('a sheet that lets go and holds again while the step back is on its way stays open', async () => {
