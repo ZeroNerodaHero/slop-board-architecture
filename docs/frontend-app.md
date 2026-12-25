@@ -546,7 +546,7 @@ board's name are one link, with a rule in the board's colour under the row.
   reader's edge until the last page is in, then goes to the end once. `reply` and a post number hold that post. A scroll away
   lets go, a scroll back to the end while typing holds it again. `ChatTextBox` empties its height to measure
   itself, and Safari pulls a list at its end back when that makes the list taller for a moment, which looks like a scroll away.
-  So the comment box passes `holdRow`: its row keeps its height while it measures. Safari also cuts a scroll place
+  So the comment box passes `holdRow`: its row keeps its height while a box of several lines measures. Safari also cuts a scroll place
   to a whole pixel where Chrome rounds it, so holding a post rounds up a place that lost half a pixel or more. The room under the last post is 6px, and 36px while the reply line is up.
 - An open thread is one `ThreadPage` on both sides of 768px: `stage.tsx` gives it the key `thread` in both layouts and
   `PageFrame` wraps `fit` content in one box in both. So a turned phone keeps the comment box with its words, files, reply

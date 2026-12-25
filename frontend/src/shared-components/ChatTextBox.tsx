@@ -82,7 +82,7 @@ function px(value: string): number {
 
 export function fitComposer(el: HTMLElement, atEnd: boolean, holdRow = false) {
   const top = el.scrollTop;
-  const row = holdRow ? el.parentElement : null;
+  const row = holdRow && el.hasAttribute('data-multi') ? el.parentElement : null;
   if (row) row.style.minHeight = `${row.getBoundingClientRect().height}px`;
   el.style.height = '';
   el.style.paddingTop = '';
