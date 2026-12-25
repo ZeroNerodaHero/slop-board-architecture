@@ -1012,7 +1012,10 @@ const ChatLog = memo(function ChatLog({
           landing.current = 0;
           if (near) {
             aim.current = null;
-            if (el && !hand.current) forgetScroll(el);
+            if (el && !hand.current) {
+              forgetScroll(el);
+              if (!held) el.scrollTop = el.scrollHeight;
+            }
           }
           following.current = near;
           if (near) room.keepSpot(null);
