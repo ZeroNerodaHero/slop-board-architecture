@@ -496,6 +496,10 @@ function useDraft({
           return [{ key: crypto.randomUUID(), file, kind, url: URL.createObjectURL(file), id: null, print }]
         })
       ).then((lists) => {
+        if (!here.current) {
+          for (const item of lists.flat()) URL.revokeObjectURL(item.url)
+          return
+        }
         hold(lists.flat(), mode === 'thread' && !refusedAny)
         if (!place) return
         for (const item of lists.flat())
