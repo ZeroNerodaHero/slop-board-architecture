@@ -1,6 +1,6 @@
 # link previews
 
-A chat line (a group channel, a DM) whose text has an `http(s)` link gets a preview card under it: the site's name, the page's title (a link to the page), up to four lines of its description, and its picture. Only the first link of a line counts. A link the chat already plays inline (`ChatEmbeds`: youtube, vimeo, twitch, streamable, dailymotion, tiktok, a `.mp4`/`.webm`/`.mov` file) gets no card.
+A chat line (a group channel, a DM) whose text has an `http(s)` link gets a preview card under it: the site's name, the page's title (a link to the page), up to four lines of its description, and its picture. Only the first link of a line counts. A link the chat already plays inline (`ChatEmbeds`: youtube, vimeo, twitch, streamable, tiktok, a `.mp4`/`.webm`/`.mov` file) gets no card, only a picture for its player's tile ("a video's picture" below).
 
 ## how a card is made
 
@@ -14,6 +14,12 @@ A chat line (a group channel, a DM) whose text has an `http(s)` link gets a prev
    - a room line: a row in `chat_embeds (channel, line_id, embed, hidden)`, then an entry `emb=<id>, e=<json>` on the room's `chatr:<room>` stream, which the chat reader turns into an `embed` frame (`{ type: "embed", id, embed }`, with `channel` on a group socket and `topic` on rt).
    - a DM: `dms.embed`, then a `dm_embed` fact to both (`{ type: "dm_embed", id, from, to, embed }`).
    The newest lines live in the redis stream and `chat_lines` is written only with `CHAT_PERSIST`, so a room line's card sits beside it in its own table, as reactions do (`chat_reactions`); every place that hands out lines with reactions hands out their cards too (`unfurl::with_embeds`: pages, history, search, the fill after a reconnect, pins).
+
+## a video's picture
+
+A line whose first link the chat plays (`og::poster`) goes on the same queue, and its card holds the picture and nothing else. For youtube the picture is `i.ytimg.com/vi/<id>/hqdefault.jpg`, since a watch page's tags sit past the 512 KB read here; for vimeo, twitch, streamable and tiktok it is the page's `og:image`. The picture goes through steps 4 to 6 like any other: the sayer's 20 a minute, the guard, the shrinking and the moderation. `ChatEmbeds` shows it before the press. With no picture nothing is stored and the tile stays plain; twitch videos and clips and tiktok give none in their pages today. A video file, and a page on those sites that is not a video, get nothing.
+
+A sealed line never gets one: the page does not ask `/api/shield/unfurl` about a video link, dailymotion's included, and the api answers 204 for one the chat plays.
 
 All text in a card is plain text: entities decoded, tags stripped, control and invisible characters out, white space collapsed, the title cut at 200 characters, the description at 500, the site at 80. `color` is the page's `theme-color` when it is `#rgb` or `#rrggbb`.
 

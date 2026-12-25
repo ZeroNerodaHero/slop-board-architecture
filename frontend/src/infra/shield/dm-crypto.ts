@@ -5,7 +5,7 @@ import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { loadShield, shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { codeFree } from '@/infra/code-text';
-import { firstLink } from '@/infra/link-embed';
+import { firstLink, namesUnplayedVideo } from '@/infra/link-embed';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
 import { nextTurn } from '@/infra/failed-lines';
 import { b64u } from '@/infra/shield/codec';
@@ -142,7 +142,7 @@ async function remember(name: string, id: number, at: number, mid: string, inner
 async function cardFor(name: string, words: string): Promise<EmbedCard | null> {
   if (!store.get(shieldConfigAtom)?.enabled.unfurl || !store.get(shieldPreviewsAtom)) return null;
   const link = firstLink(codeFree(words));
-  if (!link || embedOf(link) !== null || !link.startsWith('https:')) return null;
+  if (!link || embedOf(link) !== null || namesUnplayedVideo(link) || !link.startsWith('https:')) return null;
   return import('@/infra/shield/media').then((m) => m.unfurlCard(link, `dm:${name}`)).catch(() => null);
 }
 

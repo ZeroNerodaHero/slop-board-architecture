@@ -9,7 +9,7 @@ import { shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import type { Attached } from '@/infra/chat-attach';
 import { codeFree } from '@/infra/code-text';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
-import { firstLink } from '@/infra/link-embed';
+import { firstLink, namesUnplayedVideo } from '@/infra/link-embed';
 import { isWriterChanged } from '@/infra/page-account';
 import { type Bytes, b64u, random, utf8 } from '@/infra/shield/codec';
 import { get, put, within } from '@/infra/shield/db';
@@ -317,7 +317,7 @@ export async function openLines(group: string, lines: ChatLine[]): Promise<void>
 async function cardFor(group: string, words: string): Promise<EmbedCard | null> {
   if (!store.get(shieldConfigAtom)?.enabled.unfurl || !store.get(shieldPreviewsAtom)) return null;
   const link = firstLink(codeFree(words));
-  if (!link || embedOf(link) !== null || !link.startsWith('https:')) return null;
+  if (!link || embedOf(link) !== null || namesUnplayedVideo(link) || !link.startsWith('https:')) return null;
   return import('@/infra/shield/media').then((m) => m.unfurlCard(link, `group:${group}`)).catch(() => null);
 }
 

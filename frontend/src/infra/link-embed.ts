@@ -63,9 +63,9 @@ export function linkEmbedOf(raw: unknown): LinkEmbed | null {
   if (!url) return null;
   const title = text(r.title, 200);
   const description = text(r.description, 500);
-  if (!title && !description) return null;
-  const site = text(r.site, 80);
   const image = imageOf(r.image);
+  if (!title && !description && !image) return null;
+  const site = text(r.site, 80);
   const color = typeof r.color === 'string' && COLOR.test(r.color) ? r.color.toLowerCase() : undefined;
   return {
     url,
@@ -75,6 +75,10 @@ export function linkEmbedOf(raw: unknown): LinkEmbed | null {
     ...(image ? { image } : {}),
     ...(color ? { color } : {})
   };
+}
+
+export function namesUnplayedVideo(href: string): boolean {
+  return /(^|\.)(dailymotion\.com|dai\.ly)$/i.test(new URL(href).hostname);
 }
 
 export function embedImageSrc(image: LinkEmbedImage): string {

@@ -1563,12 +1563,14 @@
       "id": "chat-video-links",
       "group": "chat",
       "name": "watch linked videos",
-      "what": "A link to a video site can play inside the chat.",
+      "what": "YouTube, Vimeo, Twitch, Streamable and TikTok links can play inside the chat.",
       "where": "any message with a video link",
       "date": "2026-11-21",
       "pr": 169,
       "how": [
-        "The player opens under the message.",
+        "Press play on the tile under the message.",
+        "Links to video files (mp4, webm, mov) play there too.",
+        "Dailymotion and Kick links stay plain links.",
         "Turn it off in settings, chat, show in chat."
       ],
       "also": [

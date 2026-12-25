@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::chat::Line;
 use crate::media::{self, Kind, Place};
 use crate::moderate::UploadKind;
-use crate::og::{self, Page};
+use crate::og::{self, Page, Poster};
 use crate::ssrf::{self, Overflow, Want};
 use crate::set_aside::Held;
 use crate::timings::Redis;
@@ -83,7 +83,7 @@ pub(crate) fn wanted(text: &str) -> Option<String> {
     }
     let link = og::first_link(text)?;
     let url = ssrf::check_url(&link).ok()?;
-    if og::plays_inline(&url) {
+    if og::plays_inline(&url) && og::poster(&url).is_none() {
         return None;
     }
     Some(url.to_string())
@@ -185,8 +185,21 @@ async fn run(s: &AppState, job: Job) {
 
 async fn build(s: &AppState, user: Uuid, raw: &str, place: &Place) -> Option<Embed> {
     let url = ssrf::check_url(raw).ok()?;
+    if let Some(poster) = og::poster(&url) {
+        return poster_of(&url, poster, s, user, place).await;
+    }
     let page = page_for(s, user, &url).await?;
     embed_of(&url, page, s, user, place).await
+}
+
+async fn poster_of(url: &Url, poster: Poster, s: &AppState, user: Uuid, place: &Place) -> Option<Embed> {
+    let raw = match poster {
+        Poster::Picture(raw) if may_fetch(s, user).await => raw,
+        Poster::Picture(_) => return None,
+        Poster::Page => page_for(s, user, url).await?.image?,
+    };
+    let image = picture_for(s, user, &raw, place).await?;
+    Some(Embed { url: url.to_string(), site: None, title: None, description: None, image: Some(image), color: None })
 }
 
 async fn embed_of(url: &Url, page: Page, s: &AppState, user: Uuid, place: &Place) -> Option<Embed> {
@@ -547,7 +560,9 @@ mod tests {
         assert_eq!(wanted("look https://en.wikipedia.org/wiki/Anime#History and https://example.com").as_deref(), Some("https://en.wikipedia.org/wiki/Anime"));
         assert_eq!(wanted("http://169.254.169.254/latest/meta-data/"), None);
         assert_eq!(wanted("http://localhost:8080/admin"), None);
-        assert_eq!(wanted("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), None);
+        assert_eq!(wanted("https://www.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(), Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert_eq!(wanted("https://www.youtube.com/@somebody"), None);
+        assert_eq!(wanted("https://example.com/clip.mp4"), None);
         assert_eq!(wanted("just words"), None);
     }
 

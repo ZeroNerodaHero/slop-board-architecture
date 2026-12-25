@@ -701,7 +701,7 @@ const DmRow = memo(function DmRow({
                 <ChatAudioPlayer audio={line.audio} />
               </SealedMedia>
             )}
-            <ChatEmbeds text={text} />
+            <ChatEmbeds text={text} card={line.sealed ? null : line.embed} />
             <SealedMedia
               media={line.sealedMedia}
               ids={line.embed?.image ? [line.embed.image.id] : []}

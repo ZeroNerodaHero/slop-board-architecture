@@ -15,13 +15,23 @@ Shield (end-to-end encrypted DMs and private groups) only means something if the
 |---|---|---|
 | `script-src` | `'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com https://static.cloudflareinsights.com` | our bundles, WebAssembly compile (RNNoise), Turnstile, Cloudflare Web Analytics beacon |
 | `style-src` | `'self' 'unsafe-inline'` | the inlined shell css and React style attributes |
-| `img-src` | `'self' data: blob:` | our own pictures and emotes. a picture from another site does not load, YouTube's posters (`i.ytimg.com`) included |
+| `img-src` | `'self' data: blob:` | our own pictures and emotes. a picture from another site does not load, on purpose: a video's preview picture is fetched by our server (`docs/link-previews.md`), so its site never hears who saw the line |
 | `media-src` | `'self' blob: https:` | linked `.mp4/.webm/.mov` play inline from any host |
 | `connect-src` | `'self' wss://nodentity.xyz https://cloudflareinsights.com data: blob:` | api, sockets (older Safari needs the explicit `wss:`), Web Analytics beacon posts, local object URLs |
-| `frame-src` | `https://challenges.cloudflare.com` | Turnstile only. the players in `ChatEmbeds.tsx` (youtube-nocookie, vimeo, twitch, streamable, dailymotion, tiktok) are not in it, so the browser blocks them |
+| `frame-src` | `https://challenges.cloudflare.com` and the player hosts | Turnstile, and the players `ChatEmbeds.tsx` opens on a press: `www.youtube-nocookie.com`, `player.vimeo.com`, `player.twitch.tv`, `clips.twitch.tv`, `streamable.com`, `www.tiktok.com` |
 | `worker-src` / `child-src` | `'self' blob:` | Vite workers, SharedWorker, AudioWorklets |
 | `object-src` / `base-uri` | `'none'` | |
 | `form-action` / `frame-ancestors` | `'self'` | |
+
+## The player hosts
+
+`frontend/src/shared-components/player-hosts.ts` is the one list. `ChatEmbeds.tsx` builds every player address from it, and the policy names each host in full, with no wildcard, in four places: `frontend/Caddyfile`, `frontend/Caddyfile.edge` twice (the live site, and `slot_preview` for alpha, beta and charlie, which show the chat too) and `desktop/src-tauri/tauri.conf.json`. `frontend/tests/player-hosts.test.ts` fails when a policy lacks a host the page uses or has one it does not, and `desktop/scripts/check-config.mjs` checks the desktop's copy again. `frame-src` also covers redirects, so a player that moves to another host needs that host here.
+
+`test/video-links.js` opens each player under the header from `Caddyfile.edge`, in chromium and webkit at 1280 and 390, with stand-in players. `LIVE=1` opens the real ones (`TWITCH=<a channel that is live>`).
+
+The players were blocked from 2026-12-09, when the policy was enforced, until they were added here on 2026-12-25.
+
+A changed `Caddyfile.edge` goes live with the next promote, which recreates the front door once: every open socket drops and the browsers reconnect (`sync_caddy` in `scripts/deploy.sh`).
 
 ## No inline script
 
