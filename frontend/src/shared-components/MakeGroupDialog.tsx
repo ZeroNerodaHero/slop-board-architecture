@@ -22,6 +22,7 @@ import { PicturePick } from '@/shared-components/PicturePick';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { VisibilityToggle } from '@/shared-components/VisibilityToggle';
+import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 const MAX_BADGE_CHARS = 12;
@@ -52,6 +53,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
   const [spoke, setSpoke] = useState(false);
   const iconUp = useUpload();
   const bannerUp = useUpload();
+  const here = useWindowUp();
   const made = useRef<string | null>(null);
   const saved = useRef({ icon: false, banner: false });
   const clean = cleanName(name);
@@ -123,6 +125,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
     }
     if (uploads) await new Promise((done) => setTimeout(done, HOLD_MS + FADE_MS));
     await qc.invalidateQueries({ queryKey: ['explore'] });
+    if (!here.current) return;
     onClose();
     navigate(`/groups/${group}`);
   }

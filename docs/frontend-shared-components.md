@@ -216,7 +216,7 @@ While `busy` it refuses back, the drag, escape, a press outside, the cross and "
 seconds (`useWindowHold`). After that they work again and the yes stays off until the answer comes. Leaving does not
 cancel the request, so what runs after the answer must check the window is still up (`useWindowUp`, or a compare with
 what the window was asked about) before it closes something or changes the page, and must say an error on the page when the
-window is gone. A "no" with work of its own (`onNoClick`) stays off with the yes.
+window is gone. Work asked for on a page and not in a window asks `samePage` (`infra/same-page.ts`) instead. A "no" with work of its own (`onNoClick`) stays off with the yes.
 
 ## `frontend/src/shared-components/CropDialog.tsx`
 
@@ -513,7 +513,8 @@ css content, which is never copied, so an override in one text cannot turn the w
 a line about it, public or private, and the banner and the picture, each through the crop
 dialog and shown here as they will sit on the group. `make it` posts the group, puts the
 pictures on it, and goes to the new room. Home and `/groups` open it, for a login under the
-cap on owned groups (`groups_per_owner`, the api's); past it the api says so here.
+cap on owned groups (`groups_per_owner`, the api's); past it the api says so here. Closed before the group is made,
+it goes nowhere: the group is made all the same and `/groups` lists it.
 
 ## `frontend/src/shared-components/window-hold.ts`
 

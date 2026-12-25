@@ -8,6 +8,7 @@ import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { groupPath } from '@/infra/group-slugs';
+import { samePage } from '@/infra/same-page';
 import { groupApi, type InvitePreview } from '@/infra/shield/group-api';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { Button } from '@/shared-components/Button';
@@ -42,6 +43,7 @@ export function JoinPage() {
 
   async function join() {
     if (!preview) return;
+    const here = samePage();
     setBusy(true);
     setError('');
     try {
@@ -51,7 +53,7 @@ export function JoinPage() {
         return;
       }
       reconnectChat();
-      navigate(groupPath(preview.group));
+      if (here()) navigate(groupPath(preview.group));
     } catch (err) {
       if (!showIpBan(err, preview.group)) setError(messageOf(err));
     } finally {
