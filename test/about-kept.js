@@ -497,6 +497,190 @@ const failedPublishStays = async ({ api, open, phone }) => {
   same(api.live, 'start mine more later', 'public after the next press');
 };
 
+const failedPress = (after, { plain = false } = {}) => async (at) => {
+  const { api, context, open, phone } = at;
+  await context.addInitScript(() => {
+    const send = window.fetch;
+    window.fetch = (...asked) => (asked[1]?.method === 'PUT' && localStorage.getItem('test-cut') ? Promise.reject(new TypeError('cut')) : send(...asked));
+  });
+  const page = await open();
+  const shut = async (on = page) => {
+    await on.keyboard.press('Escape');
+    await on.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  };
+  const cut = (on) => page.evaluate((yes) => (yes ? localStorage.setItem('test-cut', '1') : localStorage.removeItem('test-cut')), on);
+  const retry = async (on = page, { twice = false } = {}) => {
+    await on.evaluate(() => window.addEventListener('click', () => localStorage.removeItem('test-cut'), { capture: true, once: true }));
+    const button = on.locator('#about-retry-save');
+    const box = await button.boundingBox();
+    if (phone) await button.tap();
+    else await button.click({ clickCount: twice ? 2 : 1 });
+    if (phone && twice) await on.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  const says = (on = page) => on.evaluate(() => document.querySelector('#about-draft')?.textContent ?? '');
+  await type(page, ' mine');
+  if (plain) await cut(true);
+  else await until(() => api.md === 'start mine', 'the words saved');
+  await shut();
+  if (!plain) {
+    await cut(true);
+    await page.locator('#about-done').click();
+  }
+  await page.locator('#about-retry-save').waitFor();
+  same([await says(), api.published], ['not saved', []], 'after the press');
+  await after({ ...at, page, shut, cut, retry, says });
+};
+const closed = (page) => page.locator('#about-undo').waitFor({ state: 'detached' });
+
+const retryPublishes = failedPress(async ({ api, page, shut, retry, phone }) => {
+  await type(page, ' edited');
+  await shut();
+  let answer;
+  api.held = new Promise((done) => (answer = done));
+  await retry();
+  await until(() => api.md === 'start mine edited', 'the save of the retry on its way');
+  same(await page.locator('#about-done').evaluate((el, small) => [el.disabled, small ? el.getAttribute('aria-label') : el.innerText], phone), [true, 'publishing…'], 'the button');
+  await type(page, ' later');
+  api.held = null;
+  answer();
+  await closed(page);
+  await until(() => api.md === 'start mine edited later', 'the later words saved');
+  await wait(300);
+  same([api.published, api.live], [['start mine edited'], 'start mine edited'], 'published and public');
+});
+const retryTwice = failedPress(async ({ api, page, retry }) => {
+  await retry(page, { twice: true });
+  await closed(page);
+  await wait(800);
+  same([api.published, api.live], [['start mine'], 'start mine'], 'published and public');
+});
+const retryFails = failedPress(async ({ api, page, retry, says }) => {
+  api.refuses = true;
+  await retry();
+  await until(async () => (await says()).startsWith('not published: '), 'the reason');
+  same([(await says()).includes('press publish'), api.live, api.md, await page.locator('#about-done').innerText()], [false, 'start', 'start mine', 'publish'], 'the reason, public, draft and the button');
+});
+const landsAlone = failedPress(async ({ api, page, cut, says, phone }) => {
+  api.sent.length = 0;
+  await cut(false);
+  await until(() => api.sent.length > 0, 'the page saved by itself');
+  await until(async () => (await says()) === 'not published: press publish', 'the reason');
+  await wait(1500);
+  same([api.published, await says(), await page.locator('#about-done').innerText()], [[], 'not published: press publish', 'publish'], 'published, the reason and the button');
+  if (phone) await page.locator('#about-status-notice button', { hasText: 'ok' }).click();
+  await page.locator('#about-done').click();
+  await closed(page);
+  same(api.published, ['start mine'], 'published by the next press');
+});
+const typingGoesOn = failedPress(async ({ api, page, cut, says, shut, phone }) => {
+  await type(page, ' and');
+  await cut(false);
+  await until(async () => (await says()) === 'not published: press publish', 'the reason');
+  await wait(300);
+  await page.keyboard.type(' on');
+  same([(await seen(page)).text, await page.locator('#about-status-notice').isVisible()], ['start mine and on', false], 'typing goes on');
+  await shut();
+  if (phone) await page.locator('#about-status-notice', { hasText: 'press publish' }).waitFor();
+  await until(() => api.md === 'start mine and on', 'the words saved');
+  same(api.published, [], 'published');
+});
+const plainRetry = failedPress(
+  async ({ api, page, retry, says }) => {
+    await retry();
+    await until(() => api.md === 'start mine', 'the words saved');
+    await page.locator('#about-done').waitFor();
+    await wait(800);
+    same([api.published, await says()], [[], 'draft'], 'published and the words');
+  },
+  { plain: true }
+);
+const onlySaves = async ({ api, retry }, on, want = 'start mine') => {
+  await on.locator('#about-retry-save').waitFor();
+  api.sent.length = 0;
+  await retry(on);
+  await until(() => api.sent.length > 0, 'the retry saved');
+  await on.locator('#about-done').waitFor();
+  await wait(800);
+  same([api.published, api.live, api.md], [[], 'start', want], 'published, public and draft');
+};
+const unsaved = async ({ page, shut }) => {
+  await type(page, ' edited');
+  await shut();
+  return 'start mine edited';
+};
+const DROPS = {
+  'a reload': async (at) => {
+    const words = await unsaved(at);
+    await at.page.reload({ waitUntil: 'domcontentloaded' });
+    await at.edit(at.page);
+    await onlySaves(at, at.page, words);
+  },
+  'leaving the editor': async (at) => {
+    const { page } = at;
+    const words = await unsaved(at);
+    await page.evaluate(() => [...document.querySelectorAll('a[href^="/"]')].find((a) => !/profile|about/.test(a.getAttribute('href'))).click());
+    await closed(page);
+    await page.goBack();
+    await at.edit(page);
+    await onlySaves(at, page, words);
+  },
+  'a second tab': async (at) => {
+    const words = await unsaved(at);
+    await onlySaves(at, await at.open(), words);
+  },
+  'a discard': async (at) => {
+    const { page, phone } = at;
+    await page.locator(phone ? '#about-more' : '#about-save-preset').click();
+    await page.locator('#about-discard').click();
+    await page.locator('#about-discard-confirm-yes').click();
+    await until(async () => (await seen(page)).text === 'start', 'the discard on the screen');
+    await onlySaves(at, page, 'start');
+  },
+  'a log out': async ({ api, page, phone, cut, edit }) => {
+    await logOut(page, phone);
+    await until(() => api.sent.includes('log out'), 'the log out');
+    api.who = { id: ID, name: 'ann' };
+    await cut(false);
+    await page.goto(`${BASE}/profile/ann`, { waitUntil: 'domcontentloaded' });
+    await edit(page);
+    await wait(1200);
+    same([api.published, api.live, await page.locator('#about-retry-save').count()], [[], 'start', 0], 'published, public and retry');
+  },
+  'another login': async ({ api, page, retry }) => {
+    api.who = BOB;
+    const other = await page.context().newPage();
+    await other.goto(`${BASE}/robots.txt`);
+    await other.evaluate(() => {
+      const [, out] = (localStorage.getItem('login-mark') ?? '0 0').split(' ');
+      localStorage.setItem('login-mark', `${Date.now()}.x ${out}`);
+    });
+    if (await page.locator('#about-retry-save').isVisible()) await retry().catch(() => undefined);
+    await wait(1200);
+    api.who = { id: ID, name: 'ann' };
+    if (await page.locator('#about-retry-save').isVisible()) await retry().catch(() => undefined);
+    await wait(1200);
+    same([api.published, api.live], [[], 'start'], 'published and public');
+  }
+};
+const doneRetry = async ({ api, open }) => {
+  api.picture = true;
+  const page = await open();
+  let answer;
+  api.upload = new Promise((done) => (answer = done));
+  await dropPicture(page);
+  await until(() => api.uploads === 1, 'the upload on its way');
+  await page.locator('#about-done').click();
+  api.up = false;
+  answer();
+  await page.locator('#about-retry-save').waitFor();
+  api.up = true;
+  const button = page.locator('#about-retry-save');
+  if (await button.isVisible()) await button.click({ timeout: 2000 }).catch(() => undefined);
+  await until(() => api.sent.length > 0, 'the picture saved');
+  await wait(800);
+  same([api.published, api.live], [[], 'start'], 'published and public');
+};
+
 const asleep = (theirs) => async ({ api, context, open }) => {
   await context.addInitScript(() => {
     const day = Date.now.bind(Date);
@@ -550,6 +734,14 @@ const CASES = {
   'a press on done never publishes a preset loaded while a picture uploads': doneThenPreset,
   'a press on publish with a picture uploading and a save stuck never hangs the page': stuckThenPublish,
   'a failed publish stays readable while later words are saved': failedPublishStays,
+  'a retry after a failed press on publish publishes the page of the retry': retryPublishes,
+  'two fast presses on retry after a failed press on publish publish once': retryTwice,
+  'a retry that saves and cannot publish says why': retryFails,
+  'a save that lands by itself after a failed press on publish publishes nothing and says so': landsAlone,
+  'the reason of a failed press waits until the words are typed': typingGoesOn,
+  'a retry after a plain failed save does not publish': plainRetry,
+  'a retry after a failed press on done does not publish': doneRetry,
+  ...Object.fromEntries(Object.entries(DROPS).map(([name, run]) => [`${name} drops the wish of a failed press on publish`, failedPress(run)])),
   'after a sleep the words saved last in another tab stay': asleep(false),
   'after a sleep a text another device saved past waits for a press': asleep(true),
   'the last words are saved before a log out': leaves(false),

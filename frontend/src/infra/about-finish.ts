@@ -4,6 +4,7 @@ export type FinishWord = "publish" | "done";
 
 export const NOT_SAVED = "not saved";
 export const NOT_PUBLISHED = "not published";
+export const PRESS_AGAIN = `${NOT_PUBLISHED}: press publish`;
 export const TOO_LONG = "too long";
 export const TOO_LONG_WHY = "visitors see part of it";
 export const NOT_LOADED = "could not load this page";
@@ -13,6 +14,7 @@ export type Finished =
 
 export type FinishSteps = {
   meant?: FinishWord;
+  again?: boolean;
   uploads?: () => Promise<boolean>;
   flush: (again: boolean) => Promise<void>;
   changed: () => boolean;
@@ -32,12 +34,17 @@ export async function finish(steps: FinishSteps): Promise<Finished> {
   const asked = steps.meant !== "done" && steps.changed();
   let landed = false;
   try {
+    if (steps.again) await steps.flush(asked);
+  } catch {
+    return { close: false, status: NOT_SAVED };
+  }
+  try {
     landed = (await steps.uploads?.()) ?? false;
   } catch (err: unknown) {
     return { close: false, status: notPublished(err) };
   }
   try {
-    await steps.flush(asked);
+    if (!steps.again || landed) await steps.flush(asked);
   } catch {
     return { close: false, status: NOT_SAVED };
   }

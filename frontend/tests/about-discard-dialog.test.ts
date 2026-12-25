@@ -209,11 +209,12 @@ const doc = (md: string) => ({
   followers: 1,
   socials: { layout: 'row', size: 'medium', links: [] }
 });
-type Ask = { what: string; answer: (body: unknown, status?: number) => Promise<void> };
+type Ask = { what: string; sent: string | null; answer: (body: unknown, status?: number) => Promise<void> };
 let asks: Ask[] = [];
 let saves: string[] = [];
 let line: Promise<void> | null = null;
 let refuse = false;
+let same: string | null = null;
 let limits: number[] = [];
 const timeout = AbortSignal.timeout.bind(AbortSignal);
 AbortSignal.timeout = (ms) => {
@@ -228,13 +229,14 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     saves.push(sent.blocks[0]!.md!);
     await line;
     if (refuse) return Response.json({ error: 'down' }, { status: 500 });
-    return Response.json({ ...doc(sent.blocks[0]!.md!), changed: true, cut: sent.blocks[0]!.md === 'long', version: sent.stamp });
+    return Response.json({ ...doc(sent.blocks[0]!.md!), changed: sent.blocks[0]!.md !== same || sent.blocks[0]!.file !== 0, cut: sent.blocks[0]!.md === 'long', version: sent.stamp });
   }
   const what = pathname.endsWith('/publish') ? 'publish' : pathname.endsWith('/draft') ? 'draft' : pathname.endsWith('/about-blocks') ? 'page' : null;
   if (what === null) return Response.json(pathname.endsWith('/presets') ? { slots: [null, null, null] } : {});
   return new Promise<Response>((done) => {
     asks.push({
       what,
+      sent: init?.body ? (JSON.parse(String(init.body)) as { blocks: AboutBlock[] }).blocks[0]!.md! : null,
       answer: (answer, status = 200) => {
         done(Response.json(answer, { status }));
         return settle();
@@ -247,6 +249,7 @@ const { createElement } = await import('react');
 const { flushSync } = await import('react-dom');
 const { createRoot } = await import('react-dom/client');
 const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
+const { tellLogin } = await import('../src/infra/login-mark.ts');
 const { store } = await import('../src/infra/store.ts');
 const { AboutDesk } = await import('../src/infra/about-desk.ts');
 const { AboutEditor } = await import('../src/shared-components/about/AboutEditor.tsx');
@@ -292,6 +295,7 @@ beforeEach(() => {
   limits = [];
   line = null;
   refuse = false;
+  same = null;
   closedOnScreen = [];
   frame = null;
   disk.clear();
@@ -577,4 +581,185 @@ test('the two reads of a discard share one time limit', async (t) => {
   await draftIs();
   assert.equal(limits[0], 15_000);
   assert.ok(limits[1]! <= 3000 && limits[1]! > 0, `a discard on a dead connection waits ${12 + limits[1]! / 1000} s before it says so`);
+});
+
+const AGAIN = 'not published: press publish';
+const publishes = () => asks.filter((ask) => ask.what === 'publish');
+const until = async (check: () => boolean, what: string) => {
+  for (let i = 0; i < 400; i++) {
+    if (check()) return;
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  assert.fail(`never: ${what}`);
+};
+const holdLine = () => {
+  let free = nothing;
+  line = new Promise((done) => {
+    free = done as typeof nothing;
+  });
+  return async () => {
+    line = null;
+    free();
+    await settle();
+  };
+};
+const failedPress = async (compact = false) => {
+  barred(compact, false);
+  await retyped('pressed');
+  refuse = true;
+  await press('about-done');
+  assert.deepEqual([spoken(), publishes().length, at('about-retry-save')?.textContent], ['not saved', 0, 'retry']);
+};
+
+for (const compact of [false, true]) {
+  const where = compact ? 'a phone' : 'a wide screen';
+
+  test(`${where}: a press on retry after a failed press on publish saves and publishes the page of that press, once`, async () => {
+    await failedPress(compact);
+    desk.edit(doc('on screen').blocks, 16, false);
+    refuse = false;
+    const free = holdLine();
+    await press('about-retry-save');
+    const button = at('about-done')!;
+    assert.deepEqual([button.attrs.has('disabled'), compact ? button.attrs.get('aria-label') : button.textContent], [true, 'publishing…']);
+    assert.match(at('about-draft')!.attrs.get('class')!, /sr-only/);
+    await press('about-done');
+    desk.edit(doc('later').blocks, 16, false);
+    await free();
+    await until(() => publishes().length > 0, 'the publish sent');
+    await new Promise((done) => setTimeout(done, 50));
+    assert.deepEqual([publishes().map((ask) => ask.sent), saves.at(-1)], [['on screen'], 'on screen']);
+  });
+
+  test(`${where}: a save that lands by itself after a failed press publishes nothing and says so`, async () => {
+    for (const by of ['an edit', 'the page']) {
+      await failedPress(compact);
+      refuse = false;
+      if (by === 'an edit') await retyped('edited');
+      await until(() => !desk.unsaved, 'the save landed');
+      await settle();
+      assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, AGAIN, 'publish'], by);
+      if (compact) assert.equal(at('about-status-notice')!.textContent, 'not publishedpress publishok');
+      quit();
+      quit = nothing;
+      asks = [];
+    }
+  });
+}
+
+test('a retry after a plain failed save only saves', async () => {
+  barred(false, false);
+  refuse = true;
+  await retyped('mine');
+  refuse = false;
+  await press('about-retry-save');
+  await settle();
+  assert.deepEqual([desk.unsaved, publishes().length, spoken()], [false, 0, 'draft']);
+});
+
+test('a retry that saves and cannot publish says why, and one that cannot save keeps retry and its meaning', async () => {
+  await failedPress();
+  await press('about-retry-save');
+  assert.deepEqual([publishes().length, spoken(), at('about-retry-save')?.textContent], [0, 'not saved', 'retry']);
+  refuse = false;
+  await press('about-retry-save');
+  await until(() => publishes().length === 1, 'the publish sent');
+  await publishes()[0]!.answer({ error: 'down' }, 500);
+  assert.match(spoken(), /^not published: (?!press)/);
+  assert.equal(at('about-done')?.textContent, 'publish');
+  await retyped('later');
+  assert.equal(publishes().length, 1);
+});
+
+test('a retry saves at once while a picture uploads, and publishes when it is there', async () => {
+  await failedPress();
+  let land: (part: { file: number; video: boolean }) => void = nothing;
+  void desk.carry('b', () => new Promise((done) => (land = done as typeof land)));
+  refuse = false;
+  const before = saves.length;
+  await press('about-retry-save');
+  await until(() => !desk.unsaved, 'the words saved');
+  await settle();
+  assert.deepEqual([saves.length > before, publishes().length, at('about-done')!.textContent], [true, 0, 'publishing…']);
+  land({ file: 7, video: false });
+  await until(() => publishes().length > 0, 'the publish sent');
+  assert.deepEqual(publishes().map((ask) => ask.sent), ['pressed']);
+});
+
+test('a retry on the page that is live already still publishes the picture that was on its way', async () => {
+  await failedPress();
+  await retyped('old');
+  let land: (part: { file: number; video: boolean }) => void = nothing;
+  void desk.carry('b', () => new Promise((done) => (land = done as typeof land)));
+  refuse = false;
+  same = 'old';
+  await press('about-retry-save');
+  await until(() => !desk.unsaved, 'the words saved');
+  land({ file: 7, video: false });
+  await until(() => publishes().length > 0, 'the publish sent');
+  assert.equal(publishes().length, 1);
+});
+
+test('a save that fails while a press waits for an upload shows retry as before', async () => {
+  barred(false, false);
+  void desk.carry('b', () => new Promise(() => undefined));
+  refuse = true;
+  desk.edit(doc('mine').blocks, 16, false);
+  await press('about-done');
+  assert.equal(at('about-done')!.textContent, 'publishing…');
+  await until(() => desk.unsaved, 'the save failed');
+  await settle();
+  assert.equal(at('about-retry-save')!.textContent, 'retry');
+  desk.dropUploads();
+  await settle();
+});
+
+for (const change of ['in', 'out'] as const)
+  test(`after a log ${change} a retry no longer publishes`, async () => {
+    await failedPress();
+    tellLogin(change);
+    refuse = false;
+    await press('about-retry-save');
+    await until(() => !desk.unsaved || !desk.sending, 'the retry ended');
+    await settle();
+    assert.equal(publishes().length, 0);
+  });
+
+test('another editor of the same draft knows nothing of the failed press', async () => {
+  await failedPress();
+  quit();
+  quit = nothing;
+  const kept = desk;
+  const slot = body.appendChild(new Node('main'));
+  const root = createRoot(slot as unknown as Element);
+  flushSync(() => root.render(createElement(AboutEditor, { name: 'ann', desk: kept, meta: doc('old'), onClose: nothing })));
+  quit = () => {
+    flushSync(() => root.unmount());
+    body.removeChild(slot);
+  };
+  refuse = false;
+  if (kept.unsaved) await press('about-retry-save');
+  await until(() => !kept.unsaved, 'saved');
+  await settle();
+  assert.equal(publishes().length, 0);
+  assert.doesNotMatch(spoken(), /not published/);
+});
+
+test('a discard drops the wish of the failed press: retry then only discards', async () => {
+  await typed();
+  refuse = true;
+  await press('about-done');
+  assert.equal(spoken(), 'not saved');
+  asks = [];
+  await press('about-discard');
+  await press(`${DIALOG}-yes`);
+  await draftIs();
+  await asks[1]!.answer(doc('old'));
+  await until(() => desk.unsaved && !desk.sending, 'the save of the discard failed');
+  refuse = false;
+  asks = [];
+  await press('about-retry-save');
+  await settle();
+  assert.equal(publishes().length, 0);
+  assert.doesNotMatch(spoken(), /not published/);
 });

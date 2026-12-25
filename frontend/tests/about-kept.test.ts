@@ -557,7 +557,7 @@ test('the discard button reads the published page at the press, or says it could
   const { gridded, colsOf } = await import('../src/infra/about-blocks.ts');
   const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
   const body = text.match(/const discard = async \(wanted: \(\) => boolean\) => \{\n([\s\S]*?)\n {2}\};/)?.[1] ?? '';
-  const names = ['desk', 'gridded', 'colsOf', 'letGo', 'record', 'keepSel', 'dropUploads', 'mine', 'wanted', 'published', 'setUnread', 'setStatus', 'setRefusal', 'NOT_LOADED'];
+  const names = ['desk', 'gridded', 'colsOf', 'letGo', 'record', 'keepSel', 'dropUploads', 'mine', 'wanted', 'published', 'setUnread', 'setStatus', 'setRefusal', 'wish', 'NOT_LOADED'];
   const press = new Function(...names, `return (async () => {${body}})()`);
   const e = await (await openTab()).edit();
   live = doc('new1', 'new2');
@@ -568,7 +568,7 @@ test('the discard button reads the published page at the press, or says it could
   const none = () => undefined;
   const mine = { current: new Set(['new1']) };
   const shown = { current: null as AboutPage | null };
-  const go = () => press(e.desk, gridded, colsOf, none, none, none, () => e.desk.dropUploads(), mine, () => true, shown, (why: string) => said.push(why), none, none, 'no page');
+  const go = () => press(e.desk, gridded, colsOf, none, none, none, () => e.desk.dropUploads(), mine, () => true, shown, (why: string) => said.push(why), none, none, { current: null }, 'no page');
   const real = globalThis.fetch;
   globalThis.fetch = (async (url: string, init?: RequestInit) => (url.endsWith('/about-blocks') && init?.method !== 'PUT' ? says({ error: 'down' }, 500) : real(url, init))) as typeof fetch;
   assert.equal(await go(), false);
@@ -2172,8 +2172,8 @@ test('a clock that was ahead does not cost the edit', async () => {
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'mine']);
 });
 
-async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk) {
-  const { finish, NOT_SAVED } = await import('../src/infra/about-finish.ts');
+async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk, again = false) {
+  const { finish, NOT_SAVED, PRESS_AGAIN } = await import('../src/infra/about-finish.ts');
   const { wireBlock } = await import('../src/infra/about-blocks.ts');
   const { api } = (await import(new URL(`../src/infra/api.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/api.ts');
   const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
@@ -2191,6 +2191,11 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     unsaved: desk.unsaved,
     published: { current: null },
     setRefusal: () => undefined,
+    setStatus: () => undefined,
+    wish: { current: null as unknown },
+    lastLogin: () => '',
+    PRESS_AGAIN,
+    setFinishes: () => undefined,
     onClose: (page: AboutPage | null, left: boolean) => Object.assign(seen, { closed: page, draft: left })
   };
   const stop = desk.stop.bind(desk);
@@ -2198,10 +2203,10 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     seen.status = why;
     stop(why);
   };
-  const press = new Function(...Object.keys(world), `${part('flush')}\n${part('done').replace('(meant: FinishWord)', '(meant)')}\nreturn done(desk.changed ? 'publish' : 'done');`);
+  const press = new Function(...Object.keys(world), `${part('flush')}\n${part('done').replace('(meant: FinishWord, again = false)', '(meant, again = false)')}\nreturn done(desk.changed ? 'publish' : 'done', ${again});`);
   await press(...Object.values(world));
   await settle();
-  return seen;
+  return Object.assign(seen, { wish: world.wish.current !== null });
 }
 
 test('publish puts live what is on the screen, not a draft saved elsewhere', async () => {
