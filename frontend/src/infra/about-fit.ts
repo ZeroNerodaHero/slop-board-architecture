@@ -100,6 +100,8 @@ const SURELY_FEW = 0.8;
 const AT_MOST_WIDE = 1.07;
 const CUT_WIDE = 1.04;
 const AT_LEAST_WIDE = 0.99;
+const FEW_LARGE = 3;
+const LARGE_WIDE = 0.95;
 const AT_MOST_TALL = 1.02;
 const SMALL = 8;
 const FACE_PX = 72;
@@ -124,7 +126,8 @@ const SIZES: Record<string, number> = { xs: 0.75, sm: 0.875, lg: 1.25, xl: 1.5, 
 const HEADS = new Set(['h2', 'h3']);
 const INDENTS: Record<string, number> = { ul: 20, ol: 20, blockquote: 14 };
 const PARTS_GAP_PX = 6;
-const MOST_SIZE = 8;
+const MOST_PX = 128;
+const MOST_DEEP = 32;
 const BREAKS = /\r\n|[\r\n]/;
 const DRAWN_BREAKS = /\r\n|[\r\n\u2028\u2029]/;
 
@@ -196,7 +199,7 @@ function linkAt(words: string, at: number, last: number): [label: string, end: n
 
 type Span = { text: string; size: number; heavy: boolean };
 
-function spansOf(words: string): Span[] {
+function spansOf(words: string, px: number): Span[] {
   const spans: Span[] = [];
   const heavyEnd = words.lastIndexOf('**');
   let heavy = false;
@@ -213,11 +216,11 @@ function spansOf(words: string): Span[] {
     if (c === '\\' && next !== undefined && /[!-/:-@[-`{-~]/.test(next)) {
       text += next;
       i += 1;
-    } else if (c === '{' && ends.has(i)) {
+    } else if (c === '{' && ends.has(i) && open.length < MOST_DEEP) {
       const size = /^(?:xs|sm|lg|xl|2xl)(?=\|)/.exec(words.slice(i + 1, i + 5))?.[0];
       if (size) {
         flush();
-        open.push({ end: ends.get(i)!, size: Math.min(MOST_SIZE, (open.at(-1)?.size ?? 1) * SIZES[size]!) });
+        open.push({ end: ends.get(i)!, size: Math.min(MOST_PX / px, (open.at(-1)?.size ?? 1) * SIZES[size]!) });
         i += size.length + 1;
       } else text += c;
     } else if (c === '}' && open.at(-1)?.end === i) {
@@ -255,7 +258,7 @@ function markedLines(md: string, base: Type, font: AboutBlock['font']): Line[] {
     };
     let line = start(lines.length > 0 && (kind !== part || HEADS.has(kind)) ? PARTS_GAP_PX : 0);
     part = kind;
-    for (const { text, size, heavy } of spansOf(words))
+    for (const { text, size, heavy } of spansOf(words, type.px))
       text.split(DRAWN_BREAKS).forEach((drawn, i) => {
         if (i > 0) line = start(0);
         put(line, drawn, { px: type.px * size, line: base === QUOTED ? 0 : type.line * size, heavy: heavy || type.heavy }, font);
@@ -343,7 +346,9 @@ function wordsTall(b: AboutBlock, room: number): number | null {
 const inRows = (px: number, cols: number, cell: number) => (px + gapFor(cols)) / pitchOf(cols, cell);
 
 function rowsOfWords(b: AboutBlock, w: number, cols: number, view: View): number {
-  const px = wordsTall(b, roomOf(b, w, cols, view) * AT_LEAST_WIDE);
+  const room = roomOf(b, w, cols, view);
+  const large = b.kind !== 'heading' && room < FEW_LARGE * widestIn(linesOf(b));
+  const px = wordsTall(b, room * (large ? LARGE_WIDE : AT_LEAST_WIDE));
   return px === null ? 0 : inRows(px * view.text * view.part * AT_MOST_TALL + 2 * leastPad(b), cols, view.cell);
 }
 
