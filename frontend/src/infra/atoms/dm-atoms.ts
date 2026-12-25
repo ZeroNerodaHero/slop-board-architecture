@@ -2,6 +2,7 @@ import { atom } from 'jotai';
 
 import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, type DmThread, type DmView, messageOf, type ShieldKey } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
+import { askSoon } from '@/infra/ask-soon';
 import { accountAtom, loginRefused, meAtom, onOwnRename, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldDmsAtom, shieldLocksAtom, shieldStateAtom, shieldStill, unlockSheetAtom, untilShieldStill } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
@@ -136,6 +137,10 @@ interface ListAsk {
 
 let listAsked: ListAsk | null = null;
 const reads = new Map<string, { id: number; asks: number }>();
+const listSoon = askSoon(() => {
+  if (listAsked?.busy) listAsked.again = true;
+  else void loadDms();
+});
 
 function startLoad(name: string): Load {
   let hear!: Load['hear'];
@@ -315,6 +320,7 @@ export function closeAllDms() {
   store.set(dmJumpAtom, null);
   loading.clear();
   reads.clear();
+  listSoon.stop();
   askedAhead.clear();
   void sealing?.then((s) => s.forgetKeys());
   asks++;
@@ -1516,13 +1522,36 @@ function arrived(frame: {
   }
 }
 
+const theirsAfter = (name: string, id: number) => (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.from === name && l.id > id);
+
+function knowsAfter(name: string, id: number): boolean {
+  const thread = store.get(dmThreadsAtom)[name];
+  if (id >= (find(name)?.last?.id ?? 0)) return true;
+  return !!thread && whole(thread) && (thread.start || (thread.lines[0]?.id ?? Infinity) <= id);
+}
+
+export function newestFrom(name: string): number {
+  const last = find(name)?.last;
+  return Math.max(last?.from === name ? last.id : 0, theirsAfter(name, 0).at(-1)?.id ?? 0);
+}
+
+export function readsAll(name: string, id: number): boolean | null {
+  if (newestFrom(name) > id) return false;
+  return find(name) && knowsAfter(name, id) ? true : null;
+}
+
 function readElsewhere(frame: { name: string; peer: string; id: number }) {
   if (frame.name !== store.get(meAtom)) return;
   const upTo = reads.get(frame.peer)?.id ?? 0;
   if (frame.id < upTo) return;
   if (frame.id > upTo) reads.set(frame.peer, { id: frame.id, asks: listAsks });
-  const lines = store.get(dmThreadsAtom)[frame.peer]?.lines ?? [];
-  setUnread(frame.peer, lines.filter((l) => l.from === frame.peer && l.id > frame.id).length);
+  const dm = find(frame.peer);
+  const left = theirsAfter(frame.peer, frame.id).length;
+  const sure = !!dm && (left >= dm.unread || knowsAfter(frame.peer, frame.id));
+  if (sure) setUnread(frame.peer, left);
+  const crossed = !!listAsked?.busy && (!dm || left > 0 || frame.id < (dm.last?.id ?? 0));
+  if (crossed || (dm && !sure)) listSoon.unsure(frame.peer);
+  else listSoon.sure(frame.peer);
 }
 
 function reactedOn(frame: { id: number; from: string; to: string; emoji: string; on: boolean }) {
