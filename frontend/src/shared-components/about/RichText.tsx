@@ -245,10 +245,14 @@ function writeOver(root: HTMLElement, picks: Pick[], at: Range, over: Over, html
   return joined;
 }
 
-const writeLine = (root: HTMLElement, picks: Pick[], at: Range, first: HTMLElement, last: HTMLElement, html: string, after: number) =>
-  writeOver(root, picks, at, { startContainer: first, startOffset: 0, endContainer: last, endOffset: last.childNodes.length }, html, (line) =>
+function writeLine(root: HTMLElement, picks: Pick[], at: Range, first: HTMLElement, last: HTMLElement, html: string, after: number) {
+  const own = [...first.childNodes].findIndex((node) => node.nodeName !== 'BR');
+  const breaks = /^(?:<br>)*/.exec(html)?.[0].length ?? 0;
+  const kept = wordsOf(first) && own > 0 ? Math.min(own, breaks / 4) : 0;
+  return writeOver(root, picks, at, { startContainer: first, startOffset: kept, endContainer: last, endOffset: last.childNodes.length }, html.slice(kept * 4), (line) =>
     placeCaret(line, Math.max(0, lineSpot(line) - after))
   );
+}
 
 function joinLines(root: HTMLElement, splits: Split[], picks: Pick[], back: boolean): boolean {
   const at = spotIn(root);
