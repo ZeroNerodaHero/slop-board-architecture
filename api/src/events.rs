@@ -294,6 +294,8 @@ enum Out {
     NotifyRead { name: String, id: i64 },
     #[serde(rename = "notify_removed")]
     NotifyRemoved { name: String, id: i64 },
+    #[serde(rename = "notify_back")]
+    NotifyBack { name: String, id: i64 },
     #[serde(rename = "follows_changed")]
     FollowsChanged {
         to: String,
@@ -1044,6 +1046,10 @@ impl Gateway {
                 }
                 let Some(id): Option<i64> = entry.get("id") else { return };
                 self.tell(&[&name], Out::NotifyRemoved { name: name.clone(), id }).await;
+            }
+            "notify_back" => {
+                let Some(id): Option<i64> = entry.get("id") else { return };
+                self.tell(&[&name], Out::NotifyBack { name: name.clone(), id }).await;
             }
             "follows_changed" => {
                 self.tell(&[&name], Out::FollowsChanged { to: name.clone(), to_id: self.registry.account_of(&name), by: entry.get("by") }).await;

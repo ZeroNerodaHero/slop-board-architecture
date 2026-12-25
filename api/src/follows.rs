@@ -188,26 +188,25 @@ pub(crate) async fn befriend(tx: &mut PgConnection, a: Uuid, b: Uuid) -> Result<
 async fn unfollow(State(s): State<AppState>, Name(name): Name, Me(me): Me, headers: HeaderMap) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     crate::auth::limit(&s, &format!("rl:follow:name:{}", me.name), CHURN_WINDOW_SECS, CHURN_PER_HOUR, "too many changes. wait an hour").await?;
-    if unfollow_named(&s.db, me.id, &name).await? {
-        log::info!("{}: unfollows {name}", me.name);
-        tell_own_pages(&s, &me, &headers).await;
-    } else {
+    let mut gone = unfollow_named(&s.db, me.id, &name).await?;
+    if gone.is_none() {
         let now = auth::renamed_to(&s.db, &name).await?.unwrap_or(name);
-        if unfollow_named(&s.db, me.id, &now).await? {
-            log::info!("{}: unfollows {now}", me.name);
-            tell_own_pages(&s, &me, &headers).await;
-        }
+        gone = unfollow_named(&s.db, me.id, &now).await?;
+    }
+    if let Some((them, name)) = gone {
+        log::info!("{}: unfollows {name}", me.name);
+        notify::unfollowed(&s, me.id, them).await;
+        tell_own_pages(&s, &me, &headers).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn unfollow_named(db: &PgPool, me: Uuid, name: &str) -> Result<bool, sqlx::Error> {
-    let done = sqlx::query("DELETE FROM follows f USING users u WHERE u.id = f.followed_id AND f.follower_id = $1 AND u.name = $2")
+async fn unfollow_named(db: &PgPool, me: Uuid, name: &str) -> Result<Option<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as("DELETE FROM follows f USING users u WHERE u.id = f.followed_id AND f.follower_id = $1 AND u.name = $2 RETURNING u.id, u.name")
         .bind(me)
         .bind(name)
-        .execute(db)
-        .await?;
-    Ok(done.rows_affected() > 0)
+        .fetch_optional(db)
+        .await
 }
 
 fn followed_json((name, verified, avatar, bio, followed_at, mutual, _, oauth_verified, has_page): &FollowedRow, word: Presence) -> Value {
@@ -494,10 +493,10 @@ mod tests {
         let first = told().await;
         press().await.unwrap();
         let again = told().await;
-        assert!(unfollow_named(&s.db, fan.id, &star).await.unwrap());
+        assert!(unfollow_named(&s.db, fan.id, &star).await.unwrap().is_some());
         press().await.unwrap();
         let older_notice = told().await;
-        assert!(unfollow_named(&s.db, fan.id, &star).await.unwrap());
+        assert!(unfollow_named(&s.db, fan.id, &star).await.unwrap().is_some());
         sqlx::query("DELETE FROM notifications WHERE user_id = $1").bind(star_id).execute(&s.db).await.unwrap();
         sqlx::query("UPDATE users SET notify = '{\"follow\": false}' WHERE id = $1").bind(star_id).execute(&s.db).await.unwrap();
         press().await.unwrap();
@@ -506,6 +505,71 @@ mod tests {
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![fan.id, star_id]).execute(&s.db).await.unwrap();
         assert_eq!([first, again, older_notice, switched_off], [(1, 1), (1, 1), (2, 1), (3, 1)]);
         assert_eq!(rows, 0);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_cancelled_friend_request_leaves_the_bell_and_asking_again_never_rings() {
+        let s = crate::test_state(test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let [fan, star] = ["fan", "star"].map(|who| format!("fgone{run}-{who}"));
+        let fan = auth::Account { id: row(&s.db, &fan, Some("h")).await, name: fan };
+        let star = auth::Account { id: row(&s.db, &star, Some("h")).await, name: star };
+        let mut since = "$".to_owned();
+        let mut heard = async || -> Vec<(String, i64)> {
+            let last: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut s.redis.clone(), presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+            let before = std::mem::replace(&mut since, last.ids.first().map_or("0-0".to_owned(), |e| e.id.clone()));
+            if before == "$" {
+                return Vec::new();
+            }
+            let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut s.redis.clone(), presence::EVENTS_KEY, format!("({before}"), &since).await.unwrap();
+            let of_star = after.ids.iter().filter_map(|e| {
+                let field = |key: &str| e.get::<String>(key).unwrap_or_default();
+                match field("type").as_str() {
+                    "notify" => serde_json::from_str::<Value>(&field("to")).unwrap()[&star.name].as_i64().map(|id| ("rings".to_owned(), id)),
+                    what @ ("notify_removed" | "notify_back") if field("name") == star.name => Some((what.to_owned(), field("id").parse().unwrap())),
+                    _ => None,
+                }
+            });
+            of_star.collect()
+        };
+        let bell = async || -> Vec<(i64, bool)> {
+            let Json(list) = notify::list(State(s.clone()), Me(Some(star.clone()))).await.unwrap();
+            list["items"].as_array().unwrap().iter().map(|n| (n["id"].as_i64().unwrap(), n["read"].as_bool().unwrap())).collect()
+        };
+        let press = |from: &auth::Account, to: &auth::Account| follow(State(s.clone()), Name(to.name.clone()), Me(Some(from.clone())), HeaderMap::new());
+        let undo = |from: &auth::Account, to: &auth::Account| unfollow(State(s.clone()), Name(to.name.clone()), Me(Some(from.clone())), HeaderMap::new());
+        let told = |what: &str, id: i64| vec![(what.to_owned(), id)];
+
+        let mut ears = crate::events::tests::Ears::of(&[&star.name, &fan.name]).await;
+        heard().await;
+        press(&fan, &star).await.unwrap();
+        let [(id, false)] = bell().await[..] else { panic!("one new row") };
+        assert_eq!(heard().await, told("rings", id));
+
+        undo(&fan, &star).await.unwrap();
+        assert_eq!((bell().await, heard().await), (vec![], told("notify_removed", id)), "the row goes with the request");
+        assert!(!notify::inbox_read(&s.db, star.id, i64::MAX).await.unwrap(), "a row nobody can see is not read");
+
+        press(&fan, &star).await.unwrap();
+        assert_eq!((bell().await, heard().await), (vec![(id, false)], told("notify_back", id)), "asked again: the same row, still new, without a ring");
+        assert_eq!(ears.heard("notify_back").await, [vec![json!({ "type": "notify_back", "name": star.name, "id": id })], vec![]], "only the one who was asked hears it");
+        assert!(notify::inbox_read(&s.db, star.id, i64::MAX).await.unwrap());
+
+        for round in 0..5 {
+            undo(&fan, &star).await.unwrap();
+            assert_eq!((bell().await, heard().await), (vec![], told("notify_removed", id)), "round {round}");
+            press(&fan, &star).await.unwrap();
+            assert_eq!((bell().await, heard().await), (vec![(id, true)], told("notify_back", id)), "round {round}: read stays read");
+        }
+
+        press(&star, &fan).await.unwrap();
+        undo(&fan, &star).await.unwrap();
+        assert_eq!((bell().await, heard().await), (vec![(id, true)], vec![]), "a friend who leaves is not told");
+        undo(&star, &fan).await.unwrap();
+        assert_eq!((bell().await, heard().await), (vec![], told("notify_removed", id)), "nobody asks for anything any more");
+
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![fan.id, star.id]).execute(&s.db).await.unwrap();
     }
 
     #[tokio::test]

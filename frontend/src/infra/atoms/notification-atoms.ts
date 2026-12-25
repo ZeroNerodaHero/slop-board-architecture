@@ -131,7 +131,7 @@ function askOnceMore(): Promise<void> {
   return askNotifications();
 }
 
-function linkOpened() {
+function askAfresh() {
   const me = store.get(meAtom);
   if (!me) return;
   if (asking?.me === me) asking.again = true;
@@ -390,7 +390,7 @@ function forThisLogin(frame: { to?: string; to_id?: string }): boolean {
 function linkIs(name: string | null) {
   linkName = name;
   if (!name || name !== store.get(meAtom)) return;
-  if (unplaced || linkTookOver()) linkOpened();
+  if (unplaced || linkTookOver()) askAfresh();
   if (unplaced) followsChanged();
   unplaced = false;
 }
@@ -519,6 +519,12 @@ function removedElsewhere(frame: { name: string; id: number }) {
   dropRow(frame.id);
 }
 
+function backElsewhere(frame: { name: string; id: number }) {
+  if (frame.name !== store.get(meAtom)) return;
+  goneIds.delete(frame.id);
+  askAfresh();
+}
+
 function readWhere(hit: (n: Notification) => boolean) {
   asking?.reads.push(hit);
   const mark = (list: Notification[]) => (list.some(hit) ? list.map((n) => (hit(n) ? { ...n, read: true } : n)) : list);
@@ -546,6 +552,7 @@ onEvents((event) => {
     if (event.name === linkName) linkName = event.to;
   } else if (event.type === 'notify_read') readElsewhere(event);
   else if (event.type === 'notify_removed') removedElsewhere(event);
+  else if (event.type === 'notify_back') backElsewhere(event);
   else if (event.type === 'follows_changed') {
     if ((event.by !== PAGE || awaitsLostPress()) && forThisLogin(event)) followsChanged();
   } else if (event.type === 'asks_changed') {
@@ -557,7 +564,7 @@ onEvents((event) => {
   } else if (event.type === 'link') {
     if (event.phase !== 'open') return;
     if (linkWasOpen) receivedAsksChangedSoon();
-    linkOpened();
+    askAfresh();
     linkWasOpen = true;
   }
 });

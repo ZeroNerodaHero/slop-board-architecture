@@ -1884,7 +1884,7 @@
       "date": "2026-10-26",
       "how": [
         "You are friends when you both follow each other. One side alone is a request.",
-        "You can accept, decline or cancel.",
+        "You can accept, decline or cancel. A cancelled one leaves the other person's bell.",
         "You can follow up to 500 people.",
         "Friends can chat, call and see each other in the friends list."
       ],

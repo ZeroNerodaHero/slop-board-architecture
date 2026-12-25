@@ -180,10 +180,54 @@ pub(crate) async fn friend_accepted(s: &AppState, me: &Account, from: &Account, 
     }
 }
 
+fn ask_over_sql(days: &str) -> String {
+    format!(
+        "(n.kind = 'follow'
+          AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = n.actor_id AND f.followed_id = n.user_id)
+          AND NOT EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = n.user_id AND b.followed_id = n.actor_id)
+          AND NOT EXISTS (
+            SELECT 1 FROM board_anon_requests r WHERE r.to_user = n.user_id AND r.from_user = n.actor_id AND {}
+              AND NOT EXISTS (SELECT 1 FROM notifications own WHERE own.user_id = n.user_id AND own.kind = 'friend_ask' AND own.text = r.id::text)
+          ))",
+        crate::boards::unsettled_ask_sql("r", days)
+    )
+}
+
+pub(crate) async fn unfollowed(s: &AppState, me: Uuid, them: Uuid) {
+    for (owner, from) in [(them, me), (me, them)] {
+        ask_over(s, owner, Some(from)).await;
+    }
+}
+
+async fn ask_over(s: &AppState, owner: Uuid, from: Option<Uuid>) {
+    match rows_over(&s.db, owner, from).await {
+        Ok(rows) => {
+            for (id, name) in rows {
+                presence::publish_notify_removed(&mut s.redis.clone(), &name, id).await;
+            }
+        }
+        Err(e) => log::warn!("notify: the rows of requests that are over, of {owner}: {e}"),
+    }
+}
+
+async fn rows_over(db: &PgPool, owner: Uuid, from: Option<Uuid>) -> Result<Vec<(i64, String)>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT n.id, u.name FROM notifications n JOIN users u ON u.id = n.user_id
+         WHERE n.user_id = $1 AND ($2::uuid IS NULL OR n.actor_id = $2) AND {}",
+        ask_over_sql("$3")
+    ))
+    .bind(owner)
+    .bind(from)
+    .bind(crate::boards::ASK_DAYS as i32)
+    .fetch_all(db)
+    .await
+}
+
 async fn follow_noticed(s: &AppState, followed: Uuid, followed_name: &str, follower: &Account) {
     if let Err(e) = follow_row(s, followed, followed_name, follower).await {
         log::warn!("notify: {} followed {followed_name}: {}", follower.name, e.message());
     }
+    ask_over(s, followed, Some(follower.id)).await;
 }
 
 async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower: &Account) -> Result<(), ApiError> {
@@ -198,6 +242,7 @@ async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower:
          SELECT u.id, 'follow', $2 FROM users u
          WHERE u.id = $1 AND u.password_hash IS NOT NULL
            AND COALESCE((u.notify->>'follow')::boolean, true)
+           AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followed_id = $1)
            AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = $1 AND n.kind = 'follow' AND n.actor_id = $2)
            AND (EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = $1 AND b.followed_id = $2) OR NOT EXISTS (
              SELECT 1 FROM notifications n JOIN board_anon_requests r ON r.id = CASE n.kind WHEN 'friend_ask' THEN n.text::uuid END
@@ -211,7 +256,14 @@ async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower:
     .bind(crate::boards::ASK_DAYS as i32)
     .fetch_optional(&mut *tx)
     .await?;
+    let kept: Option<i64> = match row {
+        Some(_) => None,
+        None => sqlx::query_scalar("SELECT id FROM notifications WHERE user_id = $1 AND kind = 'follow' AND actor_id = $2 LIMIT 1").bind(followed).bind(actor.id).fetch_optional(&mut *tx).await?,
+    };
     tx.commit().await?;
+    if let Some(id) = kept {
+        presence::publish_notify_back(&mut s.redis.clone(), followed_name, id).await;
+    }
     let Some((id, at_ms)) = row else { return Ok(()) };
     clip(&s.db, &[followed]).await;
     let made = Made { to: HashMap::from([(followed_name.to_owned(), id)]), at_ms, text: String::new(), channel: None, sealed: false };
@@ -312,7 +364,11 @@ async fn friend_asks_settled(s: &AppState, a: Uuid, b: Uuid) {
 }
 
 pub(crate) async fn friend_ask_withdrawn(s: &AppState, request: Uuid, asked: Option<Uuid>) {
-    for (to, name, from) in friend_ask_done(s, request, asked).await {
+    let told = friend_ask_done(s, request, asked).await;
+    if let (true, Some(asked)) = (told.is_empty(), asked) {
+        ask_over(s, asked, None).await;
+    }
+    for (to, name, from) in told {
         let follower: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(
             "SELECT u.name FROM follows f JOIN users u ON u.id = f.follower_id
              WHERE f.follower_id = $1 AND f.followed_id = $2
@@ -823,6 +879,7 @@ async fn item_rows(db: &PgPool, me: Uuid, admin: bool) -> Result<Vec<ItemRow>, s
                 ), n.text) ELSE n.text END, a.id, n.channel, n.sealed
          FROM notifications n JOIN users a ON a.id = n.actor_id
          WHERE n.user_id = $1
+           AND NOT {}
            AND (n.kind <> 'friend_ask' OR EXISTS (
              SELECT 1 FROM board_anon_requests r
              WHERE r.id = CASE n.kind WHEN 'friend_ask' THEN n.text::uuid END AND {open}
@@ -840,6 +897,7 @@ async fn item_rows(db: &PgPool, me: Uuid, admin: bool) -> Result<Vec<ItemRow>, s
            AND (n.channel IS NULL OR {})
          ORDER BY n.id DESC
          LIMIT $2",
+        ask_over_sql("$3"),
         seen_channel_sql("$1", "$4")
     );
     sqlx::query_as(&sql).bind(me).bind(KEEP).bind(crate::boards::ASK_DAYS as i32).bind(admin).fetch_all(db).await
@@ -864,7 +922,7 @@ fn item((id, kind, name, verified, avatar, at, read, text, actor, channel, seale
     item
 }
 
-async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
+pub(crate) async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
     let doc: Option<Value> = sqlx::query_scalar("SELECT notify FROM users WHERE id = $1").bind(me.id).fetch_optional(&s.db).await?;
     let settings = doc.as_ref().map(Settings::from_doc).unwrap_or_default();
@@ -883,14 +941,16 @@ struct IdBody {
 }
 
 pub(crate) async fn inbox_read(db: &PgPool, reader: Uuid, newest: i64) -> Result<bool, sqlx::Error> {
-    let done = sqlx::query(
+    let done = sqlx::query(&format!(
         "UPDATE notifications SET read_at = now() WHERE id IN (
-            SELECT id FROM notifications WHERE user_id = $1 AND id <= $2 AND read_at IS NULL
-            ORDER BY id FOR NO KEY UPDATE
+            SELECT n.id FROM notifications n WHERE n.user_id = $1 AND n.id <= $2 AND n.read_at IS NULL AND NOT {}
+            ORDER BY n.id FOR NO KEY UPDATE OF n
          )",
-    )
+        ask_over_sql("$3")
+    ))
         .bind(reader)
         .bind(newest)
+        .bind(crate::boards::ASK_DAYS as i32)
         .execute(db)
         .await?;
     Ok(done.rows_affected() > 0)
@@ -1442,6 +1502,7 @@ mod tests {
                 sqlx::query("INSERT INTO notifications (user_id, kind, actor_id, text, channel) VALUES ($1, 'chat', $2, 'words', $3)").bind(ids[who]).bind(ids["crewer"]).bind(room_of(&group, channel)).execute(&db).await.unwrap();
             }
             sqlx::query("INSERT INTO notifications (user_id, kind, actor_id) VALUES ($1, 'follow', $2)").bind(ids[who]).bind(ids["crewer"]).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2)").bind(ids["crewer"]).bind(ids[who]).execute(&db).await.unwrap();
         }
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

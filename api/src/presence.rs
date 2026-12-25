@@ -368,6 +368,10 @@ pub(crate) async fn publish_notify_removed<C: AsyncCommands>(r: &mut C, owner: &
     publish(r, &[("type", "notify_removed".into()), ("name", owner.into()), ("id", id.to_string())]).await;
 }
 
+pub(crate) async fn publish_notify_back<C: AsyncCommands>(r: &mut C, owner: &str, id: i64) {
+    publish(r, &[("type", "notify_back".into()), ("name", owner.into()), ("id", id.to_string())]).await;
+}
+
 pub(crate) async fn publish_notify_gone<C: AsyncCommands>(r: &mut C, to: &serde_json::Value) {
     publish(r, &[("type", "notify_removed".into()), ("name", String::new()), ("to", to.to_string())]).await;
 }

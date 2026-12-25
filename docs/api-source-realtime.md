@@ -18,7 +18,7 @@ own name without asking: `me` carries the word and the choice.
 
 Facts come from one redis stream, `events`, written by the api
 (`status`, `renamed`, and `dm` / `dm_react` / `dm_read` for the direct messages of docs/dms.md and
-`notify` / `notify_read` / `notify_removed` / `follows_changed` / `asks_changed` / `chat_read` for the inbox of docs/notifications.md, which go to
+`notify` / `notify_read` / `notify_removed` / `notify_back` / `follows_changed` / `asks_changed` / `chat_read` for the inbox of docs/notifications.md, which go to
 the sockets that *are* a name rather than to its watchers; the chat process writes `notify`
 too, for a line in a channel) and by this module (`seen`).
 One task per process tails it and routes
@@ -373,8 +373,13 @@ notification is stored by then, and is still told live.
 handle, not the api's state: the chat process writes a kind of its own (`channel_line`).
 
 `pub`: `follower` followed the login `followed` (follows.rs, once the edge is new): one row, if they
-are a login who keeps `follow` and have none from this follower among the rows kept. A `follows_changed`
+are a login who keeps `follow` and have none from this follower among the rows kept. A row that is there
+already shows again when it was left out, and `notify_back` says so. A `follows_changed`
 fact goes out first, row or no row, so the followed login's open pages read the friends list again.
+
+`async fn unfollowed`: `me` unfollowed `them` (follows.rs, after the commit): the `follow` row of either about the other
+that is over now (`ask_over_sql`: neither follows the other, no request on a post waits without a row of its own) leaves their open pages with a
+`notify_removed` fact. Nothing is locked, so an unfollow never waits for a rename; a follow looks once more after its own row instead. The row stays in the table, so a second ask finds it and does not ring.
 
 `async fn friend_accepted`: A friend request was accepted (boards.rs `anon_accept`, after the commit): the
 `follows_changed` fact once to each of the two, whichever follows were new, then a row for each new follow.
