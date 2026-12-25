@@ -123,6 +123,36 @@ for (const [md, last, act, want, html] of [
       }
     ]);
 
+const SIZED = [
+  '{lg|summer holidays}',
+  '{lg|{lg|summer holidays}}',
+  '{2xl|{sm|{lg|summer holidays}}}',
+  '{lg|**summer holidays**}',
+  '{lg|summer **holidays** now}',
+  '{lg|[summer holidays](https://x.example/a)}',
+  '**summer holidays**',
+  '[summer holidays](https://x.example/a)',
+  '# My *summer holidays*',
+  '- {lg|summer holidays}\n- two',
+  'one\n{lg|summer holidays}\ntwo'
+];
+for (const phone of [false, true])
+  for (const md of phone ? SIZED.slice(0, 3) : SIZED)
+    for (const back of [true, false])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: enter and then ${back ? 'backspace' : 'delete'} in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          await edit(browser, user, phone, md, async ({ page, caret }) => {
+            await caret('summer');
+            await page.keyboard.press('Enter');
+            if (!back) await caret('summer');
+            await page.keyboard.press(back ? 'Backspace' : 'Delete');
+            await page.keyboard.type('s');
+            return md.replace('summer', 'summers');
+          });
+        }
+      ]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
   const todo = CASES.filter(([name]) => ONLY.test(name));
