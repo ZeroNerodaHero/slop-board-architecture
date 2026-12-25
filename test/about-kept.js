@@ -501,20 +501,26 @@ const asleep = (theirs) => async ({ api, context, open }) => {
   await context.addInitScript(() => {
     const day = Date.now.bind(Date);
     Date.now = () => day() + Number(localStorage.getItem('test-slept') ?? 0);
+    const send = window.fetch;
+    window.saves = { whileHidden: 0, open: 0 };
+    window.fetch = (...asked) => {
+      if (asked[1]?.method !== 'PUT') return send(...asked);
+      window.saves.open += 1;
+      if (document.visibilityState === 'hidden') window.saves.whileHidden += 1;
+      return send(...asked).finally(() => (window.saves.open -= 1));
+    };
   });
   const first = await open();
   await first.evaluate(() => localStorage.setItem('test-slept', '600000'));
   api.shift = 600_000;
   api.up = false;
   await type(first, ' one');
-  await until(() => api.tried > 0, 'the save of the first tab tried');
-  const { tried } = api;
+  await first.locator('#about-retry-save').waitFor();
   await first.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await until(() => api.tried > tried, 'the save tried once more when the tab was hidden');
-  await wait(300);
+  await until(() => first.evaluate(() => window.saves.whileHidden > 0 && window.saves.open === 0), 'the save tried once more when the tab was hidden');
   api.up = true;
   const second = await open();
   await until(() => api.md === 'start one', 'the second tab saved the words of the first');
