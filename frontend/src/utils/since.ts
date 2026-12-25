@@ -29,8 +29,7 @@ export function agoShort(iso: string, now: number): string {
 }
 
 export function agoBrief(iso: string, now: number): string {
-  const text = agoShort(iso, now).replace('just now', 'now');
-  return text.endsWith('d') ? text : text.padStart(3);
+  return agoShort(iso, now).replace('just now', 'now');
 }
 
 const DAY_MS = 86400000;

@@ -546,6 +546,7 @@ const STALL_MS = 100;
 const CUT_FRAMES = 6;
 const CALM_FRAMES = 6;
 const REST_MS = 200;
+const CENTRE_PX = 40;
 const CHASE_MS = 3000;
 const MOSTLY = 0.9;
 const HANDS = ['wheel', 'touchstart', 'pointerdown'] as const;
@@ -638,6 +639,14 @@ function rowAim(el: HTMLElement, id: string): { off: number; gap: number; seen: 
   const off = (at.top + at.bottom - box.top - box.bottom) / 2;
   const shown = Math.min(at.bottom, box.bottom) - Math.max(at.top, box.top);
   return { off, gap: Math.min(most, most - el.scrollTop - off), seen: shown >= Math.min(at.bottom - at.top, box.bottom - box.top) * MOSTLY };
+}
+
+function offCentre(el: HTMLElement, id: string): number {
+  const item = el.querySelector(`[data-id="${CSS.escape(id)}"]`)?.closest('[data-index]');
+  if (!item) return 0;
+  const box = el.getBoundingClientRect();
+  const at = item.getBoundingClientRect();
+  return (at.top + at.bottom - box.top - box.bottom) / 2;
 }
 
 const ChatLog = memo(function ChatLog({
@@ -958,6 +967,7 @@ const ChatLog = memo(function ChatLog({
       cameDown.current = false;
       const start = performance.now();
       let found = false;
+      let centred = false;
       let calm = 0;
       let rested = start;
       let was: number | null = null;
@@ -992,6 +1002,14 @@ const ChatLog = memo(function ChatLog({
             }, REST_MS);
             unplace.current = () => clearTimeout(check);
             return;
+          }
+        }
+        if (el && !centred && !hand.current && !held && row?.seen && calm >= CALM_FRAMES) {
+          centred = true;
+          const by = offCentre(el, id);
+          if (Math.abs(by) > CENTRE_PX) {
+            el.scrollTop += by;
+            calm = 0;
           }
         }
         if (!el || (found && hand.current) || (row?.seen ? late || calm >= CALM_FRAMES : now - start >= CHASE_MS)) {
@@ -1039,27 +1057,52 @@ const ChatLog = memo(function ChatLog({
     const edge = el.getBoundingClientRect().top;
     const row = [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top >= edge);
     if (!row) return;
-    const was = row.getBoundingClientRect().top;
+    const at = () => row.getBoundingClientRect().top;
+    let was = at();
+    let last = was;
+    let top = el.scrollTop;
     const head = list.firstElementChild;
+    const follow = () => {
+      if (!row.isConnected || list.firstElementChild !== head) return;
+      const now = at();
+      const by = el.scrollTop - top;
+      if (handOn(el) && Math.abs(now - last + by) < Math.abs(by) / 2) was += now - last;
+      last = now;
+      top += by;
+    };
     let frame = 0;
     const seen = new ResizeObserver(() => {
       if (list.firstElementChild === head) return;
+      drawn.disconnect();
       seen.disconnect();
       cancelAnimationFrame(frame);
-      const slip = row.isConnected ? row.getBoundingClientRect().top - was : 0;
-      const from = el.scrollTop;
+      const slip = row.isConnected ? at() - was : 0;
       list.style.transform = `translateY(${-slip}px)`;
       frame = requestAnimationFrame(() => {
         list.style.transform = '';
-        if (Math.abs(slip) > 1 && (el.scrollTop - from) / slip < 0.5) el.scrollTop += slip;
+        if (!parseFloat(list.style.marginTop) && Math.abs(slip) > 1 && Math.abs((at() - was - slip) / slip) < 0.5) el.scrollTop += slip;
       });
     });
     seen.observe(list);
+    const drawn = new MutationObserver(() => {
+      if (list.firstElementChild === head) return;
+      drawn.disconnect();
+      seen.unobserve(list);
+      seen.observe(list);
+    });
+    drawn.observe(list, { childList: true });
     const giveUp = (left: number) => {
-      frame = requestAnimationFrame(() => (left > 0 ? giveUp(left - 1) : seen.disconnect()));
+      frame = requestAnimationFrame(() => {
+        if (left > 0) return giveUp(left - 1);
+        drawn.disconnect();
+        seen.disconnect();
+      });
     };
     giveUp(5);
+    el.addEventListener('scroll', follow, { capture: true, passive: true });
     return () => {
+      el.removeEventListener('scroll', follow, { capture: true });
+      drawn.disconnect();
       seen.disconnect();
       cancelAnimationFrame(frame);
       list.style.transform = '';

@@ -1155,14 +1155,15 @@
       "id": "picture-viewer",
       "group": "posting",
       "name": "picture viewer",
-      "what": "Opens a picture or video big over the page.",
-      "where": "any thread, press a picture or video",
+      "what": "Opens a picture or video big, and goes through all of a thread.",
+      "where": "any thread, press a picture, or the pictures button in the header",
       "date": "2026-12-17",
       "pr": 914,
       "how": [
-        "The arrows go only through the pictures and videos of that post.",
-        "The download button saves a picture as png, jpg, webp or the original.",
-        "Press beside it or press Escape to close."
+        "The pictures button goes through every picture and video of the thread.",
+        "A press on a picture goes only through the ones of that post.",
+        "Swipe on a phone, or use the arrows, the arrow keys or the mouse wheel.",
+        "The download button saves a picture as png, jpg, webp or the original."
       ],
       "also": [
         "lightbox",
@@ -1170,7 +1171,9 @@
         "zoom",
         "gallery",
         "download image",
-        "image viewer"
+        "image viewer",
+        "all pictures",
+        "swipe"
       ]
     },
     {
@@ -3953,12 +3956,13 @@
       "id": "phone-home-header",
       "group": "phone",
       "name": "phone home header",
-      "what": "Switches between bulletin, boards and groups at the top of the home page.",
+      "what": "Switches between bulletin, boards, groups and your profile at the top of the home page.",
       "where": "home page on a phone",
       "date": "2026-12-23",
       "pr": 1432,
       "how": [
         "Press a word or swipe sideways to change page, and a bar moves under the word you are on.",
+        "The profile page is your own profile, or \"sign up\" and \"log in\" when you are logged out.",
         "Your pfp is on the right, or \"log in\" when you are logged out."
       ],
       "also": [
@@ -4093,15 +4097,14 @@
       "id": "phone-settings-tabs",
       "group": "phone",
       "name": "phone settings tabs",
-      "what": "On a phone settings opens on a list of its tabs.",
-      "where": "the account page on a phone, \"settings\"",
+      "what": "On a phone, settings and managing a group open on a list of tabs.",
+      "where": "the account page on a phone, \"settings\"; a group on a phone, the gear (manage)",
       "date": "2026-12-25",
       "pr": 1854,
       "how": [
         "Pick a tab and the others stay beside it as a row of icons.",
-        "The back arrow at the top shows the list again.",
-        "Rows, sliders, pickers and buttons are slim and one size in every tab.",
-        "Managing a group on a phone works the same way.",
+        "The top shows the tab's name and a back arrow to the list.",
+        "Rows, sliders, pickers and buttons are slim and one size in every settings tab.",
         "The phone's back button goes to the list first, then closes."
       ],
       "also": [
