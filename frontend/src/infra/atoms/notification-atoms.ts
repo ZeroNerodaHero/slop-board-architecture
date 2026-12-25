@@ -8,7 +8,7 @@ import { chatChannelAtom, chatShownAtom } from '@/infra/atoms/chat-atoms';
 import { dmSheetAtom, viewingDm } from '@/infra/atoms/dm-atoms';
 import { catchUpFollowing } from '@/infra/atoms/follow-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
-import { onEvents } from '@/infra/events';
+import { linkTookOver, onEvents } from '@/infra/events';
 import type { NotificationKind } from '@/infra/frames';
 import { lastLogin } from '@/infra/login-mark';
 import { store } from '@/infra/store';
@@ -381,10 +381,10 @@ function forThisLogin(frame: { to?: string; to_id?: string }): boolean {
 
 function linkIs(name: string | null) {
   linkName = name;
-  if (!unplaced || !name || name !== store.get(meAtom)) return;
+  if (!name || name !== store.get(meAtom)) return;
+  if (unplaced || linkTookOver()) linkOpened();
+  if (unplaced) followsChanged();
   unplaced = false;
-  linkOpened();
-  followsChanged();
 }
 
 function arrived(frame: {

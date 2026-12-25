@@ -20,7 +20,7 @@ import { isMyPlaintext, isNotice, lockedLine, lockedLines, NO_MEDIA, pendingFrom
 import { LateChanges } from '@/infra/late-changes';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
-import { eventsSteady, onEvents } from '@/infra/events';
+import { eventsSteady, linkTookOver, onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { sizesOf } from '@/infra/picture-size';
@@ -1495,10 +1495,20 @@ function keysMoved(frame: { name: string; user_id: string; kid: string | null })
     });
 }
 
+function askSinceLink() {
+  if (listAsked?.busy) listAsked.again = true;
+  else askListAgain(listAsked);
+  askThreadsAgain(true);
+}
+
 let linkWasOpen = false;
 onEvents((event) => {
   if (event.type === 'dm') arrived(event);
-  else if (event.type === 'shield_keys') keysMoved(event);
+  else if (event.type === 'me') {
+    if (!event.name || event.name !== store.get(meAtom) || !linkTookOver()) return;
+    links++;
+    askSinceLink();
+  } else if (event.type === 'shield_keys') keysMoved(event);
   else if (event.type === 'dm_shield_req') shieldAskOn(event);
   else if (event.type === 'dm_react') reactedOn(event);
   else if (event.type === 'dm_embed') embeddedOn(event);
@@ -1511,9 +1521,8 @@ onEvents((event) => {
     linkWasOpen = true;
     links++;
     if (!store.get(meAtom)) return;
-    if (!first) void loadDms();
-    else if (listAsked?.busy) listAsked.again = true;
-    else askListAgain(listAsked);
-    askThreadsAgain(first);
+    if (first) return askSinceLink();
+    void loadDms();
+    askThreadsAgain();
   }
 });
