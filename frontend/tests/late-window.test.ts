@@ -1,0 +1,437 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, mock, test } from 'node:test'
+
+import { event, go, leave, link, openPage, pass, release, says, setStage, settle, stage } from './fake-page.ts'
+
+const KIDS = ({ children }: { children: unknown }) => children
+await setStage(
+  [
+    [/\/(PageFrame|EmptyBand|SwipeDrawer|SaveTip|Tooltip|UploadProgress)\.tsx$/, ['PageFrame', 'EmptyBand', 'SwipeDrawer', 'SaveTip', 'Tooltip', 'UploadProgress'].map((name) => `export const ${name} = ${KIDS}`).join(';')],
+    [/user-modal\/parts\.tsx$/, `export const Section = ${KIDS}; export const SECTION_TITLE = ''`],
+    [/lazy-part\.tsx$/, 'import { lazy } from "react"; export const lazyPart = lazy'],
+    [/Reorderable\.tsx$/, 'export const useReorder = ({ keys }) => ({ order: keys, list: {}, item: () => ({}), handle: () => ({}) }); export const movedTo = () => []'],
+    [/GroupColorPick\.tsx$/, "export const GROUP_SWATCHES = [{ hex: '#112233' }]"],
+    [/VoiceRoom\.tsx$/, 'export const useVoiceView = () => ({ view: null, open: () => {} })'],
+    [/FileDrop\.tsx$/, 'import { createContext } from "react"; export const useFileDrop = () => ({ handlers: {}, over: false }); export const DropSinkContext = createContext(null)'],
+    [/ChatSearch\.tsx$/, "export const useChatSearch = () => ({ query: '' })"],
+    [/useSaveShortcut\.ts$/, 'export const useSaveShortcut = () => null'],
+    [/ConfirmDialog\.tsx$/, 'export const ConfirmDialog = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }'],
+    [/TypeToConfirm\.tsx$/, 'export const TypeToConfirm = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }']
+  ],
+  '/groups',
+  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|ManageSections|room-parts|Button|PrefixField|group-card)\.tsx$/
+)
+
+const { flushSync } = await import('react-dom')
+const { createElement, Fragment, useLayoutEffect } = await import('react')
+const { useLocation, useParams } = await import('react-router-dom')
+const { ExplorePage } = await import('../src/app/explore/ExplorePage.tsx')
+const { JoinPage } = await import('../src/app/join/JoinPage.tsx')
+const { ServerPage } = await import('../src/app/explore/ServerRoom.tsx')
+await import('../src/app/explore/ManageSections.tsx')
+const auth = await import('../src/infra/atoms/auth-atoms.ts')
+const servers = await import('../src/infra/atoms/groups-atoms.ts')
+const { startEvents } = await import('../src/infra/events.ts')
+const { queryClient } = await import('../src/infra/query-client.ts')
+const { store } = await import('../src/infra/store.ts')
+
+type Props = Record<string, (e: object) => void> & { id?: string; value?: string; disabled?: boolean; children?: unknown }
+type Node = Record<string, unknown> & { open?: boolean }
+interface Fiber {
+  return: Fiber | null
+  stateNode: Node | null
+  type: unknown
+}
+let nodes: Node[] = []
+const yes: Record<string, () => void> = {}
+Object.assign(globalThis, { yes, history: { state: null } })
+const own = (node: Node, what: string) => node[Object.keys(node).find((key) => key.startsWith(what)) ?? '']
+const propsOf = (node: Node) => own(node, '__reactProps$') as Props | undefined
+const make = document.createElement.bind(document) as unknown as (name: string) => Node
+Object.assign(document, {
+  createElement: (name: string) => {
+    const node = make(name)
+    if (name === 'dialog')
+      Object.assign(node, {
+        open: false,
+        showModal: () => (node.open = true),
+        close: () => {
+          if (!node.open) return
+          node.open = false
+          setImmediate(() => flushSync(() => propsOf(node)?.onClose?.({ target: node, currentTarget: node, stopPropagation: () => undefined })))
+        }
+      })
+    Object.assign(node, { closest: () => null })
+    nodes.push(node)
+    return node
+  }
+})
+
+const find = (id: string) => nodes.findLast((node) => propsOf(node)?.id === id)
+const has = (id: string) => find(id) !== undefined
+const propsAt = (id: string) => {
+  const node = find(id)
+  assert.ok(node, `#${id} is not on the page: ${nodes.map((one) => propsOf(one)?.id).filter(Boolean).join(' ')}`)
+  return propsOf(node)!
+}
+const EVENT = { preventDefault: () => undefined, stopPropagation: () => undefined }
+const press = async (id: string) => {
+  assert.ok(!propsAt(id).disabled, `#${id} is off`)
+  flushSync(() => propsAt(id).onClick!(EVENT))
+  await settle()
+}
+const type = (id: string, value: string) => flushSync(() => propsAt(id).onChange!({ target: { value } }))
+const say = (id: string) => flushSync(() => yes[id]!())
+const submit = async (inside: string) => {
+  assert.ok(find(inside), `#${inside} is not on the page`)
+  let fiber = own(find(inside)!, '__reactFiber$') as Fiber | null
+  while (fiber && fiber.type !== 'form') fiber = fiber.return
+  flushSync(() => propsOf(fiber!.stateNode!)!.onSubmit!(EVENT))
+  await settle()
+}
+
+mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_700_000_000_000 })
+startEvents()
+link(true)
+
+let at = ''
+const Here = () => {
+  const { pathname } = useLocation()
+  useLayoutEffect(() => {
+    at = pathname
+    location.pathname = pathname
+  }, [pathname])
+  return null
+}
+const Server = () => {
+  const { server } = useParams<{ server: string }>()
+  return server === 'slop' ? createElement(ServerPage, { key: server, server }) : null
+}
+const spot = (Page: () => unknown) => () => createElement(Fragment, null, createElement(Here), createElement(Page as never))
+const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/groups/:server/:channel?': spot(Server), '/elsewhere': spot(() => null) }
+
+const said: string[] = []
+let waits: { ask: string; go: () => void }[] = []
+let slow: RegExp | null = null
+const inner = globalThis.fetch
+globalThis.fetch = (async (path: string, init?: RequestInit) => {
+  const ask = `${init?.method ?? 'GET'} ${new URL(String(path), 'http://local/').pathname}`
+  said.push(ask)
+  if (slow?.test(ask)) await new Promise<void>((next) => waits.push({ ask, go: next }))
+  if (init?.method === 'POST' && ask === 'POST /api/groups') owned.push(groupOf('new', true))
+  if (init?.method === 'POST' && ask.endsWith('/channels')) return says(201, channelOf(JSON.parse(String(init.body)).name))
+  if (init?.method === 'DELETE' && ask.includes('/channels/')) room = { ...room, channels: room.channels.filter((one) => !ask.endsWith(`/${one.name}`)) }
+  return inner(path, init)
+}) as typeof fetch
+const land = async () => {
+  const held = waits
+  waits = []
+  slow = null
+  assert.equal(held.length, 1)
+  held[0]!.go()
+  await pass(500)
+}
+
+const channelOf = (name: string, more: object = {}) => ({ name, about: '', kind: 'text', uid: name, home: name === 'general', can_delete: name !== 'general', can_edit: true, cooldown: 0, ...more })
+const groupOf = (name: string, mine: boolean) => ({ name, slug: name, title: name, badge: 'AB', color: '#112233', about: '', members: 3, mine, owner: mine, public: true, channels: [channelOf('general')], muted: [] })
+const PERMS = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true }
+const role = (id: string) => ({ id, name: id, color: '#5865f2', perms: PERMS, channels: [], cooldown: 0 })
+const roomOf = (name: string) => ({ ...groupOf(name, true), channels: ['general', 'one', 'two'].map((one) => channelOf(one)), icon: null, banner: null, perms: PERMS, roles: [role('red'), role('blue')], pins: {}, voice: {}, roster: [], roster_next: null, holders: {}, shield: null, join: null })
+let room = roomOf('slop')
+let owned: ReturnType<typeof groupOf>[] = []
+let cap = 2
+
+stage.answer = (path) => {
+  if (path === '/api/explore') return says(200, { yours: owned, discover: [groupOf('open', false)], groups_per_owner: cap })
+  if (path === '/api/groups') return says(200, { ...groupOf('new', true) })
+  if (path === '/api/me') return says(200, { id: 'ann', name: 'ann' })
+  if (path.startsWith('/api/groups/join/')) return says(200, { group: 'club', title: 'club', members: 2, color: '#112233', pending: false })
+  if (/^\/api\/groups\/\w+$/.test(path)) return says(200, room)
+  if (/\/roles\/\w+$/.test(path)) return says(200, role(path.split('/').at(-1)!))
+  if (path.endsWith('/roles')) return says(200, { ...role('fresh') })
+  return says(200, {})
+}
+const arrive = async (from: object | string) => {
+  await openPage(from as string, PAGES)
+  await pass(500)
+}
+const move = async (to: string) => {
+  flushSync(() => go(to))
+  await pass(300)
+}
+
+beforeEach(() => {
+  nodes = []
+  said.length = 0
+  owned = []
+  cap = 2
+  room = roomOf('slop')
+  store.set(auth.meAtom, 'ann')
+})
+
+afterEach(async () => {
+  slow = null
+  for (const { go } of waits.splice(0)) go()
+  await release([])
+  leave()
+  queryClient.clear()
+  servers.forgetMyServers()
+  store.set(auth.meAtom, undefined)
+  await pass(100)
+})
+
+const fillGroup = async () => {
+  type('groups-make-name', 'new')
+  type('groups-make-badge', 'nw')
+  slow = /^POST \/api\/groups$/
+  await submit('groups-make-name')
+  assert.equal(waits.length, 1)
+}
+
+test('a new group opens once it is made', async () => {
+  await arrive('/groups')
+  await press('groups-empty-create')
+  await fillGroup()
+  assert.equal(at, '/groups')
+  await land()
+  assert.equal(at, '/groups/new')
+})
+
+test('a create window closed early leaves the page alone, and the list still gets the group', async () => {
+  await arrive('/groups')
+  await press('groups-empty-create')
+  await fillGroup()
+  find('groups-make')!.close!()
+  await settle()
+  assert.equal(has('groups-make'), false)
+  await land()
+  assert.equal(at, '/groups')
+  assert.equal(has('groups-empty-create'), false)
+})
+
+test('a create window closed early does not take the reader off another page', async () => {
+  await arrive('/groups')
+  await press('groups-empty-create')
+  await fillGroup()
+  find('groups-make')!.close!()
+  await settle()
+  await move('/elsewhere')
+  await land()
+  assert.equal(at, '/elsewhere')
+})
+
+test('a create window opened again stays when the first one is done', async () => {
+  await arrive('/groups')
+  await press('groups-empty-create')
+  await fillGroup()
+  find('groups-make')!.close!()
+  await settle()
+  await press('groups-empty-create')
+  type('groups-make-name', 'second')
+  await land()
+  assert.equal(at, '/groups')
+  assert.equal(propsAt('groups-make-name').value, 'second')
+})
+
+test('the group that fills the limit still opens from the button on the home page', async () => {
+  cap = 1
+  await arrive({ pathname: '/groups', state: { make: true }, key: 'press' })
+  await fillGroup()
+  slow = null
+  owned.push(groupOf('new', true))
+  await queryClient.invalidateQueries({ queryKey: ['explore'] })
+  await pass(300)
+  await land()
+  assert.equal(at, '/groups/new')
+})
+
+test('joining the featured group opens it, unless the page was left', async () => {
+  for (const [leaves, end] of [
+    [false, '/groups/open'],
+    [true, '/elsewhere']
+  ] as const) {
+    await arrive('/groups')
+    slow = /^POST /
+    await press('featured-join')
+    if (leaves) await move('/elsewhere')
+    await land()
+    assert.equal(at, end)
+    leave()
+  }
+})
+
+test('joining by address opens the group, unless the page was left', async () => {
+  for (const [to, end] of [
+    [null, '/groups/club'],
+    ['/elsewhere', '/elsewhere'],
+    ['/join/other', '/join/other']
+  ] as const) {
+    await arrive('/join/code')
+    slow = /^POST /
+    await press('join-go')
+    if (to) await move(to)
+    await land()
+    assert.equal(at, end)
+    leave()
+  }
+})
+
+
+const manage = async (path: string, tab: string) => {
+  await arrive(path)
+  await press('group-manage-open')
+  await pass(300)
+  await press(`manage-tab-${tab}`)
+}
+const shut = async () => {
+  find('group-manage')!.close!()
+  await settle()
+  assert.equal(has('group-manage'), false)
+}
+const OPENS = { true: '/groups/slop/extra', false: '/groups/slop' }
+
+for (const closes of [false, true])
+  test(`a new channel ${closes ? 'whose window was closed early stays closed' : 'opens once it is made'}`, async () => {
+    await arrive('/groups/slop')
+    await press('group-channel-add')
+    type('channel-make-name', 'extra')
+    slow = /^POST /
+    await submit('channel-make-name')
+    if (closes) {
+      find('channel-make')!.close!()
+      await settle()
+      assert.equal(has('channel-make'), false)
+    }
+    await land()
+    assert.equal(at, OPENS[`${!closes}`])
+  })
+
+const heard = (more: object) => flushSync(() => event({ kind: 'frame', frame: { type: 'group', group: 'slop', ...more } }))
+
+test('a group or channel whose deletion is heard before it is answered still takes the reader away', async () => {
+  await manage('/groups/slop', 'channels')
+  await press('room-delete-ask')
+  slow = /^DELETE /
+  say('room-delete')
+  await settle()
+  heard({ what: 'deleted' })
+  await settle()
+  assert.equal(has('group-manage'), false)
+  await land()
+  assert.equal(at, '/groups')
+  leave()
+
+  await manage('/groups/slop/one', 'channels')
+  await press('channel-open-one')
+  await press('channel-delete')
+  slow = /^DELETE /
+  say('manage-channel-delete-one')
+  await settle()
+  heard({ what: 'unchannel', channel: 'one', uid: 'one' })
+  await settle()
+  assert.equal(has('group-channel-one'), false)
+  await land()
+  assert.equal(at, '/groups/slop')
+})
+
+for (const [what, to, end] of [
+  ['takes the reader to the groups', null, '/groups'],
+  ['takes a reader in another of its channels to the groups', '/groups/slop/one', '/groups'],
+  ['leaves a reader who went elsewhere alone', '/elsewhere', '/elsewhere']
+] as const)
+  test(`a deleted group ${what}`, async () => {
+    await manage('/groups/slop', 'channels')
+    await press('room-delete-ask')
+    slow = /^DELETE /
+    say('room-delete')
+    await settle()
+    if (to) {
+      await shut()
+      await move(to)
+    }
+    await land()
+    assert.equal(at, end)
+  })
+
+for (const [what, to, end] of [
+  ['takes a reader in it to the first channel', null, '/groups/slop'],
+  ['leaves a reader in another channel alone', '/groups/slop/two', '/groups/slop/two'],
+  ['leaves a reader who went elsewhere alone', '/elsewhere', '/elsewhere']
+] as const)
+  test(`a deleted channel ${what}`, async () => {
+    await manage('/groups/slop/one', 'channels')
+    await press('channel-open-one')
+    await press('channel-delete')
+    slow = /^DELETE /
+    say('manage-channel-delete-one')
+    await settle()
+    if (to) {
+      await shut()
+      await move(to)
+    }
+    await land()
+    assert.equal(at, end)
+  })
+
+test('a channel that is saved late does not close the one opened after it', async () => {
+  await manage('/groups/slop', 'channels')
+  await press('channel-open-one')
+  await press('channel-cooldown-15')
+  slow = /\/cooldown$/
+  await submit('channel-name')
+  await press('channel-cancel')
+  await press('channel-open-two')
+  type('channel-name', 'typed')
+  await land()
+  assert.equal(propsAt('channel-name').value, 'typed')
+})
+
+test('a channel that is made late does not replace the one opened after it', async () => {
+  await manage('/groups/slop', 'channels')
+  slow = /^POST /
+  await press('manage-channel-add')
+  await press('channel-open-two')
+  type('channel-name', 'typed')
+  await land()
+  assert.equal(propsAt('channel-name').value, 'typed')
+})
+
+for (const [what, act] of [
+  ['saved', () => submit('role-name')],
+  ['deleted', () => press('role-delete')]
+] as const)
+  test(`a role that is ${what} late does not close the one opened after it`, async () => {
+    await manage('/groups/slop', 'roles')
+    await press('role-row-red')
+    slow = /\/roles\/red$/
+    await act()
+    await press('role-back')
+    await press('role-row-blue')
+    type('role-name', 'typed')
+    await land()
+    assert.equal(propsAt('role-name').value, 'typed')
+  })
+
+test('a role that is made late does not replace the one opened after it', async () => {
+  await manage('/groups/slop', 'roles')
+  slow = /^POST /
+  await press('role-add')
+  await press('role-row-blue')
+  type('role-name', 'typed')
+  await land()
+  assert.equal(propsAt('role-name').value, 'typed')
+})
+
+test('a saved channel or role still closes', async () => {
+  await manage('/groups/slop', 'channels')
+  await press('channel-open-one')
+  await press('channel-cooldown-15')
+  await submit('channel-name')
+  await pass(300)
+  assert.equal(has('channel-name'), false)
+  await press('manage-tab-roles')
+  await press('role-row-red')
+  await submit('role-name')
+  await pass(300)
+  assert.equal(has('role-name'), false)
+})

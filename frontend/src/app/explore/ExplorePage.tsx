@@ -26,6 +26,7 @@ import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { groupPath } from '@/infra/group-slugs';
+import { samePage } from '@/infra/same-page';
 import { olderThanOrRegrouped } from '@/infra/tab-return';
 
 const SQUARES = 'grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-3 max-md:grid-cols-2';
@@ -98,7 +99,13 @@ export function ExplorePage() {
   const navigate = useNavigate();
   const wantsMake = (location.state as { make?: boolean } | null)?.make === true;
 
-  const makeName = making ?? (wantsMake && canMake ? '' : null);
+  const wished = wantsMake && canMake ? me : null;
+  const [granted, setGranted] = useState<string | null>(null);
+  if (wished && granted !== wished) setGranted(wished);
+  if (!wantsMake && granted) setGranted(null);
+  const opened = wantsMake && !!me && granted === me;
+
+  const makeName = making ?? (wished || opened ? '' : null);
   const closeMake = () => {
     setMaking(null);
     if (wantsMake) void navigate('.', { replace: true, state: null });
@@ -110,7 +117,7 @@ export function ExplorePage() {
     void navigate('.', { replace: true, state: null });
   }, [wantsMake, me, query.data, navigate]);
 
-  const turnedDown = wantsMake && !!me && !!query.data && !canMake && query.isFetchedAfterMount && !query.isFetching;
+  const turnedDown = wantsMake && !!me && !opened && !!query.data && !canMake && query.isFetchedAfterMount && !query.isFetching;
   useEffect(() => {
     if (!turnedDown || (window.history.state as { key?: string } | null)?.key !== location.key) return;
     void navigate('.', { replace: true, state: null });
@@ -301,10 +308,11 @@ function FeaturedGroup({ group }: { group: Server }) {
       return;
     }
     if (!me || busy) return;
+    const here = samePage();
     setBusy(true);
     const joined = await joinGroup(group.name);
     setBusy(false);
-    if (joined) navigate(groupPath(group.name));
+    if (joined && here()) navigate(groupPath(group.name));
   }
 
   return (

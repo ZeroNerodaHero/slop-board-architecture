@@ -631,6 +631,7 @@ export function ServerPage({ server }: { server: string }) {
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState('');
   const leaveUp = useWindowUp(leaving);
+  const here = useWindowUp();
   const [managing, setManaging] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [search, setSearch] = useSearchParams();
@@ -1168,7 +1169,7 @@ export function ServerPage({ server }: { server: string }) {
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
       {adding && <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} place={channelPlace} onClose={() => setAdding(null)} />}
       {editing && <ChannelDialog server={server} channels={room.channels ?? []} editing={editing} place={channelPlace} onClose={() => setEditing(null)} />}
-      {manageStays && <ManageDialog server={server} channel={channel} room={room} me={me ?? null} onClose={() => setManaging(false)} />}
+      {manageStays && <ManageDialog server={server} channel={channel} room={room} me={me ?? null} onClose={() => setManaging(false)} onDeleted={() => here.current && navigate('/groups')} />}
     </PageFrame>
   );
   return mobile ? <div className={PHONE_SHELL}>{page}</div> : page;
@@ -1318,6 +1319,7 @@ function ChannelDialog({
   const [about, setAbout] = useState(editing?.about ?? '');
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState('');
+  const here = useWindowUp();
   const [base, setBase] = useState({ name: editing?.name ?? '', about: editing?.about ?? '' });
   const clean = cleanName(name);
   const fault = channelNameFault(clean, editing ? channels.filter((item) => item.name !== base.name && item.name !== editing.name) : channels);
@@ -1376,6 +1378,7 @@ function ChannelDialog({
     setStatus('');
     try {
       const made = await api.createChannel(server, clean, about.trim(), kind);
+      if (!here.current) return;
       close();
       if (!isVoice(made)) navigate(groupPath(server, made.name));
     } catch (err) {
@@ -1922,14 +1925,27 @@ function ManageBodySkeleton() {
   );
 }
 
-function ManageDialog({ server, channel, room, me, onClose }: { server: string; channel: string; room: GroupRoom; me: string | null; onClose: () => void }) {
+function ManageDialog({
+  server,
+  channel,
+  room,
+  me,
+  onClose,
+  onDeleted
+}: {
+  server: string;
+  channel: string;
+  room: GroupRoom;
+  me: string | null;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBackdrop = useRef(false);
   const [error, setError] = useState('');
   const [picked, setPicked] = useState<ManageTab | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [roleHead, setRoleHead] = useState<HTMLDivElement | null>(null);
-  const navigate = useNavigate();
   const words = groupWords(room);
   const tabs = MANAGE_TABS.filter((item) => item.shown(room));
   const tab = tabs.find((item) => item.id === picked)?.id ?? tabs[0]?.id ?? null;
@@ -2154,7 +2170,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             setDeleting(false);
             void run(async () => {
               await api.deleteGroup(server);
-              navigate('/groups');
+              onDeleted();
             });
           }}
           onNo={() => setDeleting(false)}

@@ -59,6 +59,7 @@ import { cleanInk } from '@/infra/group-ink';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
+import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import { TAB_TITLE_CAP } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -1420,6 +1421,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const [sure, setSure] = useState<string | null>(null);
   const selected = useRef<HTMLInputElement | null>(null);
   const refocus = useRef<Caret | null>(null);
+  const openNow = useRef(draft);
   const textFull = textNames.length >= CHANNEL_CAP;
   const voiceFull = voiceNames.length >= VOICE_CHANNEL_CAP;
   const voiceCount = voiceNames.length;
@@ -1440,6 +1442,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   }
 
   useLayoutEffect(() => {
+    openNow.current = draft;
     const at = refocus.current;
     refocus.current = null;
     if (at) restoreCaret(at);
@@ -1462,6 +1465,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     try {
       await run(async () => {
         const made = await api.createChannel(server, freshChannelName(channels, kind), '', kind);
+        if (openNow.current !== draft) return;
         setDraft({ from: made.name, name: made.name, roles: [], cooldown: made.cooldown ?? 0 });
       });
     } finally {
@@ -1484,6 +1488,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         }
         if (orders && !isVoice(item) && open.cooldown !== was.cooldown) await api.setChannelCooldown(server, open.from, open.cooldown);
         if (clean !== open.from) await editChannel(server, open.from, { name: clean });
+        if (openNow.current?.from !== open.from) return;
         refocus.current = at;
         setDraft(stay ? { ...open, from: clean, name: clean, was: { roles: open.roles, cooldown: open.cooldown } } : null);
       });
@@ -1501,9 +1506,10 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const sureVoice = sureItem !== undefined && isVoice(sureItem);
 
   async function remove(name: string) {
+    const here = samePage();
     await run(async () => {
       await api.deleteChannel(server, name);
-      if (name === channel) navigate(groupPath(server));
+      if (name === channel && here()) navigate(groupPath(server));
     });
   }
 
@@ -1865,6 +1871,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
           channels: [],
           cooldown: 0
         });
+        if (was.current) return;
         drill('role-add');
         setOwnerDraft(null);
         setDraft({
@@ -1893,7 +1900,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
         cooldown: open.cooldown
       });
       if (!stay) {
-        setDraft(null);
+        setDraft((now) => (now?.id === open.id ? null : now));
         return;
       }
       patchRoom(server, (now) => ({ ...now, roles: now.roles.map((role) => (role.id === saved.id ? saved : role)) }));
@@ -1928,7 +1935,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     try {
       await run(async () => {
         await api.deleteRole(server, open.id);
-        setDraft(null);
+        setDraft((now) => (now?.id === open.id ? null : now));
       });
     } finally {
       setRemoving(false);
