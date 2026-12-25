@@ -67,7 +67,7 @@ function put(path: string, body: Blob, onProgress?: Progress, gone?: AbortSignal
     xhr.onload = () => {
       if (xhr.status === TOOK_TOO_LONG) return end();
       limit.end();
-      const { status, type, body: said, cut } = answerBytes(xhr, xhr.response as ArrayBuffer);
+      const { status, type, body: said, cut } = answerBytes(xhr, (xhr.response as ArrayBuffer | null) ?? new ArrayBuffer(0));
       if (cut) reject(new CutShort(OFFLINE));
       else resolve(new Response(said.byteLength > 0 ? said : null, { status, headers: { 'content-type': type } }));
     };

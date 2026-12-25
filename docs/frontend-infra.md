@@ -32,7 +32,7 @@ of them is left (`join`).
 
 When an upload is given up: on the board (`uploadInTime` in api.ts: pictures, files and voice messages) and in chat
 (`uploadToChat`: pictures, videos and voice messages; in a private chat `put` in `shield/media.ts`, for the check and
-for the locked file). While it is being sent, 45 s without progress end it: the api drops an upload after 30 s of
+for the locked file), and for the pictures of a person and a group and its emotes (`uploadPicture`: it ends as a failed upload with `could not reach the server`). While it is being sent, 45 s without progress end it: the api drops an upload after 30 s of
 silence. After the last byte it waits 180 s for the answer: Cloudflare gives up at 125 s, and a browser says "all
 sent" some seconds before the bytes are out. "All sent" is read from the progress itself, since Firefox fires the
 upload's own `load` only with the answer. Progress of one upload also counts for the others in the tab, which may be

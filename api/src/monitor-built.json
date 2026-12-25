@@ -2719,7 +2719,8 @@
       "how": [
         "Up to 50 emotes, 512 kb each, png, jpeg, gif or webp.",
         "They are made 256 by 256, and gifs keep moving.",
-        "A name is 2 to 32 letters, numbers or _."
+        "A name is 2 to 32 letters, numbers or _.",
+        "If an upload gets no answer it says so, and you can pick the picture again."
       ],
       "also": [
         "custom emoji",
