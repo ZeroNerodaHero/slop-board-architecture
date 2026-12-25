@@ -22,7 +22,13 @@ test('a line break inside marked words gives each line its own marks', () => {
   ] as const) {
     assert.equal(htmlToMarkdown(`<p>${html}</p>`), md);
     assert.equal(htmlToMarkdown(`<blockquote>${html}</blockquote>`), md.replace(/^/gm, '> '));
-    assert.equal(markdownToHtml(md).replace(/<[^>]*>|[^<]+/g, (x) => (x.startsWith('<') ? '' : x)).match(/[*{}~[\]]/), null, md);
+    assert.equal(
+      markdownToHtml(md)
+        .replace(/<[^>]*>|[^<]+/g, (x) => (x.startsWith('<') ? '' : x))
+        .match(/[*{}~[\]]/),
+      null,
+      md
+    );
   }
 });
 
@@ -88,6 +94,50 @@ test('signs that are no broken mark stay as they are', () => {
     '{lg|a\\\nb}'
   ])
     assert.equal(mendMarks(md), md);
+});
+
+const drawn = (md: string) =>
+  markdownToHtml(md)
+    .replace(/<\/(?:p|h2|li|blockquote)>|<br>/g, '\n')
+    .replace(/<[^>]*>/g, '')
+    .trim();
+
+test('footnote signs on two lines stay as they are, in the text and on the page', () => {
+  for (const md of [
+    'tickets 5 euro (*)\n(*) without tax',
+    'coffee 3 (*)\ncake 4 (*)',
+    '(*) sold out\n(*) only by post',
+    'press "*" to start\n(*) not on a phone',
+    'see **this** (*)\nand more\n(*) not on a phone',
+    'a (**)\n(**) b',
+    'a (~~)\n(~~) b',
+    'a (__)\n(__) b',
+    'a [*]\n[*] b',
+    'a „*“\nb „*“',
+    'tea /*/\ncake /*/',
+    '5€*(net)\n6€*(net)',
+    'tea (5 *net)\ncake (6 net*)',
+    '*note\n5* hotel',
+    '*without tax\ntickets 5 €*',
+    '*note\nhey you :*',
+    '## tea (*)\n## cake (*)',
+    '> tea (*)\n> cake (*)',
+    '- tea (*)\n- cake (*)'
+  ]) {
+    assert.equal(mendMarks(md), md);
+    assert.equal(drawn(htmlToMarkdown(boldHeadsHtml(mendMarks(md)))), drawn(md));
+  }
+});
+
+test('a broken mark beside a footnote sign, a bracket or a quote is still whole again', () => {
+  for (const [broken, whole] of [
+    ['(*) and *summer\nholidays*', '(*) and *summer*\n*holidays*'],
+    ['we (**summer\nholidays**) now', 'we (**summer**\n**holidays**) now'],
+    ['*"summer"\n"holidays"*', '*"summer"*\n*"holidays"*'],
+    ['**summer (warm)\nholidays (long)**', '**summer (warm)**\n**holidays (long)**'],
+    ['**summer\n2026**', '**summer**\n**2026**']
+  ] as const)
+    assert.equal(mendMarks(broken), whole);
 });
 
 test('a text that would grow over the limit is not repaired', () => {

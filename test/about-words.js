@@ -637,6 +637,50 @@ for (const keys of [
     }
   ]);
 
+const NOTES = [
+  'tickets 5 euro (*)\n(*) without tax',
+  'coffee 3 (*)\ncake 4 (*)',
+  'press "*" to start\n(*) not on a phone',
+  'tea (**)\n(**) see **this** now',
+  '*note\n5* hotel'
+];
+for (const phone of [false, true])
+  for (const md of phone ? NOTES.slice(0, 2) : NOTES)
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: a word typed keeps the footnote signs in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        const html = await edit(browser, user, phone, md, async ({ page, seen }) => {
+          expect(seen.split('*').length === md.replaceAll('**this**', 'this').split('*').length, `the box shows ${JSON.stringify(seen)}`);
+          await page.locator(INK).evaluate((el) => {
+            el.focus();
+            getSelection().selectAllChildren(el);
+            getSelection().collapseToEnd();
+          });
+          await page.keyboard.type(' ok');
+          return `${md} ok`;
+        });
+        expect(!html.includes('<em>'), `the page has ${html}`);
+      }
+    ]);
+if (ENGINE === 'chromium')
+  CASES.push([
+    'footnote signs typed on two lines are there when the box opens again',
+    async (browser, user) => {
+      await edit(browser, user, false, 'x', async ({ page }) => {
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.type('tickets 5 euro (*)');
+        await page.keyboard.press('Shift+Enter');
+        await page.keyboard.type('(*) without tax');
+        await page.locator('#about-modal-close').click();
+        await page.locator('#about-block-modal').waitFor({ state: 'detached' });
+        await page.locator('#about-canvas [data-block] > [role=button]').first().press('Enter');
+        const seen = await page.locator(INK).innerText();
+        expect(seen === 'tickets 5 euro (*)\n(*) without tax', `the box shows ${JSON.stringify(seen)}`);
+        return 'tickets 5 euro (*)\n(*) without tax';
+      });
+    }
+  ]);
+
 const JAPANESE = ['n', 'に', 'にほ', '日本'];
 const compose = async (page, steps = JAPANESE) => {
   const session = await page.context().newCDPSession(page);
