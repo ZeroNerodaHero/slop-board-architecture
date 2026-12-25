@@ -575,6 +575,7 @@ const staysWhole = async (page) => {
       for (const width of [768, 775, 776, 800, 900, 960, 961, 1024, 1280]) {
         await page.setViewportSize({ width, height: 800 });
         await wait(60);
+        await page.evaluate(() => window.dispatchEvent(new Event('resize')));
         await page.waitForFunction(() => document.querySelector('#about-draft').getBoundingClientRect().width > 1, null, { timeout: 3000 }).catch(() => undefined);
         const seen = await page.evaluate(() => {
           const el = document.querySelector('#about-draft');
