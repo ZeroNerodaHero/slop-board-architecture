@@ -28,7 +28,7 @@ function server() {
   api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
     blocks: [words(api.md), ...(api.picture ? [frame] : [])], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
-    changed: api.md !== 'start', ...(api.bare ? {} : { version: api.version, owner: ID, age: api.now() - api.at, now: api.now() })
+    changed: api.md !== api.live, ...(api.bare ? {} : { version: api.version, owner: ID, age: api.now() - api.at, now: api.now() })
   });
   api.answer = async (route) => {
     const req = route.request();
@@ -298,6 +298,28 @@ const publishAfter = (who, mark) => async ({ api, open }) => {
   same(api.published, [], 'published for another account');
   if (who.name !== 'ann') await page.locator('#about-unsent-notice', { hasText: 'not published' }).waitFor();
 };
+const typedAfterPublish = async ({ api, open }) => {
+  const page = await open();
+  let answer;
+  api.held = new Promise((done) => (answer = done));
+  await type(page, ' mine');
+  await until(() => api.sent.length > 0, 'the first save on its way');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.locator('#about-done').click();
+  await type(page, ' later');
+  await wait(200);
+  api.held = null;
+  answer();
+  await page.locator('#about-undo').waitFor({ state: 'detached' });
+  await until(() => api.md === 'start mine later' && api.sent.at(-1) === api.md, 'the later words saved');
+  await wait(300);
+  same([api.published, api.live, api.md], [['start mine'], 'start mine', 'start mine later'], 'published, public and draft');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('#about-edit').click();
+  await page.locator('#about-undo').waitFor();
+  same([(await seen(page)).text, await page.locator('#about-done').innerText()], ['start mine later', 'publish'], 'the next visit');
+};
 const BOB = { id: '00000000-0000-0000-0000-000000000002', name: 'bob' };
 
 const rollout = async ({ api, open }) => {
@@ -394,6 +416,7 @@ const CASES = {
   'the last words are saved before a log out': leaves(false),
   'the last words are saved by a log out after an outage': leaves(true),
   'words typed after a refused save while an api without stamps is replaced are kept': rollout,
+  'words typed after a press on publish stay a draft': typedAfterPublish,
   'a publish pressed during a save is sent': publishAfter(null),
   'a publish pressed during a save is not sent after another login': publishAfter(BOB, 'in'),
   'a publish pressed during a save is not sent when nothing tells of the other login': publishAfter(BOB),
