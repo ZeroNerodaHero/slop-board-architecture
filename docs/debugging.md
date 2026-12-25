@@ -91,7 +91,7 @@ what goes in one report:
 | field | what |
 |---|---|
 | `kind` | `crash` `error` `rejection` `soft` `api` |
-| `message` | 500 chars max |
+| `message` | 500 chars max. something that is no `Error` of this page and prints as `{}` (an error of another frame or a browser add-on) sends its kind, and its message only if it is an error: 120 chars max, without quoted words, addresses past the site, or long keys |
 | `stack` | 8000 chars max. the component stack for a crash |
 | `page` | `location.pathname`, `/profile/billy` |
 | `phase` | for `soft`: which socket fell back, `events` or `rt` |
