@@ -514,7 +514,8 @@ a line about it, public or private, and the banner and the picture, each through
 dialog and shown here as they will sit on the group. `make it` posts the group, puts the
 pictures on it, and goes to the new room. Home and `/groups` open it, for a login under the
 cap on owned groups (`groups_per_owner`, the api's); past it the api says so here. Closed before the group is made,
-it goes nowhere: the group is made all the same and `/groups` lists it.
+it goes nowhere: the group is made all the same and `/groups` lists it. A refusal, or a picture that did not go up,
+is then said on that page (`onLateError`).
 
 ## `frontend/src/shared-components/window-hold.ts`
 

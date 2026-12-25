@@ -921,7 +921,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`kick ${member.name}`}
                           className={MEMBER_ACT}
-                          onClick={() => void run(() => api.kickMember(server, member.name))}
+                          onClick={() => void run(() => api.kickMember(server, member.name), 'kicked')}
                         >
                           <RiLogoutBoxRLine aria-hidden size={16} />
                         </button>
@@ -933,7 +933,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`ban ${member.name}`}
                           className={cn(MEMBER_ACT, 'text-decrease hover:border-decrease hover:text-decrease')}
-                          onClick={() => void run(() => api.banMember(server, member.name, ''))}
+                          onClick={() => void run(() => api.banMember(server, member.name, ''), 'banned')}
                         >
                           <RiForbidLine aria-hidden size={16} />
                         </button>
@@ -1024,7 +1024,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
           onYes={() => {
             const name = handing;
             setHanding(null);
-            void run(() => api.transferOwnership(server, name));
+            void run(() => api.transferOwnership(server, name), 'transferred');
           }}
           onNo={() => setHanding(null)}
         />
@@ -1421,6 +1421,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const [sure, setSure] = useState<string | null>(null);
   const selected = useRef<HTMLInputElement | null>(null);
   const refocus = useRef<Caret | null>(null);
+  const typedAt = useRef<Caret | null>(null);
   const openNow = useRef(draft);
   const textFull = textNames.length >= CHANNEL_CAP;
   const voiceFull = voiceNames.length >= VOICE_CHANNEL_CAP;
@@ -1446,6 +1447,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     const at = refocus.current;
     refocus.current = null;
     if (at) restoreCaret(at);
+    typedAt.current = caretNow();
   }, [draft]);
 
   function baseOf(draft: ChannelDraft, item: Channel): { roles: string[]; cooldown: number } {
@@ -1467,7 +1469,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         const made = await api.createChannel(server, freshChannelName(channels, kind), '', kind);
         if (openNow.current !== draft) return;
         setDraft({ from: made.name, name: made.name, roles: [], cooldown: made.cooldown ?? 0 });
-      });
+      }, 'added');
     } finally {
       setAdding(false);
     }
@@ -1478,7 +1480,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     if (!open || !item || saving) return;
     const clean = cleanName(open.name);
     const was = baseOf(open, item);
-    const at = stay && clean !== open.from ? caretNow() : null;
+    typedAt.current = caretNow();
     setSaving(true);
     try {
       await run(async () => {
@@ -1489,8 +1491,10 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         if (orders && !isVoice(item) && open.cooldown !== was.cooldown) await api.setChannelCooldown(server, open.from, open.cooldown);
         if (clean !== open.from) await editChannel(server, open.from, { name: clean });
         if (openNow.current?.from !== open.from) return;
-        refocus.current = at;
-        setDraft(stay ? { ...open, from: clean, name: clean, was: { roles: open.roles, cooldown: open.cooldown } } : null);
+        if (stay && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
+        setDraft((now) =>
+          stay && now ? { ...now, from: clean, name: now.name === open.name ? clean : now.name, was: { roles: open.roles, cooldown: open.cooldown } } : null
+        );
       });
     } finally {
       setSaving(false);
@@ -1510,7 +1514,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     await run(async () => {
       await api.deleteChannel(server, name);
       if (name === channel && here()) navigate(groupPath(server));
-    });
+    }, 'deleted');
   }
 
   function row(name: string, reorder: ChannelReorder) {
@@ -1881,7 +1885,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
           perms: made.perms,
           cooldown: made.cooldown ?? 0
         });
-      });
+      }, 'added');
     } finally {
       setAdding(false);
     }
@@ -1936,7 +1940,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
       await run(async () => {
         await api.deleteRole(server, open.id);
         setDraft((now) => (now?.id === open.id ? null : now));
-      });
+      }, 'deleted');
     } finally {
       setRemoving(false);
     }

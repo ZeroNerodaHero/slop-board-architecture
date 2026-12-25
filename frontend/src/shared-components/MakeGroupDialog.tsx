@@ -5,11 +5,12 @@ import { useNavigate } from 'react-router-dom';
 
 import { api } from '@/infra/api';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
-import { createGroup, groupsBusyAtom, groupsStatusAtom } from '@/infra/atoms/groups-atoms';
+import { clearGroupsStatus, createGroup, groupsBusyAtom, groupsStatusAtom } from '@/infra/atoms/groups-atoms';
 import { previewGroupName } from '@/infra/group-defaults';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
-import { clickInput, FADE_MS, HOLD_MS, type Upload, useUpload } from '@/infra/upload';
+import { store } from '@/infra/store';
+import { clickInput, FADE_MS, HOLD_MS, type Upload, uploadError, useUpload } from '@/infra/upload';
 import { Badge } from '@/shared-components/Badge';
 import { BuryWall } from '@/shared-components/bury-wall';
 import { Button } from '@/shared-components/Button';
@@ -34,7 +35,7 @@ interface Picked {
   url: string;
 }
 
-export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => void; initialName?: string }) {
+export function MakeGroupDialog({ onClose, onLateError, initialName = '' }: { onClose: () => void; onLateError: (text: string) => void; initialName?: string }) {
   const busy = useAtomValue(groupsBusyAtom);
   const status = useAtomValue(groupsStatusAtom);
   const qc = useQueryClient();
@@ -56,6 +57,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
   const here = useWindowUp();
   const made = useRef<string | null>(null);
   const saved = useRef({ icon: false, banner: false });
+  const why = useRef('');
   const clean = cleanName(name);
   const shown = previewGroupName(clean);
   const badgeChars = [...badge.trim()].length;
@@ -97,7 +99,10 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
   async function send(up: Upload, kind: 'icon' | 'banner', group: string, picked: Picked | null): Promise<boolean> {
     if (!picked || saved.current[kind]) return true;
     const done = await up.run<unknown>(null, (onProgress) =>
-      kind === 'icon' ? api.saveGroupIcon(group, picked.blob, onProgress) : api.saveGroupBanner(group, picked.blob, onProgress)
+      (kind === 'icon' ? api.saveGroupIcon(group, picked.blob, onProgress) : api.saveGroupBanner(group, picked.blob, onProgress)).catch((err: unknown) => {
+        why.current = uploadError(err);
+        throw err;
+      })
     );
     saved.current[kind] = done !== null;
     return done !== null;
@@ -111,6 +116,10 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
     if (made.current === null) {
       const group = await createGroup({ name: clean, badge: badge.trim(), color, text_color: ink, about: about.trim(), public: isPublic });
       if (!group) {
+        if (!here.current) {
+          onLateError(store.get(groupsStatusAtom));
+          clearGroupsStatus();
+        }
         setSending(false);
         return;
       }
@@ -120,6 +129,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
     const uploads = (icon !== null && !saved.current.icon) || (banner !== null && !saved.current.banner);
     const sent = await Promise.all([send(iconUp, 'icon', group, icon), send(bannerUp, 'banner', group, banner)]);
     if (sent.includes(false)) {
+      if (!here.current) onLateError(`${sent[0] ? 'banner' : sent[1] ? 'picture' : 'pictures'} not saved: ${why.current}`);
       setSending(false);
       void qc.invalidateQueries({ queryKey: ['explore'] });
       return;

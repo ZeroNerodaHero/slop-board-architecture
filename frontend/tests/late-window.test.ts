@@ -17,7 +17,8 @@ await setStage(
     [/VoiceRoom\.tsx$/, 'export const useVoiceView = () => ({ view: null, open: () => {} })'],
     [/FileDrop\.tsx$/, 'import { createContext } from "react"; export const useFileDrop = () => ({ handlers: {}, over: false }); export const DropSinkContext = createContext(null)'],
     [/ChatSearch\.tsx$/, "export const useChatSearch = () => ({ query: '' })"],
-    [/useSaveShortcut\.ts$/, 'export const useSaveShortcut = () => null'],
+    [/useSaveShortcut\.ts$/, 'export const useSaveShortcut = (options) => { if (options.enabled !== false) globalThis.keys.save = options; return null }'],
+    [/NoticeDialog\.tsx$/, "export const TextNotice = ({ id, text }) => { shows(text ? `${id}: ${text}` : ''); return null }"],
     [/ConfirmDialog\.tsx$/, 'export const ConfirmDialog = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }'],
     [/TypeToConfirm\.tsx$/, 'export const TypeToConfirm = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }']
   ],
@@ -48,6 +49,7 @@ interface Fiber {
 let nodes: Node[] = []
 const yes: Record<string, () => void> = {}
 const picks: Record<string, (file: File) => void> = {}
+const keys: { save?: { dirty: boolean; save: () => Promise<unknown> } } = {}
 const uploads: Upload[] = []
 class Upload {
   status = 0
@@ -68,7 +70,7 @@ class Upload {
     this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 1 })
   }
 }
-Object.assign(globalThis, { XMLHttpRequest: Upload, yes, picks, history: { state: null } })
+Object.assign(globalThis, { XMLHttpRequest: Upload, yes, picks, keys, history: { state: null } })
 const own = (node: Node, what: string) => node[Object.keys(node).find((key) => key.startsWith(what)) ?? '']
 const propsOf = (node: Node) => own(node, '__reactProps$') as Props | undefined
 const make = document.createElement.bind(document) as unknown as (name: string) => Node
@@ -137,11 +139,14 @@ const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/g
 const said: string[] = []
 let waits: { ask: string; go: () => void }[] = []
 let slow: RegExp | null = null
+let refused: RegExp | null = null
 const inner = globalThis.fetch
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const ask = `${init?.method ?? 'GET'} ${new URL(String(path), 'http://local/').pathname}`
   said.push(ask)
   if (slow?.test(ask)) await new Promise<void>((next) => waits.push({ ask, go: next }))
+  if (refused?.test(ask)) return says(400, { error: 'broke' })
+  if (init?.method === 'PUT' && /\/channels\/\w+$/.test(ask)) return says(200, channelOf(JSON.parse(String(init.body)).name, { uid: ask.split('/').at(-1) }))
   if (init?.method === 'POST' && ask === 'POST /api/groups') owned.push(groupOf('new', true))
   if (init?.method === 'POST' && ask.endsWith('/channels')) return says(201, channelOf(JSON.parse(String(init.body)).name))
   if (init?.method === 'DELETE' && ask.includes('/channels/')) room = { ...room, channels: room.channels.filter((one) => !ask.endsWith(`/${one.name}`)) }
@@ -196,6 +201,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   slow = null
+  refused = null
   for (const { go } of waits.splice(0)) go()
   await release([])
   leave()
@@ -482,3 +488,247 @@ test('a group picture that is never answered says so, and make it sends it again
   assert.equal(at, '/groups/new')
   assert.equal(said.filter((ask) => ask === 'POST /api/groups').length, 1)
 })
+
+const SHUT = { channel: 'channel-make', edit: 'channel-edit', make: 'groups-make' }
+const shutOne = async (id: string) => {
+  find(id)!.close!()
+  await settle()
+  assert.equal(has(id), false)
+}
+const fails = async () => {
+  refused = /./
+  await land()
+  refused = null
+}
+const inManage = () => propsAt('group-manage-error').children
+
+const addLate = async () => {
+  await arrive('/groups/slop')
+  await press('group-channel-add')
+  type('channel-make-name', 'extra')
+  slow = /^POST /
+  await submit('channel-make-name')
+}
+const editLate = async () => {
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-about', 'words')
+  slow = /^PUT /
+  await submit('channel-edit-about')
+}
+
+for (const [what, start, id, says] of [
+  ['added', addLate, SHUT.channel, 'not added: broke'],
+  ['saved', editLate, SHUT.edit, 'not saved: broke']
+] as const) {
+  test(`a channel that is not ${what} says so on the page once its window is gone`, async () => {
+    await start()
+    await shutOne(id)
+    await fails()
+    assert.deepEqual(stage.shown, [`group-action-error: ${says}`])
+  })
+
+  test(`a channel that is not ${what} says so in its window while that is open`, async () => {
+    await start()
+    await fails()
+    assert.deepEqual(stage.shown, [`${id}-status: broke`])
+  })
+
+  test(`a channel that is not ${what} says nothing on a page opened after it`, async () => {
+    await start()
+    await shutOne(id)
+    await move('/elsewhere')
+    await fails()
+    assert.deepEqual(stage.shown, [])
+    await move('/groups/slop')
+    assert.deepEqual(stage.shown, [])
+  })
+}
+
+test('a channel window opened after a failed one does not take its error', async () => {
+  await addLate()
+  await shutOne(SHUT.channel)
+  await press('group-channel-add')
+  type('channel-make-name', 'second')
+  await fails()
+  assert.deepEqual([stage.shown, propsAt('channel-make-name').value, propsAt('channel-make-submit').disabled], [['group-action-error: not added: broke'], 'second', false])
+})
+
+const inChannels = () => manage('/groups/slop', 'channels')
+const inRoles = () => manage('/groups/slop', 'roles')
+const WORKS: [string, RegExp, () => Promise<void>][] = [
+  ['not added: broke', /^POST /, async () => (await inChannels(), await press('manage-channel-add'))],
+  ['not saved: broke', /\/cooldown$/, async () => (await inChannels(), await press('channel-open-one'), await press('channel-cooldown-15'), await submit('channel-name'))],
+  ['not deleted: broke', /^DELETE /, async () => (await inChannels(), await press('channel-open-one'), await press('channel-delete'), say('manage-channel-delete-one'), await settle())],
+  ['not added: broke', /\/roles$/, async () => (await inRoles(), await press('role-add'))],
+  ['not saved: broke', /\/roles\/red$/, async () => (await inRoles(), await press('role-row-red'), await submit('role-name'))],
+  ['not deleted: broke', /\/roles\/red$/, async () => (await inRoles(), await press('role-row-red'), await press('role-delete'))],
+  ['not deleted: broke', /^DELETE /, async () => (await inChannels(), await press('room-delete-ask'), say('room-delete'), await settle())],
+  ['not saved: broke', /\/about$/, async () => (await manage('/groups/slop', 'about'), type('group-about', 'words'), await submit('group-about'))]
+]
+
+for (const [i, [words, ask, work]] of WORKS.entries()) {
+  test(`manage ${i}, "${words}" is said on the page once the window is gone, also over a new one`, async () => {
+    for (const again of [false, true]) {
+      slow = ask
+      await work()
+      await shut()
+      if (again) await press('group-manage-open')
+      await fails()
+      assert.deepEqual(stage.shown, [`group-action-error: ${words}`])
+      if (again) assert.equal(inManage(), '')
+      leave()
+    }
+  })
+
+  test(`manage ${i}, an error stays in the window that is open, and a page that is left gets none`, async () => {
+    slow = ask
+    await work()
+    await fails()
+    assert.deepEqual([inManage(), stage.shown], ['broke', []])
+    leave()
+    slow = ask
+    await work()
+    await shut()
+    await move('/elsewhere')
+    await fails()
+    assert.deepEqual(stage.shown, [])
+  })
+}
+
+test('an error of manage is also said where the channel is gone', async () => {
+  await manage('/groups/slop/one', 'channels')
+  heard({ what: 'unchannel', channel: 'one', uid: 'one' })
+  await settle()
+  slow = /^POST /
+  await press('manage-channel-add')
+  await shut()
+  await fails()
+  assert.deepEqual(stage.shown, ['group-action-error: not added: broke'])
+})
+
+const makeLate = async () => {
+  await arrive('/groups')
+  await press('groups-empty-create')
+  await fillGroup()
+}
+
+test('a group that is refused after its window closed says so on the page', async () => {
+  await makeLate()
+  await shutOne(SHUT.make)
+  await fails()
+  assert.deepEqual(stage.shown, ['groups-join-error: not made: broke'])
+  assert.equal(store.get(servers.groupsStatusAtom), '')
+})
+
+test('a group that is refused says so in its window while that is open', async () => {
+  await makeLate()
+  await fails()
+  assert.deepEqual([stage.shown, propsAt('groups-make-status').children], [[], 'not made: broke'])
+})
+
+test('a refused group says nothing in a newer create window, and nothing on a page opened after it', async () => {
+  await makeLate()
+  await shutOne(SHUT.make)
+  await press('groups-empty-create')
+  await fails()
+  assert.deepEqual([stage.shown, has('groups-make'), has('groups-make-status')], [['groups-join-error: not made: broke'], true, false])
+  leave()
+
+  await makeLate()
+  await shutOne(SHUT.make)
+  await move('/elsewhere')
+  await fails()
+  await move('/groups')
+  assert.deepEqual(stage.shown, [])
+})
+
+for (const [what, kinds, words] of [
+  ['picture', ['icon'], 'picture not saved: broke'],
+  ['banner', ['banner'], 'banner not saved: broke'],
+  ['picture and banner', ['icon', 'banner'], 'pictures not saved: broke']
+] as const)
+  for (const closes of [true, false])
+    test(`a new group whose ${what} fails says so ${closes ? 'on the page once the window is gone' : 'in the window that is open'}`, async () => {
+      await arrive('/groups')
+      await press('groups-empty-create')
+      type('groups-make-name', 'new')
+      type('groups-make-badge', 'nw')
+      for (const kind of kinds) picks[`groups-make-${kind}-pick`]!(new File(['x'], 'a.png', { type: 'image/png' }))
+      await settle()
+      await submit('groups-make-name')
+      await pass(500)
+      assert.equal(uploads.length, kinds.length)
+      if (closes) await shutOne(SHUT.make)
+      for (const up of uploads.splice(0)) Object.assign(up, { status: 400, responseText: '{"error":"broke"}' }).onload!()
+      await pass(500)
+      assert.deepEqual(stage.shown, closes ? [`groups-join-error: ${words}`] : kinds.map(() => 'broke'))
+      assert.equal(at, '/groups')
+    })
+
+const saveKey = async () => {
+  flushSync(() => void keys.save!.save())
+  await settle()
+}
+const openOne = async () => {
+  await inChannels()
+  await press('channel-open-one')
+}
+
+test('what is changed in a channel while it is saved stays, and is still unsaved', async () => {
+  await openOne()
+  await press('channel-cooldown-15')
+  slow = /\/cooldown$/
+  await saveKey()
+  type('channel-name', 'typed')
+  await press('channel-role-red')
+  await press('channel-cooldown-30')
+  await land()
+  assert.deepEqual([propsAt('channel-name').value, propsAt('channel-role-red')['aria-pressed'], propsAt('channel-cooldown-30')['aria-pressed'], keys.save!.dirty], ['typed', true, true, true])
+})
+
+test('a channel saved with the keys and not touched meanwhile is saved', async () => {
+  await openOne()
+  await press('channel-cooldown-15')
+  type('channel-name', 'renamed')
+  slow = /\/channels\/one$/
+  await saveKey()
+  assert.equal(keys.save!.dirty, true)
+  await land()
+  assert.deepEqual([propsAt('channel-name').value, propsAt('channel-cooldown-15')['aria-pressed'], keys.save!.dirty], ['renamed', true, false])
+})
+
+for (const early of [false, true])
+  test(`typing on while a channel is renamed keeps the words and the caret${early ? ', also when the rename is heard first' : ''}`, async (t) => {
+    const was = { HTMLElement: globalThis.HTMLElement, HTMLInputElement: globalThis.HTMLInputElement, getElementById: document.getElementById, activeElement: document.activeElement }
+    t.after(() => {
+      Object.assign(globalThis, { HTMLElement: was.HTMLElement, HTMLInputElement: was.HTMLInputElement })
+      Object.assign(document, { getElementById: was.getElementById, activeElement: was.activeElement })
+    })
+    class AnyNode {
+      static [Symbol.hasInstance](node: Node) {
+        return !!node?.nodeName
+      }
+    }
+    Object.assign(globalThis, { HTMLElement: AnyNode, HTMLInputElement: AnyNode })
+    const placed: unknown[] = []
+    Object.assign(document, { getElementById: (id: string) => find(id) && Object.assign(find(id)!, { focus: () => undefined, setSelectionRange: (...range: number[]) => placed.push([id, ...range]) }) })
+    const caret = (n: number) => Object.assign(document, { activeElement: Object.assign(find('channel-name')!, { id: 'channel-name', selectionStart: n, selectionEnd: n }) })
+
+    await openOne()
+    caret(7)
+    type('channel-name', 'renamed')
+    slow = /\/channels\/one$/
+    await saveKey()
+    caret(3)
+    type('channel-name', 'renxamed')
+    if (early) {
+      heard({ what: 'channel_renamed', channel: 'one', name: 'renamed', uid: 'one' })
+      Object.assign(document, { activeElement: null })
+      await settle()
+      assert.equal(has('channel-name'), false)
+    }
+    placed.length = 0
+    await land()
+    assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty, placed], ['renxamed', true, [['channel-name', 3, 3]]])
+  })

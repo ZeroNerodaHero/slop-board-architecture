@@ -89,7 +89,7 @@ export function ownsPictures(room: GroupRoom): boolean {
   return room.owner || room.admin === true;
 }
 
-export type Run = (work: () => Promise<unknown>) => Promise<void>;
+export type Run = (work: () => Promise<unknown>, doing?: string) => Promise<void>;
 
 export function channelNameFault(clean: string, channels: Channel[]): string {
   if (!isValidName(clean)) return 'bad name: use letters, digits, _ and -';
