@@ -153,6 +153,28 @@ function older(form) {
   };
 }
 
+async function manyLetters({ api, open }) {
+  const forms = [OLDER['the key before stamps'], SHARED['the two builds of Dec 23']];
+  const [morning, december] = forms.map((form, i) => [form.key, olderCopy(form, 60_000 - i)]);
+  const keep = (page, copies) => page.evaluate((all) => all.forEach(([key, text]) => localStorage.setItem(key, text)), copies);
+  const first = await open();
+  await keep(first, [morning, december]);
+  const newest = `start ${'abcdefghi '.repeat(6)}end`;
+  await type(first, newest.slice(5));
+  await until(() => api.md === newest, 'the newest text saved');
+  await wait(300);
+  await keep(first, [december]);
+  await first.close();
+  api.sent.length = 0;
+  for (let visit = 0; visit < 2; visit += 1) {
+    const page = await open();
+    await wait(300);
+    same(await seen(page), { text: newest, retry: false }, 'the next visit shows');
+    await page.close();
+  }
+  same(api.sent, [], 'sent by opening');
+}
+
 function last(form) {
   return async ({ api, open }) => {
     const first = await open();
@@ -339,6 +361,7 @@ const CASES = {
   ...Object.fromEntries(Object.entries({ ...OLDER, ...SHARED }).map(([name, at]) => [`an older text never covers a newer one saved here, ${name}`, older(at)])),
   ...Object.fromEntries(Object.entries(OLDER).map(([name, at]) => [`a text typed last in an older page is offered, ${name}`, last(at)])),
   ...Object.fromEntries(Object.entries({ ...OLDER, ...SHARED }).map(([name, at]) => [`an older text that was not saved past is offered, ${name}`, alone(at)])),
+  'sixty letters typed in one go keep the texts of two older pages known': manyLetters,
   'a text found undecidable stays on retry once the server clock is put right': undecided,
   'a press on retry without network holds after a reload': pressed('reload'),
   'a press on retry without network holds after a close': pressed('close'),
