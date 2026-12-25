@@ -414,7 +414,8 @@ a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by s
   `phone-bulletin.tsx`). There is no row under the words and no reply or view count. When the line is too narrow the writer's
   name goes first, then the face, then the number, then the end of the board name. A name is cut with dots while four letters of
   it fit, and dropped below that. A number is never cut: it is whole or left out, and on a card a third wide the gap after
-  the board tightens from 4px to 1.8px before that. The age always shows whole; one that gets longer pushes the writer to the left and never
+  the board tightens from 4px to 1.8px before that. Those cards set `text-rendering: geometricPrecision` on
+  the header, so Chromium on Linux does not round the letter widths and picks the same gap as a phone. The age always shows whole; one that gets longer pushes the writer to the left and never
   changes a card's height. `FrontBones` uses the same paddings and heights as the cards.
 - The boards page (`phone-boards.tsx`) is the desktop treemap: `fit` in `treemap.ts` with the `PHONE` frame, which keeps
   every tile at least 44px and grows the map when it has to. `DESK`, the default frame, is what the desktop column draws.
