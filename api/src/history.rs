@@ -11,7 +11,7 @@ use sqlx::PgPool;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::chat::{line_from, room_key, with_faces, ChatState, Line, Reply, KEEP_LINES, ROOM_TTL_SECS};
+use crate::chat::{line_from, room_key, with_faces, ChatState, Line, Reply, HISTORY_LINES, KEEP_LINES, ROOM_TTL_SECS};
 use crate::groups::Badge;
 use crate::reactions::with_reactions;
 use crate::{valid_name, ApiError};
@@ -23,6 +23,7 @@ const WINDOW: usize = 40;
 const TTL_MARGIN_MS: i64 = 3600 * 1000;
 const BOOT_MARGIN_MS: i64 = 2000;
 const SEARCH_LIMIT: i64 = 50;
+const AFTER_ALL: &str = "253402300799999-0";
 pub(crate) const SEARCH_CHARS: usize = 200;
 pub(crate) const LINK: &str = r"(^|[^[:alnum:]])(https?://|www\.)[^[:space:]]";
 pub(crate) const VIDEO_LINK: &str = r"(^|[^[:alnum:]])(https?://|www\.)[^[:space:]]*(youtube\.com/(watch|shorts|live|embed)|youtu\.be/|youtube-nocookie\.com/embed/|twitch\.tv/[[:alnum:]_]|vimeo\.com/([^[:space:]]*/)?[0-9]|streamable\.com/|dailymotion\.com/(video|embed)/|dai\.ly/|kick\.com/[^[:space:]]*/clips?/|tiktok\.com/|\.(mp4|webm|mov|m3u8)([?#]|[[:punct:]]*([[:space:]]|$)))";
@@ -89,7 +90,7 @@ async fn before_channel(
 }
 
 async fn kept_from(s: &ChatState, room: &str) -> Option<String> {
-    if s.persist {
+    if s.saves() {
         return Some("0-0".into());
     }
     let (stream, server): (HashMap<String, redis::Value>, redis::InfoDict) =
@@ -114,8 +115,11 @@ fn kept_since(added: usize, first: Option<String>, now: i64, up: i64) -> Option<
 
 async fn page(s: &ChatState, room: &str, id: Option<&str>) -> Result<Vec<Line>, ApiError> {
     match id {
-        Some(id) => older(s, room, &stream_id(id)?).await,
-        None => Ok(crate::chat::latest(s, room).await?),
+        Some(id) => older(s, room, &stream_id(id)?, PAGE as usize).await,
+        None => {
+            let live = crate::chat::latest(s, room).await?;
+            with_saved(s, room, live, None, HISTORY_LINES).await
+        }
     }
 }
 
@@ -126,7 +130,7 @@ async fn search_channel(
     Query(q): Query<SearchQuery>,
 ) -> Result<JsonLines, ApiError> {
     if !s.persist {
-        return Err(not_kept());
+        return Err(not_searched());
     }
     let search = read_search(&q.q)?;
     let who = viewer(&s, &headers).await?;
@@ -152,9 +156,8 @@ pub(crate) fn enabled() -> bool {
 }
 
 fn flag_on(raw: Option<&str>) -> bool {
-    let Some(raw) = raw else { return false };
-    let raw = raw.trim().to_ascii_lowercase();
-    matches!(raw.as_str(), "1" | "true" | "on" | "yes")
+    let raw = raw.unwrap_or_default().trim().to_ascii_lowercase();
+    !matches!(raw.as_str(), "0" | "false" | "off" | "no")
 }
 
 pub(crate) async fn store(
@@ -179,7 +182,7 @@ pub(crate) async fn store(
     let reply = reply.and_then(|r| serde_json::to_value(r).ok());
     sqlx::query(
         "INSERT INTO chat_lines (channel, id, at, seq, speaker, user_id, \"text\", verified, badges, image, reply, video, mentions, audio)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         VALUES ($1, $2, $3, $4, $5, (SELECT u.id FROM users u WHERE u.id = $6), $7, $8, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (channel, id) DO NOTHING",
     )
     .bind(room)
@@ -401,45 +404,92 @@ fn search_sql(search: &Search, account: Option<Uuid>) -> (String, Vec<Bind>) {
 
 async fn window(s: &ChatState, room: &str, id: &str, viewer: Option<Uuid>) -> Result<JsonLines, ApiError> {
     let id = stream_id(id)?;
-    if let Some(lines) = redis_window(s, room, &id).await? {
-        return Ok(json_lines(s, room, viewer, lines).await);
-    }
-    if !s.persist {
-        return Err(not_kept());
-    }
     let Some((at, seq)) = at_seq(&id) else {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad id"));
     };
-    let sql = format!("SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER} WHERE l.channel = $1 AND l.id = $2");
-    let hit: Option<LineRow> = sqlx::query_as(&sql).bind(room).bind(&id).fetch_optional(&s.db).await?;
-    let Some(hit) = hit else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such line"));
+    let live = redis_line(s, room, &id).await?;
+    let in_redis = live.is_some();
+    let hit = match live {
+        Some(line) => line,
+        None if !s.persist => return Err(not_searched()),
+        None => {
+            let sql = format!("SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER} WHERE l.channel = $1 AND l.id = $2");
+            let row: Option<LineRow> = sqlx::query_as(&sql).bind(room).bind(&id).fetch_optional(&s.db).await?;
+            line_of(row.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such line"))?)
+        }
     };
-    let before = pg_side(&s.db, room, at, seq, Side::Before).await?;
-    let after = pg_side(&s.db, room, at, seq, Side::After).await?;
-    let mut lines = before;
-    lines.push(line_of(hit));
-    lines.extend(after);
+    let mut lines = older(s, room, &id, WINDOW).await?;
+    lines.push(hit);
+    let newer = if in_redis || !s.saves() { redis_newer(s, room, &id).await? } else { Vec::new() };
+    let newer = if s.persist && !(in_redis && s.saves()) {
+        let mut both = merged(newer, pg_newer(&s.db, room, at, seq).await?);
+        both.truncate(WINDOW);
+        both
+    } else {
+        newer
+    };
+    lines.extend(newer);
     Ok(json_lines(s, room, viewer, lines).await)
 }
 
-async fn older(s: &ChatState, room: &str, id: &str) -> Result<Vec<Line>, ApiError> {
-    let mut from_redis = redis_older(s, room, id, PAGE as usize).await?;
-    if from_redis.len() == PAGE as usize || !s.persist {
-        from_redis.reverse();
-        return Ok(from_redis);
+async fn older(s: &ChatState, room: &str, id: &str, limit: usize) -> Result<Vec<Line>, ApiError> {
+    let mut live = redis_older(s, room, id, limit).await?;
+    live.reverse();
+    with_saved(s, room, live, Some(id), limit).await
+}
+
+async fn with_saved(s: &ChatState, room: &str, live: Vec<Line>, before: Option<&str>, limit: usize) -> Result<Vec<Line>, ApiError> {
+    if !s.persist {
+        return Ok(live);
     }
-    let boundary = from_redis.last().map(|l| l.id.clone()).unwrap_or_else(|| id.to_owned());
-    let Some((at, seq)) = at_seq(&boundary) else {
-        from_redis.reverse();
-        return Ok(from_redis);
-    };
-    let need = PAGE - from_redis.len() as i64;
-    let mut from_pg = pg_older(&s.db, room, at, seq, need).await?;
-    from_pg.reverse();
-    from_redis.reverse();
-    from_pg.extend(from_redis);
-    Ok(from_pg)
+    let mut pages = [(room.to_owned(), live)];
+    fill_pages(&s.db, &mut pages, before, limit).await?;
+    let [(_, lines)] = pages;
+    Ok(lines)
+}
+
+pub(crate) async fn fill_pages(db: &PgPool, pages: &mut [(String, Vec<Line>)], before: Option<&str>, limit: usize) -> Result<(), sqlx::Error> {
+    let apart = crate::slots::is_preview();
+    let mut asked: (Vec<String>, Vec<DateTime<Utc>>, Vec<i64>, Vec<i64>) = Default::default();
+    for (room, live) in pages.iter() {
+        if !apart && live.len() >= limit {
+            continue;
+        }
+        let first = live.first().map(|line| line.id.as_str()).filter(|_| !apart);
+        let Some((at, seq)) = at_seq(first.or(before).unwrap_or(AFTER_ALL)) else { continue };
+        asked.0.push(room.clone());
+        asked.1.push(at);
+        asked.2.push(seq);
+        asked.3.push(if apart { limit } else { limit - live.len() } as i64);
+    }
+    if asked.0.is_empty() {
+        return Ok(());
+    }
+    let sql = format!(
+        "SELECT {LINE_COLUMNS} FROM unnest($1::text[], $2::timestamptz[], $3::bigint[], $4::bigint[]) AS asked(room, at, seq, most)
+         CROSS JOIN LATERAL (SELECT * FROM chat_lines c WHERE c.channel = asked.room AND (c.at, c.seq) < (asked.at, asked.seq)
+                             ORDER BY c.at DESC, c.seq DESC LIMIT asked.most) l
+         {LINE_SPEAKER} ORDER BY l.at, l.seq"
+    );
+    let rows: Vec<LineRow> = sqlx::query_as(&sql).bind(&asked.0).bind(&asked.1).bind(&asked.2).bind(&asked.3).fetch_all(db).await?;
+    let mut saved: HashMap<String, Vec<Line>> = HashMap::new();
+    for row in rows {
+        saved.entry(row.room().to_owned()).or_default().push(line_of(row));
+    }
+    for (room, live) in pages.iter_mut() {
+        let Some(saved) = saved.remove(room.as_str()) else { continue };
+        let mut lines = merged(saved, std::mem::take(live));
+        let extra = lines.len().saturating_sub(limit);
+        *live = lines.split_off(extra);
+    }
+    Ok(())
+}
+
+fn merged(mut lines: Vec<Line>, more: Vec<Line>) -> Vec<Line> {
+    lines.extend(more);
+    lines.sort_by_key(|line| crate::socket::id_parts(&line.id));
+    lines.dedup_by(|a, b| a.id == b.id);
+    lines
 }
 
 async fn redis_older(s: &ChatState, room: &str, id: &str, limit: usize) -> Result<Vec<Line>, ApiError> {
@@ -453,24 +503,18 @@ async fn redis_older(s: &ChatState, room: &str, id: &str, limit: usize) -> Resul
     Ok(lines)
 }
 
-async fn redis_window(s: &ChatState, room: &str, id: &str) -> Result<Option<Vec<Line>>, ApiError> {
-    let mut r = s.redis.clone();
-    let key = room_key(room);
-    let hit: StreamRangeReply = r.xrange_count(&key, id, id, 1).await?;
-    let Some(line) = hit.ids.into_iter().find_map(line_from) else {
-        return Ok(None);
-    };
-    let older: StreamRangeReply = match older_bound(id) {
-        Some(end) => r.xrevrange_count(&key, end, "-", WINDOW).await?,
-        None => StreamRangeReply::default(),
-    };
-    let newer: StreamRangeReply = r.xrange_count(&key, format!("({id}"), "+", WINDOW).await?;
-    let mut lines: Vec<Line> = older.ids.into_iter().filter_map(line_from).collect();
-    lines.reverse();
-    lines.push(line);
-    lines.extend(newer.ids.into_iter().filter_map(line_from));
+async fn redis_line(s: &ChatState, room: &str, id: &str) -> Result<Option<Line>, ApiError> {
+    let hit: StreamRangeReply = s.redis.clone().xrange_count(room_key(room), id, id, 1).await?;
+    let mut line = hit.ids.into_iter().find_map(line_from);
+    with_faces(&s.db, line.iter_mut()).await;
+    Ok(line)
+}
+
+async fn redis_newer(s: &ChatState, room: &str, id: &str) -> Result<Vec<Line>, ApiError> {
+    let newer: StreamRangeReply = s.redis.clone().xrange_count(room_key(room), format!("({id}"), "+", WINDOW).await?;
+    let mut lines: Vec<Line> = newer.ids.into_iter().filter_map(line_from).collect();
     with_faces(&s.db, &mut lines).await;
-    Ok(Some(lines))
+    Ok(lines)
 }
 
 pub(crate) async fn line_at(db: impl sqlx::PgExecutor<'_>, redis: &mut crate::timings::Redis, room: &str, id: &str) -> Result<Option<Line>, ApiError> {
@@ -504,37 +548,10 @@ pub(crate) async fn by_account(db: &PgPool, rooms: &[String], user: Uuid, before
     Ok(rows.into_iter().map(|row| (row.room().to_owned(), line_of(row))).collect())
 }
 
-async fn pg_older(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64, limit: i64) -> Result<Vec<Line>, sqlx::Error> {
-    let sql = format!(
-        "SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER}
-         WHERE l.channel = $1 AND (l.at, l.seq) < ($2, $3)
-         ORDER BY l.at DESC, l.seq DESC LIMIT $4"
-    );
-    let rows: Vec<LineRow> = sqlx::query_as(&sql).bind(room).bind(at).bind(seq).bind(limit).fetch_all(db).await?;
+async fn pg_newer(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64) -> Result<Vec<Line>, sqlx::Error> {
+    let sql = lines_sql("l.channel = $1 AND (l.at, l.seq) > ($2, $3)", "l.at, l.seq", "$4");
+    let rows: Vec<LineRow> = sqlx::query_as(&sql).bind(room).bind(at).bind(seq).bind(WINDOW as i64).fetch_all(db).await?;
     Ok(rows.into_iter().map(line_of).collect())
-}
-
-enum Side {
-    Before,
-    After,
-}
-
-async fn pg_side(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64, side: Side) -> Result<Vec<Line>, sqlx::Error> {
-    let (cmp, order) = match side {
-        Side::Before => ("<", "DESC"),
-        Side::After => (">", "ASC"),
-    };
-    let sql = format!(
-        "SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER}
-         WHERE l.channel = $1 AND (l.at, l.seq) {cmp} ($2, $3)
-         ORDER BY l.at {order}, l.seq {order} LIMIT {WINDOW}"
-    );
-    let rows: Vec<LineRow> = sqlx::query_as(&sql).bind(room).bind(at).bind(seq).fetch_all(db).await?;
-    let mut lines: Vec<Line> = rows.into_iter().map(line_of).collect();
-    if matches!(side, Side::Before) {
-        lines.reverse();
-    }
-    Ok(lines)
 }
 
 type LineCols = (String, DateTime<Utc>, String, Option<Uuid>, String, bool, Value, Option<String>, Option<i64>, String, bool, Option<Value>, Option<String>, Vec<String>, Option<String>, Option<bool>);
@@ -589,8 +606,8 @@ async fn json_lines(s: &ChatState, room: &str, viewer: Option<Uuid>, mut lines: 
     axum::Json(json!({ "lines": lines }))
 }
 
-fn not_kept() -> ApiError {
-    ApiError::new(StatusCode::NOT_FOUND, "history is not kept")
+fn not_searched() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "search is off")
 }
 
 pub(crate) fn stream_id(raw: &str) -> Result<String, ApiError> {
@@ -625,16 +642,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_flag_is_on_only_for_the_four_words() {
-        assert!(flag_on(Some("1")));
-        assert!(flag_on(Some("true")));
-        assert!(flag_on(Some(" on ")));
-        assert!(flag_on(Some("YES")));
-        assert!(!flag_on(None));
-        assert!(!flag_on(Some("")));
-        assert!(!flag_on(Some("0")));
-        assert!(!flag_on(Some("false")));
-        assert!(!flag_on(Some("yes please")));
+    fn lines_are_saved_unless_one_of_four_words_says_no() {
+        for on in [None, Some(""), Some("  "), Some("1"), Some("true"), Some(" on "), Some("YES"), Some("yes please")] {
+            assert!(flag_on(on), "{on:?}");
+        }
+        for off in ["0", "false", " off ", "NO"] {
+            assert!(!flag_on(Some(off)), "{off:?}");
+        }
     }
 
     fn utc(day: &str) -> DateTime<Utc> {
@@ -806,9 +820,15 @@ mod tests {
         assert_eq!(kept_since(KEEP_LINES + 1, None, now, 90 * DAY), None, "trimmed, and the rest deleted");
     }
 
+    async fn before(pool: &PgPool, room: &str, id: &str) -> Vec<Line> {
+        let mut pages = [(room.to_owned(), Vec::new())];
+        fill_pages(pool, &mut pages, Some(id), PAGE as usize).await.unwrap();
+        let [(_, lines)] = pages;
+        lines
+    }
+
     async fn face_of_the_line_in(pool: &PgPool, room: &str, speaker: &str) -> Option<i64> {
-        let (at, seq) = at_seq("1729000000001-0").unwrap();
-        let lines = pg_older(pool, room, at, seq, PAGE).await.unwrap();
+        let lines = before(pool, room, "1729000000001-0").await;
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].from, speaker, "a line keeps the name it was said under");
         lines[0].avatar
@@ -828,8 +848,7 @@ mod tests {
         store(&pool, &room, "1729000000000-0", (&alice_name, Some(alice)), "hi", None, (None, None), true, &[], None, &[]).await.unwrap();
         assert_eq!(face_of_the_line_in(&pool, &room, &alice_name).await, Some(1690000000));
         let mark = |pool: PgPool, room: String| async move {
-            let (at, seq) = at_seq("1729000000001-0").unwrap();
-            pg_older(&pool, &room, at, seq, PAGE).await.unwrap()[0].oauth_verified
+            before(&pool, &room, "1729000000001-0").await[0].oauth_verified
         };
         assert!(!mark(pool.clone(), room.clone()).await, "nothing linked: no oauth mark");
         sqlx::query("INSERT INTO oauth_identities (user_id, provider, provider_user_id) VALUES ($1, 'discord', $2)")

@@ -178,7 +178,7 @@ Holds the one live line each browser keeps open. Chat messages, new posts, notif
 
 - when it is down: Nothing updates by itself and nobody can send in group chat. Pages still load, and a reload shows what is new.
 - used by: group chat, direct messages arriving, new posts on boards, who is online, the bell
-- talks to: VPN lists (is this a VPN?), short memory (messages and news), database (who is this, may they talk?)
+- talks to: VPN lists (is this a VPN?), short memory (messages and news), database (who is this, and saving messages)
 
 ### old live line
 
@@ -194,7 +194,7 @@ The live line pages used before chat took it over. The pages of today don't open
 
 in the code: `database`
 
-The permanent store (Postgres): accounts, logins, boards and posts, groups, direct messages, notifications and group settings. A second database in it holds the page errors.
+The permanent store (Postgres): accounts, logins, boards and posts, groups, group chat, direct messages, notifications and group settings. A second database in it holds the page errors.
 
 - when it is down: The whole site stops working.
 - used by: everything
@@ -203,9 +203,9 @@ The permanent store (Postgres): accounts, logins, boards and posts, groups, dire
 
 in the code: `redis`
 
-A fast store that is never written to disk (Redis). It holds group chat messages, who is online, who is in a call, the limits on how often you can do something, and the news that goes to open pages. On the live site group chat is kept only here: the newest 500 messages of a channel, gone a week after its last one.
+A fast store that is never written to disk (Redis). It holds the newest 500 messages of each group channel, who is online, who is in a call, the limits on how often you can do something, and the news that goes to open pages. Every group chat message is also saved for good in the permanent store.
 
-- when it is down: Chat, calls and live updates stop. A restart loses the group chat messages. Accounts, posts and direct messages are safe.
+- when it is down: Chat, calls and live updates stop. A restart loses who is online and the limits. Accounts, posts and messages are safe.
 - used by: group chat, who is online, calls, live updates, limits
 
 ### file store

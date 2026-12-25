@@ -16,7 +16,7 @@
       <h2>the two</h2>
       <table>
         <tr><th></th><th>where</th><th>who may write</th><th>what is kept</th></tr>
-        <tr><td><b>a channel</b></td><td>a group's server page. <code>/groups/&lt;name&gt;/&lt;channel&gt;</code>.</td><td>logins who joined the group.</td><td>the last 500 lines, in redis. a week after the last line, the channel is forgotten. with <code>CHAT_PERSIST=1</code>, every line also in the database, for good. the last 100 lines of every channel come with the page. a line also lands under the other members' bells.</td></tr>
+        <tr><td><b>a channel</b></td><td>a group's server page. <code>/groups/&lt;name&gt;/&lt;channel&gt;</code>.</td><td>logins who joined the group.</td><td>every line, in the database, for good. the last 500 in redis too. the last 100 lines of every channel come with the page. a line also lands under the other members' bells.</td></tr>
         <tr><td><b>a dm</b></td><td>the friends window. a tab per friend. bubbles, a log, or blocks: your pick.</td><td>two people who follow each other.</td><td>every line, in the database. a read mark per thread.</td></tr>
       </table>
       <p>the rules for a dm are on <a href="people.html">people</a>. for a channel's members and roles, on <a href="groups.html">groups</a>. the rest of this page is the channel.</p>
@@ -80,13 +80,13 @@
 
     <section>
       <h2>kept for good</h2>
-      <p><code>CHAT_PERSIST=1</code> in <code>.env</code>, then a deploy of the api image. every line also goes to the database.</p>
+      <p>every line also goes to the database, and stays. a preview reads them and saves none of its own.</p>
       <ul>
         <li>scroll past the last 500. the channel asks for the page before.</li>
         <li>search the channel. the words as written. 50 hits at most, newest first. <code>from:&lt;name&gt;</code> narrows it.</li>
         <li>jump to one line. the channel opens around it.</li>
       </ul>
-      <p>off, search says <code>history is not kept</code>.</p>
+      <p><code>CHAT_PERSIST=0</code> turns it off. search then says <code>search is off</code>.</p>
     </section>
 
     <section>

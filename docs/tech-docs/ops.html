@@ -121,7 +121,7 @@
         <tr><td><code>TURNSTILE_ENABLED</code> <code>TURNSTILE_SITE_KEY</code> <code>TURNSTILE_SECRET</code></td><td>the robot check. off by default.</td></tr>
         <tr><td><code>CF_PURGE_TOKEN</code> <code>CF_ZONE_ID</code></td><td>let the box clear cloudflare's copies.</td></tr>
         <tr><td><code>S3_ENDPOINT</code> and friends</td><td><code>off</code>: the bucket on this box. a url: a real bucket.</td></tr>
-        <tr><td><code>CHAT_PERSIST</code></td><td><code>1</code>: every chat line kept in the database. search and scroll back.</td></tr>
+        <tr><td><code>CHAT_PERSIST</code></td><td>empty: every chat line kept in the database. <code>0</code>: redis only.</td></tr>
         <tr><td><code>GROUPS_PER_OWNER</code></td><td>groups one login may own. empty: 2. 8 at most.</td></tr>
         <tr><td><code>MODERATION_ENABLED</code> <code>OPENAI_API_KEY</code></td><td>the picture check. off by default.</td></tr>
         <tr><td><code>VOICE_SECRET</code></td><td>turns voice on. empty: no voice box.</td></tr>

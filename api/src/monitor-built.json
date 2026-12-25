@@ -1647,8 +1647,9 @@
       "where": "any chat, scroll up",
       "date": "2026-10-25",
       "how": [
-        "A group channel keeps its newest 500 messages ready.",
-        "A channel nobody wrote in for 7 days opens empty, but search still finds its old messages.",
+        "Group messages are saved for good, and older ones load as you scroll up.",
+        "A channel that was quiet for a long time still opens with its messages.",
+        "A deleted message is gone from the saved ones too.",
         "Direct messages load 50 more at a time as you scroll up."
       ],
       "also": [
@@ -1664,12 +1665,12 @@
       "group": "chat",
       "name": "search the chat",
       "what": "Find old messages by word, person or date.",
-      "where": "a group channel, the search box (search members and every channel); in a DM, search this chat",
+      "where": "a group channel, the search box (on a phone, behind the channels and members button); in a DM, search this chat",
       "date": "2026-10-30",
       "how": [
-        "Filters: from, has (image, video or link), before, after and channel.",
-        "Each filter becomes a chip you can take away.",
-        "It shows up to 50 results. Click one to jump to it.",
+        "Filters: from, has (image, video or link), before, after and channel. Each becomes a chip you can take away.",
+        "In a group it looks through every saved message, however old, in the channels you can see.",
+        "It shows the newest 50 results. Click one to jump to it.",
         "In a private chat your own device looks through the messages, once it is unlocked."
       ],
       "also": [
@@ -5529,7 +5530,7 @@
       "link": "https://stats.nodentity.xyz/",
       "date": "2026-10-21",
       "how": [
-        "The tabs are host, containers, endpoints, calls, deploys, mod and settings.",
+        "The tabs are host, containers, endpoints, calls, deploys, what's built, mod and settings.",
         "You sign in with GitHub.",
         "It keeps updating by itself and stops while you are on another browser tab.",
         "The page holds still when new numbers come in."
