@@ -95,3 +95,27 @@ export function showLineSpot(el: HTMLElement, { id, into, below }: LineSpot): bo
   bring(el, row, into, below);
   return true;
 }
+
+const SHORTEST_THUMBS = [17, 26] as const;
+const TRIES = 50;
+
+export function thumbTop(view: number, tall: number, thumb: number): number {
+  const over = tall - view;
+  return Math.trunc(Math.fround(Math.fround(over * (view - thumb)) / over));
+}
+
+export function cutUnseen(el: HTMLElement | null, ids: number[], from: number, opens: (at: number) => boolean): number {
+  const rows = [...(el?.querySelectorAll<HTMLElement>('[data-id]') ?? [])];
+  if (!el?.clientHeight || rows.length !== ids.length || Number(rows[0]?.dataset.id) !== ids[0]) return from;
+  const topOf = (at: number) => rows[at]!.getBoundingClientRect().top;
+  const [view, tall, top, end] = [el.clientHeight, el.scrollHeight, topOf(0), rows.at(-1)!.getBoundingClientRect().bottom];
+  const sameThumb = (left: number) => SHORTEST_THUMBS.every((thumb) => thumbTop(view, left, thumb) === thumbTop(view, tall, thumb));
+  let enough = 0;
+  for (let at = from; at > 0 && at > enough - TRIES; at--) {
+    const off = topOf(at) - top;
+    if (end - top - off < view ** 2 / SHORTEST_THUMBS[0] || !sameThumb(Math.round(tall - off))) continue;
+    enough ||= at;
+    if (opens(at) && Math.abs(off - Math.round(off)) < 0.01) return at;
+  }
+  return enough;
+}
