@@ -10,7 +10,7 @@ use crate::chat::{react_key, room_key};
 use crate::timings::Redis;
 use crate::ApiError;
 
-const HOLDS: usize = 4;
+const HOLDS: usize = 2;
 const HOLD_WAIT: Duration = Duration::from_secs(5);
 const FIRST_PAUSE: Duration = Duration::from_millis(10);
 const LONGEST_PAUSE: Duration = Duration::from_millis(200);

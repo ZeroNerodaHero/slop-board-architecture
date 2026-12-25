@@ -1595,7 +1595,7 @@ pub async fn run() -> anyhow::Result<()> {
         log::warn!("FLEET_CHECK_SOURCE=0: signed requests are accepted from any address");
     }
     let db = match env::var("DATABASE_URL").ok().filter(|u| !u.trim().is_empty()) {
-        Some(url) => crate::db_pool::options().max_connections(4).acquire_timeout(Duration::from_secs(3)).connect_lazy(&url).ok(),
+        Some(url) => crate::db_pool::options().max_connections(2).acquire_timeout(Duration::from_secs(3)).connect_lazy(&url).ok(),
         None => None,
     };
     if db.is_none() {

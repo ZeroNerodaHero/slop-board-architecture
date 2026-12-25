@@ -10,12 +10,13 @@ pub(crate) const LONGEST_STATEMENT: Duration = Duration::from_secs(3);
 const LONGEST_BIG_CHANGE: Duration = Duration::from_secs(300);
 const LONGEST_BIG_WAIT: Duration = Duration::from_secs(8);
 const LONGEST_STILL: Duration = Duration::from_secs(10);
+const LONGEST_IDLE: Duration = Duration::from_secs(60);
 const FOLLOW_UP_TRIES: u32 = 10;
 
 static LAST_TAKEN: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub(crate) fn options() -> PgPoolOptions {
-    PgPoolOptions::new().test_before_acquire(false).before_acquire(|conn, _| Box::pin(leave_clean(conn)))
+    PgPoolOptions::new().idle_timeout(LONGEST_IDLE).test_before_acquire(false).before_acquire(|conn, _| Box::pin(leave_clean(conn)))
 }
 
 pub(crate) fn watched() -> PgPoolOptions {
@@ -52,7 +53,7 @@ pub(crate) fn with_limit(connect: PgConnectOptions) -> PgConnectOptions {
 }
 
 pub(crate) fn apart(db: &PgPool) -> PgPool {
-    options().max_connections(3).acquire_timeout(db.options().get_acquire_timeout()).connect_lazy_with(db.connect_options().as_ref().clone())
+    options().max_connections(2).acquire_timeout(db.options().get_acquire_timeout()).connect_lazy_with(db.connect_options().as_ref().clone())
 }
 
 pub(crate) async fn without_limit(db: &PgPool) -> Result<PoolConnection<Postgres>, sqlx::Error> {
@@ -142,6 +143,11 @@ mod tests {
             }
         }
         assert!(elsewhere.is_empty(), "make a pool with db_pool::options() and take from it with acquire or begin, not in {elsewhere:?}");
+    }
+
+    #[test]
+    fn one_question_a_minute_does_not_keep_a_whole_pool_open() {
+        assert!(super::options().get_idle_timeout().is_some_and(|idle| idle <= crate::vpn::ALLOW_EVERY));
     }
 
     #[tokio::test]

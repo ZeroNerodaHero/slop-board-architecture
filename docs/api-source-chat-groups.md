@@ -328,8 +328,8 @@ under way, or gone. It never waits in postgres, so whoever finds it taken gives 
 `async fn begin_in`: A transaction holding channel `uid`, its key, and its room now, None when it is gone. It waits for a rename or a
 delete under way as long as its caller does. The channel's row is locked before its lines, here as in a rename and a delete.
 
-`const HOLDS`: Channels held at once in a process, of its 8 connections (4 in a preview): a redis that does not answer keeps each held one
-for its timeout. The next one waits for a slot, without a connection.
+`const HOLDS`: Channels held at once in a process, of the 5 connections of a chat server (4 in a preview): a redis that does not answer keeps
+each held one for its timeout, and the others still serve everything else. The next one waits for a slot, without a connection.
 
 `async fn hold`: A channel by its `uid`, held the same way until `Held.tx` ends, with its key and the room it is now; None when it
 is gone, `chat is busy, try again` when neither a slot nor the channel is free within `HOLD_WAIT`. `Held.slot` is let go

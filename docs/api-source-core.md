@@ -219,6 +219,10 @@ set a limit but takes no lock and reads no row.
 says whether anything is still open on it. This stands in for sqlx's own ping there (`test_before_acquire`), so the check
 adds no round trip.
 
+`const LONGEST_IDLE`: How long a connection waits unused before the pool closes it. A pool hands out the one that waited longest, so
+even the one question a minute for the allowed addresses goes through all of them in turn, and with sqlx's 10 minutes none was ever
+closed after a rush. The next rush opens them again.
+
 `const LONGEST_STATEMENT`: What one statement of the api, chat and events may take, a wait for a lock included. It is cut
 after that, answers `database error`, and its transaction is rolled back. The slowest one on live takes a tenth of it. Not
 under 2 s: chat gives a line that long to be stored.
@@ -236,7 +240,8 @@ channel that long.
 `pub(crate) fn moves`: Whether that pool still hands out connections: one is free, or one was taken in the last 10 s
 (`LONGEST_STILL`). `/api/health` asks it.
 
-`pub(crate) fn apart`: A small pool to the same database, for `/api/health`.
+`pub(crate) fn apart`: A small pool to the same database, for `/api/health`: one connection for the question whether the database
+answers, one for the version, which is read by one request at a time.
 
 `pub(crate) async fn follow_up`: For a small read or write that follows a save, like the member count after a ban: when it is cut,
 or finds no free connection, it is asked again, up to `FOLLOW_UP_TRIES` times, so the rest of the action still happens. Only for what may run twice, and never while a
