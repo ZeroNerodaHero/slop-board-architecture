@@ -406,6 +406,9 @@ locked together by id.
 `pub`: `reader` read their thread with `peer` (dms.rs `mark_read`): what `peer` wrote is not news
 any more. The `dm_read` fact that follows the mark tells the reader's other devices.
 
+`async fn dm_seen`: The mark did not move (dms.rs `mark_read`), but `peer`'s notice may have been saved after it passed
+their line, when two messages crossed. With no line of theirs past the mark it is read now; true when there was one.
+
 `pub`: The chat's room key for a channel, the one on the row and in the fact (chat.rs `room_key`
 without the prefix): `<server>/<channel>`.
 
