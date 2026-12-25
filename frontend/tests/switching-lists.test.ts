@@ -162,6 +162,7 @@ test('in safari a row cut with dots draws right-to-left text in short pieces, ev
 
 test('the new posts, the replies in a card and a thread without a subject on a phone are such rows', () => {
   assert.match(src('app/home/boards-feed.tsx'), /<RowText text=\{plainSnippet\(post\.text, 280\)\} \/>/)
+  assert.match(src('app/home/boards-feed.tsx'), /\{quote && <span className="[^"]*\[unicode-bidi:isolate\]"><ClosedText[^\n]*\n\s*<span className=\{quote \? '\[unicode-bidi:isolate\]' : undefined\}>\s*<RowText/)
   assert.match(src('app/home/bulletin-replies.tsx'), /<RowText text=\{reply\.text\} \/>/)
   assert.match(src('app/home/phone-bulletin.tsx'), /<RowText text=\{head\} \/>/)
 })

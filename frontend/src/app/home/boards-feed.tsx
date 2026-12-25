@@ -136,8 +136,10 @@ function NewPosts() {
                 <span className={cn(CELL, 'font-semibold text-primaryBlue')}>/{post.board}/</span>
                 <span className={cn(CELL, post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{post.subject}</span>
                 <span className={cn(CELL, 'text-textSecondary')}>
-                  {quote && <span className="text-textTertiary"><ClosedText text={`> ${quote} `} /></span>}
-                  <RowText text={plainSnippet(post.text, 280)} />
+                  {quote && <span className="text-textTertiary [unicode-bidi:isolate]"><ClosedText text={`> ${quote} `} /></span>}
+                  <span className={quote ? '[unicode-bidi:isolate]' : undefined}>
+                    <RowText text={plainSnippet(post.text, 280)} />
+                  </span>
                 </span>
                 <span className="flex items-center justify-center">
                   {(lead.thumb || lead.video) && (
