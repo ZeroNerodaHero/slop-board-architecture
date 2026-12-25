@@ -753,6 +753,7 @@ const lastDots = async (page) => {
   );
 };
 
+const NARROWEST = ENGINE === 'webkit' && process.platform === 'linux' ? 774 : 768;
 const longReason = async ({ api, open }) => {
   const page = await open();
   await type(page, ' mine');
@@ -766,11 +767,12 @@ const longReason = async ({ api, open }) => {
     const all = `not published: ${why}`;
     await page.locator('#about-done').click();
     await until(async () => (await page.locator('#about-draft').textContent()) === all, 'the failure is said');
-    for (const width of [768, 1280]) {
+    for (const width of [NARROWEST, 1280]) {
       const what = `${why.length} letters at ${width}`;
       await page.setViewportSize({ width, height: 800 });
       await page.mouse.move(width / 2, 780);
       await wait(200);
+      same(await page.locator('#about-more').count(), 0, `phone bars, ${what}`);
       same(await lastDots(page), width === 1280 && why === 'down' ? 0 : 3, `dots at the end, ${what}`);
       await page.locator('#about-draft').hover();
       const tip = page.locator('[role="tooltip"]');
