@@ -4153,7 +4153,8 @@
       "how": [
         "It closes sheets one at a time, newest first.",
         "A window that is in the middle of saving stays.",
-        "Once no window is open it goes back a page as usual."
+        "Once no window is open it goes back a page as usual.",
+        "If a window closes and another page opens, like after deleting a group, you stay on that page."
       ],
       "also": [
         "back gesture",

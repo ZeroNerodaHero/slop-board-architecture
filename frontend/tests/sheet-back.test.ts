@@ -198,6 +198,7 @@ async function visit(...paths: string[]) {
   code.watchSheetPages();
   const router = createBrowserRouter([{ path: '*', element: null }], { window: on.window as unknown as Window & typeof globalThis });
   code.trackSheetPages(router);
+  code.movesAfterSheets?.(router);
   code.installSheetBack();
   const at = () => router.state.location.pathname + router.state.location.search;
   for (const path of paths) await router.navigate(path);
@@ -250,6 +251,98 @@ test('a page that moves on while the closed sheet still steps back is the only o
   assert.equal(await back(), '/news');
 });
 
+const tick = () => new Promise((done) => setTimeout(done, 1));
+
+async function closed(...paths: string[]) {
+  const all = await visit(...paths);
+  all.holdBack({ dismiss: () => undefined })();
+  await tick();
+  return all;
+}
+
+test('a page opened while the closed sheet still steps back stays open, and back finds the page before it', async () => {
+  const { on, router, at, back, forward } = await closed('/news', '/groups/club');
+  void router.navigate('/groups');
+  await on.settle();
+  assert.equal(at(), '/groups');
+  assert.equal(on.path(), '/groups');
+  assert.equal(await back(), '/groups/club');
+  assert.equal(await forward(), '/groups');
+  assert.equal(await back(), '/groups/club');
+  assert.equal(await back(), '/news');
+});
+
+test('a press twice while the closed sheet steps back opens the page once', async () => {
+  const { on, router, back } = await closed('/news', '/groups/club');
+  const moves = [router.navigate('/groups'), router.navigate('/groups')];
+  await on.settle();
+  await Promise.all(moves);
+  assert.equal(on.path(), '/groups');
+  assert.equal(await back(), '/groups/club');
+});
+
+test('pages opened and replaced while the closed sheet steps back come in their order', async () => {
+  const { on, router, at, back } = await closed('/news', '/groups/club');
+  const moves = [router.navigate('/groups'), router.navigate('/people', { replace: true })];
+  await on.settle();
+  await Promise.all(moves);
+  assert.equal(at(), '/people');
+  assert.equal(await back(), '/groups/club');
+});
+
+test('a step back over the page while the closed sheet still steps back leaves that page', async () => {
+  const { on, router, at } = await closed('/news', '/groups/club');
+  void router.navigate(-1);
+  await on.settle();
+  assert.equal(at(), '/news');
+  assert.equal(on.path(), '/news');
+});
+
+test('a sheet opened while a page waits for the step back lies on the new page', async () => {
+  const { on, router, holdBack, at, back } = await closed('/news', '/groups/club');
+  void router.navigate('/groups');
+  await on.settle();
+  let shut = 0;
+  holdBack({ dismiss: () => shut++ });
+  assert.equal(await back(), '/groups');
+  assert.equal(shut, 1);
+  assert.equal(at(), '/groups');
+  assert.equal(await back(), '/groups/club');
+});
+
+test('a page opened right after a reload with a sheet open waits for the step off the sheet', async () => {
+  const on = tab([page('people'), page('profile'), sheet('profile')]);
+  const code = await load(on);
+  code.watchSheetPages();
+  const router = createBrowserRouter([{ path: '*', element: null }], { window: on.window as unknown as Window & typeof globalThis });
+  code.trackSheetPages(router);
+  code.movesAfterSheets?.(router);
+  code.installSheetBack();
+  void router.navigate('/groups');
+  await on.settle();
+  assert.equal(on.path(), '/groups');
+  assert.equal(on.where(), 2);
+});
+
+test('a step back that never lands holds a page for one second at most', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { on, router, holdBack, at } = await visit('/news', '/groups/club');
+  on.history.back = () => 0;
+  holdBack({ dismiss: () => undefined })();
+  t.mock.timers.tick(0);
+  void router.navigate('/groups');
+  t.mock.timers.tick(999);
+  assert.equal(at(), '/groups/club');
+  t.mock.timers.tick(1);
+  assert.equal(at(), '/groups');
+});
+
+test('without a sheet a page opens at once', async () => {
+  const { router, at } = await visit('/news');
+  void router.navigate('/groups');
+  assert.equal(at(), '/groups');
+});
+
 test('back from a page opened in a sheet finds the page as it moved on under that sheet', async () => {
   const { holdBack, router, back } = await visit('/news', '/groups/club/talk');
   const letGo = holdBack({ dismiss: () => undefined });
@@ -298,7 +391,7 @@ test('forward goes on to a page that was opened in a sheet, also after a reload'
 test('the sheets see a step back before the router does, and hear when a page moves on', () => {
   const router = readFileSync(join(import.meta.dirname, '../src/router.tsx'), 'utf8');
   assert.match(router, /^watchSheetPages\(\);\nexport const router = createBrowserRouter\(/m);
-  assert.match(router, /^trackSheetPages\(router\);$/m);
+  assert.match(router, /^trackSheetPages\(router\);\nmovesAfterSheets\(router\);$/m);
 });
 
 test('a window that will not close yet stays the first that back closes, and the sheet under it stays', async () => {

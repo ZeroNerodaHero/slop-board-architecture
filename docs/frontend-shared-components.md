@@ -560,6 +560,10 @@ the copy keeps its mark and the page's own entry gets the new address on the ste
 behind. `watchSheetPages()` runs right before the router is made: chromium runs window listeners in the order they were
 added, and the router has to read the corrected address. Forward passes over the entry of a closed sheet when a page was
 opened from that sheet.
+The last sheet to close steps back off its entry, and the browser takes that step a moment later. A page opened in that
+moment would be stepped off again, so `movesAfterSheets(router)` lets `router.navigate` wait for the step (one second at
+most). A replace does not wait: it is put right on the step back, as above. With no step on its way the router moves
+at once. A desktop window has no entry of its own, so closing one never makes a page wait.
 
 `export function focusOnOpen`: A dialog just opened with `showModal()`: the caret goes in its first box (`selector`) on a
 desktop. On a phone it does not: that raises the keyboard while the sheet is still sliding up,
