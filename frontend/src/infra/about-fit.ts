@@ -88,6 +88,7 @@ const CELL_PX = 71.5;
 const LEAST_CELL_PX = 67;
 const WIDEST_CELL_PX = 135.4;
 const CELL_STEPS = 64;
+const CUT_STEPS = 16;
 const TEXT_SIZES = [1, 1.25];
 const EDGE_PX = 2;
 const PAD_PX = 12;
@@ -97,6 +98,7 @@ const SURELY = 0.96;
 const FEW_LETTERS = 10.5;
 const SURELY_FEW = 0.8;
 const AT_MOST_WIDE = 1.07;
+const CUT_WIDE = 1.04;
 const AT_LEAST_WIDE = 0.99;
 const AT_MOST_TALL = 1.02;
 const SMALL = 8;
@@ -342,27 +344,29 @@ const inRows = (px: number, cols: number, cell: number) => (px + gapFor(cols)) /
 
 function rowsOfWords(b: AboutBlock, w: number, cols: number, view: View): number {
   const px = wordsTall(b, roomOf(b, w, cols, view) * AT_LEAST_WIDE);
-  return px === null ? 0 : inRows(px * view.text * AT_MOST_TALL + 2 * leastPad(b), cols, view.cell) * view.part;
+  return px === null ? 0 : inRows(px * view.text * view.part * AT_MOST_TALL + 2 * leastPad(b), cols, view.cell);
 }
 
-function firstWhole(b: AboutBlock, rows: number, cols: number, text: number): View {
-  const viewAt = (step: number): View => ({ cell: LEAST_CELL_PX + ((WIDEST_CELL_PX - LEAST_CELL_PX) * step) / CELL_STEPS, text, part: 1 });
+function shownIn(b: AboutBlock, rows: number, cols: number, text: number): View[] {
   const widest = b.kind === 'heading' ? 1 : widestIn(linesOf(b));
-  const least = (step: number) => {
-    const view = viewAt(step);
-    const room = roomOf(b, b.w, cols, view);
+  const viewAt = (step: number): View => {
+    const cell = LEAST_CELL_PX + ((WIDEST_CELL_PX - LEAST_CELL_PX) * step) / CELL_STEPS;
+    const room = roomOf(b, b.w, cols, { cell, text, part: 1 });
     const surely = room < FEW_LETTERS * widest ? SURELY_FEW : SURELY;
-    return inRows((wordsTall(b, room * AT_MOST_WIDE) ?? 0) * text * surely + 2 * leastPad(b), cols, view.cell);
+    const shown = rows * pitchOf(cols, cell) - gapFor(cols) - 2 * leastPad(b);
+    if ((wordsTall(b, room * AT_MOST_WIDE) ?? 0) * text * surely <= shown) return { cell, text, part: 1 };
+    return { cell, text, part: Math.min(1, Math.max(0, shown / ((wordsTall(b, room * CUT_WIDE) ?? 0) * text))) };
   };
-  const part = rows / least(CELL_STEPS);
-  if (part < 1) return { ...viewAt(CELL_STEPS), part };
   let [cut, whole] = [-1, CELL_STEPS];
-  while (whole - cut > 1) {
+  let first = viewAt(whole);
+  while (first.part === 1 && whole - cut > 1) {
     const step = Math.floor((whole + cut) / 2);
-    if (least(step) <= rows) whole = step;
+    const view = viewAt(step);
+    if (view.part === 1) [whole, first] = [step, view];
     else cut = step;
   }
-  return viewAt(whole);
+  const steps = Math.min(CUT_STEPS, whole);
+  return [first, ...Array.from({ length: steps }, (_, i) => viewAt(Math.floor((whole * i) / steps)))];
 }
 
 type Sized = { b: AboutBlock; w: number; h: number };
@@ -471,7 +475,7 @@ function straight(saved: AboutBlock[], from: number, to: number, rows: Rows, mos
   const views = (b: AboutBlock, exact: boolean) => {
     if (!exact) return [{ cell: CELL_PX, text: 1, part: 1 }];
     const next = nextWas(b);
-    const list = counted.views.get(b.id) ?? TEXT_SIZES.map((text) => (next < Infinity ? firstWhole(b, Math.min(hMax(from), next - b.row), from, text) : { cell: LEAST_CELL_PX, text, part: 1 }));
+    const list = counted.views.get(b.id) ?? TEXT_SIZES.flatMap((text) => (next < Infinity ? shownIn(b, Math.min(hMax(from), next - b.row), from, text) : [{ cell: LEAST_CELL_PX, text, part: 1 }]));
     counted.views.set(b.id, list);
     return list;
   };

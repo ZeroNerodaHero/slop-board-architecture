@@ -90,12 +90,12 @@ test('a box made narrower on the small grid gets the free row its words need, an
   const page = [0, 1, 2].flatMap((r) => [block(`a${r}`, 1, 1 + r * 4, 5, 3), block(`b${r}`, 6, 1 + r * 4, 5, 3), block(`c${r}`, 11, 1 + r * 4, 6, 3)]);
   const rows = (list: AboutBlock[]) => regridded(list, 16, 8).map((b) => [b.col, b.row, b.w, b.h]);
   const at = (step: number) => [0, 1, 2].flatMap((r) => [[1, 1 + r * step, 3, 2], [4, 1 + r * step, 2, 2], [6, 1 + r * step, 3, 2]]);
-  assert.deepEqual(rows(page.map((b) => said(b, 14))), at(3));
+  assert.deepEqual(rows(page.map((b) => said(b, 6))), at(3));
   assert.deepEqual(rows(page.map((b) => said(b, 2))), at(2));
 });
 
 test('a row with no free row below grows as one when a box in it got narrower', () => {
-  const page = [0, 1].flatMap((r) => [3, 5, 3, 5].map((w, i) => said(block(`${r}${i}`, [1, 4, 9, 12][i]!, 1 + r * 4, w, 4), i === 1 ? 14 : 2)));
+  const page = [0, 1].flatMap((r) => [3, 5, 3, 5].map((w, i) => said(block(`${r}${i}`, [1, 4, 9, 12][i]!, 1 + r * 4, w, 4), i === 1 ? 6 : 2)));
   assert.deepEqual(regridded(page, 16, 8).map((b) => [b.col, b.row, b.w, b.h]), [[1, 3], [4, 2]].flatMap(([row, h]) => [1, 3, 5, 7].map((col) => [col, row, 2, h])));
 });
 
@@ -371,6 +371,20 @@ for (const [what, h, rows, over, from = 16, to = 8] of [
     assert.ok(now.h >= rows, `${now.h} rows, not ${rows}`);
   });
 
+for (const [count, h, rows, pad, from] of [
+  [15, 8, 8, 12, 16],
+  [10, 5, 5, 12, 16],
+  [9, 4, 6, 24, 16],
+  [9, 6, 7, 0, 16],
+  [9, 8, 6, 24, 32]
+] as const)
+  test(`a list of ${count} lines that was already cut in a box ${h} of ${from} high keeps the share of its lines that showed`, () => {
+    const md = Array.from({ length: count }, (_, i) => `- thing number ${i + 1}`).join('\n');
+    const saved = [...rowOf([5, 5, 6]).map((b, i) => ({ ...b, col: ((b.col - 1) * from) / 16 + 1, w: (b.w * from) / 16, h, pad, md: i === 1 ? md : 'A few words.' })), block('under', 1, h + 1, from, 2)];
+    const now = regridded(saved, from, 8)[1]!;
+    assert.deepEqual([now.w, now.h], [2, rows]);
+  });
+
 test('a list that just fits a box of the large grid gets the rows it needs beside the wider gaps of the normal grid', () => {
   const md = Array.from({ length: 10 }, (_, i) => `- thing number ${i + 1}`).join('\n');
   const saved = [...rowOf([4, 4, 4, 4]).map((b) => ({ ...b, col: (b.col - 1) * 2 + 1, w: 8, h: 16, pad: 12, md })), block('under', 1, 17, 32, 4)];
@@ -412,19 +426,19 @@ const besideTwo = (md: string) => regridded([...rowOf([5, 5, 6]).map((b, i) => (
 const times = (count: number, text: string, between: string) => Array.from({ length: count }, () => text).join(between);
 
 for (const [what, h, rows, md] of [
-  ['the indent of a numbered list', 6, 5, Array.from({ length: 4 }, (_, i) => `${i + 1}. draw the cat and the garden`).join('\n')],
-  ['the indent of a quoted line', 6, 5, times(4, '> draw the cat and the garden', '\n')],
+  ['the indent of a numbered list', 6, 7, Array.from({ length: 4 }, (_, i) => `${i + 1}. draw the cat and the garden`).join('\n')],
+  ['the indent of a quoted line', 6, 8, times(4, '> draw the cat and the garden', '\n')],
   ['the wide letters of korean', 6, 5, '주말에는 빵을 구워 강가의 작은 시장에서 팝니다. 호밀빵은 보통 열 시 전에 다 팔리니 일찍 오세요. 고양이와 정원 그림도 그립니다.'],
   ['the widths of cyrillic letters', 12, 10, 'Я рисую маленькие комиксы о моей кошке и саде, и почти каждую неделю выкладываю здесь новый. По выходным я пеку хлеб и продаю его на рынке.'.toUpperCase()],
   ['the widths of greek letters', 10, 8, 'Ζωγραφίζω μικρά κόμικς για τη γάτα μου και τον κήπο, και σχεδόν κάθε εβδομάδα ανεβάζω ένα καινούργιο εδώ. Τα σαββατοκύριακα ψήνω ψωμί.'],
   ['an empty line as the small gap it is drawn with', 6, 3, times(5, 'one line', '\n\n')],
   ['the gap between two parts', 6, 4, times(8, 'one line', '\n\n')],
-  ['a heading in a text at the size it is drawn', 8, 5, times(6, '## watercolours and commissions', '\n')],
+  ['a heading in a text at the size it is drawn', 8, 8, times(6, '## watercolours and commissions', '\n')],
   ['the bold letters of a heading in a text', 8, 8, times(4, '## new drawings every friday', '\n')],
   ['a size mark in a size mark only up to the largest size', 10, 8, `${'{2xl|'.repeat(4)}hi${'}'.repeat(4)}`],
   ['chinese that wraps at any letter', 3, 3, `hi ${'漢字かなはい今日は猫と庭の絵を描きました'.repeat(3).slice(0, 30)}`],
   ['the words of a link and not its address', 6, 3, times(2, '[my shop](https://example.com/a/very/long/address/of/a/page)', ' and ')],
-  ['a text of more than sixty lines to its end', 20, 15, times(30, saying(85), ' ')]
+  ['a text of more than sixty lines to its end', 16, 13, times(30, saying(85), ' ')]
 ] as const)
   test(`a box made narrower counts ${what}`, () => {
     const row = rowOf([5, 5, 6]).map((b, i) => ({ ...b, h, pad: 12, md: i === 1 ? md : 'A few words.' }));
