@@ -13,12 +13,12 @@ test('a dm thread that fails to load is marked failed, and a new load clears it'
   const fail = fetch.slice(fetch.indexOf('} catch (err) {'));
   assert.ok(fail.includes('lines: prev?.lines ?? []'), 'keeps the lines it had');
   assert.ok(fail.includes('failed: true'), 'marks the thread failed');
-  assert.ok(fail.includes('if (failed?.loaded || failed?.lines.length) showDmNotice('), 'an empty failed thread skips the notice');
+  assert.ok(fail.includes('if (failed?.loaded || (failed?.lines.length && failed.drawn)) showDmNotice('), 'a failed thread that never loaded skips the notice');
 });
 
 test('a failed dm thread offers a retry instead of a skeleton forever', () => {
-  assert.ok(friend.includes('!thread?.loaded && !thread?.failed && lines.length === 0 && <ChatSkeleton'));
-  assert.ok(friend.includes('thread?.failed && lines.length === 0 && <ThreadFailed name={name} />'));
+  assert.ok(friend.includes('{waiting && !thread?.failed && <ChatSkeleton'));
+  assert.ok(friend.includes('{waiting && thread?.failed && (lines.length === 0 ? <ThreadFailed name={name} /> : <OlderFailed name={name} />)}'));
   const failed = friend.slice(friend.indexOf('function ThreadFailed'), friend.indexOf('function MascotWords'));
   assert.ok(failed.includes('could not load'));
   assert.ok(failed.includes('try again'));

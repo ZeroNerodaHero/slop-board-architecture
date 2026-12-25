@@ -310,6 +310,41 @@ async function pressChat(page) {
   await thread;
   await wait(150);
 }
+async function liveInSlowChat(start, history = lines) {
+  const got = await withUnread(start);
+  const { page, net, box } = got;
+  const live = (id) => {
+    const line = { id, from: 'pal1', to: 'ann', text: `line ${id}`, at: NOW + (id - 100) * 120000 };
+    box.lines = [...box.lines, line];
+    tell(net, { type: 'dm', ...line });
+  };
+  const asks = [];
+  await page.route('**/api/dm/pal1', async (route) => {
+    const how = await new Promise((done) => asks.push(done));
+    return how === 'fail' ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' }) : route.fallback();
+  });
+  cutOff(got.files);
+  box.lines = history;
+  live(100);
+  await page.waitForFunction(() => document.querySelector('#friend-pal1').lastElementChild.textContent === '3 new');
+  await page.locator('#friend-pal1').tap();
+  await page.locator('#friend-chat-log [data-id="100"]').waitFor();
+  await wait(600);
+  const view = () =>
+    page.evaluate(() => {
+      const box = (el) => el && ['left', 'top', 'width', 'height'].map((side) => el.getBoundingClientRect()[side]);
+      const log = document.querySelector('#friend-chat-log');
+      const row = log.querySelector('#friend-chat-older-failed');
+      const bones = log.querySelector('[data-chat-skeleton]');
+      return { live: box(log.querySelector('[data-id="100"]')), row: box(row), words: row?.innerText.split('\n'), bones: bones && [...bones.children].map(box), room: box(log.querySelector('#chat-loading')) };
+    });
+  const answered = async (how) => {
+    asks.at(-1)(how);
+    await page.waitForFunction((sel) => document.querySelector(sel) && !document.querySelector('#chat-loading'), how === 'fail' ? '#friend-chat-older-failed' : '#friend-chat-log [data-id="3"]');
+    await wait(300);
+  };
+  return { ...got, live, asks, view, answered, again: page.locator('#friend-chat-older-retry') };
+}
 const word = (id, channel, text) => ({ id: `${id}-0`, from: 'pal1', channel, text, verified: true, groups: [], avatar: null, at: id, images: [] });
 const withGroups = () => {
   const channels = [group.channels[0], { name: 'memes', about: '', home: false, can_delete: true, can_edit: true }, { name: 'talk', kind: 'voice', about: '', home: false, can_delete: true, can_edit: true }];
@@ -869,6 +904,126 @@ const CASES = {
         await log.getByText('line 1').first().waitFor();
         await wait(300);
         same([box.puts, box.read], [1, 4], 'marked read once it loaded');
+      }
+    ])
+  ),
+  'a slow chat with a live message draws the loading skeleton above it': async (start) => {
+    const { page, view, live, asks, answered } = await liveInSlowChat(start);
+    const was = await view();
+    expect(was.room && was.room[3] > 100 && was.bones.length > 5, `no skeleton: ${JSON.stringify(was)}`);
+    expect(was.room[1] + was.room[3] <= was.live[1], 'the skeleton is not above the message');
+    live(101);
+    await page.locator('#friend-chat-log [data-id="101"]').waitFor();
+    await wait(300);
+    same((await view()).bones, was.bones, 'the skeleton once another message came');
+    await answered();
+    same(await page.locator('#chat-loading, #friend-chat-older-failed').count(), 0, 'the skeletons and rows once loaded');
+    same(asks.length, 1, 'the times the chat was asked for');
+  },
+  'a failed chat with a live message says so in a row and loads again in place': async (start) => {
+    const { page, box, view, live, asks, answered, again } = await liveInSlowChat(start);
+    await answered('fail');
+    const was = await view();
+    same(was.words, ['older messages did not load', 'try again'], 'the words of the row');
+    same(await page.getByRole('button', { name: 'try again', exact: true }).count(), 1, 'the buttons called try again');
+    same(await page.locator('#friend-chat-error').count(), 0, 'the errors in the box');
+    expect(!(await focused(page)).id.startsWith('friend-chat-older'), 'the row took the focus');
+    live(101);
+    await page.locator('#friend-chat-log [data-id="101"]').waitFor();
+    await wait(300);
+    same((await view()).row, was.row, 'the row once another message came');
+    await again.focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#chat-loading').waitFor();
+    same(await again.count(), 0, 'the rows while it loads again');
+    await answered('fail');
+    same((await view()).row, was.row, 'the row after a second failure');
+    same(box.puts, 0, 'the marks before it loaded');
+    await again.tap();
+    await answered();
+    same(await again.count(), 0, 'the rows once loaded');
+    same([asks.length, box.puts, box.read], [3, 1, 101], 'the asks, the marks and the line read');
+  },
+  'a double press on try again asks for the chat once': async (start) => {
+    const { page, asks, answered, again } = await liveInSlowChat(start);
+    await answered('fail');
+    await again.evaluate((button) => {
+      button.click();
+      button.click();
+    });
+    await wait(400);
+    same(asks.length, 2, 'the asks after a double press');
+    await answered();
+    same(await page.locator('#friend-chat-log [data-id="1"]').count(), 1, 'the first message drawn');
+    same(asks.length, 2, 'the asks in the end');
+  },
+  'a loaded chat that loads again once the link is back shows no skeleton and no row': async (start) => {
+    const { page, net, files } = await withUnread(start);
+    cutOff(files);
+    await page.locator('#friend-pal1').tap();
+    await page.locator('#friend-chat-log [data-id="3"]').waitFor();
+    await wait(500);
+    const place = () => page.evaluate(() => [...document.querySelectorAll('#friend-chat-log [data-id]')].map((line) => line.getBoundingClientRect().top));
+    const was = await place();
+    let come;
+    const asked = new Promise((done) => (come = done));
+    await page.route('**/api/dm/pal1', async (route) => {
+      come();
+      await wait(600);
+      return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' });
+    });
+    await [...net.sockets].at(-1).close();
+    await asked;
+    for (const when of ['while it loads again', 'once that failed']) {
+      await wait(300);
+      same([await page.locator('#chat-loading, #friend-chat-older-failed').count(), await place()], [0, was], when);
+      await wait(700);
+    }
+  },
+  'a friend renamed while their chat loads leaves no skeleton behind': async (start) => {
+    const { page, net, asks } = await liveInSlowChat(start);
+    tell(net, { type: 'dm', id: 101, from: 'pal40', from_id: 'pal1', to: 'ann', text: 'line 101', at: NOW + 120000 });
+    await page.locator('#friend-chat-log [data-id="101"]').waitFor();
+    await page.waitForFunction(() => !document.querySelector('#chat-loading'));
+    asks.at(-1)();
+    await wait(300);
+    same(await page.locator('#chat-loading, #friend-chat-older-failed').count(), 0, 'the skeletons and rows');
+  },
+  'try again under way when its chat is closed draws nothing and asks no more': async (start) => {
+    const { page, box, asks, answered, again } = await liveInSlowChat(start);
+    await answered('fail');
+    await again.tap();
+    await page.locator('#chat-loading').waitFor();
+    await back(page);
+    await shows(page, 'account', 'closed');
+    await page.locator('#friend-pal2').tap();
+    await page.locator('#friend-chat-wave').waitFor();
+    asks.at(-1)();
+    await wait(1500);
+    same(await page.locator('#friend-chat-log [data-id]').count(), 0, 'the messages in the other chat');
+    same([asks.length, box.puts], [2, 0], 'the asks and the marks');
+  },
+  ...Object.fromEntries(
+    [
+      ['a short', lines],
+      ['a long', Array.from({ length: 40 }, (_, i) => ({ ...lines[0], id: i + 1, text: `line ${i + 1}${i % 8 === 1 ? ' and more words'.repeat(9) : ''}`, at: NOW - (100 - i) * 60000 }))]
+    ].map(([name, history]) => [
+      `a live message stays in its place while ${name} chat loads, fails and loads again`,
+      async (start) => {
+        const { page, view, asks, answered, again } = await liveInSlowChat(start, history);
+        const { live, room } = await view();
+        expect(room, 'no skeleton');
+        await answered('fail');
+        same((await view()).live, live, 'the message under the failed row');
+        await again.tap();
+        await wait(400);
+        const now = await view();
+        same([now.live, now.room], [live, room], 'the message and the skeleton while it loads again');
+        await answered();
+        same((await view()).live, live, 'the message under the older ones');
+        const over = await page.evaluate(() => [...document.querySelectorAll('#friend-chat-log [data-id]')].filter((row) => row.querySelector('[data-bubble]').getBoundingClientRect().bottom > row.getBoundingClientRect().bottom + 1).length);
+        same(over, 0, 'the messages taller than their row');
+        same(asks.length, 2, 'the asks');
       }
     ])
   ),

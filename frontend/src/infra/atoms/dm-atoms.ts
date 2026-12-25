@@ -57,6 +57,7 @@ export interface Thread {
   verified?: boolean;
   flagged?: boolean;
   failed?: boolean;
+  drawn?: boolean;
   asked?: string;
 }
 
@@ -607,6 +608,7 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
       ...prev,
       lines: merge((prev?.lines ?? []).filter((l) => l.id >= from), late.redo(sinceRenamed(lines, me))),
       loaded: !early,
+      drawn: true,
       start: whole,
       failed: false,
       heard: Math.max(prev?.heard ?? 0, lines.at(-1)?.id ?? 0),
@@ -626,7 +628,7 @@ async function fetchThread(name: string, quiet = false): Promise<void> {
     if (quiet && store.get(dmThreadsAtom)[name]?.loaded) return;
     setThread(name, (prev) => ({ ...prev, lines: prev?.lines ?? [], loaded: prev?.loaded ?? false, start: prev?.start ?? false, failed: true }));
     const failed = store.get(dmThreadsAtom)[name];
-    if (failed?.loaded || failed?.lines.length) showDmNotice(`${NOT_LOADED}: ${messageOf(err)}`);
+    if (failed?.loaded || (failed?.lines.length && failed.drawn)) showDmNotice(`${NOT_LOADED}: ${messageOf(err)}`);
   } finally {
     late.close();
     load.hear('failed');
@@ -1444,7 +1446,10 @@ function retarget(fromId: string, peer: string) {
       return [d];
     })
   );
-  if (store.get(dmActiveAtom) === old) store.set(dmActiveAtom, peer);
+  if (store.get(dmActiveAtom) === old) {
+    store.set(dmActiveAtom, peer);
+    void loadThread(peer);
+  }
   const results = store.get(dmResultsAtom);
   if (results?.name === old) store.set(dmResultsAtom, { ...results, name: peer });
 }
