@@ -38,7 +38,7 @@ these run against the whole stack (`./scripts/test.sh <name>`):
 
 these need no server stack, only `frontend/` at `BASE_URL` (default http://localhost:5173), and mock the api:
 
-- `about-kept.js`: a text kept on the device never covers a newer one, a press on retry without network still holds after a reload, and a log out saves the last words first (`ENGINE`, `ONLY`, `LANES`).
+- `about-kept.js`: a text kept on the device never covers a newer one, also after a sleep, a press on retry without network still holds after a reload, and a log out saves the last words first (`ENGINE`, `ONLY`, `LANES`).
 - `about-retry.js`: retry and publish in the about editor take one press for one press, by mouse, touch, key and double tap, at four widths (`ENGINE`, `ONLY`, `SHAPES`, `LANES`). its failed save is a refusal, which the editor does not make again on its own.
 - `about-upload.js`: a picture still uploading survives publish, leaving and a turn, and a discarded one never comes back (`ENGINE`, `ONLY`, `LANES`, and `HELD` for how many ms an upload takes).
 - `account-notifications.js`: on a phone, notifications and settings open over the account sheet and close back to it, and the links in settings lead to their page (`ENGINE`, `ONLY`, `LANES`).

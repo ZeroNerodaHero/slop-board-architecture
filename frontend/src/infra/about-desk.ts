@@ -3,7 +3,7 @@ import { atom } from 'jotai';
 import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/infra/about-blocks';
 import { dayNow, hear, isAfter, type Order, orderNow, orderOf, rightNow, serverTime, type Span, type When, type Written } from '@/infra/about-clock';
 import { pushed, stepped } from '@/infra/about-presets';
-import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lastMarks, lyingBeside, type MadeOn, marksOf, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteUnsure, type Pressed, readKept, savedPast, type Seen, sentBefore, sentFrom, type Source, unprint, writeKept } from '@/infra/about-kept';
+import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lastMarks, lyingBeside, type MadeOn, marksOf, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteUnsure, type Pressed, readKept, savedAfter, savedPast, type Seen, sentBefore, sentFrom, type Source, stampOf, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
 import { idOfThisLogin, mayRecover, meAtom, myIdAtom, onLeaving, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
@@ -513,9 +513,9 @@ export class AboutDesk {
     }
     const over = this.reset?.blocks === screen.blocks ? [this.reset.version || stamped(), ...(ahead ? this.sent.filter((one) => !this.wentLive.includes(one)) : [])] : [this.base.startsWith(PRINT) ? stamped() : this.base, ...this.known().sent];
     mark.n += 1;
-    const stamp = `${mark.key}-${mark.n.toString(36)}`;
+    const stamp = stampOf(mark.key, mark.n);
     const id = this.keeper();
-    if (id !== null) noteSent(id, mark.key, mark.n, typed);
+    if (id !== null) noteSent(id, mark.key, mark.n, typed, screen.blocks === this.latest.current && screen.cols === this.latestCols.current ? this.edited.nth : undefined);
     this.sent = [...this.sent, stamp].slice(-SENT_MAX);
     if (goes) this.wentLive = [...this.wentLive, stamp].slice(-SENT_MAX);
     this.prints = [...this.prints, PRINT + printOf(screen)].slice(-PRINTS_MAX);
@@ -634,7 +634,7 @@ export class AboutDesk {
     if (!latest()) return false;
     const read = await this.read().catch(() => null);
     if (read?.draft.version !== other.version || printOf(read.draft) !== printOf({ blocks, cols }) || !this.mine() || !latest()) return false;
-    this.took(read.draft, `${this.mark.key}-${n.toString(36)}`, true);
+    this.took(read.draft, stampOf(this.mark.key, n), true);
     this.savedIs({ blocks, cols });
     return true;
   }
@@ -1130,7 +1130,11 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const late = running || lines.has(name);
   if (mine && kept.length === 0 && (moved || (loose && late))) return readDesk(name, wanted);
   const settledHere = id !== null && isOwn(sentFrom(id), draft.version ?? '');
-  const outdone = (edit: KeptCopy) => edit.lost || (settledHere && foundIn({ ...edit, unsure: false }, draft, written) === 'newer');
+  const isNewerHere = (edit: KeptCopy) => {
+    const order = foundIn({ ...edit, unsure: false }, draft, written);
+    return order === 'newer' || (order === 'unsure' && savedAfter(id!, draft.version!, edit));
+  };
+  const outdone = (edit: KeptCopy) => edit.lost || (settledHere && isNewerHere(edit));
   const found = new Map<KeptCopy, Found>(kept.map((edit) => [edit, outdone(edit) ? 'newer' : foundIn(edit, draft, written)]));
   const past = kept.flatMap((edit) => (found.get(edit) === 'same' ? (edit.past ?? []) : []));
   const gone = id === null ? [] : [...savedPast(id), ...past];

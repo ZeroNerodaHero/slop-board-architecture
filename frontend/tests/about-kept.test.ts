@@ -5982,3 +5982,131 @@ for (const by of [0, -300, -4000, -60_000, -3_600_000])
       assert.deepEqual([shown.desk.unsaved, idsOf(draft)], [false, ['a', 'one', 'two']]);
       assert.ok(putsSent() - before <= 2);
     });
+
+const MINUTES = 600_000;
+async function closedAfterSleep(t: TestContext) {
+  const first = await openTab();
+  const one = await first.edit();
+  const day = Date.now;
+  t.mock.method(Date, 'now', () => day() + MINUTES);
+  save = 'fail';
+  await typed(one, 'a', 'one');
+  save = 'ok';
+  const two = await (await openTab()).edit();
+  await settle();
+  await typed(two, 'a', 'one', 'two');
+  two.close();
+  await settle();
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+  await first.hide();
+  await settle();
+  const slot = JSON.parse(disk.get('about-edit:id-ann:3')!) as { typed: { last: number | null } };
+  assert.deepEqual([keptIds(), slot.typed.last], [[['about-edit:id-ann:3', ['a', 'one']]], null]);
+  calls = [];
+}
+
+test('words saved in a second tab stay when the first tab, asleep before its last words, is closed later', async (t) => {
+  await closedAfterSleep(t);
+  for (let visit = 0; visit < 2; visit++) {
+    const next = await (await openTab()).edit();
+    await settle();
+    assert.deepEqual([shownIn(next), next.desk.unsaved, idsOf(draft), keptIds(), sentNow()], [['a', 'one', 'two'], false, ['a', 'one', 'two'], [], []]);
+  }
+  await typed(await (await openTab()).edit(), 'a', 'one', 'two', 'more');
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two', 'more']);
+});
+
+test('after a sleep a text another device saved past still waits for a press', async (t) => {
+  await closedAfterSleep(t);
+  draft = doc('a', 'theirs');
+  version();
+  for (let visit = 0; visit < 2; visit++) {
+    const next = await (await openTab()).edit();
+    await settle();
+    assert.deepEqual([shownIn(next), next.desk.unsaved, idsOf(draft), sentNow()], [['a', 'one'], true, ['a', 'theirs'], []]);
+  }
+  const next = await (await openTab()).edit();
+  assert.equal(await next.desk.flush(true), true);
+  assert.deepEqual(idsOf(draft), ['a', 'one']);
+});
+
+test('after a sleep a save that does not tell what number it was sent with decides nothing', async (t) => {
+  await closedAfterSleep(t);
+  const list = JSON.parse(disk.get('about-sent:id-ann')!) as { times: unknown[][] };
+  disk.set('about-sent:id-ann', JSON.stringify({ ...list, times: list.times.map((row) => row.slice(0, 4)) }));
+  const next = await (await openTab()).edit();
+  await settle();
+  assert.deepEqual([shownIn(next), next.desk.unsaved, idsOf(draft), sentNow()], [['a', 'one'], true, ['a', 'one', 'two'], []]);
+});
+
+test('a press on retry does not make a save sent before other words were typed newer than them', async (t) => {
+  await closedAfterSleep(t);
+  const { savedAfter, notePress } = await import('../src/infra/about-kept.ts');
+  const slot = JSON.parse(disk.get('about-edit:id-ann:3')!) as { nth: number };
+  const list = JSON.parse(disk.get('about-sent:id-ann')!) as { times: [string, number, number, number, number][] };
+  const [desk, n] = list.times.find((row) => row[4] > slot.nth)!;
+  const later = (nth: number, pressed?: number) => savedAfter('id-ann', `${desk}-${n.toString(36)}`, { numbered: true, nth, ...(pressed ? { pressed: { at: 1, nth: pressed, typed: null } } : {}) } as never);
+  const sent = list.times.find((row) => row[0] === desk && row[1] === n)![4];
+  notePress('id-ann', desk, sent + 50);
+  assert.deepEqual([later(sent - 1), later(sent), later(sent + 10), later(sent - 1, sent + 1)], [true, false, false, false]);
+});
+
+test('words typed while a discard in another tab still reads are not dropped for it after a sleep', async (t) => {
+  await typed(await (await openTab()).edit(), 'a', 'one');
+  const first = await openTab();
+  const one = await first.edit();
+  const two = await (await openTab()).edit();
+  const day = Date.now;
+  t.mock.method(Date, 'now', () => day() + MINUTES);
+  const read = await two.desk.readLive();
+  save = 'fail';
+  await typed(one, 'a', 'one', 'two');
+  save = 'ok';
+  two.desk.edit(read.page.blocks, 16, true, read);
+  await settle();
+  assert.equal(await two.desk.flush(true), true);
+  assert.deepEqual(idsOf(draft), ['a']);
+  two.close();
+  await first.hide();
+  calls = [];
+  const next = await (await openTab()).edit();
+  await settle();
+  assert.deepEqual([shownIn(next), next.desk.unsaved, idsOf(draft), sentNow()], [['a', 'one', 'two'], true, ['a'], []]);
+});
+
+test('older words sent again while newer ones wait do not note the number of the newer ones', async (t) => {
+  const pass = stillClock(t);
+  serverNow = Date.now;
+  const e = await (await openTab()).edit();
+  draft = doc('a', 'theirs');
+  version();
+  pass(1_000);
+  const saves: (() => void)[] = [];
+  held = saves;
+  e.set(true, 'a', 'one');
+  await wait(5);
+  const numberNow = () => (JSON.parse(disk.get('about-edit:id-ann:3')!) as { nth: number }).nth;
+  const first = numberNow();
+  pass(1_000);
+  e.set(true, 'a', 'one', 'two');
+  await wait(5);
+  const newer = numberNow();
+  held = null;
+  for (const go of saves) go();
+  await settle();
+  assert.equal(await e.desk.flush(), true);
+  const { times } = JSON.parse(disk.get('about-sent:id-ann')!) as { times: (number | null)[][] };
+  assert.deepEqual([times.map((row) => row[4]), puts().map((c) => c.blocks)], [[first, null, newer], [['a', 'one'], ['a', 'one', 'two']]]);
+});
+
+for (const way of ['another account', 'a log out'])
+  test(`after a sleep nothing of the edit is left for ${way}`, async (t) => {
+    await closedAfterSleep(t);
+    if (way === 'a log out') await (await openTab()).auth.logout();
+    else {
+      const bob = await (await openTab(BOB)).edit();
+      await settle();
+      assert.deepEqual([shownIn(bob), bob.desk.unsaved], [idsOf(draft), false]);
+    }
+    assert.deepEqual([keptIds(), [...disk.keys()].filter((key) => key.includes('id-ann')), sentNow()], [[], [], []]);
+  });
