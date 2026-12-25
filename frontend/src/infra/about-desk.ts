@@ -9,6 +9,7 @@ import { type AskAgain, askAgain } from '@/infra/ask-again';
 import { idOfThisLogin, mayRecover, meAtom, myIdAtom, onLeaving, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
+import { isWriterChanged } from '@/infra/page-account';
 import { store } from '@/infra/store';
 
 export const unsentAtom = atom<{ name: string; why: string } | null>(null);
@@ -207,6 +208,7 @@ export class AboutDesk {
   private pressing = false;
   private asking = false;
   private refused = false;
+  barred: Error | null = null;
   private went = false;
   private placing: Edited | null = null;
   private reset: Reset | null = null;
@@ -312,6 +314,11 @@ export class AboutDesk {
     const same = owner === null || id === owner;
     this.refused = !same || name !== this.name || !this.mine();
     if (this.refused) throw same && id && name !== this.name ? new Overtaken('that is not your name') : notLoggedIn();
+  }
+
+  private async bar(): Promise<void> {
+    const why = await this.sure().catch((err: unknown) => err);
+    if (this.refused || !this.mine()) this.barred = why instanceof Overtaken ? why : notLoggedIn();
   }
 
   async asOwner<T>(send: () => Promise<T>): Promise<T> {
@@ -423,6 +430,7 @@ export class AboutDesk {
 
   finish(goes = false): void {
     this.finishing = true;
+    this.barred = null;
     this.believe();
     this.onPress = goes ? { ...this.now(), nth: this.edited.nth, runs: this.carrying(), saved: false, over: false } : null;
     this.went = false;
@@ -766,6 +774,7 @@ export class AboutDesk {
         this.careful = true;
         this.curable = !(err instanceof Overtaken) && mayRecover(err);
         this.missed(err);
+        if (this.onPress && err instanceof ApiError && isWriterChanged(err.data)) await this.bar();
         return false;
       } finally {
         this.unsure = false;

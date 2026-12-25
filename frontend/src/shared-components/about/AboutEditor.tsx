@@ -62,7 +62,7 @@ import {
 } from '@/infra/about-blocks';
 import { type AboutDesk, type DeskWatch, draftMoved } from '@/infra/about-desk';
 import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
-import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
+import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, notPublished, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
@@ -647,8 +647,9 @@ export function AboutEditor({
       onClose(out.live, out.draft === true || desk.waits());
       return;
     }
-    desk.stop(out.status);
-    if (!goes || (out.status !== NOT_SAVED && !moved)) return;
+    const status = goes && desk.barred ? notPublished(desk.barred) : out.status;
+    desk.stop(status);
+    if (!goes || (status !== NOT_SAVED && !moved)) return;
     if (desk.unsaved || desk.sending) wish.current = { desk, login };
     else if (!moved) {
       setStatus('');

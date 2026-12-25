@@ -2203,7 +2203,7 @@ test('a clock that was ahead does not cost the edit', async () => {
 });
 
 async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk, again = false) {
-  const { finish, NOT_PUBLISHED, NOT_SAVED } = await import('../src/infra/about-finish.ts');
+  const { finish, NOT_PUBLISHED, NOT_SAVED, notPublished } = await import('../src/infra/about-finish.ts');
   const { wireBlock } = await import('../src/infra/about-blocks.ts');
   const { api } = (await import(new URL(`../src/infra/api.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/api.ts');
   const { draftMoved } = (await import(new URL(`../src/infra/about-desk.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/about-desk.ts');
@@ -2227,6 +2227,7 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     lastLogin: () => '',
     draftMoved,
     NOT_PUBLISHED,
+    notPublished,
     setFinishes: () => undefined,
     onClose: (page: AboutPage | null, left: boolean) => Object.assign(seen, { closed: page, draft: left })
   };
@@ -2505,6 +2506,36 @@ for (const [how, { who, mark: change }] of Object.entries(accountChanges)) {
     assert.deepEqual(sentTo(), []);
   });
 }
+
+for (const [how, who, why] of [
+  ['another login', BOB, 'not logged in'],
+  ['a new name', { ...ANN, name: 'ann2' }, 'that is not your name']
+] as const)
+  test(`a publish whose own save is refused after ${how} is said on the page the editor left`, async () => {
+    const tab = await openTab();
+    const e = await tab.edit();
+    e.set(true, 'a', 'mine');
+    await wait(5);
+    await settle();
+    cookie = who;
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return real(url, init);
+      calls.push({ method: 'PUT', url, keepalive: false, blocks: [], turn: {} });
+      return says({ error: 'who you post as changed', code: 'post_as_changed' }, 409);
+    }) as typeof fetch;
+    calls = [];
+    const seen = await pressPublish(e.desk);
+    await settle();
+    const { store } = (await import(new URL(`../src/infra/store.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/store.ts');
+    const said = store.get(tab.desks.unsentAtom);
+    store.set(tab.desks.unsentAtom, null);
+    e.close();
+    await settle();
+    globalThis.fetch = real;
+    assert.deepEqual([seen.closed, seen.status, said], [null, `not published: ${why}`, { name: 'ann', why: `not published: ${why}` }]);
+    assert.deepEqual([sentTo().filter((call) => call.startsWith('POST')), idsOf(live), idsOf(draft)], [[], ['a'], ['a', 'mine']]);
+  });
 
 test('a press on retry and on publish never goes over the draft of another account that has the name now', async () => {
   for (const change of [undefined, 'in'] as const) {
