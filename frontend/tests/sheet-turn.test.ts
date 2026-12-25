@@ -275,8 +275,9 @@ const written: [string, string, string[]][] = [
   ['the pins sheet is low and keeps the place it is given', 'app/explore/PinSheet.tsx', ['useSheetBack(() => change.current(false), open, true, place);']],
   ['the group page keeps the place of its pins through a turn', 'app/explore/ServerRoom.tsx', ['const pinPlace = useSheetPlace(pinSheet);', 'place={pinPlace}']],
   ['notifications are low, but not over the account page', 'shared-components/Notifications.tsx', ['useSheetBack(closeNotifications, true, !over);']],
-  ['the search of the phone home lies under every sheet', 'app/home/phone-search.tsx', ['useSheetBack(close, on, true, UNDER_SHEETS)']],
-  ['the search of a phone board lies under every sheet', 'app/board/phone-board.tsx', ['useSheetBack(close, searching, true, UNDER_SHEETS)']],
+  ['the search of the phone home and of a phone board lies under every sheet', 'app/search/phone-search.tsx', ['useSheetBack(close, on, true, UNDER_SHEETS)']],
+  ['the phone home has that search', 'app/home/PhoneHome.tsx', ['const search = usePhoneSearch(SEARCH)']],
+  ['a phone board has that search', 'app/board/phone-board.tsx', ['const search = usePhoneSearch({ place, field: FIELD, opener: OPENER, page: board })']],
   ['a debug window is low', 'shared-components/debug/DebugPanel.tsx', ['useSheetBack(onClose, true, true);']]
 ];
 for (const [what, path, wanted] of written) {
