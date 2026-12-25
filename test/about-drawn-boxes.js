@@ -42,7 +42,16 @@ const TALL_WORDS = {
 };
 const HILLS = 'we close for two weeks and visit my sister in the hills, where the snow stays until March. Write to me when you want a loaf set aside, or just stop by and say hello to the cat. I draw small comics about';
 const COMICS = `I post a new one here. ${BREAD} In winter ${HILLS}`;
+const SHOP = 'my cat and the garden and the little shop by the river where I sell bread every friday until ten, and soup in winter, and lemon cake when the garden is full of flowers, and small comics about the hill behind the old mill';
+const linked = (label) => `[${label}](https://example.com/shop)`;
+const shopList = (letters) => ['bread', 'soup', 'cake'].map((sold) => `- ${linked(`{2xl|${sold} ${SHOP.slice(0, letters).trim()}}`)}`).join('\n');
 const PRESSED_WORDS = [
+  ['a large link', 640, 125, 13, { md: linked(`{2xl|${SHOP.slice(0, 64).trim()}}`) }],
+  ['a longer large link', 1100, 125, 12, { md: linked(`{2xl|${SHOP.slice(0, 124).trim()}}`) }],
+  ['a bold and large link', 640, 100, 14, { md: linked(`**{2xl|${SHOP.slice(0, 112).trim()}}**`) }],
+  ['a longer bold and large link', 1280, 125, 14, { md: linked(`**{2xl|${SHOP.slice(0, 202).trim()}}**`) }],
+  ['a list of large links', 700, 100, 14, { md: shopList(28) }],
+  ['a list of large links', 1180, 125, 14, { md: shopList(28) }],
   ['a heading over a long text', 900, 125, 10, { md: `### the hills, where\n${HILLS}` }],
   ['a long plain text', 900, 125, 12, { md: `my cat and the garden, and most weeks ${COMICS.slice(0, 225)}` }],
   ['a list of long lines', 900, 125, 9, { md: '- rye loaves are gone before\n- On weekends I bake\n- and sell it at the small market by the river.\n- In winter we close for two\n- rye loaves are gone before ten most days.' }],
@@ -794,7 +803,7 @@ const CASES = {
   ),
   ...Object.fromEntries(
     PRESSED_WORDS.map(([what, width, textSize, h, mid, cols = COLS]) => [
-      `${what} that showed every word shows them all on the small grid, text size ${textSize}`,
+      `${what} that showed every word shows them all on the small grid, window ${width}, text size ${textSize}`,
       {
         on: 'desktop',
         width,

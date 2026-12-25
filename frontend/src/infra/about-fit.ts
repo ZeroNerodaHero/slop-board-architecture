@@ -1,5 +1,6 @@
 import { type AboutBlock, across, biggest, gapFor, hMax, NEAREST, padOf, rescaled, type Round, type Rows, rowsMax, sizeIn } from './about-blocks.ts';
 import { BREAKS_AFTER, FULL_WIDTH, HEAVIER, NEVER_FIRST, plainLetter, plainSpace, SPACE } from './about-letters.ts';
+import { inline } from './markdown.ts';
 
 export type Taller = ReadonlyMap<string, number>;
 
@@ -106,14 +107,18 @@ const SANS_WIDTHS: Record<string, number> = Object.fromEntries(
   '‘.2 ’.2 ‚.2 “.37 ”.37 „.37 ·.2 —.91 £.61 €.73 ©.83 ®.64 ™.89 «.53 ».54 ‹.33 ›.33 ¡.21 ¿.56 °.4 ×.5 ÷.54 ½.8 ¼.73 ¾.78 ².35 ³.33 ß.59 æ.92 Æ.97 œ.96 Œ1.09 ø.57 Ø.74 đ.59 Đ.69 ł.27 Ł.58 ı.24 ð.57 Ð.69 þ.59 Þ.62 ħ.58 Ħ.71 ŋ.58 Ŋ.74'.split(' ').map((known) => [known.charAt(0), Number(known.slice(1))])
 );
 const GUESSED_LETTER = new RegExp(`[^\\t-\\r -~\\u00a0\\u00c0-\\u017f\\u0218-\\u021b–…•${Object.keys(SANS_WIDTHS).join('')}]`);
+const BOLDER: Record<string, number> = Object.fromEntries(
+  [[1.01, '-~<>HN_+=FLU%BDEPm'], [1.05, '7CMRw0:;GJOQhn{}$2369?@Su'], [1.12, 'Ix|[]`r"Xft&\'vi‘’“”·'], [1.18, '1l(),.!'], [1.25, '#j']].flatMap(([wider, letters]) => [...String(letters)].map((letter) => [letter, Number(wider)]))
+);
+const boldOf = (letter: string, font: AboutBlock['font'], flat = false) => (font === 'serif' ? HEAVIER.serif : ((flat || font === 'mono' ? undefined : BOLDER[letter]) ?? HEAVIER.sans));
 const widthOf = (letter: string, font: AboutBlock['font']) => (font === 'serif' || font === 'mono' ? undefined : SANS_WIDTHS[letter]) ?? plainLetter(letter, font);
 const SMALL = 8;
 const FACE_PX = 72;
-type Type = { px: number; line: number; heavy?: boolean };
+type Type = { px: number; line: number; heavy?: boolean; flat?: boolean };
 const PLAIN: Type = { px: 14, line: 22.75 };
-const HEADING: Type = { px: 24, line: 30, heavy: true };
+const HEADING: Type = { px: 24, line: 30, heavy: true, flat: true };
 const PANEL: Type = { px: 14, line: 20, heavy: true };
-const LARGE_PANEL: Type = { px: 18, line: 23, heavy: true };
+const LARGE_PANEL: Type = { px: 18, line: 23, heavy: true, flat: true };
 const QUOTED: Type = { px: 16.3, line: 24 };
 const SIGNED: Type = { px: 12, line: 16 };
 const QUOTE_INDENT_PX = 14;
@@ -131,22 +136,21 @@ const HEADS = new Set(['h2', 'h3']);
 const INDENTS: Record<string, number> = { ul: 20, ol: 20, blockquote: 14 };
 const PARTS_GAP_PX = 6;
 const MOST_PX = 128;
-const MOST_DEEP = 32;
 const BREAKS = /\r\n|[\r\n]/;
 const DRAWN_BREAKS = /\r\n|[\r\n\u2028\u2029]/;
 
-function put(line: Line, text: string, { px, line: tall, heavy }: Type, font: AboutBlock['font']): void {
-  const em = px * (heavy ? HEAVIER[font === 'serif' ? 'serif' : 'sans'] : 1);
+function put(line: Line, text: string, { px, line: tall, heavy, flat }: Type, font: AboutBlock['font']): void {
+  const wider = (letter: string) => (heavy ? boldOf(letter, font, flat) : 1);
   let space = line.after;
   let last = line.words.at(-1);
   let open = last !== undefined && space === 0;
   let before = '';
   for (const c of text) {
     if (c === ' ' || SPACE.test(c)) {
-      space = plainSpace(font) * em;
+      space = plainSpace(font) * px * wider(' ');
       open = false;
     } else {
-      const wide = before === '\u200d' ? 0 : widthOf(c, font) * em;
+      const wide = before === '\u200d' ? 0 : widthOf(c, font) * px * wider(c);
       const full = c >= '\u1100' && FULL_WIDTH.test(c);
       if (last && ((open && !full) || wide === 0 || NEVER_FIRST.test(c))) {
         last.px += wide;
@@ -181,67 +185,20 @@ function startOf(line: string): [kind: string, words: string] {
   return [start === '>' ? 'blockquote' : /\d/.test(start) ? 'ol' : 'ul', words];
 }
 
-function closings(words: string): Map<number, number> {
-  const ends = new Map<number, number>();
-  const open: number[] = [];
-  for (let i = 0; i < words.length; i += 1) {
-    if (words[i] === '\\') i += 1;
-    else if (words[i] === '{') open.push(i);
-    else if (words[i] === '}' && open.length > 0) ends.set(open.pop()!, i);
-  }
-  return ends;
-}
-
-function linkAt(words: string, at: number, last: number): [label: string, end: number] | null {
-  let close = at + 1;
-  while (close < last && words[close] !== '[' && words[close] !== ']') close += 1;
-  if (words[close] !== ']' || words[close + 1] !== '(') return null;
-  let end = close + 2;
-  while (end < last && !/[()\s]/.test(words[end]!)) end += 1;
-  return end < last && words[end] === ')' ? [words.slice(at + 1, close), end] : null;
-}
+const PIECES = /<(\/?)(\w+)([^>]*)>|[^<]+/g;
+const SIGNS: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"' };
 
 type Span = { text: string; size: number; heavy: boolean };
 
 function spansOf(words: string, px: number): Span[] {
   const spans: Span[] = [];
-  const heavyEnd = words.lastIndexOf('**');
-  let heavy = false;
-  const ends = closings(words);
-  const open: { end: number; size: number }[] = [];
-  let text = '';
-  const flush = () => {
-    if (text !== '') spans.push({ text, size: open.at(-1)?.size ?? 1, heavy });
-    text = '';
-  };
-  for (let i = 0; i < words.length; i += 1) {
-    const c = words[i]!;
-    const next = words[i + 1];
-    if (c === '\\' && next !== undefined && /[!-/:-@[-`{-~]/.test(next)) {
-      text += next;
-      i += 1;
-    } else if (c === '{' && ends.has(i) && open.length < MOST_DEEP) {
-      const size = /^(?:xs|sm|lg|xl|2xl)(?=\|)/.exec(words.slice(i + 1, i + 5))?.[0];
-      if (size) {
-        flush();
-        open.push({ end: ends.get(i)!, size: Math.min(MOST_PX / px, (open.at(-1)?.size ?? 1) * SIZES[size]!) });
-        i += size.length + 1;
-      } else text += c;
-    } else if (c === '}' && open.at(-1)?.end === i) {
-      flush();
-      open.pop();
-    } else if (c === '[') {
-      const link = linkAt(words, i, open.at(-1)?.end ?? words.length);
-      text += link ? link[0] : c;
-      if (link) i = link[1];
-    } else if (c === '*' && next === c && (heavy || i < heavyEnd)) {
-      flush();
-      heavy = !heavy;
-      i += 1;
-    } else if ((c === '~' || c === '_') && next === c) i += 1;
-    else if (c !== '*') text += c;
+  const open = [{ size: 1, heavy: false }];
+  for (const [piece, end, tag, marks] of inline(words).matchAll(PIECES)) {
+    const { size, heavy } = open.at(-1)!;
+    if (tag === undefined) spans.push({ text: piece.replace(/&\w+;/g, (sign) => SIGNS[sign] ?? sign), size, heavy });
+    else if (end) open.pop();
+    else open.push({ size: Math.min(MOST_PX / px, size * (SIZES[/data-size="(\w+)"/.exec(marks ?? '')?.[1] ?? ''] ?? 1)), heavy: heavy || tag === 'strong' });
   }
-  flush();
   return spans;
 }
 
