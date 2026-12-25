@@ -268,8 +268,11 @@ export function RichText({
           return;
         }
         undoing.current = true;
-        takeBack(el, good.current, further);
-        undoing.current = false;
+        try {
+          takeBack(el, good.current, further);
+        } finally {
+          undoing.current = false;
+        }
         next = htmlToMarkdown(el.innerHTML);
       }
       good.current = el.innerHTML;
@@ -282,9 +285,12 @@ export function RichText({
   const insert = (text: string, later = false) => {
     const nested = inserting.current;
     inserting.current = true;
-    document.execCommand('insertText', false, text);
-    inserting.current = nested;
-    emit(later);
+    try {
+      document.execCommand('insertText', false, text);
+    } finally {
+      inserting.current = nested;
+      emit(later);
+    }
   };
   const link = useLinkEdit(() => emit());
 
@@ -386,8 +392,11 @@ export function RichText({
         }}
         onCompositionEnd={(e) => {
           const el = e.currentTarget;
-          if (tooLong(htmlToMarkdown(el.innerHTML))) cutCommit(el, e.data);
-          composing.current = false;
+          try {
+            if (tooLong(htmlToMarkdown(el.innerHTML))) cutCommit(el, e.data);
+          } finally {
+            composing.current = false;
+          }
           emit(true);
         }}
         onKeyDown={(e) => {
