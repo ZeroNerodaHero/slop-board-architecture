@@ -159,8 +159,13 @@ pub(crate) const APPEAL_SQL: &str = "INSERT INTO group_join_requests (group_name
      ON CONFLICT (group_name, user_id) DO UPDATE SET ip_banned = true WHERE NOT group_join_requests.ip_banned
      RETURNING true";
 
-pub(crate) async fn file_appeal(db: &PgPool, group: &str, user: Uuid) -> Result<bool, sqlx::Error> {
-    let fresh: Option<bool> = sqlx::query_scalar(APPEAL_SQL).bind(group).bind(user).fetch_optional(db).await?;
+pub(crate) async fn file_appeal(db: &PgPool, group: &str, user: Uuid) -> Result<bool, ApiError> {
+    let mut tx = db.begin().await?;
+    if !crate::groups::hold_to_ask(&mut tx, user, group).await? {
+        return Ok(false);
+    }
+    let fresh: Option<bool> = sqlx::query_scalar(APPEAL_SQL).bind(group).bind(user).fetch_optional(&mut *tx).await?;
+    tx.commit().await?;
     Ok(fresh.is_some())
 }
 
@@ -231,8 +236,14 @@ async fn lease(s: &AppState) -> bool {
 }
 
 pub(crate) async fn sweep_once(db: &PgPool) -> Result<(u64, u64), sqlx::Error> {
-    let nets = sqlx::query(SWEEP_NETS_SQL).bind(KEEP_DAYS).execute(db).await?.rows_affected();
-    let logs = sqlx::query(SWEEP_LOG_SQL).bind(KEEP_DAYS).execute(db).await?.rows_affected();
+    let mut swept = [0; 2];
+    for (n, sql) in swept.iter_mut().zip([SWEEP_NETS_SQL, SWEEP_LOG_SQL]) {
+        let mut tx = db.begin().await?;
+        crate::db_pool::allow_big_change(&mut tx).await?;
+        *n = sqlx::query(sql).bind(KEEP_DAYS).execute(&mut *tx).await?.rows_affected();
+        tx.commit().await?;
+    }
+    let [nets, logs] = swept;
     Ok((nets, logs))
 }
 

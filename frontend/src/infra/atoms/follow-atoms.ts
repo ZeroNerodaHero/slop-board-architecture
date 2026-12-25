@@ -1,11 +1,15 @@
 import { atom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
 
-import { api, cleanSearch, type Followed, isMissingPage, messageOf, nameMatches, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, type UserCard } from '@/infra/api';
-import { loadMe, meAtom } from '@/infra/atoms/auth-atoms';
+import { api, cleanSearch, type Followed, isMissingPage, linesInTime, messageOf, nameMatches, quietly, type RequestOptions, SEARCH_ANYWHERE_FROM, SEARCH_LIMIT, type SearchHit, statusOf, type UserCard } from '@/infra/api';
+import { askAgain, SLOW_MS } from '@/infra/ask-again';
+import { NoAnswer, Stay } from '@/infra/ask-beside';
+import { accountAtom, loadMe, meAtom, onOwnRename, onViewerChange, refusedForMs, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { PRESENCE_RANK } from '@/infra/atoms/presence-atoms';
+import { onEvents } from '@/infra/events';
+import { lastLogin } from '@/infra/login-mark';
 import { isValidName } from '@/infra/names';
 import { store } from '@/infra/store';
+import { storedAtom } from '@/infra/stored-atom';
 
 const loginFollowingAtom = atom<Followed[] | undefined>(undefined);
 export const followingAtom = atom((get) => {
@@ -13,9 +17,17 @@ export const followingAtom = atom((get) => {
   if (me) return get(loginFollowingAtom);
   return me === null ? get(guestFollowingAtom) : undefined;
 });
-export const followingNamesAtom = atom(
-  (get) => new Set(get(meAtom) === null ? get(guestFollowsAtom).map((f) => f.name) : (get(followingAtom) ?? []).map((f) => f.name))
+export const sentRequestsAtom = atom((get) =>
+  get(meAtom)
+    ? (get(loginFollowingAtom) ?? []).filter((f) => !f.mutual).sort((a, b) => Date.parse(b.followed_at) - Date.parse(a.followed_at))
+    : []
 );
+const pressedAtom = atom<string[]>([]);
+export const followingNamesAtom = atom((get) => {
+  const me = get(meAtom);
+  if (me === null) return new Set(get(guestFollowsAtom).map((f) => f.name));
+  return new Set(me ? (get(loginFollowingAtom)?.map((f) => f.name) ?? get(pressedAtom)) : []);
+});
 export const friendsOpenAtom = atom(false);
 export const followNoteAtom = atom('');
 export const followingFailedAtom = atom(false);
@@ -24,13 +36,18 @@ export const searchQueryAtom = atom('');
 export interface SearchAnswer {
   hits: SearchHit[];
   settled: boolean;
+  failed?: boolean;
 }
 export const searchResultsAtom = atom<SearchAnswer>({ hits: [], settled: true });
+
+const TRIES = 5;
+const CATCH_UP_MS = 1_000;
 
 const SEARCH_WAIT_MS = 200;
 const SEARCH_FRESH_MS = 30_000;
 const answers = new Map<string, { hits: SearchHit[]; at: number }>();
 let searchTimer: number | undefined;
+let searchStay: Stay | null = null;
 
 export interface Peek {
   card: UserCard;
@@ -38,54 +55,155 @@ export interface Peek {
 }
 export const peeksAtom = atom<Record<string, Peek>>({});
 export const goneNamesAtom = atom<Record<string, true>>({});
+export const peeksForgottenAtom = atom(0);
 const PEEK_FRESH_MS = 30_000;
 const peeking = new Map<string, Promise<void>>();
 
+let viewer = 0;
+let catchingUp = false;
+onViewerChange(() => {
+  viewer += 1;
+  catchingUp = false;
+  peeking.clear();
+  dropFollowingAsk();
+  searchStay?.end();
+});
+let lineOf = store.get(meAtom);
+store.sub(accountAtom, () => {
+  if (lineOf !== undefined) clearLine();
+  lineOf = store.get(meAtom);
+});
+onOwnRename((was, now) => {
+  for (const press of lostPresses.values()) if (press.me === was) press.me = now;
+});
+
 let asking: Promise<void> | null = null;
+let followingStay: Stay | null = null;
+let silentAsk: Stay | null = null;
+const followingAgain = askAgain(
+  () => void askFollowing(),
+  () => !!store.get(meAtom) && viewerSure(),
+  TRIES
+);
+const searchAgain = askAgain(
+  () => void search(cleanSearch(store.get(searchQueryAtom))),
+  () => cleanSearch(store.get(searchQueryAtom)) !== '',
+  TRIES
+);
+
+function askNow() {
+  followingAgain.returned();
+  searchAgain.returned();
+}
+
+function dropFollowingAsk() {
+  asking = null;
+  followingStay?.end();
+  followingStay = null;
+  silentAsk = null;
+}
+
+let linkWasOpen = false;
+let linksOpened = 0;
+onEvents((event) => {
+  if (event.type !== 'link' || event.phase !== 'open') return;
+  linksOpened += 1;
+  if (linkWasOpen && !followingAgain.missing() && (asking || store.get(loginFollowingAtom))) void catchUpFollowing();
+  askNow();
+  linkWasOpen = true;
+});
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) followingAgain.returned();
+});
 
 export function loadFollowing(): Promise<void> {
   const me = store.get(meAtom);
   if (me === undefined) return Promise.resolve();
   if (me === null) return loadGuestFollowing();
-  if (!asking) {
-    store.set(followingFailedAtom, false);
-    const promise: Promise<void> = api
-      .following()
-      .then((list) => {
-        if (asking !== promise || store.get(meAtom) !== me) return;
-        store.set(loginFollowingAtom, list);
-      })
-      .catch(() => {
-        if (asking !== promise || store.get(meAtom) !== me) return;
-        store.set(followingFailedAtom, true);
-      })
-      .finally(() => {
-        if (asking === promise) asking = null;
-      });
-    asking = promise;
-  }
-  return asking;
+  store.set(followingFailedAtom, false);
+  if (asking) return asking;
+  followingAgain.stop();
+  return askFollowing();
+}
+
+export function retryFollowing(): Promise<void> {
+  if (silentAsk) dropFollowingAsk();
+  return loadFollowing();
+}
+
+function askFollowing(): Promise<void> {
+  const me = store.get(meAtom);
+  const login = lastLogin();
+  const link = linksOpened;
+  const again = followingAgain.missing();
+  const wanted = () => asking === promise;
+  const slow = setTimeout(() => {
+    if (wanted()) store.set(followingFailedAtom, true);
+  }, SLOW_MS);
+  const heard = () => {
+    clearTimeout(slow);
+    if (silentAsk === stay) silentAsk = null;
+  };
+  const answered = (res: Response) => {
+    heard();
+    if (res.ok && wanted()) store.set(followingFailedAtom, false);
+  };
+  const stay = new Stay(wanted);
+  followingStay = stay;
+  silentAsk = stay;
+  followingAgain.asking();
+  const answer = again ? linesInTime((wait) => api.following({ ...wait, answered, report: false }), wanted, stay) : api.following({ beside: stay, answered });
+  const promise: Promise<void> = answer
+    .then((list) => {
+      if (asking !== promise || store.get(meAtom) !== me) return;
+      if (login !== lastLogin() || !viewerSure()) throw new Error('login changed');
+      followingAgain.stop();
+      store.set(followingFailedAtom, false);
+      store.set(loginFollowingAtom, list);
+      settleLost(me, list);
+    })
+    .catch((err: unknown) => {
+      if (asking !== promise || store.get(meAtom) !== me) return;
+      store.set(followingFailedAtom, true);
+      if (!followingAgain.missed(err)) followingAgain.stop();
+      else if (link !== linksOpened) followingAgain.returned();
+    })
+    .finally(() => {
+      heard();
+      if (asking === promise) asking = null;
+    });
+  asking = promise;
+  return promise;
 }
 
 export function forgetFollowing() {
-  asking = null;
+  dropFollowingAsk();
+  followingAgain.stop();
   store.set(loginFollowingAtom, undefined);
+  store.set(pressedAtom, []);
   store.set(followingFailedAtom, false);
   store.set(guestAskedAtom, false);
   answers.clear();
   setSearchQuery('');
   store.set(peeksAtom, {});
   store.set(goneNamesAtom, {});
+  store.set(peeksForgottenAtom, (n) => n + 1);
 }
 
 export function loadPeek(name: string): Promise<void> {
+  return askPeek(name, { beside: new Stay() }).catch(() => undefined);
+}
+
+export function askPeek(name: string, options?: RequestOptions): Promise<void> {
   const had = store.get(peeksAtom)[name];
   if (had && Date.now() - had.at < PEEK_FRESH_MS) return Promise.resolve();
   let peek = peeking.get(name);
   if (!peek) {
-    peek = api
-      .user(name)
+    const from = viewer;
+    const mine: Promise<void> = api
+      .user(name, options)
       .then((card) => {
+        if (from !== viewer) return askPeek(name, options);
         store.set(peeksAtom, { ...store.get(peeksAtom), [name]: { card, at: Date.now() } });
         if (store.get(goneNamesAtom)[name]) {
           const rest = { ...store.get(goneNamesAtom) };
@@ -94,10 +212,15 @@ export function loadPeek(name: string): Promise<void> {
         }
       })
       .catch((err: unknown) => {
-        if (isMissingPage(err)) store.set(goneNamesAtom, { ...store.get(goneNamesAtom), [name]: true });
+        if (from !== viewer) return askPeek(name, options);
+        if (!isMissingPage(err)) throw err;
+        store.set(goneNamesAtom, { ...store.get(goneNamesAtom), [name]: true });
       })
-      .finally(() => peeking.delete(name));
-    peeking.set(name, peek);
+      .finally(() => {
+        if (peeking.get(name) === mine) peeking.delete(name);
+      });
+    peek = mine;
+    peeking.set(name, mine);
   }
   return peek;
 }
@@ -112,50 +235,142 @@ function markSearch(name: string, following: boolean) {
 function markPeek(name: string, following: boolean) {
   const peeks = store.get(peeksAtom);
   const had = peeks[name];
-  if (!had) return;
+  if (!had || had.card.following === following) return;
   const followers = typeof had.card.followers === 'number' ? Math.max(0, had.card.followers + (following ? 1 : -1)) : had.card.followers;
   store.set(peeksAtom, { ...peeks, [name]: { ...had, card: { ...had.card, followers, following } } });
 }
 
-export async function follow(name: string): Promise<boolean> {
+export function askAfterChange(): Promise<void> {
+  dropFollowingAsk();
+  return Promise.race([loadFollowing(), new Promise<void>((done) => setTimeout(done, SLOW_MS))]);
+}
+
+export async function catchUpFollowing(): Promise<void> {
+  if (catchingUp || !store.get(meAtom)) return;
+  catchingUp = true;
+  const from = viewer;
+  await new Promise((done) => setTimeout(done, CATCH_UP_MS));
+  await untilViewerSure();
+  while (asking && from === viewer) await asking;
+  if (from !== viewer) return;
+  catchingUp = false;
+  if (followingAgain.missing()) followingAgain.returned();
+  else await askFollowing();
+}
+
+const UNREACHED = 'could not reach the server';
+const LATE_FRAME_MS = 120_000;
+
+interface LostPress {
+  me: string;
+  adds: boolean;
+  until: number;
+}
+
+const lostPresses = new Map<string, LostPress>();
+let noted: LostPress | null = null;
+
+function clearLine() {
   store.set(followNoteAtom, '');
+  noted = null;
+}
+
+function startPress(name: string) {
+  clearLine();
+  lostPresses.delete(name);
+}
+
+function stillShown(from: number, me: string): boolean {
+  return from === store.get(accountAtom) || store.get(meAtom) === me;
+}
+
+function pressFailed(from: number, was: string, name: string, adds: boolean, err: unknown) {
+  const same = from === store.get(accountAtom);
+  if (same) {
+    clearLine();
+    store.set(followNoteAtom, `not ${adds ? 'added' : 'removed'}: ${messageOf(err)}`);
+  }
+  const status = statusOf(err) ?? 0;
+  const me = store.get(meAtom);
+  if ((status >= 400 && status < 500) || !me || !stillShown(from, was)) return;
+  const press = { me, adds, until: Date.now() + LATE_FRAME_MS };
+  if (same) noted = press;
+  lostPresses.set(name, press);
+  void catchUpFollowing();
+}
+
+function settleLost(me: string | null | undefined, list: Followed[]) {
+  for (const [name, press] of lostPresses) {
+    if (press.me !== me || list.some((f) => f.name === name) !== press.adds) continue;
+    lostPresses.delete(name);
+    if (noted === press) store.set(followNoteAtom, '');
+  }
+}
+
+export function awaitsLostPress(): boolean {
+  const me = store.get(meAtom);
+  return [...lostPresses.values()].some((press) => press.me === me && Date.now() < press.until);
+}
+
+export async function follow(name: string): Promise<boolean> {
+  startPress(name);
   await loadMe();
-  if (!store.get(meAtom)) return followAsGuest(name);
+  const me = store.get(meAtom);
+  if (me === null) return followAsGuest(name);
+  if (me === undefined) {
+    store.set(followNoteAtom, `not added: ${UNREACHED}`);
+    return false;
+  }
+  const from = store.get(accountAtom);
   try {
     await api.follow(name);
   } catch (err) {
-    store.set(followNoteAtom, `not followed: ${messageOf(err)}`);
+    pressFailed(from, me, name, true, err);
     return false;
   }
-  const list = store.get(loginFollowingAtom) ?? [];
-  if (!list.some((f) => f.name === name)) {
+  if (!stillShown(from, me)) return true;
+  const list = store.get(loginFollowingAtom);
+  if (!list) store.set(pressedAtom, [...store.get(pressedAtom), name]);
+  else if (!list.some((f) => f.name === name)) {
     store.set(loginFollowingAtom, [
       ...list,
-      { name, verified: false, avatar: null, bio: '', presence: 'offline', followed_at: new Date().toISOString(), mutual: false }
+      { name, verified: false, avatar: null, bio: '', presence: 'offline', followed_at: new Date().toISOString() }
     ]);
   }
   markSearch(name, true);
   markPeek(name, true);
-  void loadFollowing();
+  void askAfterChange();
   return true;
 }
 
 export async function unfollow(name: string): Promise<boolean> {
-  store.set(followNoteAtom, '');
+  startPress(name);
   await loadMe();
-  if (!store.get(meAtom)) return unfollowAsGuest(name);
+  const me = store.get(meAtom);
+  if (me === null) return unfollowAsGuest(name);
+  if (me === undefined) {
+    store.set(followNoteAtom, `not removed: ${UNREACHED}`);
+    return false;
+  }
+  const from = store.get(accountAtom);
   try {
     await api.unfollow(name);
   } catch (err) {
-    store.set(followNoteAtom, `not unfollowed: ${messageOf(err)}`);
+    pressFailed(from, me, name, false, err);
     return false;
   }
+  if (!stillShown(from, me)) return true;
   store.set(
     loginFollowingAtom,
-    (store.get(loginFollowingAtom) ?? []).filter((f) => f.name !== name)
+    store.get(loginFollowingAtom)?.filter((f) => f.name !== name)
+  );
+  store.set(
+    pressedAtom,
+    store.get(pressedAtom).filter((pressed) => pressed !== name)
   );
   markSearch(name, false);
   markPeek(name, false);
+  if (asking) void askAfterChange();
   return true;
 }
 
@@ -170,7 +385,7 @@ function order(hits: SearchHit[], q: string): SearchHit[] {
   );
 }
 
-function recall(q: string): boolean {
+function recall(q: string, failed = false): boolean {
   if (!q) {
     store.set(searchResultsAtom, { hits: [], settled: true });
     return true;
@@ -191,7 +406,7 @@ function recall(q: string): boolean {
       break;
     }
   }
-  store.set(searchResultsAtom, { hits: order(hits, q), settled: false });
+  store.set(searchResultsAtom, { hits: order(hits, q), settled: false, failed });
   return false;
 }
 
@@ -199,23 +414,39 @@ export function setSearchQuery(raw: string) {
   store.set(searchQueryAtom, raw);
   window.clearTimeout(searchTimer);
   searchTimer = undefined;
+  searchAgain.stop();
+  searchStay?.leave();
+  searchStay = null;
   const q = cleanSearch(raw);
   if (recall(q)) return;
   searchTimer = window.setTimeout(() => void search(q), SEARCH_WAIT_MS);
 }
 
 async function search(q: string): Promise<void> {
+  const from = viewer;
+  const link = linksOpened;
+  const again = searchAgain.missing();
+  const stay = new Stay();
+  searchStay = stay;
+  searchAgain.asking();
   try {
-    const hits = await api.search(q);
+    const hits = await api.search(q, again ? quietly(true) : { beside: stay });
+    if (from !== viewer) return;
     const now = Date.now();
     for (const [letters, answer] of answers) {
       if (now - answer.at >= SEARCH_FRESH_MS) answers.delete(letters);
     }
     answers.set(q, { hits, at: now });
     const held = cleanSearch(store.get(searchQueryAtom));
-    if (held === q || !store.get(searchResultsAtom).settled) recall(held);
-  } catch {
-    if (cleanSearch(store.get(searchQueryAtom)) === q) store.set(searchResultsAtom, { hits: [], settled: true });
+    const shown = store.get(searchResultsAtom);
+    if (held === q) searchAgain.stop();
+    if (held === q || !shown.settled) recall(held, held !== q && shown.failed);
+  } catch (err) {
+    const shown = store.get(searchResultsAtom);
+    if (from !== viewer || stay !== searchStay || shown.settled) return;
+    if (!searchAgain.missed(err)) searchAgain.stop();
+    else if (link !== linksOpened) searchAgain.returned();
+    if (!searchAgain.waiting() || refusedForMs(err) > 0 || err instanceof NoAnswer) store.set(searchResultsAtom, { ...shown, failed: true });
   }
 }
 
@@ -226,7 +457,7 @@ interface GuestFollow {
   at: string;
 }
 
-const storedGuestFollowsAtom = atomWithStorage<unknown>('follows', [], undefined, { getOnInit: true });
+const storedGuestFollowsAtom = storedAtom<unknown>('follows', []);
 const guestFollowsAtom = atom((get) => validGuestFollows(get(storedGuestFollowsAtom)));
 
 function validGuestFollows(raw: unknown): GuestFollow[] {

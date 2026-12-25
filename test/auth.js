@@ -1,4 +1,4 @@
-const { chromium, request } = require('playwright');
+const { chromium, request } = require('./browser');
 const { execSync } = require('child_process');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const LOCAL = process.env.LOCAL === '1';
@@ -31,10 +31,42 @@ const body = async (res) => {
     return null;
   }
 };
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const busyFor = async (res) => {
+  const said = res.status() === 429 ? await body(res) : null;
+  return said && /^too many requests/.test(said.error) ? said.retry_after : 0;
+};
+const patient = (ctx) => {
+  const post = ctx.post.bind(ctx);
+  ctx.post = async (...args) => {
+    const res = await post(...args);
+    const wait = await busyFor(res);
+    if (!wait) return res;
+    await sleep(wait * 1000 + 500);
+    return post(...args);
+  };
+  return Object.assign(ctx, { rush: post });
+};
+const press = async (p, button, path) => {
+  const once = async () => {
+    const [res] = await Promise.all([p.waitForResponse((r) => new URL(r.url()).pathname === path, { timeout: 10000 }), p.click(button)]);
+    return res;
+  };
+  const wait = await busyFor(await once());
+  if (!wait) return;
+  await p.keyboard.press('Escape');
+  await sleep(wait * 1000 + 500);
+  await once();
+};
+const logIn = async (p, name, password) => {
+  await p.fill('#auth-name', name);
+  await p.fill('#auth-password', password);
+  await press(p, '#auth-submit', '/api/login');
+};
 
 (async () => {
-  const owner = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
-  const anon = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
+  const owner = patient(await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true }));
+  const anon = patient(await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true }));
 
   await step('sign up: short, no-number and no-symbol passwords 400, good one 201, /api/me knows me', async () => {
     const short = await owner.post('/api/signup', { data: { name: NAME, password: 'short' } });
@@ -56,14 +88,22 @@ const body = async (res) => {
   await step('the name is taken now: a second signup is 409', async () => {
     const res = await anon.post('/api/signup', { data: { name: NAME, password: 'another password 4!' } });
     expect(res.status() === 409, `got ${res.status()}`);
-    const reserved = await anon.post('/api/signup', { data: { name: 'dummy-' + RUN, password: PW } });
-    expect(reserved.status() === 403, `dummy- signup got ${reserved.status()}`);
-    return 'and dummy- names are 403';
+    for (const name of ['anon', 'Anonymous']) {
+      const kept = await anon.post('/api/signup', { data: { name, password: PW } });
+      expect(kept.status() === 400 && /kept/.test((await body(kept)).error), `a signup as ${name} got ${kept.status()}`);
+    }
+    return 'and anon and anonymous are kept, 400';
   });
 
-  await step('the bio of a claimed name: anonymous 403, the owner 200', async () => {
+  await step('the bio of a claimed name: anonymous 401, another account 403, the owner 200', async () => {
     const no = await anon.put(`/api/users/${NAME}`, { data: { bio: 'not mine' } });
-    expect(no.status() === 403, `anonymous got ${no.status()}`);
+    expect(no.status() === 401, `anonymous got ${no.status()}`);
+    const stranger = patient(await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true }));
+    const up = await stranger.post('/api/signup', { data: { name: 'else' + RUN, password: PW } });
+    expect(up.status() === 201, `another account's signup got ${up.status()}`);
+    const theirs = await stranger.put(`/api/users/${NAME}`, { data: { bio: 'not mine' } });
+    expect(theirs.status() === 403, `another account got ${theirs.status()}`);
+    await stranger.dispose();
     const yes = await owner.put(`/api/users/${NAME}`, { data: { bio: 'mine' } });
     expect(yes.status() === 200, `owner got ${yes.status()}`);
     const read = await body(await anon.get(`/api/users/${NAME}`));
@@ -132,26 +172,31 @@ const body = async (res) => {
   });
 
   await step('15 wrong passwords on one name at once: 10 are 401, 5 are 429, and the 16th is 429', async () => {
-    const name = 'lock' + RUN;
-    const burst = await Promise.all(Array.from({ length: 15 }, (_, i) => anon.post('/api/login', { data: { name, password: 'wrong guess ' + i } })));
+    let name = 'lock' + RUN;
+    const guess = () => Promise.all(Array.from({ length: 15 }, (_, i) => anon.rush('/api/login', { data: { name, password: 'wrong guess ' + i } })));
+    let burst = await guess();
+    const wait = Math.max(...(await Promise.all(burst.map(busyFor))));
+    if (wait) {
+      await sleep(wait * 1000 + 500);
+      name = 'bolt' + RUN;
+      burst = await guess();
+    }
     const codes = burst.map((r) => r.status());
     const wrong = codes.filter((c) => c === 401).length;
     const limited = codes.filter((c) => c === 429).length;
     expect(wrong === 10 && limited === 5, `burst got ${codes.sort().join(' ')}`);
     const again = await anon.post('/api/login', { data: { name, password: 'guess again' } });
-    expect(again.status() === 429, `16th try got ${again.status()}`);
+    expect(again.status() === 429 && /too many tries/.test((await body(again)).error), `16th try got ${again.status()} ${JSON.stringify(await body(again))}`);
     return `"${(await body(again)).error}"`;
   });
 
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true, args: ARGS });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
   const fresh = async () => (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
 
   await step('the login page: the user panel shows me, ?next= lands on that page', async () => {
     const p = await fresh();
     await p.goto(`${BASE}/login?next=/people`, { waitUntil: 'domcontentloaded' });
-    await p.fill('#auth-name', NAME);
-    await p.fill('#auth-password', 'a brand new password 7!');
-    await p.click('#auth-submit');
+    await logIn(p, NAME, 'a brand new password 7!');
     await p.waitForFunction((n) => document.querySelector('#me')?.textContent === n, NAME, { timeout: 10000 });
     await p.waitForURL((u) => u.pathname === '/people', { timeout: 10000 });
     await p.close();
@@ -161,9 +206,7 @@ const body = async (res) => {
   await step('?next=/\\evil.com (a browser reads it as //evil.com) is not a place to land: home instead', async () => {
     const p = await fresh();
     await p.goto(`${BASE}/login?next=${encodeURIComponent('/\\evil.com')}`, { waitUntil: 'domcontentloaded' });
-    await p.fill('#auth-name', NAME);
-    await p.fill('#auth-password', 'a brand new password 7!');
-    await p.click('#auth-submit');
+    await logIn(p, NAME, 'a brand new password 7!');
     await p.waitForFunction((n) => document.querySelector('#me')?.textContent === n, NAME, { timeout: 10000 });
     const url = new URL(p.url());
     expect(url.origin === new URL(BASE).origin && url.pathname === '/', `landed on ${p.url()}`);
@@ -174,12 +217,10 @@ const body = async (res) => {
   await step('log out from the user panel: the name box is free again', async () => {
     const p = await fresh();
     await p.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });
-    await p.fill('#auth-name', NAME);
-    await p.fill('#auth-password', 'a brand new password 7!');
-    await p.click('#auth-submit');
+    await logIn(p, NAME, 'a brand new password 7!');
     await p.hover('#user-panel');
     await p.waitForSelector('#logout', { timeout: 10000 });
-    await p.click('#logout');
+    await press(p, '#logout', '/api/logout');
     await p.waitForSelector('#login-link', { timeout: 10000 });
     const me = await body(await anon.get('/api/me'));
     expect(me.name === null, 'anon context should still be nobody');
@@ -190,7 +231,7 @@ const body = async (res) => {
   const PW2 = 'a brand new password 7!';
   const OTHER = 'other' + RUN;
 
-  await step('rename: nobody 401, wrong password 403, own name 400, reserved 403, a taken name 409', async () => {
+  await step('rename: nobody 401, wrong password 403, own name 400, a kept name 400, a taken name 409', async () => {
     const nobody = await anon.post('/api/name', { data: { name: NEW, password: PW2 } });
     expect(nobody.status() === 401, `nobody got ${nobody.status()}`);
     const login = await owner.post('/api/login', { data: { name: NAME, password: PW2 } });
@@ -199,16 +240,16 @@ const body = async (res) => {
     expect(me.id && me.name === NAME && me.renamed_at === null, `me before: ${JSON.stringify(me)}`);
     const wrong = await owner.post('/api/name', { data: { name: NEW, password: 'not the password' } });
     const same = await owner.post('/api/name', { data: { name: NAME, password: PW2 } });
-    const reserved = await owner.post('/api/name', { data: { name: 'dummy-' + RUN, password: PW2 } });
+    const kept = await owner.post('/api/name', { data: { name: 'anon', password: PW2 } });
     const up = await anon.post('/api/signup', { data: { name: OTHER, password: PW } });
     expect(up.status() === 201, `signup of ${OTHER} got ${up.status()}`);
     await anon.post('/api/logout');
     const taken = await owner.post('/api/name', { data: { name: OTHER, password: PW2 } });
     expect(wrong.status() === 403, `wrong password got ${wrong.status()}`);
     expect(same.status() === 400, `the own name got ${same.status()}`);
-    expect(reserved.status() === 403, `a reserved name got ${reserved.status()}`);
+    expect(kept.status() === 400 && /kept/.test((await body(kept)).error), `a kept name got ${kept.status()} ${JSON.stringify(await body(kept))}`);
     expect(taken.status() === 409, `a taken name got ${taken.status()}`);
-    return `id ${me.id.slice(0, 8)}…  403 400 403 409`;
+    return `id ${me.id.slice(0, 8)}…  403 400 400 409`;
   });
 
   await step('rename: same id, the other device stays in', async () => {
@@ -233,18 +274,16 @@ const body = async (res) => {
     expect(up.status() === 409, `a signup on the held name got ${up.status()}`);
     const again = await owner.post('/api/name', { data: { name: 'again' + RUN, password: PW2 } });
     expect(again.status() === 403 && /again from/.test((await body(again)).error), `a second rename got ${again.status()}`);
-    const old = await body(await anon.get(`/api/users/${NAME}`));
+    const old = await anon.get(`/api/users/${NAME}`);
     const now = await body(await anon.get(`/api/users/${NEW}`));
-    expect(old.verified === false && now.verified === true, `old verified ${old.verified}, new ${now.verified}`);
+    expect(old.status() === 404 && now.verified === true, `the old name got ${old.status()} ${JSON.stringify(await body(old))}, new verified ${now.verified}`);
     return `${NAME} held for ${NEW}`;
   });
 
-  await step('the pages: logging in as the new name shows it, and the profile tab has the name box', async () => {
+  await step('the pages: logging in as the new name shows it, and the profile tab holds the name box for 30 days', async () => {
     const p = await fresh();
     await p.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });
-    await p.fill('#auth-name', NEW);
-    await p.fill('#auth-password', PW2);
-    await p.click('#auth-submit');
+    await logIn(p, NEW, PW2);
     await p.waitForFunction((n) => document.querySelector('#me')?.textContent === n, NEW, { timeout: 10000 });
     await p.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 10000 });
     await p.hover('#user-panel');
@@ -253,8 +292,9 @@ const body = async (res) => {
     await p.waitForSelector('#user-modal[open]', { timeout: 5000 });
     await p.click('#tab-profile');
     await p.waitForSelector('#profile-new-name', { timeout: 10000 });
-    await p.waitForFunction(() => /next \d{4}-\d\d-\d\d/.test(document.querySelector('#profile-new-name-hint')?.textContent || ''), null, { timeout: 10000 });
-    const note = await p.textContent('#profile-new-name-hint');
+    await p.waitForFunction(() => /\d+ days? left/.test(document.querySelector('#profile-rename-cooldown')?.getAttribute('aria-label') || ''), null, { timeout: 10000 });
+    const note = await p.getAttribute('#profile-rename-cooldown', 'aria-label');
+    expect((await p.isDisabled('#profile-new-name')) && (await p.inputValue('#profile-new-name')) === NEW, `the name box holds ${await p.inputValue('#profile-new-name')} and must be off until the wait ends`);
     await p.close();
     return `#me is ${NEW}; "${(note || '').trim()}"`;
   });

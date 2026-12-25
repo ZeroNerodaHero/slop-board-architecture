@@ -33,7 +33,7 @@ pub(crate) fn event_ok(body: &str) -> Option<(String, &'static str)> {
 }
 
 async fn over(s: &AppState, ip: &str) -> bool {
-    match auth::bump(s, &format!("rl:cev:ip:{ip}"), WINDOW_SECS).await {
+    match auth::bump(s, &format!("rl:cev:ip:{}", crate::ratelimit::counted_as(ip)), WINDOW_SECS).await {
         Ok(n) if n > PER_IP => true,
         Ok(_) => auth::bump(s, "rl:cev:all", WINDOW_SECS).await.map_or(true, |t| t > TOTAL),
         Err(_) => true,

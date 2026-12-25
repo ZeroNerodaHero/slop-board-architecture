@@ -46,12 +46,13 @@ alive() {
 }
 
 stop_one() {
-  local name="$1" pid
+  local name="$1" pid limit=48
+  [[ $name != *chat* ]] || limit=40
   alive "$name" || return 0
   pid="$(cat "$P/$name.pid")"
   note "stopping $name"
   kill -TERM "$pid" 2>/dev/null
-  for _ in $(seq 1 160); do alive "$name" || break; sleep 0.25; done
+  for _ in $(seq 1 $((limit * 4))); do alive "$name" || break; sleep 0.25; done
   if alive "$name"; then
     note "killing $name"
     kill -KILL "$pid" 2>/dev/null

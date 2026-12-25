@@ -9,7 +9,7 @@ use axum::Json;
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -90,6 +90,14 @@ fn with_outcomes(lines: Vec<(u64, Value)>) -> Vec<(u64, Value)> {
         .collect()
 }
 
+async fn ends_mid_line(f: &mut tokio::fs::File) -> std::io::Result<bool> {
+    if f.metadata().await?.len() == 0 {
+        return Ok(false);
+    }
+    f.seek(std::io::SeekFrom::End(-1)).await?;
+    Ok(f.read_u8().await? != b'\n')
+}
+
 #[derive(Default)]
 pub(crate) struct Filter {
     pub(crate) before: Option<u64>,
@@ -116,8 +124,9 @@ impl Audit {
 
     pub(crate) async fn write(&self, line: &Value) -> std::io::Result<()> {
         let _held = self.lock.lock().await;
-        let mut f = tokio::fs::OpenOptions::new().create(true).append(true).open(&self.path).await?;
-        f.write_all(format!("{line}\n").as_bytes()).await?;
+        let mut f = tokio::fs::OpenOptions::new().create(true).read(true).append(true).open(&self.path).await?;
+        let gap = if ends_mid_line(&mut f).await? { "\n" } else { "" };
+        f.write_all(format!("{gap}{line}\n").as_bytes()).await?;
         f.sync_data().await?;
         log::info!("audit: {line}");
         Ok(())
@@ -155,8 +164,8 @@ impl Audit {
         if let Some(lines) = modified.and_then(|m| self.cached(meta.len(), m)) {
             return Ok(lines);
         }
-        let text = match tokio::fs::read_to_string(&self.path).await {
-            Ok(t) => t,
+        let text = match tokio::fs::read(&self.path).await {
+            Ok(raw) => String::from_utf8_lossy(&raw).into_owned(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.keep(None);
                 return Ok(Arc::new(Vec::new()));
@@ -349,6 +358,25 @@ mod tests {
         assert!(audit.github_signins().await.is_err());
         let missing = Audit::new(dir.join("none.jsonl"));
         assert!(missing.find(&Filter::default()).await.unwrap().rows.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_line_cut_off_halfway_costs_only_itself() {
+        let dir = dir();
+        let path = dir.join("actions.jsonl");
+        let audit = Audit::new(path.clone());
+        audit.write(&json!({ "actor": "amy", "action": "login" })).await.unwrap();
+        let mut cut = std::fs::read(&path).unwrap();
+        cut.extend_from_slice(&"{\"actor\":\"amy\",\"body\":\"caf\u{e9}".as_bytes()[..27]);
+        assert!(std::str::from_utf8(&cut).is_err());
+        std::fs::write(&path, &cut).unwrap();
+        assert_eq!(audit.find(&Filter::default()).await.unwrap().rows.len(), 1);
+        audit.write(&json!({ "actor": "bob", "action": "logout" })).await.unwrap();
+        audit.write(&json!({ "actor": "cat", "action": "login" })).await.unwrap();
+        let rows = audit.find(&Filter::default()).await.unwrap().rows;
+        assert_eq!(rows.iter().map(|v| v["actor"].as_str().unwrap()).collect::<Vec<_>>(), ["cat", "bob", "amy"]);
+        assert_eq!(std::fs::read(&path).unwrap().iter().filter(|b| **b == b'\n').count(), 4);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

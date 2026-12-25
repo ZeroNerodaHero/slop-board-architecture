@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { COUNT_CH, fit, floor, grouped, label, TAP, wide } = await import('../src/app/home/treemap.ts')
+const { bigTiles, COUNT_CH, countRoom, fit, floor, grouped, keptTiles, label, PHONE, PHONE_GAP, PHONE_TILE_GAP, slugSize, TAP, wide } = await import('../src/app/home/treemap.ts')
 
 const board = (slug: string, threads: number) => ({ slug, title: slug, hue: 0, slots: 0, threads, posts: 0, images: 0, archived: 0 })
 
@@ -129,4 +130,167 @@ test('the stats sit under the map as a fixed-height ledger whose numbers never c
   assert.match(side, /h-\[122px\]/)
   assert.match(side, /whitespace-nowrap text-right font-code text-\[13px\] tabular-nums/)
   assert.doesNotMatch(side, /HERO|truncate font-code text-xl/)
+})
+
+const names = ['random', 'pol', 'meta', 'tech', 'music', 'fit', 'ai', 'anime', 'games', 'auto', 'soc', 'diy', 'lit', 'photography', 'mechanical-keys', 'x']
+const kinds = ['misc', 'interests', 'japanese culture', 'video games', '']
+
+test('every phone tile is a tap wide and tall at every phone width, whatever the counts', () => {
+  let seed = 11
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (let round = 0; round < 60; round++) {
+    const boards = names.slice(0, 1 + Math.floor(next() * names.length)).map((slug) => ({ ...board(slug, Math.floor(next() ** 4 * [10, 200, 20000][round % 3]!)), category: kinds[Math.floor(next() * kinds.length)] }))
+    for (const w of [300, 340, 370, 410, 747]) {
+      const laid = fit(grouped(boards), w + PHONE_GAP, PHONE)
+      const boxes = laid.groups.flatMap((group) => group.boards)
+      assert.equal(boxes.length, boards.length)
+      for (const box of boxes) {
+        const wh = `${box.item.slug} ${box.item.threads} at ${w}px is ${box.w}x${box.h} of ${boards.length}`
+        assert.ok(box.w - PHONE_TILE_GAP >= TAP && box.h - PHONE_TILE_GAP >= TAP, wh)
+        assert.ok(box.w >= PHONE.wide(box.item) && box.h >= PHONE.tap, wh)
+      }
+    }
+  }
+})
+
+const today = [
+  { ...board('meta', 0), category: 'misc' },
+  { ...board('random', 6), category: 'misc' },
+  { ...board('tech', 2), category: 'interests' },
+  { ...board('games', 0), category: 'video games' },
+  { ...board('auto', 0), category: 'interests' },
+  { ...board('anime', 0), category: 'japanese culture' },
+  { ...board('music', 0), category: 'interests' },
+  { ...board('soc', 0), category: 'other' },
+  { ...board('ai', 1), category: '' }
+]
+const picked = [['random', 'misc', 42], ['pol', 'misc', 11], ['meta', 'misc', 2], ['tech', 'interests', 18], ['music', 'interests', 7], ['fit', 'interests', 3], ['ai', 'other', 14], ['anime', 'japanese culture', 12], ['games', 'video games', 9]].map(
+  ([slug, category, threads]) => ({ ...board(String(slug), Number(threads)), category: String(category) })
+)
+
+test('a busier board in a category has the bigger phone tile, and a quieter one never reads bigger', () => {
+  for (const boards of [today, picked]) {
+    for (let w = 300; w <= 747; w += 3) {
+      const laid = fit(grouped(boards), w + PHONE_GAP, PHONE)
+      const big = bigTiles(laid.groups)
+      for (const group of laid.groups) {
+        for (const a of group.boards) for (const b of group.boards) if (a.item.threads > b.item.threads) assert.ok(a.w * a.h > b.w * b.h, `${a.item.slug} and ${b.item.slug} at ${w}px`)
+      }
+      for (const a of boards) for (const b of boards) if (big.has(a.slug) && !big.has(b.slug)) assert.ok(a.threads >= b.threads, `${a.slug} and ${b.slug} at ${w}px`)
+      assert.ok(big.has(boards === today ? 'random' : 'tech'), `${w}px`)
+      for (const one of boards) if (!one.threads || one.slug === 'meta') assert.ok(!big.has(one.slug), `${one.slug} at ${w}px`)
+    }
+  }
+})
+
+const count = (threads: Record<string, number>) => today.map((one) => ({ ...one, threads: threads[one.slug] ?? 0 }))
+
+const TEXTS = [100, 110, 125]
+
+function phoneFaults(boards: typeof today, screen: number, text = 100): string[] {
+  const { groups } = fit(grouped(boards), screen - text / 5 + PHONE_GAP, PHONE)
+  const boxes = groups.flatMap((group) => group.boards)
+  const big = bigTiles(groups)
+  const area = (box: { w: number; h: number }) => (box.w - PHONE_TILE_GAP) * (box.h - PHONE_TILE_GAP)
+  const most = Math.max(...boards.map((one) => one.threads))
+  const told = () => `at ${screen}px and text ${text} of ${boards.map((one) => `${one.slug} ${one.threads}`).join(', ')}`
+  const faults = boxes.length === boards.length ? [] : [`a board is missing ${told()}`]
+  for (const box of boxes) {
+    const { slug, threads } = box.item
+    if (threads && boxes.some((other) => other.item.threads * 2 <= threads && area(other) > area(box))) faults.push(`${slug} is too small ${told()}`)
+    if (threads && threads === most && !big.has(slug)) faults.push(`${slug} has no big number ${told()}`)
+    if (box.w < PHONE.wide(box.item) || box.h < PHONE.tap) faults.push(`${slug} is cramped ${told()}`)
+    const w = box.w - PHONE_TILE_GAP
+    if ((slug.length + 2) * COUNT_CH * slugSize(w, slug) > w - 16) faults.push(`${slug} is cut ${told()}`)
+    if (countRoom(w, box.h - PHONE_TILE_GAP, box.item) < 20) faults.push(`${slug} has no room for its number ${told()}`)
+  }
+  for (const group of groups) if (group.w - 18 < group.name.length * COUNT_CH * 10) faults.push(`${group.name} is cut ${told()}`)
+  return faults
+}
+
+const SCREENS = [320, 360, 375, 390, 414, 430]
+
+test('the busiest boards have the biggest phone tiles and the big number, over 1000 random counts a width, range and text size', () => {
+  let seed = 23
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const upTo = (top: number) => Math.floor(next() * (top + 1))
+  const ranges = [
+    () => today.map((one) => ({ ...one, threads: one.threads + upTo(3) })),
+    () => today.map((one) => ({ ...one, threads: one.threads + upTo(7) })),
+    () => today.map((one) => ({ ...one, threads: upTo(40) })),
+    () => {
+      const loud = upTo(today.length - 1)
+      return today.map((one, at) => ({ ...one, threads: at === loud ? 500 : upTo(3) }))
+    }
+  ]
+  for (const text of [100, 125]) for (const screen of SCREENS) for (const range of ranges) for (let round = 0; round < 1000; round++) assert.deepEqual(phoneFaults(range(), screen, text), [])
+})
+
+test('the same holds for 1 to 30 boards and at every width between', () => {
+  let seed = 31
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (let round = 0; round < 111; round++) {
+    const boards = Array.from({ length: 1 + (round % 30) }, (_, at) => ({ ...board(`${'boards'.slice(0, 1 + (at % 6))}${at}`, Math.floor(next() ** 4 * [10, 200, 20000][round % 3]!)), category: kinds[Math.floor(next() * kinds.length)]! }))
+    assert.deepEqual(phoneFaults(boards, 320 + round, TEXTS[Math.floor(round / 30) % 3]), [])
+  }
+})
+
+test('two busiest boards alone in their categories are big, tied or not', () => {
+  for (const screen of SCREENS) {
+    assert.deepEqual(phoneFaults(count({ meta: 20, random: 20, tech: 13, games: 33, auto: 4, anime: 33, music: 30, ai: 26 }), screen), [])
+    assert.deepEqual(phoneFaults(count({ random: 7, games: 7, tech: 2, ai: 1 }), screen), [])
+  }
+})
+
+test('no name is cut at any width or larger text', () => {
+  const live = count({ random: 6, tech: 2, ai: 1 })
+  for (const text of TEXTS) for (let screen = 320; screen <= 430; screen++) for (const boards of [live, picked]) assert.deepEqual(phoneFaults(boards, screen, text), [])
+})
+
+test('the phone tiles keep the side space the layout counts on at every text size', () => {
+  const page = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
+  assert.match(page, /bottom-\[7px\] left-\[8px\] right-\[6px\]/)
+  assert.match(page, /px-\[2px\] pb-\[2px\]/)
+  assert.match(page, /shrink-0 truncate px-\[4px\]/)
+})
+
+test('the phone map shows every category name in full', () => {
+  for (const boards of [today, picked]) {
+    for (let w = 300; w <= 410; w++) {
+      for (const group of fit(grouped(boards), w + PHONE_GAP, PHONE).groups) assert.ok(group.w - 18 >= group.name.length * COUNT_CH * 10, `${group.name} at ${w}px`)
+    }
+  }
+})
+
+test('a long address is written smaller on a narrow phone tile', () => {
+  assert.equal(slugSize(200, 'random'), 13)
+  assert.equal(slugSize(80, 'random-x'), 11)
+})
+
+test('the desktop map draws the same rectangles as before the phone frame changed', () => {
+  let seed = 7
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const hash = createHash('sha256')
+  for (let round = 0; round < 100; round++) {
+    const boards = names.slice(0, Math.floor(next() * (names.length + 1))).map((slug) => ({ ...board(slug, Math.floor(next() ** 4 * [10, 200, 20000][round % 3]!)), category: kinds[Math.floor(next() * kinds.length)] }))
+    for (const w of [240, 296, 358, 400, 672]) {
+      const laid = fit(grouped(boards), w)
+      const box = (r: { x: number; y: number; w: number; h: number }) => [r.x, r.y, r.w, r.h].map((side) => side.toFixed(3)).join()
+      hash.update(`${laid.h}|${laid.groups.map((group) => `${group.name}:${box(group)}:${group.boards.map((tile) => `${tile.item.slug}:${box(tile)}`).join(';')}`).join('|')}\n`)
+    }
+  }
+  assert.equal(hash.digest('hex'), '6a62bafacf60600048821fc094a37ea0244855ef025c96b71350e1292484e154')
+})
+
+test('new thread counts keep every tile in place, a changed set of boards does not', () => {
+  const held = names.map((slug, at) => ({ ...board(slug, at), category: kinds[at % 5] }))
+  const counted = held.map((item) => ({ ...item, threads: item.threads + 40 }))
+  assert.equal(keptTiles(held, counted), held)
+  assert.equal(keptTiles(held, [...counted].reverse()), held)
+  const more = [...counted, board('new', 1)]
+  assert.equal(keptTiles(held, more), more)
+  const fewer = counted.slice(1)
+  assert.equal(keptTiles(held, fewer), fewer)
+  const swapped = [...fewer, board('new', 1)]
+  assert.equal(keptTiles(held, swapped), swapped)
 })

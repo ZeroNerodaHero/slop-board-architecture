@@ -1,15 +1,19 @@
 import { RiCheckLine, RiEyeLine, RiEyeOffLine, RiInformationLine } from '@remixicon/react';
 import { type InputHTMLAttributes, type ReactNode, useState } from 'react';
 
-import { INPUT } from '@/shared-components/input';
+import { INPUT, SLIM_TAP } from '@/shared-components/input';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 export const SECTION_TITLE = 'text-xs font-semibold text-textTertiary';
 export const FIELDSET =
-  'relative m-0 border-0 p-0 py-4 first:pt-0 last:pb-0 [&>legend+*]:clear-left [&>legend+*]:!mt-0 [&>legend]:float-left [&>legend]:w-full [&>legend]:pb-2';
-export const BUTTON = 'px-4 py-2 text-base';
+  'relative m-0 slim:min-w-0 border-0 p-0 py-4 first:pt-0 last:pb-0 [&>legend+*]:clear-left [&>legend+*]:!mt-0 [&>legend]:float-left [&>legend]:w-full [&>legend]:pb-2';
+export const BUTTON = cn('px-4 py-2 text-base slim:min-h-9 slim:py-1.5 slim:text-sm', SLIM_TAP);
+export const ROW_LIST = 'flex flex-col slim:gap-2';
+export const ROW_CARD = 'flex items-center rounded-card border bg-background slim:min-h-12 slim:gap-3 slim:px-3 slim:py-1';
+export const ROW_ICON = 'shrink-0 slim:[&_svg]:h-5 slim:[&_svg]:w-5';
+export const ROW_NAME = 'font-semibold leading-tight slim:text-[0.9375rem]';
 const CHECKBOX =
   'h-4 w-4 shrink-0 appearance-none border border-primaryStroke bg-background checked:border-primaryBlue checked:bg-primaryBlue disabled:opacity-40 rounded-cell';
 
@@ -34,10 +38,10 @@ export function SectionHead({ title, count }: { title: ReactNode; count?: ReactN
 
 export function Section({ id, title, count, description, children }: { id?: string; title: string; count?: ReactNode; description?: ReactNode; children: ReactNode }) {
   return (
-    <section id={id} className="py-6 first:pt-0 last:pb-0">
+    <section id={id} className="py-6 first:pt-0 last:pb-0 slim:py-4 slim:first:pt-0 slim:last:pb-0">
       <SectionHead title={title} count={count} />
       {description && <p className="mt-1 text-textSecondary">{description}</p>}
-      <div className="mt-3 flex flex-col gap-3">{children}</div>
+      <div className="mt-3 flex flex-col gap-3 slim:mt-2">{children}</div>
     </section>
   );
 }
@@ -72,7 +76,7 @@ export function Block({
   if (inline)
     return (
       <section id={id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-4 first:pt-0 last:pb-0 max-md:gap-x-3">
-        <div className="flex min-h-[34px] items-center gap-1.5 max-md:min-h-11">
+        <div className="flex min-h-[34px] items-center gap-1.5 max-md:min-h-11 slim:min-h-9">
           <h3 className={SECTION_TITLE}>{title}</h3>
           {count !== undefined && <span className={cn(SECTION_TITLE, 'tabular-nums')}>{count}</span>}
           {tip && <Info tip={tip} />}
@@ -157,7 +161,7 @@ export function PasswordInput({
           aria-label={word}
           aria-pressed={show}
           onClick={() => setShow((s) => !s)}
-          className="absolute right-2 top-1/2 flex -translate-y-1/2 text-textTertiary hover:text-textPrimary focus-visible:text-textPrimary"
+          className="absolute right-2 top-1/2 flex -translate-y-1/2 text-textTertiary hover:text-textPrimary focus-visible:text-textPrimary slim:after:absolute slim:after:-inset-3"
         >
           {show ? <RiEyeOffLine aria-hidden size={16} /> : <RiEyeLine aria-hidden size={16} />}
         </button>
@@ -209,7 +213,7 @@ export function OptionCard({ id, name, checked, onChange, picture, label, detail
         htmlFor={id}
         className={cn(
           'relative flex min-h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-card border bg-background px-2 py-3 text-center transition-[border-color,color] duration-150',
-          '[&_svg]:h-7 [&_svg]:w-7 max-md:gap-1.5 max-md:[&_svg]:h-6 max-md:[&_svg]:w-6',
+          '[&_svg]:h-7 [&_svg]:w-7 max-md:gap-1.5 max-md:[&_svg]:h-6 max-md:[&_svg]:w-6 slim:py-2 slim:[&_svg]:h-5 slim:[&_svg]:w-5',
           checked && 'bg-primaryBlue/5',
           stroke
         )}

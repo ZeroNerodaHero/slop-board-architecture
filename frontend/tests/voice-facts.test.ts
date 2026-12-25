@@ -80,12 +80,14 @@ test('a join for a channel renamed during the load lands under the name the answ
   assert.deepEqual(names(replayVoice(before, [came('bo', 'voice'), renamed])), { voice: ['al', 'bo'] });
 });
 
-test('only voice facts and renames are kept for the replay', () => {
+test('only voice and channel facts are kept for the replay', () => {
   assert.equal(replaysOnLoad(came('al', 'voice')), true);
   assert.equal(replaysOnLoad(left('al', 'voice')), true);
   assert.equal(replaysOnLoad(mute('al', true)), true);
   assert.equal(replaysOnLoad({ what: 'channel_renamed', channel: 'a', name: 'b' }), true);
-  assert.equal(replaysOnLoad({ what: 'unchannel', channel: 'a' }), false);
+  assert.equal(replaysOnLoad({ what: 'unchannel', channel: 'a' }), true);
+  assert.equal(replaysOnLoad({ what: 'channel', channel: { name: 'a', about: '', made_by: null } }), true);
+  assert.equal(replaysOnLoad({ what: 'channel_about', channel: 'a', about: 'b' }), false);
   assert.equal(replaysOnLoad({ what: 'deleted' }), false);
 });
 
@@ -98,4 +100,15 @@ test('a leave for someone not listed changes no list', () => {
   const got = room({ voice: [seat('al', 1)] });
   assert.deepEqual(withVoiceChange(got, left('cy', 'voice'))?.voice, got.voice);
   assert.equal(withVoiceChange(room(undefined), left('cy', 'voice')), null);
+});
+
+test('who is in a call is added only for someone who may see it', () => {
+  const seenBy = (more: Partial<GroupRoom>): GroupRoom => ({ ...room({}), mine: false, public: true, ...more });
+  const as = (more: Partial<GroupRoom>) => names(withVoiceChange(seenBy(more), came('bo', 'voice')) ?? seenBy(more));
+  const heard = (more: Partial<GroupRoom>) => names(replayVoice(seenBy(more), [came('bo', 'voice')]));
+  for (const seen of [as, heard]) {
+    assert.deepEqual(seen({ public: false }), {});
+    assert.deepEqual(seen({ adult: true }), {});
+    for (const sees of [{}, { public: false, mine: true }, { public: false, admin: true }, { adult: true, mine: true }]) assert.deepEqual(seen(sees), { voice: ['bo'] });
+  }
 });

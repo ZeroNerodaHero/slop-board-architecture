@@ -4,6 +4,7 @@ import { type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, typ
 import { joined, markedParts, PAGE_SIZE, reshelved, SEARCH_DELAY_MS, type Shelf, tickets, typingTarget } from '@/app/explore/mod-lists';
 import type { Page, PageAsk } from '@/infra/api';
 import { type ModListEvent, modListEventAtom } from '@/infra/atoms/room-atoms';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { Face } from '@/shared-components/Face';
 import { useGroupDisabled } from '@/shared-components/group-disabled';
@@ -11,12 +12,12 @@ import { cn } from '@/utils/cn';
 import { matchParts } from '@/utils/match';
 
 export const MOD_FIELD =
-  'flex h-7 min-w-0 items-center gap-1.5 rounded-control border border-primaryStroke bg-background px-2.5 focus-within:border-primaryBlue max-md:h-11';
+  'flex h-7 min-w-0 items-center gap-1.5 rounded-control border border-primaryStroke bg-background px-2.5 focus-within:border-primaryBlue max-md:h-11 slim:h-10';
 
 export const MOD_INPUT =
-  'h-full min-w-0 flex-1 bg-transparent text-sm text-textPrimary outline-none placeholder:text-textTertiary disabled:cursor-not-allowed max-md:text-[length:max(1rem,16px)]';
+  'h-full slim:h-10 min-w-0 flex-1 bg-transparent text-sm text-textPrimary outline-none placeholder:text-textTertiary disabled:cursor-not-allowed max-md:text-[length:max(1rem,16px)]';
 
-export const CARD_ACTION = '!h-6 !px-2 !py-0 text-xs max-md:!min-h-0';
+export const CARD_ACTION = '!h-6 !px-2 !py-0 text-xs max-md:!min-h-0 slim:!h-9 slim:!px-2.5 slim:text-sm';
 
 const CHIP_CLOUD = 'flex flex-wrap content-start gap-1.5 p-2.5';
 const CARD_GRID = 'grid grid-cols-2 content-start gap-2 p-2.5 max-sm:grid-cols-1';
@@ -228,7 +229,7 @@ export function useSlashFocus(target: () => HTMLElement | null): void {
 
 export function clearOnEscape(value: string, clear: () => void) {
   return (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Escape' || !value) return;
+    if (e.key !== 'Escape' || !value || shouldIgnore(e.nativeEvent)) return;
     e.preventDefault();
     e.stopPropagation();
     clear();

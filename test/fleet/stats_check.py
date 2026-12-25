@@ -168,7 +168,7 @@ class ReadEnv(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "pair.env")
             with open(p, "w") as f:
-                f.write("NODE_IP=10.66.0.9\n")
+                f.write("NODE_IP=127.0.0.9\n")
             os.chmod(p, 0)
             self.assertIsInstance(slopnode.read_env(p), slopnode.Unreadable)
 
@@ -309,7 +309,7 @@ class History(unittest.TestCase):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "pair.env"), "w") as f:
-                f.write("NODE_NAME=node9\nNODE_IP=10.66.0.9\n")
+                f.write("NODE_NAME=node9\nNODE_IP=127.0.0.9\nHUB_IP=127.0.0.1\n")
             with open(os.path.join(d, "ops_token"), "w") as f:
                 f.write(token + "\n")
             with mock.patch.object(slopnode, "NODE_DIR", d), mock.patch.dict(os.environ, {"SLOP_STATS_AGENT_URL": f"http://127.0.0.1:{srv.server_address[1]}/health"}):
@@ -403,10 +403,10 @@ class Once(unittest.TestCase):
     def test_once_prints_a_snapshot(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "pair.env"), "w") as f:
-                f.write("NODE_NAME=node7\nNODE_IP=10.66.0.7\nHUB_IP=127.0.0.1\n")
+                f.write("NODE_NAME=node7\nNODE_IP=127.0.0.7\nHUB_IP=127.0.0.1\n")
             r = self.run_once(d)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("slop stats: node7  10.66.0.7  node", r.stdout)
+        self.assertIn("slop stats: node7  127.0.0.7  node", r.stdout)
         self.assertIn("host   cpu ", r.stdout)
         self.assertIn("containers:", r.stdout)
         self.assertIn("recent log errors", r.stdout)
@@ -417,7 +417,7 @@ class Once(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "pair.env")
             with open(p, "w") as f:
-                f.write("NODE_NAME=node7\nNODE_IP=10.66.0.7\n")
+                f.write("NODE_NAME=node7\nNODE_IP=127.0.0.7\n")
             os.chmod(p, 0)
             r = self.run_once(d, {"SLOP_STATS_HUB_URL": ""})
             os.chmod(p, 0o600)

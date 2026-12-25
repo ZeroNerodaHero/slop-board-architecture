@@ -7,7 +7,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 const STEP =
-  'flex w-7 shrink-0 items-center justify-center rounded-control text-textSecondary outline-none transition-colors hover:text-textPrimary focus-visible:text-primaryBlue active:scale-[0.97] disabled:hover:text-textSecondary max-md:w-10';
+  'slim:relative slim:after:absolute slim:after:inset-x-0 slim:after:-inset-y-[5px] flex w-7 shrink-0 items-center justify-center rounded-control text-textSecondary outline-none transition-colors hover:text-textPrimary focus-visible:text-primaryBlue active:scale-[0.97] disabled:hover:text-textSecondary max-md:w-10';
 
 export function Stepper({
   id,
@@ -46,7 +46,7 @@ export function Stepper({
   const shown = show?.(value);
   const stepButton = cn(STEP, !grouped && 'disabled:opacity-40', disabled && 'cursor-not-allowed active:scale-100');
   return (
-    <div className={cn('flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary max-md:h-10', className)}>
+    <div className={cn('flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary max-md:h-10 slim:h-9', className)}>
       <Tooltip content={keys ? `less ${word} ${keys[0]}` : `less ${word}`}>
         <button
           id={`${id}-less`}

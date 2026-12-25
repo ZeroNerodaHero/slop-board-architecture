@@ -12,6 +12,8 @@ on:
       - 'scripts/deploy.sh'
       - 'scripts/slot-apply.sh'
       - 'scripts/backup-pull.sh'
+      - 'docs/edge.md'
+      - 'docker-compose.yml'
       - 'test/edge/**'
       - 'test/fleet/edge-cache-sync-test.sh'
       - '.github/workflows/edge-config-check.yml'
@@ -27,6 +29,8 @@ on:
       - 'scripts/deploy.sh'
       - 'scripts/slot-apply.sh'
       - 'scripts/backup-pull.sh'
+      - 'docs/edge.md'
+      - 'docker-compose.yml'
       - 'test/edge/**'
       - 'test/fleet/edge-cache-sync-test.sh'
       - '.github/workflows/edge-config-check.yml'
@@ -53,7 +57,11 @@ jobs:
 
       - run: bash test/edge/backup-audit-test.sh
 
+      - run: bash test/edge/restore-steps-test.sh
+
       - run: bash test/edge/edge-config-test.sh
+
+      - run: bash test/edge/handshake-test.sh
 
       - run: bash test/edge/cache-reload-test.sh
 

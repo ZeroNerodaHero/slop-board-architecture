@@ -44,12 +44,13 @@ import {
   saveMyBio,
   whyNotEditAtom
 } from '@/infra/atoms/profile-atoms';
-import { closeUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
+import { leaveUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
 import { api, groupWords } from '@/infra/api';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { cleanSocials, type Socials as SocialsDoc } from '@/infra/socials';
 import { cleanName, isValidName } from '@/infra/names';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { AvatarDialog } from '@/shared-components/AvatarDialog';
 import { Badge } from '@/shared-components/Badge';
@@ -286,7 +287,7 @@ function Rename({ me }: { me: string }) {
               void rename();
             }}
             onKeyDown={(e) => {
-              if (e.key !== 'Enter' || e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement)) return;
+              if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent) || !(e.target instanceof HTMLInputElement)) return;
               e.preventDefault();
               e.stopPropagation();
               void rename();
@@ -373,7 +374,7 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
 
   return (
     <div className="group/bubble relative mt-3.5">
-      <div className="flex h-16 items-center rounded-control border border-primaryStroke bg-background pl-3.5 pr-1 focus-within:border-primaryBlue bubble:rounded-card">
+      <div className="flex h-16 items-center rounded-control slim:h-12 border border-primaryStroke bg-background pl-3.5 pr-1 focus-within:border-primaryBlue bubble:rounded-card">
         <textarea
           ref={area}
           id="profile-bio"
@@ -382,7 +383,7 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
           onChange={(e) => change(e.target.value)}
           onBlur={() => void flush()}
           onKeyDown={(e) => {
-            if (e.key !== 'Enter') return;
+            if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
             e.preventDefault();
             void flush();
           }}
@@ -502,7 +503,7 @@ export function ProfileTab() {
           )}
           {picking && <AvatarDialog name={name} version={avatar} custom={customAvatar} onClose={() => setPicking(false)} />}
           <div className="min-w-0 flex-1 select-none">
-            <p className="flex items-center gap-1.5 font-semibold leading-tight">
+            <p className="flex items-center gap-1.5 font-semibold leading-tight slim:flex-wrap">
               <span className={cn('truncate', !name && 'font-normal text-textTertiary')}>{me ?? 'anonymous'}</span>
               {me ? (
                 <Tooltip content="logged in: this name is yours">
@@ -519,7 +520,7 @@ export function ProfileTab() {
                   const words = groupWords(group);
                   return (
                     <Tooltip key={group.name} content={`${words.title}${words.tag ? ` #${words.tag}` : ''}: change it in groups`}>
-                      <button type="button" onClick={() => pickTab('groups')} className="shrink-0">
+                      <button type="button" onClick={() => pickTab('groups')} className="shrink-0 slim:relative slim:after:absolute slim:after:inset-x-0 slim:after:-bottom-1 slim:after:-top-4">
                         <Badge group={group} />
                       </button>
                     </Tooltip>
@@ -527,11 +528,11 @@ export function ProfileTab() {
                 })}
             </p>
             {named && (
-              <div className="mt-1 flex gap-1.5">
+              <div className="mt-1 flex flex-wrap gap-1.5 slim:mt-2 slim:gap-y-2">
                 <Link
                   id="profile-your-page"
                   to={`/profile/${name}`}
-                  onClick={closeUserModal}
+                  onClick={leaveUserModal}
                   className={buttonClassName('secondary', 'gap-1.5 whitespace-nowrap', 'sm')}
                 >
                   <RiUserLine aria-hidden size={14} />
@@ -540,7 +541,7 @@ export function ProfileTab() {
                 <Link
                   id="profile-about-me"
                   to={`/about-me/${encodeURIComponent(name)}`}
-                  onClick={closeUserModal}
+                  onClick={leaveUserModal}
                   className={buttonClassName('secondary', 'gap-1.5 whitespace-nowrap', 'sm')}
                 >
                   <RiUserSmileLine aria-hidden size={14} />

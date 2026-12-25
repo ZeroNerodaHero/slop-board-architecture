@@ -1,4 +1,5 @@
 import type { BoardKind } from '@/app/board/files'
+import { parseLine, plainLine } from '@/app/board/post-format'
 import type { KeptKey } from '@/app/board/send-key'
 
 export const DRAFTS_KEY = 'board.drafts'
@@ -79,12 +80,19 @@ export function findDraft(id: string): SavedDraft | null {
   return readDrafts().find((draft) => draft.id === id) ?? null
 }
 
-export function saveDraft(draft: SavedDraft) {
+const typedHere = new Map<string, string>()
+
+export function updateDraft(draft: SavedDraft) {
   write([draft, ...readDrafts().filter((item) => item.id !== draft.id)])
 }
 
+export function saveDraft(draft: SavedDraft) {
+  typedHere.set(draft.id, draft.text)
+  updateDraft(draft)
+}
+
 export function setDraftKey(draft: SavedDraft, sendKey: KeptKey | undefined) {
-  if (draft.sendKey?.key !== sendKey?.key || draft.sendKey?.replyTo !== sendKey?.replyTo) saveDraft({ ...draft, sendKey })
+  if (draft.sendKey?.key !== sendKey?.key || draft.sendKey?.replyTo !== sendKey?.replyTo) updateDraft({ ...draft, sendKey })
 }
 
 export function dropDraft(id: string) {
@@ -94,28 +102,89 @@ export function dropDraft(id: string) {
 
 export interface SentDraft {
   id: string
+  key: string
   subject: string
   text: string
   files: ReadonlySet<string>
   voice?: Blob | null
+  rewritten?: boolean
 }
 
 const sentListeners = new Set<(sent: SentDraft) => void>()
+const flying = new Map<string, { id: string; text: string; rewritten: boolean }>()
+const ONLY_QUOTES = /^\s*(>>\d+\s*)+$/
+
+function standsAlone(before: string, after: string): boolean {
+  if (ONLY_QUOTES.test(before)) return false
+  if (!after.trim()) return true
+  if (parseLine(before).kind !== 'plain' || parseLine(after.trimStart()).kind !== 'plain') return false
+  return plainLine(before + after) === plainLine(before) + plainLine(after)
+}
+
+export function unlessSent(now: string, sent: string): string {
+  return now === sent ? '' : now
+}
 
 export function unsentWords(now: string, sent: string): string {
-  return now === sent ? '' : now
+  const said = sent.trimEnd()
+  if (now === sent || !said || !now.startsWith(said)) return unlessSent(now, sent)
+  const rest = now.slice(said.length)
+  if (!rest.trim()) return ''
+  if (!/^\s/.test(rest) || !standsAlone(said.slice(said.lastIndexOf('\n') + 1), rest.split('\n', 1)[0] ?? '')) return now
+  return rest.trimStart()
+}
+
+export function wordsLeft(now: string, sent: SentDraft): string {
+  return (sent.rewritten ? unlessSent : unsentWords)(now, sent.text)
+}
+
+export interface BoxWords {
+  typed: string
+  landed: readonly string[]
+}
+
+export function withoutLanded({ typed, landed }: BoxWords): string {
+  return landed.reduce((rest, sent) => unsentWords(rest, sent), typed)
+}
+
+export function typeInBox({ landed }: BoxWords, typed: string): BoxWords {
+  let rest = typed
+  const still = landed.filter((sent) => {
+    if (!rest.startsWith(sent.trimEnd())) return false
+    rest = unsentWords(rest, sent)
+    return true
+  })
+  return { typed, landed: still }
+}
+
+export function landInBox(now: BoxWords, sent: SentDraft): BoxWords {
+  return sent.rewritten && withoutLanded(now) !== sent.text ? now : { ...now, landed: [...now.landed, sent.text] }
+}
+
+export function sendStarts(key: string, id: string, text: string) {
+  for (const [other, flight] of flying) if (flight.id === id && other !== key) flight.rewritten = true
+  if (!flying.has(key)) flying.set(key, { id, text, rewritten: false })
+}
+
+export function typedOn(id: string, text: string) {
+  for (const flight of flying.values()) if (flight.id === id && !text.startsWith(flight.text.trimEnd())) flight.rewritten = true
 }
 
 export function unsentFiles<T extends { key: string }>(now: readonly T[], sent: SentDraft): T[] {
   return now.filter((item) => !sent.files.has(item.key))
 }
 
-export function dropSent(sent: SentDraft) {
+export function dropSent(landed: SentDraft) {
+  const flight = flying.get(landed.key)
+  if (!flight) return
+  flying.delete(landed.key)
+  const sent = { ...landed, rewritten: flight.rewritten }
   const draft = findDraft(sent.id)
   if (draft) {
-    const rest = { ...draft, subject: unsentWords(draft.subject, sent.subject), text: unsentWords(draft.text, sent.text), media: unsentFiles(draft.media, sent) }
+    const mine = typedHere.get(sent.id) === draft.text
+    const rest = { ...draft, subject: unlessSent(draft.subject, sent.subject), text: mine ? wordsLeft(draft.text, sent) : unlessSent(draft.text, sent.text), media: unsentFiles(draft.media, sent) }
     if (isBlank(rest)) dropDraft(sent.id)
-    else if (rest.subject !== draft.subject || rest.text !== draft.text || rest.media.length !== draft.media.length) saveDraft(rest)
+    else if (rest.subject !== draft.subject || rest.text !== draft.text || rest.media.length !== draft.media.length) (mine ? saveDraft : updateDraft)(rest)
   }
   sentListeners.forEach((fn) => fn(sent))
 }
@@ -132,7 +201,7 @@ export function setDraftMediaId(draftId: string, key: string, mediaId: string) {
   if (!draft) return
   const item = draft.media.find((one) => one.key === key)
   if (!item || item.id === mediaId) return
-  saveDraft({
+  updateDraft({
     ...draft,
     media: draft.media.map((one) => (one.key === key ? { ...one, id: mediaId } : one))
   })
@@ -141,7 +210,7 @@ export function setDraftMediaId(draftId: string, key: string, mediaId: string) {
 export function setDraftMediaSent(draftId: string, key: string, sent: SentFile) {
   const draft = findDraft(draftId)
   if (!draft?.media.some((one) => one.key === key && !one.id)) return
-  saveDraft({ ...draft, media: draft.media.map((one) => (one.key === key ? { ...one, sent } : one)) })
+  updateDraft({ ...draft, media: draft.media.map((one) => (one.key === key ? { ...one, sent } : one)) })
 }
 
 export function replyDraftId(board: string, slug: string): string {
@@ -177,18 +246,24 @@ export function resumeLater(board: string, id: string) {
   resuming = { board, id }
 }
 
-export function resumeWaiting(board: string): boolean {
-  return resuming?.board === board
+export function resumeWaiting(board: string): string | null {
+  return resuming?.board === board ? resuming.id : null
 }
 
-export function takeResume(board: string): string | null {
-  if (resuming?.board !== board) return null
-  const id = resuming.id
-  resuming = null
-  return id
+export function resumeShown(board: string) {
+  if (resuming?.board === board) resuming = null
 }
 
 const THUMB_PX = 480
+
+export function jpegOf(source: CanvasImageSource, width: number, height: number): string {
+  const scale = Math.min(1, THUMB_PX / Math.max(width, height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(width * scale))
+  canvas.height = Math.max(1, Math.round(height * scale))
+  canvas.getContext('2d')?.drawImage(source, 0, 0, canvas.width, canvas.height)
+  return canvas.toDataURL('image/jpeg', 0.72)
+}
 
 export function thumbOf(file: File, kind: BoardKind): Promise<string | null> {
   if (kind !== 'image') return Promise.resolve(null)
@@ -196,17 +271,12 @@ export function thumbOf(file: File, kind: BoardKind): Promise<string | null> {
     const url = URL.createObjectURL(file)
     const img = new Image()
     img.onload = () => {
-      const scale = Math.min(1, THUMB_PX / Math.max(img.naturalWidth, img.naturalHeight))
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
-      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
-      canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height)
-      URL.revokeObjectURL(url)
       try {
-        resolve(canvas.toDataURL('image/jpeg', 0.72))
+        resolve(jpegOf(img, img.naturalWidth, img.naturalHeight))
       } catch {
         resolve(null)
       }
+      URL.revokeObjectURL(url)
     }
     img.onerror = () => {
       URL.revokeObjectURL(url)

@@ -80,7 +80,12 @@ fn build(site: &str, rows: &[Row]) -> String {
         xml.push_str("</item>\n");
     }
     xml.push_str("</channel>\n</rss>");
+    xml.retain(xml_char);
     xml
+}
+
+fn xml_char(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..)
 }
 
 fn rfc822(t: DateTime<Utc>) -> String {
@@ -211,6 +216,17 @@ mod tests {
     fn cdata_splits_terminator() {
         let xml = build("https://blog.example", &[row("hi", "d", "<p>a]]>b</p>")]);
         assert!(xml.contains("<content:encoded><![CDATA[<p>a]]]]><![CDATA[>b</p>]]></content:encoded>"));
+    }
+
+    #[test]
+    fn characters_xml_forbids_are_left_out() {
+        let mut bad = row("hi", "d\u{8}e", "<pre>\u{1b}[31mred\u{1b}[0m\n\tcaf\u{e9} \u{1f600}\u{ffff}</pre>");
+        bad.title = "one\u{b}two".into();
+        let xml = build("https://blog.example", &[bad]);
+        assert!(xml.contains("<title>onetwo</title>"));
+        assert!(xml.contains("<description>de</description>"));
+        assert!(xml.contains("<pre>[31mred[0m\n\tcaf\u{e9} \u{1f600}</pre>"));
+        assert!(xml.chars().all(xml_char));
     }
 
     #[test]

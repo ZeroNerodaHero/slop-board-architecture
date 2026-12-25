@@ -1,9 +1,14 @@
 import { RiAddLine, RiChatOffLine, RiCloseLine, RiDeleteBinLine, RiErrorWarningLine, RiFileCopyLine, RiSearchLine } from '@remixicon/react';
+import { useAtomValue } from 'jotai';
 import { useEffect, useRef, useState } from 'react';
 
 import { listedTwin, listPhase, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
 import { clearOnEscape, ListBox, Marked, ModField, usePaged, useSlashFocus } from '@/app/explore/ModLists';
-import { api, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, messageOf, statusOf, type WordsPage } from '@/infra/api';
+import { api, ApiError, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, messageOf, statusOf, type WordsPage } from '@/infra/api';
+import { meAtom, untilViewerSure } from '@/infra/atoms/auth-atoms';
+import { SAVE_WAIT_MS, whyNotSaved } from '@/infra/atoms/notification-atoms';
+import { isWriterChanged } from '@/infra/page-account';
+import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { DisabledGroup } from '@/shared-components/group-disabled';
@@ -32,10 +37,10 @@ const MODES: readonly { value: AutomodMode; label: string }[] = [
 
 const ROW = 'grid grid-cols-1 gap-1.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center';
 const KEY = 'text-sm font-semibold text-textSecondary';
-const SWITCH_TAP = 'max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-2.5';
+const SWITCH_TAP = 'max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-2.5 slim:after:-inset-y-[13px]';
 const CHIP = 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-control border border-primaryStroke bg-backgroundSecondary pl-2.5 text-[13px] font-medium';
 const CHIP_X =
-  'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-r-control border-l border-primaryStroke text-textTertiary transition-colors enabled:hover:text-decrease focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue disabled:cursor-not-allowed';
+  'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-r-control border-l border-primaryStroke text-textTertiary transition-colors slim:relative slim:after:absolute slim:after:-inset-x-[3px] slim:after:-inset-y-[7px] enabled:hover:text-decrease focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue disabled:cursor-not-allowed';
 
 export function warnsWords(n: number): string {
   return n === 0 ? 'off' : String(n);
@@ -45,9 +50,46 @@ export function lengthOf(seconds: number): Length | null {
   return LENGTHS.find((item) => Number(item.value) === seconds)?.value ?? null;
 }
 
+interface Saves {
+  server: string;
+  me: string | null | undefined;
+  kept: GroupAutomodSettings | null;
+  waiting: Partial<GroupAutomodSettings>;
+  show: ((settings: GroupAutomodSettings, why: string) => void) | null;
+}
+
+const running = new Set<Saves>();
+
+function notYetSent(waiting: Partial<GroupAutomodSettings>, sent: Partial<GroupAutomodSettings>): Partial<GroupAutomodSettings> {
+  return Object.fromEntries(Object.entries(waiting).filter(([key, value]) => sent[key as keyof GroupAutomodSettings] !== value));
+}
+
+async function save(mine: Saves, from: GroupAutomodSettings) {
+  let kept = from;
+  let why = '';
+  running.add(mine);
+  while (Object.keys(mine.waiting).length > 0) {
+    await untilViewerSure();
+    if (store.get(meAtom) !== mine.me) break;
+    const sent = mine.waiting;
+    try {
+      kept = await api.putGroupAutomod(mine.server, { ...kept, ...sent }, SAVE_WAIT_MS);
+      mine.kept = kept;
+      mine.waiting = notYetSent(mine.waiting, sent);
+    } catch (err) {
+      if (mine.waiting !== sent) continue;
+      mine.waiting = {};
+      why = whyNotSaved(err);
+    }
+  }
+  running.delete(mine);
+  if (store.get(meAtom) === mine.me) mine.show?.(kept, why);
+}
+
 const wordKey = (w: GroupBannedWord) => w.normalized;
 
 export function AutomodSection({ server }: { server: string }) {
+  const me = useAtomValue(meAtom);
   const [settings, setSettings] = useState<GroupAutomodSettings | null>(null);
   const [failed, setFailed] = useState(false);
   const [error, setError] = useState('');
@@ -59,40 +101,40 @@ export function AutomodSection({ server }: { server: string }) {
   const [removing, setRemoving] = useState<GroupBannedWord | null>(null);
   const [busy, setBusy] = useState(false);
   const [dropped, setDropped] = useState<{ page: WordsPage | null; key: string } | null>(null);
-  const latest = useRef<GroupAutomodSettings | null>(null);
-  const saves = useRef(0);
+  const saves = useRef<Saves | null>(null);
   const field = useRef<HTMLInputElement | null>(null);
   const words = usePaged<GroupBannedWord, WordsPage>((ask) => api.bannedWords(server, ask), draft, wordKey, server);
   useSlashFocus(() => field.current);
 
   useEffect(() => {
     let live = true;
-    api.groupAutomod(server).then(
+    const mine: Saves = [...running].find((s) => s.server === server && s.me === me) ?? { server, me, kept: null, waiting: {}, show: null };
+    saves.current = mine;
+    mine.show = (got, why) => {
+      setSettings(got);
+      if (why) setError(why);
+    };
+    const known = mine.kept ? Promise.resolve(mine.kept) : api.groupAutomod(server);
+    known.then(
       (got) => {
         if (!live) return;
-        latest.current = got;
-        setSettings(got);
+        mine.kept ??= got;
+        setSettings({ ...mine.kept, ...mine.waiting });
       },
       () => live && setFailed(true)
     );
     return () => {
       live = false;
+      mine.show = null;
     };
-  }, [server]);
+  }, [server, me]);
 
   function change(part: Partial<GroupAutomodSettings>) {
-    const before = latest.current;
-    if (!before) return;
-    const next = { ...before, ...part };
-    latest.current = next;
-    setSettings(next);
-    const seq = ++saves.current;
-    api.putGroupAutomod(server, next).catch((err: unknown) => {
-      if (seq !== saves.current) return;
-      latest.current = before;
-      setSettings(before);
-      setError(messageOf(err));
-    });
+    const mine = saves.current;
+    if (!mine?.kept) return;
+    mine.waiting = { ...mine.waiting, ...part };
+    setSettings({ ...mine.kept, ...mine.waiting });
+    if (!running.has(mine)) void save(mine, mine.kept);
   }
 
   const term = draft.trim();
@@ -102,7 +144,7 @@ export function AutomodSection({ server }: { server: string }) {
 
   async function add() {
     const word = draft.trim();
-    if (!word || sending.current || !latest.current?.enabled) return;
+    if (!word || sending.current || !settings?.enabled) return;
     if (duplicate) {
       setAlready(word);
       return;
@@ -118,7 +160,7 @@ export function AutomodSection({ server }: { server: string }) {
       words.putFull((list) => withFirst(list, made, wordKey));
       setDraft('');
     } catch (err) {
-      if (statusOf(err) === 409) setAlready(word);
+      if (statusOf(err) === 409 && !isWriterChanged(err instanceof ApiError && err.data)) setAlready(word);
       else if (statusOf(err) === 400 && messageOf(err).endsWith('words at most')) setFull(true);
       else setError(messageOf(err));
     } finally {
@@ -137,7 +179,7 @@ export function AutomodSection({ server }: { server: string }) {
       setError(messageOf(err));
     } finally {
       setBusy(false);
-      setRemoving(null);
+      setRemoving((now) => (now?.normalized === item.normalized ? null : now));
     }
   }
 
@@ -266,7 +308,7 @@ export function AutomodSection({ server }: { server: string }) {
                 size="sm"
                 variant="outline"
                 disabled={!on || !term || adding}
-                className="h-7 w-20 shrink-0 gap-1.5 py-0 max-md:h-11"
+                className="h-7 w-20 shrink-0 gap-1.5 py-0 max-md:h-11 slim:h-10"
               >
                 <RiAddLine aria-hidden size={16} className="shrink-0" />
                 add

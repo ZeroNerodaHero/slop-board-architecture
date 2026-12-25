@@ -5,6 +5,7 @@ mod blog;
 mod boards;
 mod cache;
 mod cap;
+mod db_pool;
 mod github;
 mod group;
 mod ipmod;
@@ -28,7 +29,6 @@ use axum::{Json, Router};
 use redis::aio::ConnectionManager;
 use serde::Deserialize;
 use serde_json::json;
-use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 
 use crate::accounts::{Level, Site, NO_ACCESS};
@@ -45,6 +45,7 @@ pub(crate) struct App {
     pub(crate) kv: github::Kv,
     pub(crate) accounts: accounts::Store,
     pub(crate) login: Login,
+    pub(crate) tries: auth::Tries,
     pub(crate) voice_addr: String,
     pub(crate) github: github::GitHub,
     pub(crate) blog: blog::Client,
@@ -126,6 +127,17 @@ pub(crate) fn with_cookie(mut res: Response, c: &str) -> Response {
 }
 
 const HEALTH_LIMIT: Duration = Duration::from_millis(1500);
+const DB_WAIT: Duration = Duration::from_secs(5);
+
+fn serving_pool(url: &str, connections: u32) -> PgPool {
+    db_pool::options().max_connections(connections).acquire_timeout(DB_WAIT).connect_lazy(url).expect("postgres url")
+}
+
+async fn open_db(url: &str) -> PgPool {
+    let starting = db_pool::options().max_connections(1).connect(url).await.expect("connect to postgres");
+    starting.close().await;
+    serving_pool(url, 4)
+}
 
 async fn health(State(app): State<App>) -> (StatusCode, &'static str) {
     match tokio::time::timeout(HEALTH_LIMIT, sqlx::query("SELECT 1").execute(&app.db)).await {
@@ -179,21 +191,35 @@ struct LoginBody {
     password: String,
 }
 
+async fn account_login(app: App, headers: HeaderMap, body: LoginBody, turn: auth::Turn) -> Result<accounts::Row, Refusal> {
+    let found = match turn.check().await {
+        Ok(_checking) => accounts::check(&app.accounts, &body.username, &body.password).await,
+        Err(e) => Err(e),
+    };
+    let unanswered = match found {
+        Ok(Some(row)) => return Ok(row),
+        Ok(None) => None,
+        Err(e) if body.username == app.login.user => Some(e),
+        Err(e) => return Err(e),
+    };
+    auth::count_fail(&app, &headers, &body.username).await?;
+    drop(turn);
+    shared::failed_login(&app, &headers, &body.username, Site::Admin, None).await;
+    log::warn!("a failed admin login from {}", auth::client_ip(&headers));
+    Err(unanswered.unwrap_or(Refusal(StatusCode::UNAUTHORIZED, shared::WRONG, "login")))
+}
+
 async fn log_in(State(app): State<App>, headers: HeaderMap, body: Option<Json<LoginBody>>) -> Result<Response, Refusal> {
     let Some(Json(body)) = body else {
         return Err(Refusal(StatusCode::BAD_REQUEST, "username and password needed", "login"));
     };
-    auth::too_many_fails(&app, &headers, &body.username).await?;
-    let found = if app.login.matches(&body.username, &body.password) {
-        Some((Admin { name: app.login.user.clone(), id: None, level: Level::View }, None))
+    let turn = auth::turn(&app, &headers, &body.username).await?;
+    let (admin, generation) = if app.login.matches(&body.username, &body.password) {
+        drop(turn);
+        (Admin { name: app.login.user.clone(), id: None, level: Level::View }, None)
     } else {
-        accounts::check(&app.accounts, &body.username, &body.password).await?.map(|r| (Admin { name: r.username, id: Some(r.id), level: r.admin }, Some(r.generation)))
-    };
-    let Some((admin, generation)) = found else {
-        auth::count_fail(&app, &headers, &body.username).await?;
-        shared::failed_login(&app, &headers, &body.username, Site::Admin, None).await;
-        log::warn!("a failed admin login from {}", auth::client_ip(&headers));
-        return Err(Refusal(StatusCode::UNAUTHORIZED, shared::WRONG, "login"));
+        let row = tokio::spawn(account_login(app.clone(), headers.clone(), body, turn)).await.map_err(|_| auth::busy())??;
+        (Admin { name: row.username, id: Some(row.id), level: row.admin }, Some(row.generation))
     };
     if admin.level == Level::None {
         shared::failed_login(&app, &headers, &admin.name, Site::Admin, Some(NO_ACCESS)).await;
@@ -272,6 +298,17 @@ pub(crate) fn router(app: App) -> Router {
         .with_state(app)
 }
 
+async fn asked_to_stop() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut term = signal(SignalKind::terminate()).expect("sigterm handler");
+    let mut int = signal(SignalKind::interrupt()).expect("sigint handler");
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
+    }
+    log::info!("shutting down");
+}
+
 #[tokio::main]
 async fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -289,8 +326,8 @@ async fn main() {
     let audit_path = PathBuf::from(env::var("ADMIN_AUDIT_FILE").unwrap_or_else(|_| "/var/lib/admin-audit/actions.jsonl".into()));
     let rw_url = env::var("ADMIN_RW_DATABASE_URL").expect("ADMIN_RW_DATABASE_URL");
     let groups_per_owner = cap::default_from(env::var("GROUPS_PER_OWNER").ok().as_deref());
-    let db = PgPoolOptions::new().max_connections(4).connect(&db_url).await.expect("connect to postgres");
-    let rw = PgPoolOptions::new().max_connections(1).connect_lazy(&rw_url).expect("admin_rw url");
+    let db = open_db(&db_url).await;
+    let rw = serving_pool(&rw_url, 1);
     let client = redis::Client::open(redis_url).expect("redis url");
     let redis = ConnectionManager::new(client).await.expect("connect to redis");
     accounts::warm();
@@ -310,6 +347,7 @@ async fn main() {
         kv,
         accounts,
         login,
+        tries: auth::Tries::new(auth::TURN_WAIT),
         voice_addr: site::voice_addr(),
         github,
         blog: blog::Client::from_env(),
@@ -329,9 +367,7 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
     log::info!("admin api on {addr}");
     axum::serve(listener, router(app))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(asked_to_stop())
         .await
         .expect("serve");
 }
@@ -363,7 +399,7 @@ async fn cli(args: &[String]) -> i32 {
         eprintln!("no DATABASE_URL");
         return 2;
     };
-    let (rw, ro) = match (PgPoolOptions::new().max_connections(1).connect(&rw_url).await, PgPoolOptions::new().max_connections(1).connect(&ro_url).await) {
+    let (rw, ro) = match (db_pool::options().max_connections(1).connect(&rw_url).await, db_pool::options().max_connections(1).connect(&ro_url).await) {
         (Ok(rw), Ok(ro)) => (rw, ro),
         (Err(e), _) | (_, Err(e)) => {
             eprintln!("could not reach the database: {e}");
@@ -393,7 +429,7 @@ pub(crate) fn test_app() -> (App, PathBuf) {
     let dir = env::temp_dir().join(format!("admin-test-{}", github::random_hex()));
     std::fs::create_dir_all(&dir).unwrap();
     let nowhere = "postgres://pl-nobody@127.0.0.1:1/pl-none";
-    let db = PgPoolOptions::new().max_connections(1).connect_lazy(nowhere).unwrap();
+    let db = serving_pool(nowhere, 1);
     let redis = ConnectionManager::new_lazy_with_config(redis::Client::open("redis://127.0.0.1:1").unwrap(), redis::aio::ConnectionManagerConfig::new()).unwrap();
     let kv = github::Kv::memory();
     let login = Login::from_vars(Some(format!("pl-user-{}", &github::random_hex()[..8])), Some(github::random_hex()));
@@ -409,6 +445,7 @@ pub(crate) fn test_app() -> (App, PathBuf) {
         kv,
         accounts: accounts::Store::memory(),
         login,
+        tries: auth::Tries::new(Duration::from_secs(60)),
         voice_addr: site::voice_addr(),
         github,
         blog: blog::Client::from_env(),
@@ -447,8 +484,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn docker_stop_lets_the_open_request_finish() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let slow = Router::new().route("/", get(|| async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            "done"
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, slow).with_graceful_shutdown(asked_to_stop()).await.unwrap() });
+        let open = tokio::spawn(async move { reqwest::get(format!("http://{addr}/")).await.unwrap().text().await.unwrap() });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let sent = std::process::Command::new("kill").args(["-TERM", &std::process::id().to_string()]).status().unwrap();
+        assert!(sent.success());
+        assert_eq!(open.await.unwrap(), "done");
+        tokio::time::timeout(Duration::from_secs(3), server).await.expect("still running after the stop").unwrap();
+    }
+
+    #[tokio::test]
     async fn health_is_503_when_the_database_is_gone() {
-        let db = PgPoolOptions::new().max_connections(4).connect_lazy("postgres://pl-nobody@127.0.0.1:1/pl-none").unwrap();
+        let db = db_pool::options().max_connections(4).connect_lazy("postgres://pl-nobody@127.0.0.1:1/pl-none").unwrap();
         let (status, body, took) = ask_health(db).await;
         assert_eq!(status, 503, "{body}");
         assert!(took < Duration::from_millis(2500), "{took:?}");
@@ -458,7 +512,7 @@ mod tests {
     async fn health_is_503_when_the_database_accepts_but_never_answers() {
         let held = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("postgres://pl-nobody@{}/pl-none", held.local_addr().unwrap());
-        let (status, body, took) = ask_health(PgPoolOptions::new().max_connections(4).connect_lazy(&url).unwrap()).await;
+        let (status, body, took) = ask_health(db_pool::options().max_connections(4).connect_lazy(&url).unwrap()).await;
         assert_eq!(status, 503, "{body}");
         assert!(took < Duration::from_millis(2500), "{took:?}");
     }
@@ -467,8 +521,19 @@ mod tests {
     #[ignore]
     async fn health_is_ok_with_a_database() {
         let url = env::var("TEST_DATABASE_URL").unwrap();
-        let (status, body, _) = ask_health(PgPoolOptions::new().max_connections(4).connect_lazy(&url).unwrap()).await;
+        let (status, body, _) = ask_health(db_pool::options().max_connections(4).connect_lazy(&url).unwrap()).await;
         assert_eq!((status, body.as_str()), (200, "ok"));
+    }
+
+    #[tokio::test]
+    async fn a_page_gives_up_on_a_gone_database_in_seconds() {
+        let (app, dir) = test_app();
+        let billy = owner(&app).await;
+        let started = Instant::now();
+        let err = user::detail(State(app), billy, axum::extract::Path(uuid::Uuid::nil().to_string())).await.unwrap_err();
+        assert_eq!(err.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -517,6 +582,159 @@ mod tests {
 
         let lines = app.audit.find(&crate::audit::Filter::default()).await.unwrap().rows;
         assert!(lines.iter().filter(|l| l["action"] == "login").all(|l| l["site"] == "admin"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn guesses_sent_at_once_count_like_guesses_sent_in_turn() {
+        let (app, dir) = test_app();
+        let mut guesses = tokio::task::JoinSet::new();
+        for i in 0..40 {
+            let app = app.clone();
+            guesses.spawn(async move { log_in_for_test(&app, "10.7.0.9", "pl-nobody", &format!("pl-guess-{i}")).await.unwrap_err().0 });
+        }
+        let answers = guesses.join_all().await;
+        assert_eq!(answers.iter().filter(|s| **s == StatusCode::UNAUTHORIZED).count(), 10);
+        assert_eq!(answers.iter().filter(|s| **s == StatusCode::TOO_MANY_REQUESTS).count(), 30);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    async fn silent_database() -> (tokio::net::TcpListener, PgPool) {
+        let held = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pool = serving_pool(&format!("postgres://pl-nobody@{}/pl-none", held.local_addr().unwrap()), 1);
+        (held, pool)
+    }
+
+    #[tokio::test]
+    async fn a_slow_database_no_longer_holds_up_the_admin_login() {
+        let (mut app, dir) = test_app();
+        let (held, pool) = silent_database().await;
+        app.accounts = accounts::Store::Pg { ro: pool.clone(), rw: pool };
+        let mut others = tokio::task::JoinSet::new();
+        for i in 0..4 {
+            let app = app.clone();
+            others.spawn(async move { log_in_for_test(&app, "10.7.1.1", &format!("pl-nobody-{i}"), "pl-wrong-password").await.unwrap_err().0 });
+        }
+        let _asked = held.accept().await.unwrap();
+        for ip in ["10.7.1.1", "10.7.1.2"] {
+            let started = Instant::now();
+            let answer = log_in_for_test(&app, ip, &app.login.user, &app.login.password).await;
+            assert!(answer.is_ok(), "{ip}: {answer:?}");
+            assert!(started.elapsed() < Duration::from_secs(1), "{ip}: {:?}", started.elapsed());
+        }
+        others.abort_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn guesses_sent_while_the_database_is_slow_count_too() {
+        let (mut app, dir) = test_app();
+        let (held, _) = silent_database().await;
+        let pool = db_pool::options().max_connections(1).acquire_timeout(Duration::from_millis(100)).connect_lazy(&format!("postgres://pl-nobody@{}/pl-none", held.local_addr().unwrap())).unwrap();
+        app.accounts = accounts::Store::Pg { ro: pool.clone(), rw: pool };
+        let mut guesses = tokio::task::JoinSet::new();
+        for i in 0..40 {
+            let app = app.clone();
+            guesses.spawn(async move { log_in_for_test(&app, &format!("10.7.2.{i}"), &app.login.user, &format!("pl-guess-{i}")).await.unwrap_err().0 });
+        }
+        let _asked = held.accept().await.unwrap();
+        let right = log_in_for_test(&app, "10.7.2.99", &app.login.user, &app.login.password).await.unwrap_err();
+        assert_eq!(right.0, StatusCode::TOO_MANY_REQUESTS);
+        let answers = guesses.join_all().await;
+        assert_eq!(answers.iter().filter(|s| **s == StatusCode::SERVICE_UNAVAILABLE).count(), 10);
+        assert_eq!(answers.iter().filter(|s| **s == StatusCode::TOO_MANY_REQUESTS).count(), 30);
+        assert_eq!(app.kv.get(&auth::name_fails_key(&app.login.user)).await.unwrap().as_deref(), Some("10"));
+        assert!(app.tries.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_guess_counts_when_its_sender_hangs_up() {
+        let (mut app, dir) = test_app();
+        let (held, pool) = silent_database().await;
+        app.accounts = accounts::Store::Pg { ro: pool.clone(), rw: pool };
+        let sender = tokio::spawn({
+            let app = app.clone();
+            async move { log_in_for_test(&app, "10.7.3.1", &app.login.user, "pl-wrong-password").await.is_ok() }
+        });
+        let (asked, _) = held.accept().await.unwrap();
+        sender.abort();
+        assert!(sender.await.unwrap_err().is_cancelled());
+        assert!(!app.tries.is_empty());
+        drop((asked, held));
+        let counted = async {
+            while !app.tries.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), counted).await.unwrap();
+        assert_eq!(app.kv.get(&auth::name_fails_key(&app.login.user)).await.unwrap().as_deref(), Some("1"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_wait_for_a_turn_has_a_limit() {
+        let (mut app, dir) = test_app();
+        app.tries = auth::Tries::new(Duration::from_millis(200));
+        let (held, pool) = silent_database().await;
+        app.accounts = accounts::Store::Pg { ro: pool.clone(), rw: pool };
+        let first = tokio::spawn({
+            let app = app.clone();
+            async move { log_in_for_test(&app, "10.7.4.1", "pl-first", "pl-wrong-password").await.is_ok() }
+        });
+        let _asked = held.accept().await.unwrap();
+        let started = Instant::now();
+        let second = log_in_for_test(&app, "10.7.4.2", "pl-second", "pl-wrong-password").await.unwrap_err();
+        assert_eq!((second.0, second.1), (StatusCode::SERVICE_UNAVAILABLE, "database is busy"));
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+        assert_eq!(app.kv.get(&auth::name_fails_key("pl-second")).await.unwrap(), None);
+        assert!(!first.is_finished());
+        first.abort();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn right_logins_sent_at_once_are_all_let_in() {
+        let (app, dir) = test_app();
+        let billy = owner(&app).await;
+        add(&app, &billy, "pl-ann", Some("pl-ann-password-1"), Level::View, Level::View).await.unwrap();
+        for _ in 0..9 {
+            auth::count_fail(&app, &cookie_headers("", "10.7.5.1"), "pl-ann").await.unwrap();
+        }
+        let mut logins = tokio::task::JoinSet::new();
+        for _ in 0..15 {
+            let app = app.clone();
+            logins.spawn(async move { log_in_for_test(&app, "10.7.5.1", "pl-ann", "pl-ann-password-1").await.is_ok() });
+        }
+        assert_eq!(logins.join_all().await, vec![true; 15]);
+        assert!(app.tries.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn admin_counts_one_ipv6_home_as_one_address() {
+        let (app, dir) = test_app();
+        let (user, password) = (app.login.user.clone(), app.login.password.clone());
+        let wrong = async |ip: &str| log_in_for_test(&app, ip, &format!("pl-{}", github::random_hex()), "pl-wrong-password").await.unwrap_err().0;
+        for host in 1..=12 {
+            assert!(log_in_for_test(&app, &format!("2001:db8:1:2::{host:x}"), &user, &password).await.is_ok(), "{host}");
+        }
+        for host in 1..=9 {
+            assert_eq!(wrong(&format!("2001:db8:1:2:{host:x}::1")).await, StatusCode::UNAUTHORIZED, "{host}");
+        }
+        assert!(log_in_for_test(&app, "2001:db8:1:2::1", &user, &password).await.is_ok());
+        assert_eq!(wrong("2001:db8:1:2:a::1").await, StatusCode::UNAUTHORIZED);
+        assert_eq!(wrong("2001:db8:1:2:b::1").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(wrong("2001:db8:1:3::1").await, StatusCode::UNAUTHORIZED);
+        assert!(log_in_for_test(&app, "2001:db8:1:3::1", &user, &password).await.is_ok());
+
+        for _ in 0..5 {
+            assert_eq!(wrong("203.0.113.9").await, StatusCode::UNAUTHORIZED);
+            assert_eq!(wrong("::ffff:203.0.113.9").await, StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(wrong("203.0.113.9").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(wrong("::ffff:203.0.113.9").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(wrong("203.0.113.8").await, StatusCode::UNAUTHORIZED);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -6,10 +6,9 @@ export const chatErrorAction = (error: string): ChatErrorAction => {
   return 'none';
 };
 
-export const sessionGoneWith = async (ask: () => Promise<unknown>, statusOf: (err: unknown) => number | null): Promise<boolean> => {
+export const sessionGoneWith = async (ask: () => Promise<{ name: string | null } | null>, statusOf: (err: unknown) => number | null): Promise<boolean> => {
   try {
-    await ask();
-    return false;
+    return (await ask())?.name === null;
   } catch (err) {
     return statusOf(err) === 401;
   }

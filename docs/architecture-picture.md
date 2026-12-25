@@ -1,218 +1,291 @@
-# the repo, in pictures
+# architecture, in pictures
 
-what runs, what talks to what, what builds into what. the words are in `overview.md` and `spec.md`.
+this file is written by `node scripts/architecture.mjs write` from `api/src/architecture.json`, the same file the architecture view on the stats page shows. change that file, not this one. last checked 2026-12-25 at v1423.
 
-## one machine
+the words are in `architecture.md`.
+
+## what runs where
 
 ```mermaid
-flowchart LR
-  browser["browser"]
-
-  subgraph box["one machine · docker compose · open 80/tcp 443/tcp 7883/udp"]
-    direction TB
-    frontend["frontend<br/>caddy · :80 → :443<br/>serves the pages, forwards the rest"]
-    api["api<br/>rust axum · :4000<br/>boards, bio"]
-    chat["chat<br/>the api binary run as api chat · :4100<br/>text chat, one socket per person per room"]
-    events["events<br/>the api binary run as api events · :4100<br/>/events: presence and the pushes, one socket per browser"]
-    voice["voice<br/>rust webrtc · ws :7881 · media udp :7883"]
-    database[("database<br/>postgres<br/>+ a second database, debug · client_errors")]
-    redis[("redis<br/>seen:name sets · events stream · chat streams")]
-    s3[("s3<br/>seaweedfs · bucket nodentity<br/>S3_ENDPOINT=off uses this")]
-    certs["certs<br/>self-signed cert for PUBLIC_IP<br/>runs once, exits"]
-    pages["pages<br/>vite build → volume<br/>runs once, exits"]
+flowchart TB
+  subgraph people["people"]
+    b0["browsers"]
+    b1["desktop app"]
   end
-
-  browser -->|"https · pages, /api<br/>wss /chat, wss /events, wss /voice"| frontend
-  browser ==>|"webrtc media · udp 7883"| voice
-
-  frontend -->|"/api/*"| api
-  frontend -->|"/chat/*"| chat
-  frontend -->|"/events"| events
-  frontend -->|"/voice"| voice
-
-  api --> database
-  api --> redis
-  api --> s3
-  browser -.->|"POST /api/errors · when a page breaks"| frontend
-  chat --> redis
-  events -->|"seen:name sets · tails the events stream"| redis
-  events -.->|"who is this cookie · the choice"| database
-
-  certs -.->|"certs-data volume"| frontend
-  pages -.->|"pages-data volume"| frontend
-```
-
-the frontend never touches media packets. voice never serves pages.
-
-## what the frontend does with a url
-
-```mermaid
-flowchart LR
-  http["http://ip/anything"] -->|"redirect"| https["https://ip"]
-  https --> q{"path"}
-  q -->|"/api/*"| api["api:4000<br/>json"]
-  q -->|"/voice"| voice["voice:7881<br/>websocket · voice channels and calls"]
-  q -->|"/chat/*"| chat["chat:4100<br/>websocket · one per person per room"]
-  q -->|"/events"| events["events:4100<br/>websocket · one per browser, every page<br/>presence"]
-  q -->|"/assets/*"| assets["/srv/assets<br/>hashed js + css · cache forever"]
-  q -->|"anything else"| spa["/srv/index.html<br/>no-cache · react router takes it from here"]
-  spa --> home["/<br/>boards"]
-  spa --> admin["/admin<br/>this box's health + the pages' error reports · ADMIN_NAMES"]
-```
-
-## inside chat
-
-```mermaid
-flowchart LR
-  v1["person"]
-  v2["person"]
-
-  subgraph chatbox["chat · the api binary run as api chat · :4100"]
-    direction TB
-    sock["one websocket per person<br/>/chat/server/channel"]
-    task["one task per room with people in it<br/>XREAD BLOCK 5000 chat:cats/general"]
+  subgraph front["in front of everything"]
+    b2["Cloudflare"]
   end
-
-  redis[("redis stream chat:cats/general<br/>last 500 lines · gone 7 days after the last one")]
-
-  v1 & v2 -->|"wss /chat/server/channel"| sock
-  sock -->|"hello → history · XREVRANGE 200"| redis
-  sock -->|"say → XADD MAXLEN ~500"| redis
-  redis -->|"new entries"| task
-  task -->|"message · to every socket in the room"| sock
+  subgraph edge["the edge machine"]
+    b3["front door"]
+    b4["saved answers"]
+    b5["page files"]
+    b6["certificate maker"]
+    b7["calls"]
+    b8["preview lock"]
+    b9["traffic control"]
+    b10["stats page"]
+    b11["stats' own door"]
+    b12["deploy runner"]
+    b13["nightly backup"]
+    b14["meter (edge)"]
+  end
+  subgraph home["the home machine"]
+    b17["main server"]
+    b18["live line and chat"]
+    b19["old live line"]
+    b20["database"]
+    b21["short memory"]
+    b22["file store"]
+    b23["admin pages"]
+    b24["admin server"]
+    b25["blog pages"]
+    b26["blog server"]
+    b27["beta"]
+    b28["alpha"]
+    b29["charlie"]
+    b30["meter (home)"]
+    b31["meter's window"]
+    b32["container remote"]
+    b33["remote's window"]
+    b34["database copy"]
+    b35["short memory copy"]
+  end
+  subgraph between["on both machines"]
+    b15["private tunnel"]
+    b16["Docker"]
+  end
+  subgraph outside["outside services"]
+    b36["GitHub"]
+    b37["OpenAI"]
+    b38["Google, Discord, Twitch, Kick"]
+    b39["VPN lists"]
+    b40["linked websites"]
+  end
 ```
 
-the sender sees its own line come back through the stream like everyone else, so order is the same on every screen.
-
-## what builds into what
+## open the site
 
 ```mermaid
 flowchart LR
-  subgraph src["repo"]
-    cargo["Cargo.toml workspace<br/>api/ · voice/ · one Cargo.lock"]
-    fe["frontend/<br/>react + vite"]
-    caddyfile["frontend/Caddyfile"]
+  subgraph people["people"]
+    b0["browsers"]
   end
-
-  subgraph images["images"]
-    apiimg["nodentity-api<br/>api/Dockerfile"]
-    voiceimg["voice/Dockerfile"]
-    pagesimg["frontend/Dockerfile<br/>node build → alpine holding dist/"]
-    caddyimg["caddy:2-alpine"]
-    pgimg["postgres:17-alpine"]
-    redisimg["redis:7-alpine"]
-    osslimg["alpine/openssl"]
+  subgraph front["in front of everything"]
+    b2["Cloudflare"]
   end
-
-  subgraph containers["containers"]
-    api["api"]
-    chat["chat · api chat"]
-    events["events · api events"]
-    voice["voice"]
-    pages["pages · one-shot"]
-    frontend["frontend"]
-    database["database"]
-    redis["redis"]
-    certs["certs · one-shot"]
+  subgraph edge["the edge machine"]
+    b3["front door"]
+    b5["page files"]
+    b4["saved answers"]
   end
-
-  subgraph vols["volumes"]
-    pagesdata[("pages-data → /srv")]
-    certsdata[("certs-data → /certs")]
-    dbdata[("database-data")]
-    caddydata[("caddy-data · caddy-config")]
+  subgraph home["the home machine"]
+    b17["main server"]
+    b20["database"]
+    b18["live line and chat"]
   end
-
-  cargo --> apiimg --> api
-  apiimg --> chat
-  cargo --> voiceimg --> voice
-  fe --> pagesimg --> pages
-  caddyimg --> frontend
-  pgimg --> database
-  redisimg --> redis
-  osslimg --> certs
-
-  pages -->|"publish-pages.sh · new files first, then stale ones removed"| pagesdata -->|"ro"| frontend
-  certs -->|"cert.pem key.pem"| certsdata -->|"ro"| frontend
-  caddyfile -.->|"bind mount · recreated when it changed"| frontend
-  database --> dbdata
-  frontend --> caddydata
+  b0 -->|1| b2
+  b2 -->|2| b3
+  b3 -->|3| b5
+  b3 -->|4| b4
+  b3 -->|5| b17
+  b17 -->|6| b20
+  b3 -->|7| b18
 ```
 
-redis has no volume. who is here clears when it restarts. the database keeps the bio.
+1. The browser asks Cloudflare for the page.
+2. Cloudflare asks our front door for what it has no copy of.
+3. The front door sends the page files from its own disk.
+4. Signed out: questions go to the saved answers first.
+5. Signed in: questions go straight to the main server at home.
+6. The main server looks up who you are and what to show.
+7. The tab opens its live line, so new things show up by themselves.
 
-## the repo, folder by folder
-
-```text
-docker-compose.yml       the services above, their env, ports, volumes
-deploy.sh                one command: pick PUBLIC_IP, write .env, build, up, wait for /api/health
-test.sh  test/           playwright + chrome with a fake camera: chat, auth, errors
-.env  .env.example       PUBLIC_IP, CARGO_BUILD_JOBS, ENV_NAME, ADMIN_NAMES, OPS_TOKEN
-Cargo.toml  Cargo.lock   one rust workspace, two members
-
-api/                     → containers api, chat, events
-  src/main.rs              axum on :4000: every /api module, /api/health. its first argument picks chat, events, agent, monitor, fleet or node-ctl
-  src/chat.rs              `api chat` on :4100. websocket chat on redis streams
-  src/events.rs            `api events` on :4100, its own container: the gateway. /events, /online, the seen sets, the events tail. docs/status.md
-  src/presence.rs          the word and the choice: presence(), PUT …/presence, the facts onto the events stream
-  src/socket.rs            the websocket plumbing chat.rs and events.rs share
-  src/debug.rs             POST/GET /api/errors, the debug database. see docs/debugging.md
-  Dockerfile               rust:1-bookworm build → debian-slim, one binary
-
-voice/                   → container voice
-  src/main.rs              the entry and the shared bits: udp socket, ports, forwarded ip, name rule
-  src/voice.rs             ws :7881 · /ws /health /internal/voice. udp 7883 mux. rooms → seats → tracks
-  src/media.rs             opus + vp8, nack, twcc
-  src/limits.rs            per-address request limits
-  src/timings.rs           timings on :9300
-  Dockerfile               rust:1-bookworm build → debian-slim, one binary
-
-frontend/                → containers pages (build), frontend (caddy)
-  Caddyfile                /api /chat /events /voice, spa fallback, cache headers
-  Dockerfile               node build → alpine with dist/ + publish-pages.sh
-  vite.config.mts          dev on :42069, proxies /api /chat /events to BACKEND
-  src/router.tsx           /  /news  /news/:slug  /board  /board/:board  /board/:board/:slug  /groups  /groups/:server/:channel  /login  /signup  /oauth  /people  /profile/:name  /join/:code  /link  /admin  /fleet  /about-me/:name  *   (CrashPage as the error boundary)
-  src/app/                 about-me  admin  auth  board  explore  fleet  home  join  link  people  profile, CrashPage  NotFoundPage
-  src/infra/api.ts         fetch wrappers for /api
-  src/infra/report.ts      the pages' own failures → POST /api/errors (sendBeacon)
-  src/infra/events.ts      presence and the pushes over /rt: watch / unwatch, the frames to the atoms
-  src/infra/frames.ts      the frames, the tab↔worker envelope, the ring. pure
-  src/infra/theme.ts       the palette: presets, and the derivation of twelve readable colours from a background and an accent
-  src/infra/atoms/         chat, auth session state, profile, presence, inspector, settings (chat side, theme, inspector), user-modal (jotai)
-  src/shared-components/   Avatar  Button  ChatPanel  Face  GeneratedAvatar  Inspector  PageFrame  StatusLine  UserModal (+ user-modal/)  UserPanel
-
-monitor/                 the monitor's own compose project (api monitor, its caddy): stats.nodentity.xyz on test-machine, or a box of its own. app deploys never touch it. docs/metrics.md
-docs/                    overview, spec, chat, architecture, accounts, kubernetes, debugging, this file
-```
-
-## deploy
+## post a picture or video
 
 ```mermaid
 flowchart LR
-  ip["pick PUBLIC_IP<br/>arg › env › .env › detect"] --> env["write .env<br/>+ CARGO_BUILD_JOBS from ram<br/>+ ENV_NAME = hostname when empty"] --> build["get pages, api, voice<br/>one at a time · tag = BUILD = last commit touching image-paths"] --> up["compose up -d"] --> wait["poll https://ip/api/health<br/>up to 120s"]
+  subgraph people["people"]
+    b0["browsers"]
+  end
+  subgraph front["in front of everything"]
+    b2["Cloudflare"]
+  end
+  subgraph edge["the edge machine"]
+    b3["front door"]
+  end
+  subgraph home["the home machine"]
+    b17["main server"]
+    b22["file store"]
+    b20["database"]
+    b21["short memory"]
+    b18["live line and chat"]
+  end
+  subgraph outside["outside services"]
+    b37["OpenAI"]
+  end
+  b0 -->|1| b2
+  b2 -->|2| b3
+  b3 -->|3| b17
+  b17 -->|4| b37
+  b17 -->|5| b22
+  b17 -->|6| b20
+  b17 -->|7| b21
+  b21 -->|8| b18
+  b18 -->|9| b3
 ```
+
+1. The browser sends each file, then the post.
+2. Cloudflare passes them on.
+3. The main server gets the file.
+4. OpenAI checks it, while picture checks are on.
+5. A picture becomes a small WebP. A video becomes one clean file and a still picture. Both go to the file store.
+6. The thread is saved. A file nobody posts is deleted after 30 minutes.
+7. The main server leaves the news: there is a new thread.
+8. Chat reads the news.
+9. Everybody looking at the board sees it without a reload.
+
+## send a chat message
 
 ```mermaid
 flowchart LR
-  fe["./scripts/deploy.sh frontend"] --> pagesc["pages rebuilt, files copied<br/>caddy recreated only if the Caddyfile changed"]
-  apid["./scripts/deploy.sh api"] --> apic["api + chat swapped<br/>a few seconds of 502"]
-
-  pull["./scripts/deploy.sh --pull"] --> gp["git pull --ff-only"] --> diff{"what changed?"}
-  diff -->|"api/**"| apic
-  diff -->|"Cargo.toml · Cargo.lock"| apic
-  diff -->|"frontend/Caddyfile"| reload["caddy recreated if its mount is stale, else reloaded"]
-  diff -->|"other frontend/**"| pagesc
-  diff -->|"docker-compose.yml"| compose["compose up -d"]
-  diff -->|"docs only"| nothing["nothing"]
+  subgraph people["people"]
+    b0["browsers"]
+  end
+  subgraph front["in front of everything"]
+    b2["Cloudflare"]
+  end
+  subgraph edge["the edge machine"]
+    b3["front door"]
+  end
+  subgraph home["the home machine"]
+    b18["live line and chat"]
+    b20["database"]
+    b21["short memory"]
+  end
+  b0 -->|1| b2
+  b2 -->|2| b3
+  b3 -->|3| b18
+  b18 -->|4| b20
+  b18 -->|5| b21
+  b21 -->|6| b18
+  b18 -->|7| b3
 ```
 
-## from a laptop
+1. The message goes over the line the tab already has open.
+2. Cloudflare passes it on.
+3. The front door passes it to chat.
+4. Chat checks who you are and whether you may talk here.
+5. The message goes into the short memory. On live that is the only place it is kept.
+6. Every copy of chat reads it back, in the same order.
+7. It goes out to everybody in the channel, you too.
+
+## send a direct message
 
 ```mermaid
 flowchart LR
-  dev["browser<br/>http://localhost:42069"] --> vite["vite dev server<br/>frontend/ · edits show up live"]
-  vite -->|"/api /chat proxied"| stack["the stack<br/>BACKEND, else https://PUBLIC_IP from .env"]
-
-  ts["./scripts/test.sh<br/>optional url"] --> pw["playwright · installed chrome<br/>fake camera + mic"]
-  pw -->|"chat · auth · errors"| stack
+  subgraph people["people"]
+    b0["browsers"]
+  end
+  subgraph front["in front of everything"]
+    b2["Cloudflare"]
+  end
+  subgraph edge["the edge machine"]
+    b3["front door"]
+  end
+  subgraph home["the home machine"]
+    b17["main server"]
+    b20["database"]
+    b21["short memory"]
+    b18["live line and chat"]
+  end
+  b0 -->|1| b2
+  b2 -->|2| b3
+  b3 -->|3| b17
+  b17 -->|4| b20
+  b17 -->|5| b21
+  b21 -->|6| b18
+  b18 -->|7| b3
 ```
+
+1. The browser sends the message.
+2. Cloudflare passes it on.
+3. It goes to the main server, not to chat.
+4. The message is saved for good.
+5. The main server leaves the news: there is a message.
+6. Chat reads the news.
+7. It goes to both people, and the bell rings.
+
+## join a voice call
+
+```mermaid
+flowchart LR
+  subgraph people["people"]
+    b0["browsers"]
+  end
+  subgraph front["in front of everything"]
+    b2["Cloudflare"]
+  end
+  subgraph edge["the edge machine"]
+    b3["front door"]
+    b7["calls"]
+  end
+  subgraph home["the home machine"]
+    b17["main server"]
+    b21["short memory"]
+  end
+  b0 -->|1| b2
+  b2 -->|2| b3
+  b3 -->|3| b17
+  b17 -->|4| b21
+  b3 -->|5| b7
+  b7 -->|6| b17
+  b7 -->|7| b0
+```
+
+1. The browser asks to join.
+2. Cloudflare passes it on.
+3. The main server checks whether you may join.
+4. It writes a one-time ticket, good for 30 seconds.
+5. The browser takes the ticket to the call server.
+6. The call server asks whether the ticket is real.
+7. Sound, camera and screen go straight between you and the call server.
+
+## deploy a new version
+
+```mermaid
+flowchart LR
+  subgraph edge["the edge machine"]
+    b10["stats page"]
+    b12["deploy runner"]
+    b3["front door"]
+  end
+  subgraph home["the home machine"]
+    b27["beta"]
+    b17["main server"]
+    b24["admin server"]
+  end
+  subgraph outside["outside services"]
+    b36["GitHub"]
+  end
+  b36 -->|1| b10
+  b10 -->|2| b12
+  b12 -->|3| b36
+  b12 -->|4| b27
+  b10 -->|5| b27
+  b12 -->|6| b3
+  b12 -->|7| b17
+  b10 -->|8| b3
+  b12 -->|9| b24
+  b12 -->|10| b10
+```
+
+1. After a merge, GitHub builds the images and tells stats.
+2. Stats orders the new version for beta.
+3. The deploy runner fetches it.
+4. Beta is swapped to it.
+5. Stats watches beta. It has to stay healthy for a minute.
+6. Live is next: the new pages go in.
+7. Then the main server and chat, one copy at a time.
+8. Stats checks live. If it is broken, live goes back to the old version.
+9. Admin and the blog go along, only when they changed.
+10. Stats goes last, only when it changed.

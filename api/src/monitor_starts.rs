@@ -35,6 +35,7 @@ pub(crate) struct Starts {
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct News {
     pub(crate) restarted_after: Option<u64>,
+    pub(crate) began: Option<(DateTime<Utc>, DateTime<Utc>)>,
     pub(crate) build: Option<(String, String)>,
 }
 
@@ -65,6 +66,7 @@ impl Starts {
                 news.build = newest.build.clone().zip(heard.build.clone()).filter(|(a, b)| a != b);
                 if from > since && !self.paused(&heard) {
                     news.restarted_after = self.retire(&heard.build);
+                    news.began = Some((from, to));
                 }
             }
             self.seen.push(heard);
@@ -175,7 +177,7 @@ mod tests {
             s.hear(60, Some("aaa"), at(-60_000), TimeDelta::milliseconds(20));
             s.hear(120, Some("aaa"), at(0), TimeDelta::milliseconds(20));
             let news = s.hear(5, Some("bbb"), at(60_000 - back), TimeDelta::milliseconds(20));
-            assert_eq!(news, News { restarted_after: Some(120), build: Some(("aaa".into(), "bbb".into())) }, "set back {back}");
+            assert_eq!((news.restarted_after, news.build), (Some(120), Some(("aaa".into(), "bbb".into()))), "set back {back}");
             assert_eq!(s.hear(20, Some("bbb"), at(75_000 - back), TimeDelta::milliseconds(20)), News::default());
         }
     }

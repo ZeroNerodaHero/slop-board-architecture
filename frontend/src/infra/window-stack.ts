@@ -2,18 +2,21 @@ import { WINDOW_IDS } from './debug/window-open.ts';
 
 export const STACK_IDS = [
   ...WINDOW_IDS,
+  'account',
   'dm',
   'notifications',
   'voice',
   'ring',
   'perf',
   'attach',
+  'media-menu',
   'shield-unlock',
   'shield-toast',
   'about-block',
   'about-preview',
   'shield-optin',
-  'board-view'
+  'board-view',
+  'profile-bio'
 ] as const;
 export type StackId = (typeof STACK_IDS)[number];
 

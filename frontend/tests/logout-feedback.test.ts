@@ -11,7 +11,10 @@ test('the panel log out button is disabled and busy while it works', () => {
   const button = tag('UserPanel.tsx', 'logout');
   assert.match(button, /disabled=\{busy\}/);
   assert.match(button, /aria-busy=\{busy\}/);
-  assert.match(src('UserPanel.tsx'), /if \(busy\) return;[\s\S]*?\.finally\(\(\) => setBusy\(false\)\)/);
+  assert.match(tag('UserPanel.tsx', 'logout'), /onClick/);
+  assert.match(src('PhoneAccount.tsx'), /id="logout"[^>]*\/>\} word="log out" busy=\{busy\}/);
+  assert.match(src('PhoneAccount.tsx'), /disabled=\{busy\}\s+aria-busy=\{busy\}/);
+  assert.match(src('useLogout.ts'), /if \(busy\) return;[\s\S]*?\.finally\(\(\) => setBusy\(false\)\)/);
 });
 
 test('the settings log out button stays focusable but inert while it works', () => {

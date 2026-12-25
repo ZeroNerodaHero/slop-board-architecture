@@ -1,15 +1,25 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use chrono::Utc;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
+use tokio::sync::oneshot;
 
+use crate::sending::Sending;
 use crate::OPTIONAL_PROBE;
 
 const LOCAL_ENDPOINT: &str = "http://s3:8333";
 const LOCAL_ACCESS_KEY: &str = "nodentity";
 const LOCAL_SECRET_KEY: &str = "nodentity-s3";
 const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const CONNECT_WITHIN: Duration = Duration::from_secs(3);
+const START_WITHIN: Duration = Duration::from_secs(5);
+const TRY_EVERY: Duration = Duration::from_secs(2);
+const HEALTH_PROBE: Duration = Duration::from_millis(1250);
+const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -23,6 +33,12 @@ pub(crate) struct Store {
     secret_key: String,
     path_style: bool,
     local: bool,
+    found: Arc<AtomicBool>,
+}
+
+enum Miss {
+    NoAnswer(String),
+    NotYet(String),
 }
 
 struct Target {
@@ -43,7 +59,8 @@ pub(crate) fn from_env() -> Result<Store, String> {
         log::warn!("S3_ENDPOINT is off, so S3_ACCESS_KEY and S3_SECRET_KEY are ignored. set S3_ENDPOINT to a url to use them");
     }
     let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
+        .timeout(ANSWER_WITHIN)
+        .connect_timeout(CONNECT_WITHIN)
         .build()
         .expect("http client");
     Ok(Store {
@@ -55,6 +72,7 @@ pub(crate) fn from_env() -> Result<Store, String> {
         secret_key: config.secret_key,
         path_style: config.path_style,
         local: config.local,
+        found: Arc::new(AtomicBool::new(!config.local)),
     })
 }
 
@@ -142,24 +160,12 @@ pub(crate) async fn ensure(store: &Store) {
             store.endpoint,
             store.bucket
         );
-        loop {
-            match head_bucket(store).await {
-                Ok(status) if (200..300).contains(&status) => {
-                    log::info!("s3: bucket {} is there", store.bucket);
-                    return;
-                }
-                Ok(404) => match create_bucket(store).await {
-                    Ok(()) => {
-                        log::info!("s3: created bucket {}", store.bucket);
-                        return;
-                    }
-                    Err(e) => log::warn!("s3: could not create bucket {}: {e}", store.bucket),
-                },
-                Ok(status) => log::warn!("s3: bucket {} answered {status}", store.bucket),
-                Err(e) => log::warn!("s3 not ready: {e}"),
-            }
-            tokio::time::sleep(Duration::from_secs(2)).await;
+        let (tell, told) = oneshot::channel();
+        tokio::spawn(set_up(store.clone(), tell));
+        if !matches!(tokio::time::timeout(START_WITHIN, told).await, Ok(Ok(true))) {
+            log::warn!("s3: starting without it. pictures and uploads fail until it answers");
         }
+        return;
     }
     log::info!("s3: {}, bucket {}", store.endpoint, store.bucket);
     match tokio::time::timeout(OPTIONAL_PROBE, head_bucket(store)).await {
@@ -176,8 +182,70 @@ pub(crate) async fn ensure(store: &Store) {
     }
 }
 
+async fn set_up(store: Store, tell: oneshot::Sender<bool>) {
+    let mut tell = Some(tell);
+    let mut said = String::new();
+    loop {
+        let (answered, why) = match find_bucket(&store).await {
+            Ok(how) => {
+                log::info!("s3: {how} {}", store.bucket);
+                if let Some(tell) = tell.take() {
+                    let _ = tell.send(true);
+                }
+                return;
+            }
+            Err(Miss::NotYet(why)) => (true, why),
+            Err(Miss::NoAnswer(why)) => (false, why),
+        };
+        if why != said {
+            log::warn!("{why}");
+            said = why;
+        }
+        if let Some(tell) = tell.take_if(|_| !answered) {
+            let _ = tell.send(false);
+        }
+        tokio::time::sleep(TRY_EVERY).await;
+    }
+}
+
+async fn find_bucket(store: &Store) -> Result<&'static str, Miss> {
+    let how = match head_bucket(store).await {
+        Ok(status) if (200..300).contains(&status) => "found bucket",
+        Ok(404) => match create_bucket(store).await {
+            Ok(()) => "created bucket",
+            Err(e) => return Err(Miss::NotYet(format!("s3: could not create bucket {}: {e}", store.bucket))),
+        },
+        Ok(status) => return Err(Miss::NotYet(format!("s3: bucket {} answered {status}", store.bucket))),
+        Err(e) => return Err(Miss::NoAnswer(format!("s3 not ready: {e}"))),
+    };
+    store.found.store(true, Ordering::Relaxed);
+    Ok(how)
+}
+
 pub(crate) async fn ready(store: &Store) -> bool {
-    matches!(head_bucket(store).await, Ok(status) if (200..300).contains(&status))
+    tokio::time::timeout(HEALTH_PROBE, bucket_answers(store)).await.unwrap_or(false)
+}
+
+async fn bucket_answers(store: &Store) -> bool {
+    let there = matches!(head_bucket(store).await, Ok(status) if (200..300).contains(&status));
+    if there {
+        store.found.store(true, Ordering::Relaxed);
+    }
+    there
+}
+
+pub(crate) async fn wait(store: &Store, most: Duration) {
+    let until = tokio::time::Instant::now() + most;
+    while !store.found.load(Ordering::Relaxed) && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+fn no_key(store: &Store, found: bool, status: u16) -> Result<bool, String> {
+    if status != 404 || found {
+        return Ok(status == 404);
+    }
+    Err(format!("s3: bucket {} is not there yet", store.bucket))
 }
 
 pub(crate) async fn put(
@@ -186,30 +254,43 @@ pub(crate) async fn put(
     body: &[u8],
     content_type: &str,
 ) -> Result<(), String> {
+    put_file(store, key, &Bytes::copy_from_slice(body), content_type).await
+}
+
+pub(crate) async fn put_file(store: &Store, key: &str, body: &Bytes, content_type: &str) -> Result<(), String> {
     check_key(key)?;
-    let res = send(store, "PUT", Some(key), body, Some(content_type)).await?;
-    let status = res.status().as_u16();
-    if (200..300).contains(&status) {
-        return Ok(());
+    let req = signed(store, "PUT", Some(key), &sha256_hex(body), Some(content_type))?;
+    let started = std::time::Instant::now();
+    let (sending, res) = Sending::ask(body, req, ANSWER_WITHIN).await;
+    if let Some(res) = &res {
+        note("PUT", "object", started, res);
+    } else {
+        let why = || ("timeout".to_owned(), "operation timed out".to_owned());
+        crate::timings::record_noted("s3", "PUT", "object", crate::timings::Dir::Inter, started.elapsed(), crate::timings::Outcome::Failed, why);
     }
-    Err(format!(
-        "s3 put {key}: {status} {}",
-        clip(&res.text().await.unwrap_or_default())
-    ))
+    let put = match res {
+        None => Err(format!("s3 put {key}: no answer in {} s", ANSWER_WITHIN.as_secs())),
+        Some(Err(e)) => Err(e.to_string()),
+        Some(Ok(res)) if res.status().is_success() => Ok(()),
+        Some(Ok(res)) => Err(format!("s3 put {key}: {} {}", res.status().as_u16(), clip(&res.text().await.unwrap_or_default()))),
+    };
+    sending.end().await;
+    put
 }
 
 pub(crate) async fn get(store: &Store, key: &str) -> Result<Option<Vec<u8>>, String> {
     check_key(key)?;
-    let res = send(store, "GET", Some(key), b"", None).await?;
+    let found = store.found.load(Ordering::Relaxed);
+    let res = send(store, "GET", Some(key)).await?;
     let status = res.status().as_u16();
-    if status == 404 {
+    if no_key(store, found, status)? {
         return Ok(None);
     }
     if (200..300).contains(&status) {
         return res
             .bytes()
             .await
-            .map(|b| Some(b.to_vec()))
+            .map(|b| Some(b.into()))
             .map_err(|e| e.to_string());
     }
     Err(format!(
@@ -220,19 +301,19 @@ pub(crate) async fn get(store: &Store, key: &str) -> Result<Option<Vec<u8>>, Str
 
 pub(crate) async fn get_range(store: &Store, key: &str, start: u64, end: u64) -> Result<Option<Vec<u8>>, String> {
     check_key(key)?;
-    let res = send_with(store, "GET", Some(key), b"", None, Some(format!("bytes={start}-{end}"))).await?;
+    let found = store.found.load(Ordering::Relaxed);
+    let res = send_with(store, "GET", Some(key), Some(format!("bytes={start}-{end}"))).await?;
     let status = res.status().as_u16();
-    if status == 404 {
+    if no_key(store, found, status)? {
         return Ok(None);
     }
     if status == 206 || status == 200 {
-        let bytes = res.bytes().await.map_err(|e| e.to_string())?;
-        if status == 206 {
-            return Ok(Some(bytes.to_vec()));
+        let mut bytes: Vec<u8> = res.bytes().await.map_err(|e| e.to_string())?.into();
+        if status == 200 {
+            bytes.truncate((end as usize).saturating_add(1));
+            bytes.drain(..(start as usize).min(bytes.len()));
         }
-        let from = (start as usize).min(bytes.len());
-        let to = ((end as usize).saturating_add(1)).min(bytes.len());
-        return Ok(Some(bytes[from..to].to_vec()));
+        return Ok(Some(bytes));
     }
     Err(format!(
         "s3 get {key} {start}-{end}: {status} {}",
@@ -242,9 +323,10 @@ pub(crate) async fn get_range(store: &Store, key: &str, start: u64, end: u64) ->
 
 pub(crate) async fn delete(store: &Store, key: &str) -> Result<(), String> {
     check_key(key)?;
-    let res = send(store, "DELETE", Some(key), b"", None).await?;
+    let found = store.found.load(Ordering::Relaxed);
+    let res = send(store, "DELETE", Some(key)).await?;
     let status = res.status().as_u16();
-    if status == 404 || (200..300).contains(&status) {
+    if (200..300).contains(&status) || no_key(store, found, status)? {
         return Ok(());
     }
     Err(format!(
@@ -254,12 +336,12 @@ pub(crate) async fn delete(store: &Store, key: &str) -> Result<(), String> {
 }
 
 async fn head_bucket(store: &Store) -> Result<u16, String> {
-    let res = send(store, "HEAD", None, b"", None).await?;
+    let res = send(store, "HEAD", None).await?;
     Ok(res.status().as_u16())
 }
 
 async fn create_bucket(store: &Store) -> Result<(), String> {
-    let res = send(store, "PUT", None, b"", None).await?;
+    let res = send(store, "PUT", None).await?;
     let status = res.status().as_u16();
     if (200..300).contains(&status) || status == 409 {
         return Ok(());
@@ -270,30 +352,43 @@ async fn create_bucket(store: &Store) -> Result<(), String> {
     ))
 }
 
-async fn send(
-    store: &Store,
-    method: &str,
-    key: Option<&str>,
-    body: &[u8],
-    content_type: Option<&str>,
-) -> Result<reqwest::Response, String> {
-    send_with(store, method, key, body, content_type, None).await
+async fn send(store: &Store, method: &str, key: Option<&str>) -> Result<reqwest::Response, String> {
+    send_with(store, method, key, None).await
 }
 
-async fn send_with(
-    store: &Store,
-    method: &str,
-    key: Option<&str>,
-    body: &[u8],
-    content_type: Option<&str>,
-    range: Option<String>,
-) -> Result<reqwest::Response, String> {
+async fn send_with(store: &Store, method: &str, key: Option<&str>, range: Option<String>) -> Result<reqwest::Response, String> {
+    let op = match (key, range.is_some()) {
+        (None, _) => "bucket",
+        (Some(_), true) => "object range",
+        (Some(_), false) => "object",
+    };
+    let mut req = signed(store, method, key, EMPTY_SHA256, None)?;
+    if let Some(range) = range {
+        req = req.header("range", range);
+    }
+    if method == "PUT" {
+        req = req.body(Bytes::new());
+    }
+    let started = std::time::Instant::now();
+    let res = req.send().await;
+    note(method, op, started, &res);
+    res.map_err(|e| e.to_string())
+}
+
+fn note(method: &str, op: &str, started: std::time::Instant, res: &reqwest::Result<reqwest::Response>) {
+    let outcome = match res {
+        Ok(r) => crate::timings::outcome(r.status().as_u16()),
+        Err(_) => crate::timings::Outcome::Failed,
+    };
+    crate::timings::record_noted("s3", method, op, crate::timings::Dir::Inter, started.elapsed(), outcome, || crate::timings::reqwest_why(res));
+}
+
+fn signed(store: &Store, method: &str, key: Option<&str>, payload_hash: &str, content_type: Option<&str>) -> Result<reqwest::RequestBuilder, String> {
     let target = store.target(key)?;
     let amz_date = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
-    let payload_hash = sha256_hex(body);
     let mut headers = vec![
         ("host".to_owned(), target.host.clone()),
-        ("x-amz-content-sha256".to_owned(), payload_hash.clone()),
+        ("x-amz-content-sha256".to_owned(), payload_hash.to_owned()),
         ("x-amz-date".to_owned(), amz_date.clone()),
     ];
     if let Some(ct) = content_type {
@@ -304,41 +399,23 @@ async fn send_with(
         &target.canonical_uri,
         "",
         &headers,
-        &payload_hash,
+        payload_hash,
         &store.access_key,
         &store.secret_key,
         &store.region,
         &amz_date,
     );
-    let op = match (key, range.is_some()) {
-        (None, _) => "bucket",
-        (Some(_), true) => "object range",
-        (Some(_), false) => "object",
-    };
     let http_method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
     let mut req = store
         .http
         .request(http_method, &target.url)
-        .header("x-amz-content-sha256", &payload_hash)
+        .header("x-amz-content-sha256", payload_hash)
         .header("x-amz-date", &amz_date)
         .header("authorization", authorization);
     if let Some(ct) = content_type {
         req = req.header("content-type", ct);
     }
-    if let Some(range) = range {
-        req = req.header("range", range);
-    }
-    if method == "PUT" || method == "POST" {
-        req = req.body(body.to_vec());
-    }
-    let started = std::time::Instant::now();
-    let res = req.send().await;
-    let outcome = match &res {
-        Ok(r) => crate::timings::outcome(r.status().as_u16()),
-        Err(_) => crate::timings::Outcome::Failed,
-    };
-    crate::timings::record_noted("s3", method, op, crate::timings::Dir::Inter, started.elapsed(), outcome, || crate::timings::reqwest_why(&res));
-    res.map_err(|e| e.to_string())
+    Ok(req)
 }
 
 impl Store {
@@ -508,7 +585,7 @@ fn encode_key(key: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -615,6 +692,7 @@ mod tests {
             secret_key: c.secret_key,
             path_style: c.path_style,
             local: c.local,
+            found: Arc::default(),
         };
         let t = store.target(Some("a b/c")).unwrap();
         assert_eq!(t.url, "http://s3:8333/nodentity/a%20b/c");
@@ -645,6 +723,7 @@ mod tests {
             secret_key: c.secret_key,
             path_style: c.path_style,
             local: c.local,
+            found: Arc::default(),
         };
         let t = store.target(Some("dir/file.txt")).unwrap();
         assert_eq!(
@@ -689,10 +768,9 @@ mod tests {
             secret_key: LOCAL_SECRET_KEY.into(),
             path_style: true,
             local: true,
+            found: Arc::default(),
         };
-        if head_bucket(&store).await.unwrap() == 404 {
-            create_bucket(&store).await.unwrap();
-        }
+        assert!(find_bucket(&store).await.is_ok());
         let key = format!("roundtrip-{}", std::process::id());
         put(&store, &key, b"hello", "text/plain").await.unwrap();
         assert_eq!(
@@ -701,5 +779,194 @@ mod tests {
         );
         delete(&store, &key).await.unwrap();
         assert!(get(&store, &key).await.unwrap().is_none());
+    }
+
+    type Buckets = Arc<std::sync::Mutex<Vec<String>>>;
+
+    pub(crate) fn local_store(port: u16) -> Store {
+        let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(10)).build().unwrap();
+        Store {
+            http,
+            endpoint: format!("http://127.0.0.1:{port}"),
+            bucket: "nodentity".into(),
+            region: "us-east-1".into(),
+            access_key: LOCAL_ACCESS_KEY.into(),
+            secret_key: LOCAL_SECRET_KEY.into(),
+            path_style: true,
+            local: true,
+            found: Arc::default(),
+        }
+    }
+
+    fn a_port() -> (std::net::TcpListener, Store) {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let store = local_store(socket.local_addr().unwrap().port());
+        (socket, store)
+    }
+
+    fn hangs_up(socket: &std::net::TcpListener) -> tokio::task::JoinHandle<()> {
+        let listener = tokio::net::TcpListener::from_std(socket.try_clone().unwrap()).unwrap();
+        tokio::spawn(async move { while listener.accept().await.is_ok() {} })
+    }
+
+    fn empty_storage(socket: std::net::TcpListener, slow: Duration) -> (Buckets, tokio::task::JoinHandle<()>) {
+        let made = Buckets::default();
+        let held = made.clone();
+        let answer = move |method: axum::http::Method, uri: axum::http::Uri| {
+            let held = held.clone();
+            async move {
+                tokio::time::sleep(slow).await;
+                let path = uri.path().trim_matches('/').to_owned();
+                let mut held = held.lock().unwrap();
+                let bucket = held.iter().any(|b| b == "nodentity");
+                if method == axum::http::Method::PUT && (bucket || path == "nodentity") {
+                    held.push(path);
+                    return axum::http::StatusCode::OK;
+                }
+                if bucket && held.contains(&path) { axum::http::StatusCode::OK } else { axum::http::StatusCode::NOT_FOUND }
+            }
+        };
+        let listener = tokio::net::TcpListener::from_std(socket).unwrap();
+        let serving = tokio::spawn(async move { axum::serve(listener, axum::Router::new().fallback(answer)).await.unwrap() });
+        (made, serving)
+    }
+
+    #[tokio::test]
+    async fn a_start_without_storage_goes_on_and_picks_it_up_when_it_comes() {
+        let (socket, store) = a_port();
+        let down = hangs_up(&socket);
+        tokio::time::timeout(Duration::from_secs(4), ensure(&store)).await.expect("the start waits for storage, so the api opens no port");
+        assert!(!ready(&store).await, "health says storage is there while it is not");
+        assert!(get(&store, "avatars/a.jpg").await.is_err());
+        down.abort();
+        let _ = down.await;
+        let (made, serving) = empty_storage(socket, Duration::ZERO);
+        for _ in 0..80 {
+            if ready(&store).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(ready(&store).await, "storage is back and nothing picked it up");
+        assert_eq!(*made.lock().unwrap(), ["nodentity"], "the bucket is made once");
+        put(&store, "avatars/a.jpg", b"x", "image/jpeg").await.unwrap();
+        assert!(get(&store, "avatars/a.jpg").await.unwrap().is_some());
+        assert_eq!(get(&store, "avatars/b.jpg").await, Ok(None));
+        serving.abort();
+        let _ = serving.await;
+    }
+
+    #[tokio::test]
+    async fn a_start_with_slow_storage_waits_for_its_bucket() {
+        let (socket, store) = a_port();
+        let (_, serving) = empty_storage(socket, Duration::from_millis(900));
+        ensure(&store).await;
+        put(&store, "avatars/a.jpg", b"x", "image/jpeg").await.expect("the first picture after a start");
+        serving.abort();
+    }
+
+    #[tokio::test]
+    async fn storage_that_never_answers_holds_neither_the_start_nor_health() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let store = local_store(listener.local_addr().unwrap().port());
+        let started = std::time::Instant::now();
+        ensure(&store).await;
+        assert!(started.elapsed() < START_WITHIN + Duration::from_secs(1), "{:?}", started.elapsed());
+        let asked = std::time::Instant::now();
+        assert!(!ready(&store).await);
+        assert!(asked.elapsed() < Duration::from_millis(1400), "fleet gives a health answer 1.5 s: {:?}", asked.elapsed());
+    }
+
+    #[tokio::test]
+    async fn a_file_waiting_to_be_stored_is_in_memory_once() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let store = local_store(listener.local_addr().unwrap().port());
+        let (tell, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        let app = axum::Router::new().fallback(move |sent: Bytes| {
+            let tell = tell.clone();
+            async move {
+                let (stored, wait) = oneshot::channel::<()>();
+                tell.send((sent.len(), stored)).unwrap();
+                wait.await.unwrap();
+            }
+        });
+        let serving = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let file = Bytes::from(vec![7; 300_000]);
+        let waits = async {
+            let (len, stored) = asked.recv().await.unwrap();
+            assert_eq!((len, file.is_unique()), (300_000, true), "storage has all of it, so nothing is left of it here");
+            stored.send(()).unwrap();
+        };
+        let (saved, ()) = tokio::join!(put_file(&store, "a", &file, "text/plain"), waits);
+        saved.unwrap();
+        serving.abort();
+    }
+
+    #[tokio::test]
+    async fn a_file_is_gone_when_its_turn_ends() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let store = local_store(listener.local_addr().unwrap().port());
+        let file = Bytes::from(vec![7; 24 * 1024 * 1024]);
+        let begun = async {
+            let (mut quiet, _) = listener.accept().await.unwrap();
+            quiet.read_exact(&mut [0; 9]).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(!file.is_unique(), "storage is still being sent the file");
+            tokio::time::pause();
+            quiet
+        };
+        let (saved, _quiet) = tokio::join!(put_file(&store, "a", &file, "text/plain"), begun);
+        assert!(saved.is_err());
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        assert!(file.is_unique(), "the upload has its answer and the file is still kept");
+    }
+
+    async fn holds_a_file(ranges: bool) -> (Store, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let store = local_store(listener.local_addr().unwrap().port());
+        let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| async move {
+            let asked = headers.get("range").and_then(|r| r.to_str().ok()?.strip_prefix("bytes=")?.split_once('-').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())));
+            match asked {
+                Some((from, to)) if ranges => (axum::http::StatusCode::PARTIAL_CONTENT, FILE[from..=to.min(FILE.len() - 1)].to_vec()),
+                _ => (axum::http::StatusCode::OK, FILE.to_vec()),
+            }
+        });
+        (store, tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }))
+    }
+
+    const FILE: &[u8] = b"0123456789";
+
+    #[tokio::test]
+    async fn a_part_of_a_file_is_the_same_when_storage_sends_all_of_it() {
+        for ranges in [true, false] {
+            let (store, serving) = holds_a_file(ranges).await;
+            assert_eq!(get(&store, "a.mp4").await.unwrap().as_deref(), Some(FILE));
+            for (from, to, want) in [(0, 9, FILE), (0, 0, b"0"), (3, 5, b"345"), (8, 40, b"89")] {
+                assert_eq!(get_range(&store, "a.mp4", from, to).await.unwrap().as_deref(), Some(want), "{from}-{to}, ranges {ranges}");
+            }
+            if !ranges {
+                assert_eq!(get_range(&store, "a.mp4", 20, 30).await.unwrap().as_deref(), Some(&b""[..]));
+            }
+            serving.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_bucket_is_not_a_missing_picture() {
+        let (socket, store) = a_port();
+        let (made, serving) = empty_storage(socket, Duration::ZERO);
+        assert!(get(&store, "avatars/a.jpg").await.is_err());
+        assert!(get_range(&store, "avatars/a.jpg", 0, 1).await.is_err());
+        assert!(delete(&store, "avatars/a.jpg").await.is_err(), "a sweep would forget a picture it never deleted");
+        made.lock().unwrap().push("nodentity".into());
+        assert!(get(&store, "avatars/a.jpg").await.is_err(), "storage is still waking up");
+        assert!(ready(&store).await);
+        assert_eq!(get(&store, "avatars/a.jpg").await, Ok(None));
+        assert_eq!(delete(&store, "avatars/a.jpg").await, Ok(()));
+        serving.abort();
     }
 }

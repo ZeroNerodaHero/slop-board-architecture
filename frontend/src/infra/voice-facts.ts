@@ -18,11 +18,14 @@ export function voiceAvatar(room: Pick<GroupRoom, 'voice' | 'roster'>, name: str
   return room.roster?.find((m) => m.name === name)?.avatar ?? null;
 }
 
+const seesSeats = (room: GroupRoom): boolean => room.mine || !!room.admin || (room.public !== false && !room.adult);
+
 export function withVoiceChange(room: GroupRoom, change: GroupChange): GroupRoom | null {
   switch (change.what) {
     case 'voice': {
+      if (!seesSeats(room)) return null;
       const voice = withoutVoice(room.voice ?? {}, (p) => p.uid === change.uid);
-      const came: VoiceMember = { name: change.who, uid: change.uid, since: Date.now(), muted: change.muted, avatar: change.avatar };
+      const came: VoiceMember = { name: change.who, uid: change.uid, since: Date.now(), muted: change.muted, avatar: change.avatar, ...(typeof change.has_page === 'boolean' && { has_page: change.has_page }) };
       const kept = (room.voice?.[change.channel] ?? []).find((p) => p.uid === change.uid);
       if ((room.channels ?? []).some((c) => c.name === change.channel)) voice[change.channel] = [...(voice[change.channel] ?? []), kept ?? came];
       return { ...room, voice };
@@ -41,7 +44,14 @@ export function withVoiceChange(room: GroupRoom, change: GroupChange): GroupRoom
 }
 
 export function replaysOnLoad(change: GroupChange): boolean {
-  return change.what === 'voice' || change.what === 'voice_left' || change.what === 'voice_mute' || change.what === 'channel_renamed';
+  return (
+    change.what === 'voice' ||
+    change.what === 'voice_left' ||
+    change.what === 'voice_mute' ||
+    change.what === 'channel' ||
+    change.what === 'channel_renamed' ||
+    change.what === 'unchannel'
+  );
 }
 
 function nameNow(room: GroupRoom, channel: string, later: GroupChange[]): string {

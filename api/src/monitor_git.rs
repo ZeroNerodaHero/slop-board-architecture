@@ -28,6 +28,7 @@ struct Commit {
     parents: Vec<String>,
     at: i64,
     subject: String,
+    under: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +48,15 @@ impl Kind {
             Kind::Tag => "tag",
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Merge {
+    pub(crate) sha: String,
+    pub(crate) pr: Option<u32>,
+    pub(crate) title: String,
+    pub(crate) at: i64,
+    pub(crate) version: Option<String>,
 }
 
 type Objects = HashMap<String, (Kind, Vec<u8>)>;
@@ -70,6 +80,7 @@ pub(crate) struct Repo {
     commits: HashMap<String, Commit>,
     compared: Vec<Compared>,
     files: HashMap<String, String>,
+    read_at: Option<DateTime<Utc>>,
     unread: HashMap<String, (Instant, String)>,
     git_waits: Option<DateTime<Utc>>,
     api_waits: Option<DateTime<Utc>>,
@@ -85,6 +96,7 @@ impl Default for Repo {
             commits: HashMap::new(),
             compared: vec![],
             files: HashMap::new(),
+            read_at: None,
             unread: HashMap::new(),
             git_waits: None,
             api_waits: None,
@@ -386,7 +398,7 @@ fn objects_within(pack: &[u8], max: usize) -> Result<Objects, String> {
 fn commit_of(data: &[u8]) -> Option<Commit> {
     let text = String::from_utf8_lossy(data);
     let (head, message) = text.split_once("\n\n").unwrap_or((&text, ""));
-    let mut c = Commit { tree: String::new(), parents: vec![], at: 0, subject: message.lines().next().unwrap_or("").to_owned() };
+    let mut c = Commit { tree: String::new(), parents: vec![], at: 0, subject: message.lines().next().unwrap_or("").to_owned(), under: message.lines().skip(1).map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_owned() };
     for line in head.lines() {
         match line.split_once(' ') {
             Some(("tree", sha)) => c.tree = sha.to_owned(),
@@ -507,6 +519,7 @@ impl Repo {
             self.head = head;
         }
         self.tags = refs.into_iter().filter_map(|(name, sha)| Some((name.strip_prefix("refs/tags/")?.to_owned(), sha))).collect();
+        self.read_at = Some(Utc::now());
         Ok(())
     }
 
@@ -553,6 +566,27 @@ impl Repo {
                 json!({ "sha": sha, "commit": { "message": c.subject, "committer": { "date": at } } })
             })
             .collect()
+    }
+
+    pub(crate) fn merged(&self) -> (Option<DateTime<Utc>>, Vec<Merge>) {
+        let mut names: HashMap<&str, &str> = HashMap::new();
+        for (name, sha) in self.tags.iter().filter(|(name, _)| crate::release::tag_ok(name)) {
+            names.entry(sha).and_modify(|n| *n = if (name.len(), name.as_str()) > (n.len(), *n) { name } else { *n }).or_insert(name);
+        }
+        let list = self
+            .newest(&[&self.head], HISTORY_DEPTH)
+            .into_iter()
+            .map(|(sha, c)| {
+                let pr = crate::release::pr_of(&c.subject);
+                let subject = if c.subject.starts_with("Merge pull request #") && !c.under.is_empty() { &c.under } else { &c.subject };
+                let title = match pr {
+                    Some(n) => subject.trim().strip_suffix(&format!("(#{n})")).unwrap_or(subject),
+                    None => subject,
+                };
+                Merge { sha: sha.to_owned(), pr, title: crate::release::clean(title, 200), at: c.at, version: names.get(sha).map(|n| (*n).to_owned()) }
+            })
+            .collect();
+        (self.read_at, list)
     }
 
     fn reaches(&self, from: &str, to: &str) -> Option<bool> {

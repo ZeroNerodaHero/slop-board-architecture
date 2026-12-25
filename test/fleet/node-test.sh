@@ -34,7 +34,7 @@ if [ -n "${FAKE_STATE:-}" ]; then
       printf 'env TAG=%s DRAIN_GRACE=%s\n' "$tag" "$grace" >> "$FAKE_LOG"
       if [[ " $* " == *" --force-recreate "* ]]; then
         n="${*: -1}"; c="$(cname "$n")"
-        if [[ $tag == rollback-* ]]; then echo sha256:old > "$S/$c.image"; rm -f "$S/unhealthy-$n"
+        if [[ $tag == rollback-* ]]; then echo sha256:old > "$S/$c.image"; [ -e "$S/dead-$n" ] || rm -f "$S/unhealthy-$n"
         elif [ ! -e "$S/stale-$n" ]; then echo sha256:new > "$S/$c.image"; [ ! -e "$S/fail-$n" ] || touch "$S/unhealthy-$n"; fi
       fi
       exit 0 ;;
@@ -49,7 +49,8 @@ if [ -n "${FAKE_STATE:-}" ]; then
       esac
       exit 0 ;;
     " tag "*) exit 0 ;;
-    " stop "*|" rm "*) exit 0 ;;
+    " stop "*) [ ! -e "$S/slow-${*: -1}" ] || sleep 1; exit 0 ;;
+    " rm "*) [ ! -e "$S/stuck-${*: -1}" ] || { echo "Error: device busy" >&2; exit 1; }; exit 0 ;;
   esac
 fi
 case " $* " in
@@ -57,7 +58,7 @@ case " $* " in
   *" info "*) [ -z "${FAKE_NO_DAEMON:-}" ] || exit 1; echo 27 ;;
   *" config --services "*) printf '%s\n' api chat events agent agent-docker node-ctl ctl-docker database-replica redis-replica database redis s3 ;;
   *" config --no-interpolate "*) cat "$FAKE_CONFIG" ;;
-  *" ps --all "*) for s in ${FAKE_PS:-}; do printf '{"Service":"%s","Name":"%s","State":"running","Health":"healthy"}\n' "$s" "$(cname "$s")"; done ;;
+  *" ps --all "*) for s in ${FAKE_PS:-}; do grep -qxF "rm -f $(cname "$s")" "$FAKE_LOG" && [ ! -e "${FAKE_STATE:-}/stuck-$(cname "$s")" ] && continue; printf '{"Service":"%s","Name":"%s","State":"running","Health":"healthy"}\n' "$s" "$(cname "$s")"; done ;;
   *" logs "*) echo "log line from the fake" ;;
   *" wait "*) echo "${FAKE_WAIT:-0}" ;;
 esac
@@ -74,13 +75,13 @@ SH
 chmod +x "$T/bin/docker" "$T/bin/wg" "$T/bin/ss"
 cat > "$T/config.fake.json" <<'JSON'
 {"name":"nodentity","services":{
-"api":{"container_name":"api-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","restart":"unless-stopped","stop_grace_period":"40s","environment":{"DATABASE_URL":"postgres://nodentity:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/nodentity","MACHINE_NAME":"${NODE_NAME:?}","PORT":"4000"},"ports":["${NODE_IP:?}:4000:4000"],"networks":{"default":null},"volumes":[{"type":"volume","source":"pages-data","target":"/srv","read_only":true}],"extra_hosts":["s3=${HUB_IP:?}"],"build":{"context":"."}},
+"api":{"container_name":"api-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","restart":"unless-stopped","stop_grace_period":"48s","environment":{"DATABASE_URL":"postgres://nodentity:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/nodentity","MACHINE_NAME":"${NODE_NAME:?}","PORT":"4000"},"ports":["${NODE_IP:?}:4000:4000"],"networks":{"default":null},"volumes":[{"type":"volume","source":"pages-data","target":"/srv","read_only":true}],"extra_hosts":["s3=${HUB_IP:?}"],"build":{"context":"."}},
 "chat":{"container_name":"chat-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","command":["chat"],"environment":{"PORT":"4100","REDIS_URL":"redis://${HUB_IP:?}:6379/0"},"ports":["${NODE_IP:?}:4100:4100"],"networks":{"default":null},"depends_on":{"api":{"condition":"service_healthy"}}},
 "events":{"container_name":"events-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","command":["events"],"environment":{"PORT":"4100"},"ports":["${NODE_IP:?}:4101:4100"],"networks":{"default":null}},
 "agent":{"container_name":"agent-${NODE_NAME:?}","image":"${IMAGES:-}nodentity-api:${TAG:-latest}","environment":{"TIMINGS_FROM":"api=http://api:9300,chat=http://chat:9300","HEALTH_FROM":"chat=http://chat:4100/health","COUNTS_FROM":"events=http://events:4100/online,chat=http://chat:4100/online"},"networks":{"default":null,"agent-dock":null}}
 }}
 JSON
-printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_TRUSTED=no\nNODE_REPLICA=no\n' > "$T/node/pair.env"
+printf 'NODE_NAME=node9\nNODE_IP=127.0.0.9\nHUB_IP=127.0.0.1\nNODE_TRUSTED=no\nNODE_REPLICA=no\n' > "$T/node/pair.env"
 printf 'secret\n' > "$T/node/node_secret"
 printf 'opstoken\n' > "$T/node/ops_token"
 mkdir -p "$T/node/secrets"
@@ -157,10 +158,10 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import node
 n = node.Node()
-lines = node.hub_lines(n, node.kv_lines("name=node9\nip=10.66.0.9\ntrusted=no\nreplica=no\npriority=10\nhub_priority=100\n"))
+lines = node.hub_lines(n, node.kv_lines("name=node9\nip=127.0.0.9\ntrusted=no\nreplica=no\npriority=10\nhub_priority=100\n"))
 assert "priority 10" in lines[0] and "trusted no" in lines[0], lines
 assert any("--trusted" in l for l in lines[1:]), lines
-old = node.hub_lines(n, node.kv_lines("name=node9\nip=10.66.0.9\ntrusted=yes\nreplica=no\n"))
+old = node.hub_lines(n, node.kv_lines("name=node9\nip=127.0.0.9\ntrusted=yes\nreplica=no\n"))
 assert len(old) == 1 and "slop-fleet-hub priority node9" in old[0], old
 PY
 check "restart recreates only that service" sh -c ": > '$T/docker.log' && python3 -B '$ROOT/scripts/fleet/node.py' --start >/dev/null && python3 -B - '$ROOT/scripts/fleet' <<'PY'
@@ -187,7 +188,7 @@ cp "$T/pair.untrusted" "$T/node/pair.env"
 
 echo "== replicas: the extra instances' compose services"
 replicas() { python3 -B "$ROOT/scripts/fleet/replicas.py" "$@"; }
-printf 'POSTGRES_PASSWORD=plantedPW4c1d9e\nNODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\n' > "$T/planted.env"
+printf 'POSTGRES_PASSWORD=plantedPW4c1d9e\nNODE_NAME=node9\nNODE_IP=127.0.0.9\nHUB_IP=127.0.0.1\n' > "$T/planted.env"
 check "replicas.py writes the node's file" replicas --node --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/planted.env" --out "$T/replicas.json" api=3 chat=2 events=2
 check "names, ports, labels and INSTANCE on every instance" python3 -B - "$T/replicas.json" <<'PY2'
 import json, sys
@@ -247,11 +248,26 @@ assert [replicas.port_of(s, 1) for s in replicas.REPLICABLE] == [4000, 4100, 410
 assert replicas.port_of("api", 9) is None and replicas.port_of("voice", 2) is None
 PY2
 
+check "a drain outlasts the failed checks caddy needs: the default grace, and the one --force sets" python3 -B - "$ROOT/scripts/fleet" "$ROOT/api/src" <<'PY2'
+import re, sys
+sys.path.insert(0, sys.argv[1])
+import node
+fleet = open(sys.argv[2] + "/fleet.rs").read()
+active = re.search(r'fn health_checks\(.*?"active": \{(.*?)\}', fleet, re.S).group(1)
+def num(key):
+    return int(re.search(rf'"{key}": ([\d_]+)', active).group(1).replace("_", ""))
+need = (num("interval") * num("fails") + num("timeout")) / 1e9
+default = float(re.search(r"const DRAIN_GRACE: Duration = Duration::from_secs\((\d+)\);", open(sys.argv[2] + "/socket.rs").read()).group(1))
+assert default >= need, f"DRAIN_GRACE {default} < {need}"
+assert float(node.FORCE_GRACE) >= need, f"FORCE_GRACE {node.FORCE_GRACE} < {need}"
+assert max(default, float(node.FORCE_GRACE)) + 10 <= node.STOP_SECS, "no room left to finish before docker kills it"
+PY2
+
 echo "== rolls: one instance at a time through fleet"
 R="$T/rnode"
 S="$T/rstate"
 mkdir -p "$R/secrets" "$S"
-printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=127.0.0.1\nNODE_TRUSTED=yes\nNODE_REPLICA=no\n' > "$R/pair.env"
+printf 'NODE_NAME=node9\nNODE_IP=127.0.0.9\nHUB_IP=127.0.0.1\nNODE_TRUSTED=yes\nNODE_REPLICA=no\n' > "$R/pair.env"
 printf 'secret\n' > "$R/node_secret"
 printf 'opstoken\n' > "$R/ops_token"
 for s in api chat events agent; do printf 'POSTGRES_PASSWORD=p\n' > "$R/secrets/$s.env"; done
@@ -326,8 +342,8 @@ refuse "nor 9 api" rnode --replicas api=9
 check "--replicas api=3 is saved" rnode --replicas api=3
 is_eq "in node.env" "$(awk -F= '$1 == "REPLICAS" { print $2 "=" $3 }' "$R/node.env")" "api=3"
 : > "$T/rdocker.log"
-out="$(FAKE_SS='LISTEN 0 4096 10.66.0.9:4013 0.0.0.0:* users:(("nginx",pid=4242,fd=6))' rnode --services api,chat 2>&1 || true)"
-check "a port already taken stops the start and names who has it" sh -c "printf '%s' \"\$1\" | grep -q 'api-3: 10.66.0.9:4013 is already taken by nginx (pid 4242)'" _ "$out"
+out="$(FAKE_SS='LISTEN 0 4096 127.0.0.9:4013 0.0.0.0:* users:(("nginx",pid=4242,fd=6))' rnode --services api,chat 2>&1 || true)"
+check "a port already taken stops the start and names who has it" sh -c "printf '%s' \"\$1\" | grep -q 'api-3: 127.0.0.9:4013 is already taken by nginx (pid 4242)'" _ "$out"
 refuse "and nothing was started" grep -q ' up ' "$T/rdocker.log"
 : > "$T/rdocker.log"
 check "a fresh start brings up every instance at once: nothing serves yet, so nothing drains" rnode --services api,chat
@@ -447,7 +463,7 @@ check "fleet down: the roll stops before anything restarts" sh -c "printf '%s' \
 refuse "no recreate" grep -q -- '--force-recreate' "$T/rdocker.log"
 : > "$T/rdocker.log"
 check "--force rolls without fleet" env SLOP_FLEET_PORT=1 SLOP_NODE_DIR="$R" FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" SLOP_NODE_HEALTH="http://127.0.0.1:$FPORT/health/{service}/{i}" SLOP_ROLL_TIMES="drain_api=0,drain=0,ready=1.5,soak=0,poll=0.1" python3 -B "$ROOT/scripts/fleet/node.py" --roll api --force
-is_eq "on the instance's own drain, 7s of grace" "$(grep -c '^env TAG=.* DRAIN_GRACE=7$' "$T/rdocker.log")" 3
+is_eq "and gives each new container 12s of grace for its own stop" "$(grep -c '^env TAG=.* DRAIN_GRACE=12$' "$T/rdocker.log")" 3
 
 : > "$T/rdocker.log"
 check "restart is a roll of one" env SLOP_NODE_DIR="$R" SLOP_FLEET_PORT="$FPORT" FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" SLOP_NODE_HEALTH="http://127.0.0.1:$FPORT/health/{service}/{i}" SLOP_ROLL_TIMES="drain_api=0,drain=0,ready=1.5,soak=0,poll=0.1" python3 -B - "$ROOT/scripts/fleet" <<'PY2'
@@ -467,31 +483,69 @@ refuse "with no fleet roll" grep -q 'fleet roll' "$T/rdocker.log"
 : > "$T/rdocker.log"
 check "--replicas api=1 --start" rnode --replicas api=1 --start
 want="fleet roll removing api-3 1/2
-stop -t 30 api-node9-3
+stop -t 48 api-node9-3
 rm -f api-node9-3
 fleet roll removing api-2 2/2
-stop -t 30 api-node9-2
+stop -t 48 api-node9-2
 rm -f api-node9-2"
 is_eq "drains and removes 3, then 2" "$(flog | grep -v '^env ')" "$want"
 check "then registers one" grep -qF 'fleet register {"replicas":{"api":1,"chat":1},"services":["agent","api","chat"]}' "$T/rdocker.log"
 refuse "and the generated file has no api-2 any more" grep -q '"api-2"' "$R/replicas.json"
 : > "$T/rdocker.log"
+touch "$S/slow-api-node9-2"
 check "dropping api" rnode --services chat
-check "stops every api instance there is" grep -q 'stop -t 30 api api-2 api-3$' "$T/rdocker.log"
-check "after fleet stopped routing the service" grep -q '^fleet /node/deregister$' "$T/rdocker.log"
+rm -f "$S/slow-api-node9-2"
+is_eq "stops and removes every api instance there is, and only those" "$(grep -E '^(stop|rm) ' "$T/rdocker.log" | sort)" "rm -f api-node9
+rm -f api-node9-2
+rm -f api-node9-3
+stop -t 48 api-node9
+stop -t 48 api-node9-2
+stop -t 48 api-node9-3"
+is_eq "none waits as exited for a slower one" "$(grep -E '^(stop|rm) ' "$T/rdocker.log" | tail -n 1)" "rm -f api-node9-2"
+is_eq "each is stopped before it is removed" "$(for c in api-node9 api-node9-2 api-node9-3; do grep -E "^(stop|rm) .* ?$c\$" "$T/rdocker.log" | cut -d' ' -f1; done | paste -sd ' ' -)" "stop rm stop rm stop rm"
+refuse "compose is not left to stop the rest of the stack" grep -qE '^compose .* stop ' "$T/rdocker.log"
+is_eq "after fleet stopped routing the service" "$(grep -E '^(fleet /node/deregister|stop )' "$T/rdocker.log" | head -n 1)" "fleet /node/deregister"
+
+: > "$T/rdocker.log"
+check "api comes back as a fresh start" env FAKE_PS="agent agent-docker ctl-docker node-ctl chat" bash -c "$(declare -f rnode); T='$T' R='$R' S='$S' FPORT='$FPORT' ROOT='$ROOT'; rnode --replicas api=3 --services api,chat"
+check "with every instance in one up" grep -q 'up -d --no-deps --no-build agent agent-docker api api-2 api-3 ctl-docker node-ctl$' "$T/rdocker.log"
+
+for c in api-node9 api-node9-2 api-node9-3; do echo sha256:old > "$S/$c.image"; done
+touch "$S/fail-api-2" "$S/dead-api-2"
+: > "$T/rdocker.log"
+out="$(rnode --roll api 2>&1 || true)"
+rm -f "$S/fail-api-2" "$S/dead-api-2" "$S/unhealthy-api-2"
+check "an instance neither image brings up is stopped" sh -c "printf '%s' \"\$1\" | grep -q 'it is stopped and stays drained'" _ "$out"
+check "by compose" grep -qE '^compose .* stop -t 48 api-2$' "$T/rdocker.log"
+refuse "and its container stays, so stats says it is down" grep -q '^rm ' "$T/rdocker.log"
+
+sed -i.bak 's/^NODE_SERVICES=.*/NODE_SERVICES=agent,agent-docker,api,chat,ctl-docker,events,node-ctl,redis-replica/' "$R/node.env"
+: > "$T/rdocker.log"
+touch "$S/stuck-events-node9"
+out="$(rnode --services api 2>&1)"
+rm -f "$S/stuck-events-node9"
+is_eq "chat and events go the same way" "$(grep '^rm ' "$T/rdocker.log" | sort)" "rm -f chat-node9
+rm -f events-node9"
+check "a container docker can't remove is said" sh -c "printf '%s' \"\$1\" | grep -q \"couldn't remove events-node9: Error: device busy\"" _ "$out"
+is_eq "a data service is only stopped" "$(grep -E '^compose .* stop ' "$T/rdocker.log" | sed 's/.* stop /stop /')" "stop -t 48 redis-replica"
+
+: > "$T/rdocker.log"
+check "--stop-all" rnode --stop-all
+check "stops everything through compose" grep -qE '^compose .* stop -t 48 .*api api-2 api-3' "$T/rdocker.log"
+refuse "and removes nothing" grep -q '^rm ' "$T/rdocker.log"
 unset FAKE_PS
 
 echo "== node compose file"
 if [ -n "$REAL_DOCKER" ] && "$REAL_DOCKER" compose version >/dev/null 2>&1; then
-  printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_OPS_TOKEN=t\n' > "$T/compose.env"
+  printf 'NODE_NAME=node9\nNODE_IP=127.0.0.9\nHUB_IP=127.0.0.1\nNODE_OPS_TOKEN=t\n' > "$T/compose.env"
   "$REAL_DOCKER" compose -p nodentity --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/compose.env" config --format json > "$T/config.json"
-  check "api finds s3 on the hub: the api waits for the bucket before it listens, and s3 is the hub's container" python3 -B - "$T/config.json" <<'PY2'
+  check "api finds s3 on the hub: s3 is the hub's container, and without it the node's api has no pictures" python3 -B - "$T/config.json" <<'PY2'
 import json, sys
 svc = json.load(open(sys.argv[1]))["services"]
 hosts = svc["api"].get("extra_hosts") or []
 if isinstance(hosts, dict):
     hosts = [f"{k}={v[0] if isinstance(v, list) else v}" for k, v in hosts.items()]
-sys.exit(0 if any(h.replace(":", "=", 1) == "s3=10.66.0.1" for h in hosts) else 1)
+sys.exit(0 if any(h.replace(":", "=", 1) == "s3=127.0.0.1" for h in hosts) else 1)
 PY2
   check "node-ctl's healthcheck asks node-ctl on 4301, not the image's api check on 4000" python3 -B - "$T/config.json" <<'PY2'
 import json, sys
@@ -507,12 +561,12 @@ sys.exit(0 if "127.0.0.1:2375/_ping" in test else 1)
 PY2
   : > "$T/empty.env"
   "$REAL_DOCKER" compose -p nodentity --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" --env-file "$T/empty.env" config --no-interpolate --format json > "$T/config-hubfile.json"
-  check "the hub's app services get 40s to drain, and nothing else changed its stop grace" python3 -B - "$T/config-hubfile.json" <<'PY2'
+  check "an api gets 48s to stop, chat and events 40s, and nothing else changed its stop grace" python3 -B - "$T/config-hubfile.json" <<'PY2'
 import json, sys
 svc = json.load(open(sys.argv[1]))["services"]
 graced = sorted(k for k, v in svc.items() if v.get("stop_grace_period"))
 print(graced, [svc[k]["stop_grace_period"] for k in graced])
-sys.exit(0 if graced == ["api", "chat", "events"] and all(svc[k]["stop_grace_period"] == "40s" for k in graced) else 1)
+sys.exit(0 if {k: svc[k]["stop_grace_period"] for k in graced} == {"api": "48s", "chat": "40s", "events": "40s"} else 1)
 PY2
   check "the _ping path is one the agent-docker acl lets through" grep -q '_ping' "$ROOT/fleet/agent-docker.cfg"
   python3 -B "$ROOT/scripts/fleet/replicas.py" --docker "$REAL_DOCKER" --node --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/planted.env" --out "$T/replicas-real.json" api=3 chat=2 events=2 >/dev/null
@@ -527,7 +581,7 @@ want = {"api": 4000, "api-2": 4012, "api-3": 4013, "chat-2": 4022, "events-2": 4
 for name, port in want.items():
     s = svc[name]
     pub = [(p.get("host_ip"), int(p["published"])) for p in s["ports"]]
-    assert pub == [("10.66.0.9", port)], (name, pub)
+    assert pub == [("127.0.0.9", port)], (name, pub)
     assert not s.get("hostname"), name
     assert s["labels"]["slop.instance"] == ("1" if name == "api" else name.split("-")[1]), (name, s["labels"])
 assert svc["api-2"]["container_name"] == "api-node9-2" and svc["api-2"]["environment"]["INSTANCE"] == "2"

@@ -13,19 +13,22 @@ use crate::timings::Redis;
 use redis::streams::{StreamId, StreamReadOptions, StreamReadReply};
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 use tokio::sync::{mpsc, watch, Mutex, Notify};
 use uuid::Uuid;
 
-use crate::auth::{whoami, Account};
+use crate::auth::{session_hash, whoami, Account};
 use crate::chat_access::{may_end_access, Access, CHECK_EVERY};
-use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, SEEN_TTL_SECS, SEEN_WINDOW_MS};
-use crate::socket::{first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
+use crate::dm_calls;
+use crate::open_logins::OpenLogins;
+use crate::presence::{self, Presence, Status, EVENTS_KEEP, EVENTS_KEY, LOGINS_ENDED, SEEN_TTL_SECS, SEEN_WINDOW_MS};
+use crate::socket::{close_for_login, first_text, frame_of, locked, ping, send, send_frame, Beat, Heartbeat, IpSlots, DRAIN_LIMIT, MAX_FRAME_BYTES, READ_BLOCK_MS, SEND_TIMEOUT};
 use crate::valid_name;
 
 const REPLAY_MS: i64 = 10_000;
 const RECHECK_EVERY: Duration = Duration::from_secs(30);
+const REGATE_EVERY: Duration = Duration::from_secs(2);
 const MAX_SOCKETS_PER_IP: usize = 20;
 pub(crate) const OUT_QUEUE: usize = 1024;
 const MAX_WATCHES: usize = 1000;
@@ -81,8 +84,9 @@ fn parse_ids(raw: &str) -> Vec<i64> {
     raw.split(',').filter_map(|id| id.parse().ok()).collect()
 }
 
-fn regate_around(what: &str) -> (bool, bool) {
+fn regate_around(what: &str, data: &Map<String, Value>) -> (bool, bool) {
     match what {
+        "access" if data.get("public") == Some(&Value::Bool(false)) => (false, true),
         "access" | "adult" | "joined" | "shield" => (true, false),
         "left" | "banned" | "deleted" => (false, true),
         _ => (false, false),
@@ -125,8 +129,10 @@ pub(crate) struct Gateway {
     per_ip: IpSlots,
     admins: Arc<[Uuid]>,
     gate: Arc<Mutex<()>>,
+    ungated: Arc<std::sync::Mutex<HashSet<String>>>,
     leaves: mpsc::UnboundedSender<Left>,
     access: Access,
+    logins: OpenLogins,
 }
 
 type Left = (String, String);
@@ -267,6 +273,9 @@ enum Out {
         peer_id: Option<String>,
     },
     Notification {
+        to: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to_id: Option<Uuid>,
         id: i64,
         kind: String,
         name: String,
@@ -285,6 +294,20 @@ enum Out {
     NotifyRead { name: String, id: i64 },
     #[serde(rename = "notify_removed")]
     NotifyRemoved { name: String, id: i64 },
+    #[serde(rename = "follows_changed")]
+    FollowsChanged {
+        to: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to_id: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        by: Option<u64>,
+    },
+    #[serde(rename = "asks_changed")]
+    AsksChanged {
+        to: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to_id: Option<Uuid>,
+    },
     #[serde(rename = "chat_read")]
     ChatRead { name: String, channel: String },
     Group {
@@ -372,6 +395,11 @@ impl Registry {
         e.name
     }
 
+    fn account_of(&self, name: &str) -> Option<Uuid> {
+        let s = self.lock();
+        s.own.get(name)?.iter().find_map(|id| s.by_id.get(id)?.account)
+    }
+
     fn tell_topic(&self, topic: &str, out: Out, to: &Audience) {
         let f = frame_of(&out);
         let s = self.lock();
@@ -439,12 +467,16 @@ impl Gateway {
             per_ip: IpSlots::new(MAX_SOCKETS_PER_IP),
             admins: admins.into(),
             gate: Arc::default(),
+            ungated: Arc::default(),
             leaves,
             access: Access::default(),
+            logins: OpenLogins::default(),
         };
         tokio::spawn(g.access.clone().keep(g.db.clone(), CHECK_EVERY, g.shutdown.clone()));
+        tokio::spawn(g.logins.clone().keep(g.db.clone(), CHECK_EVERY, g.shutdown.clone()));
         tokio::spawn(tail(g.clone()));
         tokio::spawn(recheck(g.clone()));
+        tokio::spawn(regate_missed(g.clone()));
         tokio::spawn(unmark(g.clone(), left));
         g
     }
@@ -458,15 +490,18 @@ impl Gateway {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let sid = format!("{}:{id}", self.host);
         let seat = self.seat(id, sid.clone(), tx, kick, name.clone(), account);
-        self.announce(id, &sid, name.as_deref()).await;
+        self.announce(id, &sid, name.as_deref(), account).await;
         seat
     }
 
-    async fn announce(&self, id: SocketId, sid: &str, name: Option<&str>) {
+    async fn announce(&self, id: SocketId, sid: &str, name: Option<&str>, account: Option<Uuid>) {
         match name {
             Some(n) => {
                 self.mark_first(sid, n).await;
                 self.tell_me(id, n).await;
+                if let Some(account) = account {
+                    self.tell_calls(id, account).await;
+                }
             }
             None => {
                 if let Some(e) = self.registry.lock().by_id.get(&id) {
@@ -501,22 +536,22 @@ impl Gateway {
         if let Some(o) = old.as_deref().filter(|o| Some(*o) != name.as_deref()) {
             self.mark_last(&seat.sid, o).await;
         }
-        self.announce(id, &seat.sid, name.as_deref()).await;
+        self.announce(id, &seat.sid, name.as_deref(), account).await;
         for group in groups {
             self.regate(&group, Some(id)).await;
         }
     }
 
     pub(crate) async fn retell(&self, seat: &Seat) {
-        let (names, me) = {
+        let (names, me, account) = {
             let mut s = self.registry.lock();
             let Some(e) = s.by_id.get_mut(&seat.id) else { return };
             e.told.clear();
             e.me = None;
             let names: Vec<String> = e.watching.iter().filter(|w| !is_topic(w)).cloned().collect();
-            (names, e.name.clone())
+            (names, e.name.clone(), e.account)
         };
-        self.announce(seat.id, &seat.sid, me.as_deref()).await;
+        self.announce(seat.id, &seat.sid, me.as_deref(), account).await;
         for name in names {
             self.tell_word(seat.id, &name).await;
         }
@@ -548,8 +583,18 @@ impl Gateway {
         &self.access
     }
 
+    pub(crate) fn logins(&self) -> &OpenLogins {
+        &self.logins
+    }
+
     fn heed(&self, entry: &StreamId) {
         let kind: Option<String> = entry.get("type");
+        if kind.as_deref() == Some(LOGINS_ENDED) {
+            if let Some(account) = entry.get::<String>("name").and_then(|id| Uuid::parse_str(&id).ok()) {
+                self.logins.ended(account);
+            }
+            return;
+        }
         if !matches!(kind.as_deref(), Some("group" | "group_tell")) {
             return;
         }
@@ -613,19 +658,24 @@ impl Gateway {
         }
     }
 
-    async fn word(&self, name: &str, want_status: bool) -> (Presence, Status) {
+    async fn word(&self, name: &str, want_status: bool) -> Result<(Presence, Status), (Presence, Status)> {
         let mut r = self.redis.clone();
-        let here = presence::here(&mut r, name).await.unwrap_or(false);
-        let status = if want_status || here {
-            presence::status_of(&self.db, name).await.unwrap_or_default()
-        } else {
-            Status::default()
-        };
-        (presence::derive(here, status), status)
+        let here = presence::here(&mut r, name).await;
+        let seen = *here.as_ref().unwrap_or(&false);
+        let status = if want_status || seen { presence::status_of(&self.db, name).await } else { Ok(Status::default()) };
+        let set = *status.as_ref().unwrap_or(&Status::default());
+        let word = (presence::derive(seen, set), set);
+        match (here, status) {
+            (Ok(_), Ok(_)) => Ok(word),
+            (here, status) => {
+                log::warn!("{name}: cannot read who is here: {:?} {:?}", here.err(), status.err());
+                Err(word)
+            }
+        }
     }
 
     async fn push(&self, name: &str) {
-        let (word, status) = self.word(name, true).await;
+        let Ok((word, status)) = self.word(name, true).await else { return };
         let mut s = self.registry.lock();
         let watchers: Vec<SocketId> = s.watchers.get(name).into_iter().flatten().copied().collect();
         let own: Vec<SocketId> = s.own.get(name).into_iter().flatten().copied().collect();
@@ -666,8 +716,22 @@ impl Gateway {
         self.registry.tell_topic(topic, out, to);
     }
 
-    async fn group_gate(&self, group: &str, accounts: &[Uuid]) -> Option<GroupGate> {
-        let row: Result<Option<(bool, bool, Vec<Uuid>)>, sqlx::Error> = sqlx::query_as(
+    fn tell_elsewhere(&self, names: &[String], topic: &str, out: Out) {
+        let f = frame_of(&out);
+        let s = self.registry.lock();
+        let there = s.watchers.get(topic);
+        for id in names.iter().filter_map(|name| s.own.get(name)).flatten() {
+            if there.is_some_and(|there| there.contains(id)) {
+                continue;
+            }
+            if let Some(e) = s.by_id.get(id) {
+                e.put_frame(f.clone());
+            }
+        }
+    }
+
+    async fn group_gate(&self, group: &str, accounts: &[Uuid]) -> Result<Option<GroupGate>, sqlx::Error> {
+        let row: Option<(bool, bool, Vec<Uuid>)> = sqlx::query_as(
             "SELECT g.public, g.adult_content,
                     ARRAY(SELECT m.user_id FROM memberships m WHERE m.group_name = g.name AND m.user_id = ANY($2))
              FROM groups g WHERE g.name = $1",
@@ -675,17 +739,34 @@ impl Gateway {
         .bind(group)
         .bind(accounts)
         .fetch_optional(&self.db)
-        .await;
-        match row {
-            Ok(row) => row.map(|(public, adult, members)| GroupGate { public, adult, members }),
-            Err(e) => {
-                log::warn!("events: cannot read who may watch {group}: {e}");
-                None
-            }
-        }
+        .await?;
+        Ok(row.map(|(public, adult, members)| GroupGate { public, adult, members }))
+    }
+
+    fn ungated(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.ungated.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     async fn regate(&self, group: &str, only: Option<SocketId>) {
+        if let Err(e) = self.gate_watchers(group, only).await {
+            log::warn!("events: cannot read who may watch {group}, trying again: {e}");
+            self.ungated().insert(group.to_owned());
+        }
+    }
+
+    async fn regate_missed(&self) {
+        let missed: Vec<String> = self.ungated().iter().cloned().collect();
+        for group in missed {
+            self.ungated().remove(&group);
+            if self.gate_watchers(&group, None).await.is_err() {
+                self.ungated().insert(group);
+                return;
+            }
+            log::info!("events: read who may watch {group} after all");
+        }
+    }
+
+    async fn gate_watchers(&self, group: &str, only: Option<SocketId>) -> Result<(), sqlx::Error> {
         let _gate = self.gate.lock().await;
         let topic = format!("{GROUP_TOPIC}{group}");
         let wanting: Vec<(SocketId, Option<Uuid>)> = {
@@ -696,10 +777,14 @@ impl Gateway {
             }
         };
         if wanting.is_empty() {
-            return;
+            return Ok(());
         }
         let accounts: Vec<Uuid> = wanting.iter().filter_map(|(_, a)| *a).collect::<HashSet<_>>().into_iter().collect();
-        let gate = self.group_gate(group, &accounts).await;
+        let read = self.group_gate(group, &accounts).await;
+        let (gate, done) = match read {
+            Ok(gate) => (gate, Ok(())),
+            Err(e) => (None, Err(e)),
+        };
         let mut s = self.registry.lock();
         for (id, account) in wanting {
             let still = s.by_id.get(&id).is_some_and(|e| e.watching.contains(&topic));
@@ -712,6 +797,7 @@ impl Gateway {
                 }
             }
         }
+        done
     }
 
     async fn name_of(&self, id: SocketId) -> Option<String> {
@@ -777,7 +863,7 @@ impl Gateway {
     }
 
     async fn tell_word(&self, id: SocketId, name: &str) {
-        let (word, _) = self.word(name, false).await;
+        let Ok((word, _)) = self.word(name, false).await else { return };
         let mut s = self.registry.lock();
         if let Some(e) = s.by_id.get_mut(&id) {
             if e.watching.contains(name) && e.told.get(name) != Some(&word) {
@@ -803,13 +889,28 @@ impl Gateway {
     }
 
     async fn tell_me(&self, id: SocketId, name: &str) {
-        let (word, status) = self.word(name, true).await;
+        let (word, status) = self.word(name, true).await.unwrap_or_else(|guess| guess);
         let mut s = self.registry.lock();
         if let Some(e) = s.by_id.get_mut(&id) {
             if e.me != Some((word, status)) {
                 e.me = Some((word, status));
                 e.put(Out::Me { name: Some(name.to_owned()), presence: word, status });
             }
+        }
+    }
+
+    async fn tell_calls(&self, id: SocketId, account: Uuid) {
+        let calls = match dm_calls::on_now(&self.db, &self.redis, account).await {
+            Ok(calls) => calls,
+            Err(e) => {
+                log::warn!("events: cannot read the call that is on: {}", e.message());
+                return;
+            }
+        };
+        let s = self.registry.lock();
+        let Some(e) = s.by_id.get(&id).filter(|e| e.account == Some(account)) else { return };
+        for dm_calls::OnNow { caller, callee, what, data } in calls {
+            e.put(Out::Call { caller, callee, what: what.to_owned(), data });
         }
     }
 
@@ -912,6 +1013,8 @@ impl Gateway {
                 for (login, id) in to {
                     let Some(id) = id.as_i64() else { continue };
                     let frame = Out::Notification {
+                        to: login.clone(),
+                        to_id: self.registry.account_of(&login),
                         id,
                         kind: kind.clone(),
                         name: name.clone(),
@@ -931,8 +1034,22 @@ impl Gateway {
                 self.tell(&[&name], Out::NotifyRead { name: name.clone(), id }).await;
             }
             "notify_removed" => {
+                if let Some(to) = entry.get::<String>("to") {
+                    for (login, ids) in serde_json::from_str::<HashMap<String, Vec<i64>>>(&to).unwrap_or_default() {
+                        for id in ids {
+                            self.tell(&[&login], Out::NotifyRemoved { name: login.clone(), id }).await;
+                        }
+                    }
+                    return;
+                }
                 let Some(id): Option<i64> = entry.get("id") else { return };
                 self.tell(&[&name], Out::NotifyRemoved { name: name.clone(), id }).await;
+            }
+            "follows_changed" => {
+                self.tell(&[&name], Out::FollowsChanged { to: name.clone(), to_id: self.registry.account_of(&name), by: entry.get("by") }).await;
+            }
+            "asks_changed" => {
+                self.tell(&[&name], Out::AsksChanged { to: name.clone(), to_id: self.registry.account_of(&name) }).await;
             }
             "chat_read" => {
                 let Some(channel): Option<String> = entry.get("channel") else { return };
@@ -949,11 +1066,16 @@ impl Gateway {
                     })
                     .unwrap_or_default();
                 let to = Audience::of(entry.get("only"), entry.get("except"));
-                let (before, after) = regate_around(&what);
+                let (before, after) = regate_around(&what, &data);
                 if before {
                     self.regate(&name, None).await;
                 }
-                self.tell_topic(&format!("{GROUP_TOPIC}{name}"), Out::Group { group: name.clone(), what, data }, &to).await;
+                let topic = format!("{GROUP_TOPIC}{name}");
+                if let Some(people) = entry.get::<String>("to").and_then(|people| serde_json::from_str::<Vec<String>>(&people).ok()) {
+                    let data = data.get("who").map(|who| Map::from_iter([("who".to_owned(), who.clone())])).unwrap_or_default();
+                    self.tell_elsewhere(&people, &topic, Out::Group { group: name.clone(), what: what.clone(), data });
+                }
+                self.tell_topic(&topic, Out::Group { group: name.clone(), what, data }, &to).await;
                 if after {
                     self.regate(&name, None).await;
                 }
@@ -998,6 +1120,7 @@ impl Gateway {
                 };
                 self.tell(&[&caller, &name], Out::Call { caller: caller.clone(), callee: name.clone(), what, data }).await;
             }
+            LOGINS_ENDED => {}
             other => log::debug!("events: unknown entry type {other}"),
         }
     }
@@ -1018,6 +1141,7 @@ async fn ws(State(g): State<Gateway>, headers: HeaderMap, upgrade: WebSocketUpgr
     upgrade
         .max_message_size(MAX_FRAME_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
+        .read_buffer_size(4 * 1024)
         .on_upgrade(move |socket| crate::timings::session("ws", "/events", async move {
             let _slot = slot;
             handle(g, headers, socket).await
@@ -1038,21 +1162,19 @@ impl Gateway {
     }
 }
 
-async fn identify(g: &Gateway, headers: &HeaderMap) -> Option<Account> {
-    whoami(&g.db, headers).await.unwrap_or_else(|e| {
-        log::warn!("events: cannot read the login: {e}");
-        None
-    })
-}
-
 async fn handle(g: Gateway, headers: HeaderMap, mut socket: WebSocket) {
     let Some(first) = first_text(&mut socket).await else { return };
     let Ok(In::Hello) = serde_json::from_str::<In>(&first) else {
         let _ = send(&mut socket, &Out::Error { error: "say hello first" }).await;
         return;
     };
-    let me = identify(&g, &headers).await;
+    let mut login = g.logins.hold(session_hash(&headers), None);
+    let me: Option<Account> = whoami(&g.db, &headers).await.unwrap_or_else(|e| {
+        log::warn!("events: cannot read the login: {e}");
+        None
+    });
     let account = me.as_ref().map(|a| a.id);
+    login.belongs_to(account);
     let name = me.map(|a| a.name);
 
     let id = g.next.fetch_add(1, Ordering::Relaxed);
@@ -1080,7 +1202,12 @@ async fn handle(g: Gateway, headers: HeaderMap, mut socket: WebSocket) {
     let refresh = g.refresh.clone();
     let mut frames = (Instant::now(), 0u32);
     loop {
+        if login.over() {
+            close_for_login(&mut socket).await;
+            break;
+        }
         tokio::select! {
+            _ = login.rung() => {}
             out = rx.recv() => match out {
                 Some(out) => if send_frame(&mut socket, out).await.is_err() { break; },
                 None => break,
@@ -1207,6 +1334,18 @@ async fn recheck(g: Gateway) {
     }
 }
 
+async fn regate_missed(g: Gateway) {
+    let mut tick = tokio::time::interval(REGATE_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        if *g.shutdown.borrow() {
+            return;
+        }
+        g.regate_missed().await;
+    }
+}
+
 fn board_topics(kind: &str, board: &str, slug: &str) -> Vec<String> {
     let thread = format!("board:{board}:{slug}");
     match kind {
@@ -1217,7 +1356,7 @@ fn board_topics(kind: &str, board: &str, slug: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn seated(registry: &Registry, leaves: &mpsc::UnboundedSender<Left>, id: SocketId, name: Option<&str>) -> (Seat, mpsc::Receiver<Frame>, Arc<Notify>) {
@@ -1468,17 +1607,20 @@ mod tests {
 
     #[test]
     fn a_change_of_who_may_watch_is_checked_on_the_right_side_of_its_fact() {
-        assert_eq!(regate_around("adult"), (true, false));
-        assert_eq!(regate_around("access"), (true, false));
-        assert_eq!(regate_around("shield"), (true, false));
-        assert_eq!(regate_around("epoch"), (false, false));
-        assert_eq!(regate_around("sealed"), (false, false));
-        assert_eq!(regate_around("joined"), (true, false));
-        assert_eq!(regate_around("left"), (false, true));
-        assert_eq!(regate_around("banned"), (false, true));
-        assert_eq!(regate_around("deleted"), (false, true));
-        assert_eq!(regate_around("voice"), (false, false));
-        assert_eq!(regate_around("held"), (false, false));
+        let none = Map::new();
+        let fact = |public: bool| Map::from_iter([("public".to_owned(), Value::Bool(public))]);
+        assert_eq!(regate_around("adult", &none), (true, false));
+        assert_eq!(regate_around("access", &fact(true)), (true, false));
+        assert_eq!(regate_around("access", &fact(false)), (false, true));
+        assert_eq!(regate_around("shield", &none), (true, false));
+        assert_eq!(regate_around("epoch", &none), (false, false));
+        assert_eq!(regate_around("sealed", &none), (false, false));
+        assert_eq!(regate_around("joined", &none), (true, false));
+        assert_eq!(regate_around("left", &none), (false, true));
+        assert_eq!(regate_around("banned", &none), (false, true));
+        assert_eq!(regate_around("deleted", &none), (false, true));
+        assert_eq!(regate_around("voice", &none), (false, false));
+        assert_eq!(regate_around("held", &none), (false, false));
     }
 
     #[test]
@@ -1568,5 +1710,239 @@ mod tests {
         assert_eq!(back["what"], "joined");
         assert_eq!(back["who"], "alice");
         assert_eq!(back["members"], 3);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_invisible_person_is_not_called_online_when_the_database_fails() {
+        let (db, g, _stop) = on_one_connection().await;
+        let name = format!("evi-{}", std::process::id());
+        let id = crate::auth::tests::row(&db, &name, Some("h")).await;
+        sqlx::query("UPDATE users SET status = 'invisible' WHERE id = $1").bind(id).execute(&db).await.unwrap();
+        g.mark_first("evi:1", &name).await;
+        let (tx, mut rx) = mpsc::channel(OUT_QUEUE);
+        let seat = g.sit(tx, Arc::new(Notify::new()), None, None).await;
+        let mut heard = Vec::new();
+        g.subscribe(&seat, &name).await;
+        let held = g.db.acquire().await.unwrap();
+        g.push(&name).await;
+        drop(held);
+        g.push(&name).await;
+        while let Ok(frame) = rx.try_recv() {
+            let frame: Value = serde_json::from_str(&frame).unwrap();
+            if frame["type"] == "presence" {
+                heard.push(frame["presence"].as_str().unwrap().to_owned());
+            }
+        }
+        g.mark_last("evi:1", &name).await;
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&db).await.unwrap();
+        assert_eq!(heard, ["offline"]);
+    }
+
+    async fn on_one_connection() -> (PgPool, Gateway, watch::Sender<bool>) {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let one = crate::db_pool::options().max_connections(1).acquire_timeout(Duration::from_secs(5)).connect(&url).await.unwrap();
+        let (stop, shutdown) = watch::channel(false);
+        let redis_url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        let gateway = Gateway::new(one, s.redis.clone(), redis::Client::open(redis_url).unwrap(), shutdown, Vec::new());
+        (s.db, gateway, stop)
+    }
+
+    pub(crate) struct Ears {
+        redis: Redis,
+        names: Vec<String>,
+        open: Vec<(Seat, mpsc::Receiver<Frame>)>,
+        asked: i64,
+        _stop: watch::Sender<bool>,
+    }
+
+    impl Ears {
+        pub(crate) async fn of(names: &[&str]) -> Ears {
+            let (_db, g, stop) = on_one_connection().await;
+            let mut open = Vec::new();
+            for name in names {
+                let (tx, rx) = mpsc::channel(OUT_QUEUE);
+                open.push((g.sit(tx, Arc::new(Notify::new()), Some(name.to_string()), None).await, rx));
+            }
+            Ears { redis: g.redis.clone(), names: names.iter().map(|n| n.to_string()).collect(), open, asked: 0, _stop: stop }
+        }
+
+        pub(crate) async fn heard(&mut self, kind: &str) -> Vec<Vec<Value>> {
+            self.asked -= 1;
+            for name in self.names.iter().collect::<HashSet<_>>() {
+                presence::publish_notify_read(&mut self.redis, name, self.asked).await;
+            }
+            let mut heard = Vec::new();
+            for (_, rx) in &mut self.open {
+                let mut frames = Vec::new();
+                loop {
+                    let frame = tokio::time::timeout(Duration::from_secs(20), rx.recv()).await.expect("the end of the step").expect("an open socket");
+                    let frame: Value = serde_json::from_str(&frame).unwrap();
+                    if frame["type"] == "notify_read" && frame["id"] == self.asked {
+                        break;
+                    }
+                    if frame["type"] == kind {
+                        frames.push(frame);
+                    }
+                }
+                heard.push(frames);
+            }
+            heard
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn rows_gone_together_are_told_to_their_owners_alone() {
+        let (_db, g, _stop) = on_one_connection().await;
+        let names = ["a", "b", "c"].map(|who| format!("evr{}-{who}", std::process::id()));
+        let mut open = Vec::new();
+        for name in &names {
+            let (tx, rx) = mpsc::channel(OUT_QUEUE);
+            open.push((g.sit(tx, Arc::new(Notify::new()), Some(name.clone()), None).await, rx));
+        }
+        let to = serde_json::json!({ &names[0]: [4, 7], &names[1]: [5] }).to_string();
+        let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+        for (k, v) in [("type", "notify_removed"), ("name", ""), ("to", to.as_str())] {
+            entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+        }
+        g.deliver(entry).await;
+        let heard: Vec<Vec<(String, i64)>> = open
+            .iter_mut()
+            .map(|(_, rx)| {
+                std::iter::from_fn(|| rx.try_recv().ok())
+                    .map(|frame| serde_json::from_str::<Value>(&frame).unwrap())
+                    .filter(|frame| frame["type"] == "notify_removed")
+                    .map(|frame| (frame["name"].as_str().unwrap().to_owned(), frame["id"].as_i64().unwrap()))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(heard, [vec![(names[0].clone(), 4), (names[0].clone(), 7)], vec![(names[1].clone(), 5)], vec![]]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_notice_says_whose_it_is() {
+        let (_db, g, _stop) = on_one_connection().await;
+        let people = [("a", 1), ("b", 2)].map(|(who, id)| (format!("evn{}-{who}", std::process::id()), Uuid::from_u128(id)));
+        let mut open = Vec::new();
+        for (name, account) in &people {
+            let (tx, rx) = mpsc::channel(OUT_QUEUE);
+            open.push((g.sit(tx, Arc::new(Notify::new()), Some(name.clone()), Some(*account)).await, rx));
+        }
+        let to = json!({ &people[0].0: 4, &people[1].0: 5 }).to_string();
+        let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+        for (k, v) in [("type", "notify"), ("name", "cat"), ("kind", "dm"), ("to", to.as_str()), ("text", "hi")] {
+            entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+        }
+        g.deliver(entry).await;
+        let heard: Vec<Vec<Value>> = open
+            .iter_mut()
+            .map(|(_, rx)| {
+                std::iter::from_fn(|| rx.try_recv().ok())
+                    .map(|frame| serde_json::from_str::<Value>(&frame).unwrap())
+                    .filter(|frame| frame["type"] == "notification")
+                    .map(|frame| json!([frame["to"], frame["to_id"], frame["id"], frame["name"], frame["text"]]))
+                    .collect()
+            })
+            .collect();
+        let [(ann, ann_id), (bob, bob_id)] = &people;
+        assert_eq!(heard, [vec![json!([ann, ann_id, 4, "cat", "hi"])], vec![json!([bob, bob_id, 5, "cat", "hi"])]]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_change_of_friends_or_requests_is_told_to_its_login_alone() {
+        let (_db, g, _stop) = on_one_connection().await;
+        let people = [("a", Some(1)), ("b", Some(2)), ("c", None)].map(|(who, id)| (format!("evf{}-{who}", std::process::id()), id.map(Uuid::from_u128)));
+        let mut open = Vec::new();
+        for (name, account) in [&people[0], &people[0], &people[1], &people[2]] {
+            let (tx, rx) = mpsc::channel(OUT_QUEUE);
+            open.push((g.sit(tx, Arc::new(Notify::new()), Some(name.clone()), *account).await, rx));
+        }
+        let (tx, rx) = mpsc::channel(OUT_QUEUE);
+        open.push((g.sit(tx, Arc::new(Notify::new()), None, None).await, rx));
+        for (fact, by) in [("follows_changed", Some("7")), ("asks_changed", None)] {
+            for (name, page) in [(&people[0].0, by), (&people[2].0, None)] {
+                let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+                for (k, v) in [("type", fact), ("name", name.as_str())].into_iter().chain(page.map(|page| ("by", page))) {
+                    entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+                }
+                g.deliver(entry).await;
+            }
+            let heard: Vec<Vec<Value>> = open
+                .iter_mut()
+                .map(|(_, rx)| std::iter::from_fn(|| rx.try_recv().ok()).map(|frame| serde_json::from_str::<Value>(&frame).unwrap()).filter(|frame| frame["type"] == fact).collect())
+                .collect();
+            let mut ann = json!({ "type": fact, "to": people[0].0, "to_id": people[0].1 });
+            if by.is_some() {
+                ann["by"] = json!(7);
+            }
+            let cat = json!({ "type": fact, "to": people[2].0 });
+            assert_eq!(heard, [vec![ann.clone()], vec![ann], vec![], vec![cat], vec![]]);
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_change_about_a_person_reaches_each_of_their_pages_once() {
+        let (db, g, _stop) = on_one_connection().await;
+        let run = std::process::id();
+        let group = format!("evw-{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'EVW', '#5865f2', true)").bind(&group).execute(&db).await.unwrap();
+        let (ann, bob) = (format!("evw{run}-ann"), format!("evw{run}-bob"));
+        let topic = format!("{GROUP_TOPIC}{group}");
+        let mut open = Vec::new();
+        for (name, watches) in [(&ann, true), (&ann, false), (&bob, true), (&bob, false)] {
+            let (tx, rx) = mpsc::channel(OUT_QUEUE);
+            let seat = g.sit(tx, Arc::new(Notify::new()), Some(name.clone()), None).await;
+            if watches {
+                g.subscribe(&seat, &topic).await;
+            }
+            open.push((seat, rx));
+        }
+        let data = json!({ "who": ann, "reason": "spam", "members": 7 }).to_string();
+        let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+        for (k, v) in [("type", "group"), ("name", group.as_str()), ("what", "banned"), ("data", data.as_str()), ("to", json!([ann]).to_string().as_str())] {
+            entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+        }
+        g.deliver(entry).await;
+        let heard: Vec<Vec<Value>> = open
+            .iter_mut()
+            .map(|(_, rx)| std::iter::from_fn(|| rx.try_recv().ok()).map(|frame| serde_json::from_str::<Value>(&frame).unwrap()).filter(|frame| frame["type"] == "group").collect())
+            .collect();
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        let whole = json!({ "type": "group", "group": group, "what": "banned", "who": ann, "reason": "spam", "members": 7 });
+        let short = json!({ "type": "group", "group": group, "what": "banned", "who": ann });
+        assert_eq!(heard, [vec![whole.clone()], vec![short], vec![whole], vec![]]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn group_watchers_come_back_after_the_database_fails_once() {
+        let (db, g, _stop) = on_one_connection().await;
+        let group = format!("evg-{}", std::process::id());
+        sqlx::query("INSERT INTO groups (name, badge, color, public) VALUES ($1, 'EVG', '#5865f2', true)").bind(&group).execute(&db).await.unwrap();
+        let topic = format!("{GROUP_TOPIC}{group}");
+        let (tx, _rx) = mpsc::channel(OUT_QUEUE);
+        let seat = g.sit(tx, Arc::new(Notify::new()), None, None).await;
+        g.subscribe(&seat, &topic).await;
+        let before = g.admitted(&seat, &topic);
+        let held = g.db.acquire().await.unwrap();
+        g.regate(&group, None).await;
+        let during = g.admitted(&seat, &topic);
+        drop(held);
+        let mut after = false;
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            after = g.admitted(&seat, &topic);
+            if after {
+                break;
+            }
+        }
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        assert_eq!((before, during, after), (true, false, true));
+        assert!(g.ungated().is_empty());
     }
 }

@@ -3,11 +3,15 @@ import { useAtomValue } from 'jotai';
 
 import { ASKS_KEY, getAsks } from '@/contracts/ask';
 import { meAtom, viewerIs } from '@/infra/atoms/auth-atoms';
+import { loadOptions, comesBack } from '@/infra/first-load';
 import { dropOnSignChange, PRIVATE_READ } from '@/infra/private-read';
 
-dropOnSignChange(ASKS_KEY);
+dropOnSignChange({ queryKey: ASKS_KEY });
+
+export const asksKey = (me: string | null | undefined) => [...ASKS_KEY, me ?? ''];
 
 export function useAsks(refetchOnMount: true | 'always' = true) {
   const me = useAtomValue(meAtom);
-  return useQuery({ ...PRIVATE_READ, queryKey: [...ASKS_KEY, me ?? ''], queryFn: getAsks, enabled: () => viewerIs(me), refetchOnMount });
+  const queryKey = asksKey(me);
+  return useQuery({ ...PRIVATE_READ, queryKey, queryFn: () => getAsks(loadOptions(queryKey)), enabled: () => viewerIs(me), refetchOnMount, meta: me ? comesBack() : undefined });
 }

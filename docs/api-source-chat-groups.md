@@ -202,11 +202,14 @@ one, but waits on its roles' like anyone. The pictures must be ones the api kept
 then the line and the room's ttl in one atomic round trip (a room whose first line landed
 but whose expire did not would otherwise live forever), and the row for history on its own
 task. A reply's line must be in the same room (`reply_to`). `Err` is what the socket hears,
-and the line is not kept.
+and the line is not kept. The channel is held while redis takes the line (set_aside.rs `hold`, by the
+`uid` read with the membership), so a rename waits for the line or the line for the rename: it lands in the
+channel's stream under the name it has then, and is refused when the channel is gone.
 
 `pub`: A line out of a room for good (group_mod.rs `delete_message`): out of redis and postgres,
 its reactions with it (its pictures stay in the bucket), and a `del` into the room's reactions
-stream, which every chat process's reader turns into a `delete` frame for its sockets.
+stream, which every chat process's reader turns into a `delete` frame for its sockets. The caller holds the
+channel (set_aside.rs `hold`), so a rename at the same moment does not bring the line back.
 
 `async fn reply_to`: The line a reply answers, by its id, from this room only: redis while the stream has it, else
 the kept rows (history.rs `line_at`). Another room's id, a junk one, or a line long gone with
@@ -223,7 +226,8 @@ line must be the room's to put one on (`history::line_at`, the reply's check: re
 kept rows), never to take one off. A change goes into the room's reactions stream, and every
 reader of the room fans it out; one that was so already says nothing. `Err` is what the socket hears.
 
-`const NOTIFY_LIMIT`: The inbox rows for a channel's line are written within this long, or not at all.
+`const NOTIFY_LIMIT`: The inbox rows for a channel's line are written within this long, or not at all. Two seconds longer than
+`notify::CHAT_ROWS_LIMIT`, the limit those rows keep themselves.
 
 `fn notify_line`: The inbox rows for a line in a server's channel (notify.rs `channel_line`), once redis has it:
 one unread row a channel for every other member who keeps the kind and has not muted the
@@ -252,8 +256,12 @@ answer and this socket (or across a drop, on the reconnect). Lines go out as `me
 channel added since.
 
 `fn remember`: The row for a line redis already accepted. Its own task: the socket goes back to the room.
-The row goes where the channel is by then (set_aside.rs `room_now`, by the channel's `uid`): under its new name
-after a rename, set aside when it is gone.
+The row goes where the channel is by then (set_aside.rs `begin_in`, by the channel's `uid`): under its new name
+after a rename, set aside when it is gone. It takes turns with a delete of the line (`reactions::lock_line`) and
+writes nothing for a line with a `deleted_key`.
+
+`fn deleted_key`: `deleted:<channel uid>:<id>` in redis, for `DELETED_SECS`: a line `remove_line` took out. By `uid`, so it
+holds through a rename. A row is written within 2 seconds or not at all, so a minute is enough.
 
 `async fn last_id`: The newest id in a room's stream, "0-0" for an empty room, None when redis does not answer.
 
@@ -306,8 +314,24 @@ Where the lines of a channel that is gone go: kept, under a room no channel can 
 
 `async fn move_rows`: `chat_lines`, `chat_reactions` and `chat_embeds` from one room to another.
 
-`async fn room_now`: The room a row for channel `uid` belongs in now. It holds the channel's row (`FOR KEY SHARE`), so it
-waits for a rename or a delete under way. The channel's row is locked before its lines, here as in a rename and a delete.
+`async fn look`: One try at a channel's row (`FOR KEY SHARE SKIP LOCKED`): held, taken by a rename, a delete or a pin
+under way, or gone. It never waits in postgres, so whoever finds it taken gives the connection back, sleeps
+(`FIRST_PAUSE`, doubled up to `LONGEST_PAUSE`) and looks again.
+
+`async fn begin_in`: A transaction holding channel `uid`, and the room its rows belong in now. It waits for a rename or a
+delete under way as long as its caller does. The channel's row is locked before its lines, here as in a rename and a delete.
+
+`const HOLDS`: Channels held at once in a process, of its 8 connections (4 in a preview): a redis that does not answer keeps each held one
+for its timeout. The next one waits for a slot, without a connection.
+
+`async fn hold`: A channel by its `uid`, held the same way until `Held.tx` ends, with the room it is now; None when it
+is gone, `chat is busy, try again` when neither a slot nor the channel is free within `HOLD_WAIT`. `Held.slot` is let go
+right after the transaction ends. Whatever is written by room name goes inside it: a line (chat.rs `accept`), a reaction (`react`), a deleted
+line (`remove_line`), a hidden link card (unfurl.rs `hide_line`). Ask only `Held.tx` while it is open, not the pool:
+enough holders waiting for a second connection would wait on each other.
+
+`mod testing`: Built for tests only: how often `hold` found a channel taken. Postgres shows no waiter for it, so a test counts here to know
+that a line waits.
 
 `async fn move_stream`: `RENAMENX`: the stream keeps its expiry and never lands on another one.
 
@@ -348,6 +372,45 @@ saved): out of the bucket and its row gone, no note kept.
 
 `fn kind`: Webp (`RIFF….WEBP`) or jpeg (`FF D8 FF`). Anything else is refused: the page is meant to send one of these.
 
+## `api/src/arriving.rs`
+
+How every route that takes a file reads it: pictures, videos, voice messages and files of chat, boards, private chat,
+about pages, avatars, group icons and banners. The types keep the order: an `Arriving` is a file nobody has read yet,
+`counted` gives it a place and makes it a `Counted`, and only that has `all`.
+
+`fn once`: The route's own checks (who sends it, whether they may) before the file is read. Refused, the file is
+heard to its end without being kept, and then the answer goes out. A browser that is still sending may never show an
+answer that comes earlier.
+
+`struct Room`: The files arriving now, per api process, by the size they announce. `OWN_KB` is one visitor's share
+(an account, or an address without one): ten of the biggest pictures and one of the biggest files. `ALL_KB` is
+everybody's, and `SMALL_ONLY_KB` of it is kept for files of at most `SMALL_BYTES` (encoding.rs). Past either, the
+answer is 503 `try again`. While there is room, a file that has its place is read to its end however slow it is.
+
+`fn make_room`: A place is given up when others need it and the file hardly moves. When the next file does not fit in
+everybody's room, files that have been arriving for `TIME_TO_GET_GOING` (60 s) at under `HARDLY_MOVES` (4 KB/s) on
+average give up their place, the slowest first and only as many as needed. A big file takes the place of big ones
+before small ones. If that would not make enough room, nobody gives up a place and the next file gets the 503. A file
+past its sender's own share never takes a place from another. A file that gave up its place is answered like one that
+went silent, and nothing of it is kept.
+
+`fn announced`: A size that is missing or makes no sense counts as `BIGGEST`, a bit more than any route takes.
+
+`counted` hands out the place next to the `Counted`. The route holds on to it until the file is stored or refused, so a
+file keeps its place until it is stored. A file that is too big, broken off, silent (finish.rs) or given up ends the
+route, and its place is free again. Dropping the place is all it takes, so an error, a panic or a sender who leaves
+never keeps one.
+
+`fn keeps`: The file's bytes with the place inside them, for a file handed to storage (s3.rs `put_file`). The place is
+free once the route is done and the last of those bytes is gone.
+
+`fn arrived`: From here a file counts as big as it is, not as big as it announced.
+
+`fn move_arrived`: A file that is all there moves out of the room into the space beside it (`ARRIVED_KB`, what one line
+of encoding.rs holds when it is full) and out of its sender's share, so files waiting to be encoded take no room from
+files still arriving. Without space there it keeps its place in the room, and moves over once another one is stored. It
+no longer counts as slow and is never ended for another.
+
 ## `api/src/encoding.rs`
 
 The one line that pictures wait in to be made webp: chat, board and shield pictures, about-page pictures,
@@ -384,6 +447,16 @@ the next reader asks for the cut again. A link card goes without its picture, an
 on while any of them still waits and is dropped, with its place in the line, when the last one leaves. A
 banner's missing cut is drawn this way, one per bucket key.
 
+`Line::of`: Videos, voice clips and pdfs have a line each, with the pictures' places, minute and `WAITING_KB`. Past
+them the answer is 503 `try again`. A file over `SMALL_BYTES` is big.
+
+`const SMALL_ONLY_KB`: The part of `WAITING_KB` that big files leave to small ones.
+
+`struct Sender`: What one sender has in a line. A sender is an account, or an address for a visitor without one
+(`fn sender`). At most two of their big files and two of their small ones are next in line or running, so somebody
+else goes before their third, and `OWN_KB` of theirs may wait: two of the biggest files. It is forgotten once they
+have nothing in line. A running job counts as theirs until it is done, also when they leave.
+
 ## `api/src/chat_videos.rs`
 
 A short video on a chat line, the pictures' way (chat_images.rs): the page posts the file
@@ -416,7 +489,7 @@ who may read them. A site admin may take one down (`take_down`).
 `const RATE_PER_WINDOW`: Videos per login per ten minutes, on top of ratelimit.rs's `VIDEO_UPLOAD`. Stricter than the
 pictures' 30: each is up to forty times the bytes.
 
-`static JOBS`: ffmpeg jobs at once, across every upload: the box has few cores and the site to serve.
+`static JOBS`: The videos' line (encoding.rs), across every upload: the box has few cores and the site to serve.
 
 `pub`: The poster of the video `id`, when the api kept one by that id and it still has its poster.
 The say checks this before it keeps a line that names a video, and puts both ids on the line.
@@ -737,7 +810,7 @@ other, and a page holds a role open while its name changes under it.
 `const MAX_BANNER`: The banner is 2560x640, the room's width on a sharp screen; a photo at that size needs the room.
 
 `pub`: What this login may do here. An owner may do all of it. A site admin may do the listed
-powers too, and still cannot name an owner: that check does not call this.
+powers too, and still cannot name an owner: that check does not call this. A role counts only while its holder is in the group (`held`).
 
 `struct Shaper`: Who is shaping a role, and what they hold. See `shaper`.
 
@@ -796,22 +869,31 @@ kept to the role changed (`channels_changed`), and a page asks the room for its 
 with the channels kept to it that are in `seen` (`groups::visible_channels` of the asker), by name, and its cooldown.
 
 `async fn holders_of`: Who holds each role, by the name they have now: `{"<role id>": [name, …]}`, a role nobody
-holds left out. The whole group's, not a roster page's, so a line's speaker past the pages
+holds left out. A holder is listed while they are in the group. The whole group's, not a roster page's, so a line's speaker past the pages
 loaded so far still wears their role's colour in the chat (docs/groups.md).
 
 `async fn kept_channels`: The channels a new role's body names, cleaned, as the shaper may put them: each a channel of the
 group the shaper sees (`groups::may_see`; a hidden one and a missing one are both `no such
 channel`, so the roles power cannot unlock for itself what it cannot see), never the home
-channel (`general` until renamed: everyone's), each once. Sorted, as `roles_of` lists them.
+channel (`general` until renamed: everyone's), each once, with its uid. Sorted, as `roles_of` lists them.
+
+`async fn hold_channels`: Holds the rows of those channels to the end of the transaction, after the group's row and by uid, so
+a rename or delete waits. 404 when one is gone or has another name since `kept_channels` read it: a
+new role is never kept to another channel that took the name.
 
 `async fn keep_channels`: Keeps `channels` to a role just made. Within the caller's transaction.
 
 `async fn kept_and_seen`: The channels kept to a role that this login sees (`groups::sees_sql`), by name.
 
 `async fn hold_keeps`: Holds the group's row to the end of the transaction, so a channel's save, a role's
-delete, a role given and someone leaving take turns in one group. Taken first, before any role or channel row, as the other group writes do.
+delete, a role given, a voice channel's delete, the channels' order, the word filter's settings and someone leaving take turns in one group. Taken first, before any role, channel or filter row, as the other group writes do.
+`FOR NO KEY UPDATE`, so a join, a warn or a word taken off, whose rows point at the group, does not wait for it, and no line does.
 
 `async fn alone_keeps_unseen`: Whether some channel is kept to this role alone and this login does not see it.
+
+`async fn keeps_unseen`: Whether some channel kept to this role, by it alone or not, is one this login does not see.
+
+`fn keeps_what_you_miss`: The 403 a role's delete and a role given share when such a channel is not seen.
 
 `async fn update_role`: `PUT /api/groups/:group/roles/:id`: the role replaced whole, name included: a rename is
 this, since the id is what the role is known by. The same reach as making it. The channels kept
@@ -832,14 +914,18 @@ and a member. Each role kept or let go must be within the caller's reach, as wit
 own save: nobody hands a channel to, or takes one from, a role carrying a power they do not
 hold. → `{ channel, roles }`, and a `role` fact for each role whose channels changed, so an
 open room asks again who sees what. 400 for the home channel (everyone's), 404 for no such channel
-or a role not of this group, 403 without the power or out of reach.
+or a role not of this group, 403 without the power or out of reach. Whether it is the home channel and its
+uid are read from one row, and the uid is checked again under the lock, so a channel that takes the name in
+between is left alone.
 
 `async fn transfer_ownership`: `POST /api/groups/:group/transfer` `{ name }`: the group is `name`'s from now on, and not
 this login's (docs/groups.md): they are made an owner and the caller stops being one, in one
 transaction, so the group has an owner throughout. An owner, for a member who is not one
 (an owner already is 409), not themselves (400); the cap on owning counts for them as it
 does for a naming. Two `owner` facts, theirs then the caller's. 204. The caller keeps their
-roles and stays in the group; the members tab asks before this.
+roles and stays in the group; the members tab asks before this. A timeout running on the new
+owner ends in the same transaction (`end_timeout`, also in `name_owner`), then a `timeout` fact
+with `until` null, only when there was one. A refused change leaves the timeout.
 
 `async fn rename_owner_role`: `PUT /api/groups/:group/owner-role` `{ name }`: what the owner role is called from now on
 (docs/groups.md): the word on the roster's crown and the roles tab's first row. An owner
@@ -875,13 +961,22 @@ without, all of it and `None`.
 `async fn timeout`: `POST /api/groups/:group/timeout` `{ name, seconds, reason? }`: no line of `name`'s in the group's
 channels for that long (docs/groups.md): the chat refuses them with `timed out` and the wait.
 The kick power; a member (404), not yourself (400), an owner only by an owner (403); ten
-seconds to a week (400). Set again, the new end stands. A row of its own (`timeouts`), so
+seconds to a week (400). Set again by a moderator, the new end stands, sooner or later; the word filter's
+(`time_out` with no `by`) keeps a longer one that is running, whose end, reason and giver stay, and the sender is
+told the wait that is left on it. A row of its own (`timeouts`), so
 leaving and joining again does not end it; the expired rows of the group are swept here.
 `reason` is kept with it, a ban's rule. They are out of voice too, and kept out until it ends
 (voice.rs). A `timeout` fact carries `until`, unix seconds. 204.
 
-`async fn lift_timeout`: `DELETE /api/groups/:group/timeout/:name`: the timeout lifted, early. The kick power. 204,
-also when there was none; the name needs an account (404), not a membership, since a timeout
+`pub`: Writes a timeout (`time_out`), a moderator's or the word filter's (no `by`), in one transaction with
+`put_ban`'s locks in `put_ban`'s order: their memberships, the group's row, the account rows. Under them it asks
+again whether they are an owner (`spares`), so a promotion going on at the same time is waited for. `None` and
+nothing written for an owner, unless another owner gives it: the route answers 403, and the word filter only
+refuses the line (`punish` gives a warn with no count) and leaves them in voice. The sweep of expired rows is on its own, before
+the locks.
+
+`async fn lift_timeout`: `DELETE /api/groups/:group/timeout/:name`: the timeout lifted, early. The kick power,
+never on yourself (400), whoever you are; an owner's only by another owner or a site admin (403). 204, also when there was none; the name needs an account (404), not a membership, since a timeout
 outlives a leave. A `timeout` fact with `until` null.
 
 `async fn list_timeouts`: `GET /api/groups/:group/timeouts?q=&cursor=&limit=`: the timeouts still running, newest
@@ -895,7 +990,12 @@ bans list is the ban power's.
 `async fn list_bans`: `GET /api/groups/:group/bans?q=&cursor=&limit=`: who is banned, newest ban first, with the
 reason and who banned them, paged the same way.
 
-`pub`: True when this account is banned from the group. Join asks.
+`pub`: True when this account is banned from the group. Join asks, and `groups::add_member` asks again
+inside its transaction.
+
+`pub`: Puts someone out and on the ban list in one transaction (`put_ban`). It takes the lock on their
+memberships first (`groups::hold_memberships`), then the group's row, then the account rows, and only then
+their membership, so a ban and a join take turns and a rename going on at the same time is waited for.
 
 `pub`: The powers that moderate a member: kick (and with it a timeout, a line's delete, a voice
 mute and a disconnect) and ban. A member's lines (`member_messages`) are for either.
@@ -1077,7 +1177,10 @@ colour; 403 while the login owns as many groups as `GROUPS_PER_OWNER` allows; 40
 taken` when eight draws of the digits were all taken.
 
 `async fn join`: `POST /api/groups/:group/join`: 204, also when already in it. 401 for nobody, 404 for no
-such group, 403 past the cap. Whoever joins starts with no roles in the group (`add_member`).
+such group, 403 past the cap or when banned. Whoever joins starts with no roles in the group. Every way in
+ends in `add_member_in`, which holds the account's memberships (`hold_memberships`), then the group, reads the
+account's name and the bans under it, and clears the account's join request in the same transaction. No caller passes
+a name. A private group files a request instead (`shield_groups::request_join`), under the same hold.
 
 `async fn leave`: `POST /api/groups/:group/leave`: 204, also when not in it. 401 for nobody. 403 when this
 login is the only owner and someone else is still in it: name another one first. The last
@@ -1095,7 +1198,8 @@ the primary. 401 for nobody.
 the room open hears `deleted`.
 
 `async fn remove`: `DELETE /api/groups/:group`: an owner, the one who made it, or an admin (`ADMIN_NAMES`).
-204; its members are out with it. 401 for nobody, 403 `not your group`, 404.
+204; its members are out with it, and the inbox rows of its channels go in the same transaction (notify.rs `drop_rooms`), as when
+the last one leaves. 401 for nobody, 403 `not your group`, 404.
 
 `pub`: A server and a channel, cleaned. The history words are not channels,
 or `/chat/vip/by/alice` would be a room and a search at once.
@@ -1106,18 +1210,18 @@ or `/chat/vip/by/alice` would be a room and a search at once.
 
 `pub`: The sql for "this viewer sees channel `c`" (docs/groups.md): a channel kept to no role is
 everyone's; one kept to roles (`channel_roles`) is seen by whoever holds one of them; an
-owner, the channels power and a site admin see every channel. `c` is the `channels` row in
+owner, the channels power and a site admin see every channel. A role counts only while its holder is in the group. `c` is the `channels` row in
 the query this goes into, `user` the placeholder of the viewer's id (null for nobody) and
 `admin` the placeholder of whether they are a site admin.
+
+`pub`: `member_sees_sql`: the same as `sees_sql`, for a query whose `user` is already a row of the
+group's `memberships`, so it is not asked again.
 
 `pub`: The channels of `server` this viewer sees (`sees_sql`), by name, in their order. What the
 room, the messages and the server's chat socket go by.
 
 `pub`: Whether this viewer sees `channel` of `server` (`sees_sql`). False for a channel that is not
 there, so a hidden one and a missing one read the same: `no such channel`.
-
-`pub`: Whether `channel` is the home channel of `server` (`channels.home`): `general` until it is
-renamed. False for a channel that is not there.
 
 `pub`: `visible_channels`, text channels only: what has lines to read and say. A voice channel
 is in the room's list but has no chat, so the messages, the server's chat socket, search
@@ -1158,7 +1262,8 @@ has its kind's cap already (`channels_full`; each kind counts only its own), 409
 The group's row is held while it counts and adds, so two adds at once cannot both slip under
 the cap. Every way a channel is made after the group's first two comes through here. A new channel starts empty,
 whatever its name was used for before: `free_name` (set_aside.rs) runs before the commit, and when it fails no
-channel is made. `make_group` does the same for the first two.
+channel is made. `make_group` does the same for the first two. Answers with the new row's `uid`, which the
+`channel` fact carries.
 
 `async fn set_channel_cooldown`: `PUT /api/groups/:group/channels/:channel/cooldown` `{ seconds }`: a member waits that long
 between their lines in this channel (docs/groups.md), 0 (off) to an hour; beside a role's
@@ -1166,10 +1271,16 @@ cooldown, the line waits for whichever is longer, and the owners, the channels p
 site admin wait for nobody. The channels power, and a member. → `{ cooldown }`, and a
 `channel_cooldown` fact (`channel`, `cooldown`) to every open room that sees the channel.
 
+`async fn hold_channels`: Holds the named channels' rows to the end of the transaction, in uid order, so two writers of several
+channels never wait for each other. `FOR NO KEY UPDATE`, so a mention does not wait for a new order.
+
 `async fn reorder_channels`: `PUT /api/groups/:group/channels` `{ order: [name, …] }`: the channels in this order, from
 the top. The channels power, and a member. Every name must be a channel of the server, once;
 a channel not named (one added since the page read the list) keeps its place after the
-named ones. → `{ order }`, the whole list as it now stands; the `channel_order` fact carries
+named ones. The group's row is held first (`hold_keeps`), so two orders sent at once take turns and the
+later one stands. Then the channels' rows, all of them in uid order before the first is written, as `hold_channels` does, so a rename at the
+same time waits or is waited for. The names sent are matched to uids before the locks, the channels are read again under them and
+written by uid, so a channel renamed in between still moves, and the answer and the fact carry its new name. → `{ order }`, the whole list as it now stands; the `channel_order` fact carries
 the channels each person sees (`tell_order`). 400 for a name that is not a channel or a name twice, 403 without the power.
 
 `async fn edit_channel`: `PUT /api/groups/:group/channels/:channel` `{ name?, about? }`: the channel is called `name`
@@ -1181,31 +1292,37 @@ follows it in one transaction: the row, the mutes, pins and voice stays on it (t
 keys cascade), the inbox rows for its lines (`notifications.channel`) and the lines kept for
 search with their reactions and link cards (`move_rows`); the chat's stream in redis is renamed before the commit,
 so the history reads on, and a rename that cannot move it changes nothing. What the new name was used for before is
-set aside first (`free_name`). A change goes through even when the caller hangs up. Then whoever sits in a voice one is seated under the new name. → the channel as the room
-lists it; a `channel_renamed` fact (`channel` the old name, `name` the new) when the name
+set aside first (`free_name`). A rename holds the row of the channel, and of one that has the new name,
+in uid order first (`hold_channels`), as a new order does with every row it writes, so the two take turns. It does not hold the group's
+row: moving the lines can take seconds. The row is changed by its uid as well as its name, so a different channel
+that takes the name in between is left alone: 404 `no such channel`. Only what was sent is written: an `about` left
+out stays as the row has it when the rename lands, one another caller just saved too, and an empty one clears it. A change goes through even when the caller hangs up. Then whoever sits in a voice one is seated under the new name. → the channel as the room
+lists it; a `channel_renamed` fact (`channel` the old name, `name` the new, `uid` the channel's own) when the name
 changed, then a `channel_about` fact (`channel`, `about`) when the line did, to every open
 room that sees the channel. A page on the channel moves to the new address. Nothing changed is 200 and nothing.
 
 `async fn delete_channel`: `DELETE /api/groups/:group/channels/:channel`: who made the channel, who made the server,
 or an admin. The home channel (`general`, under whatever name it has now) stays, and so does
-the server's last voice channel. Its kept lines are set aside in the same transaction (docs/chat.md "kept lines"). The `unchannel` fact goes to who saw the channel, read from the
+the server's last voice channel. For a voice channel the group's row is held first (`hold_keeps`), so two deletes sent at once take turns
+and the later one counts what is left. A text channel's delete holds only its own channel: moving its lines can take seconds, and no one leaving, kicked or given a role waits for that. Its kept lines are set aside in the same transaction (docs/chat.md "kept lines"). Its inbox rows go there too (notify.rs `drop_room`). The `unchannel` fact (`channel`, `uid`) goes to who saw the channel, read from the
 roles it was kept to, which go in the same transaction (`seers_by_role`).
 
-`pub`: The channels of `server` this account has muted (docs/notifications.md): none of their
-lines is a row in its inbox. In the room's answer, so the list can say so. Empty for nobody.
+`pub`: The channels of `server` this account has muted (docs/notifications.md), out of `seen`, the ones it
+sees: none of their lines is a row in its inbox. In the room's answer, so the list can say so. Empty for nobody.
+A mute on a channel the account does not see for now is kept, and is listed again once it sees the channel.
 
 `async fn mute_channel`: `PUT /api/groups/:group/channels/:channel/mute`: no inbox row for this channel's lines, for
 this login, from now on. 204, also when it already was. What is in the inbox stays, the way
-a kind switched off leaves it. 401 for nobody, 404 `no such channel`. Not only a member's:
-a mute outlives a leave, so joining again finds the channel as it was left.
+a kind switched off leaves it. 401 for nobody, 404 `no such channel`, also for one the login does not see. Not only
+a member's: a mute outlives a leave, so joining again finds the channel as it was left.
 
 `async fn unmute_channel`: `DELETE /api/groups/:group/channels/:channel/mute`: the channel's lines reach this login's
-bell again. 204, also when it was not muted. 401 for nobody, 404 `no such channel`.
+bell again. 204, also when it was not muted. 401 for nobody, 404 `no such channel`, also for one the login does not see.
 
 `async fn read_channel`: `PUT /api/groups/:group/channels/:channel/read`: the login has the channel on screen, so
 what was said in it is not news any more: its `chat` rows for the room are read. 204. A
-`chat_read` fact tells the login's other devices when anything was still unread. No check
-that the channel is still there: a row for one since deleted is read the same.
+`chat_read` fact tells the login's other devices when anything was still unread. A channel the
+login does not see is 204 too, and changes nothing.
 
 `async fn messages`: `GET /api/groups/:group/messages`: the last MESSAGES_PER_CHANNEL lines of every channel
 this login sees (`visible_text_channels`: a voice channel, or one kept to roles they do not
@@ -1220,6 +1337,11 @@ page strictly older than line `id`, in the same shape with the one key; a page s
 than the limit is the start of what redis keeps (the chat's `/before` goes on into
 postgres). 400 `bad id`, `before needs a channel`; 404 `no such channel` for one this
 login does not see.
+
+The answer's `x-lines-tag` is `lines_tag`: the limit and a hash of every channel and line
+as this login sees them. `?seen=<tag>` (`same_lines`) reads the last MESSAGES_PER_CHANNEL
+lines as ever and answers 204 with no body when the newest `<limit>` of every channel still
+hash the same, the whole answer otherwise.
 
 ## `api/src/main.rs`
 
@@ -1257,8 +1379,18 @@ everything else, not axum's plain-text page.
 
 `pub`: A name from the path.
 
-`pub`: The optional dependencies (debug db, the bucket, the emote count) get this long in /api/health,
-so a sick one cannot push the answer past docker's 3s healthcheck.
+`const OPTIONAL_PROBE`: How long the container's `/health` waits for redis, and a start for a real bucket.
+
+`const HEALTH_PART`: The debug db, the dropped reports and the emote count get this long in /api/health,
+less than fleet's 1.5s for a whole answer. The bucket has its own limit (s3.rs `HEALTH_PROBE`).
+
+`fn shared_connections`: The connections the whole process shares: 4 in a preview (`api slot`, which only `fleet/slots.yml`
+starts), 8 in every other. All pools full at once are 93 of the 100 postgres allows, and admin and blog are refused from
+97 on. A roll adds none: the old container is gone before the new one starts.
+
+`const RELEASE_PART`: What /api/health waits for the release deployed. After that it gives the last one read.
+
+`async fn ask_postgres`: One question on a connection of `health_db`, `LONGEST_STATEMENT` at most.
 
 `async fn health`: 200 when postgres and redis answer, 503 otherwise. The rest of the body is for
 a monitor: the release deployed (`version`, release.rs) and when, the bucket reachable,
@@ -1356,7 +1488,7 @@ anything for gets its row here too; an empty list clears it. → `{ name, social
 ## `api/src/schema.rs`
 
 The database is `api/migrations/NNNN-*.sql`, listed in `MIGRATIONS`, starting with
-`0001-baseline`. At boot the api applies each listed migration that `schema_migrations` does not
+`0001-baseline`. At boot, and in `api release` and `api passwd`, the api applies each listed migration that `schema_migrations` does not
 have yet, in order, each in its own transaction with its row, under an advisory lock. A fresh
 database gets every migration; an existing one gets only the new ones. Never edit a migration that
 has shipped: a change is a new file (api/migrations/README.md).
@@ -1364,7 +1496,9 @@ has shipped: a change is a new file (api/migrations/README.md).
 `const MIGRATIONS`: The migrations in order: `("NNNN-what", include_str!("../migrations/NNNN-what.sql"))`.
 Append only. A name is applied once, ever (`schema_migrations`).
 
-`pub`: Apply the migrations the database does not have yet. The chat process does not call this.
+`const GIVES_UP_ON_A_BUSY_TABLE`: The migrations that wait one second at most for their table, then roll back to be tried again (api/migrations/README.md).
+
+`pub`: Apply the migrations the database does not have yet. The api calls it at boot, `api release` and `api passwd` before their own work. Chat and events only wait for it.
 
 ## `api/src/voice.rs`
 
@@ -1464,6 +1598,16 @@ a timeout (group_mod.rs), a moderator's disconnect, an `attached` refused with 4
 The disconnect is sent whatever `voiceof` says. The voice server drops their peer, and
 their seat leaves the room here at once rather than at its `left`. Never fails the caller:
 a voice server that does not answer is a warning, and the seat goes from the room anyway.
+
+`pub`: `ask_drop`: asks an api to take `user` out of voice in `server`, from a process with no
+VOICE_SECRET: the word filter's timeout and ban (group_automod.rs `punish`), which run in the
+chat process. Puts a `DropAsk` on the redis list `DROPS`. A redis that refuses it is a warning.
+
+`pub`: `hear_drops`: every api instance waits on `DROPS` and carries out what it takes
+(`drop_asked`). Never runs while voice is off.
+
+`async fn came_back`: Whether the seat is newer than the order and its holder may be in the channel
+again: an order that waited for an api does not end the call of someone whose timeout is over.
 
 `const VOICE_MOD`: The powers that moderate voice: kick (docs/groups.md) or the voice power, which says so.
 

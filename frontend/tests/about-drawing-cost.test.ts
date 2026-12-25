@@ -1,0 +1,255 @@
+import './alias.ts';
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type { Room } from '../src/shared-components/about/drawing-cost.ts';
+
+const { markdownToHtml } = await import('../src/infra/about-blocks.ts');
+const { BLOCK_MOST, costOf, PAGE_MOST, limitsOf, NO_LIMITS, PARTS_MOST, plainWeight, RARE_MOST, roomOf, shareOut, tooDear, tooMuch, weigh, weightOf } =
+  await import('../src/shared-components/about/drawing-cost.ts');
+const { cheapPieces, clustersOf, drawCheaply, ELLIPSIS } = await import('../src/shared-components/about/cheap-drawing.ts');
+
+const fill = (unit: string, n = 9_990) =>
+  unit
+    .repeat(Math.ceil(n / unit.length))
+    .slice(0, n)
+    .toWellFormed();
+const big = (words: string) => `{2xl|{2xl|{2xl|${words}}}}`;
+const cost = (md: string, wide: number) => costOf(weigh(markdownToHtml(md)), wide);
+const dear = (md: string, room: Room) => tooDear(weigh(markdownToHtml(md)), room);
+const PHONE = roomOf(366, 1, 12);
+const DESK = roomOf(1_000, 1, 12);
+const QUARTER = roomOf(1_000, 1 / 4, 12);
+const COLUMN = roomOf(1_000, 1 / 32, 0);
+
+const SENTENCES: Record<string, string> = {
+  english: 'We walked along the river until the rain came and then we ran home. ',
+  russian: 'Привет, меня зовут Аня, я люблю рисовать. ',
+  german: 'Donaudampfschifffahrtsgesellschaftskapitän sein ist schön. ',
+  greek: 'Καλημέρα σε όλους, σήμερα είναι ωραία μέρα. ',
+  chinese: '我喜欢在周末和朋友一起去公园散步。',
+  japanese: '今日はとてもいい天気です。東京タワーに行きました、コーヒー。',
+  korean: '안녕하세요, 저는 오늘 학교에 갑니다. ',
+  thai: 'เด็กไทยไปโรงเรียนแต่เช้า สวัสดีครับ ',
+  lao: 'ເດັກນ້ອຍໄປໂຮງຮຽນແຕ່ເຊົ້າ ',
+  khmer: 'ក្មេងៗទៅសាលារៀនពីព្រឹក ',
+  burmese: 'ကလေးများသည် ကျောင်းသို့ သွားကြသည် ',
+  arabic: 'السَّلَامُ عَلَيْكُمْ مرحبا بالعالم هذا نص طويل. ',
+  hebrew: 'שלום עולם, ילדים הולכים לבית ספר. ',
+  bilingual: 'השתמשנו ב-React ו-TypeScript עם ה-API של ה-Vercel בגרסה 5.2 ',
+  hindi: 'नमस्ते दुनिया, क्षत्रिय विद्यार्थी। ',
+  tamil: 'வணக்கம் தமிழ் பள்ளி கொடுக்கிறது ',
+  tibetan: 'བཀྲ་ཤིས་བདེ་ལེགས་སློབ་གྲྭ་',
+  georgian: 'გამარჯობა საქართველო თბილისი ',
+  amharic: 'ሰላም እንኳን ደህና መጣህ ',
+  vietnamese: 'Tiếng Việt nghiêng Thượng đường '.normalize('NFD'),
+  emoji: '😀👨‍👩‍👧🇫🇷👍🏽❤️ ',
+  bold: 'a **bold** word and _another_ one, then a [link](https://x.example) '
+};
+
+test('text people write is drawn as it is, in every script, however long, wherever it stands', () => {
+  for (const [name, words] of Object.entries(SENTENCES))
+    for (const room of [PHONE, DESK, QUARTER]) {
+      assert.equal(dear(fill(words), room), false, `${name} at ${room.wide}`);
+      assert.equal(dear(big(fill(words, 900)), room), false, `loud ${name} at ${room.wide}`);
+    }
+});
+
+test('an address or a word as long as they get is drawn as it is', () => {
+  const runs = ['https://shop.example/office/first?offer=waffle&', 'fi', '=', 'ab\u00a0', '#ילדים', '\u2550', 'превысоко'];
+  for (const run of runs) for (const room of [PHONE, DESK]) assert.equal(dear(`see ${fill(run, 2_000)} there`, room), false, `${run} at ${room.wide}`);
+  assert.equal(dear(fill(`${fill('https://shop.example/office/first?offer=waffle&', 300)} `), PHONE), false);
+});
+
+test('text that takes a browser long is over the budget', () => {
+  const texts: Record<string, string> = {
+    wide: fill('W'),
+    words: fill(`${'W'.repeat(2_048)} `, 9_900),
+    arabic: fill('ب'),
+    accents: fill('e\u0301'),
+    burmese: fill('က'),
+    glued: fill('字\u2060'),
+    thai: big(fill('ก', 9_900)),
+    marks: `a${'\u0301'.repeat(9_900)}`,
+    turns: fill('aא')
+  };
+  for (const [name, md] of Object.entries(texts)) {
+    const heavy = name === 'words' ? big(md) : md;
+    assert.equal(dear(heavy, PHONE), true, name);
+    assert.equal(dear(md, COLUMN), true, `${name} in a column`);
+  }
+  assert.equal(dear(fill('**a**b'), COLUMN), true);
+  assert.equal(dear(`{lg|{lg|{lg|**_~~__${fill('ab cd ', 9_900)}__~~_**}}}`, COLUMN), true);
+});
+
+test('the estimate grows with the square of a run and falls with the width', () => {
+  assert.ok(cost(fill('W', 8_000), 500) > 3.5 * cost(fill('W', 4_000), 500));
+  assert.ok(cost(fill('W', 8_000), 250) > 1.8 * cost(fill('W', 8_000), 500));
+  assert.ok(cost(fill('**a** '), 500) > 10);
+  assert.equal(cost(fill('short words '), 500), 0);
+});
+
+test('a budget follows the share of the page a block takes, so a full row stays under one', () => {
+  const words = fill(`${'W'.repeat(500)} `);
+  assert.equal(dear(words, { wide: 100, share: 1, ...NO_LIMITS }), false);
+  assert.equal(dear(words, { wide: 100, share: 1 / 8, ...NO_LIMITS }), true);
+  assert.ok(BLOCK_MOST <= PAGE_MOST);
+});
+
+test('of many blocks the heaviest are over, until the rest fits', () => {
+  assert.deepEqual(tooMuch([10, 20, 30]), []);
+  assert.deepEqual(tooMuch([PAGE_MOST, 10, PAGE_MOST - 5]), [2, 0]);
+});
+
+test('a page draws only so many marks and lines, and the blocks with most give up first', () => {
+  assert.equal(shareOut([10, 20, PARTS_MOST - 30], PARTS_MOST), Infinity);
+  assert.equal(shareOut([100, PARTS_MOST, PARTS_MOST], PARTS_MOST), (PARTS_MOST - 100) / 2);
+  const each = shareOut(Array<number>(60).fill(3_000), PARTS_MOST);
+  assert.equal(each * 60 <= PARTS_MOST, true);
+  for (const md of ['- three short words\n', 'the river sleeps\nand so do we\n\n', '# a big day and night\nshort words\n', '{lg|a {xl|b **c** d} e} and more words '])
+    assert.ok(weightOf(markdownToHtml(fill(md))).parts <= each, md);
+});
+
+test('signs that stay on the line of their neighbour do not end a run', () => {
+  for (const unit of ['》', '「', '々', '・', '”(', '’(', ')“', '字"', 'ᄀ', '✅', '»(', 'W©', '！ ', 'W \u2060'])
+    assert.equal(dear(fill(unit), DESK) || cost(fill(unit), DESK.wide) > 10, true, unit);
+  for (const unit of ['字', 'あ', '한', '😀', '字。', '「字」']) assert.ok(cost(fill(unit), DESK.wide) < 25, unit);
+});
+
+test('a page of letters nobody uses together is cut, a page in many languages is not', () => {
+  const letters = Array.from({ length: 6_000 }, (_, i) => String.fromCodePoint(0x12000 + (i % 900), 0x20, 0x13000 + (i % 1_000), 0x20, 0xa000 + (i % 1_100)));
+  const rare = Array.from({ length: 60 }, (_, i) => weightOf(letters.slice(i * 100, (i + 1) * 100).join(' ')));
+  const { rare: each } = limitsOf(rare);
+  assert.ok(each < RARE_MOST && rare.some((weight) => tooDear(weight, { ...DESK, rare: each })));
+  assert.equal(limitsOf(Object.values(SENTENCES).map((words) => weightOf(markdownToHtml(fill(words))))).rare, Infinity);
+});
+
+test('a space between letters of another font is a switch, and costs more in a narrow column', () => {
+  for (const unit of ['Ж ', 'ש ', 'Ω ', '字 ']) {
+    assert.ok(cost(fill(unit, 3_300), DESK.wide) > 8, unit);
+    assert.equal(dear(fill(unit, 3_300), COLUMN), true, unit);
+  }
+  assert.ok(cost(fill('W ', 3_300), DESK.wide) < 1);
+});
+
+test('padding takes from the width a block has', () => {
+  assert.ok(roomOf(1_000, 1 / 8, 48).wide < roomOf(1_000, 1 / 8, 0).wide - 80);
+  assert.equal(roomOf(1_000, 1 / 32, 48).wide, 8);
+});
+
+test('a day of a schedule is weighed and cut like any text', () => {
+  const day = 'က'.repeat(500);
+  assert.equal(tooDear(plainWeight(day), COLUMN), true);
+  const pieces = cheapPieces(day, COLUMN);
+  assert.ok(pieces.length > 5);
+  assert.equal(tooDear(plainWeight('9:00 <b> & tea\n10:00 a long walk'), DESK), false);
+  assert.equal(plainWeight('a\nb').rows.length, 2);
+});
+
+test('no cut falls inside letters that are drawn as one', () => {
+  for (const letter of ['👨\u200d👩\u200d👧', '👩\u200d💻', 'e\u0301', '👍🏽', '❤️', '🇫🇷', '1️⃣', 'لا', 'لَا', 'क्ष', 'ക്ഷ', 'ක්\u200dෂ', 'က္က', 'น้ำ', 'ນ້ຳ'])
+    for (const lead of ['', 'a']) {
+      const pieces = clustersOf(lead + letter.repeat(50));
+      assert.deepEqual(new Set(pieces.slice(lead.length)), new Set([letter]), letter);
+      assert.equal(pieces.join(''), lead + letter.repeat(50));
+    }
+  const marks = '\u0644' + '\u0301'.repeat(10_000);
+  const start = performance.now();
+  assert.equal(clustersOf(marks).join(''), marks);
+  assert.ok(performance.now() - start < 200);
+});
+
+class El {
+  nodeType: number;
+  nodeName: string;
+  data = '';
+  parent: El | null = null;
+  childNodes: El[] = [];
+  constructor(name: string, kids: (El | string)[] = []) {
+    this.nodeType = name === '#text' ? 3 : 1;
+    this.nodeName = name.toUpperCase();
+    this.append(...kids);
+  }
+  static text(data: string) {
+    const node = new El('#text');
+    node.data = data;
+    return node;
+  }
+  append(...kids: (El | string)[]) {
+    for (const kid of kids) {
+      const node = typeof kid === 'string' ? El.text(kid) : kid;
+      node.parent = this;
+      this.childNodes.push(node);
+    }
+  }
+  replaceChildren(...kids: (El | string)[]) {
+    this.childNodes = [];
+    this.append(...kids);
+  }
+  replaceWith(...kids: (El | string)[]) {
+    const around = this.parent!.childNodes;
+    const at = around.indexOf(this);
+    this.parent!.replaceChildren(...around.slice(0, at), ...kids, ...around.slice(at + 1));
+  }
+  remove() {
+    this.replaceWith();
+  }
+  get textContent(): string {
+    return this.data + this.childNodes.map((kid) => kid.textContent).join('');
+  }
+  count(name: string): number {
+    return Number(this.nodeName === name) + this.childNodes.reduce((sum, kid) => sum + kid.count(name), 0);
+  }
+}
+Object.assign(globalThis, { Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 }, document: { createElement: (name: string) => new El(name) } });
+const drawn = (kids: (El | string)[], room: Room) => {
+  const root = new El('body', kids);
+  drawCheaply(root as unknown as Element, room);
+  return root;
+};
+
+test('a cheap drawing keeps every letter and may break anywhere', () => {
+  const run = fill('W/', 3_000);
+  const root = drawn([new El('p', ['short words ', new El('strong', [run]), run])], PHONE);
+  assert.equal(root.textContent, `short words ${run}${run}`);
+  assert.ok(root.count('WBR') > 200);
+  assert.equal(drawn([new El('p', [fill('short words ')])], PHONE).count('WBR'), 0);
+  const apart = drawn(
+    [
+      new El(
+        'p',
+        Array.from({ length: 200 }, () => new El('strong', ['a']))
+      )
+    ],
+    PHONE
+  );
+  assert.ok(apart.count('WBR') > 5);
+});
+
+test('a cheap drawing that still takes too long ends in an ellipsis', () => {
+  const run = fill('က');
+  const slim = drawn([new El('p', [run]), new El('p', ['last'])], COLUMN);
+  assert.ok(slim.textContent.endsWith(ELLIPSIS) && slim.textContent.length > 500 && slim.textContent.length < run.length);
+  const items = drawn(
+    [
+      new El(
+        'ul',
+        Array.from({ length: 900 }, () => new El('li', ['a']))
+      )
+    ],
+    { ...DESK, parts: 500 }
+  );
+  const lines = drawn(
+    [
+      new El(
+        'p',
+        Array.from({ length: 900 }, () => new El('br'))
+      )
+    ],
+    { ...DESK, parts: 100 }
+  );
+  assert.ok(lines.textContent.endsWith(ELLIPSIS));
+  assert.equal(items.count('LI'), 250);
+  assert.ok(items.textContent.endsWith(ELLIPSIS));
+});

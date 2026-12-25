@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { afterEach, beforeEach, test } from 'node:test'
+import { afterEach, beforeEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { ReactElement, ReactNode } from 'react'
@@ -10,7 +10,7 @@ import ts from 'typescript'
 const PROBES: Record<string, string> = {
   '/ComposerSlot.tsx': 'export function ComposerSlot(props) { globalThis.composer = props; return null }',
   '/AttachMenu.tsx': 'export const AttachMenu = () => null',
-  '/AttachViews.tsx': 'export const AttachTile = () => null; export const tileClass = () => ""'
+  '/AttachViews.tsx': 'export const AttachPanel = () => null; export const AttachAdd = () => null; export const VoiceTiles = () => null; export const AttachTile = () => null; export const tileClass = () => ""; export const attachPicked = () => false'
 }
 
 registerHooks({
@@ -26,8 +26,12 @@ registerHooks({
   }
 })
 await import('./alias.ts')
+await import('./fetch-xhr.ts')
 
 const nothing = () => undefined
+const heard = new Map<string, Set<() => void>>()
+const hear = (name: string, fn: () => void) => void heard.set(name, (heard.get(name) ?? new Set()).add(fn))
+const unhear = (name: string, fn: () => void) => void heard.get(name)?.delete(fn)
 type FakeNode = Record<string, unknown>
 const page: FakeNode = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null }
 const nodeOf = (name: string): FakeNode => ({
@@ -61,9 +65,9 @@ Object.assign(globalThis, {
       queueMicrotask(() => this.onerror())
     }
   },
-  addEventListener: nothing,
-  removeEventListener: nothing,
-  document: { ...page, documentElement, createElement: nodeOf, querySelector: () => null, getElementById: () => null, visibilityState: 'visible' }
+  addEventListener: hear,
+  removeEventListener: unhear,
+  document: { ...page, addEventListener: hear, removeEventListener: unhear, documentElement, createElement: nodeOf, querySelector: () => null, getElementById: () => null, visibilityState: 'visible' }
 })
 
 const { QueryClientProvider } = await import('@tanstack/react-query')
@@ -74,7 +78,7 @@ const { createRoot } = await import('react-dom/client')
 const { ReplyComposer } = await import('../src/app/board/compose.tsx')
 const { clearStrandedNotice, readPostAs, strandedNotice, writePostAs } = await import('../src/app/board/post-as.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { dropDraft, findDraft, replyDraftId, saveDraft } = await import('../src/app/board/drafts.ts')
+const { dropDraft, findDraft, replyDraftId, saveDraft, subscribeSent, updateDraft } = await import('../src/app/board/drafts.ts')
 const { forgetUploads } = await import('../src/app/board/upload-once.ts')
 const { letGoKeys } = await import('../src/app/board/send-key.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
@@ -82,10 +86,10 @@ const { store } = await import('../src/infra/store.ts')
 
 interface Probe {
   flash: { words: string } | null
-  field: (slot: object) => ReactElement<{ value: string; onChange: (e: unknown) => void }>
+  field: (slot: object) => ReactElement<{ value: string; onChange: (e: unknown) => void; ref: { current: unknown }; onCompositionStart?: () => void; onCompositionEnd?: () => void }>
   send: ReactElement<{ children: ReactElement<{ disabled: boolean; onClick: () => void }> }>
   lead: ReactElement<{ onChange: (e: unknown) => void }>
-  attach: ReactElement<{ children: [ReactNode, ReactElement<{ images: { pictures: { file: File }[]; onRemovePicture: (key: string) => void } }>] }>
+  attach: ReactElement<{ children: [ReactNode, ReactElement<{ images: { pictures: { key: string; file: File }[]; onRemovePicture: (key: string) => void } }>] }>
 }
 const probe = () => (globalThis as unknown as { composer: Probe }).composer
 const box = () => probe().field({}).props
@@ -98,9 +102,10 @@ const pick = async (name: string) => {
   probe().lead.props.onChange({ target: { files: [new File(['x'], name, { type: 'image/png' })], value: '' } })
   await until(() => pictures().includes(name))
 }
-const rest = () => new Promise((next) => setTimeout(next, 30))
+const realTimeout = setTimeout
+const rest = () => new Promise((next) => realTimeout(next, 30))
 const until = async (done: () => boolean) => {
-  for (let i = 0; i < 300 && !done(); i += 1) await new Promise((next) => setTimeout(next, 10))
+  for (let i = 0; i < 300 && !done(); i += 1) await new Promise((next) => realTimeout(next, 10))
   assert.ok(done(), 'timed out')
   await rest()
 }
@@ -111,13 +116,23 @@ const posted: Record<string, unknown>[] = []
 let answer: (ok: boolean) => void = nothing
 let leave: () => void = nothing
 let sent = 0
+let asked = 0
+let holdUpload: Promise<void> | null = null
+let uploadStatuses: number[] = []
+Object.assign(globalThis, { __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/board/tech/hi' } })
 let reload: () => Promise<unknown> = async () => null
 let meAnswer: ((signal: AbortSignal | null | undefined) => Promise<Response>) | null = null
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   if (String(input) === '/api/me' && meAnswer) return meAnswer(init?.signal)
-  if (!String(input).endsWith('/posts')) return reply({ id: `up-${posted.length}` })
+  if (!String(input).endsWith('/posts')) {
+    if (String(input).includes('/board-images')) asked += 1
+    await holdUpload
+    const status = String(input).includes('/board-images') ? uploadStatuses.shift() : undefined
+    if (status) return new Response('<html></html>', { status })
+    return reply({ id: `up-${posted.length}` })
+  }
   posted.push(JSON.parse(String(init?.body)))
   keys.push(new Headers(init?.headers).get('idempotency-key'))
   const ok = await new Promise<boolean>((done) => (answer = done))
@@ -125,10 +140,13 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 }) as typeof fetch
 
 let replyTo: number | null = null
+let quoteAt: { id: number; n: number } | null = null
+let render: () => void = nothing
 
 function open() {
   const root = createRoot(nodeOf('div') as unknown as Element)
-  const composer = createElement(ReplyComposer, {
+  const composer = () => createElement(ReplyComposer, {
+    quoteAt,
     board: 'tech',
     slug: 'hi',
     title: 'hi',
@@ -142,7 +160,8 @@ function open() {
       return reload()
     }
   })
-  flushSync(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, composer))))
+  render = () => flushSync(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, composer()))))
+  render()
   leave = () => {
     leave = nothing
     flushSync(() => root.unmount())
@@ -188,15 +207,20 @@ function reloadPage() {
 
 beforeEach(() => {
   replyTo = null
+  quoteAt = null
   posted.length = 0
   keys.length = 0
   reload = async () => null
   meAnswer = null
+  asked = 0
+  holdUpload = null
+  uploadStatuses = []
   clearStrandedNotice()
   dropDraft(DRAFT)
   open()
 })
 afterEach(() => {
+  mock.timers.reset()
   leave()
   dropDraft(DRAFT)
   queryClient.clear()
@@ -221,14 +245,263 @@ test('text typed while a reply is sending stays, with its draft', async () => {
   await until(() => findDraft(DRAFT)?.text === 'second')
 })
 
-test('adding to the words while they send keeps the whole new text', async () => {
+test('typing on while the words send leaves only the new words, and only they go out next', async () => {
   type('first')
   await until(() => findDraft(DRAFT)?.text === 'first')
   await press()
   type('first and more')
   await arrive()
+  assert.equal(box().value, 'and more')
+  await until(() => findDraft(DRAFT)?.text === 'and more')
+  await press()
+  await arrive()
+  assert.deepEqual(posted.map((item) => item.text), ['first', 'and more'])
+  assert.notEqual(keys[1], keys[0])
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('the sent words typed once more right after them are taken out once', async () => {
+  type('lol')
+  await press()
+  type('lol lol lol')
+  await arrive()
+  assert.equal(box().value, 'lol lol')
+  await until(() => findDraft(DRAFT)?.text === 'lol lol')
+})
+
+test('sent words that are cleared and typed again as a new comment all stay', async () => {
+  type('ok')
+  await press()
+  type('')
+  type('ok so')
+  await arrive()
+  assert.equal(box().value, 'ok so')
+  await until(() => findDraft(DRAFT)?.text === 'ok so')
+})
+
+test('typing on while a send fails keeps every word', async () => {
+  type('first')
+  await press()
+  type('first and more')
+  answer(false)
+  await until(canSend)
   assert.equal(box().value, 'first and more')
   await until(() => findDraft(DRAFT)?.text === 'first and more')
+})
+
+test('typing on and leaving before the reply lands leaves a draft of the new words', async () => {
+  await sendAndLeave(() => type('first and more'))
+  await land()
+  assert.equal(findDraft(DRAFT)?.text, 'and more')
+  open()
+  assert.equal(box().value, 'and more')
+})
+
+test('a draft typed on in another tab keeps every word', async () => {
+  type('first')
+  await until(() => findDraft(DRAFT)?.text === 'first')
+  await press()
+  updateDraft({ ...findDraft(DRAFT)!, text: 'first and more' })
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT)?.text, 'first and more')
+})
+
+test('an older reply landing leaves the longer words of the one still sending', async () => {
+  await sendAndLeave()
+  const old = answer
+  open()
+  type('first and more')
+  await press()
+  old(true)
+  await rest()
+  assert.equal(box().value, 'first and more')
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('one reply sent twice under one key takes its words out once', async () => {
+  await sendAndLeave()
+  const old = answer
+  open()
+  await press()
+  assert.equal(keys[1], keys[0])
+  type('first first again')
+  old(true)
+  await rest()
+  assert.equal(box().value, 'first again')
+  await arrive()
+  assert.equal(box().value, 'first again')
+  await until(() => findDraft(DRAFT)?.text === 'first again')
+})
+
+test('the box stays as it is in the middle of a composed word and lets go of the sent words after it', async () => {
+  type('first')
+  await press()
+  box().onCompositionStart?.()
+  type('first に')
+  await arrive()
+  assert.equal(box().value, 'first に')
+  type('first にほ')
+  assert.equal(box().value, 'first にほ')
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, 'にほ')
+  await until(() => findDraft(DRAFT)?.text === 'にほ')
+})
+
+async function landInAWord(typed: string, sentWords = 'first') {
+  type(sentWords)
+  await press()
+  box().onCompositionStart?.()
+  type(typed)
+  await arrive()
+  assert.equal(box().value, typed)
+}
+
+test('a send in the middle of a composed word posts only the words typed after the landed ones', async () => {
+  await landInAWord('first second')
+  await press()
+  assert.equal(posted.at(-1)?.text, 'second')
+  assert.equal(box().value, 'first second')
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, 'second')
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('a send in the same moment a composed word ends posts only the words typed after the landed ones', async () => {
+  await landInAWord('first second')
+  box().onCompositionEnd?.()
+  await press()
+  assert.equal(posted.at(-1)?.text, 'second')
+  await arrive()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('two sends that land in one composed word leave only the words typed after both', async () => {
+  await landInAWord('first second')
+  await press()
+  type('first second third')
+  await arrive()
+  assert.equal(box().value, 'first second third')
+  await until(() => findDraft(DRAFT)?.text === 'third')
+  await press()
+  assert.deepEqual(posted.map((item) => item.text), ['first', 'second', 'third'])
+  assert.equal(new Set(keys).size, 3)
+  await arrive()
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, '')
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('a second send that fails in the middle of a composed word keeps its words and its key', async () => {
+  await landInAWord('first second')
+  await press()
+  answer(false)
+  await until(canSend)
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, 'second')
+  assert.equal(findDraft(DRAFT)?.text, 'second')
+  await press()
+  assert.equal(posted.at(-1)?.text, 'second')
+  assert.equal(keys[2], keys[1])
+  await arrive()
+})
+
+test('leaving in the middle of a composed word saves only the words typed after the landed ones', async () => {
+  await landInAWord('first second')
+  type('first second x')
+  reopen()
+  await rest()
+  assert.equal(box().value, 'second x')
+})
+
+test('the autosave in the middle of a composed word saves only the words typed after the landed ones', async () => {
+  await landInAWord('first second')
+  type('first second x')
+  await new Promise((next) => setTimeout(next, 700))
+  assert.equal(findDraft(DRAFT)?.text, 'second x')
+  assert.equal(box().value, 'first second x')
+})
+
+test('with only the landed words in the box of a composed word there is nothing to send or save', async () => {
+  await landInAWord('first')
+  assert.equal(canSend(), false)
+  send()
+  await new Promise((next) => setTimeout(next, 700))
+  assert.equal(posted.length, 1)
+  assert.equal(findDraft(DRAFT), null)
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, '')
+})
+
+for (const [what, steps, left] of [
+  ['changed', ['firs', 'firs second'], 'firs second'],
+  ['cleared and typed again', ['', 'first again'], 'first again'],
+  ['cleared and typed again alone', ['', 'first'], 'first']
+] as const) {
+  test(`landed words ${what} in the middle of a composed word all stay`, async () => {
+    await landInAWord('first')
+    for (const step of steps) type(step)
+    await until(() => findDraft(DRAFT)?.text === left)
+    box().onCompositionEnd?.()
+    await rest()
+    assert.equal(box().value, left)
+    await press()
+    assert.equal(posted.at(-1)?.text, left)
+    await arrive()
+  })
+}
+
+test('words typed again before the answer stay whole in the middle of a composed word', async () => {
+  type('ok')
+  await press()
+  type('')
+  box().onCompositionStart?.()
+  type('ok so')
+  await arrive()
+  type('ok')
+  await until(() => findDraft(DRAFT)?.text === 'ok')
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, 'ok')
+})
+
+test('a quote put in front in the middle of a composed word keeps the new words and not the landed ones', async () => {
+  await landInAWord('first second')
+  quoteAt = { id: 7, n: 1 }
+  render()
+  await until(() => findDraft(DRAFT)?.text === '>>7\nsecond')
+  box().onCompositionEnd?.()
+  await rest()
+  assert.equal(box().value, '>>7\nsecond')
+})
+
+test('the caret stays at the same words when the sent ones go', async () => {
+  const at: number[][] = []
+  const page = { activeElement: null as unknown }
+  const el = { ownerDocument: page, selectionStart: 9, selectionEnd: 12, get value() { return box().value }, setSelectionRange: (...range: number[]) => at.push(range), focus: nothing, scrollIntoView: nothing }
+  page.activeElement = el
+  type('first')
+  box().ref.current = el
+  await press()
+  type('first and more')
+  await arrive()
+  assert.equal(box().value, 'and more')
+  assert.deepEqual(at, [[3, 6]])
+  type('and more!')
+  assert.equal(at.length, 1)
+  page.activeElement = null
+  box().ref.current = null
 })
 
 test('a picture added while a reply is sending stays and the sent one goes', async () => {
@@ -300,14 +573,14 @@ test('a sent picture leaves the box opened while it was sending, a new one stays
   assert.deepEqual(pictures(), ['two.png'])
 })
 
-test('words changed in the box opened while the reply sends stay', async () => {
+test('new words typed on in the box opened while the reply sends stay', async () => {
   await sendAndLeave()
   open()
   type('first and more')
   await land()
-  assert.equal(box().value, 'first and more')
+  assert.equal(box().value, 'and more')
   reopen()
-  assert.equal(box().value, 'first and more')
+  assert.equal(box().value, 'and more')
 })
 
 test('text typed before leaving is in the box on return and stays when the reply lands', async () => {
@@ -812,3 +1085,203 @@ for (const [what, change] of [
     await arrive()
   })
 }
+
+const pass = async (seconds: number) => {
+  for (let i = 0; i < seconds; i += 1) mock.timers.tick(1000)
+  await rest()
+}
+async function hang() {
+  let land: () => void = nothing
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  holdUpload = new Promise((done) => (land = done))
+  await pick('one.png')
+  type('first')
+  send()
+  await until(() => asked > 0)
+  assert.equal(asked, 1)
+  assert.equal(canSend(), false)
+  return async () => {
+    holdUpload = null
+    land()
+    await rest()
+  }
+}
+
+test('a picture that never gets an answer lets the reply be sent again', async () => {
+  const landLate = await hang()
+  await pass(125)
+  assert.equal(canSend(), false)
+  await pass(60)
+  await until(canSend)
+  assert.equal(words(), 'could not reach the server')
+  assert.deepEqual(pictures(), ['one.png'])
+  await landLate()
+  await pass(5)
+  assert.deepEqual([asked, posted.length], [1, 0])
+  await press()
+  assert.equal(asked, 2)
+  assert.deepEqual(posted[0]?.imageIds, ['up-0'])
+  await arrive()
+  await until(() => pictures().length === 0)
+})
+
+test('a reply picture taken out while it hangs does not come back', async () => {
+  const landLate = await hang()
+  takeOut(probe().attach.props.children[1].props.images.pictures[0]!.key)
+  await pass(185)
+  await landLate()
+  await until(canSend)
+  assert.deepEqual(pictures(), [])
+  assert.deepEqual([asked, posted.length], [1, 0])
+})
+
+test('a thread left while its picture hangs says so and keeps the reply', async () => {
+  const landLate = await hang()
+  leave()
+  await pass(185)
+  await landLate()
+  assert.deepEqual(strandedNotice(), { title: 'could not reach the server', kept: true })
+  assert.equal(findDraft(DRAFT)?.text, 'first')
+  assert.equal(findDraft(DRAFT)?.media.length, 1)
+  assert.deepEqual([asked, posted.length], [1, 0])
+  open()
+  assert.equal(canSend(), true)
+  assert.deepEqual(pictures(), ['one.png'])
+})
+
+test('a reply picture cloudflare gives up on goes up again only when send is pressed', async () => {
+  uploadStatuses = [524]
+  type('first')
+  await pick('one.png')
+  send()
+  await until(() => words() !== null)
+  assert.equal(words(), 'could not reach the server')
+  assert.deepEqual([asked, posted.length, canSend()], [1, 0, true])
+  type('first and more')
+  await until(() => findDraft(DRAFT)?.text === 'first and more')
+  assert.equal(asked, 1)
+  await press()
+  assert.equal(asked, 2)
+  await arrive()
+})
+
+const tell = (name: string) => [...(heard.get(name) ?? [])].forEach((fn) => fn())
+const seen = (state: 'visible' | 'hidden') => {
+  Object.assign(document, { visibilityState: state })
+  tell('visibilitychange')
+}
+const goes = {
+  'the page goes away': () => tell('pagehide'),
+  'the page is hidden': () => {
+    seen('hidden')
+    Object.assign(document, { visibilityState: 'visible' })
+  }
+}
+const ways = Object.entries(goes)
+
+for (const [what, go] of ways) {
+  test(`the last words typed in a reply are a draft the moment ${what}`, () => {
+    type('some')
+    type('some long words')
+    assert.equal(findDraft(DRAFT), null)
+    go()
+    assert.equal(findDraft(DRAFT)?.text, 'some long words')
+  })
+
+  test(`a reply emptied just before ${what} leaves no draft`, () => {
+    type('first')
+    go()
+    type('')
+    go()
+    assert.equal(findDraft(DRAFT), null)
+  })
+
+  test(`words saved once when ${what} never come back after another tab sent or deleted them`, () => {
+    type('first')
+    go()
+    dropDraft(DRAFT)
+    go()
+    tell('pagehide')
+    assert.equal(findDraft(DRAFT), null)
+  })
+
+  test(`an unchanged reply box writes nothing over another tab when ${what}`, () => {
+    type('older')
+    go()
+    saveDraft({ ...findDraft(DRAFT)!, text: 'newer' })
+    go()
+    assert.equal(findDraft(DRAFT)?.text, 'newer')
+    dropDraft(DRAFT)
+    go()
+    assert.equal(findDraft(DRAFT), null)
+  })
+
+  test(`a reply on its way keeps its key when ${what}`, async () => {
+    type('ok')
+    await press()
+    go()
+    reloadPage()
+    assert.equal(box().value, 'ok')
+    await press()
+    assert.ok(keys[0])
+    assert.equal(keys[1], keys[0])
+    await arrive()
+    assert.equal(findDraft(DRAFT), null)
+  })
+
+  test(`words typed on while a reply sends are kept when ${what}, without the sent ones once it lands`, async () => {
+    type('first')
+    await press()
+    type('first and more')
+    go()
+    assert.equal(findDraft(DRAFT)?.text, 'first and more')
+    await arrive()
+    assert.equal(box().value, 'and more')
+    assert.equal(findDraft(DRAFT)?.text, 'and more')
+  })
+
+  test(`sent words stay out of the draft when ${what} right as the reply lands`, async () => {
+    type('first')
+    await press()
+    type('first and more')
+    const off = subscribeSent(go)
+    await arrive()
+    off()
+    assert.equal(findDraft(DRAFT)?.text, 'and more')
+  })
+
+  test(`a reply that landed leaves no draft when ${what}`, async () => {
+    type('first')
+    await press()
+    const off = subscribeSent(go)
+    await arrive()
+    off()
+    go()
+    assert.equal(findDraft(DRAFT), null)
+  })
+
+  test(`a draft gone before a log out stays gone when ${what}`, () => {
+    store.set(meAtom, 'ann')
+    try {
+      type('first')
+      go()
+      assert.equal(findDraft(DRAFT)?.text, 'first')
+      dropDraft(DRAFT)
+      flushSync(() => store.set(meAtom, null))
+      go()
+      assert.equal(findDraft(DRAFT), null)
+    } finally {
+      store.set(meAtom, null)
+    }
+  })
+}
+
+test('coming back to the page saves nothing early, and a closed reply box listens no more', () => {
+  type('some')
+  seen('visible')
+  assert.equal(findDraft(DRAFT), null)
+  leave()
+  dropDraft(DRAFT)
+  tell('pagehide')
+  assert.equal(findDraft(DRAFT), null)
+})

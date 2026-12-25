@@ -1,0 +1,504 @@
+const playwright = require('./browser');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ID = '00000000-0000-0000-0000-000000000001';
+const ENGINE = process.env.ENGINE || 'chromium';
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 99);
+const VIEWS = { computer: { width: 1280, height: 800, phone: false }, phone: { width: 390, height: 844, phone: true } };
+const words = (md) => ({
+  id: 'tttttttttt1', kind: 'text', col: 1, row: 1, w: 16, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
+  font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md, file: 0, bg: 0
+});
+const frame = { ...words(''), id: 'pppppppppp2', kind: 'image', row: 5 };
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const same = (got, want, what) => {
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+};
+async function until(check, what) {
+  for (let i = 0; i < 200; i += 1) {
+    if (await check()) return;
+    await wait(50);
+  }
+  throw new Error(`never: ${what}`);
+}
+
+function server() {
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', who: { id: ID, name: 'ann' } };
+  api.now = () => Date.now() + api.shift;
+  api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
+  api.says = () => ({
+    blocks: [words(api.md), ...(api.picture ? [frame] : [])], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
+    changed: api.md !== api.live, ...(api.bare ? {} : { version: api.version, owner: ID, age: api.now() - api.at, now: api.now() })
+  });
+  api.answer = async (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (p === '/api/logout') {
+      api.sent.push('log out');
+      api.who = { id: null, name: null };
+      return json(null);
+    }
+    if (p === '/api/me') return json({ ...api.who, renamed_at: null, has_password: true, held: [], oauth_verified: true });
+    if (p === '/api/users/ann') return json({ name: 'ann', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
+    if (p === '/api/users/ann/about-blocks' && req.method() === 'PUT') {
+      api.tried += 1;
+      if (!api.up) return route.abort();
+      api.first?.();
+      api.first = null;
+      const { blocks, stamp, over } = req.postDataJSON();
+      if (!over.includes(api.version) && stamp !== api.version) {
+        api.sent.push('refused');
+        return json({ error: 'the draft changed since', code: 'draft_moved', version: api.version, age: api.now() - api.at, now: api.now() }, 409);
+      }
+      api.save(blocks[0].md, stamp);
+      api.sent.push(api.md);
+      if (!api.heard) return route.abort();
+      const said = api.says();
+      await api.held;
+      return json(said);
+    }
+    if (p === '/api/users/ann/about-blocks/publish') {
+      api.published.push(req.postDataJSON().blocks[0].md);
+      if (api.who.id !== ID) return json({ error: 'the account changed', code: 'post_as_changed' }, 409);
+      api.live = api.published.at(-1);
+      api.save(api.live, req.postDataJSON().stamp);
+      return json({ ...api.says(), changed: false });
+    }
+    if (p === '/api/users/ann/about-blocks/draft') {
+      const said = api.says();
+      api.reads += 1;
+      await api.read;
+      return json(said).catch(() => undefined);
+    }
+    if (p === '/api/users/ann/about-blocks/presets') return json({ slots: [{ blocks: [words('preset')], cols: 16, pcols: 3 }, null, null] });
+    if (p === '/api/users/ann/about-file') {
+      api.uploads += 1;
+      await api.upload;
+      return json({ id: 77, type: 'image', src: '' }).catch(() => undefined);
+    }
+    if (p === '/api/users/ann/about-blocks') return json({ ...api.says(), blocks: [words(api.live), ...(api.picture ? [frame] : [])] });
+    if (p === '/api/notifications') return json({ settings: {}, items: [] });
+    if (['/api/following', '/api/groups', '/api/dms'].includes(p)) return json([]);
+    return json(null, req.method() === 'GET' ? 404 : 403);
+  };
+  return api;
+}
+
+async function browserOf(browser, { width, height, phone }) {
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  const host = new URL(BASE).host;
+  await context.routeWebSocket(/.*/, () => {});
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const api = server();
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, api.answer);
+  const edit = async (page) => {
+    await page.locator('#about-edit').click();
+    await page.locator('#about-undo').waitFor();
+  };
+  const open = async () => {
+    const page = await context.newPage();
+    page.setDefaultTimeout(20000);
+    await page.goto(`${BASE}/profile/ann`, { waitUntil: 'domcontentloaded' });
+    await edit(page);
+    return page;
+  };
+  return { context, api, open, edit, phone };
+}
+
+async function type(page, text) {
+  const field = page.locator('#about-block-modal [contenteditable="true"]').first();
+  if (!(await field.isVisible())) await page.locator('#about-editor [data-block]').first().locator('[role="button"]').first().click();
+  await field.waitFor();
+  await field.evaluate((el) => {
+    el.focus();
+    getSelection().selectAllChildren(el.lastElementChild ?? el);
+    getSelection().collapseToEnd();
+  });
+  await page.keyboard.type(text);
+}
+
+const seen = (page) =>
+  page.evaluate(() => ({
+    text: (document.querySelector('#about-block-modal [contenteditable="true"]') ?? document.querySelector('#about-editor [data-block]')).innerText.trim(),
+    retry: document.querySelector('#about-retry-save') !== null
+  }));
+
+const SHARED = { 'the two builds of Dec 23': { key: `about-edit:${ID}:3`, v: 3, more: { out: '0', opened: 'p:start', own: { olderpage: 1 }, reset: false } } };
+const OLDER = { 'the key before stamps': { key: `about-kept:${ID}:` }, 'the key of version 2': { key: `about-edit:${ID}:2`, v: 2 } };
+const olderCopy = ({ v, more }, ago = 60_000) => JSON.stringify({ v, ...more, by: 'older', at: Date.now() - ago, cols: 16, blocks: [words('older')], base: 'start0000', sent: ['olderpage-1'], whole: ['olderpage-1'], prints: [] });
+
+function older(form) {
+  const { key } = form;
+  return async ({ api, open }) => {
+    const first = await open();
+    const copy = olderCopy(form);
+    const keep = (page) => page.evaluate(([k, text]) => localStorage.setItem(k, text), [key, copy]);
+    await keep(first);
+    await type(first, ' newest');
+    await until(() => api.md === 'start newest', 'the newest text saved');
+    await wait(300);
+    await keep(first);
+    await first.close();
+    api.sent.length = 0;
+    for (let visit = 0; visit < 2; visit += 1) {
+      const page = await open();
+      await wait(300);
+      same(await seen(page), { text: 'start newest', retry: false }, 'the next visit shows');
+      same(await page.evaluate((k) => localStorage.getItem(k), key), null, 'the older copy left on the device');
+      await page.close();
+    }
+    same(api.sent, [], 'sent by opening');
+    const page = await open();
+    await type(page, ' more');
+    await until(() => api.sent.length > 0, 'typing on saved');
+    await until(() => api.md === 'start newest more', 'typing goes on from the newest text');
+  };
+}
+
+async function manyLetters({ api, open }) {
+  const forms = [OLDER['the key before stamps'], SHARED['the two builds of Dec 23']];
+  const [morning, december] = forms.map((form, i) => [form.key, olderCopy(form, 60_000 - i)]);
+  const keep = (page, copies) => page.evaluate((all) => all.forEach(([key, text]) => localStorage.setItem(key, text)), copies);
+  const first = await open();
+  await keep(first, [morning, december]);
+  const newest = `start ${'abcdefghi '.repeat(6)}end`;
+  await type(first, newest.slice(5));
+  await until(() => api.md === newest, 'the newest text saved');
+  await wait(300);
+  await keep(first, [december]);
+  await first.close();
+  api.sent.length = 0;
+  for (let visit = 0; visit < 2; visit += 1) {
+    const page = await open();
+    await wait(300);
+    same(await seen(page), { text: newest, retry: false }, 'the next visit shows');
+    await page.close();
+  }
+  same(api.sent, [], 'sent by opening');
+}
+
+function last(form) {
+  return async ({ api, open }) => {
+    const first = await open();
+    api.heard = false;
+    await type(first, ' newest');
+    await until(() => api.md === 'start newest', 'the newest text landed');
+    api.up = false;
+    await first.evaluate(([k, text]) => localStorage.setItem(k, text), [form.key, olderCopy(form, 0)]);
+    await first.close();
+    Object.assign(api, { up: true, heard: true });
+    api.sent.length = 0;
+    for (let visit = 0; visit < 2; visit += 1) {
+      const page = await open();
+      await wait(300);
+      same(await seen(page), { text: 'older', retry: true }, 'the next visit shows');
+      await page.close();
+    }
+    same([api.sent, api.md], [[], 'start newest'], 'sent without a press');
+    const page = await open();
+    await type(page, ' more');
+    await until(() => api.md === 'older more', 'typing on saves the text typed last');
+  };
+}
+
+const alone = (form) => async ({ api, open }) => {
+  const page = await open();
+  await page.evaluate(([k, text]) => localStorage.setItem(k, text), [form.key, olderCopy(form)]);
+  await page.close();
+  api.save('theirs', 'theirs001');
+  for (let visit = 0; visit < 2; visit += 1) {
+    const back = await open();
+    await wait(300);
+    same(await seen(back), { text: 'older', retry: true }, 'a text not saved past shows');
+    await back.close();
+  }
+  same([api.sent, api.md], [[], 'theirs'], 'sent without a press');
+};
+
+async function undecided({ api, open }) {
+  let page = await open();
+  api.up = false;
+  await type(page, ' mine');
+  await until(() => api.tried > 0, 'the save sent');
+  await page.close();
+  api.shift = -60_000;
+  api.save('theirs', 'theirs001');
+  api.up = true;
+  for (let visit = 0; visit < 3; visit += 1) {
+    page = await open();
+    await wait(300);
+    same(await seen(page), { text: 'start mine', retry: true }, `visit ${visit + 1} shows`);
+    await page.close();
+    api.shift = 0;
+  }
+  same([api.sent, api.md], [[], 'theirs'], 'sent without a press');
+  page = await open();
+  await page.locator('#about-retry-save').click();
+  await until(() => api.md === 'start mine', 'a press saves it');
+}
+
+const pressed = (end, later) => async ({ api, open, edit }) => {
+  let page = await open();
+  api.first = () => api.save('theirs', 'theirs001');
+  await type(page, ' mine');
+  await until(() => api.sent.includes('refused'), 'the save refused');
+  await page.locator('#about-retry-save').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  api.up = false;
+  const { tried } = api;
+  await page.locator('#about-retry-save').click();
+  await until(() => api.tried > tried, 'the press sent');
+  await wait(300);
+  api.sent.length = 0;
+  if (end === 'close') await page.close();
+  if (later) api.save('later', 'later0001');
+  if (end === 'reload') await page.reload({ waitUntil: 'domcontentloaded' });
+  api.up = true;
+  if (end === 'reload') await edit(page);
+  else page = await open();
+  await wait(600);
+  if (!later) {
+    await until(() => api.md === 'start mine', 'the pressed text saved');
+    same(await seen(page), { text: 'start mine', retry: false }, 'the next visit shows');
+    return;
+  }
+  same([await seen(page), api.sent, api.md], [{ text: 'later', retry: false }, [], 'later'], 'a later draft stays');
+  await page.locator('#about-undo').click();
+  await until(() => api.md === 'start mine', 'undo brings the pressed text');
+};
+
+const publishAfter = (who, mark) => async ({ api, open }) => {
+  const page = await open();
+  let answer;
+  api.held = new Promise((done) => (answer = done));
+  await type(page, ' mine');
+  await until(() => api.sent.includes('start mine'), 'the save sent');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.locator('#about-done').click();
+  await wait(200);
+  if (who) api.who = who;
+  if (mark) {
+    const other = await page.context().newPage();
+    await other.goto(`${BASE}/robots.txt`);
+    await other.evaluate((change) => {
+      const [last, out] = (localStorage.getItem('login-mark') ?? '0 0').split(' ');
+      localStorage.setItem('login-mark', change === 'in' ? `${Date.now()}.x ${out}` : `${last} ${Date.now()}.x`);
+    }, mark);
+  }
+  answer();
+  if (!who) return until(() => api.published[0] === 'start mine', 'the publish sent');
+  await wait(1200);
+  same(api.published, [], 'published for another account');
+  if (who.name !== 'ann') await page.locator('#about-unsent-notice', { hasText: 'not published' }).waitFor();
+};
+const typedAfterPublish = async ({ api, open }) => {
+  const page = await open();
+  let answer;
+  api.held = new Promise((done) => (answer = done));
+  await type(page, ' mine');
+  await until(() => api.sent.length > 0, 'the first save on its way');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.locator('#about-done').click();
+  await type(page, ' later');
+  await wait(200);
+  api.held = null;
+  answer();
+  await page.locator('#about-undo').waitFor({ state: 'detached' });
+  await until(() => api.md === 'start mine later' && api.sent.at(-1) === api.md, 'the later words saved');
+  await wait(300);
+  same([api.published, api.live, api.md], [['start mine'], 'start mine', 'start mine later'], 'published, public and draft');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('#about-edit').click();
+  await page.locator('#about-undo').waitFor();
+  same([(await seen(page)).text, await page.locator('#about-done').innerText()], ['start mine later', 'publish'], 'the next visit');
+};
+const BOB = { id: '00000000-0000-0000-0000-000000000002', name: 'bob' };
+
+const rollout = async ({ api, open }) => {
+  api.bare = true;
+  const page = await open();
+  api.bare = false;
+  let answer;
+  api.first = () => {
+    api.save('theirs', 'theirs001');
+    api.reads = 0;
+    api.read = new Promise((done) => (answer = done));
+  };
+  await type(page, ' mine');
+  await until(() => api.sent.includes('refused') && api.reads > 0, 'the read after the refused save');
+  await page.keyboard.type(' newest');
+  await page.evaluate(() => [...document.querySelectorAll('a[href^="/"]')].find((a) => !/profile|about/.test(a.getAttribute('href'))).click());
+  await page.locator('#about-undo').waitFor({ state: 'detached' });
+  api.read = new Promise(() => {});
+  answer();
+  await wait(500);
+  await page.close();
+  api.read = null;
+  const back = await open();
+  await until(async () => (await seen(back)).text.includes('newest') || api.md.includes('newest'), 'the newest words at the next visit');
+  same(api.published, [], 'published');
+};
+
+async function logOut(page, phone) {
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  if (phone) {
+    await page.locator('#phone-back').click();
+    await page.locator('#user-drawer-open').click();
+  } else await page.mouse.move(36, 700);
+  await page.locator('#logout').click();
+}
+
+const leaves = (outage) => async ({ api, open, phone }) => {
+  const page = await open();
+  if (outage) {
+    api.up = false;
+    await type(page, ' last');
+    await until(() => api.tried > 4, 'some tries');
+    api.up = true;
+  } else {
+    let answer;
+    api.held = new Promise((done) => (answer = done));
+    await type(page, ' first');
+    await until(() => api.sent.length > 0, 'the first save sent');
+    await page.keyboard.type(' last');
+    setTimeout(answer, 1500);
+  }
+  await logOut(page, phone);
+  await until(() => api.sent.includes('log out'), 'the log out');
+  same(api.sent, outage ? ['start last', 'log out'] : ['start first', 'start first last', 'log out'], 'sent');
+  await until(() => page.evaluate(() => !Object.keys(localStorage).some((key) => key.startsWith('about-'))), 'nothing left on the device');
+};
+
+const dropPicture = (page) =>
+  page.evaluate(async (id) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 60;
+    canvas.height = 40;
+    canvas.getContext('2d').fillRect(0, 0, 60, 40);
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/png'));
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([blob], 'p.png', { type: 'image/png' }));
+    const el = document.querySelector(`#about-canvas [data-block="${id}"]`);
+    for (const type of ['dragover', 'drop']) el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+  }, frame.id);
+
+const doneThenPreset = async ({ api, open, context }) => {
+  api.picture = true;
+  const page = await open();
+  let answer;
+  api.upload = new Promise((done) => (answer = done));
+  await dropPicture(page);
+  await until(() => api.uploads === 1, 'the upload on its way');
+  same(await page.locator('#about-done').innerText(), 'done', 'the button');
+  await page.locator('#about-done').click();
+  await page.locator('#about-settings').click();
+  await page.locator('#about-preset-1').click();
+  await until(() => api.md === 'preset', 'the preset saved');
+  answer();
+  await wait(1500);
+  const live = await (await context.newPage()).goto(`${BASE}/robots.txt`).then(() => context.pages().at(-1).evaluate(() => fetch('/api/users/ann/about-blocks').then((said) => said.json())));
+  same([api.published, live.blocks[0].md, api.md], [[], 'start', 'preset'], 'published, public and draft');
+  await page.locator('#about-settings-done').click();
+  same([(await seen(page)).text, await page.locator('#about-done').innerText()], ['preset', 'publish'], 'the editor stays on the preset');
+};
+
+const asleep = (theirs) => async ({ api, context, open }) => {
+  await context.addInitScript(() => {
+    const day = Date.now.bind(Date);
+    Date.now = () => day() + Number(localStorage.getItem('test-slept') ?? 0);
+  });
+  const first = await open();
+  await first.evaluate(() => localStorage.setItem('test-slept', '600000'));
+  api.shift = 600_000;
+  api.up = false;
+  await type(first, ' one');
+  await until(() => api.tried > 0, 'the save of the first tab tried');
+  const { tried } = api;
+  await first.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await until(() => api.tried > tried, 'the save tried once more when the tab was hidden');
+  await wait(300);
+  api.up = true;
+  const second = await open();
+  await until(() => api.md === 'start one', 'the second tab saved the words of the first');
+  await type(second, ' two');
+  await until(() => api.md === 'start one two', 'the newest text saved');
+  await wait(300);
+  await second.close();
+  await first.goto(`${BASE}/robots.txt`);
+  await first.close();
+  const want = theirs ? { text: 'start one', retry: true } : { text: 'start one two', retry: false };
+  if (theirs) api.save('theirs', 'theirs001');
+  api.sent.length = 0;
+  for (let visit = 0; visit < 2; visit += 1) {
+    const page = await open();
+    await wait(300);
+    same(await seen(page), want, 'the next visit shows');
+    await page.close();
+  }
+  same(api.sent, [], 'sent by opening');
+  const page = await open();
+  if (theirs) await page.locator('#about-retry-save').click();
+  else await type(page, ' more');
+  await until(() => api.md === (theirs ? 'start one' : 'start one two more'), 'typing goes on from the newest text');
+};
+
+const CASES = {
+  'a press on done never publishes a preset loaded while a picture uploads': doneThenPreset,
+  'after a sleep the words saved last in another tab stay': asleep(false),
+  'after a sleep a text another device saved past waits for a press': asleep(true),
+  'the last words are saved before a log out': leaves(false),
+  'the last words are saved by a log out after an outage': leaves(true),
+  'words typed after a refused save while an api without stamps is replaced are kept': rollout,
+  'words typed after a press on publish stay a draft': typedAfterPublish,
+  'a publish pressed during a save is sent': publishAfter(null),
+  'a publish pressed during a save is not sent after another login': publishAfter(BOB, 'in'),
+  'a publish pressed during a save is not sent when nothing tells of the other login': publishAfter(BOB),
+  'a publish pressed during a save is not sent for another account with the name': publishAfter({ ...BOB, name: 'ann' }),
+  'a publish pressed during a save is not sent after a log out': publishAfter({ id: null, name: null }, 'out'),
+  ...Object.fromEntries(Object.entries({ ...OLDER, ...SHARED }).map(([name, at]) => [`an older text never covers a newer one saved here, ${name}`, older(at)])),
+  ...Object.fromEntries(Object.entries(OLDER).map(([name, at]) => [`a text typed last in an older page is offered, ${name}`, last(at)])),
+  ...Object.fromEntries(Object.entries({ ...OLDER, ...SHARED }).map(([name, at]) => [`an older text that was not saved past is offered, ${name}`, alone(at)])),
+  'sixty letters typed in one go keep the texts of two older pages known': manyLetters,
+  'a text found undecidable stays on retry once the server clock is put right': undecided,
+  'a press on retry without network holds after a reload': pressed('reload'),
+  'a press on retry without network holds after a close': pressed('close'),
+  'what another device saves after the press stays, undo has the pressed text': pressed('close', true)
+};
+
+(async () => {
+  const browser = await playwright[ENGINE].launch();
+  let failed = 0;
+  const jobs = Object.keys(VIEWS).flatMap((view) => Object.keys(CASES).map((name) => [`${view}: ${name}`, view, CASES[name]])).filter(([name]) => ONLY.test(name));
+  const count = jobs.length;
+  const next = async () => {
+    while (jobs.length) {
+      const [name, view, run] = jobs.shift();
+      const at = await browserOf(browser, VIEWS[view]);
+      try {
+        await run(at);
+        console.log(`ok   ${name}`);
+      } catch (err) {
+        failed += 1;
+        console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+      } finally {
+        await at.context.close();
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: LANES }, next));
+  await browser.close();
+  console.log(failed ? `${failed} of ${count} failed` : `all ${count} passed`);
+  process.exit(failed ? 1 : 0);
+})();

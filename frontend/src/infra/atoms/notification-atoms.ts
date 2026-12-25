@@ -1,16 +1,22 @@
 import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
-import { asksChanged, asksStale } from '@/infra/atoms/ask-atoms';
-import { meAtom } from '@/infra/atoms/auth-atoms';
-import { chatChannelAtom } from '@/infra/atoms/chat-atoms';
-import { dmActiveAtom, dmOpenAtom } from '@/infra/atoms/dm-atoms';
+import { askAgain } from '@/infra/ask-again';
+import { asksChanged, asksChangedSoon, asksStale, receivedAsksChangedSoon, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
+import { idOfThisLogin, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { chatChannelAtom, chatShownAtom } from '@/infra/atoms/chat-atoms';
+import { dmSheetAtom, viewingDm } from '@/infra/atoms/dm-atoms';
+import { awaitsLostPress, catchUpFollowing } from '@/infra/atoms/follow-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
-import { onEvents } from '@/infra/events';
+import { linkTookOver, onEvents } from '@/infra/events';
 import type { NotificationKind } from '@/infra/frames';
+import { lastLogin } from '@/infra/login-mark';
+import { PAGE } from '@/infra/page-account';
 import { store } from '@/infra/store';
 
 export const KEEP = 30;
+
+export const SAVE_WAIT_MS = 10_000;
 
 const ALL_ON: NotifySettings = { follow: true, dm: true, chat: true, mention: true };
 
@@ -25,14 +31,22 @@ function withEveryKind(settings: Partial<NotifySettings>): NotifySettings {
 export const notificationsAtom = atom<Notification[] | undefined>(undefined);
 export const unreadNotificationsAtom = atom((get) => (get(notificationsAtom) ?? []).filter((n) => !n.read).length);
 export const notificationsOpenAtom = atom(false);
+export const notificationsSheetAtom = atom(false);
+export const notificationsOverAtom = atom<string | null>(null);
 export const notifySettingsAtom = atom<NotifySettings>(ALL_ON);
 export const notifySettingsLoadedAtom = atom(false);
 export const notifySettingsNoteAtom = atom('');
 export const notificationsFailedAtom = atom(false);
 
-let asking: { me: string; promise: Promise<void> } | null = null;
+let asking: { me: string; promise: Promise<void>; crossed: boolean; again: boolean; reads: ((n: Notification) => boolean)[] } | null = null;
 
 let settingsGen = 0;
+
+let savedSettings = ALL_ON;
+
+let unsaved = new Map<NotificationKind, boolean>();
+
+let saving = false;
 
 let pending: Notification[] = [];
 
@@ -40,52 +54,98 @@ let readTo = 0;
 
 let removedDuring = new Set<number>();
 
+let goneIds = new Set<number>();
+
+const listAgain = askAgain(
+  () => void askNotifications(),
+  () => !!store.get(meAtom) && viewerSure()
+);
+onViewerChange(listAgain.stop);
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) listAgain.returned();
+});
+
 export function loadNotifications(): Promise<void> {
   const me = store.get(meAtom);
   if (!me) {
     store.set(notificationsAtom, []);
     return Promise.resolve();
   }
-  if (asking?.me === me) return asking.promise;
   store.set(notificationsFailedAtom, false);
+  return asking?.me === me ? asking.promise : askNotifications();
+}
+
+function askNotifications(): Promise<void> {
+  const me = store.get(meAtom);
+  if (!me) return Promise.resolve();
   const asked = settingsGen;
-  const promise = api
-    .notifications()
+  const login = lastLogin();
+  const again = listAgain.missing();
+  listAgain.asking();
+  const promise: Promise<void> = api
+    .notifications(undefined, again)
     .then(({ settings, items }) => {
       if (store.get(meAtom) !== me) return;
       if (asking?.promise !== promise) return;
+      if (login !== lastLogin() || !viewerSure()) {
+        listAgain.missed(null);
+        return;
+      }
+      if (asking.crossed || asking.reads.some((hit) => items.some(hit))) return askOnceMore();
       if (asked === settingsGen) {
-        store.set(notifySettingsAtom, withEveryKind(settings));
+        savedSettings = withEveryKind(settings);
+        showSettings();
         store.set(notifySettingsLoadedAtom, true);
       }
       const remembered = pending;
       const removed = removedDuring;
       pending = [];
       removedDuring = new Set();
-      store.set(
-        notificationsAtom,
-        foldIn(items.map(sealedRow), remembered).filter((n) => !removed.has(n.id))
-      );
-      const viewed = viewedRoom();
-      if (viewed) readChannelNotifications(viewed.server, viewed.channel);
+      const had = store.get(notificationsAtom);
+      const list = foldIn(items.map(sealedRow), remembered).filter((n) => !removed.has(n.id));
+      store.set(notificationsAtom, list);
+      store.set(notificationsFailedAtom, false);
+      listAgain.stop();
+      if (had && list.some((n) => n.kind === 'friend_ask' && !had.some((h) => h.id === n.id))) asksChanged();
+      readViewed();
+      if (asking.again) return askOnceMore();
     })
-    .catch(() => {
+    .catch((err: unknown) => {
       if (asking?.promise !== promise || store.get(meAtom) !== me) return;
+      if (asking.again) return askOnceMore();
       store.set(notificationsFailedAtom, true);
+      if (!listAgain.missed(err)) listAgain.stop();
     })
     .finally(() => {
-      if (asking?.promise === promise) asking = null;
+      if (asking?.promise !== promise) return;
+      asking = null;
+      pending = [];
     });
-  asking = { me, promise };
+  asking = { me, promise, crossed: false, again: false, reads: [] };
   return promise;
+}
+
+function askOnceMore(): Promise<void> {
+  asking = null;
+  return askNotifications();
+}
+
+function linkOpened() {
+  const me = store.get(meAtom);
+  if (!me) return;
+  if (asking?.me === me) asking.again = true;
+  else if (linkWasOpen || store.get(notificationsAtom) || store.get(notificationsFailedAtom)) void loadNotifications();
 }
 
 export function forgetNotifications() {
   asking = null;
+  listAgain.stop();
   pending = [];
   readTo = 0;
   removedDuring = new Set();
-  settingsGen += 1;
+  goneIds = new Set();
+  forgetUnsaved();
+  savedSettings = ALL_ON;
   store.set(notificationsAtom, undefined);
   store.set(notificationsOpenAtom, false);
   store.set(notifySettingsAtom, ALL_ON);
@@ -102,10 +162,17 @@ export function toggleNotifications() {
   store.set(notificationsOpenAtom, !store.get(notificationsOpenAtom));
 }
 
+export function openNotificationsOver(opener: string) {
+  store.set(notificationsOverAtom, opener);
+  store.set(notificationsOpenAtom, true);
+}
+
 let readHeld = false;
 
 store.sub(notificationsOpenAtom, () => {
-  if (!store.get(notificationsOpenAtom)) readHeld = false;
+  if (store.get(notificationsOpenAtom)) return;
+  readHeld = false;
+  store.set(notificationsOverAtom, null);
 });
 
 export function markNotificationsRead() {
@@ -159,28 +226,66 @@ export function dismissNotification(id: number) {
   });
 }
 
+function withUnsaved(settings: NotifySettings): NotifySettings {
+  return { ...settings, ...Object.fromEntries(unsaved) };
+}
+
+function showSettings() {
+  store.set(notifySettingsAtom, withUnsaved(savedSettings));
+}
+
+function forgetUnsaved() {
+  settingsGen += 1;
+  unsaved = new Map();
+  saving = false;
+}
+
+onViewerChange(forgetUnsaved);
+
+function settleUnsaved(sent: ReadonlyMap<NotificationKind, boolean>): boolean {
+  const settled = [...sent].filter(([kind, on]) => unsaved.get(kind) === on);
+  for (const [kind] of settled) unsaved.delete(kind);
+  settingsGen += 1;
+  return settled.length > 0;
+}
+
+export function whyNotSaved(err: unknown): string {
+  return err instanceof DOMException ? 'could not reach the server' : messageOf(err);
+}
+
+async function saveUnsaved(): Promise<void> {
+  const mine = unsaved;
+  while (mine.size > 0) {
+    await untilViewerSure();
+    if (unsaved !== mine) return;
+    let sent = new Map(mine);
+    try {
+      const { settings } = await api.notifications(SAVE_WAIT_MS);
+      if (unsaved !== mine) return;
+      if (!viewerSure()) continue;
+      sent = new Map(mine);
+      const saved = await api.saveNotifySettings(withUnsaved(withEveryKind(settings)), SAVE_WAIT_MS);
+      if (unsaved !== mine) return;
+      savedSettings = withEveryKind(saved);
+      settleUnsaved(sent);
+    } catch (err) {
+      if (unsaved !== mine) return;
+      if (settleUnsaved(sent)) store.set(notifySettingsNoteAtom, `not saved: ${whyNotSaved(err)}`);
+    }
+    showSettings();
+  }
+  saving = false;
+}
+
 export async function setNotifySetting(kind: NotificationKind, on: boolean): Promise<void> {
   if (!store.get(notifySettingsLoadedAtom)) return;
   settingsGen += 1;
-  const bumped = settingsGen;
-  const me = store.get(meAtom);
-  const before = store.get(notifySettingsAtom);
-  store.set(notifySettingsAtom, { ...before, [kind]: on });
+  unsaved.set(kind, on);
+  showSettings();
   store.set(notifySettingsNoteAtom, '');
-  try {
-    const { settings } = await api.notifications();
-    if (settingsGen !== bumped) return;
-    if (store.get(meAtom) !== me) return;
-    const saved = await api.saveNotifySettings({ ...withEveryKind(settings), [kind]: on });
-    if (settingsGen !== bumped) return;
-    if (store.get(meAtom) !== me) return;
-    store.set(notifySettingsAtom, withEveryKind(saved));
-  } catch (err) {
-    if (settingsGen !== bumped) return;
-    if (store.get(meAtom) !== me) return;
-    store.set(notifySettingsAtom, before);
-    store.set(notifySettingsNoteAtom, `not saved: ${messageOf(err)}`);
-  }
+  if (saving) return;
+  saving = true;
+  await saveUnsaved();
 }
 
 export function clearNotifySettingsNote() {
@@ -190,7 +295,7 @@ export function clearNotifySettingsNote() {
 function viewedRoom(): { server: string; channel: string } | null {
   const room = store.get(roomAtom);
   const channel = store.get(chatChannelAtom);
-  if (!room || !channel || document.visibilityState !== 'visible') return null;
+  if (!room || !channel || store.get(chatShownAtom) !== room.name || store.get(dmSheetAtom) || document.visibilityState !== 'visible') return null;
   return { server: room.name, channel };
 }
 
@@ -220,24 +325,72 @@ function readChannelNotifications(server: string, channel: string) {
   });
 }
 
-store.sub(chatChannelAtom, () => {
+function readViewed() {
   const viewed = viewedRoom();
   if (viewed) readChannelNotifications(viewed.server, viewed.channel);
+}
+
+function withRenamed(list: Notification[], from: string, to: string): Notification[] {
+  const hit = (n: Notification) => inRoom(n) && n.channel === from;
+  return list.some(hit) ? list.map((n) => (hit(n) ? { ...n, channel: to } : n)) : list;
+}
+
+function channelRenamed(from: string, to: string) {
+  if (asking) asking.crossed = true;
+  pending = withRenamed(pending, from, to);
+  const list = store.get(notificationsAtom);
+  if (list) store.set(notificationsAtom, withRenamed(list, from, to));
+  readViewed();
+}
+
+store.sub(chatChannelAtom, readViewed);
+store.sub(chatShownAtom, readViewed);
+store.sub(dmSheetAtom, readViewed);
+
+let entered = '';
+store.sub(roomAtom, () => {
+  const room = store.get(roomAtom);
+  const was = entered;
+  entered = room?.name ?? '';
+  if (!room || room.name === was || !store.get(meAtom)) return;
+  const known = new Set((room.channels ?? []).map((c) => `${room.name}/${c.name}`));
+  const astray = (n: Notification) => inRoom(n) && !n.read && !!n.channel?.startsWith(`${room.name}/`) && !known.has(n.channel);
+  if (store.get(notificationsAtom)?.some(astray)) void loadNotifications();
 });
 
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    const viewed = viewedRoom();
-    if (viewed) readChannelNotifications(viewed.server, viewed.channel);
+    readViewed();
   });
 }
 
-function viewingDm(name: string): boolean {
-  return store.get(dmOpenAtom) && store.get(dmActiveAtom) === name && document.visibilityState === 'visible';
+function followsChanged() {
+  void catchUpFollowing();
+  sentAsksChangedSoon();
+}
+
+let linkName: string | null | undefined;
+let unplaced = false;
+
+function forThisLogin(frame: { to?: string; to_id?: string }): boolean {
+  const id = idOfThisLogin();
+  if (id && frame.to_id) return frame.to_id === id;
+  const to = frame.to ?? linkName;
+  return to === undefined || to === store.get(meAtom);
+}
+
+function linkIs(name: string | null) {
+  linkName = name;
+  if (!name || name !== store.get(meAtom)) return;
+  if (unplaced || linkTookOver()) linkOpened();
+  if (unplaced) followsChanged();
+  unplaced = false;
 }
 
 function arrived(frame: {
+  to?: string;
+  to_id?: string;
   id: number;
   kind: NotificationKind;
   name: string;
@@ -251,7 +404,13 @@ function arrived(frame: {
   sealed?: boolean;
 }) {
   if (!store.get(meAtom)) return;
+  if (!forThisLogin(frame)) {
+    if (!frame.to) unplaced = true;
+    return;
+  }
   if (frame.kind === 'friend_ask') asksChanged();
+  if (frame.kind === 'follow') followsChanged();
+  if (goneIds.has(frame.id)) return;
   const list = store.get(notificationsAtom);
   const row = rowOf(frame);
   if (inRoom(row) && row.read) {
@@ -259,7 +418,7 @@ function arrived(frame: {
     if (at) api.readChannel(at.server, at.channel).catch(() => undefined);
   }
   if (list === undefined) {
-    if (!pending.some((n) => n.id === row.id)) pending.push(row);
+    if (asking && !pending.some((n) => n.id === row.id)) pending.push(row);
     return;
   }
   if (list.some((n) => n.id === row.id)) return;
@@ -304,22 +463,28 @@ function rowOf(frame: {
   };
 }
 
+function sameThread(row: Notification): (n: Notification) => boolean {
+  if (row.kind === 'dm') return (n) => n.kind === 'dm' && (row.actor ? n.actor === row.actor : n.name === row.name);
+  if (inRoom(row) && row.channel) return (n) => n.kind === row.kind && n.channel === row.channel;
+  return () => false;
+}
+
 function place(list: Notification[], row: Notification): Notification[] {
   if (list.some((n) => n.id === row.id)) return list;
   const actor = row.actor;
   let rest = list;
   if (actor) rest = rest.map((n) => (n.actor === actor && n.name !== row.name ? { ...n, name: row.name } : n));
-  if (row.kind === 'dm') {
-    rest = rest.filter((n) => !(n.kind === 'dm' && !n.read && (actor ? n.actor === actor : n.name === row.name)));
-  } else if (inRoom(row) && row.channel) {
-    rest = rest.filter((n) => !(n.kind === row.kind && !n.read && n.channel === row.channel));
-  }
+  const same = sameThread(row);
+  rest = rest.filter((n) => n.read || !same(n));
   return [row, ...rest].slice(0, KEEP);
 }
 
 function foldIn(snapshot: Notification[], remembered: readonly Notification[]): Notification[] {
   let list = snapshot.slice(0, KEEP);
-  for (const row of remembered) list = place(list, row);
+  for (const row of remembered) {
+    const same = sameThread(row);
+    if (!list.some((n) => n.id > row.id && same(n))) list = place(list, row);
+  }
   if (readTo && list.some((n) => n.id <= readTo && !n.read)) {
     list = list.map((n) => (n.id <= readTo && !n.read ? { ...n, read: true } : n));
   }
@@ -339,44 +504,52 @@ function readElsewhere(frame: { name: string; id: number }) {
 
 function removedElsewhere(frame: { name: string; id: number }) {
   if (frame.name !== store.get(meAtom)) return;
-  asksStale();
+  const row = [...pending, ...(store.get(notificationsAtom) ?? [])].find((n) => n.id === frame.id);
+  if (row?.kind === 'friend_ask') asksChangedSoon();
+  else asksStale();
+  goneIds.add(frame.id);
   dropRow(frame.id);
+}
+
+function readWhere(hit: (n: Notification) => boolean) {
+  asking?.reads.push(hit);
+  const mark = (list: Notification[]) => (list.some(hit) ? list.map((n) => (hit(n) ? { ...n, read: true } : n)) : list);
+  pending = mark(pending);
+  const list = store.get(notificationsAtom);
+  if (list) store.set(notificationsAtom, mark(list));
 }
 
 function dmReadElsewhere(frame: { name: string; peer: string; peer_id?: string }) {
   if (frame.name !== store.get(meAtom)) return;
-  const list = store.get(notificationsAtom);
   const peerId = frame.peer_id || '';
-  const hit = (n: Notification) => n.kind === 'dm' && !n.read && (peerId ? n.actor === peerId : n.name === frame.peer);
-  if (!list?.some(hit)) return;
-  store.set(
-    notificationsAtom,
-    list.map((n) => (hit(n) ? { ...n, read: true } : n))
-  );
+  readWhere((n) => n.kind === 'dm' && !n.read && (peerId ? n.actor === peerId : n.name === frame.peer));
 }
 
 function chatReadElsewhere(frame: { name: string; channel: string }) {
   if (frame.name !== store.get(meAtom)) return;
-  const list = store.get(notificationsAtom);
-  const hit = (n: Notification) => inRoom(n) && !n.read && n.channel === frame.channel;
-  if (!list?.some(hit)) return;
-  store.set(
-    notificationsAtom,
-    list.map((n) => (hit(n) ? { ...n, read: true } : n))
-  );
+  readWhere((n) => inRoom(n) && !n.read && n.channel === frame.channel);
 }
 
 let linkWasOpen = false;
 onEvents((event) => {
   if (event.type === 'notification') arrived(event);
-  else if (event.type === 'notify_read') readElsewhere(event);
+  else if (event.type === 'me') linkIs(event.name);
+  else if (event.type === 'renamed') {
+    if (event.name === linkName) linkName = event.to;
+  } else if (event.type === 'notify_read') readElsewhere(event);
   else if (event.type === 'notify_removed') removedElsewhere(event);
-  else if (event.type === 'dm_read') dmReadElsewhere(event);
+  else if (event.type === 'follows_changed') {
+    if ((event.by !== PAGE || awaitsLostPress()) && forThisLogin(event)) followsChanged();
+  } else if (event.type === 'asks_changed') {
+    if (forThisLogin(event)) asksChangedSoon();
+  } else if (event.type === 'dm_read') dmReadElsewhere(event);
   else if (event.type === 'chat_read') chatReadElsewhere(event);
-  else if (event.type === 'link') {
+  else if (event.type === 'group') {
+    if (event.what === 'channel_renamed') channelRenamed(`${event.group}/${event.channel}`, `${event.group}/${event.name}`);
+  } else if (event.type === 'link') {
     if (event.phase !== 'open') return;
-    if (linkWasOpen) asksStale();
-    if (linkWasOpen && store.get(meAtom)) void loadNotifications();
+    if (linkWasOpen) receivedAsksChangedSoon();
+    linkOpened();
     linkWasOpen = true;
   }
 });

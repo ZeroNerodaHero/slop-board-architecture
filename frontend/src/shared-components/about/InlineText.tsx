@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 
 import { capLines, capText } from '@/infra/about-blocks';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { cn } from '@/utils/cn';
 
 import { EMPTY_HINT } from './RichText';
@@ -65,7 +66,7 @@ export function InlineText({
           document.execCommand('insertText', false, lines ? capLines(text, room) : capText(text, room));
         }}
         onKeyDown={(e) => {
-          if (e.key !== 'Enter') return;
+          if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
           e.preventDefault();
           if (lines) {
             if (count < max) document.execCommand('insertText', false, '\n');

@@ -15,17 +15,17 @@ export interface HeldRole {
 }
 
 export type GroupChange =
-  | { what: 'joined'; who: string; avatar: number | null; joined: number; members: number }
+  | { what: 'joined'; who: string; avatar: number | null; joined: number; members: number; has_page?: boolean | null }
   | { what: 'left'; who: string; by: 'leave' | 'kick'; members: number }
   | { what: 'banned'; who: string; reason: string; members: number }
   | { what: 'unbanned'; who: string }
   | {
       what: 'channel';
-      channel: { name: string; about: string; made_by: string | null; cooldown?: number; kind?: 'text' | 'voice'; user_limit?: number; home?: boolean };
+      channel: { name: string; about: string; made_by: string | null; cooldown?: number; kind?: 'text' | 'voice'; user_limit?: number; home?: boolean; uid?: string };
     }
-  | { what: 'unchannel'; channel: string }
+  | { what: 'unchannel'; channel: string; uid?: string }
   | { what: 'channel_cooldown'; channel: string; cooldown: number }
-  | { what: 'channel_renamed'; channel: string; name: string }
+  | { what: 'channel_renamed'; channel: string; name: string; uid?: string }
   | { what: 'channel_about'; channel: string; about: string }
   | { what: 'channel_order'; order: string[] }
   | { what: 'about'; about: string }
@@ -52,7 +52,7 @@ export type GroupChange =
   | { what: 'pin'; channel: string; id: string }
   | { what: 'unpin'; channel: string; id: string }
   | { what: 'voice_mute'; who: string; uid: string; muted: boolean }
-  | { what: 'voice'; who: string; uid: string; channel: string; muted?: boolean; avatar?: number | null }
+  | { what: 'voice'; who: string; uid: string; channel: string; muted?: boolean; avatar?: number | null; has_page?: boolean }
   | { what: 'voice_left'; who: string; uid: string; channel: string }
   | { what: 'deleted' }
   | { what: 'shield'; shield_id: string; epoch: number }
@@ -70,7 +70,7 @@ export type GroupChange =
 
 export type CallChange =
   | { what: 'ringing'; id: string; server: string; channel: string; avatar: number | null; ring: number }
-  | { what: 'accepted'; id: string; server: string; channel: string }
+  | { what: 'accepted'; id: string; server: string; channel: string; secs?: number }
   | { what: 'declined' | 'missed' | 'ended'; id: string; server: string; channel: string; secs: number | null }
   | { what: 'voice' | 'voice_left'; server: string; who: string; uid: string; channel: string };
 
@@ -115,6 +115,8 @@ export type ServerFrame =
   | { type: 'dm_read'; name: string; peer: string; peer_id: string; id: number }
   | {
       type: 'notification';
+      to?: string;
+      to_id?: string;
       id: number;
       kind: NotificationKind;
       name: string;
@@ -129,6 +131,8 @@ export type ServerFrame =
     }
   | { type: 'notify_read'; name: string; id: number }
   | { type: 'notify_removed'; name: string; id: number }
+  | { type: 'follows_changed'; to: string; to_id?: string; by?: number }
+  | { type: 'asks_changed'; to: string; to_id?: string }
   | { type: 'chat_read'; name: string; channel: string }
   | ({ type: 'group'; group: string } & GroupChange)
   | ({ type: 'call'; caller: string; callee: string } & CallChange)

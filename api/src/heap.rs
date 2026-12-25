@@ -10,7 +10,65 @@ pub(crate) fn return_big_buffers() {
 pub(crate) fn return_big_buffers() {}
 
 #[cfg(test)]
+pub(crate) mod counted {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static IN_USE: AtomicUsize = AtomicUsize::new(0);
+
+    #[global_allocator]
+    static COUNTED: Counted = Counted;
+
+    struct Counted;
+
+    unsafe impl GlobalAlloc for Counted {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            IN_USE.fetch_add(layout.size(), Ordering::Relaxed);
+            unsafe { System.alloc(layout) }
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            IN_USE.fetch_add(layout.size(), Ordering::Relaxed);
+            unsafe { System.alloc_zeroed(layout) }
+        }
+
+        unsafe fn realloc(&self, at: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            IN_USE.fetch_add(size, Ordering::Relaxed);
+            IN_USE.fetch_sub(layout.size(), Ordering::Relaxed);
+            unsafe { System.realloc(at, layout, size) }
+        }
+
+        unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
+            IN_USE.fetch_sub(layout.size(), Ordering::Relaxed);
+            unsafe { System.dealloc(at, layout) }
+        }
+    }
+
+    pub(crate) fn in_use() -> usize {
+        IN_USE.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn every_visitor_socket_sets_its_read_buffer() {
+        for (file, source) in [
+            ("rt.rs", include_str!("rt.rs")),
+            ("events.rs", include_str!("events.rs")),
+            ("chat.rs", include_str!("chat.rs")),
+            ("voice.rs", include_str!("../../voice/src/voice.rs")),
+        ] {
+            let code = source.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+            let sockets: Vec<&str> = code.split(".max_message_size(").skip(1).collect();
+            assert!(!sockets.is_empty(), "{file} opens a socket");
+            for socket in sockets {
+                let before_it_opens = socket.split(".on_upgrade(").next().unwrap();
+                assert!(before_it_opens.contains(".read_buffer_size(4 * 1024)"), "{file} opens a socket with the library's 128 KB read buffer");
+            }
+        }
+    }
+
     #[test]
     fn every_role_returns_big_buffers_from_its_first_line() {
         let main = include_str!("main.rs");

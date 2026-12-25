@@ -18,6 +18,7 @@ use tokio::task::JoinSet;
 
 use crate::agent::{round, ApiHealth, ApiRun, Container, Link, Sample};
 use crate::github_gate::GitHubGate;
+use crate::monitor_events::{Event, Restart, Step};
 use crate::monitor_gate::Gate;
 use crate::monitor_starts::{clock_step, Starts};
 use crate::timings;
@@ -29,7 +30,6 @@ const ICON_180: &[u8] = include_bytes!("stats-icon-180.png");
 const STORE_FILE: &str = "monitor.json";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const KEEP_HOURS: usize = 24 * 7;
-const KEEP_EVENTS: usize = 200;
 const KEEP_POLLS: usize = 10;
 const POLL_PATH: &str = "/api/health";
 const AGENT_PATH: &str = "/health";
@@ -238,6 +238,7 @@ struct TargetState {
     errors_at: Option<DateTime<Utc>>,
     errors_from: Option<String>,
     storage: crate::monitor_checks::Watch,
+    disk: crate::monitor_checks::Watch,
     services: BTreeMap<String, crate::monitor_checks::Watch>,
     api_starts: Starts,
     agent_starts: Starts,
@@ -248,13 +249,6 @@ struct Hour {
     start: DateTime<Utc>,
     checks: u32,
     failed: u32,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-struct Event {
-    at: DateTime<Utc>,
-    kind: String,
-    text: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -291,6 +285,7 @@ struct History {
 
 struct Heard {
     at: DateTime<Utc>,
+    received: DateTime<Utc>,
     containers: Vec<Container>,
 }
 
@@ -301,7 +296,7 @@ struct Answer {
 
 fn answer_of(samples: &[Sample]) -> Option<Answer> {
     let last = samples.last()?;
-    Some(Answer { taken: samples.iter().map(|s| s.at).collect(), newest: Heard { at: last.at, containers: last.containers.clone() } })
+    Some(Answer { taken: samples.iter().map(|s| s.at).collect(), newest: Heard { at: last.at, received: Utc::now(), containers: last.containers.clone() } })
 }
 
 fn refuse_ahead(samples: &mut Vec<Sample>, received: DateTime<Utc>) -> Option<TimeDelta> {
@@ -681,6 +676,10 @@ fn storage_owner(cfg: &Config, t: &Target) -> String {
     cfg.targets.first().filter(|_| t.fleet).unwrap_or(t).name.clone()
 }
 
+fn site_of(cfg: &Config, t: &Target, health_path: Option<&str>) -> String {
+    cfg.targets.first().filter(|_| t.fleet || agent_only(t, health_path)).unwrap_or(t).name.clone()
+}
+
 fn clock_moved(states: &mut [TargetState], by: TimeDelta) {
     for t in states {
         t.api_starts.clock_moved(by);
@@ -688,22 +687,66 @@ fn clock_moved(states: &mut [TargetState], by: TimeDelta) {
     }
 }
 
-fn apply_answer(t: &mut TargetState, p: Probe, now: DateTime<Utc>, lag: TimeDelta, down_after: u32) -> Vec<String> {
+fn api_steps(store: &Store, cfg: &Config, t: &Target) -> Vec<Step> {
+    let of = |s: &TargetState| crate::monitor_events::steps(&s.events, "api");
+    if t.fleet {
+        return store.targets.iter().filter(|s| s.name == t.name).flat_map(of).filter(|s| s.first_instance).collect();
+    }
+    if cfg.targets.first().is_none_or(|first| first.name != t.name) {
+        return vec![];
+    }
+    let mut all: Vec<Step> = store.targets.iter().flat_map(of).collect();
+    all.sort_by_key(|s| s.span);
+    all
+}
+
+type Roll = (String, DateTime<Utc>, String);
+
+fn last_rolls(store: &Store) -> Vec<Roll> {
+    let all: Vec<Roll> = store.targets.iter().flat_map(|t| t.events.iter().filter(|e| e.kind == "roll").map(|e| (t.name.clone(), e.at, e.text.clone()))).collect();
+    let newest = all.iter().map(|(_, at, _)| *at).max();
+    all.into_iter().filter(|(_, at, _)| Some(*at) == newest).collect()
+}
+
+fn new_rolls(rolls: &Value, seen: &mut Option<i64>, told: &mut Vec<Roll>, cfg: &Config, targets: &[Target]) -> Vec<Roll> {
+    let first_read = seen.is_none();
+    let newest = roll_events(rolls, *seen).1;
+    let since = seen.or(newest).map(|at| at - 1);
+    let named = roll_events(rolls, since).0.into_iter().filter_map(|(machine, at, text)| Some((target_of_machine(cfg, targets, &machine)?, at, text)));
+    let events: Vec<Roll> = named.filter(|roll| !told.contains(roll)).collect();
+    told.extend(events.iter().cloned());
+    told.retain(|(_, at, _)| Some(at.timestamp()) == newest);
+    *seen = newest;
+    if first_read { vec![] } else { events }
+}
+
+fn note_rolls(store: &mut Store, cfg: &Config, targets: &[Target], events: Vec<Roll>) {
+    let Some(since) = events.iter().map(|(_, at, _)| *at).min() else { return };
+    for (name, at, text) in events {
+        if let Some(t) = store.targets.iter_mut().find(|t| t.name == name) {
+            push_event(t, at, "roll", text);
+        }
+    }
+    for t in targets {
+        let steps = api_steps(store, cfg, t);
+        if let Some(s) = store.targets.iter_mut().find(|s| s.name == t.name) {
+            crate::monitor_events::rolled(&mut s.events, since, &steps);
+        }
+    }
+}
+
+fn apply_answer(t: &mut TargetState, p: Probe, now: DateTime<Utc>, lag: TimeDelta, down_after: u32, api_steps: &[Step]) -> Vec<String> {
     let mut restarts = vec![];
     let mut builds = vec![];
     if let Some(body) = p.body.as_ref() {
         for (starts, up, build, what) in [(&mut t.api_starts, "up_secs", "build", "api"), (&mut t.agent_starts, "agent_up_secs", "agent_build", "agent")] {
             let Some(up) = body.get(up).and_then(Value::as_u64) else { continue };
             let news = starts.hear(up, body.get(build).and_then(Value::as_str), now, lag);
-            restarts.extend(news.restarted_after.map(|up| format!("{what} restarted (had been up {})", human(up))));
+            restarts.extend(news.restarted_after.zip(news.began).map(|(up, began)| Restart { service: what, began, text: format!("{what} restarted (had been up {})", human(up)) }));
             builds.extend(news.build.map(|(a, b)| format!("{what} build {a} → {b}")));
         }
     }
-    for (kind, texts) in [("restart", restarts), ("build", builds)] {
-        for text in texts {
-            push_event(t, now, kind, text);
-        }
-    }
+    crate::monitor_events::polled(&mut t.events, now, restarts, builds, api_steps);
     let who = t.name.clone();
     apply_as(t, &who, p, now, down_after)
 }
@@ -771,10 +814,7 @@ fn apply_as(t: &mut TargetState, who: &str, p: Probe, now: DateTime<Utc>, down_a
 }
 
 fn push_event(t: &mut TargetState, at: DateTime<Utc>, kind: &str, text: String) {
-    t.events.push_back(Event { at, kind: kind.into(), text });
-    while t.events.len() > KEEP_EVENTS {
-        t.events.pop_front();
-    }
+    crate::monitor_events::push(&mut t.events, at, kind, text);
 }
 
 pub(crate) fn human(secs: u64) -> String {
@@ -830,7 +870,19 @@ async fn pull_metrics(client: &reqwest::Client, t: &Target, since: Option<DateTi
     }
 }
 
+fn newest_error(rows: &[Value]) -> Option<(i64, DateTime<Utc>)> {
+    let ids = rows.iter().filter_map(|r| r.get("id").and_then(Value::as_i64));
+    let ats = rows.iter().filter_map(|r| DateTime::parse_from_rfc3339(r.get("at")?.as_str()?).ok());
+    Some((ids.max()?, ats.max()?.to_utc()))
+}
+
 fn merge_errors(t: &mut TargetState, rows: Vec<Value>) {
+    if let (Some(kept), Some(new)) = (newest_error(&t.errors), newest_error(&rows)) {
+        if new.0 < kept.0 && new.1 > kept.1 {
+            log::info!("{}: error report numbers started over, the kept ones go", t.name);
+            t.errors.clear();
+        }
+    }
     let known: HashSet<i64> = t.errors.iter().filter_map(|r| r.get("id").and_then(Value::as_i64)).collect();
     t.errors.extend(rows.into_iter().filter(|r| r.get("id").and_then(Value::as_i64).is_some_and(|id| !known.contains(&id))));
     t.errors.sort_by_key(|r| std::cmp::Reverse(r.get("id").and_then(Value::as_i64).unwrap_or(0)));
@@ -1278,7 +1330,8 @@ fn target_of_machine(cfg: &Config, targets: &[Target], machine: &str) -> Option<
 
 async fn rolls_loop(app: App) {
     let (Some(url), Some(token)) = (app.cfg.targets_url.as_deref().and_then(rolls_url), app.cfg.targets_token.clone()) else { return };
-    let mut seen: Option<i64> = None;
+    let mut told = last_rolls(&*app.store.lock().await);
+    let mut seen = told.first().map(|(_, at, _)| at.timestamp());
     let mut failing = false;
     loop {
         let got = fetch_fleet(&app.fleet_http, &url, &token).await.and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string()));
@@ -1288,18 +1341,11 @@ async fn rolls_loop(app: App) {
                     log::info!("{url} answers again, roll progress is back on the machine cards");
                 }
                 failing = false;
-                let (events, newest) = roll_events(&v, seen);
-                seen = newest;
+                let events = new_rolls(&v, &mut seen, &mut told, &app.cfg, &app.targets());
                 if !events.is_empty() {
                     let _round = app.round.lock().await;
                     let targets = app.targets();
-                    let mut store = app.store.lock().await;
-                    for (machine, at, text) in events {
-                        let Some(name) = target_of_machine(&app.cfg, &targets, &machine) else { continue };
-                        if let Some(t) = store.targets.iter_mut().find(|t| t.name == name) {
-                            push_event(t, at, "roll", text);
-                        }
-                    }
+                    note_rolls(&mut *app.store.lock().await, &app.cfg, &targets, events);
                 }
                 let busy = v.get("active").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
                 *app.rolls.write().unwrap_or_else(|e| e.into_inner()) = v;
@@ -1428,6 +1474,7 @@ async fn check_loop(app: App) {
                     alerts.extend(apply_as(&mut store.probes[i - probes], &format!("{} probe", t.name), p, now, app.cfg.down_after));
                     continue;
                 }
+                let steps = api_steps(&store, &app.cfg, &targets[i]);
                 let Some(t) = store.targets.iter_mut().find(|s| s.name == targets[i].name) else { continue };
                 if t.status == Status::Off {
                     continue;
@@ -1438,11 +1485,14 @@ async fn check_loop(app: App) {
                 if p.ok {
                     t.health_path = path.map(str::to_owned);
                 }
-                alerts.extend(apply_answer(t, p, now, TimeDelta::from_std(lag).unwrap_or_default(), app.cfg.down_after));
+                alerts.extend(apply_answer(t, p, now, TimeDelta::from_std(lag).unwrap_or_default(), app.cfg.down_after, &steps));
             }
             for t in store.targets.iter_mut() {
                 let answer = stored.get(&t.name).copied();
-                alerts.extend(crate::monitor_checks::storage(&mut t.storage, &t.name, answer, now, app.cfg.down_after));
+                if let Some((kind, text)) = crate::monitor_checks::storage(&mut t.storage, &t.name, answer, now, app.cfg.down_after) {
+                    push_event(t, now, kind, text.clone());
+                    alerts.push(text);
+                }
             }
             if let Err(e) = save(&store, &app.cfg.data_dir).await {
                 log::error!("could not write {}: {e}", app.cfg.data_dir.join(STORE_FILE).display());
@@ -1616,12 +1666,36 @@ async fn metrics_loop(app: App) {
 async fn service_alerts(app: &App, name: &str, looks: &[crate::monitor_checks::Look]) -> Vec<String> {
     let _round = app.round.lock().await;
     let mut store = app.store.lock().await;
+    let going_down = |t: &TargetState| t.failures > 0 && t.failures + 1 >= app.cfg.down_after;
+    let health_path = store.targets.iter().find(|t| t.name == name).and_then(|t| t.health_path.clone());
+    let site = app.targets().iter().find(|t| t.name == name).map(|t| site_of(&app.cfg, t, health_path.as_deref()));
+    let started = Utc::now() - TimeDelta::from_std(app.started.elapsed()).unwrap_or_default();
+    let told_until = store
+        .targets
+        .iter()
+        .filter(|t| t.name == name || Some(&t.name) == site.as_ref())
+        .map(|t| if t.status == Status::Down || going_down(t) { DateTime::<Utc>::MAX_UTC } else { t.since.unwrap_or(started) })
+        .fold(started, DateTime::max);
     let Some(t) = store.targets.iter_mut().find(|t| t.name == name) else { return vec![] };
+    let mut said = vec![];
+    if t.status != Status::Off {
+        said.extend(crate::monitor_checks::disk(&mut t.disk, name, looks, Utc::now(), app.cfg.down_after));
+    }
     if t.status != Status::Up {
         crate::monitor_checks::box_away(&mut t.services, looks);
-        return vec![];
+    } else {
+        let looks = &crate::monitor_checks::without_unwell(looks, told_until);
+        said.extend(if going_down(t) {
+            crate::monitor_checks::services(&mut t.services, name, &crate::monitor_checks::without_apis(looks), app.cfg.down_after)
+        } else {
+            crate::monitor_checks::services(&mut t.services, name, looks, app.cfg.down_after)
+        });
     }
-    let alerts = crate::monitor_checks::services(&mut t.services, name, looks, app.cfg.down_after);
+    let mut alerts = vec![];
+    for (kind, text) in said {
+        push_event(t, Utc::now(), kind, text.clone());
+        alerts.push(text);
+    }
     if !alerts.is_empty() {
         if let Err(e) = save(&store, &app.cfg.data_dir).await {
             log::error!("could not write {}: {e}", app.cfg.data_dir.join(STORE_FILE).display());
@@ -2304,6 +2378,18 @@ struct VersionCache {
     list: Vec<Value>,
     at: Option<DateTime<Utc>>,
     error: String,
+    merged: (Option<DateTime<Utc>>, Vec<crate::monitor_git::Merge>),
+}
+
+#[derive(Deserialize)]
+struct BuiltQuery {
+    #[serde(default)]
+    have: String,
+}
+
+async fn built(State(app): State<App>, Query(q): Query<BuiltQuery>) -> Json<Value> {
+    let c = app.versions.lock().await;
+    Json(crate::monitor_built::answer(&c.merged.1, c.merged.0, Utc::now(), q.have != crate::monitor_built::mark()))
 }
 
 async fn versions(app: &App) -> Vec<Value> {
@@ -2315,7 +2401,11 @@ async fn refresh_versions(app: &App) -> bool {
     let mut repo = app.repo.lock().await;
     let got = pull_versions(&mut repo, &app.hooks, base).await;
     repo.failed = got.is_err().then(Instant::now);
+    let merged = repo.merged();
     let mut c = app.versions.lock().await;
+    if !merged.1.is_empty() {
+        c.merged = merged;
+    }
     match got {
         Ok(list) => {
             c.list = list;
@@ -2419,6 +2509,35 @@ fn landed_gate(app: App) -> crate::slot_ctl::Landed {
     })
 }
 
+const CHANGED_WAIT: Duration = Duration::from_secs(20);
+
+fn changed_gate(hooks: reqwest::Client, repo: Arc<Mutex<crate::monitor_git::Repo>>, versions_from: Option<String>) -> crate::slot_ctl::Changed {
+    Arc::new(move |from: Vec<String>, version: String| {
+        let (hooks, repo, versions_from) = (hooks.clone(), repo.clone(), versions_from.clone());
+        Box::pin(async move {
+            let base = versions_from.as_deref()?;
+            let (mut admin, mut blog) = (false, false);
+            for on in &from {
+                let (old, new) = if crate::live_follow::newer(on, &version) { (&version, on) } else { (on, &version) };
+                let compared = async { repo.lock().await.compare(&hooks, &git_of(base), base, old, new).await };
+                let diff = match tokio::time::timeout(CHANGED_WAIT, compared).await.unwrap_or_else(|_| Err("no answer in time".into())) {
+                    Ok(compared) => crate::live_follow::diff_of(&compared),
+                    Err(e) => {
+                        log::warn!("{}", no_compare(old, new, &e, ""));
+                        return None;
+                    }
+                };
+                if diff.unchecked.is_some() {
+                    return None;
+                }
+                admin |= diff.admin;
+                blog |= diff.blog;
+            }
+            Some([admin.then_some("admin"), blog.then_some("blog")].into_iter().flatten().collect())
+        })
+    })
+}
+
 fn instance_port(service: &str) -> Option<(u16, &'static str)> {
     let (base, i) = match service.rsplit_once('-') {
         Some((base, n)) if !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()) => (base, n.parse::<u16>().ok()?),
@@ -2468,8 +2587,11 @@ async fn instance_version(i: &Instance) -> String {
     }
 }
 
+const LIST_TRIES: u32 = 8;
+
 async fn instances_on(app: &App, slot: &str, version: &str) -> Result<(), String> {
     let mut why = String::new();
+    let mut unknown = 0;
     for i in 0..app.cfg.live.tries.max(1) {
         if i > 0 {
             tokio::time::sleep(app.cfg.live.settle).await;
@@ -2479,15 +2601,26 @@ async fn instances_on(app: &App, slot: &str, version: &str) -> Result<(), String
         } else {
             node_instances(app).await
         };
+        unknown = if found.is_empty() { unknown + 1 } else { 0 };
+        if unknown >= LIST_TRIES || (unknown == 1 && live_smoke(&app.hooks, &app.cfg.live).await.is_err()) {
+            break;
+        }
         match all_on(&found, version).await {
             Ok(()) => return Ok(()),
             Err(e) => why = e,
         }
     }
+    if unknown > 0 {
+        log::warn!("{slot} {version}: no instances known, none was asked for its version");
+        return Ok(());
+    }
     Err(why)
 }
 
 async fn all_on(found: &[Instance], version: &str) -> Result<(), String> {
+    if found.is_empty() {
+        return Err("no instances known".into());
+    }
     let mut wrong = vec![];
     for i in found {
         let on = instance_version(i).await;
@@ -2501,7 +2634,7 @@ async fn all_on(found: &[Instance], version: &str) -> Result<(), String> {
     Err(format!("{} of {} instances not on {version}: {}", wrong.len(), found.len(), wrong.join(", ")))
 }
 
-async fn main_on(app: &App) -> Option<String> {
+async fn main_pages(app: &App) -> Option<Value> {
     let hub = app.cfg.targets.first().map(|t| t.name.clone());
     let pages: Vec<(bool, Value)> = {
         let m = app.metrics.lock().await;
@@ -2515,6 +2648,15 @@ async fn main_on(app: &App) -> Option<String> {
     };
     let live = |p: &Value| p["current"].as_str().is_some_and(|c| !c.is_empty());
     let (_, p) = pages.iter().find(|(h, p)| *h && live(p)).or_else(|| pages.iter().find(|(_, p)| live(p)))?;
+    Some(p.clone())
+}
+
+async fn main_on(app: &App) -> Option<String> {
+    let p = main_pages(app).await?;
+    pages_on(app, &p).await
+}
+
+async fn pages_on(app: &App, p: &Value) -> Option<String> {
     if let Some(v) = p["version"].as_str().filter(|v| crate::release::tag_ok(v)) {
         return Some(v.to_owned());
     }
@@ -2957,6 +3099,17 @@ async fn beta_pages(client: &reqwest::Client, base: &str) -> Result<(), String> 
     Ok(())
 }
 
+async fn lost_storage(app: &App, beta: &Value) -> bool {
+    let c = &app.cfg.live;
+    if beta["s3"].as_bool() != Some(false) {
+        return false;
+    }
+    tokio::time::sleep(c.settle).await;
+    let (beta, live) = tokio::join!(api_health(&app.hooks, &c.beta_url), api_health(&app.hooks, &c.live_url));
+    let storage = |health: Result<Value, String>| health.ok().and_then(|h| h["s3"].as_bool());
+    storage(beta) == Some(false) && storage(live) == Some(true)
+}
+
 async fn live_tick(app: &App, watch: &mut crate::live_follow::Watch) {
     let checked = live_check(app, watch, Utc::now()).await;
     live_checked(app, checked);
@@ -2991,8 +3144,9 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     use crate::live_follow::{newer, Beta, Step};
     use crate::slot_ctl::Promoted;
     let mut beta = match api_health(&app.hooks, &app.cfg.live.beta_url).await {
-        Ok(_) => match (beta_pages(&app.hooks, &app.cfg.live.beta_url).await, app.slots.slot_on(crate::slot_ctl::FOLLOWER)) {
+        Ok(health) => match (beta_pages(&app.hooks, &app.cfg.live.beta_url).await, app.slots.slot_on(crate::slot_ctl::FOLLOWER)) {
             (Err(e), _) => Beta { trouble: Some(format!("beta {e}")), ..Beta::default() },
+            (Ok(()), _) if lost_storage(app, &health).await => Beta { trouble: Some("beta has no storage, live has it".into()), ..Beta::default() },
             (Ok(()), Some(v)) => Beta { version: Some(v), ..Beta::default() },
             (Ok(()), None) => Beta { trouble: Some("no beta deploy on record".into()), ..Beta::default() },
         },
@@ -3129,16 +3283,144 @@ async fn live_names(app: &App, version: &str, tries: u32) -> bool {
         if i > 0 {
             tokio::time::sleep(c.settle).await;
         }
-        let Ok(res) = app.hooks.get(format!("{}/api/health", c.live_url)).send().await else { continue };
-        let up = res.status().as_u16() == 200;
-        let body = res.json::<Value>().await.unwrap_or(Value::Null);
-        let Some(on) = health_version(&body) else { continue };
+        let Some((on, ok)) = live_says(app).await else { continue };
         named = on == version;
-        if named && up && body["ok"].as_bool() == Some(true) {
+        if named && ok {
             break;
         }
     }
     named
+}
+
+async fn live_says(app: &App) -> Option<(String, bool)> {
+    let res = app.hooks.get(format!("{}/api/health", app.cfg.live.live_url)).send().await.ok()?;
+    let up = res.status().as_u16() == 200;
+    let body = res.json::<Value>().await.unwrap_or(Value::Null);
+    Some((health_version(&body)?, up && body["ok"].as_bool() == Some(true)))
+}
+
+const LOOK_LAG: TimeDelta = TimeDelta::seconds(60);
+const ROLL_STEP_MAX: TimeDelta = TimeDelta::minutes(5);
+
+#[derive(Debug, PartialEq, Eq)]
+enum Look {
+    Whole,
+    Unsure,
+    Half(String),
+}
+
+async fn half_out(app: &App, version: &str, from: &str, rounds: u32) -> Option<String> {
+    let c = &app.cfg.live;
+    let asked = Utc::now();
+    let round = c.settle * c.tries;
+    let started = Instant::now();
+    let (mut seen, mut times) = (String::new(), 0);
+    loop {
+        match half_look(app, version, from, asked).await {
+            Look::Whole => return None,
+            Look::Unsure => times = 0,
+            Look::Half(why) => {
+                times = if why == seen { times + 1 } else { 1 };
+                seen = why;
+                if times >= LIVE_PAGE_TRIES {
+                    return Some(seen);
+                }
+            }
+        }
+        if started.elapsed() >= round * rounds || (started.elapsed() >= round && newer_released(app, version).await) {
+            return None;
+        }
+        tokio::time::sleep(c.settle).await;
+    }
+}
+
+async fn newer_released(app: &App, version: &str) -> bool {
+    newest_version(&app.versions.lock().await.list).is_some_and(|v| crate::live_follow::newer(v, version))
+}
+
+async fn half_look(app: &App, version: &str, from: &str, asked: DateTime<Utc>) -> Look {
+    let Some(pages) = main_pages(app).await else { return Look::Unsure };
+    if !serde_json::from_value::<DateTime<Utc>>(pages["scanned_at"].clone()).is_ok_and(|at| at >= asked) {
+        return Look::Unsure;
+    }
+    match pages_on(app, &pages).await {
+        None => return Look::Unsure,
+        Some(on) if on != version => return Look::Whole,
+        Some(_) => {}
+    }
+    let says = live_says(app).await.map(|(on, _)| on);
+    if says.as_deref().is_some_and(|on| on != from) {
+        return Look::Whole;
+    }
+    let Some(apis) = node_apis(app, asked).await.filter(|apis| !apis.is_empty()) else { return Look::Unsure };
+    if node_rolling(app) || apis.iter().any(|(i, down)| !down && i.image_tag.as_deref() == Some(version)) {
+        return Look::Unsure;
+    }
+    if says.is_some() {
+        return Look::Half(format!("the pages are on {version}, the api is still on {from}"));
+    }
+    if apis_dead(app, version, apis).await { Look::Half(format!("the pages are on {version}, no api answers")) } else { Look::Unsure }
+}
+
+fn node_rolling(app: &App) -> bool {
+    let rolls = app.rolls.read().unwrap_or_else(|e| e.into_inner());
+    let moving = |r: Value| serde_json::from_value::<DateTime<Utc>>(r["since"].clone()).is_ok_and(|at| Utc::now() - at < ROLL_STEP_MAX);
+    app.targets().iter().filter(|t| t.fleet && !t.off).filter_map(|t| roll_for(&rolls, &t.name)).any(moving)
+}
+
+async fn apis_dead(app: &App, version: &str, apis: Vec<(Instance, bool)>) -> bool {
+    if !apis.iter().all(|(i, down)| *down && i.image_tag.as_deref() == Some(version)) {
+        return false;
+    }
+    if !api_health(&app.hooks, &app.cfg.live.beta_url).await.is_ok_and(|h| h["s3"].as_bool() != Some(false)) {
+        return false;
+    }
+    silent(apis.into_iter().map(|(i, _)| i).collect()).await
+}
+
+fn api_port(c: &Container) -> Option<(u16, &'static str)> {
+    if c.project.as_deref().is_some_and(|p| p != "nodentity") {
+        return None;
+    }
+    instance_port(c.service.as_deref()?).filter(|(_, path)| *path == POLL_PATH)
+}
+
+async fn node_apis(app: &App, asked: DateTime<Utc>) -> Option<Vec<(Instance, bool)>> {
+    let m = app.metrics.lock().await;
+    let mut apis = vec![];
+    for t in app.targets().iter().filter(|t| t.fleet && !t.off) {
+        let h = m.get(&t.name)?;
+        let known = h.containers_now();
+        if !known.is_empty() && !known.iter().any(|c| api_port(c).is_some()) {
+            continue;
+        }
+        let heard = h.heard.as_ref()?;
+        if heard.received < asked || (heard.received - heard.at).abs() > LOOK_LAG {
+            return None;
+        }
+        let ip = url_ip(&t.url)?;
+        for c in heard.containers.iter().filter(|c| !matches!(c.state.as_str(), "exited" | "dead")) {
+            let Some((port, path)) = api_port(c) else { continue };
+            let looping = c.health.as_deref() == Some("starting") && c.restarts.unwrap_or(0) > 0;
+            let down = c.state == "restarting" || (c.state == "running" && (looping || c.health.as_deref() == Some("unhealthy")));
+            let image_tag = c.image.rsplit_once(':').map(|(_, tag)| tag.to_owned());
+            apis.push((Instance { name: format!("{} {}", t.name, c.name), client: app.client(t), url: format!("http://{ip}:{port}{path}"), image_tag }, down));
+        }
+    }
+    Some(apis)
+}
+
+async fn silent(apis: Vec<Instance>) -> bool {
+    let mut asked = JoinSet::new();
+    for i in apis {
+        asked.spawn(async move { i.client.get(&i.url).send().await.is_err() });
+    }
+    while let Some(quiet) = asked.join_next().await {
+        if !quiet.unwrap_or(false) {
+            return false;
+        }
+    }
+    true
 }
 
 async fn live_finish(app: &App, version: String, from: String, services: Vec<String>, failed: Option<String>, picked_up: bool) -> (String, String, String, bool) {
@@ -3146,11 +3428,20 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
     let (admin, blog) = (services.iter().any(|s| s == "admin-web"), services.iter().any(|s| s == "blog"));
     let extra = [admin.then_some("admin"), blog.then_some("blog")].into_iter().flatten().collect::<Vec<_>>();
     let with = if extra.is_empty() { String::new() } else { format!(" with {}", extra.join(" and ")) };
+    let mut half = false;
     let checked = match &failed {
         None => live_verify(app, &version).await,
         Some(_) if live_names(app, &version, app.cfg.live.tries).await => live_smoke(&app.hooks, &app.cfg.live).await,
-        Some(_) => Ok(()),
+        Some(_) => match half_out(app, &version, &from, if picked_up { 1 } else { LIVE_BACK_ROUNDS }).await {
+            Some(why) => {
+                half = true;
+                Err(why)
+            }
+            None => Ok(()),
+        },
     };
+    let sides_ran = !half || failed.as_deref().is_some_and(crate::slot_ctl::sides_ran);
+    let (admin, blog) = (admin && sides_ran, blog && sides_ran);
     let mut why = match (checked, &failed) {
         (Err(why), None) => why,
         (Err(why), Some(e)) => format!("{e}; {why}"),
@@ -3168,7 +3459,16 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
         if i > 0 {
             tokio::time::sleep(app.cfg.live.settle).await;
         }
-        let moved = async { if picked_up || failed.is_some() { live_moved(app, &version, &from).await } else { None } };
+        let moved = async {
+            if !picked_up && failed.is_none() {
+                return None;
+            }
+            let on = live_moved(app, &version, &from).await;
+            if on.is_none() && half && half_out(app, &version, &from, 1).await.is_none() {
+                return Some(String::new());
+            }
+            on
+        };
         back = crate::slot_ctl::roll_back_unless(&app.slots, &from, &version, admin, blog, moved).await;
         if !matches!(back, Promoted::Busy) {
             break;
@@ -3192,7 +3492,11 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
             (format!("rolled back {version} to {from} ({why})"), version, from, true)
         }
         Promoted::Replaced(on) => {
-            let kept = if on == version { "promoted again by hand".to_owned() } else { format!("main is on {on} by now") };
+            let kept = match on.as_str() {
+                "" => "the proof was gone by then".to_owned(),
+                on if on == version => "promoted again by hand".to_owned(),
+                on => format!("main is on {on} by now"),
+            };
             let error = format!("{why}, not rolled back, {kept}");
             app.slots.write_live(live_record("failed", &version, &from, &error, services, ("", "")));
             (format!("{version} failed its check ({why}), not rolled back, {kept}"), version, from, true)
@@ -3353,11 +3657,12 @@ async fn architecture(State(app): State<App>, Query(q): Query<ArchQuery>) -> Res
         (polled(&app, &store, &q.target), probed(&store))
     };
     let m = app.metrics.lock().await;
-    let Some(h) = m.get(&q.target).filter(|_| app.targets().iter().any(|t| t.name == q.target)) else {
+    let role = app.targets().iter().find(|t| t.name == q.target).map(|t| if t.fleet { "node" } else { "box" });
+    let (Some(h), Some(role)) = (m.get(&q.target), role) else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such box" }))).into_response();
     };
     let mut out = match &h.latest {
-        Some(s) => crate::architecture::graph(&with_poll(s, poll)),
+        Some(s) => crate::architecture::graph(&with_poll(s, poll), role),
         None => json!({ "at": null, "nodes": [], "edges": [], "networks": [] }),
     };
     crate::architecture::add_probes(&mut out, &probes);
@@ -3365,6 +3670,10 @@ async fn architecture(State(app): State<App>, Query(q): Query<ArchQuery>) -> Res
     out["status"] = json!(h.status);
     out["now"] = json!(Utc::now());
     Json(out).into_response()
+}
+
+async fn architecture_map() -> Response {
+    ([(axum::http::header::CONTENT_TYPE, "application/json")], crate::architecture::map_file()).into_response()
 }
 
 async fn every_architecture(app: &App) -> Response {
@@ -3563,7 +3872,7 @@ fn view(t: &TargetState) -> Value {
         "uptime_24h": uptime(&t.hours, 24),
         "uptime_7d": uptime(&t.hours, KEEP_HOURS),
         "hours": t.hours.iter().rev().take(24).collect::<Vec<_>>(),
-        "events": t.events.iter().rev().take(30).map(|e| json!({ "at": e.at, "kind": e.kind, "text": e.text, "machine": t.name })).collect::<Vec<_>>(),
+        "events": crate::monitor_events::shown(&t.events).into_iter().map(|e| json!({ "at": e.at, "kind": e.kind, "text": e.text, "machine": t.name })).collect::<Vec<_>>(),
         "errors": t.errors.iter().take(ERRORS_PULL).map(|r| with_machine(r, &t.name)).collect::<Vec<_>>(),
         "errors_status": t.errors_status,
         "errors_at": t.errors_at,
@@ -3792,6 +4101,7 @@ pub async fn run() -> anyhow::Result<()> {
     };
     app.slots.set_released(released_gate(app.clone()));
     app.slots.set_landed(landed_gate(app.clone()));
+    app.slots.set_changed(changed_gate(app.hooks.clone(), app.repo.clone(), app.cfg.versions_from.clone()));
     tokio::spawn(check_loop(app.clone()));
     tokio::spawn(errors_loop(app.clone()));
     tokio::spawn(metrics_loop(app.clone()));
@@ -3864,8 +4174,10 @@ fn router(app: App) -> Router {
         .route("/api/monitor/timings/series", get(timing_series))
         .route("/api/monitor/timings/errors", get(timing_faults))
         .route("/api/monitor/architecture", get(architecture))
+        .route("/api/monitor/architecture/map", get(architecture_map))
         .route("/api/monitor/machines", get(machines))
         .route("/api/monitor/deploys", get(deploys))
+        .route("/api/monitor/built", get(built))
         .route("/api/monitor/me", get(me))
         .route_layer(axum::middleware::from_fn_with_state(app.github.clone(), crate::github_gate::require_reader));
     let moderation = Router::new()
@@ -4307,7 +4619,7 @@ mod tests {
     }
     fn apply(t: &mut TargetState, p: Probe, now: DateTime<Utc>, down_after: u32) -> Vec<String> {
         let lag = TimeDelta::milliseconds(p.latency_ms as i64);
-        apply_answer(t, p, now, lag, down_after)
+        apply_answer(t, p, now, lag, down_after, &[])
     }
 
     #[test]
@@ -4531,6 +4843,184 @@ mod tests {
     }
 
     #[test]
+    fn an_outage_stays_on_the_page_and_in_the_file_through_days_of_promotes() {
+        let mut t = TargetState { name: "pc1".into(), ..Default::default() };
+        let mut start = -9000i64;
+        let mut poll = |t: &mut TargetState, now: i64, promotes: i64, up: bool| {
+            if promotes > 0 && now % 480 == 15 {
+                start = now - 5;
+            }
+            let mut p = if up { ok((now - start) as u64, &format!("b{promotes}")) } else { dead() };
+            if let Some(b) = p.body.as_mut() {
+                b["version"] = json!(format!("v{promotes}"));
+            }
+            apply(t, p, at(now), 3);
+        };
+        for i in 0..40 {
+            poll(&mut t, i * 15, 0, !(10..30).contains(&i));
+        }
+        let days = 3;
+        for i in 40..days * 5760i64 {
+            let now = i * 15;
+            for (k, off) in [0, 30, 60, 90, 120].into_iter().enumerate() {
+                for (phase, off) in [("restarting", off), ("done", off + 15)] {
+                    if now % 480 == off {
+                        push_event(&mut t, at(now), "roll", format!("roll api {k}/5 {phase} (instance {k}) abc1234"));
+                    }
+                }
+            }
+            poll(&mut t, now, now / 480, true);
+        }
+        let file: TargetState = serde_json::from_value(serde_json::to_value(&t).unwrap()).unwrap();
+        assert_eq!((texts(&file, "down"), file.events.len()), (vec!["pc1 DOWN: no answer in 5s"], 200));
+        let page = view(&file)["events"].as_array().unwrap().clone();
+        let of = |kind: &str| page.iter().filter(|e| e["kind"] == kind).count();
+        assert_eq!((page.len(), of("down"), of("up")), (30, 1, 2));
+        assert!(page.windows(2).all(|w| w[0]["at"].as_str() >= w[1]["at"].as_str()));
+    }
+
+    struct Site {
+        app: App,
+        store: Store,
+        targets: Vec<Target>,
+        seen: Option<i64>,
+        told: Vec<Roll>,
+        rolls: Vec<Value>,
+        starts: [(i64, &'static str); 3],
+        crashes: Vec<i64>,
+    }
+
+    impl Site {
+        fn new() -> Site {
+            let app = gated(Gate::new());
+            let node = Target { name: "pc1".into(), url: "http://127.0.0.1:9".into(), token: None, off: false, fleet: true };
+            let targets = vec![app.cfg.targets[0].clone(), node];
+            let rolls = vec![json!({ "at": at(-5000).timestamp(), "machine": "pc1", "service": "api", "i": 3, "k": 3, "n": 3, "phase": "done" })];
+            let mut site = Site { store: reconcile(Store::default(), &targets, &[]), app, targets, seen: Some(at(-6000).timestamp()), told: vec![], rolls, starts: [(-9000, "a"), (-8980, "a"), (-8960, "a")], crashes: vec![] };
+            site.read_rolls();
+            site
+        }
+
+        fn stats_restarts(&mut self) {
+            self.store = serde_json::from_value(serde_json::to_value(&self.store).unwrap()).unwrap();
+            self.told = last_rolls(&self.store);
+            self.seen = self.told.first().map(|(_, at, _)| at.timestamp());
+        }
+
+        fn read_rolls(&mut self) {
+            let events = new_rolls(&json!({ "recent": self.rolls }), &mut self.seen, &mut self.told, &self.app.cfg, &self.targets);
+            note_rolls(&mut self.store, &self.app.cfg, &self.targets, events);
+        }
+
+        fn poll(&mut self, now: i64, reached: usize) {
+            for (t, i) in [(0, reached), (1, 0)] {
+                let (start, build) = self.starts[i];
+                if start > now {
+                    continue;
+                }
+                let steps = api_steps(&self.store, &self.app.cfg, &self.targets[t]);
+                apply_answer(&mut self.store.targets[t], ok((now - start) as u64, build), at(now), TimeDelta::milliseconds(10), 3, &steps);
+            }
+        }
+
+        fn run(&mut self, seed: u64, promotes: &[(i64, &'static str)], crashes: &[(i64, usize)], stats_restarts: &[i64]) {
+            let mut pick = picks(seed);
+            for now in 0..1500i64 {
+                for (start, build) in promotes {
+                    for i in 0..3 {
+                        let step = start + i as i64 * 20;
+                        let phase = [(0, "restarting"), (14, "done")].into_iter().find(|(after, _)| step + after == now);
+                        if let Some((_, phase)) = phase {
+                            self.rolls.push(json!({ "at": at(now).timestamp(), "machine": "pc1", "service": "api", "i": i + 1, "k": i + 1, "n": 3, "phase": phase }));
+                        }
+                        if step + 7 == now {
+                            self.starts[i] = (now, build);
+                        }
+                    }
+                }
+                for (_, i) in crashes.iter().filter(|(t, _)| *t == now) {
+                    self.starts[*i].0 = now;
+                    self.crashes.push(now);
+                }
+                if stats_restarts.contains(&now) {
+                    self.stats_restarts();
+                }
+                let busy = promotes.iter().any(|(start, _)| (*start..start + 60).contains(&now));
+                if now % 30 == 3 || (busy && now % 5 == 3 && self.seen >= Some(at(now - 25).timestamp())) {
+                    self.read_rolls();
+                }
+                if now % 15 == 0 {
+                    self.poll(now, pick());
+                }
+            }
+        }
+
+        fn told(&self, t: usize) -> Vec<(bool, bool)> {
+            let events = serde_json::to_value(&self.store.targets[t].events).unwrap();
+            let time = |v: &Value| v.as_str().unwrap().parse::<DateTime<Utc>>().unwrap();
+            let crashed = |e: &Value| self.crashes.iter().any(|c| time(&e["began"][0]) <= at(*c) && at(*c) <= time(&e["began"][1]));
+            events.as_array().unwrap().iter().filter(|e| e["kind"] == "restart").map(|e| (crashed(e), e["unplanned"] == true)).collect()
+        }
+    }
+
+    #[test]
+    fn promotes_close_together_hide_no_crash_and_are_no_crash() {
+        let mut heard = [0; 2];
+        for seed in 1..4 {
+            for apart in [75i64, 113, 290, 330] {
+                for builds in [["a", "a"], ["b", "b"], ["a", "b"], ["b", "c"]] {
+                    let promotes = [(100, builds[0]), (100 + apart, builds[1])];
+                    let end = 100 + apart + 60;
+                    for crash in [None, Some(end - 23), Some(end - 4), Some(end + 1), Some(end + 90), Some(end + 270), Some(162), Some(98)] {
+                        for stats in [vec![], vec![112, 100 + apart + 26]] {
+                            let mut site = Site::new();
+                            let crashes: Vec<(i64, usize)> = crash.map(|t| (t, 0)).into_iter().collect();
+                            site.run(seed, &promotes, &crashes, &stats);
+                            for t in [0, 1] {
+                                let told = site.told(t);
+                                assert!(told.iter().all(|(crashed, unplanned)| crashed == unplanned), "seed {seed}, {apart} s apart, builds {builds:?}, crash {crash:?}, stats {stats:?}, target {t}: {told:?}");
+                                heard[t] += told.iter().filter(|(crashed, _)| *crashed).count();
+                                assert!(t == 0 || told.len() >= 2, "{told:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(heard.iter().all(|n| *n > 200), "{heard:?}");
+    }
+
+    #[test]
+    fn a_roll_step_of_the_second_already_read_is_told_once() {
+        let mut site = Site::new();
+        let step = |service: &str| json!({ "at": at(100).timestamp(), "machine": "pc1", "service": service, "i": 1, "k": 1, "n": 3, "phase": "restarting" });
+        for (service, lines) in [("chat", 1), ("events", 2), ("api", 3)] {
+            site.rolls.push(step(service));
+            for _ in 0..3 {
+                site.read_rolls();
+                site.stats_restarts();
+            }
+            assert_eq!(texts(&site.store.targets[1], "roll").iter().filter(|text| text.contains(" restarting ")).count(), lines, "{service}");
+        }
+        site.store.targets[1].events.retain(|e| e.kind != "roll");
+        site.read_rolls();
+        assert!(texts(&site.store.targets[1], "roll").is_empty(), "a line the list dropped does not come back");
+        site.seen = None;
+        site.told = vec![];
+        site.read_rolls();
+        site.read_rolls();
+        assert!(texts(&site.store.targets[1], "roll").is_empty(), "the first read only learns");
+    }
+
+    #[test]
+    fn a_crash_is_told_also_without_roll_steps_of_that_machine() {
+        let mut site = Site::new();
+        site.run(3, &[], &[(400, 0), (700, 0), (1000, 0)], &[]);
+        assert_eq!(site.told(1), vec![(true, true); 3]);
+        assert!(site.told(0).iter().all(|told| *told == (true, true)));
+    }
+
+    #[test]
     fn a_new_release_is_an_event() {
         let mut t = TargetState::default();
         let (mut a, mut b) = (ok(10, "aaa"), ok(20, "aaa"));
@@ -4549,6 +5039,22 @@ mod tests {
         merge_errors(&mut t, vec![json!({ "id": 3 }), json!({ "id": 2 })]);
         let ids: Vec<i64> = t.errors.iter().map(|r| r["id"].as_i64().unwrap()).collect();
         assert_eq!(ids, vec![3, 2, 1]);
+    }
+
+    #[test]
+    fn errors_after_a_wiped_debug_database_are_kept() {
+        let row = |id: i64, at: i64| json!({ "id": id, "at": DateTime::from_timestamp(1_797_000_000 + at, 0).unwrap() });
+        let ids = |t: &TargetState| t.errors.iter().map(|r| r["id"].as_i64().unwrap()).collect::<Vec<_>>();
+        let mut t = TargetState::default();
+        merge_errors(&mut t, (901..=1000).map(|id| row(id, id)).collect());
+        merge_errors(&mut t, vec![]);
+        assert_eq!(ids(&t).len(), KEEP_ERRORS);
+        merge_errors(&mut t, vec![row(2, 2002), row(1, 2001)]);
+        assert_eq!(ids(&t), [2, 1]);
+        merge_errors(&mut t, vec![row(3, 2003), row(2, 2002)]);
+        assert_eq!(ids(&t), [3, 2, 1]);
+        merge_errors(&mut t, vec![row(2, 2002)]);
+        assert_eq!(ids(&t), [3, 2, 1]);
     }
 
     fn dep(id: i64, release: &str) -> Value {
@@ -5162,6 +5668,8 @@ mod tests {
         beta: String,
         beta_down: bool,
         beta_health: Option<String>,
+        beta_s3: std::collections::VecDeque<bool>,
+        live_s3: Option<bool>,
         live: String,
         stuck: bool,
         news_down: bool,
@@ -5171,6 +5679,9 @@ mod tests {
         sql: String,
         runs: Vec<Value>,
         compares: usize,
+        hand_pairs: std::collections::HashMap<&'static str, Vec<Value>>,
+        hand_compares: Vec<String>,
+        hand_answers: (Option<u16>, Option<&'static str>, u64),
         target: Option<String>,
         beta_broken: Option<&'static str>,
         node: String,
@@ -5186,8 +5697,9 @@ mod tests {
         let beta = move || {
             let s = s.clone();
             async move {
-                let f = s.lock().unwrap();
-                if f.beta_down { (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false }))) } else { (StatusCode::OK, Json(json!({ "ok": true, "build_version": f.beta_health.as_ref().unwrap_or(&f.beta) }))) }
+                let mut f = s.lock().unwrap();
+                let s3 = if f.beta_s3.len() > 1 { f.beta_s3.pop_front() } else { f.beta_s3.front().copied() };
+                if f.beta_down { (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false }))) } else { (StatusCode::OK, Json(json!({ "ok": true, "s3": s3, "build_version": f.beta_health.as_ref().unwrap_or(&f.beta) }))) }
             }
         };
         let s = site.clone();
@@ -5196,10 +5708,14 @@ mod tests {
             async move {
                 let f = s.lock().unwrap();
                 let sick = f.sick_on == Some(f.live.as_str());
-                (if sick { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::OK }, Json(json!({ "ok": !sick, "build_version": f.live })))
+                (if sick { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::OK }, Json(json!({ "ok": !sick, "s3": f.live_s3, "build_version": f.live })))
             }
         };
-        let node = site.clone();
+        let s = site.clone();
+        let on_node = move || {
+            let s = s.clone();
+            async move { Json(json!({ "ok": true, "build_version": s.lock().unwrap().node })) }
+        };
         let s = site.clone();
         let news = move || {
             let s = s.clone();
@@ -5220,6 +5736,19 @@ mod tests {
                 f.compares += 1;
                 assert_eq!(spec, format!("{}...{}", f.live, f.target.as_ref().unwrap_or(&f.beta)));
                 Json(json!({ "status": "ahead", "files": f.files }))
+            }
+        };
+        let s = site.clone();
+        let hand_compare = move |axum::extract::Path(spec): axum::extract::Path<String>| {
+            let s = s.clone();
+            async move {
+                let (files, (code, status, ms)) = {
+                    let mut f = s.lock().unwrap();
+                    f.hand_compares.push(spec.clone());
+                    (f.hand_pairs.get(spec.as_str()).cloned().unwrap_or_default(), f.hand_answers)
+                };
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                (StatusCode::from_u16(code.unwrap_or(200)).unwrap(), Json(json!({ "status": status.unwrap_or("ahead"), "files": files })))
             }
         };
         let s = site.clone();
@@ -5280,10 +5809,8 @@ mod tests {
                 .route("/beta/api/board-threads", get(beta_page("/api/board-threads")))
                 .route("/beta/api/feed", get(beta_page("/api/feed")))
                 .route("/live/api/health", get(live))
-                .route("/node/api/health", get(move || {
-                    let s = node.clone();
-                    async move { Json(json!({ "ok": true, "build_version": s.lock().unwrap().node })) }
-                }))
+                .route("/node/api/health", get(on_node.clone()))
+                .route("/api/health", get(on_node))
                 .route("/live/", get(|| async { "<html></html>" }))
                 .route("/live/news", get(news.clone()))
                 .route("/live/api/news", get(news))
@@ -5291,6 +5818,7 @@ mod tests {
                 .route("/live/board/b", get(|| async { "<html></html>" }))
                 .route("/live/api/boards/b/threads", get(|| async { Json(json!({ "threads": [] })) }))
                 .route("/repos/o/r/compare/{spec}", get(compare))
+                .route("/repos/o/hand/compare/{spec}", get(hand_compare))
                 .route("/repos/o/r/contents/{*path}", get(contents))
                 .route("/run", post(run))
                 .layer(axum::middleware::from_fn(blip)),
@@ -6323,6 +6851,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_beta_that_lost_storage_waits_only_while_live_has_it() {
+        for (name, beta, live, goes) in [
+            ("broken", vec![false], Some(true), false),
+            ("outage", vec![false], Some(false), true),
+            ("blip", vec![false, true], Some(true), true),
+            ("fine", vec![true], Some(true), true),
+            ("old-live", vec![false], None, true),
+        ] {
+            let fake = site("v902", "v901");
+            fake.lock().unwrap().beta_s3 = beta.into();
+            fake.lock().unwrap().live_s3 = live;
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = live_app(&fake, &base, &format!("storage-{name}"));
+            live_tick(&app, &mut ready("v902")).await;
+            assert_eq!(!fake.lock().unwrap().runs.is_empty(), goes, "{name}");
+            if !goes {
+                assert_eq!(app.slots.live_status()["status"].as_str(), Some("beta unhealthy (beta has no storage, live has it), its 1m start again"));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
     async fn a_beta_whose_board_pages_fail_never_promotes_and_starts_its_clock_again() {
         for path in ["/api/boards", "/api/board-threads", "/api/feed"] {
             let fake = site("v883", "v882");
@@ -6376,6 +6927,12 @@ mod tests {
     }
 
     async fn by_hand(app: &App, version: &str) -> u16 {
+        let (client, live) = (app.hooks.clone(), app.cfg.live.live_url.clone());
+        app.slots.set_released(Arc::new(move |_| {
+            let (client, live) = (client.clone(), live.clone());
+            Box::pin(async move { crate::slot_ctl::Seen { released: Ok(()), main_on: api_health(&client, &live).await.ok().as_ref().and_then(health_version) } })
+        }));
+        app.slots.set_changed(changed_gate(app.hooks.clone(), Arc::default(), app.cfg.versions_from.as_deref().map(|base| base.replace("/repos/o/r", "/repos/o/hand"))));
         let stats = serve(router(app.clone())).await;
         let res = reqwest::Client::new().post(format!("{stats}/api/monitor/slots/promote")).header("cookie", reader(app)).json(&json!({ "version": version, "voice": false })).send().await.unwrap();
         res.status().as_u16()
@@ -6383,6 +6940,320 @@ mod tests {
 
     fn sent_to_main(fake: &Arc<std::sync::Mutex<FakeSite>>) -> Vec<String> {
         fake.lock().unwrap().runs.iter().map(|r| format!("{} {}", r["version"].as_str().unwrap_or(""), r["by"].as_str().unwrap_or("hand"))).collect()
+    }
+
+    fn hand_sends(fake: &Arc<std::sync::Mutex<FakeSite>>) -> Vec<Vec<String>> {
+        fake.lock().unwrap().runs.iter().filter(|r| r["by"].as_str().is_none()).map(sent_services).collect()
+    }
+
+    const HAND_SENDS: [&str; 7] = ["frontend", "api", "chat", "events", "cache", "fleet", "agent"];
+
+    #[tokio::test]
+    async fn a_held_version_promoted_by_hand_still_owes_its_admin_or_blog_change() {
+        for (path, service, other) in [(ADMIN, "admin-web", "blog"), ("blog/web/index.html", "blog", "admin-web")] {
+            let fake = site("v902", "v901");
+            {
+                let mut f = fake.lock().unwrap();
+                f.files = vec![file(path, "modified"), file("api/migrations/0009_x.sql", "added")];
+                f.sql = "DROP TABLE x;".into();
+                let files = f.files.clone();
+                f.hand_pairs.insert("v901...v902", files);
+            }
+            let base = fake_site(fake.clone()).await;
+            let (mut app, dir) = live_app(&fake, &base, &format!("left-out-held-{service}"));
+            slots_again(&mut app, &dir, &base);
+            app.slots.put_on_for_test("main", "v901");
+            live_tick(&app, &mut ready("v902")).await;
+            assert!(app.slots.live_status()["status"].as_str().unwrap().starts_with("held v902"));
+            promote_by_hand(&app, "v902").await;
+            assert_eq!(hand_sends(&fake), [HAND_SENDS], "a promote by hand sends what it always sent");
+            let sent = next_live(&app, &fake, "v903", API, None).await;
+            assert!(sent.contains(&service.to_owned()), "v903 was sent with {sent:?}, {service} stays on v901 for good");
+            assert!(!sent.contains(&other.to_owned()), "{sent:?}");
+            assert_eq!(owed(&app), json!({}));
+            let sent = next_live(&app, &fake, "v904", API, None).await;
+            assert!(!sent.is_empty() && !sent.contains(&service.to_owned()), "paid with v903, v904 was sent with {sent:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reverted_admin_change_leaves_admin_after_a_rollback_by_hand() {
+        let fake = site("v902", "v901");
+        fake.lock().unwrap().hand_pairs.insert("v901...v902", vec![file(ADMIN, "modified")]);
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "left-out-revert");
+        slots_again(&mut app, &dir, &base);
+        assert!(next_live(&app, &fake, "v902", ADMIN, None).await.contains(&"admin-web".to_owned()));
+        promote_by_hand(&app, "v901").await;
+        assert_eq!(hand_sends(&fake), [HAND_SENDS]);
+        let runs = fake.lock().unwrap().runs.len();
+        live_tick(&app, &mut ready("v902")).await;
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some(UNDONE), "the move back by hand holds");
+        assert_eq!(fake.lock().unwrap().runs.len(), runs);
+        let sent = next_live(&app, &fake, "v903", API, None).await;
+        assert!(sent.contains(&"admin-web".to_owned()), "v903 was sent with {sent:?}, admin still runs the reverted v902");
+        assert_eq!((fake.lock().unwrap().live.as_str(), owed(&app)), ("v903", json!({})));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_promote_by_hand_across_no_admin_or_blog_change_owes_nothing() {
+        let fake = site("v902", "v901");
+        fake.lock().unwrap().hand_pairs.insert("v901...v902", vec![file(API, "modified")]);
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "left-out-none");
+        slots_again(&mut app, &dir, &base);
+        app.slots.put_on_for_test("main", "v901");
+        promote_by_hand(&app, "v902").await;
+        assert_eq!(owed(&app), json!({}));
+        promote_by_hand(&app, "v901").await;
+        assert_eq!(owed(&app), json!({}));
+        fake.lock().unwrap().answers.push_back((false, 423, 0));
+        assert_eq!(by_hand(&app, "v902").await, 423);
+        assert_eq!(owed(&app), json!({}), "a busy runner changes nothing");
+        assert_eq!(fake.lock().unwrap().hand_compares.iter().filter(|c| *c != "v901...v902").count(), 0, "always from the older to the newer");
+        let sent = next_live(&app, &fake, "v903", API, None).await;
+        assert_eq!(sent, HAND_SENDS);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_promote_by_hand_that_cannot_be_compared_goes_as_before_and_owes_both() {
+        for (what, answers, run) in [
+            ("error", (Some(500), None, 0), 200),
+            ("diverged", (None, Some("diverged"), 0), 200),
+            ("hangs", (None, None, 60_000), 503),
+        ] {
+            let fake = site("v902", "v901");
+            fake.lock().unwrap().hand_answers = answers;
+            let base = fake_site(fake.clone()).await;
+            let (mut app, dir) = live_app(&fake, &base, &format!("left-out-unsure-{what}"));
+            slots_again(&mut app, &dir, &base);
+            app.slots.put_on_for_test("main", "v901");
+            fake.lock().unwrap().answers.push_back((true, run, 0));
+            let asked = Instant::now();
+            assert_eq!(by_hand(&app, "v902").await, run, "{what}");
+            assert!(asked.elapsed() < Duration::from_secs(8), "{what}: {:?}", asked.elapsed());
+            assert_eq!(hand_sends(&fake), [HAND_SENDS], "{what}");
+            assert_eq!((fake.lock().unwrap().live.as_str(), owed(&app)), ("v902", json!({ "admin": "v902", "blog": "v902" })), "{what}");
+            let sent = next_live(&app, &fake, "v903", API, None).await;
+            assert!(sent.contains(&"admin-web".to_owned()) && sent.contains(&"blog".to_owned()), "{what}: {sent:?}");
+            assert_eq!(owed(&app), json!({}), "{what}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stats_restart_in_the_middle_of_a_promote_by_hand_owes_both() {
+        let fake = site("v902", "v901");
+        fake.lock().unwrap().answers.push_back((true, 200, 300));
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "left-out-cut-off");
+        slots_again(&mut app, &dir, &base);
+        app.slots.put_on_for_test("main", "v901");
+        let own = app.clone();
+        let run = tokio::spawn(async move { by_hand(&own, "v902").await });
+        let path = dir.join("slot-state.json");
+        let mut mid = String::new();
+        wait_for("the run", || {
+            mid = std::fs::read_to_string(&path).unwrap_or_default();
+            mid.contains("\"pending\":true")
+        })
+        .await;
+        assert_eq!(run.await.unwrap(), 200);
+        assert_eq!(owed(&app), json!({}));
+        std::fs::write(&path, mid).unwrap();
+        slots_again(&mut app, &dir, &base);
+        assert_eq!(owed(&app), json!({ "admin": "v902", "blog": "v902" }));
+        let sent = next_live(&app, &fake, "v903", API, None).await;
+        assert!(sent.contains(&"admin-web".to_owned()) && sent.contains(&"blog".to_owned()), "{sent:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_admin_step_a_move_back_by_hand_and_the_next_version_pay_every_debt() {
+        for back_first in [true, false] {
+            let fake = site("v902", "v901");
+            fake.lock().unwrap().hand_pairs.insert("v901...v902", vec![file(ADMIN, "modified")]);
+            let base = fake_site(fake.clone()).await;
+            let (mut app, dir) = live_app(&fake, &base, &format!("left-out-failed-{back_first}"));
+            slots_again(&mut app, &dir, &base);
+            next_live(&app, &fake, "v902", ADMIN, STEP_FAILED).await;
+            assert_eq!(owed(&app), json!({ "admin": "v902" }));
+            let last = if back_first {
+                promote_by_hand(&app, "v901").await;
+                live_tick(&app, &mut ready("v902")).await;
+                assert_eq!(fake.lock().unwrap().live, "v901", "held after the move back by hand");
+                "v903"
+            } else {
+                assert!(next_live(&app, &fake, "v903", API, None).await.contains(&"admin-web".to_owned()));
+                promote_by_hand(&app, "v902").await;
+                assert_eq!(owed(&app), json!({}), "v903 changed nothing in admin");
+                live_tick(&app, &mut ready("v903")).await;
+                assert_eq!(fake.lock().unwrap().live, "v902", "held after the move back by hand");
+                "v904"
+            };
+            let sent = next_live(&app, &fake, last, API, None).await;
+            assert_eq!(sent.contains(&"admin-web".to_owned()), back_first, "{sent:?}");
+            assert_eq!((fake.lock().unwrap().live.as_str(), owed(&app)), (last, json!({})));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    fn pair(fake: &Arc<std::sync::Mutex<FakeSite>>, spec: &'static str, path: &str) {
+        fake.lock().unwrap().hand_pairs.insert(spec, vec![file(path, "modified")]);
+    }
+
+    fn compare_fails(fake: &Arc<std::sync::Mutex<FakeSite>>, on: bool) {
+        fake.lock().unwrap().hand_answers = (on.then_some(500), None, 0);
+    }
+
+    async fn token_deploys(app: &App, version: &str, services: &[&str]) -> u16 {
+        let stats = serve(router(app.clone())).await;
+        reqwest::Client::new().post(format!("{stats}/api/monitor/slots/deploy")).bearer_auth(DEPLOY_TOKEN).json(&json!({ "slot": "main", "version": version, "services": services })).send().await.unwrap().status().as_u16()
+    }
+
+    fn all_runs(fake: &Arc<std::sync::Mutex<FakeSite>>) -> Vec<String> {
+        fake.lock().unwrap().runs.iter().map(|r| format!("{} {}{}{}", r["version"].as_str().unwrap_or(""), r["by"].as_str().unwrap_or("hand"), if r["rollback"] == true { " rollback" } else { "" }, if sent_services(r).contains(&"admin-web".to_owned()) { " +admin" } else { "" })).collect()
+    }
+
+    async fn moved_back_in_the_check(name: &str, by_hand_first: bool, v902_changes: &'static str, no_answer: bool, moved: bool) {
+        let fake = site("v901", "v900");
+        pair(&fake, "v900...v901", ADMIN);
+        pair(&fake, "v901...v902", v902_changes);
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, name);
+        slots_again(&mut app, &dir, &base);
+        {
+            let live = &mut Arc::get_mut(&mut app.cfg).unwrap().live;
+            live.settle = Duration::from_millis(150);
+            live.tries = 10;
+        }
+        app.slots.put_on_for_test("main", "v900");
+        if by_hand_first {
+            promote_by_hand(&app, "v901").await;
+        } else {
+            next_live(&app, &fake, "v901", ADMIN, STEP_FAILED).await;
+        }
+        assert_eq!(owed(&app), json!({ "admin": "v901" }));
+        {
+            let mut f = fake.lock().unwrap();
+            f.news_down = true;
+            f.asked.clear();
+        }
+        compare_fails(&fake, no_answer);
+        let person = async {
+            first_news(&fake).await;
+            if moved {
+                promote_by_hand(&app, "v901").await;
+            }
+        };
+        let (sent, ()) = tokio::join!(next_live(&app, &fake, "v902", v902_changes, None), person);
+        assert!(sent.contains(&"admin-web".to_owned()));
+        let runs = all_runs(&fake);
+        let debt = owed(&app);
+        fake.lock().unwrap().news_down = false;
+        compare_fails(&fake, false);
+        let sent = next_live(&app, &fake, "v903", API, None).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        let admin_went_back = runs.last().unwrap().ends_with("rollback +admin");
+        assert!(!admin_went_back || sent.contains(&"admin-web".to_owned()), "admin is back on v900, live is on v903 and nothing is owed: {runs:?} {debt}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_promote_by_hand_in_the_check_keeps_the_debt_a_failed_rollback_needs() {
+        for person in [false, true] {
+            let fake = site("v902", "v901");
+            pair(&fake, "v902...v903", API);
+            let base = fake_site(fake.clone()).await;
+            let (mut app, dir) = live_app(&fake, &base, &format!("left-out-refused-{person}"));
+            slots_again(&mut app, &dir, &base);
+            {
+                let live = &mut Arc::get_mut(&mut app.cfg).unwrap().live;
+                live.settle = Duration::from_millis(150);
+                live.tries = 10;
+            }
+            app.slots.put_on_for_test("main", "v901");
+            fake.lock().unwrap().news_down = true;
+            let moves = async {
+                first_news(&fake).await;
+                if person {
+                    {
+                        let mut f = fake.lock().unwrap();
+                        f.refusal = None;
+                        f.answers.push_back((false, 503, 100));
+                    }
+                    assert_eq!(by_hand(&app, "v903").await, 503);
+                }
+                let mut f = fake.lock().unwrap();
+                f.refusal = Some("the main deploy is done but admin did not deploy");
+                f.answers.push_back((true, 503, 0));
+            };
+            tokio::join!(next_live(&app, &fake, "v902", ADMIN, None), moves);
+            let (runs, debt) = (all_runs(&fake), owed(&app));
+            fake.lock().unwrap().news_down = false;
+            let sent = next_live(&app, &fake, "v904", API, None).await;
+            assert!(sent.contains(&"admin-web".to_owned()), "person {person}: admin still runs v902, live came from v901: {runs:?} {debt}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_older_admin_by_token_does_not_pay_a_newer_one_left_out_by_hand() {
+        let fake = site("v902", "v901");
+        pair(&fake, "v902...v905", ADMIN);
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "left-out-token");
+        slots_again(&mut app, &dir, &base);
+        next_live(&app, &fake, "v902", ADMIN, STEP_FAILED).await;
+        promote_by_hand(&app, "v905").await;
+        assert_eq!(token_deploys(&app, "v903", &["admin-web", "admin-api"]).await, 200);
+        let sent = next_live(&app, &fake, "v906", API, None).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(sent.contains(&"admin-web".to_owned()), "admin is on v903, the change of v905 never goes");
+    }
+
+    #[tokio::test]
+    async fn a_debt_out_of_tries_goes_with_the_next_version_when_a_promote_by_hand_cannot_be_compared() {
+        let fake = site("v902", "v902");
+        compare_fails(&fake, true);
+        let base = fake_site(fake.clone()).await;
+        let (mut app, dir) = live_app(&fake, &base, "left-out-tries");
+        slots_again(&mut app, &dir, &base);
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "main": { "version": "v902", "by": "auto", "at": "2026-12-22T00:00:00+00:00" } }, "owed": { "admin": { "version": "v898", "tries": 4, "at": Utc::now().to_rfc3339() } } }).to_string()).unwrap();
+        promote_by_hand(&app, "v905").await;
+        let sent = next_live(&app, &fake, "v906", API, None).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(sent.contains(&"admin-web".to_owned()), "v905 may have changed admin, v906 went with {sent:?}");
+    }
+
+    #[tokio::test]
+    async fn a_promote_by_hand_after_live_moved_outside_stats_still_owes_admin() {
+        let mut lost = vec![];
+        for to in ["v901", "v902"] {
+            let fake = site("v903", "v903");
+            pair(&fake, "v901...v902", API);
+            pair(&fake, "v901...v903", ADMIN);
+            pair(&fake, "v902...v903", ADMIN);
+            let base = fake_site(fake.clone()).await;
+            let (mut app, dir) = live_app(&fake, &base, &format!("left-out-outside-{to}"));
+            slots_again(&mut app, &dir, &base);
+            app.slots.put_on_for_test("main", "v901");
+            promote_by_hand(&app, to).await;
+            let sent = next_live(&app, &fake, "v904", API, None).await;
+            let _ = std::fs::remove_dir_all(&dir);
+            if !sent.contains(&"admin-web".to_owned()) {
+                lost.push(to);
+            }
+        }
+        assert!(lost.is_empty(), "admin runs v903, v904 took it out again, not sent after {lost:?}");
+    }
+
+    #[tokio::test]
+    async fn a_move_back_by_hand_during_the_check_never_loses_an_older_admin_debt() {
+        let one = |i: usize, by_hand_first: bool, path: &'static str, no_answer: bool, moved: bool| async move { moved_back_in_the_check(&format!("left-out-mid-check-{i}"), by_hand_first, path, no_answer, moved).await };
+        tokio::join!(one(0, false, API, false, true), one(1, true, API, false, true), one(2, true, API, true, true), one(3, true, ADMIN, false, true), one(4, false, ADMIN, false, true), one(5, true, API, false, false), one(6, true, ADMIN, false, false));
     }
 
     const UNDONE: &str = "v902 rolled back, waits for a newer beta or a promote";
@@ -6651,6 +7522,334 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[derive(Clone)]
+    struct Node {
+        pages: &'static str,
+        apis: Vec<Container>,
+        pages_heard: bool,
+        apis_heard: bool,
+    }
+
+    fn api_on(n: u8, version: &str, state: &str, health: Option<&str>, restarts: u64) -> Container {
+        Container { name: format!("api-{n}-pc1"), service: Some(format!("api-{n}")), project: Some("nodentity".into()), state: state.into(), health: health.map(str::to_owned), restarts: Some(restarts), image: format!("ghcr.io/o/nodentity-api:{version}"), ..Default::default() }
+    }
+
+    fn node(pages: &'static str, apis: Vec<Container>) -> Node {
+        Node { pages, apis, pages_heard: true, apis_heard: true }
+    }
+
+    fn old_node() -> Node {
+        node("v902", vec![api_on(7, "v901", "running", Some("healthy"), 0)])
+    }
+
+    fn dead_node() -> Node {
+        node("v902", vec![api_on(7, "v902", "running", Some("unhealthy"), 0), api_on(8, "v902", "restarting", None, 9)])
+    }
+
+    async fn report(metrics: &Mutex<HashMap<String, History>>, n: &Node) {
+        let now = Utc::now();
+        let mut m = metrics.lock().await;
+        let old = now - TimeDelta::minutes(10);
+        m.insert("prod".into(), History { agent: Some(json!({ "pages": { "current": "ccccccc", "version": n.pages, "scanned_at": if n.pages_heard { now } else { old } } })), ..Default::default() });
+        let at = if n.apis_heard { now } else { old };
+        m.insert("pc1".into(), History { heard: Some(Heard { at, received: at, containers: n.apis.clone() }), ..Default::default() });
+    }
+
+    struct Late {
+        fake: Arc<std::sync::Mutex<FakeSite>>,
+        app: App,
+        dir: PathBuf,
+        base: String,
+        node: Arc<std::sync::Mutex<Node>>,
+        agents: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for Late {
+        fn drop(&mut self) {
+            self.agents.abort();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    const NO_API: (&str, StatusCode, usize) = ("/live/api/health", StatusCode::SERVICE_UNAVAILABLE, usize::MAX);
+    const ADMIN_MISSED: &str = "the main deploy is done but admin did not deploy";
+
+    async fn late(name: &str, moved: bool, said: Option<&'static str>, after: Node) -> Late {
+        let (fake, mut app, dir, base) = admin_step_fails(&format!("late-{name}"), vec![]).await;
+        {
+            let mut f = fake.lock().unwrap();
+            f.answers = [(moved, 503, 0)].into();
+            f.refusal = said;
+        }
+        Arc::get_mut(&mut app.cfg).unwrap().live.tries = 12;
+        let hub = app.targets()[0].clone();
+        let pc1 = Target { name: "pc1".into(), url: "http://127.0.0.1:4300".into(), token: None, off: false, fleet: true };
+        *app.targets.write().unwrap() = Arc::new(vec![hub, pc1]);
+        report(&app.metrics, &Node { pages: "v901", ..after.clone() }).await;
+        let node = Arc::new(std::sync::Mutex::new(after));
+        let (own, kept, site) = (app.metrics.clone(), node.clone(), fake.clone());
+        let agents = tokio::spawn(async move {
+            loop {
+                let sent = site.lock().unwrap().runs.len();
+                let last = site.lock().unwrap().runs.last().map(|r| r["rollback"] == true);
+                let mut n = kept.lock().unwrap().clone();
+                if sent == 0 || last == Some(true) {
+                    n.pages = "v901";
+                }
+                report(&own, &n).await;
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        Late { fake, app, dir, base, node, agents }
+    }
+
+    impl Late {
+        async fn tick(&self) -> Value {
+            live_tick(&self.app, &mut ready("v902")).await;
+            self.app.slots.live_status()
+        }
+
+        fn sick(&self) {
+            self.fake.lock().unwrap().blips = vec![NO_API];
+        }
+    }
+
+    #[tokio::test]
+    async fn new_pages_over_the_old_api_after_a_failed_run_go_back_once() {
+        let (hook, posts) = fake_hook().await;
+        let mut l = late("mixed", false, None, old_node()).await;
+        hooked(&mut l.app, &l.dir, &hook);
+        let s = l.tick().await;
+        assert_eq!((s["last"]["action"].as_str(), s["last"]["error"].as_str()), (Some("rolled back"), Some("runner refused; the pages are on v902, the api is still on v901")), "{s}");
+        assert_eq!(sent_to_main(&l.fake), ["v902 auto", "v901 auto"]);
+        let back = l.fake.lock().unwrap().runs[1].clone();
+        assert_eq!((back["rollback"].as_bool(), back["from"].as_str()), (Some(true), Some("v902")));
+        assert!(!sent_services(&back).contains(&"admin-web".to_owned()), "the run stopped before admin, so admin has nothing to take back");
+        assert_eq!(owed(&l.app), json!({ "admin": "v902" }));
+        while main_on(&l.app).await.as_deref() != Some("v901") {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        for _ in 0..4 {
+            assert_eq!(l.tick().await["status"].as_str(), Some("v902 rolled back, waits for a newer beta or a promote"));
+        }
+        assert_eq!(sent_to_main(&l.fake).len(), 2, "never a loop");
+        let got = settled(&posts, 2).await;
+        assert!(got.len() == 1 && got[0].starts_with("live deploy ROLLED BACK"), "{got:?}");
+    }
+
+    #[tokio::test]
+    async fn every_api_dead_after_a_failed_run_goes_back_once() {
+        let l = late("dead", true, Some(ADMIN_MISSED), dead_node()).await;
+        l.sick();
+        let s = l.tick().await;
+        assert_eq!((s["last"]["action"].as_str(), s["last"]["error"].as_str()), (Some("rolled back"), Some("the main deploy is done but admin did not deploy; the pages are on v902, no api answers")), "{s}");
+        assert_eq!((sent_to_main(&l.fake), l.fake.lock().unwrap().live.as_str()), (vec!["v902 auto".to_owned(), "v901 auto".to_owned()], "v901"));
+        assert!(sent_services(&l.fake.lock().unwrap().runs[1]).contains(&"admin-web".to_owned()), "the run reached admin, so admin goes back too");
+        for _ in 0..3 {
+            l.tick().await;
+        }
+        assert_eq!(sent_to_main(&l.fake).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_without_proof_that_live_is_half_out_is_left_alone() {
+        let looping = |restarts| api_on(7, "v902", "running", Some("starting"), restarts);
+        let old_api = vec![api_on(7, "v901", "running", Some("healthy"), 0)];
+        let cases: Vec<(&str, bool, Node)> = vec![
+            ("the run failed before the pages went out", false, node("v901", old_api.clone())),
+            ("the run failed before the pages went out and no api answers", true, Node { pages: "v901", ..dead_node() }),
+            ("the page report is an old one", false, Node { pages_heard: false, ..node("v902", old_api) }),
+            ("the page report is an old one and no api answers", true, Node { pages_heard: false, ..dead_node() }),
+            ("the container list is an old one", true, Node { apis_heard: false, ..dead_node() }),
+            ("no api is on the list", true, node("v902", vec![])),
+            ("docker gave the agent no list", false, node("v902", vec![])),
+            ("a new api was just made", false, node("v902", vec![api_on(7, "v902", "created", None, 0), api_on(8, "v901", "running", Some("healthy"), 0)])),
+            ("the apis run fine, only the way to them is down", true, node("v902", vec![api_on(7, "v902", "running", Some("healthy"), 0)])),
+            ("one api runs fine", true, node("v902", vec![api_on(7, "v902", "running", Some("unhealthy"), 0), api_on(8, "v902", "running", Some("healthy"), 0)])),
+            ("an api is still starting", true, node("v902", vec![looping(0)])),
+            ("the apis were stopped by a person", true, node("v902", vec![api_on(7, "v902", "exited", None, 0), api_on(8, "v902", "exited", None, 0)])),
+            ("the dead api is not the new one", true, node("v902", vec![api_on(7, "v902", "restarting", None, 3), api_on(8, "v901", "restarting", None, 3)])),
+        ];
+        let one = |i: usize, what: &'static str, sick: bool, n: Node| async move {
+            let l = late(&format!("alone-{i}"), false, None, n).await;
+            if sick {
+                l.sick();
+            }
+            let s = l.tick().await;
+            assert_eq!((s["last"]["action"].as_str(), s["last"]["error"].as_str()), (Some("failed"), Some("runner refused")), "{what}");
+            assert_eq!(sent_to_main(&l.fake), ["v902 auto"], "{what}");
+            assert!(l.app.slots.deploys_idle(), "{what}");
+        };
+        futures_util::future::join_all(cases.into_iter().enumerate().map(|(i, (what, sick, n))| one(i, what, sick, n))).await;
+    }
+
+    #[tokio::test]
+    async fn dead_apis_are_not_blamed_on_the_version_when_beta_or_storage_is_down_too() {
+        let l = late("beta-down", true, Some(ADMIN_MISSED), dead_node()).await;
+        l.sick();
+        let asked = Utc::now();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let dead = async |app: &App, version: &str| apis_dead(app, version, node_apis(app, asked).await.unwrap()).await;
+        l.fake.lock().unwrap().blips.push(("/beta/api/health", StatusCode::SERVICE_UNAVAILABLE, usize::MAX));
+        assert!(!dead(&l.app, "v902").await);
+        l.sick();
+        assert!(dead(&l.app, "v902").await, "the same list with beta up");
+        assert!(!dead(&l.app, "v903").await);
+        let base = serve(Router::new().route("/api/health", get(|| async { Json(json!({ "ok": true, "build_version": "v902", "s3": false })) }))).await;
+        let mut app = App { metrics: l.app.metrics.clone(), targets: l.app.targets.clone(), ..gated(Gate::new()) };
+        Arc::get_mut(&mut app.cfg).unwrap().live.beta_url = base;
+        assert!(!dead(&app, "v902").await, "storage is down");
+    }
+
+    #[tokio::test]
+    async fn a_box_without_an_api_never_blocks_and_one_with_an_api_must_be_heard() {
+        let l = late("two-boxes", true, Some(ADMIN_MISSED), dead_node()).await;
+        let mut all = l.app.targets().to_vec();
+        all.push(Target { name: "laptop".into(), url: "http://127.0.0.1:4301".into(), token: None, off: false, fleet: true });
+        *l.app.targets.write().unwrap() = Arc::new(all);
+        let asked = Utc::now();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(node_apis(&l.app, asked).await.is_none(), "never heard");
+        let last = |service: &str| History { latest: Some(Sample { containers: vec![Container { service: Some(service.into()), state: "running".into(), ..Default::default() }], ..Default::default() }), ..Default::default() };
+        l.app.metrics.lock().await.insert("laptop".into(), last("api"));
+        assert!(node_apis(&l.app, asked).await.is_none(), "an api there may still serve");
+        l.app.metrics.lock().await.insert("laptop".into(), last("blog"));
+        assert_eq!(node_apis(&l.app, asked).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_node_that_was_away_for_the_first_round_is_still_judged_unless_a_newer_version_is_out() {
+        for newer in [false, true] {
+            let l = late(&format!("away-{newer}"), false, None, Node { apis_heard: false, ..old_node() }).await;
+            l.sick();
+            if newer {
+                l.app.versions.lock().await.list = vec![json!({ "release": "v903" }), json!({ "release": "v902" })];
+            }
+            let back = async {
+                let slots = l.app.slots.clone();
+                wait_for("the failed run", || slots.live_status()["last"]["action"] == "failed").await;
+                tokio::time::sleep(Duration::from_millis(1100)).await;
+                l.fake.lock().unwrap().blips.clear();
+                l.node.lock().unwrap().apis_heard = true;
+            };
+            let (s, ()) = tokio::join!(l.tick(), back);
+            assert_eq!(sent_to_main(&l.fake).len(), if newer { 1 } else { 2 }, "{s}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_api_that_is_up_or_starting_is_waited_for_also_when_fleet_is_silent() {
+        for state in ["starting", "healthy"] {
+            let l = late(&format!("starting-{state}"), false, None, node("v902", vec![api_on(7, "v902", "running", Some(state), 0), api_on(8, "v901", "running", Some("healthy"), 0)])).await;
+            l.tick().await;
+            assert_eq!(sent_to_main(&l.fake), ["v902 auto"], "{state}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_stopped_at_its_limit_takes_no_admin_back() {
+        let l = late("limit", false, Some("stopped after 40 minutes without finishing"), old_node()).await;
+        assert_eq!(l.tick().await["last"]["action"].as_str(), Some("rolled back"));
+        assert!(!sent_services(&l.fake.lock().unwrap().runs[1]).contains(&"admin-web".to_owned()));
+        assert_eq!(owed(&l.app), json!({ "admin": "v902" }));
+    }
+
+    #[tokio::test]
+    async fn an_api_that_answers_anything_is_not_dead() {
+        let sick = serve(Router::new().route("/api/health", get(|| async { (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false, "postgres": false }))) }))).await;
+        let gone = {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            format!("http://{}", l.local_addr().unwrap())
+        };
+        let at = |base: &str| Instance { name: "pc1 api".into(), client: quick(false), url: format!("{base}/api/health"), image_tag: None };
+        assert!(silent(vec![at(&gone), at(&gone)]).await);
+        assert!(!silent(vec![at(&gone), at(&sick)]).await);
+    }
+
+    #[tokio::test]
+    async fn a_roll_still_going_on_the_node_is_waited_for() {
+        for (ago, back) in [(30, false), (400, true)] {
+            let l = late(&format!("rolling-{ago}"), false, None, old_node()).await;
+            *l.app.rolls.write().unwrap() = json!({ "active": [{ "machine": "pc1", "service": "api", "k": 1, "n": 3, "phase": "restarting", "instance": 1, "updated": Utc::now().timestamp() - ago }] });
+            l.tick().await;
+            assert_eq!(sent_to_main(&l.fake).len(), if back { 2 } else { 1 }, "last heard of {ago}s ago");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_half_out_version_that_changes_before_the_rollback_is_left_alone() {
+        for (what, how) in [("the api came up", 0), ("the pages went back", 1), ("the page report stopped", 2), ("another version", 3)] {
+            let l = late(&format!("changed-{how}"), false, None, old_node()).await;
+            let turn = l.app.slots.hold_runs_for_test().await;
+            let change = async {
+                let slots = l.app.slots.clone();
+                wait_for("the failed run", || slots.live_status()["last"]["action"] == "failed").await;
+                tokio::time::sleep(Duration::from_millis(900)).await;
+                match how {
+                    0 => l.fake.lock().unwrap().live = "v902".into(),
+                    1 => l.node.lock().unwrap().pages = "v901",
+                    2 => l.node.lock().unwrap().pages_heard = false,
+                    _ => l.fake.lock().unwrap().live = "v903".into(),
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                drop(turn);
+            };
+            let failed = async {
+                l.app.slots.write_live(crate::slot_ctl::Live { unchecked: true, ..live_record("failed", "v902", "v901", "runner refused", vec![], ("", "")) });
+                l.fake.lock().unwrap().runs.push(json!({ "version": "v902", "by": "auto" }));
+                live_finish(&l.app, "v902".into(), "v901".into(), vec![], Some("runner refused".into()), false).await
+            };
+            let ((status, ..), ()) = tokio::join!(failed, change);
+            assert_eq!(sent_to_main(&l.fake), ["v902 auto"], "{what}: {status}");
+            assert!(status.contains("the pages are on v902, the api is still on v901") && status.contains("not rolled back"), "{what}: {status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_half_out_version_moved_by_hand_is_not_rolled_back() {
+        for to in ["v901", "v902", "v903"] {
+            let l = late(&format!("hand-{to}"), false, None, old_node()).await;
+            let person = async {
+                let slots = l.app.slots.clone();
+                wait_for("the failed run", || slots.live_status()["last"]["action"] == "failed").await;
+                assert_eq!(by_hand(&l.app, to).await, 200);
+            };
+            let (s, ()) = tokio::join!(l.tick(), person);
+            assert_eq!(sent_to_main(&l.fake), ["v902 auto".to_owned(), format!("{to} hand")], "{s}");
+            assert_eq!(l.fake.lock().unwrap().live, to);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_half_out_version_is_rolled_back_also_after_a_stats_restart() {
+        let mut l = late("restart", false, None, old_node()).await;
+        let own = l.app.clone();
+        let check = tokio::spawn(async move { live_tick(&own, &mut ready("v902")).await });
+        let slots = l.app.slots.clone();
+        wait_for("the failed run", || slots.live_status()["last"]["action"] == "failed").await;
+        check.abort();
+        let _ = check.await;
+        let (dir, base) = (l.dir.clone(), l.base.clone());
+        slots_again(&mut l.app, &dir, &base);
+        let s = restarted(&l.app).await;
+        assert_eq!(s["last"]["action"].as_str(), Some("rolled back"), "{s}");
+        assert_eq!(sent_to_main(&l.fake), ["v902 auto", "v901 auto"]);
+        slots_again(&mut l.app, &dir, &base);
+        assert!(l.app.slots.pick_up_check().is_none(), "judged once");
+    }
+
+    #[tokio::test]
+    async fn a_rollback_to_a_version_that_is_broken_too_ends_there() {
+        let l = late("target-broken", false, None, old_node()).await;
+        l.fake.lock().unwrap().answers.push_back((false, 503, 0));
+        let s = l.tick().await;
+        assert_eq!(s["last"]["action"].as_str(), Some("rollback failed"), "{s}");
+        for _ in 0..4 {
+            l.tick().await;
+        }
+        assert_eq!(sent_to_main(&l.fake), ["v902 auto", "v901 auto"], "one try, then it waits for a newer version or a person");
+    }
+
     #[tokio::test]
     async fn a_move_by_hand_after_a_failed_admin_step_is_not_undone() {
         for (to, code) in [("v903", 200), ("v902", 200), ("v901", 200), ("v903", 503)] {
@@ -6765,6 +7964,7 @@ mod tests {
     async fn a_check_picked_up_after_a_restart_never_undoes_a_later_promote() {
         for (i, (by_hand_to, during)) in [("v903", false), ("v903", true), ("v902", true), ("v901", true)].into_iter().enumerate() {
             let (fake, app, dir, _) = cut_off(&format!("cut-person-{i}"), vec![BROKEN]).await;
+            app.slots.set_released(Arc::new(|_| Box::pin(async { crate::slot_ctl::Seen { released: Ok(()), main_on: Some("v901".into()) } })));
             if !during {
                 promote_by_hand(&app, by_hand_to).await;
             }
@@ -6989,6 +8189,7 @@ mod tests {
                 let base = fake_site(fake.clone()).await;
                 let (mut app, dir) = live_app(&fake, &base, &format!("hand-back-{by_auto}-{checked_between}"));
                 slots_again(&mut app, &dir, &base);
+                app.slots.put_on_for_test("main", "v901");
                 let mut watch = ready("v902");
                 if by_auto {
                     live_tick(&app, &mut watch).await;
@@ -7696,6 +8897,183 @@ mod tests {
         assert_eq!(kinds, vec!["down"]);
         check.abort();
         metrics.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn app_container(service: &str, state: &str) -> Container {
+        Container { name: format!("{service}-prod"), service: Some(service.into()), state: state.into(), up_since: (state == "running").then(|| at(-3600)), restarts: Some(0), ..Default::default() }
+    }
+
+    async fn say_samples(app: &App, samples: impl IntoIterator<Item = Sample>) -> Vec<String> {
+        let mut alerts = vec![];
+        for s in samples {
+            alerts.extend(service_alerts(app, "prod", &crate::monitor_checks::looks(&[s])).await);
+        }
+        alerts
+    }
+
+    async fn event_lines(app: &App) -> Vec<(String, String)> {
+        let Json(v) = state(State(app.clone())).await;
+        let text = |e: &Value, k: &str| e[k].as_str().unwrap().to_owned();
+        v["targets"][0]["events"].as_array().unwrap().iter().rev().map(|e| (text(e, "kind"), text(e, "text"))).collect()
+    }
+
+    #[tokio::test]
+    async fn a_dead_api_instance_is_one_alert_and_one_line_and_so_is_its_return() {
+        let (app, dir) = watching("dead-api", vec![tgt("prod", "http://127.0.0.1:9")]);
+        app.store.lock().await.targets[0].status = Status::Up;
+        let hour = |from: i64, api_2: &'static str| (from..from + 240).map(move |i| Sample { at: at(i * 15), containers: vec![app_container("api", "running"), app_container("api-2", api_2), app_container("api-3", "running")], ..Default::default() });
+        assert!(say_samples(&app, hour(0, "running")).await.is_empty() && event_lines(&app).await.is_empty());
+        assert_eq!(say_samples(&app, hour(240, "exited")).await, vec!["prod api-2 DOWN: its container is exited"]);
+        let down = ("service-down".to_owned(), "prod api-2 DOWN: its container is exited".to_owned());
+        assert_eq!(event_lines(&app).await, vec![down.clone()]);
+        let again = App { store: Arc::new(Mutex::new(load(&dir).await)), ..app };
+        assert!(say_samples(&again, hour(480, "exited")).await.is_empty(), "a restarted stats has said so already");
+        assert_eq!(say_samples(&again, hour(720, "running")).await, vec!["prod api-2 UP after 2h 00m"]);
+        assert_eq!(event_lines(&again).await, vec![down, ("service-up".to_owned(), "prod api-2 UP after 2h 00m".to_owned())]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn disk_at(t: DateTime<Utc>, percent: u64) -> Sample {
+        let disk = crate::agent::Disk { mount: "/home/docker".into(), used: 8_330_000_000 * percent, total: 833_000_000_000, avail: 8_330_000_000 * (100 - percent) };
+        Sample { at: t, host: crate::agent::Host { disk: vec![disk], ..Default::default() }, ..Default::default() }
+    }
+
+    #[tokio::test]
+    async fn a_nearly_full_disk_is_one_alert_and_one_line_and_so_is_its_return() {
+        let (app, dir) = watching("full-disk", vec![tgt("prod", "http://127.0.0.1:9")]);
+        set(&app, 0, Status::Up, 0, None).await;
+        let t0 = Utc::now();
+        let run = |ticks: std::ops::Range<i32>, percent: u64| ticks.map(move |i| disk_at(t0 + TimeDelta::seconds(15) * i, percent)).collect::<Vec<_>>();
+        assert!(say_each(&app, "prod", run(0..8, 60)).await.is_empty() && event_lines(&app).await.is_empty());
+        assert_eq!(say_each(&app, "prod", run(8..48, 95)).await, vec!["prod disk NEARLY FULL: 95% of /home/docker used"]);
+        let full = ("service-down".to_owned(), "prod disk NEARLY FULL: 95% of /home/docker used".to_owned());
+        assert_eq!(event_lines(&app).await, vec![full.clone()]);
+        assert_eq!(app.store.lock().await.targets[0].status, Status::Up, "a full disk never makes the box down");
+        let again = App { store: Arc::new(Mutex::new(load(&dir).await)), ..app };
+        assert!(say_each(&again, "prod", run(48..60, 95)).await.is_empty(), "a restarted stats has said so already");
+        assert_eq!(say_each(&again, "prod", run(60..70, 60)).await, vec!["prod disk has room again: 60% of /home/docker used"]);
+        assert_eq!(event_lines(&again).await, vec![full, ("service-up".to_owned(), "prod disk has room again: 60% of /home/docker used".to_owned())]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_full_disk_is_told_while_the_box_is_down_and_never_for_one_switched_off() {
+        for (status, lines) in [(Status::Down, 1), (Status::Unknown, 1), (Status::Off, 0)] {
+            let (app, dir) = watching("full-disk-down", vec![tgt("prod", "http://127.0.0.1:9")]);
+            set(&app, 0, status, 3, None).await;
+            let t0 = Utc::now();
+            let said = say_batch(&app, "prod", (0..8).map(|i| disk_at(t0 + TimeDelta::seconds(15) * i, 100)).collect()).await;
+            assert_eq!((said.len(), event_lines(&app).await.len()), (lines, lines), "{status:?}: {said:?}");
+            let Json(v) = state(State(app.clone())).await;
+            assert!(v["targets"][0].get("disk").is_none());
+            assert_eq!(monitor_health(State(app.clone()), axum::http::HeaderMap::new()).await.0["ok"], true, "a full disk never fails health");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    const ALL_APIS: &[&str] = &["api", "api-2", "api-3"];
+
+    fn apis_of_three(t0: DateTime<Utc>, ticks: std::ops::Range<i32>, unhealthy: &[&str]) -> Vec<Sample> {
+        let one = |s: &str| Container { up_since: Some(t0 - TimeDelta::hours(1)), health: Some(if unhealthy.contains(&s) { "unhealthy" } else { "healthy" }.into()), ..app_container(s, "running") };
+        ticks.map(|i| Sample { at: t0 + TimeDelta::seconds(15) * i, containers: ALL_APIS.iter().map(|s| one(s)).collect(), ..Default::default() }).collect()
+    }
+
+    async fn say_batch(app: &App, name: &str, samples: Vec<Sample>) -> Vec<String> {
+        service_alerts(app, name, &crate::monitor_checks::looks(&samples)).await
+    }
+
+    async fn say_each(app: &App, name: &str, samples: Vec<Sample>) -> Vec<String> {
+        let mut said = vec![];
+        for s in samples {
+            said.extend(say_batch(app, name, vec![s]).await);
+        }
+        said
+    }
+
+    fn a_site_and_its_node(name: &str, node: Target) -> (App, PathBuf) {
+        let (mut app, dir) = watching(name, vec![tgt("prod", "http://127.0.0.1:9"), node]);
+        Arc::get_mut(&mut app.cfg).unwrap().targets = vec![tgt("prod", "http://127.0.0.1:9")];
+        (app, dir)
+    }
+
+    async fn set(app: &App, i: usize, status: Status, failures: u32, since: Option<DateTime<Utc>>) {
+        let mut store = app.store.lock().await;
+        let t = &mut store.targets[i];
+        (t.status, t.failures, t.since) = (status, failures, since);
+    }
+
+    #[tokio::test]
+    async fn an_api_that_runs_but_never_answers_is_one_alert_and_one_line_and_so_is_its_return() {
+        let (app, dir) = watching("hung-api", vec![tgt("prod", "http://127.0.0.1:9")]);
+        let t0 = Utc::now() + TimeDelta::minutes(1);
+        set(&app, 0, Status::Up, 0, None).await;
+        assert!(say_each(&app, "prod", apis_of_three(t0, 0..8, &[])).await.is_empty());
+        assert_eq!(say_each(&app, "prod", apis_of_three(t0, 8..72, &["api-2"])).await, vec!["prod api-2 DOWN: it runs but fails its health check"]);
+        assert_eq!(say_each(&app, "prod", apis_of_three(t0, 72..80, &[])).await, vec!["prod api-2 UP after 16m 00s"]);
+        let lines: Vec<String> = event_lines(&app).await.into_iter().map(|(kind, _)| kind).collect();
+        assert_eq!(lines, vec!["service-down", "service-up"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_database_outage_is_the_site_s_line_and_not_one_more_for_each_api() {
+        for (name, node) in [("no-database", Target { fleet: true, ..tgt("node", "http://127.0.0.1:9") }), ("no-database-fixed", tgt("node", "http://127.0.0.1:4300"))] {
+            let (app, dir) = a_site_and_its_node(name, node);
+            let t0 = Utc::now() + TimeDelta::minutes(1);
+            let up = Some(t0 - TimeDelta::hours(1));
+            set(&app, 1, Status::Up, 0, up).await;
+            set(&app, 0, Status::Up, 0, up).await;
+            say_each(&app, "node", apis_of_three(t0, 0..8, &[])).await;
+            set(&app, 0, Status::Up, 2, up).await;
+            assert!(say_each(&app, "node", apis_of_three(t0, 8..16, ALL_APIS)).await.is_empty(), "the site is one miss from down");
+            set(&app, 0, Status::Down, 3, Some(t0)).await;
+            assert!(say_each(&app, "node", apis_of_three(t0, 16..24, ALL_APIS)).await.is_empty(), "the site's own line says it");
+            set(&app, 0, Status::Up, 0, Some(t0 + TimeDelta::seconds(15 * 24 - 1))).await;
+            assert!(say_each(&app, "node", apis_of_three(t0, 24..26, ALL_APIS)).await.is_empty(), "docker asks again within 15 s");
+            assert!(say_each(&app, "node", apis_of_three(t0, 26..34, &[])).await.is_empty());
+            assert_eq!(say_each(&app, "node", apis_of_three(t0, 34..42, &["api-3"])).await, vec!["node api-3 DOWN: it runs but fails its health check"], "the site still answers through the others");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn samples_from_an_outage_that_arrive_after_it_are_not_a_line_for_each_api() {
+        for who in [0, 1] {
+            let (app, dir) = a_site_and_its_node("late", Target { fleet: true, ..tgt("node", "http://127.0.0.1:9") });
+            let t0 = Utc::now() + TimeDelta::minutes(1);
+            set(&app, 0, Status::Up, 0, None).await;
+            set(&app, 1, Status::Up, 0, None).await;
+            say_batch(&app, "node", apis_of_three(t0, 0..4, &[])).await;
+            set(&app, who, Status::Up, 0, Some(t0 + TimeDelta::seconds(15 * 19 + 5))).await;
+            assert!(say_batch(&app, "node", apis_of_three(t0, 4..20, ALL_APIS)).await.is_empty());
+            assert!(say_each(&app, "node", apis_of_three(t0, 20..22, ALL_APIS)).await.is_empty(), "docker asks again within 15 s");
+            assert_eq!(say_each(&app, "node", apis_of_three(t0, 22..30, &["api-2"])).await.len(), 1, "one that stays hung is still told");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn samples_from_before_stats_started_are_not_a_line_for_each_api() {
+        let (app, dir) = a_site_and_its_node("reboot", Target { fleet: true, ..tgt("node", "http://127.0.0.1:9") });
+        let t0 = Utc::now() - TimeDelta::minutes(10);
+        set(&app, 0, Status::Up, 1, Some(t0 - TimeDelta::days(1))).await;
+        set(&app, 1, Status::Up, 0, Some(t0 - TimeDelta::days(1))).await;
+        let backlog = [apis_of_three(t0, 0..3, &[]), apis_of_three(t0, 3..20, ALL_APIS)].concat();
+        assert!(say_batch(&app, "node", backlog).await.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_box_that_stops_answering_is_not_one_more_line_for_each_api_on_it() {
+        let (app, dir) = watching("whole-box", vec![tgt("prod", "http://127.0.0.1:9")]);
+        app.store.lock().await.targets[0].status = Status::Up;
+        let all = |from: i64, state: &'static str| (from..from + 8).map(move |i| Sample { at: at(i * 15), containers: ["api", "api-2", "api-3"].map(|s| app_container(s, state)).to_vec(), ..Default::default() });
+        say_samples(&app, all(0, "running")).await;
+        app.store.lock().await.targets[0].failures = 2;
+        assert!(say_samples(&app, all(8, "exited")).await.is_empty() && event_lines(&app).await.is_empty(), "the box's own line says it");
+        app.store.lock().await.targets[0].failures = 1;
+        assert_eq!(say_samples(&app, all(16, "exited")).await.len(), 3, "one missed check hides nothing");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -8694,6 +10072,146 @@ mod tests {
         }
     }
 
+    fn landing_app(fake: &Arc<std::sync::Mutex<FakeSite>>, base: &str, name: &str, settle: u64) -> (App, PathBuf) {
+        let (mut app, dir) = told_app(fake, base, name);
+        let live = &mut Arc::get_mut(&mut app.cfg).unwrap().live;
+        live.tries = 12;
+        live.settle = Duration::from_millis(settle);
+        app.fleet_http = reqwest::Client::builder().proxy(reqwest::Proxy::http(format!("{base}/")).unwrap()).build().unwrap();
+        *app.targets.write().unwrap() = Arc::new(vec![Target { name: "pc1".into(), url: "http://127.0.0.1:4300".into(), token: None, off: false, fleet: true }]);
+        app.slots.set_landed(landed_gate(app.clone()));
+        (app, dir)
+    }
+
+    async fn lists(app: &App, services: &[&str]) {
+        let containers = services.iter().map(|s| Container { name: (*s).into(), service: Some((*s).into()), project: Some("nodentity".into()), state: "running".into(), ..Default::default() }).collect();
+        let now = Utc::now();
+        app.metrics.lock().await.entry("pc1".into()).or_default().heard = Some(Heard { at: now, received: now, containers });
+    }
+
+    async fn asked_for(fake: &Arc<std::sync::Mutex<FakeSite>>, path: &str) {
+        for _ in 0..5000 {
+            if fake.lock().unwrap().asked.iter().any(|p| p == path) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        panic!("{path} was never asked");
+    }
+
+    const LAST_PAGE: &str = "/live/api/boards/b/threads";
+
+    #[tokio::test]
+    async fn no_instances_known_is_no_proof_that_all_are_on_the_version() {
+        assert_eq!(all_on(&[], "v900").await, Err("no instances known".into()));
+    }
+
+    #[tokio::test]
+    async fn a_promote_waits_for_the_list_of_instances_and_then_asks_them() {
+        for (sticks, rolls, last) in [(0, 1, "promoted"), (1, 2, "promoted"), (2, 2, "failed")] {
+            let fake = site("v900", "v897");
+            {
+                let mut f = fake.lock().unwrap();
+                f.node = "v897".into();
+                f.node_sticks = sticks;
+            }
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = landing_app(&fake, &base, &format!("list-late-{sticks}"), 200);
+            let answers = async {
+                asked_for(&fake, LAST_PAGE).await;
+                lists(&app, &["api"]).await;
+            };
+            let mut watch = ready("v900");
+            tokio::join!(live_tick(&app, &mut watch), answers);
+            let f = fake.lock().unwrap();
+            assert!(f.asked.iter().any(|p| p == "/api/health"), "the instance was never asked");
+            assert_eq!((f.runs.len(), f.live.as_str()), (rolls, "v900"));
+            assert_eq!(app.slots.live_status()["last"]["action"].as_str(), Some(last));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_good_version_stays_live_after_one_roll_when_the_machine_never_answers() {
+        for services in [None, Some(vec![]), Some(vec!["agent"])] {
+            let fake = site("v900", "v897");
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = landing_app(&fake, &base, "list-never", 50);
+            if let Some(services) = &services {
+                lists(&app, services).await;
+            }
+            let started = Instant::now();
+            live_tick(&app, &mut ready("v900")).await;
+            assert!(started.elapsed() >= app.cfg.live.settle * (LIST_TRIES - 1), "it asks again before it gives up");
+            let s = app.slots.live_status();
+            assert_eq!((s["status"].as_str(), s["failed"].as_bool()), (Some("promoted v900 from v897"), Some(false)));
+            let f = fake.lock().unwrap();
+            assert_eq!((f.runs.len(), f.live.as_str()), (1, "v900"), "no second roll and no rollback");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_broken_version_goes_back_without_waiting_for_a_machine_that_never_answers() {
+        let fake = site("v900", "v897");
+        fake.lock().unwrap().news_down = true;
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = landing_app(&fake, &base, "list-never-broken", 600);
+        let started = Instant::now();
+        assert_eq!(instances_on(&app, "main", "v900").await, Ok(()));
+        assert!(started.elapsed() < app.cfg.live.settle * (LIST_TRIES - 1), "broken pages end the wait");
+        live_tick(&app, &mut ready("v900")).await;
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("rolled back v900 to v897 (/news answered 500)"));
+        assert_eq!(fake.lock().unwrap().live, "v897");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_list_that_goes_empty_is_waited_for_and_its_instances_are_asked_again() {
+        for lands in [true, false] {
+            let fake = site("v900", "v900");
+            fake.lock().unwrap().node = "v897".into();
+            let base = fake_site(fake.clone()).await;
+            let (app, dir) = landing_app(&fake, &base, &format!("list-gone-{lands}"), 200);
+            lists(&app, &["api"]).await;
+            let gone = async {
+                asked_for(&fake, "/api/health").await;
+                lists(&app, &[]).await;
+                asked_for(&fake, LAST_PAGE).await;
+                if lands {
+                    fake.lock().unwrap().node = "v900".into();
+                }
+                lists(&app, &["api"]).await;
+            };
+            let (got, ()) = tokio::join!(instances_on(&app, "main", "v900"), gone);
+            assert_eq!(got, if lands { Ok(()) } else { Err("1 of 1 instances not on v900: pc1 api on v897".into()) });
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_machine_switched_off_during_the_check_costs_no_second_roll() {
+        let fake = site("v900", "v897");
+        {
+            let mut f = fake.lock().unwrap();
+            f.node = "v897".into();
+            f.node_sticks = 2;
+        }
+        let base = fake_site(fake.clone()).await;
+        let (app, dir) = landing_app(&fake, &base, "list-off", 200);
+        lists(&app, &["api"]).await;
+        let off = async {
+            asked_for(&fake, "/api/health").await;
+            let pc1 = app.targets()[0].clone();
+            *app.targets.write().unwrap() = Arc::new(vec![Target { off: true, ..pc1 }]);
+        };
+        let mut watch = ready("v900");
+        tokio::join!(live_tick(&app, &mut watch), off);
+        assert_eq!(app.slots.live_status()["status"].as_str(), Some("promoted v900 from v897"));
+        assert_eq!(fake.lock().unwrap().runs.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn the_stats_github_allowlist_is_told_only_to_a_known_machine() {
         let mut app = gated(Gate::new());
@@ -8934,13 +10452,14 @@ mod tests {
         assert_eq!(said.len(), 2, "{said:?}");
         assert!(said[1].starts_with("prod storage UP after "), "{said:?}");
         let Json(v) = state(State(app.clone())).await;
-        assert_eq!((v["targets"][0]["status"].as_str(), v["targets"][0]["events"].as_array().map(Vec::len)), (Some("up"), Some(1)), "the page gets nothing new");
+        let kinds: Vec<&str> = v["targets"][0]["events"].as_array().unwrap().iter().filter_map(|e| e["kind"].as_str()).collect();
+        assert_eq!((v["targets"][0]["status"].as_str(), kinds), (Some("up"), vec!["service-up", "service-down", "up"]), "a line each, the box stays up");
         assert!(v["targets"][0].get("storage").is_none() && v["targets"][0].get("services").is_none());
         std::fs::remove_dir_all(&app.cfg.data_dir).unwrap();
     }
 
     #[tokio::test]
-    async fn a_pushed_chat_events_or_voice_check_that_fails_three_times_posts_one_alert_each() {
+    async fn a_pushed_part_that_fails_three_times_is_one_alert_and_one_line_each() {
         let (hook, got) = fake_webhook().await;
         let node = Target { name: "pc1".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
         let app = alerting(&hook, vec![node], Duration::from_secs(15));
@@ -8951,19 +10470,22 @@ mod tests {
         for i in 0..12i64 {
             let ok = !(3..8).contains(&i);
             let when = start + TimeDelta::seconds(i * 15);
-            let containers: Vec<Value> = ["chat", "events", "voice"]
+            let mut containers: Vec<Value> = ["chat", "events", "voice"]
                 .iter()
                 .map(|s| {
                     let run = if ok { json!({ "at": when, "ok": true, "status": 200, "ms": 2 }) } else { json!({ "at": when, "ok": false, "status": 503, "ms": 2, "error": "answered 503" }) };
                     json!({ "name": s, "service": s, "state": "running", "up_since": start - TimeDelta::hours(1), "restarts": 0, "api": { "from": "agent", "path": "/health", "every_secs": 15, "runs": [run] } })
                 })
                 .collect();
+            for (name, state) in [("api", "running"), ("api-2", if ok { "running" } else { "exited" })] {
+                containers.push(json!({ "name": format!("{name}-pc1"), "service": name, "state": state, "up_since": ok.then_some(start - TimeDelta::hours(1)), "restarts": 0 }));
+            }
             let body = json!({ "sent_at": when, "samples": [{ "at": when, "host": {}, "containers": containers }] });
             let res = c.post(format!("{base}/push")).bearer_auth("node-token-0123456789").json(&body).send().await.unwrap();
             assert_eq!(res.status(), 200);
         }
         for _ in 0..80 {
-            if got.lock().unwrap().len() >= 6 {
+            if got.lock().unwrap().len() >= 8 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -8974,6 +10496,8 @@ mod tests {
         assert_eq!(
             said,
             vec![
+                "pc1 api-2 DOWN: its container is exited",
+                "pc1 api-2 UP after 1m 15s",
                 "pc1 chat DOWN: answered 503",
                 "pc1 chat UP after 1m 15s",
                 "pc1 events DOWN: answered 503",
@@ -8982,6 +10506,9 @@ mod tests {
                 "pc1 voice UP after 1m 15s",
             ]
         );
+        let mut on_the_page: Vec<String> = event_lines(&app).await.into_iter().map(|(_, text)| text).collect();
+        on_the_page.sort();
+        assert_eq!(on_the_page, said);
         std::fs::remove_dir_all(&app.cfg.data_dir).unwrap();
     }
 

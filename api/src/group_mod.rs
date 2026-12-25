@@ -11,6 +11,7 @@ use image::{ImageFormat, ImageReader, Limits};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::arriving::Arriving;
 use crate::auth::Me;
 use crate::chat::clean_text;
 use crate::groups;
@@ -99,16 +100,13 @@ fn grants(owner: bool, admin: bool, perms: i32, bit: i32) -> bool {
     owner || admin || perms & bit != 0
 }
 
-async fn held(db: &sqlx::PgPool, user: uuid::Uuid, group: &str) -> Result<Held, sqlx::Error> {
-    let owner: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 AND owner)")
-        .bind(user)
-        .bind(group)
-        .fetch_one(db)
-        .await?;
-    let perms: i32 = sqlx::query_scalar(
-        "SELECT COALESCE(bit_or(r.perms), 0)::int FROM role_members rm
-         JOIN roles r ON r.id = rm.role_id
-         WHERE rm.user_id = $1 AND r.group_name = $2",
+async fn held<'e>(db: impl sqlx::PgExecutor<'e>, user: uuid::Uuid, group: &str) -> Result<Held, sqlx::Error> {
+    let (owner, perms): (bool, i32) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2 AND owner),
+                (SELECT COALESCE(bit_or(r.perms), 0)::int FROM role_members rm
+                 JOIN roles r ON r.id = rm.role_id
+                 JOIN memberships hm ON hm.user_id = rm.user_id AND hm.group_name = r.group_name
+                 WHERE rm.user_id = $1 AND r.group_name = $2)",
     )
     .bind(user)
     .bind(group)
@@ -154,7 +152,11 @@ impl Shaper {
 }
 
 async fn shaper(s: &AppState, who: uuid::Uuid, group: &str) -> Result<Shaper, ApiError> {
-    let held = held(&s.db, who, group).await?;
+    shaper_in(&s.db, s, who, group).await
+}
+
+async fn shaper_in<'e>(db: impl sqlx::PgExecutor<'e>, s: &AppState, who: uuid::Uuid, group: &str) -> Result<Shaper, ApiError> {
+    let held = held(db, who, group).await?;
     let admin = s.admins.iter().any(|a| a.id == who);
     if !(held.owner || admin || held.perms & ROLES != 0) {
         return Err(no_power());
@@ -173,7 +175,7 @@ fn not_an_owner(me: &Shaper, target_is_owner: bool) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn role_perms(db: &sqlx::PgPool, group: &str, id: uuid::Uuid) -> Result<i32, ApiError> {
+async fn role_perms<'e>(db: impl sqlx::PgExecutor<'e>, group: &str, id: uuid::Uuid) -> Result<i32, ApiError> {
     let perms: Option<i32> = sqlx::query_scalar("SELECT perms FROM roles WHERE id = $1 AND group_name = $2").bind(id).bind(group).fetch_optional(db).await?;
     perms.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such role"))
 }
@@ -205,7 +207,7 @@ pub(crate) async fn server(db: &sqlx::PgPool, raw: &str) -> Result<String, ApiEr
 
 async fn account(db: &sqlx::PgPool, name: &str) -> Result<uuid::Uuid, ApiError> {
     let id: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = $1 AND password_hash IS NOT NULL")
-        .bind(name)
+        .bind(crate::askable(name))
         .fetch_optional(db)
         .await?;
     id.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such account"))
@@ -217,7 +219,7 @@ async fn member_id(db: &sqlx::PgPool, group: &str, name: &str) -> Result<(uuid::
          WHERE m.group_name = $1 AND u.name = $2",
     )
     .bind(group)
-    .bind(name)
+    .bind(crate::askable(name))
     .fetch_optional(db)
     .await?;
     row.ok_or_else(not_in_the_group)
@@ -469,7 +471,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     let roles = roles_of(&s.db, &group, &seen).await?;
     let channels = groups::channels_of(&s, &group, user, admin).await?;
     let sees = crate::moderate::sees_group(public, adult, mine, admin);
-    let muted = groups::muted_in(&s.db, user, &group).await?;
+    let muted = groups::muted_in(&s.db, user, &group, &seen).await?;
     let pins = crate::pins::pinned_ids(&s.db, &group, &seen).await?;
     let voice = if sees { voice_in(&s, &group, &seen).await } else { json!({}) };
     let first = page_of(q.roster, None, None)?;
@@ -549,38 +551,41 @@ async fn voice_in(s: &AppState, group: &str, seen: &[String]) -> Value {
     seated_by_channel(&fields, seen, &muted, &faces)
 }
 
-type Faces = std::collections::HashMap<String, (String, Option<i64>)>;
+type Faces = std::collections::HashMap<String, (String, Option<i64>, Option<bool>)>;
 
 async fn faces_of(db: &sqlx::PgPool, fields: &std::collections::HashMap<String, String>) -> Result<Faces, sqlx::Error> {
     let ids: Vec<uuid::Uuid> = fields.keys().filter_map(|uid| uuid::Uuid::parse_str(uid).ok()).collect();
     if ids.is_empty() {
         return Ok(Faces::new());
     }
-    let rows: Vec<(uuid::Uuid, String, Option<i64>)> = sqlx::query_as("SELECT id, name, (EXTRACT(EPOCH FROM avatar_at))::bigint FROM users WHERE id = ANY($1)")
+    let rows: Vec<(uuid::Uuid, String, Option<i64>, bool)> = sqlx::query_as(concat!("SELECT u.id, u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, ", crate::about_blocks::has_page_sql!("u"), " FROM users u WHERE u.id = ANY($1)"))
         .bind(&ids)
         .fetch_all(db)
         .await?;
-    Ok(rows.into_iter().map(|(id, name, avatar)| (id.to_string(), (name, avatar))).collect())
+    Ok(rows.into_iter().map(|(id, name, avatar, has_page)| (id.to_string(), (name, avatar, Some(has_page)))).collect())
 }
 
 fn seated_by_channel(fields: &std::collections::HashMap<String, String>, seen: &[String], muted: &std::collections::HashSet<String>, faces: &Faces) -> Value {
-    let mut by: std::collections::BTreeMap<&str, Vec<(i64, &str, String, Option<i64>)>> = std::collections::BTreeMap::new();
+    let mut by: std::collections::BTreeMap<&str, Vec<(i64, &str, String, Option<i64>, Option<bool>)>> = std::collections::BTreeMap::new();
     for (uid, raw) in fields {
         let Ok(v) = serde_json::from_str::<Value>(raw) else { continue };
         let (Some(channel), Some(name), Some(since)) = (v["channel"].as_str(), v["name"].as_str(), v["since"].as_i64()) else {
             continue;
         };
         let Some(channel) = seen.iter().find(|c| *c == channel) else { continue };
-        let (name, avatar) = faces.get(uid).cloned().unwrap_or_else(|| (name.to_string(), None));
-        by.entry(channel).or_default().push((since, uid, name, avatar));
+        let (name, avatar, has_page) = faces.get(uid).cloned().unwrap_or_else(|| (name.to_string(), None, None));
+        by.entry(channel).or_default().push((since, uid, name, avatar, has_page));
     }
     let mut out = serde_json::Map::new();
     for (channel, mut people) in by {
         people.sort();
         let list = people
             .into_iter()
-            .map(|(since, uid, name, avatar)| {
+            .map(|(since, uid, name, avatar, has_page)| {
                 let mut one = json!({ "name": name, "uid": uid, "since": since, "avatar": avatar });
+                if let Some(has_page) = has_page {
+                    one["has_page"] = json!(has_page);
+                }
                 if muted.contains(uid) {
                     one["muted"] = json!(true);
                 }
@@ -758,6 +763,7 @@ async fn holders_of(db: &sqlx::PgPool, group: &str) -> Result<Value, sqlx::Error
     let rows: Vec<(uuid::Uuid, String)> = sqlx::query_as(
         "SELECT rm.role_id, u.name FROM role_members rm
          JOIN roles r ON r.id = rm.role_id
+         JOIN memberships hm ON hm.user_id = rm.user_id AND hm.group_name = r.group_name
          JOIN users u ON u.id = rm.user_id
          WHERE r.group_name = $1 ORDER BY u.name",
     )
@@ -785,22 +791,39 @@ fn channel_list(raw: &[String]) -> Result<Vec<String>, ApiError> {
     Ok(channels)
 }
 
-async fn kept_channels(s: &AppState, group: &str, me: &Shaper, who: uuid::Uuid, raw: &[String]) -> Result<Vec<String>, ApiError> {
-    let mut channels = channel_list(raw)?;
+async fn kept_channels<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    group: &str,
+    me: &Shaper,
+    who: uuid::Uuid,
+    raw: &[String],
+) -> Result<Vec<(String, uuid::Uuid)>, ApiError> {
+    let channels = channel_list(raw)?;
     if channels.is_empty() {
-        return Ok(channels);
+        return Ok(Vec::new());
     }
-    let sql = format!("SELECT c.name, c.home, {} FROM channels c WHERE c.server = $1 AND c.name = ANY($4)", groups::sees_sql("$2", "$3"));
-    let found: Vec<(String, bool, bool)> = sqlx::query_as(&sql).bind(group).bind(who).bind(me.admin).bind(&channels).fetch_all(&s.db).await?;
-    for name in &channels {
-        match found.iter().find(|(n, _, _)| n == name) {
-            Some((_, true, _)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("#{name} is everyone's"))),
-            Some((_, false, true)) => {}
+    let sql = format!("SELECT c.name, c.uid, c.home, {} FROM channels c WHERE c.server = $1 AND c.name = ANY($4)", groups::sees_sql("$2", "$3"));
+    let found: Vec<(String, uuid::Uuid, bool, bool)> = sqlx::query_as(&sql).bind(group).bind(who).bind(me.admin).bind(&channels).fetch_all(db).await?;
+    let mut kept = Vec::with_capacity(channels.len());
+    for name in channels {
+        match found.iter().find(|(n, ..)| *n == name) {
+            Some((_, _, true, _)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("#{name} is everyone's"))),
+            Some((_, uid, false, true)) => kept.push((name, *uid)),
             _ => return Err(ApiError::new(StatusCode::NOT_FOUND, format!("no such channel: {name}"))),
         }
     }
-    channels.sort();
-    Ok(channels)
+    kept.sort();
+    Ok(kept)
+}
+
+async fn hold_channels(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str, channels: &[(String, uuid::Uuid)]) -> Result<(), ApiError> {
+    let uids: Vec<uuid::Uuid> = channels.iter().map(|(_, uid)| *uid).collect();
+    let held: Vec<(String, uuid::Uuid)> =
+        sqlx::query_as("SELECT name, uid FROM channels WHERE server = $1 AND uid = ANY($2) ORDER BY uid FOR KEY SHARE").bind(group).bind(&uids).fetch_all(&mut **tx).await?;
+    match channels.iter().find(|channel| !held.contains(channel)) {
+        Some((name, _)) => Err(ApiError::new(StatusCode::NOT_FOUND, format!("no such channel: {name}"))),
+        None => Ok(()),
+    }
 }
 
 async fn keep_channels(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str, id: uuid::Uuid, channels: &[String]) -> Result<(), sqlx::Error> {
@@ -821,7 +844,7 @@ async fn kept_and_seen(db: &sqlx::PgPool, id: uuid::Uuid, who: uuid::Uuid, admin
     sqlx::query_scalar(&sql).bind(id).bind(who).bind(admin).fetch_all(db).await
 }
 
-async fn hold_keeps(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str) -> Result<(), sqlx::Error> {
+pub(crate) async fn hold_keeps(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut **tx).await?;
     Ok(())
 }
@@ -835,6 +858,18 @@ async fn alone_keeps_unseen(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: 
         groups::sees_sql("$2", "$3")
     );
     sqlx::query_scalar(&sql).bind(id).bind(who).bind(admin).fetch_one(&mut **tx).await
+}
+
+async fn keeps_unseen(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: uuid::Uuid, who: uuid::Uuid, admin: bool) -> Result<bool, sqlx::Error> {
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM channel_roles kept JOIN channels c ON c.server = kept.server AND c.name = kept.channel WHERE kept.role_id = $1 AND NOT {})",
+        groups::sees_sql("$2", "$3")
+    );
+    sqlx::query_scalar(&sql).bind(id).bind(who).bind(admin).fetch_one(&mut **tx).await
+}
+
+fn keeps_what_you_miss() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "this role keeps a channel you can't see")
 }
 
 async fn list_roles(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> ApiResult {
@@ -863,11 +898,18 @@ async fn create_role(
     if !me.reaches(perms) {
         return Err(out_of_reach());
     }
-    let channels = kept_channels(&s, &group, &me, who.id, &body.channels).await?;
+    let channels = kept_channels(&s.db, &group, &me, who.id, &body.channels).await?;
     let mut tx = s.db.begin().await?;
     let Some(id) = add_role(&mut tx, &group, &name, &color, perms, cooldown).await? else {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     };
+    hold_channels(&mut tx, &group, &channels).await?;
+    let me = shaper_in(&mut *tx, &s, who.id, &group).await?;
+    if !me.reaches(perms) {
+        return Err(out_of_reach());
+    }
+    kept_channels(&mut *tx, &group, &me, who.id, &body.channels).await?;
+    let channels: Vec<String> = channels.into_iter().map(|(name, _)| name).collect();
     keep_channels(&mut tx, &group, id, &channels).await?;
     tx.commit().await?;
     log::info!("{}: role {name} in {group}", who.name);
@@ -964,7 +1006,7 @@ async fn update_role(
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
     set_role(&s.db, &group, id, &name, &color, perms, cooldown).await?;
-    let channels = kept_and_seen(&s.db, id, who.id, me.admin).await?;
+    let channels = crate::db_pool::follow_up(|| kept_and_seen(&s.db, id, who.id, me.admin)).await?;
     let role = role_json(id, &name, &color, perms, &channels, cooldown);
     groups::tell(&s, &group, "role", role_fact(id, &name, &color, perms, cooldown, false)).await;
     crate::voice::drop_unseeing(&s, &group, None).await;
@@ -980,8 +1022,12 @@ async fn delete_role(State(s): State<AppState>, Path((group, id)): Path<(String,
     }
     let mut tx = s.db.begin().await?;
     hold_keeps(&mut tx, &group).await?;
+    let me = shaper_in(&mut *tx, &s, who.id, &group).await?;
+    if !me.reaches(role_perms(&mut *tx, &group, id).await?) {
+        return Err(out_of_reach());
+    }
     if alone_keeps_unseen(&mut tx, id, who.id, me.admin).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "this role keeps a channel you can't see"));
+        return Err(keeps_what_you_miss());
     }
     let done: Option<bool> = sqlx::query_scalar("DELETE FROM roles WHERE id = $1 AND group_name = $2 RETURNING EXISTS (SELECT 1 FROM channel_roles cr WHERE cr.role_id = roles.id)")
         .bind(id)
@@ -1005,6 +1051,18 @@ fn changed_roles(was: &[uuid::Uuid], now: &[uuid::Uuid]) -> Vec<uuid::Uuid> {
     changed
 }
 
+async fn channel_keeper(db: &mut sqlx::PgConnection, s: &AppState, who: uuid::Uuid, group: &str) -> Result<Shaper, ApiError> {
+    if owns(db, group, who).await?.is_none() {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
+    }
+    let held = held(db, who, group).await?;
+    let admin = s.admins.iter().any(|a| a.id == who);
+    if !grants(held.owner, admin, held.perms, CHANNELS) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't say who sees a channel"));
+    }
+    Ok(Shaper { owner: held.owner, admin, perms: held.perms })
+}
+
 async fn set_channel_roles(
     State(s): State<AppState>,
     Path((group, channel)): Path<(String, String)>,
@@ -1015,31 +1073,29 @@ async fn set_channel_roles(
     let Json(body) = body?;
     let (group, channel) = groups::channel_names(&group, &channel)?;
     let group = server(&s.db, &group).await?;
-    if groups::is_home(&s.db, &group, &channel).await? {
+    let found: Option<(uuid::Uuid, bool)> =
+        sqlx::query_as("SELECT uid, home FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(&channel).fetch_optional(&s.db).await?;
+    if found.is_some_and(|(_, home)| home) {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("#{channel} is everyone's")));
     }
-    if !groups::member(&s.db, who.id, &group).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
-    }
-    let held = held(&s.db, who.id, &group).await?;
-    let admin = s.admins.iter().any(|a| a.id == who.id);
-    if !(held.owner || admin || held.perms & CHANNELS != 0) {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't say who sees a channel"));
-    }
-    let me = Shaper { owner: held.owner, admin, perms: held.perms };
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM channels WHERE server = $1 AND name = $2)")
-        .bind(&group)
-        .bind(&channel)
-        .fetch_one(&s.db)
-        .await?;
-    if !exists {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
-    }
+    channel_keeper(&mut *s.db.acquire().await?, &s, who.id, &group).await?;
+    let no_such_channel = || ApiError::new(StatusCode::NOT_FOUND, "no such channel");
+    let (uid, _) = found.ok_or_else(no_such_channel)?;
     let mut roles = body.roles;
     roles.sort();
     roles.dedup();
     let mut tx = s.db.begin().await?;
     hold_keeps(&mut tx, &group).await?;
+    let me = channel_keeper(&mut tx, &s, who.id, &group).await?;
+    let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE uid = $1 AND server = $2 AND name = $3 FOR KEY SHARE")
+        .bind(uid)
+        .bind(&group)
+        .bind(&channel)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if there.is_none() {
+        return Err(no_such_channel());
+    }
     let known: Vec<(uuid::Uuid, i32)> = sqlx::query_as("SELECT id, perms FROM roles WHERE group_name = $1 AND id = ANY($2)")
         .bind(&group)
         .bind(&roles)
@@ -1071,12 +1127,13 @@ async fn set_channel_roles(
     log::info!("{}: #{channel} in {group} is kept to {} role(s)", who.name, roles.len());
     crate::voice::drop_unseeing(&s, &group, Some(&channel)).await;
     if !changed.is_empty() {
-        let roles: Vec<(uuid::Uuid, String, String, i32, i32)> =
+        let roles: Vec<(uuid::Uuid, String, String, i32, i32)> = crate::db_pool::follow_up(|| {
             sqlx::query_as("SELECT id, name, color, perms, cooldown FROM roles WHERE group_name = $1 AND id = ANY($2) ORDER BY created_at, name")
                 .bind(&group)
                 .bind(&changed)
                 .fetch_all(&s.db)
-                .await?;
+        })
+        .await?;
         for (id, name, color, perms, cooldown) in roles {
             groups::tell(&s, &group, "role", role_fact(id, &name, &color, perms, cooldown, true)).await;
         }
@@ -1099,6 +1156,7 @@ async fn give_role(
     not_an_owner(&me, owner)?;
     let mut tx = s.db.begin().await?;
     hold_keeps(&mut tx, &group).await?;
+    let me = shaper_in(&mut *tx, &s, who.id, &group).await?;
     let role: Option<(String, String, i32)> =
         sqlx::query_as("SELECT name, color, perms FROM roles WHERE id = $1 AND group_name = $2").bind(id).bind(&group).fetch_optional(&mut *tx).await?;
     let Some((role_name, color, perms)) = role else {
@@ -1107,8 +1165,9 @@ async fn give_role(
     if !me.reaches(perms) {
         return Err(out_of_reach());
     }
-    if owns(&mut tx, &group, user).await?.is_none() {
-        return Err(not_in_the_group());
+    not_an_owner(&me, owns(&mut tx, &group, user).await?.ok_or_else(not_in_the_group)?)?;
+    if keeps_unseen(&mut tx, id, who.id, me.admin).await? {
+        return Err(keeps_what_you_miss());
     }
     let given = sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(id).bind(user).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -1146,20 +1205,21 @@ async fn grant_owner(
     let Json(body) = body?;
     let group = server(&s.db, &group).await?;
     if !is_owner(&s.db, who.id, &group).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "only an owner can name another owner"));
+        return Err(not_yours_to_name());
     }
     let name = target_name(&body.name)?;
     let (user, already) = member_id(&s.db, &group, &name).await?;
     if already {
         return Ok(StatusCode::NO_CONTENT);
     }
-    let cap = groups::owner_cap(&s.db, user, s.groups_per_owner).await?;
-    if groups::groups_owned(&s.db, user).await? >= cap {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{name} owns {}", groups::owned_cap_words(cap))));
-    }
-    sqlx::query("UPDATE memberships SET owner = true WHERE user_id = $1 AND group_name = $2").bind(user).bind(&group).execute(&s.db).await?;
+    let Some(freed) = name_owner(&s.db, &group, who.id, (user, &name), s.groups_per_owner).await? else {
+        return Ok(StatusCode::NO_CONTENT);
+    };
     log::info!("{}: named {name} an owner of {group}", who.name);
     groups::tell(&s, &group, "owner", json!({ "who": name, "owner": true })).await;
+    if freed {
+        tell_lifted(&s, &group, &name).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1175,9 +1235,51 @@ fn not_yours_to_hand_on() -> ApiError {
     ApiError::new(StatusCode::FORBIDDEN, "only an owner hands the group on")
 }
 
-async fn hand_over(db: &sqlx::PgPool, group: &str, from: uuid::Uuid, (to, name): (uuid::Uuid, &str)) -> Result<(), ApiError> {
+fn not_yours_to_name() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "only an owner can name another owner")
+}
+
+async fn may_own_more(tx: &mut sqlx::PgConnection, (user, name): (uuid::Uuid, &str), per_owner: i64) -> Result<(), ApiError> {
+    let cap = groups::owner_cap(&mut *tx, user, per_owner).await?;
+    if groups::groups_owned(&mut *tx, user).await? >= cap {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{name} owns {}", groups::owned_cap_words(cap))));
+    }
+    Ok(())
+}
+
+async fn end_timeout(tx: &mut sqlx::PgConnection, group: &str, user: uuid::Uuid) -> Result<bool, sqlx::Error> {
+    let ended = sqlx::query("DELETE FROM timeouts WHERE group_name = $1 AND user_id = $2 AND until > now()").bind(group).bind(user).execute(&mut *tx).await?;
+    Ok(ended.rows_affected() > 0)
+}
+
+async fn tell_lifted(s: &AppState, group: &str, name: &str) {
+    groups::tell(s, group, "timeout", json!({ "who": name, "until": Value::Null })).await;
+}
+
+async fn name_owner(db: &sqlx::PgPool, group: &str, by: uuid::Uuid, (user, name): (uuid::Uuid, &str), per_owner: i64) -> Result<Option<bool>, ApiError> {
     let mut tx = db.begin().await?;
-    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut *tx).await?;
+    groups::hold_memberships(&mut tx, user).await?;
+    hold_keeps(&mut tx, group).await?;
+    if owns(&mut tx, group, by).await? != Some(true) {
+        return Err(not_yours_to_name());
+    }
+    if owns(&mut tx, group, user).await?.ok_or_else(not_in_the_group)? {
+        return Ok(None);
+    }
+    may_own_more(&mut tx, (user, name), per_owner).await?;
+    let named = sqlx::query("UPDATE memberships SET owner = true WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).execute(&mut *tx).await?;
+    if named.rows_affected() == 0 {
+        return Err(not_in_the_group());
+    }
+    let freed = end_timeout(&mut tx, group, user).await?;
+    tx.commit().await?;
+    Ok(Some(freed))
+}
+
+async fn hand_over(db: &sqlx::PgPool, group: &str, from: uuid::Uuid, (to, name): (uuid::Uuid, &str), per_owner: i64) -> Result<bool, ApiError> {
+    let mut tx = db.begin().await?;
+    groups::hold_memberships(&mut tx, to).await?;
+    hold_keeps(&mut tx, group).await?;
     if owns(&mut tx, group, from).await? != Some(true) {
         return Err(not_yours_to_hand_on());
     }
@@ -1186,14 +1288,16 @@ async fn hand_over(db: &sqlx::PgPool, group: &str, from: uuid::Uuid, (to, name):
         Some(true) => return Err(owner_already(name)),
         Some(false) => {}
     }
+    may_own_more(&mut tx, (to, name), per_owner).await?;
     for (user, owner, gone) in [(to, true, not_in_the_group()), (from, false, not_yours_to_hand_on())] {
         let changed = sqlx::query("UPDATE memberships SET owner = $3 WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).bind(owner).execute(&mut *tx).await?;
         if changed.rows_affected() == 0 {
             return Err(gone);
         }
     }
+    let freed = end_timeout(&mut tx, group, to).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(freed)
 }
 
 async fn transfer_ownership(
@@ -1216,14 +1320,13 @@ async fn transfer_ownership(
     if already {
         return Err(owner_already(&name));
     }
-    let cap = groups::owner_cap(&s.db, user, s.groups_per_owner).await?;
-    if groups::groups_owned(&s.db, user).await? >= cap {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{name} owns {}", groups::owned_cap_words(cap))));
-    }
-    hand_over(&s.db, &group, who.id, (user, &name)).await?;
+    let freed = hand_over(&s.db, &group, who.id, (user, &name), s.groups_per_owner).await?;
     log::info!("{}: handed {group} on to {name}", who.name);
     groups::tell(&s, &group, "owner", json!({ "who": name, "owner": true })).await;
     groups::tell(&s, &group, "owner", json!({ "who": who.name, "owner": false })).await;
+    if freed {
+        tell_lifted(&s, &group, &name).await;
+    }
     crate::voice::drop_unseeing(&s, &group, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1349,17 +1452,21 @@ async fn members_of(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&P
     members_where(db, group, order, page, None).await
 }
 
-async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&Page>, only: Option<&str>) -> Result<(Vec<Value>, Option<String>), sqlx::Error> {
-    let after = page.and_then(|p| p.after.as_ref());
-    #[allow(clippy::type_complexity)]
-    let mut rows: Vec<(String, bool, Option<i64>, i64, Option<i64>, i64)> = sqlx::query_as(
-        "SELECT name, owner, avatar, joined, timeout, j FROM (
+macro_rules! member_rows_sql {
+    ($columns:expr, $more:literal, $only:literal) => {
+        concat!(
+            "SELECT x.name, x.owner, x.avatar, x.joined, x.timeout, x.j",
+            $columns,
+            " FROM (
              SELECT u.name, m.owner, (EXTRACT(EPOCH FROM u.avatar_at))::bigint AS avatar, (EXTRACT(EPOCH FROM m.joined_at))::bigint AS joined,
                     (SELECT (EXTRACT(EPOCH FROM t.until))::bigint FROM timeouts t WHERE t.group_name = m.group_name AND t.user_id = m.user_id AND t.until > now()) AS timeout,
-                    (EXTRACT(EPOCH FROM m.joined_at) * 1000000)::bigint AS j
-             FROM memberships m JOIN users u ON u.id = m.user_id
+                    (EXTRACT(EPOCH FROM m.joined_at) * 1000000)::bigint AS j",
+            $more,
+            " FROM memberships m JOIN users u ON u.id = m.user_id
              WHERE m.group_name = $1
-               AND ($9::text IS NULL OR u.name = $9)
+               AND ($9::text IS NULL OR ",
+            $only,
+            ")
                AND ($7::text IS NULL OR u.name ILIKE $7 OR EXISTS (
                     SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
                     WHERE rm.user_id = m.user_id AND r.group_name = m.group_name AND r.name ILIKE $7))
@@ -1372,23 +1479,49 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
                   CASE WHEN $2 = 'newest' THEN j END DESC,
                   CASE WHEN $2 = 'oldest' THEN j END ASC,
                   name
-         LIMIT $8",
-    )
-    .bind(group)
-    .bind(order)
-    .bind(after.is_some())
-    .bind(after.is_some_and(|c| c.owner))
-    .bind(after.map_or(0, |c| c.joined))
-    .bind(after.map_or("", |c| c.name.as_str()))
-    .bind(page.and_then(|p| p.q.as_deref()).map(like_pattern))
-    .bind(page.map_or(i64::MAX, |p| p.limit + 1))
-    .bind(only)
-    .fetch_all(db)
-    .await?;
+         LIMIT $8"
+        )
+    };
+}
+
+const MEMBERS_PAGE: &str = concat!(
+    "SELECT x.name, x.owner, x.avatar, x.joined, x.timeout, x.j, ",
+    crate::about_blocks::has_page_sql!("u"),
+    " FROM (",
+    member_rows_sql!("", "", "u.name = $9"),
+    ") x JOIN users u ON u.name = x.name
+     ORDER BY x.owner DESC,
+              CASE WHEN $2 = 'newest' THEN x.j END DESC,
+              CASE WHEN $2 = 'oldest' THEN x.j END ASC,
+              x.name",
+);
+
+const MEMBERS_ALL: &str = member_rows_sql!(
+    concat!(", ", crate::about_blocks::has_page_sql!("x")),
+    ", u.password_hash, u.about_published, u.socials",
+    "m.user_id = (SELECT id FROM users WHERE name = $9)"
+);
+
+async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option<&Page>, only: Option<&str>) -> Result<(Vec<Value>, Option<String>), sqlx::Error> {
+    let after = page.and_then(|p| p.after.as_ref());
+    let sql = if page.is_some() { MEMBERS_PAGE } else { MEMBERS_ALL };
+    #[allow(clippy::type_complexity)]
+    let mut rows: Vec<(String, bool, Option<i64>, i64, Option<i64>, i64, bool)> = sqlx::query_as(sql)
+        .bind(group)
+        .bind(order)
+        .bind(after.is_some())
+        .bind(after.is_some_and(|c| c.owner))
+        .bind(after.map_or(0, |c| c.joined))
+        .bind(after.map_or("", |c| c.name.as_str()))
+        .bind(page.and_then(|p| p.q.as_deref()).map(like_pattern))
+        .bind(page.map_or(i64::MAX, |p| p.limit + 1))
+        .bind(only)
+        .fetch_all(db)
+        .await?;
     let next = match page {
         Some(p) if rows.len() as i64 > p.limit => {
             rows.truncate(p.limit as usize);
-            rows.last().map(|(name, owner, _, _, _, j)| Cursor { owner: *owner, joined: *j, name: name.clone() }.text())
+            rows.last().map(|(name, owner, _, _, _, j, _)| Cursor { owner: *owner, joined: *j, name: name.clone() }.text())
         }
         _ => None,
     };
@@ -1403,13 +1536,13 @@ async fn members_where(db: &sqlx::PgPool, group: &str, order: &str, page: Option
     .bind(&names)
     .fetch_all(db)
     .await?;
-    let out = rows.into_iter().map(|(name, owner, avatar, joined, timeout, _)| {
+    let out = rows.into_iter().map(|(name, owner, avatar, joined, timeout, _, has_page)| {
         let mine: Vec<Value> = roles
             .iter()
             .filter(|(n, _, _, _)| n == &name)
             .map(|(_, id, role, color)| json!({ "id": id, "name": role, "color": color }))
             .collect();
-        json!({ "name": name, "owner": owner, "avatar": avatar, "joined": joined, "roles": mine, "timeout": timeout })
+        json!({ "name": name, "owner": owner, "avatar": avatar, "joined": joined, "roles": mine, "timeout": timeout, "has_page": has_page })
     });
     Ok((out.collect(), next))
 }
@@ -1456,19 +1589,28 @@ type Removed = (bool, Option<i64>);
 
 async fn put_out(db: &sqlx::PgPool, group: &str, user: uuid::Uuid, by: Option<uuid::Uuid>) -> Result<Option<Removed>, sqlx::Error> {
     let mut tx = db.begin().await?;
-    sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).execute(&mut *tx).await?;
-    if owns(&mut tx, group, user).await? == Some(true) {
-        let by_an_owner = match by {
-            Some(by) if by != user => owns(&mut tx, group, by).await? == Some(true),
-            _ => false,
-        };
-        if !by_an_owner {
-            return Ok(None);
-        }
-    }
-    let removed = crate::shield_groups::remove_in(&mut tx, user, group).await?;
-    drop_roles(&mut *tx, group, user).await?;
+    hold_keeps(&mut tx, group).await?;
+    let removed = put_out_in(&mut tx, group, user, by).await?;
     tx.commit().await?;
+    Ok(removed)
+}
+
+async fn spares(tx: &mut sqlx::PgConnection, group: &str, user: uuid::Uuid, by: Option<uuid::Uuid>) -> Result<bool, sqlx::Error> {
+    if owns(&mut *tx, group, user).await? != Some(true) {
+        return Ok(false);
+    }
+    Ok(match by {
+        Some(by) if by != user => owns(&mut *tx, group, by).await? != Some(true),
+        _ => true,
+    })
+}
+
+async fn put_out_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str, user: uuid::Uuid, by: Option<uuid::Uuid>) -> Result<Option<Removed>, sqlx::Error> {
+    if spares(&mut *tx, group, user, by).await? {
+        return Ok(None);
+    }
+    let removed = crate::shield_groups::remove_in(tx, user, group).await?;
+    drop_roles(&mut **tx, group, user).await?;
     Ok(Some(removed))
 }
 
@@ -1485,14 +1627,21 @@ async fn kick(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
     if owner && !is_owner(&s.db, who.id, &group).await? {
         return Err(an_owner_stays());
     }
-    let Some((_, rotate)) = put_out(&s.db, &group, user, Some(who.id)).await? else { return Err(an_owner_stays()) };
+    let Some((gone, rotate)) = put_out(&s.db, &group, user, Some(who.id)).await? else { return Err(an_owner_stays()) };
     let members = groups::member_count(&s.db, &group).await?;
-    groups::tell(&s, &group, "left", json!({ "who": name, "by": "kick", "members": members })).await;
+    let to = if gone { std::slice::from_ref(&name) } else { &[] };
+    groups::tell_also(&s, &group, "left", json!({ "who": name, "by": "kick", "members": members }), to).await;
     crate::shield_groups::tell_rotate(&s, &group, "remove", rotate).await;
     crate::voice::drop_from_voice(&s, &group, user).await;
-    groups::delete_if_empty(&s, &group).await?;
+    if let Err(e) = crate::db_pool::follow_up(|| groups::delete_if_empty(&s, &group)).await {
+        log::warn!("{group}: not deleted if it is empty: {e}");
+    }
     log::info!("{}: kicked {name} from {group}", who.name);
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn no_timeout_for_an_owner() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "an owner is not timed out by a role")
 }
 
 async fn timeout(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<TimeoutIn>, JsonRejection>) -> Result<StatusCode, ApiError> {
@@ -1509,10 +1658,12 @@ async fn timeout(State(s): State<AppState>, Path(group): Path<String>, Me(me): M
     }
     let (user, owner) = member_id(&s.db, &group, &name).await?;
     if owner && !is_owner(&s.db, who.id, &group).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "an owner is not timed out by a role"));
+        return Err(no_timeout_for_an_owner());
     }
     let reason = groups::clean_about(&body.reason);
-    time_out(&s.db, &s.redis, &group, (user, &name), body.seconds, Some(who.id), &reason).await?;
+    if time_out(&s.db, &s.redis, &group, (user, &name), body.seconds, Some(who.id), &reason).await?.is_none() {
+        return Err(no_timeout_for_an_owner());
+    }
     log::info!("{}: timed {name} out of {group} for {}s", who.name, body.seconds);
     crate::voice::drop_from_voice(&s, &group, user).await;
     Ok(StatusCode::NO_CONTENT)
@@ -1526,22 +1677,35 @@ pub(crate) async fn time_out(
     seconds: i64,
     by: Option<uuid::Uuid>,
     reason: &str,
-) -> Result<i64, sqlx::Error> {
+) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query("DELETE FROM timeouts WHERE group_name = $1 AND until < now()").bind(group).execute(db).await?;
-    let until: i64 = sqlx::query_scalar(
+    let mut tx = db.begin().await?;
+    groups::hold_memberships(&mut tx, user).await?;
+    hold_keeps(&mut tx, group).await?;
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 OR id = $2 ORDER BY id FOR KEY SHARE").bind(user).bind(by).execute(&mut *tx).await?;
+    if spares(&mut tx, group, user, by).await? {
+        return Ok(None);
+    }
+    let (until, wait): (i64, i64) = sqlx::query_as(
         "INSERT INTO timeouts (group_name, user_id, until, by_id, reason) VALUES ($1, $2, now() + make_interval(secs => $3), $4, $5)
-         ON CONFLICT (group_name, user_id) DO UPDATE SET until = EXCLUDED.until, by_id = EXCLUDED.by_id, reason = EXCLUDED.reason
-         RETURNING (EXTRACT(EPOCH FROM until))::bigint",
+         ON CONFLICT (group_name, user_id) DO UPDATE SET (until, by_id, reason) = (
+             SELECT CASE WHEN held THEN timeouts.until ELSE EXCLUDED.until END,
+                    CASE WHEN held THEN timeouts.by_id ELSE EXCLUDED.by_id END,
+                    CASE WHEN held THEN timeouts.reason ELSE EXCLUDED.reason END
+             FROM (SELECT $4::uuid IS NULL AND timeouts.until > EXCLUDED.until AS held) longer
+         )
+         RETURNING (EXTRACT(EPOCH FROM until))::bigint, (EXTRACT(EPOCH FROM until - now()) * 1000)::bigint",
     )
     .bind(group)
     .bind(user)
     .bind(seconds as f64)
     .bind(by)
     .bind(reason)
-    .fetch_one(db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     crate::presence::publish_group(&mut redis.clone(), group, "timeout", &json!({ "who": name, "until": until })).await;
-    Ok(until)
+    Ok(Some(wait))
 }
 
 async fn lift_timeout(State(s): State<AppState>, Path((group, name)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -1550,10 +1714,17 @@ async fn lift_timeout(State(s): State<AppState>, Path((group, name)): Path<(Stri
     need(&s, who.id, &group, KICK).await?;
     let name = name.trim().to_lowercase();
     let user = account(&s.db, &name).await?;
+    if user == who.id {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "you can't lift your own timeout"));
+    }
+    let admin = s.admins.iter().any(|a| a.id == who.id);
+    if !admin && is_owner(&s.db, user, &group).await? && !is_owner(&s.db, who.id, &group).await? {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "only an owner lifts an owner's timeout"));
+    }
     let lifted = sqlx::query("DELETE FROM timeouts WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user).execute(&s.db).await?;
     if lifted.rows_affected() > 0 {
         log::info!("{}: lifted the timeout on {name} in {group}", who.name);
-        groups::tell(&s, &group, "timeout", json!({ "who": name, "until": Value::Null })).await;
+        tell_lifted(&s, &group, &name).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1628,16 +1799,13 @@ async fn ban(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, b
         return Err(an_owner_stays());
     }
     let reason = groups::clean_about(&body.reason);
-    match put_ban(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason).await {
-        Ok(true) => {}
-        Ok(false) => return Err(an_owner_stays()),
-        Err(e) => {
-            let deleted = e.as_database_error().is_some_and(|d| d.constraint() == Some("bans_group_name_fkey"));
-            return Err(if deleted { groups::no_such_group() } else { e.into() });
-        }
+    if !put_ban(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason).await? {
+        return Err(an_owner_stays());
     }
     crate::voice::drop_from_voice(&s, &group, user).await;
-    groups::delete_if_empty(&s, &group).await?;
+    if let Err(e) = crate::db_pool::follow_up(|| groups::delete_if_empty(&s, &group)).await {
+        log::warn!("{group}: not deleted if it is empty: {e}");
+    }
     log::info!("{}: banned {name} from {group}", who.name);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1650,9 +1818,12 @@ pub(crate) async fn put_ban(
     by: Option<uuid::Uuid>,
     reason: &str,
 ) -> Result<bool, sqlx::Error> {
-    let Some((_, rotate)) = put_out(db, group, user, by).await? else { return Ok(false) };
-    sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(db).await?;
     let mut tx = db.begin().await?;
+    groups::hold_memberships(&mut tx, user).await?;
+    hold_keeps(&mut tx, group).await?;
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 OR id = $2 ORDER BY id FOR KEY SHARE").bind(user).bind(by).execute(&mut *tx).await?;
+    let Some((gone, rotate)) = put_out_in(&mut tx, group, user, by).await? else { return Ok(false) };
+    sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(&mut *tx).await?;
     sqlx::query(
         "INSERT INTO bans (group_name, user_id, by_id, reason) VALUES ($1, $2, $3, $4)
          ON CONFLICT (group_name, user_id) DO UPDATE SET by_id = $3, reason = $4, banned_at = now()",
@@ -1667,7 +1838,8 @@ pub(crate) async fn put_ban(
     tx.commit().await?;
     let members = groups::member_count(db, group).await?;
     let mut r = redis.clone();
-    crate::presence::publish_group(&mut r, group, "banned", &json!({ "who": name, "reason": reason, "members": members })).await;
+    let to: Vec<String> = gone.then(|| name.to_owned()).into_iter().collect();
+    crate::presence::publish_group_and_tell(&mut r, group, "banned", &json!({ "who": name, "reason": reason, "members": members }), &to).await;
     crate::shield_groups::tell_rotate_on(&mut r, group, "ban", rotate).await;
     Ok(true)
 }
@@ -1740,7 +1912,7 @@ async fn unban(State(s): State<AppState>, Path((group, name)): Path<(String, Str
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(crate) async fn banned(db: &sqlx::PgPool, user: uuid::Uuid, group: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn banned<'e>(db: impl sqlx::PgExecutor<'e>, user: uuid::Uuid, group: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bans WHERE group_name = $1 AND user_id = $2)").bind(group).bind(user).fetch_one(db).await
 }
 
@@ -1779,7 +1951,7 @@ pub(crate) async fn moderated(s: &AppState, who: &crate::auth::Account, group: &
     Ok((user, name))
 }
 
-async fn sees_roster(s: &AppState, group: &str, me: Option<&crate::auth::Account>) -> Result<(), ApiError> {
+pub(crate) async fn sees_roster(s: &AppState, group: &str, me: Option<&crate::auth::Account>) -> Result<(), ApiError> {
     let (public, adult): (bool, bool) = sqlx::query_as("SELECT public, adult_content FROM groups WHERE name = $1").bind(group).fetch_one(&s.db).await?;
     if crate::moderate::roster_public(public, adult) {
         return Ok(());
@@ -1905,7 +2077,7 @@ async fn member_messages(State(s): State<AppState>, Path((group, name)): Path<(S
 struct Removable {
     group: String,
     channel: String,
-    room: String,
+    held: crate::set_aside::Held,
     id: String,
     line: crate::chat::Line,
 }
@@ -1918,6 +2090,8 @@ async fn removable(s: &AppState, who: &crate::auth::Account, group: &str, channe
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     }
     let id = crate::history::stream_id(id)?;
+    let uid: Option<uuid::Uuid> = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(&channel).fetch_optional(&s.db).await?;
+    let Some(uid) = uid else { return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel")) };
     let room = format!("{group}/{channel}");
     let mut r = s.redis.clone();
     let Some(line) = crate::history::line_at(&s.db, &mut r, &room, &id).await? else {
@@ -1934,7 +2108,11 @@ async fn removable(s: &AppState, who: &crate::auth::Account, group: &str, channe
         return Err(no_power());
     }
     paced(s, who.id).await?;
-    Ok(Removable { group, channel, room, id, line })
+    let Some(held) = crate::set_aside::hold(&s.db, uid).await? else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
+    };
+    let channel = held.room.split_once('/').map_or(channel, |(_, name)| name.to_owned());
+    Ok(Removable { group, channel, held, id, line })
 }
 
 async fn sealed_touch(s: &AppState, who: &crate::auth::Account, group: &str, channel: &str, id: i64) -> Result<crate::shield_groups::SealedAt, ApiError> {
@@ -1960,29 +2138,34 @@ async fn hide_embed(State(s): State<AppState>, Path((group, channel, id)): Path<
         log::info!("{}: hid the embed on sealed line {id} in #{} of {}", who.name, at.channel, at.server);
         return Ok(StatusCode::NO_CONTENT);
     }
-    let Removable { group, channel, room, id, line } = removable(&s, &who, &group, &channel, &id).await?;
-    crate::unfurl::hide_line(&s.db, &mut s.redis.clone(), &room, &id).await?;
+    let Removable { group, channel, held, id, line } = removable(&s, &who, &group, &channel, &id).await?;
+    crate::unfurl::hide_line(held, &mut s.redis.clone(), &group, &id).await?;
     log::info!("{}: hid the embed on {}'s line {id} in #{channel} of {group}", who.name, line.from);
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_message(State(s): State<AppState>, Path((group, channel, id)): Path<(String, String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(login)?;
+    groups::even_if_hung_up(delete_line(s, who, group, channel, id)).await
+}
+
+async fn delete_line(s: AppState, who: crate::auth::Account, group: String, channel: String, id: String) -> Result<StatusCode, ApiError> {
     if let Some(n) = crate::shield_groups::sealed_id(&id) {
         let at = sealed_touch(&s, &who, &group, &channel, n).await?;
         crate::shield_groups::unsay(&s, &at).await?;
         log::info!("{}: deleted sealed line {id} in #{} of {}", who.name, at.channel, at.server);
         return Ok(StatusCode::NO_CONTENT);
     }
-    let Removable { group, channel, room, id, line } = removable(&s, &who, &group, &channel, &id).await?;
+    let Removable { group, channel, mut held, id, line } = removable(&s, &who, &group, &channel, &id).await?;
     let mut r = s.redis.clone();
     let unpinned = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3")
         .bind(&group)
         .bind(&channel)
         .bind(&id)
-        .execute(&s.db)
+        .execute(&mut *held.tx)
         .await?;
-    crate::chat::remove_line(&s.db, &mut r, &room, &id).await?;
+    crate::media::line_deleted(&mut held.tx, &group, &held.room, &id, &crate::chat::media_on(&line)).await?;
+    crate::chat::remove_line(held, &mut r, &id).await?;
     if unpinned.rows_affected() > 0 {
         groups::tell_channel(&s, &group, &channel, "unpin", json!({ "channel": channel, "id": id })).await;
     }
@@ -2078,12 +2261,19 @@ async fn get_icon(State(s): State<AppState>, Path(group): Path<String>, RawQuery
     crate::media::versioned_cache(read_picture(&s, &group, &icon_key(&group), "icon_at").await, q.as_deref())
 }
 
-async fn put_icon(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
+async fn owner_of(s: &AppState, me: Option<crate::auth::Account>, group: &str) -> Result<(crate::auth::Account, String), ApiError> {
     let who = me.ok_or_else(login)?;
-    let group = server(&s.db, &group).await?;
-    need_owner(&s, who.id, &group).await?;
-    let body = picked(body, MAX_ICON, crate::pictures::Fit::Square(ICON_SIDE), MAX_STORED_ANIMATED_ICON_BYTES)?;
+    let group = server(&s.db, group).await?;
+    need_owner(s, who.id, &group).await?;
+    Ok((who, group))
+}
+
+async fn put_icon(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, mut file: Arriving) -> ApiResult {
+    let (who, group) = file.once(owner_of(&s, me, &group)).await?;
+    let (file, place) = file.counted(&who.id.to_string()).await?;
+    let body = picked(file.all().await, MAX_ICON, crate::pictures::Fit::Square(ICON_SIDE), MAX_STORED_ANIMATED_ICON_BYTES)?;
     let version = write_picture(&s, who, &headers, crate::moderate::UploadKind::GroupIcon, &group, &icon_key(&group), "icon_at", body).await?;
+    drop(place);
     groups::tell(&s, &group, "icon", json!({ "icon": version })).await;
     Ok(Json(json!({ "icon": version })))
 }
@@ -2164,10 +2354,6 @@ async fn drop_banner_cuts(s: &AppState, group: &str, version: i64) {
     for cut in BannerCut::all() {
         let _ = s3::delete(&s.s3, &cut.key(group, version)).await;
     }
-}
-
-pub(crate) async fn drop_banner(s: &AppState, group: &str) {
-    drop_banner_files(s, group, banner_version(&s.db, group).await.ok().flatten()).await;
 }
 
 pub(crate) async fn drop_banner_files(s: &AppState, group: &str, version: Option<i64>) {
@@ -2276,13 +2462,13 @@ async fn get_banner(State(s): State<AppState>, Path(group): Path<String>, RawQue
     }
 }
 
-async fn put_banner(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
-    let who = me.ok_or_else(login)?;
-    let group = server(&s.db, &group).await?;
-    need_owner(&s, who.id, &group).await?;
-    let body = picked(body, MAX_BANNER, crate::pictures::Fit::Cover(ANIMATED_BANNER.0, ANIMATED_BANNER.1), MAX_STORED_ANIMATED_BANNER_BYTES)?;
+async fn put_banner(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, headers: HeaderMap, mut file: Arriving) -> ApiResult {
+    let (who, group) = file.once(owner_of(&s, me, &group)).await?;
+    let (file, place) = file.counted(&who.id.to_string()).await?;
+    let body = picked(file.all().await, MAX_BANNER, crate::pictures::Fit::Cover(ANIMATED_BANNER.0, ANIMATED_BANNER.1), MAX_STORED_ANIMATED_BANNER_BYTES)?;
     let before = banner_version(&s.db, &group).await?;
     let version = write_picture(&s, who, &headers, crate::moderate::UploadKind::GroupBanner, &group, &banner_key(&group), "banner_at", body).await?;
+    drop(place);
     for old in before.into_iter().chain([version]) {
         drop_banner_cuts(&s, &group, old).await;
     }
@@ -2361,6 +2547,59 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore]
+    async fn pages_of_members_say_the_same_as_the_whole_list() {
+        let db = crate::auth::tests::test_db().await;
+        let run = std::process::id();
+        let group = format!("pg{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'PG', '#ffffff')").bind(&group).execute(&db).await.unwrap();
+        let mut ids = Vec::new();
+        for n in 0..9_i64 {
+            let name = format!("pg{run}-{n}");
+            let id = crate::auth::tests::row(&db, &name, (n != 4).then_some("h")).await;
+            let page = match n % 3 {
+                0 => json!({ "cols": 16, "blocks": [{ "kind": "text", "md": "hi" }] }),
+                1 => json!({ "cols": 16, "blocks": [{ "kind": "text", "md": "word ".repeat(900) }] }),
+                _ => json!({ "cols": 16, "blocks": [] }),
+            };
+            sqlx::query("UPDATE users SET about_published = $2 WHERE id = $1").bind(id).bind(page).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, joined_at, owner) VALUES ($1, $2, $3, now() - $4 * interval '1 minute', $5)")
+                .bind(&name)
+                .bind(&group)
+                .bind(id)
+                .bind((n * 5 % 9 / 2) as f64)
+                .bind(n == 7)
+                .execute(&db)
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+        for order in ["name", "newest", "oldest"] {
+            let (whole, _) = members_of(&db, &group, order, None).await.unwrap();
+            assert_eq!(whole.len(), 9, "{order}");
+            assert_eq!(whole[0]["name"], format!("pg{run}-7"), "{order}: the owner first");
+            for member in &whole {
+                let n: i64 = member["name"].as_str().unwrap().rsplit('-').next().unwrap().parse().unwrap();
+                assert_eq!(member["has_page"], n % 3 != 2 && n != 4, "{order}: {member}");
+                let (one, _) = members_where(&db, &group, "name", None, member["name"].as_str()).await.unwrap();
+                assert_eq!(&one, std::slice::from_ref(member), "{order}");
+            }
+            let mut paged = Vec::new();
+            let mut after = None;
+            loop {
+                let page = Page { limit: 2, after: after.take(), q: None };
+                let (rows, next) = members_of(&db, &group, order, Some(&page)).await.unwrap();
+                paged.extend(rows);
+                let Some(next) = next else { break };
+                after = Some(Cursor::read(&next).unwrap_or_else(|_| panic!("a cursor")));
+            }
+            assert_eq!(paged, whole, "{order}");
+        }
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&ids).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn an_animated_banner_is_cropped_wide_and_keeps_its_frames() {
         let gif = crate::pictures::tests::gif(&[[255, 0, 0], [0, 255, 0], [0, 0, 255]], 1600, 900);
         let stored = crate::pictures::store_animation(Bytes::from(gif), crate::pictures::Fit::Cover(ANIMATED_BANNER.0, ANIMATED_BANNER.1), MAX_STORED_ANIMATED_BANNER_BYTES).await.unwrap();
@@ -2384,6 +2623,7 @@ mod tests {
                     files.insert(key, body);
                     StatusCode::OK.into_response()
                 }
+                _ if key.is_empty() => StatusCode::OK.into_response(),
                 _ => match files.get(&key) {
                     Some(bytes) => bytes.clone().into_response(),
                     None => (StatusCode::NOT_FOUND, "<Error><Code>NoSuchKey</Code></Error>").into_response(),
@@ -2395,6 +2635,7 @@ mod tests {
         let mut store = s3::from_env().unwrap();
         store.endpoint = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, axum::Router::new().fallback(answer)).await.unwrap() });
+        assert!(s3::ready(&store).await);
         (store, kept, puts)
     }
 
@@ -2621,11 +2862,11 @@ mod tests {
         fields.insert("u1".to_string(), seat("alice", 10));
         fields.insert("u2".to_string(), seat("bo", 20));
         let seen = vec!["lounge".to_string()];
-        let faces: Faces = [("u1".to_string(), ("alicia".to_string(), Some(1_700_000_000)))].into();
+        let faces: Faces = [("u1".to_string(), ("alicia".to_string(), Some(1_700_000_000), Some(true)))].into();
         assert_eq!(
             seated_by_channel(&fields, &seen, &std::collections::HashSet::new(), &faces),
             json!({ "lounge": [
-                { "name": "alicia", "uid": "u1", "since": 10, "avatar": 1_700_000_000 },
+                { "name": "alicia", "uid": "u1", "since": 10, "avatar": 1_700_000_000, "has_page": true },
                 { "name": "bo", "uid": "u2", "since": 20, "avatar": null }
             ] }),
             "a seat the database does not name keeps the name it sat with"
@@ -2650,10 +2891,10 @@ mod tests {
 
         let faces = faces_of(&pool, &fields).await.unwrap();
         assert_eq!(faces.len(), 2);
-        assert_eq!(faces[&renamed.to_string()], (now.clone(), Some(1_700_000_000)));
-        assert_eq!(faces[&plain.to_string()], (format!("vf{run}-c"), None));
+        assert_eq!(faces[&renamed.to_string()], (now.clone(), Some(1_700_000_000), Some(false)));
+        assert_eq!(faces[&plain.to_string()], (format!("vf{run}-c"), None, Some(false)));
         let voice = seated_by_channel(&fields, &["lounge".to_string()], &std::collections::HashSet::new(), &faces);
-        assert_eq!(voice["lounge"][0], json!({ "name": now, "uid": renamed.to_string(), "since": 10, "avatar": 1_700_000_000 }));
+        assert_eq!(voice["lounge"][0], json!({ "name": now, "uid": renamed.to_string(), "since": 10, "avatar": 1_700_000_000, "has_page": false }));
         assert_eq!(voice["lounge"][2]["name"], "gone");
         assert!(faces_of(&pool, &std::collections::HashMap::new()).await.unwrap().is_empty());
 
@@ -2914,9 +3155,13 @@ mod tests {
     }
 
     async fn keeps(tag: &str) -> Keeps {
-        use crate::auth::tests::{row, test_db};
-        test_db().await;
-        let db = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        crate::auth::tests::test_db().await;
+        keeps_in(tag, std::env::var("TEST_DATABASE_URL").unwrap().parse().unwrap()).await
+    }
+
+    async fn keeps_in(tag: &str, at: sqlx::postgres::PgConnectOptions) -> Keeps {
+        use crate::auth::tests::row;
+        let db = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect_with(at).await.unwrap();
         let mut s = crate::test_state(db.clone(), crate::shield::Config::from_vars(|_| None)).await;
         let redis = s.redis.clone();
         let run = std::process::id();
@@ -2996,6 +3241,39 @@ mod tests {
                 .collect()
         }
 
+        async fn waiting(&self, holder: i32, n: i64) {
+            for _ in 0..200 {
+                let now: i64 = sqlx::query_scalar(
+                    "WITH RECURSIVE behind AS (
+                         SELECT $1 AS pid UNION SELECT a.pid FROM pg_stat_activity a JOIN behind b ON b.pid = ANY(pg_blocking_pids(a.pid))
+                     ) SELECT count(*) - 1 FROM behind",
+                )
+                .bind(holder)
+                .fetch_one(&self.db)
+                .await
+                .unwrap();
+                if now >= n {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            panic!("{n} should wait");
+        }
+
+        async fn swapped_under(&self, lock: &str, who: &str, path: &str, body: Value, [taken, taker]: [&str; 2]) -> StatusCode {
+            let mut hold = self.db.begin().await.unwrap();
+            sqlx::query(&format!("LOCK TABLE {lock} MODE")).execute(&mut *hold).await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+            let swap = async {
+                self.waiting(holder, 1).await;
+                for (from, to) in [(taken, format!("{taken}-old")), (taker, taken.to_owned())] {
+                    sqlx::query("UPDATE channels SET name = $3 WHERE server = $1 AND name = $2").bind(&self.group).bind(from).bind(to).execute(&mut *hold).await.unwrap();
+                }
+                hold.commit().await.unwrap();
+            };
+            tokio::join!(self.send("PUT", who, path, body), swap).0.0
+        }
+
         async fn done(self) {
             self.server.abort();
             sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.group).execute(&self.db).await.unwrap();
@@ -3049,6 +3327,52 @@ mod tests {
             assert_eq!(k.send("DELETE", "owner", &format!("/roles/{}", k.roles[role]), json!({})).await.0, StatusCode::NO_CONTENT);
         }
         assert_eq!(told(&k.facts().await), [("role", Some(true)), ("unrole", Some(true)), ("unrole", Some(false))]);
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_role_counts_only_while_its_holder_is_in_the_group() {
+        let k = keeps("rcg").await;
+        let (_, id, token) = k.people.iter().find(|p| p.0 == "stranger").unwrap();
+        let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(id).fetch_one(&k.db).await.unwrap();
+        let explore = k.base.replace(&format!("/groups/{}", k.group), "/explore");
+        let mut wrong = Vec::new();
+        for (role, perms, opens, manages) in [("staff", 0, vec!["both", "general", "staff"], false), ("keepers", CHANNELS, vec!["both", "general", "staff"], true)] {
+            k.hold("stranger", k.roles[role]).await;
+            for inside in [false, true] {
+                if inside {
+                    sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&name).bind(&k.group).bind(id).execute(&k.db).await.unwrap();
+                }
+                let room: Value = k.ask("GET", "stranger", "").send().await.unwrap().json().await.unwrap();
+                let all: Value = reqwest::Client::new().get(&explore).header("cookie", format!("login={token}")).send().await.unwrap().json().await.unwrap();
+                let listing = ["yours", "discover"].iter().flat_map(|part| all[part].as_array().unwrap()).find(|g| g["name"] == json!(k.group)).unwrap();
+                let names = |channels: &Value| {
+                    let mut names: Vec<String> = channels.as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap().to_owned()).collect();
+                    names.sort();
+                    names
+                };
+                let edits = |channels: &Value| channels.as_array().unwrap().iter().all(|c| c["can_edit"] == json!(true));
+                let (want_perms, want_opens, want_manages) = if inside { (perms, opens.clone(), manages) } else { (0, vec!["general"], false) };
+                let mut check = |what: &str, got: Value, want: Value| {
+                    if got != want {
+                        wrong.push(format!("{role}, in the group {inside}: {what} is {got}, not {want}"));
+                    }
+                };
+                check("held", json!(held(&k.db, *id, &k.group).await.unwrap().perms), json!(want_perms));
+                check("the room's perms", room["perms"].clone(), perms_json(want_perms));
+                check("the room's channels", json!(names(&room["channels"])), json!(want_opens));
+                check("the room's can_edit", json!(edits(&room["channels"])), json!(want_manages));
+                check("the list's channels", json!(names(&listing["channels"])), json!(want_opens));
+                check("the list's can_channels", listing["can_channels"].clone(), json!(want_manages));
+                check("the list's can_edit", json!(edits(&listing["channels"])), json!(want_manages));
+                check("may_see", json!(groups::may_see(&k.db, &k.group, "staff", Some(*id), false).await.unwrap()), json!(inside));
+                check("the holders", json!(listed(&room["holders"][k.roles[role].to_string()]).contains(&name.as_str())), json!(inside));
+            }
+            sqlx::query("DELETE FROM memberships WHERE user_id = $1").bind(id).execute(&k.db).await.unwrap();
+            sqlx::query("DELETE FROM role_members WHERE user_id = $1").bind(id).execute(&k.db).await.unwrap();
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         k.done().await;
     }
 
@@ -3123,6 +3447,458 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn giving_a_role_follows_the_same_checks_as_making_one() {
+        let k = keeps("rgv").await;
+        k.hold("keeper", k.roles["shapers"]).await;
+        let name = |who: &str| format!("{}-{who}", k.group);
+        let unseen = (StatusCode::FORBIDDEN, Some("this role keeps a channel you can't see"));
+        let done = (StatusCode::NO_CONTENT, None);
+        let mut wrong = Vec::new();
+        for (sees_both, giver, role, to, want) in [
+            (false, "shaper", "staff", "shaper", unseen),
+            (false, "shaper", "staff", "member", unseen),
+            (false, "shaper", "helpers", "shaper", unseen),
+            (false, "shaper", "helpers", "member", unseen),
+            (false, "shaper", "shapers", "member", done),
+            (true, "shaper", "staff", "shaper", unseen),
+            (true, "shaper", "staff", "member", unseen),
+            (true, "shaper", "helpers", "member", done),
+            (true, "holder", "staff", "member", (StatusCode::FORBIDDEN, Some("you can't do that here"))),
+            (true, "owner", "staff", "member", done),
+            (true, "admin", "staff", "member", done),
+            (true, "keeper", "staff", "member", done),
+            (true, "keeper", "staff", "keeper", done),
+        ] {
+            let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+            sqlx::query("DELETE FROM role_members WHERE user_id = $1").bind(id("member")).execute(&k.db).await.unwrap();
+            if sees_both {
+                sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(k.roles["helpers"]).bind(id("shaper")).execute(&k.db).await.unwrap();
+            }
+            let before = groups::visible_channels(&k.db, &k.group, Some(id(to)), false).await.unwrap();
+            let (status, said) = k.send("POST", giver, &format!("/roles/{}/members", k.roles[role]), json!({ "name": name(to) })).await;
+            let holds: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM role_members WHERE role_id = $1 AND user_id = $2)").bind(k.roles[role]).bind(id(to)).fetch_one(&k.db).await.unwrap();
+            let after = groups::visible_channels(&k.db, &k.group, Some(id(to)), false).await.unwrap();
+            if (status, said["error"].as_str()) != want || holds != (want == done) || (want != done && before != after) {
+                wrong.push(format!("{giver} gives {role} to {to}, sees both {sees_both}: {status} {}, holds it {holds}, {before:?} then {after:?}", said["error"]));
+            }
+        }
+        sqlx::query("DELETE FROM role_members WHERE role_id = $1 AND user_id IN (SELECT user_id FROM memberships WHERE group_name = $2 AND name LIKE '%-shaper')")
+            .bind(k.roles["helpers"])
+            .bind(&k.group)
+            .execute(&k.db)
+            .await
+            .unwrap();
+        let kept = k.all_kept().await;
+        for (method, path, body, want) in [
+            ("PUT", "/channels/staff/roles".to_owned(), json!({ "roles": [k.roles["shapers"]] }), StatusCode::FORBIDDEN),
+            ("PUT", "/channels".to_owned(), json!({ "order": ["general"] }), StatusCode::FORBIDDEN),
+            ("DELETE", format!("/roles/{}/members/{}", k.roles["staff"], name("holder")), json!({}), StatusCode::NO_CONTENT),
+        ] {
+            let status = k.send(method, "shaper", &path, body).await.0;
+            let room: Value = k.ask("GET", "shaper", "").send().await.unwrap().json().await.unwrap();
+            let seen: Vec<&str> = room["channels"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+            if status != want || seen != ["general"] || k.all_kept().await != kept {
+                wrong.push(format!("{method} {path}: {status}, sees {seen:?}"));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn nobody_lifts_their_own_timeout() {
+        let k = keeps("own").await;
+        let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let name = |who: &str| format!("{}-{who}", k.group);
+        let role = |word: &'static str, perms: i32| sqlx::query_scalar::<_, uuid::Uuid>("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, $2, '#ffffff', $3) RETURNING id").bind(&k.group).bind(word).bind(perms).fetch_one(&k.db);
+        let (kickers, chiefs) = (role("kickers", KICK).await.unwrap(), role("chiefs", KICK | ROLES).await.unwrap());
+        k.hold("holder", kickers).await;
+        k.hold("member", kickers).await;
+        k.hold("helper", chiefs).await;
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(name("admin")).bind(&k.group).bind(id("admin")).execute(&k.db).await.unwrap();
+        let left = |who: &'static str| {
+            sqlx::query_scalar::<_, i64>("SELECT COALESCE((SELECT EXTRACT(EPOCH FROM until - now())::bigint FROM timeouts WHERE group_name = $1 AND user_id = $2), 0)").bind(&k.group).bind(id(who)).fetch_one(&k.db)
+        };
+        let week = 7 * 24 * 60 * 60;
+        let mut wrong = Vec::new();
+
+        for who in ["holder", "helper", "owner", "admin"] {
+            sqlx::query("INSERT INTO timeouts (group_name, user_id, until, by_id) VALUES ($1, $2, now() + make_interval(secs => $3), $4)").bind(&k.group).bind(id(who)).bind(week as f64).bind(id("member")).execute(&k.db).await.unwrap();
+            for (what, method, path, body) in [
+                ("lifts it", "DELETE", format!("/timeout/{}", name(who)), Value::Null),
+                ("lifts it in capitals", "DELETE", format!("/timeout/{}", name(who).to_uppercase()), Value::Null),
+                ("makes it shorter", "POST", "/timeout".to_owned(), json!({ "name": name(who), "seconds": 10 })),
+            ] {
+                let (status, said) = k.send(method, who, &path, body).await;
+                let left = left(who).await.unwrap();
+                if status != StatusCode::BAD_REQUEST || left < week - 60 {
+                    wrong.push(format!("{who} {what}: {status} {}, {left}s left", said["error"]));
+                }
+            }
+        }
+
+        let given = k.send("POST", "helper", &format!("/roles/{kickers}/members"), json!({ "name": name("helper") })).await.0;
+        let lifted = k.send("DELETE", "helper", &format!("/timeout/{}", name("helper")), Value::Null).await.0;
+        if given != StatusCode::NO_CONTENT || lifted != StatusCode::BAD_REQUEST || left("helper").await.unwrap() < week - 60 {
+            wrong.push(format!("helper takes one more role ({given}) and lifts it: {lifted}"));
+        }
+
+        let gone = k.send("POST", "holder", "/leave", Value::Null).await.0;
+        let outside = k.send("DELETE", "holder", &format!("/timeout/{}", name("holder")), Value::Null).await.0;
+        let back = k.send("POST", "holder", "/join", Value::Null).await.0;
+        let plain = k.send("DELETE", "holder", &format!("/timeout/{}", name("holder")), Value::Null).await.0;
+        let again = k.send("POST", "owner", &format!("/roles/{kickers}/members"), json!({ "name": name("holder") })).await.0;
+        let lifted = k.send("DELETE", "holder", &format!("/timeout/{}", name("holder")), Value::Null).await.0;
+        let steps = [gone, outside, back, plain, again, lifted].map(|s| s.as_u16());
+        if steps != [204, 403, 204, 403, 204, 400] || left("holder").await.unwrap() < week - 60 {
+            wrong.push(format!("holder leaves, joins again and gets the role back: {steps:?}"));
+        }
+
+        for who in ["holder", "helper", "owner", "admin"] {
+            let by = if who == "owner" { "admin" } else { "member" };
+            let status = k.send("DELETE", by, &format!("/timeout/{}", name(who)), Value::Null).await.0;
+            let left = left(who).await.unwrap();
+            if status != StatusCode::NO_CONTENT || left != 0 {
+                wrong.push(format!("{by} lifts it for {who}: {status}, {left}s left"));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_owner_is_handled_by_an_owner_only() {
+        let k = keeps("oow").await;
+        let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let name = |who: &str| format!("{}-{who}", k.group);
+        let every = APPEARANCE | ROLES | CHANNELS | KICK | BAN | VOICE | EMOTES | FILTER;
+        let role: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'deputies', '#ffffff', $2) RETURNING id").bind(&k.group).bind(every).fetch_one(&k.db).await.unwrap();
+        k.hold("holder", role).await;
+        k.hold("owner", role).await;
+        sqlx::query("UPDATE memberships SET owner = true WHERE group_name = $1 AND user_id = $2").bind(&k.group).bind(id("keeper")).execute(&k.db).await.unwrap();
+        let standing = |who: &'static str| {
+            sqlx::query_as::<_, (i64, bool, bool, bool)>(
+                "SELECT COALESCE((SELECT EXTRACT(EPOCH FROM until - now())::bigint FROM timeouts WHERE group_name = $1 AND user_id = $2), 0),
+                        EXISTS (SELECT 1 FROM memberships WHERE group_name = $1 AND user_id = $2 AND owner),
+                        EXISTS (SELECT 1 FROM bans WHERE group_name = $1 AND user_id = $2),
+                        EXISTS (SELECT 1 FROM role_members WHERE role_id = $3 AND user_id = $2)",
+            )
+            .bind(&k.group)
+            .bind(id(who))
+            .bind(role)
+            .fetch_one(&k.db)
+        };
+        let time_out = |who: &'static str| {
+            let name = name(who);
+            let (db, redis, group, user, by) = (k.db.clone(), k.redis.clone(), k.group.clone(), id(who), id("keeper"));
+            async move { crate::group_mod::time_out(&db, &redis, &group, (user, &name), 3600, Some(by), "").await.unwrap().unwrap() }
+        };
+        let lift = format!("/timeout/{}", name("owner"));
+        let mut wrong = Vec::new();
+
+        for (what, method, path, body) in [
+            ("lift", "DELETE", lift.clone(), Value::Null),
+            ("shorten", "POST", "/timeout".to_owned(), json!({ "name": name("owner"), "seconds": 10 })),
+            ("kick", "POST", "/kick".to_owned(), json!({ "name": name("owner") })),
+            ("ban", "POST", "/ban".to_owned(), json!({ "name": name("owner") })),
+            ("mute", "POST", "/voice-mute".to_owned(), json!({ "name": name("owner"), "muted": true })),
+            ("unmute", "POST", "/voice-mute".to_owned(), json!({ "name": name("owner"), "muted": false })),
+            ("disconnect", "POST", "/voice-disconnect".to_owned(), json!({ "name": name("owner") })),
+            ("give a role", "POST", format!("/roles/{}/members", k.roles["helpers"]), json!({ "name": name("owner") })),
+            ("take a role", "DELETE", format!("/roles/{role}/members/{}", name("owner")), Value::Null),
+            ("unseat", "DELETE", format!("/owners/{}", name("owner")), Value::Null),
+        ] {
+            time_out("owner").await;
+            let (status, said) = k.send(method, "holder", &path, body).await;
+            let now = standing("owner").await.unwrap();
+            if status != StatusCode::FORBIDDEN || now.0 < 3500 || (now.1, now.2, now.3) != (true, false, true) {
+                wrong.push(format!("a role may {what}: {status} {}, {now:?}", said["error"]));
+            }
+        }
+
+        for (by, who) in [("keeper", "owner"), ("admin", "owner"), ("holder", "member")] {
+            time_out(who).await;
+            let status = k.send("DELETE", by, &format!("/timeout/{}", name(who)), Value::Null).await.0;
+            let left = standing(who).await.unwrap().0;
+            if status != StatusCode::NO_CONTENT || left != 0 {
+                wrong.push(format!("{by} lifts it for {who}: {status}, {left}s left"));
+            }
+        }
+
+        let banned = k.send("POST", "keeper", "/ban", json!({ "name": name("owner") })).await.0;
+        let after = standing("owner").await.unwrap();
+        let unbanned = k.send("DELETE", "holder", &format!("/bans/{}", name("owner")), Value::Null).await.0;
+        if [banned, unbanned] != [StatusCode::NO_CONTENT; 2] || (after.1, after.2) != (false, true) {
+            wrong.push(format!("a ban ends owning, so a role may lift it: {banned} {after:?} {unbanned}"));
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    fn filter_after_one() -> crate::automod::Matcher {
+        use crate::automod::{Banned, Matcher, Mode, Settings};
+        let st = Settings { mode: Mode::Block, warns_before_timeout: 1, window_minutes: 10, timeout_seconds: 3600, warns_before_ban: 0 };
+        Matcher::new(&[Banned { word: "badword".into(), normalized: "badword".into() }], st, 1)
+    }
+
+    async fn silent(k: &Keeps, who: uuid::Uuid) -> bool {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM timeouts WHERE group_name = $1 AND user_id = $2 AND until > now())").bind(&k.group).bind(who).fetch_one(&k.db).await.unwrap()
+    }
+
+    async fn timeout_facts(k: &Keeps) -> Vec<Value> {
+        let news: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange_all(&mut k.redis.clone(), crate::presence::EVENTS_KEY).await.unwrap();
+        news.ids
+            .iter()
+            .filter(|e| e.get::<String>("name").as_deref() == Some(k.group.as_str()) && e.get::<String>("what").as_deref() == Some("timeout"))
+            .map(|e| serde_json::from_str(&e.get::<String>("data").unwrap()).unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn becoming_an_owner_ends_a_running_timeout() {
+        let k = keeps("beo").await;
+        let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let name = format!("{}-member", k.group);
+        let (member, owner) = (id("member"), id("owner"));
+        let kickers: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'kickers', '#ffffff', $2) RETURNING id").bind(&k.group).bind(KICK).fetch_one(&k.db).await.unwrap();
+        k.hold("holder", kickers).await;
+        let mut wrong = Vec::new();
+
+        for way in ["/owners", "/transfer"] {
+            for given in ["a role", "the filter", "nobody", "one that ended"] {
+                sqlx::query("UPDATE memberships SET owner = (user_id = $2) WHERE group_name = $1").bind(&k.group).bind(owner).execute(&k.db).await.unwrap();
+                sqlx::query("DELETE FROM timeouts WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+                match given {
+                    "a role" => assert_eq!(k.send("POST", "holder", "/timeout", json!({ "name": name, "seconds": 3600 })).await.0, StatusCode::NO_CONTENT),
+                    "the filter" => assert!(matches!(crate::group_automod::punish(&k.db, &k.redis, &k.group, member, &filter_after_one(), "badword").await.unwrap(), crate::group_automod::Verdict::TimedOut(_))),
+                    "nobody" => {}
+                    _ => {
+                        sqlx::query("INSERT INTO timeouts (group_name, user_id, until) VALUES ($1, $2, now() - interval '1 minute')").bind(&k.group).bind(member).execute(&k.db).await.unwrap();
+                    }
+                }
+                let ran = silent(&k, member).await;
+                let before = timeout_facts(&k).await.len();
+                let status = k.send("POST", "owner", way, json!({ "name": name })).await.0;
+                let still = silent(&k, member).await;
+                let told = timeout_facts(&k).await.split_off(before);
+                let want = if ran { vec![json!({ "who": name, "until": Value::Null })] } else { vec![] };
+                if status != StatusCode::NO_CONTENT || still || told != want {
+                    wrong.push(format!("{way} after a timeout by {given}: {status}, still silent {still}, told {told:?}"));
+                }
+            }
+        }
+
+        sqlx::query("UPDATE memberships SET owner = (user_id = $2) WHERE group_name = $1").bind(&k.group).bind(owner).execute(&k.db).await.unwrap();
+        sqlx::query("DELETE FROM timeouts WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+        for who in ["member", "stranger"] {
+            sqlx::query("INSERT INTO timeouts (group_name, user_id, until) VALUES ($1, $2, now() + interval '1 hour')").bind(&k.group).bind(id(who)).execute(&k.db).await.unwrap();
+        }
+        let before = timeout_facts(&k).await.len();
+        let capped = [name_owner(&k.db, &k.group, owner, (member, &name), 0).await.is_err(), hand_over(&k.db, &k.group, owner, (member, &name), 0).await.is_err()];
+        let not_by_an_owner = name_owner(&k.db, &k.group, id("holder"), (member, &name), 5).await.is_err();
+        let mut outside = Vec::new();
+        for way in ["/owners", "/transfer"] {
+            outside.push(k.send("POST", "owner", way, json!({ "name": format!("{}-stranger", k.group) })).await.0.as_u16());
+        }
+        if capped != [true; 2] || !not_by_an_owner || outside != [404, 404] || !silent(&k, member).await || !silent(&k, id("stranger")).await {
+            wrong.push(format!("refused, the timeout stays: capped {capped:?}, not by an owner {not_by_an_owner}, outside {outside:?}"));
+        }
+        sqlx::query("UPDATE memberships SET owner = true WHERE group_name = $1 AND user_id = $2").bind(&k.group).bind(member).execute(&k.db).await.unwrap();
+        let mut already = Vec::new();
+        for way in ["/owners", "/transfer"] {
+            already.push(k.send("POST", "owner", way, json!({ "name": name })).await.0.as_u16());
+        }
+        let _ = name_owner(&k.db, &k.group, owner, (member, &name), 5).await;
+        let _ = hand_over(&k.db, &k.group, owner, (member, &name), 5).await;
+        if already != [204, 409] || !silent(&k, member).await || timeout_facts(&k).await.len() != before {
+            wrong.push(format!("an owner already, the timeout stays: {already:?}"));
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_timeout_racing_a_promotion_never_lands_on_the_new_owner() {
+        let k = keeps("rtp").await;
+        let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let name = format!("{}-member", k.group);
+        let (member, owner) = (id("member"), id("owner"));
+        let kickers: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'kickers', '#ffffff', $2) RETURNING id").bind(&k.group).bind(KICK).fetch_one(&k.db).await.unwrap();
+        k.hold("holder", kickers).await;
+        let mut wrong = Vec::new();
+
+        for by in ["holder", "the filter", "owner"] {
+            sqlx::query("UPDATE memberships SET owner = (user_id = $2) WHERE group_name = $1").bind(&k.group).bind(owner).execute(&k.db).await.unwrap();
+            sqlx::query("DELETE FROM timeouts WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+            let before = timeout_facts(&k).await.len();
+            let mut hold = k.db.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+            groups::hold_memberships(&mut hold, member).await.unwrap();
+            hold_keeps(&mut hold, &k.group).await.unwrap();
+            sqlx::query("UPDATE memberships SET owner = true WHERE group_name = $1 AND user_id = $2").bind(&k.group).bind(member).execute(&mut *hold).await.unwrap();
+            let write = async {
+                match by {
+                    "the filter" => format!("{:?}", crate::group_automod::punish(&k.db, &k.redis, &k.group, member, &filter_after_one(), "badword").await.unwrap()),
+                    _ => k.send("POST", by, "/timeout", json!({ "name": name, "seconds": 3600 })).await.0.as_u16().to_string(),
+                }
+            };
+            let promote = async {
+                for _ in 0..100 {
+                    if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))").bind(holder).fetch_one(&k.db).await.unwrap() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                hold.commit().await.unwrap();
+            };
+            let (said, ()) = tokio::join!(write, promote);
+            let landed = silent(&k, member).await;
+            let told = timeout_facts(&k).await.len() - before;
+            let want = match by {
+                "holder" => ("403", false, 0),
+                "the filter" => ("Warned { count: 1, of: None }", false, 0),
+                _ => ("204", true, 1),
+            };
+            if (said.as_str(), landed, told) != want {
+                wrong.push(format!("by {by}: answered {said}, silent {landed}, {told} told"));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn timeouts_bans_and_promotions_at_once_never_deadlock_or_silence_an_owner() {
+        let k = keeps("tbp").await;
+        let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let named = |who: &str| format!("{}-{who}", k.group);
+        let (member, helper, owner) = (id("member"), id("helper"), id("owner"));
+        let kickers: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'kickers', '#ffffff', $2) RETURNING id").bind(&k.group).bind(KICK | BAN).fetch_one(&k.db).await.unwrap();
+        k.hold("holder", kickers).await;
+        k.hold("helper", kickers).await;
+        let filter = filter_after_one();
+        let mut wrong = Vec::new();
+        for round in 0..60 {
+            sqlx::query("DELETE FROM bans WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING").bind(named("member")).bind(&k.group).bind(member).execute(&k.db).await.unwrap();
+            sqlx::query("UPDATE memberships SET owner = (user_id = $2) WHERE group_name = $1").bind(&k.group).bind(owner).execute(&k.db).await.unwrap();
+            sqlx::query("DELETE FROM timeouts WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+            let way = ["/owners", "/transfer"][round % 2];
+            let (at_member, at_helper) = (json!({ "name": named("member"), "seconds": 3600 }), json!({ "name": named("helper"), "seconds": 3600 }));
+            let ban = async {
+                if round % 3 == 0 {
+                    put_ban(&k.db, &k.redis, &k.group, (member, &named("member")), Some(helper), "").await.map(|_| ())
+                } else {
+                    Ok(())
+                }
+            };
+            let (made, one, two, filtered, banned) = tokio::join!(
+                k.send("POST", "owner", way, json!({ "name": named("member") })),
+                k.send("POST", "holder", "/timeout", at_member),
+                k.send("POST", "holder", "/timeout", at_helper),
+                crate::group_automod::punish(&k.db, &k.redis, &k.group, member, &filter, "badword"),
+                ban,
+            );
+            let broke = [&made, &one, &two].iter().any(|r| r.0.is_server_error()) || filtered.is_err() || banned.is_err();
+            let silenced: i64 = sqlx::query_scalar("SELECT count(*) FROM timeouts t JOIN memberships m USING (group_name, user_id) WHERE t.group_name = $1 AND m.owner AND t.until > now()").bind(&k.group).fetch_one(&k.db).await.unwrap();
+            if broke || silenced > 0 {
+                wrong.push(format!("round {round}: {way} {}, timeouts {} {}, filter {filtered:?}, ban {banned:?}, {silenced} owners silent", made.0, one.0, two.0));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{} rounds wrong:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_word_filter_never_cuts_a_longer_timeout_short() {
+        use crate::automod::{Banned, Matcher, Mode, Settings};
+        use crate::group_automod::Verdict;
+        let k = keeps("lng").await;
+        let id = |who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;
+        let (member, name) = (id("member"), format!("{}-member", k.group));
+        let week = 7 * 24 * 60 * 60;
+        let filter = |timeout_seconds| {
+            let st = Settings { mode: Mode::Block, warns_before_timeout: 1, window_minutes: 10, timeout_seconds, warns_before_ban: 0 };
+            let matcher = Matcher::new(&[Banned { word: "badword".into(), normalized: "badword".into() }], st, 1);
+            let (db, redis, group) = (k.db.clone(), k.redis.clone(), k.group.clone());
+            async move {
+                match crate::group_automod::punish(&db, &redis, &group, member, &matcher, "badword").await.unwrap() {
+                    Verdict::TimedOut(ms) => ms as i64 / 1000,
+                    other => panic!("{other:?}"),
+                }
+            }
+        };
+        let kept = || async {
+            let (left, until, by, reason): (i64, i64, Option<uuid::Uuid>, String) =
+                sqlx::query_as("SELECT EXTRACT(EPOCH FROM until - now())::bigint, EXTRACT(EPOCH FROM until)::bigint, by_id, reason FROM timeouts WHERE group_name = $1 AND user_id = $2")
+                    .bind(&k.group)
+                    .bind(member)
+                    .fetch_one(&k.db)
+                    .await
+                    .unwrap();
+            let news: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange_all(&mut k.redis.clone(), crate::presence::EVENTS_KEY).await.unwrap();
+            let told = news.ids.iter().rev().find(|e| e.get::<String>("name").as_deref() == Some(k.group.as_str())).unwrap();
+            let told: Value = serde_json::from_str(&told.get::<String>("data").unwrap()).unwrap();
+            (left, by, reason, told["until"] == json!(until))
+        };
+        let near = |left: i64, want: i64| (want - 30..=want).contains(&left);
+        let mut wrong = Vec::new();
+        let mut check = |what: &str, waits: Option<i64>, (left, by, reason, told): (i64, Option<uuid::Uuid>, String, bool), want: (i64, Option<uuid::Uuid>, &str)| {
+            if !near(left, want.0) || waits.is_some_and(|w| !near(w, want.0)) || (by, reason.as_str()) != (want.1, want.2) || !told {
+                wrong.push(format!("{what}: {left}s left, the sender waits {waits:?}, by {by:?}, {reason:?}, pages told the kept end {told}"));
+            }
+        };
+        let by_hand = |seconds: i64, reason: &'static str| k.send("POST", "owner", "/timeout", json!({ "name": name, "seconds": seconds, "reason": reason }));
+
+        assert_eq!(by_hand(week, "spam").await.0, StatusCode::NO_CONTENT);
+        let waits = filter(60).await;
+        check("a week by hand, then the filter's minute", Some(waits), kept().await, (week, Some(id("owner")), "spam"));
+
+        assert_eq!(by_hand(600, "calmer").await.0, StatusCode::NO_CONTENT);
+        check("a moderator shortens it", None, kept().await, (600, Some(id("owner")), "calmer"));
+
+        let waits = filter(3600).await;
+        check("the filter's hour is longer", Some(waits), kept().await, (3600, None, "automod: 2 warns"));
+        let waits = filter(60).await;
+        check("the filter's own hour, then its minute", Some(waits), kept().await, (3600, None, "automod: 2 warns"));
+
+        assert_eq!(by_hand(60, "enough").await.0, StatusCode::NO_CONTENT);
+        check("a moderator shortens the filter's", None, kept().await, (60, Some(id("owner")), "enough"));
+
+        sqlx::query("DELETE FROM timeouts WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+        let mut hold = k.db.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+        sqlx::query("INSERT INTO timeouts (group_name, user_id, until, by_id, reason) VALUES ($1, $2, now() + make_interval(secs => $3), $4, 'raid')")
+            .bind(&k.group)
+            .bind(member)
+            .bind(week as f64)
+            .bind(id("owner"))
+            .execute(&mut *hold)
+            .await
+            .unwrap();
+        let save = async {
+            k.waiting(holder, 1).await;
+            hold.commit().await.unwrap();
+        };
+        let (waits, ()) = tokio::join!(filter(60), save);
+        check("both at the same moment", Some(waits), kept().await, (week, Some(id("owner")), "raid"));
+
+        sqlx::query("UPDATE timeouts SET until = now() - interval '1 second' WHERE group_name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+        let waits = filter(60).await;
+        check("an ended timeout holds nothing", Some(waits), kept().await, (60, None, "automod: 5 warns"));
+
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn a_role_going_and_a_channel_kept_at_once_take_turns() {
         let k = keeps("rdt").await;
         let [staff, helpers] = [k.roles["staff"], k.roles["helpers"]];
@@ -3133,41 +3909,20 @@ mod tests {
             let mut hold = k.db.begin().await.unwrap();
             hold_keeps(&mut hold, &k.group).await.unwrap();
             let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
-            let waiting = |n: i64| {
-                let db = k.db.clone();
-                async move {
-                    for _ in 0..200 {
-                        let now: i64 = sqlx::query_scalar(
-                            "WITH RECURSIVE behind AS (
-                                 SELECT $1 AS pid UNION SELECT a.pid FROM pg_stat_activity a JOIN behind b ON b.pid = ANY(pg_blocking_pids(a.pid))
-                             ) SELECT count(*) - 1 FROM behind",
-                        )
-                        .bind(holder)
-                        .fetch_one(&db)
-                        .await
-                        .unwrap();
-                        if now >= n {
-                            return;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                    }
-                    panic!("{n} should wait for the group");
-                }
-            };
             let keep = async {
                 if first == "delete" {
-                    waiting(1).await;
+                    k.waiting(holder, 1).await;
                 }
                 k.send("PUT", "owner", "/channels/both/roles", only_helpers.clone()).await.0
             };
             let delete = async {
                 if first == "keep" {
-                    waiting(1).await;
+                    k.waiting(holder, 1).await;
                 }
                 k.send("DELETE", "shaper", &gone, json!({})).await.0
             };
             let release = async {
-                waiting(2).await;
+                k.waiting(holder, 2).await;
                 hold.commit().await.unwrap();
             };
             let (kept, deleted, ()) = tokio::join!(keep, delete, release);
@@ -3176,6 +3931,441 @@ mod tests {
             assert_eq!(left, [if first == "keep" { helpers } else { staff }], "{first} first");
         }
         k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channels_roles_its_rename_and_its_delete_take_turns() {
+        let k = keeps("rct").await;
+        let [staff, helpers] = [k.roles["staff"], k.roles["helpers"]];
+        let mut wrong = Vec::new();
+        for (first, second, want, left) in [
+            ("keep", "rename", (StatusCode::OK, StatusCode::OK), Some(("moved", helpers))),
+            ("keep", "delete", (StatusCode::OK, StatusCode::NO_CONTENT), None),
+            ("rename", "keep", (StatusCode::OK, StatusCode::NOT_FOUND), Some(("moved", staff))),
+            ("rename", "delete", (StatusCode::OK, StatusCode::NOT_FOUND), Some(("moved", staff))),
+            ("delete", "keep", (StatusCode::NO_CONTENT, StatusCode::NOT_FOUND), None),
+            ("delete", "rename", (StatusCode::NO_CONTENT, StatusCode::NOT_FOUND), None),
+        ] {
+            sqlx::query("DELETE FROM channels WHERE server = $1 AND name IN ('staff', 'moved')").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'staff')").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2)").bind(&k.group).bind(staff).execute(&k.db).await.unwrap();
+            let mut hold = k.db.begin().await.unwrap();
+            let holder: i32 =
+                sqlx::query_scalar("SELECT pg_backend_pid() FROM channel_roles WHERE server = $1 AND channel = 'staff' FOR UPDATE").bind(&k.group).fetch_one(&mut *hold).await.unwrap();
+            let ask = |what: &'static str| {
+                let k = &k;
+                async move {
+                    match what {
+                        "keep" => k.send("PUT", "owner", "/channels/staff/roles", json!({ "roles": [helpers] })).await.0,
+                        "rename" => k.send("PUT", "owner", "/channels/staff", json!({ "name": "moved" })).await.0,
+                        _ => k.send("DELETE", "owner", "/channels/staff", json!({})).await.0,
+                    }
+                }
+            };
+            let late = async {
+                k.waiting(holder, 1).await;
+                ask(second).await
+            };
+            let release = async {
+                k.waiting(holder, 2).await;
+                hold.commit().await.unwrap();
+            };
+            let (one, two, ()) = tokio::join!(ask(first), late, release);
+            let there: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 AND name IN ('staff', 'moved')").bind(&k.group).fetch_all(&k.db).await.unwrap();
+            let kept: Vec<(String, uuid::Uuid)> = k.all_kept().await.into_iter().filter(|(channel, _)| channel != "both").collect();
+            let left: Vec<(String, uuid::Uuid)> = left.into_iter().map(|(channel, role)| (channel.to_owned(), role)).collect();
+            if (one, two) != want || kept != left || there.len() != left.len() {
+                wrong.push(format!("{first} then {second}: {one} and {two}, channels {there:?}, kept {kept:?}"));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_that_takes_the_name_first_keeps_its_own_roles() {
+        let k = keeps("rcn").await;
+        let kept = k.all_kept().await.into_iter().filter(|(channel, _)| channel == "both").map(|(_, role)| role).collect::<Vec<_>>();
+        let mut hold = k.db.begin().await.unwrap();
+        hold_keeps(&mut hold, &k.group).await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+        let swap = async {
+            k.waiting(holder, 1).await;
+            for (from, to) in [("staff", "old"), ("both", "staff")] {
+                sqlx::query("UPDATE channels SET name = $3 WHERE server = $1 AND name = $2").bind(&k.group).bind(from).bind(to).execute(&k.db).await.unwrap();
+            }
+            hold.commit().await.unwrap();
+        };
+        let ((status, _), ()) = tokio::join!(k.send("PUT", "owner", "/channels/staff/roles", json!({ "roles": [] })), swap);
+        let now = k.all_kept().await.into_iter().filter(|(channel, _)| channel == "staff").map(|(_, role)| role).collect::<Vec<_>>();
+        k.done().await;
+        assert_eq!((status, now), (StatusCode::NOT_FOUND, kept));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_new_role_keeps_only_the_channel_it_was_made_for() {
+        let k = keeps("rnc").await;
+        let known: Vec<uuid::Uuid> = k.roles.values().copied().collect();
+        let mut wrong = Vec::new();
+        for (what, group_held, changes) in [
+            ("renamed", false, vec!["UPDATE channels SET name = 'moved' WHERE server = $1 AND name = 'staff'"]),
+            ("deleted", false, vec!["DELETE FROM channels WHERE server = $1 AND name = 'staff'"]),
+            ("renamed before the group is free", true, vec!["UPDATE channels SET name = 'moved' WHERE server = $1 AND name = 'staff'"]),
+            ("deleted before the group is free", true, vec!["DELETE FROM channels WHERE server = $1 AND name = 'staff'"]),
+            ("replaced by a new one", true, vec!["DELETE FROM channels WHERE server = $1 AND name = 'staff'", "INSERT INTO channels (server, name) VALUES ($1, 'staff')"]),
+            (
+                "replaced by another one",
+                true,
+                vec!["UPDATE channels SET name = 'moved' WHERE server = $1 AND name = 'staff'", "UPDATE channels SET name = 'staff' WHERE server = $1 AND name = 'both'"],
+            ),
+        ] {
+            sqlx::query("DELETE FROM channels WHERE server = $1 AND NOT home").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("DELETE FROM roles WHERE group_name = $1 AND name = 'made'").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'staff'), ($1, 'both')").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2), ($1, 'both', $2)").bind(&k.group).bind(k.roles["staff"]).execute(&k.db).await.unwrap();
+            let mut hold = k.db.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+            if group_held {
+                hold_keeps(&mut hold, &k.group).await.unwrap();
+            }
+            for change in changes {
+                sqlx::query(change).bind(&k.group).execute(&mut *hold).await.unwrap();
+            }
+            let release = async {
+                k.waiting(holder, 1).await;
+                hold.commit().await.unwrap();
+            };
+            let ((status, said), ()) = tokio::join!(k.send("POST", "owner", "/roles", json!({ "name": "made", "color": "#ffffff", "channels": ["staff"] })), release);
+            let made: i64 = sqlx::query_scalar("SELECT count(*) FROM roles WHERE group_name = $1 AND name = 'made'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+            let strays: Vec<String> = k.all_kept().await.into_iter().filter(|(_, role)| !known.contains(role)).map(|(channel, _)| channel).collect();
+            if (status, said["error"].as_str(), made) != (StatusCode::NOT_FOUND, Some("no such channel: staff"), 0) || !strays.is_empty() {
+                wrong.push(format!("{what}: {status} {}, {made} made, kept on {strays:?}", said["error"]));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_about_saved_while_the_channel_is_renamed_is_kept() {
+        let k = keeps("rca").await;
+        let mut wrong = Vec::new();
+        for (i, (kind, saved, sent, want)) in
+            [("text", "new", None, "new"), ("text", "", None, ""), ("text", "new", Some("mine"), "mine"), ("text", "new", Some(""), ""), ("voice", "new", None, "new")].into_iter().enumerate()
+        {
+            let (from, to) = (format!("from{i}"), format!("to{i}"));
+            sqlx::query("INSERT INTO channels (server, name, kind, about) VALUES ($1, $2, $3, 'old')").bind(&k.group).bind(&from).bind(kind).execute(&k.db).await.unwrap();
+            let path = format!("/channels/{from}");
+            let mut rename = json!({ "name": to });
+            if let Some(about) = sent {
+                rename["about"] = json!(about);
+            }
+            let mut hold = k.db.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM channels WHERE server = $1 AND name = $2 FOR UPDATE").bind(&k.group).bind(&from).fetch_one(&mut *hold).await.unwrap();
+            let late = async {
+                k.waiting(holder, 1).await;
+                k.send("PUT", "keeper", &path, rename).await
+            };
+            let release = async {
+                k.waiting(holder, 2).await;
+                hold.commit().await.unwrap();
+            };
+            let ((one, _), (two, told), ()) = tokio::join!(k.send("PUT", "owner", &path, json!({ "about": saved })), late, release);
+            let now: Option<String> = sqlx::query_scalar("SELECT about FROM channels WHERE server = $1 AND name = $2").bind(&k.group).bind(&to).fetch_optional(&k.db).await.unwrap();
+            if (one, two, now.as_deref(), told["about"].as_str()) != (StatusCode::OK, StatusCode::OK, Some(want), Some(want)) {
+                wrong.push(format!("{kind}, about {saved:?} saved, then renamed with {sent:?}: {one} and {two}, the about is {now:?}, the rename answered {}", told["about"]));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    async fn chat_goes_on(k: &Keeps) {
+        let mut line = k.db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR KEY SHARE NOWAIT").bind(&k.group).execute(&mut *line).await.expect("a join or a warn does not wait for the group");
+        sqlx::query("SELECT 1 FROM channels WHERE server = $1 FOR KEY SHARE NOWAIT").bind(&k.group).execute(&mut *line).await.expect("a line does not wait for its channel");
+        line.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn two_who_move_the_channels_at_once_take_turns() {
+        crate::auth::tests::test_db().await;
+        let at = std::env::var("TEST_DATABASE_URL").unwrap().parse::<sqlx::postgres::PgConnectOptions>().unwrap();
+        let k = keeps_in("rmo", at.options([("enable_hashjoin", "off"), ("enable_mergejoin", "off"), ("enable_seqscan", "off")])).await;
+        let down = ["general", "staff", "both"];
+        let up = ["both", "staff", "general"];
+        let mut hold = k.db.begin().await.unwrap();
+        let holder: i32 =
+            sqlx::query_scalar("SELECT pg_backend_pid() FROM channels WHERE server = $1 AND name = 'staff' FOR NO KEY UPDATE").bind(&k.group).fetch_one(&mut *hold).await.unwrap();
+        let late = async {
+            k.waiting(holder, 1).await;
+            k.send("PUT", "keeper", "/channels", json!({ "order": up })).await
+        };
+        let release = async {
+            k.waiting(holder, 2).await;
+            chat_goes_on(&k).await;
+            hold.commit().await.unwrap();
+        };
+        let ((one, _), (two, told), ()) = tokio::join!(k.send("PUT", "owner", "/channels", json!({ "order": down })), late, release);
+        let now: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 ORDER BY position").bind(&k.group).fetch_all(&k.db).await.unwrap();
+        k.done().await;
+        assert_eq!((one, two, listed(&told["order"])), (StatusCode::OK, StatusCode::OK, up.to_vec()));
+        assert_eq!(now, up);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn two_who_delete_the_last_voice_channels_at_once_leave_one() {
+        let k = keeps("rlv").await;
+        let (gone, refused) = ((StatusCode::NO_CONTENT, None), (StatusCode::FORBIDDEN, Some("the last voice channel stays".to_owned())));
+        let mut wrong = Vec::new();
+        for (kind, more, second, left) in [("voice", vec![], refused, vec!["two"]), ("voice", vec!["three"], gone.clone(), vec!["three"]), ("text", vec![], gone.clone(), vec![])] {
+            sqlx::query("DELETE FROM channels WHERE server = $1 AND NOT home").bind(&k.group).execute(&k.db).await.unwrap();
+            let names = [vec!["one", "two"], more].concat();
+            sqlx::query("INSERT INTO channels (server, name, kind) SELECT $1, unnest($2::text[]), $3").bind(&k.group).bind(&names).bind(kind).execute(&k.db).await.unwrap();
+            let muter = k.people.iter().find(|p| p.0 == "member").unwrap().1;
+            sqlx::query("INSERT INTO channel_mutes (user_id, server, channel) VALUES ($1, $2, 'one'), ($1, $2, 'two')").bind(muter).bind(&k.group).execute(&k.db).await.unwrap();
+            let mut hold = k.db.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+            sqlx::query("SELECT 1 FROM channel_mutes WHERE server = $1 FOR UPDATE").bind(&k.group).execute(&mut *hold).await.unwrap();
+            let late = async {
+                k.waiting(holder, 1).await;
+                k.send("DELETE", "keeper", "/channels/two", json!({})).await
+            };
+            let release = async {
+                k.waiting(holder, 2).await;
+                hold.commit().await.unwrap();
+            };
+            let (one, two, ()) = tokio::join!(k.send("DELETE", "owner", "/channels/one", json!({})), late, release);
+            let said = [one, two].map(|(status, body)| (status, body["error"].as_str().map(str::to_owned)));
+            let now: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 AND NOT home ORDER BY name").bind(&k.group).fetch_all(&k.db).await.unwrap();
+            if said != [gone.clone(), second] || now != left {
+                wrong.push(format!("{kind}, one and two of {names:?} deleted at once: {said:?}, and {now:?} stay, not {left:?}"));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_text_channel_being_deleted_or_renamed_keeps_no_one_waiting_for_the_group() {
+        for (tag, method, change, done) in [("rtd", "DELETE", json!({}), StatusCode::NO_CONTENT), ("rtn", "PUT", json!({ "name": "moved" }), StatusCode::OK)] {
+            let k = keeps(tag).await;
+            sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'long')").bind(&k.group).execute(&k.db).await.unwrap();
+            let muter = k.people.iter().find(|p| p.0 == "stranger").unwrap().1;
+            sqlx::query("INSERT INTO channel_mutes (user_id, server, channel) VALUES ($1, $2, 'long')").bind(muter).bind(&k.group).execute(&k.db).await.unwrap();
+            let mut hold = k.db.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+            sqlx::query("SELECT 1 FROM channel_mutes WHERE server = $1 FOR UPDATE").bind(&k.group).execute(&mut *hold).await.unwrap();
+            let member = format!("{}-member", k.group);
+            let writes = async {
+                k.waiting(holder, 1).await;
+                let mut waited = Vec::new();
+                for (what, method, who, path, body, want) in [
+                    ("a role given", "POST", "owner", format!("/roles/{}/members", k.roles["helpers"]), json!({ "name": member }), StatusCode::NO_CONTENT),
+                    ("a new channel", "POST", "owner", "/channels".to_owned(), json!({ "name": "fresh" }), StatusCode::CREATED),
+                    ("a kick", "POST", "owner", "/kick".to_owned(), json!({ "name": member }), StatusCode::NO_CONTENT),
+                    ("a leave", "POST", "helper", "/leave".to_owned(), json!({}), StatusCode::NO_CONTENT),
+                ] {
+                    match tokio::time::timeout(std::time::Duration::from_secs(5), k.send(method, who, &path, body)).await {
+                        Ok((status, _)) if status == want => {}
+                        Ok((status, said)) => waited.push(format!("{what}: {status} {said}")),
+                        Err(_) => waited.push(format!("{what} waits for it")),
+                    }
+                }
+                k.waiting(holder, 1).await;
+                hold.commit().await.unwrap();
+                waited
+            };
+            let ((status, _), waited) = tokio::join!(k.send(method, "owner", "/channels/long", change), writes);
+            k.done().await;
+            assert!(waited.is_empty(), "{method}: {}", waited.join("\n"));
+            assert_eq!(status, done, "{method}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_first_filter_settings_and_a_word_added_at_once_are_both_kept() {
+        let k = keeps("raw").await;
+        let adder = k.people.iter().find(|p| p.0 == "owner").unwrap().1;
+        let settings = json!({ "enabled": true, "mode": "block", "warns_before_timeout": 4, "window_minutes": 10, "timeout_seconds": 600, "warns_before_ban": 0 });
+        let mut hold = k.db.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM users WHERE id = $1 FOR UPDATE").bind(adder).fetch_one(&mut *hold).await.unwrap();
+        let late = async {
+            k.waiting(holder, 1).await;
+            k.send("PUT", "admin", "/automod", settings).await.0
+        };
+        let release = async {
+            k.waiting(holder, 2).await;
+            hold.commit().await.unwrap();
+        };
+        let ((word, _), saved, ()) = tokio::join!(k.send("POST", "owner", "/automod/words", json!({ "word": "ratio" })), late, release);
+        let words: i64 = sqlx::query_scalar("SELECT count(*) FROM group_banned_words WHERE group_name = $1").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        let filter: Option<(bool, String, i32, i64)> =
+            sqlx::query_as("SELECT enabled, mode, warns_before_timeout, version FROM group_automod WHERE group_name = $1").bind(&k.group).fetch_optional(&k.db).await.unwrap();
+        k.done().await;
+        assert_eq!((word, saved, words, filter), (StatusCode::CREATED, StatusCode::OK, 1, Some((true, "block".to_owned(), 4, 2))));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_that_takes_the_name_first_is_not_changed_for_the_one_that_had_it() {
+        let shared = crate::auth::tests::test_db().await;
+        let own = format!("rcu{}", std::process::id());
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        let at = std::env::var("TEST_DATABASE_URL").unwrap().parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&own);
+        let fresh = sqlx::PgPool::connect_with(at.clone()).await.unwrap();
+        crate::schema::ensure(&fresh).await.unwrap();
+        let mut k = keeps_in("rcu", at).await;
+        let maker = k.people.iter().find(|p| p.0 == "member").unwrap().1;
+        let mut wrong = Vec::new();
+        for (i, (kind, body)) in [("text", json!({ "name": "moved" })), ("text", json!({ "about": "mine" })), ("voice", json!({ "name": "moved" })), ("voice", json!({ "about": "mine" }))].into_iter().enumerate() {
+            let (taken, taker) = (format!("mine{i}"), format!("theirs{i}"));
+            sqlx::query("INSERT INTO channels (server, name, kind, about, created_by_id) VALUES ($1, $2, $4, 'old', $5), ($1, $3, $4, 'theirs', NULL)")
+                .bind(&k.group)
+                .bind(&taken)
+                .bind(&taker)
+                .bind(kind)
+                .bind(maker)
+                .execute(&k.db)
+                .await
+                .unwrap();
+            let theirs: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&k.group).bind(&taker).fetch_one(&k.db).await.unwrap();
+            let room = format!("{}/{taken}", k.group);
+            sqlx::query("INSERT INTO chat_lines (channel, id, at, seq, speaker, text, verified) VALUES ($1, '1-0', now(), 0, 'someone', 'words', false)").bind(&room).execute(&k.db).await.unwrap();
+            let _: String = redis::cmd("XADD").arg(format!("chat:{room}")).arg("1-0").arg("text").arg("words").query_async(&mut k.redis).await.unwrap();
+
+            let status = k.swapped_under("channels IN EXCLUSIVE", "member", &format!("/channels/{taken}"), body.clone(), [&taken, &taker]).await;
+
+            let now: (String, String) = sqlx::query_as("SELECT name, about FROM channels WHERE uid = $1").bind(theirs).fetch_one(&k.db).await.unwrap();
+            let lines: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_lines WHERE channel = $1").bind(&room).fetch_one(&k.db).await.unwrap();
+            let stream: i64 = redis::cmd("XLEN").arg(format!("chat:{room}")).query_async(&mut k.redis).await.unwrap();
+            if (status, now.0.as_str(), now.1.as_str(), lines, stream) != (StatusCode::NOT_FOUND, taken.as_str(), "theirs", 1, 1) {
+                wrong.push(format!("{kind} {body}: {status}, the other channel is {now:?}, {lines} kept line(s) and {stream} in the stream stayed"));
+            }
+            sqlx::query("DELETE FROM channels WHERE server = $1 AND name IN ($2, $3, 'moved')").bind(&k.group).bind(&taken).bind(format!("{taken}-old")).execute(&k.db).await.unwrap();
+            sqlx::query("DELETE FROM chat_lines WHERE starts_with(channel, $1 || '/')").bind(&k.group).execute(&k.db).await.unwrap();
+            let _: i64 = redis::cmd("DEL").arg(format!("chat:{room}")).arg(format!("chat:{}/moved", k.group)).query_async(&mut k.redis).await.unwrap();
+        }
+
+        let status = k.swapped_under("memberships IN ACCESS EXCLUSIVE", "owner", "/channels/staff/roles", json!({ "roles": [k.roles["helpers"]] }), ["staff", "general"]).await;
+        let kept: Vec<_> = k.all_kept().await.into_iter().filter(|(channel, _)| channel == "staff").collect();
+        if status != StatusCode::NOT_FOUND || !kept.is_empty() {
+            wrong.push(format!("the home channel: {status}, kept to {kept:?}"));
+        }
+        k.done().await;
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_one_put_out_hears_of_it_and_a_stranger_never_hears_of_a_private_group() {
+        let mut k = keeps("tko").await;
+        sqlx::query("UPDATE groups SET public = false WHERE name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+        let name = |who: &str| format!("{}-{who}", k.group);
+        let kicked = k.send("POST", "owner", "/kick", json!({ "name": name("helper") })).await.0;
+        let mut banned = Vec::new();
+        for who in ["member", "member", "stranger"] {
+            banned.push(k.send("POST", "owner", "/ban", json!({ "name": name(who), "reason": "spam" })).await.0);
+        }
+        let news: redis::streams::StreamRangeReply = redis::cmd("XRANGE").arg(crate::presence::EVENTS_KEY).arg("-").arg("+").query_async(&mut k.redis).await.unwrap();
+        let heard: Vec<(String, String, Option<String>)> = news
+            .ids
+            .iter()
+            .filter(|e| e.get::<String>("name").as_deref() == Some(k.group.as_str()))
+            .filter_map(|e| Some((e.get::<String>("what")?, serde_json::from_str::<Value>(&e.get::<String>("data")?).ok()?["who"].as_str()?.to_owned(), e.get::<String>("to"))))
+            .collect();
+        let told = |who: &str| Some(json!([name(who)]).to_string());
+        let want = [
+            ("left".to_owned(), name("helper"), told("helper")),
+            ("banned".to_owned(), name("member"), told("member")),
+            ("banned".to_owned(), name("member"), None),
+            ("banned".to_owned(), name("stranger"), None),
+        ];
+        k.done().await;
+        assert_eq!((kicked, banned), (StatusCode::NO_CONTENT, vec![StatusCode::NO_CONTENT; 3]));
+        assert_eq!(heard, want);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn making_a_role_checks_its_channels_under_the_lock() {
+        const LET_GO: &str = "DELETE FROM role_members rm USING roles r, users u WHERE r.id = rm.role_id AND u.id = rm.user_id AND r.group_name = $1 AND r.name IN ('shapers', 'keepers') AND u.name LIKE '%-shaper'";
+        const GONE: &str = "DELETE FROM memberships WHERE group_name = $1 AND name LIKE '%-shaper'";
+        const LESS: &str = "UPDATE roles SET perms = perms & ~8 WHERE group_name = $1 AND name = 'shapers'";
+        let no_power = (StatusCode::FORBIDDEN, "you can't do that here");
+        let past_reach = (StatusCode::FORBIDDEN, "that role carries a power you don't hold");
+        let mut wrong = Vec::new();
+        for (i, (what, change, want)) in [
+            ("make", "UPDATE channel_roles cr SET role_id = r.id FROM roles r WHERE cr.server = $1 AND cr.channel = 'staff' AND r.group_name = $1 AND r.name = 'helpers'", (StatusCode::NOT_FOUND, "no such channel: staff")),
+            ("make open", "INSERT INTO channel_roles (server, channel, role_id) SELECT $1, 'open', id FROM roles WHERE group_name = $1 AND name = 'helpers'", (StatusCode::NOT_FOUND, "no such channel: open")),
+            ("make", LET_GO, no_power),
+            ("make", GONE, no_power),
+            ("make", LESS, past_reach),
+            ("give", LET_GO, no_power),
+            ("give", "INSERT INTO channel_roles (server, channel, role_id) SELECT $1, 'open', id FROM roles WHERE group_name = $1 AND name = 'helpers'", (StatusCode::FORBIDDEN, "this role keeps a channel you can't see")),
+            ("give", GONE, no_power),
+            ("give", LESS, past_reach),
+            ("give", "UPDATE memberships SET owner = true WHERE group_name = $1 AND name LIKE '%-member'", (StatusCode::FORBIDDEN, "a role can't touch an owner")),
+            ("delete", LET_GO, no_power),
+            ("delete", GONE, no_power),
+            ("delete", LESS, past_reach),
+            ("keep", LET_GO, (StatusCode::FORBIDDEN, "you can't say who sees a channel")),
+            ("keep", GONE, (StatusCode::FORBIDDEN, "join the group first")),
+            ("keep", LESS, past_reach),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let k = keeps(&format!("rul{i}x")).await;
+            k.hold("shaper", k.roles["staff"]).await;
+            if what == "keep" {
+                k.hold("shaper", k.roles["keepers"]).await;
+            }
+            sqlx::query("UPDATE roles SET perms = perms | $2 WHERE group_name = $1 AND name IN ('shapers', 'helpers')").bind(&k.group).bind(KICK).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'open')").bind(&k.group).execute(&k.db).await.unwrap();
+            let state = "SELECT jsonb_build_array(
+                (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM roles r WHERE r.group_name = $1),
+                (SELECT jsonb_agg(to_jsonb(cr) ORDER BY cr.channel, cr.role_id) FROM channel_roles cr WHERE cr.server = $1),
+                (SELECT jsonb_agg(to_jsonb(rm) - 'at' ORDER BY rm.role_id, rm.user_id) FROM role_members rm JOIN roles r ON r.id = rm.role_id WHERE r.group_name = $1))::text";
+            let mut hold = k.db.begin().await.unwrap();
+            hold_keeps(&mut hold, &k.group).await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+            let changed = sqlx::query(change).bind(&k.group).execute(&mut *hold).await.unwrap().rows_affected();
+            assert!(changed > 0, "{what}: {change}");
+            let before: String = sqlx::query_scalar(state).bind(&k.group).fetch_one(&mut *hold).await.unwrap();
+            let helpers = k.roles["helpers"];
+            let make = |channel: &str| json!({ "name": "made", "color": "#ffffff", "perms": { "kick": true }, "channels": [channel] });
+            let member = k.group.clone() + "-member";
+            let ask = async {
+                match what {
+                    "make" => k.send("POST", "shaper", "/roles", make("staff")).await,
+                    "make open" => k.send("POST", "shaper", "/roles", make("open")).await,
+                    "give" => k.send("POST", "shaper", &format!("/roles/{helpers}/members"), json!({ "name": member })).await,
+                    "delete" => k.send("DELETE", "shaper", &format!("/roles/{helpers}"), json!({})).await,
+                    _ => k.send("PUT", "shaper", "/channels/staff/roles", json!({ "roles": [helpers] })).await,
+                }
+            };
+            let release = async {
+                k.waiting(holder, 1).await;
+                hold.commit().await.unwrap();
+            };
+            let ((status, said), ()) = tokio::join!(ask, release);
+            let after: String = sqlx::query_scalar(state).bind(&k.group).fetch_one(&k.db).await.unwrap();
+            if (status, said["error"].as_str()) != (want.0, Some(want.1)) || after != before {
+                wrong.push(format!("{i} {what}: {status} {}, not {want:?}, unchanged {}", said["error"], after == before));
+            }
+            k.done().await;
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[tokio::test]
@@ -3584,11 +4774,12 @@ mod tests {
                 .await
                 .unwrap();
         }
-        assert!(groups::add_member(&pool, who, &name, &groups[0]).await.unwrap());
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&name).bind(&groups[1]).bind(who).execute(&pool).await.unwrap();
+        assert!(groups::add_member(&pool, who, &groups[0]).await.unwrap().joined);
         assert_eq!(held(&pool, who, &groups[0]).await.unwrap().perms, 0);
         assert_eq!(held(&pool, who, &groups[1]).await.unwrap().perms, KICK);
         sqlx::query("INSERT INTO role_members (role_id, user_id) SELECT id, $2 FROM roles WHERE group_name = $1").bind(&groups[0]).bind(who).execute(&pool).await.unwrap();
-        assert!(!groups::add_member(&pool, who, &name, &groups[0]).await.unwrap());
+        assert!(!groups::add_member(&pool, who, &groups[0]).await.unwrap().joined);
         assert_eq!(held(&pool, who, &groups[0]).await.unwrap().perms, KICK, "joining again while in it takes nothing");
         sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(&groups).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&pool).await.unwrap();
@@ -3619,6 +4810,44 @@ mod tests {
 
     async fn hand_back(pool: &sqlx::PgPool, group: &str, plain: uuid::Uuid) {
         sqlx::query("UPDATE memberships SET owner = (user_id <> $2) WHERE group_name = $1").bind(group).bind(plain).execute(pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn naming_an_owner_takes_turns_with_leaving_and_with_the_cap() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let wide = crate::db_pool::options().max_connections(4).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let run = std::process::id();
+        let al = row(&pool, &format!("nam{run}-al"), Some("h")).await;
+        let bo = row(&pool, &format!("nam{run}-bo"), Some("h")).await;
+        let made: Vec<String> = (0..3).map(|n| format!("nam{run}-{n}")).collect();
+        for group in &made {
+            two_owner_group(&pool, group, [al, bo]).await;
+            hand_back(&pool, group, bo).await;
+        }
+        let (one, two) = tokio::join!(name_owner(&wide, &made[0], al, (bo, "bo"), 1), hand_over(&wide, &made[1], al, (bo, "bo"), 1));
+        let owned = groups::groups_owned(&pool, bo).await.unwrap();
+        let both = [one.is_ok(), two.is_ok()];
+
+        let mut leaving = pool.begin().await.unwrap();
+        hold_keeps(&mut leaving, &made[2]).await.unwrap();
+        sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2").bind(bo).bind(&made[2]).execute(&mut *leaving).await.unwrap();
+        let naming = {
+            let (db, group) = (wide.clone(), made[2].clone());
+            tokio::spawn(async move { name_owner(&db, &group, al, (bo, "bo"), 5).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        leaving.commit().await.unwrap();
+        let late = naming.await.unwrap().map_err(|e| e.message().to_owned());
+        let stranger = name_owner(&wide, &made[2], bo, (al, "al"), 5).await.map_err(|e| e.message().to_owned());
+
+        sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(&made).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![al, bo]).execute(&pool).await.unwrap();
+        assert_eq!(owned, 1);
+        assert_eq!(both.iter().filter(|ok| **ok).count(), 1);
+        assert_eq!(late, Err("they are not in the group".to_owned()));
+        assert_eq!(stranger, Err("only an owner can name another owner".to_owned()));
     }
 
     #[tokio::test]
@@ -3665,7 +4894,7 @@ mod tests {
                     if kicked {
                         return put_out(&db, &group, bo, Some(al)).await.map(|out| assert_eq!(out, Some((false, None)))).map_err(ApiError::from);
                     }
-                    hand_over(&db, &group, al, (bo, "bo")).await
+                    hand_over(&db, &group, al, (bo, "bo"), 5).await.map(|_| ())
                 })
             };
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
@@ -3678,5 +4907,150 @@ mod tests {
             sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         }
         sqlx::query("DELETE FROM users WHERE id = $1").bind(al).execute(&pool).await.unwrap();
+    }
+
+    async fn waits_on(pool: &sqlx::PgPool, holder: i32) -> bool {
+        for _ in 0..500 {
+            if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))").bind(holder).fetch_one(pool).await.unwrap() {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn banning_and_joining_a_group_take_turns() {
+        use crate::auth::tests::{row, test_db};
+        use crate::auth::Account;
+        use crate::shield_groups::{approve_core, approve_open, redeem_core, Fail, WrapsBody};
+        let pool = test_db().await;
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let s = crate::test_state(wide, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let mut people = Vec::new();
+        for who in ["own", "new"] {
+            let name = format!("btt{run}-{who}");
+            people.push(Account { id: row(&pool, &name, Some("h")).await, name });
+        }
+        let [owner, comer] = <[Account; 2]>::try_from(people).ok().unwrap();
+        let mut bad: Vec<String> = Vec::new();
+        for (i, (way_in, first, automod)) in ["join", "invite", "request", "appeal"]
+            .into_iter()
+            .flat_map(|way| ["ban", "join"].map(|first| (way, first)))
+            .flat_map(|(way, first)| [false, true].map(|automod| (way, first, automod)))
+            .enumerate()
+        {
+            let case = format!("{way_in}, {first} first, automod {automod}");
+            let group = format!("btt{run}-{i}");
+            let sealed = matches!(way_in, "invite" | "request");
+            sqlx::query("INSERT INTO groups (name, badge, color, public, shield_id, shield_epoch) VALUES ($1, 'BTT', '#5865f2', $2, $3, $4)")
+                .bind(&group)
+                .bind(!sealed)
+                .bind(sealed.then(|| uuid::Uuid::from_u128(rand::random())))
+                .bind(sealed.then_some(1))
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, true)").bind(&owner.name).bind(&group).bind(owner.id).execute(&pool).await.unwrap();
+            let code = format!("{:022}", u64::from(run) * 100 + i as u64);
+            if way_in == "invite" {
+                sqlx::query("INSERT INTO group_invites (code, group_name, created_by) VALUES ($1, $2, $3)").bind(&code).bind(&group).bind(owner.id).execute(&pool).await.unwrap();
+            }
+            if matches!(way_in, "request" | "appeal") {
+                sqlx::query("INSERT INTO group_join_requests (group_name, user_id, ip_banned) VALUES ($1, $2, $3)").bind(&group).bind(comer.id).bind(!sealed).execute(&pool).await.unwrap();
+            }
+            let mut held_open = pool.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *held_open).await.unwrap();
+            let hold = match first {
+                "ban" => "INSERT INTO bans (group_name, user_id) SELECT $1, id FROM users WHERE id = $2",
+                _ => "INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2",
+            };
+            sqlx::query(hold).bind(&group).bind(comer.id).execute(&mut *held_open).await.unwrap();
+            let banning = {
+                let (s, group, owner, comer) = (s.clone(), group.clone(), owner.clone(), comer.clone());
+                async move {
+                    if automod {
+                        return put_ban(&s.db, &s.redis, &group, (comer.id, &comer.name), None, "automod").await.map(|done| assert!(done)).map_err(ApiError::from);
+                    }
+                    ban(State(s), Path(group), Me(Some(owner)), Ok(Json(BanIn { name: comer.name, reason: String::new() }))).await.map(|_| ())
+                }
+            };
+            let joining = {
+                let (s, group, owner, comer) = (s.clone(), group.clone(), owner.clone(), comer.clone());
+                async move {
+                    let done = match way_in {
+                        "join" => return groups::join(State(s), Path(group), Me(Some(comer)), HeaderMap::new()).await.map(|_| ()),
+                        "invite" => redeem_core(&s.db, &code, &comer, "?", 500).await.map(|_| ()),
+                        "request" => approve_core(&s.db, &group, owner.id, &comer.name, &WrapsBody { wraps: Vec::new() }, 500).await.map(|_| ()),
+                        _ => approve_open(&s.db, &group, owner.id, &comer.name).await.map(|_| ()),
+                    };
+                    done.map_err(|e| match e {
+                        Fail::Api(e) => e,
+                        Fail::No(r) => panic!("{r:?}"),
+                    })
+                }
+            };
+            let (banned_now, joined) = if first == "ban" {
+                let banning = tokio::spawn(banning);
+                assert!(waits_on(&pool, holder).await, "{case}: the ban is about to be written");
+                let joining = tokio::spawn(joining);
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                held_open.rollback().await.unwrap();
+                (banning.await.unwrap(), joining.await.unwrap())
+            } else {
+                let joining = tokio::spawn(joining);
+                assert!(waits_on(&pool, holder).await, "{case}: the join is about to be written");
+                let banning = tokio::spawn(banning);
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                held_open.rollback().await.unwrap();
+                (banning.await.unwrap(), joining.await.unwrap())
+            };
+            let banned_now = banned_now.map_err(|e| e.message().to_owned());
+            let joined = joined.map_err(|e| (e.status(), e.message().to_owned()));
+            let words = if matches!(way_in, "join" | "invite") { "you are banned" } else { "they are banned" };
+            let fits = if first == "ban" { Err((StatusCode::FORBIDDEN, words.to_owned())) } else { Ok(()) };
+            let left: i64 = sqlx::query_scalar("SELECT count(*) FROM group_join_requests WHERE group_name = $1").bind(&group).fetch_one(&pool).await.unwrap();
+            let (on_the_list, member) = (banned(&pool, comer.id, &group).await.unwrap(), groups::member(&pool, comer.id, &group).await.unwrap());
+            if banned_now != Ok(()) || joined != fits || left != 0 || !on_the_list || member {
+                bad.push(format!("{case}: ban {banned_now:?}, join {joined:?}, {left} requests, banned {on_the_list}, member {member}"));
+            }
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        }
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![owner.id, comer.id]).execute(&pool).await.unwrap();
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn banning_someone_who_is_renaming_does_not_deadlock() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(4).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let s = crate::test_state(wide, crate::shield::Config::from_vars(|_| None)).await;
+        let run = std::process::id();
+        let group = format!("brn{run}");
+        let name = format!("brn{run}-al");
+        let al = row(&pool, &name, Some("h")).await;
+        let bo = row(&pool, &format!("brn{run}-bo"), Some("h")).await;
+        two_owner_group(&pool, &group, [al, bo]).await;
+        hand_back(&pool, &group, al).await;
+        let mut renaming = pool.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM users WHERE id = $1 FOR UPDATE").bind(al).fetch_one(&mut *renaming).await.unwrap();
+        let banning = {
+            let (s, group, name) = (s.clone(), group.clone(), name.clone());
+            tokio::spawn(async move { put_ban(&s.db, &s.redis, &group, (al, &name), Some(bo), "").await })
+        };
+        assert!(waits_on(&pool, holder).await);
+        let renamed = sqlx::query("UPDATE users SET name = $2 WHERE id = $1").bind(al).bind(format!("{name}2")).execute(&mut *renaming).await.map(|_| ());
+        let kept = renaming.commit().await;
+        let done = banning.await.unwrap();
+        let after = (banned(&pool, al, &group).await.unwrap(), groups::member(&pool, al, &group).await.unwrap());
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![al, bo]).execute(&pool).await.unwrap();
+        assert!(renamed.is_ok() && kept.is_ok(), "{renamed:?}");
+        assert!(matches!(done, Ok(true)), "{done:?}");
+        assert_eq!(after, (true, false));
     }
 }

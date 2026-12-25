@@ -2,7 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router-dom';
 
-import { loadMe } from '@/infra/atoms/auth-atoms';
+import { askOnReturn, loadMe } from '@/infra/atoms/auth-atoms';
 import { followLogin } from '@/infra/atoms/profile-atoms';
 import { applyStoredShape, applyStoredTextSize, applyStoredTheme } from '@/infra/atoms/settings-atoms';
 import { installChunkReload } from '@/infra/chunk-reload';
@@ -13,6 +13,7 @@ import { installMobileKeyboard } from '@/infra/keyboard';
 import { installPrefetch, loadFirstPage, warmOverlays } from '@/infra/prefetch';
 import { queryClient } from '@/infra/query-client';
 import { installReporting, report } from '@/infra/report';
+import { installSheetBack } from '@/infra/sheet-back';
 import { inTauri } from '@/infra/update-check';
 import { router } from '@/router';
 import { installSaveShortcut } from '@/shared-components/useSaveShortcut';
@@ -31,9 +32,13 @@ installReporting();
 
 installChunkReload();
 
+installSheetBack();
+
 followLogin();
 
 void loadMe();
+
+askOnReturn();
 
 startEvents();
 

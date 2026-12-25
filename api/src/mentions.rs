@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::auth::{self, Me};
 use crate::follows::clean_query;
-use crate::groups::{channel_names, sees_sql};
+use crate::groups::{channel_names, member_sees_sql, sees_sql};
 use crate::oauth::linked_sql;
 use crate::timings::Redis;
 use crate::{valid_name, ApiError, AppState};
@@ -165,6 +165,7 @@ fn channel_sql() -> String {
     let fit = fit("u");
     let chatters = recent_chatters();
     let sees = sees_sql("u.id", "false");
+    let member_sees = member_sees_sql("u.id", "false");
     picked_sql(&format!(
         "(SELECT u.id, 1 AS tier, said.ord FROM ({chatters}) said JOIN users u ON u.id = said.user_id
               JOIN channels c ON c.server = $1 AND c.name = $7
@@ -172,7 +173,7 @@ fn channel_sql() -> String {
          UNION ALL
          (SELECT u.id, 2, 0::bigint FROM memberships m JOIN users u ON u.id = m.user_id
               JOIN channels c ON c.server = $1 AND c.name = $7
-          WHERE $6 AND m.group_name = $1 AND {fit} AND {sees} ORDER BY u.name USING ~<~ LIMIT $4)"
+          WHERE $6 AND m.group_name = $1 AND {fit} AND {member_sees} ORDER BY u.name USING ~<~ LIMIT $4)"
     ))
 }
 
@@ -521,9 +522,16 @@ mod tests {
             let listed = crate::moderate::roster_public(public, adult);
             let all = vec![n("s"), n("m"), n("q")];
             let at = format!("public {public}, adult {adult}");
-            assert_eq!(got(visitor, false, p.clone()).await, if listed { all.clone() } else { vec![n("s")] }, "{at}");
-            assert_eq!(got(visitor, false, n("q")).await, if listed { vec![n("q")] } else { Vec::new() }, "{at}");
-            assert_eq!(got(visitor, false, String::new()).await, vec![n("s")], "{at}");
+            if public {
+                assert_eq!(got(visitor, false, p.clone()).await, if listed { all.clone() } else { vec![n("s")] }, "{at}");
+                assert_eq!(got(visitor, false, n("q")).await, if listed { vec![n("q")] } else { Vec::new() }, "{at}");
+                assert_eq!(got(visitor, false, String::new()).await, vec![n("s")], "{at}");
+            } else {
+                for q in [p.clone(), n("q"), String::new()] {
+                    let refused = suggest(&pool, &redis().await, visitor, false, &ctx, &q, 8).await.unwrap_err();
+                    assert_eq!(status_of(refused), StatusCode::FORBIDDEN, "{at}");
+                }
+            }
             assert_eq!(got(visitor, true, p.clone()).await, all, "{at}");
             assert_eq!(got(member, false, p.clone()).await, vec![n("s"), n("q")], "{at}");
         }

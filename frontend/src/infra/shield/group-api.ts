@@ -1,7 +1,8 @@
-import { type GroupBadge, keyed, request } from '@/infra/api';
+import { type GroupBadge, keyed, linesInTime, request } from '@/infra/api';
 import type { GroupWire } from '@/infra/shield/envelope';
 import type { EpochWire, WrapWire } from '@/infra/shield/group-check';
 import type { WireKey } from '@/infra/shield/keys';
+import { tellGroupsChanged } from '@/infra/tab-return';
 import type { Reaction } from '@/shared-components/reaction-list';
 
 export type ShieldMember = { name: string; id: string; kid: string | null };
@@ -28,6 +29,7 @@ export type SealedLine = {
   groups: GroupBadge[];
   avatar: number | null;
   oauth_verified?: boolean;
+  has_page?: boolean | null;
   at: number;
   sealed: GroupWire;
   reactions: Reaction[];
@@ -79,19 +81,19 @@ export const groupApi = {
   revokeInvite: (group: string, code: string) => request<null>('DELETE', `${g(group)}/invites/${encodeURIComponent(code)}`),
   preview: (code: string) => request<InvitePreview>('GET', `/api/groups/join/${encodeURIComponent(code)}`, undefined, quiet),
   joinByCode: (code: string, note?: string) =>
-    request<{ joined?: boolean; pending?: boolean }>('POST', `/api/groups/join/${encodeURIComponent(code)}`, note ? { note } : {}, quiet),
+    request<{ joined?: boolean; pending?: boolean }>('POST', `/api/groups/join/${encodeURIComponent(code)}`, note ? { note } : {}, quiet).finally(tellGroupsChanged),
   requests: (group: string) => request<JoinRequest[]>('GET', `${g(group)}/join-requests`),
   approve: (group: string, name: string, wraps: WrapWire[]) => request<null>('POST', `${g(group)}/join-requests/${encodeURIComponent(name)}/approve`, { wraps }),
   deny: (group: string, name: string) => request<null>('POST', `${g(group)}/join-requests/${encodeURIComponent(name)}/deny`),
   cancel: (group: string) => request<null>('DELETE', `${g(group)}/join-requests/mine`),
-  send: (group: string, channel: string, body: { sealed: GroupWire; blobs: string[]; mentions: string[] }, key: string) =>
+  send: (group: string, channel: string, body: { sealed: GroupWire; blobs: string[]; mentions: string[]; as: string }, key: string) =>
     request<SealedLine>('POST', `${c(group, channel)}/sealed`, body, { ...quiet, ...keyed(key) }),
   lines: (group: string, channel: string, query: { before?: string; around?: string; limit: number }) => {
     const q = new URLSearchParams({ limit: String(query.limit) });
     if (query.before) q.set('before', query.before);
     if (query.around) q.set('around', query.around);
-    return request<{ lines: SealedLine[]; next: string | null }>('GET', `${c(group, channel)}/sealed?${q}`, undefined, quiet);
+    return linesInTime((wait) => request<{ lines: SealedLine[]; next: string | null }>('GET', `${c(group, channel)}/sealed?${q}`, undefined, { ...quiet, ...wait }));
   },
-  react: (group: string, channel: string, id: string, emoji: string, on: boolean) =>
-    request<{ reactions: Reaction[] }>('PUT', `${c(group, channel)}/sealed/${encodeURIComponent(id)}/react`, { emoji, on }, quiet)
+  react: (group: string, channel: string, id: string, emoji: string, on: boolean, as: string) =>
+    request<{ reactions: Reaction[] }>('PUT', `${c(group, channel)}/sealed/${encodeURIComponent(id)}/react`, { emoji, on, as }, quiet)
 };

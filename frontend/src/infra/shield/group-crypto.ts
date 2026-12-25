@@ -1,4 +1,5 @@
 import { api, ApiError, messageOf } from '@/infra/api';
+import { accountAtom } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatReply, serverChat } from '@/infra/atoms/chat-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
@@ -8,7 +9,8 @@ import { shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import type { Attached } from '@/infra/chat-attach';
 import { codeFree } from '@/infra/code-text';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
-import { firstLink } from '@/infra/link-embed';
+import { firstLink, namesUnplayedVideo } from '@/infra/link-embed';
+import { isWriterChanged } from '@/infra/page-account';
 import { type Bytes, b64u, random, utf8 } from '@/infra/shield/codec';
 import { get, put, within } from '@/infra/shield/db';
 import { fitBlobs, mentionsOf, midOf, NO_MEDIA, seenAdd, seenCheck } from '@/infra/shield/dm-logic';
@@ -263,7 +265,37 @@ async function openOne(group: string, o: Open, line: ChatLine): Promise<Partial<
   return shownOf(group, o.sid, line, opened.inner, from);
 }
 
-const opening = new Set<string>();
+const unlessLocked = (shown: Partial<ChatLine>): Partial<ChatLine> => (store.get(shieldStateAtom) === 'ready' ? shown : { lock: 'locked' });
+
+const opening = new Map<string, Promise<void>>();
+
+function openShut(group: string, o: Open, line: ChatLine): Promise<void> {
+  const key = `${group}:${line.id}`;
+  const going = opening.get(key);
+  if (going) return going;
+  const work = (async () => {
+    await openQuoted(group, o, line).catch(() => undefined);
+    const shown = unlessLocked(await openOne(group, o, line).catch((): Partial<ChatLine> => ({ lock: 'bad' })));
+    if (open !== o) return;
+    serverChat(group).patchLine(line.channel ?? null, line.id, (l) => {
+      const next = { ...l, ...shown };
+      if (next.lock !== 'locked') delete next.quotes;
+      return next;
+    });
+  })().finally(() => opening.delete(key));
+  opening.set(key, work);
+  return work;
+}
+
+async function openQuoted(group: string, o: Open, { id, quotes, channel }: ChatLine): Promise<void> {
+  if (!quotes || !channel || rowOf(quotes) >= rowOf(id)) return;
+  const there = store.get(serverChat(group).linesAtom).find((l) => l.id === quotes);
+  if (there?.lock === 'ok') return;
+  if (there?.sealed) return openShut(group, o, there);
+  const { lines } = await groupApi.lines(group, channel, { around: quotes, limit: 1 });
+  const line = lines.filter(isSealedLine).map(lineOf).find((l) => l.id === quotes);
+  if (line) await openOne(group, o, line);
+}
 
 export async function openLines(group: string, lines: ChatLine[]): Promise<void> {
   const chat = serverChat(group);
@@ -278,32 +310,25 @@ export async function openLines(group: string, lines: ChatLine[]): Promise<void>
       chat.patchLine(line.channel ?? null, line.id, (l) => ({ ...l, lock: 'bad' }));
       continue;
     }
-    const key = `${group}:${line.id}`;
-    if (opening.has(key)) continue;
-    opening.add(key);
-    try {
-      const shown = await openOne(group, o, line).catch((): Partial<ChatLine> => ({ lock: 'bad' }));
-      if (open !== o) continue;
-      chat.patchLine(line.channel ?? null, line.id, (l) => ({ ...l, ...shown }));
-    } finally {
-      opening.delete(key);
-    }
+    if (!opening.has(`${group}:${line.id}`)) await openShut(group, o, line);
   }
 }
 
 async function cardFor(group: string, words: string): Promise<EmbedCard | null> {
   if (!store.get(shieldConfigAtom)?.enabled.unfurl || !store.get(shieldPreviewsAtom)) return null;
   const link = firstLink(codeFree(words));
-  if (!link || embedOf(link) !== null || !link.startsWith('https:')) return null;
+  if (!link || embedOf(link) !== null || namesUnplayedVideo(link) || !link.startsWith('https:')) return null;
   return import('@/infra/shield/media').then((m) => m.unfurlCard(link, `group:${group}`)).catch(() => null);
 }
 
-export async function send(group: string, channel: string, text: string, reply: ChatLine | null, taken: Attached, key: string): Promise<string | null> {
+export async function send(group: string, channel: string, text: string, reply: ChatLine | null, taken: Attached, key: string, as: string): Promise<string | null> {
   const signer = shieldSigner();
   if (!signer) return 'unlock private messages first';
   const cid = cidOf(channel);
   if (!cid) return 'update the app to chat here';
   if (taken.pictures.some((p) => !p.sealed) || (taken.video && !taken.video.sealed) || (taken.voice && !taken.voice.sealed)) return NO_MEDIA;
+  const account = store.get(accountAtom);
+  const same = () => store.get(accountAtom) === account;
   const words = encodeEmotes(text, group);
   if ([...plainEmotes(words)].length > SEALED_CHARS) return 'too long';
   const images = taken.pictures.map((p) => p.sealed as MediaRef);
@@ -333,15 +358,16 @@ export async function send(group: string, channel: string, text: string, reply: 
       return messageOf(err);
     }
     try {
-      const answer = await groupApi.send(group, channel, { sealed: wire, blobs: blobsOf(inner), mentions: mentions.slice(0, 20) }, key);
+      const answer = await groupApi.send(group, channel, { sealed: wire, blobs: blobsOf(inner), mentions: mentions.slice(0, 20), as }, key);
       if (!isSealedLine(answer)) return null;
       const line = lineOf(answer);
       const cache = shieldCacheKey();
-      if (cache) await cachePut(cache, placeOf(o.sid), { id: rowOf(line.id), from: signer.userId, at: line.at, mid: midOf(answer.sealed) ?? wire.mid, inner }).catch(() => undefined);
-      serverChat(group).addSealed(channel, { ...line, ...(await shownOf(group, o.sid, line, inner, signer.userId)) });
+      if (cache) await cachePut(cache, placeOf(o.sid), { id: rowOf(line.id), from: signer.userId, at: line.at, mid: midOf(answer.sealed) ?? wire.mid, inner }, same).catch(() => undefined);
+      const shown = await shownOf(group, o.sid, line, inner, signer.userId);
+      if (same()) serverChat(group).addSealed(channel, { ...line, ...unlessLocked(shown) });
       return null;
     } catch (err) {
-      if (!(err instanceof ApiError) || err.status !== 409) return messageOf(err);
+      if (!(err instanceof ApiError) || err.status !== 409 || isWriterChanged(err.data)) return messageOf(err);
       if (err.message === 'updating keys') return 'updating keys…';
       await load(group);
     }

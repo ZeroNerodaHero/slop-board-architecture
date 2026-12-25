@@ -18,7 +18,7 @@ import {
   passwordStatusAtom
 } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
-import { addShieldPasskey, shieldBusyAtom } from '@/infra/atoms/shield-atoms';
+import { addShieldPasskey, shieldBusyAtom, shieldErrorAtom } from '@/infra/atoms/shield-atoms';
 import { logoutCheck, logoutToastAtom, logoutWarnKindAtom, logoutWarningAtom, PASSKEY_TOAST, shieldPasskeysOnAtom } from '@/infra/atoms/shield-state';
 import { PASSKEY_WORDS } from '@/infra/shield/passkey';
 import { closeUserModal } from '@/infra/atoms/user-modal-atoms';
@@ -38,6 +38,7 @@ import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { Block, PasswordInput, Status } from '@/shared-components/user-modal/parts';
+import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 export function SecurityTab() {
@@ -60,15 +61,20 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
   const busy = useAtomValue(shieldBusyAtom);
   const [said, setSaid] = useState('');
   const [nope, setNope] = useState(false);
+  const here = useWindowUp();
   const words = LOGOUT_WARNING[kind];
   const keep = () => store.set(logoutWarningAtom, false);
   const out = () => {
     keep();
-    void logout().then(() => identityChanged());
+    void logout().then((left) => left && identityChanged());
   };
   const add = () => {
     setSaid('');
     void addShieldPasskey().then((result) => {
+      if (!here.current) {
+        if (result !== 'ok' && result !== 'none' && result !== 'unsupported') store.set(shieldErrorAtom, PASSKEY_WORDS[result]);
+        return;
+      }
       if (result === 'ok') return keep();
       if (result === 'unsupported') setNope(true);
       else setSaid(result === 'none' ? '' : PASSKEY_WORDS[result]);
@@ -274,7 +280,7 @@ function LoggedIn({ me }: { me: string }) {
                     closeUserModal();
                     store.set(logoutToastAtom, PASSKEY_TOAST);
                   }
-                  return logout().then(() => identityChanged());
+                  return logout().then((left) => left && identityChanged());
                 })
                 .finally(() => setLoggingOut(false));
             }}
@@ -298,7 +304,7 @@ function LoggedIn({ me }: { me: string }) {
             onYes={() => {
               setLeaving(true);
               void logoutAll()
-                .then(() => identityChanged())
+                .then((left) => left && identityChanged())
                 .finally(() => {
                   setLeaving(false);
                   setSure(false);
@@ -314,7 +320,7 @@ function LoggedIn({ me }: { me: string }) {
 
 const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
 const CHIP =
-  'flex min-w-0 items-center gap-2 rounded-control border border-primaryStroke bg-backgroundSecondary py-1.5 pl-1.5 pr-3 text-sm font-semibold leading-5 text-textPrimary max-md:min-h-11';
+  'flex min-w-0 items-center gap-2 rounded-control border border-primaryStroke bg-backgroundSecondary py-1.5 pl-1.5 pr-3 text-sm font-semibold leading-5 text-textPrimary max-md:min-h-11 slim:min-h-9';
 
 function LinkedPicture({ provider, src }: { provider: string; src?: string | null }) {
   const [broken, setBroken] = useState<string | null>(null);
@@ -329,7 +335,7 @@ function LinkedPicture({ provider, src }: { provider: string; src?: string | nul
   return <img src={src} alt="" referrerPolicy="no-referrer" onError={() => setBroken(src)} className={`${box} object-cover`} />;
 }
 
-const SLOT_BONE = 'h-[34px] w-14 shrink-0 max-md:h-11';
+const SLOT_BONE = 'h-[34px] w-14 shrink-0 max-md:h-11 slim:h-9';
 
 function LinkedLoginsSkeleton() {
   return (
@@ -385,7 +391,7 @@ function LinkedLogins() {
     } catch (err) {
       setStatus(`not unlinked: ${messageOf(err)}`);
     } finally {
-      setSure(null);
+      setSure((now) => (now === p ? null : now));
       setBusy(false);
       void refreshMeInfo();
     }
@@ -402,14 +408,14 @@ function LinkedLogins() {
                 key={p}
                 id={`sec-provider-${p}`}
                 data-linked={on ? 'true' : 'false'}
-                className={`flex items-center justify-between gap-x-4 gap-y-1.5 py-1.5 ${on ? '' : 'flex-wrap'}`}
+                className={`flex items-center justify-between gap-x-4 gap-y-1.5 py-1.5 slim:flex-wrap ${on ? '' : 'flex-wrap'}`}
               >
-                <span className="flex shrink-0 items-center gap-2 text-sm font-semibold">
+                <span className="flex shrink-0 items-center gap-2 text-sm font-semibold slim:text-[0.9375rem]">
                   <ProviderIcon provider={p} />
                   {providerLabel(p)}
                 </span>
                 {on ? (
-                  <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="flex min-w-0 items-center gap-1.5 slim:ml-auto">
                     <span className={CHIP}>
                       <LinkedPicture provider={p} src={on.avatar} />
                       <Tooltip content={`since ${new Date(on.linked_at).toLocaleDateString()}`}>

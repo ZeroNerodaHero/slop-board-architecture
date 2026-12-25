@@ -385,7 +385,7 @@ async fn join(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body: R
         return Err(bad("bad epk"));
     }
     crate::auth::limit(&s, &format!("rl:shieldlinkjoin:{}", me.id), TEN_MIN_SECS, JOINS_PER_TEN_MIN, "too many tries. try later").await?;
-    crate::auth::limit(&s, &format!("rl:shieldlinkjoin:ip:{}", crate::auth::client_ip(&headers)), HOUR_SECS, JOINS_PER_IP_HOUR, "too many tries. try later").await?;
+    crate::auth::limit(&s, &format!("rl:shieldlinkjoin:ip:{}", crate::auth::counted_ip(&headers)), HOUR_SECS, JOINS_PER_IP_HOUR, "too many tries. try later").await?;
     let id = match (body.link_id.as_deref(), body.handle.as_deref(), body.via) {
         (Some(link), None, 1) => link_param(link)?,
         (None, Some(handle), 2) => {

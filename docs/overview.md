@@ -13,37 +13,62 @@ an anonymous boards forum. post without an account; log in for groups, dms and f
 
 ## what runs
 
-`./scripts/deploy.sh` starts these. same names in the compose file.
+the live site runs on two machines. **the edge machine** is rented, in a data center, and every visit reaches it through Cloudflare. **the home machine** is at home and keeps everything that has to be kept. a private tunnel joins them.
+
+every program, what it does and what breaks without it: `architecture.md`, with pictures in `architecture-picture.md`. the same, to click through, is on the stats page under **containers**, **architecture**. in short:
 
 ```mermaid
 flowchart LR
-  certs -.->|https cert| frontend
-  pages -.->|built pages| frontend
-  browser[browser] --> frontend
+  browser[browser] --> cloudflare[Cloudflare]
+  cloudflare --> frontend
+  browser -->|sound and picture of a call| voice
+  subgraph edge[the edge machine]
+    frontend --> cache
+    frontend --> voice
+  end
+  subgraph home[the home machine]
+    api
+    chat
+    database
+    redis
+    s3
+  end
   frontend --> api
   frontend --> chat
-  frontend --> events
-  frontend -->|voice setup| voice
+  cache --> frontend
   api --> database
   api --> redis
   api --> s3
-  browser -->|voice packets| voice
+  chat --> redis
+  chat --> database
 ```
 
-- **frontend** — caddy. the pages, and the way through to the api, chat, events and voice
-- **api** — boards, accounts, groups, dms, follows, notifications, profiles
-- **chat** — group channels. see `chat.md`
-- **events** — the data socket, one per browser on every page: presence and the pushes. see `status.md`
-- **voice** — rust. group voice channels and dm calls, with cameras and screens. off while `VOICE_SECRET` is empty. see `voice.md`
-- **database** — postgres
-- **redis** — who is here right now, chat lines, and the stream of facts the pushes come from
-- **s3** — a bucket on this computer (seaweedfs). pictures and uploads. `S3_ENDPOINT=off` in `.env` uses it. set that to a url, plus a key and a secret, to use a real bucket instead
-- **certs** — makes the https cert for your ip, then quits
-- **pages** — builds the react pages, hands them to frontend, then quits
+- **frontend**: the front door (Caddy). it hands out the page files and sends every other request to the right program
+- **cache**: keeps public answers for a few seconds up to five minutes, for visitors who are not signed in
+- **voice**: calls, with cameras and screens. off while `VOICE_SECRET` is empty. see `voice.md`
+- **api**: boards, accounts, groups, dms, follows, notifications, profiles, uploads
+- **chat**: the one live line every open tab holds (`/rt`), and group chat. see `rt.md` and `chat.md`
+- **events**: the live line from before `/rt`. it still runs, the pages of today don't open it
+- **database**: Postgres. accounts, posts, groups, dms
+- **redis**: never written to disk. who is online, who is in a call, limits, the news for open pages, and group chat
+- **s3**: every uploaded file (SeaweedFS). `S3_ENDPOINT` in `.env` can point at another bucket
 
-## deploy
+there are four copies of the site: live, and the previews beta, alpha and charlie. a preview has programs of its own and uses live's accounts, posts and files. see `slots.md`.
 
-on the server:
+## how a change goes out
+
+versions go out by themselves. after a merge to `main`:
+
+1. GitHub builds the images, the packed programs (`.github/workflows/images.yml`).
+2. the stats page sees the new version and has the deploy runner put it on beta.
+3. once beta has been healthy on it for a minute, live gets the same version, one copy of a program at a time.
+4. stats checks live. if it is not healthy, live goes back to the version before.
+
+a version that changes the database in a way the old code can't live with waits for a person. calls (`voice`) are only updated by hand. the stats page updates itself from `main`. alpha and charlie change only from the **deploys** tab on the stats page. see `slots.md`.
+
+## start your own copy
+
+on a server of your own, everything on one machine:
 
 ```
 git clone <repo> && cd slop-stream-architecture
@@ -54,7 +79,7 @@ it prints a url. open it. click through the warning.
 
 nothing is compiled on the server. every push to `main` makes github build the images (`.github/workflows/images.yml`) and push them to `ghcr.io/<you>/nodentity-<x>:<commit>` and `:v<n>`; `./scripts/deploy.sh` pulls the images for the last commit that changed them and records the release, which `/api/health` says under `version` (`./scripts/deploy.sh --images v12` pins one by number). a deploy before the action finishes says so and does nothing.
 
-## update
+## update your own copy
 
 - `./scripts/deploy.sh --pull` — pull the repo, then the images for that commit. new settings land in `.env` with defaults
 - `./scripts/deploy.sh api` — only the api
@@ -69,7 +94,7 @@ nothing is compiled on the server. every push to `main` makes github build the i
 
 `./scripts/deploy.sh --build` compiles the images on the machine it runs on instead of pulling them.
 
-to try unpushed changes on the box without compiling there, `./scripts/ship.sh --to gcloud:test-machine` on the laptop builds for the box, sends the images over ssh and prints a tag; `./scripts/deploy.sh --images <that tag>` on the box starts them and pulls nothing. `--to billy@1.2.3.4` for a box that is not on gcloud.
+to try unpushed changes on the box without compiling there, `./scripts/ship.sh --to gcloud:<vm>` on the laptop builds for the box, sends the images over ssh and prints a tag; `./scripts/deploy.sh --images <that tag>` on the box starts them and pulls nothing. `--to you@1.2.3.4` for a box that is not on gcloud.
 
 ## test
 
@@ -80,7 +105,7 @@ to try unpushed changes on the box without compiling there, `./scripts/ship.sh -
 
 - `./scripts/manage.sh --db` — the database in a terminal. read-only
 - `./scripts/manage.sh --redis` — every key with its type and ttl
-- `./scripts/manage.sh --to billy@1.2.3.4 --db` — the same against the box, over ssh
+- `./scripts/manage.sh --to you@1.2.3.4 --db` — the same against the box, over ssh
 - `./scripts/seed.sh 5` — five accounts that look like people. names and passwords land in `.seeded-users`
 
 ## working on the pages

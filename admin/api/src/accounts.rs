@@ -20,7 +20,7 @@ use crate::audit::{line, Audit};
 use crate::auth::{self, cookie, open_account_session};
 use crate::cap::unlogged;
 use crate::github::{manager, Editor};
-use crate::{private, with_cookie, App, Refusal};
+use crate::{private, with_cookie, App, Refusal, DB_WAIT};
 
 const ARGON2_ALGORITHM: Algorithm = Algorithm::Argon2id;
 const ARGON2_VERSION: Version = Version::V0x13;
@@ -469,7 +469,7 @@ pub(crate) async fn live(store: &Store, id: Uuid, generation: i32) -> Result<Opt
 
 pub(crate) async fn check(store: &Store, raw_name: &str, password: &str) -> Result<Option<Row>, Refusal> {
     let row = match clean_name(raw_name) {
-        Ok(name) => store.by_name(&name).await?,
+        Ok(name) => tokio::time::timeout(DB_WAIT, store.by_name(&name)).await.map_err(|_| auth::busy())??,
         Err(_) => None,
     };
     let live = row.filter(|r| r.revoked_at.is_none());
@@ -693,8 +693,9 @@ pub(crate) struct PasswordChange {
 }
 
 pub(crate) async fn change_own(app: &App, headers: &HeaderMap, row: &Row, body: &PasswordChange, site: Site) -> Result<i32, Refusal> {
-    auth::too_many_fails(app, headers, &row.username).await?;
+    let turn = auth::turn(app, headers, &row.username).await?;
     new_password_checks(&body.old, &body.new, &body.confirm)?;
+    let checking = turn.check().await?;
     if !verify_blocking(body.old.clone(), row.password_hash.clone()).await {
         auth::count_fail(app, headers, &row.username).await?;
         let mut e = entry(&row.username, headers, "account.refused", Some(row.id), &row.username);
@@ -704,6 +705,8 @@ pub(crate) async fn change_own(app: &App, headers: &HeaderMap, row: &Row, body: 
         app.audit.try_write(&e).await;
         return Err(Refusal(StatusCode::UNAUTHORIZED, WRONG_PASSWORD, "old"));
     }
+    drop(checking);
+    drop(turn);
     let hash = hash_blocking(body.new.clone()).await.ok_or_else(no_hash)?;
     let next = next_generation(row.generation);
     let mut e = entry(&row.username, headers, "account.password_changed", Some(row.id), &row.username);

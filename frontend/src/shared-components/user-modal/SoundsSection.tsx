@@ -19,7 +19,7 @@ import { CONTROL_HEIGHT } from '@/shared-components/input';
 import { Select, type SelectOption } from '@/shared-components/Select';
 import { Slider } from '@/shared-components/Slider';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { FIELDSET, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
+import { FIELDSET, ROW_LIST, ROW_NAME, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { HERE } from '@/infra/here';
 import { cn } from '@/utils/cn';
 
@@ -43,7 +43,7 @@ export function SoundsSection() {
   return (
     <fieldset id="settings-sounds" className={FIELDSET}>
       <legend className={SECTION_TITLE}>sounds</legend>
-      <ul className="mt-2 flex flex-col gap-3">
+      <ul className={cn(ROW_LIST, 'mt-2 gap-3')}>
         {EVENTS.map((row) => (
           <SoundRow key={row.event} {...row} />
         ))}
@@ -86,12 +86,12 @@ function SoundRow({ event, label, id }: { event: SoundEvent; label: string; id: 
   }
 
   return (
-    <li id={`sound-${id}`} className="flex flex-col gap-3 rounded-card border border-primaryStroke bg-background p-4">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <span aria-hidden className="min-w-0 flex-1 basis-40 font-semibold leading-tight text-textPrimary">
+    <li id={`sound-${id}`} className="flex flex-col gap-3 rounded-card border border-primaryStroke bg-background p-4 slim:flex-row slim:flex-wrap slim:items-center slim:gap-x-2 slim:gap-y-3 slim:p-2.5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 slim:contents">
+        <span aria-hidden className={cn(ROW_NAME, 'min-w-0 flex-1 basis-40 text-textPrimary slim:basis-[calc(100%-4rem)] slim:pl-1')}>
           {label}
         </span>
-        <div className="flex min-w-0 items-center gap-2 max-md:w-full">
+        <div className="flex min-w-0 items-center gap-2 max-md:w-full slim:contents">
           <Select
             id={`sound-${id}-choice`}
             label={`${label} sound`}
@@ -101,7 +101,7 @@ function SoundRow({ event, label, id }: { event: SoundEvent; label: string; id: 
               setNote('');
               setSoundChoice(event, next);
             }}
-            className={cn('w-40 min-w-0 py-0 max-md:flex-1', CONTROL_HEIGHT)}
+            className={cn('w-40 min-w-0 py-0 max-md:flex-1 slim:order-2 slim:w-auto slim:basis-[7.125rem]', CONTROL_HEIGHT)}
           />
           <Tooltip content="preview">
             <Button
@@ -110,7 +110,7 @@ function SoundRow({ event, label, id }: { event: SoundEvent; label: string; id: 
               aria-label="preview"
               disabled={silent || volume === 0}
               onClick={() => previewSound(event, volume)}
-              className={cn('py-0 max-md:min-w-11', CONTROL_HEIGHT)}
+              className={cn('py-0 max-md:min-w-11 slim:order-1 slim:w-9 slim:min-w-0 slim:px-0 slim:after:-inset-x-1', CONTROL_HEIGHT)}
             >
               <RiPlayLine aria-hidden size={16} />
             </Button>
@@ -129,11 +129,12 @@ function SoundRow({ event, label, id }: { event: SoundEvent; label: string; id: 
         format={(v) => `${v}%`}
         valueId={`sound-${id}-volume-value`}
         disabled={choice === 'none'}
+        className="slim:order-3 slim:flex-1 slim:basis-24"
         onChange={(next) => setSoundVolume(event, next)}
       />
 
       {choice === 'custom' && (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1 slim:order-4 slim:basis-full slim:px-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <span id={`sound-${id}-file`} className="min-w-0 flex-1 basis-40 truncate text-sm text-textSecondary">
               {fileName ?? 'no file yet'}

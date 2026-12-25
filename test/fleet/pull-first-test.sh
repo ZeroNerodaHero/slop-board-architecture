@@ -369,7 +369,7 @@ if command -v flock >/dev/null 2>&1; then
   cutapply promote main v810 api >/dev/null 2>&1 || true
   wait "$one" || true
   is_eq "two rolls take turns" "$(sed -E 's/.*(in|out)$/\1/' "$C/log" | xargs)" "in out in out"
-  sed 's/\.roll\.lock 300/.roll.lock 1/; s/\.lock" 180/.lock" 1/' "$A/scripts/slot-apply.sh" > "$A/scripts/quick.sh"
+  sed 's/\.roll\.lock 300/.roll.lock 1/; s/\.lock" 210/.lock" 1/' "$A/scripts/slot-apply.sh" > "$A/scripts/quick.sh"
   chmod +x "$A/scripts/quick.sh"
   quick() { (cd "$A" && PATH="$C/bin:$D/bin:$PATH" FAKE_STATE="$D/state" FAKE_LOG="$D/log" CUT_LOG="$C/log" CUT_HOME="$C/home" DEPLOY_LOCK_HELD=1 ./scripts/quick.sh "$@"); }
   : > "$C/log"

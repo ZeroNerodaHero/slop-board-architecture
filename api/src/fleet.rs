@@ -22,6 +22,8 @@ const STATE_FILE: &str = "fleet.json";
 const CHECK_EVERY: Duration = Duration::from_secs(2);
 const SYNC_EVERY: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
+pub(crate) const CTL_TIMEOUT: Duration = Duration::from_secs(45);
+pub(crate) const CTL_STOP_TIMEOUT: Duration = Duration::from_secs(75);
 const CADDY_TIMEOUT: Duration = Duration::from_secs(5);
 const SERVERS: &str = "/config/apps/http/servers";
 pub(crate) const DOWN_AFTER: u32 = 3;
@@ -33,6 +35,7 @@ const EVENTS_KEPT: usize = 200;
 const ROLL_STALE_SECS: i64 = 600;
 const TAKE_BACK_WITHIN: Duration = Duration::from_secs(20);
 const DONE_WITHIN: Duration = Duration::from_secs(15);
+const STORAGE_ASKS: usize = 3;
 pub(crate) const HUB_MACHINE: &str = "hub";
 const ROLL_PHASES: &[&str] = &["restarting", "removing", "done", "rolled-back"];
 
@@ -158,6 +161,7 @@ pub(crate) struct Probe {
     pub(crate) ok: bool,
     pub(crate) build: Option<String>,
     pub(crate) why: Option<String>,
+    pub(crate) storage: Option<bool>,
 }
 
 pub(crate) fn read_probe(status: u16, body: &str) -> Probe {
@@ -168,7 +172,8 @@ pub(crate) fn read_probe(status: u16, body: &str) -> Probe {
     let good = (200..300).contains(&status);
     let ok = good && field("ok").and_then(Value::as_bool) == Some(true) && not_false("pages");
     let why = (!ok).then(|| if good { "not ok".to_owned() } else { format!("status {status}") });
-    Probe { ok, build, why }
+    let storage = field("s3").and_then(Value::as_bool).filter(|_| good);
+    Probe { ok, build, why, storage }
 }
 
 fn no_answer(e: &reqwest::Error) -> Probe {
@@ -179,11 +184,11 @@ fn no_answer(e: &reqwest::Error) -> Probe {
     } else {
         "broken answer"
     };
-    Probe { ok: false, build: None, why: Some(why.to_owned()) }
+    Probe { ok: false, build: None, why: Some(why.to_owned()), storage: None }
 }
 
 fn not_run_here() -> Probe {
-    Probe { ok: false, build: None, why: Some("not run here".to_owned()) }
+    Probe { ok: false, build: None, why: Some("not run here".to_owned()), storage: None }
 }
 
 pub(crate) fn stale_builds(info: &NodeInfo, hub_build: &str) -> BTreeMap<String, String> {
@@ -251,6 +256,15 @@ pub(crate) struct DrainLease {
     pub(crate) roll: String,
     pub(crate) since: i64,
     pub(crate) until: i64,
+    #[serde(flatten)]
+    pub(crate) before: StorageBefore,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub(crate) struct StorageBefore {
+    pub(crate) had_storage: Option<bool>,
+    pub(crate) only_storage: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -485,6 +499,13 @@ pub(crate) struct App {
     ready: Arc<AtomicBool>,
     saving: Arc<AtomicBool>,
     save_lock: Arc<Mutex<()>>,
+    caddy_failing: Arc<std::sync::Mutex<Option<CaddyFailing>>>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct CaddyFailing {
+    since: i64,
+    why: String,
 }
 
 fn now() -> i64 {
@@ -838,6 +859,8 @@ async fn check_once(app: &App) -> bool {
                 let Some(info) = f.nodes.get_mut(name) else { continue };
                 if what == "@agent" {
                     &mut info.agent
+                } else if info.off || !info.check_keys().contains(&what) {
+                    continue;
                 } else {
                     info.checks.entry(what.clone()).or_default()
                 }
@@ -931,24 +954,65 @@ pub(crate) fn passed_twice(results: &[bool]) -> bool {
     results.windows(2).any(|w| w[0] && w[1])
 }
 
-async fn instance_ready(app: &App, url: &str) -> (bool, Option<String>) {
+struct Ready {
+    healthy: bool,
+    build: Option<String>,
+    storage: bool,
+}
+
+async fn instance_ready(app: &App, url: &str, others: &[String], before: &StorageBefore) -> Ready {
     let deadline = tokio::time::Instant::now() + DONE_WITHIN;
     let mut seen = Vec::new();
     let mut build = None;
+    let mut storage = false;
     loop {
         let p = probe(&app.http, url, None).await;
         if p.build.is_some() {
             build = p.build;
         }
         seen.push(p.ok);
-        if passed_twice(&seen) {
-            return (true, build);
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return (false, build);
+        let had_none = before.had_storage == Some(false);
+        storage = storage || (p.ok && (p.storage != Some(false) || had_none || (!before.only_storage && !any_has_storage(app, others).await)));
+        let healthy = passed_twice(&seen);
+        if (healthy && storage) || tokio::time::Instant::now() >= deadline {
+            return Ready { healthy, build, storage };
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+}
+
+async fn any_has_storage(app: &App, urls: &[String]) -> bool {
+    let asks = urls.iter().map(|url| probe(&app.http, url, None));
+    futures_util::future::join_all(asks).await.iter().any(|p| p.storage == Some(true))
+}
+
+fn other_instances(f: &Fleet, reg: &[Node], cfg: &Config, s: &Svc, url: &str) -> Vec<String> {
+    let hub = (1..=f.hub_replicas_of(s.name)).filter(|_| cfg.hub_has_services).map(|i| hub_probe_url(s, i, &cfg.hub_probe_hosts));
+    let nodes = reg.iter().filter(|n| n.trusted).flat_map(|n| {
+        let info = f.nodes.get(&n.name).filter(|i| !i.off && i.services.contains(s.name));
+        let count = info.map_or(0, |i| i.replicas_of(s.name));
+        (1..=count).filter_map(|i| port_of(s.name, i)).map(|port| format!("http://{}:{port}{}", n.ip, s.health))
+    });
+    hub.chain(nodes).filter(|u| u != url).collect()
+}
+
+async fn storage_before(app: &App, url: &str, others: &[String]) -> StorageBefore {
+    let (mut own, mut rest) = (Vec::new(), Vec::new());
+    for ask in 0..STORAGE_ASKS {
+        if ask > 0 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        let asks = others.iter().map(|url| probe(&app.http, url, None));
+        let (mine, theirs) = tokio::join!(probe(&app.http, url, None), futures_util::future::join_all(asks));
+        own.push(mine.storage);
+        rest.extend(theirs.iter().map(|p| p.storage));
+        if own.contains(&Some(true)) && (others.is_empty() || rest.contains(&Some(true))) {
+            break;
+        }
+    }
+    let had = own.contains(&Some(true));
+    let had_none = !had && own.iter().filter(|s| **s == Some(false)).count() > 1;
+    StorageBefore { had_storage: (had || had_none).then_some(had), only_storage: had && rest.contains(&Some(false)) && !rest.contains(&Some(true)) }
 }
 
 async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Response {
@@ -961,8 +1025,26 @@ async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Re
         Err(r) => return r,
     };
     let Some(s) = svc(&r.service) else { return refuse(StatusCode::BAD_REQUEST, "unknown service") };
-    let t = now();
     let key = format!("{machine}/{}", r.service);
+    let url = match ip {
+        Some(ip) => match port_of(s.name, r.i) {
+            Some(port) => format!("http://{ip}:{port}{}", s.health),
+            None => return refuse(StatusCode::BAD_REQUEST, "no port for that instance"),
+        },
+        None => hub_probe_url(&s, r.i, &app.cfg.hub_probe_hosts),
+    };
+    let to_ask = if r.phase == "restarting" && s.name == "api" {
+        let f = app.fleet.lock().await;
+        let fresh = !f.lost && f.may_drain(&reg, app.cfg.scale_realtime, machine, &r.service, r.i) == Ok(true);
+        fresh.then(|| other_instances(&f, &reg, &app.cfg, &s, &url))
+    } else {
+        None
+    };
+    let before = match to_ask {
+        Some(others) => storage_before(app, &url, &others).await,
+        None => StorageBefore::default(),
+    };
+    let t = now();
     if matches!(r.phase.as_str(), "restarting" | "removing") {
         let mut f = app.fleet.lock().await;
         if f.lost {
@@ -976,7 +1058,7 @@ async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Re
             }
         };
         if fresh {
-            f.drains.insert(drain_key(machine, &r.service, r.i), DrainLease { machine: machine.to_owned(), service: r.service.clone(), i: r.i, roll: r.roll.clone(), since: t, until: t + LEASE_SECS });
+            f.drains.insert(drain_key(machine, &r.service, r.i), DrainLease { machine: machine.to_owned(), service: r.service.clone(), i: r.i, roll: r.roll.clone(), since: t, until: t + LEASE_SECS, before });
         }
         let roll = f.rolls.entry(key).or_default();
         if roll.id != r.roll || roll.machine.is_empty() {
@@ -1003,14 +1085,14 @@ async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Re
     if !registered {
         return (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": format!("{} isn't registered on {machine}", check_key(&r.service, r.i)) }))).into_response();
     }
-    let url = match ip {
-        Some(ip) => match port_of(s.name, r.i) {
-            Some(port) => format!("http://{ip}:{port}{}", s.health),
-            None => return refuse(StatusCode::BAD_REQUEST, "no port for that instance"),
-        },
-        None => hub_probe_url(&s, r.i, &app.cfg.hub_probe_hosts),
+    let (others, before) = if r.phase == "done" {
+        let f = app.fleet.lock().await;
+        let before = f.drains.get(&drain_key(machine, &r.service, r.i)).map(|d| d.before.clone()).unwrap_or_default();
+        (other_instances(&f, &reg, &app.cfg, &s, &url), before)
+    } else {
+        Default::default()
     };
-    let (healthy, build) = instance_ready(app, &url).await;
+    let Ready { healthy, build, storage } = instance_ready(app, &url, &others, &before).await;
     let mut f = app.fleet.lock().await;
     let roll = f.rolls.entry(key).or_default();
     if roll.machine.is_empty() {
@@ -1024,6 +1106,14 @@ async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Re
         drop(f);
         save(app).await;
         return (StatusCode::CONFLICT, Json(json!({ "ok": false, "healthy": false, "error": format!("not healthy within {}s: the drain stays until done or its lease", DONE_WITHIN.as_secs()) }))).into_response();
+    }
+    if !storage {
+        let name = check_key(&r.service, r.i);
+        let why = if before.only_storage { format!("{name} was the only {} with storage and came back without it", r.service) } else { format!("{name} has no storage while another {} has it", r.service) };
+        roll.error = Some(why.clone());
+        drop(f);
+        save(app).await;
+        return (StatusCode::CONFLICT, Json(json!({ "ok": false, "healthy": true, "error": why }))).into_response();
     }
     roll.k = r.k;
     roll.phase = r.phase.clone();
@@ -1217,7 +1307,7 @@ async fn check_loop(app: App) {
 
 pub(crate) fn health_checks(svc: &Svc) -> Value {
     json!({
-        "active": { "uri": svc.health, "interval": 5_000_000_000u64, "timeout": 2_000_000_000u64 },
+        "active": { "uri": svc.health, "interval": 5_000_000_000u64, "timeout": 2_000_000_000u64, "fails": 2 },
         "passive": { "fail_duration": 30_000_000_000u64, "max_fails": 3 }
     })
 }
@@ -1298,28 +1388,43 @@ fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, ips
 }
 
 async fn sync_caddy(app: &App) {
-    let Some(sock) = app.cfg.caddy.as_deref() else { return };
+    let Some(took) = push_caddy(app).await else { return };
+    let mut failing = app.caddy_failing.lock().unwrap_or_else(|e| e.into_inner());
+    let since = failing.as_ref().map_or_else(now, |f| f.since);
+    *failing = took.err().map(|why| CaddyFailing { since, why });
+}
+
+async fn push_caddy(app: &App) -> Option<Result<(), String>> {
+    let sock = app.cfg.caddy.as_deref()?;
     if !app.ready.load(Ordering::Relaxed) {
-        return;
+        return None;
     }
-    let Ok(reg) = registry(&app.cfg.dir) else { return };
-    let (want, down) = {
+    let reg = registry(&app.cfg.dir).ok()?;
+    let down = {
         let f = app.fleet.lock().await;
-        let want = f.upstreams(&reg, app.cfg.scale_realtime);
-        let down = site_down(&want, f.hub_healthy("api", 1));
-        (want, down)
+        site_down(&f.upstreams(&reg, app.cfg.scale_realtime), f.hub_healthy("api", 1))
     };
     if let Some(flag) = app.cfg.maint_flag.as_deref() {
         mark_maintenance(flag, down);
     }
     let (servers, etag) = match crate::unix_http::request_with(sock, "GET", SERVERS, None, &[], CADDY_TIMEOUT).await {
         Ok((200, headers, body)) => (serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null), headers.into_iter().find(|(k, _)| k == "etag").map(|(_, v)| v)),
-        Ok((code, _, _)) => return log::warn!("caddy admin answered {code}"),
-        Err(e) => return log::warn!("caddy admin: {e}"),
+        Ok((code, _, _)) => {
+            log::warn!("caddy admin answered {code}");
+            return Some(Err(format!("GET answered {code}")));
+        }
+        Err(e) => {
+            log::warn!("caddy admin: {e}");
+            return Some(Err(format!("GET: {e}")));
+        }
     };
+    if !servers.is_object() {
+        return Some(Err("GET answered no servers".into()));
+    }
     let ips: Vec<String> = reg.iter().map(|n| n.ip.clone()).collect();
+    let want = app.fleet.lock().await.upstreams(&reg, app.cfg.scale_realtime);
     let plan = plan_caddy(&servers, &want, &ips);
-    let Some(next) = apply_plan(&servers, &plan) else { return };
+    let Some(next) = apply_plan(&servers, &plan) else { return Some(Ok(())) };
     let body = serde_json::to_vec(&next).unwrap_or_default();
     let if_match: Vec<(&str, &str)> = etag.as_deref().map(|e| ("If-Match", e)).into_iter().collect();
     match crate::unix_http::request_with(sock, "PATCH", SERVERS, Some(&body), &if_match, CADDY_TIMEOUT).await {
@@ -1327,13 +1432,21 @@ async fn sync_caddy(app: &App) {
             for (path, value) in &plan {
                 log::info!("caddy {SERVERS}{path} = {value}");
             }
+            Some(Ok(()))
         }
         Ok((412, _, _)) => {
             log::info!("caddy's config changed while fleet planned its push, planning again");
             app.kick.notify_one();
+            None
         }
-        Ok((code, _, b)) => log::warn!("caddy PATCH {SERVERS}: {code} {}", String::from_utf8_lossy(&b).chars().take(200).collect::<String>()),
-        Err(e) => log::warn!("caddy PATCH {SERVERS}: {e}"),
+        Ok((code, _, b)) => {
+            log::warn!("caddy PATCH {SERVERS}: {code} {}", String::from_utf8_lossy(&b).chars().take(200).collect::<String>());
+            Some(Err(format!("PATCH answered {code}")))
+        }
+        Err(e) => {
+            log::warn!("caddy PATCH {SERVERS}: {e}");
+            Some(Err(format!("PATCH: {e}")))
+        }
     }
 }
 
@@ -1379,7 +1492,8 @@ async fn sync_loop(app: App) {
 }
 
 async fn own_health(State(app): State<App>) -> Response {
-    Json(json!({ "ok": true, "build": app.cfg.build })).into_response()
+    let failing = app.caddy_failing.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    Json(json!({ "ok": true, "build": app.cfg.build, "caddy_failing": failing })).into_response()
 }
 
 fn config() -> Config {
@@ -1481,7 +1595,7 @@ pub async fn run() -> anyhow::Result<()> {
         log::warn!("FLEET_CHECK_SOURCE=0: signed requests are accepted from any address");
     }
     let db = match env::var("DATABASE_URL").ok().filter(|u| !u.trim().is_empty()) {
-        Some(url) => sqlx::postgres::PgPoolOptions::new().max_connections(4).acquire_timeout(Duration::from_secs(3)).connect_lazy(&url).ok(),
+        Some(url) => crate::db_pool::options().max_connections(4).acquire_timeout(Duration::from_secs(3)).connect_lazy(&url).ok(),
         None => None,
     };
     if db.is_none() {
@@ -1492,7 +1606,7 @@ pub async fn run() -> anyhow::Result<()> {
         fleet: Arc::new(Mutex::new(Fleet { hub_replicas: cfg.hub_replicas.clone(), ..load(&cfg.data) })),
         nonces: Arc::new(Nonces::default()),
         http: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
-        ctl_http: reqwest::Client::builder().timeout(Duration::from_secs(45)).redirect(reqwest::redirect::Policy::none()).build()?,
+        ctl_http: reqwest::Client::builder().timeout(CTL_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
         kick: Arc::new(tokio::sync::Notify::new()),
         gate: Arc::new(gate(&cfg.data)),
         db,
@@ -1500,6 +1614,7 @@ pub async fn run() -> anyhow::Result<()> {
         ready: Arc::new(AtomicBool::new(false)),
         saving: Arc::new(AtomicBool::new(true)),
         save_lock: Arc::new(Mutex::new(())),
+        caddy_failing: Arc::default(),
         cfg: cfg.clone(),
     };
     save(&app).await;
@@ -1641,6 +1756,7 @@ mod tests {
             ready: Arc::new(AtomicBool::new(false)),
             saving: Arc::new(AtomicBool::new(true)),
             save_lock: Arc::new(Mutex::new(())),
+            caddy_failing: Arc::default(),
         }
     }
 
@@ -1813,6 +1929,13 @@ mod tests {
     }
 
     #[test]
+    fn a_check_cut_off_by_a_reload_never_takes_an_instance_out_by_itself() {
+        for s in SERVICES {
+            assert!(health_checks(s)["active"]["fails"].as_u64().is_some_and(|n| n >= 2), "{}: caddy takes an instance out after 1 failed check unless told otherwise, and a check cut off by a reload counts as failed", s.name);
+        }
+    }
+
+    #[test]
     fn caddy_plan_touches_only_known_local_upstreams() {
         let servers = json!({ "srv0": { "routes": [
             { "handle": [ { "handler": "subroute", "routes": [
@@ -1837,6 +1960,11 @@ mod tests {
         assert_eq!(plan[1].1["active"]["uri"], "/api/health");
         assert_eq!(plan[2].1["selection_policy"]["policy"], "least_conn");
         assert_eq!(plan[3].1, json!({ "protocol": "http", "dial_timeout": 1_000_000_000u64 }));
+    }
+
+    #[test]
+    fn the_optional_parts_of_health_leave_room_in_the_probe_limit() {
+        assert!(crate::HEALTH_PART + Duration::from_millis(400) <= PROBE_TIMEOUT);
     }
 
     #[test]
@@ -2007,7 +2135,7 @@ mod tests {
     }
 
     fn lease(f: &mut Fleet, machine: &str, service: &str, i: u8, until: i64) {
-        f.drains.insert(drain_key(machine, service, i), DrainLease { machine: machine.into(), service: service.into(), i, roll: "r1".into(), since: 0, until });
+        f.drains.insert(drain_key(machine, service, i), DrainLease { machine: machine.into(), service: service.into(), i, roll: "r1".into(), since: 0, until, before: StorageBefore::default() });
     }
 
     #[test]
@@ -2298,6 +2426,7 @@ mod tests {
             ready: Arc::new(AtomicBool::new(true)),
             saving: Arc::new(AtomicBool::new(true)),
             save_lock: Arc::new(Mutex::new(())),
+            caddy_failing: Arc::default(),
             cfg: Arc::new(cfg),
         }
     }
@@ -2335,6 +2464,33 @@ mod tests {
         assert_eq!(down.iter().enumerate().filter(|(_, d)| **d).map(|(i, _)| i).collect::<Vec<_>>(), [7, 8, 9, 10], "the maintenance page is on while no node answers");
     }
 
+    #[tokio::test]
+    async fn a_service_that_leaves_while_it_is_checked_stays_gone() {
+        let dir = scratch("left-while-checked");
+        let fleet: Arc<std::sync::Mutex<Option<Arc<Mutex<Fleet>>>>> = Arc::default();
+        let seen = fleet.clone();
+        let answer = move || {
+            let fleet = seen.lock().unwrap().clone().unwrap();
+            async move {
+                let mut f = fleet.lock().await;
+                let info = f.nodes.get_mut("pc1").unwrap();
+                info.services.remove("chat");
+                info.checks.remove("chat");
+                Json(json!({ "ok": true, "build": "v1" }))
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, Router::new().fallback(answer)).await.unwrap() });
+        let http = reqwest::Client::builder().timeout(PROBE_TIMEOUT).proxy(reqwest::Proxy::http(proxy).unwrap()).build().unwrap();
+        let app = edge_app(&dir, Some("0"), http);
+        *fleet.lock().unwrap() = Some(app.fleet.clone());
+        assert!(check_once(&app).await);
+        let checks: Vec<String> = app.fleet.lock().await.nodes["pc1"].checks.keys().cloned().collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(checks, ["api", "events"]);
+    }
+
     type Shared = Arc<std::sync::Mutex<Value>>;
 
     fn edge_routes(api: &[&str], chat: &[&str], events: &[&str]) -> Value {
@@ -2368,6 +2524,274 @@ mod tests {
         let listener = tokio::net::UnixListener::bind(sock).unwrap();
         tokio::spawn(async move { axum::serve(listener, admin).await.unwrap() });
         (now, pushed)
+    }
+
+    async fn moody_caddy(sock: &Path, servers: Value) -> (Arc<std::sync::Mutex<(u16, u16)>>, Shared) {
+        let mood = Arc::new(std::sync::Mutex::new((200, 200)));
+        let held: Shared = Arc::new(std::sync::Mutex::new(servers));
+        let (reads, writes, read, write) = (mood.clone(), mood.clone(), held.clone(), held.clone());
+        let say = |code: u16, body: Value| (StatusCode::from_u16(code).unwrap(), Json(body)).into_response();
+        let admin = Router::new().route(
+            SERVERS,
+            get(move || async move {
+                let code = reads.lock().unwrap().0;
+                say(code, if code == 200 { read.lock().unwrap().clone() } else { json!({ "error": "sekret words" }) })
+            })
+            .patch(move |Json(next): Json<Value>| async move {
+                let code = writes.lock().unwrap().1;
+                if code == 200 {
+                    *write.lock().unwrap() = next;
+                }
+                say(code, json!({ "error": "sekret words" }))
+            }),
+        );
+        let listener = tokio::net::UnixListener::bind(sock).unwrap();
+        tokio::spawn(async move { axum::serve(listener, admin).await.unwrap() });
+        (mood, held)
+    }
+
+    async fn asked_health(app: &App) -> Value {
+        let r = own_health(State(app.clone())).await;
+        assert_eq!(r.status(), StatusCode::OK, "docker and deploy.sh read only this code");
+        let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), MAX_BODY).await.unwrap()).unwrap();
+        assert_eq!((&v["ok"], v["build"].is_string()), (&json!(true), true), "what was there stays as it was: {v}");
+        v
+    }
+
+    fn step(i: u8, phase: &str) -> RollReq {
+        serde_json::from_value(json!({ "roll": "r1", "service": "api", "i": i, "k": 1, "n": 3, "phase": phase })).unwrap()
+    }
+
+    type Says = &'static [Option<bool>];
+    type Answers = Arc<std::sync::Mutex<BTreeMap<u16, (Says, usize)>>>;
+
+    const HAS: Says = &[Some(true)];
+    const NONE: Says = &[Some(false)];
+    const SILENT: Says = &[None];
+
+    fn say(answers: &Answers, by_instance: [Says; 3]) {
+        *answers.lock().unwrap() = [4000, 4012, 4013].into_iter().zip(by_instance.map(|says| (says, 0))).collect();
+    }
+
+    async fn storage_by_port(answers: Answers) -> reqwest::Client {
+        let answer = move |uri: Uri| {
+            let s3 = answers.lock().unwrap().get_mut(&uri.port_u16().unwrap_or(80)).and_then(|(says, asked)| {
+                *asked += 1;
+                says[(*asked - 1).min(says.len() - 1)]
+            });
+            async move { Json(json!({ "ok": true, "s3": s3, "build": "v1" })) }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, Router::new().fallback(answer)).await.unwrap() });
+        reqwest::Client::builder().timeout(PROBE_TIMEOUT).proxy(reqwest::Proxy::http(proxy).unwrap()).build().unwrap()
+    }
+
+    async fn three_apis(name: &str, by_instance: [Says; 3]) -> (std::path::PathBuf, App, Answers) {
+        let dir = scratch(&format!("storage-{name}"));
+        let answers = Answers::default();
+        say(&answers, by_instance);
+        let app = edge_app(&dir, Some("0"), storage_by_port(answers.clone()).await);
+        app.fleet.lock().await.nodes.insert("pc1".into(), with_instances(&["api"], &[("api", 3)], &["api", "api-2", "api-3"]));
+        (dir, app, answers)
+    }
+
+    async fn asked(app: &App, i: u8, phase: &str) -> (StatusCode, Value) {
+        let r = roll_step(app, "pc1", Some("node.fake"), step(i, phase)).await;
+        (r.status(), serde_json::from_slice(&axum::body::to_bytes(r.into_body(), MAX_BODY).await.unwrap()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_rolled_api_without_storage_is_refused_only_while_another_has_it() {
+        let cases = [
+            ("broken", [HAS, NONE, HAS], "done", StatusCode::CONFLICT),
+            ("last-old", [NONE, NONE, HAS], "done", StatusCode::CONFLICT),
+            ("outage", [NONE, NONE, NONE], "done", StatusCode::OK),
+            ("fine", [HAS, HAS, HAS], "done", StatusCode::OK),
+            ("others-lost-it", [NONE, HAS, NONE], "done", StatusCode::OK),
+            ("says-nothing", [HAS, SILENT, HAS], "done", StatusCode::OK),
+            ("back-to-old", [HAS, NONE, HAS], "rolled-back", StatusCode::OK),
+            ("last-with-it", [NONE, HAS, NONE], "restarting", StatusCode::OK),
+            ("one-more-has-it", [NONE, HAS, HAS], "restarting", StatusCode::OK),
+            ("none-has-it", [NONE, NONE, NONE], "restarting", StatusCode::OK),
+            ("others-silent", [SILENT, HAS, SILENT], "restarting", StatusCode::OK),
+        ];
+        let runs = cases.map(|(name, by_instance, phase, want)| async move {
+            let (dir, app, _) = three_apis(name, by_instance).await;
+            let (status, said) = asked(&app, 2, phase).await;
+            assert_eq!(status, want, "{name}");
+            if want == StatusCode::CONFLICT {
+                assert_eq!(said["error"], json!("api-2 has no storage while another api has it"), "{name}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+        futures_util::future::join_all(runs).await;
+    }
+
+    #[tokio::test]
+    async fn a_roll_stops_only_at_the_api_that_lost_storage() {
+        const OK: StatusCode = StatusCode::OK;
+        const NO: StatusCode = StatusCode::CONFLICT;
+        const BLINKS: Says = &[Some(false), Some(false), Some(false), Some(true), Some(false)];
+        const ONE_SLOW: Says = &[Some(false), Some(true)];
+        let cases = [
+            ("only-holder-kept-it", 1, [HAS, NONE, NONE], [HAS, NONE, NONE], OK),
+            ("only-holder-lost-it", 1, [HAS, NONE, NONE], [NONE, NONE, NONE], NO),
+            ("repaired", 2, [HAS, NONE, NONE], [HAS, HAS, NONE], OK),
+            ("not-repaired", 2, [HAS, NONE, HAS], [HAS, NONE, HAS], OK),
+            ("broken-build", 2, [HAS, HAS, HAS], [HAS, NONE, HAS], NO),
+            ("one-slow-answer-is-not-none", 2, [HAS, ONE_SLOW, HAS], [HAS, NONE, HAS], NO),
+            ("others-slow-once", 2, [ONE_SLOW, HAS, ONE_SLOW], [NONE, NONE, NONE], OK),
+            ("died-in-the-middle", 2, [HAS, HAS, HAS], [NONE, NONE, NONE], OK),
+            ("outage", 2, [NONE, NONE, NONE], [NONE, NONE, NONE], OK),
+            ("flapping", 2, [HAS, HAS, HAS], [HAS, BLINKS, HAS], OK),
+            ("only-holder-flapping", 2, [NONE, HAS, NONE], [NONE, BLINKS, NONE], OK),
+            ("said-nothing-before", 2, [HAS, SILENT, HAS], [HAS, NONE, HAS], NO),
+        ];
+        let runs = cases.map(|(name, i, before, after, want)| async move {
+            let (dir, app, answers) = three_apis(name, before).await;
+            let began = std::time::Instant::now();
+            let (drained, why) = asked(&app, i, "restarting").await;
+            assert!(began.elapsed() < Duration::from_secs(10), "{name}: the callers wait 30 s");
+            say(&answers, after);
+            let (done, said) = asked(&app, i, "done").await;
+            if done == NO {
+                let back = asked(&app, i, "rolled-back").await;
+                assert_eq!(back.0, OK, "{name}: {}", back.1);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+            let wrong = ((drained, done) != (OK, want)).then(|| format!("{name}: restarting {drained} {why}, done {done} {said}"));
+            (said, wrong)
+        });
+        let (said, wrong): (Vec<Value>, Vec<Option<String>>) = futures_util::future::join_all(runs).await.into_iter().unzip();
+        assert_eq!(wrong.into_iter().flatten().collect::<Vec<_>>(), Vec::<String>::new());
+        assert_eq!(said[1]["error"], json!("api was the only api with storage and came back without it"));
+        assert_eq!(said[4]["error"], json!("api-2 has no storage while another api has it"));
+    }
+
+    #[tokio::test]
+    async fn a_drain_keeps_what_was_true_when_it_began() {
+        let (dir, app, answers) = three_apis("asked-again", [NONE, HAS, NONE]).await;
+        let noted = || async { load(&dir).drains["pc1/api-2"].before.clone() };
+        let only = StorageBefore { had_storage: Some(true), only_storage: true };
+        assert_eq!(asked(&app, 2, "restarting").await.0, StatusCode::OK);
+        assert_eq!(noted().await, only);
+        say(&answers, [HAS, NONE, HAS]);
+        assert_eq!(asked(&app, 2, "restarting").await.0, StatusCode::OK);
+        assert_eq!(noted().await, only, "asked again after the restart");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_older_and_a_newer_fleet_read_each_others_drains() {
+        #[derive(Serialize, Deserialize)]
+        struct OlderLease {
+            machine: String,
+            service: String,
+            i: u8,
+            roll: String,
+            since: i64,
+            until: i64,
+        }
+        #[derive(Serialize, Deserialize)]
+        struct OlderFleet {
+            drains: BTreeMap<String, OlderLease>,
+        }
+        let dir = scratch("older-lease");
+        let mut f = Fleet::default();
+        lease(&mut f, "pc1", "api", 2, 1000);
+        f.drains.get_mut("pc1/api-2").unwrap().before = StorageBefore { had_storage: Some(true), only_storage: true };
+        write_state(&dir, &serde_json::to_vec(&f).unwrap()).unwrap();
+        assert_eq!(load(&dir).drains, f.drains);
+        let older: OlderFleet = serde_json::from_slice(&std::fs::read(dir.join(STATE_FILE)).unwrap()).unwrap();
+        assert_eq!(older.drains["pc1/api-2"].until, 1000);
+        write_state(&dir, &serde_json::to_vec(&older).unwrap()).unwrap();
+        let back = load(&dir);
+        assert!(!back.lost && back.draining("pc1", "api", 2));
+        assert_eq!(back.drains["pc1/api-2"].before, StorageBefore::default(), "no note, so done asks the others");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn edge_with_caddy(dir: &Path) -> App {
+        let (http, _) = fake_network(Arc::new(AtomicBool::new(true))).await;
+        let app = edge_app(dir, Some("0"), http);
+        let cfg = Config { dir: dir.into(), data: dir.into(), scale_realtime: true, hub_replicas: BTreeMap::new(), hub_has_services: false, hub_probe_hosts: BTreeMap::new(), caddy: Some(dir.join("a.sock").display().to_string()), maint_flag: None, ..config() };
+        let mut fleet = Fleet::default();
+        fleet.nodes.insert("pc1".into(), with_instances(&["api", "chat", "events"], &[("api", 3)], &["api", "api-2", "api-3", "chat", "events"]));
+        App { cfg: Arc::new(cfg), fleet: Arc::new(Mutex::new(fleet)), ..app }
+    }
+
+    #[tokio::test]
+    async fn a_drain_that_starts_while_caddy_answers_is_in_the_plan() {
+        let dir = scratch("drain-while-asked");
+        let app = edge_with_caddy(&dir).await;
+        let held: Shared = Arc::new(std::sync::Mutex::new(pushed_by_fleet()));
+        let (fleet, read, write) = (app.fleet.clone(), held.clone(), held.clone());
+        let admin = Router::new().route(
+            SERVERS,
+            get(move || async move {
+                lease(&mut *fleet.lock().await, "pc1", "api", 2, now() + LEASE_SECS);
+                Json(read.lock().unwrap().clone())
+            })
+            .patch(move |Json(next): Json<Value>| async move { *write.lock().unwrap() = next }),
+        );
+        let listener = tokio::net::UnixListener::bind(dir.join("a.sock")).unwrap();
+        tokio::spawn(async move { axum::serve(listener, admin).await.unwrap() });
+        assert!(matches!(push_caddy(&app).await, Some(Ok(()))));
+        let routed = dialed(&held.lock().unwrap());
+        assert!(routed.contains(&"node.fake:4000".to_owned()) && !routed.contains(&"node.fake:4012".to_owned()), "{routed:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn fleets_health_says_when_caddy_refuses_its_changes_and_since_when() {
+        let dir = scratch("refused");
+        let (mood, held) = moody_caddy(&dir.join("a.sock"), pushed_by_fleet()).await;
+        let app = edge_with_caddy(&dir).await;
+        sync_caddy(&app).await;
+        assert_eq!(asked_health(&app).await["caddy_failing"], Value::Null, "caddy takes everything");
+        let before = now();
+        for (answers, why) in [((200, 403), "PATCH answered 403"), ((500, 200), "GET answered 500")] {
+            *mood.lock().unwrap() = answers;
+            let routed = dialed(&held.lock().unwrap());
+            let r = roll_step(&app, "pc1", None, step(2, "restarting")).await;
+            assert_eq!(r.status(), StatusCode::OK, "what a roll step answers is as before");
+            let failing = asked_health(&app).await["caddy_failing"].clone();
+            assert_eq!(dialed(&held.lock().unwrap()), routed, "caddy still sends visitors to api-2");
+            assert_eq!(failing["why"], json!(why), "fleet says all is well while caddy refuses its changes: {failing}");
+            assert!(failing["since"].as_i64().is_some_and(|s| (before..=now()).contains(&s)), "{failing}");
+        }
+        let since = asked_health(&app).await["caddy_failing"]["since"].clone();
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        *mood.lock().unwrap() = (200, 412);
+        sync_caddy(&app).await;
+        assert_eq!(asked_health(&app).await["caddy_failing"], json!({ "since": since, "why": "GET answered 500" }), "a push that has to be planned again settles nothing");
+        *mood.lock().unwrap() = (200, 403);
+        sync_caddy(&app).await;
+        assert_eq!(asked_health(&app).await["caddy_failing"], json!({ "since": since, "why": "PATCH answered 403" }), "since is when it began");
+        *mood.lock().unwrap() = (200, 200);
+        sync_caddy(&app).await;
+        assert!(!dialed(&held.lock().unwrap()).contains(&"node.fake:4012".to_owned()));
+        assert_eq!(asked_health(&app).await["caddy_failing"], Value::Null, "the next good push clears it");
+        *held.lock().unwrap() = Value::Null;
+        sync_caddy(&app).await;
+        assert_eq!(asked_health(&app).await["caddy_failing"]["why"], json!("GET answered no servers"));
+        *held.lock().unwrap() = pushed_by_fleet();
+        *mood.lock().unwrap() = (200, 403);
+        sync_caddy(&app).await;
+        assert_eq!(asked_health(&app).await["caddy_failing"]["why"], json!("PATCH answered 403"));
+        app.fleet.lock().await.drains.clear();
+        *held.lock().unwrap() = {
+            let fresh = pushed_by_fleet();
+            let want = app.fleet.lock().await.upstreams(&registry(&dir).unwrap(), true);
+            apply_plan(&fresh, &plan_caddy(&fresh, &want, &["node.fake".to_owned()])).unwrap()
+        };
+        sync_caddy(&app).await;
+        assert_eq!(asked_health(&app).await["caddy_failing"], Value::Null, "caddy already has what fleet wants, so nothing is being refused");
+        std::fs::remove_file(dir.join("a.sock")).unwrap();
+        sync_caddy(&app).await;
+        assert!(asked_health(&app).await["caddy_failing"]["why"].as_str().is_some_and(|w| w.starts_with("GET: ")), "a caddy that doesn't answer at all");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     async fn edge_after_a_restart(dir: &Path, up: Arc<AtomicBool>, priority: u16) -> App {

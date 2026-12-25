@@ -81,17 +81,24 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO blog;
 SQL
 }
 
+answers() { curl -fsS -m 3 "http://$BLOG_BIND:$PORT$1" >/dev/null 2>&1; }
+
 wait_healthy() {
-  local n
+  local n posts=0
   for n in $(seq 1 60); do
-    if curl -fsS -m 3 "http://$BLOG_BIND:$PORT/api/posts" >/dev/null 2>&1; then
-      note "http://$BLOG_BIND:$PORT answers"
-      return 0
+    posts=0
+    if answers /api/posts; then
+      posts=1
+      if answers /api/health; then
+        note "http://$BLOG_BIND:$PORT answers"
+        return 0
+      fi
     fi
     sleep 2
   done
   compose ps >&2 || true
   compose logs --tail 40 blog-api >&2 || true
+  [ "$posts" = 0 ] || die "blog serves its posts on http://$BLOG_BIND:$PORT, but its health is not ok (storage or database)"
   die "blog did not come up on http://$BLOG_BIND:$PORT"
 }
 

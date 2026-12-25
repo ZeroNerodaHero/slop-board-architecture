@@ -11,7 +11,7 @@ change their own password from either site.
 
 ## design
 
-- **One store.** `admin_accounts` on eve (the main database) is the only place accounts live.
+- **One store.** `admin_accounts` on the home machine (the main database) is the only place accounts live.
   It has `admin_level` and `stats_level`
   (`none` | `view` | `edit`, default `view`).
 - **Stats asks admin.** The monitor (`api monitor` on the edge) has no database. For a password
@@ -23,7 +23,7 @@ change their own password from either site.
   are no stronger than the login form (the same argon2 check, the same dummy hash for unknown or
   removed names, the same per-ip and per-username counters and lockout), and a stats token only
   reads `{username, level}` or changes the holder's own password, which needs the old one.
-- **GitHub stays the owner's way in.** An allowlisted GitHub id (`19499098`) is full edit on both
+- **GitHub stays the owner's way in.** An allowlisted GitHub id may sign in and is full edit on both
   sites, and only a counted GitHub session (standalone, or bound to the password session it was
   started from) is a **manager**. No password account, whatever its levels, can manage accounts.
 - **The env logins stay.** `ADMIN_LOGIN_USER`/`ADMIN_LOGIN_PASSWORD` are view on admin,
@@ -79,7 +79,7 @@ search.
 
 ## mod (stats)
 
-The stats `mod` tab is the first stats feature that needs data only eve has. Stats keeps the
+The stats `mod` tab is the first stats feature that needs data only the home machine has. Stats keeps the
 account's admin token in its session already, so it sends that token as a bearer on
 `/api/shared/mod/*` and admin answers for the account it belongs to: the token must still hold
 (not removed, same generation, `stats_level != none`, else `401` and stats ends the session),
@@ -107,10 +107,10 @@ tickets a minute per client address (`adminsite:modtickets:<ip>`, then `429`), a
 most 1000 live tickets (then `429 too many tries, wait a bit`). A password account that also signed
 in with GitHub keeps using its own admin token for reads, and for writes when it has `edit`; only a
 `view` account's writes go by the GitHub ticket. So the owner's GitHub id must be
-in `STATS_GITHUB_ALLOWED_IDS` on the edge and in `ADMIN_GITHUB_ALLOWED_IDS` on eve.
+in `STATS_GITHUB_ALLOWED_IDS` on the edge and in `ADMIN_GITHUB_ALLOWED_IDS` on the home machine.
 `POST /api/monitor/mod/allow/me` fills in the client ip stats saw (the first `X-Forwarded-For`
 entry, else the connection), `400 no ip seen` when it has none. Writes count 30 a minute per
-account on admin, write an audit line with `site: stats`, and publish `mod:allow` on eve's redis.
+account on admin, write an audit line with `site: stats`, and publish `mod:allow` on the home machine's redis.
 Routes, input rules and the page: `ip-bans-and-vpn.md`, "the stats mod tab".
 
 ## change password
@@ -186,18 +186,18 @@ admin_rw `SELECT`, `INSERT` and `UPDATE (admin_level, stats_level)`, plus `SELEC
 ## deploy order
 
 1. The main api applies the baseline at boot. Deploy it first (the usual app deploy).
-2. Then `./scripts/deploy.sh admin` on eve: it grants and starts admin.
+2. Then `./scripts/deploy.sh admin` on the home machine: it grants and starts admin.
 3. Then `./scripts/deploy.sh --images <tag> stats` on the edge. A stats on the old build just keeps
    using `STATS_USER` only.
 
-Break glass on eve: `./scripts/deploy.sh admin add <name> [<admin level> <stats level>]`
+Break glass on the home machine: `./scripts/deploy.sh admin add <name> [<admin level> <stats level>]`
 (default `view view`) prints a made password once.
 
 ## retiring the test logins
 
 Not now. Once Billy has made real accounts and checked they work on both sites:
 
-1. blank `ADMIN_LOGIN_USER` and `ADMIN_LOGIN_PASSWORD` in eve's `.env`, then `./scripts/deploy.sh admin` on eve;
+1. blank `ADMIN_LOGIN_USER` and `ADMIN_LOGIN_PASSWORD` in the home machine's `.env`, then `./scripts/deploy.sh admin` on the home machine;
 2. blank `STATS_USER` and `STATS_PASSWORD` in the edge `.env`, then
    `./scripts/deploy.sh --images <tag> stats` on the edge.
 

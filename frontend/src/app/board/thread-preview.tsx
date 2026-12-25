@@ -34,13 +34,15 @@ export const ThreadPreview = memo(function ThreadPreview({
   subject,
   text,
   tiles,
-  name
+  name,
+  onPlay
 }: {
   boardTitle: string
   subject: string
   text: string
   tiles: readonly PreviewTile[]
   name: string | null
+  onPlay: (key: string) => void
 }) {
   const shownSubject = subject.trim()
   return (
@@ -64,7 +66,7 @@ export const ThreadPreview = memo(function ThreadPreview({
               tile.kind === 'image' ? (
                 <PreviewPicture key={tile.key} src={tile.url} />
               ) : tile.kind === 'video' ? (
-                <PreviewVideo key={tile.key} src={tile.url} />
+                <PreviewVideo key={tile.key} shot={tile.shot} onPlay={() => onPlay(tile.key)} />
               ) : (
                 <ChipTile key={tile.key} kind={tile.chip} name={tile.name} meta={tile.meta} />
               )

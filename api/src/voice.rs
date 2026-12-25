@@ -6,6 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,7 @@ use uuid::Uuid;
 
 use crate::auth::Me;
 use crate::group_mod::{allows, CHANNELS};
-use crate::groups::{channel_names, may_see, member, sees_sql, tell};
+use crate::groups::{channel_names, may_see, member, member_sees_sql, tell};
 use crate::{ApiError, ApiResult, AppState};
 
 const GRANT_TTL: u64 = 30;
@@ -27,7 +28,18 @@ const SERVERS_KEY: &str = "voice::servers";
 const OLD_SERVERS_KEY: &str = "voice:servers";
 const ORDER_TRIES: usize = 3;
 const ORDER_BACKOFF: [u64; 2] = [200, 500];
+const DROPS_AT_ONCE: usize = 8;
+const SIGHT_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+const SIGHT_WAIT_MOST: std::time::Duration = std::time::Duration::from_secs(60);
+const SIGHT_REST: std::time::Duration = std::time::Duration::from_secs(10);
+const SIGHT_TURN: std::time::Duration = std::time::Duration::from_secs(45);
+const SIGHTS_AT_ONCE: usize = 2;
+const UNANSWERED: &str = "voice::unanswered";
 const NO_ANSWER: &str = "voice server did not answer";
+const DROPS: &str = "voice::drops";
+const DROPS_KEEP: isize = 1000;
+const DROPS_TTL_SECS: i64 = 3600;
+const DROPS_POP_SECS: f64 = 5.0;
 
 const TAKE: &str = r"
 local v = redis.call('HGET', KEYS[1], ARGV[1])
@@ -83,6 +95,12 @@ for i = 2, #KEYS do
   if redis.call('TYPE', KEYS[i]).ok == 'set' then gone = gone + redis.call('SREM', KEYS[i], ARGV[1]) end
 end
 return gone";
+
+const ANSWERED: &str = r"
+if redis.call('HGET', KEYS[1], ARGV[1]) ~= ARGV[2] then return 0 end
+return redis.call('HDEL', KEYS[1], ARGV[1])";
+
+static UNMARKED: std::sync::Mutex<std::collections::BTreeMap<String, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -168,6 +186,10 @@ pub(crate) fn voiceof_key(user: Uuid) -> String {
 
 fn voice_key(server: &str) -> String {
     format!("voice:{server}")
+}
+
+fn sight_turn_key(server: &str) -> String {
+    format!("voice::sight:{server}")
 }
 
 pub(crate) fn muted_key(server: &str) -> String {
@@ -269,7 +291,7 @@ fn is_admin(s: &AppState, user: Uuid) -> bool {
 
 async fn may_talk(s: &AppState, user: Uuid, server: &str, channel: &str) -> Result<i32, ApiError> {
     if !member(&s.db, user, server).await? {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the group first"));
     }
     if !may_see(&s.db, server, channel, Some(user), is_admin(s, user)).await? {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
@@ -350,7 +372,7 @@ async fn kept_to(db: &sqlx::PgPool, server: &str, channel: &str) -> Result<(Opti
     let sql = format!(
         "SELECT m.user_id FROM memberships m JOIN channels c ON c.server = m.group_name
          WHERE m.group_name = $1 AND c.name = $2 AND {}",
-        sees_sql("m.user_id", "false")
+        member_sees_sql("m.user_id", "false")
     );
     let seers: Vec<Uuid> = sqlx::query_scalar(&sql).bind(server).bind(channel).fetch_all(db).await?;
     Ok((kept, seers))
@@ -677,9 +699,7 @@ pub(crate) async fn drop_channel_from_voice(s: &AppState, server: &str, channel:
             return;
         }
     };
-    for user in seated_in(&fields, channel) {
-        drop_from_voice(s, server, user).await;
-    }
+    drop_all_from_voice(s, server, seated_in(&fields, channel)).await;
 }
 
 fn sitting_in(fields: &HashMap<String, String>, channel: Option<&str>) -> Vec<(Uuid, String)> {
@@ -691,27 +711,153 @@ fn sitting_in(fields: &HashMap<String, String>, channel: Option<&str>) -> Vec<(U
 }
 
 pub(crate) async fn drop_unseeing(s: &AppState, server: &str, channel: Option<&str>) {
-    if secret().is_none() {
+    if secret().is_none() || unseeing_dropped(s, server, channel).await {
         return;
     }
+    let (s, server) = (s.clone(), server.to_owned());
+    tokio::spawn(async move {
+        if let Err(e) = mark_unanswered(&s, &server).await {
+            log::warn!("voice sight {server}: not kept in redis: {e}");
+            return ask_unmarked(&s, &server).await;
+        }
+        tokio::time::sleep(SIGHT_WAIT).await;
+        ask_unanswered(&s, &server).await;
+    });
+}
+
+async fn mark_unanswered(s: &AppState, server: &str) -> Result<(), redis::RedisError> {
+    redis::cmd("HSET").arg(UNANSWERED).arg(server).arg(rand::random::<u64>().to_string()).query_async(&mut s.redis.clone()).await
+}
+
+fn unmarked() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, u64>> {
+    UNMARKED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn join_unmarked(server: &str) -> bool {
+    let mut waiting = unmarked();
+    let times = waiting.entry(server.to_owned()).or_default();
+    *times += 1;
+    *times == 1
+}
+
+fn unmarked_times(server: &str) -> u64 {
+    unmarked().get(server).copied().unwrap_or_default()
+}
+
+fn end_unmarked(server: &str, times: u64) -> bool {
+    let mut waiting = unmarked();
+    if waiting.get(server).is_some_and(|now| *now != times) {
+        return false;
+    }
+    waiting.remove(server);
+    true
+}
+
+async fn ask_unmarked(s: &AppState, server: &str) {
+    if !join_unmarked(server) {
+        return;
+    }
+    let mut wait = SIGHT_WAIT;
+    loop {
+        tokio::time::sleep(wait).await;
+        let times = unmarked_times(server);
+        let marked = mark_unanswered(s, server).await.is_ok();
+        if (marked || unseeing_dropped(s, server, None).await) && end_unmarked(server, times) {
+            if marked {
+                ask_unanswered(s, server).await;
+            }
+            return;
+        }
+        wait = (wait * 2).min(SIGHT_WAIT_MOST);
+    }
+}
+
+async fn ask_unanswered(s: &AppState, server: &str) {
+    let turn = sight_turn_key(server);
+    let mut redis = s.redis.clone();
+    let took: Result<Option<String>, redis::RedisError> = redis::cmd("SET").arg(&turn).arg(1).arg("NX").arg("PX").arg(SIGHT_TURN.as_millis() as u64).query_async(&mut redis).await;
+    if matches!(took, Ok(None)) {
+        return;
+    }
+    while let Some(mark) = mark_of(s, server).await {
+        if !told_in_turn(s, server, &turn).await {
+            hold_turn(s, &turn, SIGHT_REST).await;
+            return;
+        }
+        let ended: Result<i64, redis::RedisError> = redis::cmd("EVAL").arg(ANSWERED).arg(1).arg(UNANSWERED).arg(server).arg(&mark).query_async(&mut redis).await;
+        if !matches!(ended, Ok(0)) {
+            break;
+        }
+    }
+    let _: Result<i64, redis::RedisError> = redis::cmd("DEL").arg(&turn).query_async(&mut redis).await;
+}
+
+async fn told_in_turn(s: &AppState, server: &str, turn: &str) -> bool {
+    let round = unseeing_dropped(s, server, None);
+    tokio::pin!(round);
+    loop {
+        tokio::select! {
+            told = &mut round => return told,
+            () = tokio::time::sleep(SIGHT_TURN / 3) => hold_turn(s, turn, SIGHT_TURN).await,
+        }
+    }
+}
+
+async fn hold_turn(s: &AppState, turn: &str, time: std::time::Duration) {
+    let held: Result<(), redis::RedisError> = redis::cmd("SET").arg(turn).arg(1).arg("PX").arg(time.as_millis() as u64).query_async(&mut s.redis.clone()).await;
+    if let Err(e) = held {
+        log::warn!("voice sight: {turn}: {e}");
+    }
+}
+
+async fn mark_of(s: &AppState, server: &str) -> Option<String> {
+    let mark: Result<Option<String>, redis::RedisError> = redis::cmd("HGET").arg(UNANSWERED).arg(server).query_async(&mut s.redis.clone()).await;
+    mark.unwrap_or_else(|e| {
+        log::warn!("voice sight {server}: {e}");
+        None
+    })
+}
+
+async fn sweep_unanswered(s: AppState) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(SWEEP_EVERY.unsigned_abs()));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let servers: Result<Vec<String>, redis::RedisError> = redis::cmd("HKEYS").arg(UNANSWERED).query_async(&mut s.redis.clone()).await;
+        match servers {
+            Ok(servers) => futures_util::stream::iter(&servers).for_each_concurrent(SIGHTS_AT_ONCE, |server| ask_unanswered(&s, server)).await,
+            Err(e) => log::warn!("voice sweep: sight: {e}"),
+        }
+    }
+}
+
+async fn unseeing_dropped(s: &AppState, server: &str, channel: Option<&str>) -> bool {
     let fields: Result<HashMap<String, String>, redis::RedisError> = redis::cmd("HGETALL").arg(voice_key(server)).query_async(&mut s.redis.clone()).await;
     let fields = match fields {
         Ok(fields) => fields,
         Err(e) => {
             log::warn!("voice drop {server}: {e}");
-            return;
+            return false;
         }
     };
+    let mut all_told = true;
+    let mut unseeing = Vec::new();
     for (user, seat) in sitting_in(&fields, channel) {
         match may_see(&s.db, server, &seat, Some(user), is_admin(s, user)).await {
             Ok(true) => {}
+            Ok(false) if seat_of(s, server, user).await.is_some_and(|now| now != seat) => all_told = false,
             Ok(false) => {
                 log::info!("voice drop {server}: {user} no longer sees #{seat}");
-                drop_from_voice(s, server, user).await;
+                unseeing.push(user);
             }
-            Err(e) => log::warn!("voice drop {server}: {e}"),
+            Err(e) => {
+                log::warn!("voice drop {server}: {e}");
+                all_told = false;
+            }
         }
     }
+    drop_all_from_voice(s, server, unseeing).await;
+    all_told
 }
 
 fn server_of(voiceof: &str) -> Option<&str> {
@@ -743,14 +889,82 @@ pub(crate) async fn forget_group(s: &AppState, group: &str) {
     }
 }
 
+async fn drop_all_from_voice(s: &AppState, server: &str, users: Vec<Uuid>) {
+    futures_util::stream::iter(users).for_each_concurrent(DROPS_AT_ONCE, |user| drop_from_voice(s, server, user)).await;
+}
+
 pub(crate) async fn drop_from_voice(s: &AppState, server: &str, user: Uuid) {
     if secret().is_none() {
         return;
     }
-    tell_voice(s, Order::Disconnect, user, server, None).await;
+    let seated = has_seat(s, server, user).await;
+    order_voice(s, Order::Disconnect.word(), &order_body(Order::Disconnect, user, server, None), seated).await;
     if let Err(e) = leave(s, server, user, Take::Any).await {
         log::warn!("voice drop {server}: {}", e.message());
     }
+}
+
+#[derive(Serialize, Deserialize)]
+struct DropAsk {
+    server: String,
+    user: Uuid,
+    at: i64,
+}
+
+pub(crate) async fn ask_drop(redis: &mut crate::timings::Redis, server: &str, user: Uuid) {
+    let raw = json!(DropAsk { server: server.to_owned(), user, at: now_ms() }).to_string();
+    let asked: Result<(), redis::RedisError> =
+        redis::pipe().lpush(DROPS, raw).ignore().ltrim(DROPS, 0, DROPS_KEEP - 1).ignore().expire(DROPS, DROPS_TTL_SECS).ignore().query_async(redis).await;
+    if let Err(e) = asked {
+        log::warn!("voice drop {server}: {user} stays in voice: {e}");
+    }
+}
+
+pub(crate) async fn hear_drops(s: AppState, redis_url: String) {
+    if secret().is_none() {
+        return;
+    }
+    let client = match redis::Client::open(redis_url.as_str()) {
+        Ok(client) => client,
+        Err(e) => {
+            log::warn!("voice drops: bad REDIS_URL: {e}");
+            return;
+        }
+    };
+    let config = crate::socket::blocking_config((DROPS_POP_SECS * 1000.0) as usize);
+    let queue = crate::slots::key(DROPS);
+    loop {
+        match client.get_multiplexed_async_connection_with_config(&config).await {
+            Ok(mut con) => loop {
+                let popped: Result<Option<(String, String)>, redis::RedisError> = redis::cmd("BRPOP").arg(queue.as_ref()).arg(DROPS_POP_SECS).query_async(&mut con).await;
+                match popped {
+                    Ok(Some((_, raw))) => drop_asked(&s, &raw).await,
+                    Ok(None) => {}
+                    Err(e) => {
+                        log::warn!("voice drops: {e}");
+                        break;
+                    }
+                }
+            },
+            Err(e) => log::warn!("voice drops: redis: {e}"),
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
+async fn drop_asked(s: &AppState, raw: &str) {
+    let Ok(DropAsk { server, user, at }) = serde_json::from_str::<DropAsk>(raw) else { return };
+    if came_back(s, &server, user, at).await {
+        log::info!("voice drop {server}: {user} was let back in since, their seat stays");
+        return;
+    }
+    drop_from_voice(s, &server, user).await;
+}
+
+async fn came_back(s: &AppState, server: &str, user: Uuid, at: i64) -> bool {
+    let field: Result<Option<String>, redis::RedisError> = redis::cmd("HGET").arg(voice_key(server)).arg(user.to_string()).query_async(&mut s.redis.clone()).await;
+    let Some(seated) = field.ok().flatten().and_then(|f| serde_json::from_str::<Seated>(&f).ok()) else { return false };
+    seated.since > at && may_talk(s, user, server, &seated.channel).await.is_ok()
 }
 
 #[derive(Deserialize)]
@@ -838,20 +1052,26 @@ fn count_minutes(redis: &crate::timings::Redis, spent: Vec<(String, i64)>) {
 }
 
 async fn close_session(redis: &crate::timings::Redis, db: &sqlx::PgPool, session: i64) -> Result<(), sqlx::Error> {
-    let spent: Vec<(String, i64)> = sqlx::query_as(&format!("UPDATE voice_sessions SET left_at = now() WHERE id = $1 AND left_at IS NULL RETURNING {SPENT_MINUTES}"))
-        .bind(session)
-        .fetch_all(db)
-        .await?;
+    let sql = format!("UPDATE voice_sessions SET left_at = now() WHERE id = $1 AND left_at IS NULL RETURNING {SPENT_MINUTES}");
+    let spent: Vec<(String, i64)> = crate::db_pool::follow_up(|| {
+        sqlx::query_as(&sql)
+            .bind(session)
+            .fetch_all(db)
+    })
+    .await?;
     count_minutes(redis, spent);
     Ok(())
 }
 
 async fn close_sessions(redis: &crate::timings::Redis, db: &sqlx::PgPool, server: &str, user: Uuid) -> Result<(), sqlx::Error> {
-    let spent: Vec<(String, i64)> = sqlx::query_as(&format!("UPDATE voice_sessions SET left_at = now() WHERE user_id = $1 AND server = $2 AND left_at IS NULL RETURNING {SPENT_MINUTES}"))
-        .bind(user)
-        .bind(server)
-        .fetch_all(db)
-        .await?;
+    let sql = format!("UPDATE voice_sessions SET left_at = now() WHERE user_id = $1 AND server = $2 AND left_at IS NULL RETURNING {SPENT_MINUTES}");
+    let spent: Vec<(String, i64)> = crate::db_pool::follow_up(|| {
+        sqlx::query_as(&sql)
+            .bind(user)
+            .bind(server)
+            .fetch_all(db)
+    })
+    .await?;
     count_minutes(redis, spent);
     Ok(())
 }
@@ -1000,7 +1220,7 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
         }
     };
     let dm = matches!(gate, Gate::Dm);
-    let (name, avatar): (String, Option<i64>) = sqlx::query_as("SELECT name, (EXTRACT(EPOCH FROM avatar_at))::bigint FROM users WHERE id = $1")
+    let (name, avatar, has_page): (String, Option<i64>, bool) = sqlx::query_as(concat!("SELECT u.name, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, ", crate::about_blocks::has_page_sql!("u"), " FROM users u WHERE u.id = $1"))
         .bind(user)
         .fetch_optional(&s.db)
         .await?
@@ -1063,7 +1283,7 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
         }
     }
     let muted = !dm && is_muted(&s, &server, user).await.unwrap_or(false);
-    tell_room(&s, &server, "voice", json!({ "who": name, "uid": user, "channel": channel, "muted": muted, "avatar": avatar })).await;
+    tell_room(&s, &server, "voice", json!({ "who": name, "uid": user, "channel": channel, "muted": muted, "avatar": avatar, "has_page": has_page })).await;
     Ok(Json(json!({ "session": session })))
 }
 
@@ -1140,18 +1360,22 @@ pub(crate) async fn sweep(s: AppState) {
     if secret().is_none() {
         return;
     }
+    tokio::join!(sweep_seats(&s), sweep_unanswered(s.clone()));
+}
+
+async fn sweep_seats(s: &AppState) {
     let every = std::time::Duration::from_millis(SWEEP_EVERY.unsigned_abs());
     let start = tokio::time::Instant::now() + std::time::Duration::from_millis(STALE_AFTER.unsigned_abs());
     let mut tick = tokio::time::interval_at(start, every);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        match sweep_once(&s).await {
+        match sweep_once(s).await {
             Ok(0) => {}
             Ok(n) => log::info!("voice sweep: {n} gone without a word"),
             Err(e) => log::warn!("voice sweep: {}", e.message()),
         }
-        match crate::dm_calls::sweep_once(&s).await {
+        match crate::dm_calls::sweep_once(s).await {
             Ok(0) => {}
             Ok(n) => log::info!("voice sweep: {n} dm call(s) over"),
             Err(e) => log::warn!("voice sweep: dm calls: {}", e.message()),
@@ -1908,5 +2132,363 @@ mod tests {
         let mut f = HashMap::new();
         f.insert(Uuid::from_u128(2).to_string(), field);
         assert_eq!(others_in(&f, "lounge", Uuid::from_u128(1)), 1);
+    }
+
+    async fn sit(s: &AppState, group: &str, user: Uuid, since: i64) {
+        let seated = Seated { name: "sat".into(), channel: "lounge".into(), seat: 0, since, beat: since, session: 0, id: None };
+        let () = redis::pipe()
+            .cmd("HSET")
+            .arg(voice_key(group))
+            .arg(user.to_string())
+            .arg(json!(seated).to_string())
+            .ignore()
+            .cmd("SET")
+            .arg(voiceof_key(user))
+            .arg(format!("{group}/lounge"))
+            .ignore()
+            .query_async(&mut s.redis.clone())
+            .await
+            .unwrap();
+    }
+
+    async fn stands(s: &AppState, group: &str, user: Uuid) -> bool {
+        for _ in 0..60 {
+            if !has_seat(s, group, user).await {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    fn voice_ear() -> &'static std::sync::Mutex<Vec<Value>> {
+        static HEARD: OnceLock<std::sync::Mutex<Vec<Value>>> = OnceLock::new();
+        HEARD.get_or_init(|| {
+            let listener = std::net::TcpListener::bind(voice_url().trim_start_matches("http://")).expect("VOICE_URL: a free local address, this test answers there");
+            listener.set_nonblocking(true).unwrap();
+            let app = Router::new().route(
+                "/internal/voice",
+                post(|Json(order): Json<Value>| async move {
+                    voice_ear().lock().unwrap().push(order);
+                    Json(json!({ "seats": 1 }))
+                }),
+            );
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                rt.block_on(async move { axum::serve(tokio::net::TcpListener::from_std(listener).unwrap(), app).await.unwrap() });
+            });
+            std::sync::Mutex::default()
+        })
+    }
+
+    async fn sight_room<const N: usize>(s: &AppState, who: [&str; N]) -> (String, Uuid, [Uuid; N]) {
+        let group = format!("sa{}", rand::random::<u32>());
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'SA', '#5865f2')").bind(&group).execute(&s.db).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, kind) VALUES ($1, 'lounge', 'voice')").bind(&group).execute(&s.db).await.unwrap();
+        let role: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'staff', '#5865f2', 0) RETURNING id").bind(&group).fetch_one(&s.db).await.unwrap();
+        sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'lounge', $2)").bind(&group).bind(role).execute(&s.db).await.unwrap();
+        let mut people = [Uuid::nil(); N];
+        for (person, who) in people.iter_mut().zip(who) {
+            let name = format!("{group}-{who}");
+            *person = crate::auth::tests::row(&s.db, &name, None).await;
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, false)").bind(&name).bind(&group).bind(*person).execute(&s.db).await.unwrap();
+            sit(s, &group, *person, now_ms()).await;
+        }
+        (group, role, people)
+    }
+
+    async fn clear_sight_room(s: &AppState, group: &str, people: &[Uuid]) {
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(group).execute(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(people).execute(&s.db).await.unwrap();
+        let mut keys = redis::cmd("DEL");
+        keys.arg(voice_key(group));
+        for user in people {
+            keys.arg(voiceof_key(*user));
+        }
+        keys.arg(sight_turn_key(group));
+        let _: i64 = keys.query_async(&mut s.redis.clone()).await.unwrap();
+        let _: i64 = redis::cmd("HDEL").arg(UNANSWERED).arg(group).query_async(&mut s.redis.clone()).await.unwrap();
+    }
+
+    async fn redis_apart(number: u8) -> crate::timings::Redis {
+        let mut url = url::Url::parse(&std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())).unwrap();
+        url.set_path(&number.to_string());
+        crate::connect_redis(url.as_str()).await
+    }
+
+    async fn hold(db: &sqlx::PgPool, role: Uuid, user: Uuid) {
+        sqlx::query("INSERT INTO role_members (role_id, user_id) VALUES ($1, $2)").bind(role).bind(user).execute(db).await.unwrap();
+    }
+
+    async fn narrow(db: &sqlx::PgPool, wait: std::time::Duration) -> sqlx::PgPool {
+        crate::db_pool::options().max_connections(1).acquire_timeout(wait).connect_with(db.connect_options().as_ref().clone()).await.unwrap()
+    }
+
+    async fn blind(db: &sqlx::PgPool) -> (sqlx::PgPool, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let asks = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+        let count = asks.clone();
+        let nowhere = db.connect_options().as_ref().clone().options([("search_path", "pg_temp")]);
+        let pool = crate::db_pool::options()
+            .max_connections(1)
+            .before_acquire(move |_, _| {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Box::pin(std::future::ready(Ok(true)))
+            })
+            .connect_with(nowhere)
+            .await
+            .unwrap();
+        (pool, asks)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn sight_the_database_could_not_tell_is_asked_again() {
+        use std::time::Duration;
+
+        assert!(secret().is_some(), "VOICE_SECRET: any words");
+        let heard = voice_ear();
+        let db = crate::auth::tests::test_db().await;
+        let mut s = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+        let (group, role, people) = sight_room(&s, ["holds", "lost", "again"]).await;
+        let [holds, lost, again] = people;
+        hold(&db, role, holds).await;
+
+        let busy = narrow(&db, Duration::from_secs(2)).await;
+        let held = busy.acquire().await.unwrap();
+        s.db = busy.clone();
+        drop_unseeing(&s, &group, Some("lounge")).await;
+        for user in &people {
+            assert!(has_seat(&s, &group, *user).await, "nobody goes on a guess");
+        }
+        hold(&db, role, again).await;
+        drop(held);
+        let mut gone = false;
+        for _ in 0..10 {
+            gone = gone || stands(&s, &group, lost).await;
+        }
+        assert!(gone, "sight is asked again until the database answers");
+        s.db = db.clone();
+        drop_unseeing(&s, &group, None).await;
+        assert!(has_seat(&s, &group, holds).await && has_seat(&s, &group, again).await, "who sees the channel keeps the seat");
+        let ours: Vec<Value> = heard.lock().unwrap().iter().filter(|order| order["server"] == group.as_str()).cloned().collect();
+        assert_eq!(ours, [order_body(Order::Disconnect, lost, &group, None)]);
+        clear_sight_room(&s, &group, &people).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn one_group_is_asked_again_once_however_often_it_had_no_answer() {
+        use std::sync::atomic::Ordering;
+
+        assert!(secret().is_some(), "VOICE_SECRET: any words");
+        voice_ear();
+        let db = crate::auth::tests::test_db().await;
+        let s = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+        let (group, _, people) = sight_room(&s, ["sat"]).await;
+        let (nowhere, asks) = blind(&db).await;
+        let mut one = s.clone();
+        one.db = nowhere.clone();
+        let mut two = crate::test_state(nowhere, crate::shield::Config::default()).await;
+        two.redis = s.redis.clone();
+        for _ in 0..3 {
+            drop_unseeing(&one, &group, None).await;
+            drop_unseeing(&two, &group, None).await;
+        }
+        asks.store(0, Ordering::SeqCst);
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        let asked = asks.load(Ordering::SeqCst);
+        assert!((1..=2).contains(&asked), "one repeat for the group, not {asked} asks");
+        assert!(has_seat(&s, &group, people[0]).await, "nobody goes on a guess");
+        clear_sight_room(&s, &group, &people).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_new_api_takes_up_the_sight_an_older_one_had_no_answer_for() {
+        assert!(secret().is_some(), "VOICE_SECRET: any words");
+        voice_ear();
+        let db = crate::auth::tests::test_db().await;
+        let mut s = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+        s.redis = redis_apart(13).await;
+        let (group, role, people) = sight_room(&s, ["holds", "lost"]).await;
+        let [holds, lost] = people;
+        hold(&db, role, holds).await;
+        let server = group.clone();
+        std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let db = crate::auth::tests::test_db().await;
+                let mut first = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+                first.db = blind(&db).await.0;
+                first.redis = redis_apart(13).await;
+                drop_unseeing(&first, &server, None).await;
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            });
+        })
+        .join()
+        .unwrap();
+        assert!(has_seat(&s, &group, lost).await, "nobody goes on a guess");
+        let second = tokio::spawn(sweep(s.clone()));
+        let mut gone = false;
+        for _ in 0..22 {
+            gone = gone || stands(&s, &group, lost).await;
+        }
+        second.abort();
+        assert!(gone, "the next api asks what the last one could not");
+        assert!(has_seat(&s, &group, holds).await, "who sees the channel keeps the seat");
+        assert_eq!(mark_of(&s, &group).await, None, "answered, nothing is kept");
+        clear_sight_room(&s, &group, &people).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_change_during_a_round_gets_a_round_of_its_own() {
+        use std::time::Duration;
+
+        assert!(secret().is_some(), "VOICE_SECRET: any words");
+        voice_ear();
+        let db = crate::auth::tests::test_db().await;
+        let mut s = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+        s.redis = redis_apart(12).await;
+        let (group, _, people) = sight_room(&s, ["first", "late"]).await;
+        let [first, late] = people;
+        let _: i64 = redis::cmd("HDEL").arg(voice_key(&group)).arg(late.to_string()).query_async(&mut s.redis.clone()).await.unwrap();
+
+        let busy = narrow(&db, Duration::from_secs(20)).await;
+        let held = busy.acquire().await.unwrap();
+        let mut slow = s.clone();
+        slow.db = busy.clone();
+        mark_unanswered(&s, &group).await.unwrap();
+        let server = group.clone();
+        let round = tokio::spawn(async move { ask_unanswered(&slow, &server).await });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        sit(&s, &group, late, now_ms()).await;
+        mark_unanswered(&s, &group).await.unwrap();
+        ask_unanswered(&s, &group).await;
+        assert!(has_seat(&s, &group, first).await && has_seat(&s, &group, late).await, "the group is being asked already");
+        drop(held);
+        round.await.unwrap();
+        assert!(!has_seat(&s, &group, first).await && !has_seat(&s, &group, late).await, "the later change had a whole round");
+        assert_eq!(mark_of(&s, &group).await, None);
+
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        sit(&s, &group, first, now_ms()).await;
+        mark_unanswered(&s, &group).await.unwrap();
+        ask_unanswered(&s, &group).await;
+        assert!(!has_seat(&s, &group, first).await);
+        assert_eq!(mark_of(&s, &group).await, None, "a deleted group is not kept");
+        clear_sight_room(&s, &group, &people).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_mark_redis_did_not_take_is_asked_from_memory() {
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+
+        assert!(secret().is_some(), "VOICE_SECRET: any words");
+        voice_ear();
+        let db = crate::auth::tests::test_db().await;
+        let mut s = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+        s.redis = redis_apart(11).await;
+        let _: () = redis::cmd("SET").arg(UNANSWERED).arg("no hash").query_async(&mut s.redis.clone()).await.unwrap();
+        let (group, _, people) = sight_room(&s, ["lost"]).await;
+        let (other, _, sat) = sight_room(&s, ["sat"]).await;
+
+        let busy = narrow(&db, Duration::from_secs(1)).await;
+        let held = busy.acquire().await.unwrap();
+        let mut slow = s.clone();
+        slow.db = busy.clone();
+        drop_unseeing(&slow, &group, None).await;
+        assert!(has_seat(&s, &group, people[0]).await, "nobody goes on a guess");
+        drop(held);
+
+        let (nowhere, asks) = blind(&db).await;
+        let mut never = s.clone();
+        never.db = nowhere;
+        for _ in 0..3 {
+            drop_unseeing(&never, &other, None).await;
+        }
+        asks.store(0, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let asked = asks.load(Ordering::SeqCst);
+        assert!((1..=2).contains(&asked), "one repeat for the group, not {asked} asks");
+        assert!(has_seat(&s, &other, sat[0]).await, "nobody goes on a guess");
+        assert!(!has_seat(&s, &group, people[0]).await, "memory asks until the database answers");
+        assert_eq!((unmarked_times(&group), unmarked_times(&other)), (0, 3));
+
+        let _: i64 = redis::cmd("DEL").arg(UNANSWERED).query_async(&mut s.redis.clone()).await.unwrap();
+        for _ in 0..50 {
+            if unmarked_times(&other) == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(unmarked_times(&other), 0);
+        assert!(mark_of(&s, &other).await.is_some(), "redis keeps it again");
+        clear_sight_room(&s, &group, &people).await;
+        clear_sight_room(&s, &other, &sat).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_word_filters_timeout_and_ban_end_the_call_and_a_later_seat_stays() {
+        use crate::auth::tests::{row, test_db};
+        use crate::automod::{Banned, Matcher, Mode, Settings};
+
+        assert!(secret().is_some(), "VOICE_SECRET: any words");
+        let heard = voice_ear();
+
+        let db = test_db().await;
+        let s = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        tokio::spawn(hear_drops(s.clone(), url));
+
+        let group = format!("fv{}", rand::random::<u32>());
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'FV', '#5865f2')").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, kind) VALUES ($1, 'lounge', 'voice')").bind(&group).execute(&db).await.unwrap();
+        let mut people = Vec::new();
+        for who in ["owner", "warned", "timed", "banned"] {
+            let name = format!("{group}-{who}");
+            let id = row(&db, &name, None).await;
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, $4)").bind(&name).bind(&group).bind(id).bind(who == "owner").execute(&db).await.unwrap();
+            sit(&s, &group, id, now_ms() - 1000).await;
+            people.push(id);
+        }
+        let [owner, warned, timed, banned] = people[..] else { unreachable!() };
+        let filter = |warns_before_timeout, warns_before_ban| {
+            let st = Settings { mode: Mode::Block, warns_before_timeout, window_minutes: 10, timeout_seconds: 60, warns_before_ban };
+            Matcher::new(&[Banned { word: "badword".into(), normalized: "badword".into() }], st, 1)
+        };
+        let punish = |user, matcher| {
+            let (s, group) = (s.clone(), group.clone());
+            async move { crate::group_automod::punish(&s.db, &s.redis, &group, user, &matcher, "badword").await.unwrap() }
+        };
+
+        punish(warned, filter(3, 0)).await;
+        punish(owner, filter(0, 1)).await;
+        punish(timed, filter(1, 0)).await;
+        assert!(stands(&s, &group, timed).await, "timed out by the filter, still in voice");
+        punish(banned, filter(0, 1)).await;
+        assert!(stands(&s, &group, banned).await, "banned by the filter, still in voice");
+        assert!(has_seat(&s, &group, warned).await, "a warn ends no call");
+        assert!(has_seat(&s, &group, owner).await, "an owner the filter spares keeps their seat");
+        let ours: Vec<Value> = heard.lock().unwrap().iter().filter(|order| order["server"] == group.as_str()).cloned().collect();
+        assert_eq!(ours, [order_body(Order::Disconnect, timed, &group, None), order_body(Order::Disconnect, banned, &group, None)]);
+
+        let old = json!(DropAsk { server: group.clone(), user: timed, at: now_ms() - 5000 }).to_string();
+        sit(&s, &group, timed, now_ms()).await;
+        drop_asked(&s, &old).await;
+        assert!(!has_seat(&s, &group, timed).await, "a seat taken while the timeout runs goes");
+        sqlx::query("DELETE FROM timeouts WHERE group_name = $1").bind(&group).execute(&db).await.unwrap();
+        sit(&s, &group, timed, now_ms()).await;
+        drop_asked(&s, &old).await;
+        assert!(has_seat(&s, &group, timed).await, "a seat taken after the timeout ended stays");
+
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&people).execute(&db).await.unwrap();
+        for user in people {
+            let _: i64 = redis::cmd("DEL").arg(voiceof_key(user)).query_async(&mut s.redis.clone()).await.unwrap();
+        }
+        let _: i64 = redis::cmd("DEL").arg(voice_key(&group)).query_async(&mut s.redis.clone()).await.unwrap();
     }
 }

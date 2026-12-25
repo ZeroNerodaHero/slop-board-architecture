@@ -260,7 +260,7 @@ function ThreadRow({
             active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
           ),
           <>
-            <span className="h-5 w-5 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background">
+            <span className="relative h-5 w-5 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background">
               <LeadThumb src={card.thumb} video={card.video} side={160} mark={null} />
             </span>
             {title('min-w-0 flex-1 truncate text-xs font-normal text-textPrimary')}

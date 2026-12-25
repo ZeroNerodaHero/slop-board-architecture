@@ -12,7 +12,8 @@ const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', 
 const compose = read('app/board/compose.tsx')
 const preview = read('app/board/thread-preview.tsx')
 const notices = read('app/board/new-thread.ts')
-const page = read('app/board/BoardPage.tsx')
+const page = read('app/board/stage.tsx')
+const menu = read('app/board/media-menu.tsx')
 const dialog = compose.slice(compose.indexOf('export function NewThreadDialog'), compose.indexOf('export function ReplyComposer'))
 
 test('the footer reserves the human check and the notice from the first frame', () => {
@@ -44,7 +45,7 @@ test('a vpn refusal shows in the footer instead of the popup', () => {
 test('voice is cancelled, never sent through stopThen', () => {
   assert.match(compose, /recorder\.cancel\(\)/)
   assert.doesNotMatch(compose, /stopThen\(/)
-  assert.match(dialog, /disabled=\{recorder\.phase === 'asking'\}/)
+  assert.match(dialog, /const clipTaken = !!doc \|\| recorder\.phase !== 'idle'/)
   assert.match(dialog, /if \(noSubject \|\| !hasLead \|\| taking\) \{/)
   assert.match(dialog, /const voiceOn = recorder\.phase === 'recording' \|\| recorder\.phase === 'stopped'/)
 })
@@ -68,15 +69,28 @@ test('the page hands the box its title and post limit', () => {
 
 test('new thread copy is lowercase and short', () => {
   const words = [
-    'new thread', 'subject', 'post', 'media', 'drop or paste anywhere', 'add media', 'add more', 'image', 'video', 'file', 'voice',
-    'up to ', ' images', 'one file or voice clip', 'stop recording', 'clear media', 'back', 'play', 'pause', 'remove', 'post as', 'anon', 'preview',
+    'new thread', 'subject', 'post', 'media', 'add media', 'image', 'video', 'file', 'voice',
+    'one file or voice clip', 'stop recording', 'clear media', 'play', 'pause', 'remove', 'post as', 'anon', 'preview',
     'anonymous', 'just now', 'post goes here', 'subject needed', 'image or video needed', 'stop recording first', 'cancel', 'start thread', 'drop to attach'
   ]
   for (const w of words) {
-    assert.ok(compose.includes(w) || preview.includes(w) || notices.includes(w), w)
+    assert.ok(compose.includes(w) || menu.includes(w) || preview.includes(w) || notices.includes(w), w)
     assert.equal(w, w.toLowerCase())
     assert.ok(w.split(' ').length <= 8, w)
   }
+})
+
+test('the media box is one + with a menu and never says more than it needs', () => {
+  for (const gone of ['drop or paste anywhere', 'add more', 'up to ${', '1 file or clip']) assert.ok(!dialog.includes(gone), gone)
+  assert.match(compose, /const MEDIA_AREA = 'relative flex h-\[108px\] shrink-0/)
+  assert.match(menu, /useStackedWindow\(pop, 'media-menu', shown\)/)
+  assert.doesNotMatch(menu, /z-\[|z-\d|zIndex|shadow-/)
+  assert.match(menu, /aria-disabled=\{row\.off \|\| undefined\}/)
+  assert.match(menu, /max-md:h-11/)
+  assert.deepEqual([...dialog.matchAll(/label: '(\w+)', icon/g)].map((hit) => hit[1]), ['image', 'video', 'file', 'voice'])
+  const box = dialog.slice(dialog.indexOf('id="thread-tray"'))
+  assert.ok(box.indexOf('<MediaMenu') < box.indexOf('{...strip.list}'), 'the + stays left of the tiles')
+  assert.match(box, /\{!full && <MediaMenu /)
 })
 
 test('a pdf or txt dragged over the box is taken by the box, not the board behind it', () => {
@@ -149,7 +163,8 @@ test('a video alone starts a thread and leads the preview', () => {
   assert.equal(leadsThread([pdf]), false)
   assert.equal(leadsThread([{ kind: 'text' }]), false)
   assert.equal(leadsThread([]), false)
-  assert.deepEqual(previewRow([{ ...mp4, key: 'mp4' }], null), [{ key: 'mp4', kind: 'video', url: 'blob:mp4' }])
+  const picked = new File(['x'], 'clip.mp4')
+  assert.deepEqual(previewRow([{ ...mp4, file: picked, key: 'mp4' }], null), [{ key: 'mp4', kind: 'video', shot: { frame: null, play: { id: 'blob:mp4', poster: '' }, word: null } }])
   assert.deepEqual(
     previewRow([{ ...mp4, key: 'mp4' }, { ...png, key: 'png' }], null).map((tile) => tile.kind),
     ['image', 'video']
@@ -272,13 +287,14 @@ test('the format dialog is one closable ok dialog with the five rows', async () 
 
 test('the reply box gets format in its + menu, not a new button', () => {
   const reply = compose.slice(compose.indexOf('function BoardComposer'), compose.indexOf('const LABEL ='))
-  assert.match(reply, /actions=\{\[\{ key: 'format', label: 'format', icon: <RiText aria-hidden size=\{18\} \/>, onPick: \(\) => setFormatOpen\(true\) \}\]\}/)
+  assert.match(reply, /const format: AttachAction = \{ key: 'format', label: 'format', icon: <RiText aria-hidden size=\{18\} \/>, onPick: \(\) => setFormatOpen\(true\) \}/)
+  assert.match(reply, /actions=\{\[format\]\}/)
+  assert.match(reply, /<AttachAdd [^\n]*extras=\{\[format\]\}/)
   assert.match(reply, /\{formatOpen && <FormatDialog id=\{`\$\{id\}-format-dialog`\} onClose=\{\(\) => setFormatOpen\(false\)\} \/>\}/)
   assert.doesNotMatch(reply, /FormatButton/)
   const menu = read('shared-components/AttachMenu.tsx')
-  const list = menu.slice(menu.indexOf('{rows.map('), menu.indexOf('{extra}'))
-  assert.ok(list.indexOf('{actions.map(') > list.indexOf('{rows.map('), 'actions come after file and voice message')
-  assert.match(list, /className=\{ROW\}[\s\S]*close\(true\);\s*action\.onPick\(\);/)
+  assert.ok(menu.indexOf('for (const action of actions)') > menu.indexOf("key: 'voice'"), 'actions come after file and voice message')
+  assert.match(menu, /close\(true\);\s*action\.onPick\(\);/)
 })
 
 test('the new words are lowercase and short', () => {

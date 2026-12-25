@@ -3,6 +3,7 @@ import { useAtomValue } from 'jotai';
 import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useRef, useState } from 'react';
 
 import { shieldBusyAtom, shieldErrorAtom, unlockShield } from '@/infra/atoms/shield-atoms';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { fillWords, isWord, pastedWords, validate, WORDS } from '@/infra/shield/phrase';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -100,7 +101,7 @@ export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 
   };
 
   const onKey = (i: number, e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === ' ' || (e.key === 'Enter' && !ready)) {
+    if (!shouldIgnore(e.nativeEvent) && (e.key === ' ' || (e.key === 'Enter' && !ready))) {
       e.preventDefault();
       cell(i + 1)?.focus();
     } else if (e.key === 'Backspace' && !cells[i] && i > 0) {

@@ -9,6 +9,7 @@ import { cn } from '@/utils/cn';
 import { cellStyle } from './AboutGrid';
 import { BlockView, type PageMeta } from './BlockView';
 import { EDGES, Resizer, SizePill } from './GridParts';
+import { CellRoom } from './room';
 
 export type CellHandlers = {
   startMove: (e: PointerEvent<HTMLElement>, id: string) => void;
@@ -22,7 +23,7 @@ export type CellHandlers = {
   pitch: () => number;
   sizeTo: (id: string, r: Rect) => void;
   sizeFits: (id: string, r: Rect) => boolean;
-  sizeHeld: (id: string, held: boolean) => void;
+  sizeHeld: (id: string, stop: (() => void) | null) => void;
 };
 
 const NO_PATCH = () => undefined;
@@ -67,7 +68,7 @@ export const EditorCell = memo(function EditorCell({
   h: CellHandlers;
 }) {
   const room = roomW > 0 && roomH > 0;
-  const onHeld = (held: boolean) => h.sizeHeld(b.id, held);
+  const onHeld = (stop: (() => void) | null) => h.sizeHeld(b.id, stop);
   return (
     <div
       data-block={b.id}
@@ -106,7 +107,9 @@ export const EditorCell = memo(function EditorCell({
       >
         <div data-fit className="pointer-events-none h-full overflow-hidden">
           <UploadProgress kind="bucket" state={busy} className="h-full">
-            <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-ink-${b.id}`, on: false, editable: false, bar: false, onPatch: NO_PATCH }} />
+            <CellRoom width={Math.min(window.innerWidth, 1000)} share={b.w / cols} pad={b.pad}>
+              <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-ink-${b.id}`, on: false, editable: false, bar: false, onPatch: NO_PATCH }} />
+            </CellRoom>
           </UploadProgress>
         </div>
       </div>

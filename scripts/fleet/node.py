@@ -14,6 +14,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import replicas
@@ -37,6 +38,7 @@ PRIMARY = {"database", "redis", "s3"}
 WITH_SECRETS = {"api", "chat", "events", "agent", "database-replica", "redis-replica"}
 REPLICA_URL = "postgres://nodentity:{}@database-replica:5432/nodentity"
 DRAIN_SECS = 30
+STOP_SECS = 48
 WANTED = os.path.join(NODE_DIR, "wanted", "registration.json")
 ROUTED = {"api", "chat", "events", "agent"}
 FLEET_PORT = int(os.environ.get("SLOP_FLEET_PORT", "4400"))
@@ -47,11 +49,11 @@ ROLL_FILE = os.environ.get("SLOP_ROLL_FILE") or os.path.join(ROOT, ".roll.json")
 REPLICABLE = replicas.REPLICABLE
 ROLL_WORD = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 HEALTH_URL = os.environ.get("SLOP_NODE_HEALTH", "")
-FORCE_GRACE = "7"
+FORCE_GRACE = "12"
 
 
 def roll_times():
-    t = {"stop": float(DRAIN_SECS), "drain_api": 3.0, "drain": 3.0, "ready": 90.0, "soak": 3.0, "wait": 120.0, "retry": 5.0, "done": 60.0, "poll": 1.0}
+    t = {"stop": float(DRAIN_SECS), "drain_api": 3.0, "drain": 3.0, "ready": 90.0, "soak": 3.0, "wait": 120.0, "retry": 5.0, "done": 60.0, "poll": 1.0, "list": 1.0}
     for part in os.environ.get("SLOP_ROLL_TIMES", "").split(","):
         k, _, v = part.partition("=")
         try:
@@ -315,21 +317,38 @@ class Node:
         except (ValueError, RuntimeError, OSError) as e:
             sys.exit(f"couldn't write {REPLICAS_FILE}: {e}")
 
-    def want_registration(self, services):
+    def want_registration(self, services, up=None):
         body = {"services": sorted(set(services) & ROUTED)}
-        counts = {s: self.count(s) for s in body["services"] if s in REPLICABLE}
+        counts = {s: up[s] if up else self.count(s) for s in body["services"] if s in REPLICABLE}
         if counts:
             body["replicas"] = counts
         if not self.dry:
             write_private(WANTED, json.dumps(body, separators=(",", ":")) + "\n")
         return body
 
+    def last_registered(self):
+        try:
+            with open(WANTED) as f:
+                return set(json.load(f)["services"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return set()
+
+    def last_counts(self):
+        if not self.last_registered():
+            return {}
+        try:
+            with open(WANTED) as f:
+                last = json.load(f).get("replicas") or {}
+            return {s: int(last.get(s, 1)) for s in REPLICABLE}
+        except (OSError, ValueError, AttributeError, TypeError):
+            return {}
+
     def forget_registration(self):
         if not self.dry and os.path.exists(WANTED):
             os.unlink(WANTED)
 
-    def register(self, services):
-        body = self.want_registration(services)
+    def register(self, services, up=None):
+        body = self.want_registration(services, up)
         ok, why = self.fleet("/node/register", body)
         if not ok:
             print(f"fleet didn't take the registration ({why}). the services run, but the hub won't send them traffic until it does")
@@ -396,16 +415,23 @@ class Node:
             if s in WITH_SECRETS and (refresh or not os.path.exists(os.path.join(NODE_DIR, "secrets", f"{s}.env"))):
                 if not self.pair_sh("--fetch-secrets", s):
                     sys.exit(f"could not fetch what {s} needs from the hub")
+        ps = self.sure_rows("so nothing was started, stopped or rolled")
         gone = sorted(before - set(wanted))
         if gone:
             self.stop(gone)
-        self.shrink(wanted, force)
+        self.shrink(wanted, ps, force)
         self.write_replicas(wanted)
-        ps = self.container_rows()
+        listed = ps
+        ps = self.fresh_rows(listed)
         fresh, rolled = [], []
         for name in self.compose_names(wanted):
             base, i = instance_of(name)
-            if base in REPLICABLE and roll and (ps.get(name) or {}).get("State") == "running":
+            row = ps.get(name) or {}
+            up = base in REPLICABLE and roll and row.get("State") == "running"
+            if up and ps is listed:
+                state = self.inspect(row.get("Name") or self.container_name(base, i), "{{.State.Status}} {{.RestartCount}}").split()
+                up = not state or state[0] == "running"
+            if up:
                 rolled.append((base, i))
             else:
                 fresh.append(name)
@@ -448,7 +474,9 @@ class Node:
             self.forget_registration()
             ok, _ = self.fleet("/node/off", {})
         elif routed:
-            self.want_registration(sorted(set(self.chosen()) - set(services)))
+            last = self.last_counts()
+            if last:
+                self.want_registration(self.last_registered() - set(services), last)
             ok, _ = self.fleet("/node/deregister", {"services": routed})
         else:
             ok = False
@@ -457,7 +485,26 @@ class Node:
             time.sleep(TIMES["stop"])
         names = self.running_names(services)
         print(f"stopping {', '.join(names)}")
-        self.compose(services, "stop", "-t", str(DRAIN_SECS), *names)
+        apps = [] if off else [n for n in names if instance_of(n)[0] in REPLICABLE]
+        if apps:
+            ps = self.container_rows()
+            containers = [(ps.get(n) or {}).get("Name") or self.container_name(*instance_of(n)) for n in apps]
+            with ThreadPoolExecutor(1 if self.dry else len(containers)) as pool:
+                list(pool.map(self.remove_container, containers))
+        rest = [n for n in names if n not in apps]
+        if rest:
+            self.compose(services, "stop", "-t", str(STOP_SECS), *rest)
+
+    def remove_container(self, container):
+        for cmd in (["stop", "-t", str(STOP_SECS), container], ["rm", "-f", container]):
+            if self.dry:
+                print("[dry-run] docker", " ".join(cmd))
+                continue
+            r = subprocess.run(["docker", *cmd], capture_output=True, text=True)
+            if cmd[0] == "rm" and r.returncode != 0 and "No such container" not in r.stderr:
+                print(f"couldn't remove {container}: {r.stderr.strip()[:300]}")
+                return False
+        return True
 
     def running_names(self, services):
         ps = self.container_rows()
@@ -475,7 +522,7 @@ class Node:
         if svc in REPLICABLE and roll:
             if not written:
                 self.write_replicas()
-            ps = self.container_rows()
+            ps = self.sure_rows(f"so the roll of {replicas.instance_name(svc, i) if i else svc} did not start")
             items = [i] if i else list(range(1, self.count(svc) + 1))
             up = [x for x in items if (ps.get(replicas.instance_name(svc, x)) or {}).get("State") == "running"]
             down = [replicas.instance_name(svc, x) for x in items if x not in up]
@@ -491,7 +538,7 @@ class Node:
         if r.returncode != 0:
             sys.exit(f"restarting {svc} failed")
         if svc in ROUTED:
-            self.register(self.chosen())
+            self.register(self.chosen(), {s: max(n, self.count(s)) for s, n in self.last_counts().items()})
         print(f"restarted {svc}")
 
     def container_name(self, svc, i):
@@ -619,7 +666,10 @@ class Node:
             except (ValueError, AttributeError):
                 pass
             if code == 409 and removing and "isn't registered" in reason:
-                return True
+                last = self.last_counts()
+                if body["i"] > last.get(body["service"], 0) or body["service"] not in self.last_registered():
+                    return False
+                self.fleet("/node/register", self.want_registration(self.last_registered(), last))
             if code == 409:
                 if time.time() >= deadline:
                     sys.exit(f"fleet kept refusing the drain of {replicas.instance_name(body['service'], body['i'])} for {TIMES['wait']:.0f}s: {reason}. it wasn't restarted")
@@ -718,18 +768,25 @@ class Node:
                 self.save_state()
                 pinned = f" TAG is pinned to {old_tag} in {NODE_DIR}/node.env."
             sys.exit(f"roll stopped: {name} didn't come up on {self.tag} ({why}), so it went back to the image it ran before and the roll stopped. the other instances never left it.{pinned} once it's fixed: {retry}")
-        self.compose(self.chosen(), "stop", "-t", str(DRAIN_SECS), name)
+        self.compose(self.chosen(), "stop", "-t", str(STOP_SECS), name)
         self.write_roll(svc, k, n, "failed", i, why)
         sys.exit(f"roll stopped: {name} didn't come up on {self.tag} ({why}) and not on the image before either. it is stopped and stays drained; the other instances still serve. look at: docker logs {container}")
 
-    def shrink(self, wanted, force=False):
+    def shrink(self, wanted, ps, force=False):
         old = replicas.read_counts(REPLICAS_FILE)
-        ps = self.container_rows()
+        have = {svc: {instance_of(n)[1] for n in ps if instance_of(n)[0] == svc} | set(range(1, old.get(svc, 1) + 1)) for svc in REPLICABLE}
+        known, last = self.last_registered(), self.last_counts()
+        for svc in known & set(last) if not ps else ():
+            have[svc] |= set(range(1, last[svc] + 1))
+        serving = (set(self.chosen()) | known) & set(wanted)
+
+        def still_up():
+            return {s: min(max(have[s]), last[s]) if s in known and s in last else max(have[s]) for s in REPLICABLE}
+
         for svc in REPLICABLE:
-            have = {instance_of(n)[1] for n in ps if instance_of(n)[0] == svc} | set(range(1, old.get(svc, 1) + 1))
             keep = self.count(svc) if svc in wanted else 0
-            extra = sorted((i for i in have if i > max(keep, 1)), reverse=True)
-            if not extra or svc not in wanted or svc not in self.chosen():
+            extra = sorted((i for i in have[svc] if i > max(keep, 1)), reverse=True)
+            if not extra or svc not in serving:
                 continue
             n = len(extra)
             rid = f"{self.name}-{svc}-{int(time.time())}"[:64]
@@ -737,16 +794,27 @@ class Node:
                 name = replicas.instance_name(svc, i)
                 print(f"removing {name} ({k}/{n})")
                 self.write_roll(svc, k, n, "removing", i)
+                drained = False
                 if not force and not self.dry:
-                    self.ask_drain({"roll": rid, "service": svc, "i": i, "k": k, "n": n, "phase": "removing"}, removing=True)
+                    drained = self.ask_drain({"roll": rid, "service": svc, "i": i, "k": k, "n": n, "phase": "removing"}, removing=True)
                     time.sleep(TIMES["drain_api"] if svc == "api" else TIMES["drain"])
-                container = (ps.get(name) or {}).get("Name") or self.container_name(svc, i)
-                for cmd in (["stop", "-t", str(DRAIN_SECS), container], ["rm", "-f", container]):
-                    if self.dry:
-                        print("[dry-run] docker", " ".join(cmd))
-                    else:
-                        subprocess.run(["docker", *cmd], capture_output=True)
+                gone = self.remove_container((ps.get(name) or {}).get("Name") or self.container_name(svc, i))
+                left = self.fresh_rows({}) if gone and not self.dry else {}
+                if not force and (not gone or name in left):
+                    if drained:
+                        have[svc].discard(i)
+                        self.end_drain(name, serving, still_up())
+                    sys.exit(f"docker still has {name}, so it stays without traffic and nothing else was touched. run the same command again")
+                if gone and name not in left:
+                    have[svc].discard(i)
+                    if drained and k < n:
+                        self.end_drain(name, serving, still_up())
             self.write_roll(svc, n, n, "removed", extra[-1])
+
+    def end_drain(self, name, services, up):
+        ok, why = self.fleet("/node/register", self.want_registration(services, up))
+        if not ok:
+            print(f"fleet didn't hear that {name} is out ({why}). node-ctl tells it again within a minute")
 
     def roll_services(self, services, force=False):
         asked = [s for s in services if s != "all"] or list(REPLICABLE)
@@ -786,7 +854,7 @@ class Node:
         if self.dry:
             return
         want = self.image_id(self.image())
-        ps = self.container_rows()
+        ps = self.sure_rows(f"so the roll finished but nothing confirms that everything is on {self.tag}")
         stale = []
         for svc in services:
             for i in range(1, self.count(svc) + 1):
@@ -898,12 +966,12 @@ class Node:
     def containers(self):
         return {s: f"{row.get('State', '?')} {row.get('Health', '')}".strip() for s, row in self.container_rows().items()}
 
-    def container_rows(self):
+    def list_containers(self):
         try:
             r = self.compose(self.chosen(), "ps", "--all", "--format", "json", capture=True)
-        except OSError:
-            return {}
-        rows = []
+        except (OSError, ValueError):
+            return {}, False
+        rows, noise, broken = [], False, r.returncode != 0
         for line in r.stdout.splitlines():
             line = line.strip()
             if not line:
@@ -911,9 +979,37 @@ class Node:
             try:
                 v = json.loads(line)
             except json.JSONDecodeError:
+                noise = True
+                broken = broken or line.startswith(("{", "[{"))
                 continue
-            rows.extend(v if isinstance(v, list) else [v])
-        return {row.get("Service"): row for row in rows if isinstance(row, dict)}
+            for row in v if isinstance(v, list) else [v]:
+                if isinstance(row, dict):
+                    rows.append(row)
+                    broken = broken or "Service" not in row or "State" not in row
+                elif row is not None:
+                    noise = True
+        return {row.get("Service"): row for row in rows}, not broken and bool(rows or not noise)
+
+    def container_rows(self):
+        return self.list_containers()[0]
+
+    def fresh_rows(self, known):
+        if self.dry:
+            return self.container_rows()
+        for wait in (TIMES["list"], 3 * TIMES["list"], None):
+            rows, sure = self.list_containers()
+            if sure:
+                return rows
+            if wait is not None:
+                print(f"docker did not list the containers. asking again in {wait:.0f}s")
+                time.sleep(wait)
+        return known
+
+    def sure_rows(self, outcome):
+        rows = self.fresh_rows(None)
+        if rows is None:
+            sys.exit(f"docker did not list the containers in 3 tries, {outcome}. run the same command again")
+        return rows
 
     def status_lines(self):
         lines = [
@@ -1296,7 +1392,7 @@ def main():
     p.add_argument("--pull", metavar="TAG", help="pull the api and pages images at TAG and save nothing, so a roll or publish after it finds them here")
     p.add_argument("--roll", nargs="?", const="all", metavar="api,chat", help="restart api, chat and events side by side, each one instance at a time: fleet drains it, it comes back on the image this machine is set to, fleet sees it healthy, then the next. the same image is fine. one that doesn't come back goes back to the image it ran before and the roll stops. --start rolls only what changed")
     p.add_argument("--no-roll", action="store_true", help="with --start or --services: recreate what changed all at once, as before rolls, with no drain. for when the roll itself is broken")
-    p.add_argument("--force", action="store_true", help="roll even when the hub's fleet doesn't answer: no drain through fleet, only the instance's own (DRAIN_GRACE 7s, so caddy's 5s check sees it go)")
+    p.add_argument("--force", action="store_true", help="roll even when the hub's fleet doesn't answer: no drain through fleet, only the instance's own. the one being stopped keeps the DRAIN_GRACE it was created with (its image's default when unset: 12s, 5s on older images). the new one is created with 12s")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
     node = Node(dry=a.dry_run)

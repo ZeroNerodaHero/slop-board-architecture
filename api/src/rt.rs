@@ -15,12 +15,13 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::auth::{whoami, whoami_readonly, Account};
-use crate::chat_access::Pass;
+use crate::auth::{account_of, session_hash, whoami, whoami_readonly, Account, LoginHash};
+use crate::chat_access::{Pass, RETRY_EVERY};
 use crate::chat::{self, ChatState, Event, Joined, Lease, Line, React, Unknown, Who};
 use crate::events::{Frame, Seat};
 use crate::newest::Newest;
-use crate::socket::{first_text, frame_of, ping, send, send_frame, Beat, Heartbeat, PING_EVERY, SEND_TIMEOUT};
+use crate::open_logins::Login;
+use crate::socket::{close_for_login, first_text, frame_of, ping, send, send_frame, Beat, Heartbeat, PING_EVERY, SEND_TIMEOUT};
 use crate::valid_name;
 
 pub(crate) const VERSION: u32 = 1;
@@ -30,6 +31,7 @@ pub(crate) const OUT_QUEUE: usize = 1024;
 pub(crate) const MAX_CHAT_TOPICS: usize = 16;
 pub(crate) const MAX_PER_WILDCARD: usize = 64;
 pub(crate) const MAX_PRESENCE: usize = 1000;
+const LOGIN_WAIT: Duration = Duration::from_secs(1);
 const MAX_BOARD_ASKS: usize = 16;
 pub(crate) const NEW_TOPICS_PER_MIN: u32 = 60;
 pub(crate) const SUB_FRAMES_PER_MIN: u32 = 120;
@@ -265,6 +267,8 @@ enum In {
         reply: Option<String>,
         #[serde(default)]
         key: Option<String>,
+        #[serde(default, rename = "as")]
+        wrote_as: Option<String>,
     },
     React {
         rid: String,
@@ -272,6 +276,8 @@ enum In {
         id: String,
         emoji: String,
         on: bool,
+        #[serde(default, rename = "as")]
+        wrote_as: Option<String>,
     },
     Auth {
         ticket: String,
@@ -593,9 +599,18 @@ struct Conn {
     gate: SubGate,
     vpn: crate::vpn::Once,
     pass: Pass,
+    login: Login,
 }
 
 type Broken = ();
+
+fn code_of(error: &str) -> Option<&'static str> {
+    match error {
+        crate::vpn::WORDS => Some(crate::vpn::CODE),
+        crate::auth::WRITER_CHANGED => Some(crate::auth::WRITER_CHANGED_CODE),
+        _ => None,
+    }
+}
 
 fn unless_down(e: &crate::ApiError, words: &'static str) -> &'static str {
     if e.status().is_server_error() {
@@ -613,6 +628,16 @@ fn ticket_key(ticket: &str) -> String {
     format!("rtticket:{ticket}")
 }
 
+fn ticket_value(account: &Account, login: &LoginHash) -> String {
+    format!("{}:{}", account.id, crate::stats_sessions::hex(login))
+}
+
+fn ticket_login(value: &str) -> Option<(Uuid, LoginHash)> {
+    let (id, hash) = value.split_once(':')?;
+    let hash: LoginHash = crate::stats_sessions::unhex(hash)?.try_into().ok()?;
+    Some((Uuid::parse_str(id).ok()?, hash))
+}
+
 fn valid_ticket(ticket: &str) -> bool {
     ticket.len() == 32 && ticket.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -626,7 +651,7 @@ async fn ticket(State(s): State<ChatState>, headers: HeaderMap) -> Response {
         }
     };
     let ticket: String = rand::random::<[u8; 16]>().iter().map(|b| format!("{b:02x}")).collect();
-    let value = me.map(|a| a.id.to_string()).unwrap_or_default();
+    let value = me.zip(session_hash(&headers)).map(|(me, login)| ticket_value(&me, &login)).unwrap_or_default();
     let set: Result<(), redis::RedisError> =
         redis::cmd("SET").arg(ticket_key(&ticket)).arg(value).arg("EX").arg(TICKET_TTL_SECS).arg("NX").query_async(&mut s.redis.clone()).await;
     if let Err(e) = set {
@@ -636,7 +661,7 @@ async fn ticket(State(s): State<ChatState>, headers: HeaderMap) -> Response {
     Json(json!({ "ticket": ticket, "ttl": TICKET_TTL_SECS })).into_response()
 }
 
-async fn redeem(s: &ChatState, ticket: &str) -> Result<Option<Account>, &'static str> {
+async fn redeem(s: &ChatState, ticket: &str) -> Result<Option<(Account, Login)>, &'static str> {
     if !valid_ticket(ticket) {
         return Err(BAD_TICKET);
     }
@@ -652,10 +677,10 @@ async fn redeem(s: &ChatState, ticket: &str) -> Result<Option<Account>, &'static
     if raw.is_empty() {
         return Ok(None);
     }
-    let Ok(id) = Uuid::parse_str(&raw) else { return Err(BAD_TICKET) };
-    let row: Result<Option<(Uuid, String)>, sqlx::Error> = sqlx::query_as("SELECT id, name FROM users WHERE id = $1").bind(id).fetch_optional(&s.db).await;
-    match row {
-        Ok(row) => Ok(row.map(|(id, name)| Account { id, name })),
+    let Some((id, hash)) = ticket_login(&raw) else { return Err(BAD_TICKET) };
+    let login = s.gateway.logins().hold(Some(hash), Some(id));
+    match account_of(&s.db, &hash).await {
+        Ok(account) => Ok(account.map(|account| (account, login))),
         Err(e) => {
             log::warn!("rt: redeem: {e}");
             Err(BUSY)
@@ -672,6 +697,7 @@ async fn ws(State(s): State<ChatState>, headers: HeaderMap, upgrade: WebSocketUp
     upgrade
         .max_message_size(MAX_FRAME_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
+        .read_buffer_size(4 * 1024)
         .on_upgrade(move |socket| crate::timings::session("ws", "/rt", async move {
             let _slot = slot;
             handle(s, ip, headers, socket).await
@@ -689,7 +715,11 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
         let _ = send(&mut socket, &RtOut::Error { error: "say hello first" }).await;
         return;
     };
+    let mut login = s.gateway.logins().hold(session_hash(&headers), None);
     let me = whoami(&s.db, &headers).await.map_err(|e| log::warn!("rt: cannot read the login: {e}"));
+    if let Ok(me) = &me {
+        login.belongs_to(me.as_ref().map(|a| a.id));
+    }
     let known = me.clone().ok().flatten();
     let account = known.as_ref().map(|a| a.id);
     let name = known.map(|a| a.name);
@@ -718,17 +748,28 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
         gate: SubGate::new(now),
         vpn: crate::vpn::Once::default(),
         pass,
+        login,
     };
     let mut beat = Heartbeat::standard();
+    let mut ask_again = Instant::now() + RETRY_EVERY;
     loop {
         let mut refused = Vec::new();
         conn.heed(&mut refused).await;
+        if conn.login.over() {
+            close_for_login(&mut socket).await;
+            break;
+        }
         if !refused.is_empty() && conn.subbed(&mut socket, refused).await.is_err() {
             break;
         }
         let wake = conn.gate.wake();
         tokio::select! {
             _ = conn.pass.rung() => {}
+            _ = conn.login.rung() => {}
+            _ = tokio::time::sleep_until(ask_again), if conn.me.is_err() => {
+                if conn.read_login(&mut socket).await.is_err() { break; }
+                ask_again = Instant::now() + RETRY_EVERY;
+            }
             f = rx.recv() => match f {
                 Some(f) if !conn.carries(&f) => {}
                 Some(f) => if send_frame(&mut socket, f).await.is_err() { break; },
@@ -783,12 +824,12 @@ impl Conn {
                     self.apply(socket, sub).await?;
                 }
             }
-            Ok(In::Say { rid, topic, text, image, images, video, audio, reply, key }) => {
-                let answer = self.say(&topic, text, image, images, (video, audio), reply, key).await;
+            Ok(In::Say { rid, topic, text, image, images, video, audio, reply, key, wrote_as }) => {
+                let answer = self.say(&topic, text, image, images, (video, audio), reply, key, wrote_as).await;
                 self.answer(socket, &rid, answer).await?;
             }
-            Ok(In::React { rid, topic, id, emoji, on }) => {
-                let answer = self.react(&topic, &id, &emoji, on).await.map(|()| chat::Said::default());
+            Ok(In::React { rid, topic, id, emoji, on, wrote_as }) => {
+                let answer = self.react(&topic, &id, &emoji, on, wrote_as).await.map(|()| chat::Said::default());
                 self.answer(socket, &rid, answer).await?;
             }
             Ok(In::Auth { ticket }) => self.auth(socket, &ticket).await?,
@@ -801,7 +842,7 @@ impl Conn {
     async fn answer(&self, socket: &mut WebSocket, rid: &str, answer: Result<chat::Said, (&'static str, Option<u64>)>) -> Result<(), Broken> {
         let sent = match &answer {
             Ok(said) => send(socket, &RtOut::Ack { rid, id: said.id.as_deref(), text: said.censored.as_deref(), again: said.again }).await,
-            Err((error, wait)) => send(socket, &RtOut::Nack { rid, error, wait: *wait, code: (*error == crate::vpn::WORDS).then_some(crate::vpn::CODE) }).await,
+            Err((error, wait)) => send(socket, &RtOut::Nack { rid, error, wait: *wait, code: code_of(error) }).await,
         };
         sent.map_err(|_| ())
     }
@@ -1012,6 +1053,9 @@ impl Conn {
             let lines = chat::after(&self.s, &room.room, id, viewer).await;
             for line in &lines {
                 self.heed(refused).await;
+                if self.login.over() {
+                    return Ok(());
+                }
                 if !self.rooms.contains_key(&room.room) {
                     break;
                 }
@@ -1040,10 +1084,22 @@ impl Conn {
         Ok(room)
     }
 
-    async fn speak(&mut self, r: &RoomRef) -> Result<(), (&'static str, Option<u64>)> {
-        if self.speaking.contains_key(&r.room) {
-            return Ok(());
+    async fn speak(&mut self, r: &RoomRef, wrote_as: Option<&str>) -> Result<(), (&'static str, Option<u64>)> {
+        if !self.speaking.contains_key(&r.room) {
+            self.introduce(r).await?;
         }
+        let Some(who) = self.speaking.get(&r.room) else { return Err((BUSY, None)) };
+        match crate::auth::wrote_as(&self.s.db, who.user_id, &who.from, wrote_as).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err((crate::auth::WRITER_CHANGED, None)),
+            Err(e) => {
+                log::warn!("rt: cannot read who wrote it: {e}");
+                Err((BUSY, None))
+            }
+        }
+    }
+
+    async fn introduce(&mut self, r: &RoomRef) -> Result<(), (&'static str, Option<u64>)> {
         let me = self.me().await;
         let who = match chat::identify_as(&self.s, &r.room, me).await {
             Ok(who) => who,
@@ -1064,6 +1120,7 @@ impl Conn {
         (video, audio): (Option<String>, Option<String>),
         reply: Option<String>,
         key: Option<String>,
+        wrote_as: Option<String>,
     ) -> Result<chat::Said, (&'static str, Option<u64>)> {
         let r = self.joined_room(topic)?;
         let (text, images, video, audio) = match chat::parse_say(text, image, images, video, audio) {
@@ -1071,7 +1128,7 @@ impl Conn {
             Ok(None) => return Err(("say something", None)),
             Err(why) => return Err((why, None)),
         };
-        self.speak(&r).await?;
+        self.speak(&r, wrote_as.as_deref()).await?;
         let Some(who) = self.speaking.get(&r.room) else { return Err((BUSY, None)) };
         if let Err(wait) = self.s.limiter.take(who.user_id, &r.room).await {
             return Err((chat::SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
@@ -1084,13 +1141,13 @@ impl Conn {
         Ok(said)
     }
 
-    async fn react(&mut self, topic: &str, id: &str, emoji: &str, on: bool) -> Result<(), (&'static str, Option<u64>)> {
+    async fn react(&mut self, topic: &str, id: &str, emoji: &str, on: bool, wrote_as: Option<String>) -> Result<(), (&'static str, Option<u64>)> {
         let r = self.joined_room(topic)?;
         if !chat::is_stream_id(id) {
             return Err((chat::NO_SUCH_LINE, None));
         }
         let Some(emoji) = crate::reactions::shaped(emoji) else { return Err((crate::reactions::NOT_A_REACTION, None)) };
-        self.speak(&r).await?;
+        self.speak(&r, wrote_as.as_deref()).await?;
         let Some(who) = self.speaking.get(&r.room) else { return Err((BUSY, None)) };
         if let Err(wait) = self.s.reacts.take(who.user_id, &r.room).await {
             return Err((chat::SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
@@ -1098,22 +1155,46 @@ impl Conn {
         chat::react(&self.s, &r.room, &r.server, who, id, &emoji, on).await.map_err(|why| (why, None))
     }
 
-    async fn auth(&mut self, socket: &mut WebSocket, ticket: &str) -> Result<(), Broken> {
-        let account = match redeem(&self.s, ticket).await {
-            Ok(account) => account,
-            Err(why) => return send(socket, &RtOut::Authed { ok: false, name: None, error: Some(why) }).await.map_err(|_| ()),
-        };
+    async fn now_as(&mut self, account: Option<Account>) -> Vec<Refusal> {
         self.me = Ok(account.clone());
         self.pass.is(self.viewer());
         self.speaking.clear();
         let id = account.as_ref().map(|a| a.id);
-        let name = account.map(|a| a.name);
-        self.s.gateway.reseat(&self.seat, name.clone(), id).await;
+        self.s.gateway.reseat(&self.seat, account.map(|a| a.name), id).await;
         let mut refused = Vec::new();
         for t in self.topics.gated() {
             self.recheck(t, &mut refused).await;
         }
         self.prune();
+        refused
+    }
+
+    async fn read_login(&mut self, socket: &mut WebSocket) -> Result<(), Broken> {
+        let account = match tokio::time::timeout(LOGIN_WAIT, whoami(&self.s.db, &self.headers)).await {
+            Ok(Ok(account)) => account,
+            Ok(Err(e)) => {
+                log::warn!("rt: cannot read the login, trying again: {e}");
+                return Ok(());
+            }
+            Err(_) => {
+                log::warn!("rt: reading the login timed out, trying again");
+                return Ok(());
+            }
+        };
+        self.login.belongs_to(account.as_ref().map(|a| a.id));
+        let refused = self.now_as(account).await;
+        self.subbed(socket, refused).await
+    }
+
+    async fn auth(&mut self, socket: &mut WebSocket, ticket: &str) -> Result<(), Broken> {
+        let (account, login) = match redeem(&self.s, ticket).await {
+            Ok(Some((account, login))) => (Some(account), login),
+            Ok(None) => (None, self.s.gateway.logins().hold(None, None)),
+            Err(why) => return send(socket, &RtOut::Authed { ok: false, name: None, error: Some(why) }).await.map_err(|_| ()),
+        };
+        self.login = login;
+        let name = account.as_ref().map(|a| a.name.clone());
+        let refused = self.now_as(account).await;
         send(socket, &RtOut::Authed { ok: true, name: name.as_deref(), error: None }).await.map_err(|_| ())?;
         self.subbed(socket, refused).await
     }

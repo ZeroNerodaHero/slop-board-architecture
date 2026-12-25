@@ -2,7 +2,7 @@
 
 `https://admin.nodentity.xyz`: user and group search for site admins. Its own service, apart from the
 main site: `admin/api` (a small Rust server) and `admin/web` (Vite + React, served by its own caddy),
-in their own compose project `admin` on the data node (eve). It reads, and writes one thing: a user's group cap.
+in their own compose project `admin` on the data node. It reads, and writes one thing: a user's group cap.
 
 ## who gets in (for now)
 
@@ -22,6 +22,8 @@ from the login screen (no password needed) or bound to a password session from t
   and both are always compared. a wrong pair is `401 wrong username or password`.
 - failed logins are counted per ip in redis (`adminsite:fails:<ip>`, 10 min). after 10 fails that
   ip gets `429 too many tries, wait a bit` until the window ends, the right pair included.
+- a slow database does not hold up the shared login. a login that waits more than 5 s for its turn is
+  `503 database is busy`.
 - a right pair sets `admin_session` (HttpOnly, Secure, SameSite=Strict, Max-Age 12 h). redis keeps
   `adminsite:session:<sha256 of the token>` for 12 h, holding a mark of the current username and
   password, so changing either in `.env` and redeploying closes every open session.
@@ -163,7 +165,7 @@ publishes `mod:allow` on redis so the api reloads its whitelist at once (its 60 
 lost message). There is no mod page on the admin site itself. Details: `ip-bans-and-vpn.md`,
 "the stats mod tab"; the shared token: `shared-accounts.md`, "mod (stats)".
 
-Deploy order: the api first, then `./scripts/deploy.sh admin` on eve (grants and the
+Deploy order: the api first, then `./scripts/deploy.sh admin` on the home machine (grants and the
 new routes), then `./scripts/deploy.sh --images <tag> stats` on the edge.
 
 ### the admin log
@@ -177,7 +179,7 @@ The stats mod tab's writes append `mod.allow.add`, `mod.allow.remove` and `mod.i
 ## boards
 
 The `boards` page (edit level only) has four tabs: `boards` (`new board`, edit, order, archive,
-threads and posts), `news` (write, publish, edit, delete), `bans` (ban, lift) and `uploads` (every
+threads and posts), `news` (write, publish, edit, delete; below), `bans` (ban, lift) and `uploads` (every
 file posted to the boards, newest first, with a link to its post, and `take down` behind a confirm
 that names the post).
 
@@ -186,6 +188,13 @@ the upload to `media_removed` (and a board video's clip and poster with it), pur
 the edge cache, and keeps the row and the stored file. A removed upload answers 410 `removed` on
 `/api/chat-images`, `/api/chat-audio`, `/api/board-files` and `/api/chat-videos`, and its row says
 `taken down`. Asking again is a 204 that changes nothing.
+
+The news editor has the markdown box on the left and a live preview on the right, under the box on a
+phone. The preview is `NewsCard` in `news-text.tsx`: the row `/news` shows on a phone, its body drawn by the
+same `NewsBody`, in the site's default dark colors. `admin/web/src/site/` holds exact copies of the files it needs from
+`frontend/src/`, imported as `@/...` like there; only `ExternalLink.tsx`, `SiteLink.tsx` and `cn.ts`
+are admin's own. After a change to one of the copied files run
+`node frontend/scripts/news-to-admin.mjs`; `frontend/tests/news-markdown.test.ts` fails until then.
 
 The browser calls `/api/boards-admin/<tail>` on admin-api, which forwards to
 `${API_URL}/api/admin/<tail>` with `Authorization: Bearer ${OPS_TOKEN}` and `x-admin-actor`
@@ -217,7 +226,7 @@ better on every background), an orange favicon and `theme-color`. Always block s
 
 ```
 browser ─ Cloudflare (admin A record, proxied) ─ edge caddy :443 admin.nodentity.xyz
-        ─ wg ─ eve 10.66.7.2:4600 admin-web (caddy) ─ admin-api :4700 ─ database, redis (nodentity_default)
+        ─ wg ─ home 10.66.7.2:4600 admin-web (caddy) ─ admin-api :4700 ─ database, redis (nodentity_default)
 ```
 
 - `frontend/Caddyfile.edge`: the `https://admin.nodentity.xyz` site, `reverse_proxy {$ADMIN_UPSTREAM:10.66.7.2:4600}`.
@@ -229,6 +238,8 @@ browser ─ Cloudflare (admin A record, proxied) ─ edge caddy :443 admin.noden
   health checks and the wait in `scripts/admin.sh` read it. Once the containers
   are started, that wait (60 tries) rides out a database pause of about two minutes or more; a database that
   is down before that stops the deploy at once. Docker does not restart or stop an unhealthy container.
+- Each query waits up to 5 s for a database connection, then the request answers 503 `database is busy`. At startup
+  `admin-api` still waits up to 30 s for Postgres before it exits and docker starts it again.
 
 ## deploy
 
@@ -245,7 +256,7 @@ Change the login: set `ADMIN_LOGIN_USER` and `ADMIN_LOGIN_PASSWORD` in the node'
 before keeps them: replace them with a real pair.
 
 Turn editing on: set `ADMIN_GITHUB_CLIENT_ID`, `ADMIN_GITHUB_CLIENT_SECRET` and
-`ADMIN_GITHUB_ALLOWED_IDS` (Billy's GitHub id is `19499098`) in the node's `.env`, then
+`ADMIN_GITHUB_ALLOWED_IDS` (an allowlisted GitHub id may sign in) in the node's `.env`, then
 `./scripts/deploy.sh admin`. Until then admin is read-only (`github-edit.md`).
 
 The edge needs only its caddy reloaded after a pull that changes `frontend/Caddyfile.edge`.

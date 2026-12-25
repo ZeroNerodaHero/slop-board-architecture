@@ -257,6 +257,7 @@ export interface Quoted {
   audio?: boolean;
   file?: boolean;
   gone?: boolean;
+  waiting?: boolean;
 }
 
 export function quoteWords(q: Pick<Quoted, 'text' | 'images' | 'video' | 'audio' | 'file'>): string {
@@ -273,6 +274,8 @@ export function ReplyQuote({ shape, quote, onJump, color }: { shape: ChatStyle; 
   const words = quoteWords(quote);
   const body = quote.gone ? (
     <span className="truncate italic text-textTertiary">original message was deleted</span>
+  ) : quote.waiting ? (
+    <span aria-hidden>&nbsp;</span>
   ) : (
     <>
       <Face name={quote.from} version={quote.avatar} className="h-4 w-4 shrink-0 text-[9px]" />
@@ -283,7 +286,7 @@ export function ReplyQuote({ shape, quote, onJump, color }: { shape: ChatStyle; 
     </>
   );
   const inner =
-    onJump && !quote.gone ? (
+    onJump && !quote.gone && !quote.waiting ? (
       <button
         type="button"
         aria-label={`go to ${quote.from}'s line: ${words}`}

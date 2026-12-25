@@ -1,6 +1,7 @@
 import type { ButtonHTMLAttributes, Ref } from 'react';
 
 import { useGroupDisabled } from '@/shared-components/group-disabled';
+import { SLIM_TAP } from '@/shared-components/input';
 import { cn } from '@/utils/cn';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'success' | 'danger' | 'outline' | 'outline-danger';
@@ -28,7 +29,7 @@ const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outli
 
 const SIZES: Record<ButtonSize, string> = {
   md: cn('px-5 py-3 disabled:cursor-default', FOCUS),
-  sm: cn('px-3 py-1.5 text-sm max-md:min-h-11', FOCUS, 'disabled:cursor-not-allowed')
+  sm: cn('px-3 py-1.5 text-sm max-md:min-h-11 slim:min-h-9', SLIM_TAP, FOCUS, 'disabled:cursor-not-allowed')
 };
 
 const DIM: Record<ButtonSize, string> = {

@@ -1,22 +1,25 @@
 import { RiCheckLine, RiCloseLine, RiExternalLinkLine, RiFileCopyLine, RiGlobalLine } from '@remixicon/react';
-import { type KeyboardEvent, type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type MouseEvent, type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import type { AboutBlock } from '@/infra/about-blocks';
+import { ProfileEmpty } from '@/app/profile/PhoneProfile';
+import { PhoneBarSample, PhoneCardSample } from '@/app/profile/PhoneProfileSample';
+import { type AboutBlock, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import type { PresetSlots } from '@/infra/about-presets';
 import { copyText } from '@/infra/copy-text';
 import { useIsMobile } from '@/infra/mobile';
 import { About } from '@/shared-components/About';
 import { Button, buttonClassName } from '@/shared-components/Button';
-import { Face } from '@/shared-components/Face';
+import { useSheetBack } from '@/shared-components/MobileSheet';
 import { ProfileCard, type ProfilePeek, useProfileCard } from '@/shared-components/ProfilePopup';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
-import { AboutDoc } from './AboutDoc';
+import { AboutDoc, type AboutDocValue } from './AboutDoc';
 import { TOOL } from './tool';
+import type { PressHandlers } from './usePressGuard';
 import type { PageMeta } from './BlockView';
 import { SplitPublish, splitSide } from './PresetParts';
 
@@ -26,9 +29,6 @@ const VIEWS: readonly { value: PreviewView; label: string }[] = [
   { value: 'profile', label: 'profile' },
   { value: 'phone', label: 'mobile' }
 ];
-const PHONE_TABS = ['about', 'socials'] as const;
-const PHONE_TAB =
-  '-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold leading-tight bubble:mb-0 bubble:min-h-10 bubble:rounded-control bubble:border-b-0';
 const FOCUSABLE = 'button:not(:disabled), a[href], [tabindex="0"]';
 const DEAD = 'a, button, [role=button], [role=tab], [role=link], input, textarea, label, summary, [tabindex]';
 const SITE = 'https://nodentity.xyz';
@@ -59,34 +59,25 @@ function ReadOnly({ children, className }: { children: ReactNode; className?: st
   );
 }
 
-function PhoneView({ name, peek }: { name: string; peek: ProfilePeek }) {
+function PhoneView({ name, peek, doc }: { name: string; peek: ProfilePeek; doc: AboutDocValue }) {
+  const visited = useMemo(() => ({ ...doc, meta: withoutSocials(doc.meta) }), [doc]);
   return (
     <div
       id="about-preview-phone"
       className="mx-auto flex h-full max-h-[780px] w-[390px] max-w-full flex-col overflow-hidden rounded-panel border border-primaryStroke bg-background max-md:max-h-none max-md:rounded-none max-md:border-0"
     >
-      <div className="flex shrink-0 items-center gap-2 border-b border-primaryStroke px-3 py-2">
-        <Face name={name} version={peek.card?.avatar ?? null} className="h-8 w-8 text-sm" />
-        <span className="min-w-0 truncate text-sm font-semibold">{name}</span>
-      </div>
+      <PhoneBarSample name={name} avatar={doc.meta.avatar} peek={peek} />
       <div id="about-preview-phone-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <ReadOnly>
-          <div className="flex border-b border-primaryStroke px-1 bubble:border-transparent">
-            {PHONE_TABS.map((t) => (
-              <span
-                key={t}
-                className={cn(
-                  PHONE_TAB,
-                  'flex items-center',
-                  t === 'about' ? 'border-primaryBlue text-textPrimary bubble:bg-backgroundTertiary' : 'border-transparent text-textSecondary'
-                )}
-              >
-                {t}
-              </span>
-            ))}
-          </div>
-          <div className="px-4 pb-4 pt-4">
-            <About name={name} id="about-preview-phone-about" />
+          <PhoneCardSample peek={peek} joined={doc.meta.joined} followers={doc.meta.followers} />
+          <div className="p-3">
+            {shownBlocks(visited.blocks, 0).length === 0 ? (
+              <ProfileEmpty />
+            ) : (
+              <AboutDoc.Provider value={visited}>
+                <About name={name} id="about-preview-phone-about" />
+              </AboutDoc.Provider>
+            )}
           </div>
         </ReadOnly>
       </div>
@@ -98,10 +89,10 @@ function ProfileView({ name, peek, avatar }: { name: string; peek: ProfilePeek; 
   return (
     <div
       id="about-preview-profile"
-      className="mx-auto flex w-full max-w-[720px] flex-col overflow-hidden border border-primaryStroke bg-backgroundSecondary text-base text-textPrimary md:rounded-panel max-md:rounded-panel"
+      className="mx-auto flex h-[31.625rem] max-h-full w-full max-w-[720px] flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary text-base text-textPrimary max-md:h-full"
     >
-      <ReadOnly className="flex flex-col pb-0 pt-0 max-md:pt-5">
-        <ProfileCard target={{ name, verified: false, avatar }} peek={peek} openedOn="" close={() => undefined} />
+      <ReadOnly className="flex min-h-0 flex-1 flex-col max-md:pt-6">
+        <ProfileCard target={{ name, verified: false, avatar }} peek={peek} openedOn="" close={() => undefined} sample />
       </ReadOnly>
     </div>
   );
@@ -116,7 +107,7 @@ function LinkPill({ name }: { name: string }) {
     return () => window.clearTimeout(t);
   }, [copied]);
   return (
-    <div id="about-preview-link" className="flex min-w-0 max-w-[380px] flex-auto">
+    <div id="about-preview-link" className="flex min-w-[5.5rem] max-w-[380px] flex-1 bubble:min-w-[5.75rem]">
       <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-l-control border border-primaryStroke bg-backgroundSecondary pl-2.5 pr-3 bubble:pl-3">
         <RiGlobalLine size={14} aria-hidden className="shrink-0 text-textTertiary" />
         <span id="about-preview-link-text" className="min-w-0 truncate text-xs text-textSecondary">
@@ -160,10 +151,12 @@ export function AboutPreview({
   meta,
   changed,
   busy,
+  held,
   publishWord,
   presets,
   onSavePreset,
   onDiscard,
+  press,
   onPublish,
   onClose
 }: {
@@ -173,11 +166,13 @@ export function AboutPreview({
   meta: PageMeta;
   changed: boolean;
   busy: boolean;
+  held: boolean;
   publishWord: string;
   presets: PresetSlots;
   onSavePreset: (i: number) => void;
   onDiscard: () => void;
-  onPublish: () => void;
+  press: PressHandlers;
+  onPublish: (e: MouseEvent) => void;
   onClose: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -187,6 +182,7 @@ export function AboutPreview({
   const peek = useProfileCard(name);
   const doc = useMemo(() => ({ blocks, cols, meta }), [blocks, cols, meta]);
   useStackedWindow(root, 'about-preview');
+  useSheetBack(onClose, true, true);
 
   useLayoutEffect(() => {
     const back = document.activeElement as HTMLElement | null;
@@ -218,15 +214,16 @@ export function AboutPreview({
   };
 
   const nothing = !changed;
-  const blocked = nothing || busy;
+  const blocked = nothing || busy || held;
   const publish = (
     <button
       id="about-preview-publish"
       type="button"
       aria-disabled={blocked}
-      aria-busy={busy && changed}
-      onClick={() => {
-        if (!blocked) onPublish();
+      aria-busy={(busy || held) && changed}
+      {...press}
+      onClick={(e) => {
+        if (!nothing) onPublish(e);
       }}
       className={splitSide(
         buttonClassName(
@@ -294,7 +291,7 @@ export function AboutPreview({
             )}
           >
             {view === 'phone' ? (
-              <PhoneView name={name} peek={peek} />
+              <PhoneView name={name} peek={peek} doc={doc} />
             ) : (
               <ProfileView name={name} peek={peek} avatar={meta.avatar} />
             )}
@@ -302,7 +299,7 @@ export function AboutPreview({
         </AboutDoc.Provider>
         <footer
           id="about-preview-footer"
-          className="flex shrink-0 items-center gap-2 border-t border-primaryStroke px-3 py-2 max-md:pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-t border-primaryStroke px-3 py-2 max-md:pb-[max(0.5rem,env(safe-area-inset-bottom))]"
         >
           <LinkPill name={name} />
           <div className="ml-auto flex shrink-0 items-center gap-2">

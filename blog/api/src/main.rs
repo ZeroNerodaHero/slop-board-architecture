@@ -1,3 +1,5 @@
+mod clean;
+mod db_pool;
 mod md;
 mod media;
 mod posts;
@@ -5,6 +7,7 @@ mod rss;
 mod sanitize;
 mod schema;
 mod s3;
+mod webp;
 
 use std::env;
 use std::net::SocketAddr;
@@ -14,7 +17,6 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::Router;
-use sqlx::postgres::PgPoolOptions;
 
 #[derive(Clone)]
 pub struct App {
@@ -28,8 +30,16 @@ const HEALTH_LIMIT: Duration = Duration::from_millis(1500);
 const DB_WAIT: Duration = Duration::from_secs(3);
 
 async fn health(State(app): State<App>) -> (StatusCode, &'static str) {
-    match tokio::time::timeout(HEALTH_LIMIT, sqlx::query("SELECT 1").execute(&app.db)).await {
-        Ok(Ok(_)) => return (StatusCode::OK, "ok"),
+    let (database, storage) = tokio::join!(
+        tokio::time::timeout(HEALTH_LIMIT, sqlx::query("SELECT 1").execute(&app.db)),
+        tokio::time::timeout(HEALTH_LIMIT, s3::ready(&app.s3)),
+    );
+    match database {
+        Ok(Ok(_)) if matches!(storage, Ok(true)) => return (StatusCode::OK, "ok"),
+        Ok(Ok(_)) => {
+            log::warn!("health: storage does not answer or has no bucket");
+            return (StatusCode::SERVICE_UNAVAILABLE, "storage not answering");
+        }
         Ok(Err(e)) => log::warn!("health: {e}"),
         Err(_) => log::warn!("health: no answer from postgres in {HEALTH_LIMIT:?}"),
     }
@@ -37,11 +47,11 @@ async fn health(State(app): State<App>) -> (StatusCode, &'static str) {
 }
 
 fn serving_pool(url: &str) -> sqlx::PgPool {
-    PgPoolOptions::new().max_connections(8).acquire_timeout(DB_WAIT).connect_lazy(url).expect("DATABASE_URL")
+    db_pool::options().max_connections(8).acquire_timeout(DB_WAIT).connect_lazy(url).expect("DATABASE_URL")
 }
 
 async fn open_db(url: &str) -> sqlx::PgPool {
-    let starting = PgPoolOptions::new().max_connections(1).connect(url).await.expect("postgres");
+    let starting = db_pool::options().max_connections(1).connect(url).await.expect("postgres");
     schema::ensure(&starting).await.expect("migrations");
     starting.close().await;
     serving_pool(url)
@@ -50,7 +60,7 @@ async fn open_db(url: &str) -> sqlx::PgPool {
 #[cfg(test)]
 pub fn test_app() -> App {
     App {
-        db: PgPoolOptions::new().connect_lazy("postgres://localhost/blog").unwrap(),
+        db: db_pool::options().connect_lazy("postgres://localhost/blog").unwrap(),
         s3: s3::test_store(),
         admin_token: "key".into(),
         public_url: "https://blog.test".into(),
@@ -80,6 +90,17 @@ fn router(app: App) -> Router {
         .with_state(app)
 }
 
+async fn asked_to_stop() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut term = signal(SignalKind::terminate()).expect("sigterm handler");
+    let mut int = signal(SignalKind::interrupt()).expect("sigint handler");
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
+    }
+    log::info!("shutting down");
+}
+
 #[tokio::main]
 async fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -100,9 +121,7 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
     log::info!("blog api on {addr}");
     axum::serve(listener, router(app))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(asked_to_stop())
         .await
         .expect("serve");
 }
@@ -121,8 +140,20 @@ mod tests {
     }
 
     async fn ask(url: &str, path: &str) -> (u16, String, Duration) {
+        ask_with(url, s3::test_store(), path).await
+    }
+
+    async fn storage(answer: StatusCode) -> s3::Store {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let store = s3::Store::for_test(&format!("http://{}", listener.local_addr().unwrap()));
+        tokio::spawn(async move { axum::serve(listener, Router::new().fallback(move || async move { answer })).await.unwrap() });
+        store
+    }
+
+    async fn ask_with(url: &str, store: s3::Store, path: &str) -> (u16, String, Duration) {
         let mut app = test_app();
         app.db = serving_pool(url);
+        app.s3 = store;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router(app)).await.unwrap() });
@@ -132,6 +163,23 @@ mod tests {
         let body = res.text().await.unwrap();
         server.abort();
         (status, body, started.elapsed())
+    }
+
+    #[tokio::test]
+    async fn docker_stop_lets_the_open_request_finish() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let slow = Router::new().route("/", get(|| async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            "done"
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, slow).with_graceful_shutdown(asked_to_stop()).await.unwrap() });
+        let open = tokio::spawn(async move { reqwest::get(format!("http://{addr}/")).await.unwrap().text().await.unwrap() });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let sent = std::process::Command::new("kill").args(["-TERM", &std::process::id().to_string()]).status().unwrap();
+        assert!(sent.success());
+        assert_eq!(open.await.unwrap(), "done");
+        tokio::time::timeout(Duration::from_secs(3), server).await.expect("still running after the stop").unwrap();
     }
 
     #[tokio::test]
@@ -167,9 +215,22 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
-    async fn health_is_ok_with_a_database() {
+    async fn health_is_ok_with_a_database_and_storage() {
         let url = env::var("TEST_DATABASE_URL").unwrap();
-        let (status, body, _) = ask(&url, "/api/health").await;
+        let (status, body, _) = ask_with(&url, storage(StatusCode::OK).await, "/api/health").await;
         assert_eq!((status, body.as_str()), (200, "ok"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn health_is_503_when_storage_is_gone() {
+        let url = env::var("TEST_DATABASE_URL").unwrap();
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let hangs = s3::Store::for_test(&format!("http://{}", silent.local_addr().unwrap()));
+        for store in [s3::Store::for_test("http://127.0.0.1:1"), storage(StatusCode::NOT_FOUND).await, hangs] {
+            let (status, body, took) = ask_with(&url, store, "/api/health").await;
+            assert_eq!((status, body.as_str()), (503, "storage not answering"));
+            assert!(took < Duration::from_millis(2500), "{took:?}");
+        }
     }
 }

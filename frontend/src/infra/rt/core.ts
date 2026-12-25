@@ -22,6 +22,7 @@ import {
   TAB_DEAD_MS,
   WATCHDOG_MS
 } from './wire.ts';
+import { HeardCalls, isCallStep } from '../calls-heard.ts';
 
 export const LINGER_MS = 5_000;
 export const CHECK_SPREAD_MS = 3_000;
@@ -80,6 +81,7 @@ export type FromCore =
   | { kind: 'answer'; rid: string; answer: Answer }
   | { kind: 'stale'; build: string }
   | { kind: 'gone' }
+  | { kind: 'cut' }
   | { kind: 'resumed' }
   | { kind: 'tap'; dir: 'in' | 'out'; frame: unknown };
 
@@ -145,13 +147,14 @@ export class RtCore {
   private peek: string[] = [];
   private subbed: Subbed | null = null;
   private me: RtFrame | null = null;
+  private readonly calls = new HeardCalls<RtFrame>();
   private readonly presences = new Map<string, RtFrame>();
   private readonly counts = new Map<string, RtFrame>();
   private readonly latest = new Map<string, string>();
   private readonly fresh = new Set<string>();
   private readonly pending = new Map<string, Pending>();
   private seq = 0;
-  private identifying = false;
+  private identifying: SocketLike | null = null;
   private identifyAgain = false;
   private tapping = false;
 
@@ -177,8 +180,10 @@ export class RtCore {
         this.tabs.set(port, tab);
         this.retap();
         port.post({ kind: 'phase', phase: this.shown });
+        if (this.hold !== null) port.post({ kind: 'cut' });
         if (this.subbed && this.ready) port.post({ kind: 'frame', frame: this.subbed as unknown as RtFrame });
         if (this.me) port.post({ kind: 'frame', frame: this.me });
+        for (const frame of this.calls.all()) port.post({ kind: 'frame', frame });
         if (this.linger !== null) {
           this.clock.clearTimeout(this.linger);
           this.linger = null;
@@ -273,6 +278,7 @@ export class RtCore {
       this.hold = null;
       this.endHold();
     }, HOLD_MS);
+    for (const tab of this.tabs.values()) tab.port.post({ kind: 'cut' });
   }
 
   private endHold() {
@@ -285,6 +291,7 @@ export class RtCore {
 
   private forget() {
     this.subbed = null;
+    this.calls.clear();
     this.presences.clear();
     this.counts.clear();
   }
@@ -375,6 +382,7 @@ export class RtCore {
       return;
     }
     this.ws = socket;
+    this.identifyAgain = false;
     this.armWatchdog();
     socket.onopen = () => {
       if (this.ws !== socket) return;
@@ -456,7 +464,8 @@ export class RtCore {
         this.failures = 0;
         this.setPhase('open');
         this.sendSub(true);
-        for (const q of this.queued.splice(0)) this.ask(q.tab, q.rid, q.ask);
+        this.identifyWaiting();
+        this.askQueued();
         if (resumed) for (const tab of this.tabs.values()) tab.port.post({ kind: 'resumed' });
         return;
       }
@@ -469,6 +478,7 @@ export class RtCore {
         this.answer(frame as unknown as Answer);
         return;
       case 'behind':
+        this.calls.clear();
         this.sendSub(true);
         this.checkSoon();
         this.toAll(frame);
@@ -510,7 +520,10 @@ export class RtCore {
 
   private remember(frame: RtFrame) {
     const name = typeof frame.name === 'string' ? frame.name.toLowerCase() : null;
-    if (frame.type === 'me') this.me = frame;
+    if (frame.type === 'me') {
+      if (this.me?.name !== frame.name) this.calls.clear();
+      this.me = frame;
+    } else if (frame.type === 'call' && typeof frame.id === 'string' && isCallStep(frame.what)) this.calls.hear(frame.id, frame.what, frame);
     else if (frame.type === 'presence' && name !== null) this.presences.set(name, frame);
     else if (frame.type === 'renamed' && name !== null) {
       this.presences.delete(name);
@@ -587,7 +600,7 @@ export class RtCore {
   private ask(tab: Tab, rid: string, ask: Ask) {
     const socket = this.ws;
     const topic = normalTopic(ask.topic);
-    if (this.hold !== null && !this.ready && isChatTopic(topic)) {
+    if (isChatTopic(topic) && (this.ready ? this.unnamed() : this.hold !== null)) {
       this.queued.push({ tab, rid, ask });
       return;
     }
@@ -623,32 +636,48 @@ export class RtCore {
     }
   }
 
+  private unnamed(): boolean {
+    return this.identifyAgain || (this.identifying !== null && this.identifying === this.ws);
+  }
+
+  private askQueued() {
+    for (const q of this.queued.splice(0)) this.ask(q.tab, q.rid, q.ask);
+  }
+
   private identify() {
-    if (!this.ws || !this.ready) return;
-    if (this.identifying) {
+    const socket = this.ws;
+    if (!socket) return;
+    if (this.identifying || !this.ready) {
       this.identifyAgain = true;
       return;
     }
-    this.identifying = true;
-    const socket = this.ws;
-    this.ticket().then(
-      (ticket) => {
-        this.identifying = false;
-        if (this.ws !== socket || !this.ready || socket.readyState !== OPEN) return;
+    this.identifying = socket;
+    let done = false;
+    const took = (ticket: string | null) => {
+      if (done) return;
+      done = true;
+      this.clock.clearTimeout(late);
+      this.identifying = null;
+      if (ticket === null && this.ws === socket) {
+        this.closed(1001);
+        return;
+      }
+      if (ticket !== null && this.ws === socket && this.ready && socket.readyState === OPEN) {
         const auth = { type: 'auth', ticket };
         if (this.tapping) this.tap('out', auth);
         socket.send(JSON.stringify(auth));
-        if (this.identifyAgain) {
-          this.identifyAgain = false;
-          this.identify();
-        }
-      },
-      () => {
-        this.identifying = false;
-        this.identifyAgain = false;
-        if (this.ws === socket) this.closed(1001);
       }
-    );
+      this.identifyWaiting();
+      this.askQueued();
+    };
+    const late = this.clock.setTimeout(() => took(null), ANSWER_MS);
+    this.ticket().then(took, () => took(null));
+  }
+
+  private identifyWaiting() {
+    if (!this.identifyAgain || !this.ready) return;
+    this.identifyAgain = false;
+    this.identify();
   }
 }
 

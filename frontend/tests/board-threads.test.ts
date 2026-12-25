@@ -226,7 +226,7 @@ test('one board alone never asks the shared route', async () => {
 
 test('only the index and home fill through the shared lists', () => {
   const data = readFileSync(new URL('../src/app/board/data.ts', import.meta.url), 'utf8')
-  for (const text of ['threadsQuery(board.slug, true, together)', 'sharedThreads(board, seen, filled)', 'Promise<ThreadCard[]> = everyThread', 'queryFn: () => listThreads(board, load)', '...threadsQuery(board, listed),', 'freshRound()'])
+  for (const text of ['threadsQuery(board.slug, true, together)', 'sharedThreads(board, seen, filled, options)', 'load: LoadThreads = everyThread', 'queryFn: () => listThreads(board, load)', '...threadsQuery(board, listed),', 'freshRound()'])
     assert.ok(data.includes(text), text)
   assert.ok(!data.includes('getThreads('))
 })

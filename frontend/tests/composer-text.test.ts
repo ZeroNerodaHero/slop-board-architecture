@@ -133,6 +133,16 @@ test('quick typing undoes as one step and redo brings it back', () => {
   assert.equal(fwd.snap.value, 'hi ');
 });
 
+test('an undo to words typed again goes to the later ones', () => {
+  const [first, again] = [{}, {}];
+  let h = recordEdit(emptyHistory(), { value: 'ok', start: 2, end: 2, state: first }, 1000);
+  h = recordEdit(h, { value: 'ok', start: 0, end: 0, state: again }, 5000);
+  const back = undoEdit(h, { value: 'ok hi', start: 5, end: 5 });
+  assert.equal(back?.snap.state, again);
+  assert.equal(back?.snap.start, 2);
+  assert.equal(undoEdit(back.history, back.snap), null);
+});
+
 test('a forced edit like a paste is always its own undo step', () => {
   let h = recordEdit(emptyHistory(), { value: 'a', start: 1, end: 1 }, 1000);
   h = recordEdit(h, { value: 'ab', start: 2, end: 2 }, 1001, true);

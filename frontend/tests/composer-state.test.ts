@@ -168,5 +168,5 @@ test('the chat composer has no row above or below it', () => {
   assert.match(chat, /countId="chat-left"/);
   const atoms = read('infra/atoms/chat-atoms.ts');
   assert.doesNotMatch(atoms, /showNotice\('log in to react'\)|showNotice\(hold\)/);
-  assert.match(atoms, /showNotice\('chat is down, try again', NOTICE_MS, \(\) => this\.sendWhenOpen\(\)\)/);
+  assert.match(atoms, /notSent\(out, 'chat is down, try again', \(\) => void this\.send\(true\)\)/);
 });

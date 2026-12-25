@@ -1,15 +1,24 @@
 import { atom } from 'jotai';
 
 import { favoritesFirst, favoritesInOrder } from '@/app/home/arrange';
-import { api, type Explore, type Group, type NewGroup, type Server, messageOf } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { askAgain, SLOW_MS } from '@/infra/ask-again';
+import { Stay } from '@/infra/ask-beside';
+import { api, type Explore, type Group, type NewGroup, type Server, messageOf, onGroupEdit } from '@/infra/api';
+import { mayRecover, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import { roomAtom } from '@/infra/atoms/room-atoms';
+import { onEvents } from '@/infra/events';
+import { keepStay, stillRead } from '@/infra/first-load';
+import { marksNow, pressMark, withFavorite, withOwnMarks } from '@/infra/own-marks';
+import { lastLogin } from '@/infra/login-mark';
+import { resetOnSignChange } from '@/infra/private-read';
 import { queryClient } from '@/infra/query-client';
+import { CHECK_SPREAD_MS } from '@/infra/rt/core';
 import { NO_DRAFT_KEPT_MS, sendKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
+import { groupsMark } from '@/infra/tab-return';
 
 export const groupsAtom = atom<Group[]>([]);
 export const groupsLoadedAtom = atom<boolean | undefined>(undefined);
@@ -125,18 +134,19 @@ function markFavorite(name: string, favorite: boolean) {
   if (mine) store.set(myServersAtom, favoritesInOrder(mark(mine), fetchedRank));
   queryClient.setQueryData<Explore>(['explore'], (found) => found && { ...found, yours: mark(found.yours) });
   const room = store.get(roomAtom);
-  if (room?.name === name) store.set(roomAtom, { ...room, favorite });
+  if (room?.name === name && !!room.favorite !== favorite) store.set(roomAtom, withFavorite(room, favorite));
 }
 
 export async function setGroupFavorite(name: string, favorite: boolean): Promise<boolean> {
+  const settle = pressMark(name, null, favorite, !favorite);
   markFavorite(name, favorite);
-  try {
-    await (favorite ? api.favoriteGroup(name) : api.unfavoriteGroup(name));
-    return true;
-  } catch {
-    markFavorite(name, !favorite);
-    return false;
-  }
+  const kept = await (favorite ? api.favoriteGroup(name) : api.unfavoriteGroup(name)).then(
+    () => true,
+    () => false
+  );
+  const now = settle(kept);
+  if (now) markFavorite(name, now.on);
+  return kept;
 }
 
 let roomColor: { name: string; color: string; ink: string | null } | null = null;
@@ -165,57 +175,388 @@ store.sub(roomAtom, () => {
 
 let askingServers: Promise<void> | null = null;
 let serversStamp = 0;
+let serversAsks = 0;
+let serversNeeded = 0;
+let serversLanded = 0;
 let serversAt = 0;
 export const SERVERS_FRESH_MS = 10_000;
 
-export async function loadGroups(): Promise<void> {
-  try {
-    store.set(groupsAtom, await api.groups());
-    store.set(groupsLoadedAtom, true);
-  } catch (err) {
-    store.set(groupsLoadedAtom, false);
-    store.set(groupsStatusAtom, `not loaded: ${messageOf(err)}`);
-  }
+interface HeldExplore {
+  mark: string;
+  sure: string;
+  found: Explore;
+  at: number;
+  askedAt: number;
 }
 
-export function loadServers(maxAgeMs = 0): Promise<void> {
-  if (maxAgeMs > 0 && serversAt > 0 && Date.now() - serversAt < maxAgeMs) return Promise.resolve();
-  if (!askingServers) {
-    const stamp = serversStamp;
-    askingServers = api
-      .explore()
-      .then((found) => {
-        if (stamp !== serversStamp) return;
-        serversAt = Date.now();
-        fetchedRank = new Map(found.yours.map((server, at) => [server.name, at]));
-        store.set(myServersAtom, favoritesFirst(found.yours));
-        store.set(
-          publicServersAtom,
-          found.discover.filter((server) => server.public !== false)
-        );
+const EXPLORE = ['explore'];
+let exploreEdits = 0;
+let exploreDoubts = 0;
+let exploreStirs = 0;
+let exploreViewers = 0;
+let exploreAsks = 0;
+let exploreLanded = 0;
+let askingExplore: { sure: string; answer: Promise<Explore>; slow: Set<() => void> } | null = null;
+let heldExplore: HeldExplore | null = null;
+const exploreStays = new Map<number, Stay>();
+
+const exploreKnown = () => `${exploreEdits} ${groupsMark()}`;
+const exploreSure = () => `${exploreDoubts} ${exploreKnown()}`;
+const exploreMark = () => `${exploreStirs} ${exploreSure()}`;
+const exploreEdited = () => {
+  exploreEdits += 1;
+};
+const exploreDoubted = () => {
+  exploreDoubts += 1;
+};
+
+const withPresses = (found: Explore, askedAt: number): Explore => ({ ...found, yours: found.yours.map((server) => withOwnMarks(server, askedAt)) });
+
+function freshExplore() {
+  if (!viewerSure() || heldExplore?.mark !== exploreMark()) return null;
+  const { found, at, askedAt } = heldExplore;
+  const age = Date.now() - at;
+  return age >= 0 && age < SERVERS_FRESH_MS ? { found: withPresses(found, askedAt), at } : null;
+}
+
+function endExplores(before = Infinity) {
+  for (const [ask, stay] of exploreStays) if (ask < before) stay.end();
+}
+
+function askExplore(slow = new Set<() => void>(), again = false): Promise<Explore> {
+  const sure = exploreSure();
+  if (askingExplore?.sure === sure) {
+    for (const run of slow) askingExplore.slow.add(run);
+    return askingExplore.answer;
+  }
+  const mark = exploreMark();
+  const known = exploreKnown();
+  const viewer = exploreViewers;
+  const askedAt = marksNow();
+  const ask = ++exploreAsks;
+  const stay = new Stay(() => signedIn() || stillRead(EXPLORE));
+  exploreStays.set(ask, stay);
+  keepStay(EXPLORE, stay);
+  let late = false;
+  const overtaken = () => ask < exploreLanded || (again || late ? sure !== exploreSure() : mark !== exploreMark());
+  const newest = () => {
+    if (viewer !== exploreViewers) throw new Error('another account');
+    if (ask < exploreLanded && heldExplore?.sure === exploreSure()) return withPresses(heldExplore.found, heldExplore.askedAt);
+    return freshExplore()?.found ?? askExplore(slow, true);
+  };
+  const letGo = () => {
+    if (askingExplore?.answer === answer) askingExplore = null;
+  };
+  const limit = setTimeout(() => {
+    late = true;
+    letGo();
+    for (const run of slow) run();
+  }, SLOW_MS);
+  const answer: Promise<Explore> = api
+    .explore(serversAgain.missing(), stay)
+    .finally(() => {
+      exploreStays.delete(ask);
+      clearTimeout(limit);
+      letGo();
+    })
+    .then(
+      (found) => {
+        if (overtaken()) {
+          if (known === exploreKnown() && viewerSure() && store.get(meAtom) && store.get(myServersAtom) === undefined) showServers(withPresses(found, askedAt), 0);
+          return newest();
+        }
+        exploreLanded = ask;
+        heldExplore = { mark, sure, found, at: Date.now(), askedAt };
+        endExplores(ask);
+        return withPresses(found, askedAt);
+      },
+      (err) => {
+        if (overtaken()) return newest();
+        throw err;
+      }
+    );
+  askingExplore = { sure, answer, slow };
+  return answer;
+}
+
+export function loadExplore(): Explore | Promise<Explore> {
+  const firstLoad = queryClient.getQueryData(EXPLORE) === undefined;
+  return (firstLoad && freshExplore()?.found) || askExplore();
+}
+
+onGroupEdit(exploreEdited);
+onViewerChange(() => {
+  exploreViewers += 1;
+  exploreEdited();
+  endExplores();
+});
+store.sub(viewerUnsureAtom, exploreEdited);
+store.sub(roomAtom, () => {
+  if (store.get(roomAtom)) exploreStirs += 1;
+});
+
+resetOnSignChange({ queryKey: EXPLORE });
+
+let named = { me: store.get(meAtom), login: lastLogin() };
+store.sub(meAtom, () => {
+  const was = named;
+  named = { me: store.get(meAtom), login: lastLogin() };
+  if (was.me === undefined && was.login !== named.login) void queryClient.resetQueries({ queryKey: EXPLORE });
+});
+
+let groupsStamp = 0;
+let groupsAsks = 0;
+let groupsNeeded = 0;
+let groupsShown = 0;
+let groupsHeard = 0;
+let groupsAskedAt: number | null = null;
+let listsSince: number | null = null;
+const groupsTold = new Map<string, { at: number; how: 'joined' | 'left' | 'deleted' }>();
+
+function heardSince(groups: Group[], asked: number): Group[] {
+  let now = groups;
+  for (const [name, { at, how }] of groupsTold) {
+    if (at <= asked) continue;
+    const held = now.find((g) => g.name === name);
+    if (how === 'joined') {
+      const server = store.get(myServersAtom)?.find((s) => s.name === name);
+      if (!server || held?.mine) continue;
+      const joined: Group = { ...server, mine: true, made_by: held?.made_by ?? null, primary: false };
+      now = held ? now.map((g) => (g === held ? joined : g)) : [...now, joined];
+    } else if (held && (how === 'deleted' || held.public === false)) now = now.filter((g) => g !== held);
+    else if (held?.mine) now = now.map((g) => (g === held ? { ...g, mine: false, primary: false, favorite: false } : g));
+  }
+  return now;
+}
+
+function followGroups() {
+  if (groupsAskedAt !== null) store.set(groupsAtom, heardSince(store.get(groupsAtom), groupsAskedAt));
+}
+
+function hearGroup(name: string, how: 'joined' | 'left' | 'deleted') {
+  groupsTold.set(name, { at: ++groupsHeard, how });
+  followGroups();
+}
+
+onViewerChange(() => {
+  groupsStamp += 1;
+  groupsAskedAt = null;
+  listsSince = null;
+  groupsAgain.stop();
+  groupsTold.clear();
+  store.set(
+    groupsAtom,
+    store.get(groupsAtom).filter((g) => !g.mine)
+  );
+  store.set(groupsLoadedAtom, undefined);
+});
+
+const signedIn = () => !!store.get(meAtom) && viewerSure();
+const groupsAgain = askAgain(() => void loadGroups(true, true), signedIn);
+const NOT_LOADED = 'not loaded: ';
+
+export function loadGroups(quiet = false, retry = false): Promise<void> {
+  const stamp = groupsStamp;
+  const ask = ++groupsAsks;
+  const asked = groupsHeard;
+  const askedAt = marksNow();
+  const login = lastLogin();
+  const passed = () => stamp !== groupsStamp || ask < groupsShown;
+  const wanting = () => stamp === groupsStamp && ask === groupsAsks && groupsShown < groupsNeeded;
+  let late = false;
+  if (!retry) groupsNeeded = ask;
+  listsSince ??= Date.now();
+  groupsAgain.asking();
+  return new Promise((done) => {
+    const limit = setTimeout(() => {
+      late = true;
+      if (wanting()) groupsAgain.missed(null);
+      done();
+    }, SLOW_MS);
+    api
+      .groups(groupsAgain.missing())
+      .then((groups) => {
+        if (passed()) return;
+        if (login !== lastLogin() || !viewerSure()) {
+          if (wanting() && !late) groupsAgain.missed(null);
+          return;
+        }
+        const marked = groups.map((group) => withOwnMarks(group, askedAt));
+        groupsShown = ask;
+        groupsAskedAt = asked;
+        if (ask >= groupsNeeded) groupsAgain.stop();
+        if (store.get(groupsStatusAtom).startsWith(NOT_LOADED)) clearGroupsStatus();
+        store.set(groupsAtom, heardSince(marked, asked));
+        store.set(groupsLoadedAtom, true);
       })
-      .catch(() => {
-        if (stamp === serversStamp && store.get(myServersAtom) === undefined) store.set(myServersAtom, []);
+      .catch((err: unknown) => {
+        if (passed() || (late && mayRecover(err))) return;
+        if (wanting() && !groupsAgain.missed(err)) groupsAgain.stop();
+        if (quiet) return;
+        store.set(groupsLoadedAtom, false);
+        store.set(groupsStatusAtom, `${NOT_LOADED}${messageOf(err)}`);
       })
       .finally(() => {
-        if (stamp === serversStamp) askingServers = null;
+        clearTimeout(limit);
+        done();
       });
+  });
+}
+
+function showServers(found: Explore, at: number) {
+  serversAt = at;
+  fetchedRank = new Map(found.yours.map((server, rank) => [server.name, rank]));
+  store.set(myServersAtom, favoritesFirst(found.yours));
+  store.set(
+    publicServersAtom,
+    found.discover.filter((server) => server.public !== false)
+  );
+  followGroups();
+}
+
+const serversAgain = askAgain(() => void loadServers(0, true), signedIn);
+store.sub(viewerUnsureAtom, () => {
+  if (!viewerSure()) return;
+  serversAgain.returned();
+  groupsAgain.returned();
+});
+
+export function loadServers(maxAgeMs = 0, retry = false): Promise<void> {
+  if (maxAgeMs > 0) {
+    if (serversAt > 0 && Date.now() - serversAt < maxAgeMs) return Promise.resolve();
+    const held = freshExplore();
+    if (held) {
+      if (!askingServers) serversAgain.stop();
+      showServers(held.found, held.at);
+      return Promise.resolve();
+    }
   }
+  askingServers ??= askServers(retry);
   return askingServers;
 }
 
-export function loadMyServers(): Promise<void> {
+function askServers(retry: boolean): Promise<void> {
+  const stamp = serversStamp;
+  const ask = ++serversAsks;
+  const newest = () => stamp === serversStamp && ask === serversAsks;
+  const wanting = () => newest() && serversLanded < serversNeeded;
+  let late = false;
+  if (!retry) serversNeeded = ask;
+  serversAgain.asking();
+  return new Promise((done) => {
+    const over = () => {
+      if (newest()) askingServers = null;
+      done();
+    };
+    const slow = () => {
+      if (late || !newest()) return;
+      late = true;
+      if (wanting()) serversAgain.missed(null);
+      over();
+    };
+    askExplore(new Set([slow]))
+      .then((found) => {
+        if (stamp !== serversStamp || ask < serversLanded) return;
+        if (!viewerSure()) {
+          if (wanting() && !late) serversAgain.missed(null);
+          return;
+        }
+        serversLanded = ask;
+        if (ask >= serversNeeded) serversAgain.stop();
+        showServers(found, Date.now());
+      })
+      .catch((err: unknown) => {
+        if (!wanting() || (late && mayRecover(err))) return;
+        if (store.get(myServersAtom) === undefined) store.set(myServersAtom, []);
+        if (!serversAgain.missed(err)) serversAgain.stop();
+      })
+      .finally(over);
+  });
+}
+
+function dropServer(name: string) {
+  const others = <T extends { name: string }>(list: T[]): T[] => (list.some((g) => g.name === name) ? list.filter((g) => g.name !== name) : list);
+  const mine = store.get(myServersAtom);
+  if (mine) store.set(myServersAtom, others(mine));
+  const shared = store.get(publicServersAtom);
+  if (shared) store.set(publicServersAtom, others(shared));
+  queryClient.setQueryData<Explore>(EXPLORE, (found) => found && { ...found, yours: others(found.yours), discover: others(found.discover) });
+}
+
+onEvents((event) => {
+  const me = store.get(meAtom);
+  if (event.type !== 'group' || !me) return;
+  const gone = event.what === 'left' || event.what === 'banned';
+  if (event.what === 'deleted') {
+    exploreEdited();
+    dropServer(event.group);
+    hearGroup(event.group, 'deleted');
+  } else if ((gone || event.what === 'joined') && event.who === me) {
+    exploreEdited();
+    if (gone) dropServer(event.group);
+    hearGroup(event.group, gone ? 'left' : 'joined');
+    void loadServers();
+    void queryClient.invalidateQueries({ queryKey: EXPLORE });
+  }
+});
+
+onEvents((event) => {
+  if (event.type !== 'group' || event.what !== 'channel_renamed' || !store.get(meAtom)) return;
+  heldExplore = null;
+  const { group, channel, name } = event;
+  const mine = store.get(myServersAtom);
+  if (mine?.some((s) => s.name === group && s.muted?.includes(channel)))
+    store.set(
+      myServersAtom,
+      mine.map((s) => (s.name === group ? { ...s, muted: s.muted?.map((c) => (c === channel ? name : c)) } : s))
+    );
+  const stamp = serversStamp;
+  void askingServers?.then(() => {
+    if (stamp === serversStamp) void loadServers();
+  });
+});
+
+const LISTS_OLD_MS = 3_000;
+let linkWasOpen = false;
+let linkReturns = 0;
+onViewerChange(() => {
+  linkReturns += 1;
+});
+
+async function catchUp(): Promise<void> {
+  const turn = ++linkReturns;
+  const asks = groupsAsks;
+  const since = Date.now();
+  exploreDoubted();
+  serversAt = 0;
+  await new Promise((done) => setTimeout(done, Math.random() * CHECK_SPREAD_MS));
+  await untilViewerSure();
+  if (turn !== linkReturns) return;
+  void loadServers(SERVERS_FRESH_MS);
+  void queryClient.invalidateQueries({ queryKey: EXPLORE, predicate: (kept) => kept.state.dataUpdatedAt < since }, { cancelRefetch: false });
+  if (asks === groupsAsks) void loadGroups(true);
+}
+
+onEvents((event) => {
+  if (event.type !== 'link' || event.phase !== 'open') return;
+  const missedSome = linkWasOpen || (listsSince !== null && Date.now() - listsSince > LISTS_OLD_MS);
+  if (missedSome && store.get(meAtom)) void catchUp();
+  linkWasOpen = true;
+});
+
+export function loadMyServers(maxAgeMs = 0): Promise<void> {
   if (!store.get(meAtom)) {
     store.set(myServersAtom, []);
     return Promise.resolve();
   }
-  return loadServers();
+  return loadServers(maxAgeMs);
 }
 
 export function forgetMyServers() {
   serversStamp += 1;
   askingServers = null;
   serversAt = 0;
+  serversAgain.stop();
   store.set(myServersAtom, undefined);
   store.set(publicServersAtom, undefined);
 }

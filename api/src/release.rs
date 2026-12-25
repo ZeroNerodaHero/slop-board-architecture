@@ -1,4 +1,7 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -15,8 +18,35 @@ pub(crate) async fn pages_published() -> bool {
     tokio::fs::metadata(pages_dir().join("index.html")).await.is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
-pub(crate) async fn current(db: &PgPool) -> Result<Option<(String, DateTime<Utc>)>, sqlx::Error> {
+pub(crate) type Current = Option<(String, DateTime<Utc>)>;
+
+pub(crate) async fn current<'a>(db: impl sqlx::PgExecutor<'a>) -> Result<Current, sqlx::Error> {
     sqlx::query_as("SELECT release, deployed_at FROM deploys ORDER BY id DESC LIMIT 1").fetch_optional(db).await
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Latest {
+    known: Arc<Mutex<Current>>,
+    turn: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Latest {
+    pub(crate) async fn within(&self, limit: Duration, ask: impl Future<Output = Result<Current, sqlx::Error>> + Send + 'static) -> Current {
+        let read = async {
+            let turn = self.turn.clone().lock_owned().await;
+            let known = self.known.clone();
+            let _ = tokio::spawn(async move {
+                let _turn = turn;
+                match ask.await {
+                    Ok(newest) => *known.lock().unwrap_or_else(|e| e.into_inner()) = newest,
+                    Err(e) => log::warn!("the release could not be read, health gives the last one: {e}"),
+                }
+            })
+            .await;
+        };
+        let _ = tokio::time::timeout(limit, read).await;
+        self.known.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
 }
 
 pub(crate) fn clean(v: &str, max: usize) -> String {
@@ -131,6 +161,8 @@ pub(crate) async fn list(db: &PgPool, limit: i64, after: i64) -> Result<Vec<Depl
 mod tests {
     use super::*;
 
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[test]
     fn a_pr_number_comes_from_a_squash_or_a_merge_subject() {
         assert_eq!(pr_of("stats: replica cards and a version sha on every container (#583)"), Some(583));
@@ -174,6 +206,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn a_deploy_is_listed_newest_first_with_its_pr_and_who() {
+        let _turn = TURN.lock().await;
         let pool = crate::auth::tests::test_db().await;
         let run = format!("v9{}", std::process::id() % 100000);
         sqlx::query("INSERT INTO deploys (release, commit, subject, deployed_by, build) VALUES ($1, 'abc1234', 'x: y (#77)', 'billy', 'abc1234')")
@@ -193,6 +226,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn the_same_release_twice_in_a_row_is_one_row() {
+        let _turn = TURN.lock().await;
         let pool = crate::auth::tests::test_db().await;
         let run = format!("v8{}", std::process::id() % 100000);
         let other = format!("{run}0");

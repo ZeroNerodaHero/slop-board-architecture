@@ -79,6 +79,9 @@ pub async fn public_list(State(app): State<App>) -> Result<Response, ApiError> {
 }
 
 pub async fn public_one(State(app): State<App>, Path(slug): Path<String>) -> Result<Response, ApiError> {
+    if slug.contains('\0') {
+        return Err(ApiError::NotFound);
+    }
     let row: Option<PostPublic> = sqlx::query_as(
         "SELECT slug, title, description, body_html, body_md, published_at, updated_at, author, tags FROM blog_posts
          WHERE slug = $1 AND published_at IS NOT NULL AND published_at <= NOW()",
@@ -94,7 +97,7 @@ pub async fn public_one(State(app): State<App>, Path(slug): Path<String>) -> Res
 
 pub async fn admin_list(State(app): State<App>, headers: HeaderMap, Query(q): Query<ListQuery>) -> Result<Json<Vec<PostAdmin>>, ApiError> {
     admin_auth(&app, &headers)?;
-    let like = q.q.as_ref().map(|s| format!("%{}%", s.trim().to_ascii_lowercase()));
+    let like = q.q.as_ref().map(|s| format!("%{}%", storable(s).trim().to_ascii_lowercase()));
     let rows: Vec<PostAdmin> = if let Some(like) = like.filter(|s| s.len() > 2) {
         sqlx::query_as(
             "SELECT id, slug, title, description, body_md, published_at, updated_at, author, tags FROM blog_posts
@@ -128,7 +131,7 @@ pub async fn admin_create(State(app): State<App>, headers: HeaderMap, Json(body)
         None => title_slug(&title, id),
     };
     let description = trim_opt(body.description.as_deref(), 500);
-    let body_md = body.body_md.unwrap_or_default();
+    let body_md = storable(&body.body_md.unwrap_or_default());
     let body_html = md::render(&body_md);
     let tags = clean_tags(body.tags.clone().unwrap_or_default());
     let made: PostAdmin = sqlx::query_as(
@@ -169,11 +172,11 @@ pub async fn admin_save(
         trim_field(&body.title, 200)?
     };
     let slug = match body.slug.as_deref().filter(|s| !s.trim().is_empty()) {
-        Some(typed) => typed_slug(typed)?,
-        None => row.slug,
+        Some(typed) if typed != row.slug => typed_slug(typed)?,
+        _ => row.slug,
     };
     let description = body.description.as_ref().map(|d| trim_opt(Some(d.as_str()), 500)).unwrap_or(row.description);
-    let body_md = body.body_md.clone().unwrap_or(row.body_md);
+    let body_md = body.body_md.as_deref().map(storable).unwrap_or(row.body_md);
     let body_html = md::render(&body_md);
     let tags = body.tags.clone().map(clean_tags).unwrap_or(row.tags);
     let saved: Option<PostAdmin> = sqlx::query_as(
@@ -296,7 +299,8 @@ fn slugify(raw: &str) -> String {
             prev_hyphen = true;
         }
     }
-    slug.trim_matches('-').chars().take(120).collect()
+    let cut: String = slug.chars().take(120).collect();
+    cut.trim_matches('-').to_owned()
 }
 
 fn typed_slug(raw: &str) -> Result<String, ApiError> {
@@ -315,8 +319,13 @@ fn title_slug(title: &str, id: Uuid) -> String {
     slug
 }
 
+fn storable(s: &str) -> String {
+    s.replace('\0', "")
+}
+
 fn trim_field(s: &str, max: usize) -> Result<String, ApiError> {
-    let t = s.trim();
+    let t = storable(s);
+    let t = t.trim();
     if t.is_empty() {
         return Err(ApiError::Bad("title needed"));
     }
@@ -324,7 +333,7 @@ fn trim_field(s: &str, max: usize) -> Result<String, ApiError> {
 }
 
 fn trim_opt(s: Option<&str>, max: usize) -> String {
-    s.unwrap_or("").trim().chars().take(max).collect()
+    storable(s.unwrap_or("")).trim().chars().take(max).collect()
 }
 
 fn map_unique(e: sqlx::Error, slug: String) -> ApiError {
@@ -418,12 +427,12 @@ mod tests {
         crate::schema::ensure(&app.db).await.unwrap();
         let mut headers = HeaderMap::new();
         headers.insert("x-blog-admin-token", "key".parse().unwrap());
-        let words = |title: &str| Json(SaveBody { slug: None, title: title.into(), description: None, body_md: Some("# hi".into()), tags: Some(vec!["a".into()]) });
+        let words = |title: &str| Json(SaveBody { slug: None, title: title.into(), description: None, body_md: Some("# h\0i".into()), tags: Some(vec!["a".into()]) });
         let since = || taken.swap(0, Ordering::SeqCst);
         since();
         let title = format!("pl {}", Uuid::new_v4());
         let Json(made) = admin_create(State(app.clone()), headers.clone(), words(&title)).await.unwrap();
-        assert_eq!((made.title.as_str(), since()), (title.as_str(), 1));
+        assert_eq!((made.title.as_str(), made.body_md.as_str(), since()), (title.as_str(), "# hi", 1));
         let Json(live) = admin_publish(State(app.clone()), headers.clone(), Path(made.id)).await.unwrap();
         assert_eq!((live.published_at.is_some(), since()), (true, 1));
         let Json(saved) = admin_save(State(app.clone()), headers.clone(), Path(made.id), words("pl new")).await.unwrap();
@@ -463,6 +472,28 @@ mod tests {
     fn slugify_words() {
         assert_eq!(slugify("Hello World!"), "hello-world");
         assert_eq!(slugify("  "), "");
+    }
+
+    #[test]
+    fn a_long_slug_stays_the_same_when_it_is_saved_again() {
+        let long = format!("{} tail", "x".repeat(119));
+        let slug = title_slug(&long, Uuid::nil());
+        assert_eq!(slug, "x".repeat(119));
+        assert_eq!(typed_slug(&slug).unwrap(), slug);
+    }
+
+    #[tokio::test]
+    async fn an_address_no_post_can_have_is_not_found() {
+        let got = public_one(State(crate::test_app()), Path("a\0b".into())).await;
+        assert!(matches!(got, Err(ApiError::NotFound)));
+    }
+
+    #[test]
+    fn text_the_database_refuses_is_cleaned() {
+        assert_eq!(trim_field(" a\0b ", 200).unwrap(), "ab");
+        assert!(matches!(trim_field("\0", 200), Err(ApiError::Bad("title needed"))));
+        assert_eq!(trim_opt(Some("a\0b"), 500), "ab");
+        assert_eq!(storable("one\0\ntwo"), "one\ntwo");
     }
 
     #[test]

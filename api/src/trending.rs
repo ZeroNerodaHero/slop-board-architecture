@@ -10,6 +10,7 @@ use chrono::{NaiveDate, Utc};
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::auth::Me;
 use crate::timings::Redis;
@@ -22,6 +23,7 @@ const REFRESH_EVERY: Duration = Duration::from_secs(300);
 const STALE_SECS: i64 = 2 * 300;
 const TOP_KEY: &str = "trending:top100";
 const TOP_TTL_SECS: u64 = 3600;
+const SWAP: &str = "if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL') return 1 end return 0";
 
 pub(crate) type Cache = Arc<RwLock<Arc<Top>>>;
 
@@ -141,6 +143,11 @@ fn mark_mine<'a>(groups: &'a [Group], mine: &HashSet<String>, limit: usize) -> V
     groups.iter().take(limit).map(|group| Shown { group, mine: mine.contains(&group.name) }).collect()
 }
 
+fn without(top: &Top, gone: &HashSet<String>) -> Option<Top> {
+    let groups: Vec<Group> = top.groups.iter().filter(|g| !gone.contains(&g.name)).cloned().collect();
+    (groups.len() < top.groups.len()).then_some(Top { updated_at: top.updated_at, groups })
+}
+
 async fn add(redis: &mut Redis, group: &str, n: i64) {
     let key = day_key(Utc::now().date_naive());
     let done: Result<(i64, bool), redis::RedisError> = redis::pipe().hincr(&key, group, n).expire(&key, DAY_TTL_SECS).query_async(redis).await;
@@ -218,9 +225,49 @@ async fn share(s: &AppState, top: &Top) {
     }
 }
 
+async fn shared_body(s: &AppState) -> Option<String> {
+    s.redis.clone().get(TOP_KEY).await.map_err(|e| log::debug!("trending shared: {e}")).ok()?
+}
+
 async fn shared(s: &AppState) -> Option<Top> {
-    let body: Option<String> = s.redis.clone().get(TOP_KEY).await.map_err(|e| log::debug!("trending shared: {e}")).ok()?;
-    serde_json::from_str(&body?).ok()
+    serde_json::from_str(&shared_body(s).await?).ok()
+}
+
+async fn unshare(s: &AppState, gone: &HashSet<String>) {
+    let Some(body) = shared_body(s).await else { return };
+    let Some(top) = serde_json::from_str::<Top>(&body).ok().and_then(|top| without(&top, gone)) else { return };
+    let Ok(next) = serde_json::to_string(&top) else { return };
+    let done: Result<i64, redis::RedisError> = redis::cmd("EVAL").arg(SWAP).arg(1).arg(TOP_KEY).arg(body).arg(next).query_async(&mut s.redis.clone()).await;
+    if let Err(e) = done {
+        log::debug!("trending unshare: {e}");
+    }
+}
+
+async fn still_listed(db: &PgPool, groups: &[Group], me: Option<Uuid>) -> Result<HashMap<String, bool>, sqlx::Error> {
+    let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+    let rows: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT g.name, EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $2)
+         FROM groups g
+         WHERE g.name = ANY($1) AND g.public AND NOT g.adult_content",
+    )
+    .bind(names)
+    .bind(me)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+async fn drop_gone(s: &AppState, have: Arc<Top>, listed: &HashMap<String, bool>) -> Arc<Top> {
+    let gone: HashSet<String> = have.groups.iter().filter(|g| !listed.contains_key(&g.name)).map(|g| g.name.clone()).collect();
+    let Some(top) = without(&have, &gone).map(Arc::new) else { return have };
+    {
+        let mut kept = s.trending.write().unwrap_or_else(|e| e.into_inner());
+        if Arc::ptr_eq(&kept, &have) {
+            *kept = top.clone();
+        }
+    }
+    unshare(s, &gone).await;
+    top
 }
 
 async fn refresh(s: &AppState) -> Option<Arc<Top>> {
@@ -267,9 +314,13 @@ async fn trending(State(s): State<AppState>, Me(me): Me, q: Result<Query<Trendin
     let Query(q) = q?;
     let limit = cap(q.limit);
     let top = current(&s).await;
-    let mine: HashSet<String> = match &me {
-        Some(account) => sqlx::query_scalar("SELECT group_name FROM memberships WHERE user_id = $1").bind(account.id).fetch_all(&s.db).await?.into_iter().collect(),
-        None => HashSet::new(),
+    let (top, mine) = match still_listed(&s.db, &top.groups, me.as_ref().map(|a| a.id)).await {
+        Ok(listed) => (drop_gone(&s, top, &listed).await, listed.into_iter().filter(|(_, mine)| *mine).map(|(name, _)| name).collect()),
+        Err(e) if me.is_none() => {
+            log::warn!("trending listed: {e}");
+            (top, HashSet::new())
+        }
+        Err(e) => return Err(e.into()),
     };
     let answer = Answer { updated_at: top.updated_at, groups: mark_mine(&top.groups, &mine, limit) };
     Ok(Json(serde_json::to_value(answer).unwrap_or_default()))
@@ -372,5 +423,114 @@ mod tests {
         let ranked = rank(vec![candidate("chatty", 99, 1), candidate("talked", 1, 1)], &scores, TOP);
         assert_eq!(names(&ranked), vec!["talked", "chatty"]);
         assert_eq!(ranked[0].score, 10);
+    }
+
+    struct Site {
+        s: AppState,
+        base: String,
+        server: tokio::task::JoinHandle<()>,
+    }
+
+    async fn site(db: &PgPool) -> Site {
+        let s = crate::test_state(db.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let app = crate::router(s.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Site { s, base, server }
+    }
+
+    impl Site {
+        async fn ask(&self, method: &str, path: &str, token: Option<&str>, body: serde_json::Value) -> (u16, serde_json::Value) {
+            let mut ask = reqwest::Client::new().request(method.parse().unwrap(), format!("{}{path}", self.base));
+            if let Some(token) = token {
+                ask = ask.header("cookie", format!("login={token}"));
+            }
+            if !body.is_null() {
+                ask = ask.json(&body);
+            }
+            let res = ask.send().await.unwrap();
+            (res.status().as_u16(), res.json().await.unwrap_or_default())
+        }
+
+        async fn shown(&self, token: Option<&str>) -> (i64, Vec<(String, bool)>) {
+            let (status, answer) = self.ask("GET", "/api/groups/trending", token, serde_json::Value::Null).await;
+            assert_eq!(status, 200, "{answer}");
+            let groups = answer["groups"].as_array().unwrap().iter().map(|g| (g["name"].as_str().unwrap().to_owned(), g["mine"].as_bool().unwrap())).collect();
+            (answer["updated_at"].as_i64().unwrap(), groups)
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_deleted_or_changed_group_leaves_trending_at_once_on_every_instance() {
+        let db = crate::auth::tests::test_db().await;
+        let run = std::process::id();
+        let made: Vec<String> = ["one", "two", "three", "stays"].iter().map(|what| format!("tr-{what}-{run}")).collect();
+        let owner_name = format!("tr-owner-{run}");
+        let owner = crate::auth::tests::row(&db, &owner_name, Some("h")).await;
+        let token = format!("{:064x}", rand::random::<u128>());
+        sqlx::query("INSERT INTO logins (token_hash, user_id, name, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), $2, $3, now() + interval '1 day')")
+            .bind(&token)
+            .bind(owner)
+            .bind(&owner_name)
+            .execute(&db)
+            .await
+            .unwrap();
+        let sites = [site(&db).await, site(&db).await, site(&db).await];
+        for (i, group) in made.iter().enumerate() {
+            sqlx::query("INSERT INTO groups (name, badge, color, public, created_by_id) VALUES ($1, 'TR', '#5865f2', true, $2)").bind(group).bind(owner).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) VALUES ($1, $2, $3, true)").bind(&owner_name).bind(group).bind(owner).execute(&db).await.unwrap();
+            add(&mut sites[0].s.redis.clone(), group, 1_000_000 - i as i64).await;
+        }
+        let top = refresh(&sites[0].s).await.expect("a list");
+        let ours = |groups: &[(String, bool)]| groups.iter().filter(|(name, _)| made.contains(name)).cloned().collect::<Vec<_>>();
+        let kept = |top: &Top| top.groups.iter().map(|g| g.name.clone()).filter(|name| made.contains(name)).collect::<Vec<_>>();
+        let (at, _) = sites[0].shown(None).await;
+        for one in &sites {
+            assert_eq!(ours(&one.shown(None).await.1), made.iter().map(|name| (name.clone(), false)).collect::<Vec<_>>());
+            assert_eq!(ours(&one.shown(Some(&token)).await.1), made.iter().map(|name| (name.clone(), true)).collect::<Vec<_>>());
+            let (_, answer) = one.ask("GET", &format!("/api/groups/trending?limit={}", made.len()), None, serde_json::Value::Null).await;
+            let whole = Answer { updated_at: top.updated_at, groups: mark_mine(&top.groups, &HashSet::new(), made.len()) };
+            assert_eq!(answer, serde_json::to_value(whole).unwrap(), "nothing else in the answer changes");
+        }
+
+        let mut left = made.clone();
+        for (method, path, body) in [
+            ("DELETE", format!("/api/groups/{}", made[0]), serde_json::Value::Null),
+            ("PUT", format!("/api/groups/{}/adult", made[1]), serde_json::json!({ "adult": true })),
+            ("PUT", format!("/api/groups/{}/access", made[2]), serde_json::json!({ "public": false })),
+        ] {
+            let (status, said) = sites[0].ask(method, &path, Some(&token), body).await;
+            assert!((200..300).contains(&status), "{method} {path}: {status} {said}");
+            left.remove(0);
+            for (i, one) in sites.iter().enumerate() {
+                for (who, mine) in [(None, false), (Some(token.as_str()), true)] {
+                    let (updated_at, groups) = one.shown(who).await;
+                    assert_eq!(ours(&groups), left.iter().map(|name| (name.clone(), mine)).collect::<Vec<_>>(), "instance {i} after {method} {path}");
+                    assert_eq!(updated_at, at, "the list is not built again");
+                }
+                assert_eq!(kept(&held(&one.s)), left, "kept by instance {i}");
+            }
+            assert_eq!(kept(&shared(&sites[0].s).await.expect("the shared list")), left, "the shared list");
+        }
+
+        for one in &sites {
+            one.server.abort();
+        }
+        let _: i64 = sites[0].s.redis.clone().hdel(day_key(Utc::now().date_naive()), &made).await.unwrap();
+        let _: i64 = sites[0].s.redis.clone().del(TOP_KEY).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(&made).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(owner).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn signed_out_people_keep_the_last_list_while_the_database_is_away() {
+        let one = site(&crate::auth::tests::test_db().await).await;
+        keep(&one.s, Arc::new(Top { updated_at: Utc::now().timestamp(), groups: vec![candidate("kept", 1, 1).group] }));
+        one.s.db.close().await;
+        assert_eq!(one.shown(None).await.1, vec![("kept".to_owned(), false)]);
+        one.server.abort();
     }
 }

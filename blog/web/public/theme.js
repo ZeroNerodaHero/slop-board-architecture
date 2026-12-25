@@ -1,1 +1,4 @@
-document.documentElement.dataset.theme = localStorage.getItem('blog-theme') === 'paper' ? 'paper' : 'dark';
+document.documentElement.dataset.theme = 'dark';
+try {
+  if (localStorage.getItem('blog-theme') === 'paper') document.documentElement.dataset.theme = 'paper';
+} catch {}

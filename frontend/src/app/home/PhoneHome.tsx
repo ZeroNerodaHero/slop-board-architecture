@@ -1,19 +1,17 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 
-import { useBoards } from '@/app/board/data'
-import { HOME_VIEWS, homePath, viewAt } from '@/app/home/front-page'
+import { HOME_VIEWS, homePath, type RailMark, railAt, viewAt } from '@/app/home/front-page'
 import { useKeptTop } from '@/app/home/kept-top'
+import { PhoneBoards } from '@/app/home/phone-boards'
 import { PhoneBulletin } from '@/app/home/phone-bulletin'
-import { PhoneBoards, PhoneGroups, usePhoneGroups } from '@/app/home/phone-lists'
+import { PhoneGroups, usePhoneGroups } from '@/app/home/phone-groups'
 import { PHONE_SHELL } from '@/infra/mobile'
 import { PhoneTop } from '@/shared-components/PhoneTop'
 import { cn } from '@/utils/cn'
-import { compactCount } from '@/utils/count'
+import { HIDE_BARS } from '@/utils/hide-bars'
 
 const SETTLE_MS = 140
-const TAB_PAD = 8
-const HIDE_BARS = '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
 
 function still(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -35,27 +33,29 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
     const el = pages.current
     const row = tabs.current
     if (!el || !row) return
-    let marks: { x: number; w: number }[] = []
+    const words = [...row.querySelectorAll<HTMLElement>('[data-word]')]
+    let marks: RailMark[] = []
     let timer = 0
     let width = 0
     const draw = () => {
       const last = HOME_VIEWS.length - 1
-      const part = Math.max(0, Math.min(last, el.scrollLeft / (el.clientWidth || 1)))
-      const from = Math.min(last - 1, Math.floor(part))
-      const a = marks[from]
-      const b = marks[from + 1]
-      if (a && b && bar.current && fill.current) {
-        const x = a.x + (b.x - a.x) * (part - from)
-        const w = a.w + (b.w - a.w) * (part - from)
-        bar.current.style.transform = `translateX(${x}px)`
-        bar.current.style.width = `${w}px`
-        fill.current.style.width = `${x + w}px`
+      const pulled = el.scrollLeft / (el.clientWidth || 1)
+      const part = Math.max(0, Math.min(last, pulled))
+      const block = railAt(marks, pulled)
+      if (bar.current && fill.current) {
+        bar.current.style.transform = `translateX(${block.x}px)`
+        bar.current.style.width = `${block.w}px`
+        fill.current.style.width = `${block.x}px`
       }
+      words.forEach((word, i) => {
+        const lit = Math.max(0, 1 - Math.abs(part - i)) * 100
+        word.style.color = `color-mix(in srgb, rgb(var(--text-primary)) ${lit}%, rgb(var(--text-tertiary)))`
+      })
       here.current = Math.round(part)
       setAt(here.current)
     }
     const settle = () => {
-      if (settled.current === here.current) return
+      if (settled.current === here.current || window.location.pathname !== '/') return
       settled.current = here.current
       void navigate(homePath(here.current), { replace: true, preventScrollReset: true })
     }
@@ -64,8 +64,15 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
       window.clearTimeout(timer)
       timer = window.setTimeout(settle, SETTLE_MS)
     }
+    const onClick = (e: MouseEvent) => {
+      if ((e.target as Element).closest('a')) settle()
+    }
     const measure = () => {
-      marks = [...row.querySelectorAll<HTMLElement>('[role="tab"]')].map((tab) => ({ x: tab.offsetLeft + TAB_PAD, w: tab.offsetWidth - TAB_PAD * 2 }))
+      const left = row.getBoundingClientRect().left
+      marks = words.map((word) => {
+        const box = word.getBoundingClientRect()
+        return { x: box.left - left, w: box.width }
+      })
       if (width !== el.clientWidth) {
         width = el.clientWidth
         el.scrollTo({ left: here.current * width, behavior: 'instant' })
@@ -75,12 +82,15 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
     measure()
     const watch = new ResizeObserver(measure)
     watch.observe(el)
-    for (const tab of row.children) watch.observe(tab)
+    watch.observe(row)
+    for (const word of words) watch.observe(word)
     el.addEventListener('scroll', onScroll, { passive: true })
+    el.addEventListener('click', onClick, { capture: true })
     return () => {
       window.clearTimeout(timer)
       watch.disconnect()
       el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('click', onClick, { capture: true })
     }
   }, [pages, tabs, bar, fill, navigate])
 
@@ -117,9 +127,7 @@ export function PhoneHome() {
   const go = (to: number) => slide(pages.current, to)
   const arrived = useNavigationType()
   const [restore] = useState(arrived === 'POP' || named)
-  const boards = useBoards().data
   const groups = usePhoneGroups()
-  const counts = [boards?.totals.threads, boards?.boards.length, groups.groups?.length]
 
   const onKey = (e: KeyboardEvent) => {
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
@@ -132,52 +140,40 @@ export function PhoneHome() {
 
   return (
     <main className={PHONE_SHELL}>
-      <PhoneTop
-        onBrand={(e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-          e.preventDefault()
-          go(0)
-        }}
-      />
-      <div className="relative shrink-0 bg-background">
-        <div className="flex h-[54px] items-end px-1.5">
-          <div ref={tabs} role="tablist" aria-label="home pages" onKeyDown={onKey} className="flex min-w-0 gap-0.5">
-            {HOME_VIEWS.map((view, i) => (
-              <button
-                key={view}
-                id={`home-tab-${i}`}
-                type="button"
-                role="tab"
-                aria-selected={at === i}
-                aria-controls={`home-page-${i}`}
-                tabIndex={at === i ? 0 : -1}
-                onClick={() => go(i)}
-                className={cn(
-                  'relative flex h-12 items-baseline rounded-control px-2 pt-3 text-[clamp(18px,5.9vw,23px)] font-bold leading-[1.2] tracking-[-0.03em] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
-                  at === i ? 'text-textPrimary' : 'text-textTertiary'
-                )}
-              >
+      <PhoneTop>
+        <div ref={tabs} role="tablist" aria-label="home pages" onKeyDown={onKey} className="flex min-w-0 flex-1">
+          {HOME_VIEWS.map((view, i) => (
+            <button
+              key={view}
+              id={`home-tab-${i}`}
+              type="button"
+              role="tab"
+              aria-selected={at === i}
+              aria-controls={`home-page-${i}`}
+              tabIndex={at === i ? 0 : -1}
+              onClick={() => go(i)}
+              className={cn(
+                'flex h-14 min-w-0 flex-1 items-center rounded-control pb-[5px] pl-3 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
+                at === i ? 'text-textPrimary' : 'text-textTertiary'
+              )}
+            >
+              <span data-word="" className="whitespace-nowrap text-[19px] font-bold leading-none tracking-[-0.015em]">
                 {view}
-                <span aria-hidden className={cn('relative -top-[9px] ml-1 w-3 whitespace-nowrap font-code text-[10px] font-medium leading-none tracking-normal', at === i ? 'text-primaryBlue' : 'text-textTertiary')}>
-                  {counts[i] === undefined ? '' : compactCount(counts[i])}
-                </span>
-              </button>
-            ))}
-          </div>
-          <span aria-hidden className="ml-auto self-center whitespace-nowrap px-1.5 font-code text-[10px] text-textTertiary">
-            <b className="font-medium text-textSecondary">{at + 1}</b>/{HOME_VIEWS.length}
-          </span>
+              </span>
+            </button>
+          ))}
         </div>
-        <div aria-hidden className="relative h-0.5 bg-primaryStroke">
-          <span ref={fill} className="absolute left-0 top-0 h-0.5 bg-secondaryStroke" />
-          <span ref={bar} className="absolute left-0 top-0 h-0.5 bg-primaryBlue will-change-transform" />
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1.5">
+          <span className="absolute inset-x-0 bottom-0 h-px bg-secondaryStroke" />
+          <span ref={fill} className="absolute bottom-0 left-0 h-px bg-primaryBlue" />
+          <span ref={bar} className="absolute bottom-0 left-0 h-1.5 bg-primaryBlue will-change-transform" />
         </div>
-      </div>
+      </PhoneTop>
       <div ref={pages} id="home-pages" className={cn('flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain', HIDE_BARS)}>
         <Page at={0} name="bulletin" restore={restore}>
           <PhoneBulletin />
         </Page>
-        <Page at={1} name="boards" restore={restore}>
+        <Page at={1} name="boards" restore={restore} className="flex min-h-full flex-col pb-[max(0.25rem,env(safe-area-inset-bottom))]">
           <PhoneBoards />
         </Page>
         <Page at={2} name="groups" restore={restore}>

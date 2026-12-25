@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-use axum::extract::{DefaultBodyLimit, FromRequest, OriginalUri, Path, RawQuery, Request, State};
+use axum::extract::{DefaultBodyLimit, OriginalUri, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -12,15 +12,16 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
-use tokio::sync::Semaphore;
 use uuid::Uuid;
 
+use crate::arriving::Arriving;
 use crate::auth::Me;
 use crate::chat::Peaks;
 use crate::chat_videos::{
     be32, be64, bin, boxes, child, elements, last_packet_ms, range_of, read_capped, refused_or_broken, run, seconds_ms, uint, Failed, Scratch, CLUSTER,
     CODEC_ID, COPY_TIMEOUT, DOC_TYPE, DURATION, EBML, INFO, MAX_PROBE_OUTPUT, PROBE_TIMEOUT, SEGMENT, TIMECODE_SCALE, TRACKS, TRACK_ENTRY, TRACK_TYPE,
 };
+use crate::encoding::Line;
 use crate::media::{self, Kind};
 use crate::{chat_images, s3};
 use crate::{ApiError, ApiResult, AppState};
@@ -32,7 +33,7 @@ const SLACK_MS: u64 = 1_500;
 const RATE_PER_WINDOW: i64 = 20;
 const RATE_WINDOW_SECS: i64 = 600;
 const ENCODE_TIMEOUT: Duration = Duration::from_secs(60);
-static JOBS: Semaphore = Semaphore::const_new(2);
+pub(crate) static JOBS: Line = Line::of("voice clip");
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -68,8 +69,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     let peaks = peaks_of(query.as_deref()).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
     let kind = crate::vpn::upload_kind(query.as_deref());
     crate::vpn::upload(&s, me.id, &headers, kind, "chat audio upload").await?;
-    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
-    let body = match body {
+    let (file, _place) = Arriving(req).counted(&me.id.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big()),
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
@@ -115,10 +116,10 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
 }
 
 pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Bytes) -> Result<Ready, ApiError> {
-    ingest(s, &me.name, Some(&format!("rl:chataudio:{}", me.id)), body).await
+    ingest(s, &me.name, &me.id.to_string(), Some(&format!("rl:chataudio:{}", me.id)), body).await
 }
 
-pub(crate) async fn ingest(s: &AppState, label: &str, rate_key: Option<&str>, body: Bytes) -> Result<Ready, ApiError> {
+pub(crate) async fn ingest(s: &AppState, label: &str, sender: &str, rate_key: Option<&str>, body: Bytes) -> Result<Ready, ApiError> {
     if body.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "empty voice message"));
     }
@@ -133,9 +134,9 @@ pub(crate) async fn ingest(s: &AppState, label: &str, rate_key: Option<&str>, bo
         crate::auth::limit(s, rate_key, RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
     }
     let ready = {
-        let _job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
+        let job = JOBS.place(sender, body.len()).await?;
         let mime = probe.mime;
-        match tokio::task::spawn_blocking(move || prepare(&body, mime)).await {
+        match crate::encoding::holding(job, move || prepare(&body, mime)).await {
             Ok(ready) => ready,
             Err(e) => Err(Failed::Broken(format!("the ffmpeg thread: {e}"))),
         }
@@ -163,7 +164,8 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad voice message"));
     };
     let viewer = me.map(|m| m.id);
-    let Some(access) = media::access(&s.db, Kind::Audio, id, viewer).await? else {
+    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
+    let Some(access) = media::access(&s.db, Kind::Audio, id, viewer, site_admin).await? else {
         return Err(media::missing(&s.db, Kind::Audio, id).await);
     };
     if let Some(no) = media::refused(&access) {
@@ -175,7 +177,6 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
         return Err(media::missing(&s.db, Kind::Audio, id).await);
     };
     let uploader = viewer.is_some() && by == viewer;
-    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
     let len = len.max(0) as u64;
     let key = key_of(id, &mime);
     let mut out = HeaderMap::new();
@@ -549,7 +550,7 @@ fn probe_ogg(b: &[u8]) -> Result<Probe, &'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::process::Stdio;
 
@@ -577,7 +578,7 @@ mod tests {
         out
     }
 
-    fn trak(handler: &[u8; 4], entry: &[u8; 4]) -> Vec<u8> {
+    pub(crate) fn trak(handler: &[u8; 4], entry: &[u8; 4]) -> Vec<u8> {
         let mut hdlr = vec![0u8; 8];
         hdlr.extend_from_slice(handler);
         hdlr.extend_from_slice(&[0u8; 12]);
@@ -590,7 +591,7 @@ mod tests {
         mp4_box(b"trak", &mp4_box(b"mdia", &mdia))
     }
 
-    fn mp4(brand: &[u8; 4], seconds: u32, traks: &[Vec<u8>]) -> Vec<u8> {
+    pub(crate) fn mp4(brand: &[u8; 4], seconds: u32, traks: &[Vec<u8>]) -> Vec<u8> {
         let mut out = mp4_box(b"ftyp", &[brand.as_slice(), &[0, 0, 2, 0], b"isomM4A "].concat());
         let mut mvhd = vec![0u8; 12];
         mvhd.extend_from_slice(&1000u32.to_be_bytes());
@@ -729,7 +730,7 @@ mod tests {
         have
     }
 
-    fn clip(scratch: &Scratch, seconds: u32, kind: &str) -> Vec<u8> {
+    pub(crate) fn clip(scratch: &Scratch, seconds: u32, kind: &str) -> Vec<u8> {
         let out = scratch.file(&format!("clip.{kind}"));
         let mut cmd = Command::new(bin("FFMPEG", "ffmpeg"));
         cmd.args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440"]).args(["-t", &seconds.to_string(), "-metadata", "title=SECRET-TITLE"]);

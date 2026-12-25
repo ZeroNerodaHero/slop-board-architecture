@@ -1,4 +1,4 @@
-const { chromium, request } = require('playwright');
+const { chromium, request } = require('./browser');
 const { execSync } = require('child_process');
 const BASE = (process.env.BASE_URL || 'https://127.0.0.1').replace(/\/$/, '');
 const LOCAL = process.env.LOCAL === '1';
@@ -84,8 +84,8 @@ async function pollUntil(fn, until, { timeout, interval = 300, label }) {
     await page.waitForSelector('#inspector-panel[open]', { timeout: 5000 });
   };
 
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED, args: ARGS });
-  const ctxA = await browser.newContext({ ignoreHTTPSErrors: true, permissions: ['camera', 'microphone'] });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
+  const ctxA = await browser.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, permissions: ['camera', 'microphone'] });
   const ctxB = await browser.newContext({ ignoreHTTPSErrors: true });
   const a = await ctxA.newPage();
   const w = await ctxB.newPage();
@@ -186,6 +186,7 @@ async function pollUntil(fn, until, { timeout, interval = 300, label }) {
 
   let a2 = null;
   await step('two tabs, one socket: the second tab knows the word at once; locally /online counts one socket', async () => {
+    for (const close of ['#user-modal-close', '#inspector-close']) if (await a.$(close)) await a.click(close);
     await openProfile(a);
     await pick(a, 'online');
     await a.keyboard.press('Escape');
@@ -241,7 +242,7 @@ async function pollUntil(fn, until, { timeout, interval = 300, label }) {
 
   await step('local: the seen set has a ttl in (0, 90], and comes back within 35s after a DEL', async () => {
     if (!LOCAL) return { skip: 'redis is on the box' };
-    const ctxC = await browser.newContext({ ignoreHTTPSErrors: true });
+    const ctxC = await browser.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
     const login = await ctxC.request.post('/api/login', { data: { name: NAME, password: PW } });
     expect(login.status() === 200, `login got ${login.status()}`);
     const p = await ctxC.newPage();

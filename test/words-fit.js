@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright');
+const { chromium } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const UID = '00000000-0000-0000-0000-000000000001';
 const KEY = { user_id: UID, name: 'billy', kid: 'k1a2b3c4d5e6f708', x25519: 'AAAA', ed25519: 'AAAA', binding_sig: 'AAAA', created_ms: 1765000000000 };
@@ -88,7 +88,7 @@ const overflowing = (page, sel, long) =>
     [sel, long]
   );
 (async () => {
-  const browser = await chromium.launch({ headless: !process.env.HEADED });
+  const browser = await chromium.launch();
   const sizes = [
     ['desktop', { width: 1280, height: 860 }, false, 3],
     ['390px', { width: 390, height: 844 }, true, 2]
@@ -110,10 +110,11 @@ const overflowing = (page, sel, long) =>
           expect(view.cols === cols, 'expected ' + cols + ' columns, got ' + view.cols);
           await page.click('#shield-wrote');
           await page.waitForTimeout(500);
-          const ids = await page.$$eval('#shield-setup-dialog form input', (is) => is.map((i) => i.id));
+          const ids = await page.$$eval('#shield-setup-dialog input[id^="shield-confirm-"]', (is) => is.map((i) => i.id));
+          expect(ids.length === 2, 'quick check asks for ' + ids.length + ' words, not 2');
           for (const word of LONG) {
             for (const id of ids) await page.fill('#' + id, word);
-            const over = await page.$$eval('#shield-setup-dialog form input', (is) => is.filter((i) => i.scrollWidth > i.clientWidth).length);
+            const over = await page.$$eval('#shield-setup-dialog input[id^="shield-confirm-"]', (is) => is.filter((i) => i.scrollWidth > i.clientWidth).length);
             expect(!over, 'clipped in quick check: ' + word);
           }
           return LONG.length + ' words, ' + view.cols + ' columns';

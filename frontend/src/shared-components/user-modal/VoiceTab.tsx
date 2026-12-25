@@ -177,9 +177,11 @@ function Toggle({
   onChange: (on: boolean) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-1.5">
-      <span className="flex items-center gap-2 text-sm font-semibold text-textPrimary">
-        <label htmlFor={id}>{label}</label>
+    <div className="flex items-center justify-between gap-4 py-1.5 slim:relative slim:min-h-10 slim:py-0">
+      <span className="flex items-center gap-2 text-sm font-semibold text-textPrimary slim:text-[0.9375rem]">
+        <label htmlFor={id} className="slim:after:absolute slim:after:inset-0">
+          {label}
+        </label>
         {tip && <Info tip={tip} />}
         {warn && (
           <Tooltip content={warn}>
@@ -188,7 +190,7 @@ function Toggle({
               role="img"
               aria-label={warn}
               tabIndex={0}
-              className="inline-flex rounded-control text-decrease focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+              className="inline-flex rounded-control text-decrease slim:relative focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
             >
               <RiErrorWarningLine aria-hidden size={14} />
             </span>
@@ -254,7 +256,7 @@ function InputMode({ held }: { held: boolean }) {
             ))}
           </div>
           {modeOffered('ptt', VOICE_NO_KEYS) && (
-            <div id="voice-mode-slot" className="flex h-10 min-w-[13rem] flex-1 items-center gap-3 max-md:h-11">
+            <div id="voice-mode-slot" className="flex h-10 min-w-[13rem] flex-1 items-center gap-3 max-md:h-11 slim:h-9">
               {mode === 'ptt' && (
                 <Tooltip content="push to talk key">
                   <KeyRecorder code={key} onPick={setVoicePttKey} />
@@ -351,7 +353,7 @@ function KeyRecorder({ code, onPick }: { code: string; onPick: (code: string) =>
       aria-pressed={listening}
       onClick={() => setListening((on) => !on)}
       onBlur={() => setListening(false)}
-      className={cn('min-w-24 justify-center font-mono text-base', listening && 'border-primaryBlue font-sans text-sm text-primaryBlue')}
+      className={cn('min-w-24 justify-center font-mono text-base slim:text-sm', listening && 'border-primaryBlue font-sans text-sm text-primaryBlue')}
     >
       {listening ? 'press a key' : keyName(code)}
     </Button>
@@ -409,7 +411,7 @@ function CameraPreview({ deviceId, children }: { deviceId: string; children: Rea
                 id="voice-camera-stop"
                 size="sm"
                 onClick={() => setOn(false)}
-                className="absolute bottom-2 right-2 gap-1.5 px-2.5 py-1 text-[13px] leading-[18px] max-md:min-h-0"
+                className="absolute bottom-2 right-2 gap-1.5 px-2.5 py-1 text-[13px] leading-[18px] max-md:min-h-0 slim:absolute slim:min-h-0 slim:after:-inset-y-[9px]"
               >
                 <RiStopFill aria-hidden size={14} />
                 stop
@@ -500,7 +502,7 @@ function CameraList({ id, value, options, onChange }: { id: string; value: strin
       onFocus={() => setActive(chosen)}
       onBlur={() => setActive(-1)}
       onKeyDown={onKey}
-      className="relative h-[146px] w-full min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain rounded-card border border-primaryStroke bg-background focus-visible:border-primaryBlue focus-visible:outline-none sm:h-36 sm:flex-1"
+      className="relative h-[146px] slim:h-[calc(8.25rem+2px)] w-full min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain rounded-card border border-primaryStroke bg-background focus-visible:border-primaryBlue focus-visible:outline-none sm:h-36 sm:flex-1"
     >
       {options.map((o, i) => (
         <CameraRow
@@ -516,7 +518,7 @@ function CameraList({ id, value, options, onChange }: { id: string; value: strin
         />
       ))}
       {Array.from({ length: Math.max(0, 3 - options.length) }, (_, i) => (
-        <div key={`blank-${i}`} aria-hidden className="h-12 border-b border-primaryStroke last:border-b-0 sm:h-[calc(142px/3)]" />
+        <div key={`blank-${i}`} aria-hidden className="h-12 slim:h-11 border-b border-primaryStroke last:border-b-0 sm:h-[calc(142px/3)]" />
       ))}
     </div>
   );
@@ -545,7 +547,7 @@ function CameraRow({ id, label, selected, active, onPick }: { id: string; label:
         onMouseDown={(e) => e.preventDefault()}
         onClick={onPick}
         className={cn(
-          'flex h-12 cursor-pointer select-none items-center gap-2 whitespace-nowrap border-b border-primaryStroke px-3 text-sm transition-colors duration-150 last:border-b-0 sm:h-[calc(142px/3)]',
+          'flex h-12 slim:h-11 cursor-pointer select-none items-center gap-2 whitespace-nowrap border-b border-primaryStroke px-3 text-sm transition-colors duration-150 last:border-b-0 sm:h-[calc(142px/3)]',
           selected
             ? 'bg-primaryBlue/10 text-primaryBlue'
             : active
@@ -562,9 +564,9 @@ function CameraRow({ id, label, selected, active, onPick }: { id: string; label:
   );
 }
 
-const LIST_BOX = 'relative h-[146px] w-full min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain rounded-card border border-primaryStroke bg-background focus-visible:border-primaryBlue focus-visible:outline-none sm:h-36 sm:flex-1';
+const LIST_BOX = 'relative h-[146px] slim:h-[calc(8.25rem+2px)] w-full min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain rounded-card border border-primaryStroke bg-background focus-visible:border-primaryBlue focus-visible:outline-none sm:h-36 sm:flex-1';
 
-const ROW_BOX = 'flex h-12 items-center gap-2 whitespace-nowrap border-b border-primaryStroke px-3 text-sm sm:h-[calc(142px/3)]';
+const ROW_BOX = 'flex h-12 slim:h-11 items-center gap-2 whitespace-nowrap border-b border-primaryStroke px-3 text-sm sm:h-[calc(142px/3)]';
 
 function DeviceList({
   id,
@@ -662,7 +664,7 @@ function DeviceList({
         />
       ))}
       {Array.from({ length: Math.max(0, 3 - options.length) }, (_, i) => (
-        <div key={'blank-' + i} aria-hidden className="h-12 border-b border-primaryStroke last:border-b-0 sm:h-[calc(142px/3)]" />
+        <div key={'blank-' + i} aria-hidden className="h-12 slim:h-11 border-b border-primaryStroke last:border-b-0 sm:h-[calc(142px/3)]" />
       ))}
     </div>
   );
@@ -735,7 +737,7 @@ function DeviceRow({
               e.stopPropagation();
               void playTestTone().catch(() => undefined);
             }}
-            className="-my-2 -mr-1 h-8 w-8 shrink-0 px-0 py-0 max-md:h-11 max-md:w-11"
+            className="-my-2 -mr-1 h-8 w-8 shrink-0 px-0 py-0 max-md:h-11 max-md:w-11 slim:h-9 slim:w-9"
           >
             <RiVolumeUpLine aria-hidden size={16} />
           </Button>

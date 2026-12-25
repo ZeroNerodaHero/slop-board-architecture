@@ -83,7 +83,7 @@ services:
     image: ${IMAGES:-}nodentity-api:${TAG:-latest}
     container_name: api
     restart: unless-stopped
-    stop_grace_period: 40s
+    stop_grace_period: 48s
     logging: *default-logging
     environment:
       MACHINE_NAME: ${MACHINE_NAME:-${ENV_NAME:-hub}}

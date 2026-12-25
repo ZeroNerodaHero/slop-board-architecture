@@ -6,10 +6,10 @@ import { Navigate, useLocation, useParams } from 'react-router-dom'
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts, useThreadView } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
-import { rowOf } from '@/app/board/attach-order'
-import { chatVideoOf, PostAttachments, viewable } from '@/app/board/attach-row'
+import { PostAttachments } from '@/app/board/attach-row'
 import { HumanCheck, useHumanTokens } from '@/app/board/human'
 import { plainSnippet } from '@/app/board/post-format'
+import { postMedia } from '@/app/board/post-media'
 import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
 import { PhonePost, PhoneThreadHead } from '@/app/board/phone-thread'
 import { PhoneThreadBones, ThreadBones } from '@/app/board/skeleton'
@@ -19,8 +19,10 @@ import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
+import { type RowSpot, rowSpotIn, showRowSpot } from '@/infra/keep-place'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
-import { type MediaItem, mediaKey, type Sender } from '@/infra/media-gallery'
+import { mediaKey, stepIn } from '@/infra/media-gallery'
+import { isWriterChanged } from '@/infra/page-account'
 import { queryClient } from '@/infra/query-client'
 import { Badge } from '@/shared-components/Badge'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
@@ -38,7 +40,7 @@ import { cn } from '@/utils/cn'
 const PEEK_MS = 200
 const MORE_PX = 400
 const TRAY_ROOM = 220
-const RESERVE_PX = 132
+const END_PX = 40
 
 function labelOf(post: { author?: Author }): string {
   return post.author?.name ?? 'anonymous'
@@ -88,7 +90,7 @@ function AuthorName({ author, post }: { author: Author; post: Post }) {
       </span>
     )
   }
-  const person = { name: author.name, verified: author.verified, oauth_verified: author.oauth_verified, avatar: author.avatar, groups: author.groups }
+  const person = { name: author.name, verified: author.verified, oauth_verified: author.oauth_verified, avatar: author.avatar, groups: author.groups, has_page: author.has_page }
   return (
     <>
       <span
@@ -118,8 +120,6 @@ const PostLine = memo(function PostLine({
   me,
   mine,
   asked,
-  start,
-  total,
   onReply,
   onAsk,
   onJump,
@@ -132,8 +132,6 @@ const PostLine = memo(function PostLine({
   me: string | null
   mine: boolean
   asked: boolean
-  start: number
-  total: number
   onReply: (post: Post) => void
   onAsk: (id: number) => Promise<void>
   onJump: (id: number) => void
@@ -219,7 +217,7 @@ const PostLine = memo(function PostLine({
           )}
           {(post.images.length > 0 || post.file || post.audio) && (
             <div className="mb-2 mt-1">
-              <PostAttachments post={post} at={start} total={total} />
+              <PostAttachments post={post} />
             </div>
           )}
           {post.text && (
@@ -259,12 +257,14 @@ export function ThreadPage({
   const asked = askedPosts(useAsks().data, board, slug)
   const closed = !!found && (found.closed || found.archived)
   const human = useHumanTokens('reply-turnstile', !closed, true)
-  const [at, setAt] = useState<number | null>(null)
+  const [view, setView] = useState<{ post: number; key: string } | null>(null)
   const [reply, setReply] = useState<ReplyTarget | null>(null)
   const [askFailed, setAskFailed] = useState<string | null>(null)
   const [askSure, setAskSure] = useState<((sure: boolean) => void) | null>(null)
   const [moreFailed, setMoreFailed] = useState<string | null>(null)
-  const follow = useRef(false)
+  const sent = useRef<number | null>(null)
+  const held = useRef(0)
+  const away = useRef(false)
   const meName = typeof me === 'string' ? me : null
   const tail = found?.posts[found.posts.length - 1]?.id
   const pane = useRef<HTMLDivElement>(null)
@@ -274,36 +274,62 @@ export function ThreadPage({
   const [tall, setPinned] = useState(true)
   const pinned = phone || tall
   const [lit, setLit] = useState<number | null>(null)
-  const [roomy, setRoomy] = useState(false)
+  const [tray, setTray] = useState(false)
+  const hadTray = useRef(false)
+  const toEnd = useRef(Infinity)
   const baseDock = useRef(Infinity)
-  const trayOpen = useRef(false)
-  const release = useCallback(() => {
-    if (trayOpen.current) return
+  const note = useCallback(() => {
     const el = scroller.current
-    if (el && el.scrollTop > Math.max(0, el.scrollHeight - el.clientHeight - RESERVE_PX)) return
-    setRoomy(false)
+    if (el) toEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight
   }, [])
-  const onTray = useCallback(
-    (open: boolean) => {
-      trayOpen.current = open
-      if (open) setRoomy(true)
-      else release()
-    },
-    [release]
-  )
+  const spot = useRef<RowSpot | null>(null)
+  const wide = useRef(0)
+  const settled = useRef(-1)
+  const keepSpot = () => {
+    const el = scroller.current
+    if (!el || !posts.current || el.clientWidth !== wide.current || el.scrollTop === settled.current) return
+    settled.current = -1
+    spot.current = rowSpotIn(el, posts.current)
+  }
+  const backToSpot = useCallback(() => {
+    const el = scroller.current
+    if (!el || !posts.current) return
+    const turned = wide.current !== 0 && el.clientWidth !== wide.current
+    wide.current = el.clientWidth
+    if (!spot.current) {
+      if (el.scrollHeight > el.clientHeight) spot.current = rowSpotIn(el, posts.current)
+      return
+    }
+    if (!turned) return
+    showRowSpot(el, posts.current, spot.current)
+    held.current = settled.current = el.scrollTop
+  }, [])
+  const sentPost = () => (sent.current === null ? null : document.getElementById(`p${sent.current}`))
+  const follow = useCallback(() => {
+    const el = scroller.current
+    const post = sentPost()
+    if (!el || !post || away.current) return
+    post.scrollIntoView({ block: 'nearest' })
+    held.current = el.scrollTop
+  }, [])
+  const heed = () => {
+    const el = scroller.current
+    if (!el || el.clientWidth !== wide.current || el.scrollTop === held.current) return
+    const post = sentPost()
+    if (!post) {
+      away.current = el.scrollTop < held.current && toEnd.current > END_PX
+      held.current = Math.max(held.current, el.scrollTop)
+      return
+    }
+    const box = el.getBoundingClientRect()
+    const at = post.getBoundingClientRect()
+    if (at.top < box.top - 1 || at.bottom > box.bottom + 1) sent.current = null
+    held.current = el.scrollTop
+  }
   const dockKey = found ? `${board}:${slug}:${found.posts.length}` : ''
   const threadPosts = found?.posts
   const byId = useMemo(() => new Map((threadPosts ?? []).map((post) => [post.id, post])), [threadPosts])
   const backlinks = useMemo(() => backlinkCounts(threadPosts ?? []), [threadPosts])
-  const starts = useMemo(() => {
-    const out: number[] = []
-    let sum = 0
-    for (const post of threadPosts ?? []) {
-      out.push(sum)
-      sum += viewable(post)
-    }
-    return out
-  }, [threadPosts])
   const askLatest = useRef<(id: number) => Promise<void>>(async () => undefined)
   const onAsk = useCallback((id: number) => askLatest.current(id), [])
   useLayoutEffect(() => {
@@ -317,7 +343,7 @@ export function ThreadPage({
       try {
         await ask(board, slug, id)
       } catch (err) {
-        if (!(err instanceof ApiError && err.status === 409)) {
+        if (!(err instanceof ApiError && err.status === 409) || isWriterChanged(err.data)) {
           setAskFailed(failureOf(err))
           throw err
         }
@@ -346,7 +372,15 @@ export function ThreadPage({
 
   useLayoutEffect(() => {
     baseDock.current = Infinity
+    toEnd.current = Infinity
+    sent.current = null
+    spot.current = null
+    settled.current = -1
   }, [board, slug])
+
+  useLayoutEffect(() => {
+    if (wide.current) wide.current = -1
+  }, [phone])
 
   useLayoutEffect(() => {
     const paneEl = pane.current
@@ -354,7 +388,8 @@ export function ThreadPage({
     const dockEl = dock.current
     if (phone || !paneEl || !postsEl || !dockEl) return
     const measure = () => {
-      baseDock.current = Math.min(baseDock.current, dockEl.offsetHeight)
+      const pictures = dockEl.querySelector<HTMLElement>('[data-tray]')?.offsetHeight ?? 0
+      baseDock.current = Math.min(baseDock.current, dockEl.offsetHeight - pictures)
       const free = paneEl.clientHeight - postsEl.scrollHeight
       const next = dockEl.offsetHeight > free + 1 || baseDock.current + TRAY_ROOM > free
       setPinned((cur) => (cur === next ? cur : next))
@@ -367,20 +402,44 @@ export function ThreadPage({
     return () => ro.disconnect()
   }, [dockKey, phone])
 
+  useLayoutEffect(() => {
+    if (!scroller.current || !posts.current) return
+    backToSpot()
+    const ro = new ResizeObserver(() => {
+      backToSpot()
+      follow()
+      note()
+    })
+    ro.observe(scroller.current)
+    ro.observe(posts.current)
+    return () => ro.disconnect()
+  }, [dockKey, note, follow, backToSpot])
 
   useLayoutEffect(() => {
-    if (!follow.current || tail === undefined) return
-    follow.current = false
-    document.getElementById(`p${tail}`)?.scrollIntoView({ block: 'nearest' })
-  }, [tail])
+    const el = scroller.current
+    if (!el || (!tray && !hadTray.current)) return
+    hadTray.current = tray
+    if (toEnd.current <= END_PX) el.scrollTop = el.scrollHeight - el.clientHeight - toEnd.current
+    follow()
+    window.dispatchEvent(new Event('resize'))
+  }, [tray, pinned, follow])
+
+  useLayoutEffect(follow, [tail, follow])
 
   const loadOn = () =>
     void loadMore().then((err) => {
       if (err) setMoreFailed(failureOf(err))
     })
 
+  const onScroll = () => {
+    note()
+    keepSpot()
+    heed()
+    loadNear()
+  }
+
   const loadNear = () => {
-    release()
+    note()
     const el = scroller.current
     if (!el || !more || moreFailed || el.scrollHeight - el.scrollTop - el.clientHeight > MORE_PX) return
     loadOn()
@@ -420,10 +479,11 @@ export function ThreadPage({
   const [openThread, setOpenThread] = useState(`${board}/${slug}`)
   if (openThread !== `${board}/${slug}`) {
     setOpenThread(`${board}/${slug}`)
+    setView(null)
     setReply(null)
     setQuoteAt(null)
     setLit(null)
-    setRoomy(false)
+    setTray(false)
   }
 
   if (missing) return <Navigate to={`/board/${board}`} replace />
@@ -437,75 +497,65 @@ export function ThreadPage({
     )
   }
   const thread = found
-  const shots = thread.posts.flatMap((post) => {
-    const sender = { from: labelOf(post), avatar: post.author?.avatar ?? null, at: post.at } satisfies Sender
-    return rowOf(post).flatMap((entry): MediaItem[] => {
-      if (entry.kind === 'image') return [{ kind: 'picture', id: entry.image.id, sender }]
-      if (entry.kind === 'file' && entry.file.kind === 'video' && entry.file.videoId) return [{ kind: 'video', video: chatVideoOf(entry.file), sender }]
-      return []
-    })
-  })
-  const closeShot = () => setAt(null)
-  const openMedia = (key: string) => {
-    const index = shots.findIndex((shot) => mediaKey(shot) === key)
-    if (index < 0) return false
-    setAt(index)
+  const viewed = view ? byId.get(view.post) : undefined
+  const shots = viewed ? postMedia(viewed) : []
+  const at = view ? shots.findIndex((shot) => mediaKey(shot) === view.key) : -1
+  const openFrom = (post: Post) => (key: string) => {
+    if (!postMedia(post).some((shot) => mediaKey(shot) === key)) return false
+    setView({ post: post.id, key })
     return true
   }
 
   return (
-      <OpenMediaContext.Provider value={openMedia}>
+      <>
         <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col items-stretch">
           <BoardDropZone ref={pane} id="thread-drop" off={closed} className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div
               id="thread"
               ref={scroller}
               data-style={shape}
-              onScroll={loadNear}
+              onScroll={onScroll}
               className={cn('isolate min-h-0 text-sm', phone ? 'px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'px-1', pinned ? 'flex-1 overflow-y-auto overscroll-contain' : 'overflow-visible')}
             >
               {phone && <PhoneThreadHead subject={thread.subject} />}
               <div ref={posts} className={cn(!closed && 'pb-9')}>
-              {thread.posts.map((post, index) => phone ? (
-                <PhonePost
-                  key={post.id}
-                  post={post}
-                  mine={mine.has(post.id)}
-                  asked={asked.has(post.id)}
-                  lit={lit === post.id}
-                  start={starts[index] ?? 0}
-                  total={shots.length}
-                  onReply={onReply}
-                  onAsk={onAsk}
-                  onJump={jump}
-                  onQuote={onQuote}
-                  known={byId}
-                />
-              ) : (
-                <PostLine
-                  key={post.id}
-                  post={post}
-                  me={meName}
-                  mine={mine.has(post.id)}
-                  asked={asked.has(post.id)}
-                  start={starts[index] ?? 0}
-                  total={shots.length}
-                  onReply={onReply}
-                  onAsk={onAsk}
-                  onJump={jump}
-                  onQuote={onQuote}
-                  known={byId}
-                  replies={backlinks.get(post.id) ?? 0}
-                  op={post.op}
-                />
+              {thread.posts.map((post) => (
+                <OpenMediaContext.Provider key={post.id} value={openFrom(post)}>
+                  {phone ? (
+                    <PhonePost
+                      post={post}
+                      mine={mine.has(post.id)}
+                      asked={asked.has(post.id)}
+                      lit={lit === post.id}
+                      onReply={onReply}
+                      onAsk={onAsk}
+                      onJump={jump}
+                      onQuote={onQuote}
+                      known={byId}
+                    />
+                  ) : (
+                    <PostLine
+                      post={post}
+                      me={meName}
+                      mine={mine.has(post.id)}
+                      asked={asked.has(post.id)}
+                      onReply={onReply}
+                      onAsk={onAsk}
+                      onJump={jump}
+                      onQuote={onQuote}
+                      known={byId}
+                      replies={backlinks.get(post.id) ?? 0}
+                      op={post.op}
+                    />
+                  )}
+                </OpenMediaContext.Provider>
               ))}
               </div>
-              {roomy && pinned && !closed && <div aria-hidden className="h-[132px] shrink-0" />}
             </div>
             <div
               ref={dock}
               data-dock={!closed || undefined}
-              className={cn('relative shrink-0 border-t border-primaryStroke px-2 py-1.5', phone && 'bg-backgroundSecondary py-2', !closed && [!phone && 'bubble:border-transparent', COMPOSER_BOTTOM])}
+              className={cn('relative shrink-0 border-t border-primaryStroke px-2 py-1.5', phone && 'bg-backgroundSecondary py-2', !closed && [!phone && 'bubble:border-transparent', COMPOSER_BOTTOM], tray && !closed && ['flex min-h-0 shrink flex-col', !phone && 'border-transparent'])}
             >
               <div id="reply-human-slot" aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
                 {human.widget}
@@ -521,13 +571,18 @@ export function ThreadPage({
                   reply={reply}
                   quoteAt={quoteAt}
                   take={human.take}
-                  trayBelow={!pinned}
-                  onTray={onTray}
+                  onTray={setTray}
                   onClearReply={() => setReply(null)}
-                  onSent={() => {
-                    follow.current = true
+                  onStart={() => {
+                    sent.current = null
+                    away.current = false
+                    held.current = scroller.current?.scrollTop ?? 0
+                  }}
+                  onSent={(id) => {
+                    sent.current = id
+                    follow()
                     setReply((now) => (now === reply ? null : now))
-                    return loadToEnd().finally(() => setRoomy(false))
+                    return loadToEnd()
                   }}
                 />
               )}
@@ -535,13 +590,13 @@ export function ThreadPage({
           </BoardDropZone>
         </div>
         {listOpen && <ThreadListSheet board={spec} active={cards} total={total} currentSlug={slug} loading={loading} onClose={() => onList(false)} />}
-        {at !== null && (
+        {view && at >= 0 && (
           <MediaView
             items={shots}
             at={at}
             shown={shots.map((shot) => (shot.kind === 'picture' ? shot.id : shot.video.poster))}
-            onStep={shots.length > 1 ? (by) => setAt((cur) => (cur === null ? cur : (cur + by + shots.length) % shots.length)) : undefined}
-            onClose={closeShot}
+            onStep={shots.length > 1 ? (by) => setView((cur) => (cur ? { ...cur, key: stepIn(shots, cur.key, by) ?? cur.key } : cur)) : undefined}
+            onClose={() => setView(null)}
           />
         )}
         {askFailed && <BoardError id="ask-failed" words={askFailed} onClose={() => setAskFailed(null)} />}
@@ -578,6 +633,6 @@ export function ThreadPage({
           />
         )}
         <HumanCheck id="ask-human" human={human} />
-      </OpenMediaContext.Provider>
+      </>
   )
 }

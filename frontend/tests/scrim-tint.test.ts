@@ -5,7 +5,7 @@ import { test } from 'node:test';
 const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
 
 for (const [path, dim] of [
-  ['shared-components/SwipeDrawer.tsx', 'fraction \\* DIM'],
+  ['shared-components/SwipeDrawer.tsx', 'fraction \\* \\(strip \\? 0 : DIM\\)'],
   ['shared-components/FriendChat.tsx', 'shown \\* SHEET_DIM'],
   ['app/explore/PinSheet.tsx', 'dim']
 ] as const) {

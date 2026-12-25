@@ -1,3 +1,4 @@
+import { askBeside, NoAnswer, SILENCE_MS, type Stay } from '@/infra/ask-beside';
 import { type AboutBlock, type AboutPage, withCols } from '@/infra/about-blocks';
 import { slotsOf } from '@/infra/about-presets';
 import type { AvatarInUse, AvatarPick } from '@/infra/avatar-pick';
@@ -11,13 +12,17 @@ import { groupImage } from '@/infra/group-image';
 import { learnSlugs } from '@/infra/group-slugs';
 import type { LinkEmbed } from '@/infra/link-embed';
 import type { Mascot } from '@/infra/mascot';
+import { fromPage, pageAccount, writerChanged } from '@/infra/page-account';
 import type { PictureSizes } from '@/infra/picture-size';
 import type { NotificationKind, Presence, PresenceChoice } from '@/infra/frames';
 import { report } from '@/infra/report';
+import { heardServerTime } from '@/infra/server-clock';
 import type { DmNotice, SealedState } from '@/infra/shield/dm-logic';
 import type { DmWire } from '@/infra/shield/envelope';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { Socials } from '@/infra/socials';
+import { tellGroupsChanged } from '@/infra/tab-return';
+import { uploadLimit } from '@/infra/upload-limit';
 import { noticeVpn, type UploadKind, withKind } from '@/infra/vpn';
 import type { Reaction } from '@/shared-components/reaction-list';
 
@@ -34,6 +39,7 @@ export class ApiError extends Error {
 
 interface OAuthVerified {
   oauth_verified?: boolean;
+  has_page?: boolean;
 }
 
 export interface UserCard extends OAuthVerified {
@@ -110,6 +116,7 @@ export interface DmReply {
   video?: boolean;
   audio?: boolean;
   gone?: boolean;
+  waiting?: boolean;
 }
 
 export interface DmThread {
@@ -122,6 +129,7 @@ export interface DmThread {
   last: DmLine;
   unread: number;
   shield_on?: boolean;
+  has_page?: boolean;
 }
 
 export interface Notification {
@@ -263,6 +271,7 @@ export interface VoiceMember {
   since: number;
   muted?: boolean;
   avatar?: number | null;
+  has_page?: boolean;
 }
 
 export interface VoiceGrant {
@@ -382,6 +391,7 @@ export interface GroupMember {
   roles: { id: string; name: string; color: string }[];
   timeout?: number | null;
   possible_alt?: boolean;
+  has_page?: boolean;
 }
 
 export type MemberLine = ChatLine & { channel: string };
@@ -496,7 +506,7 @@ export function groupBanner(name: string, version: number | null | undefined, cu
 
 export type TrendingGroup = Pick<
   Server,
-  'name' | 'slug' | 'title' | 'tag' | 'badge' | 'color' | 'text_color' | 'icon' | 'banner' | 'public' | 'members' | 'mine'
+  'name' | 'slug' | 'title' | 'tag' | 'badge' | 'color' | 'text_color' | 'about' | 'icon' | 'banner' | 'public' | 'members' | 'mine'
 > & {
   score: number;
 };
@@ -578,28 +588,104 @@ export interface ClientError {
   extra: Record<string, unknown> | null;
 }
 
-interface RequestOptions {
+export interface RequestOptions {
   report?: boolean;
   timeoutMs?: number;
+  untilSilent?: boolean;
+  beside?: Stay;
   cache?: RequestCache;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  keepalive?: boolean;
+  tellsTime?: boolean;
+  heard?: () => void;
+  answered?: (res: Response) => void;
+}
+
+export interface GroupLines {
+  pages: Record<string, ChatLine[]>;
+  tag: string | null;
+}
+
+export interface DraftTurn {
+  stamp: string;
+  over?: string[];
+}
+
+export const quietly = (again: boolean): RequestOptions => (again ? { report: false, untilSilent: true } : {});
+const askedAgain = (again: boolean): RequestOptions => (again ? { ...quietly(true), cache: 'no-store' } : {});
+export const TOOK_TOO_LONG = 524;
+const TIMED_OUT = ['TimeoutError', 'AbortError'];
+
+export interface LinesWait {
+  signal: AbortSignal;
+  heard: () => void;
+}
+
+export async function linesInTime<T>(ask: (wait: LinesWait) => Promise<T>, wanted: () => boolean = () => true, stay?: Stay): Promise<T> {
+  const cut = new AbortController();
+  const giveUp = () => cut.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+  if (stay) stay.cut = giveUp;
+  let limit = setTimeout(giveUp, SILENCE_MS);
+  const heard = () => {
+    clearTimeout(limit);
+    if (wanted()) limit = setTimeout(giveUp, SILENCE_MS);
+    else giveUp();
+  };
+  try {
+    return await ask({ signal: cut.signal, heard });
+  } catch (err) {
+    throw err instanceof Error && TIMED_OUT.includes(err.name) ? new NoAnswer() : err;
+  } finally {
+    clearTimeout(limit);
+  }
+}
+
+export async function textInPieces(res: Response, heard: () => void): Promise<string> {
+  heard();
+  const reader = res.body?.getReader();
+  if (!reader) return res.text();
+  const decoder = new TextDecoder();
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    heard();
+    text += decoder.decode(value, { stream: true });
+  }
 }
 
 export function keyed(key: string): RequestOptions {
   return { headers: { 'idempotency-key': key } };
 }
 
+const GROUP_EDIT = /^\/api\/groups\b(?!.*\/read$)/;
+const groupEditHeard = new Set<() => void>();
+
+export function onGroupEdit(heard: () => void) {
+  groupEditHeard.add(heard);
+}
+
+function tellingEdits<T>(method: string, path: string, answer: Promise<T>): Promise<T> {
+  if (method === 'GET' || !GROUP_EDIT.test(path)) return answer;
+  return answer.finally(() => groupEditHeard.forEach((heard) => heard()));
+}
+
 export async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+  if (options.beside) return askBeside((wait) => request<T>(method, path, body, { ...options, ...wait, beside: undefined }), options.beside);
+  if (options.untilSilent) return linesInTime((wait) => request<T>(method, path, body, { ...options, ...wait, untilSilent: false }));
   const raw = body instanceof Blob;
+  const asked = Date.now();
   const res = fetch(path, {
     method,
-    headers: { ...(body === undefined ? {} : { 'content-type': raw ? body.type : 'application/json' }), ...options.headers },
+    headers: { ...(body === undefined ? {} : { 'content-type': raw ? body.type : 'application/json' }), ...pageAccount(method), ...options.headers },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     signal: options.signal ?? (options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs)),
-    cache: options.cache
+    cache: options.cache,
+    keepalive: options.keepalive
   });
-  return answerOf<T>(method, path, res, options);
+  if (options.tellsTime) res.then(({ headers }) => heardServerTime(asked, headers.get('date'))).catch(() => undefined);
+  return tellingEdits(method, path, answerOf<T>(method, path, res, options));
 }
 
 type Progress = ((sent: number) => void) | undefined;
@@ -610,16 +696,27 @@ function uploadWithProgress<T>(
   body: Blob | FormData,
   onProgress: Progress,
   tooBig: string | null = null,
-  failed = 'could not reach the server'
+  failed = 'could not reach the server',
+  { headers = {}, limited = false }: { headers?: Record<string, string>; limited?: boolean } = {}
 ): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
+  const answer = new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const limit = limited
+      ? uploadLimit(() => {
+          limit?.end();
+          reject(new NoAnswer());
+          xhr.abort();
+        })
+      : null;
     xhr.open(method, path);
     if (body instanceof Blob && body.type) xhr.setRequestHeader('content-type', body.type);
+    for (const [name, value] of Object.entries({ ...pageAccount(method), ...headers })) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => {
+      limit?.moved(e.lengthComputable && e.loaded >= e.total);
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
     };
     xhr.onload = () => {
+      limit?.end();
       let data: unknown = null;
       try {
         data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
@@ -634,17 +731,38 @@ function uploadWithProgress<T>(
       if (xhr.status >= 500 && xhr.status !== 502 && xhr.status !== 504) {
         report('api', `${method} ${new URL(path, location.origin).pathname}: http ${xhr.status}${said ? ` ${said}` : ''}`);
       }
+      if (limited && xhr.status === TOOK_TOO_LONG) {
+        reject(new NoAnswer());
+        return;
+      }
+      writerChanged(data);
       noticeVpn(data);
       reject(new ApiError(said || (xhr.status === 413 && tooBig ? tooBig : `http ${xhr.status}`), xhr.status, data));
     };
-    xhr.onerror = () => reject(new ApiError(failed, 0));
+    xhr.onerror = () => {
+      limit?.end();
+      reject(new ApiError(failed, 0));
+    };
     xhr.send(body);
+  });
+  return tellingEdits(method, path, answer);
+}
+
+export function uploadInTime<T>(path: string, body: Blob, headers: Record<string, string>): Promise<T> {
+  return uploadWithProgress<T>('POST', path, body, undefined, null, undefined, { headers, limited: true });
+}
+
+function uploadToChat<T>(path: string, body: Blob, onProgress: Progress, tooBig: string | null = null, failed = 'could not reach the server'): Promise<T> {
+  return uploadWithProgress<T>('POST', path, body, onProgress, tooBig, failed, { limited: true }).catch((err: unknown) => {
+    throw err instanceof NoAnswer ? new ApiError(failed, 0) : err;
   });
 }
 
 async function answerOf<T>(method: string, path: string, response: Promise<Response>, options: RequestOptions = {}): Promise<T> {
   const res = await response;
-  const text = await res.text();
+  options.heard?.();
+  options.answered?.(res);
+  const text = await (options.heard ? textInPieces(res, options.heard) : res.text());
   let data: unknown = null;
   try {
     data = text ? JSON.parse(text) : null;
@@ -656,6 +774,7 @@ async function answerOf<T>(method: string, path: string, response: Promise<Respo
     report('api', `${method} ${new URL(path, location.origin).pathname}: http ${res.status}${said ? ` ${said}` : ''}`);
   }
   if (!res.ok) {
+    writerChanged(data);
     noticeVpn(data);
     throw new ApiError(said || `http ${res.status}`, res.status, data);
   }
@@ -725,10 +844,11 @@ export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; bind
 
 export const api = {
   me: (timeoutMs?: number) => request<MeInfo>('GET', '/api/me', undefined, { timeoutMs }),
+  meAgain: (signal: AbortSignal) => request<MeInfo>('GET', '/api/me', undefined, { signal, report: false }),
   shieldConfig: () => request<ShieldConfig>('GET', '/api/shield/config', undefined, { report: false }),
   shieldMe: () => request<ShieldMe>('GET', '/api/shield/me', undefined, { report: false }),
   putShieldKeys: (body: ShieldKeyBody) => request<{ key: ShieldKey }>('PUT', '/api/shield/keys', body, { report: false }),
-  shieldKeysOf: (name: string) => request<ShieldKey>('GET', `/api/shield/keys/${encodeURIComponent(name)}`, undefined, { report: false }),
+  shieldKeysOf: (name: string, timeoutMs?: number) => request<ShieldKey>('GET', `/api/shield/keys/${encodeURIComponent(name)}`, undefined, { timeoutMs, report: false }),
   shieldKeyHistory: (kid: string) => request<ShieldKey>('GET', `/api/shield/keys/history/${encodeURIComponent(kid)}`, undefined, { report: false }),
   shieldPasskeys: () => request<{ passkeys: ShieldPasskey[] }>('GET', '/api/shield/passkeys', undefined, { report: false }),
   addShieldPasskey: (body: ShieldPasskeyBody) => request<{ passkey: ShieldPasskey }>('POST', '/api/shield/passkeys', body, { report: false }),
@@ -740,7 +860,7 @@ export const api = {
   commitShieldLink: (id: string, commit: string) => request<null>('POST', `/api/shield/links/${encodeURIComponent(id)}/commit`, { commit }, { report: false }),
   joinShieldLink: (body: ShieldLinkJoin) => request<ShieldLinkJoined>('POST', '/api/shield/links/join', body, { report: false }),
   revealShieldLink: (id: string, epk: string) => request<null>('POST', `/api/shield/links/${encodeURIComponent(id)}/reveal`, { epk }, { report: false }),
-  sealShieldLink: (id: string, iv: string, ct: string) => request<null>('POST', `/api/shield/links/${encodeURIComponent(id)}/seal`, { iv, ct }, { report: false }),
+  sealShieldLink: (id: string, iv: string, ct: string, timeoutMs?: number) => request<null>('POST', `/api/shield/links/${encodeURIComponent(id)}/seal`, { iv, ct }, { report: false, timeoutMs }),
   shieldLink: (id: string) => request<ShieldLinkView>('GET', `/api/shield/links/${encodeURIComponent(id)}`, undefined, { report: false, cache: 'no-store' }),
   doneShieldLink: (id: string) => request<null>('POST', `/api/shield/links/${encodeURIComponent(id)}/done`, undefined, { report: false }),
   stopShieldLink: (id: string, reason: 'mismatch' | 'cancel') => request<null>('DELETE', `/api/shield/links/${encodeURIComponent(id)}`, { reason }, { report: false }),
@@ -748,8 +868,8 @@ export const api = {
   signup: (name: string, password: string, turnstile_token?: string) => request<{ name: string }>('POST', '/api/signup', { name, password, turnstile_token }),
   login: (name: string, password: string, turnstile_token?: string) => request<{ name: string }>('POST', '/api/login', { name, password, turnstile_token }),
   turnstileConfig: () => request<{ enabled: boolean; siteKey: string | null }>('GET', '/api/config/turnstile'),
-  logout: () => request<null>('POST', '/api/logout'),
-  logoutAll: () => request<null>('POST', '/api/logout-all'),
+  logout: (timeoutMs?: number) => request<null>('POST', '/api/logout', undefined, { timeoutMs, keepalive: true }),
+  logoutAll: (timeoutMs?: number) => request<null>('POST', '/api/logout-all', undefined, { timeoutMs, keepalive: true }),
   changePassword: (old: string, next: string) => request<null>('POST', '/api/password', { old, new: next }),
   oauthProviders: () => request<{ providers: OAuthProvider[] }>('GET', '/api/oauth/providers'),
   oauthIdentities: () => request<OAuthIdentities>('GET', '/api/oauth/identities'),
@@ -759,22 +879,37 @@ export const api = {
   oauthSignup: (name: string, turnstile_token?: string) => request<{ id: string; name: string }>('POST', '/api/oauth/signup', { name, turnstile_token }),
   oauthHandoff: (code: string, state: string) => request<{ next: 'done' | 'pick'; provider?: OAuthProvider }>('POST', '/api/oauth/handoff', { code, state }),
   rename: (name: string, password: string) => request<{ id: string; name: string; renamed_at: string }>('POST', '/api/name', { name, password }),
-  groups: () => request<Group[]>('GET', '/api/groups').then(learnedAll),
-  createGroup: (group: NewGroup, key: string) => request<Group>('POST', '/api/groups', group, keyed(key)),
-  joinGroup: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/join`),
-  askPastIpBan: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/ip-appeal`),
-  leaveGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/leave`),
+  groups: (again = false) => request<Group[]>('GET', '/api/groups', undefined, askedAgain(again)).then(learnedAll),
+  createGroup: (group: NewGroup, key: string) => request<Group>('POST', '/api/groups', group, keyed(key)).finally(tellGroupsChanged),
+  joinGroup: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/join`).finally(tellGroupsChanged),
+  askPastIpBan: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/ip-appeal`).finally(tellGroupsChanged),
+  leaveGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/leave`).finally(tellGroupsChanged),
   setPrimaryGroup: (name: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(name)}/primary`),
   clearPrimaryGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/primary`),
   favoriteGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/favorite`),
   unfavoriteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/favorite`),
-  deleteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}`),
-  group: (name: string, roster?: number) =>
-    request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`).then(learnedOne),
-  groupMessages: (name: string, limit?: number) =>
-    request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${limit === undefined ? '' : `?limit=${limit}`}`),
-  explore: () => request<Explore>('GET', '/api/explore').then(learnedExplore),
-  trendingGroups: () => request<Trending>('GET', '/api/groups/trending'),
+  deleteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}`).finally(tellGroupsChanged),
+  group: (name: string, roster?: number, again = false) =>
+    request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`, undefined, {
+      tellsTime: true,
+      ...askedAgain(again)
+    }).then(learnedOne),
+  groupMessages: async (name: string, limit?: number, again = false, wanted?: () => boolean, seen?: GroupLines): Promise<GroupLines> => {
+    let same = false;
+    let tag: string | null = null;
+    const query = seen?.tag ? `?seen=${encodeURIComponent(seen.tag)}` : limit === undefined ? '' : `?limit=${limit}`;
+    const answered = (res: Response) => {
+      same = res.status === 204;
+      tag = res.headers.get('x-lines-tag');
+    };
+    const pages = await linesInTime(
+      (wait) => request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${query}`, undefined, { ...wait, report: !again, cache: again ? 'no-store' : undefined, answered }),
+      wanted
+    );
+    return seen && same ? seen : { pages, tag };
+  },
+  explore: (again = false, beside?: Stay) => request<Explore>('GET', '/api/explore', undefined, again ? askedAgain(again) : { beside }).then(learnedExplore),
+  trendingGroups: (options?: RequestOptions) => request<Trending>('GET', '/api/groups/trending', undefined, options),
   createChannel: (server: string, name: string, about = '', kind: ChannelKind = 'text') =>
     request<Channel>('POST', `/api/groups/${encodeURIComponent(server)}/channels`, { name, about, kind }),
   joinVoice: (server: string, channel: string, tab: string, rejoin = false) =>
@@ -862,7 +997,7 @@ export const api = {
   banMember: (group: string, name: string, reason: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }),
   unbanMember: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/bans/${encodeURIComponent(name)}`),
   groupAutomod: (group: string) => request<GroupAutomodSettings>('GET', `/api/groups/${encodeURIComponent(group)}/automod`),
-  putGroupAutomod: (group: string, settings: GroupAutomodSettings) => request<GroupAutomodSettings>('PUT', `/api/groups/${encodeURIComponent(group)}/automod`, settings),
+  putGroupAutomod: (group: string, settings: GroupAutomodSettings, timeoutMs?: number) => request<GroupAutomodSettings>('PUT', `/api/groups/${encodeURIComponent(group)}/automod`, settings, { timeoutMs }),
   bannedWords: (group: string, ask: PageAsk = {}) =>
     request<WordsPage>('GET', `/api/groups/${encodeURIComponent(group)}/automod/words${pageQuery(ask)}`, undefined, { signal: ask.signal }),
   addBannedWord: (group: string, word: string) => request<GroupBannedWord>('POST', `/api/groups/${encodeURIComponent(group)}/automod/words`, { word }),
@@ -873,18 +1008,17 @@ export const api = {
   siteJannies: () => request<Janny[]>('GET', '/api/jannies'),
   addSiteJanny: (who: string) => request<null>('POST', '/api/jannies', { name: who }),
   removeSiteJanny: (who: string) => request<null>('DELETE', `/api/jannies/${encodeURIComponent(who)}`),
-  user: (name: string) => request<UserCard>('GET', `/api/users/${name}`),
-  following: () => request<Followed[]>('GET', '/api/following'),
-  follow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/follow`),
-  unfollow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/unfollow`),
-  search: (q: string) => request<SearchHit[]>('GET', `/api/search?q=${encodeURIComponent(q)}`),
+  user: (name: string, options?: RequestOptions) => request<UserCard>('GET', `/api/users/${name}`, undefined, options),
+  following: (options?: RequestOptions) => request<Followed[]>('GET', '/api/following', undefined, options),
+  follow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/follow`, undefined, fromPage),
+  unfollow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/unfollow`, undefined, fromPage),
+  search: (q: string, options?: RequestOptions) => request<SearchHit[]>('GET', `/api/search?q=${encodeURIComponent(q)}`, undefined, options),
   mentions: (ctx: string, q: string, limit: number, signal?: AbortSignal) =>
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
   uploadChatImage: (picture: Blob, kind: UploadKind, onProgress?: Progress) =>
-    uploadWithProgress<{ id: string; width?: number | null; height?: number | null }>('POST', withKind('/api/chat-images', kind), picture, onProgress),
+    uploadToChat<{ id: string; width?: number | null; height?: number | null }>(withKind('/api/chat-images', kind), picture, onProgress),
   uploadChatVideo: (video: Blob, kind: UploadKind, onProgress?: Progress) =>
-    uploadWithProgress<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>(
-      'POST',
+    uploadToChat<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>(
       withKind('/api/chat-videos', kind),
       video,
       onProgress,
@@ -892,8 +1026,7 @@ export const api = {
       'could not send the video'
     ),
   uploadChatAudio: (audio: Blob, peaks: readonly number[] | undefined, kind: UploadKind, onProgress?: Progress) =>
-    uploadWithProgress<{ id: string; duration_ms: number; peaks?: number[] | null }>(
-      'POST',
+    uploadToChat<{ id: string; duration_ms: number; peaks?: number[] | null }>(
       withKind(`/api/chat-audio${peaksQuery(peaks)}`, kind),
       audio,
       onProgress,
@@ -901,55 +1034,66 @@ export const api = {
       'could not send the voice message'
     ),
   people: () => request<Person[]>('GET', '/api/people'),
-  dms: () => request<DmThread[]>('GET', '/api/dms'),
+  dms: (again = false) => linesInTime((wait) => request<DmThread[]>('GET', '/api/dms', undefined, { ...wait, report: !again })),
   dmThread: (name: string, before?: number) =>
-    request<{ name: string; friends: boolean; lines: DmLine[]; shield?: DmShield; keys?: DmKeys }>(
-      'GET',
-      `/api/dm/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`
+    linesInTime((wait) =>
+      request<{ name: string; friends: boolean; lines: DmLine[]; shield?: DmShield; keys?: DmKeys }>(
+        'GET',
+        `/api/dm/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`,
+        undefined,
+        wait
+      )
     ),
-  sendSealedDm: (name: string, sealed: DmWire, blobs: string[], key: string) =>
-    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs }, { report: false, ...keyed(key) }),
-  setDmShield: (name: string, on: boolean, sealed: DmWire) =>
-    request<DmShield & { id: number }>('PUT', `/api/dm/${encodeURIComponent(name)}/shield`, { on, sealed }, { report: false }),
+  sendSealedDm: (name: string, sealed: DmWire, blobs: string[], key: string, as: string, viewing: boolean) =>
+    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs, as, viewing }, { report: false, ...keyed(key) }),
+  setDmShield: (name: string, on: boolean, sealed: DmWire, viewing: boolean) =>
+    request<DmShield & { id: number }>('PUT', `/api/dm/${encodeURIComponent(name)}/shield`, { on, sealed, viewing }, { report: false }),
   offDmShield: (name: string, sealed: DmWire) =>
     request<DmShield & { id: number | null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/off`, { sealed }, { report: false }),
   askDmShield: (name: string) =>
     request<{ pending: DmShieldPending | null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/request`, undefined, { report: false }),
   cancelDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/cancel`, undefined, { report: false }),
   declineDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/decline`, undefined, { report: false }),
-  nudgeDmShield: (name: string) => request<(DmLine & { to: string }) | null>('POST', `/api/dm/${encodeURIComponent(name)}/shield/nudge`, undefined, { report: false }),
-  sendDm: (name: string, text: string, images: string[], reply: number | null, video: string | null, audio: string | null, unsealed: boolean, key: string) =>
+  nudgeDmShield: (name: string, as: string) => request<(DmLine & { to: string }) | null>('POST', `/api/dm/${encodeURIComponent(name)}/shield/nudge`, { as }, { report: false }),
+  sendDm: (name: string, text: string, images: string[], reply: number | null, video: string | null, audio: string | null, unsealed: boolean, key: string, as: string, viewing: boolean) =>
     request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, {
       ...(unsealed ? { kind: 'plain' } : {}),
       text,
       images,
       ...(reply === null ? {} : { reply }),
       ...(video === null ? {} : { video }),
-      ...(audio === null ? {} : { audio })
+      ...(audio === null ? {} : { audio }),
+      as,
+      viewing
     }, keyed(key)),
-  mascotDm: (name: string, mascot: Mascot, key: string) => request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'mascot', mascot }, keyed(key)),
-  reactDm: (name: string, id: number, emoji: string, on: boolean) =>
-    request<{ id: number; reactions: unknown }>('PUT', `/api/dm/${encodeURIComponent(name)}/react`, { id, emoji, on }),
+  mascotDm: (name: string, mascot: Mascot, key: string, as: string, viewing: boolean) => request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'mascot', mascot, as, viewing }, keyed(key)),
+  reactDm: (name: string, id: number, emoji: string, on: boolean, as: string) =>
+    request<{ id: number; reactions: unknown }>('PUT', `/api/dm/${encodeURIComponent(name)}/react`, { id, emoji, on, as }),
   readDm: (name: string, id: number) => request<null>('PUT', `/api/dm/${encodeURIComponent(name)}/read`, { id }),
   hideDmEmbed: (name: string, id: number) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/embed/hide`, { id }),
   deleteDm: (name: string, id: number) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/delete`, { id }),
   deleteDmPlaintext: (name: string) => request<{ deleted: number }>('POST', `/api/dm/${encodeURIComponent(name)}/delete-plaintext`),
-  startDmCall: (name: string, tab: string) => request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call`, { tab }, { report: false }),
+  startDmCall: (name: string, id: string, tab: string) =>
+    request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call`, { id, tab }, { report: false }),
   acceptDmCall: (name: string, id: string, tab: string) =>
     request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call/accept`, { id, tab }, { report: false }),
   declineDmCall: (name: string, id: string) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/call/decline`, { id }, { report: false }),
   endDmCall: (name: string, id: string) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/call/end`, { id }, { report: false }),
-  searchDm: (name: string, q: string) => request<{ lines: DmLine[] }>('GET', `/api/dm/${encodeURIComponent(name)}/search?q=${encodeURIComponent(q)}`),
-  notifications: () => request<{ settings: NotifySettings; items: Notification[] }>('GET', '/api/notifications'),
+  searchDm: (name: string, q: string) =>
+    linesInTime((wait) => request<{ lines: DmLine[] }>('GET', `/api/dm/${encodeURIComponent(name)}/search?q=${encodeURIComponent(q)}`, undefined, wait)),
+  notifications: (timeoutMs?: number, again = false) =>
+    request<{ settings: NotifySettings; items: Notification[] }>('GET', '/api/notifications', undefined, { timeoutMs, ...quietly(again) }),
   readNotifications: (id: number) => request<null>('PUT', '/api/notifications/read', { id }),
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),
-  saveNotifySettings: (settings: NotifySettings) => request<NotifySettings>('PUT', '/api/notifications/settings', settings),
+  saveNotifySettings: (settings: NotifySettings, timeoutMs?: number) => request<NotifySettings>('PUT', '/api/notifications/settings', settings, { timeoutMs }),
   saveBio: (name: string, bio: string) => request<{ name: string; bio: string }>('PUT', `/api/users/${name}`, { bio }),
-  aboutBlocks: (name: string) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`).then(withCols),
-  aboutDraft: (name: string) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`).then(withCols),
-  saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols?: number) =>
-    request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(withCols),
-  publishAbout: (name: string) => request<AboutPage>('POST', `/api/users/${encodeURIComponent(name)}/about-blocks/publish`).then(withCols),
+  aboutBlocks: (name: string, options?: RequestOptions) =>
+    request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`, undefined, options).then(withCols),
+  aboutDraft: (name: string, timeoutMs?: number) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`, undefined, { timeoutMs }).then(withCols),
+  saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols: number | undefined, turn: DraftTurn, options: RequestOptions = {}) =>
+    request<AboutPage>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }), ...turn }, options).then(withCols),
+  publishAbout: (name: string, blocks: AboutBlock[], cols: number, pcols: number | undefined, turn: DraftTurn, timeoutMs?: number) =>
+    request<AboutPage>('POST', `/api/users/${encodeURIComponent(name)}/about-blocks/publish`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }), ...turn }, { timeoutMs }).then(withCols),
   aboutPresets: (name: string) => request<unknown>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/presets`).then(slotsOf),
   saveAboutPreset: (name: string, slot: number, blocks: AboutBlock[], cols: number, pcols?: number) =>
     request<unknown>('PUT', `/api/users/${encodeURIComponent(name)}/about-blocks/presets/${slot}`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(
@@ -960,7 +1104,7 @@ export const api = {
     uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/users/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),
   saveAvatar: (name: string, jpeg: Blob, onProgress?: Progress) =>
     uploadWithProgress<{ name: string; avatar: number }>('PUT', `/api/users/${name}/avatar`, jpeg, onProgress),
-  avatarInUse: (name: string) => request<AvatarInUse>('GET', `/api/users/${name}/avatar/use`),
+  avatarInUse: (name: string, again = false) => request<AvatarInUse>('GET', `/api/users/${name}/avatar/use`, undefined, quietly(again)),
   useAvatar: (name: string, pick: AvatarPick) => request<AvatarInUse>('PUT', `/api/users/${name}/avatar/use`, { use: pick }),
   saveSocials: (name: string, socials: Socials) => request<{ name: string; socials: Socials }>('PUT', `/api/users/${name}/socials`, socials),
   setPresence: (name: string, status: PresenceChoice) => request<{ status: PresenceChoice; presence: Presence }>('PUT', `/api/users/${name}/presence`, { status }),

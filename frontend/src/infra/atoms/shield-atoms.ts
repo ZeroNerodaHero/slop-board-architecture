@@ -1,26 +1,33 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type ShieldConfig, type ShieldMe } from '@/infra/api';
-import { meAtom, myIdAtom, sessionGone } from '@/infra/atoms/auth-atoms';
+import { meAtom, myIdAtom, signOutIfGone } from '@/infra/atoms/auth-atoms';
+import { isWriterChanged } from '@/infra/page-account';
+import { rtIdentify } from '@/infra/rt/client';
 import { b64u } from '@/infra/shield/codec';
 import { forgetBooks } from '@/infra/shield/dm-store';
 import { SHIELD_REMEMBER } from '@/infra/shield/flags';
+import { onLockElsewhere, tellLock } from '@/infra/shield/lock-mark';
 import { deriveFromSeed, seedOf } from '@/infra/shield/keys';
+import { leftCleared } from '@/infra/shield/leave-mark';
 import { canLinkPhones, keepSelf, loadSelf, type SelfRecord, seedFromLink, setCanLinkPhones, signerOf, storageKind, storeLink, wipe } from '@/infra/shield/keystore';
 import { addPasskey, forgetPasskey, type PasskeyFailure, PasskeyError, unlockWithPasskey } from '@/infra/shield/passkey';
 import { normalize, validate } from '@/infra/shield/phrase';
 import type { Signer } from '@/infra/shield/primitives';
 import { receiveSeed } from '@/infra/shield/link';
 import { bootFromDevice, getRememberPref, hasDeviceSeed, rememberAfterUnlock, rememberSeed, setRememberPref } from '@/infra/shield/remember';
+import { forgetSealed } from '@/infra/sealed-urls';
 import { shieldAuthLost } from '@/infra/session-check';
 import { type SeedDeps, type SeedResult, useSeedWith } from '@/infra/shield/seed-use';
 import {
   loadShieldPasskeys,
   shieldConfigAtom,
+  shieldLocksAtom,
   shieldMeAtom,
   shieldPasskeysAtom,
   type ShieldState,
-  shieldStateAtom
+  shieldStateAtom,
+  shieldTurns
 } from '@/infra/atoms/shield-state';
 import { store } from '@/infra/store';
 
@@ -33,18 +40,24 @@ export const shieldRememberedAtom = atom(false);
 
 let signer: Signer | null = null;
 let cacheKey: CryptoKey | null = null;
-let loading: Promise<void> | null = null;
+let loading: { id: string | null; work: Promise<void> } | null = null;
+let pressed = false;
+let presses = 0;
 
 export const shieldSigner = () => signer;
 export const shieldCacheKey = () => cacheKey;
 
 const supported = () => typeof indexedDB !== 'undefined' && typeof crypto !== 'undefined' && !!crypto.subtle;
 
-const setReady = async (record: SelfRecord) => {
-  signer = await signerOf(record);
+const setReady = async (record: SelfRecord, still = () => true): Promise<boolean> => {
+  const opened = await signerOf(record);
+  if (!still()) return false;
+  signer = opened;
   cacheKey = record.cache;
+  pressed = false;
   store.set(shieldStorageAtom, storageKind(record));
   store.set(shieldStateAtom, 'ready');
+  return true;
 };
 
 const drop = async (owner?: string) => {
@@ -62,7 +75,10 @@ const forget = async (state: ShieldState, owner?: string) => {
 };
 
 const failed = async (err: unknown) => {
-  if (await shieldAuthLost(err instanceof ApiError ? err.status : null, sessionGone)) await forget('hidden');
+  if (await shieldAuthLost(err instanceof ApiError ? err.status : null, signOutIfGone)) {
+    rtIdentify();
+    await forget('hidden');
+  }
   store.set(shieldErrorAtom, err instanceof Error ? err.message : 'something broke');
 };
 
@@ -89,7 +105,11 @@ async function load(known?: ShieldConfig): Promise<void> {
     store.set(shieldStateAtom, 'hidden');
     return;
   }
+  const from = presses;
+  const left = () => store.get(myIdAtom) !== myId;
+  const still = () => from === presses;
   const config = known ?? (await api.shieldConfig().catch(() => null));
+  if (left()) return;
   store.set(shieldConfigAtom, config);
   if (!config?.enabled.keys || !config.allowed) {
     store.set(shieldStateAtom, 'hidden');
@@ -103,12 +123,17 @@ async function load(known?: ShieldConfig): Promise<void> {
   try {
     info = await api.shieldMe();
   } catch (err) {
-    await failed(err);
+    if (!left()) await failed(err);
     return;
   }
+  if (left()) return;
+  const cleared = leftCleared();
+  if (cleared && !(await cleared)) throw new Error('not cleared yet');
+  if (left()) return;
   store.set(shieldMeAtom, info);
   if (SHIELD_REMEMBER) await loadRemember(myId, info.key?.kid ?? null);
   const local = await loadSelf().catch(() => undefined);
+  if (left()) return;
   if (local && local.accountId !== myId) {
     await forget('hidden');
   }
@@ -119,21 +144,27 @@ async function load(known?: ShieldConfig): Promise<void> {
     return;
   }
   if (mine && b64u.encode(mine.kid) === info.key.kid) {
-    await setReady(mine);
-    return;
+    if (await setReady(mine, still)) return;
+    return load(config);
   }
   if (SHIELD_REMEMBER && (await fromDevice(myId, info.key.kid, !!mine))) return;
+  if (!still()) return load(config);
   if (mine) await forget('locked');
   else store.set(shieldStateAtom, 'locked');
 }
 
 export function loadShield(known?: ShieldConfig): Promise<void> {
-  loading ??= load(known)
-    .catch(() => store.set(shieldStateAtom, 'hidden'))
+  const id = store.get(myIdAtom);
+  if (loading?.id === id) return loading.work;
+  const work: Promise<void> = load(known)
+    .catch(() => {
+      if (store.get(myIdAtom) === id) store.set(shieldStateAtom, 'hidden');
+    })
     .finally(() => {
-      loading = null;
+      if (loading?.work === work) loading = null;
     });
-  return loading;
+  loading = { id, work };
+  return shieldTurns(work);
 }
 
 const busy = async <T>(work: () => Promise<T>): Promise<T | null> => {
@@ -157,9 +188,12 @@ const remembered = async (seed: Uint8Array, accountId: string, kid: string) => {
 const seedDeps: SeedDeps = {
   put: (body) => api.putShieldKeys(body),
   keep: (k, id, at, s) => keepSelf(k, id, at, s),
-  ready: setReady,
+  ready: async (record) => void (await setReady(record)),
   now: Date.now,
-  ...(SHIELD_REMEMBER ? { done: remembered } : {})
+  done: async (seed, accountId, kid) => {
+    if (SHIELD_REMEMBER) await remembered(seed, accountId, kid);
+    tellLock('open');
+  }
 };
 
 const useSeed = async (seed: Uint8Array, expectKid: string | null): Promise<SeedResult> => {
@@ -186,7 +220,7 @@ export const loadPasskeys = loadShieldPasskeys;
 
 export type PasskeyTry = { result: PasskeyUnlock; cred: string | null };
 
-export const unlockPasskey = async (): Promise<PasskeyTry> => {
+const tryPasskey = async (): Promise<PasskeyTry> => {
   const myId = store.get(myIdAtom);
   const config = store.get(shieldConfigAtom);
   const current = store.get(shieldMeAtom)?.key?.kid ?? null;
@@ -214,6 +248,8 @@ export const unlockPasskey = async (): Promise<PasskeyTry> => {
   }
 };
 
+export const unlockPasskey = (): Promise<PasskeyTry> => shieldTurns(tryPasskey());
+
 export const addShieldPasskey = async (phrase?: string): Promise<PasskeyUnlock> => {
   const myId = store.get(myIdAtom);
   const me = store.get(meAtom);
@@ -235,9 +271,10 @@ export const addShieldPasskey = async (phrase?: string): Promise<PasskeyUnlock> 
     return 'ok';
   } catch (err) {
     if (err instanceof PasskeyError) return err.why;
-    if (err instanceof ApiError && err.status === 409) return err.message === 'keys changed' ? 'stale' : 'already';
+    const changed = err instanceof ApiError && isWriterChanged(err.data);
+    if (err instanceof ApiError && err.status === 409 && !changed) return err.message === 'keys changed' ? 'stale' : 'already';
     await failed(err);
-    return 'unsupported';
+    return changed ? 'cancelled' : 'unsupported';
   } finally {
     seed?.fill(0);
     store.set(shieldBusyAtom, false);
@@ -261,7 +298,7 @@ export const removeShieldPasskey = (cred: string) =>
     return true;
   });
 
-export const unlockWithLink = async (payload: Uint8Array): Promise<'ok' | 'bad' | 'stale'> => {
+const tryLink = async (payload: Uint8Array): Promise<'ok' | 'bad' | 'stale'> => {
   const myId = store.get(myIdAtom);
   if (!myId || store.get(shieldStateAtom) !== 'locked') return 'bad';
   store.set(shieldBusyAtom, true);
@@ -274,6 +311,8 @@ export const unlockWithLink = async (payload: Uint8Array): Promise<'ok' | 'bad' 
     store.set(shieldBusyAtom, false);
   }
 };
+
+export const unlockWithLink = (payload: Uint8Array): Promise<'ok' | 'bad' | 'stale'> => shieldTurns(tryLink(payload));
 
 export type GiveSeed = { seed: Uint8Array; kid: Uint8Array; createdMs: number };
 
@@ -341,13 +380,51 @@ export const setLinkPhones = async (on: boolean) => {
   store.set(shieldCanLinkAtom, on);
 };
 
-export const confirmSetup = (phrase: string) => busy(() => useWords(phrase, null));
+export const confirmSetup = (phrase: string) => shieldTurns(busy(() => useWords(phrase, null)));
 
-export const unlockShield = (phrase: string) => busy(() => useWords(phrase, store.get(shieldMeAtom)?.key?.kid ?? null));
+export const unlockShield = (phrase: string) => shieldTurns(busy(() => useWords(phrase, store.get(shieldMeAtom)?.key?.kid ?? null)));
 
 export const resetShield = (phrase: string) => busy(() => useWords(phrase, null));
 
-export const lockShield = () => busy(() => forget('locked'));
+const lockHere = () => {
+  presses++;
+  pressed = true;
+  signer = null;
+  cacheKey = null;
+  forgetBooks();
+  store.set(shieldStorageAtom, null);
+  if (SHIELD_REMEMBER) store.set(shieldRememberedAtom, false);
+  store.set(shieldStateAtom, 'locked');
+  store.set(shieldLocksAtom, presses);
+  forgetSealed();
+};
+
+export const lockShield = () =>
+  busy(async () => {
+    lockHere();
+    await wipe();
+    tellLock('locked');
+  });
+
+const openAgain = async () => {
+  const myId = store.get(myIdAtom);
+  const from = presses;
+  const still = () => pressed && from === presses && store.get(myIdAtom) === myId;
+  const local = await loadSelf().catch(() => undefined);
+  if (!still() || !local || local.accountId !== myId) return;
+  if (b64u.encode(local.kid) === store.get(shieldMeAtom)?.key?.kid) await setReady(local, still);
+  else await loadShield(store.get(shieldConfigAtom) ?? undefined);
+};
+
+onLockElsewhere((change) => {
+  if (change === 'open') {
+    if (pressed) void shieldTurns(openAgain());
+  } else if (store.get(shieldStateAtom) === 'ready') lockHere();
+  else {
+    presses++;
+    if (loading) pressed = true;
+  }
+});
 
 let lastId = store.get(myIdAtom);
 store.sub(myIdAtom, () => {
@@ -355,7 +432,10 @@ store.sub(myIdAtom, () => {
   if (id === lastId) return;
   const was = lastId;
   lastId = id;
-  if (was && was !== id) void forget('hidden', was);
+  if (was && was !== id) {
+    pressed = false;
+    void forget('hidden', was);
+  }
 });
 export const setShieldRemember = async (on: boolean): Promise<void> => {
   if (!SHIELD_REMEMBER) return;

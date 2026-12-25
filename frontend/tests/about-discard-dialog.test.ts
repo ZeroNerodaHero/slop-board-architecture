@@ -1,0 +1,425 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { after, afterEach, beforeEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import ts from 'typescript';
+
+import type { AboutBlock } from '../src/infra/about-blocks.ts';
+
+const STUBS: Record<string, string> = {
+  'about/AboutGrid.tsx': 'export const PHONE_AT = 560; export const useWidth = () => 800; export const GridFrame = () => null; export const cellStyle = () => ({});',
+  'about/PresetParts.tsx': 'export const splitSide = (name) => name; export const SplitPublish = ({ children }) => children;',
+  'about/AboutPreview.tsx': 'export const AboutPreview = () => null;',
+  'about/AboutSettings.tsx': 'export const AboutSettings = () => null;',
+  'shared-components/Tooltip.tsx': 'export const Tooltip = ({ children }) => children;',
+  'shared-components/MenuButton.tsx': 'export const MenuButton = () => null;'
+};
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (!/^\.{1,2}\//.test(specifier) || !context.parentURL?.includes('/src/') || /\.\w+$/.test(specifier)) return next(specifier, context);
+    try {
+      return next(`${specifier}.ts`, context);
+    } catch {
+      return next(`${specifier}.tsx`, context);
+    }
+  },
+  load(url, context, next) {
+    const stub = Object.keys(STUBS).find((end) => url.endsWith(`/${end}`));
+    if (stub) return { format: 'module', source: STUBS[stub]!, shortCircuit: true };
+    if (!url.endsWith('.tsx')) return next(url, context);
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext };
+    return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true };
+  }
+});
+await import('./alias.ts');
+
+const nothing = () => undefined;
+class Watcher {
+  observe = nothing;
+  unobserve = nothing;
+  disconnect = nothing;
+}
+type Props = Record<string, (e: unknown) => void>;
+let closedOnScreen: string[] = [];
+let frame: Promise<void> | null = null;
+class Node {
+  nodeType = 1;
+  namespaceURI = 'http://www.w3.org/1999/xhtml';
+  style = { setProperty: nothing, removeProperty: nothing };
+  dataset = {};
+  addEventListener = nothing;
+  removeEventListener = nothing;
+  scrollTo = nothing;
+  parentNode: Node | null = null;
+  kids: Node[] = [];
+  attrs = new Map<string, string>();
+  words = '';
+  open = false;
+  opener: Node | null = null;
+  nodeName: string;
+  tagName: string;
+  constructor(name: string) {
+    this.nodeName = name.toUpperCase();
+    this.tagName = this.nodeName;
+  }
+  get ownerDocument() {
+    return page;
+  }
+  get id() {
+    return this.attrs.get('id') ?? '';
+  }
+  get textContent(): string {
+    return this.words + this.kids.map((kid) => kid.textContent).join('');
+  }
+  set textContent(text: string) {
+    this.kids = [];
+    this.words = text;
+  }
+  set nodeValue(text: string) {
+    this.words = text;
+  }
+  get onScreen(): boolean {
+    return this === body || (this.parentNode?.onScreen ?? false);
+  }
+  get props(): Props {
+    return (this as unknown as Record<string, Props>)[Object.keys(this).find((key) => key.startsWith('__reactProps$'))!]!;
+  }
+  setAttribute(name: string, value: unknown) {
+    this.attrs.set(name, String(value));
+  }
+  removeAttribute(name: string) {
+    this.attrs.delete(name);
+  }
+  hasAttribute(name: string) {
+    return this.attrs.has(name);
+  }
+  appendChild(kid: Node) {
+    return this.insertBefore(kid, null);
+  }
+  insertBefore(kid: Node, before: Node | null) {
+    kid.parentNode?.removeChild(kid);
+    this.kids.splice(before ? this.kids.indexOf(before) : this.kids.length, 0, kid);
+    kid.parentNode = this;
+    return kid;
+  }
+  removeChild(kid: Node) {
+    this.kids = this.kids.filter((one) => one !== kid);
+    kid.parentNode = null;
+    return kid;
+  }
+  all(): Node[] {
+    return this.kids.flatMap((kid) => [kid, ...kid.all()]);
+  }
+  querySelector(asked: string) {
+    return this.all().find((one) => `#${one.id}` === asked) ?? null;
+  }
+  querySelectorAll() {
+    return [];
+  }
+  contains(node: Node | null): boolean {
+    return node === this || (node?.parentNode ? this.contains(node.parentNode) : false);
+  }
+  closest(asked: string): Node | null {
+    if (asked !== '[data-sheet]') return null;
+    return this.attrs.has('data-sheet') ? this : (this.parentNode?.closest(asked) ?? null);
+  }
+  setPointerCapture = nothing;
+  getBoundingClientRect() {
+    return { top: 0, left: 0, width: 0, height: 0 };
+  }
+  focus() {
+    const top = body.all().findLast((one) => one.open);
+    if (this.onScreen && !this.attrs.has('disabled') && (!top || top.contains(this))) page.activeElement = this;
+  }
+  showModal() {
+    this.opener = page.activeElement;
+    this.open = true;
+  }
+  close() {
+    if (!this.open) return;
+    this.open = false;
+    this.opener?.focus();
+    void (frame ?? Promise.resolve()).then(() => {
+      if (!this.onScreen) return;
+      closedOnScreen.push(this.id);
+      this.props.onClose!({ stopPropagation: nothing });
+    });
+  }
+}
+const body = new Node('body');
+const page = {
+  nodeType: 9,
+  nodeName: '#document',
+  addEventListener: nothing,
+  removeEventListener: nothing,
+  activeElement: null as Node | null,
+  createElement: (name: string) => new Node(name),
+  createElementNS: (_: string, name: string) => new Node(name),
+  createTextNode: (text: string) => Object.assign(new Node('#text'), { nodeType: 3, words: text }),
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  getElementById: () => null,
+  visibilityState: 'visible',
+  fonts: [],
+  documentElement: Object.assign(new Node('html'), { classList: { toggle: nothing, add: nothing, remove: nothing } }),
+  body
+};
+const disk = new Map<string, string>();
+Object.assign(globalThis, {
+  window: globalThis,
+  document: page,
+  localStorage: {
+    get length() {
+      return disk.size;
+    },
+    key: (i: number) => [...disk.keys()][i] ?? null,
+    getItem: (key: string) => disk.get(key) ?? null,
+    setItem: (key: string, value: string) => void disk.set(key, value),
+    removeItem: (key: string) => void disk.delete(key)
+  },
+  location: new URL('http://localhost/'),
+  CSS: { escape: (text: string) => text },
+  getComputedStyle: () => ({ overflowY: '' }),
+  HTMLIFrameElement: class {},
+  HTMLElement: Node,
+  Element: Node,
+  Node,
+  MutationObserver: Watcher,
+  ResizeObserver: Watcher,
+  IntersectionObserver: Watcher,
+  matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }),
+  addEventListener: nothing,
+  removeEventListener: nothing,
+  dispatchEvent: nothing,
+  scrollY: 0,
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: nothing
+});
+
+const doc = (md: string) => ({
+  cols: 16,
+  blocks: [
+    { id: 'b', kind: 'text', col: 1, row: 1, w: 4, h: 2, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 1, href: '', title: '', sub: '', md, file: 0, bg: 0 } as unknown as AboutBlock
+  ],
+  avatar: null,
+  joined: null,
+  followers: 1,
+  socials: { layout: 'row', size: 'medium', links: [] }
+});
+type Ask = { what: string; answer: (body: unknown, status?: number) => Promise<void> };
+let asks: Ask[] = [];
+let saves: string[] = [];
+let limits: number[] = [];
+const timeout = AbortSignal.timeout.bind(AbortSignal);
+AbortSignal.timeout = (ms) => {
+  limits.push(ms);
+  return timeout(ms);
+};
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const { pathname } = new URL(String(input instanceof Request ? input.url : input), 'http://localhost/');
+  if (pathname === '/api/me') return Response.json({ id: 'id-ann', name: 'ann' });
+  if (init?.method === 'PUT') {
+    const sent = JSON.parse(String(init.body)) as { blocks: AboutBlock[]; stamp: string };
+    saves.push(sent.blocks[0]!.md!);
+    return Response.json({ ...doc(sent.blocks[0]!.md!), changed: true, version: sent.stamp });
+  }
+  const what = pathname.endsWith('/publish') ? 'publish' : pathname.endsWith('/draft') ? 'draft' : pathname.endsWith('/about-blocks') ? 'page' : null;
+  if (what === null) return Response.json(pathname.endsWith('/presets') ? { slots: [null, null, null] } : {});
+  return new Promise<Response>((done) => {
+    asks.push({
+      what,
+      answer: (answer, status = 200) => {
+        done(Response.json(answer, { status }));
+        return settle();
+      }
+    });
+  });
+}) as typeof fetch;
+
+const { createElement } = await import('react');
+const { flushSync } = await import('react-dom');
+const { createRoot } = await import('react-dom/client');
+const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
+const { store } = await import('../src/infra/store.ts');
+const { AboutDesk } = await import('../src/infra/about-desk.ts');
+const { AboutEditor } = await import('../src/shared-components/about/AboutEditor.tsx');
+
+const DIALOG = 'about-discard-confirm';
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done));
+};
+const at = (id: string) => body.all().find((one) => one.id === id) ?? null;
+const press = async (id: string) => {
+  const button = at(id);
+  assert.ok(button, `${id} is not on the screen`);
+  if (!button.attrs.has('disabled')) flushSync(() => button.props.onClick!({ detail: 1, target: button, currentTarget: button, timeStamp: 0 }));
+  await settle();
+};
+const isOpen = () => at(DIALOG)?.open === true;
+let desk: InstanceType<typeof AboutDesk>;
+let quit = nothing;
+
+const typed = async () => {
+  desk = new AboutDesk('ann', { ...doc('old'), changed: true, version: 'v1' });
+  const root = createRoot(body as unknown as Element);
+  flushSync(() => root.render(createElement(AboutEditor, { name: 'ann', desk, meta: doc('old'), onClose: nothing })));
+  quit = () => flushSync(() => root.unmount());
+  desk.edit(doc('mine').blocks, 16, true);
+  await new Promise((done) => setTimeout(done, 5));
+  await settle();
+  assert.deepEqual(saves, ['mine']);
+};
+const words = () => desk.latest.current[0]!.md;
+const discarding = async () => {
+  await typed();
+  await press('about-discard');
+  assert.ok(isOpen(), 'the discard dialog opens');
+  await press(`${DIALOG}-yes`);
+};
+const draftIs = () => asks[0]!.answer({ ...doc('mine'), changed: true, version: 'v2' });
+
+beforeEach(() => {
+  asks = [];
+  saves = [];
+  limits = [];
+  closedOnScreen = [];
+  frame = null;
+  disk.clear();
+  page.activeElement = null;
+  store.set(meAtom, 'ann');
+  store.set(myIdAtom, 'id-ann');
+});
+afterEach(async () => {
+  asks.forEach((ask) => void ask.answer({}, 500));
+  await settle();
+  quit();
+  await settle();
+});
+after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref());
+
+test('a refused publish says it was not published', async () => {
+  await typed();
+  await press('about-done');
+  await asks[0]!.answer({ error: 'the draft changed since', code: 'draft_moved', version: 'other-1', age: 0 }, 409);
+  assert.match(at('about-draft')!.textContent, /^not published/, `after a refused publish the bar says "${at('about-draft')!.textContent}"`);
+});
+
+test('the discard dialog stays until the published page is there', async () => {
+  await discarding();
+  assert.ok(isOpen(), 'the discard dialog closed at once, before anything was read');
+  await draftIs();
+  assert.ok(isOpen(), 'the discard dialog closed before the published page was there');
+  assert.equal(words(), 'mine');
+  await asks[1]!.answer(doc('live'));
+  assert.equal(at(DIALOG), null, 'the discard dialog is still on the screen after the discard');
+  assert.equal(words(), 'live', 'the editor does not show the published page');
+});
+
+test('the discard dialog closes by itself before it is taken away', async () => {
+  await discarding();
+  await draftIs();
+  await asks[1]!.answer(doc('live'));
+  assert.deepEqual(closedOnScreen, [DIALOG], 'the arrow beside done gets no focus event, so its label is missing after a discard by keyboard');
+});
+
+test('keep stops a discard that is still reading', async () => {
+  await discarding();
+  await draftIs();
+  await press(`${DIALOG}-no`);
+  assert.equal(at(DIALOG), null, 'keep did not close the discard dialog');
+  await asks[1]!.answer(doc('live'));
+  assert.equal(words(), 'mine', 'the page was discarded although keep was pressed');
+});
+
+test('keep stops a discard whose answer comes before the browser says the dialog closed', async () => {
+  await discarding();
+  await draftIs();
+  let next = nothing;
+  frame = new Promise((done) => {
+    next = done as typeof nothing;
+  });
+  await press(`${DIALOG}-no`);
+  assert.equal(isOpen(), false);
+  await asks[1]!.answer(doc('live'));
+  next();
+  await settle();
+  assert.equal(at(DIALOG), null);
+  assert.equal(words(), 'mine', 'the page was discarded although keep was pressed');
+});
+
+test('swiping the discard sheet away stops a discard from the moment the finger lifts', async () => {
+  await discarding();
+  await draftIs();
+  const grab = at(DIALOG)!.all().find((one) => one.attrs.has('data-sheet-grab'))!;
+  const finger = (clientY: number) => ({ button: 0, pointerId: 1, clientY, timeStamp: clientY, currentTarget: grab });
+  grab.props.onPointerDown!(finger(0));
+  grab.props.onPointerMove!(finger(300));
+  grab.props.onPointerUp!(finger(300));
+  assert.ok(isOpen(), 'the sheet still slides');
+  await asks[1]!.answer(doc('live'));
+  assert.equal(words(), 'mine', 'the page was discarded although the sheet was swiped away');
+});
+
+test('a second press on discard asks for nothing again', async () => {
+  await discarding();
+  await press(`${DIALOG}-yes`);
+  assert.deepEqual(asks.map((ask) => ask.what), ['draft'], 'two presses on discard read the page twice');
+  await press(`${DIALOG}-no`);
+  await press('about-discard');
+  await press(`${DIALOG}-yes`);
+  await asks[0]!.answer({ ...doc('mine'), changed: true, version: 'v2' });
+  assert.equal(asks.filter((ask) => ask.what === 'page').length, 1);
+  assert.ok(isOpen(), 'the first discard, stopped with keep, closed the dialog of the second');
+  assert.equal(words(), 'mine');
+});
+
+test('a page that cannot be read is said, and focus goes back to discard', async () => {
+  await discarding();
+  at(DIALOG)!.focus();
+  await asks[0]!.answer({ error: 'down' }, 500);
+  assert.equal(at(`${DIALOG}-error-dialog-title`)?.textContent, 'could not load this page', 'discard failed and nothing on the screen says so');
+  assert.equal(words(), 'mine');
+  await press(`${DIALOG}-error-dialog-ok`);
+  assert.equal(at(`${DIALOG}-error-dialog`), null, 'ok did not close the message');
+  assert.ok(isOpen(), 'the discard dialog is gone after ok');
+  assert.equal(page.activeElement?.id, `${DIALOG}-yes`, 'after ok a ring is drawn around the whole discard dialog');
+});
+
+test('discard looks busy only when the answer takes long, and keep still works', async () => {
+  await discarding();
+  const yes = at(`${DIALOG}-yes`)!;
+  assert.deepEqual([yes.attrs.has('disabled'), yes.attrs.get('aria-busy')], [false, 'false'], 'discard flickers on a quick answer');
+  await new Promise((done) => setTimeout(done, 350));
+  await settle();
+  assert.deepEqual([yes.attrs.has('disabled'), yes.attrs.get('aria-busy')], [true, 'true'], 'nothing shows that discard is working');
+  assert.equal(yes.textContent, 'discard');
+  await press(`${DIALOG}-no`);
+  assert.equal(at(DIALOG), null, 'keep does not close the dialog while discard works');
+});
+
+test('a discard that worked for long and failed can be pressed again', async () => {
+  await discarding();
+  await new Promise((done) => setTimeout(done, 350));
+  await asks[0]!.answer({ error: 'down' }, 500);
+  await press(`${DIALOG}-error-dialog-ok`);
+  assert.equal(page.activeElement?.id, `${DIALOG}-yes`, 'after ok a ring is drawn around the whole discard dialog');
+  await press(`${DIALOG}-yes`);
+  await asks[1]!.answer({ ...doc('mine'), changed: true, version: 'v2' });
+  await asks[2]!.answer(doc('live'));
+  assert.equal(words(), 'live');
+});
+
+test('the two reads of a discard share one time limit', async (t) => {
+  await typed();
+  await press('about-discard');
+  limits = [];
+  await press(`${DIALOG}-yes`);
+  const now = performance.now.bind(performance);
+  t.mock.method(performance, 'now', () => now() + 12_000);
+  await draftIs();
+  assert.equal(limits[0], 15_000);
+  assert.ok(limits[1]! <= 3000 && limits[1]! > 0, `a discard on a dead connection waits ${12 + limits[1]! / 1000} s before it says so`);
+});

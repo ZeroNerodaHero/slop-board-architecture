@@ -1,4 +1,4 @@
-const { chromium, request } = require('playwright');
+const { chromium, request } = require('./browser');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const RUN = Date.now().toString(36).slice(-5);
 const STAR = 'star' + RUN;
@@ -29,6 +29,14 @@ const body = async (res) => {
   }
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ROWS = '#notifications-list [id^="notification-"][data-kind]';
+const switchAndSave = async (page, id) => {
+  const [saved] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === 'PUT' && /\/api\/notifications\/settings$/.test(r.url()), { timeout: 5000 }),
+    page.click(id)
+  ]);
+  expect(saved.status() === 200, `saving ${id} got ${saved.status()}`);
+};
 
 (async () => {
   const star = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
@@ -37,12 +45,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const anon = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const inbox = async (ctx) => (await body(await ctx.get('/api/notifications'))) || { settings: null, items: [] };
   const unreadOf = async (ctx) => (await inbox(ctx)).items.filter((n) => !n.read).length;
+  const dismissFollowFrom = async (name) => {
+    const row = (await inbox(fan)).items.find((n) => n.kind === 'follow' && n.name === name);
+    expect(row, `${FAN} has no follow row from ${name} to dismiss`);
+    const gone = await fan.delete(`/api/notifications/${row.id}`);
+    expect(gone.status() === 204, `dismissing row ${row.id} got ${gone.status()}`);
+  };
   const freshDms = async (tag) => {
     for (const [ctx, name] of [
       [pal, PAL],
       [star, STAR]
     ]) {
-      const sent = await ctx.post(`/api/dm/${FAN}`, { data: { text: `${tag} from ${name}` } });
+      const sent = await ctx.post(`/api/dm/${FAN}`, { data: { text: `${tag} from ${name === PAL ? 'pal' : 'star'}` } });
       expect(sent.status() === 201, `${name}'s line got ${sent.status()}: ${JSON.stringify(await body(sent))}`);
     }
     const { items } = await inbox(fan);
@@ -81,9 +95,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     return 'three accounts, settings round-trip';
   });
 
+  let fanFollowedAt = 0;
   await step('a follow is a row in the followed inbox, unread, once: an unfollow and a follow again add none', async () => {
     const follow = await fan.post(`/api/users/${STAR}/follow`);
     expect(follow.status() === 204, `fan following star got ${follow.status()}`);
+    fanFollowedAt = performance.now();
     const { items } = await inbox(star);
     expect(items.length === 1, `star's inbox has ${items.length} rows (want 1): ${JSON.stringify(items)}`);
     const row = items[0];
@@ -199,7 +215,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     return `row ${unreadDm[0].id} was the one unread line`;
   });
 
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true, args: ARGS });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const login = async (p, name) => {
     await p.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });
@@ -223,8 +239,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await second.waitForFunction((n) => document.querySelector('#notifications-unread')?.textContent === String(n), unread, { timeout: 10000 });
     await page.click('#notifications');
     await page.waitForSelector('#notifications-panel[open]', { timeout: 10000 });
-    await page.waitForFunction((n) => document.querySelectorAll('#notifications-list [id^="notification-"]').length === n, before.items.length, { timeout: 10000 });
-    const marked = await page.$$eval('#notifications-list [id^="notification-"][data-fresh]', (els) => els.map((e) => e.dataset.kind).sort());
+    await page.waitForFunction(([sel, n]) => document.querySelectorAll(sel).length === n, [ROWS, before.items.length], { timeout: 10000 });
+    const marked = await page.$$eval(`${ROWS}[data-fresh]`, (els) => els.map((e) => e.dataset.kind).sort());
     expect(JSON.stringify(marked) === JSON.stringify(['follow']), `the marked rows are ${JSON.stringify(marked)}`);
     const follow = before.items.find((n) => n.kind === 'follow' && !n.read);
     const href = await page.getAttribute(`#notification-${follow.id}`, 'href');
@@ -237,6 +253,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   });
 
   await step('a row pushed into the open list is there within 5s, marked, and read at once; escape closes the list', async () => {
+    await sleep(Math.max(0, fanFollowedAt + 6000 - performance.now()));
     const follow = await star.post(`/api/users/${FAN}/follow`);
     expect(follow.status() === 204, `star following fan got ${follow.status()}`);
     await page.waitForFunction((n) => [...document.querySelectorAll('#notifications-list [data-kind="follow"]')].some((e) => e.textContent.includes(n) && e.dataset.fresh), STAR, {
@@ -261,13 +278,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.waitForSelector('#user-modal[open]', { timeout: 5000 });
     expect((await page.getAttribute('#tab-notifications', 'aria-selected')) === 'true', 'the notifications tab is the open one');
     expect(await page.isChecked('#notify-dm'), 'dm reads on');
-    await page.click('#notify-dm');
-    await page.waitForFunction(() => document.querySelector('#notify-settings-note')?.textContent === 'saved', null, { timeout: 5000 });
+    await switchAndSave(page, '#notify-dm');
     let { settings } = await inbox(fan);
     expect(settings.dm === false && settings.mention === true, `after the switch: ${JSON.stringify(settings)}`);
-    await page.click('#notify-dm');
-    await page.waitForFunction(() => document.querySelector('#notify-dm')?.checked === true, null, { timeout: 5000 });
-    await sleep(300);
+    await switchAndSave(page, '#notify-dm');
+    expect(await page.isChecked('#notify-dm'), 'dm reads on again once saved');
     ({ settings } = await inbox(fan));
     expect(settings.dm === true, `switched back: ${JSON.stringify(settings)}`);
     await page.click('#user-modal-close');
@@ -359,8 +374,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       expect(bell === String(unread), `after the held inbox arrived the bell says ${bell} (want ${unread})`);
       await p.click('#notifications');
       await p.waitForSelector('#notifications-panel[open]', { timeout: 10000 });
-      await p.waitForSelector('#notifications-list [id^="notification-"]', { timeout: 10000 });
-      const shown = await p.$$eval('#notifications-list [id^="notification-"]', (els) =>
+      await p.waitForSelector(ROWS, { timeout: 10000 });
+      await p.waitForFunction((rows) => [...document.querySelectorAll(rows)].some((e) => e.textContent.includes('sent you a friend request')), ROWS, { timeout: 10000 }).catch(() => undefined);
+      const shown = await p.$$eval(ROWS, (els) =>
         els.map((e) => ({ id: Number(e.id.replace('notification-', '')), kind: e.dataset.kind, text: e.textContent || '' }))
       );
       const ids = new Set(mine.items.map((n) => n.id));
@@ -369,7 +385,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         `the panel listed ${JSON.stringify(shown)} (want ${STAR}'s rows ${JSON.stringify([...ids])})`
       );
       expect(
-        shown.some((r) => r.kind === 'follow' && r.text.includes(FAN) && r.text.includes('followed you')),
+        shown.some((r) => r.kind === 'follow' && r.text.includes(FAN) && r.text.includes('sent you a friend request')),
         `the panel does not list ${FAN}'s follow: ${JSON.stringify(shown)}`
       );
       expect(!shown.some((r) => r.kind === 'dm'), `the previous login's dm rows are on the panel: ${JSON.stringify(shown)}`);
@@ -394,7 +410,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     }
   });
 
-  await step("the tab's inbox GET, held until a switch has saved, leaves the switch off and the note saved", async () => {
+  await step("the tab's inbox GET, held until a switch has saved, leaves the switch off and no note", async () => {
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
     const p = await ctx.newPage();
     let release = () => {};
@@ -432,8 +448,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       }
       expect(await p.isChecked('#notify-dm'), 'dm reads on');
       turnedOff = true;
-      await p.click('#notify-dm');
-      await p.waitForFunction(() => document.querySelector('#notify-settings-note')?.textContent === 'saved', null, { timeout: 5000 });
+      await switchAndSave(p, '#notify-dm');
       expect((await p.isChecked('#notify-dm')) === false, 'dm reads off once saved');
       const { settings } = await inbox(fan);
       expect(settings.dm === false, `the api after the switch: ${JSON.stringify(settings)}`);
@@ -441,8 +456,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await sleep(300);
       expect((await p.isChecked('#notify-dm')) === false, 'dm stays off after the held inbox GET');
       const note = await p.textContent('#notify-settings-note');
-      expect(note === 'saved', `the note after the held inbox GET: ${JSON.stringify(note)}`);
-      return 'switch stayed off, note saved';
+      expect(note === '', `the note after the held inbox GET: ${JSON.stringify(note)}`);
+      return 'switch stayed off, no note';
     } finally {
       release();
       try {
@@ -459,10 +474,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   await step('a failed inbox GET stays unloaded: a pushed follow is not the list, and opening asks again before anything is marked read', async () => {
     const older = await freshDms('before the failed get');
+    await dismissFollowFrom(STAR);
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
     const p = await ctx.newPage();
     let gets = 0;
-    let failedOnce = false;
+    let down = true;
     let reads = 0;
     let releaseFail = () => {};
     const failGate = new Promise((resolve) => {
@@ -475,8 +491,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           return;
         }
         gets += 1;
-        if (!failedOnce) {
-          failedOnce = true;
+        if (down) {
           await failGate;
           await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'down' }) });
           return;
@@ -489,14 +504,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       });
       await login(p, FAN);
       const untilFail = Date.now() + 10000;
-      while (!failedOnce) {
+      while (!gets) {
         if (Date.now() > untilFail) throw new Error('login sent no inbox GET');
         await sleep(50);
       }
       await sleep(1000);
       releaseFail();
       await sleep(300);
-      expect(gets === 1, `inbox GETs before the push: ${gets}`);
       const off = await star.post(`/api/users/${FAN}/unfollow`);
       expect(off.status() === 204, `unfollow got ${off.status()}`);
       const follow = await star.post(`/api/users/${FAN}/follow`);
@@ -509,6 +523,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       expect(still.length === 2 && still.every((n) => !n.read), `the older rows after the push: ${JSON.stringify(still)}`);
       expect(reads === 0, `a read PUT landed before the bell was opened (${reads})`);
       expect(!(await p.$('#notifications-unread')), 'the bell counted a list that was never loaded');
+      down = false;
       const getsBeforeOpen = gets;
       const wantOlder = older.map((n) => n.id);
       await p.click('#notifications');
@@ -518,11 +533,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       let lastIds = [];
       const untilShown = Date.now() + 10000;
       while (Date.now() < untilShown) {
-        lastIds = await p.$$eval('#notifications-list [id^="notification-"]', (els) => els.map((e) => Number(e.id.replace('notification-', ''))));
+        lastIds = await p.$$eval(ROWS, (els) => els.map((e) => Number(e.id.replace('notification-', ''))));
         let hasOlder = wantOlder.every((id) => lastIds.includes(id));
         if (reads > 0 && lastIds.length > 0 && !hasOlder) {
           await sleep(50);
-          lastIds = await p.$$eval('#notifications-list [id^="notification-"]', (els) => els.map((e) => Number(e.id.replace('notification-', ''))));
+          lastIds = await p.$$eval(ROWS, (els) => els.map((e) => Number(e.id.replace('notification-', ''))));
           hasOlder = wantOlder.every((id) => lastIds.includes(id));
           if (!hasOlder) readTooSoon = true;
         }
@@ -545,15 +560,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   });
 
   await step('a follow that lands while the first inbox GET is in flight is in the list when that GET lands', async () => {
+    await dismissFollowFrom(PAL);
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
     const p = await ctx.newPage();
     let release = () => {};
     const gate = new Promise((resolve) => {
       release = resolve;
     });
+    let releaseAgain = () => {};
+    const againGate = new Promise((resolve) => {
+      releaseAgain = resolve;
+    });
     let gets = 0;
-    let holding = false;
     let fetched = 0;
+    let again = 0;
+    let againLanded = false;
+    const bell = async () => {
+      const el = await p.$('#notifications-unread');
+      return el ? (await el.textContent()) || '' : '';
+    };
+    const listed = () => p.$$eval(ROWS, (els) => els.map((e) => ({ id: Number(e.id.replace('notification-', '')), kind: e.dataset.kind, text: e.textContent || '' })));
     let needFollow = false;
     try {
       await p.route(/\/api\/notifications$/, async (route) => {
@@ -562,15 +588,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           return;
         }
         gets += 1;
-        if (holding) {
+        const turn = gets;
+        if (turn > 2) {
           await route.continue();
           return;
         }
-        holding = true;
         const response = await route.fetch();
-        fetched = response.status();
-        await gate;
+        if (turn === 1) {
+          fetched = response.status();
+          await gate;
+          await route.fulfill({ response });
+          return;
+        }
+        again = response.status();
+        await againGate;
         await route.fulfill({ response });
+        againLanded = true;
       });
       await login(p, FAN);
       const untilFetched = Date.now() + 10000;
@@ -601,35 +634,58 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       expect(still && still.read === false, `the follow was marked read while the list was loading: ${JSON.stringify(still)}`);
       expect(!(await p.$('#notifications-unread')), 'the bell counted a list that was still loading');
       expect(gets === 1, `inbox GETs while the first was held: ${gets}`);
+      const isFollow = (r) => r.id === row.id && r.kind === 'follow' && r.text.includes(PAL) && r.text.includes('your friend request');
+      const want = String(during.items.filter((n) => !n.read).length);
       release();
       const untilBell = Date.now() + 10000;
-      while (!(await p.$('#notifications-unread'))) {
-        if (Date.now() > untilBell) break;
+      let counted = await bell();
+      while (counted !== want && Date.now() < untilBell) {
         await sleep(50);
+        counted = await bell();
       }
+      expect(counted === want, `the bell after the held inbox GET says ${JSON.stringify(counted)} (want ${want})`);
+      const untilMore = Date.now() + 2000;
+      while (gets === 1 && Date.now() < untilMore) await sleep(50);
+      const untilAgain = Date.now() + 10000;
+      while (gets === 2 && !again && Date.now() < untilAgain) await sleep(50);
       const getsBeforeOpen = gets;
-      expect(getsBeforeOpen === 1, `inbox GETs before the list was opened: ${gets}`);
+      expect(getsBeforeOpen <= 2, `inbox GETs before the list was opened: ${gets} (want the held one and at most one more)`);
+      expect(getsBeforeOpen === 1 || again === 200, `the inbox GET after the held one got ${again}`);
       await p.click('#notifications');
       await p.waitForSelector('#notifications-panel[open]', { timeout: 10000 });
-      let listed = false;
-      let lastText = '';
+      let rows = [];
       const untilShown = Date.now() + 10000;
       while (Date.now() < untilShown) {
-        const el = await p.$(`#notification-${row.id}[data-kind="follow"]`);
-        if (el) {
-          lastText = (await el.textContent()) || '';
-          if (lastText.includes(PAL) && lastText.includes('followed you')) {
-            listed = true;
-            break;
-          }
-        }
+        rows = await listed();
+        if (rows.some(isFollow) && (await bell()) === '') break;
         await sleep(50);
       }
-      expect(listed, `the panel does not list follow ${row.id} from ${PAL}: ${JSON.stringify(lastText)}`);
-      expect(gets === getsBeforeOpen, `opening the list sent another inbox GET (${gets})`);
-      return `follow ${row.id} listed`;
+      expect(rows.filter(isFollow).length === 1, `the panel does not list follow ${row.id} from ${PAL} once: ${JSON.stringify(rows)}`);
+      expect((await bell()) === '', `the bell still counts with the list open: ${JSON.stringify(await bell())}`);
+      expect(!againLanded, 'the inbox GET after the held one landed before the list was checked');
+      releaseAgain();
+      const untilLanded = Date.now() + 10000;
+      while (getsBeforeOpen === 2 && !againLanded) {
+        if (Date.now() > untilLanded) throw new Error('the inbox GET after the held one did not land');
+        await sleep(50);
+      }
+      await sleep(1000);
+      const kept = await listed();
+      expect(kept.filter(isFollow).length === 1, `follow ${row.id} is not in the list once after the last inbox GET: ${JSON.stringify(kept)}`);
+      expect(JSON.stringify(kept.map((r) => r.id)) === JSON.stringify(rows.map((r) => r.id)), `the last inbox GET changed the list: ${JSON.stringify(rows)} then ${JSON.stringify(kept)}`);
+      expect((await bell()) === '', `the bell counts again after the last inbox GET: ${JSON.stringify(await bell())}`);
+      expect(gets === getsBeforeOpen, `another inbox GET came with the list open (${gets}, ${getsBeforeOpen} before)`);
+      await p.keyboard.press('Escape');
+      await p.waitForFunction(() => !document.querySelector('#notifications-panel'), null, { timeout: 5000 });
+      await p.click('#notifications');
+      await p.waitForSelector('#notifications-panel[open]', { timeout: 10000 });
+      await p.waitForSelector(`#notification-${row.id}[data-kind="follow"]`, { timeout: 10000 });
+      await sleep(500);
+      expect(gets === getsBeforeOpen, `opening the list sent another inbox GET (${gets}, ${getsBeforeOpen} before)`);
+      return `follow ${row.id} listed, ${gets} inbox GETs`;
     } finally {
       release();
+      releaseAgain();
       if (needFollow) await pal.post(`/api/users/${FAN}/follow`);
       await p.close();
       await ctx.close();
@@ -1170,7 +1226,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     }
   });
 
-  await step('an older settings response, released after a newer save, leaves both switches off and the note saved', async () => {
+  await step('a switch clicked while an older save is held is saved after it: both switches stay off, no note', async () => {
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
     const p = await ctx.newPage();
     let release = () => {};
@@ -1179,6 +1235,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     });
     let holding = false;
     let held = 0;
+    let puts = 0;
     try {
       await login(p, FAN);
       await p.hover('#user-panel');
@@ -1197,6 +1254,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         { timeout: 10000 }
       );
       await p.route(/\/api\/notifications\/settings$/, async (route) => {
+        if (route.request().method() === 'PUT') puts += 1;
         if (route.request().method() !== 'PUT' || holding) {
           await route.continue();
           return;
@@ -1215,26 +1273,30 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       }
       expect(held === 200, `the held settings PUT got ${held}`);
       await p.click('#notify-follow');
-      await p.waitForFunction(() => document.querySelector('#notify-settings-note')?.textContent === 'saved', null, { timeout: 5000 });
-      expect((await p.isChecked('#notify-dm')) === false, 'dm reads off once follow has saved');
-      expect((await p.isChecked('#notify-follow')) === false, 'follow reads off once saved');
+      await sleep(300);
+      expect((await p.isChecked('#notify-dm')) === false && (await p.isChecked('#notify-follow')) === false, 'both switches read off while the older save is held');
+      expect(puts === 1, `settings PUTs while the older save is held: ${puts}`);
       const during = await inbox(fan);
       expect(
-        during.settings && during.settings.dm === false && during.settings.follow === false && during.settings.mention === true,
-        `the api after the second save: ${JSON.stringify(during.settings)}`
+        during.settings && during.settings.dm === false && during.settings.follow === true && during.settings.mention === true,
+        `the api while the older save is held: ${JSON.stringify(during.settings)}`
       );
-      release();
+      const [saved] = await Promise.all([
+        p.waitForResponse((r) => r.request().method() === 'PUT' && r.request().postDataJSON().follow === false, { timeout: 5000 }),
+        release()
+      ]);
+      expect(saved.status() === 200 && puts === 2, `the newer save got ${saved.status()} after ${puts} settings PUTs`);
       await sleep(300);
       expect((await p.isChecked('#notify-dm')) === false, 'dm stays off after the older settings response');
       expect((await p.isChecked('#notify-follow')) === false, 'follow stays off after the older settings response');
       const note = await p.textContent('#notify-settings-note');
-      expect(note === 'saved', `the note after the older settings response: ${JSON.stringify(note)}`);
+      expect(note === '', `the note after both saves: ${JSON.stringify(note)}`);
       const after = await inbox(fan);
       expect(
         after.settings && after.settings.dm === false && after.settings.follow === false && after.settings.mention === true,
-        `the api after the older response: ${JSON.stringify(after.settings)}`
+        `the api after both saves: ${JSON.stringify(after.settings)}`
       );
-      return 'both switches stayed off, note saved';
+      return 'both switches stayed off, 2 saves in order';
     } finally {
       release();
       try {
@@ -1519,8 +1581,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       expect(await p.isChecked('#notify-follow'), 'follow stays on after the held settings PUT');
       const noteHeld = await p.textContent('#notify-settings-note');
       expect(noteHeld === '', `the note after the held settings PUT: ${JSON.stringify(noteHeld)}`);
-      await p.click('#notify-mention');
-      await p.waitForFunction(() => document.querySelector('#notify-settings-note')?.textContent === 'saved', null, { timeout: 5000 });
+      await switchAndSave(p, '#notify-mention');
       expect((await p.isChecked('#notify-mention')) === false, 'mention reads off once saved');
       expect(await p.isChecked('#notify-dm') && (await p.isChecked('#notify-follow')), 'dm and follow stay on');
       const after = await inbox(star);
@@ -1759,12 +1820,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       expect(reset && reset.mention === true && reset.follow === true && reset.dm === true, `settings reset: ${JSON.stringify(reset)}`);
       await openNotify(p1);
       await openNotify(p2);
-      await p1.click('#notify-dm');
-      await p1.waitForFunction(() => document.querySelector('#notify-settings-note')?.textContent === 'saved', null, { timeout: 5000 });
+      await switchAndSave(p1, '#notify-dm');
       const afterDm = await inbox(fan);
       expect(afterDm.settings && afterDm.settings.dm === false, `the api after dm off: ${JSON.stringify(afterDm.settings)}`);
-      await p2.click('#notify-mention');
-      await p2.waitForFunction(() => document.querySelector('#notify-settings-note')?.textContent === 'saved', null, { timeout: 5000 });
+      await switchAndSave(p2, '#notify-mention');
       const after = await inbox(fan);
       expect(
         after.settings && after.settings.dm === false && after.settings.follow === true && after.settings.mention === false,

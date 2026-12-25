@@ -1,6 +1,7 @@
-import { ApiError } from '@/infra/api';
+import { ApiError, TOOK_TOO_LONG } from '@/infra/api';
 import { shieldConfigAtom } from '@/infra/atoms/shield-state';
 import { readVideo } from '@/infra/chat-video';
+import { pageAccount, writerChanged } from '@/infra/page-account';
 import { compressChatImage } from '@/infra/picture';
 import { measurePicture } from '@/infra/picture-size';
 import type { SealedOpen } from '@/infra/sealed-urls';
@@ -10,6 +11,7 @@ import { type EmbedCard, embedCard, type Inner, MAX_PEAKS, type MediaRef, type S
 import { digest } from '@/infra/shield/primitives';
 import { type MediaKind, readToken, verifyToken } from '@/infra/shield/token';
 import { store } from '@/infra/store';
+import { uploadLimit } from '@/infra/upload-limit';
 
 type Progress = (sent: number) => void;
 type Meta = { w?: number; h?: number; duration_ms?: number };
@@ -24,15 +26,46 @@ const placeQuery = (place: string) => `place=${encodeURIComponent(place)}`;
 async function failOf(res: Response): Promise<never> {
   const data: unknown = await res.json().catch(() => null);
   const said = data && typeof data === 'object' && 'error' in data ? String((data as { error: unknown }).error) : '';
+  writerChanged(data);
   throw new ApiError(said || `http ${res.status}`, res.status, data);
 }
 
-async function post(path: string, body: Blob | string, type: string): Promise<Response> {
+async function post(path: string, body: string): Promise<Response> {
   try {
-    return await fetch(path, { method: 'POST', headers: { 'content-type': type }, body, credentials: 'same-origin', cache: 'no-store' });
+    return await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', ...pageAccount('POST') }, body, credentials: 'same-origin', cache: 'no-store' });
   } catch {
     throw new ApiError(OFFLINE, 0);
   }
+}
+
+function put(path: string, body: Blob, onProgress?: Progress): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const end = () => {
+      limit.end();
+      reject(new ApiError(OFFLINE, 0));
+    };
+    const limit = uploadLimit(() => {
+      end();
+      xhr.abort();
+    });
+    xhr.open('POST', path);
+    xhr.responseType = 'arraybuffer';
+    for (const [name, value] of Object.entries({ 'content-type': body.type || 'application/octet-stream', ...pageAccount('POST') })) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (e) => {
+      limit.moved(e.lengthComputable && e.loaded >= e.total);
+      if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
+    };
+    xhr.onprogress = () => limit.moved(true);
+    xhr.onload = () => {
+      if (xhr.status === TOOK_TOO_LONG) return end();
+      limit.end();
+      const said = xhr.response as ArrayBuffer;
+      resolve(new Response(said.byteLength > 0 ? said : null, { status: xhr.status, headers: { 'content-type': xhr.getResponseHeader('content-type') ?? '' } }));
+    };
+    xhr.onerror = end;
+    xhr.send(body);
+  });
 }
 
 const nat = (x: unknown): number | undefined => (typeof x === 'number' && Number.isInteger(x) && x > 0 ? x : undefined);
@@ -56,7 +89,7 @@ async function partOf(form: FormData, file: string, token: string): Promise<Part
 
 async function check(kind: 'image' | 'video' | 'audio' | 'preview', body: Blob, place: string): Promise<Checked> {
   const path = kind === 'video' ? `/api/shield/media/check/video?${placeQuery(place)}` : `/api/shield/media/check?kind=${kind}&${placeQuery(place)}`;
-  const res = await post(path, body, body.type || 'application/octet-stream');
+  const res = await put(path, body);
   if (!res.ok) return failOf(res);
   const form = await res.formData().catch(() => null);
   const file = form && (await partOf(form, 'file', 'token'));
@@ -66,27 +99,10 @@ async function check(kind: 'image' | 'video' | 'audio' | 'preview', body: Blob, 
   return { ...file, meta: metaOf(form.get('meta')), poster };
 }
 
-function upload(id: string, tid: string, ct: Uint8Array, onProgress?: Progress): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', `/api/shield/blobs?id=${encodeURIComponent(id)}&token=${encodeURIComponent(tid)}`);
-    xhr.setRequestHeader('content-type', 'application/octet-stream');
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
-    };
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) return resolve();
-      let said = '';
-      try {
-        said = String((JSON.parse(xhr.responseText) as { error?: unknown }).error ?? '');
-      } catch {
-        said = '';
-      }
-      reject(new ApiError(said || `http ${xhr.status}`, xhr.status));
-    };
-    xhr.onerror = () => reject(new ApiError(OFFLINE, 0));
-    xhr.send(new Blob([ct as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
-  });
+async function upload(id: string, tid: string, ct: Uint8Array, onProgress?: Progress): Promise<void> {
+  const body = new Blob([ct as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' });
+  const res = await put(`/api/shield/blobs?id=${encodeURIComponent(id)}&token=${encodeURIComponent(tid)}`, body, onProgress);
+  if (!res.ok) return failOf(res);
 }
 
 async function sealPart(part: Part, kind: MediaKind, meta: Meta, onProgress?: Progress): Promise<MediaRef> {
@@ -132,7 +148,7 @@ export async function sealVoice(blob: Blob, durationMs: number, peaks: readonly 
 export async function unfurlCard(url: string, place: string): Promise<EmbedCard | null> {
   const href = safeHttps(url);
   if (!href) return null;
-  const res = await post('/api/shield/unfurl', JSON.stringify({ url: href, place }), 'application/json');
+  const res = await post('/api/shield/unfurl', JSON.stringify({ url: href, place }));
   if (res.status === 204 || !res.ok) return null;
   const form = await res.formData().catch(() => null);
   const raw = form?.get('card');

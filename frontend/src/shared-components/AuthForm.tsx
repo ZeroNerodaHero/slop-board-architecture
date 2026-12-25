@@ -8,6 +8,7 @@ import { authenticate, intentOf, submitLabel } from '@/infra/auth-intent';
 import { checkNames, type NameAnswer, nameStateOf } from '@/infra/name-check';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { passwordChecks, passwordOk } from '@/infra/password';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { Button } from '@/shared-components/Button';
 import { OAuthButtons } from '@/shared-components/OAuthButtons';
 import { HumanSlot, useTurnstile } from '@/shared-components/Turnstile';
@@ -137,7 +138,7 @@ export function AuthForm({ onDone }: AuthFormProps) {
         spellCheck={false}
         enterKeyHint="next"
         onKeyDown={(e) => {
-          if (e.key !== 'Enter' || password || e.nativeEvent.isComposing) return;
+          if (e.key !== 'Enter' || password || shouldIgnore(e.nativeEvent)) return;
           e.preventDefault();
           document.getElementById('auth-password')?.focus();
         }}

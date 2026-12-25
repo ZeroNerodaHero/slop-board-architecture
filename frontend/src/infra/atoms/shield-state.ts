@@ -11,6 +11,7 @@ export type ShieldState = 'hidden' | 'unsupported' | 'off' | 'locked' | 'ready';
 export const shieldConfigAtom = atom<ShieldConfig | null>(null);
 export const shieldMeAtom = atom<ShieldMe | null>(null);
 export const shieldStateAtom = atom<ShieldState>('hidden');
+export const shieldLocksAtom = atom(0);
 export const logoutWarningAtom = atom(false);
 export const shieldDmsAtom = atom((get) => {
   const config = get(shieldConfigAtom);
@@ -41,17 +42,21 @@ export function loadShieldPasskeys(): Promise<ShieldPasskey[] | null> {
     store.set(shieldPasskeysAtom, null);
     return Promise.resolve(null);
   }
-  passkeysAsked ??= api
+  if (passkeysAsked) return passkeysAsked;
+  const id = store.get(myIdAtom);
+  const asked: Promise<ShieldPasskey[] | null> = api
     .shieldPasskeys()
     .then((r) => {
+      if (store.get(myIdAtom) !== id) return null;
       store.set(shieldPasskeysAtom, r.passkeys);
       return r.passkeys;
     })
     .catch(() => store.get(shieldPasskeysAtom))
     .finally(() => {
-      passkeysAsked = null;
+      if (passkeysAsked === asked) passkeysAsked = null;
     });
-  return passkeysAsked;
+  passkeysAsked = asked;
+  return asked;
 }
 
 export const openUnlockSheet = () => {
@@ -100,6 +105,35 @@ onEvents((event) => {
   if (event.type === 'shield_unlock' && event.what === 'passkeys') void loadShieldPasskeys();
 });
 
+const turning = new Set<Promise<unknown>>();
+const onTurned = new Set<() => void>();
+
+export function shieldTurns<T>(work: Promise<T>): Promise<T> {
+  const over = () => {
+    turning.delete(work);
+    for (const run of onTurned) run();
+  };
+  turning.add(work);
+  work.then(over, over);
+  return work;
+}
+
+export const shieldStill = (): boolean => turning.size === 0 || store.get(shieldStateAtom) === 'ready';
+
+export function untilShieldStill(): Promise<void> {
+  if (shieldStill()) return Promise.resolve();
+  return new Promise((done) => {
+    const check = () => {
+      if (!shieldStill()) return;
+      stop();
+      onTurned.delete(check);
+      done();
+    };
+    const stop = store.sub(shieldStateAtom, check);
+    onTurned.add(check);
+  });
+}
+
 let bootedFor: string | null | undefined;
 
 function boot() {
@@ -107,6 +141,8 @@ function boot() {
   if (id === bootedFor) return;
   bootedFor = id;
   askedFor = null;
+  passkeysAsked = null;
+  store.set(shieldMeAtom, null);
   store.set(shieldPasskeysAtom, null);
   store.set(shieldOfferAtom, null);
   closeShieldSetup();
@@ -115,7 +151,7 @@ function boot() {
     store.set(shieldStateAtom, 'hidden');
     return;
   }
-  void api
+  const booting = api
     .shieldConfig()
     .catch(() => null)
     .then(async (config) => {
@@ -129,6 +165,7 @@ function boot() {
       await loadShield(config);
     })
     .catch(() => store.set(shieldStateAtom, 'hidden'));
+  void shieldTurns(booting);
 }
 store.sub(myIdAtom, boot);
 boot();

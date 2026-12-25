@@ -60,6 +60,14 @@ test('changing what is sent makes a new key', () => {
   assert.deepEqual(all.map((item) => sendKeyOf(item).key), made)
 })
 
+test('a post that went out leaves the keys of other unsent ones alone', () => {
+  const [mine, sameDraft, otherDraft] = [base, { ...base, text: 'ho' }, { ...base, draft: 'reply:tech:cat', slug: 'cat' }]
+  const kept = [mine, otherDraft].map((item) => sendKeyOf(item).key)
+  sendKeyOf(sameDraft).sent()
+  sendKeyOf({ ...otherDraft, draft: 'reply:tech:dog' }).sent()
+  assert.deepEqual([mine, otherDraft].map((item) => sendKeyOf(item).key), kept)
+})
+
 test('a stored key is used again after a reload, unless what is sent is new', () => {
   const was = { ...base, draft: 'stored', replyTo: 7, voice: new Blob(['a']) }
   const { key, kept } = sendKeyOf(was)

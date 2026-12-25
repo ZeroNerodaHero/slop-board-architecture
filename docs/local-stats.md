@@ -4,7 +4,7 @@ built. `scripts/slop-stats` (or `v` in `scripts/slop-node`) opens a read-only cu
 
 ## run it
 
-on a paired node (the thinkpad) or the hub vm, from the checkout:
+on a paired node (the home machine) or the hub vm, from the checkout:
 
 ```
 git pull

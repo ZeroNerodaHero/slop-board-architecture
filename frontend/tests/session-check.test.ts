@@ -28,8 +28,10 @@ test('S-3 rate limits do nothing to the session', () => {
   for (const e of ['slow down', 'timed out', 'cooldown', 'you are banned from this chat']) assert.equal(chatErrorAction(e), 'none');
 });
 
-test('S-4 the session is gone only when /api/me answers 401', async () => {
-  assert.equal(await sessionGoneWith(async () => ({ id: 'x' }), statusOf), false);
+test('S-4 the session is gone only when /api/me answers 401 or no name', async () => {
+  assert.equal(await sessionGoneWith(async () => ({ name: 'ann' }), statusOf), false);
+  assert.equal(await sessionGoneWith(async () => ({ name: null }), statusOf), true);
+  assert.equal(await sessionGoneWith(async () => null, statusOf), false);
   assert.equal(await sessionGoneWith(async () => Promise.reject(new Http(401)), statusOf), true);
   assert.equal(await sessionGoneWith(async () => Promise.reject(new Http(500)), statusOf), false);
   assert.equal(await sessionGoneWith(async () => Promise.reject(new Http(502)), statusOf), false);
@@ -56,6 +58,6 @@ test('S-6 chat errors never call forgetMe directly, and a shield 401 rechecks th
   assert.match(chat, /chatErrorAction\(error\)/);
   assert.match(chat, /signOutIfGone\(\)/);
   const shield = src('infra/atoms/shield-atoms.ts');
-  assert.match(shield, /shieldAuthLost\(err instanceof ApiError \? err.status : null, sessionGone\)/);
+  assert.match(shield, /shieldAuthLost\(err instanceof ApiError \? err.status : null, signOutIfGone\)/);
   assert.doesNotMatch(shield, /err\.status === 401\) await forget/);
 });

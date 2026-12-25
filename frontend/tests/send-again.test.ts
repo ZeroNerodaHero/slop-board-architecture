@@ -83,7 +83,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     await held
     return Response.json({ talk })
   }
-  if (init.method !== 'POST') return Response.json([])
+  if (init.method !== 'POST') return Response.json(path.startsWith('/api/dm/') ? { lines: [] } : [])
   asked.push({ path, key: (init.headers as Record<string, string>)['idempotency-key'] })
   if (lost) throw new TypeError('Failed to fetch')
   return Response.json({ id: 7, from: 'ann', to: 'bob', text: 'hi', at: 1, images: [], reply: null, name: 'cats-1' }, { status: 201 })
@@ -159,6 +159,15 @@ test('two of the same at once are two, and moving on forgets what was lost', () 
   const moved = sendKey('room', 'ok')
   moved.sent()
   assert.notEqual(sendKey('room', 'lol').key, first.key)
+})
+
+test('a send that went out forgets what was lost before, but not the one in the box', () => {
+  const [boxed, gone] = [sendKey('box room', 'in the box'), sendKey('box room', 'let go')]
+  boxed.lost()
+  gone.lost()
+  sendKey('box room', 'other').sent(boxed.key)
+  assert.equal(sendKey('box room', 'in the box').key, boxed.key)
+  assert.notEqual(sendKey('box room', 'let go').key, gone.key)
 })
 
 test('a chat line sent again after the socket dropped is one line, and leaves nothing pending', async () => {

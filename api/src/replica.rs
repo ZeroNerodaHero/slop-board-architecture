@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::Response;
 use sha2::{Digest, Sha256};
-use sqlx::postgres::{PgPool, PgPoolOptions};
+use sqlx::postgres::PgPool;
 
 use crate::AppState;
 
@@ -35,7 +35,7 @@ pub(crate) fn caught_up(streaming: bool, lag_secs: Option<f64>) -> bool {
 impl Replica {
     pub(crate) fn from_env() -> Option<Arc<Replica>> {
         let url = std::env::var("DATABASE_REPLICA_URL").ok().filter(|u| !u.trim().is_empty())?;
-        let pool = PgPoolOptions::new().max_connections(POOL_SIZE).acquire_timeout(Duration::from_secs(1)).connect_lazy(&url).ok()?;
+        let pool = crate::db_pool::options().max_connections(POOL_SIZE).acquire_timeout(Duration::from_secs(1)).connect_lazy(&url).ok()?;
         let r = Arc::new(Replica { pool, ok: AtomicBool::new(false), broken_until: AtomicI64::new(0) });
         tokio::spawn(watch(r.clone()));
         log::info!("read replica configured: opt-in routes read from it while it is under {MAX_LAG_SECS}s behind");
@@ -143,7 +143,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_breaker_keeps_reads_on_the_primary_for_thirty_seconds() {
-        let r = Replica { pool: PgPoolOptions::new().connect_lazy("postgres://x@127.0.0.1:1/x").unwrap(), ok: AtomicBool::new(false), broken_until: AtomicI64::new(0) };
+        let r = Replica { pool: crate::db_pool::options().connect_lazy("postgres://x@127.0.0.1:1/x").unwrap(), ok: AtomicBool::new(false), broken_until: AtomicI64::new(0) };
         assert!(!r.usable(100));
         r.set_ok(true);
         assert!(r.usable(100));

@@ -1,0 +1,82 @@
+use sqlx::postgres::{PgConnection, PgPoolOptions};
+use sqlx::Connection;
+
+pub(crate) fn options() -> PgPoolOptions {
+    PgPoolOptions::new().test_before_acquire(false).before_acquire(|conn, _| Box::pin(leave_clean(conn)))
+}
+
+async fn leave_clean(conn: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    match conn.begin_with("SELECT 1").await {
+        Err(sqlx::Error::BeginFailed) => Ok(true),
+        Ok(open) => open.rollback().await.map(|()| true),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use sqlx::postgres::PgPool;
+    use sqlx::Executor;
+
+    fn url() -> String {
+        std::env::var("ADMIN_TEST_OWNER_URL").expect("ADMIN_TEST_OWNER_URL: the postgres to run this against")
+    }
+
+    async fn pid(pool: &PgPool) -> i32 {
+        sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(pool).await.unwrap()
+    }
+
+    #[test]
+    fn every_pool_is_made_here() {
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut files = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("src/db_pool.rs") {
+                    files.push(path);
+                }
+            }
+        }
+        let mut elsewhere = Vec::new();
+        for path in files {
+            let fine = ["self.big.try_acquire()", "self.running.try_acquire()", "try_acquire_many", "try_acquire_owned", "begin_with(format!(\"BEGIN; SET LOCAL statement_timeout = {left}\"))"];
+            let text = fine.iter().fold(std::fs::read_to_string(&path).unwrap(), |text, fine| text.replace(fine, ""));
+            let (before, tests) = text.split_once("mod tests {").unwrap_or((&text, ""));
+            let after = tests.split_once("\n}\n").map_or("", |(_, after)| after);
+            let ways = ["PoolOptions", "Pool::connect", "Postgres>::connect", "PgListener", "after_release", "before_acquire", "try_acquire", "try_begin", "begin_with", "PgPool as "];
+            if ways.iter().any(|way| before.contains(way) || after.contains(way)) {
+                elsewhere.push(path);
+            }
+        }
+        assert!(elsewhere.is_empty(), "make a pool with db_pool::options() and take from it with acquire or begin, not in {elsewhere:?}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_connection_always_goes_back_clean() {
+        let pool = super::options().max_connections(1).acquire_timeout(Duration::from_secs(5)).connect(&url()).await.unwrap();
+        let eye = super::options().max_connections(1).connect(&url()).await.unwrap();
+        let first = pid(&pool).await;
+        for left in ["BEGIN", "BEGIN; SET LOCAL statement_timeout = 60000", "BEGIN; SELECT pg_advisory_xact_lock(839203)"] {
+            pool.acquire().await.unwrap().execute(left).await.unwrap();
+            let next = pool.acquire().await.unwrap();
+            let (state, locks): (String, i64) = sqlx::query_as("SELECT state, (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = $1) FROM pg_stat_activity WHERE pid = $1").bind(first).fetch_one(&eye).await.unwrap();
+            drop(next);
+            assert_eq!((state.as_str(), locks), ("idle", 0), "{left}");
+            let limit: String = sqlx::query_scalar("SHOW statement_timeout").fetch_one(&pool).await.unwrap();
+            assert_eq!(limit, "0", "{left}");
+            assert_eq!(pid(&pool).await, first, "{left}");
+        }
+        let mut conn = pool.acquire().await.unwrap();
+        conn.execute("BEGIN").await.unwrap();
+        conn.execute("SELECT 1 / 0").await.unwrap_err();
+        drop(conn);
+        pool.begin().await.unwrap().commit().await.unwrap();
+        assert_eq!(pool.size(), 1);
+    }
+}

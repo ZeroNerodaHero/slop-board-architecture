@@ -3,9 +3,11 @@ import { type CSSProperties, type ReactNode, useState } from 'react';
 
 import { type RowEntry, rowOf } from '@/app/board/attach-order';
 import { fileMeta, FileView } from '@/app/board/FileCard';
-import { LeadThumb, PlayMark } from '@/app/board/lead-thumb';
+import { LeadThumb } from '@/app/board/lead-thumb';
+import { ShotFace } from '@/app/board/picked-shot';
+import type { Shot } from '@/app/board/picked-video';
 import type { Post, PostFile } from '@/contracts/model';
-import { type ChatVideo, pictureSrc } from '@/infra/chat-video';
+import { pictureSrc } from '@/infra/chat-video';
 import { pictureKey, videoKey } from '@/infra/media-gallery';
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { MediaBox } from '@/shared-components/MediaBox';
@@ -76,11 +78,10 @@ export function PreviewPicture({ src }: { src: string }) {
   );
 }
 
-export function PreviewVideo({ src }: { src: string }) {
+export function PreviewVideo({ shot, onPlay }: { shot: Shot; onPlay: () => void }) {
   return (
-    <Tile kind="video">
-      <video src={src} muted playsInline preload="metadata" className="h-full w-auto min-w-12 max-w-[260px] object-cover" />
-      <PlayMark mark="md" />
+    <Tile kind="video" label="play video" onOpen={shot.play ? onPlay : undefined} className={shot.play ? undefined : 'min-w-[104px] justify-center'}>
+      <ShotFace shot={shot} mark="md" className="h-full w-auto min-w-12 max-w-[260px]" />
     </Tile>
   );
 }
@@ -109,32 +110,28 @@ function FileTile({ file }: { file: PostFile }) {
   );
 }
 
-export function chatVideoOf(file: PostFile): ChatVideo {
-  return { id: file.videoId ?? '', poster: file.posterId ?? '', duration_ms: file.durationMs, width: file.w, height: file.h, bytes: file.size };
-}
-
 const opens = (entry: RowEntry) => entry.kind === 'image' || (entry.kind === 'file' && entry.file.kind === 'video' && !!entry.file.videoId);
 
 export function viewable(post: Pick<Post, 'images' | 'file' | 'fileAt' | 'audio'>): number {
   return rowOf(post).filter(opens).length;
 }
 
-export function PostAttachments({ post, at, total }: { post: Post; at: number; total: number }) {
+export function PostAttachments({ post }: { post: Post }) {
   const open = useOpenMedia();
   const row = rowOf(post);
   if (row.length === 0) return null;
-  const nth = (i: number) => at + row.slice(0, i + 1).filter(opens).length;
+  const total = viewable(post);
+  const place = (i: number) => (total > 1 ? ` ${row.slice(0, i + 1).filter(opens).length} of ${total}` : '');
   return (
     <AttachRow id={`p${post.id}-media`}>
       {row.map((entry, i) => {
-        const shot = nth(i);
         if (entry.kind === 'image') {
           return (
             <Tile
               key={entry.image.id}
               kind="image"
               ratio={ratioOf(entry.image.aspect)}
-              label={`open image ${shot} of ${total}`}
+              label={`open image${place(i)}`}
               onOpen={() => open?.(pictureKey(entry.image.id))}
             >
               <MediaBox src={pictureSrc(entry.image.id)} fit="cover" className="h-full w-full" />
@@ -156,7 +153,7 @@ export function PostAttachments({ post, at, total }: { post: Post; at: number; t
             key="file"
             kind="video"
             ratio={ratioOf(file.w && file.h ? file.w / file.h : 16 / 9)}
-            label={videoId ? `open video ${shot} of ${total}` : undefined}
+            label={videoId ? `open video${place(i)}` : undefined}
             onOpen={videoId ? () => open?.(videoKey(videoId)) : undefined}
           >
             <LeadThumb src={file.poster ?? null} video mark="md" />

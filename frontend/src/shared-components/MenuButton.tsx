@@ -1,6 +1,8 @@
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { focusBack } from '@/infra/focus-back';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -16,6 +18,9 @@ export interface MenuItem {
   icon?: ReactNode;
   trail?: ReactNode;
   id?: string;
+  heading?: string;
+  checked?: boolean;
+  tone?: string;
 }
 
 type DataAttrs = Record<`data-${string}`, string | boolean | undefined>;
@@ -30,6 +35,9 @@ export function MenuButton({
   boxed = false,
   hideOnPress = false,
   tip = true,
+  tipText,
+  fromLeft = false,
+  gap = fromLeft ? 8 : 0,
   note = null,
   buttonAttrs,
   menuAttrs,
@@ -45,6 +53,9 @@ export function MenuButton({
   boxed?: boolean;
   hideOnPress?: boolean;
   tip?: boolean;
+  tipText?: string;
+  fromLeft?: boolean;
+  gap?: number;
   note?: string | null;
   buttonAttrs?: DataAttrs;
   menuAttrs?: DataAttrs;
@@ -65,9 +76,9 @@ export function MenuButton({
       if (!a) return;
       const w = el.offsetWidth;
       const h = el.offsetHeight;
-      const right = boxed ? a.left + w : a.right;
+      const right = boxed || fromLeft ? a.left + w : a.right;
       el.style.left = `${Math.max(4, Math.min(right - w, document.documentElement.clientWidth - w - 4))}px`;
-      el.style.top = `${a.bottom + h <= document.documentElement.clientHeight - 4 ? a.bottom : Math.max(4, a.top - h)}px`;
+      el.style.top = `${a.bottom + gap + h <= document.documentElement.clientHeight - 4 ? a.bottom + gap : Math.max(4, a.top - gap - h)}px`;
     };
     place();
     el.querySelector<HTMLButtonElement>('button')?.focus();
@@ -78,7 +89,7 @@ export function MenuButton({
       setOpen(false);
     };
     const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e)) return;
       setOpen(false);
     };
     document.addEventListener('pointerdown', outside, true);
@@ -89,14 +100,14 @@ export function MenuButton({
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('keydown', escape);
     };
-  }, [open, boxed]);
+  }, [open, boxed, fromLeft, gap]);
 
   function walk(e: KeyboardEvent<HTMLUListElement>) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       setOpen(false);
-      button.current?.focus();
+      focusBack(button.current);
       return;
     }
     const ahead = e.key === 'ArrowDown' || (!!body && e.key === 'ArrowRight');
@@ -117,7 +128,7 @@ export function MenuButton({
   if (items.length === 0 && !body) return null;
   return (
     <>
-      <Tooltip content={note ?? (open || !tip ? null : label)} open={!!note} hideOnPress={hideOnPress}>
+      <Tooltip content={note ?? (open || !tip ? null : (tipText ?? label))} open={!!note} hideOnPress={hideOnPress}>
         <button
           ref={button}
           id={id}
@@ -164,8 +175,14 @@ export function MenuButton({
             {body}
             {items.map((item) => (
               <li key={item.key} role="none" className={item.divider ? 'mt-1 border-t border-primaryStroke pt-1' : undefined}>
+                {item.heading && (
+                  <span aria-hidden className="block px-3 pb-1 pt-1.5 font-code text-[11px] text-textTertiary">
+                    {item.heading}
+                  </span>
+                )}
                 <button
-                  role="menuitem"
+                  role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+                  aria-checked={item.checked}
                   type="button"
                   id={item.id}
                   data-pick={item.key}
@@ -177,7 +194,7 @@ export function MenuButton({
                     boxed
                       ? 'rounded-control border border-primaryStroke bg-background px-3 py-1.5 hover:border-primaryBlue hover:bg-backgroundTertiary focus-visible:border-primaryBlue'
                       : 'rounded-control px-3 py-1 hover:bg-primaryStroke/20 focus-visible:bg-primaryStroke/20',
-                    item.disabled ? 'cursor-default text-textTertiary hover:bg-transparent' : item.danger ? 'text-decrease' : 'text-textPrimary'
+                    item.disabled ? 'cursor-default text-textTertiary hover:bg-transparent' : item.danger ? 'text-decrease' : (item.tone ?? 'text-textPrimary')
                   )}
                   onClick={() => {
                     if (item.disabled) return

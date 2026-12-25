@@ -3,7 +3,7 @@ import { type ReactNode, useState } from 'react';
 
 import type { PresetSlots } from '@/infra/about-presets';
 import { PRESS } from '@/shared-components/Button';
-import { MenuButton } from '@/shared-components/MenuButton';
+import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -27,6 +27,8 @@ export function PresetSlotMenu({
   name,
   meta,
   className,
+  items = [],
+  gap,
   children
 }: {
   id: string;
@@ -35,6 +37,8 @@ export function PresetSlotMenu({
   name: string;
   meta: PageMeta;
   className: string;
+  items?: MenuItem[];
+  gap?: number;
   children: ReactNode;
 }) {
   const [replacing, setReplacing] = useState<number | null>(null);
@@ -44,10 +48,11 @@ export function PresetSlotMenu({
       <MenuButton
         id={id}
         menuId={`${id}-menu`}
-        label="save to preset"
-        items={[]}
+        label={items.length > 0 ? 'save to preset or discard draft' : 'save to preset'}
+        gap={gap}
+        items={items}
         className={className}
-        menuClassName="min-w-0 flex-row justify-center gap-1.5 p-1.5 soft:p-1.5 bubble:p-1.5"
+        menuClassName={cn('min-w-0 flex-row justify-center gap-1.5 p-1.5 soft:p-1.5 bubble:p-1.5', items.length > 0 && 'grid grid-cols-3 justify-items-center [&>li:last-child]:col-span-3 [&>li:last-child]:mt-0 [&>li:last-child]:w-full')}
         body={slots.map((slot, i) => {
           const label = slotLabel(i, !!slot);
           return (

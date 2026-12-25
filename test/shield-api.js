@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { execFileSync } = require('child_process');
-const { request } = require('playwright');
+const { request } = require('./browser');
 const REPO = require('path').join(__dirname, '..');
 const LOCAL = process.env.LOCAL === '1';
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
@@ -492,6 +492,8 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
         expect((await ann.get(`/api/shield/blobs/${blobId}`)).status() === 200, 'the uploader reads her unposted blob');
         expect((await ben.get(`/api/shield/blobs/${blobId}`)).status() === 403, 'ben may not read it before it is posted');
         expect((await anon.get(`/api/shield/blobs/${blobId}`)).status() === 401, 'logged out is 401');
+        const on = await ann.put(`/api/dm/${BEN}/shield`, { data: { on: true, sealed: seal(annKeys, benKeys, controlInner('on')) } });
+        expect(on.status() === 200, `the shield on again got ${on.status()}`);
         const tooMany = await ann.post(`/api/dm/${BEN}`, { data: { kind: 'sealed', sealed: seal(annKeys, benKeys, textInner('x')), blobs: Array.from({ length: 15 }, () => crypto.randomUUID()) } });
         expect(tooMany.status() === 400, `fifteen blobs got ${tooMany.status()}`);
         const sent = await ann.post(`/api/dm/${BEN}`, { data: { kind: 'sealed', sealed: seal(annKeys, benKeys, textInner('')), blobs: [blobId] } });
@@ -730,7 +732,7 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
   }
 
   if (config?.enabled?.keys && config?.allowed) {
-    const DEE = 'shd' + RUN;
+    const DEE = 'shf' + RUN;
     const dee = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
     const signed = await dee.post('/api/signup', { data: { name: DEE, password: PW } });
     if (signed.status() !== 201) throw new Error(`signup of ${DEE} got ${signed.status()}`);
@@ -778,17 +780,17 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
         expect([404].includes(theirs.status()) && theirRename.status() === 404, `another user got ${theirs.status()} / ${theirRename.status()}`);
         const again = await post(dee, first);
         expect(again.status() === 409 && (await body(again))?.error === 'already added', `a duplicate got ${again.status()}`);
-        for (let n = 1; n < 10; n++) {
-          const more = await post(dee, passkeyBody(deeKeys.kid, n));
-          if (more.status() === 429) return 'stopped by the daily bucket before the cap';
-          expect(more.status() === 201, `passkey ${n + 1} got ${more.status()}`);
-        }
-        const eleventh = await post(dee, passkeyBody(deeKeys.kid, 11));
-        expect([400, 429].includes(eleventh.status()), `the 11th got ${eleventh.status()}`);
         const removed = await dee.delete(`/api/shield/passkeys/${row.cred_hash}`);
         expect(removed.status() === 204, `delete got ${removed.status()}`);
         const twice = await dee.delete(`/api/shield/passkeys/${row.cred_hash}`);
-        expect([404, 429].includes(twice.status()), `a second delete got ${twice.status()}`);
+        expect(twice.status() === 404, `a second delete got ${twice.status()}`);
+        for (let n = 1; n < 11; n++) {
+          const more = await post(dee, passkeyBody(deeKeys.kid, n));
+          if (more.status() === 429) return 'stopped by the daily bucket before the cap';
+          expect(more.status() === 201, `passkey ${n} got ${more.status()}`);
+        }
+        const eleventh = await post(dee, passkeyBody(deeKeys.kid, 11));
+        expect([400, 429].includes(eleventh.status()), `the 11th got ${eleventh.status()}`);
         return 'crud holds';
       });
 

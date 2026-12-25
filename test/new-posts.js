@@ -1,0 +1,182 @@
+const { chromium, webkit } = require('./browser');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ROWS = 8;
+const HELD = 40;
+const USUAL_MS = 600;
+const SETTLE_MS = Number(process.env.SETTLE_MS || USUAL_MS);
+const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 1, posts: HELD, images: 0, archived: 0, postMax: 2000 };
+const postOf = (id) => ({ postId: id, board: 'random', slug: 'hello', subject: 'hello', kind: 'reply', text: `post ${id}`, images: [], audio: null, file: null, reply: null, at: 1765000000000 + id, closed: false, sunk: false });
+const newestFirst = (count) => Array.from({ length: count }, (_, i) => postOf(count - i));
+let failed = 0;
+const check = (name, ok, info = '') => {
+  if (!ok) failed += 1;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${info}`);
+};
+async function open(browser, count, width = 1440) {
+  const host = new URL(BASE).host;
+  const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => delete window.SharedWorker);
+  const sockets = [];
+  await context.routeWebSocket(/.*/, (ws) => {
+    sockets.push(ws);
+    ws.onMessage((data) => {
+      const frame = JSON.parse(data);
+      if (frame.type === 'sub') ws.send(JSON.stringify({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] }));
+    });
+    ws.send(JSON.stringify({ type: 'ready' }));
+  });
+  let answer;
+  const asked = new Promise((resolve) => (answer = resolve));
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const p = new URL(route.request().url()).pathname;
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => {});
+    if (p === '/api/feed') {
+      await asked;
+      return json({ posts: newestFirst(count) });
+    }
+    if (p === '/api/boards') return json({ boards: [BOARD], totals: BOARD, at: 1 });
+    if (p === '/api/board-threads') return json({ boards: [{ slug: 'random', threads: [], next: null }] });
+    if (p === '/api/news') return json({ posts: [] });
+    if (p === '/api/config/turnstile') return json({ enabled: false, siteKey: null });
+    if (p === '/api/me') return json({ error: 'not logged in' }, 401);
+    return json(null, 404);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(20000);
+  await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#home-feed li');
+  return { context, page, answer, live: (id) => sockets.at(-1).send(JSON.stringify({ type: 'board_feed', ...postOf(id) })) };
+}
+const look = (page) =>
+  page.evaluate(() => {
+    const feed = document.querySelector('#home-feed');
+    const box = feed.getBoundingClientRect();
+    const list = feed.querySelector('ul').getBoundingClientRect();
+    const start = Math.max(box.top, box.top + (list.top + feed.scrollTop - box.top));
+    const rows = [...feed.querySelectorAll('li')].map((li) => ({ id: Number(li.querySelector('a')?.hash.slice(2) ?? 0), at: li.getBoundingClientRect() }));
+    const seen = rows.filter(({ at }) => at.height > 0 && at.top >= start - 0.5 && at.bottom <= box.bottom + 0.5);
+    return { ids: rows.map((row) => row.id).filter(Boolean), seen: seen.map((row) => row.id), top: box.top, height: box.height, scrolled: feed.scrollTop };
+  });
+const landed = (page, id) => page.waitForSelector(`#home-feed a[href$="#p${id}"]`, { state: 'attached' });
+const same = (a, b) => a.join() === b.join();
+const range = (from, count) => Array.from({ length: count }, (_, i) => from - i);
+async function full(browser, engine) {
+  const { context, page, answer, live } = await open(browser, HELD);
+  const waiting = await look(page);
+  check(`${engine}: loading holds ${ROWS} rows`, waiting.seen.length === ROWS, `${waiting.seen.length}`);
+  answer();
+  await landed(page, HELD);
+  const first = await look(page);
+  check(`${engine}: ${ROWS} rows at first`, same(first.seen, range(HELD, ROWS)), `${first.seen.length}`);
+  check(`${engine}: nothing moves when posts arrive`, first.top === waiting.top && first.height === waiting.height, `${waiting.top} to ${first.top}`);
+  live(HELD + 1);
+  await landed(page, HELD + 1);
+  const after = await look(page);
+  check(`${engine}: still ${ROWS} rows after a live post`, same(after.seen, range(HELD + 1, ROWS)) && after.top === first.top && after.height === first.height, `${after.seen.length}`);
+  await page.evaluate(() => (document.querySelector('#home-feed').scrollTop = 240));
+  const reading = await look(page);
+  live(HELD + 2);
+  await landed(page, HELD + 2);
+  const read = await look(page);
+  check(`${engine}: a live post leaves older rows in place`, reading.seen.length === ROWS && reading.seen[0] === HELD - 9 && same(read.seen, reading.seen), `${reading.seen[0]} to ${read.seen[0]}`);
+  await page.evaluate(() => (document.querySelector('#home-feed').scrollTop = 103));
+  const t0 = Date.now();
+  const place = () => page.evaluate(() => document.querySelector('#home-feed').scrollTop);
+  while ((await place()) !== 96 && Date.now() - t0 < SETTLE_MS) await page.waitForTimeout(30);
+  const settled = (await place()) === 96;
+  const took = Date.now() - t0;
+  if (settled && took > USUAL_MS) console.log(`NOTE  ${engine}: the list took ${took} ms to settle on whole rows`);
+  await page.waitForTimeout(600);
+  const rest = await place();
+  check(`${engine}: the list rests on whole rows`, settled && rest === 96, `${rest} after ${took} ms`);
+  await page.evaluate(() => (document.querySelector('#home-feed').scrollTop = 0));
+  const spot = await page.locator('#home-feed').boundingBox();
+  await page.mouse.move(spot.x + 100, spot.y + 60);
+  const met = new Set();
+  let last = 0;
+  let most = 0;
+  const note = async () => {
+    const now = await look(page);
+    for (const id of now.seen) met.add(id);
+    const step = Math.abs(now.scrolled - last);
+    most = Math.max(most, step);
+    last = now.scrolled;
+    return step > 0;
+  };
+  await note();
+  let turns = 0;
+  for (; turns < 20 && !met.has(1); turns++) {
+    await page.mouse.wheel(0, 96);
+    for (let i = 0; i < 40 && !(await note()); i++) await page.waitForTimeout(30);
+    for (let i = 0; i < 40; i++) {
+      await page.waitForTimeout(100);
+      if (!(await note())) break;
+    }
+  }
+  const end = await look(page);
+  check(`${engine}: scrolling reaches every older post once`, same(end.ids, range(HELD + 2, HELD + 2)) && end.ids.every((id) => met.has(id)), `${met.size} of ${HELD + 2} in ${turns} turns, ${most}px at most between two looks, not seen: ${end.ids.filter((id) => !met.has(id)).join(', ') || 'none'}`);
+  await context.close();
+}
+async function few(browser, engine) {
+  const { context, page, answer } = await open(browser, 3);
+  answer();
+  await landed(page, 3);
+  const { seen } = await look(page);
+  const still = await page.evaluate(() => document.querySelector('#home-feed').scrollHeight === document.querySelector('#home-feed').clientHeight);
+  check(`${engine}: 3 posts keep ${ROWS} rows and do not scroll`, same(seen, [3, 2, 1, 0, 0, 0, 0, 0]) && still, `${seen}`);
+  await context.close();
+}
+async function noBar(browser, engine, width) {
+  const { context, page, answer } = await open(browser, HELD, width);
+  answer();
+  await landed(page, HELD);
+  const at = await page.evaluate(() => {
+    const feed = document.querySelector('#home-feed');
+    const edge = feed.closest('section').getBoundingClientRect().right;
+    const ends = [feed.firstElementChild, feed.firstElementChild.lastElementChild, feed.querySelector('li'), feed.querySelector('li a').lastElementChild];
+    const css = getComputedStyle(feed);
+    return { bar: feed.offsetWidth - feed.clientWidth, css: css.scrollbarWidth, flow: css.overflowY, over: feed.scrollHeight > feed.clientHeight, gaps: ends.map((el) => edge - el.getBoundingClientRect().right) };
+  });
+  check(`${engine}: no scroll bar at ${width}px`, at.bar === 0 && (at.css ?? 'none') === 'none' && at.flow === 'auto' && at.over, JSON.stringify(at));
+  check(`${engine}: age ends at the right edge at ${width}px`, at.gaps.every((gap) => Math.abs(gap) < 0.5), at.gaps.join(', '));
+  const place = () => page.evaluate(() => document.querySelector('#home-feed').scrollTop);
+  const rests = async (from) => {
+    let last = -1;
+    for (let i = 0; i < 100; i++) {
+      const now = await place();
+      if (now > from && now === last && now % 24 === 0) return now;
+      last = now;
+      await page.waitForTimeout(100);
+    }
+    return 0;
+  };
+  await page.locator('#home-feed li a').first().focus();
+  await page.keyboard.press('PageDown');
+  const paged = await rests(0);
+  check(`${engine}: page down scrolls the list at ${width}px`, paged > 0, `${paged}`);
+  await page.evaluate(() => (document.querySelector('#home-feed').scrollTop = 0));
+  await page.locator('#home-feed li a').first().focus();
+  for (let i = 0; i < 12; i++) await page.keyboard.press(engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+  const tabbed = await page.evaluate(() => {
+    const box = document.querySelector('#home-feed').getBoundingClientRect();
+    const row = document.activeElement.getBoundingClientRect();
+    return { id: Number(document.activeElement.hash?.slice(2)), shown: row.top >= box.top && row.bottom <= box.bottom + 0.5 };
+  });
+  check(`${engine}: tab brings later rows into view at ${width}px`, tabbed.id === HELD - 12 && tabbed.shown && (await place()) > 0, JSON.stringify(tabbed));
+  await context.close();
+}
+(async () => {
+  await Promise.all(
+    [chromium, webkit].map(async (type) => {
+      const browser = await type.launch(type.name() === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
+      try {
+        await Promise.all([full(browser, type.name()), few(browser, type.name()), noBar(browser, type.name(), 768), noBar(browser, type.name(), 1280)]);
+      } catch (e) {
+        check(`${type.name()}: ran to the end`, false, e.message);
+      }
+      await browser.close();
+    })
+  );
+  process.exit(failed ? 1 : 0);
+})();

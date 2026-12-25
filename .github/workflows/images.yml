@@ -35,7 +35,6 @@ jobs:
       base: ${{ steps.meta.outputs.base }}
       api: ${{ steps.meta.outputs.api }}
       voice: ${{ steps.meta.outputs.voice }}
-      pages: ${{ steps.meta.outputs.pages }}
       digest_api: ${{ steps.images.outputs.api }}
       digest_runner: ${{ steps.images.outputs.runner }}
       digest_voice: ${{ steps.images.outputs.voice }}
@@ -47,11 +46,18 @@ jobs:
           filter: blob:none
 
       - &login
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+        name: log in to the registry
+        env:
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for wait in 2 4 8 16 0; do
+            if printf '%s' "$TOKEN" | timeout -k 5 30 docker login ghcr.io -u "$ACTOR" --password-stdin; then exit 0; fi
+            sleep "$wait"
+          done
+          echo "::error::could not log in to ghcr.io in 5 tries"
+          exit 1
 
       - &meta
         id: meta
@@ -98,7 +104,7 @@ jobs:
         run: |
           set -euo pipefail
           nohup docker pull -q rust:1-bookworm > "$RUNNER_TEMP/pull.log" 2>&1 < /dev/null &
-          nohup bash -c 'docker buildx create --name ci --driver docker-container --bootstrap > "$1/buildx.log" 2>&1; echo $? > "$1/buildx.rc"' _ "$RUNNER_TEMP" > /dev/null 2>&1 < /dev/null &
+          nohup bash -c '{ for wait in 2 4 0; do timeout -k 5 60 docker pull -q moby/buildkit:buildx-stable-1 && break; sleep "$wait"; done; docker buildx create --name ci --driver docker-container --bootstrap; } > "$1/buildx.log" 2>&1; echo $? > "$1/buildx.rc"' _ "$RUNNER_TEMP" > /dev/null 2>&1 < /dev/null &
 
       - if: steps.meta.outputs.cargo == 'true'
         uses: crazy-max/ghaction-github-runtime@v3
@@ -158,18 +164,22 @@ jobs:
           set -euo pipefail
           cat > "$RUNNER_TEMP/images.sh" <<'EOF'
           set -uo pipefail
-          for _ in $(seq 120); do [ -e "$RUNNER_TEMP/buildx.rc" ] && break; sleep 1; done
+          for _ in $(seq 240); do [ -e "$RUNNER_TEMP/buildx.rc" ] && break; sleep 1; done
           cat "$RUNNER_TEMP/buildx.log"
           [ "$(cat "$RUNNER_TEMP/buildx.rc" 2>/dev/null)" = 0 ] || { echo "buildx builder did not start"; exit 1; }
           build() {
             local name="$1" scope="$2" file="$3"; shift 3
-            docker buildx build --builder ci --platform linux/amd64 --provenance=false \
-              --file "$file" --build-context "build=$RUNNER_TEMP/bin" --build-arg "BUILD=$TAG" \
-              --label "org.opencontainers.image.source=$SOURCE" \
-              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-              --cache-from "type=gha,scope=$scope" --cache-to "type=gha,scope=$scope,mode=max" \
+            local args=(--builder ci --platform linux/amd64 --provenance=false
+              --file "$file" --build-context "build=$RUNNER_TEMP/bin" --build-arg "BUILD=$TAG"
+              --label "org.opencontainers.image.source=$SOURCE"
+              --label "org.opencontainers.image.revision=$GITHUB_SHA"
+              --cache-from "type=gha,scope=$scope" "$@")
+            docker buildx build "${args[@]}" \
               --output "type=image,name=$IMAGE-$name,push-by-digest=true,name-canonical=true,push=true" \
-              --metadata-file "$RUNNER_TEMP/$name.json" "$@" . > "$RUNNER_TEMP/$name.log" 2>&1
+              --metadata-file "$RUNNER_TEMP/$name.json" . > "$RUNNER_TEMP/$name.log" 2>&1 || return 1
+            timeout -k 5 60 docker buildx build "${args[@]}" \
+              --cache-to "type=gha,scope=$scope,mode=max,timeout=30s,ignore-error=true" . >> "$RUNNER_TEMP/$name.log" 2>&1 \
+              || echo "the $name cache was not kept, the image is pushed" >> "$RUNNER_TEMP/$name.log"
           }
           pids=()
           if [ "$API" = true ]; then
@@ -217,11 +227,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
+      built: ${{ steps.meta.outputs.pages }}
+      base: ${{ steps.meta.outputs.base }}
       pages: ${{ steps.pages.outputs.digest }}
     steps:
       - *checkout
       - *login
       - *meta
+
+      - name: fetch the builder
+        if: steps.meta.outputs.pages == 'true'
+        run: |
+          for wait in 2 4 0; do
+            if timeout -k 5 60 docker pull -q moby/buildkit:buildx-stable-1; then break; fi
+            sleep "$wait"
+          done
 
       - if: steps.meta.outputs.pages == 'true'
         uses: docker/setup-buildx-action@v3
@@ -240,7 +260,22 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=pages
-          cache-to: type=gha,scope=pages,mode=max
+
+      - if: steps.meta.outputs.pages == 'true'
+        continue-on-error: true
+        uses: crazy-max/ghaction-github-runtime@v3
+
+      - name: keep the pages cache
+        if: steps.meta.outputs.pages == 'true'
+        continue-on-error: true
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          timeout -k 5 60 docker buildx build --platform linux/amd64 --provenance=false \
+            --file frontend/Dockerfile --build-arg "BUILD=$TAG" \
+            --cache-from type=gha,scope=pages \
+            --cache-to type=gha,scope=pages,mode=max,timeout=30s,ignore-error=true frontend \
+            || echo "the pages cache was not kept, the image is pushed"
 
   release:
     needs: [rust, pages]
@@ -266,7 +301,11 @@ jobs:
             return "$rc"
           }
           highest() { sed 's/^v//' | grep -E '^[1-9][0-9]*$' | sort -n | tail -1 || true; }
-          git fetch -q origin '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/v*:refs/tags/v*'
+          for wait in 2 4 8 0; do
+            if timeout -k 5 30 git fetch -q origin '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/v*:refs/tags/v*'; then break; fi
+            [ "$wait" != 0 ] || refuse "could not read main and the versions in 4 tries, run this again"
+            sleep "$wait"
+          done
           here="${GITHUB_SHA:0:7}"
 
           main=refs/remotes/origin/main
@@ -293,9 +332,10 @@ jobs:
           REG: ghcr.io/${{ needs.rust.outputs.owner }}
           TAG: ${{ needs.rust.outputs.tag }}
           BASE: ${{ needs.rust.outputs.base }}
+          BASE_PAGES: ${{ needs.pages.outputs.base }}
           BUILT_API: ${{ needs.rust.outputs.api }}
           BUILT_VOICE: ${{ needs.rust.outputs.voice }}
-          BUILT_PAGES: ${{ needs.rust.outputs.pages }}
+          BUILT_PAGES: ${{ needs.pages.outputs.built }}
           DIGEST_API: ${{ needs.rust.outputs.digest_api }}
           DIGEST_RUNNER: ${{ needs.rust.outputs.digest_runner }}
           DIGEST_VOICE: ${{ needs.rust.outputs.digest_voice }}
@@ -304,7 +344,24 @@ jobs:
           set -euo pipefail
           printf '%s' "$TOKEN" | crane auth login ghcr.io -u "$ACTOR" --password-stdin >/dev/null
 
-          tags="$(git ls-remote --tags origin | sed 's/\^{}$//')"
+          crane() { timeout -k 5 60 crane "$@"; }
+          again() {
+            local out wait try=0
+            for wait in 2 4 8 16 0; do
+              try=$((try + 1))
+              if out="$("$@")"; then
+                [ -z "$out" ] || printf '%s\n' "$out"
+                return 0
+              fi
+              if [ "$wait" = 0 ] || [ "$SECONDS" -gt 300 ]; then break; fi
+              echo "try $try did not work, the next is in $wait s: $*" >&2
+              sleep "$wait"
+            done
+            echo "::error::gave up after $try tries: $*" >&2
+            return 1
+          }
+
+          tags="$(again timeout -k 5 60 git ls-remote --tags origin | sed 's/\^{}$//')"
           numbers() { cut -f2 | sed 's#^refs/tags/v##' | grep -E '^[1-9][0-9]*$' | sort -n | tail -1 || true; }
           here="$(printf '%s\n' "$tags" | awk -v s="$GITHUB_SHA" '$1 == s' | numbers)"
           last="$(printf '%s\n' "$tags" | numbers)"
@@ -312,26 +369,34 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
           source_of() {
-            local image="$1" built="$2" digest="$3"
+            local image="$1" built="$2" digest="$3" base="$4"
             if [ "$built" = true ]; then
               [ -n "$digest" ] || { echo "::error::nodentity-$image was to be built but has no digest" >&2; return 1; }
               echo "$REG/nodentity-$image@$digest"
             else
-              [ -n "$BASE" ] || { echo "::error::nodentity-$image was not built and there is no earlier version" >&2; return 1; }
-              echo "$REG/nodentity-$image:$BASE"
+              [ -n "$base" ] || { echo "::error::nodentity-$image was not built and there is no earlier version" >&2; return 1; }
+              echo "$REG/nodentity-$image:$base"
             fi
           }
           images=(api slots-runner voice pages)
           declare -A src
-          src[api]="$(source_of api "$BUILT_API" "$DIGEST_API")"
-          src[slots-runner]="$(source_of slots-runner "$BUILT_API" "$DIGEST_RUNNER")"
-          src[voice]="$(source_of voice "$BUILT_VOICE" "$DIGEST_VOICE")"
-          src[pages]="$(source_of pages "$BUILT_PAGES" "$DIGEST_PAGES")"
+          src[api]="$(source_of api "$BUILT_API" "$DIGEST_API" "$BASE")"
+          src[slots-runner]="$(source_of slots-runner "$BUILT_API" "$DIGEST_RUNNER" "$BASE")"
+          src[voice]="$(source_of voice "$BUILT_VOICE" "$DIGEST_VOICE" "$BASE")"
+          src[pages]="$(source_of pages "$BUILT_PAGES" "$DIGEST_PAGES" "$BASE_PAGES")"
 
+          made="$(mktemp -d)"
+          shows() {
+            local got
+            got="$(crane digest "$1")" || return 1
+            [ "$got" = "$2" ] || { echo "$1 is $got, not the $2 just pushed" >&2; return 1; }
+          }
           stamp() {
-            local image="$1" one
-            one="$REG/nodentity-$image@$(crane digest --platform linux/amd64 "${src[$image]}")"
-            crane mutate "$one" --env "BUILD_VERSION=$v" --label "org.opencontainers.image.version=$v" -t "$REG/nodentity-$image:$v" >/dev/null
+            local image="$1" one new
+            one="$(again crane digest --platform linux/amd64 "${src[$image]}")"
+            new="$(again crane mutate "$REG/nodentity-$image@$one" --env "BUILD_VERSION=$v" --label "org.opencontainers.image.version=$v" -t "$REG/nodentity-$image:$v")"
+            again shows "$REG/nodentity-$image:$v" "${new##*@}"
+            echo "$new" > "$made/$image"
             echo "nodentity-$image:$v from ${src[$image]}"
           }
           all() {
@@ -340,13 +405,14 @@ jobs:
             for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
             return "$rc"
           }
-          retag() { crane tag "$REG/nodentity-$1:$v" "$TAG" && crane tag "$REG/nodentity-$1:$v" latest; }
+          retag() { again crane tag "$(cat "$made/$2")" "$1"; }
           all stamp
-          all retag
+          all retag "$TAG"
+          all retag latest
 
           if [ -z "$here" ]; then
             git tag "$v" "$GITHUB_SHA"
-            git push origin "refs/tags/$v"
+            again timeout -k 5 60 git push origin "refs/tags/$v"
           fi
           echo "released $v: nodentity-<x>:$v = nodentity-<x>:$TAG, on $GITHUB_SHA"
           echo "on the box:  ./scripts/deploy.sh --pull     (/api/health then says \"version\": \"$v\")"

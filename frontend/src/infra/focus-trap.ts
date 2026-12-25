@@ -1,3 +1,5 @@
+export const QUIET: FocusOptions & { focusVisible: boolean } = { preventScroll: true, focusVisible: false };
+
 export const FOCUSABLE =
   ['a[href]', 'button:not(:disabled)', 'input:not(:disabled)', 'select:not(:disabled)', 'textarea:not(:disabled)', '[contenteditable="true"]', '[tabindex]']
     .map((s) => `${s}:not([tabindex="-1"])`)

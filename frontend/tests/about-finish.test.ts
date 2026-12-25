@@ -29,22 +29,29 @@ test("with changes it flushes, then publishes, then closes with the published pa
   assert.deepEqual(out, { close: true, live });
 });
 
-test("changes picked up by the flush still publish", async () => {
-  let changed = false;
+const turning = (from: boolean, to: boolean) => {
+  let changed = from;
   let published = 0;
-  const out = await finish({
+  const out = finish({
     flush: async () => {
-      changed = true;
+      changed = to;
     },
     changed: () => changed,
     publish: async () => {
       published += 1;
       return page(3);
     },
-    live: null,
+    live: page(1),
   });
-  assert.equal(published, 1);
-  assert.equal(out.close, true);
+  return out.then((end) => ({ end, published }));
+};
+
+test("a press on publish still publishes when the flush leaves nothing changed", async () => {
+  assert.deepEqual(await turning(true, false), { end: { close: true, live: page(3) }, published: 1 });
+});
+
+test("a press on done never publishes changes picked up by the flush", async () => {
+  assert.deepEqual(await turning(false, true), { end: { close: false, status: "" }, published: 0 });
 });
 
 test("a failed publish keeps the editor open with the reason", async () => {
@@ -110,4 +117,71 @@ test("a failed draft save never publishes the stale server copy", async () => {
   });
   assert.equal(published, 0);
   assert.deepEqual(out, { close: false, status: NOT_SAVED });
+});
+
+const steps = (order: string[], changed: () => boolean, uploads: () => Promise<boolean>) => ({
+  uploads: async () => {
+    order.push("uploads");
+    return uploads();
+  },
+  flush: async () => {
+    order.push("flush");
+  },
+  changed,
+  publish: async () => {
+    order.push("publish");
+    return page(7);
+  },
+  live: null,
+});
+
+test("a running upload is waited for before the draft is saved and published", async () => {
+  const order: string[] = [];
+  const out = await finish(steps(order, () => true, async () => true));
+  assert.deepEqual(order, ["uploads", "flush", "publish"]);
+  assert.equal(out.close, true);
+});
+
+test("a failed upload keeps the editor open with the existing words", async () => {
+  const order: string[] = [];
+  const out = await finish(
+    steps(order, () => true, async () => {
+      throw new Error("upload failed");
+    }),
+  );
+  assert.deepEqual(order, ["uploads"]);
+  assert.deepEqual(out, {
+    close: false,
+    status: "not published: upload failed",
+  });
+});
+
+test("a press on done never publishes the picture that landed meanwhile", async () => {
+  const order: string[] = [];
+  let changed = false;
+  const out = await finish(
+    steps(order, () => changed, async () => (changed = true)),
+  );
+  assert.deepEqual(order, ["uploads", "flush"]);
+  assert.deepEqual(out, { close: true, live: null, draft: true });
+});
+
+test("a press on done never publishes a preset that dropped the running upload", async () => {
+  const order: string[] = [];
+  let changed = false;
+  const out = await finish(
+    steps(order, () => changed, async () => {
+      changed = true;
+      return false;
+    }),
+  );
+  assert.deepEqual(order, ["uploads", "flush"]);
+  assert.deepEqual(out, { close: false, status: "" });
+});
+
+test("a press that began on done never publishes, also when the word turned before it ended", async () => {
+  const order: string[] = [];
+  const out = await finish({ ...steps(order, () => true, async () => false), meant: "done" });
+  assert.deepEqual(order, ["uploads", "flush"]);
+  assert.deepEqual(out, { close: false, status: "" });
 });

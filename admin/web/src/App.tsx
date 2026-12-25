@@ -3,6 +3,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 
 import { Accounts } from './Accounts';
 import { Blog } from './Blog';
+import { sendBeforeSignOut, watchLeaving, writeAs } from './blog-saves';
 import { ApiError, type Editing, getMe, GITHUB_START, gitHubLogOut, logIn, logOut, type Me } from './api';
 import { AuditPanel } from './Audit';
 import { BoardPosts } from './BoardPosts';
@@ -22,6 +23,11 @@ type State = { kind: 'loading' } | { kind: 'failed' } | { kind: 'out'; me: Me } 
 
 function signedIn(me: Me): boolean {
   return Boolean(me.user) || Boolean(me.github && me.standalone && me.editing === 'on');
+}
+
+function accountOf(me: Me): string | null {
+  if (!signedIn(me)) return null;
+  return me.user ? `user:${me.user}` : `github:${me.github?.id}`;
 }
 
 export function App() {
@@ -53,22 +59,27 @@ export function App() {
 
   const refresh = useCallback(() => {
     getMe()
-      .then((me) => setState(signedIn(me) ? { kind: 'in', user: me.user, me } : { kind: 'out', me }))
+      .then((me) => {
+        writeAs(accountOf(me));
+        setState(signedIn(me) ? { kind: 'in', user: me.user, me } : { kind: 'out', me });
+      })
       .catch(() => setState({ kind: 'failed' }));
   }, []);
 
   useEffect(refresh, [refresh]);
+
+  useEffect(watchLeaving, []);
 
   useEffect(() => {
     if (route.kind === 'search') setKind(route.list);
   }, [route]);
 
   const out = () => {
-    logOut().finally(refresh);
+    void sendBeforeSignOut().then(logOut).finally(refresh);
   };
 
   const gitHubOut = () => {
-    gitHubLogOut().finally(refresh);
+    void sendBeforeSignOut().then(gitHubLogOut).finally(refresh);
   };
 
   if (state.kind === 'failed') {
@@ -149,7 +160,7 @@ export function App() {
       {route.kind === 'user' && <UserPage id={route.id} canEdit={canEdit} onRefused={refresh} />}
       {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} onRefused={refresh} />}
       {route.kind === 'accounts' && manager && <Accounts onRefused={refresh} />}
-      {route.kind === 'blog' && canEdit && <Blog onRefused={refresh} />}
+      {route.kind === 'blog' && canEdit && <Blog key={accountOf(state.me)} onRefused={refresh} />}
       {route.kind === 'boards' && canEdit && <Boards onRefused={refresh} />}
       {route.kind === 'board' && canEdit && <BoardThreads key={route.slug} slug={route.slug} onRefused={refresh} />}
       {route.kind === 'thread' && canEdit && <BoardPosts key={`${route.slug}/${route.thread}`} slug={route.slug} thread={route.thread} onRefused={refresh} />}

@@ -1,46 +1,1111 @@
 {
+  "checked": {"on": "2026-12-25", "version": "v1423"},
+  "places": [
+    {"id": "people", "name": "people", "about": ""},
+    {"id": "front", "name": "in front of everything", "about": ""},
+    {"id": "edge", "name": "the edge machine", "about": "Rented, in a data center. Everybody connects to this one."},
+    {"id": "home", "name": "the home machine", "about": "At home. Everything that has to be kept is here."},
+    {"id": "between", "name": "on both machines", "about": ""},
+    {"id": "outside", "name": "outside services", "about": ""}
+  ],
+  "groups": {"people": "", "front": "", "between": "", "outside": "", "site": "the site", "data": "what is kept", "copies": "previews", "extra": "admin and blog", "upkeep": "upkeep"},
+  "slots": [
+    {"id": "main", "name": "live", "about": "The site everybody uses. It gets a version once beta has been healthy on it for a minute. Calls are only updated by hand.", "boxes": ["frontend", "cache", "pages", "fleet", "edge-agent", "api", "chat", "events"]},
+    {"id": "beta", "name": "beta", "about": "Gets every new version by itself, as soon as it is built.", "boxes": ["beta"]},
+    {"id": "alpha", "name": "alpha", "about": "Changed by hand from the deploys tab.", "boxes": ["alpha"]},
+    {"id": "charlie", "name": "charlie", "about": "Changed by hand from the deploys tab.", "boxes": ["charlie"]}
+  ],
   "services": {
-    "(internet)": { "tier": 0, "description": "the browsers, and anything else that reaches a port published on this box" },
-    "(docker)": { "tier": 4, "description": "the docker engine on this box. the agent reads it through its socket, read-only, GET only" },
-    "frontend": { "tier": 1, "description": "caddy, the front door. tls on 80 and 443, serves the built pages, and sends /api to api, /chat and /rt to chat, /events to events, /voice to voice, /api/metrics to the agent and the stats site to the monitor" },
-    "monitor-caddy": { "tier": 1, "description": "an optional caddy of the monitor's own (STATS_HTTPS_PORT), so the stats site answers while the app's caddy is being recreated" },
-    "api": { "tier": 2, "description": "the main http api (api serve). accounts, profiles, groups, boards, the share previews, uploads to s3, the voice grants, and the error reports" },
-    "chat": { "tier": 2, "description": "api chat. the text chat websockets (/chat/*) and the realtime socket (/rt), on redis streams, with the history in postgres" },
-    "events": { "tier": 2, "description": "api events, the gateway. the /events socket: who is here, and the pushes fanned out from one redis stream" },
-    "agent": { "tier": 2, "description": "api agent. this box's host and container numbers every 15s, from /proc and the docker socket, plus each process's timings from :9300. the monitor pulls them through /api/metrics with OPS_TOKEN" },
-    "monitor": { "tier": 2, "description": "api monitor. checks every box's health, pulls each agent's numbers and the error reports, keeps 7 days of history and serves this page. only ./scripts/deploy.sh stats moves it" },
-    "voice": { "tier": 3, "description": "voice and screen calls in group channels (webrtc), copying each packet out to everyone in the call without decoding, on udp 7883. seats come from grants the api signs" },
-    "database": { "tier": 4, "description": "postgres 17. accounts, profiles, groups, the chat history, the presence choices" },
-    "redis": { "tier": 4, "description": "redis 7, in memory only. who is here right now, the chat streams, and the stream of facts the pushes come from" },
-    "s3": { "tier": 4, "description": "seaweedfs, an s3 bucket on this box, for profile pictures and uploads, when S3_ENDPOINT points at it" },
-    "certs": { "tier": 4, "description": "makes the self-signed https cert for PUBLIC_IP into a volume for caddy, then exits (0)" },
-    "pages": { "tier": 4, "description": "builds the react pages into a volume caddy serves, then exits (0)" }
+    "(internet)": {
+      "name": "browsers",
+      "place": "people",
+      "group": "people",
+      "tier": 0,
+      "description": "Everybody with the site open. A tab loads the pages, then keeps one line open for live updates. A call opens a second one.",
+      "down": "Only that person is affected.",
+      "used": ["everything"]
+    },
+    "desktop": {
+      "name": "desktop app",
+      "place": "people",
+      "group": "people",
+      "tier": 0,
+      "description": "A window for Mac and Windows that opens the live site itself, so it changes with every deploy. Only the window around it needs its own release.",
+      "down": "The site still works in a browser.",
+      "used": ["everything, in its own window"],
+      "file": "desktop/src-tauri/tauri.conf.json"
+    },
+    "cloudflare": {
+      "name": "Cloudflare",
+      "place": "front",
+      "group": "front",
+      "tier": 0,
+      "description": "Every visit to the site, the stats page, the admin site and the blog goes through it first. It keeps copies of page files close to people, and its human check guards sign up, log in and posting without an account.",
+      "down": "Nobody can open the site. If only the human check is down, sign up, log in and posting without an account are refused.",
+      "used": ["everything", "sign up", "log in", "posting without an account"]
+    },
+    "frontend": {
+      "name": "front door",
+      "place": "edge",
+      "group": "site",
+      "tier": 1,
+      "description": "The first program on our side (Caddy). It hands out the page files and sends every other request to the right program. If no main server answers, it shows the maintenance page.",
+      "down": "The whole site is down, with stats, admin, the blog and the previews.",
+      "used": ["everything"],
+      "runs": ["docker-compose.yml:frontend"]
+    },
+    "cache": {
+      "name": "saved answers",
+      "place": "edge",
+      "group": "site",
+      "tier": 1,
+      "description": "Keeps public answers for a few seconds, up to five minutes, so signed-out visitors don't each ask the main server. It can hand out an older copy while the home machine is away.",
+      "down": "Signed-out visitors can't load boards, groups or profiles. Signed-in people don't go through it.",
+      "used": ["boards", "groups", "profiles", "link cards in other apps"],
+      "runs": ["fleet/edge.yml:cache"]
+    },
+    "pages": {
+      "name": "page files",
+      "place": "edge",
+      "group": "site",
+      "tier": 4,
+      "description": "The built website: its code, styles and icons. It copies the files for the front door and stops, so stopped is normal.",
+      "down": "The files already copied keep working. A new version of the pages would not arrive.",
+      "used": ["every page"],
+      "runs": ["docker-compose.yml:pages"]
+    },
+    "certs": {
+      "name": "certificate maker",
+      "place": "edge",
+      "group": "site",
+      "tier": 4,
+      "description": "Makes the certificate that encrypts traffic between Cloudflare and the front door, then stops. Stopped is normal.",
+      "down": "Nothing, until the certificate has to be made again.",
+      "used": ["every page"],
+      "runs": ["docker-compose.yml:certs"]
+    },
+    "voice": {
+      "name": "calls",
+      "place": "edge",
+      "group": "site",
+      "tier": 3,
+      "description": "Takes the sound, camera and screen of each person in a call and copies them to the others. It doesn't record or change them.",
+      "down": "Calls drop and nobody can join one. The rest of the site works.",
+      "used": ["group voice channels", "calls in direct messages"],
+      "runs": ["docker-compose.yml:voice"]
+    },
+    "slot-gate": {
+      "name": "preview lock",
+      "place": "edge",
+      "group": "copies",
+      "tier": 2,
+      "description": "Asks for a GitHub sign-in before anyone can open the beta, alpha or charlie copy. Only the people on the admin list get in.",
+      "down": "Nobody can open a preview. Live keeps working.",
+      "used": ["beta", "alpha", "charlie"],
+      "runs": ["fleet/edge.yml:slot-gate"]
+    },
+    "fleet": {
+      "name": "traffic control",
+      "place": "edge",
+      "group": "upkeep",
+      "tier": 2,
+      "description": "Checks every 2 seconds which copies of the main server and chat are healthy, and tells the front door where to send people. In a deploy it takes one copy out at a time. It also turns the maintenance page on and off.",
+      "down": "The site keeps running on the last known routes, but a broken copy is no longer taken out and deploys stop.",
+      "used": ["deploys", "the maintenance page", "the fleet control page"],
+      "runs": ["fleet/hub.yml:fleet"]
+    },
+    "monitor": {
+      "name": "stats page",
+      "place": "edge",
+      "group": "upkeep",
+      "tier": 2,
+      "description": "This site. It checks every machine every 15 seconds, collects numbers and page errors, and decides when beta, live and itself move to a new version. It also shows the time of the last good backup.",
+      "down": "You can't see what is going on, and new versions stop going out by themselves. The site keeps working.",
+      "used": ["stats", "deploys"],
+      "runs": ["monitor/docker-compose.yml:monitor", "monitor/beside-app.yml:monitor"]
+    },
+    "monitor-caddy": {
+      "name": "stats' own door",
+      "place": "edge",
+      "group": "upkeep",
+      "tier": 1,
+      "description": "A second way in to the stats page that doesn't use the front door. It only runs when it is given a port of its own.",
+      "down": "The stats page is still there through the front door.",
+      "used": ["stats"],
+      "runs": ["monitor/docker-compose.yml:caddy"],
+      "spare": true
+    },
+    "slots-runner": {
+      "name": "deploy runner",
+      "place": "edge",
+      "group": "upkeep",
+      "tier": 2,
+      "description": "Does the deploys. Stats tells it which version goes where. It fetches the images and swaps the programs on both machines. It doesn't build anything, GitHub does that.",
+      "down": "Nothing new can go out, by itself or by hand from stats. The site keeps working.",
+      "used": ["deploys"],
+      "file": "api/src/runner_follow.rs"
+    },
+    "backup": {
+      "name": "nightly backup",
+      "place": "edge",
+      "group": "upkeep",
+      "tier": 4,
+      "description": "Every night it copies the databases, the uploaded files and the admin log from the home machine to the edge machine, and keeps 14 days. The settings and passwords, the short memory and the stats history are not in it.",
+      "down": "The site keeps working, but there is no new copy to go back to. Stats marks the backup as old after 26 hours.",
+      "used": ["getting data back after a loss"],
+      "file": "scripts/backup-pull.sh"
+    },
+    "edge-agent": {
+      "name": "meter (edge)",
+      "place": "edge",
+      "group": "upkeep",
+      "tier": 2,
+      "description": "Measures this machine and its programs every 15 seconds: processor, memory, disk, network and speed.",
+      "down": "The graphs for the edge machine stop. The site keeps working.",
+      "used": ["stats"],
+      "runs": ["docker-compose.yml:agent"],
+      "service": "agent"
+    },
+    "tunnel": {
+      "name": "private tunnel",
+      "place": "between",
+      "group": "between",
+      "tier": 1,
+      "description": "An encrypted line between the two machines. Everything they say to each other goes through it. The home machine opens it from inside, so the home router lets nobody in.",
+      "down": "The edge can't reach the main server, so the site shows the maintenance page.",
+      "used": ["everything except the page files"],
+      "file": "scripts/pair.sh"
+    },
+    "(docker)": {
+      "name": "Docker",
+      "place": "between",
+      "group": "between",
+      "tier": 4,
+      "description": "The program on both machines that starts all the others and starts them again when they crash.",
+      "down": "Programs already running may go on, but nothing can be started, stopped or deployed.",
+      "used": ["every program here"],
+      "file": "docker-compose.yml"
+    },
+    "api": {
+      "name": "main server",
+      "place": "home",
+      "group": "site",
+      "tier": 2,
+      "description": "Does most of the work: accounts, boards, groups, direct messages, notifications, uploads and who may join a call. It also turns videos and pictures into their final files, and makes link previews. More than one copy can run side by side.",
+      "down": "If every copy is down, the site shows the maintenance page. If one is down, the others take over.",
+      "used": ["boards", "groups", "direct messages", "profiles", "uploads", "log in", "notifications"],
+      "runs": ["docker-compose.yml:api"]
+    },
+    "chat": {
+      "name": "live line and chat",
+      "place": "home",
+      "group": "site",
+      "tier": 2,
+      "description": "Holds the one live line each browser keeps open. Chat messages, new posts, notifications and who is online all arrive through it. It also takes in group chat messages.",
+      "down": "Nothing updates by itself and nobody can send in group chat. Pages still load, and a reload shows what is new.",
+      "used": ["group chat", "direct messages arriving", "new posts on boards", "who is online", "the bell"],
+      "runs": ["docker-compose.yml:chat"]
+    },
+    "events": {
+      "name": "old live line",
+      "place": "home",
+      "group": "site",
+      "tier": 2,
+      "description": "The live line pages used before chat took it over. The pages of today don't open it.",
+      "down": "People on the current pages notice nothing.",
+      "used": ["nothing on the current pages"],
+      "runs": ["docker-compose.yml:events"]
+    },
+    "database": {
+      "name": "database",
+      "place": "home",
+      "group": "data",
+      "tier": 4,
+      "description": "The permanent store (Postgres): accounts, logins, boards and posts, groups, direct messages, notifications and group settings. A second database in it holds the page errors.",
+      "down": "The whole site stops working.",
+      "used": ["everything"],
+      "runs": ["docker-compose.yml:database"]
+    },
+    "redis": {
+      "name": "short memory",
+      "place": "home",
+      "group": "data",
+      "tier": 4,
+      "description": "A fast store that is never written to disk (Redis). It holds group chat messages, who is online, who is in a call, the limits on how often you can do something, and the news that goes to open pages. On the live site group chat is kept only here: the newest 500 messages of a channel, gone a week after its last one.",
+      "down": "Chat, calls and live updates stop. A restart loses the group chat messages. Accounts, posts and direct messages are safe.",
+      "used": ["group chat", "who is online", "calls", "live updates", "limits"],
+      "runs": ["docker-compose.yml:redis"]
+    },
+    "s3": {
+      "name": "file store",
+      "place": "home",
+      "group": "data",
+      "tier": 4,
+      "description": "Holds every uploaded file: pictures, videos, voice clips, PDFs, profile pictures, emotes and the blog's pictures (SeaweedFS).",
+      "down": "Pictures and videos don't load and uploads fail. Text still works.",
+      "used": ["pictures", "videos", "profile pictures", "emotes", "uploads"],
+      "runs": ["docker-compose.yml:s3"]
+    },
+    "admin-web": {
+      "name": "admin pages",
+      "place": "home",
+      "group": "extra",
+      "tier": 1,
+      "description": "The pages of the admin site. It passes every question on to the admin server.",
+      "down": "The admin site doesn't open. The main site keeps working.",
+      "used": ["the admin site"],
+      "runs": ["admin/docker-compose.yml:admin-web"]
+    },
+    "admin-api": {
+      "name": "admin server",
+      "place": "home",
+      "group": "extra",
+      "tier": 2,
+      "description": "Finds people and groups, changes how many groups someone may own, manages address bans, board work and the blog, and keeps a log of what was done. It also knows who may use the stats page's mod tab and the previews.",
+      "down": "The admin site doesn't work, and nobody new can sign in to a preview.",
+      "used": ["the admin site", "the mod tab here", "preview sign-in"],
+      "runs": ["admin/docker-compose.yml:admin-api"]
+    },
+    "blog-web": {
+      "name": "blog pages",
+      "place": "home",
+      "group": "extra",
+      "tier": 1,
+      "description": "The pages of the blog.",
+      "down": "The blog is down. The main site keeps working.",
+      "used": ["the blog"],
+      "runs": ["blog/docker-compose.yml:blog-web"]
+    },
+    "blog-api": {
+      "name": "blog server",
+      "place": "home",
+      "group": "extra",
+      "tier": 2,
+      "description": "Keeps the blog's posts and pictures. It has its own database and its own space in the file store. Posts are written on the admin site.",
+      "down": "The blog has no posts, and none can be written.",
+      "used": ["the blog", "writing posts on the admin site"],
+      "runs": ["blog/docker-compose.yml:blog-api"]
+    },
+    "beta": {
+      "name": "beta",
+      "place": "home",
+      "group": "copies",
+      "tier": 2,
+      "description": "The newest version, a minute or so before live gets it. It uses the same accounts, posts and files as live, so what you do here is real. Only its short memory is its own.",
+      "down": "Live is fine, but new versions stop reaching it, because every version has to be healthy here first.",
+      "used": ["trying a version before live"],
+      "runs": ["fleet/slots.yml:pages", "fleet/slots.yml:frontend", "fleet/slots.yml:backend"],
+      "slot": "beta"
+    },
+    "alpha": {
+      "name": "alpha",
+      "place": "home",
+      "group": "copies",
+      "tier": 2,
+      "description": "A spare copy to try any version by hand. It uses the same accounts, posts and files as live, so what you do here is real.",
+      "down": "Nothing else is affected.",
+      "used": ["trying a version by hand"],
+      "runs": ["fleet/slots.yml:pages", "fleet/slots.yml:frontend", "fleet/slots.yml:backend"],
+      "slot": "alpha"
+    },
+    "charlie": {
+      "name": "charlie",
+      "place": "home",
+      "group": "copies",
+      "tier": 2,
+      "description": "A second spare copy, the same as alpha.",
+      "down": "Nothing else is affected.",
+      "used": ["trying a version by hand"],
+      "runs": ["fleet/slots.yml:pages", "fleet/slots.yml:frontend", "fleet/slots.yml:backend"],
+      "slot": "charlie"
+    },
+    "agent": {
+      "name": "meter (home)",
+      "place": "home",
+      "group": "upkeep",
+      "tier": 2,
+      "description": "Measures this machine and its programs every 15 seconds and sends the numbers to stats.",
+      "down": "The graphs for the home machine stop. The site keeps working.",
+      "used": ["stats"],
+      "runs": ["docker-compose.yml:agent"],
+      "service": "agent"
+    },
+    "agent-docker": {
+      "name": "meter's window",
+      "place": "home",
+      "group": "upkeep",
+      "tier": 2,
+      "description": "Lets the meter look at the programs in Docker, without being able to change them.",
+      "down": "The meter can't see the programs. The site keeps working.",
+      "used": ["stats"],
+      "runs": ["fleet/node.yml:agent-docker"]
+    },
+    "node-ctl": {
+      "name": "container remote",
+      "place": "home",
+      "group": "upkeep",
+      "tier": 2,
+      "description": "Lets the fleet control page start, stop and restart programs on this machine. It also keeps the machine on traffic control's list.",
+      "down": "The fleet control page can't change anything here. The site keeps working.",
+      "used": ["the fleet control page"],
+      "runs": ["fleet/node.yml:node-ctl"]
+    },
+    "ctl-docker": {
+      "name": "remote's window",
+      "place": "home",
+      "group": "upkeep",
+      "tier": 2,
+      "description": "Lets the container remote start and stop programs in Docker, and nothing more.",
+      "down": "The container remote can't do anything. The site keeps working.",
+      "used": ["the fleet control page"],
+      "runs": ["fleet/node.yml:ctl-docker"]
+    },
+    "database-replica": {
+      "name": "database copy",
+      "place": "home",
+      "group": "upkeep",
+      "tier": 4,
+      "description": "A live copy of the database for a second home machine. The home machine's own setup doesn't start it.",
+      "down": "Nothing. Profiles are read from the main database instead.",
+      "used": ["profiles, on a second machine"],
+      "runs": ["fleet/node.yml:database-replica"],
+      "spare": true
+    },
+    "redis-replica": {
+      "name": "short memory copy",
+      "place": "home",
+      "group": "upkeep",
+      "tier": 4,
+      "description": "A live copy of the short memory for a second home machine. No program reads it yet.",
+      "down": "Nothing.",
+      "used": ["nothing yet"],
+      "runs": ["fleet/node.yml:redis-replica"],
+      "spare": true
+    },
+    "github": {
+      "name": "GitHub",
+      "place": "outside",
+      "group": "outside",
+      "tier": 0,
+      "description": "Keeps the code. Every merge that touches a program makes GitHub build the images, which are the packed programs, and store them. It is also how people sign in to stats, admin and the previews, and where the desktop app gets its updates.",
+      "down": "No new versions, and no new sign-ins to stats or the previews. The site keeps working.",
+      "used": ["deploys", "signing in to stats, admin and previews", "desktop app updates"],
+      "file": ".github/workflows/images.yml"
+    },
+    "openai": {
+      "name": "OpenAI",
+      "place": "outside",
+      "group": "outside",
+      "tier": 0,
+      "description": "Looks at uploaded pictures, video frames and PDF pages for sexual or violent content. Only used while picture checks are switched on.",
+      "down": "While checks are on, uploads are refused until it is back. Text still works.",
+      "used": ["uploads", "profile pictures", "emotes"],
+      "file": "api/src/moderate.rs"
+    },
+    "logins": {
+      "name": "Google, Discord, Twitch, Kick",
+      "place": "outside",
+      "group": "outside",
+      "tier": 0,
+      "description": "Lets people sign in with an account they already have.",
+      "down": "That one button stops working. A name and password still work.",
+      "used": ["log in", "sign up"],
+      "file": "api/src/oauth.rs"
+    },
+    "vpn-check": {
+      "name": "VPN lists",
+      "place": "outside",
+      "group": "outside",
+      "tier": 0,
+      "description": "Public lists of VPN and Tor addresses, and a lookup service (proxycheck.io), to tell whether a visitor hides behind one.",
+      "down": "People are let through without the check.",
+      "used": ["posting without an account", "sending messages"],
+      "file": "api/src/vpn.rs"
+    },
+    "websites": {
+      "name": "linked websites",
+      "place": "outside",
+      "group": "outside",
+      "tier": 0,
+      "description": "Any website somebody links to. The main server opens it once to read its title and picture.",
+      "down": "That link shows without a preview.",
+      "used": ["link previews"],
+      "file": "api/src/unfurl.rs"
+    }
   },
   "edges": [
-    { "from": "frontend", "to": "api", "port": 4000, "what": "/api/*", "dir": "in" },
-    { "from": "frontend", "to": "chat", "port": 4100, "what": "/chat/*, /rt", "dir": "in" },
-    { "from": "frontend", "to": "events", "port": 4100, "what": "/events", "dir": "in" },
-    { "from": "frontend", "to": "voice", "port": 7881, "what": "/voice", "dir": "in" },
-    { "from": "frontend", "to": "agent", "port": 4300, "what": "/api/metrics", "dir": "inter" },
-    { "from": "frontend", "to": "monitor", "port": 3002, "what": "stats site", "dir": "in" },
-    { "from": "frontend", "to": "pages", "what": "the built pages, a volume", "dir": "inter" },
-    { "from": "frontend", "to": "certs", "what": "the cert, a volume", "dir": "inter" },
-    { "from": "monitor-caddy", "to": "monitor", "port": 3002, "what": "stats site", "dir": "in" },
-    { "from": "monitor", "to": "frontend", "port": 443, "what": "health, errors, metrics", "dir": "inter" },
-    { "from": "api", "to": "database", "port": 5432, "what": "sql", "dir": "inter" },
-    { "from": "api", "to": "redis", "port": 6379, "what": "redis", "dir": "inter" },
-    { "from": "api", "to": "s3", "port": 8333, "what": "s3", "dir": "inter" },
-    { "from": "api", "to": "voice", "port": 7881, "what": "/internal/voice", "dir": "inter" },
-    { "from": "chat", "to": "database", "port": 5432, "what": "sql", "dir": "inter" },
-    { "from": "chat", "to": "redis", "port": 6379, "what": "redis", "dir": "inter" },
-    { "from": "events", "to": "database", "port": 5432, "what": "sql", "dir": "inter" },
-    { "from": "events", "to": "redis", "port": 6379, "what": "redis", "dir": "inter" },
-    { "from": "voice", "to": "api", "port": 4000, "what": "grants", "dir": "inter" },
-    { "from": "voice", "to": "(internet)", "port": 7883, "proto": "udp", "what": "the call, copied out to everyone in it", "dir": "out" },
-    { "from": "agent", "to": "(docker)", "what": "docker.sock, read-only, GET only", "dir": "inter" },
-    { "from": "agent", "to": "api", "port": 9300, "what": "timings", "dir": "inter" },
-    { "from": "agent", "to": "chat", "port": 9300, "what": "timings", "dir": "inter" },
-    { "from": "agent", "to": "events", "port": 9300, "what": "timings", "dir": "inter" },
-    { "from": "agent", "to": "voice", "port": 9300, "what": "timings", "dir": "inter" }
+    {
+      "from": "(internet)", "to": "cloudflare", "what": "every visit", "dir": "in",
+      "about": "Pages, questions and the live line, all encrypted.",
+      "down": "That person can't reach the site.",
+      "used": ["everything"]
+    },
+    {
+      "from": "desktop", "to": "cloudflare", "what": "every visit", "dir": "in",
+      "about": "The same as a browser: it opens the live site.",
+      "down": "The app shows no page.",
+      "used": ["the desktop app"]
+    },
+    {
+      "from": "desktop", "to": "github", "what": "app updates", "dir": "out",
+      "about": "The app looks for a newer version of itself.",
+      "down": "The app stays on the version it has.",
+      "used": ["the desktop app"]
+    },
+    {
+      "from": "cloudflare", "to": "frontend", "port": 443, "what": "visits it can't answer itself", "dir": "in",
+      "about": "Cloudflare passes on everything it has no copy of.",
+      "down": "The site is down.",
+      "used": ["everything"]
+    },
+    {
+      "from": "frontend", "to": "pages", "what": "page files", "dir": "inter", "near": true,
+      "about": "The front door reads the built website from this machine's disk, so pages load even when the home machine is slow.",
+      "down": "Pages don't open.",
+      "used": ["every page"]
+    },
+    {
+      "from": "frontend", "to": "certs", "what": "certificate", "dir": "inter", "near": true,
+      "about": "The front door shows this certificate to Cloudflare.",
+      "down": "Cloudflare can't connect, so the site is down.",
+      "used": ["everything"]
+    },
+    {
+      "from": "frontend", "to": "cache", "port": 8080, "what": "public questions, signed out", "dir": "in",
+      "about": "A signed-out visitor's question goes to the saved answers first.",
+      "down": "Boards, groups and profiles don't load for signed-out visitors.",
+      "used": ["boards", "groups", "profiles"]
+    },
+    {
+      "from": "cache", "to": "frontend", "port": 8081, "what": "questions it has no answer to", "dir": "inter",
+      "about": "It asks the main server by way of the front door, and keeps the answer for a few seconds.",
+      "down": "Signed-out visitors get older copies, then errors.",
+      "used": ["boards", "groups", "profiles"]
+    },
+    {
+      "from": "frontend", "to": "api", "port": 4000, "what": "questions, signed in", "dir": "in",
+      "about": "Everything a signed-in person reads, posts or uploads.",
+      "down": "The maintenance page shows.",
+      "used": ["everything"]
+    },
+    {
+      "from": "frontend", "to": "chat", "port": 4100, "what": "the live line", "dir": "in",
+      "about": "The one line each open tab keeps, and older chat messages.",
+      "down": "Nothing updates by itself, and chat doesn't load.",
+      "used": ["group chat", "new posts", "the bell"]
+    },
+    {
+      "from": "frontend", "to": "events", "port": 4100, "what": "old live line", "dir": "in",
+      "about": "Still passed on, but the pages of today don't ask for it.",
+      "down": "Nobody on the current pages notices.",
+      "used": ["nothing on the current pages"]
+    },
+    {
+      "from": "frontend", "to": "voice", "port": 7881, "what": "joining a call", "dir": "in",
+      "about": "The browser and the call server agree here on how to send sound and picture.",
+      "down": "Nobody can join a call.",
+      "used": ["group voice channels", "calls in direct messages"]
+    },
+    {
+      "from": "voice", "to": "(internet)", "port": 7883, "proto": "udp", "what": "sound, camera and screen", "dir": "out",
+      "about": "Goes straight between each person and the edge machine, in both directions, without Cloudflare.",
+      "down": "The call is silent, or drops.",
+      "used": ["group voice channels", "calls in direct messages"]
+    },
+    {
+      "from": "frontend", "to": "edge-agent", "port": 4300, "what": "numbers for stats", "dir": "inter", "near": true,
+      "about": "How stats reads the meter on the edge machine.",
+      "down": "The graphs for the edge machine stop.",
+      "used": ["stats"]
+    },
+    {
+      "from": "frontend", "to": "monitor", "port": 3002, "what": "the stats page", "dir": "in",
+      "about": "This page and its numbers.",
+      "down": "The stats page doesn't open.",
+      "used": ["stats"]
+    },
+    {
+      "from": "frontend", "to": "admin-web", "port": 4600, "what": "the admin site", "dir": "in",
+      "about": "Every visit to the admin site.",
+      "down": "The admin site doesn't open.",
+      "used": ["the admin site"]
+    },
+    {
+      "from": "frontend", "to": "blog-web", "port": 4701, "what": "the blog", "dir": "in",
+      "about": "Every visit to the blog.",
+      "down": "The blog doesn't open.",
+      "used": ["the blog"]
+    },
+    {
+      "from": "frontend", "to": "slot-gate", "port": 8090, "what": "may this person see a preview?", "dir": "in",
+      "about": "Asked for every request to a preview.",
+      "down": "No preview opens.",
+      "used": ["beta", "alpha", "charlie"]
+    },
+    {
+      "from": "frontend", "to": "beta", "what": "the beta copy", "dir": "in",
+      "about": "Visits to beta, after the preview lock said yes.",
+      "down": "The beta copy doesn't open.",
+      "used": ["beta"]
+    },
+    {
+      "from": "frontend", "to": "alpha", "what": "the alpha copy", "dir": "in",
+      "about": "Visits to alpha, after the preview lock said yes.",
+      "down": "The alpha copy doesn't open.",
+      "used": ["alpha"]
+    },
+    {
+      "from": "frontend", "to": "charlie", "what": "the charlie copy", "dir": "in",
+      "about": "Visits to charlie, after the preview lock said yes.",
+      "down": "The charlie copy doesn't open.",
+      "used": ["charlie"]
+    },
+    {
+      "from": "slot-gate", "to": "redis", "port": 6379, "what": "preview sign-ins", "dir": "inter",
+      "about": "It remembers for 8 hours who signed in.",
+      "down": "Everybody has to sign in to the previews again, and can't until it is back.",
+      "used": ["beta", "alpha", "charlie"]
+    },
+    {
+      "from": "api", "to": "database", "port": 5432, "what": "reads and saves", "dir": "inter",
+      "about": "Every post, account, group and direct message.",
+      "down": "The site stops working.",
+      "used": ["everything"]
+    },
+    {
+      "from": "api", "to": "redis", "port": 6379, "what": "news, limits, who is in a call", "dir": "inter",
+      "about": "The main server leaves news here for chat to pass on to open pages.",
+      "down": "Live updates stop, and calls can't be joined.",
+      "used": ["live updates", "calls", "limits"]
+    },
+    {
+      "from": "api", "to": "s3", "port": 8333, "what": "uploaded files", "dir": "inter",
+      "about": "It saves every upload here, and fetches the file each time somebody opens it and no copy is kept nearer. Every 10 minutes it also deletes files nobody posted: after 30 minutes for boards, after a day for chat.",
+      "down": "Pictures and videos don't load, and uploads fail.",
+      "used": ["pictures", "videos", "uploads"]
+    },
+    {
+      "from": "api", "to": "voice", "port": 7881, "what": "kick, mute and count", "dir": "inter",
+      "about": "Tells the call server to mute somebody or take them out.",
+      "down": "Calls go on, but muting and removing people fails.",
+      "used": ["group voice channels"]
+    },
+    {
+      "from": "voice", "to": "api", "port": 4000, "what": "may this person join?", "dir": "inter",
+      "about": "The call server hands back the one-time ticket the main server gave the person, and reports who is still there.",
+      "down": "Nobody new can join. People already in a call keep talking.",
+      "used": ["group voice channels", "calls in direct messages"]
+    },
+    {
+      "from": "api", "to": "openai", "what": "is this picture allowed?", "dir": "out",
+      "about": "Pictures, up to 12 frames of a video and every page of a PDF, before they are kept. Sound is not checked.",
+      "down": "While checks are on, uploads are refused.",
+      "used": ["uploads"]
+    },
+    {
+      "from": "api", "to": "logins", "what": "sign in with another account", "dir": "out",
+      "about": "Asks the other company who this is.",
+      "down": "That sign-in button fails.",
+      "used": ["log in", "sign up"]
+    },
+    {
+      "from": "api", "to": "vpn-check", "what": "is this a VPN?", "dir": "out",
+      "about": "Looks up the visitor's address.",
+      "down": "Visitors are let through.",
+      "used": ["posting without an account"]
+    },
+    {
+      "from": "chat", "to": "vpn-check", "what": "is this a VPN?", "dir": "out",
+      "about": "Looks up the address of somebody who sends in chat.",
+      "down": "People are let through.",
+      "used": ["group chat"]
+    },
+    {
+      "from": "api", "to": "websites", "what": "link previews", "dir": "out",
+      "about": "Reads the title and picture of a linked page.",
+      "down": "The link shows without a preview.",
+      "used": ["chat", "direct messages"]
+    },
+    {
+      "from": "api", "to": "cloudflare", "what": "human check, forget this file", "dir": "out",
+      "about": "Asks whether the visitor passed the human check, and tells Cloudflare to drop its copy of a file that was removed.",
+      "down": "Sign up, log in and posting without an account are refused. A removed file can stay in Cloudflare's copies until they run out.",
+      "used": ["sign up", "log in", "removing pictures"]
+    },
+    {
+      "from": "chat", "to": "redis", "port": 6379, "what": "messages and news", "dir": "inter",
+      "about": "Chat writes each message here and reads it back, so every copy of chat shows the same order. It picks up news from the main server the same way.",
+      "down": "Group chat and live updates stop.",
+      "used": ["group chat", "live updates"]
+    },
+    {
+      "from": "chat", "to": "database", "port": 5432, "what": "who is this, may they talk?", "dir": "inter",
+      "about": "Looks up the account, the group and its rules.",
+      "down": "Nobody can send in group chat.",
+      "used": ["group chat"]
+    },
+    {
+      "from": "events", "to": "redis", "port": 6379, "what": "news", "dir": "inter",
+      "about": "The same news chat reads.",
+      "down": "Nobody on the current pages notices.",
+      "used": ["nothing on the current pages"]
+    },
+    {
+      "from": "events", "to": "database", "port": 5432, "what": "who is this?", "dir": "inter",
+      "about": "Looks up the account.",
+      "down": "Nobody on the current pages notices.",
+      "used": ["nothing on the current pages"]
+    },
+    {
+      "from": "beta", "to": "database", "port": 5432, "what": "live's own accounts and posts", "dir": "inter",
+      "about": "The previews have no data of their own. A new version can also add to the database from here before live has it.",
+      "down": "The beta copy stops working.",
+      "used": ["beta"]
+    },
+    {
+      "from": "beta", "to": "redis", "port": 6379, "what": "its own corner of the short memory", "dir": "inter",
+      "about": "Kept apart from live, so chat in a preview doesn't show on live.",
+      "down": "Chat and live updates in beta stop.",
+      "used": ["beta"]
+    },
+    {
+      "from": "beta", "to": "s3", "port": 8333, "what": "live's own files", "dir": "inter",
+      "about": "The same pictures and videos as live.",
+      "down": "Pictures in beta don't load.",
+      "used": ["beta"]
+    },
+    {
+      "from": "alpha", "to": "database", "port": 5432, "what": "live's own accounts and posts", "dir": "inter",
+      "about": "The previews have no data of their own. A new version can also add to the database from here before live has it.",
+      "down": "The alpha copy stops working.",
+      "used": ["alpha"]
+    },
+    {
+      "from": "alpha", "to": "redis", "port": 6379, "what": "its own corner of the short memory", "dir": "inter",
+      "about": "Kept apart from live, so chat in a preview doesn't show on live.",
+      "down": "Chat and live updates in alpha stop.",
+      "used": ["alpha"]
+    },
+    {
+      "from": "alpha", "to": "s3", "port": 8333, "what": "live's own files", "dir": "inter",
+      "about": "The same pictures and videos as live.",
+      "down": "Pictures in alpha don't load.",
+      "used": ["alpha"]
+    },
+    {
+      "from": "charlie", "to": "database", "port": 5432, "what": "live's own accounts and posts", "dir": "inter",
+      "about": "The previews have no data of their own. A new version can also add to the database from here before live has it.",
+      "down": "The charlie copy stops working.",
+      "used": ["charlie"]
+    },
+    {
+      "from": "charlie", "to": "redis", "port": 6379, "what": "its own corner of the short memory", "dir": "inter",
+      "about": "Kept apart from live, so chat in a preview doesn't show on live.",
+      "down": "Chat and live updates in charlie stop.",
+      "used": ["charlie"]
+    },
+    {
+      "from": "charlie", "to": "s3", "port": 8333, "what": "live's own files", "dir": "inter",
+      "about": "The same pictures and videos as live.",
+      "down": "Pictures in charlie don't load.",
+      "used": ["charlie"]
+    },
+    {
+      "from": "admin-web", "to": "admin-api", "port": 4700, "what": "every question", "dir": "inter",
+      "about": "The admin pages pass everything on.",
+      "down": "The admin site is empty.",
+      "used": ["the admin site"]
+    },
+    {
+      "from": "admin-api", "to": "database", "port": 5432, "what": "people, groups, bans", "dir": "inter",
+      "about": "Mostly reading. It writes admin accounts, group limits and address bans.",
+      "down": "The admin site shows nothing.",
+      "used": ["the admin site"]
+    },
+    {
+      "from": "admin-api", "to": "redis", "port": 6379, "what": "who is online, sign-ins", "dir": "inter",
+      "about": "Reads live counts and remembers who is signed in to admin.",
+      "down": "Everybody is signed out of admin.",
+      "used": ["the admin site"]
+    },
+    {
+      "from": "admin-api", "to": "api", "port": 4000, "what": "board work", "dir": "inter",
+      "about": "Changes to boards go through the main server.",
+      "down": "Boards can't be changed from admin.",
+      "used": ["boards on the admin site"]
+    },
+    {
+      "from": "admin-api", "to": "blog-api", "port": 4800, "what": "writing posts", "dir": "inter",
+      "about": "The admin site is where blog posts are written.",
+      "down": "No posts can be written.",
+      "used": ["the blog on the admin site"]
+    },
+    {
+      "from": "admin-api", "to": "voice", "port": 7881, "what": "people in calls", "dir": "inter",
+      "about": "Reads how many people are in a call.",
+      "down": "The admin site shows no call numbers.",
+      "used": ["the admin site"]
+    },
+    {
+      "from": "admin-api", "to": "monitor", "port": 3003, "what": "who may sign in", "dir": "inter",
+      "about": "Asks stats which GitHub accounts are on its list.",
+      "down": "GitHub sign-in on admin can fail.",
+      "used": ["the admin site"]
+    },
+    {
+      "from": "admin-api", "to": "github", "what": "GitHub sign-in", "dir": "out",
+      "about": "Asks GitHub who this is.",
+      "down": "Nobody new can sign in with GitHub.",
+      "used": ["the admin site", "previews"]
+    },
+    {
+      "from": "blog-web", "to": "blog-api", "port": 4800, "what": "posts and pictures", "dir": "inter",
+      "about": "The blog pages pass everything on.",
+      "down": "The blog has no posts.",
+      "used": ["the blog"]
+    },
+    {
+      "from": "blog-api", "to": "database", "port": 5432, "what": "posts", "dir": "inter",
+      "about": "Its own database, next to the site's.",
+      "down": "The blog has no posts.",
+      "used": ["the blog"]
+    },
+    {
+      "from": "blog-api", "to": "s3", "port": 8333, "what": "pictures", "dir": "inter",
+      "about": "Its own space in the file store.",
+      "down": "The blog has no pictures.",
+      "used": ["the blog"]
+    },
+    {
+      "from": "fleet", "to": "frontend", "what": "where to send people", "dir": "inter", "near": true,
+      "about": "Changes the front door's routes while it runs, and turns the maintenance page on and off.",
+      "down": "The front door keeps its last routes.",
+      "used": ["deploys", "the maintenance page"]
+    },
+    {
+      "from": "fleet", "to": "api", "port": 4000, "what": "are you healthy?", "dir": "inter",
+      "about": "Asked every 2 seconds, for each copy.",
+      "down": "That copy gets no visitors.",
+      "used": ["everything"]
+    },
+    {
+      "from": "fleet", "to": "chat", "port": 4100, "what": "are you healthy?", "dir": "inter",
+      "about": "Asked every 2 seconds.",
+      "down": "That copy gets no visitors.",
+      "used": ["live updates"]
+    },
+    {
+      "from": "fleet", "to": "events", "port": 4101, "what": "are you healthy?", "dir": "inter",
+      "about": "Asked every 2 seconds.",
+      "down": "That copy gets no visitors.",
+      "used": ["nothing on the current pages"]
+    },
+    {
+      "from": "fleet", "to": "node-ctl", "port": 4301, "what": "start, stop, restart", "dir": "inter",
+      "about": "What the fleet control page's buttons do.",
+      "down": "The buttons fail.",
+      "used": ["the fleet control page"]
+    },
+    {
+      "from": "fleet", "to": "database", "port": 5432, "what": "who may use it, what was done", "dir": "inter",
+      "about": "Checks the sign-in and keeps a log.",
+      "down": "Nobody can sign in to the fleet control page.",
+      "used": ["the fleet control page"]
+    },
+    {
+      "from": "node-ctl", "to": "fleet", "port": 4400, "what": "this machine is here", "dir": "inter",
+      "about": "Puts the home machine back on the list when traffic control forgot it.",
+      "down": "After a reset, the home machine would get no visitors.",
+      "used": ["everything"]
+    },
+    {
+      "from": "node-ctl", "to": "ctl-docker", "port": 2375, "what": "start, stop, restart", "dir": "inter", "near": true,
+      "about": "The only way it reaches Docker.",
+      "down": "The fleet control page can't change anything.",
+      "used": ["the fleet control page"]
+    },
+    {
+      "from": "ctl-docker", "to": "(docker)", "what": "start, stop, restart", "dir": "inter", "near": true,
+      "about": "Passes on only those requests.",
+      "down": "The fleet control page can't change anything.",
+      "used": ["the fleet control page"]
+    },
+    {
+      "from": "agent", "to": "agent-docker", "port": 2375, "what": "which programs run?", "dir": "inter", "near": true,
+      "about": "The only way it reaches Docker.",
+      "down": "Stats doesn't see the programs.",
+      "used": ["stats"]
+    },
+    {
+      "from": "agent-docker", "to": "(docker)", "what": "which programs run?", "dir": "inter", "near": true,
+      "about": "Passes on reading only.",
+      "down": "Stats doesn't see the programs.",
+      "used": ["stats"]
+    },
+    {
+      "from": "edge-agent", "to": "(docker)", "what": "which programs run?", "dir": "inter", "near": true,
+      "about": "Reads only.",
+      "down": "Stats doesn't see the programs on the edge machine.",
+      "used": ["stats"]
+    },
+    {
+      "from": "agent", "to": "api", "port": 9300, "what": "how fast is it?", "dir": "inter", "near": true,
+      "about": "Reads how long the main server takes to answer.",
+      "down": "Stats has no speed numbers for it.",
+      "used": ["stats"]
+    },
+    {
+      "from": "agent", "to": "chat", "port": 9300, "what": "how fast is it?", "dir": "inter", "near": true,
+      "about": "Reads how long the live line takes to answer.",
+      "down": "Stats has no speed numbers for it.",
+      "used": ["stats"]
+    },
+    {
+      "from": "agent", "to": "events", "port": 9300, "what": "how fast is it?", "dir": "inter", "near": true,
+      "about": "Reads how long the old live line takes to answer.",
+      "down": "Stats has no speed numbers for it.",
+      "used": ["stats"]
+    },
+    {
+      "from": "edge-agent", "to": "voice", "port": 9300, "what": "how fast is it?", "dir": "inter", "near": true,
+      "about": "Reads how the calls are doing.",
+      "down": "Stats has no call numbers.",
+      "used": ["stats"]
+    },
+    {
+      "from": "agent", "to": "monitor", "port": 3003, "what": "numbers, every 15 seconds", "dir": "inter",
+      "about": "The home machine sends its numbers to stats by itself.",
+      "down": "The graphs for the home machine stop.",
+      "used": ["stats"]
+    },
+    {
+      "from": "monitor", "to": "frontend", "port": 443, "what": "is the site up?", "dir": "inter",
+      "about": "Opens the site the way a visitor would, and collects the page errors.",
+      "down": "Stats says the site is down.",
+      "used": ["stats"]
+    },
+    {
+      "from": "monitor", "to": "fleet", "port": 4400, "what": "which machines are there?", "dir": "inter",
+      "about": "The list of machines to watch.",
+      "down": "Stats keeps the last list it had.",
+      "used": ["stats"]
+    },
+    {
+      "from": "monitor", "to": "beta", "what": "is beta healthy?", "dir": "inter",
+      "about": "Every 10 seconds. A version has to stay healthy here for a minute before live gets it. It asks beta directly, over the private tunnel.",
+      "down": "Live stays on the version it has.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "monitor", "to": "admin-api", "port": 4600, "what": "who may use the mod tab?", "dir": "inter",
+      "about": "Also the lists and changes on the mod tab.",
+      "down": "The mod tab doesn't load.",
+      "used": ["the mod tab here"]
+    },
+    {
+      "from": "monitor", "to": "github", "what": "is there a new version?", "dir": "out",
+      "about": "Looks for finished images, and asks who somebody is when they sign in to stats.",
+      "down": "No new versions, and nobody new can sign in.",
+      "used": ["deploys", "stats"]
+    },
+    {
+      "from": "monitor", "to": "slots-runner", "port": 3099, "what": "put this version there", "dir": "inter",
+      "about": "The order for every deploy, by itself or by hand.",
+      "down": "Nothing can be deployed.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "monitor", "to": "backup", "what": "when was the last good one?", "dir": "inter", "near": true,
+      "about": "Reads only the time.",
+      "down": "Stats can't tell whether backups work.",
+      "used": ["stats"]
+    },
+    {
+      "from": "github", "to": "monitor", "what": "a new version is ready", "dir": "in",
+      "about": "A nudge when the images are done. Stats also looks by itself every 10 seconds.",
+      "down": "The deploy starts a little later.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "github", "what": "fetch the version", "dir": "out",
+      "about": "The code and the packed programs of that version.",
+      "down": "The deploy stops before it changes anything.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "beta", "what": "swap the version", "dir": "inter",
+      "about": "Replaces the whole beta copy.",
+      "down": "Beta stays on the version it has.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "alpha", "what": "swap the version", "dir": "inter",
+      "about": "Replaces the whole alpha copy.",
+      "down": "Alpha stays on the version it has.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "charlie", "what": "swap the version", "dir": "inter",
+      "about": "Replaces the whole charlie copy.",
+      "down": "Charlie stays on the version it has.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "frontend", "what": "new pages and routes", "dir": "inter", "near": true,
+      "about": "Copies the new page files. The front door itself only restarts when its own settings changed.",
+      "down": "The old pages stay.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "cache", "what": "new settings", "dir": "inter", "near": true,
+      "about": "Only when its settings changed.",
+      "down": "The old settings stay.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "fleet", "what": "swap the version", "dir": "inter", "near": true,
+      "about": "Part of every live deploy, together with the meter on this machine.",
+      "down": "The old version stays.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "api", "what": "one copy at a time", "dir": "inter",
+      "about": "A copy stops taking visitors, is swapped, and has to be healthy before the next one goes. If it isn't, that copy goes back to the old version.",
+      "down": "The main server stays on the version it has.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "chat", "what": "one copy at a time", "dir": "inter",
+      "about": "The same way as the main server. Open tabs connect again by themselves.",
+      "down": "Chat stays on the version it has.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "events", "what": "one copy at a time", "dir": "inter",
+      "about": "The same way as the main server.",
+      "down": "It stays on the version it has.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "admin-api", "what": "build and swap", "dir": "inter",
+      "about": "Built on the home machine during a live deploy, only when admin changed.",
+      "down": "Admin stays on the version it has.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "blog-api", "what": "build and swap", "dir": "inter",
+      "about": "Built on the home machine during a live deploy, only when the blog changed.",
+      "down": "The blog stays on the version it has.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "monitor", "what": "swap the stats page", "dir": "inter", "near": true,
+      "about": "Only when stats changed, and after beta and live are done. If the new one isn't healthy within a minute, the old one comes back.",
+      "down": "Stats stays on the version it has.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "slots-runner", "to": "cloudflare", "what": "forget the old pages", "dir": "out",
+      "about": "So people get the new pages at once.",
+      "down": "Old pages can show for up to a minute.",
+      "used": ["deploys"]
+    },
+    {
+      "from": "backup", "to": "database", "what": "copy everything", "dir": "inter",
+      "about": "The site's database, the page errors and the blog.",
+      "down": "There is no new backup.",
+      "used": ["getting data back after a loss"]
+    },
+    {
+      "from": "backup", "to": "s3", "what": "copy every file", "dir": "inter",
+      "about": "All uploaded files.",
+      "down": "There is no new backup.",
+      "used": ["getting data back after a loss"]
+    },
+    {
+      "from": "backup", "to": "admin-api", "what": "copy the admin log", "dir": "inter",
+      "about": "What was done on the admin site.",
+      "down": "The backup counts as failed.",
+      "used": ["getting data back after a loss"]
+    }
+  ],
+  "paths": [
+    {
+      "id": "open", "name": "open the site",
+      "steps": [
+        {"from": "(internet)", "to": "cloudflare", "say": "The browser asks Cloudflare for the page."},
+        {"from": "cloudflare", "to": "frontend", "say": "Cloudflare asks our front door for what it has no copy of."},
+        {"from": "frontend", "to": "pages", "say": "The front door sends the page files from its own disk."},
+        {"from": "frontend", "to": "cache", "say": "Signed out: questions go to the saved answers first."},
+        {"from": "frontend", "to": "api", "say": "Signed in: questions go straight to the main server at home."},
+        {"from": "api", "to": "database", "say": "The main server looks up who you are and what to show."},
+        {"from": "frontend", "to": "chat", "say": "The tab opens its live line, so new things show up by themselves."}
+      ]
+    },
+    {
+      "id": "post", "name": "post a picture or video",
+      "steps": [
+        {"from": "(internet)", "to": "cloudflare", "say": "The browser sends each file, then the post."},
+        {"from": "cloudflare", "to": "frontend", "say": "Cloudflare passes them on."},
+        {"from": "frontend", "to": "api", "say": "The main server gets the file."},
+        {"from": "api", "to": "openai", "say": "OpenAI checks it, while picture checks are on."},
+        {"from": "api", "to": "s3", "say": "A picture becomes a small WebP. A video becomes one clean file and a still picture. Both go to the file store."},
+        {"from": "api", "to": "database", "say": "The thread is saved. A file nobody posts is deleted after 30 minutes."},
+        {"from": "api", "to": "redis", "say": "The main server leaves the news: there is a new thread."},
+        {"from": "redis", "to": "chat", "say": "Chat reads the news."},
+        {"from": "chat", "to": "frontend", "say": "Everybody looking at the board sees it without a reload."}
+      ]
+    },
+    {
+      "id": "chat", "name": "send a chat message",
+      "steps": [
+        {"from": "(internet)", "to": "cloudflare", "say": "The message goes over the line the tab already has open."},
+        {"from": "cloudflare", "to": "frontend", "say": "Cloudflare passes it on."},
+        {"from": "frontend", "to": "chat", "say": "The front door passes it to chat."},
+        {"from": "chat", "to": "database", "say": "Chat checks who you are and whether you may talk here."},
+        {"from": "chat", "to": "redis", "say": "The message goes into the short memory. On live that is the only place it is kept."},
+        {"from": "redis", "to": "chat", "say": "Every copy of chat reads it back, in the same order."},
+        {"from": "chat", "to": "frontend", "say": "It goes out to everybody in the channel, you too."}
+      ]
+    },
+    {
+      "id": "dm", "name": "send a direct message",
+      "steps": [
+        {"from": "(internet)", "to": "cloudflare", "say": "The browser sends the message."},
+        {"from": "cloudflare", "to": "frontend", "say": "Cloudflare passes it on."},
+        {"from": "frontend", "to": "api", "say": "It goes to the main server, not to chat."},
+        {"from": "api", "to": "database", "say": "The message is saved for good."},
+        {"from": "api", "to": "redis", "say": "The main server leaves the news: there is a message."},
+        {"from": "redis", "to": "chat", "say": "Chat reads the news."},
+        {"from": "chat", "to": "frontend", "say": "It goes to both people, and the bell rings."}
+      ]
+    },
+    {
+      "id": "call", "name": "join a voice call",
+      "steps": [
+        {"from": "(internet)", "to": "cloudflare", "say": "The browser asks to join."},
+        {"from": "cloudflare", "to": "frontend", "say": "Cloudflare passes it on."},
+        {"from": "frontend", "to": "api", "say": "The main server checks whether you may join."},
+        {"from": "api", "to": "redis", "say": "It writes a one-time ticket, good for 30 seconds."},
+        {"from": "frontend", "to": "voice", "say": "The browser takes the ticket to the call server."},
+        {"from": "voice", "to": "api", "say": "The call server asks whether the ticket is real."},
+        {"from": "voice", "to": "(internet)", "say": "Sound, camera and screen go straight between you and the call server."}
+      ]
+    },
+    {
+      "id": "deploy", "name": "deploy a new version",
+      "steps": [
+        {"from": "github", "to": "monitor", "say": "After a merge, GitHub builds the images and tells stats."},
+        {"from": "monitor", "to": "slots-runner", "say": "Stats orders the new version for beta."},
+        {"from": "slots-runner", "to": "github", "say": "The deploy runner fetches it."},
+        {"from": "slots-runner", "to": "beta", "say": "Beta is swapped to it."},
+        {"from": "monitor", "to": "beta", "say": "Stats watches beta. It has to stay healthy for a minute."},
+        {"from": "slots-runner", "to": "frontend", "say": "Live is next: the new pages go in."},
+        {"from": "slots-runner", "to": "api", "say": "Then the main server and chat, one copy at a time."},
+        {"from": "monitor", "to": "frontend", "say": "Stats checks live. If it is broken, live goes back to the old version."},
+        {"from": "slots-runner", "to": "admin-api", "say": "Admin and the blog go along, only when they changed."},
+        {"from": "slots-runner", "to": "monitor", "say": "Stats goes last, only when it changed."}
+      ]
+    }
   ]
 }

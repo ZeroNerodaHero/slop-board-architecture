@@ -1,6 +1,6 @@
 import { RiLockLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { type GroupRoom, messageOf } from '@/infra/api';
 import { roomAtom } from '@/infra/atoms/room-atoms';
@@ -9,6 +9,7 @@ import { groupApi } from '@/infra/shield/group-api';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { KeeperPicker } from '@/shared-components/shield/KeeperPicker';
 
 type Step = 'ask' | 'keepers' | null;
@@ -19,31 +20,35 @@ export function GroupShieldSection({ server, room }: { server: string; room: Gro
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const closes = useRef(0);
   const shield = room.shield;
   if (!room.owner || (!shield && !on)) return null;
 
   const close = () => {
+    closes.current += 1;
     setStep(null);
     setError('');
   };
 
   const flip = async () => {
+    const at = closes.current;
     setBusy(true);
     setError('');
     const failed = await makePrivate(server, picked);
     setBusy(false);
     if (failed) setError(failed);
-    else close();
+    else if (at === closes.current) close();
   };
 
   const saveKeepers = async (stay = false) => {
+    const at = closes.current;
     setBusy(true);
     setError('');
     try {
       const saved = await groupApi.keepers(server, picked);
       const now = store.get(roomAtom);
       if (now?.name === server && now.shield) store.set(roomAtom, { ...now, shield: { ...now.shield, keepers: saved.keepers } });
-      if (!stay) close();
+      if (!stay && at === closes.current) close();
     } catch (err) {
       setError(messageOf(err));
     } finally {
@@ -53,7 +58,7 @@ export function GroupShieldSection({ server, room }: { server: string; room: Gro
 
   return (
     <div id="group-shield" className="flex flex-col gap-2">
-      <div className="flex min-h-[34px] items-center justify-between gap-4 max-md:min-h-10">
+      <div className="flex min-h-[34px] items-center justify-between gap-4 max-md:min-h-10 slim:min-h-9">
         <span className="text-sm font-semibold text-textPrimary">{shield ? 'keepers' : 'end-to-end encryption'}</span>
         {shield ? (
           <Button
@@ -114,6 +119,7 @@ export function GroupShieldSection({ server, room }: { server: string; room: Gro
           <KeeperPicker id="group-keeper-picker" members={(room.roster ?? []).filter((m) => !m.owner)} picked={picked} onPick={setPicked} />
         </ConfirmDialog>
       )}
+      {step !== 'keepers' && <TextNotice id="group-shield-error-dialog" text={error} onClose={() => setError('')} />}
     </div>
   );
 }

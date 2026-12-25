@@ -11,3 +11,7 @@ Every setting, button and label says what it does on its own and passes the 6-wo
 Once a component has rendered, nothing is added inline that shifts the layout: notices, errors, "copied" or "saved" go in a modal or a fixed reserved slot, and confirms open a modal (`.cursor/rules/layout-stability.mdc`).
 
 Modal body content is centered horizontally and vertically on desktop; on phone bottom sheets only the hero icon is vertically centered (and big) while actions and their text sit near the bottom; the title and footer keep their alignment, and inputs and lists span the full width (`.cursor/rules/modal-centering.mdc`).
+
+A pull request that adds, changes or removes something a visitor or Billy can see updates its line in `api/src/monitor-built.json`, the "what's built" list on the stats page: `entries` for what exists, `removed` with the date for what is gone. Each line is true on main, in short plain sentences, with no addresses, machine names, emails or tokens, because the repo is public.
+
+If the pull request title is technical, add a plain one under `titles` in the same file, keyed by the pull request number; "changed lately" shows it. After reading the whole list against the code, set `checked` to that version and commit.

@@ -8,8 +8,8 @@ import { createAs, privateOwned, shownSections } from '@/app/explore/empty-state
 import { EmptyBand } from '@/app/explore/EmptyBand';
 import { featuredGroup, GROUP_SORTS, type GroupSort, sortGroups } from '@/app/home/arrange';
 import { api, groupBanner, groupMatches, groupWords, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { joinErrorAtom, joinGroup } from '@/infra/atoms/groups-atoms';
+import { meAtom, openAuthDialog, viewerSure } from '@/infra/atoms/auth-atoms';
+import { joinErrorAtom, joinGroup, loadExplore } from '@/infra/atoms/groups-atoms';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
 import { GroupMark } from '@/shared-components/GroupMark';
@@ -26,6 +26,7 @@ import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { groupPath } from '@/infra/group-slugs';
+import { olderThanOrRegrouped } from '@/infra/tab-return';
 
 const SQUARES = 'grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-3 max-md:grid-cols-2';
 const SUB_TITLE = 'flex min-w-0 items-baseline gap-2 font-semibold text-textSecondary';
@@ -40,7 +41,7 @@ const FEATURED_CHANNELS_PHONE = 2;
 
 export function ExplorePage() {
   useTabTitle('groups');
-  const query = useQuery({ queryKey: ['explore'], queryFn: api.explore });
+  const query = useQuery({ queryKey: ['explore'], queryFn: loadExplore, enabled: viewerSure, refetchOnWindowFocus: olderThanOrRegrouped(10_000) });
   const me = useAtomValue(meAtom);
   const [text, setText] = useState('');
   const [making, setMaking] = useState<string | null>(null);
@@ -108,6 +109,12 @@ export function ExplorePage() {
     openAuthDialog('login');
     void navigate('.', { replace: true, state: null });
   }, [wantsMake, me, query.data, navigate]);
+
+  const turnedDown = wantsMake && !!me && !!query.data && !canMake && query.isFetchedAfterMount && !query.isFetching;
+  useEffect(() => {
+    if (!turnedDown || (window.history.state as { key?: string } | null)?.key !== location.key) return;
+    void navigate('.', { replace: true, state: null });
+  }, [turnedDown, location.key, navigate]);
   const ownPrivate = query.data ? privateOwned(query.data.yours) : null;
   const clearSearch = () => {
     setText('');
@@ -126,7 +133,7 @@ export function ExplorePage() {
     );
 
   return (
-    <PageFrame wide section="offline" titleId="groups-title" title="groups">
+    <PageFrame wide phoneYou section="offline" titleId="groups-title" title="groups">
       {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
       {featured && !q && <FeaturedGroup group={featured} />}
       <TextNotice id="groups-join-error" text={joinError} onClose={() => setJoinError('')} />

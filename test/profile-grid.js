@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright');
+const { chromium } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const SHOTS = process.env.SHOTS || '';
 const UID = '00000000-0000-0000-0000-000000000001';
@@ -119,7 +119,7 @@ const cells = (page) =>
     })
   );
 (async () => {
-  const browser = await chromium.launch({ headless: !process.env.HEADED });
+  const browser = await chromium.launch();
   for (const [label, viewport, mobile] of [
     ['desktop', { width: 1280, height: 900 }, false],
     ['390', { width: 390, height: 844 }, true]
@@ -127,8 +127,8 @@ const cells = (page) =>
     await step(`${label}: a visitor sees the grid read only`, async () => {
       const { context, page } = await open(browser, 'someone', viewport, mobile);
       const list = await cells(page);
-      expect(list.length === 5, `cells ${JSON.stringify(list)}`);
-      expect((await page.locator('#profile-billy [data-kind="socials"] a').count()) === 1, 'the links block has no link');
+      expect(list.length === (mobile ? 4 : 5), `cells ${JSON.stringify(list)}`);
+      expect((await page.locator('#profile-billy [data-kind="socials"] a').count()) === (mobile ? 0 : 1), 'the links block is wrong for a visitor');
       expect((await page.locator('#about-edit, #socials-edit, #about-editor').count()) === 0, 'edit controls for a visitor');
       const img = await page.locator('#profile-billy img').first().evaluate((el) => el.complete && el.naturalWidth > 0);
       expect(img, 'image did not load');

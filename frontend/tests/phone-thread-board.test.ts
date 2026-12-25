@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { boardOfPage, boardTrailFor, phoneBackLabel } from '../src/infra/back-trail.ts'
+import { boardOfPage, boardTrailFor, leadsToBoard, phoneBackLabel } from '../src/infra/back-trail.ts'
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 const at = (pathname: string, key: string) => ({ pathname, search: '', hash: '', state: null, key })
@@ -37,11 +37,51 @@ test('the phone back control names where it goes', () => {
 
 test('on a phone only the board bar has new thread', () => {
   const board = read('app/board/phone-board.tsx')
-  assert.equal(board.match(/<NewThreadDialog/g)?.length, 1)
-  assert.match(board, /\{!archive && \(\s+<Button id="board-new-thread" variant="primary"/)
+  assert.match(board, /\{!archive && \(\s+<NewThreadButton\s+disabled=\{!board\}/)
   assert.doesNotMatch(read('app/board/phone-thread.tsx'), /new thread|NewThreadDialog/)
   const stage = read('app/board/stage.tsx')
+  assert.equal(stage.match(/<NewThreadDialog/g)?.length, 1)
   assert.match(stage, /phoneBar=\{open \? <PhoneThreadBar [^>]*\/> : <PhoneBoardBar /)
+})
+
+test('a phone board and its threads share one header row: back and the board name are one control', () => {
+  const bar = read('shared-components/PhoneBar.tsx')
+  const link = bar.slice(bar.indexOf('<Link'), bar.indexOf('</Link>'))
+  assert.match(bar, /relative flex h-14 /)
+  assert.equal(bar.match(/<Link/g)?.length, 1)
+  assert.match(link, /id="phone-back"/)
+  assert.match(link, /<Name id=\{titleId\} className="min-w-0 truncate /)
+  assert.match(link, /\{tag && <span className="shrink-0 [^"]*">\{tag\}<\/span>\}/)
+  assert.match(bar, /id="phone-board-rule"/)
+  const board = read('app/board/phone-board.tsx')
+  assert.match(board, /titleId="board-title"\s+tag=\{archive \? 'archive' : undefined\}/)
+  assert.doesNotMatch(board, /threadCount|board\.(threads|archived)/)
+  assert.match(board, /mx-1 mb-\[5px\] size-9 [^"]*after:-inset-\[5px\]/)
+  const thread = read('app/board/phone-thread.tsx')
+  const head = thread.slice(thread.indexOf('export function PhoneThreadBar'), thread.indexOf('export function PhoneThreadHead'))
+  assert.equal(head.match(/<PhoneBar /g)?.length, 1)
+  assert.doesNotMatch(head, /Link/)
+  assert.doesNotMatch(thread, /phone-thread-meta|shortCount|views/)
+  assert.match(bar, /\{children\}\s+<\/>\s+\)\}\s+<PhoneYou \/>/)
+})
+
+test('a phone thread steps back only to its own board or archive', () => {
+  assert.equal(leadsToBoard('/board/tech?list=a', 'tech'), true)
+  assert.equal(leadsToBoard('/board/tech/archive', 'tech'), true)
+  assert.equal(leadsToBoard('/board/ai', 'tech'), false)
+  assert.equal(leadsToBoard('/', 'tech'), false)
+  assert.equal(leadsToBoard('/profile/ann', 'tech'), false)
+})
+
+test('a board that takes the place of a thread keeps the page the thread came from', () => {
+  assert.deepEqual(boardTrailFor(at('/board/tech/hi', 'a'), at('/board/tech', 'b'), 'REPLACE', () => ({ origin: '/', depth: 2 })), { origin: '/', depth: 2 })
+})
+
+test('a board that takes the place of a thread never goes back to that thread or to itself', () => {
+  assert.equal(boardTrailFor(at('/board/tech/hi', 'a'), at('/board/tech', 'b'), 'REPLACE', none), null)
+  assert.equal(boardTrailFor(at('/board/tech/hi', 'a'), at('/board/tech', 'b'), 'REPLACE', () => ({ origin: '/board/tech', depth: 1 })), null)
+  assert.deepEqual(boardTrailFor(at('/board/tech', 'a'), at('/board/tech', 'b'), 'REPLACE', () => ({ origin: '/board/tech/archive', depth: 1 })), { origin: '/board/tech/archive', depth: 1 })
+  assert.match(read('infra/back-trail.ts'), /replace: thread !== null \|\| archive/)
 })
 
 test('an anonymous post on a phone never draws a face', () => {

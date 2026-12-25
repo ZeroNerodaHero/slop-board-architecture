@@ -159,10 +159,7 @@ impl Kv {
     pub(crate) async fn bump(&self, key: &str, secs: u64) -> Result<i64, redis::RedisError> {
         match self {
             Kv::Redis(r) => {
-                let n: i64 = redis::cmd("INCR").arg(key).query_async(&mut r.clone()).await?;
-                if n == 1 {
-                    let _: () = redis::cmd("EXPIRE").arg(key).arg(secs).query_async(&mut r.clone()).await?;
-                }
+                let (n, _): (i64, i64) = redis::pipe().atomic().cmd("INCR").arg(key).cmd("EXPIRE").arg(key).arg(secs).arg("NX").query_async(&mut r.clone()).await?;
                 Ok(n)
             }
             #[cfg(test)]
@@ -342,7 +339,7 @@ fn profile_key(id: u64) -> String {
 }
 
 fn starts_key(ip: &str) -> String {
-    format!("adminsite:ghstarts:{}", hash(ip))
+    format!("adminsite:ghstarts:{}", hash(&auth::counted_as(ip)))
 }
 
 pub(crate) fn cookie(token: Option<&str>) -> String {
@@ -852,6 +849,22 @@ mod tests {
 
     const BILLY: u64 = 19499098;
 
+    #[tokio::test]
+    #[ignore]
+    async fn a_count_always_ends_also_one_left_without_an_end() {
+        let url = std::env::var("ADMIN_TEST_REDIS_URL").unwrap();
+        let mut r = ConnectionManager::new(redis::Client::open(url).unwrap()).await.unwrap();
+        let kv = Kv::Redis(r.clone());
+        let key = format!("adminsite:fails:pl-{}", random_hex());
+        let _: () = redis::cmd("SET").arg(&key).arg(10).query_async(&mut r).await.unwrap();
+        assert_eq!(kv.bump(&key, 600).await.unwrap(), 11);
+        let _: () = redis::cmd("EXPIRE").arg(&key).arg(100).query_async(&mut r).await.unwrap();
+        assert_eq!(kv.bump(&key, 600).await.unwrap(), 12);
+        let left: i64 = redis::cmd("TTL").arg(&key).query_async(&mut r).await.unwrap();
+        assert!((1..=100).contains(&left), "{left}");
+        kv.del(&key).await.unwrap();
+    }
+
     fn placeholder(tag: &str) -> String {
         format!("pl-{tag}-{}", random_hex())
     }
@@ -1306,6 +1319,16 @@ mod tests {
         }
         assert_eq!(gh.begin(None, IP).await.unwrap_err().0, StatusCode::TOO_MANY_REQUESTS);
         assert!(gh.begin(None, "10.9.9.6").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn admin_counts_one_ipv6_home_as_one_address() {
+        let gh = GitHub::new(config("19499098"), Kv::memory());
+        for host in 0..STARTS_PER_WINDOW {
+            assert!(gh.begin(None, &format!("2001:db8:1:2::{host:x}")).await.is_ok());
+        }
+        assert_eq!(gh.begin(None, "2001:db8:1:2:ffff::1").await.unwrap_err().0, StatusCode::TOO_MANY_REQUESTS);
+        assert!(gh.begin(None, "2001:db8:1:3::1").await.is_ok());
     }
 
     #[tokio::test]

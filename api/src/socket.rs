@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
+use axum::extract::ws::{close_code, CloseFrame, Message, Utf8Bytes, WebSocket};
 use serde::Serialize;
+use tokio::sync::watch;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
 pub(crate) const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -15,27 +16,31 @@ pub(crate) const IDLE_LIMIT: Duration = Duration::from_secs(45);
 pub(crate) const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 pub(crate) const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const READ_BLOCK_MS: usize = 5000;
-pub(crate) const DRAIN_GRACE: Duration = Duration::from_secs(5);
+pub(crate) const DRAIN_GRACE: Duration = Duration::from_secs(12);
 
 pub(crate) struct Drain {
-    on: AtomicBool,
+    on: watch::Sender<bool>,
 }
 
 impl Drain {
     pub(crate) fn new() -> Self {
-        Drain { on: AtomicBool::new(false) }
+        Drain { on: watch::Sender::new(false) }
     }
 
     pub(crate) fn on(&self) -> bool {
-        self.on.load(Ordering::Relaxed)
+        *self.on.borrow()
     }
 
     pub(crate) fn start(&self) -> bool {
-        !self.on.swap(true, Ordering::Relaxed)
+        !self.on.send_replace(true)
+    }
+
+    pub(crate) async fn started(&self) {
+        let _ = self.on.subscribe().wait_for(|on| *on).await;
     }
 }
 
-fn drain() -> &'static Drain {
+pub(crate) fn drain() -> &'static Drain {
     static DRAIN: OnceLock<Drain> = OnceLock::new();
     DRAIN.get_or_init(Drain::new)
 }
@@ -100,6 +105,11 @@ async fn send_frame_within(socket: &mut WebSocket, frame: Utf8Bytes, budget: Dur
 
 pub(crate) async fn ping(socket: &mut WebSocket) -> bool {
     matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Ping(Bytes::new()))).await, Ok(Ok(())))
+}
+
+pub(crate) async fn close_for_login(socket: &mut WebSocket) {
+    let goodbye = Message::Close(Some(CloseFrame { code: close_code::POLICY, reason: "login ended".into() }));
+    let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(goodbye)).await;
 }
 
 pub(crate) async fn first_text(socket: &mut WebSocket) -> Option<String> {
@@ -234,8 +244,8 @@ mod tests {
     }
 
     #[test]
-    fn drain_grace_defaults_to_five_seconds_and_zero_is_the_old_behaviour() {
-        assert_eq!(drain_grace(None), DRAIN_GRACE);
+    fn drain_grace_defaults_to_twelve_seconds_and_zero_stops_at_once() {
+        assert_eq!(drain_grace(None), Duration::from_secs(12));
         assert_eq!(drain_grace(Some("")), DRAIN_GRACE);
         assert_eq!(drain_grace(Some("0")), Duration::ZERO);
         assert_eq!(drain_grace(Some("7")), Duration::from_secs(7));

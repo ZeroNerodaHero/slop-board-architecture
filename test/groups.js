@@ -1,4 +1,4 @@
-const { chromium, request } = require('playwright');
+const { chromium, request } = require('./browser');
 const { execSync } = require('child_process');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const LOCAL = process.env.LOCAL === '1';
@@ -6,6 +6,8 @@ const REPO = require('path').join(__dirname, '..');
 const RUN = Date.now().toString(36).slice(-5);
 const MAKER = 'maker' + RUN;
 const MEMBER = 'member' + RUN;
+const MANAGER = 'manager' + RUN;
+const GUEST = 'guest' + RUN;
 const GROUP = 'grp' + RUN;
 let slug = GROUP;
 const PW = 'correct horse battery 9!';
@@ -55,6 +57,7 @@ const dropAll = async (ctx, names) => {
 (async () => {
   const maker = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const member = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
+  const manager = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
   const anon = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
 
   await step('the list loads; nobody cannot make a group', async () => {
@@ -233,6 +236,12 @@ const dropAll = async (ctx, names) => {
     expect(privateGuest.roster === null && privateGuest.public === false && privateGuest.members === 2, `a guest's private room ${JSON.stringify(privateGuest)}`);
     const nobodyList = await anon.get(`/api/groups/${slug}/members`);
     expect(nobodyList.status() === 401, `GET members on a private group for nobody got ${nobodyList.status()}`);
+    const nobodyLines = await anon.get(`/api/groups/${slug}/messages`);
+    const nobodyHistory = await anon.get(`/chat/${slug}/general/before`);
+    expect(nobodyLines.status() === 404 && nobodyHistory.status() === 404, `a private group's lines for nobody got ${nobodyLines.status()} and ${nobodyHistory.status()}`);
+    const memberLines = await member.get(`/api/groups/${slug}/messages`);
+    const memberHistory = await member.get(`/chat/${slug}/general/before`);
+    expect(memberLines.status() === 200 && memberHistory.status() === 200, `a private group's lines for a member got ${memberLines.status()} and ${memberHistory.status()}`);
     const stillTheirs = await body(await member.get(`/api/groups/${slug}`));
     expect(Array.isArray(stillTheirs.roster) && stillTheirs.roster.length === 2, `the member's private roster ${JSON.stringify(stillTheirs.roster)}`);
     const shown = await maker.put(`/api/groups/${slug}/access`, { data: { public: true } });
@@ -242,7 +251,7 @@ const dropAll = async (ctx, names) => {
     expect(lines.status() === 200 && byChannel && Array.isArray(byChannel.general) && Object.keys(byChannel).length === guest.channels.filter((c) => c.kind !== 'voice').length, `messages got ${lines.status()} ${JSON.stringify(byChannel)}`);
     const none = await anon.get(`/api/groups/nosuch${RUN}/messages`);
     expect(none.status() === 404, `no such ${none.status()}`);
-    return `${guest.channels.length} channel(s), the roster anyone's while public, the members' once private`;
+    return `${guest.channels.length} channel(s), the roster anyone's while public, and the lines the members' once private`;
   });
 
   await step('the roster comes in pages: limit, the cursor, the end, the words; the room brings the first page when asked', async () => {
@@ -277,7 +286,7 @@ const dropAll = async (ctx, names) => {
     return 'two pages of one, the end, q, newest, and the room\'s first page';
   });
 
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true, args: ARGS });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
   const fresh = async () => (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
   let p;
 
@@ -288,6 +297,7 @@ const dropAll = async (ctx, names) => {
     await p.fill('#auth-password', PW);
     await p.click('#auth-submit');
     await p.waitForSelector('#chat[data-phase="open"]', { timeout: 15000 });
+    await p.waitForTimeout(1000);
     await p.fill('#chat-text', 'hi from a member');
     await p.click('#chat-send');
     await p.waitForFunction(
@@ -295,10 +305,45 @@ const dropAll = async (ctx, names) => {
       { group: slug, name: MEMBER },
       { timeout: 10000 }
     );
-    const badge = await p.$eval(`#chat-lines [data-groups="${slug}"] [data-group="${slug}"]`, (el) => ({ text: el.textContent, color: el.style.backgroundColor }));
+    const badge = await p.$eval(`#chat-lines [data-groups="${slug}"] [data-group="${slug}"] > :last-child`, (el) => ({ text: el.textContent, color: el.style.backgroundColor }));
     expect(badge.text === 'vip', `badge reads "${badge.text}"`);
     expect(/242,\s*204,\s*96/.test(badge.color), `badge colour is ${badge.color}`);
     return `${MEMBER} ✓ [${badge.text}]`;
+  });
+
+  await step('a private group\'s page tells a stranger to join, and joining there brings its lines with no reload', async () => {
+    const guest = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
+    const up = await guest.post('/api/signup', { data: { name: GUEST, password: PW } });
+    const hidden = await maker.put(`/api/groups/${slug}/access`, { data: { public: false } });
+    expect(up.status() === 201 && hidden.status() === 200, `signup got ${up.status()}, private ${hidden.status()}`);
+    const q = await fresh();
+    await q.goto(`${BASE}/login?next=/groups/${slug}`, { waitUntil: 'domcontentloaded' });
+    await q.fill('#auth-name', GUEST);
+    await q.fill('#auth-password', PW);
+    await q.click('#auth-submit');
+    await q.waitForSelector('#group-join', { timeout: 15000 });
+    await q.waitForFunction(() => document.querySelector('#chat-lines')?.textContent.includes('members only. join to read.'), null, { timeout: 10000 });
+    expect((await q.$$('#chat-lines [data-id]')).length === 0, 'a stranger sees lines of a private group');
+    await q.click('#group-join');
+    await q.waitForFunction(() => [...document.querySelectorAll('#chat-lines [data-id]')].some((l) => l.textContent.includes('hi from a member')), null, { timeout: 10000 });
+    const reads = (on) => q.waitForFunction((want) => {
+      const box = document.querySelector('#chat-lines');
+      const here = box?.textContent.includes('hi from a member') ?? false;
+      return want ? here : !here && (box?.textContent.includes('members only. join to read.') ?? false);
+    }, on, { timeout: 10000 });
+    const left = await guest.post(`/api/groups/${slug}/leave`);
+    await reads(false);
+    const shown = await maker.put(`/api/groups/${slug}/access`, { data: { public: true } });
+    await reads(true);
+    await q.waitForSelector('#group-members-private', { state: 'detached', timeout: 10000 });
+    const again = await maker.put(`/api/groups/${slug}/access`, { data: { public: false } });
+    await reads(false);
+    await q.waitForSelector('#group-members-private', { state: 'attached', timeout: 10000 });
+    const open = await maker.put(`/api/groups/${slug}/access`, { data: { public: true } });
+    await q.context().close();
+    await guest.dispose();
+    expect(left.status() === 204 && [shown, again, open].every((r) => r.status() === 200), `leaving got ${left.status()}, public, private, public ${shown.status()} ${again.status()} ${open.status()}`);
+    return 'join to read, then the lines; the page follows leaving, public and private';
   });
 
   await step('a watcher of group:<name> on the events socket hears a channel added, the channels put in order, one renamed, and one deleted', async () => {
@@ -339,7 +384,7 @@ const dropAll = async (ctx, names) => {
     expect(noPower.status() === 403 && nobodyMoves.status() === 401 && notOne.status() === 400 && twice.status() === 400, `moving: member ${noPower.status()}, nobody ${nobodyMoves.status()}, not a channel ${notOne.status()}, twice ${twice.status()}`);
     const moved = await maker.put(`/api/groups/${slug}/channels`, { data: { order: ['clips'] } });
     const order = await body(moved);
-    expect(moved.status() === 200 && order.order.join(' ') === 'clips general', `the move got ${moved.status()} ${JSON.stringify(order)}`);
+    expect(moved.status() === 200 && order.order.filter((n) => n !== 'voice').join(' ') === 'clips general', `the move got ${moved.status()} ${JSON.stringify(order)}`);
     await w.waitForFunction(() => window.__groupFrames.some((f) => f.what === 'channel_order'), null, { timeout: 10000 });
     const ordered = await w.evaluate(() => window.__groupFrames.find((f) => f.what === 'channel_order'));
     expect(ordered.group === slug && Array.isArray(ordered.order) && ordered.order.filter((n) => n !== 'voice').join(' ') === 'clips general', `the channel_order frame ${JSON.stringify(ordered)}`);
@@ -768,7 +813,8 @@ const dropAll = async (ctx, names) => {
                 ws.close();
                 resolve({ ok: true });
               }
-              if (msg.type === 'error') {
+              if (msg.type === 'error' && msg.error === 'slow down' && msg.wait > 0) setTimeout(() => ws.send(JSON.stringify({ type: 'say', text })), msg.wait + 50);
+              else if (msg.type === 'error') {
                 ws.close();
                 resolve({ error: msg.error, wait: msg.wait });
               }
@@ -927,7 +973,13 @@ const dropAll = async (ctx, names) => {
     const [mine, theirs] = await Promise.all([sayAll(asOwnerPage, 'board', texts('o', 25)), sayAll(asMemberPage, 'board', texts('m', 25))]);
     const more = [...mine.ids, ...theirs.ids];
     expect(more.length === 50, `the lines for the cap: ${mine.ids.length} and ${theirs.ids.length} ${JSON.stringify([mine.error, theirs.error])}`);
-    for (const id of more.slice(0, 49)) expect((await pin(maker, 'board', id)).status() === 200, `pin ${id} under the cap failed`);
+    const pinners = await body(await maker.post(`/api/groups/${slug}/roles`, { data: { name: 'pinners', color: '#f2cc60', perms: { channels: true } } }));
+    expect((await maker.post(`/api/groups/${slug}/roles/${pinners.id}/members`, { data: { name: MEMBER } })).status() === 204, 'giving pinners failed');
+    for (const id of more.slice(0, 49)) {
+      const res = await pin(member, 'board', id);
+      expect(res.status() === 200, `pin ${id} under the cap got ${res.status()}`);
+    }
+    expect((await maker.delete(`/api/groups/${slug}/roles/${pinners.id}`)).status() === 204, 'deleting pinners failed');
     const over = await pin(maker, 'board', more[49]);
     expect(over.status() === 400, `the 51st pin got ${over.status()}`);
     expect((await body(await pins(maker, 'board'))).pins.length === 50, 'the cap does not hold at 50');
@@ -941,24 +993,24 @@ const dropAll = async (ctx, names) => {
   });
 
   await step('the room page: the channel list, a pushed channel, a switch with no reload, refetch or socket, a line lands, a deleted channel is said', async () => {
-    const q = await fresh();
-    await q.goto(`${BASE}/login?next=/groups/${slug}`, { waitUntil: 'domcontentloaded' });
-    await q.fill('#auth-name', MEMBER);
-    await q.fill('#auth-password', PW);
-    await q.click('#auth-submit');
+    const q = await (await browser.newContext({ ignoreHTTPSErrors: true, storageState: await member.storageState() })).newPage();
+    await q.addInitScript(() => delete window.SharedWorker);
+    let sockets = 0;
+    q.on('websocket', (ws) => {
+      if (/^\/(rt|chat)(\/|$)/.test(new URL(ws.url()).pathname)) sockets++;
+    });
+    await q.goto(`${BASE}/groups/${slug}`, { waitUntil: 'domcontentloaded' });
     await q.waitForSelector('#group-channels', { timeout: 15000 });
     await q.waitForSelector('#chat[data-phase="open"]', { timeout: 15000 });
     const count = await q.$$eval('#group-channels > li', (rows) => rows.length);
     expect(count === 1, `the channel list has ${count} row(s)`);
     expect(await q.$('#group-members'), 'a member has no roster');
     await q.waitForFunction((t) => [...document.querySelectorAll('#chat-lines [data-id]')].some((l) => l.textContent.includes(t)), 'hello general ' + RUN, { timeout: 10000 });
+    expect(sockets === 1, `the room opened ${sockets} chat socket(s)`);
+    sockets = 0;
     let roomAsks = 0;
-    let sockets = 0;
     q.on('request', (r) => {
       if (new URL(r.url()).pathname === `/api/groups/${slug}`) roomAsks++;
-    });
-    q.on('websocket', (ws) => {
-      if (ws.url().includes('/chat/')) sockets++;
     });
     const added = await maker.post(`/api/groups/${slug}/channels`, { data: { name: 'clips' } });
     expect(added.status() === 201, `adding clips got ${added.status()}`);
@@ -990,7 +1042,7 @@ const dropAll = async (ctx, names) => {
     return 'switched twice, nothing asked, nothing opened';
   });
 
-  await step('a click on a member shows them over the room (the profile popup), and so does a name in the chat; its button goes to their page; turned off, the row is the link it was', async () => {
+  await step('a click on a member shows them over the room (the profile popup), and so does a name in the chat; its name goes to their page; turned off, the row is the link it was', async () => {
     const q = await fresh();
     await q.goto(`${BASE}/login?next=/groups/${slug}`, { waitUntil: 'domcontentloaded' });
     await q.fill('#auth-name', MEMBER);
@@ -1001,14 +1053,12 @@ const dropAll = async (ctx, names) => {
     await q.click(row);
     await q.waitForSelector(`#profile-popup[open][data-name="${MAKER}"]`, { timeout: 10000 });
     expect(new URL(q.url()).pathname === `/groups/${slug}`, `the click left the room for ${q.url()}`);
-    await q.waitForSelector('#profile-popup-tabs', { timeout: 15000 });
     const title = (await q.textContent('#profile-popup-title')) || '';
     expect(title.includes(MAKER), `the popup's head reads "${title}"`);
-    expect((await q.$('#profile-popup-follow')) && (await q.$('#profile-popup-followers')), 'the popup has no follow button, or no count beside it');
+    expect(await q.$('#profile-popup-follow'), 'the popup has no follow button');
+    expect(!(await q.$('#profile-popup-followers, #profile-popup [role="tab"]')), 'the popup still has a follower count or tabs');
     expect(!(await q.$('#profile-popup #chat')), 'the popup has a chat in it');
     await q.waitForSelector('#profile-popup-about', { timeout: 15000 });
-    await q.click('#profile-popup-tab-socials');
-    await q.waitForSelector('#profile-popup-socials', { timeout: 10000 });
     await q.keyboard.press('Escape');
     await q.waitForSelector('#profile-popup', { state: 'detached', timeout: 5000 });
     const back = await q.evaluate(() => document.activeElement?.closest('li')?.dataset.member || '');
@@ -1051,6 +1101,7 @@ const dropAll = async (ctx, names) => {
     await q.fill('#auth-name', MEMBER);
     await q.fill('#auth-password', PW);
     await q.click('#auth-submit');
+    await q.waitForURL((u) => u.pathname === '/', { timeout: 15000 });
     await q.waitForSelector('#user-panel', { timeout: 15000 });
     await q.hover('#user-panel');
     await q.waitForSelector('#user-panel[data-open="true"]', { timeout: 10000 });
@@ -1097,20 +1148,139 @@ const dropAll = async (ctx, names) => {
     return 'gone';
   });
 
-  await step('home and /groups offer create under the cap; the dialog makes one and lands on it; manage: private, a role added, renamed and deleted in place; a channel added from the list\'s dialog, moved up and deleted on the channels tab; at the cap home offers nothing; the tab lists it with leave and on the card, delete it', async () => {
+  await step('manage, share and the add and edit channel windows stay open when the channel behind them goes, deleted there or by someone else; a member is told no such channel; a deleted group closes it', async () => {
+    const up = await manager.post('/api/signup', { data: { name: MANAGER, password: PW } });
+    expect(up.status() === 201, `signup got ${up.status()}`);
+    const made = await manager.post('/api/groups', { data: { name: 'stay' + RUN, badge: 'stay', color: '#f2cc60' } });
+    expect(made.status() === 201, `the group got ${made.status()}`);
+    const at = (await body(made)).name;
+    for (const name of ['one', 'two']) expect((await manager.post(`/api/groups/${at}/channels`, { data: { name } })).status() === 201, `adding ${name} failed`);
+    expect((await member.post(`/api/groups/${at}/join`)).status() === 204, 'the member did not get in');
+    const helpers = await body(await manager.post(`/api/groups/${at}/roles`, { data: { name: 'helpers', color: '#f2cc60', perms: { channels: true } } }));
+    expect((await manager.post(`/api/groups/${at}/roles/${helpers.id}/members`, { data: { name: MEMBER } })).status() === 204, 'giving helpers failed');
+    const open = async (ctx, channel) => {
+      const page = await (await browser.newContext({ ignoreHTTPSErrors: true, storageState: await ctx.storageState() })).newPage();
+      await page.goto(`${BASE}/groups/${at}/${channel}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#chat[data-phase="open"]', { timeout: 15000 });
+      return page;
+    };
+    const told = (page) => page.waitForFunction(() => document.querySelector('main')?.textContent.includes('no such channel'), null, { timeout: 10000 });
+    const q = await open(manager, 'one');
+    const m = await open(member, 'one');
+    const manage = async () => {
+      await q.click('#group-manage-open');
+      await q.waitForSelector('#group-manage[open] #manage-tab-channels', { timeout: 5000 });
+      await q.click('#manage-tab-channels');
+      await q.waitForSelector('#manage-channels', { timeout: 5000 });
+      await q.evaluate(() => (window.__manage = document.querySelector('#group-manage')));
+    };
+    const stayed = () => q.evaluate(() => window.__manage.isConnected && window.__manage.open && !!document.querySelector('#manage-panel-channels #manage-channels'));
+
+    await q.route(`**/api/groups/${at}/channels/one`, async (route) => {
+      const res = await route.fetch();
+      await new Promise((r) => setTimeout(r, 700));
+      await route.fulfill({ response: res });
+    });
+    await manage();
+    await q.click('#channel-open-one');
+    await q.click('#channel-delete');
+    await q.click('#manage-channel-delete-one-yes');
+    await q.waitForURL((u) => u.pathname === `/groups/${at}`, { timeout: 10000 });
+    await q.waitForSelector('#manage-channels li[data-channel="one"]', { state: 'detached', timeout: 10000 });
+    expect(await stayed(), 'manage closed when the channel in view was deleted from it');
+    await told(m);
+    expect(!(await m.$('#group-manage')), 'the member got a manage dialog');
+
+    await q.click('#group-manage-close');
+    await q.waitForSelector('#group-manage', { state: 'detached', timeout: 5000 });
+    await q.click('#group-channel-two');
+    await q.waitForURL((u) => u.pathname === `/groups/${at}/two`, { timeout: 10000 });
+    await manage();
+    expect((await member.delete(`/api/groups/${at}/channels/two`)).status() === 204, 'the member could not delete two');
+    await q.waitForSelector('#manage-channels li[data-channel="two"]', { state: 'detached', timeout: 10000 });
+    await told(q);
+    expect(await stayed(), 'manage closed when someone else deleted the channel in view');
+    await q.click('#group-manage-close');
+    await q.waitForSelector('#group-manage', { state: 'detached', timeout: 5000 });
+    await q.click('text=back to #general');
+    await q.waitForSelector('#chat[data-phase="open"]', { timeout: 10000 });
+    expect(!(await q.$('#group-manage')), 'manage came back by itself');
+
+    for (const [name, kind] of [['lounge', 'voice'], ['kept', 'text']])
+      expect((await manager.post(`/api/groups/${at}/channels`, { data: { name, kind } })).status() === 201, `adding ${name} failed`);
+    const windows = [
+      { what: 'share', opener: '#group-share-open', dialog: '#group-share-dialog' },
+      { what: 'add voice channel', opener: '#group-voice-add', dialog: '#voice-make', typed: 'newvoice' },
+      { what: 'edit voice channel', opener: '#group-voice-edit-lounge', dialog: '#channel-edit', typed: 'lounge2' },
+      { what: 'add channel', opener: '#group-channel-add', dialog: '#channel-make', typed: 'newtext' },
+      { what: 'edit channel', opener: '#channel-edit-kept', dialog: '#channel-edit', typed: 'kept2' },
+      { what: 'edit the deleted channel', opener: '#channel-edit-behind5', dialog: '#channel-edit', typed: 'late', refused: true }
+    ];
+    const faults = [];
+    for (const [i, { what, opener, dialog, typed, refused }] of windows.entries()) {
+      const behind = `behind${i}`;
+      expect((await manager.post(`/api/groups/${at}/channels`, { data: { name: behind } })).status() === 201, `adding ${behind} failed`);
+      await q.click(`#group-channel-${behind}`);
+      await q.waitForURL((u) => u.pathname === `/groups/${at}/${behind}`, { timeout: 10000 });
+      await q.click(opener);
+      await q.waitForSelector(`${dialog}[open]`, { timeout: 5000 });
+      if (typed) {
+        await q.fill(`${dialog}-name`, typed);
+        await q.fill(`${dialog}-about`, `${typed} words`);
+      }
+      await q.evaluate((sel) => (window.__window = document.querySelector(sel)), dialog);
+      const words = () => q.evaluate((sel) => ['name', 'about'].map((box) => document.querySelector(`${sel}-${box}`)?.value).join(), dialog);
+      const holds = async () => (await q.evaluate(() => window.__window.isConnected && window.__window.open)) && (!typed || (await words()) === `${typed},${typed} words`);
+      expect((await member.delete(`/api/groups/${at}/channels/${behind}`)).status() === 204, `the member could not delete ${behind}`);
+      await told(q);
+      const kept = await holds();
+      if (!kept) faults.push(`${what} closed`);
+      if (kept && refused) {
+        await q.click(`${dialog}-submit`);
+        const notice = await q.waitForSelector(`${dialog}-status`, { timeout: 5000 });
+        expect((await notice.textContent()).includes('no such channel'), `${what} said "${await notice.textContent()}"`);
+        await q.keyboard.press('Escape');
+        await q.waitForSelector(`${dialog}-status`, { state: 'detached', timeout: 5000 });
+        if (!(await holds())) faults.push(`${what} lost its words once refused`);
+      }
+      if (kept) {
+        await q.keyboard.press('Escape');
+        await q.waitForSelector(dialog, { state: 'detached', timeout: 5000 });
+      }
+      await q.click('text=back to #general');
+      await q.waitForSelector('#chat[data-phase="open"]', { timeout: 10000 });
+      if (await q.$(dialog)) {
+        faults.push(`${what} came back by itself`);
+        await q.keyboard.press('Escape');
+        await q.waitForSelector(dialog, { state: 'detached', timeout: 5000 });
+      }
+    }
+    expect(faults.length === 0, faults.join('; '));
+
+    await manage();
+    expect((await manager.delete(`/api/groups/${at}`)).status() === 204, 'deleting the group failed');
+    await q.waitForSelector('#group-gone', { timeout: 10000 });
+    expect(!(await q.$('#group-manage')), 'manage outlived its group');
+    await q.context().close();
+    await m.context().close();
+    return 'open after every delete, words kept, gone with the group';
+  });
+
+  await step('home and /groups offer create under the cap; the dialog makes one and lands on it; manage: private, a role added, renamed and deleted in its editor; a channel added from the list\'s dialog, moved up, renamed, kept to a role, slowed and deleted on the channels tab; at the cap neither makes another; the tab lists it with leave and on the card, delete it', async () => {
     const q = await fresh();
+    await q.route('**/api/groups/trending', (route) => route.fulfill({ json: { updated_at: 0, groups: [] } }));
     await q.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });
-    await q.fill('#auth-name', MAKER);
+    await q.fill('#auth-name', MANAGER);
     await q.fill('#auth-password', PW);
     await q.click('#auth-submit');
     await q.waitForSelector('#you', { timeout: 10000 });
     await q.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 10000 });
-    await q.waitForSelector('#home-groups-create', { timeout: 10000 });
-    await q.click('#groups-home');
-    await q.waitForSelector('#groups-title', { timeout: 10000 });
-    expect(new URL(q.url()).pathname === '/groups', q.url());
-    await q.waitForSelector('#groups-create', { timeout: 10000 });
-    await q.click('#groups-create');
+    await q.click('#home-groups-make');
+    await q.waitForURL((u) => u.pathname === '/groups', { timeout: 10000 });
+    await q.waitForSelector('#groups-make[open]', { timeout: 10000 });
+    await q.keyboard.press('Escape');
+    await q.waitForSelector('#groups-make', { state: 'detached', timeout: 5000 });
+    await q.click('#groups-empty-create');
     await q.waitForSelector('#groups-make[open]', { timeout: 5000 });
     const name = 'ui' + RUN;
     await q.fill('#groups-make-name', name);
@@ -1128,26 +1298,30 @@ const dropAll = async (ctx, names) => {
     expect(await q.$('#manage-panel-about #manage-banner-pick'), 'about has no banner pick for the owner');
     await q.click('#room-private');
     await q.waitForSelector('#group-manage[open] #room-private[aria-checked="true"]', { timeout: 10000 });
-    const room = await body(await maker.get(`/api/groups/${madeName}`));
+    const room = await body(await manager.get(`/api/groups/${madeName}`));
     expect(room && room.public === false, `after private the room says ${JSON.stringify(room && room.public)}`);
     await q.click('#manage-tab-roles');
     await q.waitForSelector('#manage-panel-roles #role-add', { timeout: 5000 });
-    const ownerRow = await q.textContent('#group-roles li:first-child[data-owner][data-role="owner"]');
-    expect(/owner/.test(ownerRow) && /every power/.test(ownerRow), `the owner row reads "${ownerRow}"`);
+    const powers = (selector) => q.$$eval(`${selector} [role="img"]`, (icons) => icons.map((icon) => icon.getAttribute('aria-label')));
+    const ownerRow = '#group-roles li:first-child[data-owner][data-role="owner"]';
+    expect(/owner/.test(await q.textContent(ownerRow)), `the owner row reads "${await q.textContent(ownerRow)}"`);
+    const ownerPowers = await powers(ownerRow);
+    expect(ownerPowers.length >= 5 && ownerPowers.every((power) => !power.startsWith('no ')), `the owner row's powers are ${ownerPowers.join(', ')}`);
     expect(await q.$('#group-members li[data-owner] [data-owner-mark][aria-label="owner"]'), 'the roster has no crown on the owner');
-    await q.click('#group-roles li[data-owner] button');
-    await q.waitForSelector('#group-roles li[data-owner][data-open] #owner-role-name', { timeout: 5000 });
+    await q.click('#role-row-owner');
+    await q.waitForSelector('#owner-role-form[data-role="owner"] #owner-role-name', { timeout: 5000 });
     expect((await q.inputValue('#owner-role-name')) === 'owner', `the owner role box reads "${await q.inputValue('#owner-role-name')}"`);
-    expect(!(await q.$('#group-roles li[data-owner] #role-delete')) && (await q.$$('#group-roles li[data-owner] [aria-label="powers"] button[aria-pressed="true"][aria-disabled="true"]')).length === 5, 'the owner editor is not every power, locked, with no delete');
+    const tiles = await q.$$eval('#owner-role-form [id^="owner-role-perm-"]', (els) => els.map((el) => el.matches('[aria-pressed="true"][aria-disabled="true"]')));
+    expect(!(await q.$('#role-delete')) && tiles.length === ownerPowers.length && tiles.every(Boolean), 'the owner editor is not every power, locked, with no delete');
     await q.fill('#owner-role-name', 'boss');
     await q.click('#owner-role-save');
-    await q.waitForSelector('#group-roles li:first-child[data-owner][data-role="boss"]:not([data-open])', { timeout: 10000 });
+    await q.waitForSelector('#group-roles li:first-child[data-owner][data-role="boss"]', { timeout: 10000 });
     await q.waitForSelector('#group-members li[data-owner] [aria-label="boss"]', { timeout: 10000 });
     expect((await q.$$('[data-owner-mark][aria-label="boss"]')).length >= 2, 'the header crown did not follow the rename');
-    expect((await body(await maker.get(`/api/groups/${madeName}`))).owner_role === 'boss', 'the api does not say boss');
+    expect((await body(await manager.get(`/api/groups/${madeName}`))).owner_role === 'boss', 'the api does not say boss');
     await q.click('#role-add');
-    await q.waitForSelector('#group-manage[open] #group-roles li[data-open] #role-name', { timeout: 10000 });
-    expect(!(await q.$('#group-roles li[data-owner][data-open]')), 'the owner row stayed open beside the new role');
+    await q.waitForSelector('#group-manage[open] #role-form #role-name', { timeout: 10000 });
+    expect(!(await q.$('#owner-role-form')), 'the owner editor stayed open beside the new role');
     const started = await q.inputValue('#role-name');
     expect(started === 'new role', `a new role is called "${started}"`);
     await q.fill('#role-name', 'helpers');
@@ -1157,33 +1331,35 @@ const dropAll = async (ctx, names) => {
     await q.click('#role-cooldown-30');
     expect((await q.getAttribute('#role-cooldown-30', 'aria-pressed')) === 'true', '30s did not press');
     await q.click('#role-save');
-    await q.waitForSelector('#group-roles li[data-role="helpers"]:not([data-open])', { timeout: 10000 });
+    await q.waitForSelector('#group-roles li[data-role="helpers"]', { timeout: 10000 });
     expect(!(await q.$('#role-name')), 'the editor stayed open after save');
-    const rolesRow = await q.textContent('#group-roles li[data-role="helpers"]');
-    expect(/kick/.test(rolesRow) && /cooldown 30s/.test(rolesRow), `the row reads "${rolesRow}"`);
-    const roles = await body(await maker.get(`/api/groups/${madeName}/roles`));
+    const helperPowers = await powers('#group-roles li[data-role="helpers"]');
+    expect(helperPowers.filter((power) => !power.startsWith('no ')).join(' ') === 'kick', `the row's powers are ${helperPowers.join(', ')}`);
+    const roles = await body(await manager.get(`/api/groups/${madeName}/roles`));
     const helpers = Array.isArray(roles) && roles.find((r) => r.name === 'helpers');
     expect(helpers && UUID.test(helpers.id) && helpers.perms.kick === true && helpers.cooldown === 30 && !roles.some((r) => r.name === 'new role'), `the api's roles ${JSON.stringify(roles)}`);
     await q.click('#manage-tab-members');
-    await q.waitForSelector(`#manage-members li[data-member="${MAKER}"]`, { timeout: 5000 });
+    await q.waitForSelector(`#manage-members li[data-member="${MANAGER}"]`, { timeout: 5000 });
     expect(!(await q.$('#manage-members select')), 'the members tab still has a select');
-    const ownerWord = await q.textContent(`#manage-members li[data-member="${MAKER}"] [data-owner-mark]`);
+    const ownerWord = await q.textContent(`#manage-members li[data-member="${MANAGER}"] [data-owner-mark]`);
     expect(ownerWord.trim() === 'boss', `the owner's row wears "${ownerWord}"`);
-    await q.hover(`[aria-label="give ${MAKER} a role"]`);
+    await q.hover(`[aria-label="give ${MANAGER} a role"]`);
     await q.waitForSelector(`[role="menu"] [data-pick="${helpers.id}"]`, { timeout: 5000 });
     await q.click(`[role="menu"] [data-pick="${helpers.id}"]`);
-    await q.waitForSelector(`#manage-members li[data-member="${MAKER}"] [data-held="helpers"]`, { timeout: 10000 });
+    await q.waitForSelector(`#manage-members li[data-member="${MANAGER}"] [data-held="helpers"]`, { timeout: 10000 });
     expect(!(await q.$('[role="menu"]')), 'the menu stayed open after the give');
-    expect(!(await q.$(`[aria-label="give ${MAKER} a role"]`)), 'a plus with nothing left to give');
-    await q.click(`[aria-label="take helpers from ${MAKER}"]`);
-    await q.waitForFunction((name) => !document.querySelector(`#manage-members li[data-member="${name}"] [data-held="helpers"]`), MAKER, { timeout: 10000 });
+    expect(!(await q.$(`[aria-label="give ${MANAGER} a role"]`)), 'a plus with nothing left to give');
+    await q.click(`[aria-label="take helpers from ${MANAGER}"]`);
+    await q.waitForFunction((name) => !document.querySelector(`#manage-members li[data-member="${name}"] [data-held="helpers"]`), MANAGER, { timeout: 10000 });
     await q.click('#manage-tab-roles');
     await q.waitForSelector('#group-roles li[data-role="helpers"] button', { timeout: 5000 });
     await q.click('#group-roles li[data-role="helpers"] button');
-    await q.waitForSelector('#group-roles li[data-role="helpers"][data-open] #role-name', { timeout: 5000 });
+    await q.waitForSelector('#role-form[data-role="helpers"] #role-name', { timeout: 5000 });
     expect((await q.inputValue('#role-name')) === 'helpers', 'the editor opened on another role');
+    expect(await q.$('#role-perm-kick[aria-pressed="true"]'), 'the editor lost kick');
+    expect(await q.$('#role-cooldown-30[aria-pressed="true"]'), 'the editor lost the 30s cooldown');
     await q.click('#role-delete');
-    await q.waitForFunction(() => !document.querySelector('#group-roles li[data-role="helpers"]'), null, { timeout: 10000 });
+    await q.waitForFunction(() => document.querySelector('#group-roles') && !document.querySelector('#group-roles li[data-role="helpers"]'), null, { timeout: 10000 });
     await q.click('#group-manage-close');
     await q.waitForFunction(() => !document.querySelector('#group-manage'), null, { timeout: 5000 });
     expect(!(await q.$(`#channel-name-${madeName}`)), 'the channel list still has a name box');
@@ -1198,7 +1374,7 @@ const dropAll = async (ctx, names) => {
     const channelNames = () =>
       q.$$eval('#group-channels > li', (rows) => rows.map((row) => (row.querySelector('a') || row.querySelector('[aria-current]')).textContent.trim().replace(/^#/, '')));
     expect((await channelNames()).join(' ') === 'general clips', `the list reads ${(await channelNames()).join(' ')}`);
-    const clips = (await body(await maker.get(`/api/groups/${madeName}`))).channels.find((c) => c.name === 'clips');
+    const clips = (await body(await manager.get(`/api/groups/${madeName}`))).channels.find((c) => c.name === 'clips');
     expect(clips && clips.about === 'the best bits', `the api's clips ${JSON.stringify(clips)}`);
     await q.click('#group-manage-open');
     await q.waitForSelector('#group-manage[open] #manage-tab-channels', { timeout: 5000 });
@@ -1208,9 +1384,21 @@ const dropAll = async (ctx, names) => {
     expect(rowsBefore.join(' ') === 'general clips', `the tab's rows read ${rowsBefore.join(' ')}`);
     const voiceRows = await q.$$eval('#manage-voice-channels li', (rows) => rows.map((row) => row.dataset.channel));
     expect(voiceRows.join(' ') === 'voice', `the voice list reads ${voiceRows.join(' ')}`);
-    expect(!(await q.$('#channel-remove-voice')), 'the last voice channel has a delete');
-    expect(!(await q.$('#channel-remove-general')) && (await q.$('#channel-rename-general')), 'general (the home channel) has a delete, or no pencil');
-    expect(!(await q.$('#channel-up-clips')) && !(await q.$('#channel-down-clips')), 'the row still has up and down');
+    const openChannel = async (item) => {
+      await q.click(`#channel-open-${item}`);
+      await q.waitForSelector(`#group-manage li[data-channel="${item}"][data-open] #channel-form`, { timeout: 5000 });
+      expect((await q.inputValue('#channel-name')) === item, `#${item} opened reading "${await q.inputValue('#channel-name')}"`);
+    };
+    const closed = () => q.waitForSelector('#channel-form', { state: 'detached', timeout: 10000 });
+    await openChannel('voice');
+    expect(!(await q.$('#channel-delete')), 'the last voice channel has a delete');
+    await q.click('#channel-cancel');
+    await closed();
+    await openChannel('general');
+    expect(!(await q.$('#channel-delete')) && (await q.isEnabled('#channel-name')), 'general (the home channel) has a delete, or no rename');
+    expect(await q.$('#channel-seers-everyone[aria-pressed="true"][aria-disabled="true"]'), "general's who-sees-it is not locked to everyone");
+    await q.click('#channel-cancel');
+    await closed();
     const put = q.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === `/api/groups/${madeName}/channels`, { timeout: 10000 });
     await q.focus('#channel-drag-clips');
     await q.keyboard.press('Space');
@@ -1221,93 +1409,88 @@ const dropAll = async (ctx, names) => {
     expect(putRes.status() === 200, `the move got ${putRes.status()}`);
     await q.waitForFunction(() => document.querySelector('#manage-channels li')?.dataset.channel === 'clips', null, { timeout: 10000 });
     expect((await channelNames()).join(' ') === 'clips general', `after the move the list reads ${(await channelNames()).join(' ')}`);
-    const movedRoom = await body(await maker.get(`/api/groups/${madeName}`));
+    const movedRoom = await body(await manager.get(`/api/groups/${madeName}`));
     expect(textNames(movedRoom.channels) === 'clips general', `the api lists ${textNames(movedRoom.channels)}`);
-    await q.hover('#manage-channels li[data-channel="clips"]');
-    await q.click('#channel-rename-clips');
-    await q.waitForSelector('#channel-name-clips', { timeout: 5000 });
-    expect((await q.inputValue('#channel-name-clips')) === 'clips', `the box opened reading "${await q.inputValue('#channel-name-clips')}"`);
-    await q.keyboard.press('Escape');
-    await q.waitForFunction(() => !document.querySelector('#channel-name-clips'), null, { timeout: 5000 });
-    expect(await q.$('#group-manage[open]'), 'escape in the box closed the dialog');
-    await q.click('#channel-rename-clips');
-    await q.waitForSelector('#channel-name-clips', { timeout: 5000 });
-    await q.fill('#channel-name-clips', 'General');
-    expect((await q.inputValue('#channel-name-clips')) === 'general', `the box reads "${await q.inputValue('#channel-name-clips')}"`);
-    await q.keyboard.press('Enter');
-    expect(await q.$('#channel-name-clips[aria-invalid="true"]'), 'a taken name was not refused in the box');
-    await q.fill('#channel-name-clips', 'Highlights!');
+    await openChannel('clips');
+    await q.fill('#channel-name', 'nope');
+    await q.click('#channel-cancel');
+    await closed();
+    expect((await q.$('#group-manage[open]')) && (await q.$('#manage-channels li[data-channel="clips"]')), 'cancel closed the dialog, or renamed the channel');
+    await openChannel('clips');
+    await q.fill('#channel-name', 'General');
+    expect((await q.inputValue('#channel-name')) === 'general', `the box reads "${await q.inputValue('#channel-name')}"`);
+    expect((await q.$('#channel-name[aria-invalid="true"]')) && (await q.isDisabled('#channel-save')), 'a taken name was not refused in the box');
+    await q.fill('#channel-name', 'Highlights!');
     const rename = q.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === `/api/groups/${madeName}/channels/clips`, { timeout: 10000 });
     await q.keyboard.press('Enter');
     const renameRes = await rename;
     expect(renameRes.status() === 200, `the rename got ${renameRes.status()}`);
     await q.waitForURL((u) => u.pathname === `/groups/${madeName}/highlights`, { timeout: 10000 });
     await q.waitForSelector('#manage-channels li[data-channel="highlights"]', { timeout: 10000 });
-    expect(!(await q.$('#channel-name-clips')) && !(await q.$('#channel-name-highlights')), 'the box is still open');
+    await closed();
     expect((await channelNames()).join(' ') === 'highlights general', `after the rename the list reads ${(await channelNames()).join(' ')}`);
     await q.click('#manage-tab-roles');
     await q.waitForSelector('#manage-panel-roles #role-add', { timeout: 5000 });
     await q.click('#role-add');
-    await q.waitForSelector('#group-roles li[data-open] #role-name', { timeout: 10000 });
-    expect(!(await q.$('#group-roles li[data-open] [id^="role-channel-"]')), 'the role editor still has a channels picker');
+    await q.waitForSelector('#role-form #role-name', { timeout: 10000 });
+    expect(!/highlights|general/.test(await q.textContent('#role-form')), 'the role editor still has a channels picker');
     await q.fill('#role-name', 'staffers');
     await q.click('#role-save');
-    await q.waitForSelector('#group-roles li[data-role="staffers"]:not([data-open])', { timeout: 10000 });
-    const staffersId = (await body(await maker.get(`/api/groups/${madeName}`))).roles.find((r) => r.name === 'staffers').id;
+    await q.waitForSelector('#group-roles li[data-role="staffers"]', { timeout: 10000 });
+    const staffersId = (await body(await manager.get(`/api/groups/${madeName}`))).roles.find((r) => r.name === 'staffers').id;
     await q.click('#manage-tab-channels');
-    await q.waitForSelector('#channel-seers-highlights-everyone[aria-pressed="true"]', { timeout: 5000 });
-    expect(await q.$('#channel-seers-general-everyone[disabled]'), "general's who-sees-it is not greyed");
-    let seersPuts = 0;
-    const countSeers = (r) => {
-      if (r.method() === 'PUT' && new URL(r.url()).pathname === `/api/groups/${madeName}/channels/highlights/roles`) seersPuts += 1;
+    const puts = [];
+    const countPuts = (r) => {
+      const at = new URL(r.url()).pathname;
+      if (r.method() === 'PUT' && at.startsWith(`/api/groups/${madeName}/channels/highlights`)) puts.push(`${at.split('/').pop()} ${r.postData()}`);
     };
-    q.on('request', countSeers);
-    await q.click('#channel-seers-highlights-roles');
-    await q.waitForSelector('#manage-channels li[data-channel="highlights"] >> text=only the owner until you pick a role', { timeout: 5000 });
-    expect(seersPuts === 0, 'selected roles with none picked told the api');
-    const seersPut = q.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === `/api/groups/${madeName}/channels/highlights/roles`, { timeout: 10000 });
-    await q.click(`#channel-role-highlights-${staffersId}`);
-    const seersRes = await seersPut;
-    expect(seersRes.status() === 200 && JSON.stringify(seersRes.request().postDataJSON()) === JSON.stringify({ roles: [staffersId] }), `the pick got ${seersRes.status()}, sent ${seersRes.request().postData()}`);
-    await q.waitForSelector(`#channel-role-highlights-${staffersId}[aria-pressed="true"]`, { timeout: 10000 });
-    q.off('request', countSeers);
-    expect(seersPuts === 1, `the pick made ${seersPuts} calls`);
+    q.on('request', countPuts);
+    await openChannel('highlights');
+    expect(await q.$('#channel-seers-everyone[aria-pressed="true"]:not([aria-disabled])'), 'a new channel is not open to everyone');
+    expect(await q.$('#channel-cooldown-0[aria-pressed="true"]'), 'a new channel has a cooldown');
+    await q.click(`#channel-role-${staffersId}`);
+    await q.waitForSelector(`#channel-role-${staffersId}[aria-pressed="true"]`, { timeout: 5000 });
+    await q.waitForSelector('#channel-seers-everyone[aria-pressed="false"]', { timeout: 5000 });
+    await q.click('#channel-cooldown-30');
+    await q.waitForSelector('#channel-cooldown-30[aria-pressed="true"]', { timeout: 5000 });
+    expect(puts.length === 0, `picking told the api before save: ${puts.join(', ')}`);
+    await q.click('#channel-save');
+    await closed();
+    expect(puts.join(', ') === `roles ${JSON.stringify({ roles: [staffersId] })}, cooldown ${JSON.stringify({ seconds: 30 })}`, `the save sent ${puts.join(', ')}`);
     await q.waitForSelector('#group-channels [aria-label="only staffers"]', { timeout: 10000 });
     await q.waitForSelector('#manage-channels li[data-channel="highlights"] [aria-label="only staffers"]', { timeout: 5000 });
-    const keptRoom = await body(await maker.get(`/api/groups/${madeName}`));
+    const keptRoom = await body(await manager.get(`/api/groups/${madeName}`));
     expect(keptRoom.roles.find((r) => r.name === 'staffers').channels.join(' ') === 'highlights', `the api's role keeps ${JSON.stringify(keptRoom.roles)}`);
     await q.click('#manage-tab-roles');
-    const staffersRow = await q.textContent('#group-roles li[data-role="staffers"]');
-    expect(/keeps #highlights/.test(staffersRow), `the row reads "${staffersRow}"`);
     await q.click('#group-roles li[data-role="staffers"] button');
-    await q.waitForSelector('#group-roles li[data-role="staffers"][data-open] #role-save', { timeout: 5000 });
+    await q.waitForSelector('#role-form[data-role="staffers"] #role-save', { timeout: 5000 });
     await q.click('#role-save');
-    await q.waitForSelector('#group-roles li[data-role="staffers"]:not([data-open])', { timeout: 10000 });
-    expect((await body(await maker.get(`/api/groups/${madeName}`))).roles.find((r) => r.name === 'staffers').channels.join(' ') === 'highlights', 'a role save let its channel go');
+    await q.waitForSelector('#group-roles li[data-role="staffers"]', { timeout: 10000 });
+    expect((await body(await manager.get(`/api/groups/${madeName}`))).roles.find((r) => r.name === 'staffers').channels.join(' ') === 'highlights', 'a role save let its channel go');
     await q.click('#manage-tab-channels');
     await q.waitForSelector('#manage-channels li[data-channel="highlights"] [aria-label="only staffers"]', { timeout: 5000 });
-    expect((await q.textContent('#manage-channels li[data-channel="highlights"] [data-cooldown="0"]')).trim() === 'off', 'the channel row does not read off');
-    await q.hover('[aria-label="cooldown of #highlights"]');
-    await q.waitForSelector('[role="menu"] [data-pick="30"]', { timeout: 5000 });
-    const cooldownPut = q.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === `/api/groups/${madeName}/channels/highlights/cooldown`, { timeout: 10000 });
-    await q.click('[role="menu"] [data-pick="30"]');
-    expect((await cooldownPut).status() === 200, 'setting the cooldown did not get 200');
     await q.waitForSelector('#manage-channels li[data-channel="highlights"] [data-cooldown="30"]', { timeout: 10000 });
     await q.waitForSelector('#group-channels [data-cooldown="30"]', { timeout: 10000 });
-    expect((await body(await maker.get(`/api/groups/${madeName}`))).channels.find((c) => c.name === 'highlights').cooldown === 30, 'the api does not say 30');
-    await q.hover('[aria-label="cooldown of #highlights"]');
-    await q.waitForSelector('[role="menu"] [data-pick="0"]', { timeout: 5000 });
-    await q.click('[role="menu"] [data-pick="0"]');
+    expect((await body(await manager.get(`/api/groups/${madeName}`))).channels.find((c) => c.name === 'highlights').cooldown === 30, 'the api does not say 30');
+    puts.length = 0;
+    await openChannel('highlights');
+    expect((await q.$(`#channel-role-${staffersId}[aria-pressed="true"]`)) && (await q.$('#channel-cooldown-30[aria-pressed="true"]')), 'the editor does not show the role and the 30s it saved');
+    await q.click('#channel-cooldown-0');
+    await q.click('#channel-save');
+    await closed();
+    q.off('request', countPuts);
+    expect(puts.join(', ') === `cooldown ${JSON.stringify({ seconds: 0 })}`, `turning the cooldown off sent ${puts.join(', ')}`);
     await q.waitForSelector('#manage-channels li[data-channel="highlights"] [data-cooldown="0"]', { timeout: 10000 });
+    expect(/off$/.test((await q.textContent('#manage-channels li[data-channel="highlights"] [data-cooldown="0"]')).trim()), 'the channel row does not read off');
     expect(!(await q.$('#group-channels [data-cooldown]')), 'the page list still wears a clock');
     await q.click('#manage-tab-roles');
     await q.click('#group-roles li[data-role="staffers"] button');
-    await q.waitForSelector('#group-roles li[data-role="staffers"][data-open] #role-delete', { timeout: 5000 });
+    await q.waitForSelector('#role-form[data-role="staffers"]', { timeout: 5000 });
     await q.click('#role-delete');
-    await q.waitForFunction(() => !document.querySelector('#group-roles li[data-role="staffers"]') && !document.querySelector('#group-channels [aria-label="only staffers"]'), null, { timeout: 10000 });
+    await q.waitForFunction(() => document.querySelector('#group-roles') && !document.querySelector('#group-roles li[data-role="staffers"]') && !document.querySelector('#group-channels [aria-label="only staffers"]'), null, { timeout: 10000 });
     await q.click('#manage-tab-channels');
-    await q.waitForSelector('#channel-remove-highlights', { timeout: 5000 });
-    await q.click('#channel-remove-highlights');
+    await openChannel('highlights');
+    await q.click('#channel-delete');
     await q.waitForSelector('#manage-channel-delete-highlights[open]', { timeout: 5000 });
     await q.click('#manage-channel-delete-highlights-yes');
     await q.waitForURL((u) => u.pathname === `/groups/${madeName}`, { timeout: 10000 });
@@ -1316,15 +1499,19 @@ const dropAll = async (ctx, names) => {
     await q.click('#group-manage-close');
     await q.waitForFunction(() => !document.querySelector('#group-manage'), null, { timeout: 5000 });
     await q.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
-    await q.waitForSelector('#groups-count', { timeout: 10000 });
-    if (cap > 1) {
-      await q.waitForSelector('#home-groups-create', { timeout: 10000 });
-    }
-    const extra = await fillToCap(maker, 1, 'full');
+    await q.click('#home-groups-make');
+    await q.waitForSelector('#groups-made', { timeout: 10000 });
+    expect((await q.textContent('#groups-made')) === `1 of ${cap} made`, `the create square reads "${await q.textContent('#groups-create')}"`);
+    expect((await q.isEnabled('#groups-create')) === cap > 1, `owning 1 of ${cap}, the create square is ${cap > 1 ? 'greyed' : 'not greyed'}`);
+    await q.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+    const extra = await fillToCap(manager, 1, 'full');
     await q.reload({ waitUntil: 'domcontentloaded' });
-    await q.waitForSelector('#groups-count', { timeout: 10000 });
-    expect(!(await q.$('#home-groups-create')), `home still offers create to a login owning ${cap} of ${cap}`);
-    await dropAll(maker, extra);
+    await q.click('#home-groups-make');
+    await q.waitForURL((u) => u.pathname === '/groups', { timeout: 10000 });
+    await q.waitForSelector('#groups-create:disabled', { timeout: 10000 });
+    expect((await q.textContent('#groups-made')) === `${cap} of ${cap} made`, `at the cap the create square reads "${await q.textContent('#groups-create')}"`);
+    expect(!(await q.$('#groups-make')), `the make dialog opened for a login owning ${cap} of ${cap}`);
+    await dropAll(manager, extra);
     await q.hover('#user-panel');
     await q.waitForSelector('#user-panel[data-open="true"]', { timeout: 10000 });
     await q.click('#settings');
@@ -1341,7 +1528,7 @@ const dropAll = async (ctx, names) => {
     await q.waitForFunction((n) => !document.querySelector(`#group-${n}`)?.hasAttribute('data-primary'), madeName, { timeout: 10000 });
     await q.click('#tab-profile');
     await q.waitForSelector(`#panel-profile [data-group="${madeName}"]`, { timeout: 5000 });
-    await dropAll(maker, [madeName]);
+    await dropAll(manager, [madeName]);
     await q.click('#tab-groups');
     await q.waitForFunction((n) => !document.querySelector(`#group-${n}`), madeName, { timeout: 10000 });
     expect(find(await body(await anon.get('/api/groups')), madeName) === undefined, 'the api still lists it');
@@ -1356,6 +1543,7 @@ const dropAll = async (ctx, names) => {
   await browser.close();
   await maker.dispose();
   await member.dispose();
+  await manager.dispose();
   await anon.dispose();
   const failed = results.filter((r) => !r).length;
   console.log(`\n${failed ? 'FAIL' : 'PASS'}  ${results.length - failed}/${results.length}`);

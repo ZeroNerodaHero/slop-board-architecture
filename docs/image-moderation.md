@@ -183,11 +183,23 @@ for a banner) and keeps every frame. A still still goes through the crop dialog 
 **Stored as webp.** Every new picture is kept as a webp (`pictures::to_webp`, encoded with
 libwebp through `libwebp-sys`, built into the api binary, so the image needs no new package).
 A still is decoded (EXIF rotation applied) and encoded lossy at quality 82, with alpha only when
-it has see-through pixels; a still that is already a webp and needs no resizing is kept as sent.
+it has see-through pixels; a still that is already a webp and needs no resizing keeps its pixels as
+sent, without its EXIF, XMP and unknown parts (`pictures::bare_webp`). Chrome ignores a rotation
+note in a webp, so a still webp with one is decoded, turned and encoded again without the note, its
+colour profile kept (`pictures::encode_upright`). The page turns such a file itself where it draws
+it: the crop dialog, a chat picture over 1 MB, an about-page picture (`frontend/src/infra/webp-turn.ts`).
+An animated webp keeps its frames and its rotation note, so a turned one still lies on its side in Chrome.
 An animation is decoded frame by frame and encoded as an animated webp at quality 75, every frame
 kept with its timing (a GIF delay under 20 ms plays as 100 ms, as browsers do), looping forever;
-an animated webp that needs no resizing is kept as sent. Chat animations are shrunk to fit
-640x240 (the box a chat picture is drawn in), emotes are cut square to 128 px, everything else
+an animated webp that needs no resizing is kept the same way. A webp that was cut off (its own
+length, or a part that is drawn, runs past the end of the file) is refused with the 400 of any
+unreadable picture, `not a png, jpeg, gif or webp`, without decoding it (`pictures::is_cut_webp`);
+bytes after its end are dropped. A whole webp whose own length says up to 8 bytes too much (a writer
+that counts the 8 byte file head, or a last pad byte it did not write) is taken and stored with the
+right length: every part in it is whole, a picture part is there, and 8 bytes are too few to hold
+another frame. The page looks first and says `can't read that picture` (`isCutWebp` in
+`frontend/src/infra/animated.ts`). Chat animations are shrunk to fit 640x240 (the box a chat picture
+is drawn in), emotes are cut square to 128 px, everything else
 keeps its size. Avatars (96 px), group icons and banners (and the
 banner's cut sizes), chat video posters and link preview pictures are webp too. Their bucket keys
 keep the old `.jpg` names, so pictures stored before stay where they are and are served as
@@ -270,6 +282,8 @@ While it is on:
 - the member list is not public, whatever `public` says (`moderate::roster_public`: public only
   when `public && !adult_content`). The room's `roster`, `GET /api/groups/:group/members` and
   `GET /api/groups/:group/members/:name` (`sees_roster`) answer it only to members and site admins.
+  The group's emotes (`GET /api/groups/:group/emotes`) and the pictures, videos and voice messages
+  in its channels do too (`media::access`: 403 `nsfw. join to see`).
   The room's `voice` (who is in which voice channel) follows the same rule
   (`moderate::sees_group`): `{}` for anyone else.
 - the group's events topic follows the same rule, below.
@@ -292,11 +306,11 @@ A fact that names a channel kept to roles goes to fewer still (docs/groups.md "t
 A `watch` of the topic is always remembered, but the socket only joins the fan-out once the check
 passes (`Gateway::regate`). The check runs again for every socket that asked for the topic:
 
-- before the `access`, `adult` and `joined` facts are sent, so a socket that no longer qualifies
-  (adult content turned on, the group made private) does not hear the fact, and someone who just
-  joined does;
-- after the `left`, `banned` and `deleted` facts are sent, so the person leaving still hears
-  their own fact, and nothing after it.
+- before the `access` (made public), `adult` and `joined` facts are sent, so a socket that no longer
+  qualifies (adult content turned on) does not hear the fact, and someone who just joined does;
+- after the `access` (made private), `left`, `banned` and `deleted` facts are sent, so the person
+  leaving still hears their own fact, a page open on a group made private hears that it was, and
+  nothing after it.
 
 If postgres cannot answer, or the group is gone, nobody qualifies (fail closed) until the next
 check. A site admin lifting a lock sends the `adult` fact too, so the check runs then as well.

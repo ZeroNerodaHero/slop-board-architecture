@@ -2,7 +2,7 @@ import { atom, useAtomValue } from 'jotai';
 import { useEffect, useSyncExternalStore } from 'react';
 
 import { api } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, onViewerChange } from '@/infra/atoms/auth-atoms';
 import { store } from '@/infra/store';
 
 import {
@@ -129,8 +129,15 @@ export const myEmotesAtom = atom<Emote[]>([]);
 export const myEmoteGroupAtom = atom<string | null>(null);
 const sectionsAtom = atom<Readonly<Record<string, MineSection[]>>>({});
 let mineFor: string | null | undefined;
-let sectionsFor: string | null | undefined;
 const groupAsked = new Set<string>();
+
+onViewerChange(() => {
+  mineFor = undefined;
+  groupAsked.clear();
+  store.set(sectionsAtom, {});
+  store.set(myEmotesAtom, []);
+  store.set(myEmoteGroupAtom, null);
+});
 
 function keep(group: string, sections: MineSection[]) {
   store.set(sectionsAtom, (was) => ({ ...was, [group]: sections }));
@@ -146,23 +153,14 @@ async function loadGroupEmotes(group: string): Promise<void> {
     keep(group, sections);
     changed();
   } catch {
-    groupAsked.delete(group);
+    if (store.get(meAtom) === me) groupAsked.delete(group);
   }
 }
 
 export async function loadMyEmotes(): Promise<void> {
   const me = store.get(meAtom);
   mineFor = me;
-  if (sectionsFor !== me) {
-    sectionsFor = me;
-    groupAsked.clear();
-    store.set(sectionsAtom, {});
-  }
-  if (!me) {
-    store.set(myEmotesAtom, []);
-    store.set(myEmoteGroupAtom, null);
-    return;
-  }
+  if (!me) return;
   const groups = Object.keys(store.get(sectionsAtom)).filter(Boolean);
   try {
     const [answer] = await Promise.all([api.myEmotes(), ...groups.map(loadGroupEmotes)]);
