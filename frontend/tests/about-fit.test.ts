@@ -414,6 +414,17 @@ test('a free row that words stood in is not rounded away', () => {
   assert.equal(boxes(regridded(saved, 16, 8)), '1.1.8.1 1.2.4.1 5.2.4.1 1.4.8.1');
 });
 
+for (const [what, h, over, rows] of [
+  ['a text one word short of a new line is read as short before the press', 7, { md: saying(156) }, 6],
+  ['a text that just fills its rows gets one more after the press', 12, { md: saying(228) }, 9],
+  ['a serif text gets the wider margin', 4, { md: saying(78), font: 'serif' }, 4],
+  ['a typewriter text gets the wider margin', 7, { md: saying(78), font: 'mono' }, 6]
+] as [string, number, Partial<AboutBlock>, number][])
+  test(what, () => {
+    const row = rowOf([5, 5, 6]).map((b, i) => ({ ...b, h, pad: 12, md: 'A few words.', ...(i === 1 ? over : {}) }));
+    assert.equal(regridded([...row, block('under', 1, h + 1, 16, 2)], 16, 8)[1]!.h, rows);
+  });
+
 test('a little more margin or other letters do not double the rows of a box', () => {
   const rows = (over: Partial<AboutBlock>) =>
     [[5, 5, 6], [3, 5, 3, 5]].map((widths) => {
