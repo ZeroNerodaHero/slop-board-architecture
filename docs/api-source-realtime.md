@@ -418,6 +418,11 @@ locked together by id.
 what `peer` wrote is not news any more. It is asked also when the mark did not move, since the notice may have been saved
 after the mark passed their line; true when there was one. The `dm_read` fact that follows tells the reader's other devices.
 
+`async fn dm_seen_to`: The mark can pass a line while its notice is still being saved. `dm_row` asks this right after its
+commit, so such a notice is read at once and told to nobody, whichever came first. The sender (dms.rs) then says `dm_read`
+once more behind the `dm` fact, so a device that heard the read before the line does not keep it as new. A wish to chat
+privately has no line and is always told.
+
 `pub`: The chat's room key for a channel, the one on the row and in the fact (chat.rs `room_key`
 without the prefix): `<server>/<channel>`.
 

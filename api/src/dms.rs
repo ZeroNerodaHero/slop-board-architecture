@@ -530,10 +530,11 @@ async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot, v
     saved.keep(&json!(id)).await;
     let text = mascot.words();
     let passed = read_viewed(&s.db, view, me.id, other.id, id).await;
-    notify::messaged_line(s, &other, me, id, text).await;
+    let early = notify::messaged_line(s, &other, me, id, text).await;
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &me.name, &other.name, id, text, (&[], &Default::default()), (None, None), at, &me.id.to_string(), None, &[], None, Some(mascot.name())).await;
     tell_own_read(&mut r, me, &other, passed).await;
+    tell_own_read(&mut r, &other, me, early.then_some(id)).await;
     log::info!("{}: dm to {} (a {} mascot)", me.name, other.name, mascot.name());
     let mut line = json!({ "id": id, "from": me.name, "to": other.name, "text": text, "at": at, "images": [], "reply": null });
     mascot_onto(&mut line, Some(mascot.name()));
@@ -632,11 +633,12 @@ async fn post_dm(s: AppState, name: String, me: Option<Account>, body: Result<Js
     let (id, at) = insert(&s.db, me.id, other.id, &text, image.as_deref(), body.reply, (video.as_ref(), audio.as_ref()), &mentions).await?;
     saved.keep(&json!(id)).await;
     let passed = read_viewed(&s.db, (body.viewing, body.seen), me.id, other.id, id).await;
-    notify::messaged_line(&s, &other, &me, id, &text).await;
+    let early = notify::messaged_line(&s, &other, &me, id, &text).await;
     let sizes = if images.is_empty() { Default::default() } else { crate::chat_images::sizes(&s.db, &images.iter().map(String::as_str).collect::<Vec<_>>()).await };
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &me.name, &other.name, id, &text, (&images, &sizes), (video.as_ref(), audio.as_ref()), at, &me.id.to_string(), reply.as_ref(), &mentions, None, None).await;
     tell_own_read(&mut r, &me, &other, passed).await;
+    tell_own_read(&mut r, &other, &me, early.then_some(id)).await;
     if let Some(url) = crate::unfurl::wanted(&text) {
         crate::unfurl::enqueue(&mut r, &crate::unfurl::Job::Dm { id, from: me.id, to: other.id, url, at: crate::unfurl::now_ms() }).await;
     }
@@ -1185,10 +1187,11 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody, sa
     tx.commit().await?;
     saved.keep(&json!(id)).await;
     let passed = read_viewed(&s.db, view, me.id, other.id, id).await;
-    notify::messaged_sealed(s, &other, &me, id).await;
+    let early = notify::messaged_sealed(s, &other, &me, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&env), None).await;
     tell_own_read(&mut r, &me, &other, passed).await;
+    tell_own_read(&mut r, &other, &me, early.then_some(id)).await;
     let bytes = serde_json::to_vec(&env).map(|b| b.len()).unwrap_or(0);
     log::info!("{}: sealed dm to {} ({} bytes, {} blobs)", me.name, other.name, bytes, blobs.len());
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "from": me.name, "to": other.name, "text": "", "at": at, "images": [], "reply": null, "sealed": env }))))
@@ -1388,7 +1391,8 @@ async fn nudge(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), None, Some("shield_nudge")).await;
     tell_own_read(&mut r, &me, &other, passed).await;
-    notify::messaged_line(&s, &other, &me, id, NUDGE_WORDS).await;
+    let early = notify::messaged_line(&s, &other, &me, id, NUDGE_WORDS).await;
+    tell_own_read(&mut r, &other, &me, early.then_some(id)).await;
     log::info!("{}: nudged {} to chat privately", me.name, other.name);
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "from": me.name, "to": other.name, "text": "", "at": at, "images": [], "reply": null, "notice": "shield_nudge" }))).into_response())
 }
@@ -1720,6 +1724,62 @@ mod tests {
         assert_eq!(cleared, ((0, 0), vec![vec![theirs], vec![theirs], vec![]]), "looking at the chat clears it on both of my devices");
         assert_eq!(again, nobody, "and says so once");
         assert_eq!(next, ((1, 1), nobody), "a line past the mark keeps its notice");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_line_read_while_it_is_being_sent_is_told_read_after_it_is_told() {
+        let (s, me, friend) = sending("rs").await;
+        let mut ears = crate::events::tests::Ears::of(&[&me.name, &friend.name]).await;
+        let mut wrong = Vec::new();
+        for (what, words) in [("text", json!({ "text": "theirs" })), ("mascot", json!({ "kind": "mascot", "mascot": "heart" }))] {
+            for early in [true, false] {
+                let () = redis::cmd("DEL").arg(format!("rl:dmmood:name:{}", friend.name)).query_async(&mut s.redis.clone()).await.unwrap();
+                let upto: i64 = if early { i64::MAX } else { 0 };
+                sqlx::query("INSERT INTO dm_reads (reader_id, peer_id, last_read_id) VALUES ($1, $2, $3) ON CONFLICT (reader_id, peer_id) DO UPDATE SET last_read_id = $3").bind(me.id).bind(friend.id).bind(upto).execute(&s.db).await.unwrap();
+                let id = dm(&s, &friend, &me, None, words.clone()).await.unwrap()["id"].as_i64().unwrap();
+                let heard: Vec<Vec<(String, i64)>> = ears.heard_all(&["dm", "dm_read", "notification"]).await;
+                let mine: Vec<&str> = heard[0].iter().map(|(kind, _)| kind.as_str()).collect();
+                let theirs: Vec<&str> = heard[1].iter().map(|(kind, _)| kind.as_str()).collect();
+                let want = if early { vec!["dm", "dm_read"] } else { vec!["notification", "dm"] };
+                if mine != want || theirs != ["dm"] || heard[0].iter().any(|(kind, of)| kind.starts_with("dm") && *of != id) {
+                    wrong.push(format!("{what} early {early}: {heard:?}"));
+                }
+            }
+        }
+        forget(&s, &[&me, &friend]).await;
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_line_read_before_its_notice_is_saved_leaves_no_notice() {
+        let (s, me, friend) = sending("rn").await;
+        let mut ears = crate::events::tests::Ears::of(&[&me.name]).await;
+        let mut bells = async || ears.heard("notification").await[0].len();
+        let line = async |text: &str| insert(&s.db, friend.id, me.id, text, None, None, (None, None), &[]).await.unwrap().0;
+
+        let first = line("theirs").await;
+        assert_eq!(read_upto(&s.db, me.id, friend.id, first).await.unwrap(), Some(first));
+        assert!(notify::messaged_line(&s, &me, &friend, first, "theirs").await, "says that it was read already");
+        let words = (unseen(&s, &me, &friend).await, bells().await);
+
+        let second = line("").await;
+        read_upto(&s.db, me.id, friend.id, second).await.unwrap();
+        notify::messaged_sealed(&s, &me, &friend, second).await;
+        let sealed = (unseen(&s, &me, &friend).await, bells().await);
+
+        notify::messaged(&s, &me, &friend, "wants to").await;
+        let asked = (unseen(&s, &me, &friend).await, bells().await);
+
+        let third = line("next").await;
+        assert!(!notify::messaged_line(&s, &me, &friend, third, "next").await);
+        let next = (unseen(&s, &me, &friend).await, bells().await);
+
+        forget(&s, &[&me, &friend]).await;
+        assert_eq!((words, sealed), (((0, 0), 0), ((0, 0), 0)), "a line that was read already is no news");
+        assert_eq!(asked, ((0, 1), 1), "a wish to chat privately has no line and is still told");
+        assert_eq!(next, ((1, 1), 1), "a new line is told");
     }
 
     #[tokio::test]
