@@ -25,6 +25,7 @@ import {
   toolState,
   type ToolState
 } from './format';
+import { caretToEnd } from './text-room';
 
 type Mark = Exclude<Tool, 'link'>;
 
@@ -210,12 +211,7 @@ function richEnd(root: HTMLElement | null): HTMLElement | null {
   const rich = root?.querySelector<HTMLElement>('[data-rich][contenteditable]');
   if (!rich) return null;
   rich.focus({ preventScroll: true });
-  const r = document.createRange();
-  r.selectNodeContents(rich);
-  r.collapse(false);
-  const s = window.getSelection();
-  s?.removeAllRanges();
-  s?.addRange(r);
+  caretToEnd(rich);
   return rich;
 }
 

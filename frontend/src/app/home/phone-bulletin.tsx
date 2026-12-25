@@ -1,4 +1,3 @@
-import { RiFireFill } from '@remixicon/react'
 import { type CSSProperties, memo, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -44,12 +43,6 @@ function Kick({ item, place }: { item: BulletinItem; place: StoryPlace }) {
         {narrow && <span className="w-1 max-w-1 grow basis-[1.8px]" />}
         <span className={cn('shrink-0', !narrow && 'ml-1')}>no.{item.opNum}</span>
       </span>
-      {place === 'lead' && (
-        <span className="inline-flex shrink-0 items-center gap-[3px] text-caution">
-          <RiFireFill aria-hidden size={10} />
-          hottest
-        </span>
-      )}
       <span className={cn(FITS, "-ml-1 flex-1 justify-end before:h-3.5 before:w-0 before:content-['']")}>
         {!item.by && <GeneratedAvatar name={`no.${item.opNum}`} className="ml-1 h-3.5 w-3.5 border-0" />}
         <span className="ml-1 flex min-w-0 max-w-max grow basis-[calc(6ch+4px)] justify-end gap-1">
