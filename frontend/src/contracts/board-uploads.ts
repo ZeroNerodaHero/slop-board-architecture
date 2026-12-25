@@ -18,6 +18,6 @@ export function uploadAudio(audio: Blob, peaks: readonly number[] | undefined, t
   return uploadInTime<Uploaded>(`/api/board-audio${peaksQuery(peaks)}`, audio, human(token))
 }
 
-export function uploadFile(file: File, token?: string, onProgress?: (sent: number) => void): Promise<Uploaded> {
-  return uploadInTime<Uploaded>(`/api/board-files?name=${encodeURIComponent(file.name)}`, file, { ...human(token), ...LATE_OK }, onProgress)
+export function uploadFile(file: File, token?: string, onProgress?: (sent: number) => void, gone?: AbortSignal): Promise<Uploaded> {
+  return uploadInTime<Uploaded>(`/api/board-files?name=${encodeURIComponent(file.name)}`, file, { ...human(token), ...LATE_OK }, onProgress, gone)
 }

@@ -60,7 +60,7 @@ import { plainPost } from '@/app/board/post-format'
 import { FormatButton } from '@/app/board/format-help'
 import { PrimaryButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
 import { ThreadPreview } from '@/app/board/thread-preview'
-import { finishUpload, forgetUploads, hasUpload, startUpload, subscribeUploads, uploadMoved, uploadWord, wentUnanswered } from '@/app/board/upload-once'
+import { finishUpload, forgetUploads, hasUpload, leaveUpload, startUpload, subscribeUploads, uploadMoved, uploadWord, wentUnanswered } from '@/app/board/upload-once'
 import { uploadAudio, uploadFile, uploadImage } from '@/contracts/board-uploads'
 import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
@@ -238,13 +238,8 @@ const AUTOSAVE_MS = 600
 
 const isFile = (file: Held['file']): file is File => file instanceof File
 
-const uploadHeld = async (key: string, kind: BoardKind, file: File, token?: string) => {
-  try {
-    return (await (kind === 'image' ? uploadImage(file, token) : uploadFile(file, token, kind === 'video' ? (part) => uploadMoved(key, part) : undefined))).id
-  } finally {
-    uploadMoved(key, null)
-  }
-}
+const uploadHeld = async (key: string, kind: BoardKind, file: File, token?: string, again?: AbortSignal) =>
+  (await (kind === 'image' ? uploadImage(file, token) : uploadFile(file, token, kind === 'video' && !again ? (part) => uploadMoved(key, part) : undefined, again))).id
 
 function heldOf(media: readonly DraftMedia[]): Held[] {
   return media.map((item) => {
@@ -583,7 +578,7 @@ function useDraft({
       if (item.id || item.gone || !isFile(item.file) || wentUnanswered(item.key)) continue
       if (saved?.media.find((one) => one.key === item.key)?.id) continue
       const file = item.file
-      void startUpload(item.key, () => uploadHeld(item.key, item.kind, file))
+      void startUpload(item.key, (again) => uploadHeld(item.key, item.kind, file, undefined, again))
         .then((made) => {
           setDraftMediaId(savedId, item.key, made)
           if (here.current) setFiles((prev) => prev.map((held) => (held.key === item.key && !held.id ? { ...held, id: made } : held)))
@@ -750,7 +745,7 @@ function useDraft({
     const file = item.file
     if (!isFile(file)) throw new Error(REDO)
     const printing = printOf(file)
-    const made = await finishUpload(item.key, async () => uploadHeld(item.key, item.kind, file, await take()))
+    const made = await finishUpload(item.key, async (again) => uploadHeld(item.key, item.kind, file, await take(), again))
     const print = await printing
     if (print) setDraftMediaSent(saveId, item.key, { id: made, print })
     setDraftMediaId(saveId, item.key, made)
@@ -861,7 +856,10 @@ function useDraft({
   }
 
   const clearFiles = () => {
-    for (const item of files) URL.revokeObjectURL(item.url)
+    for (const item of files) {
+      URL.revokeObjectURL(item.url)
+      leaveUpload(item.key)
+    }
     if (mode === 'thread') setFlash(null)
     setFiles([])
     setVoice(null)
@@ -869,6 +867,7 @@ function useDraft({
   }
 
   const removeFile = (key: string) => {
+    leaveUpload(key)
     if (mode === 'thread') setFlash(null)
     setFiles((prev) => {
       const gone = prev.find((item) => item.key === key)

@@ -8,14 +8,15 @@ class FetchXhr {
   private method = ''
   private path = ''
   private readonly headers: Record<string, string> = {}
+  private answered: Headers | null = null
   private readonly cut = new AbortController()
 
   open(method: string, path: string) {
     Object.assign(this, { method, path })
   }
 
-  getResponseHeader(): string | null {
-    return null
+  getResponseHeader(name: string): string | null {
+    return this.answered?.get(name) ?? null
   }
 
   setRequestHeader(name: string, value: string) {
@@ -34,7 +35,7 @@ class FetchXhr {
       const res = await answer
       const responseText = await res.text()
       return () => {
-        Object.assign(this, { status: res.status, responseText })
+        Object.assign(this, { status: res.status, responseText, answered: res.headers })
         this.onload?.()
       }
     }

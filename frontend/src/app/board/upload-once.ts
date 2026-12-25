@@ -1,6 +1,17 @@
+import { againIfCut, CutShort } from '@/infra/api'
 import { NoAnswer } from '@/infra/ask-beside'
+import { accountAtom } from '@/infra/atoms/auth-atoms'
+import { store } from '@/infra/store'
 
-const uploads = new Map<string, Promise<string>>()
+type Run = (again?: AbortSignal) => Promise<string>
+
+interface Upload {
+  made: Promise<string>
+  gone: AbortController
+  last: boolean
+}
+
+const uploads = new Map<string, Upload>()
 const unanswered = new Set<string>()
 const sent = new Map<string, number>()
 const watchers = new Set<() => void>()
@@ -24,27 +35,44 @@ export function uploadWord(key: string): string | null {
   return part >= 1 ? CONVERTING : `${Math.floor(part * 100)}%`
 }
 
-export function startUpload(key: string, run: () => Promise<string>): Promise<string> {
-  const held = uploads.get(key)
-  if (held) return held
+function begin(key: string, run: Run, last: boolean): Promise<string> {
   unanswered.delete(key)
-  const made = run()
-  uploads.set(key, made)
+  const gone = new AbortController()
+  const off = store.sub(accountAtom, () => gone.abort())
+  const send: Run = (again) => {
+    if (again) upload.last = true
+    return run(again)
+  }
+  const made = againIfCut(send, last ? undefined : gone.signal).finally(() => {
+    off()
+    uploadMoved(key, null)
+  })
+  const upload: Upload = { made, gone, last }
+  uploads.set(key, upload)
   made.catch((err: unknown) => {
-    if (uploads.get(key) !== made) return
+    if (err instanceof NoAnswer || err instanceof CutShort) upload.last = true
+    if (uploads.get(key) !== upload) return
     uploads.delete(key)
-    if (err instanceof NoAnswer) unanswered.add(key)
+    if (upload.last) unanswered.add(key)
   })
   return made
 }
 
-export function finishUpload(key: string, run: () => Promise<string>): Promise<string> {
+export function startUpload(key: string, run: Run): Promise<string> {
+  return uploads.get(key)?.made ?? begin(key, run, false)
+}
+
+export function finishUpload(key: string, run: Run): Promise<string> {
   const held = uploads.get(key)
-  if (!held) return startUpload(key, run)
-  return held.catch((err: unknown) => {
-    if (err instanceof NoAnswer) throw err
-    return startUpload(key, run)
+  if (!held) return begin(key, run, false)
+  return held.made.catch((err: unknown) => {
+    if (held.last) throw err
+    return uploads.get(key)?.made ?? begin(key, run, true)
   })
+}
+
+export function leaveUpload(key: string) {
+  uploads.get(key)?.gone.abort()
 }
 
 export function wentUnanswered(key: string): boolean {

@@ -119,6 +119,11 @@ let sent = 0
 let asked = 0
 let holdUpload: Promise<void> | null = null
 let uploadStatuses: number[] = []
+let cuts = 0
+let holdAgain: Promise<void> | null = null
+let stopped = 0
+let take: () => Promise<string | undefined> = async () => undefined
+const fileTokens: (string | null)[] = []
 Object.assign(globalThis, { __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/board/tech/hi' } })
 let reload: () => Promise<unknown> = async () => null
 let meAnswer: ((signal: AbortSignal | null | undefined) => Promise<Response>) | null = null
@@ -128,6 +133,17 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (String(input) === '/api/me' && meAnswer) return meAnswer(init?.signal)
   if (!String(input).endsWith('/posts')) {
     if (String(input).includes('/board-images')) asked += 1
+    if (String(input).includes('/board-files')) {
+      fileTokens.push(new Headers(init?.headers).get('x-turnstile-token'))
+      init?.signal?.addEventListener('abort', () => (stopped += 1))
+      if (cuts > 0) {
+        cuts -= 1
+        await holdUpload
+        return new Response(' ', { headers: { 'x-late': '1' } })
+      }
+      await holdAgain
+      return reply({ id: `file-${fileTokens.length}` })
+    }
     await holdUpload
     const status = String(input).includes('/board-images') ? uploadStatuses.shift() : undefined
     if (status) return new Response('<html></html>', { status })
@@ -151,7 +167,7 @@ function open() {
     slug: 'hi',
     title: 'hi',
     reply: replyTo === null ? null : { id: replyTo, name: 'bob', text: 'hey', images: 0, file: false, audio: false },
-    take: async () => undefined,
+    take: () => take(),
     trayBelow: false,
     onTray: nothing,
     onClearReply: nothing,
@@ -215,6 +231,11 @@ beforeEach(() => {
   asked = 0
   holdUpload = null
   uploadStatuses = []
+  cuts = 0
+  holdAgain = null
+  stopped = 0
+  take = async () => undefined
+  fileTokens.length = 0
   clearStrandedNotice()
   dropDraft(DRAFT)
   open()
@@ -224,6 +245,7 @@ afterEach(() => {
   leave()
   dropDraft(DRAFT)
   queryClient.clear()
+  store.set(meAtom, null)
 })
 
 test('a sent reply empties the box and drops its draft', async () => {
@@ -1163,6 +1185,134 @@ test('a reply picture cloudflare gives up on goes up again only when send is pre
   await press()
   assert.equal(asked, 2)
   await arrive()
+})
+
+const attach = async (name: string) => {
+  probe().lead.props.onChange({ target: { files: [new File(['words'], name, { type: 'text/plain' })], value: '' } })
+  await until(() => pictures().includes(name))
+}
+const removeOnly = () => takeOut(probe().attach.props.children[1].props.images.pictures[0]!.key)
+const held = () => {
+  let go: () => void = nothing
+  const wait = new Promise<void>((done) => (go = done))
+  return { wait, go: () => go() }
+}
+
+test('a file cut short after post was pressed goes up once more with a fresh check and is posted once', async () => {
+  let checks = 0
+  take = async () => `check-${(checks += 1)}`
+  cuts = 1
+  await attach('notes.txt')
+  type('first')
+  await press()
+  assert.deepEqual(fileTokens, ['check-1', 'check-2'])
+  assert.deepEqual(posted[0]?.fileId, 'file-2')
+  await arrive()
+  await rest()
+  assert.equal(posted.length, 1)
+  assert.equal(findDraft(DRAFT), null)
+})
+
+test('a file cut short twice after post was pressed says so and waits for post', async () => {
+  cuts = 2
+  await attach('notes.txt')
+  type('first')
+  send()
+  await until(() => words() !== null)
+  assert.equal(words(), 'could not reach the server')
+  type('first and more')
+  await until(() => findDraft(DRAFT)?.text === 'first and more')
+  assert.deepEqual([fileTokens.length, posted.length, canSend()], [2, 0, true])
+  await press()
+  assert.equal(fileTokens.length, 3)
+  await arrive()
+})
+
+test('a file cut short while writing goes up once more and post uses it', async () => {
+  store.set(meAtom, 'ann')
+  cuts = 1
+  await attach('notes.txt')
+  type('first')
+  await until(() => findDraft(DRAFT)?.media[0]?.id === 'file-2')
+  await press()
+  assert.equal(fileTokens.length, 2)
+  assert.equal(posted[0]?.fileId, 'file-2')
+  await arrive()
+})
+
+test('a file cut short twice while writing is not sent by the next autosave', async () => {
+  store.set(meAtom, 'ann')
+  cuts = 2
+  await attach('notes.txt')
+  type('first')
+  await until(() => fileTokens.length === 2)
+  type('first and more')
+  await until(() => findDraft(DRAFT)?.text === 'first and more')
+  await rest()
+  assert.equal(fileTokens.length, 2)
+})
+
+const ends = {
+  'the file is taken out': removeOnly,
+  'the draft is dropped after leaving': () => {
+    leave()
+    dropDraft(DRAFT)
+  },
+  'the account signs out': () => store.set(meAtom, null),
+  'another account comes in': () => store.set(meAtom, 'bob')
+}
+for (const [what, end] of Object.entries(ends)) {
+  for (const pressed of [false, true]) {
+    test(`the second try ${pressed ? 'post waits for' : 'made while writing'} stops when ${what}`, async () => {
+      store.set(meAtom, 'ann')
+      cuts = 1
+      const second = held()
+      holdAgain = second.wait
+      await attach('notes.txt')
+      type('first')
+      if (pressed) send()
+      await until(() => fileTokens.length === 2)
+      end()
+      await until(() => stopped === 1)
+      second.go()
+      await rest()
+      assert.deepEqual([fileTokens.length, posted.length], [2, 0])
+    })
+
+    test(`no second try ${pressed ? 'for a waiting post' : 'while writing'} once ${what}`, async () => {
+      store.set(meAtom, 'ann')
+      cuts = 1
+      const first = held()
+      holdUpload = first.wait
+      await attach('notes.txt')
+      type('first')
+      if (pressed) send()
+      await until(() => fileTokens.length === 1)
+      end()
+      await rest()
+      first.go()
+      await rest()
+      await rest()
+      assert.deepEqual([fileTokens.length, posted.length], [1, 0])
+    })
+  }
+}
+
+test('a thread left after post was pressed still sends the second try and the reply', async () => {
+  store.set(meAtom, 'ann')
+  cuts = 1
+  const first = held()
+  holdUpload = first.wait
+  await attach('notes.txt')
+  type('first')
+  send()
+  await until(() => fileTokens.length === 1)
+  leave()
+  first.go()
+  await until(() => posted.length === 1)
+  assert.deepEqual([fileTokens.length, posted[0]?.fileId], [2, 'file-2'])
+  await land()
+  assert.equal(findDraft(DRAFT), null)
 })
 
 const tell = (name: string) => [...(heard.get(name) ?? [])].forEach((fn) => fn())
