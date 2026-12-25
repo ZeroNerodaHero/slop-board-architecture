@@ -16,7 +16,7 @@ export function useStrip(items: readonly (StripItem & { file: { name: string } }
   const reorder = useReorder({ keys: items.map((item) => item.key), name: (key) => stripName(items, key), onMove, axis: 'x', hold: STRIP_HOLD_MS, glide: true });
   return {
     ...reorder,
-    primary: primaryOf(items),
+    primary: primaryOf(reorder.order.flatMap((key) => items.find((item) => item.key === key) ?? [])),
     name: (key: string) => stripName(items, key),
     movable: items.length > 1,
     tile: (key: string) => ({ ...reorder.item(key), ...reorder.grip(key) }),
