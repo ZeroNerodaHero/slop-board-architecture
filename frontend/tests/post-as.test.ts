@@ -41,6 +41,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   return new Response(JSON.stringify({ post: POST, closed: false, sunk: false }), { status: 200 })
 }) as typeof fetch
 
+const same = async () => true
 const sent = () => calls.filter((call) => call.url !== '/api/me')
 
 let me: string | null | undefined = undefined
@@ -66,7 +67,7 @@ async function reply(board: string, pressed: string | null, wait: () => Promise<
     text: 'hi',
     imageIds: [],
     turnstileToken: await wait().then(() => 'tok'),
-    ...(await asAccountAt({ board, pressed, me: () => me }))
+    ...(await asAccountAt({ board, pressed, same, me: () => me }))
   }, 'key-1')
 }
 
@@ -76,7 +77,7 @@ async function thread(board: string, pressed: string | null, wait: () => Promise
     text: 'hi',
     imageIds: ['i'],
     turnstileToken: await wait().then(() => 'tok'),
-    ...(await asAccountAt({ board, pressed, me: () => me }))
+    ...(await asAccountAt({ board, pressed, same, me: () => me }))
   }, 'key-1')
 }
 
@@ -166,12 +167,12 @@ test('a session gone on the server stops an account post', async () => {
   writePostAs('tech', true)
   server = null
   let stale = 0
-  await assert.rejects(asAccountAt({ board: 'tech', pressed: pressedOf('tech'), me: () => me, onStale: () => stale++ }), PostAsChanged)
+  await assert.rejects(asAccountAt({ board: 'tech', pressed: pressedOf('tech'), same, me: () => me, onStale: () => stale++ }), PostAsChanged)
   assert.equal(stale, 1)
   meStatus = 401
-  await assert.rejects(asAccountAt({ board: 'tech', pressed: pressedOf('tech'), me: () => me }), PostAsChanged)
+  await assert.rejects(asAccountAt({ board: 'tech', pressed: pressedOf('tech'), same, me: () => me }), PostAsChanged)
   meStatus = 500
-  await assert.rejects(asAccountAt({ board: 'tech', pressed: pressedOf('tech'), me: () => me }), (err: unknown) => !(err instanceof PostAsChanged))
+  await assert.rejects(asAccountAt({ board: 'tech', pressed: pressedOf('tech'), same, me: () => me }), (err: unknown) => !(err instanceof PostAsChanged))
   assert.equal(sent().length, 0)
 })
 
@@ -226,7 +227,7 @@ test('another account signed in elsewhere stops the post', async () => {
   writePostAs('tech', true)
   server = 'other-user'
   let stale = 0
-  await stopped(asAccountAt({ board: 'tech', pressed: pressedOf('tech'), me: () => me, onStale: () => stale++ }))
+  await stopped(asAccountAt({ board: 'tech', pressed: pressedOf('tech'), same, me: () => me, onStale: () => stale++ }))
   assert.equal(stale, 1)
 })
 
@@ -328,17 +329,27 @@ test('a double tap before send sends what the chip shows', async () => {
   )
 })
 
+test('an account that changed since the press stops an anon post and an account post before anybody is asked', async () => {
+  fresh()
+  signIn('beta-user')
+  for (const account of [false, true]) {
+    writePostAs('tech', account)
+    await stopped(asAccountAt({ board: 'tech', pressed: pressedOf('tech'), same: async () => false, me: () => me }))
+  }
+  assert.deepEqual(calls, [])
+})
+
 const compose = readFileSync(new URL('../src/app/board/compose.tsx', import.meta.url), 'utf8')
 
 test('the composers take asAccount and asName only from the check, last, after the token', () => {
   assert.doesNotMatch(compose, /asAccount:|asName:/)
   assert.match(compose, /postReply\(board, slug, \{ \.\.\.body, replyTo: reply\?\.id \}, key\)/)
   assert.match(compose, /openThread\(board, \{ subject: subject\.trim\(\), \.\.\.body \}, key\)/)
-  assert.match(compose, /const turnstileToken = await take\(\)\n\s+const as = await asAccountAt\(\{ board, pressed, me: \(\) => store\.get\(meAtom\), onStale: freshMe \}\)\n/)
+  assert.match(compose, /const turnstileToken = await take\(\)\n\s+const as = await asAccountAt\(\{ board, pressed: pressed\.as, same: pressed\.same, me: \(\) => store\.get\(meAtom\), onStale: freshMe \}\)\n/)
   assert.match(compose, /turnstileToken, \.\.\.as \}, key\)\)/)
   assert.doesNotMatch(/const as = await asAccountAt[\s\S]+?\n  \}\n/.exec(compose)?.[0].slice(20) ?? 'await', /await/)
   assert.match(compose, /const freshMe = \(\) => void reloadMe\(\)\.then\(identityChanged\)/)
-  assert.match(compose, /const pressed = shown\n/)
+  assert.match(compose, /const pressed: Pressed = \{ as: shown, same: sameViewerLater\(\) \}\n/)
   assert.match(compose, /send\(row, clip, false, pressed, flight, keyNow, back\)/)
   assert.match(compose, /send\(row, clip, true, pressed, flight, keyNow, back\)/)
   assert.doesNotMatch(compose, /localStorage|useState\(\(\) => readPostAs/)

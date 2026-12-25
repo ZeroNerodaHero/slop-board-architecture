@@ -68,7 +68,7 @@ import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
 import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
-import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms'
+import { meAtom, reloadMe, sameViewerLater } from '@/infra/atoms/auth-atoms'
 import { asAccountAt, chipWords, PostAsChanged, postAsChanged, type PostAsBody, readPostAs, type Shown, shownAt, shownOf, strand, subscribePostAs, togglePostAs } from '@/app/board/post-as'
 import { chipClassName, type ChipSize } from '@/app/board/post-as-chip'
 import { printOf, putBack, type Redo, redoOf, wordsOf } from '@/app/board/redo'
@@ -290,6 +290,11 @@ type Draft = Pick<WriteBody, 'text' | 'imageIds' | 'fileId' | 'audioId' | 'order
 type TakeToken = () => Promise<string | undefined>
 
 type Body = Draft & PostAsBody & Pick<WriteBody, 'turnstileToken'>
+
+interface Pressed {
+  as: Shown
+  same: () => Promise<boolean>
+}
 
 type OnSend = (body: Body, key: string) => Promise<{ reload: Promise<unknown> } | null>
 
@@ -772,13 +777,19 @@ function useDraft({
     dropped.current = true
   }
 
-  const upload = async (item: Held, fresh: boolean, again: boolean): Promise<string> => {
+  const tokenOf = async ({ same }: Pressed) => {
+    const token = await take()
+    if (!(await same())) throw new PostAsChanged()
+    return token
+  }
+
+  const upload = async (item: Held, fresh: boolean, again: boolean, pressed: Pressed): Promise<string> => {
     if (item.id && !fresh) return item.id
     if (again && item.sent && !fresh) return item.sent.id
     const file = item.file
     if (!isFile(file)) throw new Error(REDO)
     const printing = printOf(file)
-    const made = await finishUpload(item.key, async (again, gone) => uploadHeld(item.key, item.kind, file, !!again, gone, await take()))
+    const made = await finishUpload(item.key, async (again, gone) => uploadHeld(item.key, item.kind, file, !!again, gone, await tokenOf(pressed)))
     const print = await printing
     if (print) setDraftMediaSent(saveId, item.key, { id: made, print })
     setDraftMediaId(saveId, item.key, made)
@@ -786,9 +797,9 @@ function useDraft({
     return made
   }
 
-  const uploadClip = async (clip: RecordedClip, fresh: boolean): Promise<string> => {
+  const uploadClip = async (clip: RecordedClip, fresh: boolean, pressed: Pressed): Promise<string> => {
     if (voice?.clip === clip && !fresh) return voice.id
-    const made = await finishUpload(voiceId(clip.blob), async (_, gone) => (await uploadAudio(clip.blob, clip.peaks, await take(), gone)).id)
+    const made = await finishUpload(voiceId(clip.blob), async (_, gone) => (await uploadAudio(clip.blob, clip.peaks, await tokenOf(pressed), gone)).id)
     setVoice({ clip, id: made })
     return made
   }
@@ -796,9 +807,9 @@ function useDraft({
   const coming = () => [...checks.current].filter((check) => check.id === saveId)
   const leadComing = () => leadsThread(coming().flatMap((check) => check.kinds))
 
-  const join = async (waits: readonly Check<Held>[], flight: Flight, pressed: Shown, back: Redo | null): Promise<Held[]> => {
+  const join = async (waits: readonly Check<Held>[], flight: Flight, pressed: Pressed, back: Redo | null): Promise<Held[]> => {
     const added = await allChecked(waits)
-    if (shownAt(board, store.get(meAtom)) !== pressed) throw new PostAsChanged()
+    if (!(await pressed.same()) || shownAt(board, store.get(meAtom)) !== pressed.as) throw new PostAsChanged()
     const joins = (item: Held) => added.some((one) => one.file === item.file)
     const open = here.current && openId.current === saveId
     if (open && back) flushSync(() => setFiles((prev) => putBack(prev, back)))
@@ -816,7 +827,7 @@ function useDraft({
     return now
   }
 
-  const send = async (files: readonly Held[], clip: RecordedClip | null, fresh: boolean, pressed: Shown, flight: Flight, keyNow: () => string, back: Redo | null) => {
+  const send = async (files: readonly Held[], clip: RecordedClip | null, fresh: boolean, pressed: Pressed, flight: Flight, keyNow: () => string, back: Redo | null) => {
     const again = keyNow() === back?.sendKey.key
     const ids = new Map<string, string>()
     const onScreen = () => {
@@ -828,20 +839,20 @@ function useDraft({
       const item = onScreen().find((one) => !ids.has(one.key))
       if (!item) break
       try {
-        ids.set(item.key, await upload(item, fresh, again))
+        ids.set(item.key, await upload(item, fresh, again, pressed))
       } catch (err) {
         if (!(err instanceof UploadLeft)) throw err
         flight.files = flight.files.filter((key) => key !== item.key)
       }
     }
-    const voiceAs = clip && flight.voice ? await uploadClip(clip, fresh).catch((err: unknown) => {
+    const voiceAs = clip && flight.voice ? await uploadClip(clip, fresh, pressed).catch((err: unknown) => {
       if (!(err instanceof UploadLeft)) throw err
       flight.voice = null
       return undefined
     }) : undefined
     onScreen()
     const turnstileToken = await take()
-    const as = await asAccountAt({ board, pressed, me: () => store.get(meAtom), onStale: freshMe })
+    const as = await asAccountAt({ board, pressed: pressed.as, same: pressed.same, me: () => store.get(meAtom), onStale: freshMe })
     const made = onScreen().flatMap(({ key, kind }) => {
       const id = ids.get(key)
       return id ? [{ kind, id }] : []
@@ -876,9 +887,9 @@ function useDraft({
     setBusy(true)
     sending.current = true
     onStart?.()
-    const pressed = shown
+    const pressed: Pressed = { as: shown, same: sameViewerLater() }
     const flight = takeOff(saveId, files.map((item) => item.key), clip?.blob ?? null)
-    const keyOf = (stored?: KeptKey) => sendKeyOf({ draft: saveId, mode, board, slug: place?.slug, subject, text, files: flight.files, voice: flight.voice, replyTo, as: pressed }, stored)
+    const keyOf = (stored?: KeptKey) => sendKeyOf({ draft: saveId, mode, board, slug: place?.slug, subject, text, files: flight.files, voice: flight.voice, replyTo, as: pressed.as }, stored)
     const firstKey = (row: readonly Held[]) => {
       const draft = storedAs(saveId, ownOf(subject, text, row.map((item) => item.key)))
       const first = keyOf(draft?.sendKey ?? back?.sendKey)
@@ -901,8 +912,9 @@ function useDraft({
     try {
       if (waits.length > 0) row = await join(waits, flight, pressed, back)
       const remembered = row.some((item) => item.id || item.sent || hasUpload(item.key)) || (!!clip && voice?.clip === clip)
-      const saved = await send(row, clip, false, pressed, flight, keyNow, back).catch((err: unknown) => {
+      const saved = await send(row, clip, false, pressed, flight, keyNow, back).catch(async (err: unknown) => {
         if (!remembered || !STALE_UPLOAD.has(errorCodeOf(err) ?? '')) throw err
+        if (!(await pressed.same())) throw new PostAsChanged()
         const stale = new Set(flight.files)
         forgetUploads(clip ? [...stale, voiceId(clip.blob)] : [...stale])
         if (row.some((item) => stale.has(item.key) && !isFile(item.file))) {
