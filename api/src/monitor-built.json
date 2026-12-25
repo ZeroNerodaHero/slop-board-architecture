@@ -892,7 +892,7 @@
       "pr": 914,
       "how": [
         "A reply can have words, up to 10 pictures and one file.",
-        "The attach button has pictures, files, voice and formatting help.",
+        "The attach button has files and voice messages. After you pick something, a square + adds more files.",
         "You can also paste or drop files anywhere on the thread.",
         "It is gone on closed threads, which say \"comments closed\"."
       ],
@@ -1014,7 +1014,7 @@
       "group": "posting",
       "name": "format button",
       "what": "Shows examples of what you can type to format a post.",
-      "where": "the new thread box, the \"?format\" button; the reply box, the attach button, \"format\"",
+      "where": "the new thread box, the \"?format\" button",
       "date": "2026-12-18",
       "pr": 983,
       "how": [
@@ -1802,8 +1802,8 @@
       "pr": 1850,
       "how": [
         "It goes away when the last file is removed or the message is sent.",
-        "With something picked, the + opens one file picker for everything the chat takes.",
-        "The microphone tile records a voice message."
+        "The square + after the picked files opens one file picker for everything the chat takes.",
+        "The + beside the text field still has voice messages and emotes."
       ],
       "also": [
         "attachments",

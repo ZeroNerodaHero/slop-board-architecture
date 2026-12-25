@@ -26,9 +26,9 @@ export function attachPick(view: AttachView): AttachNav {
   return { open: true, view };
 }
 
-export function attachBack(nav: AttachNav, picked: boolean): { nav: AttachNav; focus: AttachFocus } {
+export function attachBack(nav: AttachNav): { nav: AttachNav; focus: AttachFocus } {
   if (!nav.open) return { nav, focus: null };
-  if (nav.view !== 'menu' && !picked) return { nav: attachPick('menu'), focus: nav.view };
+  if (nav.view !== 'menu') return { nav: attachPick('menu'), focus: nav.view };
   return { nav: ATTACH_CLOSED, focus: 'trigger' };
 }
 
