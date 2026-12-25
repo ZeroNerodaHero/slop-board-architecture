@@ -55,4 +55,4 @@ jobs:
 
       - name: every file the tests read starts this check
         if: success() || failure()
-        run: node --test ../test/ci/check-paths.test.mjs
+        run: node ../test/ci/check-paths.test.mjs frontend-check

@@ -139,8 +139,15 @@ function check(flow, own, reads, unclear) {
 }
 
 const real = shelf(tracked);
+const picked = process.argv.slice(2);
+const names = [];
 
-test('api-check starts for every file the api and admin tests read', () => {
+function judge(name, run) {
+  names.push(name);
+  if (!picked.length || picked.includes(name)) test(`${name} starts for every file its tests read`, () => run(`.github/workflows/${name}.yml`));
+}
+
+judge('api-check', (flow) => {
   const reads = new Map();
   const unclear = [];
   for (const crate of ['api', 'admin/api']) {
@@ -150,15 +157,17 @@ test('api-check starts for every file the api and admin tests read', () => {
       unclear.push(...got.unclear);
     }
   }
-  check('.github/workflows/api-check.yml', ['api', 'admin/api'], reads, unclear);
+  check(flow, ['api', 'admin/api'], reads, unclear);
 });
 
-test('frontend-check starts for every file the frontend tests read', () => {
+judge('frontend-check', (flow) => {
   const tests = tracked.filter((path) => within('frontend/tests', path) && /\.(ts|tsx|mjs)$/.test(path));
   const { reads, unclear } = readByPages(tests, textOf, real);
   for (const file of tests) reads.set(file, file);
-  check('.github/workflows/frontend-check.yml', ['frontend'], reads, unclear);
+  check(flow, ['frontend'], reads, unclear);
 });
+
+for (const name of picked) assert.ok(names.includes(name), `no check here is called '${name}', pick from: ${names.join(', ')}`);
 
 const small = shelf(['api/src/a.rs', 'api/src/a.txt', 'fleet/hub.yml', 'fleet/node.yml', 'docs/a.md', 'run.sh', 'frontend/tests/a.test.ts', 'frontend/scripts/look.sh', 'frontend/src/a.ts']);
 const M = 'env!("CARGO_MANIFEST_DIR")';
