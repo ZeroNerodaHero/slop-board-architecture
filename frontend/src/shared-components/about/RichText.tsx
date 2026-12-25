@@ -334,6 +334,7 @@ function joinComposed(root: HTMLElement, picks: Pick[], { was, from, to, left, p
 }
 
 function splitAgain(root: HTMLElement, picks: Pick[], before: string) {
+  if (!picks.some((p) => p.joined === before)) return;
   const now = root.innerHTML;
   const caret = spotIn(root);
   if (!caret || !picks.some((p) => p.joined === before && p.split === now)) return;
