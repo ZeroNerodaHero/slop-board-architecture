@@ -1,4 +1,4 @@
-const { request } = require('playwright');
+const { request } = require('./browser');
 const BASE = (process.env.BASE_URL || 'https://127.0.0.1').replace(/\/$/, '');
 const RT = process.env.RT_URL || `${BASE.replace(/^http/, 'ws')}/rt`;
 const HTTP = RT.replace(/^ws/, 'http');
@@ -257,6 +257,33 @@ async function login(c, ctx, name) {
     const again = await g.next(is('authed'));
     expect(!again.ok && again.error === 'bad ticket', JSON.stringify(again));
     g.close();
+  });
+
+  await step('a group gone private lets go of a guest on it and refuses a stranger; its members read on', async () => {
+    const kicked = await owner.post(`/api/groups/${slug}/kick`, { data: { name: THIRD } });
+    expect(kicked.ok(), `kick got ${kicked.status()}`);
+    const g = await open();
+    g.sub([chat]);
+    const before = await g.next(is('subbed'));
+    expect(before.topics.includes(chat), JSON.stringify(before));
+    const hidden = await owner.put(`/api/groups/${slug}/access`, { data: { public: false } });
+    expect(hidden.status() === 200, `private got ${hidden.status()}`);
+    const after = await g.next(is('subbed'));
+    expect(after.topics.length === 0 && after.refused.some((r) => r.topic === chat && r.error === 'no such channel'), JSON.stringify(after));
+    const s = await open();
+    await login(s, third, THIRD);
+    const rev = s.sub([chat]);
+    const refused = await s.next((f) => f.type === 'subbed' && f.rev === rev);
+    expect(refused.topics.length === 0 && refused.refused.some((r) => r.topic === chat && r.error === 'no such channel'), JSON.stringify(refused));
+    const m = await open();
+    await login(m, pal, PAL);
+    m.sub([chat]);
+    await m.next((f) => f.type === 'subbed' && f.topics.includes(chat));
+    m.send({ type: 'say', rid: 'p1', topic: chat, text: 'members only' });
+    await m.next((f) => f.type === 'message' && f.text === 'members only');
+    await g.none((f) => f.type === 'message');
+    await s.none((f) => f.type === 'message');
+    for (const c of [g, s, m]) c.close();
   });
 
   await step('the server beats and pings so a page can tell it is alive', async () => {

@@ -60,6 +60,7 @@ export function lineOf(s: SealedLine): ChatLine {
     groups: Array.isArray(s.groups) ? s.groups : [],
     avatar: typeof s.avatar === 'number' ? s.avatar : null,
     oauth_verified: s.oauth_verified,
+    has_page: s.has_page ?? undefined,
     at: s.at,
     images: [],
     channel: s.channel,
@@ -142,6 +143,11 @@ function hooksFor(group: string): SealHooks {
           chat.showNotice(messageOf(err));
         });
     },
+    renew: (channel) => {
+      loaded.delete(channel);
+      const there = store.get(roomAtom)?.channels?.some((c) => c.name === channel);
+      if (there && channel === store.get(chat.channelAtom)) void loadChannel(group, channel);
+    },
     sealing: () => {
       if (!store.get(shieldConfigAtom)?.enabled.media) return null;
       const place = mediaPlace(group);
@@ -170,14 +176,17 @@ export function openShown(group: string) {
 async function loadChannel(group: string, channel: string) {
   if (!channel || loaded.has(channel)) return;
   loaded.add(channel);
+  const late = serverChat(group).late.open();
   try {
     const page = await groupApi.lines(group, channel, { limit: PAGE });
     if (current !== group) return;
-    const lines = page.lines.filter(isSealedLine).map(lineOf);
+    const lines = late.redo(page.lines.filter(isSealedLine).map(lineOf), channel);
     serverChat(group).putSealed(channel, lines, page.next);
     void openLines(group, lines);
   } catch {
     loaded.delete(channel);
+  } finally {
+    late.close();
   }
 }
 
@@ -239,12 +248,6 @@ function sync() {
   showHold();
 }
 
-function patchShield(group: string, patch: Partial<GroupShield>) {
-  const room = store.get(roomAtom);
-  if (!room || room.name !== group || !room.shield) return;
-  store.set(roomAtom, { ...room, shield: { ...room.shield, ...patch } });
-}
-
 const REASONS = ['remove', 'leave', 'ban', 'manual', 'keys-reset'];
 
 function onFact(group: string, change: GroupChange) {
@@ -265,14 +268,12 @@ function onFact(group: string, change: GroupChange) {
       chat.applyReact(change.channel, change.id, change.emoji, change.who, change.on);
       return;
     case 'sealed_embed':
-      chat.patchLine(change.channel, change.id, (l) => ({ ...l, embedHidden: change.hidden, embed: change.hidden ? null : l.embed }));
+      chat.hearLine(change.channel, change.id, (l) => ({ ...l, embedHidden: change.hidden, embed: change.hidden ? null : l.embed }));
       return;
     case 'epoch':
-      patchShield(group, { epoch: change.epoch, rotate_since: null });
       void groupCrypto().then((m) => m.load(group, true));
       return;
     case 'rotate': {
-      patchShield(group, { rotate_since: change.since ?? Date.now() });
       const reason = REASONS.includes(change.reason) ? change.reason : 'remove';
       void groupCrypto().then((m) => m.rotateSoon(group, reason));
       return;
@@ -280,11 +281,6 @@ function onFact(group: string, change: GroupChange) {
     case 'wrapped':
       if (me && change.who.includes(me)) void groupCrypto().then((m) => m.load(group));
       return;
-    case 'keepers': {
-      const room = store.get(roomAtom);
-      patchShield(group, { keepers: change.keepers, keeper: !!room?.owner || (!!me && change.keepers.includes(me)) });
-      return;
-    }
     case 'join_request':
       store.set(joinTickAtom, store.get(joinTickAtom) + 1);
       return;

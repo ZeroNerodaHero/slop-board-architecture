@@ -9,7 +9,7 @@ import { EmptyBand } from '@/app/explore/EmptyBand';
 import { featuredGroup, GROUP_SORTS, type GroupSort, sortGroups } from '@/app/home/arrange';
 import { api, groupBanner, groupMatches, groupWords, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
 import { meAtom, openAuthDialog, viewerSure } from '@/infra/atoms/auth-atoms';
-import { joinErrorAtom, joinGroup } from '@/infra/atoms/groups-atoms';
+import { joinErrorAtom, joinGroup, loadExplore } from '@/infra/atoms/groups-atoms';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
 import { GroupMark } from '@/shared-components/GroupMark';
@@ -41,7 +41,7 @@ const FEATURED_CHANNELS_PHONE = 2;
 
 export function ExplorePage() {
   useTabTitle('groups');
-  const query = useQuery({ queryKey: ['explore'], queryFn: api.explore, enabled: viewerSure, refetchOnWindowFocus: olderThanOrRegrouped(10_000) });
+  const query = useQuery({ queryKey: ['explore'], queryFn: loadExplore, enabled: viewerSure, refetchOnWindowFocus: olderThanOrRegrouped(10_000) });
   const me = useAtomValue(meAtom);
   const [text, setText] = useState('');
   const [making, setMaking] = useState<string | null>(null);
@@ -109,6 +109,12 @@ export function ExplorePage() {
     openAuthDialog('login');
     void navigate('.', { replace: true, state: null });
   }, [wantsMake, me, query.data, navigate]);
+
+  const turnedDown = wantsMake && !!me && !!query.data && !canMake && query.isFetchedAfterMount && !query.isFetching;
+  useEffect(() => {
+    if (!turnedDown || (window.history.state as { key?: string } | null)?.key !== location.key) return;
+    void navigate('.', { replace: true, state: null });
+  }, [turnedDown, location.key, navigate]);
   const ownPrivate = query.data ? privateOwned(query.data.yours) : null;
   const clearSearch = () => {
     setText('');
@@ -127,7 +133,7 @@ export function ExplorePage() {
     );
 
   return (
-    <PageFrame wide section="offline" titleId="groups-title" title="groups">
+    <PageFrame wide phoneYou section="offline" titleId="groups-title" title="groups">
       {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
       {featured && !q && <FeaturedGroup group={featured} />}
       <TextNotice id="groups-join-error" text={joinError} onClose={() => setJoinError('')} />

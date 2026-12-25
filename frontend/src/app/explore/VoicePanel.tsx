@@ -436,7 +436,7 @@ function VoicePerson({ person, avatar, talking, self, state }: { person: VoiceMe
       onKeyDown={peek.keyDown}
     >
       <ProfileLink
-        person={{ name: person.name, verified: true, avatar }}
+        person={{ name: person.name, verified: true, avatar, has_page: person.has_page }}
         className={cn(ROW, 'outline-none hover:border-primaryStroke hover:text-textPrimary focus-visible:border-primaryBlue')}
       >
         <span className={cn('flex shrink-0 rounded-avatar outline outline-2 outline-offset-1', talking ? 'outline-increase' : 'outline-transparent')}>

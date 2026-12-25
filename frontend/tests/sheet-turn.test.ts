@@ -1,0 +1,275 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { afterEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import ts from 'typescript';
+
+registerHooks({
+  load(url, context, next) {
+    if (!url.endsWith('.tsx')) return next(url, context);
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext };
+    return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true };
+  }
+});
+await import('./alias.ts');
+
+type State = Record<string, unknown> | null;
+const nothing = () => undefined;
+const heard = new Map<string, Set<() => void>>();
+const listen = (what: string, run: () => void) => void heard.set(what, (heard.get(what) ?? new Set()).add(run));
+const tell = (what: string) => [...(heard.get(what) ?? [])].forEach((run) => run());
+let entries: State[] = [{ at: 'people' }, { at: 'page' }];
+let index = 1;
+let steps = 0;
+let phone = true;
+class Box {}
+const nodeOf = (name: string): Record<string, unknown> =>
+  Object.assign(new Box(), {
+    nodeType: 1,
+    nodeName: name.toUpperCase(),
+    tagName: name.toUpperCase(),
+    namespaceURI: 'http://www.w3.org/1999/xhtml',
+    ownerDocument: page,
+    style: { setProperty: nothing, removeProperty: nothing },
+    textContent: '',
+    ...Object.fromEntries(['focus', 'addEventListener', 'removeEventListener', 'setAttribute', 'removeAttribute', 'appendChild', 'insertBefore', 'removeChild'].map((what) => [what, nothing])),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    contains: () => false
+  });
+const page: Record<string, unknown> = {
+  nodeType: 9,
+  nodeName: '#document',
+  addEventListener: nothing,
+  removeEventListener: nothing,
+  activeElement: null,
+  createElement: nodeOf,
+  createElementNS: (_: string, name: string) => nodeOf(name),
+  createTextNode: () => ({ nodeType: 3, ownerDocument: page }),
+  querySelector: () => null
+};
+Object.assign(page, { documentElement: nodeOf('html'), body: nodeOf('body') });
+Object.assign(globalThis, {
+  window: globalThis,
+  document: page,
+  HTMLIFrameElement: class {},
+  HTMLElement: Box,
+  matchMedia: (query: string) => ({
+    get matches() {
+      return query.includes('767.98') && phone;
+    },
+    addEventListener: listen,
+    removeEventListener: (what: string, run: () => void) => void heard.get(what)?.delete(run)
+  }),
+  addEventListener: listen,
+  removeEventListener: (what: string, run: () => void) => void heard.get(what)?.delete(run),
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: nothing
+});
+Object.defineProperty(globalThis, 'history', {
+  value: {
+    get state() {
+      return entries[index];
+    },
+    get length() {
+      return entries.length;
+    },
+    pushState(state: State) {
+      entries = [...entries.slice(0, index + 1), state];
+      index += 1;
+    },
+    replaceState(state: State) {
+      entries[index] = state;
+    },
+    back: () => void (steps += 1)
+  }
+});
+
+const { createElement } = await import('react');
+const { flushSync } = await import('react-dom');
+const { createRoot } = await import('react-dom/client');
+const { useIsMobile } = await import('../src/infra/mobile.ts');
+const sheets = await import('../src/infra/sheet-back.ts');
+const { useSheetBack, useSheetPlace } = await import('../src/shared-components/MobileSheet.tsx');
+const { SwipeDrawer } = await import('../src/shared-components/SwipeDrawer.tsx');
+sheets.installSheetBack();
+
+let open: string[] = [];
+let closed: string[] = [];
+let draw: () => void = nothing;
+const close = (name: string) => {
+  closed.push(name);
+  open = open.filter((one) => one !== name);
+  draw();
+};
+
+function Drawer({ name }: { name: 'account' | 'group' }) {
+  const props = { side: 'right' as const, open: open.includes(name), onOpenChange: () => close(name), label: name, children: () => null };
+  return createElement(SwipeDrawer, props);
+}
+type Place = ReturnType<typeof useSheetPlace>;
+function Pins({ place }: { place: Place }) {
+  useSheetBack(() => close('pins'), open.includes('pins'), true, place);
+  return null;
+}
+function Dialog({ name, place }: { name: string; place?: Place }) {
+  useSheetBack(() => close(name), true, false, place);
+  return null;
+}
+function Window({ name }: { name: string }) {
+  useSheetBack(() => close(name), true, true);
+  return null;
+}
+function Chat() {
+  const mobile = useIsMobile();
+  useSheetBack(() => close('chat'), mobile && open.includes('chat'), true);
+  return null;
+}
+function Page() {
+  const mobile = useIsMobile();
+  const place = useSheetPlace(open.includes('pins'));
+  const boxPlace = useSheetPlace(open.includes('dialog rebuilt'));
+  return [
+    mobile && createElement(Drawer, { key: 'account', name: 'account' }),
+    mobile && createElement(Pins, { key: 'pins', place }),
+    mobile && createElement(Drawer, { key: 'group', name: 'group' }),
+    open.includes('dialog rebuilt') && createElement(Dialog, { key: mobile ? 'narrow' : 'wide', name: 'dialog rebuilt', place: boxPlace }),
+    createElement(Chat, { key: 'chat' }),
+    open.includes('window') && createElement(Window, { key: 'window', name: 'window' }),
+    ...open.filter((name) => name.startsWith('dialog') && name !== 'dialog rebuilt').map((name) => createElement(Dialog, { key: name, name }))
+  ];
+}
+
+const settle = async () => {
+  for (let i = 0; i < 4; i += 1) {
+    flushSync(nothing);
+    await new Promise((done) => setTimeout(done, 2));
+    for (; steps > 0; steps -= 1) {
+      if (index === 0) continue;
+      index -= 1;
+      tell('popstate');
+    }
+  }
+};
+const show = async (...names: string[]) => {
+  for (const name of names) {
+    open = [...open, name];
+    draw();
+    await settle();
+  }
+};
+const turn = async () => {
+  phone = !phone;
+  flushSync(() => tell('resize'));
+  await settle();
+};
+const back = async () => {
+  steps += 1;
+  await settle();
+};
+const start = () => {
+  phone = true;
+  entries = [{ at: 'people' }, { at: 'page' }];
+  index = 1;
+  [open, closed] = [[], []];
+  const root = createRoot(nodeOf('div') as unknown as Element);
+  draw = () => flushSync(() => root.render(createElement(Page)));
+  draw();
+  drop = () => flushSync(() => root.unmount());
+};
+let drop: () => void = nothing;
+afterEach(async () => {
+  drop();
+  await settle();
+});
+
+const closesIn = async (order: string[]) => {
+  for (let i = 1; i <= order.length; i += 1) {
+    await back();
+    assert.deepEqual(closed, order.slice(0, i));
+    assert.deepEqual(entries[index], i < order.length ? { at: 'page', mobileSheet: true } : { at: 'page' });
+  }
+  assert.equal(entries.length, 3);
+  await back();
+  assert.deepEqual(entries[index], { at: 'people' });
+};
+
+for (const under of ['account', 'group', 'pins', 'chat']) {
+  for (const turns of [0, 1, 3]) {
+    test(`a dialog over ${under} closes first after ${turns} turns there and back`, async () => {
+      start();
+      await show(under, 'dialog');
+      for (let i = 0; i < turns * 2; i += 1) await turn();
+      await closesIn(['dialog', under]);
+    });
+  }
+  test(`two dialogs over ${under} close from the top after a turn`, async () => {
+    start();
+    await show(under, 'dialog', 'dialog 2');
+    await turn();
+    await turn();
+    await closesIn(['dialog 2', 'dialog', under]);
+  });
+  test(`a dialog opened sideways over ${under} closes first`, async () => {
+    start();
+    await show(under);
+    await turn();
+    await show('dialog');
+    await turn();
+    await closesIn(['dialog', under]);
+  });
+  test(`a dialog closed sideways leaves only ${under}`, async () => {
+    start();
+    await show(under, 'dialog');
+    await turn();
+    close('dialog');
+    await settle();
+    closed = [];
+    await turn();
+    await closesIn([under]);
+  });
+}
+
+const cases: [string, string[], string[]][] = [
+  ['the group drawer lies over the account page', ['group', 'turn', 'account', 'turn'], ['group', 'account']],
+  ['the account page opened sideways lies over the pins', ['pins', 'turn', 'account', 'turn'], ['account', 'pins']],
+  ['a window opened sideways lies over the pins', ['pins', 'turn', 'window', 'turn'], ['window', 'pins']],
+  ['a chat is raised by the turn over a window opened after it', ['chat', 'turn', 'window', 'turn'], ['chat', 'window']],
+  ['a drawer lies over a window that was there first', ['window', 'account'], ['account', 'window']],
+  ['a drawer still lies over that window after a turn', ['window', 'account', 'turn', 'turn'], ['account', 'window']],
+  ['the account page opened sideways lies over a window', ['window', 'turn', 'account', 'turn'], ['account', 'window']],
+  ['a window opened from a dialog lies over it without a turn', ['dialog', 'window'], ['window', 'dialog']],
+  ['a dialog opened after a turn lies over the one that turned', ['group', 'dialog', 'turn', 'turn', 'dialog 2'], ['dialog 2', 'dialog', 'group']],
+  ['a dialog opened again after a turn is new', ['dialog', 'turn', 'turn', 'close dialog', 'account', 'dialog', 'window'], ['window', 'dialog', 'account']],
+  ['a dialog the turn builds anew lies over a chat', ['chat', 'turn', 'dialog rebuilt', 'turn'], ['dialog rebuilt', 'chat']],
+  ['a dialog lies over a drawer and a window', ['window', 'group', 'dialog', 'turn', 'turn'], ['dialog', 'group', 'window']]
+];
+for (const [what, steps, order] of cases) {
+  test(what, async () => {
+    start();
+    for (const step of steps) {
+      if (step === 'turn') await turn();
+      else if (step.startsWith('close ')) {
+        close(step.slice(6));
+        await settle();
+      } else await show(step);
+    }
+    closed = [];
+    await closesIn(order);
+  });
+}
+
+const lines = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8').split('\n').map((line) => line.trim());
+const written: [string, string, string[]][] = [
+  ['the pins sheet is low and keeps the place it is given', 'app/explore/PinSheet.tsx', ['useSheetBack(() => change.current(false), open, true, place);']],
+  ['the group page keeps the place of its pins through a turn', 'app/explore/ServerRoom.tsx', ['const pinPlace = useSheetPlace(pinSheet);', 'place={pinPlace}']],
+  ['notifications are low, but not over the account page', 'shared-components/Notifications.tsx', ['useSheetBack(closeNotifications, true, !over);']],
+  ['a debug window is low', 'shared-components/debug/DebugPanel.tsx', ['useSheetBack(onClose, true, true);']]
+];
+for (const [what, path, wanted] of written) {
+  test(what, () => {
+    for (const line of wanted) assert.equal(lines(path).filter((one) => one === line).length, 1, `${path}: ${line}`);
+  });
+}

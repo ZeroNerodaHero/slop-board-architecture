@@ -159,8 +159,9 @@ the hold at the same moment, a race with everyone else for the name. Otherwise o
 RENAME_DAYS.
 
 `pub`: Takes the free row (no account) under `new` for `me`, who is about to be renamed onto it:
-its followers move to `me` (they followed the name, docs/follows.md), then the row
-goes. Returns its picture keys in the bucket, to drop after the commit. `name taken`
+its followers move to `me` (they followed the name, docs/follows.md) by an update of the edge,
+which takes no lock on a follower's account, then its inbox rows are locked by id and the row
+goes. The caller holds the free row already. Returns its picture keys in the bucket, to drop after the commit. `name taken`
 when the row is not free any more: a signup claimed it between the check and here, and the
 caller's early return rolls the transaction back.
 
@@ -170,7 +171,11 @@ for this account at any time, `rename_wait`), with the password (a stolen cookie
 walk off with the name; an account with no password, made with a provider, has only its
 cookie). The old name is held HOLD_DAYS for this account. See docs/ids.md. It holds the account's
 memberships (`groups::hold_memberships`) first, then the groups it made, then the account row, so no group
-of theirs is made in between.
+of theirs is made in between, and the free row under the new name last.
+
+`async fn hold_rooms`: The groups `me` made, and the groups and channels where the free row under `new` has
+inbox rows, lines or a channel it made. Before any account row: a channel delete takes its channel first and
+the inbox rows by id last, and so does the rename.
 
 `pub`: A new random password for a name, printed once. The reset, since there is no
 email. Works on a name with no account too: it becomes one.
@@ -205,7 +210,7 @@ cache, on a task of its own. Returns at once.
 ## `api/src/db_pool.rs`
 
 Every pool of database connections starts here, so a connection is always clean when it is taken. The admin and blog
-apis have the same file. A new pool is made with `db_pool::options()`; the test `every_pool_is_made_here` fails on one that
+apis have the same `options`. A new pool is made with `db_pool::options()`; the test `every_pool_is_made_here` fails on one that
 is not. It also fails on `try_acquire` and `try_begin`, which hand out a connection without the check, on other
 hooks around taking a connection or giving it back, and on a `begin_with` it does not know: a first statement may
 set a limit but takes no lock and reads no row.
@@ -213,6 +218,36 @@ set a limit but takes no lock and reads no row.
 `pub(crate) fn options`: The pool settings to build on. Each connection is checked once, when it is taken: the server
 says whether anything is still open on it. This stands in for sqlx's own ping there (`test_before_acquire`), so the check
 adds no round trip.
+
+`const LONGEST_STATEMENT`: What one statement of the api, chat and events may take, a wait for a lock included. It is cut
+after that, answers `database error`, and its transaction is rolled back. The slowest one on live takes a tenth of it. Not
+under 2 s: chat gives a line that long to be stored.
+
+`const LONGEST_BIG_CHANGE`: What one statement of a rename, a delete or a clean-up may take, see `allow_big_change`.
+
+`pub(crate) fn with_limit`: The connections start with `LONGEST_STATEMENT`, so a `SET LOCAL` or a `RESET` ends back at it.
+The one-shot commands (`migrate-additive`, `release`, `passwd`) run without it.
+
+`const LONGEST_BIG_WAIT`: What such a statement may wait for a lock. More than `CHAT_ROWS_LIMIT` in notify.rs, which holds a
+channel that long.
+
+`pub(crate) fn watched`: `options` for the pool the whole process shares: it also keeps when a connection was last taken.
+
+`pub(crate) fn moves`: Whether that pool still hands out connections: one is free, or one was taken in the last 10 s
+(`LONGEST_STILL`). `/api/health` asks it.
+
+`pub(crate) fn apart`: A small pool to the same database, for `/api/health`.
+
+`pub(crate) async fn follow_up`: For a small read or write that follows a save, like the member count after a ban: when it is cut,
+or finds no free connection, it is asked again, up to `FOLLOW_UP_TRIES` times, so the rest of the action still happens. Only for what may run twice, and never while a
+transaction or a lock is held. The answer that reads back what was just saved goes through it too, so a saved line, pin or
+emote is not answered as failed. `sign_in` may: a login that was cut was not kept, so one login is made.
+
+`pub(crate) async fn without_limit`: A connection for work that takes what it takes: migrations, and what an api must finish to
+start. It is closed after use, so it never goes back to the pool without its limit.
+
+`pub(crate) async fn allow_big_change`: `LONGEST_BIG_CHANGE` for the rest of this transaction, for a change that touches every row
+of a channel, a group or a person. A wait for a lock ends after `LONGEST_BIG_WAIT`.
 
 `async fn leave_clean`: One round trip, which sqlx neither logs nor counts. Nothing open: `begin_with` answers `BeginFailed`
 and the connection is used as it is. Something open: it is rolled back, never committed. No good answer: the
@@ -296,6 +331,28 @@ token. The cookie is looked up by its sha256 in auth.rs, like every login.
 `fn list_filter`: A `kind` or `page` filter: empty is none. Matched exactly against what `clip` kept, so one
 longer than MAX_FIELD_CHARS or with a control character finds nothing anyway; it is a 400
 rather than a query (postgres refuses a \0).
+
+## `api/src/finish.rs`
+
+An action that was saved always finishes, also when the caller hangs up. `writes` is the outermost layer of the api's
+router (`router` in main.rs), so every route is under it, a new one too, with nothing to add. A GET, HEAD or OPTIONS
+passes through and still ends with its caller. Any other request runs in place, and if its caller leaves first, the
+rest of it moves to a task of its own and runs to the end.
+
+- **a body cut short** is an error, never a shorter body, so half an upload is refused.
+- **a body that goes silent** ends the same way: no byte for `LONGEST_SILENCE` (30s), or for
+  `LONGEST_SILENCE_AT_A_STOP` (10s) once the api was told to stop. Every part that arrives starts the time again, so a
+  slow upload that keeps sending is not ended here (arriving.rs may give its place to others). Only the time spent waiting for the next part counts, not the time a
+  route takes before it reads.
+- **a wait for a turn** that goes through `while_here` ends when the caller leaves, and its place is free at once: the
+  lines of encoding.rs (pictures, videos, voice messages, pdfs), frame sampling, password hashing. A new queue in a
+  writing route wraps its wait the same way. It gives `None` then, and the caller of `while_here` must refuse, never go
+  on without the turn. A job that has its turn keeps it until it is done.
+- **a panic** ends the action where it is, as before, and holds nothing.
+- **a stop**: `main` waits up to `FINISH_LIMIT` (10s) for actions still running alone, after the last request in flight.
+  An action counts from its start, not from the moment its caller leaves: axum calls the server done just before it lets
+  go of the last connection, so an action counted only then could be missed.
+  A silent upload doesn't hold up that last request, so this step is reached before docker ends the api.
 
 ## `api/src/heap.rs`
 
@@ -628,8 +685,27 @@ a restart would lose it. See docs/debugging.md, "health".
 
 `pub`: The newest deploy: its release and when. None on a box no deploy.sh run has finished on.
 
+`struct Latest`: The newest deploy this process has read. `within` reads it again, waits for that at most `limit` and
+gives the last one read when there is no answer yet. One read at a time: a slow one goes on after the limit and the next
+caller waits for it, so slow reads never pile up in postgres.
+
 `pub`: `api release <version> [commit]`: one more row. The version is `v<n>`, or `v<n>+<commit>`
-for a tree past the last tag (deploy.sh says which); any short printable word is taken.
+for a tree past the last tag (deploy.sh says which); any short printable word is taken. The waiting
+migrations are applied first (api/migrations/README.md).
+
+## `api/src/sending.rs`
+
+How a file goes to storage, so that its bytes are gone when the request ends.
+
+`struct Pieces`: The request's body. It hands hyper the file in pieces that share its bytes, at most `ON_THE_WAY` at
+once. That is less than hyper buffers, so hyper always comes back for the next piece and hears at once that the file has
+ended: an error from the body closes the connection and drops what was still waiting in it. The last `LAST` bytes are a
+copy and go out when all the others have left, because hyper asks no more after the last one.
+
+`async fn ask`: Sends the request in a task of its own and waits for the answer. `None` is no answer in time. When the
+caller goes away, the file ends there too, and the task drops its request only after the bytes are gone.
+
+`async fn end`: Ends the file and waits until its bytes are gone.
 
 ## `api/src/s3.rs`
 
@@ -662,6 +738,10 @@ bucket is not made yet.
 
 `pub async fn wait`: Until the bucket was seen, or this long. Link previews wait 30s for it at a start,
 so a card made right after a reboot keeps its picture.
+
+`pub async fn put_file`: Saves a file that may be big. The request shares the caller's bytes, so a file waiting to be
+stored is in memory once. `put` copies, for small pictures. Storage has `ANSWER_WITHIN` (10 s) for all of it. When this
+returns, nothing of the file is kept for storage any more, whatever the answer was (sending.rs).
 
 `pub`: `Ok(None)` is a missing key.
 
@@ -766,7 +846,7 @@ non-2xx, an answer that does not parse) is refused like a bad one.
 
 ### `api/migrations/0001-baseline.sql`
 
-- The baseline: the whole database. The api applies it at boot like every migration (listed in api/src/schema.rs `MIGRATIONS`). Do not edit it: a change to the tables is a new migration, which reaches an existing database at its next boot, no reset. (at `CREATE EXTENSION pg_trgm WITH SCHEMA public;`)
+- The baseline: the whole database. The api applies it at boot, or `api release` does before the row, like every migration (listed in api/src/schema.rs `MIGRATIONS`). Do not edit it: a change to the tables is a new migration, which reaches an existing database at the next deploy, no reset. (at `CREATE EXTENSION pg_trgm WITH SCHEMA public;`)
 
 ### `api/src/monitor.html`
 

@@ -1,12 +1,13 @@
 import { atom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
 
 import { store } from '@/infra/store';
+import { storedAtom } from '@/infra/stored-atom';
 
 export interface VoiceCall {
   phase: 'idle' | 'joining' | 'connected' | 'failed';
   server: string;
   channel: string;
+  channelUid: string;
   linked: boolean;
   everLinked: boolean;
   acked: boolean;
@@ -14,7 +15,7 @@ export interface VoiceCall {
   retry: number;
 }
 
-export const IDLE: VoiceCall = { phase: 'idle', server: '', channel: '', linked: false, everLinked: false, acked: false, error: '', retry: 0 };
+export const IDLE: VoiceCall = { phase: 'idle', server: '', channel: '', channelUid: '', linked: false, everLinked: false, acked: false, error: '', retry: 0 };
 
 export const voiceCallAtom = atom<VoiceCall>(IDLE);
 
@@ -31,7 +32,7 @@ export interface HeardLevel {
 export const HEARD_DEFAULT: HeardLevel = { volume: 100, muted: false };
 export const HEARD_MAX = 200;
 
-const storedHeardAtom = atomWithStorage<unknown>('voice.heard', {}, undefined, { getOnInit: true });
+const storedHeardAtom = storedAtom<unknown>('voice.heard', {});
 
 export const voiceHeardAtom = atom((get) => {
   const kept = get(storedHeardAtom);

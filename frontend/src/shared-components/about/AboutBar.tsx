@@ -3,6 +3,7 @@ import { createContext, useContext } from 'react';
 export interface AboutBarSlots {
   start: HTMLElement | null;
   end: HTMLElement | null;
+  note?: HTMLElement | null;
   compact: boolean;
 }
 

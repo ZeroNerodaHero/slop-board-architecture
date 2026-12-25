@@ -20,7 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::fleet_sign::{self, Nonces, Signed};
 
 const DOCKER_TIMEOUT: Duration = Duration::from_secs(10);
-const STOP_GRACE_SECS: u64 = 30;
+const STOP_GRACE_SECS: u64 = 48;
 const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(STOP_GRACE_SECS + 10);
 const MAX_BODY: usize = 4 * 1024;
 pub(crate) const SHELL: &[&str] = &["/bin/sh"];
@@ -462,10 +462,16 @@ mod tests {
 
     #[test]
     fn a_stop_leaves_room_for_the_drain_and_answers_before_fleet_gives_up() {
-        let room = crate::socket::DRAIN_GRACE + crate::socket::DRAIN_LIMIT + crate::socket::SEND_TIMEOUT;
-        assert!(Duration::from_secs(STOP_GRACE_SECS) >= room, "docker would kill an app before its sockets hear the close");
-        assert!(LIFECYCLE_TIMEOUT > Duration::from_secs(STOP_GRACE_SECS));
-        assert!(LIFECYCLE_TIMEOUT < crate::fleet::CTL_TIMEOUT);
+        let stop = Duration::from_secs(STOP_GRACE_SECS);
+        let sockets = crate::socket::DRAIN_GRACE + crate::socket::DRAIN_LIMIT + crate::socket::SEND_TIMEOUT;
+        assert!(stop >= sockets, "docker would kill an app before its sockets hear the close");
+        let saves = crate::socket::DRAIN_GRACE + crate::finish::LONGEST_SILENCE_AT_A_STOP + crate::socket::DRAIN_LIMIT + crate::finish::FINISH_LIMIT;
+        assert!(stop >= saves, "docker would kill an api before its last save is done");
+        let compose = include_str!("../../docker-compose.yml");
+        let api = compose.split("\n  api:\n").nth(1).and_then(|rest| rest.split("\n  chat:\n").next()).unwrap();
+        assert!(api.contains(&format!("\n    stop_grace_period: {STOP_GRACE_SECS}s\n")), "a stop from the fleet page and a deploy give an api the same time");
+        assert!(LIFECYCLE_TIMEOUT > stop);
+        assert!(DOCKER_TIMEOUT + LIFECYCLE_TIMEOUT < crate::fleet::CTL_STOP_TIMEOUT, "fleet would give up while the container still stops");
     }
 
     #[test]

@@ -18,6 +18,7 @@ import {
   textSizeAtom,
   themeAtom
 } from '@/infra/atoms/settings-atoms';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { type Shape } from '@/infra/shape';
 import {
   contrast,
@@ -188,7 +189,7 @@ function HexField({
           setDraft(null);
         }}
         onKeyDown={(e) => {
-          if (readOnly) return;
+          if (readOnly || shouldIgnore(e.nativeEvent)) return;
           if (e.key === 'Enter') {
             const parsed = commit(text);
             if (parsed) setDraft(parsed.slice(1));

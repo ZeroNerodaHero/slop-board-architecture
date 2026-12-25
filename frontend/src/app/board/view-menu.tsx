@@ -8,6 +8,7 @@ import { type BoardSort, type BoardView, setSort, setView, useViewPrefs } from '
 import { wordOk } from '@/contracts/board-filters'
 import { type Keyboard, watchKeyboard } from '@/infra/keyboard'
 import { MOBILE_QUERY } from '@/infra/mobile'
+import { shouldIgnore } from '@/infra/save-shortcut'
 import { buttonClassName } from '@/shared-components/Button'
 import { RAIL_BUTTON, RAIL_ICON } from '@/shared-components/FriendsSkeleton'
 import { INPUT } from '@/shared-components/input'
@@ -112,7 +113,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
       close()
     }
     const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e)) return
       close(pop.current?.contains(document.activeElement) ?? false)
     }
     document.addEventListener('pointerdown', outside, true)
@@ -127,7 +128,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
   }, [open])
 
   function keys(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
       e.preventDefault()
       e.stopPropagation()
       close(true)

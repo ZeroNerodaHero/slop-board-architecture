@@ -15,6 +15,7 @@ import {
 
 import { confirmSetup, resetShield, shieldBusyAtom, shieldErrorAtom } from '@/infra/atoms/shield-atoms';
 import { closeShieldSetup, shieldOfferAtom, shieldPasskeysOnAtom, shieldSetupAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { SHIELD_REMEMBER } from '@/infra/shield/flags';
 import { prfSupport, resetNudge } from '@/infra/shield/passkey';
 import { confirmPositions, newPhrase, normalize } from '@/infra/shield/phrase';
@@ -25,6 +26,7 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
 import { focusOnOpen, SHEET_DIALOG, SHEET_PINNED, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { RememberCheck } from '@/shared-components/shield/RememberCheck';
+import { useEscapeHold } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 type Step = { kind: 'intro' } | { kind: 'words'; phrase: string } | { kind: 'confirm'; phrase: string; ask: number[] };
@@ -51,6 +53,7 @@ function SetupDialog({ reset }: { reset: boolean }) {
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
   const dirty = step.kind !== 'intro';
+  useEscapeHold(dialogRef, dirty);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -293,7 +296,7 @@ function Confirm({ n, phrase, ask, reset, onBack, onDone }: { n: number; phrase:
   }
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter' || ok) return;
+    if (e.key !== 'Enter' || ok || shouldIgnore(e.nativeEvent)) return;
     e.preventDefault();
     flag(ask.map((_, i) => i));
   };

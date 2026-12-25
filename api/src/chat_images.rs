@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-use axum::extract::{DefaultBodyLimit, FromRequest, OriginalUri, Path, Query, RawQuery, Request, State};
+use axum::extract::{DefaultBodyLimit, OriginalUri, Path, Query, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -13,6 +13,7 @@ use serde_json::json;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
+use crate::arriving::Arriving;
 use crate::auth::Me;
 use crate::media::{self, Kind};
 use crate::moderate::{self, UploadKind};
@@ -46,8 +47,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
     let me = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "log in to send a picture"))?;
     let kind = crate::vpn::upload_kind(query.as_deref());
     crate::vpn::upload(&s, me.id, &headers, kind, "chat image upload").await?;
-    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
-    let body = match body {
+    let (file, _place) = Arriving(req).counted(&me.id.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
             return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, STILL_TOO_BIG));
@@ -95,12 +96,16 @@ pub(crate) async fn prepare(body: Bytes) -> Result<pictures::Stored, ApiError> {
 
 fn still_webp(body: &[u8]) -> Result<Result<pictures::Stored, ()>, &'static str> {
     let format = pictures::format_of(body).ok_or(pictures::NOT_A_PICTURE)?;
+    if format == pictures::Format::WebP && pictures::is_cut_webp(body) {
+        return Err(pictures::NOT_A_PICTURE);
+    }
     let img = pictures::decode_still(body, format)?;
-    if format == pictures::Format::WebP && body.len() <= MAX_BYTES {
-        return Ok(Ok(pictures::Stored { bytes: body.to_vec(), animated: false }));
+    let turned = pictures::is_turned_webp(body);
+    if format == pictures::Format::WebP && !turned && body.len() <= MAX_BYTES {
+        return Ok(Ok(pictures::Stored { bytes: pictures::bare_webp(body), animated: false }));
     }
     for quality in STILL_QUALITIES {
-        let bytes = pictures::encode_still_at(&img, quality)?;
+        let bytes = if turned { pictures::encode_upright(&img, body, quality)? } else { pictures::encode_still_at(&img, quality)? };
         if fits_stored(bytes.len()) {
             return Ok(Ok(pictures::Stored { bytes, animated: false }));
         }
@@ -243,8 +248,7 @@ async fn new_thumb(s: &AppState, id: Uuid, original: &[u8], side: u32) -> Option
     let key = thumb_key(id, side);
     let Ok(Ok(turn)) = tokio::time::timeout(THUMB_WAIT, THUMBS.acquire()).await else { return None };
     let source = original.to_vec();
-    let drawn = tokio::task::spawn_blocking(move || draw_thumb(&source, side)).await;
-    drop(turn);
+    let drawn = crate::encoding::holding(turn, move || draw_thumb(&source, side)).await;
     let drawn = match drawn {
         Ok(Ok(drawn)) => drawn?,
         Ok(Err(why)) => {
@@ -257,7 +261,7 @@ async fn new_thumb(s: &AppState, id: Uuid, original: &[u8], side: u32) -> Option
         log::warn!("chat picture thumbnail {key}: {e}");
         return Some(drawn);
     }
-    if !matches!(media::access(&s.db, Kind::Image, id, None).await, Ok(Some(media::Access::Public))) {
+    if !matches!(media::access(&s.db, Kind::Image, id, None, false).await, Ok(Some(media::Access::Public))) {
         if let Err(e) = s3::delete(&s.s3, &key).await {
             log::warn!("chat picture thumbnail {key}: {e}");
         }
@@ -286,7 +290,8 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad picture"));
     };
     let viewer = me.map(|m| m.id);
-    let Some(access) = media::access(&s.db, Kind::Image, id, viewer).await? else {
+    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
+    let Some(access) = media::access(&s.db, Kind::Image, id, viewer, site_admin).await? else {
         return Err(media::missing(&s.db, Kind::Image, id).await);
     };
     if let Some(no) = media::refused(&access) {
@@ -296,7 +301,6 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
         return Err(media::missing(&s.db, Kind::Image, id).await);
     };
     let uploader = viewer.is_some() && by == viewer;
-    let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
     if moderate::hidden(nsfw, in_group, adult_now.unwrap_or(false), uploader || site_admin) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, moderate::HIDDEN));
     }
@@ -535,6 +539,16 @@ mod tests {
         let img = image::DynamicImage::new_rgb8(64, 48);
         let webp = pictures::encode_still(&img).unwrap();
         assert_eq!(still_webp(&webp).unwrap().unwrap().bytes, webp);
+    }
+
+    #[test]
+    fn a_turned_webp_still_is_sent_back_upright() {
+        for (orientation, size) in [(1, (80, 40)), (3, (80, 40)), (6, (40, 80)), (8, (40, 80))] {
+            let sent = pictures::tests::noted_webp(orientation, 80, 40);
+            let stored = still_webp(&sent).unwrap().unwrap().bytes;
+            assert_eq!(pictures::dimensions(&stored), Some(size), "orientation {orientation}");
+            assert!(!stored.windows(4).any(|c| c == b"EXIF"), "orientation {orientation}");
+        }
     }
 
     #[test]

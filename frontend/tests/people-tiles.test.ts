@@ -37,9 +37,9 @@ test('a person card holding a follow button is a dialog, not a tooltip', () => {
   assert.match(card, /aria-label=\{interactive \? person\.name : undefined\}/);
 });
 
-test('keyboard focus on a following button shows unfollow', () => {
+test('keyboard focus on a pressed button shows what pressing it does', () => {
   const button = src('shared-components/FollowButton.tsx');
   assert.match(button, /const unfollowing = following && \(hover \|\| focus\);/);
   assert.equal(button.match(/onFocus=\{\(e\) => setFocus\(e\.currentTarget\.matches\(':focus-visible'\)\)\}/g)?.length, 2);
-  assert.match(button, /\(!following \|\| unfollowing\) && 'invisible'/);
+  assert.match(button, /\{unfollowing \? words\.act : words\.word\}/);
 });

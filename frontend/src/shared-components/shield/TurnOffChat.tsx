@@ -1,9 +1,10 @@
 import { useState } from 'react';
 
-import { turnOffChatShield } from '@/infra/atoms/dm-atoms';
+import { showDmNotice, turnOffChatShield } from '@/infra/atoms/dm-atoms';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { BrokenShield } from '@/shared-components/icons/BrokenShield';
 import { BracketFrame } from '@/shared-components/shield/FaceIdHero';
+import { useWindowUp } from '@/shared-components/window-hold';
 
 const TURN_OFF_LINE = "new messages won't be encrypted";
 
@@ -13,17 +14,24 @@ const PHONE_SHEET =
 export function TurnOffChat({
   name,
   off = turnOffChatShield,
+  onLate = showDmNotice,
   onDone
 }: {
   name: string;
   off?: (name: string) => Promise<string | null>;
+  onLate?: (failed: string) => void;
   onDone: (off: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const here = useWindowUp();
   async function turnOff() {
     setBusy(true);
     const failed = await off(name);
+    if (!here.current) {
+      if (failed) onLate(`not turned off: ${failed}`);
+      return;
+    }
     setBusy(false);
     if (failed) setError(failed);
     else onDone(true);

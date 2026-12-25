@@ -649,15 +649,22 @@ mod tests {
         assert_eq!(card_file("x.gif"), None);
     }
 
+    fn cpu_time() -> std::time::Duration {
+        let mut spent = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut spent) }, 0);
+        std::time::Duration::new(spent.tv_sec as u64, spent.tv_nsec as u32)
+    }
+
     #[test]
     fn the_thread_card_draws_fast_and_stays_small() {
-        let at = std::time::Instant::now();
+        let from = cpu_time();
         let img = render_thread(&ThreadArt { card: anime(), lead: Some(photo()) }).unwrap();
         let jpeg = super::super::encode(&img, Format::Jpeg).unwrap();
         assert!(jpeg.bytes.len() <= super::super::CARD_BYTES);
         let png = super::super::encode(&render_thread(&ThreadArt { card: ai(), lead: None }).unwrap(), Format::Png).unwrap();
         assert!(png.bytes.len() <= super::super::CARD_BYTES, "{}", png.bytes.len());
-        assert!(at.elapsed() < std::time::Duration::from_secs(10), "{:?}", at.elapsed());
+        let spent = cpu_time() - from;
+        assert!(spent < std::time::Duration::from_secs(10), "{spent:?}");
     }
 
     fn live(path: &str) -> (ThreadCard, Option<Vec<u8>>) {

@@ -153,7 +153,7 @@ export function PersonCard({ id, person, at, side, actions, below, follow, hold 
               </span>
             )}
           </span>
-          {followable && <FollowButton id={`${id ?? `peek-${person.name}`}-follow`} name={person.name} icon />}
+          {followable && <FollowButton id={`${id ?? `peek-${person.name}`}-follow`} name={person.name} added={peek?.following} addedYou={peek?.follows_you} icon />}
         </span>
         {held && (
           <span id={id ? `${id}-roles` : undefined} data-roles className="flex flex-wrap items-center gap-1 text-xs leading-4">

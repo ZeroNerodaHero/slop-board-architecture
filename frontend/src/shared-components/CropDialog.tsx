@@ -23,6 +23,8 @@ import {
   zoomedRect,
   zoomOf
 } from '@/infra/picture';
+import { shouldIgnore } from '@/infra/save-shortcut';
+import { turnedWebp } from '@/infra/webp-turn';
 import { BadgedIcon } from '@/shared-components/BadgedIcon';
 import { Button } from '@/shared-components/Button';
 import { Slider } from '@/shared-components/Slider';
@@ -107,9 +109,8 @@ function CropBox({ request }: { request: CropRequest }) {
     const load = async () => {
       const bitmap = await openPicture(file);
       if (gone) return bitmap.close();
-      const shown = (await isHeic(file))
-        ? await cutPicture(bitmap, { x: 0, y: 0, w: bitmap.width, h: bitmap.height }, bitmap.width, bitmap.height, 'image/jpeg', 0.9)
-        : file;
+      const drawn = (await isHeic(file)) ? 'image/jpeg' : (await turnedWebp(file)) ? 'image/webp' : null;
+      const shown = drawn ? await cutPicture(bitmap, { x: 0, y: 0, w: bitmap.width, h: bitmap.height }, bitmap.width, bitmap.height, drawn, 0.9) : file;
       if (gone) return bitmap.close();
       picture = bitmap;
       url = URL.createObjectURL(shown);
@@ -432,7 +433,7 @@ function CropBox({ request }: { request: CropRequest }) {
               value={name}
               onChange={(e) => setName(named.clean(e.target.value))}
               onKeyDown={(e) => {
-                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
                 e.preventDefault();
                 void use();
               }}

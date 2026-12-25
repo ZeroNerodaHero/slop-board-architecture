@@ -268,7 +268,7 @@ async fn put_word(db: &sqlx::PgPool, group: &str, word: &str, normalized: &str, 
 async fn remove_word(State(s): State<AppState>, Path((group, normalized)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let (who, group) = moderator(&s, me, &group).await?;
     let mut tx = s.db.begin().await?;
-    let gone = sqlx::query("DELETE FROM group_banned_words WHERE group_name = $1 AND normalized = $2").bind(&group).bind(&normalized).execute(&mut *tx).await?;
+    let gone = sqlx::query("DELETE FROM group_banned_words WHERE group_name = $1 AND normalized = $2").bind(&group).bind(crate::askable(&normalized)).execute(&mut *tx).await?;
     if gone.rows_affected() > 0 {
         bump(&mut *tx, &group).await?;
         log::info!("{}: unbanned a word in {group}", who.name);
@@ -333,22 +333,28 @@ pub(crate) async fn punish(db: &sqlx::PgPool, redis: &crate::timings::Redis, gro
     .bind(st.window_minutes)
     .fetch_one(db)
     .await?;
-    let out = verdict(&st, count);
+    let mut out = verdict(&st, count);
     if matches!(out, Verdict::Warned { .. }) {
         log::info!("automod warned {user} in {group} ({count})");
         return Ok(out);
     }
-    let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_one(db).await?;
-    match out {
+    let name: String = crate::db_pool::follow_up(|| sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_one(db)).await?;
+    match &mut out {
         Verdict::Banned => {
             if crate::group_mod::put_ban(db, redis, group, (user, &name), None, "automod").await? {
+                crate::voice::ask_drop(&mut redis.clone(), group, user).await;
                 log::info!("automod banned {name} from {group} after {count} warns");
             } else {
                 log::info!("automod spared {name} in {group}: they own it now");
             }
         }
-        Verdict::TimedOut(_) => {
-            crate::group_mod::time_out(db, redis, group, (user, &name), i64::from(st.timeout_seconds), None, &format!("automod: {count} warns")).await?;
+        Verdict::TimedOut(wait) => {
+            let Some(left) = crate::group_mod::time_out(db, redis, group, (user, &name), i64::from(st.timeout_seconds), None, &format!("automod: {count} warns")).await? else {
+                log::info!("automod spared {name} in {group}: they own it now");
+                return Ok(Verdict::Warned { count, of: None });
+            };
+            *wait = left.max(0) as u64;
+            crate::voice::ask_drop(&mut redis.clone(), group, user).await;
             log::info!("automod timed {name} out of {group} after {count} warns");
         }
         Verdict::Warned { .. } => {}

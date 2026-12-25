@@ -21,6 +21,7 @@ Object.assign(globalThis, {
   fetch: (url: string) => {
     const path = new URL(url, page.location.href).pathname;
     asked.push(path);
+    if (path === '/api/explore') return Promise.resolve(json({ yours: [], discover: [] }));
     if (path !== '/api/groups/trending') return Promise.resolve(json(path === '/api/groups' ? [] : {}));
     const waiting = held;
     if (waiting) return new Promise<Response>((reply) => waiting.push(reply));
@@ -192,7 +193,7 @@ test('signing in while a poll is running never brings the old joined marks back'
 });
 
 test('the desktop and the phone home share the one trending query', () => {
-  for (const file of ['HomePage.tsx', 'phone-lists.tsx']) {
+  for (const file of ['HomePage.tsx', 'phone-groups.tsx']) {
     const src = readFileSync(new URL(`../src/app/home/${file}`, import.meta.url), 'utf8');
     assert.ok(src.includes('useQuery(trendingQuery)'), file);
     assert.ok(!src.includes('refetchInterval'), file);

@@ -32,11 +32,12 @@ import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 
 import { type DmLine } from '@/infra/api';
-import { meAtom, onViewerChange } from '@/infra/atoms/auth-atoms';
+import { accountAtom, meAtom } from '@/infra/atoms/auth-atoms';
 import { anyAttached, attachedKeys, type Attached, attachError as attachedError, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, settledAttached } from '@/infra/chat-attach';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatBox as Box, keepDmBox, keptDmBox } from '@/infra/atoms/chat-layout-atoms';
 import {
+  askAhead,
   boxKey,
   clearDmNotice,
   clearDmPrompt,
@@ -47,13 +48,18 @@ import {
   dmArrived,
   dmAttach,
   dmAttachPeers,
+  dmBackAs,
+  dmHeldAs,
   dmJumpAtom,
   dmMovedAtom,
   dmNoticeAtom,
   dmOpenAtom,
   dmPeerOf,
   dmPlace,
+  dmPress,
   dmPromptAtom,
+  dmSheetAtom,
+  dmsShown,
   dmReadingAtom,
   dmResultsAtom,
   dmSign,
@@ -66,6 +72,7 @@ import {
   loadOlderDm,
   loadThread,
   markRead,
+  moveDmAttach,
   nudgeShield,
   openDm,
   openDmLine,
@@ -81,10 +88,10 @@ import {
   shieldMediaAtom,
   showDmNotice
 } from '@/infra/atoms/dm-atoms';
-import { type ComposerAction, type ComposerFlash, type ComposerState, DM_PROMPT_WORDS, type DmPrompt, dmShieldPrompt, READY } from '@/infra/composer-state';
+import { type ComposerAction, type ComposerFlash, type ComposerState, fieldDisabled, DM_PROMPT_WORDS, type DmPrompt, dmShieldPrompt, READY } from '@/infra/composer-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atoms/dm-call-atoms';
-import { followingAtom, followingFailedAtom, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
+import { followingAtom, followingFailedAtom, retryFollowing } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
@@ -96,7 +103,7 @@ import { COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
-import { BOX_REST_MS, type BoxedLine, type FailedLine, failedLinesAtom, keepFailed, nextTurn, stillHolds, takeFailed, typedSince } from '@/infra/failed-lines';
+import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, markEdit, type Marked, nameNow, nextTurn, placeNow, takeFailed, typedSince, type Way } from '@/infra/failed-lines';
 import { holdsKey, keepKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -108,7 +115,8 @@ import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { MediaGallery } from '@/shared-components/MediaGallery';
-import { type AttachHandle, AttachMenu } from '@/shared-components/AttachMenu';
+import { type AttachHandle, type AttachImages, AttachMenu, type AttachVoice } from '@/shared-components/AttachMenu';
+import { AttachPanel, attachPicked } from '@/shared-components/AttachViews';
 import { fitPictures } from '@/infra/attach-menu';
 import { ChatImages } from '@/shared-components/ChatPanel';
 import { SearchField, SearchFilters, SearchHit, SearchResults, useChatSearch } from '@/shared-components/ChatSearch';
@@ -119,7 +127,7 @@ import { DropTarget, useFileDrop } from '@/shared-components/FileDrop';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { useMentionComplete } from '@/shared-components/MentionComplete';
 import { LinkedText } from '@/shared-components/LinkedText';
-import { SHEET_FLICK, SHEET_MS, useSheetBack } from '@/shared-components/MobileSheet';
+import { SHEET_FLICK, SHEET_MS, SHEET_SNAP, useSheetBack } from '@/shared-components/MobileSheet';
 import { panelClassName } from '@/shared-components/Panel';
 import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
@@ -134,24 +142,25 @@ import { COMPOSER_SLOT as SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN
 import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox';
 import { ComposerSlot } from '@/shared-components/ComposerSlot';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { type RecordedClip, useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
+import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 import { MoodGrid } from '@/shared-components/MoodGrid';
 import { useTabTitle } from '@/infra/use-tab-title';
-import { lockedLine, noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere } from '@/infra/shield/dm-logic';
+import { lockedLine, NO_MEDIA, noticeWords, OPTIN_OFF_LABEL, OPTIN_ON_DETAIL, OPTIN_ON_LABEL, plainHere } from '@/infra/shield/dm-logic';
 import { KeysChangedNotice } from '@/shared-components/shield/KeysChangedNotice';
 import { SealedMark } from '@/shared-components/shield/SealedMark';
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
-import { backTo, type Place, placeIn } from '@/infra/keep-place';
+import { backTo, type Place, placeIn, showSpot, type Spot, spotIn } from '@/infra/keep-place';
 import { cantGrab } from '@/infra/modal-guard';
+import { shouldIgnore } from '@/infra/save-shortcut';
 
 type DmFailed = FailedLine<DmLine>;
-type Out = { peer: string; line: DmFailed; sending: SendKey | null; boxed: boolean; aside: boolean; replaced: boolean; keys: ReadonlySet<string>; held: Attached | null; uploading: boolean };
+type Out = Marked & { peer: string; line: DmFailed; sending: SendKey | null; boxed: boolean; aside: boolean; keys: ReadonlySet<string>; held: Attached | null; uploading: boolean; press: number };
 
 const fromBox = (outs: Out[], peer: string) => outs.find((one) => one.peer === peer && one.boxed && !one.aside);
 
@@ -357,7 +366,7 @@ function PickFailed() {
   return (
     <div id="friend-chat-pick-failed" className="flex h-full flex-col items-center justify-center gap-3 p-4">
       <p className="text-center text-sm text-textSecondary">could not load</p>
-      <Button id="friend-chat-pick-retry" size="sm" onClick={() => void loadFollowing()}>
+      <Button id="friend-chat-pick-retry" size="sm" onClick={() => void retryFollowing()}>
         try again
       </Button>
     </div>
@@ -425,11 +434,11 @@ const SHEET_HALF = 'min(57dvh, var(--vvh, 100dvh) - 24px)';
 type SheetGrip = Pick<DOMAttributes<HTMLElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel'>;
 
 function sheetHeight(full: boolean, drag: number): string {
-  if (full) return `max(${SHEET_HALF}, ${SHEET_FULL} - ${Math.max(0, drag)}px)`;
+  if (full) return SHEET_FULL;
   return `min(${SHEET_FULL}, ${SHEET_HALF} + ${Math.max(0, -drag)}px)`;
 }
 
-function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull: () => void, onHalf: () => void) {
+function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull: () => void) {
   const [entered, setEntered] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
@@ -471,7 +480,7 @@ function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull:
     return () => window.clearTimeout(done);
   }, [sizing]);
 
-  useSheetBack(() => setLeaving(true), active);
+  useSheetBack(() => setLeaving(true), active, true);
 
   useEffect(() => {
     if (!active) return;
@@ -480,7 +489,7 @@ function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull:
       tipped = tipShown();
     };
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && !tipped && !document.querySelector('dialog:modal')) setLeaving(true);
+      if (e.key === 'Escape' && !shouldIgnore(e) && !tipped && !document.querySelector('dialog:modal')) setLeaving(true);
     };
     window.addEventListener('keydown', look, true);
     window.addEventListener('keydown', onKey);
@@ -490,7 +499,7 @@ function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull:
     };
   }, [active]);
 
-  const turn = () => (full ? onHalf() : onFull());
+  const turn = () => (full ? setLeaving(true) : onFull());
 
   const grip: SheetGrip = {
     onPointerDown(e) {
@@ -517,13 +526,11 @@ function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull:
       held.current = null;
       if (!dragged.current) return;
       const by = e.clientY - h.y;
+      const tall = e.currentTarget.closest('#friend-chat')?.getBoundingClientRect().height ?? window.innerHeight;
       setDrag(null);
       setSizing((n) => n + 1);
       if (by < 0 && !full && (h.speed < -SHEET_FLICK || by < -SHEET_TURN_PX)) onFull();
-      else if (by > 0 && (h.speed > SHEET_FLICK || by > SHEET_TURN_PX)) {
-        if (full) onHalf();
-        else setLeaving(true);
-      }
+      else if (by > 0 && (h.speed > SHEET_FLICK || by > (full ? tall * SHEET_SNAP : SHEET_TURN_PX))) setLeaving(true);
     },
     onPointerCancel(e) {
       if (held.current?.id !== e.pointerId) return;
@@ -546,7 +553,24 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
   const { drag, full, sizing, up, grip, tap } = sheet;
   const layer = useRef<HTMLDivElement | null>(null);
   useStackedWindow(layer, 'dm');
-  const pulled = full ? 0 : Math.max(0, drag ?? 0);
+  const box = useRef<HTMLElement | null>(null);
+  const [opener] = useState(() => document.activeElement);
+  const [keyed] = useState(() => !!document.activeElement?.matches(':focus-visible'));
+  useLayoutEffect(() => {
+    store.set(dmSheetAtom, true);
+    return () => store.set(dmSheetAtom, false);
+  }, []);
+  useEffect(() => {
+    box.current?.focus({ preventScroll: true });
+    return () => {
+      const now = document.activeElement;
+      if (now && now !== document.body) return;
+      if (!(opener instanceof HTMLElement) || opener === document.body || !opener.isConnected || opener.matches('input, textarea, [contenteditable]')) return;
+      opener.focus({ preventScroll: true });
+      if (!keyed && opener.matches(':focus-visible')) opener.blur();
+    };
+  }, [opener, keyed]);
+  const pulled = Math.max(0, drag ?? 0);
   const shown = up ? 1 - Math.min(1, pulled / Math.max(1, window.innerHeight / 2)) : 0;
   return createPortal(
     <div ref={layer} data-sheet-open="" className={PHONE_LAYER}>
@@ -557,14 +581,16 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
         style={{ backgroundColor: `rgb(0 0 0 / ${shown * SHEET_DIM})` }}
       />
       <section
+        ref={box}
         id="friend-chat"
         role="dialog"
         aria-modal
+        tabIndex={-1}
         aria-label={label}
         data-with={name}
         data-size={full ? 'full' : 'half'}
         className={cn(
-          'absolute inset-x-0 bottom-0 flex flex-col overflow-x-hidden rounded-t-panel border-t border-secondaryStroke bg-backgroundSecondary pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-base text-textPrimary',
+          'absolute inset-x-0 bottom-0 flex flex-col overflow-x-hidden rounded-t-panel border-t outline-none border-secondaryStroke bg-backgroundSecondary pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-base text-textPrimary',
           drag === null && cn(sizing ? 'transition-[transform,height]' : 'transition-transform', SHEET_SLIDE)
         )}
         style={{ height: sheetHeight(full, drag ?? 0), transform: up ? `translateY(${pulled}px)` : 'translateY(100%)' }}
@@ -572,7 +598,7 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
         <button
           id="friend-chat-grab"
           type="button"
-          aria-label={full ? 'back to chats' : 'open latest chat'}
+          aria-label={full ? 'close the chat' : 'open latest chat'}
           {...grip}
           onClick={tap}
           className={cn('group/grab flex h-11 w-full shrink-0 cursor-grab items-center justify-center outline-none', GRIP)}
@@ -675,7 +701,7 @@ const DmRow = memo(function DmRow({
                 <ChatAudioPlayer audio={line.audio} />
               </SealedMedia>
             )}
-            <ChatEmbeds text={text} />
+            <ChatEmbeds text={text} card={line.sealed ? null : line.embed} />
             <SealedMedia
               media={line.sealedMedia}
               ids={line.embed?.image ? [line.embed.image.id] : []}
@@ -861,6 +887,7 @@ function CallLine({ line }: { line: DmLine }) {
 }
 
 export function FriendChat() {
+  const account = useAtomValue(accountAtom);
   const me = useAtomValue(meAtom);
   const dmCall = useAtomValue(dmCallAtom);
   const callBusy = useAtomValue(dmCallBusyAtom);
@@ -884,10 +911,12 @@ export function FriendChat() {
     hideDms,
     () => {
       if (newest) selectDm(newest.name);
-    },
-    pickDm
+    }
   );
-  useSheetBack(pickDm, mobile && open && active !== null);
+  const [listed, setListed] = useState(false);
+  if (listed && !open) setListed(false);
+  if (!listed && open && active === null) setListed(true);
+  useSheetBack(pickDm, mobile && open && listed && active !== null, true);
   const { pathname } = useLocation();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [searching, setSearching] = useState(false);
@@ -899,6 +928,7 @@ export function FriendChat() {
     const kept = keptDmBox();
     return kept && fitted(kept);
   });
+  useLayoutEffect(() => (open ? dmsShown() : undefined), [open]);
   const ref = useRef<HTMLElement | null>(null);
   useStackedWindow(ref, 'dm', open && !mobile);
   useLayoutEffect(() => {
@@ -925,6 +955,9 @@ export function FriendChat() {
   const hold = useRef(0);
   const prepending = useRef(false);
   const anchor = useRef<Place>([]);
+  const spot = useRef<Spot | null>(null);
+  const landed = useRef<number | null>(null);
+  const wide = useRef(0);
   const sentJump = useRef(new Set<string>());
   const shownThread = useRef<string | undefined>(undefined);
   const oldestShown = useRef<number | undefined>(undefined);
@@ -947,7 +980,7 @@ export function FriendChat() {
   const attachRef = useRef<AttachHandle | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   const showAttachError = setAttachError;
-  const recorder = useVoiceRecorder(showAttachError);
+  const recorder = useChatRecorder(me, open && name ? dmPlace(name) : null, showAttachError, voice !== null);
   const recording = recorder.phase !== 'idle';
   const mediaOn = useAtomValue(shieldMediaAtom);
   const shieldState = useAtomValue(shieldStateAtom);
@@ -960,6 +993,9 @@ export function FriendChat() {
   const noMedia = !!shieldOn && (!mediaOn || plainHere(shieldState));
   useUnlockOnOpen(open && name && shieldOn ? `dm:${name}` : null);
   const sending = !!name && sendingTo.includes(name);
+  useEffect(() => {
+    if (noMedia && !mediaOn && !sending && attach.dropRefused(NO_MEDIA)) showDmNotice(NO_MEDIA);
+  }, [noMedia, mediaOn, sending, attach, pictures, video, voice]);
   const replyTo = (name && replies[name]) || null;
   const replied = replyTo?.sealed ? (lines.find((l) => l.id === replyTo.id) ?? replyTo) : replyTo;
   const latest = useRef({ drafts, replies });
@@ -969,8 +1005,8 @@ export function FriendChat() {
   const going = useRef<Out[]>([]);
   const carried = useRef<Out[]>([]);
   const backs = useRef<Record<string, BoxedLine>>({});
+  const again = useRef<Way | undefined>(undefined);
   const failed = useAtomValue(failedLinesAtom);
-  const renamed = useAtomValue(dmMovedAtom);
   const boxEmpty = !draft && !replyTo && pictures.length === 0 && !video && !voice;
 
   const boxOf = useCallback((peer: string): Attached & { text: string; reply: DmLine | null } => {
@@ -1019,15 +1055,41 @@ export function FriendChat() {
         box = boxOf(peer);
         if (box.reply === out.line.reply) box.reply = null;
       }
-      const back = backs.current[peer] ?? unsent;
+      const own = backs.current[peer];
+      const back = own ?? unsent;
       if (!back || (back === unsent && !box.text && !box.reply && !anyAttached(box))) return;
-      const key = takeKey(dmPlace(peer), dmSign(peer, back.who, box));
+      const kept = own && dmHeldAs(peer, own.who, box, own.key);
+      const key = kept ? takeKey(dmPlace(peer), kept, own.key) : takeKey(dmPlace(peer), dmSign(peer, back.who, box));
       delete backs.current[peer];
       dmAttach(peer).take();
       fillBox(peer, null);
       keepFailed({ ...back, ...box, ...settledAttached(box), key: key ?? crypto.randomUUID(), place: dmPlace(to), after: key ? back.after : null });
     },
     [boxOf, fillBox, nowGoing]
+  );
+
+  const moveBox = useCallback(
+    (from: string, to: string) => {
+      const out = fromBox(going.current, from);
+      const uploading = out?.uploading;
+      setAside(from, to);
+      const box = boxOf(from);
+      if (out && !uploading) {
+        if (!out.replaced) box.text = typedSince(box.text, out.line.text);
+        if (box.reply === out.line.reply) box.reply = null;
+      }
+      const holds = (one: ReturnType<typeof boxOf>) => one.text !== '' || one.reply !== null || anyAttached(one);
+      if (!holds(box)) return;
+      if (holds(boxOf(to))) {
+        const who = store.get(meAtom);
+        if (who) setAside(from, to, { turn: nextTurn(), who });
+        return;
+      }
+      moveDmAttach(from, to);
+      fillBox(to, box);
+      fillBox(from, null);
+    },
+    [setAside, boxOf, fillBox]
   );
 
   useLayoutEffect(() => {
@@ -1038,14 +1100,19 @@ export function FriendChat() {
       for (const one of going.current) peers.add(one.peer);
       for (const peer of peers) setAside(peer, peer, unsent);
     };
-  }, [me, setAside]);
+  }, [account, setAside]);
 
   const { cancel } = recorder;
-  useEffect(() => onViewerChange(cancel), [cancel]);
+  useEffect(() => store.sub(accountAtom, cancel), [cancel]);
 
-  useLayoutEffect(() => {
-    if (renamed) setAside(renamed.from, renamed.to);
-  }, [renamed, setAside]);
+  useLayoutEffect(
+    () =>
+      store.sub(dmMovedAtom, () => {
+        const moved = store.get(dmMovedAtom);
+        if (moved) moveBox(moved.from, moved.to);
+      }),
+    [moveBox]
+  );
 
   useEffect(() => {
     if (!name || !boxEmpty || recording || sending) return;
@@ -1062,25 +1129,25 @@ export function FriendChat() {
       dmAttach(name).put(line);
       fillBox(name, line);
       backs.current[name] = line;
-      keepKey(here, dmSign(name, line.who, line), line.key);
+      keepKey(here, dmBackAs(name, line), line.key);
     }, BOX_REST_MS);
     return () => clearTimeout(timer);
   }, [name, me, boxEmpty, recording, sending, failed, fillBox]);
 
   useEffect(() => {
     const back = name ? backs.current[name] : undefined;
-    if (!name || !back || back.who !== me || sending) return;
+    if (!name || !back || !me || nameNow(back.who, back.turn) !== me || sending) return;
     const [here, box] = [dmPlace(name), boxOf(name)];
     const sign = dmSign(name, back.who, box);
-    if (!holdsKey(here, sign, back.key) || !dmArrived(name, { ...back, ...box })) return;
+    if (!holdsKey(here, sign, back.key) || !dmArrived(name, { ...back, ...box, who: me })) return;
     takeKey(here, sign);
     delete backs.current[name];
     releaseAttached(dmAttach(name).take());
     fillBox(name, null);
   }, [name, me, sending, thread?.lines, boxOf, fillBox]);
 
-  const emotes = useEmoteComplete({ value: draft, onChange: (next) => setDraft(next), input, id: 'friend-chat-emotes' });
-  const mentions = useMentionComplete({ value: draft, onChange: (next) => setDraft(next), input, id: 'friend-chat-mentions', emotes, ctx: null, first: dm });
+  const emotes = useEmoteComplete({ value: draft, onChange: setDraft, input, id: 'friend-chat-emotes' });
+  const mentions = useMentionComplete({ value: draft, onChange: setDraft, input, id: 'friend-chat-mentions', emotes, ctx: null, first: dm });
   const hits = results && results.name === name ? { ...results, lines: results.lines.filter((l) => l.lock !== 'locked') } : null;
   const search = useChatSearch(
     searchInput,
@@ -1097,9 +1164,9 @@ export function FriendChat() {
           : []
     }
   );
-  const [lastMe, setLastMe] = useState(me);
-  if (me !== lastMe) {
-    setLastMe(me);
+  const [lastAccount, setLastAccount] = useState(account);
+  if (account !== lastAccount) {
+    setLastAccount(account);
     setSearching(false);
     search.setQuery('');
     setReplies({});
@@ -1122,9 +1189,6 @@ export function FriendChat() {
     return () => window.removeEventListener('resize', fit);
   }, [open, mobile]);
 
-  useEffect(() => {
-    if (mobile && open) store.set(friendsOpenAtom, false);
-  }, [mobile, open]);
   const lastPath = useRef(pathname);
   useEffect(() => {
     if (pathname === lastPath.current) return;
@@ -1148,9 +1212,33 @@ export function FriendChat() {
     return () => document.removeEventListener('visibilitychange', onShow);
   }, [name, open]);
 
+  const keepSpot = useCallback((el: HTMLElement) => {
+    wide.current = el.clientWidth;
+    settling.current = false;
+    const shown = !!spot.current && showSpot(el, spot.current);
+    stuck.current = !shown || el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX;
+    if (stuck.current) el.scrollTop = el.scrollHeight;
+    if (!shown) spot.current = null;
+    if (stuck.current) setFresh(0);
+    setPaused(!stuck.current);
+    landed.current = el.scrollTop;
+    hold.current = el.scrollHeight;
+    anchor.current = [];
+  }, []);
+
+  useLayoutEffect(() => {
+    if (log.current && shownThread.current === name) keepSpot(log.current);
+  }, [mobile]);
+
   useLayoutEffect(() => {
     const el = log.current;
-    if (!el) return;
+    if (!el) {
+      shownThread.current = undefined;
+      prepending.current = false;
+      sentJump.current.clear();
+      return;
+    }
+    if (shownThread.current !== name) prepending.current = false;
     const oldest = lines[0]?.id;
     const older = shownThread.current === name && oldestShown.current !== undefined && oldest !== undefined && oldest < oldestShown.current;
     for (const peer of sentJump.current) if (peer !== name) sentJump.current.delete(peer);
@@ -1163,6 +1251,7 @@ export function FriendChat() {
       el.scrollTop += el.scrollHeight - hold.current;
       prepending.current = false;
     } else if (stuck.current || shownThread.current !== name) {
+      wide.current = el.clientWidth;
       el.scrollTop = el.scrollHeight;
       stuck.current = true;
       unpause();
@@ -1191,6 +1280,9 @@ export function FriendChat() {
     el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - (el.clientHeight - node.offsetHeight) / 2;
     stuck.current = false;
     settling.current = false;
+    spot.current = spotIn(el);
+    landed.current = null;
+    wide.current = el.clientWidth;
     setPaused(true);
   }, [jump, name]);
 
@@ -1198,7 +1290,17 @@ export function FriendChat() {
     if (searching) searchInput.current?.focus();
   }, [searching]);
 
-  useBottomPin(log, stuck, `${name}:${open}`);
+  useBottomPin(log, stuck, `${name}:${open}:${mobile}`);
+
+  useEffect(() => {
+    const el = log.current;
+    if (!el) return;
+    const seen = new ResizeObserver(() => {
+      if (el.clientWidth !== wide.current) keepSpot(el);
+    });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [name, open, mobile, keepSpot]);
 
   useEffect(
     () =>
@@ -1278,15 +1380,18 @@ export function FriendChat() {
     [name]
   );
 
-  const drop = useFileDrop(open && name && !recording && !noMedia ? pickFiles : null);
+  const drop = useFileDrop(open && name && !noMedia ? pickFiles : null);
 
   if (!open) return null;
 
-  function setDraft(text: string) {
+  function setDraft(text: string, edit?: Edit) {
     if (!name) return;
-    if (text !== draft) letGoDm(name);
+    if (text !== draft) {
+      letGoDm(name);
+      askAhead(name);
+    }
     const out = fromBox(going.current, name);
-    if (out && text !== out.line.text && !stillHolds(text, out.line.text)) out.replaced = true;
+    if (out) markEdit(out, draft, text, out.line.text, edit);
     setDrafts((prev) => ({ ...prev, [name]: text }));
   }
 
@@ -1311,13 +1416,14 @@ export function FriendChat() {
     into.addPictures(still.slice(0, fit.take));
     if (!clip && fit.take === 0) return;
     input.current?.focus();
-    attachRef.current?.show('image');
   }
 
-  function sendVoice(clip: RecordedClip) {
-    if (!name) return;
-    dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
-    void send();
+  function sendVoice(clip: RecordedClip, pressed = nextTurn()) {
+    if (!name || store.get(accountAtom) !== account) return false;
+    const peer = dmPeerOf(placeNow(dmPlace(name), pressed));
+    dmAttach(peer).addVoice(clip.blob, clip.durationMs, clip.peaks);
+    void send(peer, pressed);
+    return true;
   }
 
   function sendAll(e?: FormEvent) {
@@ -1325,7 +1431,8 @@ export function FriendChat() {
     attachRef.current?.close();
     if (!name) return;
     if (recorder.phase === 'recording') {
-      recorder.stopThen(sendVoice);
+      const pressed = nextTurn();
+      recorder.stopThen((clip) => sendVoice(clip, pressed));
       return;
     }
     const clip = recorder.phase === 'stopped' ? recorder.clip : null;
@@ -1333,31 +1440,31 @@ export function FriendChat() {
       dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
       recorder.discard();
     }
-    void send();
+    void send(name);
   }
 
-  async function send() {
-    if (!name || isGoing(name)) return;
-    if (!draft.trim() && !dmAttach(name).any()) return;
-    if ([...trimBlankLines(latest.current.drafts[name] ?? '')].length > MAX_CHARS) {
+  async function send(peer: string, press = nextTurn()) {
+    if (isGoing(peer)) return;
+    if (!draft.trim() && !dmAttach(peer).any()) return;
+    if ([...trimBlankLines(latest.current.drafts[peer] ?? '')].length > MAX_CHARS) {
       showDmNotice('too long');
       return;
     }
     if (composerState.kind === 'blocked' || composerState.kind === 'busy') return;
-    if (await sendBox(name)) input.current?.focus();
+    if (await sendBox(peer, again.current, press)) input.current?.focus();
   }
 
   const isGoing = (peer: string) => going.current.some((one) => one.peer === peer && !one.held);
 
-  async function sendBox(forThread: string): Promise<boolean> {
+  async function sendBox(forThread: string, way?: Way, press = nextTurn()): Promise<boolean> {
     const into = dmAttach(forThread);
     const asked = Date.now();
     const now = boxOf(forThread);
-    const line: DmFailed = { ...now, turn: backs.current[forThread]?.turn ?? nextTurn(), who: store.get(meAtom) ?? '', place: dmPlace(forThread), key: '', after: lastDmId(forThread) };
-    const out: Out = { peer: forThread, line, sending: null, boxed: true, aside: false, replaced: false, keys: new Set(attachedKeys(now)), held: null, uploading: true };
+    const line: DmFailed = { ...now, turn: backs.current[forThread]?.turn ?? nextTurn(), who: store.get(meAtom) ?? '', place: dmPlace(forThread), key: '', after: lastDmId(forThread), way: way ?? dmPress(forThread, anyAttached(now)) };
+    const out: Out = { peer: forThread, line, sending: null, boxed: true, aside: false, replaced: false, marks: new WeakMap(), keys: new Set(attachedKeys(now)), held: null, uploading: true, press };
     nowGoing([...going.current, out]);
     await into.settle(() => out.held ?? into.pick(out.keys));
-    if (!out.aside && store.get(meAtom) !== line.who) setAside(forThread, forThread);
+    if (!out.aside && store.get(meAtom) !== nameNow(line.who, line.turn)) setAside(forThread, forThread);
     out.uploading = false;
     out.line = { ...out.line, ...(out.held ?? into.pick(out.keys)) };
     const error = attachedError(out.line);
@@ -1376,13 +1483,17 @@ export function FriendChat() {
       showDmNotice(error);
       return true;
     }
+    if (!trimBlankLines(out.line.text) && !anyAttached(out.line)) {
+      nowGoing(going.current.filter((one) => one !== out));
+      return true;
+    }
     await deliver(out, asked);
     return true;
   }
 
   async function sendCarried(out: Out, error: string | null, asked: number) {
     const line = { ...out.line, place: dmPlace(out.peer) };
-    const mine = store.get(meAtom) === line.who;
+    const mine = store.get(meAtom) === nameNow(line.who, line.turn);
     if (!mine || error) {
       keepFailed({ ...line, after: null });
       if (mine && error) showDmNotice(error);
@@ -1401,7 +1512,7 @@ export function FriendChat() {
     const { peer, line, boxed } = out;
     if (!going.current.includes(out)) nowGoing([...going.current, out]);
     sentJump.current.add(peer);
-    const error = await sendDm(peer, line.text, idsOf(line.pictures), line.reply?.id ?? null, line.video?.video?.id ?? null, line.voice?.audio?.id ?? null, sealedParts(line), (what) => (out.sending = boxed ? boxKey(peer, what) : ownKey(line.key)));
+    const error = await sendDm(peer, line.text, idsOf(line.pictures), line.reply?.id ?? null, line.video?.video?.id ?? null, line.voice?.audio?.id ?? null, sealedParts(line), (what) => (out.sending = boxed && !out.aside ? boxKey(peer, what) : ownKey(out.line.key)), line.way, out.press);
     nowGoing(going.current.filter((one) => one !== out));
     if (error) sentJump.current.delete(peer);
     if (out.aside) {
@@ -1441,13 +1552,15 @@ export function FriendChat() {
     const peer = Object.keys(backs.current).find((one) => backs.current[one]?.key === key);
     if (!who || !peer || isGoing(peer)) return;
     if (store.get(dmActiveAtom) === peer) {
+      again.current = backs.current[peer]?.way;
       form.current?.requestSubmit();
+      again.current = undefined;
       return;
     }
     const box = boxOf(peer);
     const refused = attachedError(box);
     if (refused) showDmNotice(refused);
-    else if (holdsKey(dmPlace(peer), dmSign(peer, who, box), key)) void sendBox(peer);
+    else if (dmHeldAs(peer, who, box, key)) void sendBox(peer, backs.current[peer]?.way);
   }
 
   function sendAside(line: DmFailed) {
@@ -1459,10 +1572,11 @@ export function FriendChat() {
       return;
     }
     takeFailed((one) => one === line);
-    void deliver({ peer, line, sending: null, boxed: false, aside: false, replaced: false, keys: new Set(), held: null, uploading: false }, Date.now());
+    void deliver({ peer, line, sending: null, boxed: false, aside: false, replaced: false, marks: new WeakMap(), keys: new Set(), held: null, uploading: false, press: nextTurn() }, Date.now());
   }
 
   function unpause() {
+    spot.current = null;
     setPaused(false);
     setFresh(0);
   }
@@ -1479,14 +1593,19 @@ export function FriendChat() {
 
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
+    if (el.clientWidth !== wide.current) return;
     if (settling.current) {
       if (el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX) settling.current = false;
       return;
     }
     stuck.current = stuckAfterScroll(el, stuck.current, FOLLOW_PX);
     if (stuck.current && el.scrollHeight - el.scrollTop - el.clientHeight > 1 && !userScrolling(el)) el.scrollTop = el.scrollHeight;
-    if (stuck.current) unpause();
-    else setPaused(true);
+    if (el.scrollTop !== landed.current) {
+      landed.current = null;
+      spot.current = stuck.current ? null : spotIn(el);
+      if (stuck.current) unpause();
+      else setPaused(true);
+    }
     if (el.scrollTop < 48 && name && thread?.loaded && !thread.start && !prepending.current) {
       prepending.current = true;
       hold.current = el.scrollHeight;
@@ -1538,6 +1657,29 @@ export function FriendChat() {
   const headerIcon = mobile ? 20 : 16;
   const inCall = !!name && dmCall?.peer === name && !briefPhase(dmCall.phase);
   const tabbed = Boolean(name) && !mobile;
+  const images: AttachImages | undefined = noMedia
+    ? undefined
+    : {
+        pictures,
+        video,
+        max: MAX_CHAT_IMAGES,
+        input: fileRef,
+        onRemovePicture: (key) => attach.removePicture(key),
+        onRetryPicture: (key) => attach.retryPicture(key),
+        onRemoveVideo: () => attach.removeVideo(),
+        onRetryVideo: () => attach.retryVideo()
+      };
+  const voiceNote: AttachVoice | undefined = noMedia
+    ? undefined
+    : {
+        recorder,
+        pending: voice,
+        onStart: recorder.start,
+        onSend: sendVoice,
+        onRemove: () => attach.removeVoice(),
+        onRetry: () => attach.retryVoice()
+      };
+  const picked = attachPicked(images, voiceNote);
   const shieldPrompt = dmShieldPrompt({
     shown: shieldGate && shieldState !== 'unsupported' && !!thread?.shield,
     on: !!shieldOn,
@@ -1708,7 +1850,7 @@ export function FriendChat() {
                     input={searchInput}
                     label={`search the chat with ${name}`}
                     onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
+                      if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
                         e.stopPropagation();
                         closeSearch();
                       }
@@ -1819,6 +1961,7 @@ export function FriendChat() {
               onPaste={(e) => pasteFiles(e, pickFiles)}
               className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', mobile && cn('shrink-0', COMPOSER_BOTTOM))}
               data-dock={mobile || undefined}
+              data-attach-dock=""
             >
               {replyTo && replied && (
                 <div
@@ -1848,6 +1991,14 @@ export function FriendChat() {
                   </Tooltip>
                 </div>
               )}
+              <AttachPanel
+                id="friend-chat-picture"
+                images={images}
+                voice={voiceNote}
+                over={drop.over}
+                locked={fieldDisabled(composerState)}
+                onEmotes={me ? () => attachRef.current?.show('emotes') : undefined}
+              />
               <ComposerSlot
                 id="friend-chat"
                 state={composerState}
@@ -1884,35 +2035,10 @@ export function FriendChat() {
                     handle={attachRef}
                     iconSize={18}
                     className={cn(SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-                    images={
-                      noMedia
-                        ? undefined
-                        : {
-                            pictures,
-                            video,
-                            max: MAX_CHAT_IMAGES,
-                            input: fileRef,
-                            onRemovePicture: (key) => attach.removePicture(key),
-                            onRetryPicture: (key) => attach.retryPicture(key),
-                            onRemoveVideo: () => attach.removeVideo(),
-                            onRetryVideo: () => attach.retryVideo()
-                          }
-                    }
-                    voice={
-                      noMedia
-                        ? undefined
-                        : {
-                            recorder,
-                            pending: voice,
-                            onStart: recorder.start,
-                            onSend: sendVoice,
-                            onRemove: () => attach.removeVoice(),
-                            onRetry: () => attach.retryVoice()
-                          }
-                    }
+                    images={images}
+                    voice={voiceNote}
                     composer={input}
                     mood={me ? { me, onPick: (picked) => void sendMascot(name, picked), Grid: MoodGrid } : undefined}
-                    over={drop.over}
                     error={attachError}
                     onError={setAttachError}
                   />
@@ -1930,16 +2056,17 @@ export function FriendChat() {
                     value={draft}
                     {...mentions.box}
                     onChange={(e) => {
-                      setDraft(e.target.value);
+                      setDraft(e.target.value, e);
                       mentions.box.onSelect(e);
                       clearDmNotice();
                       clearDmPrompt(name);
                     }}
                     onKeyDown={(e) => {
                       if (mentions.box.onKeyDown(e)) return;
-                      if (e.key === 'Escape') {
+                      if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
                         e.stopPropagation();
                         if (replyTo) setReply(null);
+                        else if (picked) e.preventDefault();
                         else hideDms();
                         return;
                       }
@@ -1967,7 +2094,7 @@ export function FriendChat() {
                       onPointerDown={keepFocus}
                       variant="primary"
                       className={sendSquare}
-                      disabled={(!draft.trim() && pictures.length === 0 && !video && !voice) || left < 0 || sending}
+                      disabled={(!draft.trim() && pictures.length === 0 && !video && !voice && recorder.phase !== 'recording' && recorder.phase !== 'stopped') || left < 0 || sending}
                       aria-busy={sending || undefined}
                     >
                       {sending ? (
@@ -2011,7 +2138,7 @@ export function FriendChat() {
       aria-label={name ? `chat with ${name}` : 'chat'}
       data-with={name}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.defaultPrevented && !tipShown() && !document.querySelector('dialog:modal')) hideDms();
+        if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent) && !e.defaultPrevented && !tipShown() && !picked && !document.querySelector('dialog:modal')) hideDms();
       }}
       style={style}
       className={panelClassName(

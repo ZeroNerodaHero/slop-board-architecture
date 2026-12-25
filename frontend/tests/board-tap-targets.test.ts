@@ -30,8 +30,8 @@ test('the board row is search, view, new thread, all one height', () => {
   const box = between(catalog, 'export function BoardSearchBox', 'export function BoardHead')
   assert.match(box, /'relative min-w-0 flex-1', ROW_HEIGHT/)
   assert.match(box, /placeholder="search"/)
-  assert.match(page, /<BoardSearchBox board=\{slug\} \/>\n\s*\{tools\}\n\s*<Button\n\s*id="board-new-thread"/)
-  assert.match(page, /'w-\[102px\] shrink-0 whitespace-nowrap px-0 py-0', ROW_HEIGHT/)
+  assert.match(page, /<BoardSearchBox board=\{slug\} \/>\n\s*\{tools\}\n\s*<NewThreadButton dropping=\{drop\.over\} /)
+  assert.match(page, /'w-\[34px\] max-md:w-11', ROW_HEIGHT/)
   assert.match(viewMenu, /'h-\[34px\] max-md:h-11 max-md:w-11'/)
 })
 

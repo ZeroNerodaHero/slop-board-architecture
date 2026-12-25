@@ -35,6 +35,7 @@ start() {
   e run -d --name "$name" --hostname "$name" --network "$NET" --ip "$ip" \
     --cap-add NET_ADMIN --sysctl net.ipv4.ip_forward=1 \
     -v "$ROOT:/repo:ro" "$IMAGE" sleep infinity >/dev/null
+  x "$name" ip route add unreachable 10.66.0.0/16 metric 4000
 }
 start hub "$HUB"
 start node1 172.31.66.21
@@ -130,6 +131,7 @@ is_eq "join installs the node drop for new connections only, once" "$(du_count "
 is_eq "and not the old drop that ate the containers' replies" "$(du_count "$du_old")" 0
 is_eq "the tunnel input drop is there once" "$(in_count)" 1
 e run -d --name svc --hostname svc --network "$NET" --ip "$SVC" --cap-add NET_ADMIN "$IMAGE" sleep infinity >/dev/null
+x svc ip route add unreachable 10.66.0.0/16 metric 4000
 x svc ip route add 10.66.0.0/24 via 172.31.66.21
 x -d svc python3 -m http.server 4302 --bind "$SVC" >/dev/null
 x node1 sh -c "iptables -C FORWARD -j DOCKER-USER 2>/dev/null || iptables -I FORWARD -j DOCKER-USER"

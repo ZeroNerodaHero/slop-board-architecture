@@ -102,7 +102,7 @@ fn database_name(url: &str) -> Option<&str> {
 async fn create_database(main: &PgPool, url: &str) -> anyhow::Result<String> {
     let name = database_name(url)
         .ok_or_else(|| anyhow::anyhow!("DEBUG_DATABASE_URL must end in a plain database name (a-z 0-9 _)"))?;
-    main.execute(format!("CREATE DATABASE \"{name}\"").as_str()).await?;
+    crate::db_pool::without_limit(main).await?.execute(format!("CREATE DATABASE \"{name}\"").as_str()).await?;
     Ok(name.to_string())
 }
 
@@ -151,19 +151,20 @@ pub(crate) async fn dropped(s: &AppState) -> i64 {
 }
 
 pub(crate) async fn admins_with_accounts(db: &PgPool, names: Vec<String>) -> Result<Vec<Account>, sqlx::Error> {
+    let mut conn = crate::db_pool::without_limit(db).await?;
     sqlx::query(
         "INSERT INTO admin_pins (name, user_id)
          SELECT name, id FROM users WHERE name = ANY($1) AND password_hash IS NOT NULL
          ON CONFLICT (name) DO NOTHING",
     )
     .bind(&names)
-    .execute(db)
+    .execute(&mut *conn)
     .await?;
     let pinned: Vec<(String, Uuid, String)> = sqlx::query_as(
         "SELECT p.name, u.id, u.name FROM admin_pins p JOIN users u ON u.id = p.user_id WHERE p.name = ANY($1)",
     )
     .bind(&names)
-    .fetch_all(db)
+    .fetch_all(&mut *conn)
     .await?;
     let mut admins: Vec<Account> = Vec::new();
     for name in &names {

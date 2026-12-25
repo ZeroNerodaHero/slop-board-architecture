@@ -105,7 +105,7 @@ test('every board:feed hook hears counts frames, batched into one write', () => 
   }
   assert.match(data, /if \(frame\.type !== 'board_counts'\) return/)
   assert.match(data, /if \(keepNewest\(heldCounts, frame\) && !countsTimer\) countsTimer = setTimeout\(flushCounts, COUNTS_MS\)/)
-  assert.match(data, /return applyCounts\(await getBoards\(changed\), heldCounts\)/)
+  assert.match(data, /return applyCounts\(await getBoards\(changed, loadOptions\(boardKeys\.boards\)\), heldCounts\)/)
   assert.match(data, /if \(frame\.type === 'board_list'\) \{\n    void queryClient\.fetchQuery\(\{ \.\.\.boardsQuery, queryFn: \(\) => loadBoards\(frame\.at\), staleTime: 0 \}\)/)
   assert.match(data, /if \(opened\) for \(const queryKey of \[boardKeys\.boards/)
   assert.doesNotMatch(data, /countBoards|postCounts|stateCounts|unpostCounts/)

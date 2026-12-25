@@ -1,5 +1,5 @@
 import { RiExternalLinkLine, RiGroupLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@remixicon/react';
-import { type CSSProperties, type ReactNode, useId, useRef, useState } from 'react';
+import { type CSSProperties, Fragment, type ReactNode, useId, useMemo, useRef, useState } from 'react';
 
 import {
   ACCENTS,
@@ -28,9 +28,12 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 
+import { cheapPieces } from './cheap-drawing.ts';
+import { plainWeight, tooDear } from './drawing-cost.ts';
 import { FROM, HtmlView } from './HtmlView';
 import { InlineText } from './InlineText';
 import { RichText } from './RichText';
+import { useRoom } from './room';
 
 export type PageMeta = Omit<AboutPage, 'blocks' | 'changed'>;
 
@@ -151,7 +154,8 @@ function Shell({
   children,
   pad = true,
   fit,
-  guide = false
+  guide = false,
+  className
 }: {
   b: AboutBlock;
   name: string;
@@ -159,6 +163,7 @@ function Shell({
   pad?: boolean;
   fit?: TextFit;
   guide?: boolean;
+  className?: string;
 }) {
   const paint = look(b, b.fill !== 'none', b.fill === 'card');
   const style: CSSProperties =
@@ -175,11 +180,13 @@ function Shell({
         FONT[b.font],
         ALIGN[b.align],
         b.fill === 'card' && CARD,
-        (b.fill === 'accent' || b.fill === 'image') && 'overflow-hidden rounded-card border border-transparent bg-cover bg-center text-white [&_*]:text-inherit',
+        (b.fill === 'accent' || b.fill === 'image') &&
+          'overflow-hidden rounded-card border border-transparent bg-cover bg-center text-white [&_*]:text-inherit [[data-fitting]_&]:overflow-visible',
         b.fill === 'image' && b.bg === 0 && 'border-primaryStroke bg-backgroundTertiary',
         pad && b.fill !== 'none' && !fit && 'p-3',
         fit?.className,
-        paint.className
+        paint.className,
+        className
       )}
     >
       {guide && fit && (
@@ -467,7 +474,16 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
   const paint = look(b, b.fill !== 'none', b.fill !== 'none');
   const label = b.label ?? '';
   return (
-    <div style={paint.style} className={cn('flex h-full min-w-0 flex-col overflow-hidden', FONT[b.font], ALIGN[b.align], b.fill !== 'none' && CARD, paint.className)}>
+    <div
+      style={paint.style}
+      className={cn(
+        'flex h-full min-w-0 flex-col overflow-hidden [[data-fitting]_&]:overflow-visible',
+        FONT[b.font],
+        ALIGN[b.align],
+        b.fill !== 'none' && CARD,
+        paint.className
+      )}
+    >
       {header ? (
         <div style={headStyle} className={cn('flex min-h-14 items-end bg-cover bg-center px-3 py-2.5', b.file > 0 && 'min-h-28')}>
           <h3 className={cn('w-full text-lg font-extrabold uppercase leading-tight tracking-wide text-white', ALIGN[b.align])}>{b.title}</h3>
@@ -576,12 +592,27 @@ function Buttons({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
 
 const DAY_OPTIONS = WEEKDAYS.map((d) => ({ value: d, label: d }));
 
+function DayText({ text }: { text: string }) {
+  const room = useRoom();
+  const pieces = useMemo(() => (tooDear(plainWeight(text), room) ? cheapPieces(text, room) : [text]), [text, room]);
+  return (
+    <p className="whitespace-pre-line">
+      {pieces.map((piece, i) => (
+        <Fragment key={i}>
+          {i > 0 && <wbr />}
+          {piece}
+        </Fragment>
+      ))}
+    </p>
+  );
+}
+
 function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   const [day, setDay] = useState(todayIndex);
   const id = `about-days-${useId().replace(/:/g, '')}`;
   const shows = dayShows(b, day);
   return (
-    <Shell b={b} name={name}>
+    <Shell b={b} name={name} className="[[data-fitting]_&]:h-auto [[data-fitting]_&]:min-h-full">
       <Segmented
         id={id}
         label="day"
@@ -591,9 +622,13 @@ function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolea
         disabled={edit}
         className="w-full shrink-0 [&>*]:flex-1"
       />
-      <div id={`${id}-panel`} aria-live="polite" className="relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere]">
+      <div
+        id={`${id}-panel`}
+        aria-live="polite"
+        className="relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere] [[data-fitting]_&]:flex-none"
+      >
         {shows === 'day' ? (
-          <p className="whitespace-pre-line">{b.days?.[day]}</p>
+          <DayText text={b.days?.[day] ?? ''} />
         ) : shows === 'md' ? (
           <HtmlView html={htmlOf(b)} />
         ) : (
@@ -698,21 +733,27 @@ function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta 
   const joined = joinedWord(meta.joined);
   if (joined) figures.push([joined, 'joined']);
   return (
-    <Shell b={b} name={name}>
-      <dl className={cn('flex min-h-0 flex-1 flex-wrap items-center gap-x-6 gap-y-2', JUSTIFY[b.align])}>
-        {figures.map(([value, word]) => (
-          <div key={word} className="flex min-w-0 flex-col">
-            <dt className="order-2 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-textTertiary">{word}</dt>
-            <dd className="order-1 whitespace-nowrap text-xl font-extrabold tabular-nums text-textPrimary">{value}</dd>
+    <div className="h-full min-w-0 min-[560px]:max-[1273px]:[container-type:inline-size]">
+      <Shell b={b} name={name} className={b.fill === 'none' ? undefined : 'min-[560px]:max-[1273px]:px-[min(12px,max(6cqw,17cqw_-_7.5px))]'}>
+        <dl className={cn('flex min-h-0 flex-1 flex-wrap items-center gap-x-6 gap-y-2', JUSTIFY[b.align])}>
+          {figures.map(([value, word]) => (
+            <div key={word} className="flex min-w-0 flex-col">
+              <dt className="order-2 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-textTertiary min-[560px]:max-[1273px]:whitespace-normal min-[560px]:max-[1273px]:text-[11px] min-[560px]:max-[1273px]:[overflow-wrap:anywhere] min-[560px]:max-[1273px]:[@container(max-width:92px)]:normal-case min-[560px]:max-[1273px]:[@container(max-width:92px)]:tracking-normal">
+                {word}
+              </dt>
+              <dd className="order-1 whitespace-nowrap text-xl font-extrabold tabular-nums text-textPrimary min-[560px]:max-[1273px]:whitespace-normal min-[560px]:max-[1273px]:text-[length:max(11px,min(1.25rem,15.5cqw))] min-[560px]:max-[1273px]:[overflow-wrap:anywhere]">
+                {value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {b.socials && meta.socials.links.length > 0 && (
+          <div className={cn('flex', JUSTIFY[b.align])}>
+            <Chips name={name} meta={meta} />
           </div>
-        ))}
-      </dl>
-      {b.socials && meta.socials.links.length > 0 && (
-        <div className={cn('flex', JUSTIFY[b.align])}>
-          <Chips name={name} meta={meta} />
-        </div>
-      )}
-    </Shell>
+        )}
+      </Shell>
+    </div>
   );
 }
 

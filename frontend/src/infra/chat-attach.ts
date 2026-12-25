@@ -126,12 +126,13 @@ export class Attachments {
   readonly anyAtom: Atom<boolean>;
 
   private uploads = new Map<string, Promise<void>>();
+  private leaving = new Map<string, () => void>();
   private away = new Set<Attached>();
   private notice: (text: string) => void;
-  private sealing: () => Sealing | null;
+  private sealing: () => Sealing | null | Promise<Sealing | null>;
   private kind: () => UploadKind;
 
-  constructor(kind: () => UploadKind, notice: (text: string) => void, sealing: () => Sealing | null = () => null) {
+  constructor(kind: () => UploadKind, notice: (text: string) => void, sealing: () => Sealing | null | Promise<Sealing | null> = () => null) {
     this.kind = kind;
     this.notice = notice;
     this.sealing = sealing;
@@ -174,7 +175,7 @@ export class Attachments {
     const gone = now.find((p) => p.key === key);
     if (!gone) return;
     URL.revokeObjectURL(gone.previewUrl);
-    this.uploads.delete(key);
+    this.leave(key);
     store.set(
       this.picturesAtom,
       now.filter((p) => p.key !== key)
@@ -213,7 +214,7 @@ export class Attachments {
     const clip = this.video();
     if (!clip) return;
     URL.revokeObjectURL(clip.previewUrl);
-    this.uploads.delete(clip.key);
+    this.leave(clip.key);
     store.set(this.videoAtom, null);
   }
 
@@ -235,7 +236,7 @@ export class Attachments {
     const voice = this.voice();
     if (!voice) return;
     URL.revokeObjectURL(voice.previewUrl);
-    this.uploads.delete(voice.key);
+    this.leave(voice.key);
     store.set(this.voiceAtom, null);
   }
 
@@ -304,96 +305,127 @@ export class Attachments {
     );
   }
 
+  dropRefused(error: string): boolean {
+    const { pictures, video, voice } = this.now();
+    const bad = pictures.filter((p) => p.error === error);
+    for (const picture of bad) this.removePicture(picture.key);
+    if (video?.error === error) this.removeVideo();
+    if (voice?.error === error) this.removeVoice();
+    return bad.length > 0 || video?.error === error || voice?.error === error;
+  }
+
   clear() {
     const gone = this.take();
     releaseAttached(gone);
-    for (const key of attachedKeys(gone)) this.uploads.delete(key);
+    for (const key of attachedKeys(gone)) {
+      this.uploads.delete(key);
+      this.leaving.delete(key);
+    }
   }
 
   private startUpload(key: string) {
     const picture = this.pictures().find((p) => p.key === key);
     if (!picture) return;
-    const sealing = this.sealing();
-    if (sealing) {
-      this.track(
-        key,
-        sealing
-          .picture(picture.file, (sent) => this.sentPicture(key, sent))
-          .then(
-            (sealed) => this.patchPicture(key, { status: 'ready', sealed, error: undefined, sent: 1 }),
-            (err: unknown) => this.patchPicture(key, { status: 'error', error: wordsOf(messageOf(err)) })
-          )
+    this.choose(
+      key,
+      (sealing) => (sealing ? this.sealPicture(key, picture.file, sealing) : this.plainPicture(key, picture.file)),
+      (error) => this.patchPicture(key, { status: 'error', error: wordsOf(error) })
+    );
+  }
+
+  private sealPicture(key: string, file: File, sealing: Sealing): Promise<void> {
+    return sealing
+      .picture(file, (sent) => this.sentPicture(key, sent))
+      .then(
+        (sealed) => this.patchPicture(key, { status: 'ready', sealed, error: undefined, sent: 1 }),
+        (err: unknown) => this.patchPicture(key, { status: 'error', error: wordsOf(messageOf(err)) })
       );
-      return;
-    }
-    const run: Promise<void> = compressChatImage(picture.file)
+  }
+
+  private plainPicture(key: string, file: File): Promise<void> {
+    return compressChatImage(file)
       .then(async (blob) => {
-        if (await isHeic(picture.file)) this.showPicture(key, blob);
+        if (await isHeic(file)) this.showPicture(key, blob);
         const [saved, measured] = await Promise.all([api.uploadChatImage(blob, this.kind(), (sent) => this.sentPicture(key, sent)), measurePicture(blob)]);
         return { id: saved.id, size: sizeOf([saved.width, saved.height]) ?? measured ?? undefined };
       })
       .then(
         (saved) => this.patchPicture(key, { status: 'ready', id: saved.id, size: saved.size, error: undefined, sent: 1 }),
         (err: unknown) => (isVpn(err) && !this.heldWith(key) ? this.removePicture(key) : this.patchPicture(key, { status: 'error', error: wordsOf(messageOf(err)) }))
-      )
-      .finally(() => {
-        if (this.uploads.get(key) === run) this.uploads.delete(key);
-      });
-    this.uploads.set(key, run);
+      );
   }
 
   private startVideo(key: string) {
     const clip = this.video();
     if (!clip || clip.key !== key) return;
-    const sealing = this.sealing();
-    if (sealing) {
-      this.track(
-        key,
-        sealing
-          .video(clip.file, (progress) => this.patchVideo(key, { progress }))
-          .then(
-            (sealed) => this.patchVideo(key, { status: 'ready', sealed, progress: 1, error: undefined }),
-            (err: unknown) => this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) })
-          )
-      );
-      return;
-    }
-    const run: Promise<void> = uploadVideo(clip.file, this.kind(), (progress) => this.patchVideo(key, { progress }))
+    this.choose(
+      key,
+      (sealing) => (sealing ? this.sealVideo(key, clip, sealing) : this.plainVideo(key, clip)),
+      (error) => this.patchVideo(key, { status: 'error', error: wordsOf(error) })
+    );
+  }
+
+  private sealVideo(key: string, clip: PendingClip, sealing: Sealing): Promise<void> {
+    return sealing
+      .video(clip.file, (progress) => this.patchVideo(key, { progress }))
       .then(
-        (video) => this.patchVideo(key, { status: 'ready', video, progress: 1, error: undefined }),
-        (err: unknown) => (isVpn(err) && !this.heldWith(key) ? this.dropVideo(key) : this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) }))
-      )
-      .finally(() => {
-        if (this.uploads.get(key) === run) this.uploads.delete(key);
-      });
-    this.uploads.set(key, run);
+        (sealed) => this.patchVideo(key, { status: 'ready', sealed, progress: 1, error: undefined }),
+        (err: unknown) => this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) })
+      );
+  }
+
+  private plainVideo(key: string, clip: PendingClip): Promise<void> {
+    return uploadVideo(clip.file, this.kind(), (progress) => this.patchVideo(key, { progress })).then(
+      (video) => this.patchVideo(key, { status: 'ready', video, progress: 1, error: undefined }),
+      (err: unknown) => (isVpn(err) && !this.heldWith(key) ? this.dropVideo(key) : this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) }))
+    );
   }
 
   private startVoice(key: string) {
     const voice = this.voice();
     if (!voice || voice.key !== key) return;
-    const sealing = this.sealing();
-    if (sealing) {
-      this.track(
-        key,
-        sealing
-          .voice(voice.blob, voice.durationMs, voice.peaks, (progress) => this.patchVoice(key, { progress }))
-          .then(
-            (sealed) => this.patchVoice(key, { status: 'ready', sealed, progress: 1, error: undefined }),
-            (err: unknown) => this.patchVoice(key, { status: 'error', error: messageOf(err) })
-          )
-      );
-      return;
-    }
-    const run: Promise<void> = uploadVoice(voice.blob, voice.peaks, this.kind(), (progress) => this.patchVoice(key, { progress }))
+    this.choose(
+      key,
+      (sealing) => (sealing ? this.sealVoice(key, voice, sealing) : this.plainVoice(key, voice)),
+      (error) => this.patchVoice(key, { status: 'error', error })
+    );
+  }
+
+  private sealVoice(key: string, voice: PendingVoice, sealing: Sealing): Promise<void> {
+    return sealing
+      .voice(voice.blob, voice.durationMs, voice.peaks, (progress) => this.patchVoice(key, { progress }))
       .then(
-        (audio) => this.patchVoice(key, { status: 'ready', audio, progress: 1, error: undefined }),
-        (err: unknown) => (isVpn(err) && !this.heldWith(key) ? this.dropVoice(key) : this.patchVoice(key, { status: 'error', error: messageOf(err) }))
-      )
-      .finally(() => {
-        if (this.uploads.get(key) === run) this.uploads.delete(key);
-      });
-    this.uploads.set(key, run);
+        (sealed) => this.patchVoice(key, { status: 'ready', sealed, progress: 1, error: undefined }),
+        (err: unknown) => this.patchVoice(key, { status: 'error', error: messageOf(err) })
+      );
+  }
+
+  private plainVoice(key: string, voice: PendingVoice): Promise<void> {
+    return uploadVoice(voice.blob, voice.peaks, this.kind(), (progress) => this.patchVoice(key, { progress })).then(
+      (audio) => this.patchVoice(key, { status: 'ready', audio, progress: 1, error: undefined }),
+      (err: unknown) => (isVpn(err) && !this.heldWith(key) ? this.dropVoice(key) : this.patchVoice(key, { status: 'error', error: messageOf(err) }))
+    );
+  }
+
+  private choose(key: string, start: (sealing: Sealing | null) => Promise<void>, refuse: (error: string) => void) {
+    try {
+      const sealing = this.sealing();
+      if (!(sealing instanceof Promise)) this.track(key, start(sealing));
+      else
+        this.track(
+          key,
+          sealing.then(
+            (known) => (this.holds(key) ? start(known) : undefined),
+            (err: unknown) => refuse(messageOf(err))
+          )
+        );
+    } catch (err) {
+      refuse(messageOf(err));
+    }
+  }
+
+  private holds(key: string): boolean {
+    return !!this.heldWith(key) || attachedKeys(this.now()).includes(key);
   }
 
   private dropVideo(key: string) {
@@ -405,10 +437,19 @@ export class Attachments {
   }
 
   private track(key: string, work: Promise<void>) {
-    const run = work.finally(() => {
-      if (this.uploads.get(key) === run) this.uploads.delete(key);
+    const left = new Promise<void>((leave) => this.leaving.set(key, leave));
+    const run = Promise.race([work, left]).finally(() => {
+      if (this.uploads.get(key) !== run) return;
+      this.uploads.delete(key);
+      this.leaving.delete(key);
     });
     this.uploads.set(key, run);
+  }
+
+  private leave(key: string) {
+    this.leaving.get(key)?.();
+    this.leaving.delete(key);
+    this.uploads.delete(key);
   }
 
   private heldWith(key: string): Attached | undefined {

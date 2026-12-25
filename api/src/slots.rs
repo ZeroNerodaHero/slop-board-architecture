@@ -407,6 +407,11 @@ fn rewrite_args(name: &str, rest: &mut [Vec<u8>], prefix: &[u8]) {
                 }
             }
         }
+        "XINFO" => {
+            for arg in rest.iter_mut().skip(1).take(1) {
+                prefix_bytes(arg, prefix);
+            }
+        }
         "KEYS" => prefix_bytes(&mut rest[0], prefix),
         _ => prefix_bytes(&mut rest[0], prefix),
     }
@@ -626,6 +631,11 @@ mod tests {
         let ev = args_of(&super::rewrite_cmd(&eval, p).unwrap());
         assert_eq!(ev[3], b"slot:beta:lock:1".to_vec());
         assert_eq!(ev[4], b"tok".to_vec());
+
+        let mut xinfo = redis::cmd("XINFO");
+        xinfo.arg("STREAM").arg("chat:gaming/general");
+        assert_eq!(args_of(&super::rewrite_cmd(&xinfo, p).unwrap())[1..], [b"STREAM".to_vec(), b"slot:beta:chat:gaming/general".to_vec()]);
+
         let mut xadd = redis::cmd("XADD");
         xadd.arg("events").arg("*").arg("k").arg("v");
         assert_eq!(args_of(&super::rewrite_cmd(&xadd, p).unwrap())[1], b"slot:beta:events".to_vec());

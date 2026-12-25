@@ -1,10 +1,12 @@
 import { RiArrowDownSLine } from '@remixicon/react'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { Navigate, useLocation, useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
+import { NewThreadDialog } from '@/app/board/compose'
 import { useArchive, useBoardEvents, useListedBoard, useThreadPosts, useThreads } from '@/app/board/data'
+import { resumeWaiting } from '@/app/board/drafts'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
@@ -28,6 +30,7 @@ export function BoardStage() {
   const mobile = useIsMobile()
   const location = useLocation()
   const [listOpen, setListOpen] = useState(false)
+  const [composing, setComposing] = useState<{ board: string; file: File | null } | null>(null)
   const listed = useListedBoard(slug)
   const { filters, ready } = useFilters()
   const prefs = useViewPrefs()
@@ -38,9 +41,15 @@ export function BoardStage() {
   const subject = posts.thread?.subject
   useBoardEvents(slug, thread)
   const board = listed.board ?? posts.board ?? archived.board
+  const listReady = ready && (archive ? archived.settled : active.settled)
+  const listShown = !!board && (mobile ? !open : open || listReady)
+  const resuming = listShown && !(mobile && archive) && resumeWaiting(slug) !== null
+  if (resuming && composing?.board !== slug) setComposing({ board: slug, file: null })
+  else if (composing && mobile && open) setComposing(null)
+  else if (composing && composing.board !== slug) setComposing(mobile || !listShown ? null : { ...composing, board: slug })
   const lead = open ? subject : archive ? 'archive' : null
   useTabTitle(board ? (lead ? `${lead} · /${board.title}/` : `/${board.title}/`) : null)
-  const listFailure = active.failure ?? archived.failure
+  const listFailure = archive ? archived.failure : mobile && open ? null : active.failure
   const titleId = open ? 'thread-title' : 'board-title'
   const error = board ? null : (listed.failure ?? posts.failure)
   const failure = error ? failureOf(error) : null
@@ -75,27 +84,33 @@ export function BoardStage() {
       id="threads-failed"
       retry
       words={listError}
-      onClose={() => {
-        if (active.failure) void active.retry()
-        if (archived.failure) void archived.retry()
-      }}
+      onClose={() => void (archive ? archived : active).retry()}
     />
   )
+  const withComposer = (page: ReactNode) => (
+    <>
+      {page}
+      {board && composing?.board === slug && (
+        <NewThreadDialog key={slug} board={slug} boardTitle={board.title} postMax={board.postMax ?? 2000} initialFile={composing.file} onClose={() => setComposing(null)} />
+      )}
+    </>
+  )
   if (mobile) {
-    const card = active.cards.find((item) => item.slug === thread) ?? null
-    const listReady = ready && (archive ? archived.settled : active.settled)
-    return (
+    return withComposer(
       <PageFrame
+        fit
         titleId={titleId}
-        phoneBar={open ? <PhoneThreadBar board={board} slug={slug} card={card} /> : <PhoneBoardBar key={slug} board={board} archive={archive} />}
+        phoneBar={open ? <PhoneThreadBar board={board} /> : <PhoneBoardBar key={slug} slug={slug} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
       >
         <div className={PHONE_STAGE}>
           {open && board ? (
-            <ThreadPage phone spec={board} cards={[]} total={null} loading={false} listOpen={false} onList={setListOpen} />
+            <div key="thread" className="contents">
+              <ThreadPage phone spec={board} cards={[]} total={null} loading={false} listOpen={false} onList={setListOpen} />
+            </div>
           ) : open ? (
             <PhoneThreadBones />
           ) : board ? (
-            <PhoneBoard key={location.key} place={location.key} board={board} archive={archive} loading={!listReady} failed={!!listFailure} cards={archive ? archived.cards : active.cards} more={archive && archived.more} next={archived.next} />
+            <PhoneBoard key={location.key} place={location.key} query={query} loading={!listReady} failed={!!listFailure} cards={archive ? archived.cards : active.cards} more={archive && archived.more} next={archived.next} />
           ) : (
             <PhoneBoardBones />
           )}
@@ -115,8 +130,8 @@ export function BoardStage() {
       </PageFrame>
     )
   }
-  if (!board || (!open && !(ready && (archive ? archived.settled : active.settled)))) {
-    return (
+  if (!board || (!open && !listReady)) {
+    return withComposer(
       <>
         <BoardSkeleton title={title} titleId={titleId} open={open} archive={archive} mobile={mobile} />
         {failure && (
@@ -134,7 +149,7 @@ export function BoardStage() {
       </>
     )
   }
-  const listLoading = !ready || !active.settled
+  const listLoading = !listReady
   const total = listFailure ? null : (archive ? archived.cards : active.cards).length
   const cards = arrange(
     (ready ? (archive ? archived.cards : active.cards) : []).filter(
@@ -142,7 +157,7 @@ export function BoardStage() {
     ),
     prefs
   )
-  return (
+  return withComposer(
     <PageFrame
       wide
       shell
@@ -157,6 +172,7 @@ export function BoardStage() {
           archivedPage={archive}
           open={open && !mobile}
           tuck={open && mobile}
+          onCompose={(file) => setComposing({ board: slug, file })}
           tools={open ? undefined : <ViewMenu archived={archive} shown={cards.length} total={total} />}
         >
           <ThreadSidebar
@@ -169,7 +185,7 @@ export function BoardStage() {
           />
         </BoardColumn>
         {open && (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
+          <div key="thread" className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
             <ThreadPage spec={board} cards={cards} total={total} loading={listLoading} listOpen={listOpen} onList={setListOpen} />
           </div>
         )}

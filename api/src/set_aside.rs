@@ -30,10 +30,14 @@ fn aside_key(key: &str, uid: Uuid) -> String {
 }
 
 pub(crate) async fn move_rows(tx: &mut PgConnection, from: &str, to: &str) -> Result<(), sqlx::Error> {
+    crate::db_pool::allow_big_change(tx).await?;
     for sql in [
         "UPDATE chat_lines SET channel = $2 WHERE channel = $1",
         "UPDATE chat_reactions SET channel = $2 WHERE channel = $1",
         "UPDATE chat_embeds SET channel = $2 WHERE channel = $1",
+        "UPDATE chat_images SET posted_channel = $2 WHERE posted_channel = $1",
+        "UPDATE chat_videos SET posted_channel = $2 WHERE posted_channel = $1",
+        "UPDATE chat_audio SET posted_channel = $2 WHERE posted_channel = $1",
     ] {
         sqlx::query(sql).bind(from).bind(to).execute(&mut *tx).await?;
     }
@@ -85,6 +89,7 @@ pub(crate) async fn begin_in(db: &PgPool, room: &str, uid: Uuid) -> Result<(Tran
 }
 
 pub(crate) struct Held {
+    pub(crate) uid: Uuid,
     pub(crate) tx: Transaction<'static, Postgres>,
     pub(crate) room: String,
     pub(crate) slot: SemaphorePermit<'static>,
@@ -97,10 +102,12 @@ pub(crate) async fn hold(db: &PgPool, uid: Uuid) -> Result<Option<Held>, ApiErro
         let Ok(Ok(slot)) = timeout_at(until, SLOTS.acquire()).await else { return Err(busy()) };
         let mut tx = db.begin().await?;
         match look(&mut tx, uid).await? {
-            Look::Held(room) => return Ok(Some(Held { tx, room, slot })),
+            Look::Held(room) => return Ok(Some(Held { uid, tx, room, slot })),
             Look::Gone => return Ok(None),
             Look::Taken => tx.rollback().await?,
         }
+        #[cfg(test)]
+        testing::turn_away(uid);
         drop(slot);
         let next = Instant::now() + pause.next();
         if next >= until {
@@ -136,6 +143,24 @@ pub(crate) async fn free_name(tx: &mut PgConnection, redis: &Redis, room: &str) 
         move_key(redis, &key, &aside_key(&key, uid)).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+
+    use uuid::Uuid;
+
+    static TURNED_AWAY: LazyLock<Mutex<HashMap<Uuid, usize>>> = LazyLock::new(Mutex::default);
+
+    pub(super) fn turn_away(uid: Uuid) {
+        *TURNED_AWAY.lock().unwrap().entry(uid).or_default() += 1;
+    }
+
+    pub(crate) fn turned_away(uid: Uuid) -> usize {
+        TURNED_AWAY.lock().unwrap().get(&uid).copied().unwrap_or(0)
+    }
 }
 
 #[cfg(test)]

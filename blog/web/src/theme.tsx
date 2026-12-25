@@ -1,12 +1,13 @@
 import { RiMoonLine, RiSunLine } from '@remixicon/react';
 import { useState } from 'react';
 
+import { readSaved, save } from './saved';
 import { buttonClass, Tooltip } from './ui';
 
 const KEY = 'blog-theme';
 
 export function applySavedTheme() {
-  document.documentElement.dataset.theme = localStorage.getItem(KEY) === 'paper' ? 'paper' : 'dark';
+  document.documentElement.dataset.theme = readSaved(KEY) === 'paper' ? 'paper' : 'dark';
 }
 
 export function ThemeToggle() {
@@ -15,7 +16,7 @@ export function ThemeToggle() {
     const next = !paper;
     setPaper(next);
     document.documentElement.dataset.theme = next ? 'paper' : 'dark';
-    localStorage.setItem(KEY, next ? 'paper' : 'dark');
+    save(KEY, next ? 'paper' : 'dark');
   };
   const label = paper ? 'dark theme' : 'paper theme';
   return (

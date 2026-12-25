@@ -1,4 +1,4 @@
-const { chromium } = require('playwright');
+const { chromium } = require('./browser');
 const crypto = require('crypto');
 
 const expect = (cond, what) => {
@@ -101,7 +101,7 @@ async function pageSurvivesOddAnswers(browser, MON) {
     const row = (await page.textContent('table.eps tr.ep')) || '';
     expect(/no-spark-no-percentiles/.test(row), `the odd row is not in the table: "${row}"`);
     const tabs = await page.$$eval('#views button', (bs) => bs.map((b) => b.textContent));
-    expect(tabs.join('|') === 'host|containers|endpoints|calls|deploys|mod|settings', `the tabs read ${tabs.join(', ')}`);
+    expect(tabs.join('|') === "host|containers|endpoints|calls|deploys|what's built|mod|settings", `the tabs read ${tabs.join(', ')}`);
     await page.click('#views button[data-id="calls"]');
     await page.waitForSelector('table.eps tr.ep', { timeout: 10000 });
     await page.click('#views button[data-id="containers"]');
@@ -1192,7 +1192,7 @@ if (require.main === module) {
   (async () => {
     const MON = process.env.MONITOR_URL || 'http://127.0.0.1:3002';
     const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
-    const browser = await chromium.launch({ ...opts, headless: true });
+    const browser = await chromium.launch(opts);
     try {
       for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, archZoomPan, pageSurvivesOddAnswers, modTab]) {
         try {

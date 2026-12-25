@@ -74,7 +74,7 @@ class H(BaseHTTPRequestHandler):
         self.send(404, {})
 ThreadingHTTPServer((host, port), H).serve_forever()
 PY
-printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=127.0.0.2\nNODE_TRUSTED=yes\nNODE_REPLICA=no\n' > "$T/node/pair.env"
+printf 'NODE_NAME=node9\nNODE_IP=127.0.0.9\nHUB_IP=127.0.0.2\nNODE_TRUSTED=yes\nNODE_REPLICA=no\n' > "$T/node/pair.env"
 printf 'opstoken-SECRET-0123456789\n' > "$T/node/ops_token"
 
 python3 "$T/serve.py" 127.0.0.1 4300 agent & PIDS+=("$!")
@@ -94,7 +94,7 @@ stats() { "$ROOT/scripts/slop-stats" --once; }
 
 echo "== everything up"
 out="$(stats)"
-has "names the node, its tunnel ip and role" "$out" "slop stats: node9  10.66.0.9  node"
+has "names the node, its tunnel ip and role" "$out" "slop stats: node9  127.0.0.9  node"
 has "host cpu, load and ram" "$out" "host   cpu "
 has "the tunnel handshake" "$out" "tunnel wg-slop handshake 12s ago"
 has "the hub answers" "$out" "hub 127.0.0.2:4400 ok"
@@ -145,8 +145,11 @@ has "local agent still shows" "$out" "agent ok build"
 has "containers still show" "$out" "chat-node9"
 
 echo "== the hub and the internet black-holed"
+python3 "$ROOT/test/fleet/silent_port.py" "$T/silent" & PIDS+=("$!")
+for _ in $(seq 1 100); do [ -s "$T/silent" ] && break; sleep 0.1; done
+silent="$(cat "$T/silent")"
 start=$(date +%s)
-out="$(SLOP_STATS_HUB_URL=http://10.255.255.1:4400/health SLOP_STATS_PUBLIC_URL=http://10.255.255.1/health stats)"
+out="$(SLOP_STATS_HUB_URL="http://127.0.0.1:$silent/health" SLOP_STATS_PUBLIC_URL="http://127.0.0.1:$silent/health" stats)"
 took=$(( $(date +%s) - start ))
 has "the hub times out to unreachable" "$out" "unreachable"
 has "the internet too" "$out" "internet unreachable"

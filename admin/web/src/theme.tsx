@@ -1,6 +1,7 @@
 import { RiMoonLine, RiSunLine } from '@remixicon/react';
 import { useState } from 'react';
 
+import { readSaved, save } from './saved';
 import { Tooltip } from './ui';
 
 export type Theme = 'dark' | 'paper';
@@ -8,7 +9,7 @@ export type Theme = 'dark' | 'paper';
 const THEME_KEY = 'admin.theme';
 
 export function savedTheme(): Theme {
-  const saved = localStorage.getItem(THEME_KEY);
+  const saved = readSaved(THEME_KEY);
   if (saved === 'dark' || saved === 'paper') return saved;
   return window.matchMedia('(prefers-color-scheme: light)').matches ? 'paper' : 'dark';
 }
@@ -32,7 +33,7 @@ export function ThemeToggle() {
         type="button"
         aria-label={label}
         onClick={() => {
-          localStorage.setItem(THEME_KEY, next);
+          save(THEME_KEY, next);
           applyTheme(next);
           setTheme(next);
         }}

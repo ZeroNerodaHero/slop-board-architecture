@@ -1,7 +1,13 @@
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv6Addr};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
 use axum::http::{header, HeaderMap, StatusCode};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use crate::accounts::Level;
@@ -185,28 +191,145 @@ pub(crate) fn client_ip(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
+pub(crate) fn counted_as(ip: &str) -> String {
+    match ip.trim().parse() {
+        Ok(IpAddr::V4(v4)) => v4.to_string(),
+        Ok(IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => format!("{}/64", Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),
+        },
+        Err(_) => ip.to_owned(),
+    }
+}
+
+pub(crate) fn counted_ip(headers: &HeaderMap) -> String {
+    counted_as(&client_ip(headers))
+}
+
 fn fails_key(headers: &HeaderMap) -> String {
-    format!("adminsite:fails:{}", client_ip(headers))
+    format!("adminsite:fails:{}", counted_ip(headers))
 }
 
 pub(crate) fn name_fails_key(name: &str) -> String {
     format!("adminsite:fails:u:{}", hash(&name.trim().to_lowercase()))
 }
 
-static TRY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) const TURN_WAIT: Duration = Duration::from_secs(5);
 
-pub(crate) async fn one_try() -> tokio::sync::MutexGuard<'static, ()> {
-    TRY.lock().await
+#[derive(Default)]
+struct Line {
+    next: tokio::sync::Mutex<()>,
+    trying: watch::Sender<i64>,
 }
 
-pub(crate) async fn too_many_fails(app: &App, headers: &HeaderMap, name: &str) -> Result<(), Refusal> {
-    for key in [fails_key(headers), name_fails_key(name)] {
-        let n = app.kv.get(&key).await?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
-        if n >= MAX_FAILS {
-            return Err(Refusal(StatusCode::TOO_MANY_REQUESTS, "too many tries, wait a bit", "login"));
+type Lines = HashMap<String, (usize, Arc<Line>)>;
+
+#[derive(Clone)]
+pub(crate) struct Tries {
+    wait: Duration,
+    lines: Arc<Mutex<Lines>>,
+    checking: Arc<Semaphore>,
+}
+
+impl Tries {
+    pub(crate) fn new(wait: Duration) -> Tries {
+        Tries { wait, lines: Arc::default(), checking: Arc::new(Semaphore::new(1)) }
+    }
+
+    fn lines(&self) -> MutexGuard<'_, Lines> {
+        self.lines.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn join(&self, key: String) -> Place {
+        let line = {
+            let mut lines = self.lines();
+            let (here, line) = lines.entry(key.clone()).or_default();
+            *here += 1;
+            line.clone()
+        };
+        Place { tries: self.clone(), key, line, trying: false }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lines().is_empty()
+    }
+}
+
+struct Place {
+    tries: Tries,
+    key: String,
+    line: Arc<Line>,
+    trying: bool,
+}
+
+impl Place {
+    fn start(&mut self) {
+        self.trying = true;
+        self.line.trying.send_modify(|n| *n += 1);
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        if self.trying {
+            self.line.trying.send_modify(|n| *n -= 1);
+        }
+        let mut lines = self.tries.lines();
+        if let Some((here, _)) = lines.get_mut(&self.key) {
+            *here -= 1;
+            if *here == 0 {
+                lines.remove(&self.key);
+            }
         }
     }
-    Ok(())
+}
+
+pub(crate) struct Turn([Place; 2]);
+
+impl Turn {
+    pub(crate) async fn check(&self) -> Result<OwnedSemaphorePermit, Refusal> {
+        let tries = &self.0[0].tries;
+        match tokio::time::timeout(tries.wait, tries.checking.clone().acquire_owned()).await {
+            Ok(Ok(permit)) => Ok(permit),
+            _ => Err(busy()),
+        }
+    }
+}
+
+pub(crate) fn busy() -> Refusal {
+    Refusal(StatusCode::SERVICE_UNAVAILABLE, "database is busy", "retry")
+}
+
+pub(crate) async fn turn(app: &App, headers: &HeaderMap, name: &str) -> Result<Turn, Refusal> {
+    let mut places = [fails_key(headers), name_fails_key(name)].map(|key| app.tries.join(key));
+    tokio::time::timeout(app.tries.wait, let_in(app, &mut places)).await.unwrap_or_else(|_| Err(busy()))?;
+    Ok(Turn(places))
+}
+
+async fn let_in(app: &App, places: &mut [Place; 2]) -> Result<(), Refusal> {
+    let lines = places.each_ref().map(|p| p.line.clone());
+    let _next = (lines[0].next.lock().await, lines[1].next.lock().await);
+    let [mut by_ip, mut by_name] = lines.each_ref().map(|l| l.trying.subscribe());
+    loop {
+        let trying = [*by_ip.borrow_and_update(), *by_name.borrow_and_update()];
+        let mut room = true;
+        for (place, trying) in places.iter().zip(trying) {
+            let fails = app.kv.get(&place.key).await?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+            if fails >= MAX_FAILS {
+                return Err(Refusal(StatusCode::TOO_MANY_REQUESTS, "too many tries, wait a bit", "login"));
+            }
+            room &= fails + trying < MAX_FAILS;
+        }
+        if room {
+            places.iter_mut().for_each(Place::start);
+            return Ok(());
+        }
+        tokio::select! {
+            _ = by_ip.changed() => {}
+            _ = by_name.changed() => {}
+        }
+    }
 }
 
 pub(crate) async fn count_fail(app: &App, headers: &HeaderMap, name: &str) -> Result<(), redis::RedisError> {
@@ -280,6 +403,16 @@ mod tests {
         assert_eq!(account_of("acct:nope:1"), None);
         assert_eq!(account_of(&format!("acct:{id}")), None);
         assert_eq!(account_of(&format!("acct:{id}:x")), None);
+    }
+
+    #[test]
+    fn admin_counts_one_ipv6_home_as_one_address() {
+        assert_eq!(counted_as("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+        assert_eq!(counted_as("2001:DB8:1:2:ffff:1:2:3"), counted_as("2001:db8:1:2::1"));
+        assert_ne!(counted_as("2001:db8:1:3::1"), counted_as("2001:db8:1:2::1"));
+        assert_eq!(counted_as("203.0.113.9"), "203.0.113.9");
+        assert_eq!(counted_as("::ffff:203.0.113.9"), "203.0.113.9");
+        assert_eq!(counted_as("unknown"), "unknown");
     }
 
     #[test]

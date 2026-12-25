@@ -5,6 +5,7 @@ import { api, messageOf } from '@/infra/api';
 import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
 import { EMOTE_NAME, EMOTE_NAME_RULE, emoteRows, emoteSlots, emoteSrc, type GroupEmote, loadMyEmotes, MAX_EMOTES, rowsThatFit } from '@/infra/emotes';
 import { EMOTE_PICTURE } from '@/infra/picture';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { FADE_MS, HOLD_MS, useUpload } from '@/infra/upload';
 import { TOOL } from '@/shared-components/about/tool';
 import { Button } from '@/shared-components/Button';
@@ -409,7 +410,7 @@ function EmoteView({
                 value={renaming}
                 onChange={(e) => onRename(cleanEmoteName(e.target.value))}
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
+                  if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
                     e.preventDefault();
                     e.stopPropagation();
                     onRename(null);

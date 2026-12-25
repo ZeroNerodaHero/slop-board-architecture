@@ -2,11 +2,13 @@ import { atom } from 'jotai';
 
 import { identifiedAs, presenceChanged, presenceLost } from '@/infra/atoms/presence-atoms';
 import type { LinkPhase, ServerFrame } from '@/infra/frames';
-import { acquireTopic, onRtFrame, onRtPhase, onRtResume, rtIdentify, startRt } from '@/infra/rt/client';
+import { acquireTopic, onRtFrame, onRtPhase, onRtResume, rtIdentify, rtSteady, startRt } from '@/infra/rt/client';
 import type { Release } from '@/infra/rt/refs';
 import { store } from '@/infra/store';
 
 export const eventsPhaseAtom = atom<LinkPhase>('off');
+
+export const eventsSteady = (): boolean => store.get(eventsPhaseAtom) === 'open' && rtSteady();
 
 export type EventsListener = (event: ServerFrame | { type: 'link'; phase: LinkPhase }) => void;
 const listeners = new Set<EventsListener>();
@@ -25,14 +27,30 @@ function wanted(name: string): boolean {
   return watching.has(name) || held.has(name);
 }
 
+let named: string | null | undefined;
+let tookOver = false;
+
+export const linkTookOver = (): boolean => tookOver;
+
+function nameLink(frame: ServerFrame) {
+  if (frame.type === 'me') {
+    tookOver = named !== undefined && named !== frame.name;
+    named = frame.name;
+  } else if (frame.type === 'renamed' && frame.name === named) named = frame.to;
+}
+
 function setPhase(phase: LinkPhase) {
   if (store.get(eventsPhaseAtom) === phase) return;
   store.set(eventsPhaseAtom, phase);
-  if (phase !== 'open') presenceLost();
+  if (phase !== 'open') {
+    named = undefined;
+    presenceLost();
+  }
   for (const l of listeners) l({ type: 'link', phase });
 }
 
 function dispatch(frame: ServerFrame) {
+  nameLink(frame);
   if (frame.type === 'me') identifiedAs(frame.name, frame.presence, frame.status);
   else if (frame.type === 'presence') presenceChanged(frame.name, frame.presence);
   for (const l of listeners) l(frame);
@@ -72,6 +90,7 @@ export function startEvents(): void {
   });
   onRtPhase(setPhase);
   onRtResume(() => {
+    named = undefined;
     if (store.get(eventsPhaseAtom) !== 'open') return;
     for (const l of listeners) l({ type: 'link', phase: 'open' });
   });

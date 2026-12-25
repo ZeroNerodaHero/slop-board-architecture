@@ -2,7 +2,7 @@
 
 const path = require('path');
 
-const { chromium } = require(path.join(__dirname, '..', '..', '..', '..', 'test', 'node_modules', 'playwright'));
+const { chromium } = require(path.join(__dirname, '..', '..', '..', '..', 'test', 'browser'));
 
 const args = process.argv.slice(2);
 const base = (args[0] && /^https?:\/\//.test(args[0]) ? args.shift() : process.env.BASE_URL || 'http://localhost:42069').replace(/\/$/, '');
@@ -133,7 +133,7 @@ function audit() {
 
 (async () => {
   const browser = await chromium.launch({ args: ['--ignore-certificate-errors'] });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, ignoreHTTPSErrors: true });
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, ignoreHTTPSErrors: true })).newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const settle = async () => {

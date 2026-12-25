@@ -43,10 +43,36 @@ function gifAnimated(b: Uint8Array): boolean {
   }
 }
 
+const webpSize = (b: Uint8Array, at: number) => (byte(b, at) | (byte(b, at + 1) << 8) | (byte(b, at + 2) << 16) | (byte(b, at + 3) << 24)) >>> 0;
+
+const isWebp = (b: Uint8Array) => b.length >= 12 && ascii(b, 0, 'RIFF') && ascii(b, 8, 'WEBP');
+
+const WEBP_DRAWN = ['VP8X', 'ICCP', 'ANIM', 'ANMF', 'ALPH', 'VP8 ', 'VP8L'];
+const WEBP_PICTURE = ['ANMF', 'VP8 ', 'VP8L'];
+const WEBP_MOST_OVERSTATED = 8;
+
+export function isCutWebp(b: Uint8Array): boolean {
+  if (!isWebp(b)) return false;
+  let at = 12;
+  let end = 12;
+  let pictured = false;
+  while (at + 8 <= b.length) {
+    const start = at;
+    const len = webpSize(b, at + 4);
+    end = at + 8 + len;
+    if (end > b.length && WEBP_DRAWN.some((kind) => ascii(b, start, kind))) return true;
+    pictured ||= WEBP_PICTURE.some((kind) => ascii(b, start, kind));
+    at = end + (len & 1);
+  }
+  const short = webpSize(b, 4) + 8 - b.length;
+  const endsWhole = end === b.length || at === b.length;
+  return short > 0 && !(pictured && endsWhole && short <= WEBP_MOST_OVERSTATED);
+}
+
 function webpAnimated(b: Uint8Array): boolean {
   let at = 12;
   while (at + 8 <= b.length) {
-    const len = (byte(b, at + 4) | (byte(b, at + 5) << 8) | (byte(b, at + 6) << 16) | (byte(b, at + 7) << 24)) >>> 0;
+    const len = webpSize(b, at + 4);
     if (ascii(b, at, 'VP8X') && byte(b, at + 8) & 0x02) return true;
     if (ascii(b, at, 'ANIM') || ascii(b, at, 'ANMF')) return true;
     at += 8 + len + (len & 1);
@@ -67,7 +93,7 @@ function pngAnimated(b: Uint8Array): boolean {
 
 export function isAnimated(b: Uint8Array): boolean {
   if (ascii(b, 0, 'GIF87a') || ascii(b, 0, 'GIF89a')) return gifAnimated(b);
-  if (b.length >= 12 && ascii(b, 0, 'RIFF') && ascii(b, 8, 'WEBP')) return webpAnimated(b);
+  if (isWebp(b)) return webpAnimated(b);
   if (PNG_MAGIC.every((v, i) => b[i] === v)) return pngAnimated(b);
   return false;
 }

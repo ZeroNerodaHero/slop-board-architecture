@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 
 await import('./alias.ts')
+const { pass, passSeconds, passUntil, startClock } = await import('./clock.ts')
 
 type Frame = Record<string, unknown>
 type Kept = { id: string; key: unknown; from: string; text: unknown; images: unknown; topic: unknown }
@@ -88,6 +89,7 @@ class Upload {
   getResponseHeader() {
     return null
   }
+  abort() {}
   send() {
     uploads.push(this)
   }
@@ -124,13 +126,14 @@ const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { startRt } = await import('../src/infra/rt/client.ts')
 const { startEvents } = await import('../src/infra/events.ts')
-const { renameFailed, takeFailed } = await import('../src/infra/failed-lines.ts')
+const { leaveVoice, renameFailed, takeFailed, takeSeat, takeVoice } = await import('../src/infra/failed-lines.ts')
 await import('../src/infra/atoms/profile-atoms.ts')
 
+startClock()
 store.set(meAtom, 'ann')
 startEvents()
 
-const settle = (ms = 20) => new Promise((done) => setTimeout(done, ms))
+const settle = (ms = 20) => pass(ms)
 const until = async (ok: () => boolean) => {
   for (let i = 0; i < 400 && !ok(); i++) await settle(10)
   assert.ok(ok(), 'waited too long')
@@ -403,6 +406,31 @@ test('a line that comes back never joins a voice message being recorded', async 
   assert.deepEqual(box(room), EMPTY)
   room.setRecording(false)
   await until(() => store.get(room.draftAtom) === 'words')
+  leave()
+})
+
+test('a waiting line leaves the box to a recording of its own account and channel only', async () => {
+  const { room, leave } = await enter()
+  const place = (channel: string) => `chat:${room.server}/${channel}`
+  const recorded = (who: string, channel: string) => leaveVoice(takeSeat(who, place(channel)))({ blob: new Blob(['voice']), durationMs: 1000 })
+  mode = 'mute'
+  await say(room, 'words')
+  room.showChannel('side')
+  sockets.at(-1)!.close()
+  await ready(room)
+  recorded('ann', 'general')
+  room.showChannel('general')
+  room.join()()
+  await settle(900)
+  assert.deepEqual(box(room), EMPTY)
+  assert.ok(takeVoice('ann', place('general')))
+  await until(() => store.get(room.draftAtom) === 'words')
+  room.showChannel('side')
+  recorded('cat', 'general')
+  recorded('ann', 'side')
+  room.showChannel('general')
+  assert.equal(store.get(room.draftAtom), 'words')
+  assert.ok(takeVoice('cat', place('general')) && takeVoice('ann', place('side')))
   leave()
 })
 
@@ -822,6 +850,49 @@ test('a message still uploading goes to the channel it was sent from, not the on
   leave()
 })
 
+for (const [what, start, left] of [
+  ['one edit that replaces its words keeps the new ones whole', 0, 'okay sure'],
+  ['words typed straight on stay without the sent ones', 2, 'ay sure']
+] as const) {
+  test(`while a message is still uploading, ${what}`, async () => {
+    const { room, leave } = await enter()
+    const upload = await speak(room)
+    const going = say(room, 'ok')
+    await settle()
+    room.setDraft('okay sure', { took: { start, end: 2 } })
+    upload.finish('v1')
+    await going
+    await settle()
+    assert.deepEqual(heard(), [{ to: 'general', text: 'ok', audio: 'v1' }])
+    assert.equal(store.get(room.draftAtom), left)
+    leave()
+  })
+}
+
+for (const other of ['okay sure', 'hello']) {
+  test(`while a message is still uploading, undo and redo of "${other}" bring back what each text was`, async () => {
+    for (const [last, left] of [['sent', ''], ['more', 'hi'], ['other', other]] as const) {
+      const { room, leave } = await enter()
+      const upload = await speak(room)
+      const going = say(room, 'ok')
+      await settle()
+      const [sent, more, replaced] = [{}, {}, {}]
+      room.setDraft('ok hi', { took: { start: 2, end: 2 }, left: sent, back: null })
+      room.setDraft(other, { took: { start: 0, end: 5 }, left: more, back: null })
+      room.setDraft('ok hi', { took: null, left: replaced, back: more })
+      room.setDraft('ok', { took: null, left: more, back: sent })
+      if (last !== 'sent') room.setDraft('ok hi', { took: null, left: sent, back: more })
+      if (last === 'other') room.setDraft(other, { took: null, left: more, back: replaced })
+      upload.finish('v1')
+      await going
+      await settle()
+      assert.equal(store.get(room.draftAtom), left, last)
+      room.setDraft('')
+      leave()
+    }
+  })
+}
+
 test('coming back while it uploads shows the message again, and it goes out once', async () => {
   const { room, leave } = await enter()
   const upload = await speak(room)
@@ -1170,7 +1241,7 @@ test('a line pressed again, left and come back to is not posted twice either', a
   const again = room.send(true)
   room.showChannel('third')
   room.showChannel('general')
-  await again
+  await passUntil(again)
   assert.equal(store.get(room.draftAtom), 'only once')
   store.set(room.phaseAtom, 'open')
   await land()
@@ -1329,5 +1400,153 @@ test('the not sent line shows as long as before', async (t) => {
 
 after(() => {
   for (const socket of sockets) socket.close()
-  setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref()
+})
+
+test('an unsent photo and its words stay with the channel they were put in', async () => {
+  const { room, leave } = await enter()
+  attach(room, 'secret')
+  room.setDraft('for general only')
+  room.showChannel('side')
+  assert.deepEqual(box(room), EMPTY)
+  await say(room, 'hello side')
+  await settle()
+  assert.deepEqual(heard(), [{ to: 'side', text: 'hello side', audio: null }])
+  assert.equal(kept[0]!.images, undefined)
+  room.showChannel('general')
+  assert.deepEqual(box(room), { text: 'for general only', pictures: ['secret'], reply: null })
+  await room.send()
+  await until(() => kept.length === 2)
+  assert.deepEqual([saved('general'), kept[1]!.images], [['for general only'], ['secret']])
+  leave()
+})
+
+test('an unsent file goes on uploading while another channel is open', async () => {
+  const { room, leave } = await enter()
+  const upload = await speak(room)
+  room.showChannel('side')
+  assert.equal(store.get(room.voiceAtom), null)
+  upload.finish('v9')
+  await settle()
+  room.showChannel('general')
+  assert.equal(store.get(room.voiceAtom)?.status, 'ready')
+  assert.equal(voiceIn(room), 'v9')
+  assert.equal(uploads.at(-1), upload)
+  leave()
+})
+
+test('an unsent reply keeps its words and its line, and follows a renamed channel', async () => {
+  const { room, leave } = await enter()
+  room.setReply({ id: '7-0', from: 'bob', text: 'q', groups: [], at: 1, images: [] } as never)
+  room.setDraft('my answer')
+  room.showChannel('side')
+  assert.deepEqual(box(room), EMPTY)
+  room.moveChannelLines('general', 'lobby')
+  room.showChannel('lobby')
+  assert.deepEqual(box(room), { text: 'my answer', pictures: [], reply: '7-0' })
+  leave()
+})
+
+test('words typed while a message uploads stay with its channel too', async () => {
+  const { room, leave } = await enter()
+  const upload = await speak(room)
+  const going = say(room, 'first')
+  room.setDraft('first and more')
+  room.showChannel('side')
+  assert.deepEqual(box(room), EMPTY)
+  upload.finish('v10')
+  await going
+  await settle()
+  assert.deepEqual(heard(), [{ to: 'general', text: 'first', audio: 'v10' }])
+  room.showChannel('general')
+  assert.equal(store.get(room.draftAtom), 'and more')
+  leave()
+})
+
+test('an unsent photo waiting in another channel stays with its account, also after a new name', async () => {
+  const { room, leave } = await enter()
+  attach(room, 'secret')
+  room.setDraft('from ann')
+  room.showChannel('side')
+  store.set(meAtom, 'cat')
+  const again = room.join()
+  room.showChannel('general')
+  await settle(900)
+  assert.deepEqual(box(room), EMPTY)
+  room.showChannel('side')
+  renameFailed('ann', 'anna')
+  store.set(meAtom, 'anna')
+  const home = room.join()
+  room.showChannel('general')
+  assert.deepEqual(box(room), { text: 'from ann', pictures: ['secret'], reply: null })
+  store.set(meAtom, 'ann')
+  again()
+  home()
+  leave()
+})
+
+test('a voice message that never gets an answer frees send, stays in the box and goes out once when send is pressed', async () => {
+  const { room, leave } = await enter()
+  uploads.length = 0
+  const upload = await speak(room)
+  const going = say(room, 'with a voice')
+  upload.upload.onprogress!({ lengthComputable: true, loaded: 5, total: 5 })
+  await passSeconds(170)
+  assert.equal(store.get(room.sendingAtom), true)
+  await passSeconds(11)
+  assert.equal(store.get(room.sendingAtom), false)
+  await going
+  assert.equal(store.get(room.noticeAtom)?.words, 'could not send the voice message')
+  assert.deepEqual([store.get(room.draftAtom), store.get(room.voiceAtom)?.status], ['with a voice', 'error'])
+  upload.finish('late')
+  await settle()
+  assert.deepEqual([heard(), uploads.length], [[], 1])
+  room.attach.retryVoice()
+  await until(() => uploads.length === 2)
+  uploads[1]!.finish('v1')
+  await until(() => voiceIn(room) === 'v1')
+  await ready(room)
+  await room.send()
+  assert.deepEqual(heard(), [{ to: 'general', text: 'with a voice', audio: 'v1' }])
+  assert.deepEqual(box(room), EMPTY)
+  leave()
+})
+
+test('taking out a file that never gets an answer sends the words at once and frees the box', async () => {
+  const { room, leave } = await enter()
+  const upload = await speak(room)
+  const going = say(room, 'only words')
+  await settle(1000)
+  assert.deepEqual([store.get(room.sendingAtom), heard()], [true, []])
+  room.attach.removeVoice()
+  await settle()
+  assert.equal(store.get(room.sendingAtom), false)
+  await going
+  await say(room, 'more')
+  upload.finish('late')
+  await settle()
+  assert.deepEqual(heard(), [
+    { to: 'general', text: 'only words', audio: null },
+    { to: 'general', text: 'more', audio: null }
+  ])
+  assert.equal(store.get(room.voiceAtom), null)
+  leave()
+})
+
+test('taking out an encrypted voice message sent alone that never gets an answer sends nothing and says nothing', async () => {
+  const { room, leave } = await enter()
+  const made: ((sealed: unknown) => void)[] = []
+  const sent: unknown[][] = []
+  room.seal = sealing(made, sent, () => null)
+  room.attach.addVoice(new Blob(['voice']), 1000)
+  const going = room.send()
+  await settle(1000)
+  assert.equal(store.get(room.sendingAtom), true)
+  room.attach.removeVoice()
+  await settle()
+  assert.equal(store.get(room.sendingAtom), false)
+  await going
+  made[0]!('sealed voice')
+  await settle()
+  assert.deepEqual([sent, heard(), store.get(room.noticeAtom)], [[], [], null])
+  leave()
 })

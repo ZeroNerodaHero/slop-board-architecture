@@ -1219,7 +1219,7 @@ function BansSection({ server }: ManageProps) {
       setError(messageOf(err));
     } finally {
       setBusy(false);
-      setUnbanning(null);
+      setUnbanning((now) => (now?.name === item.name ? null : now));
     }
   }
 
@@ -2224,7 +2224,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
   );
 }
 
-const ROLE_HEAD = 'flex min-w-0 items-center gap-3 pr-12';
+const ROLE_HEAD = 'flex min-w-0 items-center gap-3 pr-12 max-md:pr-0';
 
 const ROLE_BACK =
   'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-[color,border-color,transform] duration-100 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100';

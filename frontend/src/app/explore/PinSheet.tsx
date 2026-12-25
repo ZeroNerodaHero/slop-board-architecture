@@ -1,6 +1,6 @@
 import { RiArrowRightUpLine, RiPushpinLine, RiUnpinLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { messageOf, type PinnedLine } from '@/infra/api';
@@ -9,6 +9,8 @@ import { pinsTickAtom, roleColorsAtom } from '@/infra/atoms/room-atoms';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { Badge } from '@/shared-components/Badge';
 import { pictureSrc } from '@/infra/chat-video';
+import { shouldIgnore } from '@/infra/save-shortcut';
+import type { SheetPlace } from '@/infra/sheet-back';
 import { clock } from '@/shared-components/ChatLine';
 import { Face } from '@/shared-components/Face';
 import { SHEET_FLICK, SHEET_MS, SHEET_SNAP, useSheetBack } from '@/shared-components/MobileSheet';
@@ -132,6 +134,7 @@ export function PinSheet({
   server,
   channel,
   open,
+  place,
   onOpenChange,
   canPin,
   onUnpin
@@ -139,6 +142,7 @@ export function PinSheet({
   server: string;
   channel: string;
   open: boolean;
+  place: RefObject<SheetPlace>;
   onOpenChange: (open: boolean) => void;
   canPin: boolean;
   onUnpin: (id: string) => void;
@@ -159,7 +163,7 @@ export function PinSheet({
     change.current = onOpenChange;
   });
 
-  useSheetBack(() => change.current(false), open);
+  useSheetBack(() => change.current(false), open, true, place);
 
   useEffect(() => {
     if (!open) return;
@@ -192,7 +196,7 @@ export function PinSheet({
     const before = document.activeElement;
     panel.current?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('dialog:modal, [data-drawer-open]')) change.current(false);
+      if (e.key === 'Escape' && !shouldIgnore(e) && !document.querySelector('dialog:modal, [data-drawer-open]')) change.current(false);
     };
     window.addEventListener('keydown', onKey);
     return () => {

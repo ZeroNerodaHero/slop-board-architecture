@@ -204,6 +204,7 @@ export function Modal({
   heading,
   busy = false,
   wide = false,
+  size = wide ? 'w-[min(30rem,calc(100vw-2rem))]' : 'w-[min(24rem,calc(100vw-2rem))]',
   onClose,
   footer,
   children
@@ -213,6 +214,7 @@ export function Modal({
   heading: string;
   busy?: boolean;
   wide?: boolean;
+  size?: string;
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
@@ -228,7 +230,7 @@ export function Modal({
         e.preventDefault();
         if (!busy) onClose();
       }}
-      className={cn('focus-visible:outline-none', wide ? 'w-[min(30rem,calc(100vw-2rem))]' : 'w-[min(24rem,calc(100vw-2rem))]', SHEET)}
+      className={cn('focus-visible:outline-none', size, SHEET)}
     >
       <div className="relative flex flex-col gap-4 p-4 max-md:gap-5 max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]">
         <h2 id={`${id}-title`} className="border-l-2 border-primaryBlue pl-2 pr-12 text-sm font-semibold leading-5 max-md:pt-3">

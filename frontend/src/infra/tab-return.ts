@@ -1,4 +1,4 @@
-import { loginChangedSince } from '@/infra/login-mark';
+import { lastLogin, loginChangedSince } from '@/infra/login-mark';
 
 const KEY = 'groups-mark';
 
@@ -16,12 +16,16 @@ export function tellGroupsChanged(): void {
   } catch {}
 }
 
-function groupsChangedSince(at: number): boolean {
+function lastChange(): number {
   try {
     changedAt = Math.max(changedAt, Number(localStorage.getItem(KEY)) || 0);
   } catch {}
-  return changedAt >= at;
+  return changedAt;
 }
+
+const groupsChangedSince = (at: number): boolean => lastChange() >= at;
+
+export const groupsMark = (): string => `${lastChange()} ${lastLogin()}`;
 
 export const olderThan = (ms: number) => (kept: Kept) => kept.isStaleByTime(ms);
 

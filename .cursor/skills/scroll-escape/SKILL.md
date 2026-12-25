@@ -34,7 +34,7 @@ For each hit, read the wrapping element's `className`. It passes when it has `re
 
 ## Probe
 
-Then the running page. The dev server is `npm run dev` in `frontend` on `http://localhost:42069`; the probe uses Playwright from `test/node_modules` (`cd test && npm install` once).
+Then the running page. The dev server is `npm run dev` in `frontend` on `http://localhost:42069`; the probe uses the silent browser from `test/browser` (`cd test && npm install` once).
 
 ```bash
 node .cursor/skills/scroll-escape/scripts/probe.cjs [url] [step ...]

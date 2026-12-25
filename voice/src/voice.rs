@@ -772,6 +772,7 @@ async fn ws(
     upgrade
         .max_message_size(2 * MAX_SDP_BYTES)
         .max_frame_size(2 * MAX_SDP_BYTES)
+        .read_buffer_size(4 * 1024)
         .on_upgrade(move |socket| handle(voice, socket, ip))
 }
 
@@ -1961,7 +1962,7 @@ mod tests {
     #[tokio::test]
     async fn an_attached_the_api_will_never_take_lets_the_seat_go() {
         for status in [403, 404] {
-            let (api, calls, _) = told_api(vec![(status, serde_json::json!({ "error": "join the server first" }))]).await;
+            let (api, calls, _) = told_api(vec![(status, serde_json::json!({ "error": "join the group first" }))]).await;
             let voice = bare_voice(api).await;
             let mut h = held(&voice, 1);
             let p = granted(&voice, "u1", "g");
@@ -1983,10 +1984,10 @@ mod tests {
 
     #[test]
     fn which_refusals_unseat() {
-        assert!(unseats(403, Some("join the server first")) && unseats(403, Some("timed out")) && unseats(404, Some("no such channel")) && unseats(404, None));
+        assert!(unseats(403, Some("join the group first")) && unseats(403, Some("timed out")) && unseats(404, Some("no such channel")) && unseats(404, None));
         assert!(!unseats(403, Some("bad secret")) && !unseats(404, Some("no such route")));
         for transient in [400, 409, 429, 500, 502, 503] {
-            assert!(!unseats(transient, Some("join the server first")), "{transient}");
+            assert!(!unseats(transient, Some("join the group first")), "{transient}");
         }
         assert_eq!((server_of("g/lounge"), server_of("g")), ("g", "g"));
     }

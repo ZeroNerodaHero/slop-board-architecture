@@ -1,4 +1,4 @@
-const { chromium } = require('playwright');
+const { chromium } = require('./browser');
 const { execFileSync } = require('child_process');
 const BASE = (process.env.BASE_URL || 'https://127.0.0.1').replace(/\/$/, '');
 const LOCAL = process.env.LOCAL === '1';
@@ -103,8 +103,8 @@ window.packets = async (n) => {
 </script></body>`;
 
 (async () => {
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED, args: ARGS });
-  const context = () => browser.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, permissions: ['microphone'] });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
+  const context = () => browser.newContext({ baseURL: BASE, bypassCSP: true, ignoreHTTPSErrors: true, permissions: ['microphone'] });
   const ctx = { owner: await context(), member: await context(), outsider: await context(), anon: await context() };
   const owner = ctx.owner.request;
   const member = ctx.member.request;
@@ -286,12 +286,12 @@ window.packets = async (n) => {
     sql(`UPDATE channels SET user_limit = 0 WHERE server = '${slug}'`);
   };
 
-  await step('local: already in voice 409, channel full 409 (the owner never kept out)', async () => {
+  await step('local: already in voice 409 (a left over note of a seat is no seat once the voice server can say so), channel full 409 (the owner never kept out)', async () => {
     if (!LOCAL) return { skip: 'reads and writes redis and the database here' };
     try {
       redis('SET', `voiceof:${uid[MEMBER]}`, `${slug}/elsewhere`);
       const busy = await join(member, 'lounge');
-      expect(busy.status() === 409 && (await body(busy)).error === 'already in voice', `in another channel got ${busy.status()} ${JSON.stringify(await body(busy))}`);
+      expect(VOICE ? await granted(busy) : busy.status() === 409 && (await body(busy)).error === 'already in voice', `in another channel got ${busy.status()} ${JSON.stringify(await body(busy))}`);
       redis('SET', `voiceof:${uid[MEMBER]}`, `${slug}/lounge`);
       const same = await join(member, 'lounge');
       expect(await granted(same), `back into their own channel got ${same.status()}`);

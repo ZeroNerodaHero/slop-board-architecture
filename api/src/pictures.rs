@@ -173,18 +173,133 @@ pub(crate) async fn store_animation(body: axum::body::Bytes, fit: Fit, max_store
 
 pub(crate) fn to_webp(bytes: &[u8], fit: Fit) -> Result<Stored, &'static str> {
     let format = format_of(bytes).ok_or_else(|| unknown(bytes))?;
+    if format == Format::WebP && is_cut_webp(bytes) {
+        return Err(NOT_A_PICTURE);
+    }
     if crate::moderate::is_animated(bytes) {
         let (w, h) = animation_size(bytes, format)?;
         if format == Format::WebP && fit.keeps(w, h) {
-            return Ok(Stored { bytes: bytes.to_vec(), animated: true });
+            return Ok(Stored { bytes: bare_webp(bytes), animated: true });
         }
         return Ok(Stored { bytes: animate(bytes, format, fit)?, animated: true });
     }
     let img = decode_still(bytes, format)?;
+    if is_turned_webp(bytes) {
+        return Ok(Stored { bytes: encode_upright(&fit.apply(&img, FilterType::Lanczos3), bytes, webp::QUALITY)?, animated: false });
+    }
     if format == Format::WebP && fit.keeps(img.width(), img.height()) {
-        return Ok(Stored { bytes: bytes.to_vec(), animated: false });
+        return Ok(Stored { bytes: bare_webp(bytes), animated: false });
     }
     Ok(Stored { bytes: encode_still(&fit.apply(&img, FilterType::Lanczos3))?, animated: false })
+}
+
+const WEBP_DRAWN: [&[u8; 4]; 7] = [b"VP8X", b"ICCP", b"ANIM", b"ANMF", b"ALPH", b"VP8 ", b"VP8L"];
+const WEBP_PICTURE: [&[u8; 4]; 3] = [b"ANMF", b"VP8 ", b"VP8L"];
+const WEBP_MOST_OVERSTATED: usize = 8;
+const WEBP_EXIF_FLAG: u8 = 0x08;
+const WEBP_XMP_FLAG: u8 = 0x04;
+const WEBP_ICC_FLAG: u8 = 0x20;
+const EXIF_START: &[u8] = b"Exif\0\0";
+
+fn webp_turn(bytes: &[u8]) -> Orientation {
+    WebPDecoder::new(Cursor::new(bytes))
+        .ok()
+        .and_then(|mut d| d.exif_metadata().ok().flatten())
+        .and_then(|note| Orientation::from_exif_chunk(note.strip_prefix(EXIF_START).unwrap_or(&note)))
+        .unwrap_or(Orientation::NoTransforms)
+}
+
+pub(crate) fn is_turned_webp(bytes: &[u8]) -> bool {
+    webp_turn(bytes) != Orientation::NoTransforms
+}
+
+pub(crate) fn encode_upright(img: &DynamicImage, sent: &[u8], quality: f32) -> Result<Vec<u8>, &'static str> {
+    let drawn = encode_still_at(img, quality)?;
+    let profile = WebPDecoder::new(Cursor::new(sent)).ok().and_then(|mut d| d.icc_profile().ok().flatten());
+    Ok(match profile {
+        Some(profile) => with_profile(&drawn, &profile, img.width(), img.height()),
+        None => drawn,
+    })
+}
+
+fn with_profile(webp: &[u8], profile: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let mut head = [0u8; 10];
+    head[4..7].copy_from_slice(&(w - 1).to_le_bytes()[..3]);
+    head[7..].copy_from_slice(&(h - 1).to_le_bytes()[..3]);
+    let mut rest = 12;
+    if webp[12..].starts_with(b"VP8X") {
+        head.copy_from_slice(&webp[20..30]);
+        rest = 30;
+    }
+    head[0] |= WEBP_ICC_FLAG;
+    let mut out = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0".to_vec();
+    out.extend_from_slice(&head);
+    out.extend_from_slice(b"ICCP");
+    out.extend_from_slice(&(profile.len() as u32).to_le_bytes());
+    out.extend_from_slice(profile);
+    if profile.len() % 2 == 1 {
+        out.push(0);
+    }
+    out.extend_from_slice(&webp[rest..]);
+    let size = (out.len() - 8) as u32;
+    out[4..8].copy_from_slice(&size.to_le_bytes());
+    out
+}
+
+pub(crate) fn is_cut_webp(bytes: &[u8]) -> bool {
+    let size = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
+    let mut at = 12;
+    let mut end = 12;
+    let mut pictured = false;
+    while at + 8 <= bytes.len() {
+        let len = size(at + 4);
+        end = (at + 8).saturating_add(len);
+        if end > bytes.len() && WEBP_DRAWN.iter().any(|kind| bytes[at..at + 4] == kind[..]) {
+            return true;
+        }
+        pictured |= WEBP_PICTURE.iter().any(|kind| bytes[at..at + 4] == kind[..]);
+        at = end.saturating_add(len % 2);
+    }
+    if bytes.len() < 12 {
+        return true;
+    }
+    let short = size(4).saturating_add(8).saturating_sub(bytes.len());
+    let ends_whole = end == bytes.len() || at == bytes.len();
+    short > 0 && !(pictured && ends_whole && short <= WEBP_MOST_OVERSTATED)
+}
+
+pub(crate) fn bare_webp(bytes: &[u8]) -> Vec<u8> {
+    let turned = webp_turn(bytes);
+    let mut out = bytes[..12.min(bytes.len())].to_vec();
+    let mut flags = None;
+    let mut at = 12;
+    while at + 8 <= bytes.len() {
+        let len = u32::from_le_bytes([bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]]) as usize;
+        let end = (at + 8).saturating_add(len).min(bytes.len());
+        if WEBP_DRAWN.iter().any(|kind| bytes[at..at + 4] == kind[..]) {
+            if &bytes[at..at + 4] == b"VP8X" && end > at + 8 {
+                flags = Some(out.len() + 8);
+            }
+            out.extend_from_slice(&bytes[at..end]);
+            if len % 2 == 1 {
+                out.push(0);
+            }
+        }
+        at = end + len % 2;
+    }
+    if let Some(flags) = flags {
+        out[flags] &= !(WEBP_EXIF_FLAG | WEBP_XMP_FLAG);
+        if turned != Orientation::NoTransforms {
+            out[flags] |= WEBP_EXIF_FLAG;
+            out.extend_from_slice(b"EXIF\x1a\0\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0");
+            out.extend_from_slice(&[turned.to_exif(), 0, 0, 0, 0, 0, 0, 0]);
+        }
+    }
+    if out.len() >= 12 {
+        let size = (out.len() - 8) as u32;
+        out[4..8].copy_from_slice(&size.to_le_bytes());
+    }
+    out
 }
 
 fn limits() -> Limits {
@@ -219,7 +334,7 @@ pub(crate) fn decode_still(bytes: &[u8], format: Format) -> Result<DynamicImage,
     let mut reader = ImageReader::with_format(Cursor::new(bytes), image_format(format));
     reader.limits(limits());
     let mut decoder = reader.into_decoder().map_err(refused)?;
-    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let orientation = if format == Format::WebP { webp_turn(bytes) } else { decoder.orientation().unwrap_or(Orientation::NoTransforms) };
     let mut img = DynamicImage::from_decoder(decoder).map_err(refused)?;
     img.apply_orientation(orientation);
     if img.width() == 0 || img.height() == 0 {
@@ -443,6 +558,241 @@ pub(crate) mod tests {
             }
         }
         out
+    }
+
+    fn png_part(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut sum = flate2::Crc::new();
+        sum.update(kind);
+        sum.update(body);
+        [&(body.len() as u32).to_be_bytes()[..], kind, body, &sum.sum().to_be_bytes()].concat()
+    }
+
+    fn apng(frames: &[[u8; 3]], w: u32, h: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut seq = 0u32;
+        for (i, c) in frames.iter().enumerate() {
+            let mut one = Vec::new();
+            DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, h, image::Rgb(*c))).write_to(&mut Cursor::new(&mut one), ImageFormat::Png).unwrap();
+            if i == 0 {
+                out.extend_from_slice(&one[..33]);
+                out.extend(png_part(b"acTL", &[&(frames.len() as u32).to_be_bytes()[..], &[0; 4]].concat()));
+            }
+            let size = [&seq.to_be_bytes()[..], &w.to_be_bytes(), &h.to_be_bytes(), &[0; 8], &[0, 7, 0, 100, 0, 0]].concat();
+            out.extend(png_part(b"fcTL", &size));
+            seq += 1;
+            let mut at = 33;
+            while at < one.len() {
+                let len = u32::from_be_bytes(one[at..at + 4].try_into().unwrap()) as usize;
+                let body = &one[at + 8..at + 8 + len];
+                if &one[at + 4..at + 8] == b"IDAT" && i == 0 {
+                    out.extend(png_part(b"IDAT", body));
+                } else if &one[at + 4..at + 8] == b"IDAT" {
+                    out.extend(png_part(b"fdAT", &[&seq.to_be_bytes()[..], body].concat()));
+                    seq += 1;
+                }
+                at += 12 + len;
+            }
+        }
+        out.extend(png_part(b"IEND", b""));
+        out
+    }
+
+    fn chunk(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = kind.to_vec();
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(body);
+        if body.len() % 2 == 1 {
+            out.push(0);
+        }
+        out
+    }
+
+    pub(crate) fn noted_webp(orientation: u8, w: u32, h: u32) -> Vec<u8> {
+        noted_webp_with(b"", orientation, w, h)
+    }
+
+    fn noted_webp_with(start: &[u8], orientation: u8, w: u32, h: u32) -> Vec<u8> {
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 240 / w) as u8, (y * 240 / h) as u8, 90])));
+        let plain = encode_still(&img).unwrap();
+        let at = plain.windows(4).position(|c| c == b"VP8 ").unwrap();
+        let len = u32::from_le_bytes(plain[at + 4..at + 8].try_into().unwrap()) as usize;
+        let mut exif = start.to_vec();
+        exif.extend_from_slice(b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0");
+        exif.extend_from_slice(&[orientation, 0, 0, 0, 0, 0, 0, 0]);
+        exif.extend_from_slice(b"SECRET-PLACE");
+        let mut size = vec![WEBP_EXIF_FLAG | WEBP_XMP_FLAG, 0, 0, 0];
+        size.extend_from_slice(&(w - 1).to_le_bytes()[..3]);
+        size.extend_from_slice(&(h - 1).to_le_bytes()[..3]);
+        let mut out = b"RIFF\0\0\0\0WEBP".to_vec();
+        out.extend(chunk(b"VP8X", &size));
+        out.extend(chunk(b"VP8 ", &plain[at + 8..at + 8 + len]));
+        out.extend(chunk(b"EXIF", &exif));
+        out.extend(chunk(b"XMP ", b"<x>SECRET-PLACE</x>"));
+        out.extend(chunk(b"NOTE", b"SECRET-PLACE"));
+        let riff = (out.len() - 8) as u32;
+        out[4..8].copy_from_slice(&riff.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn a_kept_webp_loses_its_notes_and_looks_the_same() {
+        let secret = |b: &[u8]| b.windows(12).any(|w| w == b"SECRET-PLACE");
+        for orientation in 1..=8 {
+            let sent = noted_webp(orientation, 8, 6);
+            assert!(secret(&sent));
+            let kept = to_webp(&sent, Fit::Keep).unwrap().bytes;
+            assert!(!secret(&kept), "orientation {orientation}");
+            let (was, now) = (decode_still(&sent, Format::WebP).unwrap(), decode_still(&kept, Format::WebP).unwrap());
+            assert_eq!((was.width(), was.height()), if orientation < 5 { (8, 6) } else { (6, 8) });
+            assert!(if orientation == 1 { was == now } else { close(&was.to_rgb8(), &now.to_rgb8()) }, "orientation {orientation}");
+            assert_eq!(u32::from_le_bytes(kept[4..8].try_into().unwrap()) as usize, kept.len() - 8);
+            assert_eq!(bare_webp(&kept), kept);
+        }
+        let plain = encode_still(&DynamicImage::ImageRgb8(image::RgbImage::new(5, 5))).unwrap();
+        assert_eq!(bare_webp(&plain), plain);
+        let moving = to_webp(&gif(&[[255, 0, 0], [0, 0, 255]], 8, 8), Fit::Keep).unwrap().bytes;
+        assert_eq!(bare_webp(&moving), moving);
+        let mut noted = moving.clone();
+        noted.extend(chunk(b"XMP ", b"SECRET-PLACE"));
+        assert_eq!(to_webp(&noted, Fit::Keep).unwrap().bytes, moving);
+    }
+
+    fn bare_pixels(b: &[u8]) -> image::RgbImage {
+        image::load_from_memory_with_format(b, ImageFormat::WebP).unwrap().to_rgb8()
+    }
+
+    fn close(a: &image::RgbImage, b: &image::RgbImage) -> bool {
+        a.dimensions() == b.dimensions() && a.pixels().zip(b.pixels()).all(|(a, b)| a.0.iter().zip(b.0).all(|(a, b)| a.abs_diff(b) < 40))
+    }
+
+    #[test]
+    fn a_turned_webp_is_stored_upright_without_a_note() {
+        for start in [&b""[..], &b"Exif\0\0"[..]] {
+            for orientation in 2..=8 {
+                let sent = noted_webp_with(start, orientation, 80, 40);
+                let mut upright = DynamicImage::ImageRgb8(bare_pixels(&sent));
+                upright.apply_orientation(Orientation::from_exif(orientation).unwrap());
+                let kept = to_webp(&sent, Fit::Keep).unwrap().bytes;
+                assert_eq!(dimensions(&kept), Some(if orientation < 5 { (80, 40) } else { (40, 80) }), "orientation {orientation}");
+                assert!(!kept.windows(4).any(|c| c == b"EXIF"), "orientation {orientation}");
+                assert!(close(&bare_pixels(&kept), &upright.to_rgb8()), "orientation {orientation}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_turned_webp_keeps_its_colour_profile() {
+        let sent = with_profile(&noted_webp(6, 80, 40), b"PROFILE", 80, 40);
+        let kept = to_webp(&sent, Fit::Keep).unwrap().bytes;
+        let mut read = WebPDecoder::new(Cursor::new(&kept[..])).unwrap();
+        assert_eq!(read.icc_profile().unwrap().as_deref(), Some(&b"PROFILE"[..]));
+        assert_eq!(read.dimensions(), (40, 80));
+        assert_eq!(u32::from_le_bytes(kept[4..8].try_into().unwrap()) as usize, kept.len() - 8);
+        assert_eq!(to_webp(&kept, Fit::Keep).unwrap().bytes, kept);
+        let see_through = encode_still(&DynamicImage::ImageRgba8(RgbaImage::from_fn(80, 40, |x, _| Rgba([200, 90, 30, (x * 3) as u8])))).unwrap();
+        let profiled = with_profile(&see_through, b"PROFILE", 80, 40);
+        assert_eq!(decode_still(&profiled, Format::WebP).unwrap(), decode_still(&see_through, Format::WebP).unwrap());
+    }
+
+    fn told(b: &[u8], size: usize) -> Vec<u8> {
+        let mut out = b.to_vec();
+        out[4..8].copy_from_slice(&(size as u32).to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn a_webp_cut_short_is_refused() {
+        let moving = to_webp(&gif(&colours(4), 40, 30), Fit::Keep).unwrap().bytes;
+        let still = encode_still(&DynamicImage::ImageRgb8(image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([(x * 6) as u8, (y * 8) as u8, 90])))).unwrap();
+        for whole in [&moving, &still] {
+            for len in [whole.len() - 3, whole.len() * 6 / 10].into_iter().chain(12..whole.len()) {
+                let cut = &whole[..len];
+                for fit in [Fit::Keep, Fit::Within(640, 240), Fit::Square(16)] {
+                    assert_eq!(to_webp(cut, fit).err(), Some(NOT_A_PICTURE), "{len} of {} bytes, {fit:?}", whole.len());
+                }
+            }
+            let cut = &whole[..whole.len() - 3];
+            assert_eq!(to_webp(&told(cut, cut.len() - 8), Fit::Keep).err(), Some(NOT_A_PICTURE));
+        }
+    }
+
+    #[test]
+    fn a_whole_webp_whose_header_says_a_little_too_much_is_kept_with_the_right_length() {
+        let moving = to_webp(&gif(&colours(4), 40, 30), Fit::Keep).unwrap().bytes;
+        let still = encode_still(&DynamicImage::ImageRgb8(image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([(x * 6) as u8, (y * 8) as u8, 90])))).unwrap();
+        for whole in [&moving, &still] {
+            for over in [1, 8] {
+                let mut sent = whole.clone();
+                sent[4..8].copy_from_slice(&((whole.len() - 8 + over) as u32).to_le_bytes());
+                assert_eq!(&to_webp(&sent, Fit::Keep).unwrap().bytes, whole, "{over} too many");
+                for fit in [Fit::Within(20, 20), Fit::Square(16)] {
+                    assert_eq!(to_webp(&sent, fit).unwrap().bytes, to_webp(whole, fit).unwrap().bytes, "{over} too many, {fit:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_header_that_says_too_much_never_hides_a_cut() {
+        let picture = chunk(b"VP8 ", &[7; 30]);
+        let odd = chunk(b"VP8L", &[7; 31]);
+        let head = chunk(b"VP8X", &[2, 0, 0, 0, 9, 0, 0, 9, 0, 0]);
+        let frame = chunk(b"ANMF", &[&[0; 16][..], &picture].concat());
+        let odd_frame = chunk(b"ANMF", &[0; 47]);
+        let exif = chunk(b"EXIF", &[1; 26]);
+        let file = |parts: &[&[u8]]| [&b"RIFF\0\0\0\0WEBP"[..], &parts.concat()].concat();
+        let says = |bytes: &[u8], over: usize| is_cut_webp(&told(bytes, bytes.len() - 8 + over));
+        for whole in [file(&[&picture]), file(&[&odd]), file(&[&head, &frame, &frame]), file(&[&head, &odd_frame]), file(&[&head, &picture, &exif])] {
+            for over in 0..=8 {
+                assert!(!says(&whole, over), "{over} too many");
+            }
+            assert!(says(&whole, 9));
+            assert!(says(&whole, u32::MAX as usize - whole.len()));
+            let padded = whole[whole.len() - 1] == 0;
+            for over in [0, 1, 8] {
+                for len in 12..whole.len() {
+                    let only_the_pad = padded && len == whole.len() - 1 && over < 8;
+                    assert_eq!(is_cut_webp(&told(&whole[..len], whole.len() - 8 + over)), !only_the_pad, "{len} of {}, {over} too many", whole.len());
+                }
+            }
+            for left in 1..8 {
+                assert!(says(&[&whole[..], &b"ANMF\x18\0\0"[..left]].concat(), 1), "{left} bytes of the next part");
+            }
+        }
+        for unpictured in [file(&[]), file(&[&head]), file(&[&head, &chunk(b"ALPH", &[7; 10])]), file(&[&exif])] {
+            assert!(says(&unpictured, 1));
+        }
+    }
+
+    #[test]
+    fn a_whole_webp_with_bytes_after_it_is_kept_without_them() {
+        let moving = to_webp(&gif(&colours(4), 40, 30), Fit::Keep).unwrap().bytes;
+        let still = encode_still(&DynamicImage::new_rgb8(40, 30)).unwrap();
+        for whole in [&moving, &still] {
+            for extra in [&b"\n"[..], &[0; 7], &[0; 8], &[0; 100], &[0xff; 9], b"<!-- a page after the picture -->", &moving, &moving[..moving.len() - 3]] {
+                assert_eq!(&to_webp(&[whole, extra].concat(), Fit::Keep).unwrap().bytes, whole, "{} bytes after it", extra.len());
+            }
+        }
+        let odd = [&moving[..], b"XMP \x05\0\0\0hello"].concat();
+        assert_eq!(to_webp(&told(&odd, odd.len() - 8), Fit::Keep).unwrap().bytes, moving);
+    }
+
+    #[test]
+    fn a_gif_or_png_cut_short_never_stores_a_broken_picture() {
+        let moving = gif(&colours(4), 40, 30);
+        for whole in [moving.clone(), apng(&colours(4), 40, 30)] {
+            let all = frames_in_webp(&to_webp(&whole, Fit::Keep).unwrap().bytes).len();
+            assert_eq!(all, 4);
+            let mut refused = 0;
+            for len in 8..whole.len() {
+                match to_webp(&whole[..len], Fit::Keep) {
+                    Ok(kept) => assert!(kept.bytes.len() > 12 && image::load_from_memory(&kept.bytes).is_ok(), "{len}"),
+                    Err(_) => refused += 1,
+                }
+            }
+            assert!(refused > whole.len() / 2, "{refused} of {}", whole.len());
+            assert_eq!(frames_in_webp(&to_webp(&[&whole[..], b"after the end"].concat(), Fit::Keep).unwrap().bytes).len(), 4);
+        }
     }
 
     pub(crate) fn frames_in_webp(b: &[u8]) -> Vec<u32> {

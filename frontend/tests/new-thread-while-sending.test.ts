@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { afterEach, beforeEach, test } from 'node:test'
+import { afterEach, beforeEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { ReactNode } from 'react'
@@ -9,6 +9,7 @@ import ts from 'typescript'
 
 const PROBES: Record<string, string> = {
   '/AttachMenu.tsx': 'export const AttachMenu = () => null',
+  '/AttachViews.tsx': 'export const AttachPanel = () => null; export const AttachAdd = () => null; export const VoiceTiles = () => null; export const AttachTile = () => null; export const tileClass = () => ""; export const attachPicked = () => false',
   '/Tooltip.tsx': 'export const Tooltip = ({ children }) => children',
   '/thread-preview.tsx': 'export const ThreadPreview = (props) => { globalThis.preview = props; return null }'
 }
@@ -26,8 +27,12 @@ registerHooks({
   }
 })
 await import('./alias.ts')
+await import('./fetch-xhr.ts')
 
 const nothing = () => undefined
+const heard = new Map<string, Set<() => void>>()
+const hear = (name: string, fn: () => void) => void heard.set(name, (heard.get(name) ?? new Set()).add(fn))
+const unhear = (name: string, fn: () => void) => void heard.get(name)?.delete(fn)
 type Props = Record<string, unknown>
 type FakeNode = Record<string, unknown>
 const made: FakeNode[] = []
@@ -40,7 +45,7 @@ const nodeOf = (name: string): FakeNode => {
     tagName: name.toUpperCase(),
     namespaceURI: 'http://www.w3.org/1999/xhtml',
     ownerDocument: page,
-    style: { setProperty: nothing },
+    style: { setProperty: nothing, removeProperty: nothing },
     dataset: {},
     textContent: '',
     open: false,
@@ -50,6 +55,7 @@ const nodeOf = (name: string): FakeNode => {
       node.open = false
       setTimeout(() => (propsOf(node)?.onClose as (() => void) | undefined)?.(), 0)
     },
+    closest: () => null,
     querySelector: () => null,
     querySelectorAll: () => [],
     contains: () => false,
@@ -87,9 +93,9 @@ Object.assign(globalThis, {
     }
   },
   matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }),
-  addEventListener: nothing,
-  removeEventListener: nothing,
-  document: { ...page, documentElement, body: nodeOf('body'), querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, visibilityState: 'visible' }
+  addEventListener: hear,
+  removeEventListener: unhear,
+  document: { ...page, addEventListener: hear, removeEventListener: unhear, documentElement, body: nodeOf('body'), querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, visibilityState: 'visible' }
 })
 
 let said = ''
@@ -119,14 +125,15 @@ const { flushSync } = await import('react-dom')
 const { createRoot } = await import('react-dom/client')
 const { MemoryRouter, useLocation } = await import('react-router-dom')
 const { NewThreadDialog } = await import('../src/app/board/compose.tsx')
-const { dropDraft, readDrafts, resumeLater, saveDraft } = await import('../src/app/board/drafts.ts')
+const { dropDraft, readDrafts, resumeLater, saveDraft, subscribeSent } = await import('../src/app/board/drafts.ts')
 const { keptClip, keptFile } = await import('../src/app/board/kept-files.ts')
 const { letGoKeys } = await import('../src/app/board/send-key.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 
-const wait = (ms: number) => new Promise((next) => setTimeout(next, ms))
+const realTimeout = setTimeout
+const wait = (ms: number) => new Promise((next) => realTimeout(next, ms))
 const until = async (done: () => boolean) => {
   for (let i = 0; i < 300 && !done(); i += 1) await wait(10)
   assert.ok(done(), 'timed out')
@@ -136,16 +143,29 @@ const until = async (done: () => boolean) => {
 const board = { shown: false, path: '', show: nothing as (open: boolean) => void }
 let leave: () => void = nothing
 let uploads = 0
+let asked = 0
 const posted: Record<string, unknown>[] = []
 const keys: (string | null)[] = []
 const voices: string[] = []
 let answer: (ok: boolean) => void = nothing
 let refusal: Record<string, unknown> = { error: 'slow down' }
 let holdUpload: Promise<void> | null = null
+let uploadStatuses: number[] = []
+const reports: string[] = []
+Object.assign(globalThis, { __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/board/tech' } })
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
-  if (!String(input).endsWith('/threads')) await holdUpload
+  if (String(input) === '/api/errors') {
+    reports.push(JSON.parse(String(init?.body)).message)
+    return reply(null)
+  }
+  if (!String(input).endsWith('/threads')) {
+    if (String(input).includes('/board-images')) asked += 1
+    await holdUpload
+    const status = uploadStatuses.shift()
+    if (status) return new Response('<html></html>', { status })
+  }
   if (String(input).includes('/board-audio')) {
     const heard = await new Response(init?.body).text()
     voices.push(heard)
@@ -170,8 +190,9 @@ const pick = async (name: string) => {
   const input = made.findLast((node) => propsOf(node)?.type === 'file')
   assert.ok(input)
   const change = propsOf(input)?.onChange as (e: unknown) => void
+  const before = tiles().length
   change({ target: { files: [new File(['x'], name, { type: 'image/png' })], value: '' } })
-  await wait(60)
+  await until(() => tiles().length > before)
 }
 const saveOther = () => saveDraft({ id: 'other', mode: 'thread', board: 'tech', boardTitle: 'tech', subject: 'other', text: 'theirs', media: [], at: 1 })
 const resume = (id: string) => {
@@ -232,13 +253,17 @@ beforeEach(() => {
   keys.length = 0
   voices.length = 0
   uploads = 0
+  asked = 0
   holdUpload = null
+  uploadStatuses = []
+  reports.length = 0
   refusal = { error: 'slow down' }
   store.set(meAtom, 'ann')
   for (const draft of readDrafts()) dropDraft(draft.id)
   open()
 })
 afterEach(() => {
+  mock.timers.reset()
   leave()
   made.length = 0
   queryClient.clear()
@@ -332,7 +357,7 @@ test('words typed while it sends are the only thing left after it lands', async 
   await close()
   answer(true)
   await wait(100)
-  assert.deepEqual(drafts(), [['', 'first and more']])
+  assert.deepEqual(drafts(), [['', 'and more']])
   assert.deepEqual(readDrafts()[0]?.media, [])
 })
 
@@ -363,9 +388,72 @@ test('coming back and typing more keeps the new words once it lands', async () =
   answer(true)
   await wait(100)
   assert.equal(live('thread-subject').value, '')
-  assert.equal(live('thread-text').value, 'first and more')
+  assert.equal(live('thread-text').value, 'and more')
   leave()
-  assert.deepEqual(drafts(), [['', 'first and more']])
+  assert.deepEqual(drafts(), [['', 'and more']])
+})
+
+const compose = (on: boolean) => flushSync(() => (live('thread-text')[on ? 'onCompositionStart' : 'onCompositionEnd'] as () => void)())
+async function landInAWord() {
+  await fill()
+  await start()
+  await close()
+  board.show(true)
+  press('thread-resume')
+  compose(true)
+  type('thread-text', 'first second')
+  answer(true)
+  await wait(100)
+  assert.equal(live('thread-text').value, 'first second')
+}
+
+for (const ended of [false, true]) {
+  test(`a new thread sent ${ended ? 'in the same moment' : 'before'} a composed word ends posts only the words typed after the landed ones`, async () => {
+    await landInAWord()
+    await pick('two.png')
+    type('thread-subject', 'next')
+    if (ended) compose(false)
+    await start()
+    assert.equal(posted.at(-1)?.text, 'second')
+    assert.notEqual(keys[1], keys[0])
+    answer(true)
+    await until(() => board.path === '/board/tech/made')
+    assert.deepEqual(drafts(), [])
+  })
+}
+
+for (const how of ['the autosave', 'leaving'] as const) {
+  test(`${how} in the middle of a composed word saves a new thread without what landed`, async () => {
+    await landInAWord()
+    type('thread-text', 'first second x')
+    if (how === 'leaving') leave()
+    else await wait(700)
+    assert.deepEqual(drafts(), [['', 'second x']])
+    if (how === 'leaving') return
+    assert.equal(live('thread-text').value, 'first second x')
+    compose(false)
+    await wait(30)
+    assert.equal(live('thread-text').value, 'second x')
+  })
+}
+
+test('another draft opened in the middle of a composed word stays whole', async () => {
+  await landInAWord()
+  saveDraft({ id: 'other', mode: 'thread', board: 'tech', boardTitle: 'tech', subject: 'other', text: 'first theirs', media: [], at: 1 })
+  resume('other')
+  compose(false)
+  await wait(30)
+  assert.equal(live('thread-text').value, 'first theirs')
+})
+
+test('a subject changed while the thread sends stays whole', async () => {
+  await fill()
+  await start()
+  type('thread-subject', 'hello there')
+  await close()
+  answer(true)
+  await wait(100)
+  assert.deepEqual(drafts(), [['hello there', '']])
 })
 
 test('a new thread started from an opened draft keeps that draft', async () => {
@@ -580,6 +668,7 @@ test('an upload that ends late adds its picture id to the newer copy and nothing
 const hasVoice = () => (globalThis as unknown as { preview: { tiles: { key: string }[] } }).preview.tiles.some((tile) => tile.key === 'voice')
 const speak = async (what: string) => {
   said = what
+  press('thread-add-more')
   press('thread-voice')
   await until(hasVoice)
 }
@@ -655,7 +744,6 @@ test('a clip is still there after the box closes and opens again', async () => {
 test('a recording that still runs is kept with its own draft', async () => {
   saveOther()
   await fill()
-  press('thread-add-more')
   await speak('a')
   resume('other')
   assert.equal(hasVoice(), false)
@@ -703,7 +791,7 @@ for (const where of ['its own box', 'another draft open', 'a closed box', 'a box
     await wait(100)
     if (where === 'a box opened again on it') assert.equal(hasVoice(), false)
     assert.equal(posted[0]?.audioId, 'voice-a')
-    assert.equal(words(id), 'first and more')
+    assert.equal(words(id), 'and more')
     assert.equal(keptClip(id), undefined)
     leave()
     assert.equal(keptClip(id), undefined)
@@ -741,7 +829,6 @@ test('a clip in a box with nothing else waits for the next blank box and stays o
 test('going back to the open draft leaves a running recording alone', async () => {
   await fill()
   await until(() => drafts().length === 1)
-  press('thread-add-more')
   await speak('a')
   resume(idOf('hello'))
   assert.equal(hasVoice(), true)
@@ -833,4 +920,258 @@ test('a thread keeps its key when another draft is opened while it sends', async
   answer(false)
   await wait(50)
   assert.equal(readDrafts().find((draft) => draft.id === 'other')?.sendKey, undefined)
+})
+
+const pass = async (seconds: number) => {
+  for (let i = 0; i < seconds; i += 1) mock.timers.tick(1000)
+  await wait(30)
+}
+const tiles = () => (globalThis as unknown as { preview: { tiles: { key: string }[] } }).preview.tiles
+const sending = () => live('thread-send').disabled
+const passUntil = (done: () => boolean) =>
+  until(() => {
+    if (!done()) mock.timers.tick(10)
+    return done()
+  })
+async function hang(autosaved = false) {
+  let land: () => void = nothing
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  holdUpload = new Promise((done) => (land = done))
+  await fill()
+  if (autosaved) await passUntil(() => asked === 1)
+  assert.equal(asked, autosaved ? 1 : 0)
+  press('thread-send')
+  await until(() => asked > 0)
+  assert.equal(asked, 1)
+  assert.equal(sending(), true)
+  return async () => {
+    holdUpload = null
+    land()
+    await wait(30)
+  }
+}
+
+for (const autosaved of [false, true]) {
+  test(`a picture that never gets an answer lets the thread be sent again, ${autosaved ? 'after' : 'before'} the autosave`, async () => {
+    const landLate = await hang(autosaved)
+    await pass(125)
+    assert.equal(sending(), true)
+    await pass(60)
+    await until(() => !sending())
+    assert.equal(notice(), 'could not reach the server')
+    type('thread-text', 'first and more')
+    await pass(5)
+    assert.equal(asked, 1)
+    await landLate()
+    assert.equal(readDrafts()[0]!.media[0]!.id, null)
+    assert.equal(tiles().length, 1)
+    assert.deepEqual(posted, [])
+    await start()
+    assert.equal(asked, 2)
+    assert.deepEqual(posted[0]?.imageIds, ['up-2'])
+    answer(true)
+    await until(() => board.path === '/board/tech/made')
+    assert.deepEqual(drafts(), [])
+  })
+}
+
+test('a picture answered after 125 seconds goes out with its thread', async () => {
+  const landLate = await hang()
+  await pass(125)
+  await landLate()
+  await until(() => posted.length === 1)
+  assert.deepEqual(posted[0]?.imageIds, ['up-1'])
+  answer(true)
+  await wait(50)
+  assert.equal(asked, 1)
+})
+
+test('a picture taken out while it hangs does not come back', async () => {
+  const landLate = await hang(true)
+  const remove = made.findLast((node) => String(propsOf(node)?.['aria-label']).startsWith('remove'))
+  const onClick = remove && propsOf(remove)?.onClick
+  assert.ok(typeof onClick === 'function')
+  flushSync(() => onClick())
+  await pass(185)
+  await landLate()
+  await passUntil(() => !sending() && readDrafts()[0]!.media.length === 0)
+  assert.deepEqual(tiles(), [])
+  assert.deepEqual([asked, posted.length], [1, 0])
+})
+
+test('a form closed while its picture hangs keeps the draft and sends nothing by itself', async () => {
+  const landLate = await hang(true)
+  press('new-thread-close')
+  await passUntil(() => !board.shown)
+  await pass(185)
+  await landLate()
+  assert.deepEqual(drafts(), [['hello', 'first']])
+  assert.equal(readDrafts()[0]!.media[0]!.id, null)
+  assert.deepEqual([asked, posted.length, board.path], [1, 0, '/board/tech'])
+  board.show(true)
+  press('thread-resume')
+  await start()
+  assert.deepEqual(posted[0]?.imageIds, ['up-2'])
+  answer(false)
+  await wait(30)
+})
+
+test('a form opened again while its picture hangs waits for the same upload', async () => {
+  const landLate = await hang(true)
+  press('new-thread-close')
+  await passUntil(() => !board.shown)
+  await pass(100)
+  board.show(true)
+  press('thread-resume')
+  press('thread-send')
+  await wait(30)
+  assert.equal(sending(), true)
+  await pass(85)
+  await until(() => !sending())
+  await landLate()
+  assert.deepEqual([asked, posted.length], [1, 0])
+})
+
+test('a picture that hangs over a change of account is never posted by the next one', async () => {
+  const landLate = await hang()
+  store.set(meAtom, null)
+  await pass(1)
+  store.set(meAtom, 'bob')
+  await pass(185)
+  await landLate()
+  await pass(5)
+  assert.deepEqual([asked, posted.length], [1, 0])
+})
+
+test('a picture cloudflare gives up on goes up once and again only when send is pressed', async () => {
+  uploadStatuses = [524]
+  const answered = await hang(true)
+  await pass(125)
+  await answered()
+  await until(() => !sending())
+  assert.equal(asked, 1)
+  assert.equal(notice(), 'could not reach the server')
+  assert.deepEqual(reports, ['POST /api/board-images: http 524'])
+  type('thread-text', 'first and more')
+  await pass(5)
+  assert.equal(readDrafts()[0]!.text, 'first and more')
+  assert.equal(asked, 1)
+  assert.deepEqual(posted, [])
+  await start()
+  assert.equal(asked, 2)
+  assert.deepEqual(posted[0]?.imageIds, ['up-1'])
+  answer(false)
+  await wait(30)
+})
+
+test('the autosave after a picture cloudflare gave up on does not send it again', async () => {
+  uploadStatuses = [524]
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  await fill()
+  await passUntil(() => asked === 1 && uploadStatuses.length === 0)
+  assert.equal(asked, 1)
+  type('thread-text', 'first and more')
+  await pass(5)
+  assert.equal(readDrafts()[0]!.text, 'first and more')
+  assert.equal(asked, 1)
+})
+
+for (const status of [429, 503, 504, 520, 522, 523]) {
+  test(`a waiting send still sends a picture again after a ${status}`, async () => {
+    uploadStatuses = [status]
+    const answered = await hang(true)
+    await answered()
+    await until(() => posted.length === 1)
+    assert.equal(asked, 2)
+    assert.deepEqual(posted[0]?.imageIds, ['up-1'])
+    answer(false)
+    await wait(30)
+  })
+}
+
+const tell = (name: string) => [...(heard.get(name) ?? [])].forEach((fn) => fn())
+const seen = (state: 'visible' | 'hidden') => {
+  Object.assign(document, { visibilityState: state })
+  tell('visibilitychange')
+}
+const goes = {
+  'the page goes away': () => tell('pagehide'),
+  'the page is hidden': () => {
+    seen('hidden')
+    Object.assign(document, { visibilityState: 'visible' })
+  }
+}
+const ways = Object.entries(goes)
+
+for (const [what, go] of ways) {
+  test(`the last words typed in a new thread are a draft the moment ${what}`, () => {
+    type('thread-subject', 'hello')
+    type('thread-text', 'some long words')
+    assert.deepEqual(drafts(), [])
+    go()
+    assert.deepEqual(drafts(), [['hello', 'some long words']])
+  })
+
+  test(`nothing on screen changes when ${what} while a new thread sends`, async () => {
+    await fill()
+    await start()
+    const before = listed()
+    go()
+    await wait(30)
+    assert.equal(listed(), before)
+    assert.deepEqual(drafts(), [['hello', 'first']])
+    answer(true)
+    await until(() => board.path === '/board/tech/made')
+    go()
+    assert.deepEqual(drafts(), [])
+  })
+
+  test(`words typed on while a new thread sends are kept when ${what}, without the sent ones once it lands`, async () => {
+    await fill()
+    await start()
+    type('thread-text', 'first and more')
+    go()
+    assert.deepEqual(drafts(), [['hello', 'first and more']])
+    const off = subscribeSent(go)
+    answer(true)
+    await until(() => board.path === '/board/tech/made')
+    off()
+    go()
+    assert.deepEqual(drafts(), [['', 'and more']])
+  })
+
+  test(`a second box of a thread that lands lets go of the sent words when ${what} right then`, async () => {
+    await fill()
+    await start()
+    const id = readDrafts()[0]!.id
+    await close()
+    board.show(true)
+    resume(id)
+    type('thread-text', 'first and more')
+    const off = subscribeSent(go)
+    answer(true)
+    await wait(50)
+    off()
+    assert.deepEqual(drafts(), [['', 'and more']])
+  })
+}
+
+test('pressing a picture makes it the primary one, and no star is drawn', async () => {
+  for (const name of ['one.png', 'two.png']) await pick(name)
+  const tiles = () => {
+    const shown = new Map<unknown, string>()
+    for (const node of made) {
+      const props = propsOf(node)
+      if (String(props?.id).startsWith('thread-primary-')) shown.set(props?.id, String(props?.['aria-label']))
+    }
+    return shown
+  }
+  const [first, second] = [...tiles().keys()].map(String)
+  assert.ok(first && second)
+  assert.deepEqual([...tiles().values()], ['image 1, primary', 'image 2, make primary'])
+  assert.equal(live(second).type, 'button')
+  press(second)
+  assert.equal(tiles().get(second), 'image 1, primary')
+  assert.equal(tiles().get(first), 'image 2, make primary')
+  assert.equal(made.some((node) => /star/.test(String(propsOf(node)?.id)) || propsOf(node)?.['data-star'] !== undefined), false)
 })

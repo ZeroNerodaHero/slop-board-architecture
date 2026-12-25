@@ -38,5 +38,5 @@ test('the other picture controls drop their tooltips and keep their names', () =
   const plus = attach.slice(attach.indexOf('  return (\n'), attach.indexOf('{shown &&'));
   assert.match(plus, /aria-label="attach"/);
   assert.doesNotMatch(plus, /Tooltip|\btitle=/);
-  assert.match(src('shared-components/MenuButton.tsx'), /content=\{note \?\? \(open \|\| !tip \? null : label\)\}/);
+  assert.match(src('shared-components/MenuButton.tsx'), /content=\{note \?\? \(open \|\| !tip \? null : \(tipText \?\? label\)\)\}/);
 });

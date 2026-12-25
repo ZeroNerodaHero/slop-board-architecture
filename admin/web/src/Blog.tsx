@@ -1,31 +1,12 @@
 import { RiAddLine, RiCheckLine, RiDeleteBinLine, RiErrorWarningLine, RiEyeLine, RiImageAddLine, RiSaveLine } from '@remixicon/react';
 import { type DragEvent, useCallback, useEffect, useRef, useState } from 'react';
 
-import { ApiError, call } from './api';
+import { ApiError } from './api';
 import { cn } from './cn';
 import { groupImages } from './blog-images';
+import { blog, deletePost, editPost, type Form, latestPost, openMade, openPost, type Post, publishPost, saveOpenPosts, savePost, showIn } from './blog-saves';
 import { TagPicker } from './TagPicker';
 import { Button, buttonClass, ConfirmDialog, ExternalLink, Notice, Tooltip } from './ui';
-
-type Post = {
-  id: string;
-  slug: string;
-  title: string;
-  description: string;
-  body_md: string;
-  tags: string[];
-  published_at: string | null;
-  updated_at: string;
-  author: string;
-};
-
-type Form = {
-  title: string;
-  slug: string;
-  description: string;
-  md: string;
-  tags: string[];
-};
 
 const EMPTY: Form = { title: '', slug: '', description: '', md: '', tags: [] };
 
@@ -33,28 +14,28 @@ const TOOL = 'h-8 text-sm max-md:h-11';
 
 const BLOG_SITE = 'https://blog.nodentity.xyz';
 
-const blog = <T,>(path: string, init?: RequestInit) => call<T>(`/api/blog${path}`, init);
-
 export function Blog({ onRefused }: { onRefused: () => void }) {
   const [posts, setPosts] = useState<Post[] | null>(null);
   const [listFailed, setListFailed] = useState(false);
   const [active, setActiveState] = useState<Post | 'new' | null>(null);
   const [form, setFormState] = useState<Form>(EMPTY);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [making, setMaking] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  const busy = saving || making || dropping;
   const [notice, setNotice] = useState<string | null>(null);
   const [saved, setSaved] = useState<'idle' | 'saved' | 'failed'>('idle');
   const savedTimer = useRef<number | null>(null);
   const [drop, setDrop] = useState<Post | null>(null);
   const [relink, setRelink] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
-  const saveTimer = useRef<number | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewFailed, setPreviewFailed] = useState(false);
   const previewFor = useRef<string | null>(null);
   const saveKey = useRef<() => void>(() => {});
-  const flushRef = useRef<() => void>(() => {});
   const latest = useRef<Form>(EMPTY);
+  const fresh = useRef<{ form: Form }>({ form: EMPTY });
   const shown = useRef<Post | 'new' | null>(null);
   const { title, slug, description, md, tags } = form;
 
@@ -82,7 +63,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
   const reload = useCallback(() => {
     setListFailed(false);
     blog<Post[]>('/posts')
-      .then(setPosts)
+      .then((list) => setPosts(list.map(latestPost)))
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.status === 403) onRefused();
         else setListFailed(true);
@@ -94,93 +75,82 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
   useEffect(
     () => () => {
       if (savedTimer.current) window.clearTimeout(savedTimer.current);
-      flushRef.current();
     },
     []
   );
 
-  const flash = (state: 'saved' | 'failed') => {
+  const flash = useCallback((state: 'saved' | 'failed') => {
     if (savedTimer.current) window.clearTimeout(savedTimer.current);
     setSaved(state);
     if (state === 'saved') savedTimer.current = window.setTimeout(() => setSaved('idle'), 1500);
-  };
+  }, []);
 
   const openId = () => {
     const p = shown.current;
     return p && p !== 'new' ? p.id : null;
   };
 
+  useEffect(() => {
+    showIn({
+      post: (p) => {
+        if (openId() === p.id) setActive(p);
+        setPosts((list) => list?.map((x) => (x.id === p.id ? p : x)) ?? list);
+      },
+      form: (id, next) => {
+        if (openId() === id) setForm(next);
+      },
+      busy: setSaving,
+      saved: (quiet) => {
+        if (quiet) setSaved('idle');
+        else flash('saved');
+      },
+      failed: (e, words) => {
+        if (words === 'save failed' && !(e instanceof ApiError && e.status === 403)) flash('failed');
+        fail(e, words);
+      },
+      unsaved: (id) => {
+        if (openId() === id) flash('failed');
+      }
+    });
+    return () => {
+      showIn(null);
+      saveOpenPosts();
+    };
+  }, [fail, flash]);
+
   const live = (id: string) => {
     const p = shown.current;
     return p && p !== 'new' && p.id === id && p.published_at ? p : null;
   };
 
-  const save = async (id: string, quiet = false, moveLink = false) => {
-    const f = latest.current;
+  const save = (id: string) => {
     const was = live(id);
-    const moved = Boolean(was && f.slug !== was.slug);
-    if (moved && !quiet && !moveLink) {
-      setRelink(id);
-      return;
-    }
-    const out = was && moved && !moveLink ? was.slug : f.slug;
-    setBusy(true);
-    try {
-      const p = await blog<Post>(`/posts/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ title: f.title, slug: out, description: f.description, body_md: f.md, tags: f.tags })
-      });
-      const open = shown.current;
-      if (open && open !== 'new' && open.id === p.id) {
-        setActive(p);
-        if (moveLink && latest.current.slug !== p.slug) setForm({ ...latest.current, slug: p.slug });
-      }
-      setPosts((list) => list?.map((x) => (x.id === p.id ? p : x)) ?? list);
-      if (quiet) setSaved('idle');
-      else flash('saved');
-    } catch (e) {
-      if (!(e instanceof ApiError && e.status === 403)) flash('failed');
-      fail(e, 'save failed');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const flush = () => {
-    if (!saveTimer.current) return;
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = null;
-    const p = shown.current;
-    if (p && p !== 'new') void save(p.id, true);
-  };
-  flushRef.current = flush;
-
-  const scheduleSave = () => {
-    const p = shown.current;
-    if (!p || p === 'new') return;
-    if (saveTimer.current) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      saveTimer.current = null;
-      void save(p.id, true);
-    }, 1500);
+    if (was && latest.current.slug !== was.slug) setRelink(id);
+    else void savePost(id, false);
   };
 
   const edit = (patch: Partial<Form>, autosave = true) => {
-    setForm({ ...latest.current, ...patch });
-    if (autosave) scheduleSave();
+    const next = { ...latest.current, ...patch };
+    setForm(next);
+    const id = openId();
+    if (id) editPost(id, next, autosave);
+    else fresh.current.form = next;
   };
 
   const open = (p: Post | 'new') => {
-    flush();
+    const left = openId();
+    if (left) void savePost(left, true);
     setRelink(null);
     previewFor.current = null;
-    setActive(p);
+    if (p === 'new') setActive(p);
     setSaved('idle');
     if (p === 'new') {
+      fresh.current = { form: EMPTY };
       setForm(EMPTY);
       return;
     }
-    setForm({ title: p.title, slug: p.slug, description: p.description, md: p.body_md, tags: p.tags ?? [] });
+    setForm(openPost(p));
+    setActive(latestPost(p));
   };
 
   const insert = (before: string, after = '') => {
@@ -233,62 +203,48 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
   };
 
   const create = async () => {
-    const f = latest.current;
+    const mine = fresh.current;
+    const f = mine.form;
     if (!f.title.trim()) return;
-    setBusy(true);
+    setMaking(true);
     try {
       const p = await blog<Post>('/posts', {
         method: 'POST',
         body: JSON.stringify({ title: f.title, description: f.description, body_md: f.md, slug: f.slug || undefined, tags: f.tags })
       });
-      if (shown.current === 'new') {
+      const typed = mine.form !== f;
+      const form = mine.form.slug === f.slug ? { ...mine.form, slug: p.slug } : mine.form;
+      const isOpen = shown.current === 'new' && fresh.current === mine;
+      openMade(p, form, typed, isOpen);
+      if (isOpen) {
         setActive(p);
-        const typed = latest.current !== f;
-        if (latest.current.slug === f.slug && latest.current.slug !== p.slug) setForm({ ...latest.current, slug: p.slug });
-        if (typed) scheduleSave();
+        setForm(form);
       }
       reload();
     } catch (e) {
       fail(e, 'create failed');
     } finally {
-      setBusy(false);
+      setMaking(false);
     }
   };
 
   const togglePub = async (p: Post) => {
-    const path = p.published_at ? 'unpublish' : 'publish';
-    setBusy(true);
-    try {
-      const next = await blog<Post>(`/posts/${p.id}/${path}`, { method: 'POST' });
-      const open = shown.current;
-      if (open && open !== 'new' && open.id === p.id) setActive(next);
-      reload();
-    } catch (e) {
-      fail(e, `${path} failed`);
-    } finally {
-      setBusy(false);
-    }
+    if (await publishPost(p.id, p.published_at ? 'unpublish' : 'publish')) reload();
   };
 
   const remove = async () => {
     if (!drop) return;
-    const open = shown.current;
-    const isOpen = open && open !== 'new' && open.id === drop.id;
-    if (isOpen && saveTimer.current) {
-      window.clearTimeout(saveTimer.current);
-      saveTimer.current = null;
-    }
-    setBusy(true);
+    setDropping(true);
     try {
-      await blog<void>(`/posts/${drop.id}`, { method: 'DELETE' });
-      if (isOpen && openId() === drop.id) setActive(null);
+      await deletePost(drop.id);
+      if (openId() === drop.id) setActive(null);
       setDrop(null);
       reload();
     } catch (e) {
       setDrop(null);
       fail(e, 'delete failed');
     } finally {
-      setBusy(false);
+      setDropping(false);
     }
   };
 
@@ -301,25 +257,17 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
   const moveLink = async () => {
     const id = relink;
     if (!id) return;
-    if (saveTimer.current) {
-      window.clearTimeout(saveTimer.current);
-      saveTimer.current = null;
-    }
-    await save(id, false, true);
+    await savePost(id, false, true);
     setRelink(null);
   };
 
   saveKey.current = () => {
     if (!active || busy) return;
-    if (saveTimer.current) {
-      window.clearTimeout(saveTimer.current);
-      saveTimer.current = null;
-    }
     if (active === 'new') {
       if (title.trim()) void create();
       return;
     }
-    void save(active.id);
+    save(active.id);
   };
 
   useEffect(() => {
@@ -483,7 +431,7 @@ export function Blog({ onRefused }: { onRefused: () => void }) {
             ) : (
               <>
                 <Tooltip content={saved === 'failed' ? 'save failed' : null}>
-                  <Button size="sm" aria-label={saved === 'failed' ? 'save failed' : undefined} className={cn(TOOL, saved === 'failed' && 'border-decrease/60 text-decrease')} disabled={busy} onClick={() => void save(active.id)}>
+                  <Button size="sm" aria-label={saved === 'failed' ? 'save failed' : undefined} className={cn(TOOL, saved === 'failed' && 'border-decrease/60 text-decrease')} disabled={busy} onClick={() => save(active.id)}>
                     {saved === 'saved' ? <RiCheckLine aria-hidden size={16} /> : saved === 'failed' ? <RiErrorWarningLine aria-hidden size={16} /> : <RiSaveLine aria-hidden size={16} />}
                     save
                   </Button>

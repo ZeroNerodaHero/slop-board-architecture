@@ -1,19 +1,21 @@
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody};
-use axum::extract::{FromRequest, OriginalUri, Path, RawQuery, Request, State};
+use axum::extract::{OriginalUri, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde_json::json;
-use tokio::sync::Semaphore;
 use uuid::Uuid;
 
+use crate::arriving::{Arriving, Place};
 use crate::auth::{self, Me};
 use crate::automod::{self, Banned};
 use crate::boards::{self, HeldFile, Poster};
 use crate::chat_videos::{self, RunError, Scratch};
+use crate::encoding::{sender, Line};
 use crate::media::{self, Kind};
 use crate::moderate::{self, Passed, UploadKind};
 use crate::pictures::{self, WEBP};
@@ -42,7 +44,7 @@ const PDFINFO_TIMEOUT: Duration = Duration::from_secs(15);
 const RENDER_TIMEOUT: Duration = Duration::from_secs(60);
 const NAME_MAX: usize = 120;
 
-static PDF_JOBS: Semaphore = Semaphore::const_new(2);
+pub(crate) static PDF_JOBS: Line = Line::of("pdf");
 
 #[derive(Debug, PartialEq)]
 enum Sniffed {
@@ -182,10 +184,10 @@ fn pdf_prepare(bytes: &[u8], render_frames: bool) -> Result<PdfReady, PdfFault> 
     Ok(PdfReady { pages, frames })
 }
 
-async fn pdf_ready(body: Bytes, render_frames: bool) -> Result<PdfReady, ApiError> {
+async fn pdf_ready(body: Bytes, render_frames: bool, sender: &str) -> Result<PdfReady, ApiError> {
     let down = || boards::coded(StatusCode::SERVICE_UNAVAILABLE, PDF_CHECKS_DOWN, "file_checks_down");
-    let _job = PDF_JOBS.acquire().await.map_err(|_| down())?;
-    match tokio::task::spawn_blocking(move || pdf_prepare(&body, render_frames)).await {
+    let job = PDF_JOBS.place(sender, body.len()).await?;
+    match crate::encoding::holding(job, move || pdf_prepare(&body, render_frames)).await {
         Ok(Ok(ready)) => Ok(ready),
         Ok(Err(PdfFault::Refused(why))) => Err(boards::coded(StatusCode::BAD_REQUEST, why, "bad_file")),
         Ok(Err(PdfFault::Unavailable(why))) => {
@@ -239,6 +241,7 @@ struct Claim<'a> {
     ip: &'a str,
     net: Option<String>,
     name: Option<String>,
+    place: &'a Arc<Place<'static>>,
 }
 
 fn refused() -> ApiError {
@@ -264,8 +267,8 @@ pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me)
     }
     let poster = boards::poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| boards::coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let name = name_of(&headers, req.uri().query());
-    let body: Result<Bytes, BytesRejection> = Bytes::from_request(req, &s).await;
-    let body = match body {
+    let (file, place) = Arriving(req).counted(&sender(poster.account, &ip)).await?;
+    let body = match file.all().await {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(boards::coded(StatusCode::PAYLOAD_TOO_LARGE, TOO_BIG, "file_too_big")),
         Err(_) => return Err(boards::coded(StatusCode::BAD_REQUEST, "bad body", "bad_body")),
@@ -275,7 +278,7 @@ pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me)
     auth::limit(&s, &format!("rl:board:file:ip:{}", crate::ratelimit::counted_as(&ip)), 600, 6, "slow down").await?;
     let sniffed = sniff(&body).map_err(|why| boards::coded(sniff_status(why), why, "bad_file"))?;
     let net = crate::net_hash::net_hash(&s.db, &ip).await?;
-    let claim = Claim { poster: &poster, ip: &ip, net, name };
+    let claim = Claim { poster: &poster, ip: &ip, net, name, place: &place };
     let file = match sniffed {
         Sniffed::Video => store_video(&s, &claim, body).await?,
         Sniffed::Pdf => store_pdf(&s, &claim, body).await?,
@@ -317,8 +320,8 @@ async fn insert_file(db: impl sqlx::PgExecutor<'_>, claim: &Claim<'_>, file: &He
     Ok(())
 }
 
-async fn put_and_record(s: &AppState, claim: &Claim<'_>, file: &HeldFile, sha: &str, key: &str, body: &[u8]) -> Result<(), ApiError> {
-    s3::put(&s.s3, key, body, &file.mime).await.map_err(|e| not_saved(&file.kind, e))?;
+async fn put_and_record(s: &AppState, claim: &Claim<'_>, file: &HeldFile, sha: &str, key: &str, body: &Bytes) -> Result<(), ApiError> {
+    s3::put_file(&s.s3, key, &claim.place.keeps(body.clone()), &file.mime).await.map_err(|e| not_saved(&file.kind, e))?;
     if let Err(e) = insert_file(&s.db, claim, file, sha, Some(key)).await {
         let _ = s3::delete(&s.s3, key).await;
         return Err(e.into());
@@ -327,7 +330,7 @@ async fn put_and_record(s: &AppState, claim: &Claim<'_>, file: &HeldFile, sha: &
 }
 
 async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<HeldFile, ApiError> {
-    let ready = chat_videos::process_board(body).await?;
+    let ready = chat_videos::process_board(body, &sender(claim.poster.account, claim.ip)).await?;
     let video_sha = media::sha256_hex(&ready.video);
     let poster_sha = media::sha256_hex(&ready.poster);
     if moderate::known_bad(&s.db, &video_sha).await? || moderate::known_bad(&s.db, &poster_sha).await? {
@@ -352,11 +355,12 @@ async fn store_video(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<Hel
         height: ready.size.and_then(|(_, h)| positive(h)),
         duration_ms: i32::try_from(ready.duration_ms).ok().filter(|ms| *ms > 0),
     };
+    let video = claim.place.keeps(Bytes::from(ready.video));
     let poster_key = chat_images::key_of(poster_id, WEBP);
     let video_key = chat_videos::key_of(video_id, ready.mime);
     let saved = async {
         s3::put(&s.s3, &poster_key, &ready.poster, WEBP).await.map_err(|e| not_saved("poster", e))?;
-        s3::put(&s.s3, &video_key, &ready.video, ready.mime).await.map_err(|e| not_saved("video", e))?;
+        s3::put_file(&s.s3, &video_key, &video, ready.mime).await.map_err(|e| not_saved("video", e))?;
         let mut tx = s.db.begin().await?;
         sqlx::query(
             "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height)
@@ -408,7 +412,7 @@ async fn store_pdf(s: &AppState, claim: &Claim<'_>, body: Bytes) -> Result<HeldF
     if moderate::known_bad(&s.db, &sha).await? {
         return Err(refused());
     }
-    let ready = pdf_ready(body.clone(), moderate::enabled()).await?;
+    let ready = pdf_ready(body.clone(), moderate::enabled(), &sender(claim.poster.account, claim.ip)).await?;
     let up = moderate::Upload { kind: UploadKind::BoardPdf, who: claim.poster.account, ip: Some(claim.ip), mime: PDF, key: None, sha: Some(&sha) };
     let passed = moderate::check_frames(s, up, &body, ready.frames).await?;
     refuse_unless_clean(passed)?;
@@ -553,7 +557,7 @@ async fn fetch(s: &AppState, id: Uuid, key: &str, range: Option<(u64, u64)>) -> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn mp4_box(kind: &[u8; 4], inside: &[u8]) -> Vec<u8> {
@@ -563,7 +567,7 @@ mod tests {
         out
     }
 
-    fn mp4() -> Vec<u8> {
+    pub(crate) fn mp4() -> Vec<u8> {
         let mut mvhd = vec![0u8; 20];
         mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
         mvhd[16..20].copy_from_slice(&5000u32.to_be_bytes());
@@ -596,7 +600,7 @@ mod tests {
     async fn db_insert_file_sets_a_claim_that_expires_in_claim_minutes() {
         let db = crate::auth::tests::test_db().await;
         let poster = Poster { hash: vec![7; 32], account: None, set_cookie: None };
-        let claim = Claim { poster: &poster, ip: "203.0.113.9", net: Some("net".into()), name: None };
+        let claim = Claim { poster: &poster, ip: "203.0.113.9", net: Some("net".into()), name: None, place: &crate::arriving::tests::a_place() };
         let file = HeldFile {
             id: Uuid::from_u128(rand::random()),
             kind: "pdf".into(),

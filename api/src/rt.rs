@@ -16,7 +16,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::auth::{account_of, session_hash, whoami, whoami_readonly, Account, LoginHash};
-use crate::chat_access::Pass;
+use crate::chat_access::{Pass, RETRY_EVERY};
 use crate::chat::{self, ChatState, Event, Joined, Lease, Line, React, Unknown, Who};
 use crate::events::{Frame, Seat};
 use crate::newest::Newest;
@@ -31,6 +31,7 @@ pub(crate) const OUT_QUEUE: usize = 1024;
 pub(crate) const MAX_CHAT_TOPICS: usize = 16;
 pub(crate) const MAX_PER_WILDCARD: usize = 64;
 pub(crate) const MAX_PRESENCE: usize = 1000;
+const LOGIN_WAIT: Duration = Duration::from_secs(1);
 const MAX_BOARD_ASKS: usize = 16;
 pub(crate) const NEW_TOPICS_PER_MIN: u32 = 60;
 pub(crate) const SUB_FRAMES_PER_MIN: u32 = 120;
@@ -696,6 +697,7 @@ async fn ws(State(s): State<ChatState>, headers: HeaderMap, upgrade: WebSocketUp
     upgrade
         .max_message_size(MAX_FRAME_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
+        .read_buffer_size(4 * 1024)
         .on_upgrade(move |socket| crate::timings::session("ws", "/rt", async move {
             let _slot = slot;
             handle(s, ip, headers, socket).await
@@ -749,6 +751,7 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
         login,
     };
     let mut beat = Heartbeat::standard();
+    let mut ask_again = Instant::now() + RETRY_EVERY;
     loop {
         let mut refused = Vec::new();
         conn.heed(&mut refused).await;
@@ -763,6 +766,10 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
         tokio::select! {
             _ = conn.pass.rung() => {}
             _ = conn.login.rung() => {}
+            _ = tokio::time::sleep_until(ask_again), if conn.me.is_err() => {
+                if conn.read_login(&mut socket).await.is_err() { break; }
+                ask_again = Instant::now() + RETRY_EVERY;
+            }
             f = rx.recv() => match f {
                 Some(f) if !conn.carries(&f) => {}
                 Some(f) => if send_frame(&mut socket, f).await.is_err() { break; },
@@ -1148,24 +1155,46 @@ impl Conn {
         chat::react(&self.s, &r.room, &r.server, who, id, &emoji, on).await.map_err(|why| (why, None))
     }
 
+    async fn now_as(&mut self, account: Option<Account>) -> Vec<Refusal> {
+        self.me = Ok(account.clone());
+        self.pass.is(self.viewer());
+        self.speaking.clear();
+        let id = account.as_ref().map(|a| a.id);
+        self.s.gateway.reseat(&self.seat, account.map(|a| a.name), id).await;
+        let mut refused = Vec::new();
+        for t in self.topics.gated() {
+            self.recheck(t, &mut refused).await;
+        }
+        self.prune();
+        refused
+    }
+
+    async fn read_login(&mut self, socket: &mut WebSocket) -> Result<(), Broken> {
+        let account = match tokio::time::timeout(LOGIN_WAIT, whoami(&self.s.db, &self.headers)).await {
+            Ok(Ok(account)) => account,
+            Ok(Err(e)) => {
+                log::warn!("rt: cannot read the login, trying again: {e}");
+                return Ok(());
+            }
+            Err(_) => {
+                log::warn!("rt: reading the login timed out, trying again");
+                return Ok(());
+            }
+        };
+        self.login.belongs_to(account.as_ref().map(|a| a.id));
+        let refused = self.now_as(account).await;
+        self.subbed(socket, refused).await
+    }
+
     async fn auth(&mut self, socket: &mut WebSocket, ticket: &str) -> Result<(), Broken> {
         let (account, login) = match redeem(&self.s, ticket).await {
             Ok(Some((account, login))) => (Some(account), login),
             Ok(None) => (None, self.s.gateway.logins().hold(None, None)),
             Err(why) => return send(socket, &RtOut::Authed { ok: false, name: None, error: Some(why) }).await.map_err(|_| ()),
         };
-        self.me = Ok(account.clone());
         self.login = login;
-        self.pass.is(self.viewer());
-        self.speaking.clear();
-        let id = account.as_ref().map(|a| a.id);
-        let name = account.map(|a| a.name);
-        self.s.gateway.reseat(&self.seat, name.clone(), id).await;
-        let mut refused = Vec::new();
-        for t in self.topics.gated() {
-            self.recheck(t, &mut refused).await;
-        }
-        self.prune();
+        let name = account.as_ref().map(|a| a.name.clone());
+        let refused = self.now_as(account).await;
         send(socket, &RtOut::Authed { ok: true, name: name.as_deref(), error: None }).await.map_err(|_| ())?;
         self.subbed(socket, refused).await
     }

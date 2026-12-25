@@ -1,7 +1,8 @@
-import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef } from 'react';
+import { type PointerEvent as ReactPointerEvent, type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
+import { holdBack, nextSheet, type SheetPlace } from '@/infra/sheet-back';
 import { cn } from '@/utils/cn';
 
 export const SHEET_SNAP = 0.3;
@@ -50,7 +51,15 @@ function sizeAt(sheet: HTMLElement, tall: boolean): number {
   return sheet.getBoundingClientRect().height;
 }
 
-export function SheetGrab({ onDismiss, tall = false, className }: { onDismiss: () => void; tall?: boolean; className?: string }) {
+interface SheetGrabProps {
+  onDismiss: () => void;
+  onLetGo?: () => void;
+  tall?: boolean;
+  busy?: boolean;
+  className?: string;
+}
+
+export function SheetGrab({ onDismiss, onLetGo, tall = false, busy = false, className }: SheetGrabProps) {
   const held = useRef<Held | null>(null);
   const timer = useRef(0);
   const settle = useRef(0);
@@ -64,7 +73,7 @@ export function SheetGrab({ onDismiss, tall = false, className }: { onDismiss: (
 
   function down(e: ReactPointerEvent<HTMLDivElement>) {
     const sheet = e.currentTarget.closest<HTMLElement>('[data-sheet]');
-    if (e.button !== 0 || held.current || !sheet) return;
+    if (busy || e.button !== 0 || held.current || !sheet) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     window.clearTimeout(settle.current);
     sheet.style.animation = 'none';
@@ -93,7 +102,7 @@ export function SheetGrab({ onDismiss, tall = false, className }: { onDismiss: (
     if (tall) h.sheet.style.height = `${Math.min(h.high, Math.max(h.low, want))}px`;
     h.sheet.style.transform = `translateY(${Math.max(0, (tall ? h.low : h.from) - want)}px)`;
   }
-  function up(e: ReactPointerEvent<HTMLDivElement>, cancelled = false) {
+  function up(e: ReactPointerEvent<HTMLDivElement>, cancelled = busy) {
     const h = held.current;
     if (!h || e.pointerId !== h.id) return;
     held.current = null;
@@ -105,6 +114,7 @@ export function SheetGrab({ onDismiss, tall = false, className }: { onDismiss: (
     h.sheet.style.transition = still ? 'none' : `transform ${SHEET_MS}ms ${EASE_OUT}, height ${SHEET_MS}ms ${EASE_OUT}`;
     h.sheet.style.transform = gone ? 'translateY(100%)' : '';
     if (gone) {
+      onLetGo?.();
       timer.current = window.setTimeout(onDismiss, still ? 0 : SHEET_MS);
       return;
     }
@@ -135,56 +145,30 @@ export function SheetGrab({ onDismiss, tall = false, className }: { onDismiss: (
   );
 }
 
-const KEY = 'mobileSheet';
-
-const stack: { dismiss: () => void }[] = [];
-let listening = false;
-
-const marked = () => Boolean((window.history.state as Record<string, unknown> | null)?.[KEY]);
-
-function mark() {
-  if (!marked()) window.history.pushState({ ...(window.history.state as object | null), [KEY]: true }, '');
+export function useSheetPlace(open: boolean): RefObject<SheetPlace> {
+  const mobile = useIsMobile();
+  const place = useRef<SheetPlace>({ nth: 0, turned: false });
+  useLayoutEffect(() => {
+    if (open) place.current = { nth: nextSheet(), turned: false };
+  }, [open]);
+  useLayoutEffect(() => {
+    if (open && !mobile) place.current.turned = true;
+  }, [open, mobile]);
+  return place;
 }
 
-function onPop() {
-  if (marked()) {
-    if (stack.length === 0) window.history.back();
-    return;
-  }
-  const top = stack.pop();
-  if (!top) return;
-  top.dismiss();
-  if (stack.length > 0) mark();
-}
-
-function hold(entry: { dismiss: () => void }): () => void {
-  if (!listening) {
-    window.addEventListener('popstate', onPop);
-    listening = true;
-  }
-  stack.push(entry);
-  mark();
-  return () => {
-    const at = stack.indexOf(entry);
-    if (at < 0) return;
-    stack.splice(at, 1);
-    if (stack.length > 0) return;
-    window.setTimeout(() => {
-      if (stack.length === 0 && marked()) window.history.back();
-    }, 0);
-  };
-}
-
-export function useSheetBack(dismiss: () => void, up = true) {
+export function useSheetBack(dismiss: () => void | false, up = true, low = false, held?: RefObject<SheetPlace>) {
   const mobile = useIsMobile();
   const latest = useRef(dismiss);
   useLayoutEffect(() => {
     latest.current = dismiss;
   });
+  const own = useSheetPlace(up);
+  const place = held ?? own;
   useEffect(() => {
     if (!up || !mobile || !window.matchMedia(MOBILE_QUERY).matches) return;
-    return hold({ dismiss: () => latest.current() });
-  }, [up, mobile]);
+    return holdBack({ dismiss: () => latest.current(), low, ...place.current });
+  }, [up, mobile, low, place]);
 }
 
 export function focusOnOpen(dialog: HTMLDialogElement, selector: string) {

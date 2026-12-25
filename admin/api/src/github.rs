@@ -339,7 +339,7 @@ fn profile_key(id: u64) -> String {
 }
 
 fn starts_key(ip: &str) -> String {
-    format!("adminsite:ghstarts:{}", hash(ip))
+    format!("adminsite:ghstarts:{}", hash(&auth::counted_as(ip)))
 }
 
 pub(crate) fn cookie(token: Option<&str>) -> String {
@@ -1319,6 +1319,16 @@ mod tests {
         }
         assert_eq!(gh.begin(None, IP).await.unwrap_err().0, StatusCode::TOO_MANY_REQUESTS);
         assert!(gh.begin(None, "10.9.9.6").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn admin_counts_one_ipv6_home_as_one_address() {
+        let gh = GitHub::new(config("19499098"), Kv::memory());
+        for host in 0..STARTS_PER_WINDOW {
+            assert!(gh.begin(None, &format!("2001:db8:1:2::{host:x}")).await.is_ok());
+        }
+        assert_eq!(gh.begin(None, "2001:db8:1:2:ffff::1").await.unwrap_err().0, StatusCode::TOO_MANY_REQUESTS);
+        assert!(gh.begin(None, "2001:db8:1:3::1").await.is_ok());
     }
 
     #[tokio::test]

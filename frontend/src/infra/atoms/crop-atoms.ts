@@ -54,3 +54,8 @@ export function answerCrop(id: number, picture: Blob | null) {
   store.set(cropRequestAtom, null);
   request.resolve(picture);
 }
+
+export function dropCrop() {
+  const request = store.get(cropRequestAtom);
+  if (request) answerCrop(request.id, null);
+}

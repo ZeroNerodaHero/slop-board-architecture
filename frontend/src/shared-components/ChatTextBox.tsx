@@ -28,7 +28,17 @@ import {
   undoEdit
 } from '@/infra/composer-text';
 import { composerEmoteIds, type Emote, useUsableEmotes } from '@/infra/emotes';
-import { composerSelection, EMOTE_NAME_ATTR, flatPieces, isComposerEmote, paintComposer, readComposer, selectComposer } from '@/shared-components/composer-dom';
+import type { Edit, Span } from '@/infra/failed-lines';
+import {
+  composerRange,
+  composerSelection,
+  EMOTE_NAME_ATTR,
+  flatPieces,
+  isComposerEmote,
+  paintComposer,
+  readComposer,
+  selectComposer
+} from '@/shared-components/composer-dom';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -56,7 +66,7 @@ export type ComposerElement = HTMLDivElement &
     insertText: (text: string) => void;
   };
 
-export interface ComposerChange {
+export interface ComposerChange extends Edit {
   target: ComposerElement;
   currentTarget: ComposerElement;
 }
@@ -166,8 +176,10 @@ export function ChatTextBox({
   const live = useRef({ value, ids, mine, maxLength, onChange, onSelect });
   const sel = useRef<{ start: number; end: number }>({ start: value.length, end: value.length });
   const pending = useRef<{ start: number; end: number } | null>(null);
+  const taking = useRef<Span | null>(null);
   const composing = useRef(false);
   const history = useRef<ComposerHistory>(emptyHistory());
+  const state = useRef<object>({});
   const [tip, setTip] = useState<Tip | null>(null);
   const tipWait = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointing = useRef(false);
@@ -201,10 +213,12 @@ export function ChatTextBox({
     if (el.ownerDocument.activeElement === el) selectComposer(el, start, end);
   };
 
-  const emit = () => {
+  const emit = (took: Span | null, back: object | null = null) => {
     const el = box.current as ComposerElement | null;
     if (!el) return;
-    live.current.onChange({ target: el, currentTarget: el });
+    const left = state.current;
+    state.current = back ?? {};
+    live.current.onChange({ target: el, currentTarget: el, took, left, back });
   };
 
   const commit = (text: string, pieces: ComposerPiece[]) => {
@@ -213,19 +227,19 @@ export function ChatTextBox({
     box.current?.toggleAttribute('data-empty', text === '');
   };
 
-  const apply = (snap: ComposerSnap, force: boolean) => {
-    const before: ComposerSnap = { value: current(), ...sel.current };
+  const apply = (snap: ComposerSnap, force: boolean, took: Span | null) => {
+    const before: ComposerSnap = { value: current(), ...sel.current, state: state.current };
     if (snap.value !== before.value) history.current = recordEdit(history.current, before, clock(), force);
     const pieces = parseComposer(snap.value, live.current.ids);
     paint(snap.value, pieces);
     place(snapOffset(pieces, snap.start), snapOffset(pieces, snap.end));
-    if (snap.value !== before.value) emit();
+    if (snap.value !== before.value) emit(took);
     fit();
   };
 
   const replace = (text: string) => {
     const at = selection();
-    apply(replaceText(current(), at.start, at.end, text, live.current.maxLength), true);
+    apply(replaceText(current(), at.start, at.end, text, live.current.maxLength), true, at);
   };
 
   const fit = () => {
@@ -233,7 +247,7 @@ export function ChatTextBox({
     if (el) fitComposer(el, sel.current.end >= current().length);
   };
 
-  const sync = () => {
+  const sync = (took: Span | null = null) => {
     const el = box.current;
     if (!el || composing.current) return;
     const before = current();
@@ -250,7 +264,7 @@ export function ChatTextBox({
     const pieces = parseComposer(text, live.current.ids);
     const flat = flatPieces(el, text);
     const at = read ?? { start: text.length, end: text.length };
-    if (text !== before) history.current = recordEdit(history.current, { value: before, ...beforeSel }, clock());
+    if (text !== before) history.current = recordEdit(history.current, { value: before, ...beforeSel, state: state.current }, clock());
     if (!flat || piecesKey(flat) !== piecesKey(pieces)) {
       paint(text, pieces);
       place(snapOffset(pieces, at.start), snapOffset(pieces, at.end));
@@ -258,20 +272,21 @@ export function ChatTextBox({
       commit(text, pieces);
       sel.current = at;
     }
-    if (text !== before) emit();
+    if (text !== before) emit(took);
     fit();
   };
 
   const step = (back: boolean) => {
     const at = selection();
     const text = current();
-    const snap = back ? undoEdit(history.current, { value: text, ...at }) : redoEdit(history.current, { value: text, ...at });
+    const now: ComposerSnap = { value: text, ...at, state: state.current };
+    const snap = back ? undoEdit(history.current, now) : redoEdit(history.current, now);
     if (!snap) return;
     history.current = snap.history;
     const pieces = parseComposer(snap.snap.value, live.current.ids);
     paint(snap.snap.value, pieces);
     place(snapOffset(pieces, snap.snap.start), snapOffset(pieces, snap.snap.end));
-    emit();
+    emit(null, snap.snap.state);
     fit();
   };
 
@@ -330,7 +345,9 @@ export function ChatTextBox({
     const focused = el.ownerDocument.activeElement === el;
     const same = value === shown.current;
     const old = sel.current;
-    if (shown.current !== null && !same) history.current = value === '' ? emptyHistory() : recordEdit(history.current, { value: shown.current, ...old }, clock(), true);
+    if (shown.current !== null && !same)
+      history.current = value === '' ? emptyHistory() : recordEdit(history.current, { value: shown.current, ...old, state: state.current }, clock(), true);
+    if (!same) state.current = {};
     paint(value, pieces);
     const want = pending.current ?? (same ? old : { start: value.length, end: value.length });
     pending.current = null;
@@ -363,6 +380,11 @@ export function ChatTextBox({
       sel.current = at;
       live.current.onSelect?.({ currentTarget: el });
     };
+    const takes = (e: InputEvent): Span => {
+      if (e.isComposing || e.inputType.includes('Composition')) return sel.current;
+      const range = e.inputType === 'insertReplacementText' ? e.getTargetRanges()[0] : undefined;
+      return (range && composerRange(el, range)) ?? selection();
+    };
     const before = (e: InputEvent) => {
       const type = e.inputType;
       if (type.startsWith('format')) {
@@ -374,6 +396,7 @@ export function ChatTextBox({
         step(type === 'historyUndo');
         return;
       }
+      taking.current = takes(e);
       if (e.isComposing || !e.cancelable) return;
       if (type === 'insertLineBreak' || type === 'insertParagraph') {
         e.preventDefault();
@@ -394,11 +417,13 @@ export function ChatTextBox({
         const snap = deleteAround(parseComposer(text, live.current.ids), text, at.start, type === 'deleteContentBackward');
         if (!snap) return;
         e.preventDefault();
-        apply(snap, true);
+        apply(snap, true, null);
       }
     };
     const input = (e: Event) => {
       hideTip();
+      const took = taking.current;
+      taking.current = null;
       if ((e as InputEvent).isComposing || composing.current) {
         const text = readComposer(el).text;
         if (text === current()) return;
@@ -406,11 +431,11 @@ export function ChatTextBox({
         el.toggleAttribute('data-empty', text === '');
         const at = composerSelection(el);
         if (at) sel.current = at;
-        emit();
+        emit(took);
         fit();
         return;
       }
-      sync();
+      sync(took);
     };
     const start = () => {
       composing.current = true;
@@ -478,7 +503,7 @@ export function ChatTextBox({
     if (at.start === at.end) return;
     e.preventDefault();
     e.clipboardData.setData('text/plain', current().slice(at.start, at.end));
-    if (cut && !disabled) apply(replaceText(current(), at.start, at.end, ''), true);
+    if (cut && !disabled) apply(replaceText(current(), at.start, at.end, ''), true, at);
   }
 
   function paste(e: ClipboardEvent<HTMLDivElement>) {

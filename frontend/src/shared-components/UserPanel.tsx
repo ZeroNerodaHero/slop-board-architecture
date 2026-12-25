@@ -1,31 +1,32 @@
-import { RiArrowLeftSLine, RiCloseLine, RiLoginBoxLine, RiLogoutBoxRLine, RiMenuLine, RiNotification3Line, RiSearchLine, RiSettings3Line, RiUserAddLine } from '@remixicon/react';
+import { RiLoginBoxLine, RiLogoutBoxRLine, RiMenuLine, RiSettings3Line, RiUserAddLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
-import { loadMe, loadOAuthProviders, logout, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { closeAllDms, loadDms } from '@/infra/atoms/dm-atoms';
-import { forgetFollowing, friendsOpenAtom, loadFollowing, searchQueryAtom, setSearchQuery } from '@/infra/atoms/follow-atoms';
-import { forgetMyServers, loadGroups, loadMyServers, myGroupsAtom } from '@/infra/atoms/groups-atoms';
-import { forgetNotifications, loadNotifications, toggleNotifications, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
+import { accountAtom, loadMe, loadOAuthProviders, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { closeAllDms, dmOpenAtom, dmSheetAtom, loadDms } from '@/infra/atoms/dm-atoms';
+import { forgetFollowing, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
+import { forgetMyServers, loadGroups, loadMyServers, myGroupsAtom, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms';
+import { forgetNotifications, loadNotifications, notificationsOverAtom, notificationsSheetAtom } from '@/infra/atoms/notification-atoms';
 import { myPresenceAtom, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
-import { identityChanged, loadMyProfile, myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
+import { loadMyProfile, myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
 import { panelSideAtom } from '@/infra/atoms/settings-atoms';
-import { logoutCheck, logoutToastAtom, logoutWarnKindAtom, logoutWarningAtom, PASSKEY_TOAST } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { isValidName } from '@/infra/names';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { FriendsSkeleton, RAIL_FACE } from '@/shared-components/FriendsSkeleton';
+import { lazyPart } from '@/shared-components/lazy-part';
+import { PhoneAccount } from '@/shared-components/PhoneAccount';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
-import { SearchInput } from '@/shared-components/SearchInput';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
-import { FIELD_TAP } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useLogout } from '@/shared-components/useLogout';
 import { cn } from '@/utils/cn';
 
 const COLLAPSED = 'w-14';
@@ -43,24 +44,16 @@ const WIDEN = 'transition-[width] duration-100 ease-out motion-reduce:transition
 
 const NAME_LINE = '-mx-1 block rounded-control border border-transparent px-1 py-0.5 leading-tight';
 const ICON_TAP = 'max-md:h-11 max-md:w-11';
-const ACTION = cn(
-  'relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundTertiary text-textSecondary transition-colors duration-100',
-  'hover:border-secondaryStroke hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none',
-  ICON_TAP
-);
 const CARD_ACTION = cn(
   'relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundTertiary transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:transition-colors motion-reduce:active:scale-100',
   'focus-visible:border-primaryBlue focus-visible:outline-none',
   ICON_TAP
 );
 const BOX = 'shrink-0 gap-1 px-2 py-0.5 font-normal';
-const AUTH_ROW_BUTTON =
-  "h-9 min-w-0 flex-1 max-md:relative max-md:min-h-9 max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-[5px] max-md:after:content-['']";
 const ICON = 14;
 const YOU =
   "relative inline-flex shrink-0 rounded-avatar border border-transparent transition-colors duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none max-md:after:absolute max-md:after:-inset-[2px] max-md:after:content-['']";
-const PhoneFriends = lazy(() => import('@/shared-components/PhoneFriends').then((m) => ({ default: m.PhoneFriends })));
-const Friends = lazy(() => import('@/shared-components/Friends').then((m) => ({ default: m.Friends })));
+const Friends = lazyPart(() => import('@/shared-components/Friends').then((m) => ({ default: m.Friends })));
 
 function SettingsOpener() {
   return (
@@ -84,53 +77,8 @@ function SettingsOpener() {
   );
 }
 
-function NotificationsOpener() {
-  const unread = useAtomValue(unreadNotificationsAtom);
-  return (
-    <Tooltip content={unread > 0 ? `notifications: ${unread} new` : 'notifications'}>
-      <button
-        id="drawer-notifications"
-        type="button"
-        aria-label={unread > 0 ? `notifications, ${unread} new` : 'notifications'}
-        aria-haspopup="dialog"
-        data-unread={unread || undefined}
-        onClick={() => {
-          store.set(friendsOpenAtom, false);
-          toggleNotifications();
-        }}
-        className={ACTION}
-      >
-        <RiNotification3Line aria-hidden size={ICON} />
-        {unread > 0 && (
-          <span
-            aria-hidden
-            className="absolute right-1 top-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-control bg-primaryBlue px-0.5 text-[9px] font-semibold leading-none text-background"
-          >
-            {unread > 99 ? '99+' : unread}
-          </span>
-        )}
-      </button>
-    </Tooltip>
-  );
-}
-
 function LogoutButton() {
-  const [busy, setBusy] = useState(false);
-  const leave = () => {
-    if (busy) return;
-    setBusy(true);
-    void logoutCheck()
-      .then((w) => {
-        if (w === 'none' || w === 'toast') {
-          if (w === 'toast') store.set(logoutToastAtom, PASSKEY_TOAST);
-          return logout().then((left) => left && identityChanged());
-        }
-        store.set(logoutWarnKindAtom, w);
-        store.set(logoutWarningAtom, true);
-        openUserModal('security');
-      })
-      .finally(() => setBusy(false));
-  };
+  const { busy, leave } = useLogout();
   return (
     <Tooltip content="log out">
       <button
@@ -169,118 +117,9 @@ export function DrawerOpener() {
   );
 }
 
-const HEAD_ICON =
-  'flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary outline-none focus-visible:border-primaryBlue active:bg-backgroundTertiary';
-
-interface PhoneSidebarProps {
-  shown: boolean;
-  me: string | null;
-  page: string | null;
-  avatar: number | null;
-  auth: ReactNode;
-  onClose: () => void;
-}
-
-function PhoneSidebar({ shown, me, page, avatar, auth, onClose }: PhoneSidebarProps) {
-  const query = useAtomValue(searchQueryAtom);
-  const [finding, setFinding] = useState(false);
-  const field = useRef<HTMLInputElement | null>(null);
-  if (!shown && finding) setFinding(false);
-  useEffect(() => {
-    if (finding) field.current?.focus();
-  }, [finding]);
-  const you = (
-    <>
-      <Face name={me ?? ''} version={avatar} className="h-[34px] w-[34px] text-sm" />
-      <span className="flex min-w-0 flex-1 flex-col leading-tight">
-        <span id="me" className="truncate text-[15px] font-semibold">
-          {me ?? 'anonymous'}
-        </span>
-        <span className="truncate font-code text-[10px] text-textTertiary">{!me ? 'not logged in' : page ? 'view your profile' : 'pick a name'}</span>
-      </span>
-    </>
-  );
-  const row = 'flex h-12 min-w-0 flex-1 items-center gap-2.5 rounded-card border border-transparent text-left outline-none focus-visible:border-primaryBlue';
-  return (
-    <>
-      <div className="flex h-14 shrink-0 items-center border-b border-primaryStroke pl-3">
-        {finding ? (
-          <>
-            <button
-              id="friends-search-back"
-              type="button"
-              aria-label="back to friends"
-              onClick={() => {
-                setSearchQuery('');
-                setFinding(false);
-              }}
-              className={cn(HEAD_ICON, '-ml-3')}
-            >
-              <RiArrowLeftSLine aria-hidden size={20} />
-            </button>
-            <div className={cn('relative min-w-0 flex-1 pr-3', FIELD_TAP)}>
-              <SearchInput
-                id="friends-search"
-                ref={field}
-                label="find someone or a group"
-                value={query}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onClear={() => setSearchQuery('')}
-                maxLength={32}
-                autoComplete="off"
-                autoCapitalize="off"
-                spellCheck={false}
-              />
-            </div>
-          </>
-        ) : (
-          <>
-            {me && page ? (
-              <Link id="you" to={page} draggable={false} onClick={onClose} className={row}>
-                {you}
-              </Link>
-            ) : (
-              <button
-                id="you"
-                type="button"
-                aria-haspopup="dialog"
-                onClick={() => {
-                  onClose();
-                  openUserModal('profile');
-                }}
-                className={row}
-              >
-                {you}
-              </button>
-            )}
-            <button id="user-drawer-close" type="button" aria-label="close sidebar" onClick={onClose} className={HEAD_ICON}>
-              <RiCloseLine aria-hidden size={20} />
-            </button>
-          </>
-        )}
-      </div>
-      {!me && auth}
-      <div className="flex min-h-0 flex-1 flex-col">
-        <Suspense fallback={<FriendsSkeleton side="left" open={shown} />}>
-          <PhoneFriends open={shown} onPick={onClose} />
-        </Suspense>
-      </div>
-      <div id="user-drawer-tools" className="flex h-14 shrink-0 items-center justify-between border-t border-primaryStroke px-3">
-        <Tooltip content="search">
-          <button id="friends-search-open" type="button" aria-label="find someone or a group" aria-pressed={finding} onClick={() => setFinding(true)} className={ACTION}>
-            <RiSearchLine aria-hidden size={ICON} />
-          </button>
-        </Tooltip>
-        <NotificationsOpener />
-        <SettingsOpener />
-        {me && <LogoutButton />}
-      </div>
-    </>
-  );
-}
-
 export function UserPanel() {
   const me = useAtomValue(meAtom);
+  const account = useAtomValue(accountAtom);
   const myName = useAtomValue(myNameAtom);
   const avatar = useAtomValue(myAvatarVersionAtom);
   const presence = useAtomValue(myPresenceAtom);
@@ -290,6 +129,10 @@ export function UserPanel() {
   const { pathname } = useLocation();
   const panel = useRef<HTMLElement | null>(null);
   const friendsOpen = useAtomValue(friendsOpenAtom);
+  const chatting = useAtomValue(dmOpenAtom);
+  const sheetUp = useAtomValue(dmSheetAtom);
+  const newsOver = useAtomValue(notificationsOverAtom) !== null;
+  const newsUp = useAtomValue(notificationsSheetAtom);
   const leaving = useRef<number | null>(null);
   const hovered = useRef(false);
   const parked = useRef(false);
@@ -298,10 +141,11 @@ export function UserPanel() {
     void loadMe().then(loadMyProfile);
   }, []);
 
+  useEffect(() => closeAllDms(), [account]);
+
   useEffect(() => {
     forgetFollowing();
     forgetMyServers();
-    closeAllDms();
     forgetNotifications();
     if (me !== undefined) {
       void loadOAuthProviders();
@@ -309,11 +153,11 @@ export function UserPanel() {
       void loadGroups();
     }
     if (me) {
-      void loadMyServers();
+      void loadMyServers(SERVERS_FRESH_MS);
       void loadDms();
       void loadNotifications();
     }
-  }, [me]);
+  }, [me, account]);
 
   useEffect(() => {
     store.set(friendsOpenAtom, false);
@@ -336,6 +180,11 @@ export function UserPanel() {
       leaving.current = null;
     }
     if (!friendsOpen) store.set(friendsOpenAtom, true);
+  }
+  function enter() {
+    hovered.current = true;
+    parked.current = false;
+    stayOpen();
   }
   function leaveSoon() {
     const active = document.activeElement;
@@ -381,19 +230,6 @@ export function UserPanel() {
       {me && <PresenceSquare id="my-presence" status={presence} className="border-background" />}
     </>
   );
-  const authButtons = (
-    <div id="you-auth" className={"flex shrink-0 gap-2 border-b border-primaryStroke px-3 py-2.5"}>
-      <Button id="signup-link" size="sm" variant="outline" onClick={() => openAuthDialog('signup')} className={cn(BOX, AUTH_ROW_BUTTON)}>
-        <RiUserAddLine aria-hidden size={ICON} />
-        sign up
-      </Button>
-      <Button id="login-link" size="sm" onClick={() => openAuthDialog('login')} className={cn(BOX, AUTH_ROW_BUTTON)}>
-        <RiLoginBoxLine aria-hidden size={ICON} />
-        log in
-      </Button>
-    </div>
-  );
-
   const actions = (
     <span className={cn('flex shrink-0 items-center gap-1', (!me || myBadge) && 'self-end', mirrored && 'flex-row-reverse', !wide && 'invisible')}>
       <SettingsOpener />
@@ -492,11 +328,13 @@ export function UserPanel() {
         id="user-drawer"
         side="right"
         open={friendsOpen}
+        covered={(chatting && sheetUp) || (newsOver && newsUp)}
+        stacked={newsOver}
         onOpenChange={(to) => store.set(friendsOpenAtom, to)}
-        label="sidebar"
-        className="w-[min(318px,calc(100%-2rem))] border-secondaryStroke bg-backgroundSecondary"
+        label="your account"
+        strip
       >
-        {(shown) => <PhoneSidebar shown={shown} me={me} page={myPage} avatar={avatar} auth={authButtons} onClose={closeFriends} />}
+        {(shown) => <PhoneAccount shown={shown} me={me} page={myPage} avatar={avatar} onClose={closeFriends} />}
       </SwipeDrawer>
     );
   }
@@ -508,22 +346,24 @@ export function UserPanel() {
       aria-label="you"
       data-side={side}
       data-open={friendsOpen}
-      onMouseEnter={() => {
-        hovered.current = true;
-        parked.current = false;
-        stayOpen();
+      onMouseEnter={enter}
+      onPointerMove={(e) => {
+        if (hovered.current || e.pointerType !== 'mouse' || (e.movementX === 0 && e.movementY === 0)) return;
+        if (e.currentTarget.contains(e.target as Node)) enter();
       }}
       onMouseLeave={() => {
         hovered.current = false;
         leaveSoon();
       }}
-      onFocusCapture={stayOpen}
+      onFocusCapture={(e) => {
+        if (hovered.current || e.target.matches(':focus-visible')) stayOpen();
+      }}
       onBlurCapture={(e) => {
         if (e.target instanceof HTMLElement && e.target.id === 'you' && e.relatedTarget) parked.current = false;
         if (!e.currentTarget.contains(e.relatedTarget as Node | null) && !hovered.current) leaveSoon();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && friendsOpen) {
+        if (e.key === 'Escape' && friendsOpen && !shouldIgnore(e.nativeEvent)) {
           e.stopPropagation();
           parked.current = true;
           closeFriends();

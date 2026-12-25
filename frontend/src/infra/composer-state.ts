@@ -13,7 +13,7 @@ export type ComposerState =
   | { kind: 'blocked'; icon: ComposerIcon; words: string; action?: ComposerAction; tone?: 'neutral' | 'danger' }
   | { kind: 'busy'; words: string };
 
-export type ComposerFlash = { kind: 'error'; words: string; at: number; retry?: () => void } | { kind: 'confirm'; words: string; at: number };
+export type ComposerFlash = { kind: 'error'; words: string; at: number; retry?: () => void; place?: string } | { kind: 'confirm'; words: string; at: number };
 
 export const READY: ComposerState = { kind: 'ready' };
 export const FLASH_MS = 3000;

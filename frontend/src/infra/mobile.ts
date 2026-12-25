@@ -2,16 +2,54 @@ import { useSyncExternalStore } from 'react';
 
 export const MOBILE_QUERY = '(max-width: 767.98px)';
 
+const watchers = new Set<() => void>();
+let watched: MediaQueryList | null = null;
+let told = false;
+
+const isNarrow = () => window.matchMedia(MOBILE_QUERY).matches;
+
+function tellAll() {
+  told = isNarrow();
+  for (const changed of watchers) changed();
+}
+
 function subscribe(changed: () => void): () => void {
-  const list = window.matchMedia(MOBILE_QUERY);
-  list.addEventListener('change', changed);
-  return () => list.removeEventListener('change', changed);
+  watchers.add(changed);
+  if (!watched) {
+    watched = window.matchMedia(MOBILE_QUERY);
+    told = watched.matches;
+    watched.addEventListener('change', tellAll);
+    window.addEventListener('resize', tellAll);
+  }
+  return () => {
+    watchers.delete(changed);
+    if (watchers.size > 0 || !watched) return;
+    watched.removeEventListener('change', tellAll);
+    window.removeEventListener('resize', tellAll);
+    watched = null;
+  };
 }
 
 export function useIsMobile(): boolean {
   return useSyncExternalStore(
     subscribe,
-    () => window.matchMedia(MOBILE_QUERY).matches,
+    () => (watched ? told : isNarrow()),
+    () => false
+  );
+}
+
+const STILL_QUERY = '(prefers-reduced-motion: reduce)';
+
+function subscribeStill(changed: () => void): () => void {
+  const list = window.matchMedia(STILL_QUERY);
+  list.addEventListener('change', changed);
+  return () => list.removeEventListener('change', changed);
+}
+
+export function useReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeStill,
+    () => window.matchMedia(STILL_QUERY).matches,
     () => false
   );
 }

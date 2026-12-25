@@ -65,7 +65,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     answer = who('bob')
     return Response.json({ name: 'bob' })
   }
-  if (path.startsWith('/api/dm/') && init?.method === 'POST') return dm()
+  if (path.startsWith('/api/dm/')) return init?.method === 'POST' ? dm() : Response.json({ lines: [] })
   if (path === '/api/shield/config') return Response.json({ enabled: { keys: false, passkeys: false, link: false, dms: false, optin: false }, allowed: false })
   if (path !== '/api/me') return Response.json([])
   asks++

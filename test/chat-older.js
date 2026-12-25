@@ -1,9 +1,12 @@
-const { chromium, webkit } = require('playwright');
+const { chromium, webkit } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const NAME = 'older';
 const PAGE = 50;
 const STILL_PX = 20;
+const PULL_LINES = 10;
+const WHEEL_PULL_LINES = 3;
 const PICTURE_MS = 250;
+const HASTY_MS = [150, 5];
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
 const ROOM = { name: NAME, badge: 'old', color: '#f2cc60', about: '', members: 1, mine: false, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }, { name: 'small', about: '', home: false, can_delete: false }], roster: [], roster_next: null };
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
@@ -27,11 +30,11 @@ const lineOf = (n) => ({ id: `${T0 + n * 20000}-0`, from: `user${(n >> 1) % 5}`,
 const SMALL = Array.from({ length: 5 }, (_, i) => ({ ...lineOf(9000 + i), channel: 'small' }));
 const numberOf = (id) => (Number(id.split('-')[0]) - T0) / 20000;
 
-async function open(browser, view, mobile, count) {
+async function open(browser, view, mobile, count, hasty) {
   const host = new URL(BASE).host;
   const all = Array.from({ length: count }, (_, n) => lineOf(n));
   if (count > 200) all.at(-1).reply = { id: all[100].id, from: all[100].from, text: all[100].text, verified: false };
-  const net = { older: [], fail: false, delay: 60 };
+  const net = { older: [], fail: false, delay: 60, gate: null };
   const context = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: 1280, height: 800 } });
   await context.addInitScript((view) => {
     delete window.SharedWorker;
@@ -40,6 +43,11 @@ async function open(browser, view, mobile, count) {
     localStorage.setItem('settings.chatStyle', JSON.stringify(view));
     localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name: 'dark' }));
   }, view);
+  if (hasty)
+    await context.addInitScript(([usual, cut]) => {
+      const real = window.setTimeout;
+      window.setTimeout = (fn, ms, ...rest) => real(fn, ms === usual ? cut : ms, ...rest);
+    }, HASTY_MS);
   await context.routeWebSocket(/.*/, () => {});
   await context.route(
     (url) => url.host !== host,
@@ -56,6 +64,7 @@ async function open(browser, view, mobile, count) {
       const at = url.searchParams.has('id') ? all.findIndex((l) => l.id === url.searchParams.get('id')) : all.length;
       net.older.push(at);
       await new Promise((done) => setTimeout(done, net.delay));
+      await net.gate;
       if (net.fail) return json(route, { error: 'database error' }, 500);
       return json(route, { lines: all.slice(Math.max(0, at - PAGE), at) });
     }
@@ -115,6 +124,8 @@ const watchPaint = (page) =>
         const at = (row) => row.getBoundingClientRect().top - list.getBoundingClientRect().top;
         const id = [...list.querySelectorAll('[data-id]')].find((row) => at(row) > 20).getAttribute('data-id');
         const tops = [];
+        const tall = list.scrollHeight;
+        const end = performance.now() + 5000;
         const kick = document.createElement('div');
         kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
         let deep = kick;
@@ -122,7 +133,7 @@ const watchPaint = (page) =>
         deep.style.cssText = 'width:1px;height:1px';
         document.body.appendChild(kick);
         let flip = false;
-        let left = 60;
+        let left = 30;
         const first = new ResizeObserver(() => {
           deep.style.width = flip ? '2px' : '1px';
         });
@@ -135,7 +146,8 @@ const watchPaint = (page) =>
         const tick = () => {
           flip = !flip;
           kick.style.width = flip ? '2px' : '1px';
-          if (--left > 0) return requestAnimationFrame(tick);
+          if (list.scrollHeight > tall + 500 || performance.now() > end) left -= 1;
+          if (left > 0) return requestAnimationFrame(tick);
           first.disconnect();
           last.disconnect();
           kick.remove();
@@ -146,13 +158,17 @@ const watchPaint = (page) =>
   );
 
 async function readsOn(page, net, dy) {
-  net.delay = 500;
+  let open;
+  net.gate = new Promise((done) => (open = done));
   const asked = net.older.length;
   expect(await wheelUntil(page, () => net.older.length > asked, dy), `no older page was asked for after ${asked}, at line ${await firstSeen(page)}, ${(await look(page)).top}px down`);
   await page.waitForTimeout(120);
   const before = (await look(page)).height;
-  const tops = await watchPaint(page);
-  net.delay = 60;
+  const watch = watchPaint(page);
+  await page.waitForTimeout(300);
+  open();
+  const tops = await watch;
+  net.gate = null;
   expect((await look(page)).height > before + 500, 'the older page did not arrive');
   const moved = Math.max(...tops.map((top) => (top === null ? Infinity : Math.abs(top - tops[0]))));
   expect(moved < STILL_PX, `the line being read moved ${moved}px`);
@@ -169,6 +185,63 @@ const hear = (page, from, count) =>
     },
     [NAME, Array.from({ length: count }, (_, i) => lineOf(from + i))]
   );
+
+const topOf = (page, id) =>
+  page.evaluate((id) => {
+    const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+    const row = list.querySelector(`[data-id="${id}"]`);
+    return row ? row.getBoundingClientRect().top - list.getBoundingClientRect().top : null;
+  }, id);
+
+async function wheelsFull(page, dy, ticks, hearOne, slack = 16) {
+  const { seen, client } = await look(page);
+  const id = seen[seen.length >> 1].id;
+  const from = await topOf(page, id);
+  for (let i = 0; i < ticks; i++) {
+    await wheel(page, dy / ticks);
+    await page.waitForTimeout(50);
+    await hearOne?.();
+  }
+  await page.waitForTimeout(400);
+  const to = await topOf(page, id);
+  expect(to !== null, `line ${numberOf(id)} is gone after a wheel of ${dy}px in ${client}px`);
+  const off = Math.abs(to - from + dy);
+  expect(off < slack, `a wheel of ${dy}px moved the text ${from - to}px`);
+  return off;
+}
+
+async function heardPastTheCut(page, net) {
+  await readsOn(page, net, -200);
+  await page.waitForTimeout(400);
+  const first = await hear(page, 812, 2010);
+  await tell(page, [{ jump: lineOf(1900).id }]);
+  await page.waitForTimeout(3300);
+  for (const dy of [-400, 400, 400, -400]) {
+    await wheel(page, dy);
+    await page.waitForTimeout(300);
+  }
+  await page.waitForTimeout(800);
+  let next = 2822;
+  const more = async (count) => hear(page, (next += count) - count, count);
+  expect(numberOf(await more(5)) === numberOf(first) + 5, 'no lines were cut');
+  await page.waitForTimeout(800);
+  return more;
+}
+
+const deleteOldestAsItLands = (page) =>
+  page.evaluate(async (name) => {
+    const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+    const { store } = await import('/src/infra/store.ts');
+    const real = window.fetch;
+    window.fetch = async (input, init) => {
+      const res = await real(input, init);
+      if (!String(input).includes('/before')) return res;
+      window.fetch = real;
+      const parts = [new Uint8Array(await res.arrayBuffer())];
+      room.removeLine(store.get(room.linesAtom)[0].id, 'general');
+      return { ok: true, status: 200, headers: res.headers, body: { getReader: () => ({ read: async () => ({ done: parts.length === 0, value: parts.pop() }) }) } };
+    };
+  }, NAME);
 
 const quoting = (n, quoted) => ({ ...lineOf(n), reply: { id: lineOf(quoted).id, from: lineOf(quoted).from, text: lineOf(quoted).text, verified: false } });
 
@@ -254,6 +327,20 @@ const firstSeen = async (page) => {
 };
 const atLine = (page, n) => async () => (await look(page)).seen.some((row) => numberOf(row.id) === n);
 
+async function comeToRest(page, quiet = 500, limit = 5000) {
+  const end = Date.now() + limit;
+  let was = null;
+  let since = Date.now();
+  while (Date.now() < end) {
+    const { top } = await look(page);
+    if (top !== was) since = Date.now();
+    else if (Date.now() - since >= quiet) return;
+    was = top;
+    await page.waitForTimeout(50);
+  }
+  throw new Error(`the list was still moving after ${limit} ms`);
+}
+
 const CASES = {
   'scrolling up reaches the first line': async ({ page, net }) => {
     expect(await wheelUntil(page, atLine(page, 0)), `stopped at line ${await firstSeen(page)} after ${net.older.length} older pages`);
@@ -280,6 +367,7 @@ const CASES = {
   },
   'search results close back to the same place': async ({ page }) => {
     await wheelUntil(page, atLine(page, 150));
+    await comeToRest(page);
     const was = await firstSeen(page);
     await page.evaluate(async (name) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).search('car'), NAME);
     await page.waitForSelector('#chat-results', { timeout: 5000 });
@@ -333,6 +421,114 @@ const LONG = {
     const moved = Math.max(...tops.map((one) => (one === null ? Infinity : Math.abs(one - tops[0]))));
     expect(moved < 2, `the line being read moved ${moved}px`);
     return `moved ${moved.toFixed(1)}px, 20 lines cut`;
+  },
+  'a wheel after lines were cut far above goes its full way': async ({ page, net }) => {
+    const more = await heardPastTheCut(page, net);
+    const off = [];
+    for (const [count, wait] of [
+      [40, 700],
+      [1, 60],
+      [3, 100]
+    ])
+      for (const dy of [-200, 200]) {
+        await more(count);
+        await page.waitForTimeout(wait);
+        off.push(await wheelsFull(page, dy, 1));
+        await page.waitForTimeout(400);
+      }
+    return `off by ${Math.max(...off).toFixed(1)}px at most`;
+  },
+  'a wheel while lines are cut far above goes its full way': async ({ page, net }) => {
+    const more = await heardPastTheCut(page, net);
+    const off = [];
+    for (const dy of [-300, 300, 300, -300]) off.push(await wheelsFull(page, dy, 10, () => more(1)));
+    const kept = numberOf(await more(0));
+    await page.waitForTimeout(800);
+    const id = (await look(page)).seen[0].id;
+    const from = await topOf(page, id);
+    expect(numberOf(await more(1)) > kept, 'the lines that waited for the hand were not cut');
+    await page.waitForTimeout(400);
+    const moved = Math.abs((await topOf(page, id)) - from);
+    expect(moved < 2, `the late cut moved the text ${moved}px`);
+    return `off by ${Math.max(...off).toFixed(1)}px at most, ${moved.toFixed(1)}px at the late cut`;
+  },
+  'a hand that never rests still lets lines be cut': async ({ page, net }) => {
+    const more = await heardPastTheCut(page, net);
+    const first = numberOf(await more(0));
+    const off = [];
+    for (const dy of [-300, 300, -300, 300]) off.push(await wheelsFull(page, dy, 10, () => more(20), 40));
+    const last = numberOf(await more(0));
+    expect(last >= first + 300, `the first line went from ${first} to ${last}`);
+    return `off by ${Math.max(...off).toFixed(1)}px at most, ${last - first} lines cut`;
+  }
+};
+
+const landsWithThePress = (page) =>
+  page.evaluate(async (name) => {
+    const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+    const { store } = await import('/src/infra/store.ts');
+    const had = store.get(room.linesAtom).length;
+    const real = window.fetch;
+    window.fetch = async (input, init) => {
+      const res = await real(input, init);
+      if (!String(input).includes('/before')) return res;
+      window.fetch = real;
+      const parts = [new Uint8Array(await res.arrayBuffer())];
+      room.resume(true);
+      return { ok: true, status: 200, headers: res.headers, body: { getReader: () => ({ read: async () => ({ done: parts.length === 0, value: parts.pop() }) }) } };
+    };
+    await room.loadOlder();
+    window.fetch = real;
+    return store.get(room.linesAtom).length - had;
+  }, NAME);
+
+const BACK = {
+  'the way back to the newest line ends at it': async ({ page }) => {
+    for (const n of [232, 225]) {
+      await tell(page, [{ jump: lineOf(n).id }]);
+      await page.waitForTimeout(3200);
+      waits(await state(page, n), 0, 'away from the bottom');
+      await tell(page, [{ resume: true }]);
+      await page.waitForTimeout(1300);
+      follows(await state(page, 261), 'back at the bottom');
+    }
+  },
+  'a line that comes in while the chat glides down is not left below': async ({ page }) => {
+    for (const [i, frames] of [1, 3, 6, 10, 20].entries()) {
+      const from = 262 + i;
+      await tell(page, [{ jump: lineOf(from - 30).id }]);
+      await page.waitForTimeout(1600);
+      waits(await state(page, from - 30), 0, 'away from the bottom');
+      await tell(page, [{ resume: true, frames }, { lines: run(from, 1) }]);
+      await page.waitForTimeout(1300);
+      follows(await state(page, from), `a line ${frames} frames into the glide`);
+    }
+  },
+  'an older page that lands with the press back to latest does not stop it': async ({ page }) => {
+    await tell(page, [{ jump: lineOf(240).id }]);
+    await page.waitForTimeout(1600);
+    waits(await state(page, 240), 0, 'away from the bottom');
+    expect((await landsWithThePress(page)) === PAGE, 'no older page landed');
+    await page.waitForTimeout(1300);
+    follows(await state(page, 261), 'back at the bottom');
+  },
+  'a wheel up as the chat comes down is not fought': async ({ page }) => {
+    for (const [i, wait] of [150, 300, 450, 600].entries()) {
+      const from = 262 + i;
+      await tell(page, [{ jump: lineOf(from - 30).id }]);
+      await page.waitForTimeout(1600);
+      await page.locator('#chat-lines').hover();
+      await tell(page, [{ resume: true, frames: 2 }, { lines: run(from, 1) }]);
+      await page.waitForTimeout(wait);
+      await page.mouse.wheel(0, -30);
+      await page.waitForTimeout(400);
+      const was = (await look(page)).top;
+      await page.waitForTimeout(1200);
+      const moved = (await look(page)).top - was;
+      expect(Math.abs(moved) < 2, `it moved ${moved}px on its own after a wheel ${wait} ms in`);
+      await tell(page, [{ resume: true }]);
+      await page.waitForTimeout(1300);
+    }
   }
 };
 
@@ -388,23 +584,164 @@ const QUOTES = {
   }
 };
 
+async function loadMany(page) {
+  const top = await hear(page, 812, 450);
+  expect(numberOf(top) === 762, `the first line is ${numberOf(top)}`);
+  await page.waitForTimeout(500);
+  for (let i = 0; i < 9; i++) await page.evaluate(async (name) => {
+    const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+    room.setFollowing(false);
+    await room.loadOlder();
+    room.setFollowing(true);
+  }, NAME);
+  await page.waitForTimeout(500);
+  const start = numberOf(await hear(page, 1262, 0));
+  expect(start <= 412, `only ${1262 - start} lines are loaded`);
+  return start;
+}
+
 const LOADED = {
   'a jump past 500 loaded lines stays on its line': async ({ page }) => {
-    const top = await hear(page, 812, 450);
-    expect(numberOf(top) === 762, `the first line is ${numberOf(top)}`);
-    await page.waitForTimeout(500);
-    for (let i = 0; i < 9; i++) await page.evaluate(async (name) => {
-      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
-      room.setFollowing(false);
-      await room.loadOlder();
-      room.setFollowing(true);
-    }, NAME);
-    await page.waitForTimeout(500);
-    const start = numberOf(await hear(page, 1262, 0));
-    expect(start <= 412, `only ${1262 - start} lines are loaded`);
+    const start = await loadMany(page);
     await tell(page, [{ jump: lineOf(start + 200).id, frames: 60 }]);
     await staysOn(page, 1262, start + 200);
     return `${1262 - start} lines loaded`;
+  }
+};
+
+const HASTY = {
+  'a jump the list gives up on early still lands': async ({ page }) => {
+    const start = await loadMany(page);
+    const short = [];
+    for (let i = 0; i < 8; i++) {
+      const n = start + 20 + ((i * 137) % 700);
+      await tell(page, [{ jump: lineOf(n).id }]);
+      await page.waitForTimeout(1600);
+      for (let tries = 0; tries < 10 && (await state(page, n)).top === null; tries++) await page.waitForTimeout(200);
+      const now = await state(page, n);
+      if (now.top === null || !now.paused) short.push(`${n} (line ${await firstSeen(page)} is on screen)`);
+      if (i % 2) await tell(page, [{ resume: true, frames: 60 }]);
+    }
+    expect(short.length === 0, `${short.length} of 8 jumps stopped short: ${short.join(', ')}`);
+  },
+  'a wheel in the middle of a jump is not fought': async ({ page }) => {
+    const start = await loadMany(page);
+    const drifts = [];
+    for (let i = 0; i < 4; i++) {
+      await page.locator('#chat-lines').hover();
+      await tell(page, [{ jump: lineOf(start + 157 + i * 137).id, frames: i * 2 }]);
+      const watch = watchPull(page, 1700);
+      for (let turn = 0; turn < 5; turn++) {
+        await page.mouse.wheel(0, -200);
+        await page.waitForTimeout(50);
+      }
+      await page.waitForTimeout(400);
+      const was = await look(page);
+      const line = was.seen[0];
+      await page.waitForTimeout(1000);
+      const now = await look(page);
+      const row = now.rows.find((one) => one.id === line.id);
+      const pull = await watch;
+      expect(pull <= WHEEL_PULL_LINES, `pulled back ${pull} lines, ${i * 2} frames in`);
+      const drift = Math.round(now.top - was.top);
+      const moved = row ? row.top - line.top : null;
+      expect(row && Math.abs(moved) < 2, `the line on screen moved ${moved}px on its own, the scroll place ${drift}px, ${i * 2} frames in`);
+      drifts.push(drift);
+      await tell(page, [{ resume: true, frames: 60 }]);
+    }
+    return `the line stayed, the scroll place moved ${drifts.join(', ')}px`;
+  }
+};
+
+const watchPull = (page, ms, moving = false) => {
+  const pull = page.evaluate(
+    ([ms, moving]) =>
+      new Promise((done) => {
+        const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+        const end = performance.now() + ms;
+        let least = Infinity;
+        let hand = moving;
+        list.addEventListener('wheel', () => (hand = true), { once: true, passive: true });
+        let pull = 0;
+        const look = () => {
+          const top = list.getBoundingClientRect().top;
+          const row = [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top <= top + 10 && one.getBoundingClientRect().bottom > top);
+          if (row && hand) {
+            const at = Number(row.getAttribute('data-id').split('-')[0]) / 20000;
+            pull = Math.max(pull, at - least);
+            least = Math.min(least, at);
+          }
+          if (performance.now() < end) requestAnimationFrame(look);
+          else done(pull);
+        };
+        requestAnimationFrame(look);
+      }),
+    [ms, moving]
+  );
+  pull.catch(() => {});
+  return pull;
+};
+
+const AWAY = {
+  'a wheel away over new lines after a jump is not pulled back': async ({ page }) => {
+    const start = await loadMany(page);
+    const pulls = [];
+    for (const [i, wait] of [0, 100, 250, 400, 600].entries()) {
+      await page.locator('#chat-lines').hover();
+      await tell(page, [{ jump: lineOf(start + 320 + i * 100).id, frames: 1 }]);
+      await page.waitForTimeout(wait);
+      const watch = watchPull(page, 2000);
+      for (let turn = 0; turn < 4; turn++) {
+        await page.mouse.wheel(0, -900);
+        await page.waitForTimeout(40);
+      }
+      const pull = await watch;
+      if (pull > PULL_LINES) pulls.push(`${pull} lines, ${wait} ms in`);
+      await tell(page, [{ resume: true, frames: 60 }]);
+    }
+    expect(pulls.length === 0, `pulled back ${pulls.join('; ')}`);
+  },
+  'an older page that lands after a jump does not pull a hand back': async ({ page, net }) => {
+    let open;
+    net.gate = new Promise((done) => (open = done));
+    const asked = net.older.length;
+    expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
+    const had = (await look(page)).height;
+    await tell(page, [{ jump: lineOf(790).id, frames: 8 }]);
+    const watch = watchPull(page, 2000);
+    await page.mouse.wheel(0, -900);
+    await page.waitForTimeout(50);
+    open();
+    const pull = await watch;
+    expect((await look(page)).height > had + 500, 'the older page did not arrive');
+    expect(pull <= PULL_LINES, `pulled back ${pull} lines`);
+    expect(await wheelUntil(page, atLine(page, 590)), `stopped at line ${await firstSeen(page)}`);
+  }
+};
+
+const DRAG = {
+  'a finger already moving when a jump starts keeps the chat': async ({ context, page }) => {
+    const box = await page.locator('#chat-lines').boundingBox();
+    const x = box.x + box.width / 2;
+    let y = box.y + 10;
+    const cdp = await context.newCDPSession(page);
+    const touch = (type) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    const drag = async (by, turns) => {
+      for (let turn = 0; turn < turns; turn++) {
+        y += by;
+        await touch('touchMove');
+      }
+    };
+    await touch('touchStart');
+    await drag(5, 8);
+    const shown = page.waitForFunction((id) => document.querySelector(`#chat-lines [data-id="${id}"]`), lineOf(200).id, { polling: 'raf' });
+    await tell(page, [{ jump: lineOf(200).id }]);
+    await shown;
+    const watch = watchPull(page, 2500, true);
+    for (let turn = 0; turn < 8; turn++) await drag((box.y + box.height - 10 - y) / (8 - turn), 1);
+    const pull = await watch;
+    await touch('touchEnd');
+    expect(pull <= PULL_LINES, `pulled back ${pull} lines`);
   }
 };
 
@@ -471,6 +808,12 @@ const FROZEN = {
     await wheelUntil(page, atLine(page, 258), 600);
     const last = Math.max(...(await look(page)).rows.map((row) => numberOf(row.id)));
     expect(last === 258, `the last line is ${last}`);
+  },
+  'the oldest line deleted in the moment an older page lands': async ({ page, net }) => {
+    await deleteOldestAsItLands(page);
+    const moved = await readsOn(page, net, -300);
+    expect(await wheelUntil(page, atLine(page, 0)), `stopped at line ${await firstSeen(page)} after ${net.older.length} older pages`);
+    return `${moved}px`;
   }
 };
 
@@ -486,14 +829,18 @@ const SHORT = {
 };
 
 (async () => {
-  const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED });
+  const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
   const runs = [];
-  for (const [cases, count] of [
+  for (const [cases, count, hasty] of [
     [CASES, 262],
     [LONG, 812],
     [SHORT, 5],
     [QUOTES, 262],
+    [BACK, 262],
     [LOADED, 812],
+    [HASTY, 812, true],
+    [AWAY, 812],
+    [DRAG, 262],
     [FROZEN, 262],
     [SHORT_QUOTES, 5]
   ])
@@ -505,10 +852,10 @@ const SHORT = {
         ['blocks', true]
       ]) {
         const title = `${view} ${mobile ? 'phone' : 'desktop'}: ${name}`;
-        if ((process.env.WEBKIT && mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
+        if ((process.env.WEBKIT && mobile) || (cases === DRAG && !mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
-            const opened = await open(browser, view, mobile, count);
+            const opened = await open(browser, view, mobile, count, hasty);
             try {
               return await run(opened);
             } finally {
@@ -520,7 +867,7 @@ const SHORT = {
   const next = async () => {
     for (let run = runs.shift(); run; run = runs.shift()) await run();
   };
-  await Promise.all([next(), next(), next(), next()]);
+  await Promise.all(Array.from({ length: Number(process.env.LANES || 4) }, next));
   await browser.close();
   const passed = results.filter(Boolean).length;
   console.log(`${passed}/${results.length} passed`);

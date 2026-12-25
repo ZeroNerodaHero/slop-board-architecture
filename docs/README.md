@@ -4,7 +4,7 @@ nodentity is an anonymous boards forum, with groups, dms and voice beside the bo
 
 the code carries no comments (`.cursor/rules/no-comments.mdc`). where a file's reasons used to be written in it, they are in the source notes at the end of this list.
 
-the database starts from one migration, `api/migrations/0001-baseline.sql`, applied by the api at boot to an empty database. a change to the tables is a new `api/migrations/NNNN-what.sql`, applied at the api's next boot, no reset (`api/migrations/README.md`). a `migrate-<n>` left in a topic file (the history block in `groups.md`) is the order things were built in, not a file.
+the database starts from one migration, `api/migrations/0001-baseline.sql`, applied by the api at boot to an empty database. a change to the tables is a new `api/migrations/NNNN-what.sql`, applied at the next deploy, by its release step or by the first new api, no reset (`api/migrations/README.md`). a `migrate-<n>` left in a topic file (the history block in `groups.md`) is the order things were built in, not a file.
 
 ## the product and the whole
 
@@ -15,8 +15,8 @@ the database starts from one migration, `api/migrations/0001-baseline.sql`, appl
 - `chat.md` — the text chat: why redis streams and a websocket, the protocol, the limits, the panel.
 - `rt.md` — built, server side. one always-on websocket per browser for chat and events topics (`/rt` in the chat process): full-set `sub` frames with a rising `rev`, the caps, `say` and `react` with an ack, ticket auth for a login without a reconnect.
 - `chats.md` — the map of the chats. a group's channel and a direct message: where each one is, who may write, what is kept. the rules stay in `chat.md`, `groups.md` and `dms.md`.
-- `architecture.md` — background from before the build. the big picture of calls vs broadcasts, not the repo layout.
-- `architecture-picture.md` — the repo as pictures. what runs, what talks to what, what builds into what. no new rules, just diagrams of what is already here.
+- `architecture.md` — every program on every machine: what it does, what it talks to, what breaks without it. written from `api/src/architecture.json`, the file behind the architecture view on the stats page.
+- `architecture-picture.md` — the same in pictures: what runs where, and the way of a page, a post, a chat message, a call and a deploy.
 - `accounts.md` — username + password, optional: argon2id on the api, hashed login tokens in a cookie, what an account protects, what a breach gets.
 
 ## topics

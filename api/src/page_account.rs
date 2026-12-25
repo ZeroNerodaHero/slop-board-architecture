@@ -10,7 +10,7 @@ use crate::auth::{same_writer, Me, Seen};
 use crate::AppState;
 
 pub(crate) const HEADER: &str = "x-page-account";
-const MOST_DROPPED: usize = 16 * 1024 * 1024;
+const MOST_DROPPED: usize = 32 * 1024 * 1024;
 
 fn shown(headers: &HeaderMap) -> Option<String> {
     headers.get(HEADER).map(|raw| percent_decode(raw.as_bytes()).decode_utf8_lossy().into_owned())
@@ -31,7 +31,7 @@ fn checked(method: &Method, path: &str) -> bool {
     !read && !signs_in_or_out && !open_to_anyone
 }
 
-async fn drop_body(body: Body) {
+pub(crate) async fn drop_body(body: Body) {
     let mut chunks = body.into_data_stream();
     let mut dropped = 0;
     while let Some(Ok(chunk)) = chunks.next().await {

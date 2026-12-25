@@ -1,23 +1,25 @@
 import {
   RiAddLine,
   RiArrowLeftLine,
-  RiCameraLine,
   RiArrowUpLine,
   RiCloseLine,
   RiDeleteBinLine,
+  RiEmotionHappyLine,
   RiEmotionUnhappyLine,
   RiLoader4Line,
-  RiMicFill,
+  RiMicLine,
   RiPlayFill,
   RiRefreshLine,
   RiStarFill,
   RiStopFill
 } from '@remixicon/react';
-import { type DragEvent, type HTMLAttributes, type KeyboardEvent, type ReactNode, type Ref, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type HTMLAttributes, type KeyboardEvent, type ReactNode, type Ref, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { emoteRow, filterSections, imageState, ROW_KEYS, rowMove, uploadPercent, voiceClock, voiceState } from '@/infra/attach-menu';
+import { emoteRow, filterSections, ROW_KEYS, rowMove, uploadPercent, voiceClock, voiceState } from '@/infra/attach-menu';
 import type { AttachStatus, PendingClip, PendingPicture, PendingVoice } from '@/infra/chat-attach';
 import { type Emote, emotePickerEmpty, type MineSection, notePicked, useEmoteSections, useMyEmoteGroup } from '@/infra/emotes';
+import { MOBILE_QUERY } from '@/infra/mobile';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { Button } from '@/shared-components/Button';
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
@@ -37,7 +39,6 @@ export interface AttachImages {
   max: number;
   input: RefObject<HTMLInputElement | null>;
   onRemovePicture: (key: string) => void;
-  onReplacePicture?: (key: string, file: File) => void;
   onRetryPicture: (key: string) => void;
   onMovePicture?: (key: string, to: number) => void;
   onRemoveVideo: () => void;
@@ -51,6 +52,17 @@ export interface AttachVoice {
   onSend: (clip: RecordedClip) => void;
   onRemove: () => void;
   onRetry: () => void;
+}
+
+export interface AttachAction {
+  key: string;
+  label: string;
+  icon: ReactNode;
+  onPick: () => void;
+}
+
+export function attachPicked(images?: AttachImages, voice?: AttachVoice): boolean {
+  return (!!images && (images.pictures.length > 0 || !!images.video)) || (!!voice && (!!voice.pending || voice.recorder.phase !== 'idle'));
 }
 
 const PRESS = 'transition-[background-color,color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100';
@@ -67,19 +79,21 @@ const NO_SECTIONS: readonly MineSection[] = [];
 
 const ROW = 'flex h-[112px] shrink-0 snap-x scroll-px-3 items-start gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain p-3 max-md:h-[104px]';
 const TILE_SIZE = {
-  square: 'w-[88px] max-md:w-20',
-  wide: 'w-[220px] max-md:w-[200px]',
-  live: 'w-full min-w-[220px] max-md:min-w-[200px]',
+  square: 'w-[var(--tile,88px)] max-md:w-[var(--tile,80px)]',
+  wide: 'w-[220px] max-w-full max-md:w-[200px]',
+  live: 'w-full max-w-[294px] max-md:max-w-none',
   mark: 'w-9'
 } as const;
 const TILE_ROUND = { card: 'rounded-card', emote: 'rounded-emote' } as const;
 export type TileShape = keyof typeof TILE_SIZE;
 export const tileClass = (shape: TileShape = 'square', round: keyof typeof TILE_ROUND = 'card') =>
-  cn('relative flex h-[88px] shrink-0 snap-start overflow-hidden max-md:h-20', TILE_SIZE[shape], TILE_ROUND[round]);
+  cn('relative flex h-[var(--tile,88px)] shrink-0 snap-start overflow-hidden max-md:h-[var(--tile,80px)]', TILE_SIZE[shape], TILE_ROUND[round]);
 const ADD_TILE =
   'items-center justify-center bg-backgroundTertiary text-textSecondary transition-colors duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
-const ACTION_TILE =
-  'items-center justify-center bg-primaryBlue text-white transition-[background-color,transform] duration-100 hover:bg-primaryBlueHover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] disabled:opacity-60 motion-reduce:active:scale-100';
+const PANEL_SHARE = 0.4;
+const PANEL_LOW = 84;
+const SIDES = [88, 72, 56];
+const PHONE_SIDES = [80, 68, 56];
 const ROW_NOTE = 'flex h-full w-full shrink-0 items-center justify-center gap-2 px-1 text-center text-sm text-textSecondary';
 
 export function AttachHeader({ id, view, label, onBack, children }: { id: string; view: string; label: string; onBack: () => void; children?: ReactNode }) {
@@ -187,19 +201,20 @@ function Failed({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-function Remove({ id, label, onRemove, className }: { id?: string; label: string; onRemove: () => void; className?: string }) {
+function Remove({ id, label, onRemove }: { id?: string; label: string; onRemove: () => void }) {
   return (
     <Tooltip content="remove">
       <button
         type="button"
         id={id}
         aria-label={label}
+        data-attach-remove=""
         data-icon14=""
         onClick={(e) => {
           e.stopPropagation();
           onRemove();
         }}
-        className={cn(TILE_ICON, 'absolute right-1 top-1 h-6 w-6', className)}
+        className={cn(TILE_ICON, 'absolute right-1 top-1 h-6 w-6')}
       >
         <RiCloseLine aria-hidden size={14} />
       </button>
@@ -207,28 +222,10 @@ function Remove({ id, label, onRemove, className }: { id?: string; label: string
   );
 }
 
-function droppedImage(list: FileList | null): File | null {
-  if (!list) return null;
-  for (const file of list) if (file.type.startsWith('image/')) return file;
-  return null;
-}
-
-export function ImageView({ id, images, over }: { id: string; images: AttachImages; over: boolean }) {
-  const { pictures, video, max } = images;
-  const state = imageState([...(video ? [video.status] : []), ...pictures.map((p) => p.status)]);
-  const swap = useRef<string | null>(null);
-  const swapInput = useRef<HTMLInputElement | null>(null);
-  const browse = () => images.input.current?.click();
-  const movable = !!images.onMovePicture && pictures.length > 1;
-  const byKey = new Map(pictures.map((p) => [p.key, p]));
-  const reorder = useReorder({
-    keys: pictures.map((p) => p.key),
-    name: (key) => `image ${pictures.findIndex((p) => p.key === key) + 1}`,
-    onMove: (key, to) => images.onMovePicture?.(key, to),
-    axis: 'x'
-  });
-  const { ref: listRef, ...listPointer } = reorder.list;
-  const videoTile = video && (
+function VideoTile({ id, images }: { id: string; images: AttachImages }) {
+  const { video } = images;
+  if (!video) return null;
+  return (
     <AttachTile id={`${id}-video-preview`} data-video={video.video?.id} data-status={video.status}>
       <video src={video.previewUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" />
       {video.status !== 'uploading' && (
@@ -243,105 +240,173 @@ export function ImageView({ id, images, over }: { id: string; images: AttachImag
       <Remove label="remove video" onRemove={images.onRemoveVideo} />
     </AttachTile>
   );
-  const takeDrop = (key: string, e: DragEvent<HTMLDivElement>) => {
-    if (!images.onReplacePicture) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const file = droppedImage(e.dataTransfer.files);
-    if (file) images.onReplacePicture(key, file);
-  };
+}
+
+export function AttachAdd({
+  id,
+  images,
+  voice,
+  extras = [],
+  over = false,
+  className
+}: {
+  id: string;
+  images?: AttachImages;
+  voice?: AttachVoice;
+  extras?: AttachAction[];
+  over?: boolean;
+  className?: string;
+}) {
+  const slim: AttachAction[] = [
+    ...(voice && !voice.pending && voice.recorder.phase === 'idle'
+      ? [{ key: 'voice', label: 'record voice message', icon: <RiMicLine aria-hidden size={20} />, onPick: voice.onStart }]
+      : []),
+    ...extras
+  ];
   return (
-    <div id={`${id}-image-view`} role="group" aria-label="image" data-attach-state={state} data-over={over || undefined} className="relative flex shrink-0 flex-col">
-      {images.onReplacePicture && (
-        <input
-          ref={swapInput}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            const key = swap.current;
-            e.target.value = '';
-            swap.current = null;
-            if (file && key) images.onReplacePicture?.(key, file);
-          }}
-        />
+    <>
+      {images && (
+        <Tooltip content="add more">
+          <button
+            type="button"
+            id={`${id}-add`}
+            aria-label="add more"
+            onClick={() => images.input.current?.click()}
+            className={cn(tileClass(), ADD_TILE, over && 'text-primaryBlue', className)}
+          >
+            <RiAddLine aria-hidden size={22} />
+          </button>
+        </Tooltip>
       )}
-      <AttachRow id={id} rowRef={movable ? listRef : undefined} pointer={movable ? listPointer : undefined}>
-        {!images.onMovePicture && videoTile}
-        {reorder.order
+      {slim.map(({ key, label, icon, onPick }) => (
+        <Tooltip key={key} content={label}>
+          <button
+            type="button"
+            id={`${id}-add-${key}`}
+            aria-label={label}
+            data-attach-opens={key}
+            onClick={onPick}
+            className={cn(tileClass(), ADD_TILE, 'w-10 max-md:w-11', className)}
+          >
+            {icon}
+          </button>
+        </Tooltip>
+      ))}
+    </>
+  );
+}
+
+export function AttachPanel({
+  id,
+  images,
+  voice,
+  onEmotes,
+  over = false,
+  locked = false
+}: {
+  id: string;
+  images?: AttachImages;
+  voice?: AttachVoice;
+  onEmotes?: () => void;
+  over?: boolean;
+  locked?: boolean;
+}) {
+  const panel = useRef<HTMLDivElement | null>(null);
+  const lost = useRef(false);
+  const pictures = images?.pictures ?? [];
+  const shown = attachPicked(images, voice);
+  const live = voice?.recorder.phase === 'recording';
+  const movable = !!images?.onMovePicture && pictures.length > 1;
+  const byKey = new Map(pictures.map((p) => [p.key, p]));
+  const reorder = useReorder({
+    keys: pictures.map((p) => p.key),
+    name: (key) => `image ${pictures.findIndex((p) => p.key === key) + 1}`,
+    onMove: (key, to) => images?.onMovePicture?.(key, to),
+    axis: 'wrap'
+  });
+  const { ref: listRef, ...listPointer } = reorder.list;
+  const held = [...pictures.map((p) => p.key), images?.video?.key, voice?.pending?.key, voice?.recorder.phase].join(' ');
+
+  useLayoutEffect(() => {
+    const el = panel.current;
+    const pane = el?.closest('[data-attach-dock]')?.parentElement;
+    if (!shown || !el || !pane) return;
+    const fit = () => {
+      const room = Math.max(PANEL_LOW, Math.round(pane.clientHeight * PANEL_SHARE));
+      el.style.maxHeight = `${Math.max(PANEL_LOW, Math.round(pane.clientHeight / 2))}px`;
+      for (const side of window.matchMedia(MOBILE_QUERY).matches ? PHONE_SIDES : SIDES) {
+        el.style.setProperty('--tile', `${side}px`);
+        if (el.scrollHeight + 2 <= room) break;
+      }
+    };
+    fit();
+    const sized = new ResizeObserver(fit);
+    sized.observe(pane);
+    return () => sized.disconnect();
+  }, [shown, held]);
+
+  useLayoutEffect(() => {
+    if (!lost.current) return;
+    lost.current = false;
+    (panel.current?.querySelector<HTMLElement>('[data-attach-remove]') ?? document.getElementById(id))?.focus({ preventScroll: true });
+  }, [held, id]);
+
+  if (!shown) return null;
+  return (
+    <div
+      {...(movable ? listPointer : {})}
+      ref={(el) => {
+        panel.current = el;
+        listRef(el);
+      }}
+      id={`${id}-panel`}
+      role="group"
+      aria-label="attached"
+      data-attach-panel=""
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || shouldIgnore(e.nativeEvent)) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onMouseDown={(e) => {
+        if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+      }}
+      onClickCapture={(e) => {
+        const at = document.activeElement;
+        lost.current = !!at?.closest('[data-attach-remove]') && at.contains(e.target as Node);
+      }}
+      className={cn(
+        'relative mb-2 flex flex-wrap items-start gap-2 overflow-y-auto overflow-x-hidden overscroll-contain rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 max-md:p-2',
+        over && 'border-primaryBlue'
+      )}
+    >
+      {images && !images.onMovePicture && <VideoTile id={id} images={images} />}
+      {images &&
+        reorder.order
           .flatMap((key) => byKey.get(key) ?? [])
           .map((picture, i) => (
-            <AttachTile
-              key={picture.key}
-              {...(movable ? reorder.item(picture.key) : {})}
-              data-picture={picture.key}
-              data-status={picture.status}
-              className={images.onReplacePicture ? 'group/tile' : undefined}
-              onDragOver={
-                images.onReplacePicture
-                  ? (e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                    }
-                  : undefined
-              }
-              onDrop={images.onReplacePicture ? (e) => takeDrop(picture.key, e) : undefined}
-            >
-              {images.onReplacePicture ? (
-                <button
-                  type="button"
-                  aria-label="change image"
-                  onClick={() => {
-                    swap.current = picture.key;
-                    swapInput.current?.click();
-                  }}
-                  className="group/swap absolute inset-0 rounded-[inherit] border border-transparent focus-visible:border-primaryBlue focus-visible:outline-none"
-                >
-                  <img src={picture.previewUrl} alt="" className="pointer-events-none h-full w-full object-cover" />
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute inset-0 hidden items-center justify-center rounded-[inherit] bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/tile:opacity-100 group-focus-visible/swap:opacity-100 [@media(hover:hover)]:flex"
-                  >
-                    <RiCameraLine size={16} />
-                  </span>
-                </button>
-              ) : (
-                <img src={picture.previewUrl} alt="" className="h-full w-full object-cover" />
-              )}
+            <AttachTile key={picture.key} {...(movable ? reorder.item(picture.key) : {})} data-picture={picture.key} data-status={picture.status}>
+              <img src={picture.previewUrl} alt="" className="h-full w-full object-cover" />
               {picture.status === 'uploading' && <Uploading percent={uploadPercent(picture.sent)} label="image sent" />}
               {picture.status === 'error' && <Failed onRetry={() => images.onRetryPicture(picture.key)} />}
               {movable && (
                 <DragHandle id={`${id}-image-drag-${i}`} {...reorder.handle(picture.key)} className="absolute left-1 top-1 bg-background/85 hover:bg-background" />
               )}
-              <Remove
-                label="remove image"
-                onRemove={() => images.onRemovePicture(picture.key)}
-                className={
-                  images.onReplacePicture
-                    ? 'pointer-events-none opacity-0 transition-opacity duration-100 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
-                    : undefined
-                }
-              />
+              <Remove label="remove image" onRemove={() => images.onRemovePicture(picture.key)} />
             </AttachTile>
           ))}
-        {!!images.onMovePicture && videoTile}
-        {pictures.length < max && (
-          <Tooltip content="add image">
-            <button
-              type="button"
-              id={`${id}-image-add`}
-              aria-label="add image"
-              data-attach-tile=""
-              data-attach-autofocus=""
-              onClick={browse}
-              className={cn(tileClass(), ADD_TILE, over && 'text-primaryBlue')}
-            >
-              <RiAddLine aria-hidden size={22} />
-            </button>
-          </Tooltip>
-        )}
-      </AttachRow>
+      {images?.onMovePicture && <VideoTile id={id} images={images} />}
+      {voice && !live && <VoiceTiles id={id} voice={voice} />}
+      {!locked && (
+        <AttachAdd
+          id={id}
+          images={images}
+          voice={voice}
+          extras={onEmotes ? [{ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={20} />, onPick: onEmotes }] : []}
+          over={over}
+        />
+      )}
+      {voice && live && <VoiceTiles id={id} voice={voice} />}
       {movable && reorder.status}
     </div>
   );
@@ -372,9 +437,9 @@ interface Memo {
   onRemove: () => void;
 }
 
-function MemoTile({ id, memo, onRetry, onSend }: { id: string; memo: Memo; onRetry: () => void; onSend?: () => void }) {
+function MemoTile({ id, memo, onRetry, className }: { id: string; memo: Memo; onRetry: () => void; className?: string }) {
   return (
-    <AttachTile id={memo.tileId} shape="wide" data-status={memo.status} data-audio={memo.audio} className="items-center gap-1.5 py-1.5 pl-1.5 pr-7">
+    <AttachTile id={memo.tileId} shape="wide" data-status={memo.status} data-audio={memo.audio} className={cn('items-center gap-1.5 py-1.5 pl-1.5 pr-7', className)}>
       {memo.status === 'error' && <Retry id={`${id}-voice-retry`} className="h-6 w-6 shrink-0 max-md:h-8 max-md:w-8" onRetry={onRetry} />}
       <AudioPlayer
         src={memo.src}
@@ -385,22 +450,6 @@ function MemoTile({ id, memo, onRetry, onSend }: { id: string; memo: Memo; onRet
         bars={MEMO_BARS}
         className="mt-0 h-8 min-w-0 flex-1 gap-1.5 border-0 bg-transparent pl-0 pr-0 max-md:h-11"
       />
-      {onSend && (
-        <Tooltip content="send" hideOnPress>
-          <Button
-            id={`${id}-voice-send`}
-            size="sm"
-            variant="primary"
-            aria-label="send voice message"
-            data-icon14=""
-            data-attach-autofocus=""
-            onClick={onSend}
-            className="h-6 w-6 shrink-0 px-0 py-0 max-md:h-8 max-md:w-8"
-          >
-            <RiArrowUpLine aria-hidden size={14} />
-          </Button>
-        </Tooltip>
-      )}
       {memo.status === 'uploading' && <Progress id={`${id}-voice-progress`} percent={uploadPercent(memo.progress)} label="voice message sent" />}
       {memo.status === 'error' && <FailedEdge />}
       <Remove id={memo.removeId} label={memo.removeLabel} onRemove={memo.onRemove} />
@@ -408,26 +457,16 @@ function MemoTile({ id, memo, onRetry, onSend }: { id: string; memo: Memo; onRet
   );
 }
 
-export function VoiceView({ id, voice, onSent }: { id: string; voice: AttachVoice; onSent: () => void }) {
+export function VoiceTiles({ id, voice, className }: { id: string; voice: AttachVoice; className?: string }) {
   const { recorder, pending } = voice;
   const state = voiceState(recorder.phase, pending?.status ?? null);
-  const root = useRef<HTMLDivElement | null>(null);
+  const stop = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
+    if (state !== 'recording') return;
     const at = document.activeElement;
-    if (at && at !== document.body) return;
-    root.current?.querySelector<HTMLElement>('[data-attach-autofocus]:not(:disabled)')?.focus({ preventScroll: true });
-  }, [state]);
+    if (!at || at === document.body || at.id === id) stop.current?.focus({ preventScroll: true });
+  }, [state, id]);
   const clock = voiceClock(recorder.elapsedMs);
-  const sendLive = () => {
-    recorder.stopThen(voice.onSend);
-    onSent();
-  };
-  const sendClip = () => {
-    if (!recorder.clip) return;
-    voice.onSend(recorder.clip);
-    recorder.discard();
-    onSent();
-  };
   const memos: Memo[] = [];
   if (pending)
     memos.push({
@@ -458,55 +497,52 @@ export function VoiceView({ id, voice, onSent }: { id: string; voice: AttachVoic
       onRemove: recorder.discard
     });
   return (
-    <div ref={root} id={`${id}-voice-view`} role="group" aria-label="voice message" data-attach-state={state} className="flex shrink-0 flex-col">
-      <AttachRow id={id}>
-        {memos.map((memo) => (
-          <MemoTile key={memo.key} id={id} memo={memo} onRetry={voice.onRetry} onSend={memo.status === 'recorded' ? sendClip : undefined} />
-        ))}
-        {(state === 'idle' || state === 'asking') && (
-          <Tooltip content={state === 'asking' ? 'allow the microphone' : 'record'} hideOnPress>
-            <button
-              type="button"
-              id={`${id}-voice-record`}
-              aria-label="record"
-              data-icon14=""
-              data-attach-tile=""
-              data-attach-autofocus=""
-              disabled={state === 'asking'}
-              onClick={voice.onStart}
-              className={cn(tileClass(), ACTION_TILE)}
-            >
-              {state === 'asking' ? <RiLoader4Line aria-hidden size={28} className="motion-safe:animate-spin" /> : <RiMicFill aria-hidden size={28} />}
-            </button>
-          </Tooltip>
-        )}
-        {state === 'recording' && (
-          <AttachTile id={`${id}-voice-live`} shape="live" className="flex-col justify-between p-2 max-md:p-1.5">
-            <div role="timer" aria-live="off" className="relative flex h-6 shrink-0 items-center gap-2 max-md:h-5">
-              <span aria-hidden className="h-2 w-2 shrink-0 rounded-avatar bg-decrease motion-safe:animate-pulse" />
-              <span className="sr-only">recording </span>
-              <span id={`${id}-voice-clock`} className="inline-block min-w-[2.5rem] text-right text-base font-semibold leading-none tabular-nums text-textPrimary">
-                {clock.now}
-              </span>
-              <span className="shrink-0 text-xs tabular-nums text-textTertiary">{clock.max}</span>
-              <LiveBars levels={recorder.levels} tall={20} className="ml-1" />
-            </div>
-            <div className="flex shrink-0 items-center justify-end gap-2">
-              <Tooltip content="cancel" hideOnPress>
-                <Button id={`${id}-voice-cancel`} size="sm" variant="outline-danger" aria-label="cancel" data-icon14="" onClick={recorder.cancel} className={ICON_SEND}>
-                  <RiDeleteBinLine aria-hidden size={16} />
-                </Button>
-              </Tooltip>
-              <Button id={`${id}-voice-stop`} size="sm" variant="outline-danger" data-attach-autofocus="" onClick={recorder.stop} className="h-9 gap-2 py-0">
-                <RiStopFill aria-hidden size={14} />
-                stop
-              </Button>
-              <SendIcon id={`${id}-voice-send`} onClick={sendLive} />
-            </div>
+    <>
+      {memos.map((memo) => (
+        <MemoTile key={memo.key} id={id} memo={memo} onRetry={voice.onRetry} className={className} />
+      ))}
+      {state === 'asking' && (
+        <Tooltip content="allow the microphone">
+          <AttachTile id={`${id}-voice-asking`} role="img" aria-label="allow the microphone" className={cn('items-center justify-center text-textSecondary', className)}>
+            <RiLoader4Line aria-hidden size={28} className="motion-safe:animate-spin" />
           </AttachTile>
-        )}
-      </AttachRow>
-    </div>
+        </Tooltip>
+      )}
+      {state === 'recording' && (
+        <AttachTile id={`${id}-voice-live`} shape="live" className={cn('h-[88px] flex-col justify-between p-2 max-md:h-20 max-md:p-1.5', className)}>
+          <div role="timer" aria-live="off" className="relative flex h-6 shrink-0 items-center gap-2 max-md:h-5">
+            <span aria-hidden className="h-2 w-2 shrink-0 rounded-avatar bg-decrease motion-safe:animate-pulse" />
+            <span className="sr-only">recording </span>
+            <span id={`${id}-voice-clock`} className="inline-block min-w-[2.5rem] text-right text-base font-semibold leading-none tabular-nums text-textPrimary">
+              {clock.now}
+            </span>
+            <span className="shrink-0 text-xs tabular-nums text-textTertiary">{clock.max}</span>
+            <LiveBars levels={recorder.levels} tall={20} className="ml-1" />
+          </div>
+          <div className="flex shrink-0 items-center justify-end gap-2">
+            <Tooltip content="cancel" hideOnPress>
+              <Button
+                id={`${id}-voice-cancel`}
+                size="sm"
+                variant="outline-danger"
+                aria-label="cancel"
+                data-attach-remove=""
+                data-icon14=""
+                onClick={recorder.cancel}
+                className={ICON_SEND}
+              >
+                <RiDeleteBinLine aria-hidden size={16} />
+              </Button>
+            </Tooltip>
+            <Button ref={stop} id={`${id}-voice-stop`} size="sm" variant="outline-danger" onClick={recorder.stop} className="h-9 gap-2 py-0">
+              <RiStopFill aria-hidden size={14} />
+              stop
+            </Button>
+            <SendIcon id={`${id}-voice-send`} onClick={() => recorder.stopThen(voice.onSend)} />
+          </div>
+        </AttachTile>
+      )}
+    </>
   );
 }
 

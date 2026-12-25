@@ -22,6 +22,7 @@ import {
   TAB_DEAD_MS,
   WATCHDOG_MS
 } from './wire.ts';
+import { HeardCalls, isCallStep } from '../calls-heard.ts';
 
 export const LINGER_MS = 5_000;
 export const CHECK_SPREAD_MS = 3_000;
@@ -80,6 +81,7 @@ export type FromCore =
   | { kind: 'answer'; rid: string; answer: Answer }
   | { kind: 'stale'; build: string }
   | { kind: 'gone' }
+  | { kind: 'cut' }
   | { kind: 'resumed' }
   | { kind: 'tap'; dir: 'in' | 'out'; frame: unknown };
 
@@ -145,6 +147,7 @@ export class RtCore {
   private peek: string[] = [];
   private subbed: Subbed | null = null;
   private me: RtFrame | null = null;
+  private readonly calls = new HeardCalls<RtFrame>();
   private readonly presences = new Map<string, RtFrame>();
   private readonly counts = new Map<string, RtFrame>();
   private readonly latest = new Map<string, string>();
@@ -177,8 +180,10 @@ export class RtCore {
         this.tabs.set(port, tab);
         this.retap();
         port.post({ kind: 'phase', phase: this.shown });
+        if (this.hold !== null) port.post({ kind: 'cut' });
         if (this.subbed && this.ready) port.post({ kind: 'frame', frame: this.subbed as unknown as RtFrame });
         if (this.me) port.post({ kind: 'frame', frame: this.me });
+        for (const frame of this.calls.all()) port.post({ kind: 'frame', frame });
         if (this.linger !== null) {
           this.clock.clearTimeout(this.linger);
           this.linger = null;
@@ -273,6 +278,7 @@ export class RtCore {
       this.hold = null;
       this.endHold();
     }, HOLD_MS);
+    for (const tab of this.tabs.values()) tab.port.post({ kind: 'cut' });
   }
 
   private endHold() {
@@ -285,6 +291,7 @@ export class RtCore {
 
   private forget() {
     this.subbed = null;
+    this.calls.clear();
     this.presences.clear();
     this.counts.clear();
   }
@@ -471,6 +478,7 @@ export class RtCore {
         this.answer(frame as unknown as Answer);
         return;
       case 'behind':
+        this.calls.clear();
         this.sendSub(true);
         this.checkSoon();
         this.toAll(frame);
@@ -512,7 +520,10 @@ export class RtCore {
 
   private remember(frame: RtFrame) {
     const name = typeof frame.name === 'string' ? frame.name.toLowerCase() : null;
-    if (frame.type === 'me') this.me = frame;
+    if (frame.type === 'me') {
+      if (this.me?.name !== frame.name) this.calls.clear();
+      this.me = frame;
+    } else if (frame.type === 'call' && typeof frame.id === 'string' && isCallStep(frame.what)) this.calls.hear(frame.id, frame.what, frame);
     else if (frame.type === 'presence' && name !== null) this.presences.set(name, frame);
     else if (frame.type === 'renamed' && name !== null) {
       this.presences.delete(name);

@@ -14,5 +14,5 @@ test('phone resize corners reach a 44px touch area', () => {
 
 test('the preview and done buttons keep a thumb height on phones', () => {
   const editor = read('shared-components/about/AboutEditor.tsx');
-  assert.match(editor, /const act = inBar \? 'h-auto shrink-0 px-3 py-0 text-xs' : 'px-2\.5 py-1 text-xs';/);
+  assert.match(editor, /const act = 'px-2\.5 py-1 text-xs';/);
 });

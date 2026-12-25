@@ -179,7 +179,7 @@ export function AutomodSection({ server }: { server: string }) {
       setError(messageOf(err));
     } finally {
       setBusy(false);
-      setRemoving(null);
+      setRemoving((now) => (now?.normalized === item.normalized ? null : now));
     }
   }
 

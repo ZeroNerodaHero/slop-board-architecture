@@ -5,8 +5,8 @@ run these from the repo root.
 | script | what it does |
 |---|---|
 | `deploy.sh` | bring the lab up, or redeploy part of it. the main entry. `./scripts/deploy.sh --help` |
-| `ship.sh` | build images here and send them to a box (`--to gcloud:test-machine` or `--to user@host`) or to a registry |
-| `test.sh` | playwright tests. optional url, `HEADED=1` |
+| `ship.sh` | build images here and send them to a box (`--to gcloud:<vm>` or `--to user@host`) or to a registry |
+| `test.sh` | playwright tests. optional url |
 | `seed.sh` | fake accounts. names and passwords appended to `.seeded-users` (gitignored) |
 | `pair.sh` | join this machine to the VM over wireguard (`--ssh user@host`, `--list`, `--unpair`). `fleet/hub.sh` is the VM side, installed there as `slop-fleet-hub`. `docs/fleet.md` |
 | `node.sh`, `slop-node` | on a paired machine: the node manager (tunnel, containers, health, logs, start/stop/restart, the hub's view), or flags (`--services`, `--start`, `--status`, `--tag`, `--stop-all`). runs `fleet/node.py` with `fleet/node.yml` |

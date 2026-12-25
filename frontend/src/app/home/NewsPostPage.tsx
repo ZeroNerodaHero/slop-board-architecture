@@ -1,101 +1,136 @@
-import { RiExternalLinkLine, RiNewspaperLine } from '@remixicon/react'
+import { RiArrowLeftLine, RiHome5Line } from '@remixicon/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 
-import { Ago } from '@/app/board/clock'
-import { findNews, newsLinkShown } from '@/app/home/news-slug'
+import { useNow } from '@/app/board/clock'
+import { newsDayYear } from '@/app/home/news-log'
+import { findNews, newsPath } from '@/app/home/news-slug'
 import { NewsBody } from '@/app/home/news-text'
-import { getNewsPost, type GetSiteNewsResponse } from '@/contracts/get-site-news'
+import { LOG, NEWS_BUTTON, NEWS_PAGE, NewsAgo, NewsBones, NewsEntry, NewsRail, NewsToday, NOTE_STRONG, STEP_BUTTON } from '@/app/home/NewsLog'
+import { getNewsPost, getSiteNews, type GetSiteNewsResponse, type SiteNewsPost } from '@/contracts/get-site-news'
 import { ApiError } from '@/infra/api'
+import { NoAnswer } from '@/infra/ask-beside'
+import { loadOptions, comesBack, useFirstLoad } from '@/infra/first-load'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { Button, buttonClassName } from '@/shared-components/Button'
-import { ExternalLink } from '@/shared-components/ExternalLink'
 import { PageFrame } from '@/shared-components/PageFrame'
-import { Bone, Skeleton } from '@/shared-components/Skeleton'
+import { PhoneYou } from '@/shared-components/PhoneYou'
+import { Skeleton } from '@/shared-components/Skeleton'
+import { Tooltip } from '@/shared-components/Tooltip'
 
-const SLOT = 'flex flex-col items-center justify-center gap-3 py-16 text-center'
-const LINK_BUTTON = buttonClassName('outline', 'max-w-full gap-1.5 self-start', 'sm')
+const LIST_KEY = ['site-news']
+const BAR_ICON =
+  'flex size-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary focus-visible:border-primaryBlue focus-visible:outline-none'
 
-function NewsLinkButton({ href }: { href: string }) {
-  const inner = (
-    <>
-      <RiExternalLinkLine aria-hidden size={14} className="shrink-0" />
-      <span className="truncate">{newsLinkShown(href)}</span>
-    </>
-  )
-  if (href.startsWith('/')) {
-    return (
-      <Link id="news-post-link" to={href} className={LINK_BUTTON}>
-        {inner}
-      </Link>
-    )
-  }
+function PhoneNewsBar() {
   return (
-    <ExternalLink id="news-post-link" href={href} className={LINK_BUTTON}>
-      {inner}
-    </ExternalLink>
+    <div className="flex h-14 items-center gap-1 pl-4">
+      <Tooltip content="back">
+        <Link id="phone-back" to="/news" aria-label="back to news" className={`-ml-2.5 ${BAR_ICON}`}>
+          <RiArrowLeftLine aria-hidden size={22} />
+        </Link>
+      </Tooltip>
+      <h1 id="news-title" className="min-w-0 flex-1 truncate text-lg font-semibold leading-tight">
+        site news
+      </h1>
+      <Tooltip content="home">
+        <Link id="home" to="/" aria-label="home" className={BAR_ICON}>
+          <RiHome5Line aria-hidden size={22} />
+        </Link>
+      </Tooltip>
+      <PhoneYou />
+    </div>
+  )
+}
+
+function Step({ id, post, children }: { id: string; post: SiteNewsPost | undefined; children: string }) {
+  if (!post)
+    return (
+      <Button id={id} size="sm" className={STEP_BUTTON} disabled>
+        {children}
+      </Button>
+    )
+  return (
+    <Link id={id} to={newsPath(post)} className={buttonClassName('secondary', STEP_BUTTON, 'sm')}>
+      {children}
+    </Link>
   )
 }
 
 export function NewsPostPage() {
   const { slug = '' } = useParams()
   const client = useQueryClient()
+  const queryKey = ['site-news', 'post', slug]
   const query = useQuery({
-    queryKey: ['site-news', 'post', slug],
-    queryFn: () => getNewsPost(slug),
+    queryKey,
+    queryFn: () => getNewsPost(slug, loadOptions(queryKey)),
     placeholderData: () => {
-      const post = findNews(client.getQueryData<GetSiteNewsResponse>(['site-news'])?.posts ?? [], slug)
+      const post = findNews(client.getQueryData<GetSiteNewsResponse>(LIST_KEY)?.posts ?? [], slug)
       return post ? { post } : undefined
     },
-    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && !(error instanceof NoAnswer) && count < 2,
+    meta: comesBack()
   })
-  const post = query.data?.post
+  const { failure, retry } = useFirstLoad(queryKey, query.refetch)
+  const post = failure ? undefined : query.data?.post
   const missing = !post && query.error instanceof ApiError && query.error.status === 404
+  const list = useQuery({ queryKey: LIST_KEY, queryFn: () => getSiteNews(loadOptions(LIST_KEY)), enabled: !!post, staleTime: 60_000, meta: comesBack() })
+  const posts = list.data?.posts ?? []
+  const place = post ? posts.findIndex((one) => one.id === post.id) : -1
+  const now = useNow()
   useTabTitle(post?.title ?? 'site news')
   return (
-    <PageFrame wide shell title="site news" titleId="news-title" backTo="/news">
-      {post ? (
-        <article id="news-post" aria-labelledby="news-post-title" className="mx-auto flex w-full max-w-2xl flex-col gap-4 py-2">
-          <header className="flex flex-col gap-1">
-            <h1 id="news-post-title" className="break-words text-2xl font-semibold text-textPrimary">
-              {post.title}
-            </h1>
-            <p className="flex items-baseline gap-2 text-sm text-textTertiary">
-              <span>{new Date(post.publishedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}</span>
-              <span aria-hidden>·</span>
-              <Ago at={post.publishedAt} />
-            </p>
-          </header>
-          {post.body.trim() && <NewsBody body={post.body} />}
-          {post.href && <NewsLinkButton href={post.href} />}
-          <Link id="news-post-all" to="/news" className={buttonClassName('secondary', 'self-start', 'sm')}>
-            all news
-          </Link>
-        </article>
-      ) : query.isPending ? (
-        <Skeleton id="news-post-loading" className="mx-auto flex w-full max-w-2xl flex-col gap-3 py-2">
-          <Bone className="h-7 w-2/3" />
-          <Bone className="h-4 w-32" />
-          <Bone className="mt-2 h-4 w-full" />
-          <Bone className="h-4 w-5/6" />
-        </Skeleton>
-      ) : missing ? (
-        <div id="news-post-missing" className={SLOT}>
-          <RiNewspaperLine aria-hidden size={32} className="text-textTertiary" />
-          <p className="text-textSecondary">no such news</p>
-          <Link to="/news" className={buttonClassName('secondary', undefined, 'sm')}>
-            all news
-          </Link>
-        </div>
-      ) : (
-        <div id="news-post-failed" className={SLOT}>
-          <RiNewspaperLine aria-hidden size={32} className="text-textTertiary" />
-          <p className="text-textSecondary">news did not load</p>
-          <Button id="news-post-retry" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
-            try again
-          </Button>
-        </div>
-      )}
+    <PageFrame wide shell title="site news" titleId="news-title" backTo="/news" phoneBar={<PhoneNewsBar />}>
+      <div className={NEWS_PAGE}>
+        {post ? (
+          <>
+            <article id="news-post" aria-labelledby="news-post-title" className={LOG}>
+              <NewsEntry as="div" node={place === 0 ? 'new' : 'plain'} date={newsDayYear(post.publishedAt)} ago={<NewsAgo at={post.publishedAt} now={now} />}>
+                <h2 id="news-post-title" className="mb-2 break-words text-2xl font-semibold leading-7 text-textPrimary max-md:mb-2.5 max-md:mt-2 max-md:text-[1.375rem] max-md:leading-7">
+                  {post.title}
+                </h2>
+                <NewsBody id="news-post-body" body={post.body} />
+                <div className="mt-6 flex gap-2 max-md:mt-5">
+                  <Link id="news-post-all" to="/news" className={buttonClassName('secondary', `mr-auto ${NEWS_BUTTON}`, 'sm')}>
+                    all news
+                  </Link>
+                  <Step id="news-post-newer" post={posts[place - 1]}>
+                    newer
+                  </Step>
+                  <Step id="news-post-older" post={place < 0 ? undefined : posts[place + 1]}>
+                    older
+                  </Step>
+                </div>
+              </NewsEntry>
+            </article>
+            <NewsRail posts={posts} current={post.id} />
+          </>
+        ) : query.isPending && !failure ? (
+          <Skeleton id="news-post-loading">
+            <div className={LOG}>
+              <NewsBones as="div" post title="w-[58%]" last="w-[46%]" />
+            </div>
+          </Skeleton>
+        ) : missing ? (
+          <div id="news-post-missing">
+            <NewsToday now={now}>
+              <p className={NOTE_STRONG}>no such news</p>
+              <Link to="/news" className={buttonClassName('secondary', `mt-2 ${NEWS_BUTTON}`, 'sm')}>
+                all news
+              </Link>
+            </NewsToday>
+          </div>
+        ) : (
+          <div id="news-post-failed">
+            <NewsToday now={now} node="bad" ago="just now">
+              <p className={NOTE_STRONG}>news did not load</p>
+              <Button id="news-post-retry" size="sm" className={`mt-2 ${NEWS_BUTTON}`} disabled={query.isFetching && !failure} onClick={() => void retry()}>
+                try again
+              </Button>
+            </NewsToday>
+          </div>
+        )}
+      </div>
     </PageFrame>
   )
 }

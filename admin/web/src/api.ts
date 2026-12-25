@@ -402,7 +402,6 @@ export interface NewsItem {
   slug: string;
   title: string;
   body: string;
-  href: string | null;
   publishedAt: number | null;
   actor: string;
   createdAt: number;
@@ -411,7 +410,6 @@ export interface NewsItem {
 export interface NewsFields {
   title: string;
   body: string;
-  href: string;
   publish: boolean;
 }
 
@@ -449,7 +447,7 @@ export const listBans = (page: number) => boards<Page<BoardBan>>(`board-bans?pag
 export const addBan = (b: BanAsk) => boardWrite<{ id: string }>('POST', 'board-bans', b);
 export const liftBan = (id: string) => boardWrite('DELETE', `board-bans/${encodeURIComponent(id)}`);
 export const listNews = (page: number) => boards<Page<NewsItem>>(`news?page=${page}`);
-export const addNews = (n: Omit<NewsFields, 'href'> & { slug: string; href: string | null }) => boardWrite<{ id: string }>('POST', 'news', n);
+export const addNews = (n: NewsFields & { slug: string }) => boardWrite<{ id: string }>('POST', 'news', n);
 export const patchNews = (id: string, n: Partial<NewsFields>) => boardWrite('PATCH', `news/${encodeURIComponent(id)}`, n);
 export const deleteNews = (id: string) => boardWrite('DELETE', `news/${encodeURIComponent(id)}`);
 export const listUploads = (page: number) => boards<Page<BoardUpload>>(`board-uploads?page=${page}`);

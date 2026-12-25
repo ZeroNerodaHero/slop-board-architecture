@@ -186,15 +186,37 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   return Response.json({})
 }) as typeof fetch
 
-const settle = async (rounds = 60) => {
-  for (let i = 0; i < rounds; i++) await new Promise((done) => setImmediate(done))
+const PATIENCE = 20_000
+const QUIET = 200
+let drag = 0
+let working = 0
+const subtle = crypto.subtle as unknown as Record<string, (...asked: unknown[]) => Promise<unknown>>
+for (const name of ['decrypt', 'deriveBits', 'encrypt', 'exportKey', 'generateKey', 'importKey', 'sign', 'unwrapKey', 'wrapKey']) {
+  const real = subtle[name]!.bind(crypto.subtle)
+  subtle[name] = async (...asked) => {
+    working++
+    try {
+      if (drag && name === 'decrypt') await new Promise((done) => setTimeout(done, drag))
+      return await real(...asked)
+    } finally {
+      working--
+    }
+  }
+}
+
+const settle = async () => {
+  const end = Date.now() + PATIENCE
+  for (let quiet = 0; quiet < QUIET; quiet = working ? 0 : quiet + 1) {
+    assert.ok(Date.now() < end, 'never went quiet')
+    await new Promise((done) => setImmediate(done))
+  }
 }
 const until = async (what: () => boolean, why: string | (() => string)) => {
-  for (let i = 0; i < 600; i++) {
-    if (what()) return
+  const end = Date.now() + PATIENCE
+  while (!what()) {
+    if (Date.now() > end) assert.fail(typeof why === 'string' ? why : why())
     await new Promise((done) => setTimeout(done, 1))
   }
-  assert.fail(typeof why === 'string' ? why : why())
 }
 
 let count = 0
@@ -240,9 +262,9 @@ async function open() {
 }
 type Tab = Awaited<ReturnType<typeof open>>
 
-const OPENED = ['ok:hello from ben', 'ok:hi ben', 'ok:look', 'ok:']
+const OPENED = ['ok:hello from ben', 'ok:hi ben', 'ok:look at this', 'ok:']
 const LOCKED = ['locked:', 'locked:', 'locked:', 'locked:']
-const NEVER = ['hello from ben', 'hi ben', 'look', PICTURE.key]
+const NEVER = ['hello from ben', 'hi ben', 'look at this', PICTURE.key]
 const holds = (tab: Tab) => {
   const said = JSON.stringify([tab.lines(), tab.last(), tab.hits()])
   return NEVER.filter((words) => said.includes(words))
@@ -264,6 +286,7 @@ beforeEach(async () => {
   kept.clear()
   disk = new Map()
   asleep = false
+  drag = 0
   hold = null
   failing = null
   cookie = ANN
@@ -271,7 +294,7 @@ beforeEach(async () => {
   posted = []
   await say(1, BEN, ANN, textInner('hello from ben'))
   await say(2, ANN, BEN, textInner('hi ben', { reply: { id: 1 }, mentions: ['ben'] }))
-  await say(3, BEN, ANN, textInner('look', { images: [PICTURE], embed: { url: 'https://example.com/', title: 'look' } }))
+  await say(3, BEN, ANN, textInner('look at this', { images: [PICTURE], embed: { url: 'https://example.com/', title: 'look at this' } }))
   await say(4, BEN, ANN, controlInner('on'), 'shield_on')
 })
 
@@ -289,7 +312,7 @@ test('locking private messages reaches lines already open', async () => {
   const one = await unlocked()
   assert.equal(one.line(2)?.reply?.text, 'hello from ben')
   assert.equal(one.line(3)?.images.length, 1)
-  assert.equal(one.line(3)?.embed?.title, 'look')
+  assert.equal(one.line(3)?.embed?.title, 'look at this')
   await one.shield.lockShield()
   await settle()
   isLocked(one)
@@ -355,7 +378,7 @@ test('unlocking again brings back the quote of a line that is not loaded', async
   assert.equal(one.line(PAGE + 5)?.reply?.text, 'the first word')
   await one.shield.lockShield()
   await settle()
-  assert.equal(JSON.stringify(one.lines()).includes('word'), false)
+  assert.doesNotMatch(JSON.stringify(one.lines()), /word \d|first word/)
   await one.shield.unlockShield(ANN.phrase)
   await all(one)
   await until(() => one.line(PAGE + 5)?.reply?.text === 'the first word', 'the quote never came back')
@@ -464,7 +487,8 @@ test('a quoted message deleted while it is being asked for says so', async () =>
   await until(() => gates.length === 1, 'never asked')
   await tab.dms.deleteDm('ben', { id: 1, from: 'ben', text: '', at: 1, images: [] })
   gates.forEach((go) => go())
-  await settle(200)
+  await until(() => !!tab.line(LAST)?.reply?.gone, 'never said deleted')
+  await settle()
   assert.deepEqual(tab.line(LAST)?.reply, { id: 1, gone: true })
   assert.equal([...disk.get('cache')!.keys()].some((key) => /:0*1$/.test(key)), false)
 })
@@ -485,7 +509,7 @@ test('a quote that cannot be asked for is not called deleted, and comes with the
   try {
     const { tab, said } = await firstUnlock(LAST)
     await allOpen(tab)
-    await settle(200)
+    await settle()
     assert.deepEqual(tab.line(LAST)?.reply, { id: 1, waiting: true })
     down = false
     tab.dms.append('ben', tab.dms.lineOf((await say(LAST + 1, BEN, ANN, textInner('later'))) as never))
@@ -517,19 +541,22 @@ const olderFails = () => {
   return { mend: () => (down = false), restore: () => (globalThis.fetch = real) }
 }
 const connect = async (tab: Tab) => {
+  await until(() => reads.older === 1, 'the older page was not asked for')
+  await settle()
   tab.events.startEvents()
   await until(() => tab.store.get(tab.events.eventsPhaseAtom) === 'open', 'never connected')
   tab.dms.selectDm('ben')
+  await until(() => reads.thread === 2 && reads.older === 2, 'the first connection did not check the chat')
   await settle()
 }
 const reconnect = async (tab: Tab) => {
   const links = sockets.length
   const asked = reads.thread
   sockets.at(-1)!.close()
-  for (let i = 0; i < 500 && !(sockets.length > links && reads.thread > asked); i++) await new Promise((done) => setTimeout(done, 10))
+  await until(() => sockets.length > links && reads.thread > asked, 'the thread was not read again')
   assert.equal(reads.thread, asked + 1, 'the thread was not read again once')
   await until(() => tab.store.get(tab.dms.dmThreadsAtom).ben?.loaded === true, 'the thread never came')
-  await settle(200)
+  await settle()
 }
 
 test('a quote whose older page failed comes when the connection returns, without a new line', async () => {
@@ -541,45 +568,52 @@ test('a quote whose older page failed comes when the connection returns, without
     await allOpen(tab)
     await connect(tab)
     assert.deepEqual(tab.line(LAST)?.reply, { id: 1, waiting: true })
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     const ids = tab.lines().map((l) => l.id)
     older.mend()
     await reconnect(tab)
-    assert.equal(tab.line(LAST)?.reply?.text, 'the first word')
-    assert.equal(reads.older, 2)
+    await until(() => tab.line(LAST)?.reply?.text === 'the first word', 'the quote never came')
+    assert.equal(reads.older, 3)
     assert.deepEqual(tab.lines().map((l) => l.id), ids)
     assert.deepEqual(said, ['nothing yet', 'the first word'])
     await reconnect(tab)
-    assert.equal(reads.older, 2)
+    assert.equal(reads.older, 3)
   } finally {
     older.restore()
   }
 })
 
-test('an older page that keeps failing is asked for once per reconnect, whatever number of quotes wait for it', async () => {
-  await longThread(1)
-  await say(LAST + 1, ANN, BEN, textInner('another answer', { reply: { id: 2 } }))
-  await say(LAST + 2, ANN, BEN, textInner('one more', { reply: { id: 3 } }))
-  countReads()
-  const older = olderFails()
-  try {
-    const { tab } = await firstUnlock(LAST)
-    await allOpen(tab)
-    await connect(tab)
-    assert.equal(reads.older, 1)
-    for (const times of [2, 3, 4]) {
+for (const [name, ms] of [
+  ['lines open at once', 0],
+  ['lines open slowly', 5]
+] as const)
+  test(`an older page that keeps failing is asked for once per reconnect, whatever number of quotes wait for it: ${name}`, async () => {
+    drag = ms
+    await longThread(1)
+    await say(LAST + 1, ANN, BEN, textInner('another answer', { reply: { id: 2 } }))
+    await say(LAST + 2, ANN, BEN, textInner('one more', { reply: { id: 3 } }))
+    countReads()
+    const older = olderFails()
+    try {
+      const { tab } = await firstUnlock(LAST)
+      await allOpen(tab)
+      await connect(tab)
+      assert.equal(reads.older, 2)
+      for (const times of [3, 4, 5]) {
+        await reconnect(tab)
+        assert.equal(reads.older, times)
+        assert.deepEqual([LAST, LAST + 1, LAST + 2].map((id) => tab.line(id)?.reply?.waiting), [true, true, true])
+      }
+      older.mend()
       await reconnect(tab)
-      assert.equal(reads.older, times)
-      assert.deepEqual([LAST, LAST + 1, LAST + 2].map((id) => tab.line(id)?.reply?.waiting), [true, true, true])
+      const quotes = () => [LAST, LAST + 1, LAST + 2].map((id) => tab.line(id)?.reply?.text)
+      await until(() => quotes().every(Boolean), 'not every quote came')
+      assert.deepEqual(quotes(), ['the first word', 'word 2', 'word 3'])
+      assert.equal(reads.older, 6)
+    } finally {
+      older.restore()
     }
-    older.mend()
-    await reconnect(tab)
-    assert.equal(reads.older, 5)
-    assert.deepEqual([LAST, LAST + 1, LAST + 2].map((id) => tab.line(id)?.reply?.text), ['the first word', 'word 2', 'word 3'])
-  } finally {
-    older.restore()
-  }
-})
+  })
 
 test('a quote whose older page failed is not asked for while locked, and comes with the unlock', async () => {
   await longThread(1)
@@ -589,15 +623,15 @@ test('a quote whose older page failed is not asked for while locked, and comes w
     const { tab } = await firstUnlock(LAST)
     await allOpen(tab)
     await connect(tab)
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     older.mend()
     await tab.shield.lockShield()
     await reconnect(tab)
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     assert.ok(tab.lines().every((l) => l.lock === 'locked' && !l.reply))
     await tab.shield.unlockShield(ANN.phrase)
     await until(() => tab.line(LAST)?.reply?.text === 'the first word', 'never came with the unlock')
-    assert.equal(reads.older, 2)
+    assert.equal(reads.older, 3)
   } finally {
     older.restore()
   }
@@ -613,7 +647,7 @@ test('a quote whose older page failed is not asked for by another account', asyn
     await allOpen(tab)
     await connect(tab)
     assert.deepEqual(tab.line(LAST)?.reply, { id: 1, waiting: true })
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     older.mend()
     await tab.auth.logout()
     cookie = CAT
@@ -622,9 +656,9 @@ test('a quote whose older page failed is not asked for by another account', asyn
     assert.equal(await tab.shield.unlockShield(CAT.phrase), 'ok')
     await tab.dms.loadDms()
     tab.dms.selectDm('ben')
-    await settle(200)
+    await settle()
     await reconnect(tab)
-    assert.equal(reads.older, 1)
+    assert.equal(reads.older, 2)
     assert.equal(JSON.stringify([tab.lines(), tab.last()]).includes('the first word'), false)
   } finally {
     older.restore()
@@ -640,7 +674,7 @@ test('a quote still being asked for stays closed after a lock, and never reaches
   await until(() => gates.length === 1, 'never asked')
   await tab.shield.lockShield()
   gates.forEach((go) => go())
-  await settle(200)
+  await settle()
   assert.equal(JSON.stringify(tab.lines()).includes('the first word'), false)
   hold = null
   await tab.shield.unlockShield(ANN.phrase)
@@ -655,7 +689,7 @@ test('a quote still being asked for stays closed after a lock, and never reaches
   await tab.auth.login('cat', 'password')
   await until(() => tab.store.get(tab.auth.myIdAtom) === CAT.id, 'cat never came in')
   gates.forEach((go) => go())
-  await settle(200)
+  await settle()
   assert.equal(JSON.stringify([tab.lines(), tab.last()]).includes('the first word'), false)
 })
 
@@ -818,7 +852,7 @@ for (const [name, path, act] of [
     isLocked(one)
     await one.shield.unlockShield(ANN.phrase)
     await opened(one)
-    assert.equal(one.line(3)?.embed?.title, 'look')
+    assert.equal(one.line(3)?.embed?.title, 'look at this')
   })
 
 test('opened pictures are let go of', async () => {
@@ -874,7 +908,7 @@ test('another account never opens from this one: signing out and in while locked
   await one.auth.login('cat', 'password')
   await until(() => one.store.get(one.auth.myIdAtom) === CAT.id && one.state() === 'locked', 'cat never came in')
   assert.equal(await one.shield.unlockShield(CAT.phrase), 'ok')
-  await settle(200)
+  await settle()
   for (const tab of [one, two]) {
     assert.deepEqual(holds(tab), [])
     const signer = tab.shield.shieldSigner()
@@ -901,7 +935,7 @@ for (const [name, slow] of [
     disk.get('self')!.set('self', { accountId: CAT.id, kid: CAT.pub.kid })
     kept.set(MARK, 'open 1.other')
     heard.dispatchEvent(new Event('storage'))
-    await settle(200)
+    await settle()
     isLocked(two)
     assert.equal((disk.get('self')!.get('self') as { accountId: string }).accountId, CAT.id)
     hold = null
@@ -930,7 +964,7 @@ test('keys that cannot be read leave the other tab locked', async () => {
   await settle()
   kept.set(MARK, 'open 1.other')
   heard.dispatchEvent(new Event('storage'))
-  await settle(200)
+  await settle()
   isLocked(two)
 })
 

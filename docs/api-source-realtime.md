@@ -18,7 +18,7 @@ own name without asking: `me` carries the word and the choice.
 
 Facts come from one redis stream, `events`, written by the api
 (`status`, `renamed`, and `dm` / `dm_react` / `dm_read` for the direct messages of docs/dms.md and
-`notify` / `notify_read` / `notify_removed` / `chat_read` for the inbox of docs/notifications.md, which go to
+`notify` / `notify_read` / `notify_removed` / `follows_changed` / `asks_changed` / `chat_read` for the inbox of docs/notifications.md, which go to
 the sockets that *are* a name rather than to its watchers; the chat process writes `notify`
 too, for a line in a channel) and by this module (`seen`).
 One task per process tails it and routes
@@ -160,6 +160,11 @@ name it has now when the edge is new; None when it was there already.
 
 `async fn unfollow`: `POST /api/users/:name/unfollow`: 204, also when not following. The exact name
 first, then the account a held name became: a bare row left under a held name can still be unfollowed.
+Not held: the same name once more, for a rename onto it that finished while the first try waited.
+
+`async fn tell_own_pages`: A `follows_changed` fact for the follower, after a follow that is new or an unfollow that
+took something away, so their other open pages read the list again. It carries the number the page sent as
+`x-page`, by which that page knows its own press and does not read twice. The person unfollowed is told nothing.
 
 `async fn following`: `GET /api/following`: the login's, by how they are, then newest follow first.
 `mutual` is the other edge: they follow this login too. Nothing stores "friends"; the join is the list.
@@ -226,8 +231,8 @@ the panel leaves out of a link (`LinkedText.tsx`) is allowed before a space or t
 This is the pasted kind: the hosts people paste, and the file types a browser plays. A video
 uploaded to the chat (`video` on the row) matches `has:video` too, apart from this. Not the
 schema's: a host is added here. The same providers the panel draws a player for
-(`ChatEmbeds.tsx`: youtube, vimeo, a twitch channel, vod or clip, streamable, dailymotion,
-tiktok, a file), and kick's clips and `.m3u8`, which it draws none for.
+(`ChatEmbeds.tsx`: youtube, vimeo, a twitch channel, vod or clip, streamable,
+tiktok, a file), and dailymotion, kick's clips and `.m3u8`, which it draws none for.
 
 `const LINE_COLUMNS`: A line's columns, with its speaker's picture as it is now (`LineRow`), and its room last (a
 server's search spans channels, and says which one a hit is in). The row keeps no picture:
@@ -353,13 +358,21 @@ document says `false` for it. The settings tab's switches, and the json of the a
 `struct Made`: What one write made: a row per login reached, and when. The fact carries all of it.
 
 `async fn clip`: Every login's rows past the newest KEEP go. One statement for any number of logins. A row
-another write holds is skipped, and goes with the next write.
+another write holds is skipped, and goes with the next write. A trim that fails is only logged: the
+notification is stored by then, and is still told live.
 
 `async fn tell`: The fact, once per write: the gateway pushes a frame per login named in `to`. The redis
 handle, not the api's state: the chat process writes a kind of its own (`channel_line`).
 
 `pub`: `follower` followed the login `followed` (follows.rs, once the edge is new): one row, if they
-are a login who keeps `follow` and have none from this follower among the rows kept.
+are a login who keeps `follow` and have none from this follower among the rows kept. A `follows_changed`
+fact goes out first, row or no row, so the followed login's open pages read the friends list again.
+
+`async fn friend_accepted`: A friend request was accepted (boards.rs `anon_accept`, after the commit): the
+`follows_changed` fact once to each of the two, whichever follows were new, then a row for each new follow.
+
+`async fn friend_ask_done`: A friend request ended: its row goes with a `notify_removed` fact, and the person it was sent to
+(`asked`) gets an `asks_changed` fact, row or no row. The asker gets neither. `None` when the request goes on and is rung again.
 
 `pub`: `from` wrote `text` to `to` (dms.rs, once the line is kept): the newest line from a friend
 is the one unread row from them, so a conversation is one line of the list that says what
@@ -369,6 +382,16 @@ when two messages land at once; a read one stays, it is history.
 `async fn dm_row`, `async fn mention_rows`: Hold the account rows of the people written to (`FOR NO KEY UPDATE`,
 by id), so two writes to one inbox take turns. Not `FOR UPDATE`: a row of `notifications` points at both
 accounts, so two people writing to each other would each wait for the other, and a ban would wait too.
+`mention_rows` holds the channel first (`FOR KEY SHARE`, by uid): nothing is written for a channel that is gone, and
+the row carries the name the channel has now.
+
+`async fn drop_rooms`: The `chat` and `mention` rows of these rooms go, locked by id: a deleted channel's, every channel's of a
+deleted group, and what an older channel left under a name that is taken again. Gives back the ids by login, for `tell_gone` after the commit.
+
+`async fn rename_room`: The rows follow a renamed channel; what the new name still had goes first. Both rooms' rows are
+locked together by id.
+
+`async fn tell_gone`: One `notify_removed` fact for all of them, so every open page drops its own.
 
 `pub`: `reader` read their thread with `peer` (dms.rs `mark_read`): what `peer` wrote is not news
 any more. The `dm_read` fact that follows the mark tells the reader's other devices.
@@ -433,6 +456,8 @@ carries them (`pins`), so the header's count and the lines' marks need no reques
 
 `type PinRow`: line, speaker_id, pinned_by (their name now), pinned_at (unix ms)
 
+`async fn sealed_of`: The pinned lines that are sealed, read by id. `pin` asks again when it is cut, the list shows the rest.
+
 `async fn pins_json`: The lines as kept, faced as they are now (`with_faces`), each with who pinned it and when.
 
 `async fn list`: `GET /api/groups/:group/channels/:channel/pins`: the channel's pinned lines, newest pin
@@ -446,7 +471,9 @@ pinned already. 401 nobody, 404 `no such channel` (or one this login does not se
 without the power, 400 `bad id`, 404 `no such line` (not this channel's, or long gone),
 400 at `MAX_PINS`. A `pin` fact (`channel`, `id`) to every open room that sees the channel.
 The channel's row is locked `FOR UPDATE`, not the weaker lock of the inbox rows (`notifications.md`): a delete of the
-line has to wait for the pin, or the pin outlives its line.
+line has to wait for the pin, or the pin outlives its line. The line is read after that lock, in the same transaction, so a
+pin that waited for a delete finds no line and answers 404 `no such line`. A sealed line's delete (shield_groups.rs
+`unsay`) holds the channel the same way, and takes the line and its pins in one transaction.
 
 `async fn unpin`: `DELETE /api/groups/:group/channels/:channel/pins/:message`: unpin it. 204, also when it was
 not pinned. The channels power; 401, 403, 404 and 400 `bad id` as for a pin. An `unpin`
@@ -596,7 +623,7 @@ apart from the schema's lock.
 
 `async fn lock_line`: Holds the line until the transaction ends, so two new emoji at once read the cap one after the
 other and the line never passes `MAX_KINDS`. `line` is a key of its own per line: the room and
-the id, or the thread's line id.
+the id, or the thread's line id. A chat line's insert and its delete take turns on it too (chat.rs `remember`, `remove_line`).
 
 `pub`: One login's `emoji` on a room's line on or off. The line is the caller's to have found in the
 room. The cap is read in the insert itself, under the line's lock (`lock_line`).

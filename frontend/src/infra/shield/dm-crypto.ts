@@ -1,15 +1,16 @@
 import { api, ApiError, type DmLine, type DmReply, messageOf, type ShieldKey } from '@/infra/api';
 import { loginRefused, meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
-import { append, dmResultsAtom, dmsAtom, dmThreadsAtom, find, lineOf, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice } from '@/infra/atoms/dm-atoms';
+import { append, dmActiveAtom, dmResultsAtom, dmsAtom, dmThreadsAtom, find, lineOf, NOT_LOADED, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice, viewingDm } from '@/infra/atoms/dm-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { loadShield, shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { codeFree } from '@/infra/code-text';
-import { firstLink } from '@/infra/link-embed';
+import { firstLink, namesUnplayedVideo } from '@/infra/link-embed';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
+import { nextTurn } from '@/infra/failed-lines';
 import { b64u } from '@/infra/shield/codec';
-import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, midOf, type SealedState, seenAdd, seenCheck, SKEW_MS } from '@/infra/shield/dm-logic';
-import { cacheAll, cacheDel, cacheGet, cachePut, dmPlace, keepSeen, markVerified, pinPeer, seenBook } from '@/infra/shield/dm-store';
+import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, midOf, type SealedState, seenAdd, seenCheck, SKEW_MS, UNLOCK_FIRST } from '@/infra/shield/dm-logic';
+import { cacheAll, cacheDel, cacheGet, cachePut, dmPlace, keepSeen, markTold, markVerified, pinPeer, seenBook } from '@/infra/shield/dm-store';
 import { openDm as openEnvelope, sealDm } from '@/infra/shield/envelope';
 import { controlInner, type EmbedCard, type Inner, type MediaRef, textInner } from '@/infra/shield/inner';
 import { fromWire, type PublicKey } from '@/infra/shield/keys';
@@ -21,17 +22,81 @@ import { embedOf } from '@/shared-components/ChatEmbeds';
 
 const SEALED_CHARS = 500;
 const QUOTE_CHARS = 120;
-const UNLOCK_FIRST = 'unlock private messages first';
 const NO_PEER_KEY = "they haven't set up private messaging";
+const CHECK_CODE = 'keys changed. check the safety code';
+const TRY_AGAIN = 'keys changed. try again';
+const TOO_LONG = 'that took too long. try again';
+const KEY_WAIT_MS = 10_000;
 
-function refused(error: string, name?: string): string {
+function refused(error: string, name?: string, show: (words: string) => void = showDmNotice): string {
   if (name && error === UNLOCK_FIRST) {
     setDmPrompt(name, 'unlock');
     openUnlockSheet();
   }
   else if (name && error === NO_PEER_KEY) setDmPrompt(name, 'nudge');
-  else showDmNotice(error);
+  else show(error);
   return error;
+}
+
+const accountStays = () => {
+  const myId = store.get(myIdAtom);
+  return () => store.get(myIdAtom) === myId;
+};
+
+const checkedKeys = new Map<string, { kid: string; told: number | null }>();
+const stopNext = new Set<string>();
+
+async function pinKey(key: PublicKey) {
+  const same = accountStays();
+  const pinned = await pinPeer(key);
+  const kid = b64u.encode(key.kid);
+  const last = checkedKeys.get(key.userId);
+  if (same() && last?.kid !== kid) checkedKeys.set(key.userId, { kid, told: last || pinned.untold ? null : 0 });
+  return pinned;
+}
+
+function checkedAs(key: PublicKey) {
+  const now = checkedKeys.get(key.userId);
+  return now?.kid === b64u.encode(key.kid) ? now : null;
+}
+
+function tell(key: PublicKey) {
+  const now = checkedAs(key);
+  if (now) now.told ??= nextTurn();
+}
+
+function keepTold(key: PublicKey) {
+  const now = checkedAs(key);
+  if (now && now.told !== null) void markTold(key.userId, now.kid).catch(() => undefined);
+}
+
+function inTime<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, fail) => {
+    timer = setTimeout(() => fail(new Error(TOO_LONG)), KEY_WAIT_MS);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+async function changedFor(press: number, name: string, key: PublicKey, came?: ShieldKey): Promise<boolean> {
+  const same = accountStays();
+  const { verified, untold } = await inTime(pinKey(key));
+  if (!same()) throw new Error(NOT_LOADED);
+  const now = checkedAs(key);
+  if (now && stopNext.delete(key.userId)) now.told = null;
+  const told = now?.told ?? null;
+  const changed = told === null || told > press;
+  if (came) patchThread(name, { keys: { me: store.get(dmThreadsAtom)[name]?.keys?.me ?? null, them: came }, verified });
+  if (!shows(name, key)) return changed;
+  if (changed) patchThread(name, { verified, keysChanged: true });
+  tell(key);
+  if (untold) keepTold(key);
+  return changed;
+}
+
+export function sawKeys(name: string) {
+  const key = peerKeyOf(name);
+  if (key) keepTold(key);
 }
 
 const asKey = (x: unknown): ShieldKey | null => (x && typeof x === 'object' && typeof (x as ShieldKey).kid === 'string' && typeof (x as ShieldKey).user_id === 'string' ? (x as ShieldKey) : null);
@@ -42,44 +107,64 @@ function peerKeyOf(name: string): PublicKey | null {
   return key && key.userId === them?.user_id ? key : null;
 }
 
+function shows(name: string, key: PublicKey): boolean {
+  const shown = peerKeyOf(name);
+  return !!shown && b64u.encode(shown.kid) === b64u.encode(key.kid);
+}
+
 async function takeKeys(name: string, keys: { me: unknown; them: unknown }) {
+  const same = accountStays();
   const me = asKey(keys.me);
   const them = asKey(keys.them);
   patchThread(name, { keys: { me: me?.kid ?? null, them } });
   const signer = shieldSigner();
   if (signer && me && me.kid !== b64u.encode(signer.kid)) void loadShield();
-  await checkPeerKey(name, them);
+  await inTime(checkPeerKey(name, them)).catch(() => undefined);
+  const key = same() ? peerKeyOf(name) : null;
+  if (!key) return;
+  tell(key);
+  keepTold(key);
 }
 
 async function remember(name: string, id: number, at: number, mid: string, inner: Inner | null) {
+  const same = accountStays();
   const signer = shieldSigner();
   if (!signer) return;
   const book = await seenBook(signer.userId);
+  if (!same()) return;
   seenAdd(book, mid, id);
   void keepSeen(signer.userId, book);
   const place = placeOf(name);
   const cache = shieldCacheKey();
-  if (inner && place && cache) await cachePut(cache, place, { id, from: signer.userId, at, mid, inner }).catch(() => undefined);
+  if (inner && place && cache) await cachePut(cache, place, { id, from: signer.userId, at, mid, inner }, same).catch(() => undefined);
 }
 
 async function cardFor(name: string, words: string): Promise<EmbedCard | null> {
   if (!store.get(shieldConfigAtom)?.enabled.unfurl || !store.get(shieldPreviewsAtom)) return null;
   const link = firstLink(codeFree(words));
-  if (!link || embedOf(link) !== null || !link.startsWith('https:')) return null;
+  if (!link || embedOf(link) !== null || namesUnplayedVideo(link) || !link.startsWith('https:')) return null;
   return import('@/infra/shield/media').then((m) => m.unfurlCard(link, `dm:${name}`)).catch(() => null);
 }
 
-export async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null, key: string, as: string): Promise<string | null> {
-  const signer = shieldSigner();
-  if (!signer) return refused(UNLOCK_FIRST, name);
+export async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null, key: string, as: string, press = nextTurn()): Promise<string | null> {
+  const same = accountStays();
+  if (!shieldSigner()) return refused(UNLOCK_FIRST, name);
   const them = peerKeyOf(name);
   if (!them) return refused(NO_PEER_KEY, name);
   const words = encodeEmotes(text);
   if ([...plainEmotes(words)].length > SEALED_CHARS) return refused('too long');
+  try {
+    if (await changedFor(press, name, them)) return refused(KEYS_CHANGED);
+  } catch (err) {
+    return same() ? refused(messageOf(err)) : NOT_LOADED;
+  }
+  const signer = shieldSigner();
+  if (!signer) return refused(UNLOCK_FIRST, name);
   const images = (parts?.images ?? []) as MediaRef[];
   const video = (parts?.video ?? null) as Inner['video'];
   const audio = (parts?.audio ?? null) as Inner['audio'];
   let embed = await cardFor(name, words);
+  if (!same()) return NOT_LOADED;
   const fit = fitBlobs({ images: images.length, video: !!video, poster: !!video?.poster, audio: !!audio, preview: !!embed?.image });
   if (!fit) return refused('too many files');
   if (embed?.image && !fit.preview) {
@@ -91,38 +176,53 @@ export async function sendSealed(name: string, text: string, reply: number | nul
   try {
     sealed = (await sealDm(signer, them, inner)).wire;
   } catch (err) {
-    return refused(messageOf(err));
+    return same() ? refused(messageOf(err)) : NOT_LOADED;
   }
+  if (!same()) return NOT_LOADED;
   try {
-    const answer = await api.sendSealedDm(name, sealed, blobsOf(inner), key, as);
+    const answer = await api.sendSealedDm(name, sealed, blobsOf(inner), key, as, viewingDm(name));
+    if (!same()) return null;
     await remember(name, answer.id, answer.at, midOf(answer.sealed) ?? sealed.mid, inner);
-    append(name, { ...lineOf(answer), ...unlessLocked({ ...(await shownOf(name, inner, signer.userId)), lock: 'ok' }) });
+    if (!same()) return null;
+    const shown = await shownOf(name, inner, signer.userId);
+    if (!same()) return null;
+    append(name, { ...lineOf(answer), ...unlessLocked({ ...shown, lock: 'ok' }) });
     void fillQuotes(name);
     return null;
   } catch (err) {
+    if (!same()) return NOT_LOADED;
     loginRefused(err);
     const changed = err instanceof ApiError ? keysChangedOf(err.data) : null;
     if (!changed) return refused(messageOf(err));
     await takeKeys(name, changed);
-    return refused(KEYS_CHANGED);
+    return same() ? refused(KEYS_CHANGED) : NOT_LOADED;
   }
 }
 
-export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'nudge' | 'failed'> {
-  const signer = shieldSigner();
-  if (!signer) {
+export async function toggleShield(name: string, on: boolean, press = nextTurn(), show = showDmNotice): Promise<'ok' | 'nudge' | 'failed'> {
+  const same = accountStays();
+  const locked = () => {
     refused(UNLOCK_FIRST, name);
-    return 'failed';
-  }
+    return 'failed' as const;
+  };
+  if (!shieldSigner()) return locked();
   const them = peerKeyOf(name);
   if (!them) return 'nudge';
   try {
+    if (on && (await changedFor(press, name, them))) {
+      refused(TRY_AGAIN, undefined, show);
+      return 'failed';
+    }
+    const signer = shieldSigner();
+    if (!signer) return locked();
     const { wire } = await sealDm(signer, them, controlInner(on ? 'on' : 'off'));
-    const answer = await api.setDmShield(name, on, wire);
+    const answer = await api.setDmShield(name, on, wire, viewingDm(name));
+    if (!same()) return 'failed';
     patchShield(name, { on: answer.on, by: answer.by, at: answer.at });
     await remember(name, answer.id, answer.at ?? Date.now(), wire.mid, null);
     return 'ok';
   } catch (err) {
+    if (!same()) return 'failed';
     if (err instanceof ApiError && (err.data as { nudge?: unknown } | null)?.nudge === true) {
       const keys = store.get(dmThreadsAtom)[name]?.keys;
       patchThread(name, { keys: { me: keys?.me ?? null, them: null } });
@@ -130,9 +230,37 @@ export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'n
     }
     const changed = err instanceof ApiError ? keysChangedOf(err.data) : null;
     if (changed) await takeKeys(name, changed);
-    refused(changed ? 'keys changed. try again' : messageOf(err));
+    if (same()) refused(changed ? TRY_AGAIN : messageOf(err), undefined, show);
     return 'failed';
   }
+}
+
+export async function acceptShield(name: string, press = nextTurn()): Promise<boolean> {
+  const same = accountStays();
+  const show = (words: string) => {
+    if (store.get(dmActiveAtom) === name) showDmNotice(words);
+  };
+  const first = await toggleShield(name, true, press, show);
+  if (first !== 'nudge' || !same()) return first === 'ok';
+  try {
+    const them = await api.shieldKeysOf(name, KEY_WAIT_MS);
+    if (!same()) return false;
+    const key = fromWire(them);
+    if (!key) {
+      refused(NO_PEER_KEY, name);
+      return false;
+    }
+    if (await changedFor(press, name, key, them)) {
+      refused(CHECK_CODE, undefined, show);
+      return false;
+    }
+  } catch (err) {
+    if (same()) refused(err instanceof ApiError && err.status === 404 ? NO_PEER_KEY : messageOf(err), name, show);
+    return false;
+  }
+  const again = await toggleShield(name, true, press, show);
+  if (again === 'nudge' && same()) refused(NO_PEER_KEY, name);
+  return again === 'ok';
 }
 
 async function peerKeyFor(name: string): Promise<PublicKey | 'changed' | null> {
@@ -141,33 +269,66 @@ async function peerKeyFor(name: string): Promise<PublicKey | 'changed' | null> {
   const them = (await api.dmThread(name)).keys?.them;
   const key = them ? fromWire(them) : null;
   if (!key || key.userId !== them?.user_id) return null;
-  return (await pinPeer(key)).pin === 'changed' ? 'changed' : key;
+  if ((await pinKey(key)).pin !== 'changed') return key;
+  tell(key);
+  keepTold(key);
+  return 'changed';
 }
 
 export async function shieldOff(name: string): Promise<string | null> {
+  const same = accountStays();
   const signer = shieldSigner();
   if (!signer) return UNLOCK_FIRST;
   try {
     const them = await peerKeyFor(name);
     if (!them) return NO_PEER_KEY;
-    if (them === 'changed') return 'keys changed. check the safety code';
+    if (them === 'changed') return CHECK_CODE;
     const { wire } = await sealDm(signer, them, controlInner('off'));
+    if (!same()) return NOT_LOADED;
     const answer = await api.offDmShield(name, wire);
+    if (!same()) return null;
     patchShield(name, { on: answer.on, by: answer.by, at: answer.at });
     if (answer.id !== null) await remember(name, answer.id, answer.at ?? Date.now(), wire.mid, null);
     return null;
   } catch (err) {
+    if (!same()) return NOT_LOADED;
     const changed = err instanceof ApiError ? keysChangedOf(err.data) : null;
     if (changed) await takeKeys(name, changed);
-    return changed ? 'keys changed. try again' : messageOf(err);
+    return changed ? TRY_AGAIN : messageOf(err);
   }
 }
 
-export async function verifyPeer(name: string, sure: boolean): Promise<void> {
-  const them = store.get(dmThreadsAtom)[name]?.keys?.them;
-  if (!them) return;
-  await markVerified(them.user_id, sure ? them.kid : null).catch(() => undefined);
-  patchThread(name, { verified: sure, keysChanged: false });
+function keyMoved(name: string, userId: string) {
+  stopNext.add(userId);
+  if (peerKeyOf(name)) patchThread(name, { keysChanged: true });
+}
+
+async function markPeer(name: string, key: PublicKey): Promise<void> {
+  const same = accountStays();
+  const still = () => same() && shows(name, key);
+  const pinned = still() && (await inTime(pinKey(key)).catch(() => null));
+  const kept = pinned && still() && (await markVerified(key.userId, b64u.encode(key.kid), still).catch(() => false));
+  if (!same()) return;
+  if (!still()) {
+    keyMoved(name, key.userId);
+    return;
+  }
+  if (!kept) return;
+  stopNext.delete(key.userId);
+  tell(key);
+  patchThread(name, { verified: true, keysChanged: false });
+}
+
+export async function verifyPeer(name: string, sure: boolean, them: ShieldKey): Promise<void> {
+  const key = fromWire(them);
+  if (!key || key.userId !== them.user_id) return;
+  if (sure) {
+    await markPeer(name, key);
+    return;
+  }
+  const same = accountStays();
+  await markVerified(key.userId, null, same).catch(() => undefined);
+  if (same()) patchThread(name, { verified: false, ...(shows(name, key) ? { keysChanged: false } : {}) });
 }
 
 export async function checkPeerKey(name: string, them: ShieldKey | null) {
@@ -178,8 +339,10 @@ export async function checkPeerKey(name: string, them: ShieldKey | null) {
     patchThread(name, { keys: { me: keys?.me ?? null, them: null } });
     return;
   }
-  const pinned = await pinPeer(key).catch(() => null);
-  if (!pinned) return;
+  const same = accountStays();
+  const pinned = await pinKey(key).catch(() => null);
+  if (!pinned || !same() || !shows(name, key)) return;
+  if (pinned.pin === 'changed') tell(key);
   patchThread(name, { verified: pinned.verified, ...(pinned.pin === 'changed' ? { keysChanged: true } : {}) });
 }
 
@@ -195,7 +358,11 @@ function placeOf(name: string): string | null {
 
 const keyCache = new Map<string, Promise<PublicKey | null>>();
 
-export const forgetKeys = () => keyCache.clear();
+export const forgetKeys = () => {
+  keyCache.clear();
+  checkedKeys.clear();
+  stopNext.clear();
+};
 
 function senderKeyFor(name: string) {
   return (kid: string): Promise<PublicKey | null> => {

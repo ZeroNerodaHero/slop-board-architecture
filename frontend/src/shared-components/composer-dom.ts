@@ -165,8 +165,10 @@ export function selectComposer(root: HTMLElement, start: number, end: number) {
 
 export function composerSelection(root: HTMLElement): { start: number; end: number } | null {
   const sel = root.ownerDocument.getSelection();
-  if (!sel || sel.rangeCount === 0) return null;
-  const range = sel.getRangeAt(0);
+  return sel && sel.rangeCount > 0 ? composerRange(root, sel.getRangeAt(0)) : null;
+}
+
+export function composerRange(root: HTMLElement, range: AbstractRange): { start: number; end: number } | null {
   if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
   const [start = 0, end = 0] = readComposer(root, [
     { node: range.startContainer, offset: range.startOffset },

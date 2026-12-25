@@ -1,11 +1,12 @@
 use serde::{Deserialize, Serialize};
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 use url::Url;
 
 pub(crate) const TITLE_CHARS: usize = 200;
 pub(crate) const DESCRIPTION_CHARS: usize = 500;
 pub(crate) const SITE_CHARS: usize = 80;
 const RAW_TEXT: [&str; 5] = ["script", "style", "template", "textarea", "xmp"];
-const VIDEO_HOSTS: [&str; 12] = [
+const VIDEO_HOSTS: [&str; 10] = [
     "youtube.com",
     "youtu.be",
     "music.youtube.com",
@@ -15,8 +16,6 @@ const VIDEO_HOSTS: [&str; 12] = [
     "twitch.tv",
     "clips.twitch.tv",
     "streamable.com",
-    "dailymotion.com",
-    "dai.ly",
     "tiktok.com",
 ];
 const STOPS: &str = "\u{3001}\u{3002}\u{ff0c}\u{ff0e}\u{ff01}\u{ff1f}\u{ff1a}\u{ff1b}\u{2026}\u{2014}\u{201c}\u{201d}\u{ff08}\u{ff09}\u{300c}\u{300d}\u{300e}\u{300f}\u{3010}\u{3011}\u{300a}\u{300b}\u{3008}\u{3009}\u{ff3b}\u{ff3d}\u{ff5b}\u{ff5d}";
@@ -267,6 +266,10 @@ fn strip_tags(raw: &str) -> String {
                 out.push(' ');
                 rest = &after[gt + 1..];
             }
+            (true, None) => {
+                rest = &rest[lt..];
+                break;
+            }
             _ => {
                 out.push('<');
                 rest = after;
@@ -375,7 +378,7 @@ pub(crate) fn first_link(text: &str) -> Option<String> {
     while from < text.len() {
         let at = [lower[from..].find("http://"), lower[from..].find("https://")].into_iter().flatten().min()? + from;
         from = at + 1;
-        if text[..at].chars().next_back().is_some_and(char::is_alphanumeric) {
+        if text[..at].chars().next_back().is_some_and(|c| matches!(c.general_category_group(), GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number)) {
             continue;
         }
         let end = text[at..].find(|c: char| c.is_whitespace() || STOPS.contains(c)).map_or(text.len(), |e| e + at);
@@ -404,10 +407,45 @@ fn trim_link(raw: &str) -> &str {
     }
 }
 
-pub(crate) fn plays_inline(url: &Url) -> bool {
+fn site_host(url: &Url) -> String {
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
-    let host = host.strip_prefix("www.").or_else(|| host.strip_prefix("m.")).unwrap_or(&host);
-    if VIDEO_HOSTS.contains(&host) {
+    host.strip_prefix("www.").or_else(|| host.strip_prefix("m.")).unwrap_or(&host).to_owned()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Poster {
+    Picture(String),
+    Page,
+}
+
+pub(crate) fn poster(url: &Url) -> Option<Poster> {
+    let host = site_host(url);
+    let segs: Vec<&str> = url.path().split('/').filter(|s| !s.is_empty()).collect();
+    let digits = |s: &&str| s.bytes().all(|b| b.is_ascii_digit());
+    let page = |plays: bool| plays.then_some(Poster::Page);
+    match host.as_str() {
+        "youtu.be" => youtube_poster(segs.first().copied()),
+        "youtube.com" | "music.youtube.com" | "youtube-nocookie.com" => match segs.first().copied() {
+            Some("watch") => youtube_poster(url.query_pairs().find(|(k, _)| k == "v").as_ref().map(|(_, v)| v.as_ref())),
+            Some("shorts" | "live" | "embed") => youtube_poster(segs.get(1).copied()),
+            _ => None,
+        },
+        "vimeo.com" | "player.vimeo.com" => page(segs.iter().any(digits)),
+        "clips.twitch.tv" => page(segs.len() == 1 && segs[0] != "embed"),
+        "twitch.tv" => page(segs.len() == 1 || (segs.len() == 2 && segs[0] == "videos" && digits(&segs[1])) || (segs.len() == 3 && segs[1] == "clip")),
+        "streamable.com" => page(matches!(segs.len(), 1 | 2)),
+        "tiktok.com" => page(segs.iter().position(|s| *s == "video").and_then(|at| segs.get(at + 1)).is_some_and(digits)),
+        _ => None,
+    }
+}
+
+fn youtube_poster(id: Option<&str>) -> Option<Poster> {
+    let id = id.filter(|id| id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))?;
+    Some(Poster::Picture(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")))
+}
+
+pub(crate) fn plays_inline(url: &Url) -> bool {
+    if VIDEO_HOSTS.contains(&site_host(url).as_str()) {
         return true;
     }
     let path = url.path().to_ascii_lowercase();
@@ -420,6 +458,15 @@ mod tests {
 
     fn base() -> Url {
         Url::parse("https://en.wikipedia.org/wiki/Anime").unwrap()
+    }
+
+    #[test]
+    fn tags_that_never_close_are_read_once() {
+        assert_eq!(strip_tags("a <b>c</b> <i 1 < 2"), "a  c  <i 1 < 2");
+        let open = "<a".repeat(256 * 1024);
+        let start = std::time::Instant::now();
+        assert_eq!(strip_tags(&open), open);
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
     }
 
     #[test]
@@ -535,10 +582,71 @@ mod tests {
     }
 
     #[test]
+    fn only_letters_and_numbers_before_an_address_stop_it() {
+        for (text, link) in [
+            ("\u{e14}\u{e39}https://example.com/a", Some("https://example.com/a")),
+            ("\u{1798}\u{17be}\u{179b}\u{178f}\u{17b6}https://example.com/a", Some("https://example.com/a")),
+            ("\u{926}\u{947}\u{916}\u{93e}https://example.com/a", Some("https://example.com/a")),
+            ("\u{24b6}https://example.com/a", Some("https://example.com/a")),
+            ("\u{e14}\u{e39}https://example.com/a https://example.com/b", Some("https://example.com/a")),
+            ("\u{e01}https://example.com/a", None),
+            ("\u{44f}https://example.com/a", None),
+            ("\u{770b}https://example.com/a", None),
+            ("\u{20000}https://example.com/a", None),
+            ("7https://example.com/a", None),
+            ("\u{e01}https://example.com/a https://example.com/b", Some("https://example.com/b")),
+            ("\u{20000}https://example.com/a https://example.com/b", Some("https://example.com/b")),
+        ] {
+            assert_eq!(first_link(text).as_deref(), link, "{text}");
+        }
+    }
+
+    #[test]
     fn video_links_play_inline_instead() {
         for raw in ["https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ", "https://m.twitch.tv/x", "https://example.com/clip.MP4"] {
             assert!(plays_inline(&Url::parse(raw).unwrap()), "{raw}");
         }
-        assert!(!plays_inline(&Url::parse("https://en.wikipedia.org/wiki/Anime").unwrap()));
+        for raw in ["https://en.wikipedia.org/wiki/Anime", "https://www.dailymotion.com/video/x8m8jux", "https://dai.ly/x8m8jux"] {
+            assert!(!plays_inline(&Url::parse(raw).unwrap()), "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_played_link_says_where_its_picture_is() {
+        let of = |raw: &str| poster(&Url::parse(raw).unwrap());
+        let youtube = || Some(Poster::Picture("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg".to_owned()));
+        for raw in [
+            "https://www.youtube.com/watch?list=x&v=dQw4w9WgXcQ&t=5",
+            "https://youtu.be/dQw4w9WgXcQ?t=5",
+            "https://m.youtube.com/shorts/dQw4w9WgXcQ",
+            "https://www.youtube.com/live/dQw4w9WgXcQ",
+            "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+        ] {
+            assert_eq!(of(raw), youtube(), "{raw}");
+        }
+        for raw in [
+            "https://vimeo.com/76979871",
+            "https://player.vimeo.com/video/76979871",
+            "https://www.twitch.tv/somebody",
+            "https://www.twitch.tv/videos/123",
+            "https://www.twitch.tv/somebody/clip/GoodClip",
+            "https://clips.twitch.tv/GoodClip",
+            "https://streamable.com/moo",
+            "https://www.tiktok.com/@somebody/video/123",
+        ] {
+            assert_eq!(of(raw), Some(Poster::Page), "{raw}");
+        }
+        for raw in [
+            "https://www.youtube.com/@somebody",
+            "https://www.youtube.com/watch?v=../../etc",
+            "https://www.youtube.com/watch",
+            "https://vimeo.com/about",
+            "https://www.tiktok.com/@somebody",
+            "https://example.com/clip.mp4",
+            "https://www.dailymotion.com/video/x8m8jux",
+            "https://en.wikipedia.org/wiki/Anime",
+        ] {
+            assert_eq!(of(raw), None, "{raw}");
+        }
     }
 }

@@ -1,4 +1,5 @@
 import {
+  type RemixiconComponentType,
   RiAddLine,
   RiArrowLeftSLine,
   RiArrowRightSLine,
@@ -22,6 +23,7 @@ import {
   RiSettings3Line,
   RiShieldStarLine,
   RiShareForwardLine,
+  RiTeamLine,
   RiTimeLine,
   RiTimerLine,
   RiUnpinLine,
@@ -32,7 +34,6 @@ import { useAtom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import {
   Fragment,
-  lazy,
   memo,
   Suspense,
   useCallback,
@@ -70,7 +71,7 @@ import {
   type PinnedLine,
   VOICE_CHANNEL_CAP
 } from '@/infra/api';
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { accountAtom, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, serverChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -111,10 +112,13 @@ import { clickInput, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { drawerPlace, voiceAfterRename } from '@/infra/voice-call';
 import { Badge } from '@/shared-components/Badge';
+import { BoundText } from '@/shared-components/BoundText';
 import { Button } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { groupKeysAtom } from '@/infra/atoms/shield-group-atoms';
+import { shouldIgnore } from '@/infra/save-shortcut';
+import type { SheetPlace } from '@/infra/sheet-back';
 import { groupApi } from '@/infra/shield/group-api';
 import { Face } from '@/shared-components/Face';
 import { type DropSink, DropSinkContext, DropTarget, useFileDrop } from '@/shared-components/FileDrop';
@@ -124,12 +128,13 @@ import { groupTitle } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { BuryWall } from '@/shared-components/bury-wall';
 import { GroupModHost, lineModItems, useCardMod } from '@/shared-components/GroupMod';
-import { PAGE_DIALOG, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack } from '@/shared-components/MobileSheet';
+import { PAGE_DIALOG, SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack, useSheetPlace } from '@/shared-components/MobileSheet';
 import { BAR_BUTTON, when } from '@/shared-components/ChatLine';
 import { ChatImages, ChatMedia, ChatPanel } from '@/shared-components/ChatPanel';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { TextNotice } from '@/shared-components/NoticeDialog';
+import { PHONE_PANE, PhoneHead, PhoneRail, PhoneTabList } from '@/shared-components/PhoneTabs';
 import { PrefixField } from '@/shared-components/PrefixField';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { MediaGallery } from '@/shared-components/MediaGallery';
@@ -143,8 +148,10 @@ import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
 import { FavoriteButton } from '@/shared-components/FavoriteButton';
+import { lazyPart } from '@/shared-components/lazy-part';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
+import { useWindowUp } from '@/shared-components/window-hold';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { TypeToConfirm } from '@/shared-components/TypeToConfirm';
@@ -332,7 +339,7 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
       if (e.target instanceof Node && !boxRef.current?.contains(e.target) && !inDialog(e.target)) setOpen(false);
     };
     const key = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && !inDialog(e.target)) setOpen(false);
+      if (e.key === 'Escape' && !shouldIgnore(e) && !inDialog(e.target)) setOpen(false);
     };
     document.addEventListener('pointerdown', away);
     document.addEventListener('keydown', key);
@@ -414,7 +421,11 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
                         >
                           <span className="mr-1.5 text-xs tabular-nums text-textTertiary">{when(pin.at)}</span>
                           <span className="font-semibold text-primaryBlue">{pin.from}</span>
-                          {pin.text && <span className="text-textSecondary">: {pin.text}</span>}
+                          {pin.text && (
+                            <span className="text-textSecondary">
+                              : <BoundText text={pin.text} />
+                            </span>
+                          )}
                         </button>
                       </Tooltip>
                       <MediaGallery line={{ from: pin.from, at: pin.at, images: pictures, video: pin.video }}>
@@ -494,7 +505,7 @@ function RoomSearch({ search, input, className }: { search: ChatSearch; input: R
         input={input}
         label="search members and every channel"
         onKeyDown={(e) => {
-          if (e.key === 'Escape') search.setQuery('');
+          if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) search.setQuery('');
         }}
       />
       <SearchFilters
@@ -601,6 +612,7 @@ function RoomSkeleton() {
 export function ServerPage({ server }: { server: string }) {
   const params = useParams<{ server: string; channel?: string }>();
   const me = useAtomValue(meAtom);
+  const account = useAtomValue(accountAtom);
   const room = useAtomValue(roomAtom);
   const home = homeChannel(room?.name === server ? room.channels : undefined);
   const channel = params.channel === undefined ? home : cleanName(params.channel);
@@ -618,6 +630,7 @@ export function ServerPage({ server }: { server: string }) {
   const bannerUp = useUpload();
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState('');
+  const leaveUp = useWindowUp(leaving);
   const [managing, setManaging] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [search, setSearch] = useSearchParams();
@@ -626,6 +639,7 @@ export function ServerPage({ server }: { server: string }) {
   const [manageTaken, setManageTaken] = useState(false);
   const [adding, setAdding] = useState<ChannelKind | null>(null);
   const [editing, setEditing] = useState<Channel | null>(null);
+  const channelPlace = useSheetPlace(adding !== null || editing !== null);
   if (!room && (adding || editing)) {
     setAdding(null);
     setEditing(null);
@@ -642,6 +656,7 @@ export function ServerPage({ server }: { server: string }) {
     setDrawer(false);
   };
   const [pinSheet, setPinSheet] = useState(false);
+  const pinPlace = useSheetPlace(pinSheet);
   const membersOpen = useAtomValue(roomMembersOpenAtom);
   const channels = (room?.channels ?? []).filter((item) => !isVoice(item));
   const found = channel === home || channels.some((item) => item.name === channel) || renamed?.from === channel;
@@ -649,12 +664,16 @@ export function ServerPage({ server }: { server: string }) {
   const offerDrop = useCallback<DropSink>((take) => setDropSink(take ? { take } : null), []);
   const groupDrop = useFileDrop(dropSink ? dropSink.take : null);
   const lineHooks = useLineHooks(room, server, channel, me);
+  const chatShown = room !== null && voiceView.view === null;
+  useLayoutEffect(() => {
+    if (chatShown) return () => serverChat(server).keepSpot(null);
+  }, [server, chatShown]);
 
   useEffect(() => {
     if (!ok || me === undefined) return;
     enterRoom(server);
     return () => leaveRoom();
-  }, [ok, server, me]);
+  }, [ok, server, account]);
 
   useLayoutEffect(() => {
     if (!renamed) return;
@@ -775,14 +794,15 @@ export function ServerPage({ server }: { server: string }) {
       await api.leaveGroup(server);
       reconnectChat();
       void loadMyEmotes();
-      if (lastOne) {
+      if (lastOne && leaveUp.current) {
         navigate('/groups');
         return;
       }
       await reloadRoom();
       setLeaving(false);
     } catch (err) {
-      setLeaveError(messageOf(err));
+      if (leaveUp.current) setLeaveError(messageOf(err));
+      else setActionError(`not left: ${messageOf(err)}`);
     } finally {
       setBusy(false);
     }
@@ -1101,6 +1121,7 @@ export function ServerPage({ server }: { server: string }) {
                       lineActions={lineHooks.lineActions}
                       lineMenu={lineHooks.lineMenu}
                       embedMod={lineHooks.embedMod}
+                      emptyWords={room.public !== false || mine || room.admin ? undefined : 'members only. join to read.'}
                       className={cn('h-full', mobile && 'min-h-0 flex-1', ROOM_CHAT_MOBILE)}
                     />
                   )}
@@ -1119,6 +1140,7 @@ export function ServerPage({ server }: { server: string }) {
               server={server}
               channel={channel}
               open={pinSheet}
+              place={pinPlace}
               onOpenChange={setPinSheet}
               canPin={room.perms.channels}
               onUnpin={(id) => togglePin(server, channel, id, false)}
@@ -1144,8 +1166,8 @@ export function ServerPage({ server }: { server: string }) {
         </>
       )}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
-      {adding && <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} onClose={() => setAdding(null)} />}
-      {editing && <ChannelDialog server={server} channels={room.channels ?? []} editing={editing} onClose={() => setEditing(null)} />}
+      {adding && <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} place={channelPlace} onClose={() => setAdding(null)} />}
+      {editing && <ChannelDialog server={server} channels={room.channels ?? []} editing={editing} place={channelPlace} onClose={() => setEditing(null)} />}
       {manageStays && <ManageDialog server={server} channel={channel} room={room} me={me ?? null} onClose={() => setManaging(false)} />}
     </PageFrame>
   );
@@ -1279,12 +1301,14 @@ function ChannelDialog({
   channels,
   kind = 'text',
   editing,
+  place,
   onClose
 }: {
   server: string;
   channels: Channel[];
   kind?: ChannelKind;
   editing?: Channel;
+  place: RefObject<SheetPlace>;
   onClose: () => void;
 }) {
   const navigate = useNavigate();
@@ -1315,7 +1339,7 @@ function ChannelDialog({
   }, []);
 
   const close = () => dialogRef.current?.close();
-  useSheetBack(close);
+  useSheetBack(close, true, false, place);
 
   async function saveEdit(): Promise<boolean> {
     if (!editing || !ok || sending) return false;
@@ -1475,7 +1499,7 @@ const Member = memo(function Member({ member, ownerRole, flat }: { member: Group
   return (
     <MemberPeek member={member} presence={presence} column="#group-roster">
       <ProfileLink
-        person={{ name: member.name, verified: true, avatar: member.avatar ?? null }}
+        person={{ name: member.name, verified: true, avatar: member.avatar ?? null, has_page: member.has_page }}
         className={cn(
           'flex min-w-0 flex-1 items-center gap-2 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue max-md:min-h-11',
           !flat && 'p-px'
@@ -1760,7 +1784,7 @@ function MembersStrip({ room, showRef, onShow, fill = false }: { room: GroupRoom
           return (
             <MemberPeek key={member.name} member={member} presence={presence} column="#group-members-strip">
               <ProfileLink
-                person={{ name: member.name, verified: true, avatar: member.avatar ?? null }}
+                person={{ name: member.name, verified: true, avatar: member.avatar ?? null, has_page: member.has_page }}
                 label={`${member.name} · ${PRESENCE_WORD[presence]}`}
                 className="flex rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue"
               >
@@ -1781,86 +1805,88 @@ const MANAGE_TABS: {
   id: ManageTab;
   label: string;
   group: string;
-  icon: ReactNode;
+  icon: RemixiconComponentType;
   shown: (room: GroupRoom) => boolean;
 }[] = [
   {
     id: 'about',
     label: 'about',
     group: 'group',
-    icon: <RiInformationLine aria-hidden size={18} />,
+    icon: RiInformationLine,
     shown: (room) => room.perms.appearance
   },
   {
     id: 'channels',
     label: 'channels',
     group: 'group',
-    icon: <RiHashtag aria-hidden size={18} />,
+    icon: RiHashtag,
     shown: managesChannels
   },
   {
     id: 'roles',
     label: 'roles',
     group: 'group',
-    icon: <RiShieldStarLine aria-hidden size={18} />,
+    icon: RiShieldStarLine,
     shown: (room) => room.perms.roles
   },
   {
     id: 'emotes',
     label: 'emotes',
     group: 'group',
-    icon: <RiEmotionLine aria-hidden size={18} />,
+    icon: RiEmotionLine,
     shown: (room) => room.perms.emotes === true
   },
   {
     id: 'members',
     label: 'members',
     group: 'group',
-    icon: <RiGroupLine aria-hidden size={18} />,
+    icon: RiGroupLine,
     shown: (room) => manages(room)
   },
   {
     id: 'requests',
     label: 'requests',
     group: 'group',
-    icon: <RiUserAddLine aria-hidden size={18} />,
+    icon: RiUserAddLine,
     shown: (room) => (room.shield ? room.shield.keeper : room.perms.ban)
   },
   {
     id: 'invites',
     label: 'invites',
     group: 'group',
-    icon: <RiLinksLine aria-hidden size={18} />,
+    icon: RiLinksLine,
     shown: (room) => !!room.shield?.keeper
   },
   {
     id: 'timeouts',
     label: 'timeouts',
     group: 'mod',
-    icon: <RiTimerLine aria-hidden size={18} />,
+    icon: RiTimerLine,
     shown: (room) => room.perms.kick
   },
   {
     id: 'bans',
     label: 'bans',
     group: 'mod',
-    icon: <RiForbidLine aria-hidden size={18} />,
+    icon: RiForbidLine,
     shown: (room) => room.perms.ban
   },
   {
     id: 'automod',
     label: 'filter',
     group: 'mod',
-    icon: <RiRobot2Line aria-hidden size={18} />,
+    icon: RiRobot2Line,
     shown: (room) => room.perms.kick || room.perms.ban
   }
 ];
 
-const RAIL_GROUP = 'hidden px-3 pb-1 pt-4 text-xs font-semibold text-textTertiary first:pt-0 sm:block';
+const PHONE_FIRST: ReadonlySet<ManageTab> = new Set(['about', 'channels', 'roles', 'emotes']);
+
+const RAIL_GROUP = 'px-3 pb-1 pt-4 text-xs font-semibold text-textTertiary first:pt-0';
 
 const RAIL_TAB = cn(
   'flex shrink-0 items-center gap-2.5 whitespace-nowrap px-3 py-2 text-left font-semibold leading-tight transition-colors duration-150',
-  'border-b-2 sm:w-full sm:border-b-0 sm:border-l-2 bubble:rounded-control bubble:border-transparent',
+  'w-full border-l-2 bubble:rounded-control bubble:border-transparent',
   'focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue'
 );
 
@@ -1877,7 +1903,7 @@ const RAIL_STEP: Record<string, number | undefined> = {
 
 const loadManageBody = () => import('@/app/explore/ManageSections');
 
-const ManageBody = lazy(() => loadManageBody().then((m) => ({ default: m.ManageBody })));
+const ManageBody = lazyPart(() => loadManageBody().then((m) => ({ default: m.ManageBody })));
 
 function ManageBodySkeleton() {
   return (
@@ -1903,6 +1929,16 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
   const words = groupWords(room);
   const tabs = MANAGE_TABS.filter((item) => item.shown(room));
   const tab = tabs.find((item) => item.id === picked)?.id ?? tabs[0]?.id ?? null;
+  const phone = useIsMobile();
+  const [place, setPlace] = useState<'list' | 'tab' | 'direct'>(phone ? 'list' : 'direct');
+  if (!phone && place !== 'direct') setPlace('direct');
+  const listed = phone && place === 'list' && tab !== null;
+  const wasListed = useRef(listed);
+  const phoneTabs = useMemo(
+    () => MANAGE_TABS.filter((item) => item.shown(room)).map((item) => ({ ...item, group: PHONE_FIRST.has(item.id) ? 'group' : 'people' })),
+    [room]
+  );
+  const danger = room.owner ? { id: 'room-delete-ask', label: 'delete group', onClick: () => setDeleting(true) } : undefined;
   const [errorTab, setErrorTab] = useState(tab);
   if (errorTab !== tab) {
     setErrorTab(tab);
@@ -1926,8 +1962,16 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
     };
   }, []);
 
+  useLayoutEffect(() => {
+    if (wasListed.current === listed) return;
+    wasListed.current = listed;
+    dialogRef.current?.querySelector<HTMLElement>(listed ? `#manage-tab-${tab}` : '#group-manage-title')?.focus({ preventScroll: true });
+  }, [listed, tab]);
+
   const close = () => dialogRef.current?.close();
+  const openList = () => setPlace('list');
   useSheetBack(close);
+  useSheetBack(openList, place === 'tab');
 
   const run: Run = async (work) => {
     setError('');
@@ -1941,6 +1985,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
   function pick(next: ManageTab) {
     setPicked(next);
     setError('');
+    if (place === 'list') setPlace('tab');
   }
 
   function rove(e: KeyboardEvent<HTMLDivElement>) {
@@ -1974,114 +2019,127 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
       }}
       className={cn(
         'm-auto h-[min(680px,calc(100dvh-3rem))] w-[min(880px,calc(100vw-3rem))] overflow-hidden md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-0 text-base text-textPrimary',
-        'flex-col open:flex sm:flex-row backdrop:bg-black/60',
+        'flex-col open:flex md:flex-row backdrop:bg-black/60',
         PAGE_DIALOG
       )}
     >
-      <div className="flex shrink-0 flex-col border-b border-primaryStroke bg-background sm:w-52 sm:border-b-0 sm:border-r bubble:border-transparent sm:bubble:m-2 sm:bubble:mr-0 sm:bubble:rounded-panel">
-        <div className="hidden items-center gap-3 border-b border-primaryStroke px-3 py-3 bubble:border-transparent sm:flex">
-          <GroupMark name={server} color={room.color || '#5865f2'} icon={room.icon} className="h-9 w-9 rounded-control text-base" />
-          <span className="min-w-0">
-            <span className="block truncate font-semibold leading-tight">{words.title}</span>
-            <span className="block text-xs text-textTertiary">{words.tag ? `#${words.tag}` : 'manage'}</span>
-          </span>
-        </div>
-        <div className="flex min-h-0 flex-row overflow-x-auto sm:flex-1 sm:flex-col sm:overflow-y-auto sm:overflow-x-hidden">
-          <div
-            id="manage-tabs"
-            role="tablist"
-            aria-orientation="vertical"
-            aria-label="sections"
-            onKeyDown={rove}
-            className="flex flex-row gap-1 p-2 sm:flex-col sm:gap-0"
-          >
-            {tabs.map((item, i) => {
-              const on = item.id === tab;
-              const before = tabs[i - 1];
-              const newGroup = before === undefined || before.group !== item.group;
-              return (
-                <Fragment key={item.id}>
-                  {newGroup && (
-                    <span aria-hidden className={RAIL_GROUP}>
-                      {item.group}
-                    </span>
-                  )}
-                  <button
-                    id={`manage-tab-${item.id}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={on}
-                    aria-controls={on ? `manage-panel-${item.id}` : undefined}
-                    tabIndex={on ? 0 : -1}
-                    onClick={() => pick(item.id)}
-                    className={cn(RAIL_TAB, on ? RAIL_TAB_ON : RAIL_TAB_OFF)}
-                  >
-                    {item.icon}
-                    {item.label}
-                  </button>
-                </Fragment>
-              );
-            })}
-          </div>
-          {room.owner && (
-            <div className="flex shrink-0 items-center border-l border-primaryStroke p-2 sm:mt-auto sm:border-l-0 sm:border-t bubble:border-transparent">
-              <button
-                id="room-delete-ask"
-                type="button"
-                onClick={() => setDeleting(true)}
-                className={cn(RAIL_TAB, 'border-transparent text-decrease hover:bg-decrease/10')}
-              >
-                <RiDeleteBinLine aria-hidden size={18} />
-                delete group
-              </button>
+      {phone && (
+        <PhoneHead
+          id="group-manage"
+          mark={<RiTeamLine aria-hidden size={20} />}
+          title={words.title}
+          tag={words.tag ? `#${words.tag}` : undefined}
+          open={listed ? null : (tabs.find((item) => item.id === tab)?.label ?? null)}
+          onBack={openList}
+          onClose={close}
+        />
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1 md:contents">
+        {!phone ? (
+          <div className="flex w-52 shrink-0 flex-col border-r border-primaryStroke bg-background bubble:m-2 bubble:mr-0 bubble:rounded-panel bubble:border-transparent">
+            <div className="flex items-center gap-3 border-b border-primaryStroke px-3 py-3 bubble:border-transparent">
+              <GroupMark name={server} color={room.color || '#5865f2'} icon={room.icon} className="h-9 w-9 rounded-control text-base" />
+              <span className="min-w-0">
+                <span className="block truncate font-semibold leading-tight">{words.title}</span>
+                <span className="block text-xs text-textTertiary">{words.tag ? `#${words.tag}` : 'manage'}</span>
+              </span>
             </div>
-          )}
-        </div>
-      </div>
-
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <button
-          id="group-manage-close"
-          type="button"
-          aria-label="close"
-          aria-keyshortcuts="Escape"
-          onClick={close}
-          className={cn(
-            'absolute right-4 top-4 z-10 flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
-            SHEET_CLOSE
-          )}
-        >
-          <RiCloseLine aria-hidden size={20} />
-        </button>
-        <div
-          key={tab ?? 'none'}
-          id={tab ? `manage-panel-${tab}` : undefined}
-          role={tab ? 'tabpanel' : undefined}
-          aria-labelledby={tab ? `manage-tab-${tab}` : undefined}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 [scrollbar-gutter:stable] sm:px-8 sm:py-5"
-        >
-          <div ref={setRoleHead} />
-          <h2
-            id="group-manage-title"
-            tabIndex={-1}
-            className="min-w-0 border-l-4 border-primaryBlue pl-3 pr-12 text-xl font-semibold leading-tight outline-none [div:not(:empty)+&]:sr-only"
-          >
-            {tabs.find((item) => item.id === tab)?.label ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
-          </h2>
-          <p id="group-manage-error" aria-live="polite" className="min-h-[1.5em] pt-3 text-sm text-decrease">
-            {error}
-          </p>
-          <div className="pt-1 text-sm">
-            {tab === null ? (
-              <p className="text-textSecondary">you have no powers here now.</p>
-            ) : (
-              <Suspense fallback={<ManageBodySkeleton />}>
-                <ManageBody tab={tab} server={server} channel={channel} room={room} me={me} run={run} head={roleHead} />
-              </Suspense>
-            )}
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
+              <div id="manage-tabs" role="tablist" aria-orientation="vertical" aria-label="sections" onKeyDown={rove} className="flex flex-col p-2">
+                {tabs.map((item, i) => {
+                  const on = item.id === tab;
+                  const before = tabs[i - 1];
+                  const newGroup = before === undefined || before.group !== item.group;
+                  const Icon = item.icon;
+                  return (
+                    <Fragment key={item.id}>
+                      {newGroup && (
+                        <span aria-hidden className={RAIL_GROUP}>
+                          {item.group}
+                        </span>
+                      )}
+                      <button
+                        id={`manage-tab-${item.id}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={on}
+                        aria-controls={on ? `manage-panel-${item.id}` : undefined}
+                        tabIndex={on ? 0 : -1}
+                        onClick={() => pick(item.id)}
+                        className={cn(RAIL_TAB, on ? RAIL_TAB_ON : RAIL_TAB_OFF)}
+                      >
+                        <Icon aria-hidden size={18} />
+                        {item.label}
+                      </button>
+                    </Fragment>
+                  );
+                })}
+              </div>
+              {danger && (
+                <div className="mt-auto flex shrink-0 items-center border-t border-primaryStroke p-2 bubble:border-transparent">
+                  <button id={danger.id} type="button" onClick={danger.onClick} className={cn(RAIL_TAB, 'border-transparent text-decrease hover:bg-decrease/10')}>
+                    <RiDeleteBinLine aria-hidden size={18} />
+                    {danger.label}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        ) : listed || tab === null ? null : (
+          <PhoneRail id="manage-tabs" prefix="manage-tab-" panel="manage-panel-" tabs={phoneTabs} tab={tab} danger={danger} onPick={pick} />
+        )}
+        {listed ? (
+          <PhoneTabList prefix="manage-tab-" tabs={phoneTabs} danger={danger} onPick={pick} />
+        ) : (
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            {!phone && (
+              <button
+                id="group-manage-close"
+                type="button"
+                aria-label="close"
+                aria-keyshortcuts="Escape"
+                onClick={close}
+                className="absolute right-4 top-4 z-10 flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue"
+              >
+                <RiCloseLine aria-hidden size={20} />
+              </button>
+            )}
+            <div
+              key={tab ?? 'none'}
+              id={tab ? `manage-panel-${tab}` : undefined}
+              role={tab ? 'tabpanel' : undefined}
+              aria-labelledby={tab ? `manage-tab-${tab}` : undefined}
+              className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain', phone ? PHONE_PANE : 'px-8 py-5 [scrollbar-gutter:stable]')}
+            >
+              <div ref={setRoleHead} className="max-md:[&:not(:empty)]:pb-4" />
+              {!phone && (
+                <>
+                  <h2
+                    id="group-manage-title"
+                    tabIndex={-1}
+                    className="min-w-0 border-l-4 border-primaryBlue pl-3 pr-12 text-xl font-semibold leading-tight outline-none [div:not(:empty)+&]:sr-only"
+                  >
+                    {tabs.find((item) => item.id === tab)?.label ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
+                  </h2>
+                  <p id="group-manage-error" aria-live="polite" className="min-h-[1.5em] pt-3 text-sm text-decrease">
+                    {error}
+                  </p>
+                </>
+              )}
+              <div className="text-sm md:pt-1">
+                {tab === null ? (
+                  <p className="text-textSecondary">you have no powers here now.</p>
+                ) : (
+                  <Suspense fallback={<ManageBodySkeleton />}>
+                    <ManageBody tab={tab} server={server} channel={channel} room={room} me={me} run={run} head={roleHead} />
+                  </Suspense>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
+      {phone && <TextNotice id="group-manage-error" text={error} onClose={() => setError('')} />}
       {room.owner && deleting && (
         <TypeToConfirm
           id="room-delete"

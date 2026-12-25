@@ -1,4 +1,4 @@
-import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiRefreshLine, RiUserAddLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
+import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiRefreshLine, RiUserAddLine, RiUserHeartLine } from '@remixicon/react';
 import { useAtom, useAtomValue } from 'jotai';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -8,7 +8,7 @@ import { type Followed, groupMatches, groupWords, type Server } from '@/infra/ap
 import { openFriendManager } from '@/infra/atoms/ask-atoms';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
-import { followNoteAtom, followingAtom, followingFailedAtom, loadFollowing, searchQueryAtom, searchResultsAtom, setSearchQuery, unfollow } from '@/infra/atoms/follow-atoms';
+import { followNoteAtom, followingAtom, followingFailedAtom, loadFollowing, retryFollowing, searchQueryAtom, searchResultsAtom, setSearchQuery, unfollow } from '@/infra/atoms/follow-atoms';
 import { loadMyServers, loadServers, myServersAtom, publicServersAtom, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms';
 import { type Presence, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { dmUnreadAtom, groupUnreadAtom } from '@/infra/atoms/unread-atoms';
@@ -25,6 +25,7 @@ import {
   textSizeAtom
 } from '@/infra/atoms/settings-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
+import { FRIEND_WORDS, friendState } from '@/infra/friend-words';
 import { useIsMobile } from '@/infra/mobile';
 import { useAsks } from '@/infra/use-asks';
 import { EASE_OUT_CLASS } from '@/infra/motion';
@@ -220,13 +221,15 @@ function Row({ id, person, side, open, onPick, children }: RowProps) {
   );
 }
 
-function Unfollow({ id, name }: { id: string; name: string }) {
+function Unfollow({ id, person: { name, mutual } }: { id: string; person: Followed }) {
+  const guest = useAtomValue(meAtom) === null;
+  const words = FRIEND_WORDS[friendState({ guest, added: true, addedYou: mutual })];
   return (
-    <Tooltip content="unfollow">
+    <Tooltip content={words.act}>
       <button
         id={id}
         type="button"
-        aria-label={`stop following ${name}`}
+        aria-label={words.about(name)}
         onClick={() => void unfollow(name)}
         className={cn(ICON_BUTTON, ROW_ICON_REACH, 'hover:text-decrease max-md:ml-[18px] max-md:mr-[3px]')}
       >
@@ -486,7 +489,7 @@ function GroupRow({ id, server, side, open, onPick }: GroupRowProps) {
   );
 }
 
-type Block = { kind: 'friends' | 'following'; people: Followed[] } | { kind: 'groups'; servers: Server[] };
+type Block = { kind: 'friends'; people: Followed[] } | { kind: 'groups'; servers: Server[] };
 
 function lengthOf(block: Block): number {
   return block.kind === 'groups' ? block.servers.length : block.people.length;
@@ -494,7 +497,6 @@ function lengthOf(block: Block): number {
 
 const LIST_WORDS: Record<SidebarList, { icon: typeof RiUserHeartLine; word: string; id: string }> = {
   friends: { icon: RiUserHeartLine, word: 'friends', id: 'mutual-list' },
-  following: { icon: RiUserFollowLine, word: 'following', id: 'friends-list' },
   groups: { icon: RiGroupLine, word: 'groups', id: 'groups-list' }
 };
 
@@ -563,8 +565,8 @@ function Lists({ side, open, onPick, stack, rows, face, head, spacing, shares, f
                   ))
                 : block.people.map((f) => (
                     <Row key={f.name} id={`friend-${f.name}`} person={f} side={side} open={open} onPick={onPick}>
-                      {block.kind === 'friends' && <Chat id={`friend-chat-${f.name}`} person={f} />}
-                      <Unfollow id={`friend-unfollow-${f.name}`} name={f.name} />
+                      <Chat id={`friend-chat-${f.name}`} person={f} />
+                      <Unfollow id={`friend-unfollow-${f.name}`} person={f} />
                     </Row>
                   ))}
             </ul>
@@ -592,20 +594,30 @@ function groupHits(mine: Server[], others: Server[], query: string): Server[] {
   );
 }
 
-export function Results({ side, open, onPick, gap }: ListProps & { gap: number }) {
+export function Results({ side, open, onPick, gap, className }: ListProps & { gap: number; className?: string }) {
   const query = useAtomValue(searchQueryAtom);
-  const { hits, settled } = useAtomValue(searchResultsAtom);
+  const { hits, settled, failed } = useAtomValue(searchResultsAtom);
   const following = useAtomValue(followingAtom);
   const mine = useAtomValue(myServersAtom);
   const others = useAtomValue(publicServersAtom);
   const letters = query.trim().toLowerCase();
   const groups = useMemo(() => groupHits(mine ?? [], others ?? [], letters), [mine, others, letters]);
   if (groups.length === 0 && hits.length === 0) {
+    if (failed) {
+      return (
+        <div id="friends-search-failed" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-3 text-center max-md:py-12">
+          <p className="text-sm text-textSecondary">could not load</p>
+          <Button id="friends-search-retry" size="sm" onClick={() => setSearchQuery(query)}>
+            try again
+          </Button>
+        </div>
+      );
+    }
     return <p className={cn(NOTE, 'text-textTertiary')}>{settled ? 'nothing called that' : 'searching'}</p>;
   }
   const known = new Map((following ?? []).map((f) => [f.name, f] as const));
   return (
-    <ul id="friends-results" className={cn('flex min-h-0 flex-1 flex-col', SCROLL)} style={{ gap, paddingBottom: gap }}>
+    <ul id="friends-results" className={cn('flex min-h-0 flex-1 flex-col', SCROLL, className)} style={{ gap, paddingBottom: gap }}>
       {groups.map((server) => (
         <GroupRow key={`group ${server.name}`} id={`result-group-${server.name}`} server={server} side={side} open={open} onPick={onPick} />
       ))}
@@ -614,7 +626,7 @@ export function Results({ side, open, onPick, gap }: ListProps & { gap: number }
         return (
           <Row key={`person ${h.name}`} id={`result-${h.name}`} person={h} side={side} open={open} onPick={onPick}>
             {f?.mutual && <Chat id={`result-chat-${h.name}`} person={h} />}
-            {f ? <Unfollow id={`result-unfollow-${h.name}`} name={h.name} /> : <FollowButton id={`result-follow-${h.name}`} name={h.name} small />}
+            {f ? <Unfollow id={`result-unfollow-${h.name}`} person={f} /> : <FollowButton id={`result-follow-${h.name}`} name={h.name} small />}
           </Row>
         );
       })}
@@ -699,12 +711,11 @@ export function Friends({ open, side, onPick }: FriendsProps) {
   }, [searching]);
 
   const friends = all?.filter((f) => f.mutual) ?? [];
-  const rest = all?.filter((f) => !f.mutual) ?? [];
   const groups = me ? (servers ?? []) : [];
-  const holds: Record<SidebarList, number> = { friends: friends.length, following: rest.length, groups: groups.length };
+  const holds: Record<SidebarList, number> = { friends: friends.length, groups: groups.length };
   const blocks: Block[] = choices
     .filter((c) => c.on && holds[c.list] > 0)
-    .map((c): Block => (c.list === 'groups' ? { kind: 'groups', servers: groups } : { kind: c.list, people: c.list === 'friends' ? friends : rest }));
+    .map((c): Block => (c.list === 'groups' ? { kind: 'groups', servers: groups } : { kind: 'friends', people: friends }));
   const faces = searching || blocks.length > 0;
   const fit = measure(room, searching ? 0 : blocks.length, faces, sizes);
   const rows = splitRows(
@@ -714,7 +725,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
   );
   const spacing = spend(fit, searching ? [] : rows);
 
-  const loading = all === undefined || (!!me && groupsOn && servers === undefined);
+  const loading = me !== null && (all === undefined || (groupsOn && servers === undefined));
   let words: ReactNode = null;
   if (!loading && blocks.length === 0) {
     if (choices.some((c) => !c.on && holds[c.list] > 0)) {
@@ -730,7 +741,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
       words = (
         <div id="friends-empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-3 text-center text-textTertiary">
           <RiUserAddLine aria-hidden size={40} />
-          <p className="text-sm">no one added yet</p>
+          <p className="text-sm">no friends yet</p>
         </div>
       );
     } else {
@@ -746,7 +757,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
   }
 
   return (
-    <div id="friends" role="region" aria-label="following and groups" className="flex min-h-0 flex-1 flex-col">
+    <div id="friends" role="region" aria-label="friends and groups" className="flex min-h-0 flex-1 flex-col">
       <div ref={stack} className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div
           className={cn('shrink-0 transition-[padding]', SLIDE, INSET[side])}
@@ -775,13 +786,13 @@ export function Friends({ open, side, onPick }: FriendsProps) {
             {open ? (
               <>
                 <p className="text-sm text-textSecondary">could not load</p>
-                <Button id="friends-retry" size="sm" onClick={() => void loadFollowing()}>
+                <Button id="friends-retry" size="sm" onClick={() => void retryFollowing()}>
                   try again
                 </Button>
               </>
             ) : (
               <Tooltip content="try again">
-                <button id="friends-retry" type="button" aria-label="try again" onClick={() => void loadFollowing()} className={cn(ICON_BUTTON, 'hover:text-textPrimary')}>
+                <button id="friends-retry" type="button" aria-label="try again" onClick={() => void retryFollowing()} className={cn(ICON_BUTTON, 'hover:text-textPrimary')}>
                   <RiRefreshLine aria-hidden size={18} />
                 </button>
               </Tooltip>

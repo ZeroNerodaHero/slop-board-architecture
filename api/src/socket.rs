@@ -6,6 +6,7 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::extract::ws::{close_code, CloseFrame, Message, Utf8Bytes, WebSocket};
 use serde::Serialize;
+use tokio::sync::watch;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
 pub(crate) const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -18,24 +19,28 @@ pub(crate) const READ_BLOCK_MS: usize = 5000;
 pub(crate) const DRAIN_GRACE: Duration = Duration::from_secs(12);
 
 pub(crate) struct Drain {
-    on: AtomicBool,
+    on: watch::Sender<bool>,
 }
 
 impl Drain {
     pub(crate) fn new() -> Self {
-        Drain { on: AtomicBool::new(false) }
+        Drain { on: watch::Sender::new(false) }
     }
 
     pub(crate) fn on(&self) -> bool {
-        self.on.load(Ordering::Relaxed)
+        *self.on.borrow()
     }
 
     pub(crate) fn start(&self) -> bool {
-        !self.on.swap(true, Ordering::Relaxed)
+        !self.on.send_replace(true)
+    }
+
+    pub(crate) async fn started(&self) {
+        let _ = self.on.subscribe().wait_for(|on| *on).await;
     }
 }
 
-fn drain() -> &'static Drain {
+pub(crate) fn drain() -> &'static Drain {
     static DRAIN: OnceLock<Drain> = OnceLock::new();
     DRAIN.get_or_init(Drain::new)
 }

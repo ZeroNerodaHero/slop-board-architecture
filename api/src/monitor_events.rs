@@ -36,6 +36,22 @@ pub(crate) struct Event {
     pub(crate) text: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     unplanned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    began: Option<Span>,
+}
+
+pub(crate) type Span = (DateTime<Utc>, DateTime<Utc>);
+
+pub(crate) struct Restart {
+    pub(crate) service: &'static str,
+    pub(crate) began: Span,
+    pub(crate) text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Step {
+    pub(crate) span: Span,
+    pub(crate) first_instance: bool,
 }
 
 impl Event {
@@ -53,19 +69,53 @@ impl Event {
 }
 
 pub(crate) fn push(list: &mut VecDeque<Event>, at: DateTime<Utc>, kind: &str, text: String) {
-    list.push_back(Event { at, kind: kind.into(), text, unplanned: false });
+    add(list, at, kind, text, None);
+    trim(list);
+}
+
+pub(crate) fn polled(list: &mut VecDeque<Event>, at: DateTime<Utc>, restarts: Vec<Restart>, builds: Vec<String>, api_steps: &[Step]) {
+    let services: Vec<&str> = restarts.iter().map(|r| r.service).collect();
+    for r in restarts {
+        add(list, at, "restart", r.text, Some(r.began));
+    }
+    for text in builds {
+        add(list, at, "build", text, None);
+    }
+    for service in services {
+        judge(list, service, if service == "api" { api_steps } else { &[] }, |e| e.at == at);
+    }
+    trim(list);
+}
+
+pub(crate) fn rolled(list: &mut VecDeque<Event>, since: DateTime<Utc>, api_steps: &[Step]) {
+    judge(list, "api", api_steps, |e| span(e).1 >= since);
+}
+
+pub(crate) fn steps(list: &VecDeque<Event>, service: &str) -> Vec<Step> {
+    let of = format!("roll {service} ");
+    let mut out: Vec<Step> = vec![];
+    for e in list.iter().filter(|e| e.kind == "roll" && e.text.starts_with(&of)) {
+        if let Some(last) = out.last_mut() {
+            last.span.1 = last.span.1.min(e.at);
+        }
+        if e.text.contains(" rolled-back (instance ") {
+            out.extend(out.last().map(|last| Step { span: (last.span.0, e.at), ..*last }));
+        }
+        if e.text.contains(" restarting (instance ") {
+            out.push(Step { span: (e.at, e.at + DEPLOY_TAKES), first_instance: e.text.contains(" (instance 1)") });
+        }
+    }
+    out
+}
+
+fn add(list: &mut VecDeque<Event>, at: DateTime<Utc>, kind: &str, text: String, began: Option<Span>) {
+    list.push_back(Event { at, kind: kind.into(), text, unplanned: kind == "restart", began });
     for e in list.iter_mut() {
         cut(&mut e.text);
     }
-    match kind {
-        "restart" => mark(list, list.len() - 1),
-        "build" | "roll" => {
-            let restarted = list.back().and_then(|e| e.text.split(' ').nth((kind == "roll") as usize)).map(|what| format!("{what} restarted")).unwrap_or_default();
-            let told = list.iter().rposition(|e| e.unplanned && (at - e.at).abs() <= TOLD_WITHIN && e.text.starts_with(&restarted));
-            told.into_iter().for_each(|i| mark(list, i));
-        }
-        _ => {}
-    }
+}
+
+fn trim(list: &mut VecDeque<Event>) {
     while list.len() > KEEP {
         let mut held = [0; SHARES.len()];
         for e in list.iter() {
@@ -83,22 +133,39 @@ fn cut(text: &mut String) {
     }
 }
 
-fn mark(list: &mut VecDeque<Event>, i: usize) {
-    let (at, what) = (list[i].at, list[i].text.split(' ').next().unwrap_or_default().to_owned());
+fn span(e: &Event) -> Span {
+    e.began.unwrap_or((e.at - TOLD_WITHIN, e.at))
+}
+
+fn judge(list: &mut VecDeque<Event>, service: &str, steps: &[Step], which: impl Fn(&Event) -> bool) {
+    let restarted = format!("{service} restarted");
+    let mut free: Vec<Span> = steps.iter().map(|s| s.span).collect();
+    for i in 0..list.len() {
+        if list[i].kind != "restart" || !list[i].text.starts_with(&restarted) {
+            continue;
+        }
+        let (from, to) = span(&list[i]);
+        let step = free.iter().position(|s| from <= s.1 && to >= s.0).map(|k| free.remove(k));
+        if which(&list[i]) || (step.is_some() && list[i].began.is_some()) {
+            list[i].unplanned = step.is_none() && !by_build(list, i, service, steps);
+        }
+    }
+}
+
+fn by_build(list: &VecDeque<Event>, i: usize, service: &str, steps: &[Step]) -> bool {
+    let at = list[i].at;
     let near = |e: &Event| (at - e.at).abs() <= DEPLOY_TAKES;
-    let restarted = format!("{what} restarted");
+    let restarted = format!("{service} restarted");
     let excused = list.iter().enumerate().filter(|(k, e)| *k != i && e.kind == "restart" && !e.unplanned && near(e) && e.text.starts_with(&restarted)).count();
+    let stepped = |e: &Event| steps.iter().any(|s| (e.at - s.span.0).abs() <= DEPLOY_TAKES);
     let mut known: Vec<&str> = vec![];
     let mut builds = 0;
     for e in list.iter().filter(|e| e.kind == "build") {
-        let Some((from, to)) = e.text.strip_prefix(what.as_str()).and_then(|t| t.strip_prefix(" build ")).and_then(|t| t.split_once(" → ")) else { continue };
-        builds += (near(e) && !known.contains(&to)) as usize;
+        let Some((from, to)) = e.text.strip_prefix(service).and_then(|t| t.strip_prefix(" build ")).and_then(|t| t.split_once(" → ")) else { continue };
+        builds += (near(e) && e.at <= at && !known.contains(&to) && !stepped(e)) as usize;
         known.extend([from, to]);
     }
-    let step = format!("roll {what} ");
-    let steps = list.iter().filter(|e| e.kind == "roll" && near(e) && e.text.starts_with(&step) && e.text.contains(" restarting (instance ")).count();
-    let allowed = if builds > 0 { builds * RESTARTS_A_BUILD } else { steps };
-    list[i].unplanned = excused >= allowed;
+    excused < builds * RESTARTS_A_BUILD
 }
 
 pub(crate) fn shown(list: &VecDeque<Event>) -> Vec<&Event> {
@@ -130,6 +197,18 @@ mod tests {
 
     fn at(secs: i64) -> DateTime<Utc> {
         DateTime::from_timestamp(1_800_000_000 + secs, 0).unwrap()
+    }
+
+    fn push(list: &mut VecDeque<Event>, at: DateTime<Utc>, kind: &str, text: String) {
+        let service = text.split(' ').nth((kind == "roll") as usize).unwrap_or_default().to_owned();
+        add(list, at, kind, text, None);
+        let steps = steps(list, &service);
+        match kind {
+            "restart" | "build" => judge(list, &service, &steps, |e| e.at == at),
+            "roll" => judge(list, &service, &steps, |e| span(e).1 >= at),
+            _ => {}
+        }
+        trim(list);
     }
 
     fn promote(list: &mut VecDeque<Event>, t: i64, version: i64) {
@@ -233,6 +312,58 @@ mod tests {
     }
 
     #[test]
+    fn two_promotes_close_together_are_routine_and_a_crash_near_them_is_not() {
+        for apart in [110i64, 200, 290] {
+            for crash in [None, Some(75), Some(apart + 75), Some(apart + 200)] {
+                let mut lines = vec![];
+                for (start, build) in [(0, Some("api build a → b")), (apart, None)] {
+                    for i in 1..=3i64 {
+                        let t = start + i * 20;
+                        lines.push((t, "roll", format!("roll api {i}/3 restarting (instance {i}) a")));
+                        lines.push((t + 10, "restart", RESTARTED.into()));
+                        lines.extend(build.filter(|_| i == 1).map(|b| (t + 10, "build", b.into())));
+                        lines.push((t + 14, "roll", format!("roll api {i}/3 done (instance {i}) b")));
+                    }
+                }
+                lines.extend(crash.map(|t| (t + 10, "restart", "api restarted (had been up 5s)".into())));
+                lines.sort_by_key(|(t, ..)| *t);
+                let mut list = VecDeque::new();
+                for (t, kind, text) in lines {
+                    push(&mut list, at(t), kind, text);
+                }
+                let told: Vec<&str> = list.iter().filter(|e| e.unplanned).map(|e| e.text.as_str()).collect();
+                assert_eq!(told, crash.map(|_| "api restarted (had been up 5s)").into_iter().collect::<Vec<_>>(), "{apart} s apart, crash {crash:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_instance_that_goes_back_to_its_old_image_is_routine_and_a_crash_after_it_is_not() {
+        for ready_first in [false, true] {
+            let mut list = VecDeque::new();
+            let heard = |list: &mut VecDeque<Event>, began: i64, t: i64| {
+                let steps = steps(list, "api");
+                polled(list, at(t), vec![Restart { service: "api", began: (at(began), at(began)), text: RESTARTED.into() }], vec![], &steps);
+            };
+            let told = |list: &mut VecDeque<Event>, t: i64, phase: &str| {
+                super::push(list, at(t), "roll", format!("roll api 1/3 {phase} (instance 1) a"));
+                let steps = steps(list, "api");
+                rolled(list, at(t), &steps);
+            };
+            told(&mut list, 100, "restarting");
+            heard(&mut list, 107, 110);
+            if ready_first {
+                told(&mut list, 114, "done");
+            }
+            heard(&mut list, 120, 125);
+            assert_eq!(unplanned(&list), vec![false, true]);
+            told(&mut list, 128, "rolled-back");
+            heard(&mut list, 135, 140);
+            assert_eq!(unplanned(&list), vec![false, false, true], "ready first: {ready_first}");
+        }
+    }
+
+    #[test]
     fn an_api_and_an_agent_replaced_together_are_both_routine() {
         let mut list = VecDeque::new();
         for (kind, text) in [("restart", RESTARTED), ("restart", "agent restarted (had been up 2h 00m)"), ("build", "api build a → b"), ("build", "agent build a → b")] {
@@ -286,7 +417,7 @@ mod tests {
 
     #[test]
     fn a_long_text_from_an_old_file_is_cut_with_the_next_line() {
-        let long = Event { at: at(0), kind: "down".into(), text: "→".repeat(100_000), unplanned: false };
+        let long = Event { at: at(0), kind: "down".into(), text: "→".repeat(100_000), unplanned: false, began: None };
         let mut list = VecDeque::from([long]);
         push(&mut list, at(1), "up", "pc1 UP".into());
         assert_eq!((list[0].text.chars().count(), list[1].text.as_str()), (TEXT_CHARS, "pc1 UP"));
@@ -326,7 +457,7 @@ mod tests {
         let mut back: VecDeque<Event> = serde_json::from_value(serde_json::to_value(&old).unwrap()).unwrap();
         assert!(!back[0].unplanned && back[1] == list[1]);
         for i in 0..122 {
-            back.push_back(Event { at: at(6000 + i), kind: "restart".into(), text: "one the old stats made up".into(), unplanned: false });
+            back.push_back(Event { at: at(6000 + i), kind: "restart".into(), text: "one the old stats made up".into(), unplanned: false, began: None });
         }
         for v in 0..30 {
             promote(&mut back, 9000 + v * 480, v);

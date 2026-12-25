@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::chat::Line;
 use crate::media::{self, Kind, Place};
 use crate::moderate::UploadKind;
-use crate::og::{self, Page};
+use crate::og::{self, Page, Poster};
 use crate::ssrf::{self, Overflow, Want};
 use crate::set_aside::Held;
 use crate::timings::Redis;
@@ -83,7 +83,7 @@ pub(crate) fn wanted(text: &str) -> Option<String> {
     }
     let link = og::first_link(text)?;
     let url = ssrf::check_url(&link).ok()?;
-    if og::plays_inline(&url) {
+    if og::plays_inline(&url) && og::poster(&url).is_none() {
         return None;
     }
     Some(url.to_string())
@@ -185,8 +185,21 @@ async fn run(s: &AppState, job: Job) {
 
 async fn build(s: &AppState, user: Uuid, raw: &str, place: &Place) -> Option<Embed> {
     let url = ssrf::check_url(raw).ok()?;
+    if let Some(poster) = og::poster(&url) {
+        return poster_of(&url, poster, s, user, place).await;
+    }
     let page = page_for(s, user, &url).await?;
     embed_of(&url, page, s, user, place).await
+}
+
+async fn poster_of(url: &Url, poster: Poster, s: &AppState, user: Uuid, place: &Place) -> Option<Embed> {
+    let raw = match poster {
+        Poster::Picture(raw) if may_fetch(s, user).await => raw,
+        Poster::Picture(_) => return None,
+        Poster::Page => page_for(s, user, url).await?.image?,
+    };
+    let image = picture_for(s, user, &raw, place).await?;
+    Some(Embed { url: url.to_string(), site: None, title: None, description: None, image: Some(image), color: None })
 }
 
 async fn embed_of(url: &Url, page: Page, s: &AppState, user: Uuid, place: &Place) -> Option<Embed> {
@@ -278,7 +291,7 @@ async fn html_page(url: &Url) -> Option<Page> {
 
 fn place_key(place: &Place) -> String {
     match place {
-        Place::Group { group, .. } => format!("group:{group}"),
+        Place::Group { room, .. } => format!("group:{room}"),
         Place::Dm { a, b } => format!("dm:{a}:{b}"),
     }
 }
@@ -437,8 +450,8 @@ async fn keep_line(s: &AppState, room: &str, id: &str, embed: &Embed) -> Result<
         return Ok(());
     }
     let mut r = s.redis.clone();
-    if crate::history::line_at(&s.db, &mut r, room, id).await?.is_none() {
-        sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(room).bind(id).execute(&s.db).await?;
+    if crate::db_pool::follow_up(|| async { crate::history::line_at(&s.db, &mut s.redis.clone(), room, id).await }).await?.is_none() {
+        crate::db_pool::follow_up(|| sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(room).bind(id).execute(&s.db)).await?;
         return Ok(());
     }
     crate::chat::publish_embed(&mut r, room, id, Some(embed)).await?;
@@ -478,7 +491,7 @@ pub(crate) fn from_row(embed: Option<serde_json::Value>, hidden: bool) -> Option
     embed.and_then(|v| serde_json::from_value(v).ok())
 }
 
-pub(crate) async fn hide_line(Held { mut tx, room, slot }: Held, r: &mut Redis, id: &str) -> Result<(), crate::ApiError> {
+pub(crate) async fn hide_line(Held { mut tx, room, slot, .. }: Held, r: &mut Redis, id: &str) -> Result<(), crate::ApiError> {
     sqlx::query(
         "INSERT INTO chat_embeds (channel, line_id, embed, hidden) VALUES ($1, $2, NULL, true)
          ON CONFLICT (channel, line_id) DO UPDATE SET hidden = true, embed = NULL",
@@ -547,7 +560,9 @@ mod tests {
         assert_eq!(wanted("look https://en.wikipedia.org/wiki/Anime#History and https://example.com").as_deref(), Some("https://en.wikipedia.org/wiki/Anime"));
         assert_eq!(wanted("http://169.254.169.254/latest/meta-data/"), None);
         assert_eq!(wanted("http://localhost:8080/admin"), None);
-        assert_eq!(wanted("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), None);
+        assert_eq!(wanted("https://www.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(), Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert_eq!(wanted("https://www.youtube.com/@somebody"), None);
+        assert_eq!(wanted("https://example.com/clip.mp4"), None);
         assert_eq!(wanted("just words"), None);
     }
 

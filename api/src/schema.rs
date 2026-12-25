@@ -9,7 +9,13 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0005-board-file-position", include_str!("../migrations/0005-board-file-position.sql")),
     ("0006-about-file-last-used", include_str!("../migrations/0006-about-file-last-used.sql")),
     ("0007-ask-and-voice-indexes", include_str!("../migrations/0007-ask-and-voice-indexes.sql")),
+    ("0008-board-file-after-ten-pictures", include_str!("../migrations/0008-board-file-after-ten-pictures.sql")),
+    ("0009-notifications-channel-index", include_str!("../migrations/0009-notifications-channel-index.sql")),
+    ("0010-about-draft-stamp", include_str!("../migrations/0010-about-draft-stamp.sql")),
+    ("0011-ask-posts", include_str!("../migrations/0011-ask-posts.sql")),
 ];
+
+const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &["0009-notifications-channel-index", "0010-about-draft-stamp", "0011-ask-posts"];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
     locked(db, MIGRATIONS, false).await.map(|_| ())
@@ -20,7 +26,7 @@ pub(crate) async fn ensure_additive(db: &PgPool) -> anyhow::Result<Vec<&'static 
 }
 
 async fn locked<'a>(db: &PgPool, list: &[(&'a str, &'a str)], additive_only: bool) -> anyhow::Result<Vec<&'a str>> {
-    let mut conn = db.acquire().await?;
+    let mut conn = crate::db_pool::without_limit(db).await?;
     conn.execute("SELECT pg_advisory_lock(839201)").await?;
     let applied = apply(&mut conn, list, additive_only).await;
     let unlocked = conn.execute("SELECT pg_advisory_unlock(839201)").await;
@@ -81,6 +87,9 @@ async fn apply<'a>(conn: &mut sqlx::PgConnection, list: &[(&'a str, &'a str)], a
     let mut applied = vec![];
     for (name, sql) in pending {
         let mut tx = conn.begin().await?;
+        if GIVES_UP_ON_A_BUSY_TABLE.contains(&name) {
+            tx.execute("SET LOCAL lock_timeout = '1s'").await?;
+        }
         tx.execute(sql).await.map_err(|e| anyhow::anyhow!("migration {name}: {e}"))?;
         sqlx::query("INSERT INTO schema_migrations (name) VALUES ($1)").bind(name).execute(&mut *tx).await?;
         tx.commit().await?;
@@ -150,6 +159,45 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn channel_changes_find_their_notifications_by_an_index() {
+        let pool = crate::auth::tests::test_db().await;
+        let mut tx = pool.begin().await.unwrap();
+        tx.execute("INSERT INTO users (name) SELECT 'nci' || n FROM generate_series(1, 20) n").await.unwrap();
+        tx.execute(
+            "INSERT INTO notifications (user_id, kind, actor_id, text, channel)
+             SELECT u.id, CASE n % 3 WHEN 0 THEN 'follow' WHEN 1 THEN 'chat' ELSE 'mention' END, u.id, repeat('words ', 80), CASE WHEN n % 3 > 0 THEN 'nci' || n % 100 || '/room' || n % 1000 END
+             FROM users u, generate_series(1, 2000) n WHERE u.name LIKE 'nci%'",
+        )
+        .await
+        .unwrap();
+        tx.execute("ANALYZE notifications").await.unwrap();
+        let mut full = vec![];
+        for (what, sql) in [
+            ("create and delete", "WITH held AS (SELECT id FROM notifications WHERE kind IN ('chat', 'mention') AND channel = ANY(ARRAY['nci1/room1']) ORDER BY id FOR UPDATE) DELETE FROM notifications n USING held, users u WHERE n.id = held.id AND u.id = n.user_id RETURNING u.name, n.id"),
+            ("rename, hold", "SELECT 1 FROM notifications WHERE kind IN ('chat', 'mention') AND channel IN ('nci1/room1', 'nci2/room2') ORDER BY id FOR UPDATE"),
+            ("rename, clear", "WITH held AS (SELECT id FROM notifications WHERE kind IN ('chat', 'mention') AND channel = ANY(ARRAY['nci2/room2']) ORDER BY id FOR UPDATE) DELETE FROM notifications n USING held, users u WHERE n.id = held.id AND u.id = n.user_id RETURNING u.name, n.id"),
+            ("rename, move", "UPDATE notifications SET channel = 'nci2/room2' WHERE kind IN ('chat', 'mention') AND channel = 'nci1/room1'"),
+        ] {
+            let rows: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {sql}")).fetch_all(&mut *tx).await.unwrap();
+            let plan = rows.join("\n");
+            if plan.contains("Seq Scan on notifications") || !plan.contains("notifications_channel_idx") {
+                full.push(format!("{what}:\n{plan}"));
+            }
+        }
+        assert!(full.is_empty(), "{}", full.join("\n\n"));
+        tx.execute("SET LOCAL plan_cache_mode = force_generic_plan").await.unwrap();
+        let reads = "SELECT seq_scan FROM pg_stat_xact_user_tables WHERE relid = 'public.notifications'::regclass";
+        let before: i64 = sqlx::query_scalar(reads).fetch_one(&mut *tx).await.unwrap();
+        let of = |gone: crate::notify::Gone| gone.values().map(Vec::len).sum::<usize>();
+        assert_eq!(of(crate::notify::rename_room(&mut tx, "nci1/room1", "nci2/room2").await.unwrap()), 20);
+        assert_eq!(of(crate::notify::drop_rooms(&mut tx, &["nci2/room2".to_owned(), "nci4/room4".to_owned()]).await.unwrap()), 80);
+        let after: i64 = sqlx::query_scalar(reads).fetch_one(&mut *tx).await.unwrap();
+        assert_eq!(after, before, "the real statements read the whole table");
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn a_slot_applies_additive_migrations_into_the_same_table_and_refuses_the_rest() {
         let pool = crate::auth::tests::test_db().await;
         assert!(ensure_additive(&pool).await.unwrap().is_empty(), "a migrated database has nothing to apply");
@@ -171,6 +219,89 @@ mod tests {
         sqlx::query(&format!("DROP TABLE {table}")).execute(&pool).await.unwrap();
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn the_board_file_place_limit_can_be_loosened_twice_and_gives_up_behind_a_long_reader() {
+        let pool = crate::auth::tests::test_db().await;
+        let (_, sql) = MIGRATIONS.iter().find(|(n, _)| *n == "0008-board-file-after-ten-pictures").unwrap();
+        let limit = "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'public.board_post_files'::regclass AND conname = 'board_post_files_position_check' AND convalidated";
+        let before: Vec<String> = sqlx::query_scalar(limit).fetch_all(&pool).await.unwrap();
+        assert!(before.len() == 1 && before[0].contains("<= 10"), "{before:?}");
+        let mut tx = pool.begin().await.unwrap();
+        tx.execute(*sql).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut reader = pool.begin().await.unwrap();
+        reader.execute("SELECT 1 FROM board_post_files LIMIT 1").await.unwrap();
+        let started = std::time::Instant::now();
+        let mut tx = pool.begin().await.unwrap();
+        let blocked = tx.execute(*sql).await.unwrap_err().to_string();
+        tx.rollback().await.unwrap();
+        reader.rollback().await.unwrap();
+        assert!(blocked.contains("lock timeout"), "{blocked}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+        assert_eq!(sqlx::query_scalar::<_, String>(limit).fetch_all(&pool).await.unwrap(), before);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_notifications_index_gives_up_behind_a_long_writer_and_lands_after_it() {
+        let shared = crate::auth::tests::test_db().await;
+        let own = format!("schema_nci_{}", &crate::github_gate::random_hex()[..16]);
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let options = url.parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&own);
+        let pool = crate::db_pool::options().max_connections(2).connect_with(options).await.unwrap();
+        let at = MIGRATIONS.iter().position(|(n, _)| *n == "0009-notifications-channel-index").unwrap();
+        locked(&pool, &MIGRATIONS[..at], false).await.unwrap();
+        let channels = &MIGRATIONS[at..=at];
+        let mut writer = pool.begin().await.unwrap();
+        writer.execute("LOCK TABLE notifications IN ROW EXCLUSIVE MODE").await.unwrap();
+        let started = std::time::Instant::now();
+        let blocked = locked(&pool, channels, true).await.unwrap_err().to_string();
+        let took = started.elapsed();
+        writer.rollback().await.unwrap();
+        assert!(blocked.contains("0009-notifications-channel-index") && blocked.contains("lock timeout"), "{blocked}");
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+        assert_eq!(locked(&pool, channels, true).await.unwrap(), vec!["0009-notifications-channel-index"], "the next try lands it");
+        let limit: String = sqlx::query_scalar("SHOW lock_timeout").fetch_one(&pool).await.unwrap();
+        assert_eq!(limit, "0", "the limit ends with the migration");
+        assert!(locked(&pool, channels, true).await.unwrap().is_empty());
+        pool.close().await;
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_migration_takes_the_time_it_needs() {
+        let shared = crate::auth::tests::test_db().await;
+        let own = format!("schema_time_{}", &crate::github_gate::random_hex()[..16]);
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let options = crate::db_pool::with_limit(url.parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&own));
+        let pool = crate::db_pool::options().max_connections(1).connect_with(options).await.unwrap();
+        let limit = || async { sqlx::query_scalar::<_, String>("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'").fetch_one(&pool).await.unwrap() };
+        let usual = crate::db_pool::LONGEST_STATEMENT.as_millis().to_string();
+        assert_eq!(limit().await, usual);
+        let long = format!("SELECT pg_sleep({});", crate::db_pool::LONGEST_STATEMENT.as_secs_f64() + 0.5);
+        let list = [("0001-long", long.as_str()), ("0002-table", "CREATE TABLE done (n int);")];
+        let (first, second) = tokio::join!(locked(&pool, &list, false), async {
+            let options = crate::db_pool::with_limit(url.parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&own));
+            let other = crate::db_pool::options().max_connections(1).connect_with(options).await.unwrap();
+            let applied = locked(&other, &list, false).await;
+            other.close().await;
+            applied
+        });
+        let mut applied = first.unwrap();
+        applied.extend(second.unwrap());
+        assert_eq!(applied, ["0001-long", "0002-table"], "one runner applies them, the other waits its turn");
+        assert_eq!(limit().await, usual, "the limit is back");
+        let failed = locked(&pool, &[("0003-bad", "SELECT 1 / 0;")], false).await.unwrap_err().to_string();
+        assert!(failed.contains("0003-bad"), "{failed}");
+        assert_eq!(limit().await, usual, "also after one that failed");
+        pool.close().await;
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
+    }
+
     #[test]
     fn only_additive_pending_migrations_are_applied_by_a_slot() {
         assert_eq!(refused(&[]), None);
@@ -184,6 +315,14 @@ mod tests {
         assert_eq!(refused(&[*last_used]), None);
         let asks = MIGRATIONS.iter().find(|(n, _)| *n == "0007-ask-and-voice-indexes").unwrap();
         assert_eq!(refused(&[*asks]), None);
+        let ten_pictures = MIGRATIONS.iter().find(|(n, _)| *n == "0008-board-file-after-ten-pictures").unwrap();
+        assert_eq!(refused(&[*ten_pictures]).as_deref(), Some("0008-board-file-after-ten-pictures is not additive (set local lock_timeout), nothing applied"));
+        let channels = MIGRATIONS.iter().find(|(n, _)| *n == "0009-notifications-channel-index").unwrap();
+        assert_eq!(refused(&[*channels]), None);
+        let stamps = MIGRATIONS.iter().find(|(n, _)| *n == "0010-about-draft-stamp").unwrap();
+        assert_eq!(refused(&[*stamps]), None);
+        let ask_posts = MIGRATIONS.iter().find(|(n, _)| *n == "0011-ask-posts").unwrap();
+        assert_eq!(refused(&[*ask_posts]), None);
     }
 
     #[test]

@@ -14,6 +14,75 @@ the page names them by id. Scripts have no door: there is no block that takes on
 
 The json api behind /api. Same origin, so the dev server and caddy both forward it.
 
+## `ask-beside.ts`
+
+What a first ask does when nothing comes back (`askBeside`, the `beside` option of `request`). It is never
+cut for being slow. After 20 s without one byte a second ask goes out beside it with `no-store`, because
+Chromium holds a second ask for the same address back behind the first one. The first to send a byte wins and
+the other is ended. From then on, and after the second ask went out, 30 s of silence end it with `NoAnswer`,
+which react-query does not try again by itself: the wait between asks is `ask-again.ts`'s, so an api that is
+away gets at most 2 asks a minute for each question.
+
+A `Stay` says whether somebody still waits for the answer. Left before the 20 s, no second ask is sent and
+the first is ended at 20 s; left later, both end at once. When the account changes while two asks are out, both
+end and the question is asked anew. Answers shared by several lists (`/api/board-threads`) end when the last
+of them is left (`join`).
+
+## `upload-limit.ts`
+
+When an upload is given up: on the board (`uploadInTime` in api.ts: pictures, files and voice messages) and in chat
+(`uploadToChat`: pictures, videos and voice messages; in a private chat `put` in `shield/media.ts`, for the check and
+for the locked file). While it is being sent, 45 s without progress end it: the api drops an upload after 30 s of
+silence. After the last byte it waits 180 s for the answer: Cloudflare gives up at 125 s, and a browser says "all
+sent" some seconds before the bytes are out. "All sent" is read from the progress itself, since Firefox fires the
+upload's own `load` only with the answer. Progress of one upload also counts for the others in the tab, which may be
+queued behind it on the same line. A timer that fires more than 5 s late means the device slept, so the wait starts
+again. An upload that is given up is aborted and ends with `NoAnswer`. The server may still have saved it, so nothing
+sends it again until the person does (`upload-once.ts`). A 524 ends it the same way, and is still reported:
+Cloudflare says with it that the server took the request and did not answer in time. Every other error may be sent
+again: 522 and 523 (and a 504 from caddy) mean the server was not reached, 520 that the connection broke or the
+answer made no sense, like any lost connection.
+
+In chat both end as a failed upload, with the words and the retry of a lost connection, and a private file never goes
+up unlocked instead. Taking a file out of the box ends the wait of a send that was pressed with it: what is left goes
+out at once.
+
+## `ask-until-answered.ts`
+
+The first load of a page that is read once: `/profile/<name>` and `/about-me/<name>`. An ask that
+fails (cut, 429, 5xx) shows `could not load this page` and is asked again by `ask-again.ts`, at the
+pace a group page has: a growing wait with some chance in it (30 s at most), at once when the link,
+the network or the focus is back, and never from a hidden page. The words stay on screen until an
+answer is in. Any other refusal, a name nobody has included, is an answer. Leaving the page, another
+name and `try again` end the asks and drop the answer of one that is running. A second ask is given
+up after 30 s without a byte (`untilSilent`, api.ts), never for being long, so a big page on a slow line
+arrives, and only the first failure is reported. When the page is in, the bars ask for the
+name's card once more if that had failed too. A published page is the same for every login, so
+signing in or out changes nothing here.
+
+The profile popup asks for its card and for the page under it the same way. There only a cut or a 5xx
+is asked again (the `worth` argument), and a card that is already on screen stays when a later ask
+fails.
+
+## `first-load.ts`
+
+The first load of a react-query query, once its own quick tries are used up. A query with
+`meta: comesBack()` that has nothing to show and failed for want of an answer or with a 5xx is asked
+again by `ask-again.ts`, at the same pace as above, for as long as something on screen reads it.
+Every other answer (404, 403, 429) ends it. Queries with the same `comesBack('<name>')` wait
+together and are asked in one go. React-query drops the error the moment it asks again, so the
+failure is held here: `useFirstLoad(key, refetch)` gives it to the page, whose words and button stay
+until an answer is in, and gives the button its `retry`, which drops the quiet ask that is running
+and shows the loading look. A quiet ask is one request, not reported and given up after 30 s without a byte; the
+query's function passes `loadOptions(key)` on for that, which also puts a second ask beside a first one
+that stays silent (`ask-beside.ts`). A query with data never gets here.
+Used by `/news`, the news on home, a news post, and everything `app/board/data.ts` loads for a page:
+the boards, thread lists, archives, threads and the new posts on home, which wait together. A round
+for the lists of all boards is one ask to `/api/board-threads` and, if that fails, one board's own
+list to tell an outage from a broken shared answer, so it costs two asks and not one per board.
+Your friend requests (`use-asks.ts`) come back the same way while you are signed in. A visitor's do
+not, so an outage costs a signed out page nothing more; they are asked for on the next return to the tab.
+
 ## `atoms/auth-atoms.ts`
 
 Who is logged in. The cookie is httponly, so the page never sees it; it asks
@@ -69,11 +138,28 @@ functions for every transition.
 Who the login follows (docs/follows.md), and the panel in the corner that shows them. The
 list comes from `GET /api/following` each time the panel opens, so the words beside the names
 (online, offline) are fresh; a follow or an unfollow changes the list at once and
-asks again behind it. Search goes to `GET /api/search` a beat after the last letter
+asks again behind it. A `follow` notification, a `follows_changed` frame (docs/notifications.md: it comes
+with no notification too, and for a follow or an unfollow made on another page or device of this login), and a connection that comes back, reads the list
+too (`catchUpFollowing`), so a friend who accepts is a friend on the open page: a second later,
+since accepting writes the two follows one after the other, once for however many notices came
+in that second, and after any ask already under way. The friend requests are read again with it only
+while a request you sent is in the list on screen (`sentAsksChangedSoon`, `ask-atoms.ts`): the friends
+panel keeps that list in use on every page, so a follow alone must not read it. Search goes to `GET /api/search` a beat after the last letter
 (`setSearchQuery`), and what it answered is kept a short while, so letters it has seen, or
 more letters than an answer that was complete, are shown without asking. What the person
 card needs past what its row holds (a chat line's speaker: the word and the status) comes
-from `GET /api/users/:name` when a card shows, kept a short while per name. A guest
+from `GET /api/users/:name` when a card shows, kept a short while per name. An ask for the list
+or a search is never cut for being slow: 20 s without a byte put a second ask beside the first (`ask-beside.ts`),
+and 30 s of silence end it. A list that a follow, a sign-in or a sign-out overtakes is ended at once, so its download
+does not hold up the next one. One that fails (silence, cut, 429, 5xx) is not an answer: `ask-again.ts` asks again, five tries in
+all with growing waits, never from a hidden page, for letters that changed or for an account that
+left, and once more when the connection, the network or the focus is back. Until the list is known a
+phone profile keeps the loading shape of its two buttons, and a search says `searching`, then
+`could not load` with `try again` when the tries ran out, an ask ended in silence or the api said to wait. The list
+says so after 10 s without an answer (`SLOW_MS`), while its ask goes on, and stops saying so when an answer starts
+to arrive. `try again` there (`retryFollowing`) ends an ask that has had no answer yet and asks anew at once; one that
+is arriving is kept. Everything else (`loadFollowing`) joins the ask under way. A list asked for
+before the login changed, in this tab or another, is dropped. A guest
 follows too, in this browser alone (the last part of this file): the names are kept here,
 localstorage like the nick, and told to nobody, and how each of them is comes from that
 same profile read, a name each.
@@ -89,6 +175,49 @@ speaker's badges on the line itself, and a badge only reads the freshest picture
 from these (`groupIconsAtom`). Same shape as the other atom modules: atoms for what
 renders, action functions to change it.
 
+The groups page (`loadExplore`) and the sidebar (`loadServers`) share one `GET /api/explore` on
+load: whoever is second joins the request under way, or takes an answer under 10s old
+(`SERVERS_FRESH_MS`). Opening the page again, a return to the tab and a reconnect ask as before.
+An answer is shared only while nothing changed since it was asked for (`exploreMark`): the account
+shown, whether it is sure who is here, `login-mark` and `groups-mark` (any tab), a group write from
+this tab (`onGroupEdit`, api.ts) and the room on screen. A request under way when one of these
+changes is asked again before anyone sees its answer, or dropped if the account changed.
+
+Two of these only mean the answer may be old: the live link opening again (`exploreDoubts`) and the
+room on screen changing (`exploreStirs`). While the sidebar has no list yet, such an answer is shown
+and the new one replaces it, so a link that keeps dropping never holds the first list back. For a room
+that changed, the list is asked for once more and that answer is taken, however often the room changes
+meanwhile, so a busy group on a slow line does not keep the sidebar asking.
+
+An ask for either list (`loadServers`, `loadGroups`) that fails (cut, 429, 5xx) is asked again until one
+lands, first load or refresh, with the growing wait of `ask-again.ts` (30 s at most, some chance in it),
+at once when you come back to the page, and never from a hidden or signed out page. An ask without an
+answer for 10 s (`SLOW_MS`) counts as failed too: later asks no longer wait for it, but its answer is still
+taken when nothing newer has landed, and then the ask made in its place is not repeated. An ask made
+again ends after 30 s without a byte, so asks that hang do not pile up, and skips the browser's cache (`no-store`),
+where Chromium would hold it behind the hanging one for the same address for 20 s. Any other 4xx is an answer. Nothing is shown
+while it is unsure who is here. A mute or star pressed while a list is on its way stays on it, as in the
+room (`own-marks.ts`).
+
+When the live link opens again, `catchUp` in `groups-atoms.ts` asks for
+`/api/explore` and `/api/groups` once each, so a group joined, left or deleted meanwhile is right in
+the sidebar. The first time it opens it does so only when the lists were first asked for more than 3 s
+before (`LISTS_OLD_MS`), so a normal load asks once. It waits a random part of `CHECK_SPREAD_MS` (3 s)
+first, so pages that come back together after a deploy spread out. A list read since the link opened is
+not asked for again, a failed answer changes nothing on the page, and an answer for another account is
+dropped.
+
+Both lists follow the socket too. `left` and `banned` about me take the group out and ask again,
+`joined` about me asks again, and `deleted` only takes the group out: everyone who was in it hears
+that at the same moment, so it asks for nothing.
+
+The same events change `groupsAtom`, the list your own badge comes from (`heardSince`): a group you
+left or that is gone stops being yours at once, and one you joined is added from the `/api/explore`
+answer above. They are played again over a `/api/groups` answer asked for before them.
+
+A first `/api/explore` that stays silent gets a second ask beside it (`ask-beside.ts`), and when a newer ask lands
+the older ones end and take its answer, so the groups page does not wait for them.
+
 ## `atoms/home-atoms.ts`
 
 The home page's groups: `homeGroups` takes the trending groups asked for on the press
@@ -97,7 +226,8 @@ The home page's groups: `homeGroups` takes the trending groups asked for on the 
 cancelled, `mine` is cleared on the cached groups and the list is asked for again. The list
 stays on screen meanwhile. A rename does the same: at that moment it looks like another
 account logging in.
-It is asked again every minute, and on a return to the tab only as `tab-return.ts` says.
+It is asked again every minute, and on a return to the tab only as `tab-return.ts` says. An ask that stays silent
+gets a second one beside it (`ask-beside.ts`).
 
 ## `atoms/inspector-atoms.ts`
 
@@ -135,6 +265,8 @@ My profile, from anywhere: the status (one line beside the name; `bio` on the wi
 `status` is the presence choice's word, docs/status.md), and the picture. Read under
 the name I am (`myNameAtom`: the login, else the nick lowercased), written only while logged
 in. The user modal's profile tab edits them and the corner panel shows the picture.
+A read that fails (cut, 429, 5xx) is made again by `ask-again.ts`, at the pace of the message list
+(docs/dms.md), and one that is older than a save made meanwhile is thrown away and made again.
 
 ## `atoms/profile-popup-atoms.ts`
 
@@ -142,7 +274,13 @@ The profile popup (ProfilePopup.tsx, docs/follows.md): somebody's page over the 
 on, opened by a click on them in a group's roster or on their name in a chat, while this
 browser's setting says so (settings.profilePopup, on unless turned off). Who it is about
 lives here: one person at a time, and nobody while it is closed. Same shape as the user
-modal's atoms.
+modal's atoms. `seenPagesAtom` keeps whether each about page read in this tab had anything on
+it.
+
+## `known-page.ts`
+
+`knownPage`: whether somebody has an about page, from what is already in hand, or undefined.
+The popup takes its height from it before it opens (docs/follows.md).
 
 ## `atoms/room-atoms.ts`
 
@@ -155,7 +293,47 @@ change (someone joined, a channel was added, a role was given…) and
 this module patches the room in place. Changing channels asks nothing of anyone. The one
 pull behind the push: a change about the login itself (its own membership, powers or roles)
 asks the room again, since what it may see depends on them; and the socket coming back
-after a gap does too, since the facts of the gap are gone. Same shape as the other atom
+after a gap does too, since the facts of the gap are gone. An answer is read at one moment and
+lands later, so every fact heard while it is on its way is put on it again, in order, before it is
+stored (`replayChanges` in `room-changes.ts`, which also holds what each fact does to a room,
+`withGroupChange`). The login's own mutes and star send no fact, so `own-marks.ts` keeps each press
+with the value the server last gave: an answer asked for before a press was stored keeps the press
+on it, a refused press goes back to what the server has for that one channel or star, and another
+account starts with none. What a fact alone cannot settle (`mustAsk`: the login's own membership or
+roles, a role's channels, a group opened or closed to an outsider, a long list in a new order)
+asks the room once more after the answer landed, however many such facts came. The later pages of a
+long roster (`loadMoreMembers`) and its first page in a new order (`reloadRoster`) are kept the same
+way: each ask collects what is heard until it lands and puts it on its rows (`replayMembers`), and a
+page asked for before the list was loaded anew is dropped. An answer older
+than one that already landed, or for the account before, is dropped. A first ask for the room that
+fails (cut, 429, 5xx) shows its error words and is asked again the way the lines are (below), while
+nothing else for the room is running; a 4xx is an answer and is left alone. An ask for the room, first
+or refresh, without an answer for 10 s counts as failed as well, with no error words; its answer is still
+taken when it comes before a newer one. While it is unsure who is
+logged in (`viewerUnsureAtom`) nothing is asked again and an answer to a second ask is thrown away. Once the room
+is in, lines that had failed or been refused with it are asked for again. An ask for the lines that
+fails (cut,
+429, 5xx) is not an empty channel: the chat keeps its loading look and `ask-again.ts` asks
+again, after a growing wait with some chance in it (30 s at most), at once when the
+connection, the network or the focus is back, and never from a hidden page or for a group
+that was left. Any other refusal is an answer. An ask that hangs is a failed one too: every
+ask for lines, here and in direct messages, ends after 30 s without a byte (`linesInTime` in
+`api.ts`), and the first one of a room counts as failed after 10 s without one, while its answer
+may still come. The answer is read in pieces (`textInPieces`) and each piece starts both waits
+again, so a slow line gets its lines however long they take. A piece for a group that was left, a
+login that changed or a press that opened nothing ends the ask instead. A zstd answer shows only
+whole blocks of 128 KB, so on a line under about 25 kbps it may be asked for twice; gzip, which
+Cloudflare sends, comes in small pieces. The ask
+for the gap after a reconnect repeats the same way. The answers are ordered by when they were
+asked for (`ask` in `chat-atoms.ts`; lines asked for on the press count from the press), per
+channel: a page is dropped only when a later ask has already filed lines in that channel, and an
+ask that hangs is not made again only when that is so for every channel with lines. A refused ask
+or an empty page files nothing. A hole left by a dropped link (`seams`) is closed by a page asked
+for after the link was back; an earlier page only moves its edge. An answer that breaks off
+halfway is a failed ask, for older lines and searches too. A search in a group counts only while
+it is the newest one, its results were not closed, the group was not left and the login is the
+same; otherwise its answer or failure changes nothing and its next piece ends the ask. A channel that comes into view while the page is open has the loading look until an
+answer asked for since then is in. Same shape as the other atom
 modules: atoms for what renders, module handles, action functions.
 
 ## `atoms/settings-atoms.ts`
@@ -244,6 +422,17 @@ private reads (`private-read.ts`) wait. The groups page follows the account the 
 message keys only while they are its own account's (`wipe(owner)`), so one that wakes late leaves
 the next account's alone.
 
+A new name is not a new account. `accountAtom` in `auth-atoms.ts` counts account changes only: it moves when
+someone signs in, signs out or another account answers, and stays put when the same account is renamed, here or in
+another tab. The group page and the recorder follow it, so a rename keeps the open group, the words typed and a voice
+message half recorded, while another account starts afresh. A tab takes the new name from the `renamed` event itself, so
+a failed `/api/me` right after it never looks like a sign-out. The open group and the open direct message chats are asked
+for again behind the page (`onOwnRename`), and the lines already on screen take the new name at once.
+
+The direct message window follows `accountAtom` too: only another account closes it (`closeAllDms`). When a friend is
+renamed, the words, files, reply and recording for them move to the chat of the new name (`dmMovedAtom`, `moveDmAttach`),
+or wait for that box to be empty when it already has something.
+
 ## `shield/lock-mark.ts`
 
 Tells this browser's other tabs that private messages were locked or opened again. The mark in
@@ -251,6 +440,15 @@ localstorage (`shield-lock`) is the word `locked` or `open`, a time and a random
 name and no text. A tab hears a change from the `storage` event, or when it is shown again or
 restored by the back button. `open` is only written after a `locked`, and only a tab closed by a
 lock opens again, from the keys the browser keeps for the same account.
+
+## `shield/leave-mark.ts`
+
+A log out whose answer the page never hears clears this device on the next visit. The press writes a mark in
+localstorage (`shield-leaving`): the time and random number of the sign-in it was made in (`login-mark.ts`), no name.
+The next answer of `/api/me` settles it. Nobody signed in, or a newer sign-in: the device is cleared, and private
+messages of that newer sign-in wait for it. The same sign-in still valid: the log out did not go through, nothing is
+cleared. The mark goes only once the clearing is done, and the clearing looks at the mark again right before it
+clears, so a slow tab never clears what was unlocked since. Without a mark nothing waits.
 
 ## `mic-level.ts`
 
@@ -332,6 +530,14 @@ links themselves: a kind from a fixed list (the icon the page draws), an http(s)
 words of theirs if they gave any. The api checks every field at the door; the page checks
 again before it draws, whoever wrote the row (about.md's rule), and reads a kind it does not
 know as `web`, so a link saved through a newer api still shows. Pure: no atoms, no dom.
+
+## `stored-atom.ts`
+
+`storedAtom(key, initial)` is the one way to keep a setting in localstorage. When the browser
+refuses a write (storage full, or blocked), the setting still changes and holds its value in
+memory until the page is closed, also when the part that shows it goes away and comes back. The
+next write that works stores it again, and a value another tab stored in the meantime wins.
+`tests/storage-full.test.ts` fails when a file uses `atomWithStorage` without it.
 
 ## `tab-return.ts`
 

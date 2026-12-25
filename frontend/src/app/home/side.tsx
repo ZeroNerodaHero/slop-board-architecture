@@ -11,7 +11,7 @@ import { counted } from '@/utils/count'
 const BLOCK =
   'absolute block overflow-hidden rounded-card border border-backgroundSecondary bg-[hsl(var(--h)_38%_20%)] font-code text-[hsl(var(--h)_55%_62%)] outline-none hover:border-[hsl(var(--h)_55%_62%)] hover:bg-[hsl(var(--h)_44%_27%)] focus-visible:border-[hsl(var(--h)_55%_62%)] focus-visible:bg-[hsl(var(--h)_44%_27%)]'
 
-function useWidth(ref: RefObject<HTMLElement | null>): number {
+export function useWidth(ref: RefObject<HTMLElement | null>): number {
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
     const el = ref.current
@@ -25,7 +25,7 @@ function useWidth(ref: RefObject<HTMLElement | null>): number {
   return width
 }
 
-function place(box: Box): CSSProperties {
+export function place(box: Box): CSSProperties {
   return { left: box.x, top: box.y, width: box.w, height: box.h }
 }
 
@@ -79,7 +79,7 @@ function BoardMap({ groups }: { groups: Listed[] }) {
   )
 }
 
-function tiles(data: GetBoardsResponse): Tile[] {
+export function tiles(data: GetBoardsResponse): Tile[] {
   return data.boards.map(({ slug, hue, threads, category }) => ({ slug, hue, threads, category }))
 }
 
@@ -89,17 +89,21 @@ export function BoardCats() {
   return <BoardMap groups={groups} />
 }
 
-export function BoardLedger() {
-  const listed = useBoards()
-  const data = listed.data
-  const failed = !data && !!listed.failure
-  const rows = [
+export function totalRows(data: GetBoardsResponse | undefined): { label: string; value: number | undefined }[] {
+  return [
     { label: 'posts', value: data?.totals.posts },
     { label: 'boards', value: data?.boards.length },
     { label: 'threads', value: data?.totals.threads },
     { label: 'images', value: data?.totals.images },
     { label: 'archived', value: data?.totals.archived }
   ]
+}
+
+export function BoardLedger() {
+  const listed = useBoards()
+  const data = listed.data
+  const failed = !data && !!listed.failure
+  const rows = totalRows(data)
   return (
     <div id="home-stats" className="relative mt-2.5 flex h-[122px] justify-end border-t border-primaryStroke pt-1.5">
       <table aria-label="site stats" className="h-[110px] w-[210px] max-w-full border-collapse">

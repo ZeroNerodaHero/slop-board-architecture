@@ -4,44 +4,49 @@ import { useState } from 'react';
 
 import { api, messageOf } from '@/infra/api';
 import { closeIpBan, ipBannedAtom } from '@/infra/atoms/ip-ban-atoms';
+import { store } from '@/infra/store';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 
 export function IpBannedDialog() {
   const group = useAtomValue(ipBannedAtom);
-  if (group === null) return null;
-  return <IpBannedBox key={group} group={group} />;
-}
-
-function IpBannedBox({ group }: { group: string }) {
-  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState<readonly string[]>([]);
   const [error, setError] = useState('');
 
-  async function ask() {
-    setBusy(true);
+  async function ask(group: string) {
+    setAsking((now) => [...now, group]);
     setError('');
     try {
       await api.askPastIpBan(group);
-      closeIpBan();
+      if (store.get(ipBannedAtom) === group) closeIpBan();
     } catch (err) {
       setError(`not sent: ${messageOf(err)}`);
     } finally {
-      setBusy(false);
+      setAsking((now) => now.filter((one) => one !== group));
     }
   }
 
+  function close() {
+    closeIpBan();
+    setError('');
+  }
+
+  if (group === null && error) return <TextNotice id="ip-banned-late-error" text={error} onClose={() => setError('')} />;
+  if (group === null) return null;
   return (
     <ConfirmDialog
+      key={group}
       id="ip-banned"
       title="this network is banned here"
       closable
       stayOpen
-      busy={busy}
+      busy={asking.includes(group)}
       error={error}
       yes="ask keepers"
       yesVariant="primary"
       no="ok"
-      onYes={() => void ask()}
-      onNo={closeIpBan}
+      onYes={() => void ask(group)}
+      onNo={close}
     >
       <div className="flex flex-col items-center gap-3 self-center max-md:min-h-56 max-md:self-stretch">
         <span id="ip-banned-icon" className="flex items-center justify-center text-decrease max-md:flex-1 max-md:py-8">

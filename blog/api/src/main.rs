@@ -1,3 +1,4 @@
+mod clean;
 mod db_pool;
 mod md;
 mod media;
@@ -6,6 +7,7 @@ mod rss;
 mod sanitize;
 mod schema;
 mod s3;
+mod webp;
 
 use std::env;
 use std::net::SocketAddr;

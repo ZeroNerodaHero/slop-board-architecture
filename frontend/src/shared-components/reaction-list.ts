@@ -112,6 +112,12 @@ export function applyReaction(list: readonly Reaction[] | undefined, emoji: stri
   });
 }
 
+export function redoReaction(list: readonly Reaction[] | undefined, emoji: string, who: string, on: boolean, me?: string | null): Reaction[] {
+  const there = list?.find((r) => r.emoji === emoji);
+  const known = !there || there.count <= there.who.length || there.who.includes(who) || (!!me && who === me);
+  return known ? applyReaction(list, emoji, who, on, me) : [...list!];
+}
+
 export function whoReacted(r: Reaction, me: string | null | undefined, glyph: string = r.emoji): string {
   const mine = reacted(r, me);
   const names = mine ? ['you', ...r.who.filter((n) => n !== me)] : r.who.slice();

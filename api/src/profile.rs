@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::arriving::Arriving;
 use crate::auth::{self, Me};
 use crate::chat::clean_text;
 use crate::moderate::{self, UploadKind};
@@ -39,28 +40,31 @@ pub(crate) struct Profile {
     pub(crate) avatar: Option<i64>,
     pub(crate) verified: bool,
     pub(crate) oauth_verified: bool,
+    pub(crate) has_page: bool,
     pub(crate) joined: Option<DateTime<Utc>>,
     pub(crate) socials: Socials,
 }
 
-type ProfileRow = (String, Option<i64>, bool, Option<DateTime<Utc>>, Value, bool);
+type ProfileRow = (String, Option<i64>, bool, Option<DateTime<Utc>>, Value, bool, bool);
 
 pub(crate) async fn load_profile(db: &PgPool, name: &str) -> Result<Option<Profile>, sqlx::Error> {
     let row: Option<ProfileRow> = sqlx::query_as(concat!(
         "SELECT bio, (EXTRACT(EPOCH FROM avatar_at))::bigint, password_hash IS NOT NULL,
                 CASE WHEN password_hash IS NOT NULL THEN created_at END, socials, ",
         crate::oauth::linked_sql!("users"),
+        ", ",
+        crate::about_blocks::has_page_sql!("users"),
         " FROM users WHERE name = $1",
     ))
     .bind(name)
     .fetch_optional(db)
     .await?;
-    let Some((bio, avatar, verified, joined, socials, oauth_verified)) = row.filter(|r| r.2) else {
+    let Some((bio, avatar, verified, joined, socials, oauth_verified, has_page)) = row.filter(|r| r.2) else {
         return Ok(None);
     };
     let socials = serde_json::from_value(socials).unwrap_or_default();
     let oauth_verified = oauth_verified && verified;
-    Ok(Some(Profile { name: name.to_owned(), bio, avatar, verified, oauth_verified, joined, socials }))
+    Ok(Some(Profile { name: name.to_owned(), bio, avatar, verified, oauth_verified, has_page, joined, socials }))
 }
 
 fn avatar_key(id: Uuid) -> String {
@@ -161,10 +165,11 @@ async fn put_avatar(
     Name(name): Name,
     me: Me,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    mut file: Arriving,
 ) -> ApiResult {
-    let id = auth::may_act_as(&name, &me)?.id;
-    let body = match body {
+    let id = file.once(async { Ok(auth::may_act_as(&name, &me)?.id) }).await?;
+    let (file, _place) = file.counted(&id.to_string()).await?;
+    let body = match file.all().await {
         Ok(body) if moderate::is_animated(&body) => pictures::store_animation(body, pictures::Fit::Square(AVATAR_SIDE), MAX_STORED_ANIMATED_AVATAR_BYTES).await?,
         body => {
             let body = jpeg_body(body, MAX_AVATAR_BYTES, too_big)?;
@@ -269,7 +274,7 @@ pub(crate) async fn use_avatar(db: &PgPool, name: &str, pick: AvatarUse) -> Resu
             .await?;
         }
     }
-    let now = avatar_in_use(db, name).await?;
+    let now = crate::db_pool::follow_up(|| avatar_in_use(db, name)).await?;
     if pick == AvatarUse::Custom && now.avatar.is_none() {
         return Err(ApiError::new(StatusCode::CONFLICT, "no picture to use. upload one first"));
     }

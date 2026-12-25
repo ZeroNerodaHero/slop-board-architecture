@@ -4,13 +4,14 @@ use axum::routing::get;
 use axum::Router;
 use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveTime, Utc};
 use redis::streams::StreamRangeReply;
-use redis::AsyncCommands;
+use redis::{AsyncCommands, FromRedisValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::PgPool;
+use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::chat::{line_from, room_key, with_faces, ChatState, Line, Reply};
+use crate::chat::{line_from, room_key, with_faces, ChatState, Line, Reply, KEEP_LINES, ROOM_TTL_SECS};
 use crate::groups::Badge;
 use crate::reactions::with_reactions;
 use crate::{valid_name, ApiError};
@@ -19,6 +20,8 @@ use axum::http::StatusCode;
 
 const PAGE: i64 = 50;
 const WINDOW: usize = 40;
+const TTL_MARGIN_MS: i64 = 3600 * 1000;
+const BOOT_MARGIN_MS: i64 = 2000;
 const SEARCH_LIMIT: i64 = 50;
 pub(crate) const SEARCH_CHARS: usize = 200;
 pub(crate) const LINK: &str = r"(^|[^[:alnum:]])(https?://|www\.)[^[:space:]]";
@@ -28,11 +31,19 @@ const LINE_COLUMNS: &str = concat!(
     "l.id, l.at, l.speaker, l.user_id, l.\"text\", l.verified, l.badges, l.image,
      (EXTRACT(EPOCH FROM u.avatar_at))::bigint, l.channel, (",
     crate::oauth::linked_sql!("u"),
-    "), l.reply, l.video, l.mentions, l.audio"
+    "), l.reply, l.video, l.mentions, l.audio, CASE WHEN u.id IS NOT NULL THEN ",
+    crate::about_blocks::has_page_sql!("u"),
+    " END"
 );
-const LINE_TABLES: &str = "chat_lines l
-                           LEFT JOIN users u ON l.verified AND u.id = l.user_id
-                               AND (u.name = l.speaker OR EXISTS (SELECT 1 FROM held_names h WHERE h.user_id = u.id AND h.name = l.speaker AND h.until > now()))";
+const LINE_SPEAKER: &str = "LEFT JOIN users u ON l.verified AND u.id = l.user_id
+                                AND (u.name = l.speaker OR EXISTS (SELECT 1 FROM held_names h WHERE h.user_id = u.id AND h.name = l.speaker AND h.until > now()))";
+
+fn lines_sql(wanted: &str, order: &str, limit: &str) -> String {
+    format!(
+        "SELECT {LINE_COLUMNS} FROM (SELECT * FROM chat_lines l WHERE {wanted} ORDER BY {order} LIMIT {limit}) l
+         {LINE_SPEAKER} ORDER BY {order}"
+    )
+}
 
 pub(crate) fn routes() -> Router<ChatState> {
     Router::new()
@@ -69,7 +80,36 @@ async fn before_channel(
 ) -> Result<JsonLines, ApiError> {
     let (room, me) = room_of_channel(&s, &headers, &server, &channel).await?;
     let lines = page(&s, &room, q.id.as_deref()).await?;
-    Ok(json_lines(&s, &room, me, lines).await)
+    let kept = if q.id.is_some() { kept_from(&s, &room).await } else { None };
+    let mut answer = json_lines(&s, &room, me, lines).await;
+    if let Some(kept) = kept {
+        answer["kept_from"] = json!(kept);
+    }
+    Ok(answer)
+}
+
+async fn kept_from(s: &ChatState, room: &str) -> Option<String> {
+    if s.persist {
+        return Some("0-0".into());
+    }
+    let (stream, server): (HashMap<String, redis::Value>, redis::InfoDict) =
+        redis::pipe().cmd("XINFO").arg("STREAM").arg(room_key(room)).cmd("INFO").arg("server").query_async(&mut s.redis.clone()).await.ok()?;
+    let added = usize::from_redis_value_ref(stream.get("entries-added")?).ok()?;
+    let first = Option::<(String, redis::Value)>::from_redis_value_ref(stream.get("first-entry")?).ok()?.map(|(id, _)| id);
+    let now = server.get::<i64>("server_time_usec")? / 1000;
+    let up = server.get::<i64>("uptime_in_seconds")?.checked_mul(1000)?;
+    kept_since(added, first, now, up)
+}
+
+fn kept_since(added: usize, first: Option<String>, now: i64, up: i64) -> Option<String> {
+    if added > KEEP_LINES {
+        return first;
+    }
+    let since = (now - ROOM_TTL_SECS * 1000 + TTL_MARGIN_MS).max(now - up + BOOT_MARGIN_MS);
+    match first {
+        Some(id) if at_seq(&id)?.0.timestamp_millis() < since => Some(id),
+        _ => Some(format!("{since}-0")),
+    }
 }
 
 async fn page(s: &ChatState, room: &str, id: Option<&str>) -> Result<Vec<Line>, ApiError> {
@@ -351,13 +391,12 @@ fn search_sql(search: &Search, account: Option<Uuid>) -> (String, Vec<Bind>) {
         clauses.push(format!("l.at >= {at}"));
     }
     let limit = binds.len() + 2;
-    let mut sql = format!("SELECT {LINE_COLUMNS} FROM {LINE_TABLES} WHERE l.channel = ANY($1)");
+    let mut wanted = String::from("l.channel = ANY($1)");
     for clause in &clauses {
-        sql.push_str(" AND ");
-        sql.push_str(clause);
+        wanted.push_str(" AND ");
+        wanted.push_str(clause);
     }
-    sql.push_str(&format!(" ORDER BY l.at DESC, l.seq DESC LIMIT ${limit}"));
-    (sql, binds)
+    (lines_sql(&wanted, "l.at DESC, l.seq DESC", &format!("${limit}")), binds)
 }
 
 async fn window(s: &ChatState, room: &str, id: &str, viewer: Option<Uuid>) -> Result<JsonLines, ApiError> {
@@ -371,7 +410,7 @@ async fn window(s: &ChatState, room: &str, id: &str, viewer: Option<Uuid>) -> Re
     let Some((at, seq)) = at_seq(&id) else {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad id"));
     };
-    let sql = format!("SELECT {LINE_COLUMNS} FROM {LINE_TABLES} WHERE l.channel = $1 AND l.id = $2");
+    let sql = format!("SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER} WHERE l.channel = $1 AND l.id = $2");
     let hit: Option<LineRow> = sqlx::query_as(&sql).bind(room).bind(&id).fetch_optional(&s.db).await?;
     let Some(hit) = hit else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such line"));
@@ -440,17 +479,17 @@ pub(crate) async fn line_at(db: impl sqlx::PgExecutor<'_>, redis: &mut crate::ti
     if let Some(line) = hit.ids.into_iter().find_map(line_from) {
         return Ok(Some(line));
     }
-    let sql = format!("SELECT {LINE_COLUMNS} FROM {LINE_TABLES} WHERE l.channel = $1 AND l.id = $2");
+    let sql = format!("SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER} WHERE l.channel = $1 AND l.id = $2");
     let row: Option<LineRow> = sqlx::query_as(&sql).bind(room).bind(&id).fetch_optional(db).await?;
     Ok(row.map(line_of))
 }
 
 pub(crate) async fn by_account(db: &PgPool, rooms: &[String], user: Uuid, before: Option<(i64, i64, &str)>, limit: i64) -> Result<Vec<(String, Line)>, sqlx::Error> {
-    let sql = format!(
-        "SELECT {LINE_COLUMNS} FROM {LINE_TABLES}
-         WHERE l.channel = ANY($1) AND l.user_id = $2 AND l.verified
-           AND (NOT $3 OR ((EXTRACT(EPOCH FROM l.at) * 1000)::bigint, l.seq, l.channel) < ($4, $5, $6))
-         ORDER BY l.at DESC, l.seq DESC, l.channel DESC LIMIT $7"
+    let sql = lines_sql(
+        "l.channel = ANY($1) AND l.user_id = $2 AND l.verified
+           AND (NOT $3 OR ((EXTRACT(EPOCH FROM l.at) * 1000)::bigint, l.seq, l.channel) < ($4, $5, $6))",
+        "l.at DESC, l.seq DESC, l.channel DESC",
+        "$7",
     );
     let rows: Vec<LineRow> = sqlx::query_as(&sql)
         .bind(rooms)
@@ -467,7 +506,7 @@ pub(crate) async fn by_account(db: &PgPool, rooms: &[String], user: Uuid, before
 
 async fn pg_older(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64, limit: i64) -> Result<Vec<Line>, sqlx::Error> {
     let sql = format!(
-        "SELECT {LINE_COLUMNS} FROM {LINE_TABLES}
+        "SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER}
          WHERE l.channel = $1 AND (l.at, l.seq) < ($2, $3)
          ORDER BY l.at DESC, l.seq DESC LIMIT $4"
     );
@@ -486,7 +525,7 @@ async fn pg_side(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64, side: Sid
         Side::After => (">", "ASC"),
     };
     let sql = format!(
-        "SELECT {LINE_COLUMNS} FROM {LINE_TABLES}
+        "SELECT {LINE_COLUMNS} FROM chat_lines l {LINE_SPEAKER}
          WHERE l.channel = $1 AND (l.at, l.seq) {cmp} ($2, $3)
          ORDER BY l.at {order}, l.seq {order} LIMIT {WINDOW}"
     );
@@ -498,7 +537,7 @@ async fn pg_side(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64, side: Sid
     Ok(lines)
 }
 
-type LineCols = (String, DateTime<Utc>, String, Option<Uuid>, String, bool, Value, Option<String>, Option<i64>, String, bool, Option<Value>, Option<String>, Vec<String>, Option<String>);
+type LineCols = (String, DateTime<Utc>, String, Option<Uuid>, String, bool, Value, Option<String>, Option<i64>, String, bool, Option<Value>, Option<String>, Vec<String>, Option<String>, Option<bool>);
 
 struct LineRow(LineCols);
 
@@ -514,7 +553,7 @@ impl LineRow {
     }
 }
 
-fn line_of(LineRow((id, at, speaker, user_id, text, verified, badges, image, avatar, _room, oauth_verified, reply, video, mentions, audio)): LineRow) -> Line {
+fn line_of(LineRow((id, at, speaker, user_id, text, verified, badges, image, avatar, _room, oauth_verified, reply, video, mentions, audio, has_page)): LineRow) -> Line {
     let groups = serde_json::from_value::<Vec<Badge>>(badges).unwrap_or_default();
     let images = crate::chat::split_pictures(image);
     let image = images.first().cloned();
@@ -526,6 +565,7 @@ fn line_of(LineRow((id, at, speaker, user_id, text, verified, badges, image, ava
         groups,
         avatar,
         oauth_verified,
+        has_page,
         user_id,
         image,
         images,
@@ -641,7 +681,7 @@ mod tests {
     #[test]
     fn a_hit_says_its_channel_for_a_servers_search_alone() {
         let row = |room: &str| -> LineRow {
-            LineRow(("1729000000000-0".to_owned(), DateTime::from_timestamp_millis(1729000000000).unwrap(), "bob".to_owned(), None, "hi".to_owned(), false, json!([]), None, None, room.to_owned(), false, None, None, Vec::new(), None))
+            LineRow(("1729000000000-0".to_owned(), DateTime::from_timestamp_millis(1729000000000).unwrap(), "bob".to_owned(), None, "hi".to_owned(), false, json!([]), None, None, room.to_owned(), false, None, None, Vec::new(), None, None))
         };
         assert_eq!(hit_of(row("vip/clips"), "vip").channel.as_deref(), Some("clips"));
         let text = serde_json::to_string(&hit_of(row("vip/clips"), "vip")).unwrap();
@@ -702,12 +742,13 @@ mod tests {
         let id = Uuid::nil();
         let s = parse_search("from:bob has:video hello before:2026-10-30").unwrap();
         let (sql, binds) = search_sql(&s, Some(id));
-        assert!(sql.starts_with(&format!("SELECT {LINE_COLUMNS} FROM {LINE_TABLES} WHERE l.channel = ANY($1)")), "the rooms are one array, a server's channels");
+        assert!(sql.starts_with(&format!("SELECT {LINE_COLUMNS} FROM (SELECT * FROM chat_lines l WHERE l.channel = ANY($1)")), "the rooms are one array, a server's channels");
         assert!(sql.contains("l.search @@ websearch_to_tsquery('simple', $2)"));
         assert!(sql.contains("(lower(l.speaker) = $3 OR l.user_id = $4)"));
         assert!(sql.contains("(l.video IS NOT NULL OR (l.has_link AND l.\"text\" ~* $5))"), "an uploaded video, or a link to one");
         assert!(sql.contains("l.at < $6"));
-        assert!(sql.ends_with("ORDER BY l.at DESC, l.seq DESC LIMIT $7"));
+        assert!(sql.contains("ORDER BY l.at DESC, l.seq DESC LIMIT $7) l"), "the lines are cut before a speaker is read");
+        assert!(sql.ends_with("ORDER BY l.at DESC, l.seq DESC"));
         assert_eq!(binds.len(), 5);
         assert!(matches!(&binds[0], Bind::Text(w) if w == "hello"));
         assert!(matches!(&binds[1], Bind::Text(n) if n == "bob"));
@@ -718,7 +759,7 @@ mod tests {
         let s = parse_search("from:guest has:image").unwrap();
         let (sql, binds) = search_sql(&s, None);
         assert!(sql.contains("lower(l.speaker) = $2 AND l.image IS NOT NULL"));
-        assert!(sql.ends_with("LIMIT $3"));
+        assert!(sql.contains(" LIMIT $3) l"));
         assert_eq!(binds.len(), 1);
     }
 
@@ -747,6 +788,22 @@ mod tests {
         assert_eq!(older_bound("0-1").as_deref(), Some("(0-1"));
         assert_eq!(older_bound("1729000000000-0").as_deref(), Some("(1729000000000-0"));
         assert_eq!(older_bound("garbage"), None);
+    }
+
+    #[test]
+    fn a_line_is_known_deleted_only_from_where_the_stream_could_have_lost_none() {
+        const DAY: i64 = 24 * 3600 * 1000;
+        let now = 1_800_000_000_000;
+        let ms = |kept: Option<String>| kept.unwrap().strip_suffix("-0").unwrap().parse::<i64>().unwrap();
+        let recent = || Some(format!("{}-0", now - DAY));
+        let week = now - 7 * DAY + TTL_MARGIN_MS;
+        assert_eq!(ms(kept_since(30, recent(), now, 90 * DAY)), week, "never trimmed: a week, less the margin");
+        assert_eq!(ms(kept_since(KEEP_LINES, None, now, 90 * DAY)), week, "every line deleted");
+        assert_eq!(ms(kept_since(30, Some(format!("{}-0", now - 20 * DAY)), now, 90 * DAY)), now - 20 * DAY, "an old line still there: nothing after it ran out");
+        assert_eq!(ms(kept_since(30, recent(), now, DAY / 2)), now - DAY, "nothing after the first line left is lost");
+        assert_eq!(ms(kept_since(1, None, now, DAY / 2)), now - DAY / 2 + BOOT_MARGIN_MS, "redis started half a day ago with nothing in it");
+        assert_eq!(kept_since(KEEP_LINES + 1, recent(), now, 90 * DAY), recent(), "trimmed: from the first line left");
+        assert_eq!(kept_since(KEEP_LINES + 1, None, now, 90 * DAY), None, "trimmed, and the rest deleted");
     }
 
     async fn face_of_the_line_in(pool: &PgPool, room: &str, speaker: &str) -> Option<i64> {

@@ -9,6 +9,7 @@ import { forgetBooks } from '@/infra/shield/dm-store';
 import { SHIELD_REMEMBER } from '@/infra/shield/flags';
 import { onLockElsewhere, tellLock } from '@/infra/shield/lock-mark';
 import { deriveFromSeed, seedOf } from '@/infra/shield/keys';
+import { leftCleared } from '@/infra/shield/leave-mark';
 import { canLinkPhones, keepSelf, loadSelf, type SelfRecord, seedFromLink, setCanLinkPhones, signerOf, storageKind, storeLink, wipe } from '@/infra/shield/keystore';
 import { addPasskey, forgetPasskey, type PasskeyFailure, PasskeyError, unlockWithPasskey } from '@/infra/shield/passkey';
 import { normalize, validate } from '@/infra/shield/phrase';
@@ -25,7 +26,8 @@ import {
   shieldMeAtom,
   shieldPasskeysAtom,
   type ShieldState,
-  shieldStateAtom
+  shieldStateAtom,
+  shieldTurns
 } from '@/infra/atoms/shield-state';
 import { store } from '@/infra/store';
 
@@ -125,6 +127,9 @@ async function load(known?: ShieldConfig): Promise<void> {
     return;
   }
   if (left()) return;
+  const cleared = leftCleared();
+  if (cleared && !(await cleared)) throw new Error('not cleared yet');
+  if (left()) return;
   store.set(shieldMeAtom, info);
   if (SHIELD_REMEMBER) await loadRemember(myId, info.key?.kid ?? null);
   const local = await loadSelf().catch(() => undefined);
@@ -159,7 +164,7 @@ export function loadShield(known?: ShieldConfig): Promise<void> {
       if (loading?.work === work) loading = null;
     });
   loading = { id, work };
-  return work;
+  return shieldTurns(work);
 }
 
 const busy = async <T>(work: () => Promise<T>): Promise<T | null> => {
@@ -215,7 +220,7 @@ export const loadPasskeys = loadShieldPasskeys;
 
 export type PasskeyTry = { result: PasskeyUnlock; cred: string | null };
 
-export const unlockPasskey = async (): Promise<PasskeyTry> => {
+const tryPasskey = async (): Promise<PasskeyTry> => {
   const myId = store.get(myIdAtom);
   const config = store.get(shieldConfigAtom);
   const current = store.get(shieldMeAtom)?.key?.kid ?? null;
@@ -242,6 +247,8 @@ export const unlockPasskey = async (): Promise<PasskeyTry> => {
     store.set(shieldBusyAtom, false);
   }
 };
+
+export const unlockPasskey = (): Promise<PasskeyTry> => shieldTurns(tryPasskey());
 
 export const addShieldPasskey = async (phrase?: string): Promise<PasskeyUnlock> => {
   const myId = store.get(myIdAtom);
@@ -291,7 +298,7 @@ export const removeShieldPasskey = (cred: string) =>
     return true;
   });
 
-export const unlockWithLink = async (payload: Uint8Array): Promise<'ok' | 'bad' | 'stale'> => {
+const tryLink = async (payload: Uint8Array): Promise<'ok' | 'bad' | 'stale'> => {
   const myId = store.get(myIdAtom);
   if (!myId || store.get(shieldStateAtom) !== 'locked') return 'bad';
   store.set(shieldBusyAtom, true);
@@ -304,6 +311,8 @@ export const unlockWithLink = async (payload: Uint8Array): Promise<'ok' | 'bad' 
     store.set(shieldBusyAtom, false);
   }
 };
+
+export const unlockWithLink = (payload: Uint8Array): Promise<'ok' | 'bad' | 'stale'> => shieldTurns(tryLink(payload));
 
 export type GiveSeed = { seed: Uint8Array; kid: Uint8Array; createdMs: number };
 
@@ -371,9 +380,9 @@ export const setLinkPhones = async (on: boolean) => {
   store.set(shieldCanLinkAtom, on);
 };
 
-export const confirmSetup = (phrase: string) => busy(() => useWords(phrase, null));
+export const confirmSetup = (phrase: string) => shieldTurns(busy(() => useWords(phrase, null)));
 
-export const unlockShield = (phrase: string) => busy(() => useWords(phrase, store.get(shieldMeAtom)?.key?.kid ?? null));
+export const unlockShield = (phrase: string) => shieldTurns(busy(() => useWords(phrase, store.get(shieldMeAtom)?.key?.kid ?? null)));
 
 export const resetShield = (phrase: string) => busy(() => useWords(phrase, null));
 
@@ -409,7 +418,7 @@ const openAgain = async () => {
 
 onLockElsewhere((change) => {
   if (change === 'open') {
-    if (pressed) void openAgain();
+    if (pressed) void shieldTurns(openAgain());
   } else if (store.get(shieldStateAtom) === 'ready') lockHere();
   else {
     presses++;

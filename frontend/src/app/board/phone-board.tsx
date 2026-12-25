@@ -1,27 +1,29 @@
-import { RiLockLine, RiPushpinLine } from '@remixicon/react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { RiArrowLeftSLine, RiLockLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Link } from 'react-router-dom'
 
-import { NoThreads, OpText } from '@/app/board/catalog'
-import { Ago } from '@/app/board/clock'
-import { NewThreadDialog } from '@/app/board/compose'
+import { BoardSearchBox, NoThreads, OpText, setBoardQuery, threadMatches, useBoardQuery } from '@/app/board/catalog'
+import { LastPost } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
-import { resumeWaiting } from '@/app/board/drafts'
 import { LeadThumb } from '@/app/board/lead-thumb'
+import { NewThreadButton } from '@/app/board/new-thread-button'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
+import { shouldIgnore } from '@/infra/save-shortcut'
 import { Button } from '@/shared-components/Button'
+import { useSheetBack } from '@/shared-components/MobileSheet'
 import { PhoneBar } from '@/shared-components/PhoneBar'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
+import { Tooltip } from '@/shared-components/Tooltip'
 import { shortCount } from '@/utils/count'
 
 const MORE_PX = 600
 const BONES = 7
 const KEEP = 50
-const HEAD = 'border-b-[3px] px-3 pb-2 pt-3 font-code text-[11px] leading-[14px] text-textTertiary'
 const ROW = 'flex min-h-[88px] w-full gap-2.5 border-b border-primaryStroke p-2.5'
 
 const tops = new Map<string, number>()
@@ -33,25 +35,75 @@ function park(place: string, top: number) {
   if (tops.size > KEEP && oldest !== undefined) tops.delete(oldest)
 }
 
-export function PhoneBoardBar({ board, archive }: { board: Board | null; archive: boolean }) {
-  const back = usePhoneBack()
-  const slug = board?.slug ?? ''
-  const [composing, setComposing] = useState(false)
-  const waiting = !!board && !archive && resumeWaiting(slug)
-  if (waiting && !composing) setComposing(true)
+const ROUND = "relative mx-1 mb-[5px] size-9 shrink-0 px-0 py-0 after:absolute after:-inset-[5px] after:content-[''] max-md:min-h-9"
+const FIELD = 'phone-board-search'
+const OPENER = 'board-search-open'
+
+const focus = (id: string) => document.getElementById(id)?.focus({ preventScroll: true })
+
+function useSearching(slug: string) {
+  const words = useBoardQuery(slug)
+  const [asked, setAsked] = useState(false)
+  const searching = asked || words !== ''
+  const close = () => {
+    flushSync(() => {
+      setBoardQuery(slug, '')
+      setAsked(false)
+    })
+    focus(OPENER)
+  }
+  const open = () => {
+    flushSync(() => setAsked(true))
+    focus(FIELD)
+  }
+  useSheetBack(close, searching, true)
+  return { searching, open, close }
+}
+
+function SearchRow({ board, onClose }: { board: Board; onClose: () => void }) {
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (shouldIgnore(e.nativeEvent)) return
+    if (e.key === 'Escape') onClose()
+    if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.target.blur()
+  }
   return (
-    <>
-      <PhoneBar back={back}>
-        {!archive && (
-          <Button id="board-new-thread" variant="primary" size="sm" disabled={!board} onClick={() => setComposing(true)} className="ml-auto h-11 shrink-0 px-3.5 py-0 text-[13px]">
-            new thread
-          </Button>
-        )}
-      </PhoneBar>
-      {board && composing && (
-        <NewThreadDialog board={slug} boardTitle={board.title} postMax={board.postMax ?? 2000} initialFile={null} onClose={() => setComposing(false)} />
+    <div role="search" onKeyDown={onKeyDown} className="relative flex h-full min-w-0 flex-1 items-center pb-[5px] pr-1">
+      <h1 id="board-title" className="sr-only">{`/${board.slug}/`}</h1>
+      <button
+        id="board-search-close"
+        type="button"
+        aria-label="close search"
+        onClick={onClose}
+        className="flex size-11 shrink-0 items-center rounded-control pl-2 text-textTertiary active:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue"
+      >
+        <RiArrowLeftSLine aria-hidden size={20} />
+      </button>
+      <BoardSearchBox board={board.slug} id={FIELD} />
+    </div>
+  )
+}
+
+export function PhoneBoardBar({ slug, board, archive, onCompose }: { slug: string; board: Board | null; archive: boolean; onCompose: () => void }) {
+  const back = usePhoneBack()
+  const { searching, open, close } = useSearching(slug)
+  return (
+    <PhoneBar
+      back={back}
+      name={board && `/${board.slug}/`}
+      color={board ? boardColor(board.hue) : undefined}
+      titleId="board-title"
+      tag={archive ? 'archive' : undefined}
+      search={board && searching ? <SearchRow board={board} onClose={close} /> : undefined}
+    >
+      <Tooltip content="search" hideOnPress>
+        <Button id={OPENER} size="sm" aria-label="search" disabled={!board} onClick={open} className={ROUND}>
+          <RiSearchLine aria-hidden size={18} />
+        </Button>
+      </Tooltip>
+      {!archive && (
+        <NewThreadButton disabled={!board} onClick={onCompose} className={ROUND} />
       )}
-    </>
+    </PhoneBar>
   )
 }
 
@@ -75,10 +127,6 @@ function RowBones() {
 export function PhoneBoardBones() {
   return (
     <div className="h-full overflow-hidden">
-      <div className={`${HEAD} border-primaryStroke`}>
-        <Bone className="mb-1.5 mt-0.5 h-[25px] w-32" />
-        <Bone className="h-[14px] w-20" />
-      </div>
       <RowBones />
     </div>
   )
@@ -105,14 +153,12 @@ function Row({ card }: { card: ThreadCard }) {
           <span className="mt-auto flex min-w-0 items-center gap-1.5 whitespace-nowrap font-code text-[10.5px] leading-[14px] tabular-nums text-textTertiary">
             {card.sticky && <RiPushpinLine role="img" aria-label="pinned" size={11} className="shrink-0 text-caution" />}
             {card.closed && <RiLockLine role="img" aria-label="locked" size={11} className="shrink-0 text-decrease" />}
-            <span>
-              {`no.${card.opNum} · `}
-              <Ago at={card.createdAt} short />
-            </span>
-            <span className="ml-auto text-textSecondary">
+            <span className="shrink-0">{`no.${card.opNum} ·`}</span>
+            <span className="shrink-0 text-textSecondary">
               <b className="font-semibold text-textPrimary">{shortCount(card.replies)}</b>
               {` re · ${shortCount(card.views)} ${card.views === 1 ? 'view' : 'views'}`}
             </span>
+            <LastPost card={card} className="h-[14px] leading-[14px]" />
           </span>
         </span>
       </Link>
@@ -121,9 +167,8 @@ function Row({ card }: { card: ThreadCard }) {
 }
 
 export function PhoneBoard({
-  place,
-  board,
-  archive,
+  place: kept,
+  query,
   loading,
   failed,
   cards,
@@ -131,8 +176,7 @@ export function PhoneBoard({
   next
 }: {
   place: string
-  board: Board
-  archive: boolean
+  query: string
   loading: boolean
   failed: boolean
   cards: ThreadCard[]
@@ -141,20 +185,18 @@ export function PhoneBoard({
 }) {
   const { filters } = useFilters()
   const scroller = useRef<HTMLDivElement>(null)
-  const color = boardColor(board.hue)
-  const count = archive ? board.archived : board.threads
-  const shown = cards.filter((card) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`))
+  const place = query ? `${kept}?${query}` : kept
+  const shown = cards.filter((card) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`) && threadMatches(query, card))
   useLayoutEffect(() => {
     const box = scroller.current
-    const top = tops.get(place)
-    if (!loading && box && top) box.scrollTop = top
-  }, [place, loading])
+    if (!loading && box) box.scrollTop = tops.get(place) ?? 0
+  }, [place, loading, failed])
   const loadNext = () => {
     const box = scroller.current
     if (!box || loading || !more || box.scrollHeight - box.scrollTop - box.clientHeight >= MORE_PX) return
     void next()
   }
-  useEffect(loadNext, [loading, more, cards.length])
+  useEffect(loadNext, [loading, more, cards.length, query])
   return (
     <div
       ref={scroller}
@@ -165,12 +207,6 @@ export function PhoneBoard({
       }}
       className="h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[env(safe-area-inset-bottom)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
-      <section className={HEAD} style={{ borderColor: color, background: `color-mix(in srgb, ${color} 9%, rgb(var(--background)))` }}>
-        <h1 id="board-title" className="truncate text-[26px] font-bold leading-[33px]" style={{ color }}>
-          /{board.slug}/
-        </h1>
-        <p className="truncate tabular-nums">{`${board.title === board.slug ? '' : `${board.title} · `}${archive ? 'archive · ' : ''}${count} ${count === 1 ? 'thread' : 'threads'}`}</p>
-      </section>
       {loading ? (
         <RowBones />
       ) : shown.length === 0 ? (

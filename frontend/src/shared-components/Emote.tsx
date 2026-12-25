@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { emoteSrc, type Emote as EmoteInfo } from '@/infra/emotes';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
 import { MediaBox } from '@/shared-components/MediaBox';
 import { TIP_CARD, Tooltip } from '@/shared-components/Tooltip';
@@ -35,7 +36,7 @@ export function Emote({
       setSheet(null);
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSheet(null);
+      if (e.key === 'Escape' && !shouldIgnore(e)) setSheet(null);
     };
     document.addEventListener('pointerdown', away, true);
     document.addEventListener('keydown', escape);

@@ -83,7 +83,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     await held
     return Response.json({ talk })
   }
-  if (init.method !== 'POST') return Response.json([])
+  if (init.method !== 'POST') return Response.json(path.startsWith('/api/dm/') ? { lines: [] } : [])
   asked.push({ path, key: (init.headers as Record<string, string>)['idempotency-key'] })
   if (lost) throw new TypeError('Failed to fetch')
   return Response.json({ id: 7, from: 'ann', to: 'bob', text: 'hi', at: 1, images: [], reply: null, name: 'cats-1' }, { status: 201 })

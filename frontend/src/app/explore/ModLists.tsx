@@ -4,6 +4,7 @@ import { type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, typ
 import { joined, markedParts, PAGE_SIZE, reshelved, SEARCH_DELAY_MS, type Shelf, tickets, typingTarget } from '@/app/explore/mod-lists';
 import type { Page, PageAsk } from '@/infra/api';
 import { type ModListEvent, modListEventAtom } from '@/infra/atoms/room-atoms';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { Face } from '@/shared-components/Face';
 import { useGroupDisabled } from '@/shared-components/group-disabled';
@@ -228,7 +229,7 @@ export function useSlashFocus(target: () => HTMLElement | null): void {
 
 export function clearOnEscape(value: string, clear: () => void) {
   return (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Escape' || !value) return;
+    if (e.key !== 'Escape' || !value || shouldIgnore(e.nativeEvent)) return;
     e.preventDefault();
     e.stopPropagation();
     clear();

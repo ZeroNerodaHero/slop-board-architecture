@@ -44,12 +44,13 @@ import {
   saveMyBio,
   whyNotEditAtom
 } from '@/infra/atoms/profile-atoms';
-import { closeUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
+import { leaveUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
 import { api, groupWords } from '@/infra/api';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { cleanSocials, type Socials as SocialsDoc } from '@/infra/socials';
 import { cleanName, isValidName } from '@/infra/names';
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { AvatarDialog } from '@/shared-components/AvatarDialog';
 import { Badge } from '@/shared-components/Badge';
@@ -286,7 +287,7 @@ function Rename({ me }: { me: string }) {
               void rename();
             }}
             onKeyDown={(e) => {
-              if (e.key !== 'Enter' || e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement)) return;
+              if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent) || !(e.target instanceof HTMLInputElement)) return;
               e.preventDefault();
               e.stopPropagation();
               void rename();
@@ -382,7 +383,7 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
           onChange={(e) => change(e.target.value)}
           onBlur={() => void flush()}
           onKeyDown={(e) => {
-            if (e.key !== 'Enter') return;
+            if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
             e.preventDefault();
             void flush();
           }}
@@ -527,11 +528,11 @@ export function ProfileTab() {
                 })}
             </p>
             {named && (
-              <div className="mt-1 flex gap-1.5">
+              <div className="mt-1 flex flex-wrap gap-1.5">
                 <Link
                   id="profile-your-page"
                   to={`/profile/${name}`}
-                  onClick={closeUserModal}
+                  onClick={leaveUserModal}
                   className={buttonClassName('secondary', 'gap-1.5 whitespace-nowrap', 'sm')}
                 >
                   <RiUserLine aria-hidden size={14} />
@@ -540,7 +541,7 @@ export function ProfileTab() {
                 <Link
                   id="profile-about-me"
                   to={`/about-me/${encodeURIComponent(name)}`}
-                  onClick={closeUserModal}
+                  onClick={leaveUserModal}
                   className={buttonClassName('secondary', 'gap-1.5 whitespace-nowrap', 'sm')}
                 >
                   <RiUserSmileLine aria-hidden size={14} />

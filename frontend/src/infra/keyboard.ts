@@ -6,6 +6,7 @@ const KEYBOARD_GAP = 120;
 export const BLUR_GRACE_MS = 150;
 const TAP_SLOP = 10;
 const KEEP = 12;
+const IN_PAGE = { childList: true, subtree: true };
 
 export type Keyboard = {
   height: number;
@@ -77,6 +78,16 @@ function repin() {
   }
 }
 
+export function pinNewPage() {
+  if (!pinned || pinned.path === location.pathname) return;
+  pinned = { y: 0, path: location.pathname };
+  document.documentElement.style.setProperty('--lock-y', '0px');
+}
+
+export function pageTop(): number {
+  return pinned ? pinned.y : window.scrollY;
+}
+
 let pages = 0;
 export function usePinnedPage(on: boolean) {
   useEffect(() => {
@@ -145,6 +156,7 @@ export function installMobileKeyboard() {
     if (!typedIn(e.target as Element)) return;
     window.clearTimeout(grace);
     focused = e.target as HTMLElement;
+    gone.observe(document, IN_PAGE);
     pin();
     measure();
     requestAnimationFrame(() => {
@@ -152,12 +164,14 @@ export function installMobileKeyboard() {
     });
   };
   const focusout = () => {
+    gone.disconnect();
     window.clearTimeout(grace);
     measure();
     grace = window.setTimeout(() => {
       const now = document.activeElement;
       if (typedIn(now)) {
         focused = now;
+        gone.observe(document, IN_PAGE);
       } else {
         focused = null;
         unpin();
@@ -165,6 +179,9 @@ export function installMobileKeyboard() {
       measure();
     }, BLUR_GRACE_MS);
   };
+  const gone = new MutationObserver(() => {
+    if (focused && document.activeElement !== focused) focusout();
+  });
 
   let tap: { x: number; y: number; on: EventTarget | null } | null = null;
   const touchstart = (e: TouchEvent) => {
@@ -206,6 +223,7 @@ export function installMobileKeyboard() {
     document.addEventListener('focusout', focusout);
     if (typedIn(document.activeElement)) {
       focused = document.activeElement;
+      gone.observe(document, IN_PAGE);
       pin();
     }
     measure();
@@ -222,6 +240,7 @@ export function installMobileKeyboard() {
     document.removeEventListener('touchend', touchend, { capture: true });
     document.removeEventListener('focusin', focusin);
     document.removeEventListener('focusout', focusout);
+    gone.disconnect();
     window.clearTimeout(grace);
     cancelAnimationFrame(frame);
     frame = 0;
@@ -288,31 +307,64 @@ export function keepFocus(e: ReactPointerEvent) {
   if (e.pointerType !== 'mouse' && typedIn(document.activeElement)) e.preventDefault();
 }
 
-const handled = new WeakMap<HTMLElement, { touching: boolean; at: number }>();
+const handled = new WeakMap<HTMLElement, { touching: boolean; finger: boolean; at: number; moved: number; follows: () => boolean }>();
 const HAND_MS = 600;
+const END_PX = 1;
 const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 
 export const MEDIA_SIZED = 'chat-media-sized';
 
-export function watchScrollIntent(el: HTMLElement): () => void {
-  const hand = { touching: false, at: 0 };
+export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () => void {
+  const hand = { touching: false, finger: false, at: 0, moved: -HAND_MS, follows: () => follows() && !left() };
   handled.set(el, hand);
+  let byHand = false;
+  let last = el.scrollTop;
+  const left = () => {
+    const rose = el.scrollTop < last;
+    last = el.scrollTop;
+    if (el.scrollHeight - last - el.clientHeight <= END_PX) byHand = false;
+    else if (rose && userScrolling(el)) byHand = true;
+    return byHand;
+  };
+  const moves = () => {
+    hand.moved = performance.now();
+  };
+  const glides = () => {
+    if (!follows() && performance.now() - hand.moved < HAND_MS) moves();
+  };
   const down = () => {
     hand.touching = true;
+  };
+  const finger = (e: TouchEvent) => {
+    const on = e.target;
+    const lift = (e: Event) => {
+      if ((e as TouchEvent).touches.length > 0) return;
+      hand.finger = false;
+      moves();
+      on?.removeEventListener('touchend', lift);
+      on?.removeEventListener('touchcancel', lift);
+    };
+    hand.finger = true;
+    on?.addEventListener('touchend', lift, { passive: true });
+    on?.addEventListener('touchcancel', lift, { passive: true });
+    down();
   };
   const up = () => {
     if (!hand.touching) return;
     hand.touching = false;
     hand.at = performance.now();
+    moves();
   };
   const wheel = (e: WheelEvent) => {
+    moves();
     if (e.deltaY < 0) hand.at = performance.now();
   };
   const key = (e: KeyboardEvent) => {
+    moves();
     if (UP_KEYS.has(e.key) || (e.key === ' ' && e.shiftKey)) hand.at = performance.now();
   };
   const win = el.ownerDocument.defaultView ?? window;
-  el.addEventListener('touchstart', down, { passive: true });
+  el.addEventListener('touchstart', finger, { passive: true });
   el.addEventListener('pointerdown', down);
   win.addEventListener('touchend', up, { passive: true });
   win.addEventListener('touchcancel', up, { passive: true });
@@ -320,8 +372,10 @@ export function watchScrollIntent(el: HTMLElement): () => void {
   win.addEventListener('pointercancel', up);
   el.addEventListener('wheel', wheel, { passive: true });
   el.addEventListener('keydown', key);
+  el.addEventListener('scroll', left, { passive: true });
+  el.addEventListener('scroll', glides, { passive: true });
   return () => {
-    el.removeEventListener('touchstart', down);
+    el.removeEventListener('touchstart', finger);
     el.removeEventListener('pointerdown', down);
     win.removeEventListener('touchend', up);
     win.removeEventListener('touchcancel', up);
@@ -329,6 +383,8 @@ export function watchScrollIntent(el: HTMLElement): () => void {
     win.removeEventListener('pointercancel', up);
     el.removeEventListener('wheel', wheel);
     el.removeEventListener('keydown', key);
+    el.removeEventListener('scroll', left);
+    el.removeEventListener('scroll', glides);
     if (handled.get(el) === hand) handled.delete(el);
   };
 }
@@ -336,6 +392,26 @@ export function watchScrollIntent(el: HTMLElement): () => void {
 export function userScrolling(el: HTMLElement): boolean {
   const hand = handled.get(el);
   return !!hand && (hand.touching || performance.now() - hand.at < HAND_MS);
+}
+
+export function handOn(el: HTMLElement): boolean {
+  const hand = handled.get(el);
+  return !!hand && (hand.touching || hand.finger || performance.now() - hand.moved < HAND_MS);
+}
+
+export function pressing(el: HTMLElement): boolean {
+  const hand = handled.get(el);
+  return !!hand && (hand.touching || hand.finger);
+}
+
+export function followsEnd(el: Element): boolean {
+  const hand = handled.get(el as HTMLElement);
+  return !!hand && hand.follows();
+}
+
+export function noteScrollUp(el: Element) {
+  const hand = handled.get(el as HTMLElement);
+  if (hand) hand.at = performance.now();
 }
 
 export function forgetScroll(el: HTMLElement) {
@@ -347,7 +423,7 @@ export function useBottomPin(list: RefObject<HTMLElement | null>, stuck: { curre
   useEffect(() => {
     const el = list.current;
     if (!el) return;
-    const unwatch = watchScrollIntent(el);
+    const unwatch = watchScrollIntent(el, () => stuck.current);
     const restick = () => {
       if (stuck.current) el.scrollTop = el.scrollHeight;
     };

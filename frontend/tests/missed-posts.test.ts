@@ -38,7 +38,7 @@ Object.assign(globalThis, { SharedWorker: class { port = port } })
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { startEvents } = await import('../src/infra/events.ts')
 const { boardKeys, useBoardEvents, useThreadPosts, useThreads } = await import('../src/app/board/data.ts')
-const { useFeedPosts, useHeldFeed } = await import('../src/app/home/feed-hold.ts')
+const { setFeedHover, useFeedPosts, useHeldFeed } = await import('../src/app/home/feed-hold.ts')
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { createElement, useEffect } = await import('react')
 const { createRoot } = await import('react-dom/client')
@@ -162,6 +162,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  setFeedHover(false)
   stale = null
   hold = null
   broken = null
@@ -434,4 +435,86 @@ test('the home feed gets what was lost while the socket stayed open', async () =
   await rest()
   assert.deepEqual(shown, [op + 1, op])
   assert.deepEqual(asked, ['/api/feed', `/api/feed?seen=${op + 1}`])
+})
+
+async function waitingUnderTheMouse(id: number) {
+  draw(Home)
+  await connect()
+  setFeedHover(true)
+  live(slug, id)
+  await rest()
+  assert.deepEqual(shown, [id - 1])
+  link(false)
+}
+
+test('a post removed while the link was down stays gone when the mouse leaves the list', async () => {
+  const op = posts.get(slug)![0]!
+  await waitingUnderTheMouse(op + 1)
+  posts.set(slug, [op])
+  await connect()
+  assert.deepEqual(shown, [op])
+  setFeedHover(false)
+  await rest()
+  assert.deepEqual(shown, [op])
+})
+
+test('a post made while the link was down stays above the one that waited under the mouse', async () => {
+  const op = posts.get(slug)![0]!
+  await waitingUnderTheMouse(op + 1)
+  posts.set(slug, [op, op + 1, op + 2])
+  await connect()
+  setFeedHover(false)
+  await rest()
+  assert.deepEqual(shown, [op + 2, op + 1, op])
+  live(slug, op + 3)
+  await rest()
+  assert.deepEqual(shown, [op + 3, op + 2, op + 1, op])
+})
+
+test('a post that waits under the mouse is not lost when the list cannot be read again', async () => {
+  const op = posts.get(slug)![0]!
+  queryClient.setDefaultOptions({ queries: { retryDelay: 1 } })
+  await waitingUnderTheMouse(op + 1)
+  broken = () => true
+  await connect()
+  assert.deepEqual(shown, [op])
+  setFeedHover(false)
+  await rest()
+  assert.deepEqual(shown, [op + 1, op])
+})
+
+test('a post that waits under the mouse is not lost when a cache answers with an older copy', async () => {
+  const op = posts.get(slug)![0]!
+  stale = (url) => (Number(url.searchParams.get('seen')) > op ? undefined : new Map([[slug, [op]]]))
+  await waitingUnderTheMouse(op + 1)
+  newest = () => null
+  await connect()
+  setFeedHover(false)
+  await rest()
+  assert.deepEqual(shown, [op + 1, op])
+})
+
+test('a post that came while the list was read and was removed before it was read again stays gone', async () => {
+  const op = posts.get(slug)![0]!
+  draw(Home)
+  await connect()
+  setFeedHover(true)
+  link(false)
+  let go = () => {}
+  hold = new Promise<void>((done) => (go = done))
+  const asks = asked.length
+  link(true)
+  await until(() => asked.length > asks)
+  live(slug, op + 1)
+  link(false)
+  posts.set(slug, [op])
+  const again = asked.length
+  link(true)
+  await until(() => asked.length > again)
+  go()
+  await rest()
+  assert.deepEqual(shown, [op])
+  setFeedHover(false)
+  await rest()
+  assert.deepEqual(shown, [op])
 })

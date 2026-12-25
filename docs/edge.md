@@ -1,11 +1,11 @@
-# edge and data node (no GCP)
+# edge and data node
 
 Two machines run the site.
 
 | machine | where | runs | keeps |
 | --- | --- | --- | --- |
-| **edge**: OVH b3-8 `40.160.95.7` | Virginia | caddy (TLS, routing), nginx edge cache, fleet, voice, stats, agent | nothing that matters: pages, caches, stats history, backups of the node |
-| **data node**: the ThinkPad `eve-thinkpad-t490` | home | api ×3, chat, events, postgres, redis, seaweedfs (s3), agent, node-ctl | every account, chat, upload |
+| **edge**: the edge machine, `<edge ip>` | a data center | caddy (TLS, routing), nginx edge cache, fleet, voice, stats, agent | nothing that matters: pages, caches, stats history, backups of the node |
+| **data node**: the home machine | home | api ×3, chat, events, postgres, redis, seaweedfs (s3), agent, node-ctl | every account, chat, upload |
 
 They talk over WireGuard `10.66.7.0/24`: the edge is `10.66.7.1` (`wg0`, udp 51820), the node
 dials out to it (`wg-slop`, keepalive 25 s, `wg-quick@wg-slop` enabled at boot). The home router
@@ -13,7 +13,7 @@ forwards nothing.
 
 ```
 browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/* ─ nginx cache ─ caddy :8081 ─┐
-                                        ├─ everything else (api, chat, events) ───────────────┤─ wg ─ ThinkPad
+                                        ├─ everything else (api, chat, events) ───────────────┤─ wg ─ home
                                         └─ /voice ─ voice (on the edge)                      ┘
 ```
 
@@ -38,7 +38,7 @@ browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/* ─ n
   node's tunnel address for the edge's fleet.
 - `scripts/backup-pull.sh`: the edge pulls a backup from the node every night.
 - `scripts/node-host.sh`: once on the node. lid close and sleep do nothing, and docker keeps its
-  data in `/home/docker` (`/var` is 22 GB, `/home` 833 GB).
+  data in `/home/docker`.
 
 ## edge cache
 
@@ -283,24 +283,21 @@ They are the **link to the edge** chart on the node's Host tab of https://stats.
 machine that pushes isn't pulled; one that stops pushing for 45 s is pulled again, and after
 `DOWN_AFTER` failed pulls it shows `agent DOWN`. No webhook alerts.
 
-## ssh to the ThinkPad from the edge
+## ssh to the home machine from the edge
 
 ```
-ssh debian@40.160.95.7
-ssh thinkpad            # eve@10.66.7.2 over the tunnel
+ssh <user>@<edge ip>
+ssh thinkpad            # the home machine, over the tunnel
 ```
 
-`~/.ssh/config` on the edge has `Host thinkpad` (`HostName 10.66.7.2`, `User eve`,
-`IdentityFile ~/.ssh/id_ed25519`). The key is in eve's `~/.ssh/authorized_keys` with
-`from="10.66.7.1"`, so it only works from the edge over the tunnel. eve runs `sudo` without a password
-only for `git`, `docker`, `systemctl` and `~/STREAM/slop-stream-architecture/scripts/*`. The node's
-firewall lets only `10.66.7.1` open connections to `10.66.7.2`. The old GCP tunnel is still up on
-the node as `wg-gcp` until GCP is gone: `sudo systemctl disable --now wg-quick@wg-gcp`.
+`thinkpad` is a name in the edge's `~/.ssh/config` for the home machine's tunnel address. `deploy.sh`
+(`NODE_PAGES_SSH`) and `backup-pull.sh` (`SLOP_BACKUP_HOST`) use it when nothing else is set, and so do the commands
+below. The home machine takes connections only from the edge, over the tunnel.
 
 ## backups
 
 `slop-backup.timer` on the edge (03:17 America/Chicago, `systemctl list-timers slop-backup.timer`)
-runs `scripts/backup-pull.sh` as `debian`. It pulls `nodentity.dump`, `debug.dump`, `blog.dump` (pg_dump `-Fc`), `s3.tar.gz` and `admin-audit.tar.gz` into `/srv/backups/<date>`, keeps
+runs `scripts/backup-pull.sh` as the edge's own login. It pulls `nodentity.dump`, `debug.dump`, `blog.dump` (pg_dump `-Fc`), `s3.tar.gz` and `admin-audit.tar.gz` into `/srv/backups/<date>`, keeps
 14 days, `/srv/backups/latest` is the newest. The `debug` and `blog` databases are skipped only when the node
 answers that they do not exist. When the question itself fails three times, 10 seconds apart, the run fails and
 `latest` stays where it was. `test/edge/backup-dbs-test.sh` checks this.
@@ -340,18 +337,171 @@ Stats mounts that one folder read-only (`monitor/beside-app.yml`, `STATS_BACKUP_
   and again only after a newer backup has turned old. A webhook that never took it in about an hour gets it anew. Stats remembers the last time it read (`backup-last-ok` in its data
   folder), so a file that disappears later still ends in that post. `unknown` from the start posts nothing.
 
-The folder has to belong to `debian`: `sudo install -d -o debian -g debian -m 0755 /srv/backup-status`. When it is missing,
+The folder has to belong to the login the backup runs as: as that login, `sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0755 /srv/backup-status`. When it is missing,
 docker makes it as root on the first start, stats runs, and the script cannot write to it until that command is run. Do not
 delete the folder and make it again while stats runs: the container keeps the deleted one until it is recreated.
 `test/fleet/backup-status-test.sh` checks the script and the mount.
 
-Restore on a fresh node:
+### restore on a fresh node
+
+**Stop and read this first.** These steps replace everything the node holds: accounts, posts, pictures, blog. They are only for a
+fresh node that has nothing worth keeping, and only with the owner's own yes. On a node that still has its data they
+take the site's data away. If you are not sure which one you have, step 2 shows it.
+
+Run them from top to bottom, on the edge in one terminal unless a step says "on the node". When a step fails or shows something
+else than it says here, stop there. The site is down until step 6. Until the end, nobody deploys to the node or touches it from
+the fleet page. `test/edge/restore-steps-test.sh` runs steps 1, 4, 5, 7 and 8 as they
+stand here against a real storage and a real postgres in CI.
+
+1. Pick the last backup from before the loss, by its date, and put the date in `day`. Do not take `latest` on trust: once
+   the fresh node runs, the next night makes `latest` a copy of the empty node. The second line keeps the backup from being
+   removed after 14 days (it takes no room), and the last ones read the pictures' archive to its very end.
 
 ```
-cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists'
-cat s3.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i s3 tar -C /data -xf -'
-cat admin-audit.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i admin-api tar -C /var/lib/admin-audit -xf -'
+day=<date>
+cd /srv/backups && [ -s "$day/nodentity.dump" ] && mkdir -p "keep-$day" && { cp -alf "$day/." "keep-$day/" 2>/dev/null; diff -r "$day" "keep-$day"; } && cd "keep-$day" && ls -l
+whole() { gzip -t s3.tar.gz && tar -tzf s3.tar.gz >/dev/null && [ "$(gunzip -c s3.tar.gz | tail -c 1024 | tr -d '\0' | wc -c)" -eq 0 ]; }
+tar -tzvf s3.tar.gz | grep -E '/filerldb2/$|\.dat$'
+whole && echo "the archive is complete, it needs $(gunzip -c s3.tar.gz | wc -c) bytes on the node"
 ```
+
+   There must be `nodentity.dump`, `debug.dump`, `blog.dump`, `s3.tar.gz` and `admin-audit.tar.gz` (older backups have no
+   admin log: skip step 7). It must say `the archive is complete` and list `filerldb2/`, a `nodentity_<n>.dat` and a
+   `blog_<n>.dat`, none of them 0 bytes. If not, take an older backup.
+   When you come back later and the backup itself is gone, use `day=keep-<date>`.
+
+2. Start the fresh node with the "first start" command under "deploy" below. The lost node still holds the three primary locks,
+   so before the fresh one is paired (`docs/fleet.md`), release `database`, `redis` and `s3` here, each with
+   `sudo slop-fleet-hub primary release <kind> <lost node>`. Then look at what the node holds:
+
+```
+ssh thinkpad 'hostname; sudo docker exec database psql -U nodentity -d nodentity -tAc "SELECT count(*) FROM users"'
+ssh thinkpad 'echo "fs.verify /buckets" | sudo docker exec -i s3 weed shell | tail -n 1; sudo docker exec s3 df -h /data'
+```
+
+   The name must be the fresh node's. The accounts, and the files in `verified <n> files`, must be 0 or close to it: if one is
+   not, this node has data, so stop and ask the owner. `/data` needs more room than the archive.
+
+3. On the node, from the repo: make what the backup needs, then stop everything that writes. The api made its tables and the
+   `debug` database when it started. `blog` makes the `blog` database and role (`scripts/blog.sh`), `admin` makes the roles
+   `admin_ro` and `admin_rw` and the admin log's volume. Both need the node's `.env`, which is not in the backup. An api that
+   writes during step 4 costs tables their keys, so none may run, a preview slot's neither.
+
+```
+./scripts/deploy.sh blog
+./scripts/deploy.sh admin
+sudo ./scripts/slop-node --services database,redis,s3 --allow-primary
+sudo docker stop blog-api admin-api
+```
+
+4. The databases, from the edge again. Paste the whole block. It first copies what the node holds now to
+   `/srv/backups/before-restore-<time>` on the edge and reads each copy to its end. Only when all three are whole does it restore.
+   When it says `STOP`, nothing was restored: fix the cause (often a full disk or a dropped connection) and paste it again.
+
+```
+now="before-restore-$(date +%Y%m%d-%H%M%S)"
+part="/srv/backups/unfinished-$now"
+copy() {
+  ssh thinkpad "sudo docker exec database pg_dump -U nodentity -Fc $1" </dev/null >"$part/$1.dump" &&
+    [ "$(head -c 5 "$part/$1.dump")" = PGDMP ] &&
+    cat "$part/$1.dump" | ssh thinkpad 'sudo docker exec -i database pg_restore -f /dev/null'
+}
+if mkdir -m 0700 "$part" && copy nodentity && copy debug && copy blog && [ ! -e "/srv/backups/$now" ] && mv "$part" "/srv/backups/$now"; then
+  echo "what the node had is in /srv/backups/$now"
+  cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists'
+  cat debug.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d debug --clean --if-exists'
+  cat blog.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d blog --clean --if-exists'
+else
+  rm -rf "$part"
+  echo "STOP: the copy failed, nothing was restored"
+fi
+```
+
+   When the node runs a newer version than the backup, `cannot drop`, `already exists` and `multiple primary keys` do no harm.
+   Any other error means stop. After a dropped connection during a restore, go back to the folder of step 1 and run only that
+   `cat` line again, and the ones after it: only then is `COPY failed` with `duplicate key` fine too, those rows were already in.
+   Pasting the whole block again is safe too: it makes a new folder and leaves the first one alone.
+
+5. The pictures. The storage has to be stopped and its `/data` empty before the archive goes in: a running one keeps its own
+   list of files and does not see the restored ones, and its own volumes next to the restored ones make pictures come and go
+   with each restart. Paste the whole block. It checks the archive again, stops the storage, moves what is in `/data` to
+   `/data/before-restore-<time>` (nothing is deleted), unpacks, and starts the storage. A part that fails ends it there: fix
+   the cause and run the whole block again. Only `the pictures are in` means it worked.
+
+```
+aside="before-restore-$(date +%Y%m%d-%H%M%S)"
+stopped() { [ "$(ssh thinkpad 'sudo docker inspect -f "{{.State.Running}}" s3')" = false ]; }
+whole &&
+  ssh thinkpad 'sudo docker stop s3' &&
+  stopped &&
+  ssh thinkpad "sudo docker run --rm --volumes-from s3 --entrypoint sh chrislusf/seaweedfs:4.48 -c 'mkdir /data/$aside && find /data -mindepth 1 -maxdepth 1 ! -name before-restore-\* -exec mv {} /data/$aside/ \; && ! find /data -mindepth 1 -maxdepth 1 ! -name before-restore-\* | grep -q .'" &&
+  cat s3.tar.gz | ssh thinkpad 'sudo docker run --rm -i --volumes-from s3 --entrypoint tar chrislusf/seaweedfs:4.48 -C /data -xzf -' &&
+  stopped &&
+  ssh thinkpad 'sudo docker start s3' &&
+  echo "the pictures are in"
+```
+
+6. On the node, start the apps again. The api brings a backup from an older version up to the running one. When `admin role`
+   says something does not exist, the api is not done yet: run it again.
+
+```
+sudo ./scripts/slop-node --services api,chat,events,database,redis,s3 --allow-primary --replicas api=3 --start
+sudo docker start blog-api admin-api
+./scripts/deploy.sh admin role
+```
+
+7. The admin log, from the edge, in the folder of step 1. Paste the whole block. It first copies the node's present log to the
+   newest `before-restore-<time>` folder, the one step 4 made. An empty log is fine. When it says `STOP`, nothing was unpacked.
+
+```
+copies="$(ls -d /srv/backups/before-restore-20* | tail -n 1)"
+log="$copies/admin-audit-$(date +%Y%m%d-%H%M%S).tar"
+if [ -n "$copies" ] && [ ! -e "$log" ] &&
+  ssh thinkpad 'sudo docker exec admin-api tar -C /var/lib/admin-audit -cf - .' </dev/null >"$log.part" &&
+  [ -s "$log.part" ] && tar -tf "$log.part" >/dev/null && [ "$(tail -c 1024 "$log.part" | tr -d '\0' | wc -c)" -eq 0 ] &&
+  mv "$log.part" "$log"; then
+  echo "the node's own admin log is in $log"
+  cat admin-audit.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i admin-api tar -C /var/lib/admin-audit -xf -'
+else
+  rm -f "$log.part"
+  echo "STOP: the copy failed, nothing was unpacked"
+fi
+```
+
+8. Read pictures back from the storage itself. `/api/health` says `s3: true` even when every picture is gone, and a page can
+   show a picture from a cache.
+
+```
+ssh thinkpad 'echo "fs.verify /buckets" | sudo docker exec -i s3 weed shell | tail -n 1'
+ssh thinkpad 'sudo docker exec -i s3 sh' <<'SH'
+for b in nodentity blog; do
+  echo "$b:"
+  echo "fs.verify -v /buckets/$b" | weed shell | sed -n 's/^file: \(.*\) needles.*/\1/p' | tail -n 3 |
+    while read -r f; do echo "$f $(wget -q -O - "http://127.0.0.1:8888$f" | wc -c) bytes"; done
+done
+SH
+```
+
+   The first line must say `error 0 files` and more than `verified 0 files`. Both `nodentity:` and `blog:` must list pictures,
+   none with 0 bytes. An empty list means the pictures are not there. Then open a thread with a picture and a blog post with a
+   picture.
+
+**Where the copies are.** What the node held before is kept in two places, and both stay until the owner says they can go.
+
+The databases and the admin log are on the edge, in `/srv/backups/before-restore-<time>`. Nothing removes them by itself, and they
+hold private data. Each paste of step 4 makes one more folder. The first one of this restore holds the databases as the node had
+them, and the oldest `admin-audit-<time>.tar` in these folders is its admin log. To go back, stop the apps with the last two lines of
+step 3, then `cd` into that first folder and paste step 4 there: it restores the dumps of the folder you are in. Start the apps with
+step 6. For the admin log, run this in the folder that has it:
+
+```
+cat admin-audit-<time>.tar | ssh thinkpad 'sudo docker exec -i admin-api tar -C /var/lib/admin-audit -xf -'
+```
+
+The pictures are on the node. The `before-restore-<time>` folders stay in `/data`, and go into every later backup, until the
+owner says they can go. The first holds what the node had. Each repeat of step 5 makes one more, with what a failed unpack left, or the rest of what the node had
+when the move itself failed. To go back, stop `s3`, move the restored files out of `/data`, move the contents of the first folder back
+into it, and start `s3`.
 
 ## slots
 
@@ -376,7 +526,7 @@ rolls nothing; if ssh fails the deploy warns with the command to run. A run that
 
 ```
 ssh thinkpad
-cd ~/STREAM/slop-stream-architecture
+cd <repo>
 sudo git pull --ff-only
 sudo ./scripts/slop-node --allow-primary --start        # add --tag <tag> to pin one
 ```
@@ -393,4 +543,4 @@ The edge's hub released the three primary locks to the node first
 
 ## firewall (edge)
 
-Open to the internet: tcp 22, 80, 443; udp 7883 (voice), 51820 (WireGuard). Everything else listens on `10.66.7.1` or `127.0.0.1` only. The monitor's own network (`monitor_default`) may also open tcp 3099 on `10.66.7.1`, the slots runner (docs/slots.md).
+Open to the internet: ssh, http and https, voice (udp 7883) and WireGuard. Everything else listens on `10.66.7.1` or `127.0.0.1` only. The monitor's own network (`monitor_default`) may also open tcp 3099 on `10.66.7.1`, the slots runner (docs/slots.md).
