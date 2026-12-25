@@ -1,7 +1,7 @@
 {
   "checked": {
-    "version": "v1435",
-    "commit": "1b21c94a9f9c2524c690e3121fcffd6f3fc4f44a",
+    "version": "v1438",
+    "commit": "6c7b293019a3fe50d795dc4e6c3c9f393cd51a6b",
     "date": "2026-12-25"
   },
   "groups": [
@@ -2697,6 +2697,27 @@
       ]
     },
     {
+      "id": "group-read-open",
+      "group": "groups",
+      "name": "read a group without joining",
+      "what": "Anyone can read a public group and see its pictures, videos and voice messages.",
+      "where": "any public group, logged in or not",
+      "date": "2026-12-25",
+      "pr": 1853,
+      "how": [
+        "You must join to send, react or go in a voice channel.",
+        "A channel that only some roles can see stays hidden, with its pictures too.",
+        "Private groups are for members only."
+      ],
+      "also": [
+        "guest",
+        "members only",
+        "lurk",
+        "logged out",
+        "public group media"
+      ]
+    },
+    {
       "id": "voice-channels",
       "group": "voice",
       "name": "voice channels",
@@ -3968,6 +3989,7 @@
       "date": "2026-12-23",
       "pr": 1432,
       "how": [
+        "Your pfp is in the same place on home, boards, threads, news, groups and people.",
         "It shows friend requests, unread messages and notifications at the top, then a search box and your lists.",
         "The bottom has notifications, settings and log out.",
         "Swipe it right, or press the blurred strip beside it, to close it."
@@ -4044,18 +4066,22 @@
       "id": "phone-settings-tabs",
       "group": "phone",
       "name": "phone settings tabs",
-      "what": "Shows every settings tab at once on a phone.",
+      "what": "On a phone settings opens on a list of its tabs.",
       "where": "the account page on a phone, \"settings\"",
-      "date": "2026-12-24",
-      "pr": 1667,
+      "date": "2026-12-25",
+      "pr": 1854,
       "how": [
-        "The tabs wrap onto rows, so nothing scrolls sideways.",
-        "The \"advanced\" tab and the choice of sidebar side are only on computers."
+        "Pick a tab and the others stay beside it as a row of icons.",
+        "Press the name at the top for a list of every tab.",
+        "Managing a group on a phone works the same way.",
+        "The phone's back button goes to the list first, then closes."
       ],
       "also": [
         "settings on phone",
         "tab row",
-        "advanced tab"
+        "advanced tab",
+        "icon rail",
+        "manage group on a phone"
       ]
     },
     {
@@ -4084,7 +4110,7 @@
       "date": "2026-12-24",
       "pr": 1762,
       "how": [
-        "The header has back, the board name, the thread count and \"new thread\".",
+        "The header has back, the board name, the thread count, a round + for a new thread, and your pfp.",
         "Each row shows the picture, title, replies and views.",
         "Coming back from a thread puts you at the same place in the list."
       ],
@@ -4103,7 +4129,7 @@
       "date": "2026-12-22",
       "pr": 1197,
       "how": [
-        "The header has back, the board name, and the replies and views.",
+        "The header has back, the board name and your pfp.",
         "Going back goes to the board and never to the thread you just left.",
         "Turning the phone keeps your half written comment and your place."
       ],
@@ -4367,7 +4393,7 @@
       "pr": 4,
       "how": [
         "The tabs are profile, groups, security, notifications, appearance, chat, voice, sidebar and advanced.",
-        "It opens on the tab you used last.",
+        "On a computer it opens on the tab you used last, on a phone on a list of the tabs.",
         "The first four are about your account, the rest are kept in this browser."
       ],
       "also": [
@@ -7251,6 +7277,9 @@
     ]
   ],
   "titles": {
+    "1856": "messages: a chat that is still loading no longer marks messages as read",
+    "1854": "phone: settings and group manage open on a list of their tabs",
+    "1853": "groups: anyone can see the pictures, videos and voice messages in a public group",
     "1851": "about page: very heavy texts no longer freeze a visitor's browser",
     "1850": "messages and comments: files you picked stay in a panel inside the box",
     "1849": "new thread: pictures, video, file and voice are now behind one + button",
