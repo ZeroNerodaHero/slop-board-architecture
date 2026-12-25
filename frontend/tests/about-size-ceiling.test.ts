@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const { markdownToHtml } = await import('../src/infra/markdown.ts');
+const { SIZES } = await import('../src/shared-components/about/drawing-cost.ts');
 const { BOXED_MOST, deepSizes, wayOf } = await import('../src/shared-components/about/size-boxes.ts');
 
 const src = (file: string) => readFileSync(join(import.meta.dirname, '../src/shared-components/about', file), 'utf8');
@@ -20,6 +21,13 @@ test('size marks that grow letters stop at one ceiling, which three of the large
     ['2xl', 'min(2em,8rem)']
   ]);
   assert.ok(src('HtmlView.tsx').includes('[&:not([contenteditable])_[data-size]_[data-size]_[data-size]_[data-size]]:contents'));
+});
+
+test('every size that grows letters grows the lines of a heading too', () => {
+  const view = src('HtmlView.tsx');
+  const grown = [...view.matchAll(/\[&_\[data-size="(\w+)"\]\]:leading-relaxed/g)].map((m) => m[1]);
+  assert.deepEqual(grown, Object.keys(SIZES).filter((size) => SIZES[size]! > 1));
+  for (const head of ['h2', 'h3']) assert.match(view, new RegExp(`^  ${head}: `.concat('`[^`]*\\$\\{BIG_WORDS\\}`'), 'm'));
 });
 
 test('only a size mark inside three others is deep', () => {

@@ -16,10 +16,12 @@ export const FROM = 'posted on this profile.';
 export const SIZED =
   '[&_[data-size="xs"]]:text-[length:0.75em] [&_[data-size="sm"]]:text-[length:0.875em] [&_[data-size="lg"]]:text-[length:min(1.25em,8rem)] [&_[data-size="xl"]]:text-[length:min(1.5em,8rem)] [&_[data-size="2xl"]]:text-[length:min(2em,8rem)] [&:not([contenteditable])_[data-size]_[data-size]_[data-size]_[data-size]]:contents';
 
+const BIG_WORDS = '[&_[data-size="lg"]]:leading-relaxed [&_[data-size="xl"]]:leading-relaxed [&_[data-size="2xl"]]:leading-relaxed';
+
 const TAGS: Record<string, string> = {
   p: '',
-  h2: 'text-base font-bold text-textPrimary',
-  h3: 'text-sm font-bold text-textPrimary',
+  h2: `text-base font-bold text-textPrimary ${BIG_WORDS}`,
+  h3: `text-sm font-bold text-textPrimary ${BIG_WORDS}`,
   ul: 'list-disc pl-5',
   ol: 'list-decimal pl-5',
   li: '',
