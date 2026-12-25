@@ -452,6 +452,30 @@ for (const [what, md, at, keys, want] of [
     }
   ]);
 
+if (ENGINE === 'chromium')
+  for (const [md, tag, keys, want] of [
+    ['> green', 'blockquote', ['q', 'Enter', 'Backspace'], '> qxgreen'],
+    ['- tea\n- green', 'li', ['q', 'Enter', 'Backspace'], '- tea\n- qxgreen'],
+    ['tea\n\ngreen', 'p', ['q', 'Enter', 'Backspace'], 'tea\n\nqxgreen'],
+    ['tea\n\n**green**', 'p', ['q', 'Enter', 'ArrowLeft', 'Delete'], 'tea\n\n**qxgreen**'],
+    ['> green', 'blockquote', ['Shift+Enter', 'q', 'Enter', 'Backspace'], '> qxgreen'],
+    ['> green', 'blockquote', ['q', 'Enter', 'Backspace', UNDO, REDO], '> qxgreen'],
+    ['> green', 'blockquote', ['Enter', 'Backspace'], '> xgreen']
+  ])
+    CASES.push([
+      `shift enter, ${keys.join(', ')} at the start of green leave one line in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        await edit(browser, user, false, md, async ({ page, caret }) => {
+          await caret('green', 0);
+          for (const key of ['Shift+Enter', ...keys]) await page.keyboard.press(key);
+          const last = await page.locator(INK).evaluate((el, line) => [...el.querySelectorAll(line)].at(-1).textContent, tag);
+          expect(last.endsWith('green'), `the last line holds ${JSON.stringify(last)}`);
+          await page.keyboard.type('x');
+          return want;
+        });
+      }
+    ]);
+
 const BREAKS = [
   ['one two\n\n**six ten**', 'one two\n\n**xsix ten**'],
   ['one two\n\n*six ten*', 'one two\n\n*xsix ten*'],
