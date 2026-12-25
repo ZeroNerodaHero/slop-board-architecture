@@ -41,7 +41,7 @@ async fn seen(s: &AppState, group: &str, channel: &str, user: Option<Uuid>) -> R
     Ok((server, channel, room))
 }
 
-pub(crate) async fn pinned_ids(db: &PgPool, server: &str, channels: &[String]) -> Result<Map<String, Value>, sqlx::Error> {
+pub(crate) async fn pinned_ids<'e>(db: impl sqlx::PgExecutor<'e>, server: &str, channels: &[String]) -> Result<Map<String, Value>, sqlx::Error> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT channel, message_id FROM channel_pins WHERE server = $1 AND channel = ANY($2) ORDER BY pinned_at DESC, message_id DESC",
     )

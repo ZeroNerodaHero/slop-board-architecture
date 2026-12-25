@@ -490,6 +490,19 @@ fn shielded_of(row: Option<ShieldRow>) -> Option<Shielded> {
     Some(Shielded { shield_id, epoch, rotate_since })
 }
 
+#[derive(sqlx::FromRow)]
+pub(crate) struct ShieldColumns {
+    shield_id: Option<Uuid>,
+    shield_epoch: Option<i32>,
+    shield_rotate_since: Option<i64>,
+}
+
+impl ShieldColumns {
+    pub(crate) fn on(self) -> Option<Shielded> {
+        shielded_of(Some((self.shield_id, self.shield_epoch, self.shield_rotate_since)))
+    }
+}
+
 const SHIELD_COLUMNS: &str = "shield_id, shield_epoch, (EXTRACT(EPOCH FROM shield_rotate_since) * 1000)::bigint";
 
 pub(crate) async fn shielded(db: &PgPool, group: &str) -> Result<Option<Shielded>, sqlx::Error> {
@@ -1487,15 +1500,15 @@ async fn withdraw(State(s): State<AppState>, Path(group): Path<String>, Me(me): 
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-pub(crate) async fn room_view(db: &PgPool, group: &str, user: Option<Uuid>, mine: bool) -> Result<(Value, Value), sqlx::Error> {
-    let (Some(user), Some(now)) = (user, shielded(db, group).await?) else { return Ok((Value::Null, Value::Null)) };
+pub(crate) async fn room_view(db: &mut sqlx::PgConnection, group: &str, user: Option<Uuid>, mine: bool, shield: Option<Shielded>) -> Result<(Value, Value), sqlx::Error> {
+    let (Some(user), Some(now)) = (user, shield) else { return Ok((Value::Null, Value::Null)) };
     if !mine {
-        let asked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM group_join_requests WHERE group_name = $1 AND user_id = $2)").bind(group).bind(user).fetch_one(db).await?;
+        let asked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM group_join_requests WHERE group_name = $1 AND user_id = $2)").bind(group).bind(user).fetch_one(&mut *db).await?;
         return Ok((Value::Null, json!({ "pending": asked })));
     }
-    let stand = standing(db, user, group).await?;
+    let stand = standing(&mut *db, user, group).await?;
     let pending_count = if stand.keeps() {
-        let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM group_join_requests WHERE group_name = $1").bind(group).fetch_one(db).await?;
+        let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM group_join_requests WHERE group_name = $1").bind(group).fetch_one(&mut *db).await?;
         waiting
     } else {
         0
@@ -1506,7 +1519,7 @@ pub(crate) async fn room_view(db: &PgPool, group: &str, user: Option<Uuid>, mine
             "epoch": now.epoch,
             "rotate_since": now.rotate_since,
             "keeper": stand.keeps(),
-            "keepers": keeper_names(db, group).await?,
+            "keepers": keeper_names(&mut *db, group).await?,
             "pending_count": pending_count,
         }),
         Value::Null,

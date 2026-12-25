@@ -1191,7 +1191,7 @@ pub(crate) async fn may_see_text(db: &PgPool, server: &str, channel: &str, user:
 
 #[derive(Serialize)]
 pub(crate) struct ChannelView {
-    name: String,
+    pub(crate) name: String,
     about: String,
     home: bool,
     can_delete: bool,
@@ -1206,18 +1206,14 @@ pub(crate) struct ChannelView {
 
 type ChannelRow = (String, String, Option<Uuid>, Option<String>, i32, String, i32, bool, Uuid);
 
-pub(crate) async fn channels_of(s: &AppState, server: &str, user: Option<Uuid>, admin: bool) -> Result<Vec<ChannelView>, sqlx::Error> {
-    let may_manage = match user {
-        Some(id) => crate::group_mod::allows(s, id, server, crate::group_mod::CHANNELS).await?,
-        None => false,
-    };
+pub(crate) async fn channels_of<'e>(db: impl sqlx::PgExecutor<'e>, server: &str, user: Option<Uuid>, admin: bool, may_manage: bool) -> Result<Vec<ChannelView>, sqlx::Error> {
     let sql = format!(
         "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid FROM channels c
          LEFT JOIN users maker ON maker.id = c.created_by_id
          WHERE c.server = $1 AND {} ORDER BY c.position, c.created_at, c.name",
         sees_sql("$2", "$3")
     );
-    let rows: Vec<ChannelRow> = sqlx::query_as(&sql).bind(server).bind(user).bind(admin).fetch_all(&s.db).await?;
+    let rows: Vec<ChannelRow> = sqlx::query_as(&sql).bind(server).bind(user).bind(admin).fetch_all(db).await?;
     Ok(rows
         .into_iter()
         .map(|(name, about, made_by_id, made_by, cooldown, kind, user_limit, home, uid)| {
@@ -1800,7 +1796,7 @@ pub(crate) async fn delete_channel_and_tell(s: AppState, server: String, channel
     Ok(())
 }
 
-pub(crate) async fn muted_in(db: &PgPool, user: Option<Uuid>, server: &str, seen: &[String]) -> Result<Vec<String>, sqlx::Error> {
+pub(crate) async fn muted_in<'e>(db: impl sqlx::PgExecutor<'e>, user: Option<Uuid>, server: &str, seen: &[String]) -> Result<Vec<String>, sqlx::Error> {
     let Some(user) = user else { return Ok(Vec::new()) };
     sqlx::query_scalar("SELECT channel FROM channel_mutes WHERE user_id = $1 AND server = $2 AND channel = ANY($3) ORDER BY channel")
         .bind(user)

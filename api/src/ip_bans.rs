@@ -128,7 +128,7 @@ pub(crate) const ALTS_SQL: &str = "SELECT DISTINCT u.name FROM users u
      WHERE u.name = ANY($2) AND b.user_id <> u.id AND b.lifted_at IS NULL AND b.expires_at > now()
        AND n.last_seen > now() - make_interval(days => $3)";
 
-pub(crate) async fn possible_alts(db: &PgPool, group: &str, names: &[String]) -> Result<HashSet<String>, sqlx::Error> {
+pub(crate) async fn possible_alts<'e>(db: impl sqlx::PgExecutor<'e>, group: &str, names: &[String]) -> Result<HashSet<String>, sqlx::Error> {
     if names.is_empty() {
         return Ok(HashSet::new());
     }
