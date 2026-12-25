@@ -155,6 +155,60 @@ const drawn = (page, root) =>
     });
   }, root);
 
+const LONG_RUNS = [
+  'https://docs.example.org/traffic/cheap/first/workflow/size/index.html?filter=configuration%20map%20offline%20notification&profile=offline-hotel-finance&offset=20&file=flower_official_offer_city_red.pdf&token=fa7cfc9f3485f24104a21221d27b2322fe798f39684c9975a25f397410169b0a#size-guide-cheap',
+  fill('office/first/profile-waffle_fjord?', 400),
+  fill('office/first/profile-waffle_fjord?', 2048),
+  fill('=', 250),
+  fill('السلام عليكم لا الله '.replaceAll(' ', ''), 1000),
+  fill('to\u00a0find\u00a0offers\u00a0', 1000),
+  `[${fill('fifty-flowers+offline/', 600)}](https://x.example)`
+];
+
+async function longRuns(browser, phone, place) {
+  const texts = [...LONG_RUNS, fill('office/first/', 3000)];
+  const { context, page } = await open(browser, phone, 100, texts.map(block));
+  try {
+    const root = await PLACES[place](page, block('', texts.length - 1).id);
+    await page.evaluate(() => document.fonts.ready);
+    const seen = await page.evaluate((where) => {
+      const spots = (el) => {
+        const out = [];
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let t = walk.nextNode(); t; t = walk.nextNode())
+          for (let i = 0; i < t.length; i += 1) {
+            range.setStart(t, i);
+            range.setEnd(t, i + 1);
+            const r = range.getBoundingClientRect();
+            out.push(`${r.x.toFixed(1)},${r.y.toFixed(1)},${r.width.toFixed(1)}`);
+          }
+        return out.join(' ');
+      };
+      return [...document.querySelectorAll(`${where} .about-md`)].map((el) => {
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let texts = 0;
+        while (walk.nextNode()) texts += 1;
+        const cut = el.cloneNode(true);
+        for (const part of cut.querySelectorAll('[data-cut]')) part.replaceWith(part.textContent);
+        cut.normalize();
+        const before = spots(el);
+        const words = el.textContent;
+        el.replaceWith(cut);
+        const same = spots(cut) === before && cut.textContent === words;
+        cut.replaceWith(el);
+        return { texts, same };
+      });
+    }, root);
+    expect(seen.length === texts.length, `${seen.length} texts drawn`);
+    const last = seen.pop();
+    seen.forEach((t, i) => expect(t.same && t.texts === 1, `long run ${i} is ${t.texts} texts${t.same ? '' : ' and drawn differently'}`));
+    expect(ENGINE !== 'chromium' || last.texts > 100, `a run of 3000 letters is ${last.texts} texts`);
+  } finally {
+    await context.close();
+  }
+}
+
 async function directions(browser, phone, place) {
   const run = async (texts) => {
     const { context, page } = await open(browser, phone, 100, texts.map(block));
@@ -245,6 +299,17 @@ async function enterInDeepMarks(browser, phone) {
       const name = `${ENGINE} ${phone ? 'phone' : 'desktop'} ${place}: letters of two directions`;
       try {
         await directions(browser, phone, place);
+        console.log(`ok   ${name}`);
+      } catch (err) {
+        failed += 1;
+        console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+      }
+    }
+  for (const phone of [true, false])
+    for (const place of Object.keys(PLACES)) {
+      const name = `${ENGINE} ${phone ? 'phone' : 'desktop'} ${place}: long addresses and words stay whole`;
+      try {
+        await longRuns(browser, phone, place);
         console.log(`ok   ${name}`);
       } catch (err) {
         failed += 1;
