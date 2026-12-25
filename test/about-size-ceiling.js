@@ -3,6 +3,7 @@ const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, ''
 const ENGINE = process.env.ENGINE || 'chromium';
 const NAME = 'ann';
 const CEILING = 8 * 16;
+const FREEZE_MOST = 5000;
 const MARKS = ['xs', 'sm', 'lg', 'xl', '2xl'];
 const FACTOR = { xs: 0.75, sm: 0.875, lg: 1.25, xl: 1.5, '2xl': 2 };
 const nest = (marks, words) => marks.map((m) => `{${m}|`).join('') + words + '}'.repeat(marks.length);
@@ -63,7 +64,7 @@ const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
 
-async function open(browser, phone, textSize, blocks) {
+async function open(browser, phone, textSize, blocks, cols = 16) {
   const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript((size) => {
     delete window.SharedWorker;
@@ -73,7 +74,7 @@ async function open(browser, phone, textSize, blocks) {
   const host = new URL(BASE).host;
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const doc = { cols: 16, pcols: 3, blocks, changed: false, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] } };
+  const doc = { cols, pcols: 3, blocks, changed: false, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] } };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
@@ -166,7 +167,7 @@ const LONG_RUNS = [
 ];
 
 async function longRuns(browser, phone, place) {
-  const texts = [...LONG_RUNS, fill('office/first/', 3000)];
+  const texts = [...LONG_RUNS, nest(['2xl', '2xl', '2xl'], fill('office/first/', 9900))];
   const { context, page } = await open(browser, phone, 100, texts.map(block));
   try {
     const root = await PLACES[place](page, block('', texts.length - 1).id);
@@ -190,7 +191,7 @@ async function longRuns(browser, phone, place) {
         let texts = 0;
         while (walk.nextNode()) texts += 1;
         const cut = el.cloneNode(true);
-        for (const part of cut.querySelectorAll('[data-cut]')) part.replaceWith(part.textContent);
+        for (const part of cut.querySelectorAll('wbr')) part.remove();
         cut.normalize();
         const before = spots(el);
         const words = el.textContent;
@@ -203,7 +204,7 @@ async function longRuns(browser, phone, place) {
     expect(seen.length === texts.length, `${seen.length} texts drawn`);
     const last = seen.pop();
     seen.forEach((t, i) => expect(t.same && t.texts === 1, `long run ${i} is ${t.texts} texts${t.same ? '' : ' and drawn differently'}`));
-    expect(ENGINE !== 'chromium' || last.texts > 100, `a run of 3000 letters is ${last.texts} texts`);
+    expect(last.texts > 100, `a run of 9900 loud letters is ${last.texts} texts`);
   } finally {
     await context.close();
   }
@@ -219,7 +220,8 @@ async function longPage(browser, phone) {
     const bottom = () => page.evaluate(() => Math.round(document.documentElement.scrollHeight - innerHeight - scrollY));
     if (phone) await page.evaluate(() => scrollTo(0, 1e9));
     else await page.keyboard.press('End');
-    await page.waitForTimeout(800);
+    await page.waitForFunction(() => document.documentElement.scrollHeight - innerHeight - scrollY <= 1, null, { timeout: 6000 }).catch(() => {});
+    await page.waitForTimeout(300);
     expect((await bottom()) <= 1, `the end is ${await bottom()}px further down`);
     const thrown = await page.evaluate(async () => {
       let most = 0;
@@ -256,18 +258,62 @@ async function longPage(browser, phone) {
 }
 
 async function oddWaits(browser, phone) {
-  const texts = ['ordinary words '.repeat(600), fill('W'), deep('2xl'), fill('aא')];
+  const texts = ['ordinary words '.repeat(600), fill('W'), fill('- three short words\n'), fill('aא')];
   const { context, page } = await open(browser, phone, 100, texts.map(block));
   try {
     await PLACES.public(page, block('', texts.length - 1).id);
     const seen = await page.evaluate(() =>
-      [...document.querySelectorAll('[data-kind]')].map((cell) => [getComputedStyle(cell).contentVisibility, Number.parseFloat(getComputedStyle(cell).containIntrinsicHeight.replace('auto', ''))])
+      [...document.querySelectorAll('[data-kind]')].map((cell) => {
+        const { contentVisibility, containIntrinsicHeight } = getComputedStyle(cell);
+        cell.style.contentVisibility = 'visible';
+        return [contentVisibility, Number.parseFloat(containIntrinsicHeight.replace('auto', '')) / cell.querySelector('.about-md').getBoundingClientRect().height];
+      })
     );
-    const want = 'visible auto auto auto';
+    const want = 'visible auto visible auto';
     expect(seen.map(([how]) => how).join(' ') === want, `the blocks are ${seen.map(([how]) => how).join(' ')}`);
-    expect(seen[1][1] > (phone ? 3000 : 1500) && seen[1][1] < (phone ? 6000 : 6000), `a waiting block is guessed ${seen[1][1]}px tall`);
+    for (const i of [1, 3]) expect(seen[i][1] > 0.6 && seen[i][1] < 1.7, `waiting block ${i} is guessed ${seen[i][1]} times its height`);
   } finally {
     await context.close();
+  }
+}
+
+const HEAVY = {
+  'burmese letters': ['က'.repeat(9900), 60],
+  'arabic letters': ['ب'.repeat(5000), 12],
+  'loud letters': [nest(['2xl', '2xl', '2xl'], 'W'.repeat(9900)), 60],
+  'thai letters': ['ก'.repeat(9900), 60],
+  'one-letter items': [fill('- a\n'), 60]
+};
+
+async function freezes(browser, phone) {
+  for (const [what, [md, count]] of Object.entries(HEAVY)) {
+    const slim = !phone && count === 60;
+    const place = (i) => (slim ? { col: 1 + (i % 30), row: 1 + 4 * Math.floor(i / 30), w: 1, h: 4, pad: 0 } : { col: 1, row: 1 + 2 * i, w: 16, h: 2 });
+    const { context, page } = await open(browser, phone, 100, Array.from({ length: count }, (_, i) => ({ ...block(md, i), ...place(i) })), slim ? 32 : 16);
+    try {
+      await page.addInitScript(() => {
+        let last = performance.now();
+        window.frozen = 0;
+        setInterval(() => {
+          const now = performance.now();
+          window.frozen = Math.max(window.frozen, now - last);
+          last = now;
+        }, 10);
+      });
+      await page.goto(`${BASE}/about-me/${NAME}`, { waitUntil: 'commit' });
+      await page.waitForFunction((id) => document.getElementById(id), `about-${NAME}-${block('', count - 1).id}`);
+      await page.waitForTimeout(300);
+      await page.evaluate(async () => {
+        for (const part of [0.3, 0.6, 1, 0]) {
+          scrollTo({ top: document.documentElement.scrollHeight * part, behavior: 'instant' });
+          await new Promise((done) => setTimeout(done, 50));
+        }
+      });
+      const ms = Math.round(await page.evaluate(() => window.frozen));
+      expect(ms < FREEZE_MOST, `${what} freeze the page for ${ms} ms`);
+    } finally {
+      await context.close();
+    }
   }
 }
 
@@ -379,7 +425,7 @@ async function enterInDeepMarks(browser, phone) {
       }
     }
   for (const phone of [true, false])
-    for (const [what, run] of [['a long page of lists stays still', longPage], ['only blocks nobody writes wait', oddWaits]]) {
+    for (const [what, run] of [['a long page of lists stays still', longPage], ['only blocks that take long wait', oddWaits], ['heavy texts do not freeze the page', freezes]]) {
       const name = `${ENGINE} ${phone ? 'phone' : 'desktop'} public: ${what}`;
       try {
         await run(browser, phone);

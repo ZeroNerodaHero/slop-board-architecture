@@ -21,10 +21,11 @@ registerHooks({
 });
 await import('./alias.ts');
 
+Object.assign(globalThis, { window: { innerWidth: 1_280 } });
+
 const { createElement } = await import('react');
 const { renderToStaticMarkup } = await import('react-dom/server');
 const { PageView } = await import('../src/shared-components/about/PageView.tsx');
-const { guessedHeight, neverWritten } = await import('../src/shared-components/about/waiting.ts');
 const { markdownToHtml } = await import('../src/infra/about-blocks.ts');
 
 const fill = (unit: string, n = 10_000) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
@@ -35,39 +36,55 @@ const WRITTEN: Record<string, string> = {
   list: `## my favourite songs\n${fill('- a blue song\n', 9_900)}`,
   poem: fill('the river sleeps\nand so do we\n\n'),
   chinese: fill('我喜欢在周末和朋友一起去公园散步。'),
-  thai: fill('เด็กไทยไปโรงเรียนแต่เช้า'),
+  korean: fill('오늘은 날씨가 좋습니다 '),
+  japanese: fill('今日はとてもいい天気です。東京タワーに行きました、コーヒー。'),
+  amharic: fill('ሰላም እንኳን ደህና መጣህ '),
+  songs: fill('- **Naruto** 9/10\n'),
+  russian: fill('Привет, меня зовут Аня, я люблю рисовать. '),
+  hebrew: fill('שלום עולם, ילדים הולכים לבית ספר. '),
+  kazakh: fill('Қазақстан — үлкен әдемі ел, біз оны жақсы көреміз. '),
   headings: fill('# a big day\nshort words\n'),
   sized: fill('{lg|a {xl|b **c** d} e} and more words '),
-  threes: fill(`${nest(3, 'loud')} words `),
-  bilingual: fill('שלום hello עולם 2024, ב-5:30 '),
-  address: `https://shop.example/${fill('office-first/', 2_000)}`,
-  signs: `${fill('=', 2_048)}\n${fill('&', 2_048)}`
+  threes: fill(`${nest(3, 'loud')} words that go on after it `),
+  arabic: fill('مرحبا بالعالم هذا نص طويل '),
+  address: `https://shop.example/${fill('office-first/', 2_000)}`
 };
-const ODD: Record<string, string> = {
-  run: fill('W'),
-  deep: nest(4, 'word'),
-  deepList: `- ${nest(32, 'word')}`,
-  directions: fill('aא')
+const HOSTILE: Record<string, string> = {
+  run: nest(2, fill('W', 9_900)),
+  arabic: fill('ب'),
+  directions: fill('aא'),
+  marks: `a${fill('\u0301', 9_900)}`
 };
 
-const cells = (texts: string[]) => {
-  const looks = {
-    phone: 'full',
-    fill: 'card',
-    accent: '',
-    paint: '',
-    ink: '',
-    edge: '',
-    tint: '',
-    from: '',
-    to: '',
-    font: 'geist',
-    align: 'left',
-    valign: 'top',
-    pad: 12
-  };
-  const place = (i: number) => ({ id: `tttttttt${100 + i}`, kind: 'text', col: 1 + (i % 2) * 8, row: 1 + 2 * Math.floor(i / 2), w: 8, h: 2 });
-  const blocks = texts.map((md, i) => ({ ...looks, ...place(i), href: '', title: '', sub: '', md, file: 0, bg: 0, html: markdownToHtml(md) }));
+const HTML_MOST = 10_000;
+const served = (md: string) => {
+  const html = Buffer.from(markdownToHtml(md));
+  if (html.length <= HTML_MOST) return html.toString();
+  return html
+    .subarray(0, HTML_MOST)
+    .toString()
+    .replace(/\ufffd+$/, '')
+    .replace(/<[^>]*$/, '');
+};
+
+const place = (i: number) => ({ id: `tttttttt${100 + i}`, kind: 'text', col: 1 + (i % 2) * 8, row: 1 + 2 * Math.floor(i / 2), w: 8, h: 2 });
+const LOOKS = {
+  phone: 'full',
+  fill: 'card',
+  accent: '',
+  paint: '',
+  ink: '',
+  edge: '',
+  tint: '',
+  from: '',
+  to: '',
+  font: 'geist',
+  align: 'left',
+  valign: 'top',
+  pad: 12
+};
+const cells = (texts: string[], htmlOf = markdownToHtml) => {
+  const blocks = texts.map((md, i) => ({ ...LOOKS, ...place(i), href: '', title: '', sub: '', md, file: 0, bg: 0, html: htmlOf(md) }));
   const meta = { followers: 0, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] } };
   const html = renderToStaticMarkup(createElement(PageView, { blocks, cols: 16, meta, name: 'ann', id: 'about' } as unknown as Parameters<typeof PageView>[0]));
   return [...html.matchAll(/<div id="about-tttttttt\d+" data-kind="text"[^>]*>/g)].map(([cell]) => ({
@@ -75,35 +92,39 @@ const cells = (texts: string[]) => {
     height: Number(/contain-intrinsic-height:auto (\d+)px/.exec(cell)?.[1] ?? 0)
   }));
 };
-
-test('text people write is never taken for the other kind', () => {
-  for (const [name, md] of Object.entries(WRITTEN)) assert.equal(neverWritten(markdownToHtml(md)), false, name);
-  for (const [name, md] of Object.entries(ODD)) assert.equal(neverWritten(markdownToHtml(md)), true, name);
-});
+const waiting = (texts: string[]) => cells(texts).map((cell) => cell.waits);
 
 test('no block of a full page of ordinary text waits to be drawn', () => {
-  const texts = Array.from({ length: 60 }, (_, i) => Object.values(WRITTEN)[i % 11] ?? '');
-  assert.deepEqual(
-    cells(texts),
-    texts.map(() => ({ waits: false, height: 0 }))
-  );
+  for (const [name, md] of Object.entries(WRITTEN))
+    assert.deepEqual(
+      cells(
+        Array.from({ length: 60 }, () => md),
+        served
+      ),
+      Array.from({ length: 60 }, () => ({ waits: false, height: 0 })),
+      name
+    );
 });
 
-test('a block nobody writes waits, on a page of any size, and only that block', () => {
-  const [prose = '', run = ''] = [WRITTEN.prose, ODD.run];
-  assert.deepEqual(
-    cells([prose, run, prose]).map((cell) => cell.waits),
-    [false, true, false]
-  );
-  assert.deepEqual(
-    cells(Object.values(ODD)).map((cell) => cell.waits),
-    [true, true, true, true]
-  );
+test('a block that takes too long waits, on a page of any size, and only that block', () => {
+  const prose = WRITTEN.prose ?? '';
+  for (const [name, md] of Object.entries(HOSTILE)) {
+    assert.deepEqual(waiting([prose, md, prose]), [false, true, false], name);
+    assert.deepEqual(waiting([md]), [true], name);
+  }
+});
+
+test('blocks that only add up to too much wait, the heaviest first, until the rest fits', () => {
+  const thai = fill('เด็กไทยไปโรงเรียนแต่เช้า');
+  assert.deepEqual(waiting([thai, thai, thai]), [false, false, false]);
+  const full = waiting(Array.from({ length: 60 }, (_, i) => (i % 2 ? thai : (WRITTEN.prose ?? ''))));
+  assert.ok(full.every((waits, i) => i % 2 === 1 || !waits));
+  assert.ok(full.some(Boolean) && full.some((waits, i) => i % 2 === 1 && !waits));
 });
 
 test('a waiting block keeps about the room its letters need', () => {
-  const [cell] = cells([ODD.run ?? '']);
-  assert.equal(cell?.height, guessedHeight(10_000, 500));
-  assert.ok(guessedHeight(10_000, 390) > 3_000 && guessedHeight(10_000, 390) < 6_000);
-  assert.ok(guessedHeight(10_000, 1_280) > 900 && guessedHeight(10_000, 1_280) < 1_800);
+  const [run] = cells([HOSTILE.arabic ?? '']);
+  assert.ok(run && run.height > 1_500 && run.height < 5_000, `${run?.height}`);
+  const [cell] = cells([`${HOSTILE.arabic}\n${fill('- a\n', 2_000)}`.slice(0, 10_000 + 2_000)]);
+  assert.ok(cell && run && cell.height > run.height + 500 * 20);
 });

@@ -719,7 +719,7 @@ test('phones stack the blocks in one column in reading order', () => {
   );
   assert.doesNotMatch(grid, /grid-cols-2|shownOn|phoneColumns/);
   const view = aboutSrc('PageView.tsx');
-  assert.match(view, /const stack = width > 0 && width < PHONE_AT;/);
+  assert.match(view, /const room = width \|\| Math\.min\(window\.innerWidth, 1000\);\n  const stack = room < PHONE_AT;/);
   assert.match(view, /readingOrder\(shown\)/);
   assert.doesNotMatch(view, /zoom: fit|\.phone/);
   for (const f of ['AboutSettings.tsx', 'AboutEditor.tsx', 'EditorCell.tsx', 'BlockView.tsx', 'AboutDoc.tsx'])

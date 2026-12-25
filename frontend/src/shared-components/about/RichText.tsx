@@ -5,14 +5,16 @@ import { joinedLine } from '@/infra/about-lines';
 import { fitInsert } from '@/infra/composer-text';
 import { cn } from '@/utils/cn';
 
-import { untangle } from './directions';
+import { drawCheaply } from './cheap-drawing.ts';
+import { untangle } from './directions.ts';
+import { tooDear, weightOf } from './drawing-cost.ts';
 import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, type Tool, toolState, type ToolState } from './format';
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED, TYPED } from './HtmlView';
-import { CUT, splitLongWords } from './long-words';
+import { useRoom } from './room';
 import { atEdge, GAP, gapAt, keptSpot, lineAt, lineSpot, placeCaret, spotIn } from './text-room';
 
-export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED} ${TYPED} ${CUT}`;
+export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED} ${TYPED}`;
 
 export const EMPTY_HINT = 'data-[empty]:before:pointer-events-none data-[empty]:before:opacity-50 data-[empty]:before:content-[attr(data-placeholder)]';
 
@@ -246,6 +248,8 @@ export function RichText({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const last = useRef<string | null>(null);
+  const room = useRoom();
+  const drawn = useRef('');
   const good = useRef('');
   const composing = useRef(false);
   const undoing = useRef(false);
@@ -296,16 +300,19 @@ export function RichText({
 
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || last.current === md) return;
+    if (!el || (editable && last.current === md && drawn.current === '')) return;
+    const html = kit === 'marks' ? boldHeadsHtml(md) : markdownToHtml(md);
+    const cheap = !editable && tooDear(weightOf(html), room);
+    const how = cheap ? `${room.wide} ${room.share} ${room.parts} ${room.rare}` : '';
+    if (last.current === md && drawn.current === how) return;
     last.current = md;
+    drawn.current = how;
     composing.current = false;
-    el.innerHTML = kit === 'marks' ? boldHeadsHtml(md) : markdownToHtml(md);
-    if (!editable) {
-      untangle(el);
-      splitLongWords(el);
-    }
+    el.innerHTML = html;
+    if (!editable) untangle(el);
+    if (cheap) drawCheaply(el, room);
     good.current = el.innerHTML;
-  }, [md, kit, editable]);
+  }, [md, kit, editable, room]);
 
   useEffect(() => {
     const el = ref.current;

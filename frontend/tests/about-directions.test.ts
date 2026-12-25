@@ -77,5 +77,5 @@ test('many short paragraphs add up, and the worst ones go first', () => {
 });
 
 test('a text box that is being edited is left alone', () => {
-  assert.match(src('RichText.tsx'), /if \(!editable\) \{\s+untangle\(el\);\s+splitLongWords\(el\);\s+\}/);
+  assert.match(src('RichText.tsx'), /const cheap = !editable && [^;]+;[^]+if \(!editable\) untangle\(el\);\s+if \(cheap\) drawCheaply\(el, room\);/);
 });

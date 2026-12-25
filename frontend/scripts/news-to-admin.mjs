@@ -4,10 +4,13 @@ import { fileURLToPath } from 'node:url';
 
 export const SHARED = [
   'app/home/news-text.tsx',
+  'infra/about-letters.ts',
   'infra/markdown.ts',
   'shared-components/about/HtmlView.tsx',
   'shared-components/about/directions.ts',
-  'shared-components/about/long-words.ts'
+  'shared-components/about/cheap-drawing.ts',
+  'shared-components/about/drawing-cost.ts',
+  'shared-components/about/room.tsx'
 ];
 
 export const here = (file) => fileURLToPath(new URL(`../src/${file}`, import.meta.url));

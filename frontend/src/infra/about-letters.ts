@@ -1,4 +1,4 @@
-import type { AboutBlock } from './about-blocks.ts';
+type Font = 'geist' | 'mono' | 'serif' | 'display';
 
 export const FULL_WIDTH = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\u{1f000}-\u{3ffff}]/u;
 export const NEVER_FIRST = /[\u3001\u3002\u300d\u300f\u30fc\uff01\uff09\uff0c\uff1f]/;
@@ -42,14 +42,14 @@ function plainOther(letter: string, face: 'sans' | 'serif' | 'mono'): number {
   return face === 'serif' ? serif : sans;
 }
 
-export function plainLetter(letter: string, font: AboutBlock['font']): number {
+export function plainLetter(letter: string, font: Font): number {
   const face = font === 'mono' || font === 'serif' ? font : 'sans';
   const known = seen[face].get(letter) ?? plainOther(letter, face);
   seen[face].set(letter, known);
   return known;
 }
 
-export const plainSpace = (font: AboutBlock['font']): number => (font === 'mono' ? PLAIN_MONO : 0.25);
+export const plainSpace = (font: Font): number => (font === 'mono' ? PLAIN_MONO : 0.25);
 
 const HEAVY = {
   sans: [0.78, 0.73, 0.77, 0.76, 0.66, 0.63, 0.78, 0.74, 0.33, 0.65, 0.72, 0.6, 0.95, 0.77, 0.82, 0.69, 0.81, 0.74, 0.72, 0.65, 0.75, 0.77, 1.06, 0.74, 0.7, 0.64],
@@ -74,7 +74,7 @@ const MONO = 0.65;
 const FULL = 1.03;
 const EMOJI = 1.36;
 
-function heavy(letter: string, font: AboutBlock['font']): number {
+function heavy(letter: string, font: Font): number {
   if (/[\p{M}\p{Emoji_Modifier}\u200d]/u.test(letter)) return 0;
   if (/\p{Extended_Pictographic}/u.test(letter)) return EMOJI;
   if (FULL_WIDTH.test(letter)) return FULL;
@@ -85,7 +85,7 @@ function heavy(letter: string, font: AboutBlock['font']): number {
   return HEAVY[face][base.charCodeAt(0) - 65] ?? (face === 'serif' ? serif : sans);
 }
 
-export function longestTitleWord(title: string, font: AboutBlock['font']): number {
+export function longestTitleWord(title: string, font: Font): number {
   let longest = 0;
   let word = 0;
   let last = ' ';
