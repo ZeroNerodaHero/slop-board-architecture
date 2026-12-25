@@ -217,7 +217,8 @@ const EXTENDS: { key: string; label: string }[] = [
 
 const TIMEOUT_MAX_SECS = 7 * 86400;
 
-const NAME_MENU = 'block max-w-full truncate rounded-control text-left hover:underline focus-visible:underline';
+const NAME_MENU =
+  'block max-w-full rounded-control text-left hover:underline focus-visible:underline slim:after:absolute slim:after:inset-x-0 slim:after:-inset-y-2';
 
 function reaches(room: GroupRoom, perms: RolePerms): boolean {
   return room.owner || room.admin === true || POWERS.every((power) => !perms[power.key] || room.perms[power.key]);

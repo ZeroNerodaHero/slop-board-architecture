@@ -54,9 +54,15 @@ async function open(browser, viewport, mobile, size, locked) {
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
-  await page.locator('#settings').first().waitFor({ state: 'attached', timeout: 20000 });
-  await page.waitForTimeout(800);
-  await page.locator('#settings').first().dispatchEvent('click');
+  if (mobile) {
+    await page.locator('#user-drawer-open').tap();
+    await page.locator('#settings').tap();
+    await page.locator('#tab-security').tap();
+  } else {
+    await page.locator('#settings').first().waitFor({ state: 'attached', timeout: 20000 });
+    await page.waitForTimeout(800);
+    await page.locator('#settings').first().dispatchEvent('click');
+  }
   await page.waitForSelector('#shield-settings', { state: 'visible' });
   await page.waitForTimeout(700);
   return { context, page };
@@ -80,7 +86,7 @@ const overflowing = (page, sel, long) =>
           const w = word(li);
           const cell = w instanceof HTMLInputElement ? w : li.lastElementChild;
           const text = w instanceof HTMLInputElement ? w.value : w.textContent;
-          if (w.scrollWidth > w.clientWidth || cell.scrollWidth > cell.clientWidth || getComputedStyle(w).textOverflow === 'ellipsis' || li.getBoundingClientRect().right > box.right) bad.add(text);
+          if (w.scrollWidth > w.clientWidth || cell.scrollWidth > cell.clientWidth || getComputedStyle(w).textOverflow === 'ellipsis' || li.getBoundingClientRect().right > Math.min(box.right, innerWidth)) bad.add(text);
         }
       }
       return { bad: [...bad], cols: new Set(lis.map((l) => Math.round(l.getBoundingClientRect().left))).size };

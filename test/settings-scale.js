@@ -172,7 +172,7 @@ const HEIGHTS = {
   bans: { 'bans-unban-rude1': [34, 38] }
 };
 const FIELD = /search$|^group-(name|badge|about|tab-title)$/;
-const KNOWN = /^(extend otto|emote-add)$/;
+const KNOWN = /^emote-add$/;
 
 function faults(tab, m, { width, text }) {
   const bad = [];
