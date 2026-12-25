@@ -3641,11 +3641,12 @@ async fn architecture(State(app): State<App>, Query(q): Query<ArchQuery>) -> Res
         (polled(&app, &store, &q.target), probed(&store))
     };
     let m = app.metrics.lock().await;
-    let Some(h) = m.get(&q.target).filter(|_| app.targets().iter().any(|t| t.name == q.target)) else {
+    let role = app.targets().iter().find(|t| t.name == q.target).map(|t| if t.fleet { "node" } else { "box" });
+    let (Some(h), Some(role)) = (m.get(&q.target), role) else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such box" }))).into_response();
     };
     let mut out = match &h.latest {
-        Some(s) => crate::architecture::graph(&with_poll(s, poll)),
+        Some(s) => crate::architecture::graph(&with_poll(s, poll), role),
         None => json!({ "at": null, "nodes": [], "edges": [], "networks": [] }),
     };
     crate::architecture::add_probes(&mut out, &probes);
