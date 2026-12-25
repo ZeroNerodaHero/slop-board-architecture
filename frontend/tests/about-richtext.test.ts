@@ -53,6 +53,40 @@ test('a look that is there as a tag and as a style is written once', () => {
   assert.equal(htmlToMarkdown('<p>a <strong><span data-size="sm" style="font-weight: bold;">b</span></strong></p>'), 'a **{sm|b}**');
 });
 
+test('a look on a link and again inside it is written once, around the link', () => {
+  const at = 'https://x.example/a';
+  const looks = [
+    ['font-weight: bold;', '**', 'strong', ['b', 'strong']],
+    ['font-style: italic;', '*', 'em', ['i', 'em']],
+    ['text-decoration: line-through;', '~~', 's', ['s', 'strike', 'del']]
+  ] as const;
+  for (const [style, mark, tag, tags] of looks) {
+    const link = (inner: string, on = style as string) => `<p><a href="${at}" style="${on}">${inner}</a></p>`;
+    const sm = (on = '') => `<span data-size="sm" style="${on}">c</span>`;
+    const around = `${mark}[{sm|c}](${at})${mark}`;
+    assert.equal(htmlToMarkdown(link(sm(style))), around);
+    assert.equal(htmlToMarkdown(link(sm())), around);
+    assert.equal(htmlToMarkdown(link(sm(style), '')), `[${mark}{sm|c}${mark}](${at})`);
+    assert.equal(htmlToMarkdown(link(`<u style="${style}">${sm(style)}</u>`)), `${mark}[__{sm|c}__](${at})${mark}`);
+    for (const t of tags) {
+      assert.equal(htmlToMarkdown(link(`<${t}>${sm(style)}</${t}>`)), around, t);
+      assert.equal(htmlToMarkdown(link(`<${t} style="${style}">c</${t}> d`)), `${mark}[c d](${at})${mark}`, t);
+      assert.equal(htmlToMarkdown(`<p><${t}><a href="${at}" style="${style}">${sm(style)}</a></${t}></p>`), around, t);
+    }
+    const html = markdownToHtml(around);
+    assert.match(html, new RegExp(`^<p><${tag}><a [^>]*href="${at}"[^>]*><span data-size="sm">c</span></a></${tag}></p>$`));
+    assert.equal(htmlToMarkdown(html), around);
+  }
+});
+
+test('a look on a link ends with the link, and another look inside it stays', () => {
+  const link = '<a href="https://x.example/a" style="font-weight: bold;">';
+  const sm = '<span data-size="sm" style="font-weight: bold; font-style: italic;">c</span>';
+  assert.equal(htmlToMarkdown(`<p>${link}${sm}</a></p>`), '**[*{sm|c}*](https://x.example/a)**');
+  assert.equal(htmlToMarkdown(`<p>${link}c</a> d <b>e</b></p>`), '**[c](https://x.example/a)** d **e**');
+  assert.equal(htmlToMarkdown(`<p>${link}<b>c</b></a> d ${sm}</p>`), '**[c](https://x.example/a)** d ***{sm|c}***');
+});
+
 test('a style that is no look, or stands on pasted words, changes nothing', () => {
   assert.equal(htmlToMarkdown('<p><span data-size="sm" style="font-weight: normal; font-size: 14px;">c</span></p>'), '{sm|c}');
   assert.equal(htmlToMarkdown('<p><span style="font-weight: bold;">c</span></p>'), 'c');

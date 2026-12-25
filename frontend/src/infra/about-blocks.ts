@@ -890,7 +890,7 @@ export function blockWord(b: AboutBlock): string {
   return word ? `${kindWord(b.kind)} · ${word.slice(0, 40)}` : kindWord(b.kind);
 }
 
-type HNode = string | { tag: string; href: string; size: TextSize | null; head: number; kids: HNode[] };
+type HNode = string | { tag: string; href: string; size: TextSize | null; head: number; kids: HNode[]; looks?: string[] };
 type HEl = Exclude<HNode, string>;
 
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'meta', 'link', 'input', 'wbr']);
@@ -939,11 +939,12 @@ const STYLED_TAGS = new Set(['a', 'u', ...STYLED.flatMap(([, tags]) => [...tags]
 
 function inStyle(el: HEl, attrs: string, open: readonly HEl[]): HEl {
   const style = el.size || STYLED_TAGS.has(el.tag) ? /(?:^|\s)style="([^"]*)"/i.exec(attrs)?.[1] : null;
-  if (!style) return el;
-  return STYLED.reduce(
-    (kid, [tag, tags, on]) => (on.test(style) && ![...open, el].some((n) => tags.has(n.tag)) ? { tag, href: '', size: null, head: -1, kids: [kid] } : kid),
-    el
-  );
+  const styled = (look: string) => open.some((n) => n.looks?.includes(look));
+  const own = STYLED.find(([, tags]) => tags.has(el.tag))?.[0];
+  const looks = style ? STYLED.filter(([look, tags, on]) => on.test(style) && !styled(look) && ![...open, el].some((n) => tags.has(n.tag))).map(([look]) => look) : [];
+  if (looks.length) el.looks = looks;
+  const inner: HEl = own && styled(own) ? { ...el, tag: 'span' } : el;
+  return looks.reduce<HEl>((kid, tag) => ({ tag, href: '', size: null, head: -1, kids: [kid] }), inner);
 }
 
 function parseHtml(html: string): HNode[] {
