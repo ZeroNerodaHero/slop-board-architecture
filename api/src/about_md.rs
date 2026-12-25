@@ -5,7 +5,8 @@ use crate::about_files::{http_url, sanitize_within, Cleaned, PAGE_HTML_MAX, SIZE
 pub(crate) fn render_page<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<Cleaned> {
     let raw: Vec<String> = texts.map(to_html).collect();
     let whole: Vec<Cleaned> = raw.iter().map(|html| sanitize_within(html, PAGE_HTML_MAX)).collect();
-    if whole.iter().map(|one| one.html.len()).sum::<usize>() <= PAGE_HTML_MAX {
+    let bytes: usize = whole.iter().map(|one| one.html.len() - if one.cut { '…'.len_utf8() } else { 0 }).sum();
+    if bytes <= PAGE_HTML_MAX {
         return whole;
     }
     let share = PAGE_HTML_MAX / whole.iter().filter(|one| !one.html.is_empty()).count();
@@ -554,6 +555,32 @@ mod tests {
             let md = case["md"].as_str().unwrap();
             assert_eq!(render(md), case["html"].as_str().unwrap(), "{md}");
         }
+    }
+
+    #[test]
+    fn the_dots_of_cut_texts_never_cut_a_short_text() {
+        let tags = "<p></p>".len();
+        let long = "a".repeat(10_001);
+        let longs = 26;
+        let room = PAGE_HTML_MAX - longs * (10_000 + tags) - tags;
+        let page = |short: &str| render_page(std::iter::repeat_n(long.as_str(), longs).chain([short]));
+        let fits = format!("{}{}", "🐺".repeat(room / 4), "b".repeat(room % 4));
+        assert!(fits.chars().count() < 10_000);
+        let dotted = format!("<p>{}…</p>", "a".repeat(10_000));
+
+        for short in [&fits[..], &fits[..fits.len() - 1]] {
+            let texts = page(short);
+            let bytes: usize = texts.iter().map(|text| text.html.len()).sum();
+            assert_eq!(bytes, PAGE_HTML_MAX - (fits.len() - short.len()) + longs * "…".len());
+            assert!(bytes > PAGE_HTML_MAX);
+            assert_eq!(texts[longs].html, format!("<p>{short}</p>"));
+            assert!(!texts[longs].cut);
+            assert!(texts[..longs].iter().all(|text| text.cut && text.html == dotted));
+        }
+
+        let over = page(&format!("{fits}b"));
+        assert!(over[longs].cut && over[longs].html.ends_with("…</p>"));
+        assert!(over[longs].html.len() < fits.len());
     }
 
     #[test]
