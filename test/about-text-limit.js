@@ -120,6 +120,23 @@ const reads = ({ page }, id, how, text) =>
     return count;
   }, [box(id), how, text]);
 
+const breaks = ({ page }, command, lands = false) =>
+  page.evaluate(([name, runs]) => {
+    window.broke = [];
+    addEventListener('error', (e) => window.broke.push(e.message));
+    document.execCommand = function (...args) {
+      if (args[0] !== name) return Document.prototype.execCommand.apply(this, args);
+      delete document.execCommand;
+      if (runs) document.execCommand(...args);
+      throw new Error(`${name} broke`);
+    };
+  }, [command, lands]);
+
+const broke = async ({ page }, command) => {
+  const errors = await page.evaluate(() => window.broke);
+  expect(errors.length === 1 && errors[0].includes(`${command} broke`), `the errors were ${JSON.stringify(errors)}`);
+};
+
 const once = (count) => expect(count > 0 && count <= 2, `the text was read ${count} times`);
 
 const shown = ({ page }, id) =>
@@ -256,6 +273,41 @@ const tests = {
     await until(() => md(at, FIRST) === 'one two', 'the undo was saved');
     await at.page.keyboard.press(`${mod}+Shift+z`);
     await until(() => md(at, FIRST) === long, 'the redo was saved');
+  }],
+  'typing is saved after a paste that broke': ['one two', async (at) => {
+    await edit(at, FIRST);
+    await breaks(at, 'insertText');
+    await paste(at, FIRST, ' three');
+    await broke(at, 'insertText');
+    await at.page.keyboard.type('!');
+    await saves(at, 'one two!');
+  }],
+  'a paste that landed and then broke is saved': ['one two', async (at) => {
+    await edit(at, FIRST);
+    await breaks(at, 'insertText', true);
+    await paste(at, FIRST, ' three');
+    await broke(at, 'insertText');
+    await saves(at, 'one two three');
+  }],
+  'typing is saved after taking bold back broke': [words(MAX - 3), async (at) => {
+    await edit(at, FIRST, 5, 9);
+    await breaks(at, 'undo');
+    await at.page.keyboard.press(`${mod}+b`);
+    await broke(at, 'undo');
+    await at.page.keyboard.type('E');
+    await kept(at, FIRST);
+  }],
+  'typing stays after cutting a commit broke': [words(MAX - 5), async (at) => {
+    await edit(at, FIRST);
+    await breaks(at, 'insertText');
+    await composeEvents(at, FIRST, 'safari', LETTERS, '你好吗朋友们');
+    await broke(at, 'insertText');
+    await at.page.keyboard.type('ghijk');
+    await until(() => md(at, FIRST) === `${words(MAX - 5)}ghijk`, 'the typing was saved');
+    await edit(at, FIRST, 5, 6);
+    await composeEvents(at, FIRST, 'safari', ['h'], '🎉');
+    await wait(100);
+    await saves(at, `${words(MAX - 5)}ghijk`);
   }],
   'windows line ends count the same': ['twelve chars', async (at) => {
     await edit(at, FIRST);
