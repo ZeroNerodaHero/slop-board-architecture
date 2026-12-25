@@ -4,7 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Mous
 import { useNavigate } from 'react-router-dom';
 
 import { api } from '@/infra/api';
-import { cropPicture } from '@/infra/atoms/crop-atoms';
+import { onAccountLeft } from '@/infra/atoms/auth-atoms';
+import { cropPicture, dropCrop } from '@/infra/atoms/crop-atoms';
 import { clearGroupsStatus, createGroup, groupsBusyAtom, groupsStatusAtom } from '@/infra/atoms/groups-atoms';
 import { previewGroupName } from '@/infra/group-defaults';
 import { cleanName, isValidName } from '@/infra/names';
@@ -72,6 +73,8 @@ export function MakeGroupDialog({ onClose, onLateError, initialName = '' }: { on
       if (dialog.open) dialog.close();
     };
   }, []);
+
+  useLayoutEffect(() => onAccountLeft(dropCrop), []);
 
   useEffect(() => {
     if (!icon) return;

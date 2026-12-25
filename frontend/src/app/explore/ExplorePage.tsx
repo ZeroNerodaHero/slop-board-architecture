@@ -65,7 +65,6 @@ export function ExplorePage() {
     setText('');
     setQ('');
   }, []);
-  useLayoutEffect(() => onAccountLeft(clearSearch), [clearSearch]);
 
   const [searched, setSearched] = useState(q);
   if (searched !== q) {
@@ -105,7 +104,18 @@ export function ExplorePage() {
   const create = createAs(me, canMake);
   const location = useLocation();
   const navigate = useNavigate();
-  const wantsMake = (location.state as { make?: boolean } | null)?.make === true;
+  const [spent, setSpent] = useState<string | null>(null);
+  const askedToMake = (location.state as { make?: boolean } | null)?.make === true;
+  const wantsMake = askedToMake && spent !== location.key;
+  useLayoutEffect(
+    () =>
+      onAccountLeft(() => {
+        clearSearch();
+        setMaking(null);
+        setSpent(location.key);
+      }),
+    [clearSearch, location.key]
+  );
 
   const wished = wantsMake && canMake ? me : null;
   const [granted, setGranted] = useState<string | null>(null);
@@ -127,9 +137,9 @@ export function ExplorePage() {
 
   const turnedDown = wantsMake && !!me && !opened && !!query.data && !canMake && query.isFetchedAfterMount && !query.isFetching;
   useEffect(() => {
-    if (!turnedDown || (window.history.state as { key?: string } | null)?.key !== location.key) return;
+    if (!(turnedDown || (askedToMake && !wantsMake)) || (window.history.state as { key?: string } | null)?.key !== location.key) return;
     void navigate('.', { replace: true, state: null });
-  }, [turnedDown, location.key, navigate]);
+  }, [turnedDown, askedToMake, wantsMake, location.key, navigate]);
   const ownPrivate = query.data ? privateOwned(query.data.yours) : null;
   const findOne = () => {
     if (listed.length > 0) document.getElementById('public')?.scrollIntoView({ block: 'start' });
