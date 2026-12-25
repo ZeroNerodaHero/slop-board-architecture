@@ -1,4 +1,4 @@
-import { type AboutBlock, across, biggest, hMax, NEAREST, padOf, rescaled, type Round, type Rows, rowsMax, sizeIn } from './about-blocks.ts';
+import { type AboutBlock, across, biggest, gapFor, hMax, NEAREST, padOf, rescaled, type Round, type Rows, rowsMax, sizeIn } from './about-blocks.ts';
 import { BREAKS_AFTER, FULL_WIDTH, HEAVIER, NEVER_FIRST, plainLetter, plainSpace, SPACE } from './about-letters.ts';
 
 export type Taller = ReadonlyMap<string, number>;
@@ -85,16 +85,20 @@ const FITS: { rows: Rows; roomy: boolean; inPlace: boolean }[] = [
 const TITLED: typeof FITS = FITS.filter((fit) => fit.rows === 'readable' && fit.inPlace).map((fit) => ({ ...fit, rows: 'titled' }));
 
 const CELL_PX = 71.5;
+const LEAST_CELL_PX = 67;
 const WIDEST_CELL_PX = 135.4;
-const CELL_STEPS = 16;
-const GAP_PX = 8;
+const CELL_STEPS = 64;
+const TEXT_SIZES = [1, 1.25];
 const EDGE_PX = 2;
 const PAD_PX = 12;
 const leastPad = (b: AboutBlock) => Math.min(4, Math.max(0, padOf(b.pad) - 4));
 const LEAST_ROOM_PX = 8;
-const SURELY = 0.94;
+const SURELY = 0.96;
 const FEW_LETTERS = 10.5;
 const SURELY_FEW = 0.8;
+const AT_MOST_WIDE = 1.07;
+const AT_LEAST_WIDE = 0.99;
+const AT_MOST_TALL = 1.02;
 const SMALL = 8;
 const FACE_PX = 72;
 type Type = { px: number; line: number; heavy?: boolean };
@@ -102,18 +106,20 @@ const PLAIN: Type = { px: 14, line: 22.75 };
 const HEADING: Type = { px: 24, line: 30, heavy: true };
 const PANEL: Type = { px: 14, line: 20, heavy: true };
 const LARGE_PANEL: Type = { px: 18, line: 23, heavy: true };
-const QUOTED: Type = { px: 16, line: 24 };
+const QUOTED: Type = { px: 16.3, line: 24 };
 const SIGNED: Type = { px: 12, line: 16 };
 const QUOTE_INDENT_PX = 14;
 const BUTTON_PX = 36;
 const HEADING_LINES = 2;
+const HEADING_LETTERS = 500;
 const MOST_LINES = 60;
 const MOST_GROWTH = 2;
+const MORE_ROWS = [Infinity, 12, 9, 7, 6, 5, 4, 3, 2, 1, 0];
 type Word = { px: number; letters: number; letter: number; line: number; space: number };
 type Line = { words: Word[]; line: number; indent: number; gap: number; after: number };
 
 const SIZES: Record<string, number> = { xs: 0.75, sm: 0.875, lg: 1.25, xl: 1.5, '2xl': 2 };
-const HEADS: Record<string, Type> = { h2: { px: 16, line: 24, heavy: true }, h3: { px: 14, line: 20, heavy: true } };
+const HEADS = new Set(['h2', 'h3']);
 const INDENTS: Record<string, number> = { ul: 20, ol: 20, blockquote: 14 };
 const PARTS_GAP_PX = 6;
 const MOST_SIZE = 8;
@@ -239,13 +245,13 @@ function markedLines(md: string, base: Type, font: AboutBlock['font']): Line[] {
       part = '';
       continue;
     }
-    const type = HEADS[kind] ?? base;
+    const type = HEADS.has(kind) ? { ...base, heavy: true } : base;
     const start = (gap: number) => {
       const line: Line = { words: [], line: type.line, indent: INDENTS[kind] ?? 0, gap, after: 0 };
       lines.push(line);
       return line;
     };
-    let line = start(lines.length > 0 && (kind !== part || kind in HEADS) ? PARTS_GAP_PX : 0);
+    let line = start(lines.length > 0 && (kind !== part || HEADS.has(kind)) ? PARTS_GAP_PX : 0);
     part = kind;
     for (const { text, size, heavy } of spansOf(words))
       text.split(DRAWN_BREAKS).forEach((drawn, i) => {
@@ -256,19 +262,34 @@ function markedLines(md: string, base: Type, font: AboutBlock['font']): Line[] {
   return lines;
 }
 
-const read = new WeakMap<AboutBlock, Line[]>();
+const read = new WeakMap<AboutBlock, Map<string, Line[]>>();
 
-function linesOf(b: AboutBlock): Line[] {
-  const lines = read.get(b) ?? markedLines(b.md ?? '', b.kind === 'quote' ? QUOTED : PLAIN, b.font);
-  read.set(b, lines);
-  return lines;
+function readOnce(b: AboutBlock, key: string, lines: () => Line[]): Line[] {
+  const known = read.get(b) ?? new Map<string, Line[]>();
+  read.set(b, known);
+  const list = known.get(key) ?? lines();
+  known.set(key, list);
+  return list;
+}
+
+const linesOf = (b: AboutBlock) => readOnce(b, 'md', () => markedLines(b.md ?? '', b.kind === 'quote' ? QUOTED : PLAIN, b.font));
+
+const wordsIn = new WeakMap<Line[], number>();
+
+const widestLetter = new WeakMap<Line[], number>();
+
+function widestIn(lines: Line[]): number {
+  const widest = widestLetter.get(lines) ?? lines.reduce((most, line) => line.words.reduce((wide, word) => Math.max(wide, word.letter), most), 1);
+  widestLetter.set(lines, widest);
+  return widest;
 }
 
 function tallOf(lines: Line[], wide: number): number {
   let tall = 0;
   let count = 0;
   let seen = 0;
-  const all = lines.reduce((sum, line) => sum + line.words.length + 1, 0);
+  const all = wordsIn.get(lines) ?? lines.reduce((sum, line) => sum + line.words.length + 1, 0);
+  wordsIn.set(lines, all);
   for (const { words, line, indent, gap } of lines) {
     const room = Math.max(LEAST_ROOM_PX, wide - indent);
     let used = 0;
@@ -300,44 +321,48 @@ function tallOf(lines: Line[], wide: number): number {
   return tall;
 }
 
-const roomOf = (b: AboutBlock, w: number, cols: number, cell: number) => (w * cell * SMALL) / cols - GAP_PX - EDGE_PX - 2 * padOf(b.pad) - (b.kind === 'heading' ? FACE_PX : 0);
+type View = { cell: number; text: number; part: number };
 
-function wordsTall(b: AboutBlock, w: number, cols: number, cell: number): number | null {
+const pitchOf = (cols: number, cell: number) => (cell * SMALL - gapFor(SMALL) + gapFor(cols)) / cols;
+const roomOf = (b: AboutBlock, w: number, cols: number, { cell, text }: View) => (w * pitchOf(cols, cell) - gapFor(cols) - EDGE_PX - 2 * padOf(b.pad)) / text - (b.kind === 'heading' ? FACE_PX : 0);
+
+function wordsTall(b: AboutBlock, room: number): number | null {
   const pad = 2 * padOf(b.pad);
-  const wide = roomOf(b, w, cols, cell);
-  const plain = (text: string | undefined, type: Type) => (text ? tallOf(plainLines(text, type, b.font), wide) : 0);
-  if (b.kind === 'heading') return Math.max(FACE_PX, Math.min(plain(b.title, HEADING), HEADING_LINES * HEADING.line) + plain(b.sub, PLAIN)) + (b.fill === 'accent' || b.fill === 'image' ? pad : 0);
-  if (b.kind === 'text') return tallOf(linesOf(b), wide);
-  if (b.kind === 'quote') return tallOf(linesOf(b), wide - QUOTE_INDENT_PX) + (b.sub ? PARTS_GAP_PX + plain(`— ${b.sub}`, SIGNED) : 0);
-  if (b.kind === 'schedule') return 2 * PLAIN.line + Math.max(0, ...(b.days ?? []).map((day) => plain(day, PLAIN)));
+  const plain = (part: string, text: string | undefined, type: Type) => (text ? tallOf(readOnce(b, part, () => plainLines(text, type, b.font)), room) : 0);
+  if (b.kind === 'heading') return Math.max(FACE_PX, Math.min(plain('title', b.title && b.title.slice(0, HEADING_LETTERS), HEADING), HEADING_LINES * HEADING.line) + plain('sub', b.sub, PLAIN)) + (b.fill === 'accent' || b.fill === 'image' ? pad : 0);
+  if (b.kind === 'text') return tallOf(linesOf(b), room);
+  if (b.kind === 'quote') return tallOf(linesOf(b), room - QUOTE_INDENT_PX) + (b.sub ? PARTS_GAP_PX + plain('sub', `— ${b.sub}`, SIGNED) : 0);
+  if (b.kind === 'schedule') return 2 * PLAIN.line + Math.max(0, ...(b.days ?? []).map((day, i) => plain(`day ${i}`, day, PLAIN)));
   if (b.kind !== 'panel' || b.file !== 0) return null;
   const large = b.fill === 'accent' || b.fill === 'image';
-  return plain(large ? b.title.toUpperCase() : b.title, large ? LARGE_PANEL : PANEL) + tallOf(linesOf(b), wide) + (b.label ? BUTTON_PX : 0);
+  return plain('title', large ? b.title.toUpperCase() : b.title, large ? LARGE_PANEL : PANEL) + tallOf(linesOf(b), room) + (b.label ? BUTTON_PX : 0);
 }
 
-const inRows = (px: number, cols: number, cell: number) => ((px + GAP_PX) * cols) / (cell * SMALL);
+const inRows = (px: number, cols: number, cell: number) => (px + gapFor(cols)) / pitchOf(cols, cell);
 
-function rowsOfWords(b: AboutBlock, w: number, cols: number, cell = CELL_PX): number {
-  const px = wordsTall(b, w, cols, cell);
-  return px === null ? 0 : inRows(px + 2 * leastPad(b), cols, cell);
+function rowsOfWords(b: AboutBlock, w: number, cols: number, view: View): number {
+  const px = wordsTall(b, roomOf(b, w, cols, view) * AT_LEAST_WIDE);
+  return px === null ? 0 : inRows(px * view.text * AT_MOST_TALL + 2 * leastPad(b), cols, view.cell) * view.part;
 }
 
-type Seen = { cell: number; part: number; under: boolean };
-
-function firstWhole(b: AboutBlock, rows: number, cols: number): Omit<Seen, 'under'> {
-  const cellAt = (step: number) => CELL_PX + ((WIDEST_CELL_PX - CELL_PX) * step) / CELL_STEPS;
-  const widest = Math.max(1, ...linesOf(b).map((line) => line.words.reduce((most, word) => Math.max(most, word.letter), 0)));
-  const surely = (cell: number) => (roomOf(b, b.w, cols, cell) < FEW_LETTERS * widest ? SURELY_FEW : SURELY);
-  const least = (step: number) => inRows((wordsTall(b, b.w, cols, cellAt(step)) ?? 0) * surely(cellAt(step)) + 2 * leastPad(b), cols, cellAt(step));
+function firstWhole(b: AboutBlock, rows: number, cols: number, text: number): View {
+  const viewAt = (step: number): View => ({ cell: LEAST_CELL_PX + ((WIDEST_CELL_PX - LEAST_CELL_PX) * step) / CELL_STEPS, text, part: 1 });
+  const widest = b.kind === 'heading' ? 1 : widestIn(linesOf(b));
+  const least = (step: number) => {
+    const view = viewAt(step);
+    const room = roomOf(b, b.w, cols, view);
+    const surely = room < FEW_LETTERS * widest ? SURELY_FEW : SURELY;
+    return inRows((wordsTall(b, room * AT_MOST_WIDE) ?? 0) * text * surely + 2 * leastPad(b), cols, view.cell);
+  };
   const part = rows / least(CELL_STEPS);
-  if (part < 1) return { cell: WIDEST_CELL_PX, part };
+  if (part < 1) return { ...viewAt(CELL_STEPS), part };
   let [cut, whole] = [-1, CELL_STEPS];
   while (whole - cut > 1) {
     const step = Math.floor((whole + cut) / 2);
     if (least(step) <= rows) whole = step;
     else cut = step;
   }
-  return { cell: cellAt(whole), part: 1 };
+  return viewAt(whole);
 }
 
 type Sized = { b: AboutBlock; w: number; h: number };
@@ -425,32 +450,39 @@ function bands(blocks: AboutBlock[]): AboutBlock[][] {
 
 type Spot = { col: number; row: number; w: number; h: number; reach: number; end: number; line: number; full: boolean; was: number };
 
-function straight(saved: AboutBlock[], from: number, to: number, rows: Rows): AboutBlock[] | null {
+type Counted = { next: Map<string, number>; views: Map<string, View[]>; rows: Map<string, number> };
+type Straight = { blocks: AboutBlock[]; short: number };
+
+function straight(saved: AboutBlock[], from: number, to: number, rows: Rows, most: number, counted: Counted): Straight | null {
   const k = to / from;
   const cols = across(saved, from, to, NEAREST, rows);
   const spots = new Map<string, Spot>(saved.map((b) => [b.id, { ...b, col: 1, w: 1, ...cols.get(b.id), h: sizeIn(b, from, to).h, reach: 0, end: b.row + b.h, line: 0, full: false, was: b.col }]));
   const spotOf = (b: AboutBlock) => spots.get(b.id)!;
   const crosses = (a: Spot, b: Spot) => a.col < b.col + b.w && b.col < a.col + a.w;
   const moved = new Set<string>();
-  const seen = new Map<string, number>();
-  const views = new Map<string, Seen>();
-  const seenAt = (b: AboutBlock) => {
-    const known = views.get(b.id);
-    if (known !== undefined) return known;
-    const next = Math.min(...saved.filter((c) => c.row >= b.row + b.h && c.col < b.col + b.w && b.col < c.col + c.w).map((c) => c.row));
-    const under = next < Infinity;
-    const view = { ...(under ? firstWhole(b, Math.min(hMax(from), next - b.row), from) : { cell: CELL_PX, part: 1 }), under };
-    views.set(b.id, view);
-    return view;
+  const nextRow = (b: AboutBlock, below: (c: AboutBlock) => boolean) => Math.min(Infinity, ...saved.filter((c) => c.row >= b.row + b.h && below(c)).map((c) => c.row));
+  const nextWas = (b: AboutBlock) => {
+    const next = counted.next.get(b.id) ?? nextRow(b, (c) => c.col < b.col + b.w && b.col < c.col + c.w);
+    counted.next.set(b.id, next);
+    return next;
   };
-  const wants = (b: AboutBlock, w: number) => {
-    const key = `${b.id} ${w}`;
-    const { cell, part } = seenAt(b);
-    const rows = seen.get(key) ?? Math.ceil(rowsOfWords(b, w, to, cell) * part);
-    seen.set(key, rows);
+  const nextNow = (b: AboutBlock) => nextRow(b, (c) => crosses(spotOf(b), spotOf(c)));
+  const held = (b: AboutBlock) => moved.has(b.id) || nextWas(b) < Infinity || nextNow(b) < Infinity;
+  const views = (b: AboutBlock, exact: boolean) => {
+    if (!exact) return [{ cell: CELL_PX, text: 1, part: 1 }];
+    const next = nextWas(b);
+    const list = counted.views.get(b.id) ?? TEXT_SIZES.map((text) => (next < Infinity ? firstWhole(b, Math.min(hMax(from), next - b.row), from, text) : { cell: LEAST_CELL_PX, text, part: 1 }));
+    counted.views.set(b.id, list);
+    return list;
+  };
+  const counts = (b: AboutBlock, w: number, exact = held(b)) => {
+    const key = `${b.id} ${w} ${exact}`;
+    const rows = counted.rows.get(key) ?? Math.max(...views(b, exact).map((view) => Math.ceil(rowsOfWords(b, w, to, view))));
+    counted.rows.set(key, rows);
     return rows;
   };
-  const capped = (b: AboutBlock, w: number) => (seenAt(b).under ? wants(b, w) : Math.min(wants(b, w), Math.ceil(MOST_GROWTH * b.h * k * Math.max(1, (b.w * k) / w)) + 1));
+  const wants = (b: AboutBlock, w: number) => Math.min(Math.ceil(b.h * k) + most, counts(b, w));
+  const capped = (b: AboutBlock, w: number) => (nextWas(b) < Infinity ? wants(b, w) : Math.min(wants(b, w), Math.ceil(MOST_GROWTH * b.h * k * Math.max(1, (b.w * k) / w)) + 1));
   for (const band of bands(saved)) {
     if (!band.some((b) => cols.get(b.id)?.apart)) continue;
     for (const b of band) moved.add(b.id);
@@ -465,7 +497,15 @@ function straight(saved: AboutBlock[], from: number, to: number, rows: Rows): Ab
       }
     });
   }
-  const tighter = saved.filter((b) => moved.has(b.id) || spotOf(b).w < b.w * k);
+  const closer = gapFor(to) > gapFor(from);
+  const startRow = (row: number) => Math.round((row - 1) * k);
+  const thin = (b: AboutBlock) => {
+    const { w } = spotOf(b);
+    if (w < b.w * k) return true;
+    const room = startRow(nextNow(b)) - startRow(b.row);
+    return room < Infinity && (closer || room < (nextWas(b) - b.row) * k) && wants(b, w) > room;
+  };
+  const tighter = saved.filter((b) => moved.has(b.id) || thin(b));
   if (tighter.length === 0) return null;
   const pad = inRows(2 * PAD_PX, to, CELL_PX);
   const under = (b: AboutBlock) => saved.filter((c) => c.row >= b.row + b.h && crosses(spotOf(b), spotOf(c)));
@@ -476,9 +516,9 @@ function straight(saved: AboutBlock[], from: number, to: number, rows: Rows): Ab
         const { w, h } = spotOf(b);
         const free = Math.min(...under(b).map((c) => c.row)) - b.row;
         const thinner = k * Math.max(1, (b.w * k - pad) / Math.max(0.3, w - pad));
-        const need = capped(b, w);
+        const need = held(b) ? wants(b, w) : capped(b, w);
         const share = free * thinner;
-        const rows = need === 0 ? (w < b.w * k ? Math.min(share, b.h * thinner) : h) : w >= b.w * k ? Math.min(share, need) : need;
+        const rows = need === 0 ? (w < b.w * k ? Math.min(share, b.h * thinner) : h) : thin(b) ? need : Math.min(share, need);
         return [b.id, Math.max(h, Math.min(hMax(to), Math.ceil(rows)))];
       })
   );
@@ -498,7 +538,7 @@ function straight(saved: AboutBlock[], from: number, to: number, rows: Rows): Ab
   for (const start of [...new Set(saved.map((b) => b.row))].sort((a, b) => a - b)) {
     const now = saved.filter((b) => b.row === start).map(spotOf).sort((a, b) => a.line - b.line || a.col - b.col || a.was - b.was);
     const above = placed.filter((p) => p.end <= start && (p.full || now.some((s) => crosses(s, p))));
-    let row = Math.max(Math.round((start - 1) * k) + 1, ...above.map((p) => p.row + p.reach));
+    let row = Math.max(startRow(start) + 1, ...above.map((p) => p.row + p.reach));
     for (const s of now) {
       if (s !== now[0] && s.line > now[now.indexOf(s) - 1]!.line) row = Math.max(...now.filter((o) => o.line < s.line).map((o) => o.row + o.reach));
       s.row = row;
@@ -508,7 +548,14 @@ function straight(saved: AboutBlock[], from: number, to: number, rows: Rows): Ab
       placed.push(s);
     }
   }
-  return saved.map((b) => ({ ...b, col: spotOf(b).col, row: spotOf(b).row, w: spotOf(b).w, h: spotOf(b).h }));
+  const roomFor = (s: Spot) => Math.min(rowsMax(to) + 1, ...placed.filter((p) => p.row >= s.row + s.h && crosses(p, s)).map((p) => p.row)) - s.row;
+  const short = saved.reduce((sum, b) => {
+    const room = Math.max(spotOf(b).h, roomFor(spotOf(b)));
+    if (room >= hMax(to)) return sum;
+    const out = Math.min(hMax(to), counts(b, spotOf(b).w, true)) - room;
+    return out > 0 ? sum + out + 1 : sum;
+  }, 0);
+  return { blocks: saved.map((b) => ({ ...b, col: spotOf(b).col, row: spotOf(b).row, w: spotOf(b).w, h: spotOf(b).h })), short };
 }
 
 function fitted(saved: AboutBlock[], from: number, to: number, fits: typeof FITS): AboutBlock[] | null {
@@ -520,11 +567,22 @@ function fitted(saved: AboutBlock[], from: number, to: number, fits: typeof FITS
   return null;
 }
 
+function straightest(saved: AboutBlock[], from: number, to: number, rows: Rows): AboutBlock[] | null {
+  const counted: Counted = { next: new Map(), views: new Map(), rows: new Map() };
+  let best: Straight | null = null;
+  for (const most of MORE_ROWS) {
+    const now = straight(saved, from, to, rows, most, counted);
+    if (now?.short === 0) return now.blocks;
+    if (now && (!best || now.short < best.short)) best = now;
+  }
+  return best && best.blocks;
+}
+
 export function regridded(saved: AboutBlock[], from: number, to: number): AboutBlock[] {
   return (
-    straight(saved, from, to, 'titled') ??
+    straightest(saved, from, to, 'titled') ??
     fitted(saved, from, to, TITLED) ??
-    straight(saved, from, to, 'readable') ??
+    straightest(saved, from, to, 'readable') ??
     fitted(saved, from, to, FITS) ??
     rescaled(saved, from, to, NEAREST, false, 'loose')
   );
