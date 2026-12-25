@@ -567,9 +567,19 @@ const switchAndSave = async (page, id) => {
     const gate = new Promise((resolve) => {
       release = resolve;
     });
+    let releaseAgain = () => {};
+    const againGate = new Promise((resolve) => {
+      releaseAgain = resolve;
+    });
     let gets = 0;
-    let holding = false;
     let fetched = 0;
+    let again = 0;
+    let againLanded = false;
+    const bell = async () => {
+      const el = await p.$('#notifications-unread');
+      return el ? (await el.textContent()) || '' : '';
+    };
+    const listed = () => p.$$eval(ROWS, (els) => els.map((e) => ({ id: Number(e.id.replace('notification-', '')), kind: e.dataset.kind, text: e.textContent || '' })));
     let needFollow = false;
     try {
       await p.route(/\/api\/notifications$/, async (route) => {
@@ -578,15 +588,22 @@ const switchAndSave = async (page, id) => {
           return;
         }
         gets += 1;
-        if (holding) {
+        const turn = gets;
+        if (turn > 2) {
           await route.continue();
           return;
         }
-        holding = true;
         const response = await route.fetch();
-        fetched = response.status();
-        await gate;
+        if (turn === 1) {
+          fetched = response.status();
+          await gate;
+          await route.fulfill({ response });
+          return;
+        }
+        again = response.status();
+        await againGate;
         await route.fulfill({ response });
+        againLanded = true;
       });
       await login(p, FAN);
       const untilFetched = Date.now() + 10000;
@@ -617,35 +634,58 @@ const switchAndSave = async (page, id) => {
       expect(still && still.read === false, `the follow was marked read while the list was loading: ${JSON.stringify(still)}`);
       expect(!(await p.$('#notifications-unread')), 'the bell counted a list that was still loading');
       expect(gets === 1, `inbox GETs while the first was held: ${gets}`);
+      const isFollow = (r) => r.id === row.id && r.kind === 'follow' && r.text.includes(PAL) && r.text.includes('your friend request');
+      const want = String(during.items.filter((n) => !n.read).length);
       release();
       const untilBell = Date.now() + 10000;
-      while (!(await p.$('#notifications-unread'))) {
-        if (Date.now() > untilBell) break;
+      let counted = await bell();
+      while (counted !== want && Date.now() < untilBell) {
         await sleep(50);
+        counted = await bell();
       }
+      expect(counted === want, `the bell after the held inbox GET says ${JSON.stringify(counted)} (want ${want})`);
+      const untilMore = Date.now() + 2000;
+      while (gets === 1 && Date.now() < untilMore) await sleep(50);
+      const untilAgain = Date.now() + 10000;
+      while (gets === 2 && !again && Date.now() < untilAgain) await sleep(50);
       const getsBeforeOpen = gets;
-      expect(getsBeforeOpen === 1, `inbox GETs before the list was opened: ${gets}`);
+      expect(getsBeforeOpen <= 2, `inbox GETs before the list was opened: ${gets} (want the held one and at most one more)`);
+      expect(getsBeforeOpen === 1 || again === 200, `the inbox GET after the held one got ${again}`);
       await p.click('#notifications');
       await p.waitForSelector('#notifications-panel[open]', { timeout: 10000 });
-      let listed = false;
-      let lastText = '';
+      let rows = [];
       const untilShown = Date.now() + 10000;
       while (Date.now() < untilShown) {
-        const el = await p.$(`#notification-${row.id}[data-kind="follow"]`);
-        if (el) {
-          lastText = (await el.textContent()) || '';
-          if (lastText.includes(PAL) && lastText.includes('your friend request')) {
-            listed = true;
-            break;
-          }
-        }
+        rows = await listed();
+        if (rows.some(isFollow) && (await bell()) === '') break;
         await sleep(50);
       }
-      expect(listed, `the panel does not list follow ${row.id} from ${PAL}: ${JSON.stringify(lastText)}`);
-      expect(gets === getsBeforeOpen, `opening the list sent another inbox GET (${gets})`);
-      return `follow ${row.id} listed`;
+      expect(rows.filter(isFollow).length === 1, `the panel does not list follow ${row.id} from ${PAL} once: ${JSON.stringify(rows)}`);
+      expect((await bell()) === '', `the bell still counts with the list open: ${JSON.stringify(await bell())}`);
+      expect(!againLanded, 'the inbox GET after the held one landed before the list was checked');
+      releaseAgain();
+      const untilLanded = Date.now() + 10000;
+      while (getsBeforeOpen === 2 && !againLanded) {
+        if (Date.now() > untilLanded) throw new Error('the inbox GET after the held one did not land');
+        await sleep(50);
+      }
+      await sleep(1000);
+      const kept = await listed();
+      expect(kept.filter(isFollow).length === 1, `follow ${row.id} is not in the list once after the last inbox GET: ${JSON.stringify(kept)}`);
+      expect(JSON.stringify(kept.map((r) => r.id)) === JSON.stringify(rows.map((r) => r.id)), `the last inbox GET changed the list: ${JSON.stringify(rows)} then ${JSON.stringify(kept)}`);
+      expect((await bell()) === '', `the bell counts again after the last inbox GET: ${JSON.stringify(await bell())}`);
+      expect(gets === getsBeforeOpen, `another inbox GET came with the list open (${gets}, ${getsBeforeOpen} before)`);
+      await p.keyboard.press('Escape');
+      await p.waitForFunction(() => !document.querySelector('#notifications-panel'), null, { timeout: 5000 });
+      await p.click('#notifications');
+      await p.waitForSelector('#notifications-panel[open]', { timeout: 10000 });
+      await p.waitForSelector(`#notification-${row.id}[data-kind="follow"]`, { timeout: 10000 });
+      await sleep(500);
+      expect(gets === getsBeforeOpen, `opening the list sent another inbox GET (${gets}, ${getsBeforeOpen} before)`);
+      return `follow ${row.id} listed, ${gets} inbox GETs`;
     } finally {
       release();
+      releaseAgain();
       if (needFollow) await pal.post(`/api/users/${FAN}/follow`);
       await p.close();
       await ctx.close();
