@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import { failureOf } from '@/app/board/failure'
 import { Failed } from '@/app/home/phone-lists'
 import { SearchResults } from '@/app/search/SearchResults'
+import { onAccountLeft } from '@/infra/atoms/auth-atoms'
 import { SEARCH_LETTERS, useSiteSearch } from '@/infra/site-search'
 import { UNDER_SHEETS, useSheetBack } from '@/shared-components/MobileSheet'
 import { PhoneSearchRow } from '@/shared-components/PhoneSearch'
@@ -15,7 +16,10 @@ import { HIDE_BARS } from '@/utils/hide-bars'
 export const HOME_SEARCH_OPENER = 'home-search-open'
 const FIELD = 'home-search'
 
-const kept = { words: '', found: '', top: 0 }
+const EMPTY = { words: '', found: '', top: 0 }
+const kept = { ...EMPTY }
+
+onAccountLeft(() => Object.assign(kept, EMPTY))
 
 const focus = (id: string) => document.getElementById(id)?.focus({ preventScroll: true })
 
@@ -28,18 +32,20 @@ export function useHomeSearch() {
     setWords(next)
     setAsked(true)
   }
+  const empty = () => {
+    setWords('')
+    setAsked(false)
+  }
   const close = () => {
-    Object.assign(kept, { words: '', found: '', top: 0 })
-    flushSync(() => {
-      setWords('')
-      setAsked(false)
-    })
+    Object.assign(kept, EMPTY)
+    flushSync(empty)
     focus(HOME_SEARCH_OPENER)
   }
   const open = () => {
     flushSync(() => setAsked(true))
     focus(FIELD)
   }
+  useLayoutEffect(() => onAccountLeft(empty), [])
   useSheetBack(close, on, true, UNDER_SHEETS)
   return { on, words, type, open, close }
 }

@@ -26,7 +26,7 @@ const everything = {
 };
 
 function answer(p, me) {
-  if (p === '/api/me') return me ? { id: '00000000-0000-0000-0000-000000000001', name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true } : null;
+  if (p === '/api/me') return me ? { id: `00000000-0000-0000-0000-00000000000${me.startsWith('ann') ? 1 : 2}`, name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true } : null;
   if (p === '/api/boards') return { boards, totals: { threads: 60, posts: 50, images: 0, archived: 6 }, at: NOW };
   if (p === '/api/board-threads') return { boards: boards.map(({ slug }) => ({ slug, threads: [], next: null })) };
   if (p === '/api/boards/tech/threads/one') return { board: boards[0], thread: { subject: 'apple pie', archived: false, closed: false, replies: 39, views: 9, posts: many(40, post), hasMoreAfter: false } };
@@ -56,6 +56,7 @@ async function open(browser, me, { width = 390, height = 760, scheme = 'dark', f
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   const asked = [];
+  const server = { me, meDown: false };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const url = new URL(route.request().url());
     const p = url.pathname;
@@ -65,13 +66,17 @@ async function open(browser, me, { width = 390, height = 760, scheme = 'dark', f
       asked.push(q);
       body = await found(q, asked.length);
       if (body === 'offline') return route.abort('internetdisconnected').catch(() => undefined);
-    } else body = answer(p, me);
-    const status = p === '/api/me' && !me ? 401 : body === undefined ? 404 : 200;
+    } else if (p === '/api/logout') body = { ok: !(server.me = null) };
+    else if (p === '/api/login') body = { name: (server.me = route.request().postDataJSON().name) };
+    else if (p === '/api/me' && server.meDown) return route.abort('internetdisconnected').catch(() => undefined);
+    else body = answer(p, server.me);
+    const status = p === '/api/me' && !server.me ? 401 : body === undefined ? 404 : 200;
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   page.asked = asked;
+  page.server = server;
   return page;
 }
 
@@ -131,13 +136,65 @@ const until = async (page, good, what) => {
 const start = async (page, words) => {
   await page.locator(OPENER).tap();
   await until(page, (now) => now.on === 'home-search', 'the field has no focus');
-  if (words) await page.keyboard.type(words);
+  if (words) await page.keyboard.insertText(words);
 };
 const ALL = 'boards2 threads5+ replies5+ groups3 people5+';
 const results = (now) => now.words === 'apple' && now.kinds === ALL;
 const plain = (now) => !now.field && now.on === 'home-search-open' && now.path === '/';
 const shot = async (page, name) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
+
+const YOU = '#user-drawer-open';
+const you = async (page) => {
+  await page.locator(YOU).tap();
+  await page.locator('#user-drawer').waitFor();
+};
+const logOut = async (page) => {
+  await you(page);
+  await page.locator('#logout').tap();
+  await page.locator('#account-login').waitFor();
+};
+const logIn = async (page, name) => {
+  if (!(await page.locator('#account-login').isVisible())) await you(page);
+  await page.locator('#account-login').tap();
+  await page.locator('#auth-name').fill(name);
+  await page.locator('#auth-password').fill('correct horse battery 9!');
+  await page.locator('#auth-submit').tap();
+  await page.locator('#auth-dialog').waitFor({ state: 'detached' });
+};
+const elsewhere = async (page, name, change) => {
+  const other = await page.context().newPage();
+  await other.route('**/other-tab', (route) => route.fulfill({ contentType: 'text/html', body: '<title>other</title>' }));
+  await other.goto(`${BASE}/other-tab`);
+  page.server.me = name;
+  await other.evaluate((what) => {
+    const [came, left] = (localStorage.getItem('login-mark') ?? '0 0').split(' ');
+    const now = `${Date.now()}.other`;
+    localStorage.setItem('login-mark', what === 'in' ? `${now} ${left}` : `${came} ${now}`);
+  }, change);
+  await other.close();
+};
+const closeSheets = async (page) => {
+  await wait(300);
+  if ((await page.locator(YOU).getAttribute('aria-expanded')) === 'true') await page.evaluate(() => history.back());
+  await page.waitForFunction(() => !history.state?.mobileSheet);
+};
+const emptied = async (page, what) => {
+  const now = await until(page, (at) => !at.field, what);
+  expect(now.text === undefined, `${what}: results are left: ${now.text}`);
+};
+const fresh = async (page, before, what) => {
+  await closeSheets(page);
+  await emptied(page, what);
+  expect((await page.evaluate(() => location.pathname)) === '/', `${what}: back left the page`);
+  await page.locator(OPENER).tap();
+  const now = await until(page, (at) => at.on === 'home-search', `${what}: the field`);
+  expect(now.words === '' && now.text === undefined, `${what}: "${now.words}" is in the field, ${now.text}`);
+  await page.keyboard.insertText('apple');
+  const next = await until(page, (at) => at.words === 'apple' && !!at.text, `${what}: the next results`);
+  expect(next.top === 0, `${what}: the list starts at ${next.top}`);
+  expect(page.asked.length > before, `${what}: an old answer was shown again`);
 };
 
 const WAYS = {
@@ -228,6 +285,91 @@ const TESTS = {
     }
     await page.evaluate(() => history.back());
     await until(page, plain, 'one back closes the search');
+  },
+  'the search starts empty for each account': async (open) => {
+    const page = await open('ann', { height: 560 });
+    await visit(page);
+    const steps = await page.evaluate(() => history.length);
+    await start(page, 'apple');
+    await until(page, results, 'the results');
+    await page.evaluate(() => (document.querySelector('#home-found').scrollTop = 240));
+    await wait(200);
+    await logOut(page);
+    await emptied(page, 'after the log out');
+    await logIn(page, 'bob');
+    await fresh(page, page.asked.length, 'the next account');
+    await page.evaluate(() => history.back());
+    await until(page, plain, 'one back closes the search');
+    expect((await page.evaluate(() => history.length)) === steps + 1, 'steps are left in the history');
+  },
+  'the search starts empty for each account, also after back from a thread': async (open) => {
+    const page = await open('ann', { height: 560 });
+    await visit(page);
+    await start(page, 'apple');
+    await until(page, results, 'the results');
+    await page.evaluate(() => (document.querySelector('#home-found').scrollTop = 240));
+    await wait(200);
+    await page.locator('#search-results a[href="/board/tech/one#p30"]').evaluate((link) => link.click());
+    await page.locator('#p30').waitFor();
+    await logOut(page);
+    await closeSheets(page);
+    await page.locator('#p30').waitFor();
+    await page.evaluate(() => history.back());
+    await page.locator('#home-tab-1').waitFor();
+    await wait(300);
+    await emptied(page, 'home after the log out');
+    await logIn(page, 'bob');
+    await fresh(page, page.asked.length, 'the next account');
+  },
+  'the search starts empty for each account, also when it changes in another tab': async (open) => {
+    for (const [name, change] of [['bob', 'in'], [null, 'out']]) {
+      const page = await open('ann');
+      await visit(page);
+      await start(page, 'apple');
+      await until(page, results, 'the results');
+      const before = page.asked.length;
+      await elsewhere(page, name, change);
+      await emptied(page, `${change} elsewhere`);
+      await fresh(page, before, `${change} elsewhere`);
+    }
+  },
+  'each account gets its own answer': async (open) => {
+    const only = (slug) => ({ ...none, boards: kind([{ slug, title: slug, hue: 10 }]) });
+    const page = await open('ann', { found: async (_, time) => (time === 1 ? (await wait(3500), only('late')) : only('own')) });
+    await visit(page);
+    await start(page, 'apple');
+    await until(page, () => page.asked.length === 1, 'the question');
+    await logOut(page);
+    await logIn(page, 'bob');
+    await fresh(page, 1, 'the next account');
+    for (const end = Date.now() + 4000; Date.now() < end; await wait(100)) expect(!(await seen(page)).text?.includes('/late/'), 'the late answer is shown');
+    expect((await seen(page)).text.includes('/own/'), 'the own answer is gone');
+  },
+  'the words stay while the account does, and when a visitor logs in': async (open) => {
+    const down = await open('ann');
+    await visit(down);
+    await start(down, 'apple');
+    await until(down, results, 'the results');
+    down.server.meDown = true;
+    await elsewhere(down, 'ann', 'in');
+    await wait(1500);
+    expect(results(await seen(down)), 'the words went away without an answer');
+    down.server.meDown = false;
+    await wait(4000);
+    expect(results(await seen(down)), 'the words went away for the same account');
+    down.server.me = 'bob';
+    down.server.meDown = true;
+    await elsewhere(down, 'bob', 'in');
+    await wait(500);
+    down.server.meDown = false;
+    await emptied(down, 'another account after a failed ask');
+    const guest = await open(null);
+    await visit(guest);
+    await start(guest, 'apple');
+    await until(guest, results, 'the results');
+    await logIn(guest, 'ann');
+    await wait(500);
+    expect((await seen(guest)).words === 'apple', 'the words of a visitor went away with the log in');
   },
   'every row leads to its page': async (open) => {
     const page = await open(null);
