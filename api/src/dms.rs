@@ -534,7 +534,7 @@ async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot, v
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &me.name, &other.name, id, text, (&[], &Default::default()), (None, None), at, &me.id.to_string(), None, &[], None, Some(mascot.name())).await;
     tell_own_read(&mut r, me, &other, passed).await;
-    tell_own_read(&mut r, &other, me, early.then_some(id)).await;
+    tell_early_read(&s.db, &mut r, &other, me, early).await;
     log::info!("{}: dm to {} (a {} mascot)", me.name, other.name, mascot.name());
     let mut line = json!({ "id": id, "from": me.name, "to": other.name, "text": text, "at": at, "images": [], "reply": null });
     mascot_onto(&mut line, Some(mascot.name()));
@@ -638,7 +638,7 @@ async fn post_dm(s: AppState, name: String, me: Option<Account>, body: Result<Js
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &me.name, &other.name, id, &text, (&images, &sizes), (video.as_ref(), audio.as_ref()), at, &me.id.to_string(), reply.as_ref(), &mentions, None, None).await;
     tell_own_read(&mut r, &me, &other, passed).await;
-    tell_own_read(&mut r, &other, &me, early.then_some(id)).await;
+    tell_early_read(&s.db, &mut r, &other, &me, early).await;
     if let Some(url) = crate::unfurl::wanted(&text) {
         crate::unfurl::enqueue(&mut r, &crate::unfurl::Job::Dm { id, from: me.id, to: other.id, url, at: crate::unfurl::now_ms() }).await;
     }
@@ -987,6 +987,28 @@ async fn tell_own_read(r: &mut crate::timings::Redis, me: &Account, other: &Acco
     }
 }
 
+async fn read_so_far(db: &PgPool, reader: Uuid, peer: Uuid) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT LEAST(r.last_read_id, d.newest) FROM dm_reads r
+         CROSS JOIN (SELECT max(id) AS newest FROM dms WHERE from_id = $2 AND to_id = $1) d
+         WHERE r.reader_id = $1 AND r.peer_id = $2 AND d.newest IS NOT NULL",
+    )
+    .bind(reader)
+    .bind(peer)
+    .fetch_optional(db)
+    .await
+}
+
+async fn tell_early_read(db: &PgPool, r: &mut crate::timings::Redis, reader: &Account, peer: &Account, early: bool) {
+    if !early {
+        return;
+    }
+    match crate::db_pool::follow_up(|| read_so_far(db, reader.id, peer.id)).await {
+        Ok(upto) => tell_own_read(r, reader, peer, upto).await,
+        Err(e) => log::warn!("dms: how far {} has read {}: {e}", reader.name, peer.name),
+    }
+}
+
 async fn mark_read(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<Option<bool>, sqlx::Error> {
     let passed: Option<bool> = sqlx::query_scalar(
         "INSERT INTO dm_reads (reader_id, peer_id, last_read_id) VALUES ($1, $2, $3)
@@ -1191,7 +1213,7 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody, sa
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&env), None).await;
     tell_own_read(&mut r, &me, &other, passed).await;
-    tell_own_read(&mut r, &other, &me, early.then_some(id)).await;
+    tell_early_read(&s.db, &mut r, &other, &me, early).await;
     let bytes = serde_json::to_vec(&env).map(|b| b.len()).unwrap_or(0);
     log::info!("{}: sealed dm to {} ({} bytes, {} blobs)", me.name, other.name, bytes, blobs.len());
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "from": me.name, "to": other.name, "text": "", "at": at, "images": [], "reply": null, "sealed": env }))))
@@ -1392,7 +1414,7 @@ async fn nudge(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), None, Some("shield_nudge")).await;
     tell_own_read(&mut r, &me, &other, passed).await;
     let early = notify::messaged_line(&s, &other, &me, id, NUDGE_WORDS).await;
-    tell_own_read(&mut r, &other, &me, early.then_some(id)).await;
+    tell_early_read(&s.db, &mut r, &other, &me, early).await;
     log::info!("{}: nudged {} to chat privately", me.name, other.name);
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "from": me.name, "to": other.name, "text": "", "at": at, "images": [], "reply": null, "notice": "shield_nudge" }))).into_response())
 }
@@ -1780,6 +1802,48 @@ mod tests {
         assert_eq!((words, sealed), (((0, 0), 0), ((0, 0), 0)), "a line that was read already is no news");
         assert_eq!(asked, ((0, 1), 1), "a wish to chat privately has no line and is still told");
         assert_eq!(next, ((1, 1), 1), "a new line is told");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_late_notice_of_an_older_read_line_leaves_the_newer_line_alone() {
+        let (s, me, friend) = sending("ol").await;
+        let mut ears = crate::events::tests::Ears::of(&[&me.name]).await;
+        let mut heard = async || ears.heard_all(&["dm_read", "notification"]).await.remove(0);
+        let line = async |text: &str| insert(&s.db, friend.id, me.id, text, None, None, (None, None), &[]).await.unwrap().0;
+        let unread = async || -> Vec<String> {
+            sqlx::query_scalar("SELECT text FROM notifications WHERE user_id = $1 AND kind = 'dm' AND read_at IS NULL ORDER BY id").bind(me.id).fetch_all(&s.db).await.unwrap()
+        };
+        let mut r = s.redis.clone();
+
+        let (older, newer) = (line("older").await, line("newer").await);
+        read_upto(&s.db, me.id, friend.id, older).await.unwrap();
+        let unsaved = (notify::messaged_line(&s, &me, &friend, older, "older").await, unread().await);
+        assert!(!notify::messaged_line(&s, &me, &friend, newer, "newer").await);
+        heard().await;
+        let early = notify::messaged_line(&s, &me, &friend, older, "older").await;
+        let kept = (early, unread().await);
+        tell_early_read(&s.db, &mut r, &me, &friend, early).await;
+        let partly = heard().await;
+
+        read_upto(&s.db, me.id, friend.id, newer).await.unwrap();
+        let early = notify::messaged_line(&s, &me, &friend, older, "older").await;
+        let cleared = (early, unread().await);
+        tell_early_read(&s.db, &mut r, &me, &friend, early).await;
+        let whole = heard().await;
+
+        sqlx::query("UPDATE dm_reads SET last_read_id = $3 WHERE reader_id = $1 AND peer_id = $2").bind(me.id).bind(friend.id).bind(i64::MAX).execute(&s.db).await.unwrap();
+        tell_early_read(&s.db, &mut r, &me, &friend, true).await;
+        let capped = heard().await;
+
+        forget(&s, &[&me, &friend]).await;
+        let read_to = |id: i64| vec![("dm_read".to_owned(), id)];
+        assert_eq!(unsaved, (true, vec![]), "a read line is no news while the newer notice is on its way");
+        assert_eq!(kept, (true, vec!["newer".to_owned()]), "the newer line keeps its notice");
+        assert_eq!(partly, read_to(older), "the mark is still at the older line");
+        assert_eq!(cleared, (true, vec![]));
+        assert_eq!(whole, read_to(newer), "never below the stored mark");
+        assert_eq!(capped, read_to(newer), "never past their newest line");
     }
 
     #[tokio::test]

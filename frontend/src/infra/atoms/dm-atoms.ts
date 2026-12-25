@@ -1518,7 +1518,9 @@ function arrived(frame: {
 
 function readElsewhere(frame: { name: string; peer: string; id: number }) {
   if (frame.name !== store.get(meAtom)) return;
-  if (frame.id > (reads.get(frame.peer)?.id ?? 0)) reads.set(frame.peer, { id: frame.id, asks: listAsks });
+  const upTo = reads.get(frame.peer)?.id ?? 0;
+  if (frame.id < upTo) return;
+  if (frame.id > upTo) reads.set(frame.peer, { id: frame.id, asks: listAsks });
   const lines = store.get(dmThreadsAtom)[frame.peer]?.lines ?? [];
   setUnread(frame.peer, lines.filter((l) => l.from === frame.peer && l.id > frame.id).length);
 }
