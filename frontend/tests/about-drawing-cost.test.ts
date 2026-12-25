@@ -144,6 +144,32 @@ test('rows of tibetan dots, burmese marks, wide closing signs and a doubled arab
   assert.ok(tooMuch(Array<number>(60).fill(cost(fill('\u0f0b'), DESK.wide))).length > 50);
 });
 
+test('a separator from another font than the letters around it is counted, whatever the separator', () => {
+  for (const unit of ['W\u3000', 'a\u3000', 'ק\u3000', '1\u3000', '•\u3000', '😀\u3000', 'WW\u1361', 'a\u1680', 'ק\u0f0b', 'music\u3000and\u3000art\u3000'])
+    assert.equal(dear(fill(unit, 4_900), COLUMN), true, unit);
+  for (const unit of ['字\u3000', 'あ\u3000', '한\u3000', '。\u3000字', 'አማ\u1361', 'བོད\u0f0b']) assert.ok(cost(fill(unit, 4_900), COLUMN.wide) < 120, unit);
+  assert.ok(cost(fill('music\u3000and\u3000art\u3000', 1_000), PHONE.wide) < 2);
+});
+
+test('a row of letters that lean on a zero-width space, a soft hyphen or a hyphen is one long stretch, words and numbers are not', () => {
+  for (const unit of ['music\u200b', 'Donau\u00addampf\u00ad', 'f\u200b', 'm\u200b', 'm\u00ad', '11\u200b', '4-', 'y-w-']) assert.equal(dear(fill(unit, 4_900), COLUMN), true, unit);
+  for (const unit of ['Donau\u00addampf ', 'we go home\u200b and ', 'office-first/', 'AVA WAW ', 'well-known ', '050-1234567,', '1-1 ']) assert.ok(cost(fill(unit, 4_900), COLUMN.wide) < 60, unit);
+});
+
+test('a heavy text with separators is cut only where its line may break anyway', () => {
+  for (const unit of ['a\u3000', 'f\u200b', 'music\u3000']) {
+    const pieces = cheapPieces(fill(unit, 2_000), DESK);
+    assert.ok(pieces.length > 5, unit);
+    for (const piece of pieces.slice(0, -1)) assert.match(piece, /[\u3000\u200b]$/, unit);
+  }
+});
+
+test('a separator from another font gets a real break in the canvas of the editor too', () => {
+  const root = drawn([new El('p', [fill('a\u3000', 2_000)])], COLUMN, true);
+  assert.ok(root.count('WBR') > 50);
+  assert.equal(root.textContent.includes(TEXT_BREAK), false);
+});
+
 test('a letter with marks of another script is cut into small pieces', () => {
   const { length } = cheapPieces(fill('a\u1712', 2_000), DESK);
   assert.ok(length > 100 && length < 400, `${length}`);
@@ -162,7 +188,7 @@ test('a space between letters of another font is a switch, and costs more in a n
     assert.ok(cost(fill(unit, 3_300), DESK.wide) > 8, unit);
     assert.equal(dear(fill(unit, 3_300), COLUMN), true, unit);
   }
-  assert.ok(cost(fill('W ', 3_300), DESK.wide) < 1);
+  assert.ok(cost(fill('We ', 3_300), DESK.wide) < 1);
 });
 
 test('padding takes from the width a block has', () => {
