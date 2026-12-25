@@ -455,13 +455,6 @@ for (const [what, h, rows, md] of [
     assert.deepEqual([now.w, now.h], [2, rows]);
   });
 
-for (const [name, mark] of [['line', '\u2028'], ['paragraph', '\u2029']] as const)
-  test(`a unicode ${name} separator in a text counts as a new line`, () => {
-    const lines = ['Welcome to my little bakery page.', 'On weekends I bake bread and sell it at the small market by the river.', 'Come early, because the rye loaves are gone before ten most days.', 'In winter I also sell soup, and in summer lemon cake.'];
-    assert.deepEqual(besideTwo(lines.join(mark)), { ...besideTwo(lines.join('  \n')), md: lines.join(mark) });
-    assert.ok(besideTwo(lines.join(mark)).h > besideTwo('').h);
-  });
-
 test('a brace typed in a large text does not end its size', () => {
   const large = (typed: string) => besideTwo(`{xl|I am so happy today :${typed} The cat found a new home and the garden is full of flowers again}`).h;
   assert.equal(large('\\}'), large(')'));
@@ -654,6 +647,21 @@ test('on a page with room for some of the rows the texts need they get those', (
   const saved = [block('top', 1, 1, 16, 119), ...texts, block('end', 1, 126, 16, 35)];
   assert.deepEqual(regridded(saved, 16, 8).slice(1).map((b) => [b.row, b.h]), [[61, 4], [61, 4], [61, 4], [65, 16]]);
 });
+
+const BAKED = ['bread on friday', 'soup in winter', 'lemon cake', 'rye loaves', 'plum jam', 'honey', 'oat cookies', 'butter buns', 'apple pie', 'cold milk', 'warm tea', 'pumpkin pie'];
+
+for (const [name, between] of [['line', '\u2028'], ['paragraph', '\u2029']] as const) {
+  const rowsJoined = (join: string, over: (words: string) => Partial<AboutBlock>) =>
+    regridded([...rowOf([5, 5, 6]).map((b, i) => ({ ...b, h: 6, pad: 12, md: 'hi', ...(i === 1 ? over(BAKED.join(join)) : {}) })), block('under', 1, 7, 16, 2)], 16, 8)[1]!.h;
+
+  test(`a unicode ${name} separator in a text starts a new line`, () => {
+    assert.deepEqual([between, '  \n', ' '].map((join) => rowsJoined(join, (md) => ({ md }))), [4, 4, 5]);
+  });
+
+  test(`a unicode ${name} separator in a panel title starts a new line`, () => {
+    assert.deepEqual([between, '\n', ' '].map((join) => rowsJoined(join, (title) => ({ kind: 'panel', file: 0, title, md: '' }))), [4, 4, 5]);
+  });
+}
 
 for (const [what, widths, to, h, rows, over] of [
   ['text with curly quotes', [6, 10, 6, 10], 8, 5, 3, { pad: 0, md: 'cold.” “So am I.” “Let’s eat.” “Fine.” “It’s late.” “Isn’t it?” “Hi,” she' }],
