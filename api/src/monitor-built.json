@@ -2377,7 +2377,7 @@
         "You can be in up to 100 groups.",
         "A public group can be read before you join.",
         "The only owner has to hand the group over before leaving.",
-        "If the last member leaves, the group is deleted. A box asks first."
+        "If the last member leaves, the group is deleted and you land on the groups page. A box asks first."
       ],
       "also": [
         "leave group",

@@ -795,7 +795,7 @@ export function ServerPage({ server }: { server: string }) {
       await api.leaveGroup(server);
       reconnectChat();
       void loadMyEmotes();
-      if (lastOne && leaveUp.current) {
+      if (lastOne && here.current) {
         navigate('/groups');
         return;
       }
