@@ -12,7 +12,23 @@ import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, typ
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
 import { useRoom } from './room';
-import { atEdge, breakBefore, GAP, gapAt, keptSpot, lineAt, lineSpot, linesOf, nodeAt, type Picked, pickOver, placeCaret, spotIn, spotsAfter } from './text-room';
+import {
+  atEdge,
+  breakBefore,
+  breakOver,
+  GAP,
+  gapAt,
+  keptSpot,
+  lineAt,
+  lineSpot,
+  linesOf,
+  nodeAt,
+  type Picked,
+  pickOver,
+  placeCaret,
+  spotIn,
+  spotsAfter
+} from './text-room';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
 
@@ -208,19 +224,26 @@ function pickSpots(root: HTMLElement, from: [number, number], to: [number, numbe
   if (first && last) window.getSelection()?.setBaseAndExtent(...nodeAt(first, from[1]), ...nodeAt(last, to[1]));
 }
 
-function writeLine(root: HTMLElement, picks: Pick[], at: Range, first: HTMLElement, last: HTMLElement, html: string, after: number): HTMLElement | null {
+type Over = Parameters<typeof pickOver>[1];
+
+function writeOver(root: HTMLElement, picks: Pick[], at: Range, over: Over, html: string, place: (line: HTMLElement) => void): HTMLElement | null {
   const was = root.innerHTML;
   const from = spotOf(root, at.startContainer, at.startOffset);
   const to = spotOf(root, at.endContainer, at.endOffset);
-  window.getSelection()?.setBaseAndExtent(first, 0, last, last.childNodes.length);
+  window.getSelection()?.setBaseAndExtent(over.startContainer, over.startOffset, over.endContainer, over.endOffset);
   document.execCommand('insertHTML', false, html);
   const now = spotIn(root);
   const joined = now && lineAt(root, now.startContainer);
-  if (joined) placeCaret(joined, Math.max(0, lineSpot(joined) - after));
+  if (joined) place(joined);
   const caret = spotIn(root);
   picks.push({ was, joined: root.innerHTML, tip: root.innerHTML, split: '', from, to, at: caret ? spotOf(root, caret.startContainer, caret.startOffset) : from });
   return joined;
 }
+
+const writeLine = (root: HTMLElement, picks: Pick[], at: Range, first: HTMLElement, last: HTMLElement, html: string, after: number) =>
+  writeOver(root, picks, at, { startContainer: first, startOffset: 0, endContainer: last, endOffset: last.childNodes.length }, html, (line) =>
+    placeCaret(line, Math.max(0, lineSpot(line) - after))
+  );
 
 function joinLines(root: HTMLElement, splits: Split[], picks: Pick[], back: boolean): boolean {
   const at = spotIn(root);
@@ -237,7 +260,7 @@ function joinLines(root: HTMLElement, splits: Split[], picks: Pick[], back: bool
   return true;
 }
 
-const liftsLine = ({ first, last, before }: Picked) => !wordsOf(before) && last.matches(KINDS) && !first.matches(KINDS);
+const liftsLine = ({ first, last, before }: Omit<Picked, 'after' | 'soft'>) => !wordsOf(before) && last.matches(KINDS) && !first.matches(KINDS);
 
 function joinPicked(root: HTMLElement, picks: Pick[], spot: Parameters<typeof pickOver>[1], text: string): boolean {
   const picked = pickOver(root, spot);
@@ -247,6 +270,33 @@ function joinPicked(root: HTMLElement, picks: Pick[], spot: Parameters<typeof pi
   if (html === null || liftsLine(picked)) return false;
   writeLine(root, picks, at, picked.first, picked.last, html, lineSpot(picked.after));
   return true;
+}
+
+const MARKED = /^(?:\s|&nbsp;|<[^>]*>)*<(?:b|strong|i|em|s|strike|del|u)\b/;
+
+const lineHtml = (line: HTMLElement, ...words: string[]) => {
+  const tag = line.tagName.toLowerCase();
+  const list = tag === 'li' ? line.parentElement?.tagName.toLowerCase() : null;
+  const lines = words.map((html) => `<${tag}>${html}</${tag}>`).join('');
+  return list ? `<${list}>${lines}</${list}>` : lines;
+};
+
+function keepBreak(root: HTMLElement, picks: Pick[], spot: Over): boolean {
+  const over = breakOver(root, spot);
+  const at = spotIn(root);
+  if (!over || !at || !MARKED.test(over.after.innerHTML) || liftsLine(over)) return false;
+  const { first, last, before, after, rest, end } = over;
+  const next = linesOf(root).indexOf(first) + 1;
+  const write = (startContainer: Node, startOffset: number, html: string) => {
+    const spot = { startContainer, startOffset, endContainer: end.endContainer, endOffset: end.endOffset };
+    writeOver(root, picks, at, spot, html, () => placeCaret(linesOf(root)[next] ?? root, 0));
+    return true;
+  };
+  if (first !== last && first.tagName === last.tagName && first.nextElementSibling === last) return write(last, 0, after.innerHTML);
+  if (first.matches(KINDS)) return write(spot.startContainer, spot.startOffset, lineHtml(first, after.innerHTML));
+  if (rest && !wordsOf(rest)) return false;
+  end.setEnd(last, last.childNodes.length);
+  return write(first, 0, lineHtml(first, before.innerHTML || '<br>', after.innerHTML) + (rest ? lineHtml(last, rest.innerHTML) : ''));
 }
 
 type Held = { was: string; from: [number, number]; to: [number, number]; left: number; picked: Picked; gap: ReturnType<typeof gapOf> };
@@ -473,6 +523,7 @@ export function RichText({
         return;
       }
       const cut = fitText(el, spot, data);
+      if (over && cut && e.inputType === 'insertParagraph' && whole(() => keepBreak(el, picks.current, over))) return e.preventDefault();
       if (over && e.inputType === 'insertText' && cut && whole(() => joinPicked(el, picks.current, over, cut))) {
         e.preventDefault();
         if (KIT_KEYS[kit].includes(cut) && inlineShortcut(kit)) emit();
@@ -552,7 +603,7 @@ export function RichText({
           }
           if (back && !stepped) dropPick(e.currentTarget, splits.current);
           const pick = picks.current.at(-1);
-          if (pick && native.inputType === 'insertText' && pick.tip === good.current) pick.tip = e.currentTarget.innerHTML;
+          if (pick && native.inputType === 'insertText' && pick.tip === good.current && pick.was !== pick.joined) pick.tip = e.currentTarget.innerHTML;
           emit(true, native.inputType === 'historyUndo');
         }}
         onCompositionStart={(e) => {

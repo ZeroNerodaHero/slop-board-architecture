@@ -444,6 +444,76 @@ for (const [what, md, at, keys, want] of [
     }
   ]);
 
+const BREAKS = [
+  ['one two\n\n**six ten**', 'one two\n\n**xsix ten**'],
+  ['one two\n\n*six ten*', 'one two\n\n*xsix ten*'],
+  ['one two\n\n~~six ten~~', 'one two\n\n~~xsix ten~~'],
+  ['one two\n\n## *six* ten', 'one two\n\n## *xsix* ten'],
+  ['**one two**\n*six ten*\nsun', '**one two**\n\n*xsix ten*\nsun'],
+  ['**one two**\n\n*six* ten', '**one two**\n\n*xsix* ten'],
+  ['**one two**\n\n**six ten**', '**one two**\n\n**xsix ten**'],
+  ['- one two\n- **six ten**\n- sun', '- one two\n- **xsix ten**\n- sun'],
+  ['- one two\n\n**six ten**', '- one two\n- **xsix ten**'],
+  ['> one two\n\n**six ten**', '> one two\n\n> **xsix ten**'],
+  ['> one two\n> **six ten**\n> sun', '> one two\n\n> **xsix ten**\n> sun'],
+  ['> one two\n\n- **six ten**\n- sun', '> one two\n\n> **xsix ten**\n\n- sun'],
+  ['> one two\n\n**six ten**\nsun', '> one two\n\n> **xsix ten**\n\nsun'],
+  ['- one two\n\n**six ten**\nsun', '- one two\n- **xsix ten**\n\nsun'],
+  ['> sea\n\none two\n\n> **six ten**\n> sun', '> sea\n\none two\n\n**xsix ten**\n\n> sun'],
+  ['one two\n\n- **six ten**\n- sun', 'one two\n\n**xsix ten**\n\n- sun']
+];
+for (const phone of [false, true])
+  for (const [md, want] of phone ? BREAKS.slice(0, 5) : BREAKS)
+    for (const keys of [[], [UNDO], [UNDO, REDO]])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: ${['enter', ...keys.map((key) => (key === UNDO ? 'undo' : 'redo'))].join(', ')} over a picked break in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          await edit(browser, user, phone, md, async ({ page, caret }) => {
+            await caret('one two');
+            await page.keyboard.press('Shift+ArrowRight');
+            for (const key of ['Enter', ...keys]) await page.keyboard.press(key);
+            if (keys.length === 1) {
+              expect(await page.evaluate(() => !getSelection().isCollapsed), 'the break is not picked again');
+              return md;
+            }
+            await page.keyboard.type('x');
+            return want;
+          });
+        }
+      ]);
+
+for (const [what, md, keys, want] of [
+  ...(ENGINE === 'chromium' ? [['a letter and undo leave the caret on the second line', '**one two**\n\n**six ten**', ['q', UNDO], '**one two**\n\n**xsix ten**']] : []),
+  ['a letter, two undos and enter', 'one two\n\n**six ten**', ['q', UNDO, UNDO, 'Enter'], 'one two\n\n**xsix ten**'],
+  ['a second line that starts plain keeps the look of the first', '~~one two~~\n\nsix **ten**', [], '~~one two~~\n\n~~x~~six **ten**']
+])
+  CASES.push([
+    `enter over a picked break: ${what}`,
+    async (browser, user) => {
+      await edit(browser, user, false, md, async ({ page, caret }) => {
+        await caret('one two');
+        await page.keyboard.press('Shift+ArrowRight');
+        for (const key of ['Enter', ...keys]) await page.keyboard.press(key);
+        await page.keyboard.type('x');
+        return want;
+      });
+    }
+  ]);
+CASES.push([
+  'enter over a picked break keeps bold words that hold a line break',
+  async (browser, user) => {
+    await edit(browser, user, false, '- one two\n\n> **six ten**', async ({ page, caret }) => {
+      await caret('six');
+      await page.keyboard.press('Shift+Enter');
+      await caret('one two');
+      await page.keyboard.press('Shift+ArrowRight');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('x');
+      return '- one two\n- **xsix**\n\n> **ten**';
+    });
+  }
+]);
+
 const LINE_BACK = 'Meta+Backspace';
 const TURNED = [...PAIRS, [(w) => `**${w}**`, (w) => `*${w}*`], [(w) => `*${w}*`, (w) => `~~${w}~~`]];
 if (process.platform === 'darwin')
