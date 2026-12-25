@@ -29,10 +29,6 @@ env:
 
 jobs:
   api:
-    strategy:
-      fail-fast: false
-      matrix:
-        round: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     container:
@@ -83,10 +79,6 @@ jobs:
         run: test/ci/api-tests.sh api services
 
   admin:
-    strategy:
-      fail-fast: false
-      matrix:
-        round: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services: *services

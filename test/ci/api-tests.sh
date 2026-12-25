@@ -39,7 +39,7 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo "### $crate $part"
     grep '^test result' "$log" || echo "the tests did not run"
     sed -n 's/^test \(.*\) \.\.\. FAILED$/- failed: `\1`/p' "$log"
-    awk -v of="$crate" '$1 == of { name = $2; $1 = $2 = ""; print "- skipped: `" name "`," $0 }' "$list"
+    awk -v of="$crate" '$1 == of { name = $2; sub(/^[^ ]+ +[^ ]+ +/, ""); print "- skipped: `" name "`, " $0 }' "$list"
   } >> "$GITHUB_STEP_SUMMARY"
 fi
 exit "$status"
