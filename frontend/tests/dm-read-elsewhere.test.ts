@@ -15,6 +15,8 @@ let puts: { path: string; id: number }[] = []
 let putGate: Promise<void> | null = null
 let putFails = false
 let threadGate: Promise<void> | null = null
+let threadFails = false
+let said: Frame[] = []
 
 class Socket {
   readyState = 0
@@ -104,9 +106,15 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     return new Response(null, { status: 204 })
   }
   const thread = /^\/api\/dm\/([^/]+)$/.exec(path)
+  if (thread && init.method === 'POST') {
+    said.push(JSON.parse(String(init.body)) as Frame)
+    return Response.json(lineOf(50, who!, thread[1]!), { status: 201 })
+  }
   if (thread) {
+    const fails = threadFails
     const lines = box(who!).lines.filter((l) => peerOf(l, who!) === thread[1]).slice(-50)
     await threadGate
+    if (fails) return Response.json({ error: 'down' }, { status: 503 })
     return Response.json({ name: thread[1], friends: true, lines })
   }
   return Response.json([])
@@ -114,7 +122,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
 
 const { store } = await import('../src/infra/store.ts')
 const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { closeAllDms, dmsAtom, dmsShown, dmThreadsAtom, hideDms, loadDms, openDmWith } = await import('../src/infra/atoms/dm-atoms.ts')
+const { closeAllDms, dmsAtom, dmsShown, dmThreadsAtom, hideDms, loadDms, openDmWith, sendMascot } = await import('../src/infra/atoms/dm-atoms.ts')
 const { startEvents } = await import('../src/infra/events.ts')
 
 const settle = (ms = 15) => new Promise<void>((done) => setTimeout(done, ms))
@@ -169,6 +177,8 @@ beforeEach(async () => {
   putFails = false
   putGate = null
   threadGate = null
+  threadFails = false
+  said = []
   asks = []
   hideDms()
   boxes.clear()
@@ -419,4 +429,110 @@ test('a window drawn again reads nothing by itself, also for another login', asy
   store.set(accountAtom, store.get(accountAtom) + 1)
   dmsShown()
   assert.deepEqual(puts, [])
+})
+
+const five = [{ path: '/api/dm/bob/read', id: 5 }]
+const loaded = () => store.get(dmThreadsAtom).bob?.loaded === true
+const heardFive = () => {
+  dmsShown()
+  send(5)
+  hear(5)
+  assert.equal(unread(), 5)
+}
+
+test('a live line in a chat still loading marks nothing, and the chat is read once when its lines are here', async () => {
+  heardFive()
+  const slow = gate()
+  threadGate = slow.wait
+  openDmWith('bob')
+  await settle()
+  assert.deepEqual(store.get(dmThreadsAtom).bob?.lines.map((l) => l.id), [5])
+  assert.deepEqual(puts, [])
+  assert.equal(unread(), 5)
+  await slow.open()
+  assert.deepEqual(store.get(dmThreadsAtom).bob?.lines.map((l) => l.id), [1, 2, 3, 4, 5])
+  assert.deepEqual(puts, five)
+  assert.equal(unread(), 0)
+})
+
+test('a chat closed before its lines are here stays unread', async () => {
+  heardFive()
+  const slow = gate()
+  threadGate = slow.wait
+  openDmWith('bob')
+  await settle()
+  hideDms()
+  await slow.open()
+  await until(loaded)
+  await loadDms()
+  assert.deepEqual(puts, [])
+  assert.equal(unread(), 5)
+  assert.equal(rowsOf('ann')[0]!.unread, 5)
+})
+
+test('a line that comes while the open chat loads is new until the chat is here', async () => {
+  dmsShown()
+  const slow = gate()
+  threadGate = slow.wait
+  openDmWith('bob')
+  send(5)
+  hear(5)
+  await settle()
+  assert.deepEqual(puts, [])
+  assert.equal(unread(), 5)
+  await slow.open()
+  assert.deepEqual(puts, five)
+  assert.equal(unread(), 0)
+})
+
+test('a chat that fails to load marks nothing, and is read once when a later load brings it', async () => {
+  heardFive()
+  threadFails = true
+  openDmWith('bob')
+  await until(() => store.get(dmThreadsAtom).bob?.failed === true)
+  await loadDms()
+  await settle()
+  assert.deepEqual(puts, [])
+  assert.equal(unread(), 5)
+  send(6)
+  hear(6)
+  assert.equal(unread(), 6)
+  threadFails = false
+  openDmWith('bob')
+  await until(loaded)
+  await settle()
+  assert.deepEqual(puts, [{ path: '/api/dm/bob/read', id: 6 }])
+  assert.equal(unread(), 0)
+})
+
+test('a mood sent into a chat that did not load does not say it is on screen', async () => {
+  heardFive()
+  threadFails = true
+  openDmWith('bob')
+  await until(() => store.get(dmThreadsAtom).bob?.failed === true)
+  await sendMascot('bob', 'wave')
+  threadFails = false
+  openDmWith('bob')
+  await until(loaded)
+  await sendMascot('bob', 'wave')
+  assert.deepEqual(said.map((body) => body.viewing), [false, true])
+})
+
+test('lines drawn from an answer the link opened during are read, the ones after them are not', async () => {
+  dmsShown()
+  const [first, second] = [gate(), gate()]
+  threadGate = first.wait
+  openDmWith('bob')
+  await settle()
+  await drop(() => undefined)
+  threadGate = second.wait
+  send(5)
+  hear(5)
+  await first.open()
+  assert.equal(loaded(), false)
+  assert.deepEqual(puts.map((put) => put.id), [4])
+  assert.equal(unread(), 1)
+  await second.open()
+  assert.deepEqual(puts.map((put) => put.id), [4, 5])
+  assert.equal(unread(), 0)
 })

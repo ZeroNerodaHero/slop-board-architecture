@@ -272,13 +272,14 @@ async function opensOnline(page, top) {
   await leaves(page);
 }
 const lines = [1, 2, 3].map((id) => ({ id, from: 'pal1', text: `line ${id}`, at: NOW - (4 - id) * 60000 }));
-async function withUnread(start) {
-  const box = { read: 1, puts: 0 };
+async function withUnread(start, box = { read: 1, puts: 0, lines }) {
   const own = {
     get '/api/dms'() {
-      return [{ id: 'pal1', ...person('pal1'), last: lines.at(-1), unread: lines.filter((l) => l.id > box.read).length }];
+      return [{ id: 'pal1', ...person('pal1'), last: box.lines.at(-1), unread: box.lines.filter((l) => l.id > box.read).length }];
     },
-    '/api/dm/pal1': { name: 'pal1', friends: true, lines }
+    get '/api/dm/pal1'() {
+      return { name: 'pal1', friends: true, lines: box.lines };
+    }
   };
   const got = await start('/news', [], undefined, true, own);
   got.page.on('request', (request) => {
@@ -820,6 +821,57 @@ const CASES = {
     await wait(300);
     same(reads, ['club/general'], 'the channels marked read once it is closed');
   },
+  ...Object.fromEntries(
+    ['slow', 'failing'].map((line) => [
+      `a chat with unread messages and a live one, opened on a ${line} line: read once its messages are drawn`,
+      async (start) => {
+        const here = await withUnread(start);
+        const { page, box } = here;
+        const other = await withUnread(start, box);
+        const live = { id: 4, from: 'pal1', to: 'ann', text: 'line 4', at: NOW };
+        const bothUnread = async (when) => {
+          for (const at of [page, other.page]) {
+            await at.waitForFunction(() => document.querySelector('#friend-pal1')?.lastElementChild.textContent === '3 new', null, { timeout: 5000 }).catch(() => undefined);
+            same(await unread(at), ['3', '3 new'], `the unread numbers ${when}`);
+          }
+          same([box.puts, box.read], [0, 1], `marked read ${when}`);
+        };
+        box.lines = [...lines, live];
+        for (const one of [here, other]) {
+          cutOff(one.files);
+          tell(one.net, { type: 'dm', ...live });
+        }
+        await bothUnread('before the press');
+        let come;
+        const held = new Promise((done) => (come = done));
+        await page.route('**/api/dm/pal1', async (route) => {
+          if (line === 'failing') return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' });
+          await held;
+          return route.fallback();
+        });
+        const log = page.locator('#friend-chat-log');
+        await page.locator('#friend-pal1').tap();
+        await log.getByText('line 4').first().waitFor();
+        await wait(400);
+        same(await log.getByText('line 1').count(), 0, 'the older messages drawn');
+        await back(page);
+        await shows(page, 'account', 'closed before it loaded');
+        come();
+        await wait(300);
+        await bothUnread('closed again');
+        await page.unroute('**/api/dm/pal1');
+        await page.reload();
+        await page.locator('#user-drawer-open').waitFor();
+        await wait(800);
+        if (!(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
+        await bothUnread('after a reload');
+        await page.locator('#friend-pal1').tap();
+        await log.getByText('line 1').first().waitFor();
+        await wait(300);
+        same([box.puts, box.read], [1, 4], 'marked read once it loaded');
+      }
+    ])
+  ),
   [`notifications and settings by turns ${TIMES} times, no step is left`]: async (start) => {
     const { page } = await start('/news');
     const steps = await page.evaluate(() => history.length);
