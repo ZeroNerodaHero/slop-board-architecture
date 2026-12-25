@@ -1,3 +1,5 @@
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
+
 use crate::about_files::{http_url, sanitize_html, sanitize_within, PAGE_HTML_MAX, SIZES, TEXT_HTML_LEAST};
 
 pub(crate) fn render_page<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -56,7 +58,8 @@ pub(crate) fn to_html(md: &str) -> String {
             close(&mut open, &mut out);
             continue;
         }
-        if let Some((tag, rest)) = heading(line) {
+        let marked = if line.contains(['\u{2028}', '\u{2029}']) { "" } else { line };
+        if let Some((tag, rest)) = heading(marked) {
             close(&mut open, &mut out);
             out.push('<');
             out.push_str(tag);
@@ -67,7 +70,7 @@ pub(crate) fn to_html(md: &str) -> String {
             out.push('>');
             continue;
         }
-        if let Some(rest) = quoted(line) {
+        if let Some(rest) = quoted(marked) {
             if !matches!(open, Open::Quote(_)) {
                 close(&mut open, &mut out);
                 open = Open::Quote(Vec::new());
@@ -77,7 +80,7 @@ pub(crate) fn to_html(md: &str) -> String {
             }
             continue;
         }
-        if let Some((tag, rest)) = item(line) {
+        if let Some((tag, rest)) = item(marked) {
             let same = matches!(&open, Open::List(t, _) if *t == tag);
             if !same {
                 close(&mut open, &mut out);
@@ -238,7 +241,7 @@ fn at(spots: &[u32], i: usize) -> Option<usize> {
 const MARKS: [&str; 4] = ["]", "__", "~~", "_"];
 
 fn word_char(c: Option<char>) -> bool {
-    c.is_some_and(|c| c.is_alphanumeric())
+    c.is_some_and(|c| c.len_utf16() == 1 && matches!(c.general_category_group(), GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number))
 }
 
 fn star_run(s: &str, i: usize) -> usize {
