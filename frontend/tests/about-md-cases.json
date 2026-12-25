@@ -88,5 +88,19 @@
   {"md":"** a**","html":"<p>** a**</p>"},
   {"md":"~~~a~~~","html":"<p><s>~a</s>~</p>"},
   {"md":"___a___","html":"<p><u>_a</u>_</p>"},
-  {"md":"# big\n### small\n1. one\n2) two\n- a\n* b\n> q\n\nend","html":"<h2>big</h2><h3>small</h3><ol><li>one</li><li>two</li></ol><ul><li>a</li><li>b</li></ul><blockquote>q</blockquote><p>end</p>"}
+  {"md":"# big\n### small\n1. one\n2) two\n- a\n* b\n> q\n\nend","html":"<h2>big</h2><h3>small</h3><ol><li>one</li><li>two</li></ol><ul><li>a</li><li>b</li></ul><blockquote>q</blockquote><p>end</p>"},
+  {"md":"ดูhttps://x.example/a ครับ","html":"<p>ดูhttps://x.example/a ครับ</p>"},
+  {"md":"ดู https://x.example/a ครับ","html":"<p>ดู <a href=\"https://x.example/a\">https://x.example/a</a> ครับ</p>"},
+  {"md":"में_नमस्ते_ जी","html":"<p>में_नमस्ते_ जी</p>"},
+  {"md":"_नमस्ते_ा जी","html":"<p>_नमस्ते_ा जी</p>"},
+  {"md":"में _नमस्ते_ जी","html":"<p>में <em>नमस्ते</em> जी</p>"},
+  {"md":"كتابُhttps://x.example/b","html":"<p>كتابُhttps://x.example/b</p>"},
+  {"md":"שָׁ_x_ y","html":"<p>שָׁ_x_ y</p>"},
+  {"md":"_x_ⓐ y","html":"<p>_x_ⓐ y</p>"},
+  {"md":"Ⓐ_x_ y","html":"<p>Ⓐ_x_ y</p>"},
+  {"md":"𝐀_x_ y","html":"<p>𝐀_x_ y</p>"},
+  {"md":"_x_𝐀 y","html":"<p>_x_𝐀 y</p>"},
+  {"md":"𝐀https://x.example/a y","html":"<p>𝐀https://x.example/a y</p>"},
+  {"md":"😀_x_😀 y","html":"<p>😀<em>x</em>😀 y</p>"},
+  {"md":"😀https://x.example/a y","html":"<p>😀<a href=\"https://x.example/a\">https://x.example/a</a> y</p>"}
 ]

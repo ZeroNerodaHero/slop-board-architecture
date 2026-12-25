@@ -918,8 +918,9 @@ function innerHtml(scan: Scan, from: number, to: number, links = scan.links): st
   return inline(scan.s.slice(from, to), links, scan.depth + 1);
 }
 
-const WORD = /[\p{L}\p{N}]/u;
-const isWord = (c: string | undefined) => c !== undefined && WORD.test(c);
+const WORD = /^[\p{Alphabetic}\p{N}]/u;
+const wordAt = (s: string, i: number) => WORD.test(s.slice(i, i + 2));
+const wordBefore = (s: string, i: number) => i > 0 && WORD.test(s.slice((s.codePointAt(i - 2) ?? 0) > 0xffff ? i - 2 : i - 1, i));
 
 const MARKS: readonly [string, string][] = [
   ['__', 'u'],
@@ -981,11 +982,11 @@ function emphasis(scan: Scan, i: number): [string, number] | null {
   for (const [mark, tag] of MARKS) {
     if (!s.startsWith(mark, i)) continue;
     const start = i + mark.length;
-    if (mark === '_' && isWord(s[i - 1])) return null;
+    if (mark === '_' && wordBefore(s, i)) return null;
     const end = findClose(scan, start, mark);
     if (end < 0 || padded(s.slice(start, end))) return null;
     const after = end + mark.length;
-    if (mark === '_' && isWord(s[after])) return null;
+    if (mark === '_' && wordAt(s, after)) return null;
     return [`<${tag}>${innerHtml(scan, start, end)}</${tag}>`, after];
   }
   return null;
@@ -1057,7 +1058,7 @@ function wordEnd(scan: Scan, i: number): number {
 function bareLink(scan: Scan, i: number): [string, number] | null {
   const { s } = scan;
   if (!s.startsWith('https://', i) && !s.startsWith('http://', i)) return null;
-  if (isWord(s[i - 1])) return null;
+  if (wordBefore(s, i)) return null;
   const end = wordEnd(scan, i);
   const words = s.slice(i, end);
   const href = httpUrl(words);
