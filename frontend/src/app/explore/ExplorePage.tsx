@@ -153,7 +153,7 @@ export function ExplorePage() {
       </Button>
     );
 
-  return (
+  const page = (
     <PageFrame wide phoneYou section="offline" titleId="groups-title" title="groups">
       {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
       {featured && !q && <FeaturedGroup group={featured} />}
@@ -188,7 +188,6 @@ export function ExplorePage() {
           })}
         </div>
       </div>
-      {makeName !== null && <MakeGroupDialog initialName={makeName} onClose={closeMake} onLateError={(text) => here.current && setJoinError(text)} />}
       {query.error && (
         <p className="rounded-card border border-decrease/40 bg-decrease/10 px-5 py-4 text-textSecondary" aria-live="polite">
           {messageOf(query.error)}
@@ -303,6 +302,12 @@ export function ExplorePage() {
         </div>
       )}
     </PageFrame>
+  );
+  return (
+    <>
+      {page}
+      {makeName !== null && <MakeGroupDialog initialName={makeName} onClose={closeMake} onLateError={(text) => here.current && setJoinError(text)} />}
+    </>
   );
 }
 

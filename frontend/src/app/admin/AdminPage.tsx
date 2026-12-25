@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, Fragment, useState } from 'react';
 
 import { type ClientError, type Health, api, messageOf, statusOf } from '@/infra/api';
 import { viewerSure } from '@/infra/atoms/auth-atoms';
@@ -243,8 +243,8 @@ export function AdminPage() {
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, refetchInterval: () => (stranger ? false : POLL_MS), retry: false });
   const rows = (errors.data ?? []).filter((e) => !pageFilter || e.page.includes(pageFilter));
 
-  return (
-    <PageFrame title="admin" wide>
+  const page = (
+    <Fragment key="admin">
       <HealthCard health={health.data} error={health.error} />
       {!stranger && <SiteJannies />}
 
@@ -300,6 +300,11 @@ export function AdminPage() {
           ))}
         </ul>
       )}
+    </Fragment>
+  );
+  return (
+    <PageFrame title="admin" wide>
+      {page}
     </PageFrame>
   );
 }

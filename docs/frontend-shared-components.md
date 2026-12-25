@@ -626,6 +626,10 @@ so the two never read as one.
 
 ## `frontend/src/shared-components/PageFrame.tsx`
 
+Crossing 768 px (a turned phone, a window made narrow) draws another tree, so what is inside `PageFrame` starts anew. A window with typed
+words is drawn beside it (`ExplorePage`, `ServerPage`, `BoardStage`), and a page with a form in it gives its one child a `key`
+(`LinkPage`, `AdminPage`), which carries it over. `test/page-turn.js` checks both.
+
 `export function HomeLink`: Back (where the back trail says, or home), to the left of a page's title: a caret alone, named for
 screen readers and for nobody else. The one icon without a tooltip (tooltips.mdc): the row
 is pinned to the window's top edge, so above the caret there is no room for one, and under

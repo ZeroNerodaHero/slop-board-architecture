@@ -117,7 +117,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { Provider } = await import('jotai')
-const { createElement, useLayoutEffect } = await import('react')
+const { createElement, useLayoutEffect, useState } = await import('react')
 const { flushSync } = await import('react-dom')
 const { createRoot } = await import('react-dom/client')
 const { MemoryRouter, useLocation } = await import('react-router-dom')
@@ -142,14 +142,19 @@ function Where() {
 const inside = (node: FakeNode): FakeNode[] => [node, ...node.kids.flatMap(inside)]
 const words = (node: FakeNode): string => (node.nodeType === 3 ? String(node.nodeValue) : node.textContent) + node.kids.map(words).join('')
 
+type Loaded = ReturnType<typeof usePhoneGroups>
+function Held(loaded: Loaded) {
+  const [text, onText] = useState('')
+  return createElement(PhoneGroups, { ...loaded, text, onText })
+}
 function Live() {
-  return createElement(PhoneGroups, usePhoneGroups())
+  return createElement(Held, usePhoneGroups())
 }
 
 function mount(live = false) {
   const box = nodeOf('div')
   const root = createRoot(box as unknown as Element)
-  const parts = [createElement(Where, { key: 'where' }), live ? createElement(Live, { key: 'groups' }) : createElement(PhoneGroups, { key: 'groups', groups, failed: false, retry: nothing })]
+  const parts = [createElement(Where, { key: 'where' }), live ? createElement(Live, { key: 'groups' }) : createElement(Held, { key: 'groups', groups, failed: false, retry: nothing })]
   flushSync(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, createElement(MemoryRouter, null, parts)))))
   const cards = inside(box).filter((node) => node.nodeName === 'LI')
   const tap = (target: FakeNode) => {
