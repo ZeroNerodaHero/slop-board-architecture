@@ -4169,7 +4169,7 @@
         "Pick a tab and the others stay beside it as a row of icons.",
         "The top shows the tab's name and a back arrow to the list.",
         "Rows, sliders, pickers and buttons are slim and one size in every settings tab.",
-        "The phone's back button goes to the list first, then closes."
+        "The phone's back button goes to the list first, then closes. Turning the phone keeps the group's window and what you typed in it."
       ],
       "also": [
         "settings on phone",
