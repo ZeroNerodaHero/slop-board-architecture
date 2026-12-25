@@ -19,6 +19,10 @@ const block = (n, md) => ({
 });
 const page = (last) => ({ blocks: Array.from({ length: BLOCKS }, (_, n) => block(n, LETTER.repeat(n === BLOCKS - 1 ? last : FULL))), cols: 16 });
 
+const long = LETTER.repeat(FULL);
+const small = LETTER.repeat(2200);
+const mixed = (smalls) => ({ blocks: [long, ...Array(smalls).fill(small)].map((md, n) => block(n, md)), cols: 16 });
+
 async function run(browser, shape, phone, nth) {
   const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce', ignoreHTTPSErrors: true });
   context.setDefaultTimeout(60000);
@@ -115,6 +119,19 @@ async function run(browser, shape, phone, nth) {
     if (SHOTS) {
       await words.evaluate((e) => scrollTo(0, scrollY + e.getBoundingClientRect().bottom - innerHeight * 0.6));
       await tab.screenshot({ path: `${SHOTS}/visitor-${shape}-${phone ? 'phone' : '1280'}-${ENGINE}.png` });
+    }
+    const bytes = (md) => Buffer.byteLength(md) + TAGS;
+    const smalls = Math.floor((PAGE_BYTES - bytes(long)) / bytes(small));
+    const over = bytes(long) + (smalls + 1) * bytes(small) - PAGE_BYTES;
+    for (const more of [0, 1]) {
+      await call('POST', `${about}/publish`, mixed(smalls + more));
+      await tab.goto(`${BASE}/about-me/${name}`, { waitUntil: 'domcontentloaded' });
+      await words.waitFor();
+      const shown = await tab.locator('.about-md').evaluateAll((all) => all.map((e) => e.textContent.trim()));
+      expect(shown.length === smalls + more + 1 && shown.slice(1).every((text) => text === small), 'a small text is not whole');
+      const lost = FULL - shown[0].replace('…', '').length;
+      expect(shown[0].endsWith('…') === (more === 1), `the long text ends in ${shown[0].slice(-3)}`);
+      expect(more ? lost > 0 && lost <= over / 3 + 5 : lost === 0, `the page is ${more ? over : 0} bytes over and the long text lost ${lost} letters`);
     }
   } finally {
     await context.close();

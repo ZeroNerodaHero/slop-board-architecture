@@ -281,28 +281,144 @@ pub(crate) struct Cleaned {
     pub(crate) cut: bool,
 }
 
-struct Run {
-    out: String,
-    stack: Vec<&'static str>,
-    letters: usize,
-    stopped: bool,
-    last: (usize, Vec<&'static str>),
+struct Kept<'a> {
+    at: usize,
+    stack: Vec<&'a str>,
+    last: (usize, Vec<&'a str>),
 }
 
-pub(crate) fn sanitize_within(raw: &str, bytes_max: usize) -> Cleaned {
-    let run = cleaned(raw, TEXT_MAX, bytes_max);
-    if !run.stopped || run.letters == cleaned(raw, usize::MAX, usize::MAX).letters {
-        return Cleaned { html: closed(run.out, run.stack), cut: false };
+pub(crate) fn sanitized(raw: &str) -> Cleaned {
+    let html = cleaned(raw);
+    if html.len() <= TEXT_MAX {
+        return Cleaned { html, cut: false };
     }
-    let mut run = run;
+    cut_html(html, TEXT_MAX, usize::MAX)
+}
+
+pub(crate) fn cut_to(html: String, bytes_max: usize) -> Cleaned {
+    cut_html(html, usize::MAX, bytes_max)
+}
+
+fn cut_html(html: String, letters_max: usize, bytes_max: usize) -> Cleaned {
+    let run = kept(&html, letters_max, bytes_max);
+    if run.at == html.len() {
+        return Cleaned { html, cut: false };
+    }
+    if !has_letters(&html[run.at..]) {
+        return Cleaned { html: closed(html[..run.at].to_owned(), &run.stack), cut: false };
+    }
     if run.last.0 == 0 {
-        run = cleaned(&without_links(raw), TEXT_MAX, bytes_max);
+        let plain = without_links(&html);
+        let run = kept(&plain, letters_max, bytes_max);
+        return dotted(&plain, &run.last);
     }
-    let (end, stack) = run.last;
-    let mut html = run.out;
-    html.truncate(end);
-    html.push('…');
-    Cleaned { html: closed(html, stack), cut: true }
+    dotted(&html, &run.last)
+}
+
+fn dotted(html: &str, (end, stack): &(usize, Vec<&str>)) -> Cleaned {
+    Cleaned { html: closed(format!("{}…", &html[..*end]), stack), cut: true }
+}
+
+fn closed(mut out: String, stack: &[&str]) -> String {
+    for tag in stack.iter().rev().filter(|tag| !tag.is_empty()) {
+        out.push_str("</");
+        out.push_str(tag);
+        out.push('>');
+    }
+    out
+}
+
+fn kept(html: &str, letters_max: usize, bytes_max: usize) -> Kept<'_> {
+    let mut letters = letters_max;
+    let mut at = 0;
+    let mut stack: Vec<&str> = Vec::new();
+    let mut closing = 0;
+    let mut last = (0, Vec::new());
+    let mut linked = false;
+    while at < html.len() && letters > 0 {
+        let rest = &html[at..];
+        let text = &rest[..rest.find('<').unwrap_or(rest.len())];
+        if text.is_empty() {
+            let tag = &rest[..tag_len(rest)];
+            if tag.starts_with("</") {
+                stack.pop();
+                closing -= tag.len();
+            } else {
+                let name = tag[1..].split([' ', '>']).next().unwrap_or_default();
+                let closer = if name == "br" { 0 } else { "</>".len() + name.len() };
+                if at + tag.len() + closing + closer > bytes_max {
+                    break;
+                }
+                if closer > 0 {
+                    stack.push(name);
+                    closing += closer;
+                }
+            }
+            at += tag.len();
+            if linked && !stack.contains(&"a") {
+                linked = false;
+                last = (at, stack.clone());
+            }
+            continue;
+        }
+        let fits = fitting(text, &mut letters, bytes_max.saturating_sub(at + closing));
+        let end = text[..fits].trim_end().len();
+        if end > 0 {
+            linked = stack.contains(&"a");
+            if !linked {
+                last = (at + end, stack.clone());
+            }
+        }
+        at += fits;
+        if fits < text.len() {
+            break;
+        }
+    }
+    Kept { at, stack, last }
+}
+
+fn tag_len(rest: &str) -> usize {
+    let (end, more) = if rest.starts_with("<a ") { ("\">", 2) } else { (">", 1) };
+    rest.find(end).map_or(rest.len(), |at| at + more)
+}
+
+fn has_letters(html: &str) -> bool {
+    let mut rest = html;
+    while !rest.is_empty() {
+        let text = &rest[..rest.find('<').unwrap_or(rest.len())];
+        if !text.trim().is_empty() {
+            return true;
+        }
+        rest = &rest[text.len()..];
+        rest = &rest[tag_len(rest)..];
+    }
+    false
+}
+
+fn fitting(text: &str, letters: &mut usize, room: usize) -> usize {
+    let mut at = 0;
+    while let Some(ch) = text[at..].chars().next() {
+        let long = if ch == '&' { text[at..].find(';').map_or(1, |end| end + 1) } else { ch.len_utf8() };
+        if *letters == 0 || at + long > room {
+            return whole_letters(text, at);
+        }
+        *letters -= 1;
+        at += long;
+    }
+    at
+}
+
+fn whole_letters(text: &str, at: usize) -> usize {
+    let mut end = text.grapheme_indices(true).map(|(end, _)| end).take_while(|end| *end <= at).last().unwrap_or(0);
+    if at - end > LETTER_BYTES_MAX {
+        return at;
+    }
+    if let Some(amp) = text[..end].rfind('&') {
+        if !text[amp..end].contains(';') {
+            end = amp;
+        }
+    }
+    end
 }
 
 fn without_links(raw: &str) -> String {
@@ -311,7 +427,7 @@ fn without_links(raw: &str) -> String {
     while let Some(at) = rest.find('<') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let end = rest.find('>').map_or(rest.len(), |end| end + 1);
+        let end = tag_len(rest);
         if !rest.starts_with("<a ") && !rest.starts_with("</a>") {
             out.push_str(&rest[..end]);
         }
@@ -320,65 +436,34 @@ fn without_links(raw: &str) -> String {
     out + rest
 }
 
-fn closed(mut out: String, mut stack: Vec<&'static str>) -> String {
-    while let Some(tag) = stack.pop() {
-        if tag.is_empty() {
-            continue;
-        }
-        out.push_str("</");
-        out.push_str(tag);
-        out.push('>');
-    }
-    out
-}
-
-fn cleaned(raw: &str, letters_max: usize, bytes_max: usize) -> Run {
-    let mut out = String::new();
-    let mut budget = letters_max;
+fn cleaned(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
     let mut i = 0;
     let mut stack: Vec<&'static str> = Vec::new();
     let mut spans = 0;
-    let mut letters = 0;
-    let mut stopped = false;
-    let mut last = (0, Vec::new());
-    let mut linked = false;
-    while i < raw.len() && !stopped {
-        if budget == 0 || out.len() >= bytes_max {
-            stopped = true;
-            break;
-        }
+    while i < raw.len() {
         let rest = &raw[i..];
-        let mut text = "";
         match rest.find('<') {
-            None => text = rest,
+            None => {
+                push_text(&mut out, rest);
+                break;
+            }
             Some(0) => {
                 let n = eat_tag(rest, &mut out, &mut stack, &mut spans);
                 if n == 0 {
-                    text = "<";
+                    push_text(&mut out, "<");
+                    i += '<'.len_utf8();
                 } else {
                     i += n;
                 }
             }
-            Some(rel) => text = &rest[..rel],
-        }
-        let in_link = stack.contains(&"a");
-        if !text.is_empty() {
-            i += text.len();
-            let put = push_text(&mut out, text, &mut budget, bytes_max);
-            letters += put.letters;
-            stopped = put.stopped;
-            if let Some(end) = put.last {
-                linked = in_link;
-                if !in_link {
-                    last = (end, stack.clone());
-                }
+            Some(rel) => {
+                push_text(&mut out, &rest[..rel]);
+                i += rel;
             }
-        } else if linked && !in_link {
-            linked = false;
-            last = (out.len(), stack.clone());
         }
     }
-    Run { out, stack, letters, stopped, last }
+    closed(out, &stack)
 }
 
 fn eat_tag(s: &str, out: &mut String, stack: &mut Vec<&'static str>, spans: &mut usize) -> usize {
@@ -604,55 +689,16 @@ fn push_attr(out: &mut String, value: &str) {
     }
 }
 
-struct Put {
-    letters: usize,
-    stopped: bool,
-    last: Option<usize>,
-}
-
-fn push_text(out: &mut String, text: &str, budget: &mut usize, bytes_max: usize) -> Put {
-    let text = decode_entities(text);
-    let start = out.len();
-    let mut put = Put { letters: 0, stopped: false, last: None };
-    for (at, ch) in text.char_indices() {
-        if *budget == 0 || out.len() >= bytes_max {
-            put.stopped = true;
-            out.truncate(start);
-            put.last = None;
-            for ch in text[..whole_letters(&text, at)].chars() {
-                push_letter(out, ch, &mut put.last);
-            }
-            break;
+fn push_text(out: &mut String, text: &str) {
+    for ch in decode_entities(text).chars() {
+        match ch {
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '&' => out.push_str("&amp;"),
+            '\n' | '\t' => out.push(ch),
+            c if c.is_control() => continue,
+            c => out.push(c),
         }
-        if push_letter(out, ch, &mut put.last) {
-            *budget -= 1;
-            put.letters += usize::from(!ch.is_whitespace());
-        }
-    }
-    put
-}
-
-fn push_letter(out: &mut String, ch: char, last: &mut Option<usize>) -> bool {
-    match ch {
-        '<' => out.push_str("&lt;"),
-        '>' => out.push_str("&gt;"),
-        '&' => out.push_str("&amp;"),
-        '\n' | '\t' => out.push(ch),
-        c if c.is_control() => return false,
-        c => out.push(c),
-    }
-    if !ch.is_whitespace() {
-        *last = Some(out.len());
-    }
-    true
-}
-
-fn whole_letters(text: &str, at: usize) -> usize {
-    let end = text.grapheme_indices(true).map(|(end, _)| end).take_while(|end| *end <= at).last().unwrap_or(0);
-    if at - end > LETTER_BYTES_MAX {
-        at
-    } else {
-        end
     }
 }
 
@@ -711,47 +757,53 @@ mod tests {
     use super::*;
 
     fn sanitize_html(raw: &str) -> String {
-        sanitize_within(raw, PAGE_HTML_MAX).html
+        sanitized(raw).html
     }
 
     #[test]
     fn a_cut_text_ends_in_dots_after_its_last_whole_letter() {
         let cut = |raw: &str, max: usize| {
-            let got = sanitize_within(raw, max);
+            let got = cut_to(sanitize_html(raw), max);
             assert!(got.cut, "{raw} {max}");
+            assert!(got.html.len() <= max + "…".len(), "{raw} {max}");
             got.html
         };
-        assert_eq!(cut("<p>one two</p>", 6), "<p>one…</p>");
-        assert_eq!(cut("<p>one two</p>", 7), "<p>one…</p>");
-        assert_eq!(cut("<p>one two</p>", 8), "<p>one t…</p>");
-        assert_eq!(cut("<p>one<br>two</p>", 9), "<p>one…</p>");
-        assert_eq!(cut("<p>one</p><p>two</p>", 11), "<p>one…</p>");
-        assert_eq!(cut("<ul><li>a</li><li><strong>bcd</strong></li></ul>", 28), "<ul><li>a</li><li><strong>bc…</strong></li></ul>");
-        assert_eq!(cut("<p>a &amp; b</p>", 6), "<p>a &amp;…</p>");
-        assert_eq!(cut("<p>x👨‍👩‍👧y</p>", 15), "<p>x…</p>");
-        assert_eq!(cut("<p>xe\u{301}y</p>", 5), "<p>x…</p>");
-        assert_eq!(cut("<p>कहिए</p>", 7), "<p>क…</p>");
+        assert_eq!(cut("<p>one two</p>", 10), "<p>one…</p>");
+        assert_eq!(cut("<p>one two</p>", 11), "<p>one…</p>");
+        assert_eq!(cut("<p>one two</p>", 12), "<p>one t…</p>");
+        assert_eq!(cut("<p>one<br>two</p>", 14), "<p>one…</p>");
+        assert_eq!(cut("<p>one</p><p>two</p>", 17), "<p>one…</p>");
+        assert_eq!(cut("<p>one</p><p>two</p>", 18), "<p>one</p><p>t…</p>");
+        assert_eq!(cut("<ul><li>a</li><li><strong>bcd</strong></li></ul>", 47), "<ul><li>a</li><li><strong>bc…</strong></li></ul>");
+        assert_eq!(cut("<p>a &amp; b</p>", 14), "<p>a &amp;…</p>");
+        assert_eq!(cut("<p>a &amp; b</p>", 13), "<p>a…</p>");
+        assert_eq!(cut("<p>x&amp;\u{301}y</p>", 14), "<p>x…</p>");
+        assert_eq!(cut("<p>x👨‍👩‍👧y</p>", 19), "<p>x…</p>");
+        assert_eq!(cut("<p>xe\u{301}y</p>", 9), "<p>x…</p>");
+        assert_eq!(cut("<p>कहिए</p>", 13), "<p>क…</p>");
         let link = "<a href=\"https://x.example/a\">word</a>";
         let kept = format!("<p>see {link} more words</p>");
-        for max in 8..kept.find("</a>").unwrap() {
+        let whole = kept.find("</a>").unwrap() + "</a></p>".len();
+        for max in 12..whole {
             assert_eq!(cut(&kept, max), "<p>see…</p>", "{max}");
         }
-        assert_eq!(cut(&kept, kept.find("</a>").unwrap() + 4), format!("<p>see {link}…</p>"));
-        assert_eq!(cut(&format!("<p>{link}</p>"), 34), "<p>word…</p>");
-        assert_eq!(cut(&format!("<p><em>{link}</em></p>"), 9), "<p><em>wo…</em></p>");
+        assert_eq!(cut(&kept, whole), format!("<p>see {link}…</p>"));
+        assert_eq!(cut(&format!("<p>{link}</p>"), 9), "<p>wo…</p>");
+        assert_eq!(cut(&format!("<p><em>{link}</em></p>"), 18), "<p><em>wo…</em></p>");
     }
 
     #[test]
     fn a_text_that_ends_at_the_limit_has_no_dots() {
         for raw in ["<p>one</p>", "<p>one</p><p>two</p>", "<ul><li><em>ab</em></li></ul>", "<p>字</p>", "<p>👨‍👩‍👧</p>"] {
-            let whole = sanitize_within(raw, PAGE_HTML_MAX);
-            assert_eq!((whole.html.as_str(), whole.cut), (raw, false));
+            for max in [raw.len(), PAGE_HTML_MAX] {
+                let whole = cut_to(sanitize_html(raw), max);
+                assert_eq!((whole.html.as_str(), whole.cut), (raw, false));
+            }
+            assert!(cut_to(sanitize_html(raw), raw.len() - 1).cut, "{raw}");
         }
-        let at = sanitize_within("<p>one</p>", 6);
-        assert_eq!((at.html.as_str(), at.cut), ("<p>one</p>", false));
         for letter in ["a", "字", "я", "🐺"] {
             for (n, cut) in [(TEXT_MAX - 1, false), (TEXT_MAX, false), (TEXT_MAX + 1, true)] {
-                let got = sanitize_within(&format!("<p>{}</p>", letter.repeat(n)), PAGE_HTML_MAX);
+                let got = sanitized(&format!("<p>{}</p>", letter.repeat(n)));
                 assert_eq!(got.cut, cut, "{letter} {n}");
                 assert_eq!(got.html, format!("<p>{}{}</p>", letter.repeat(n.min(TEXT_MAX)), if cut { "…" } else { "" }));
             }
@@ -760,7 +812,7 @@ mod tests {
 
     #[test]
     fn a_letter_without_end_is_still_cut() {
-        let got = sanitize_within(&format!("<p>a{}</p>", "\u{301}".repeat(9_000)), 5_000);
+        let got = cut_to(sanitize_html(&format!("<p>a{}</p>", "\u{301}".repeat(9_000))), 5_000);
         assert!(got.cut && got.html.len() > 4_900 && got.html.len() < 5_010, "{}", got.html.len());
     }
 
