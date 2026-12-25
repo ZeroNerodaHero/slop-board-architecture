@@ -1483,6 +1483,10 @@ export function FriendChat() {
       showDmNotice(error);
       return true;
     }
+    if (!trimBlankLines(out.line.text) && !anyAttached(out.line)) {
+      nowGoing(going.current.filter((one) => one !== out));
+      return true;
+    }
     await deliver(out, asked);
     return true;
   }
