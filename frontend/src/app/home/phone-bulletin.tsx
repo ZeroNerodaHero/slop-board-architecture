@@ -35,7 +35,7 @@ function wordsOf(item: BulletinItem): { head: string; lines: string[] } {
 function Kick({ item, place }: { item: BulletinItem; place: StoryPlace }) {
   const narrow = place === 'ad'
   return (
-    <span data-kick className={cn('flex h-3.5 min-w-0 shrink-0 gap-1 whitespace-nowrap text-textTertiary', MONO)}>
+    <span data-kick className={cn('flex h-3.5 min-w-0 shrink-0 gap-1 whitespace-nowrap text-textTertiary', MONO, narrow && '[text-rendering:geometricPrecision]')}>
       <span className={FITS}>
         <span className="max-w-full truncate font-semibold" style={{ color: item.color }}>
           /{item.board}/
