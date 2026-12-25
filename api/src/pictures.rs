@@ -994,6 +994,10 @@ pub(crate) mod tests {
         fn drop(&mut self) {
             let now = self.gauge.now.fetch_add(1, Ordering::SeqCst) + 1;
             self.gauge.most.fetch_max(now, Ordering::SeqCst);
+            let since = std::time::Instant::now();
+            while self.gauge.most.load(Ordering::SeqCst) < 2 && self.gauge.done.load(Ordering::SeqCst) == 0 && since.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             std::thread::sleep(Duration::from_millis(150));
             self.gauge.now.fetch_sub(1, Ordering::SeqCst);
             self.gauge.done.fetch_add(1, Ordering::SeqCst);

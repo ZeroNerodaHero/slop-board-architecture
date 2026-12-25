@@ -46,6 +46,7 @@ async function open(browser, phone) {
     if (p === '/api/users/billy/about-file' && put) {
       api.sent.push('upload');
       await wait(HELD_MS);
+      await api.held;
       api.sent.push('uploaded');
       return api.uploadFails ? json({ error: 'down' }, 503) : json({ id: 77, type: 'image', src: '' });
     }
@@ -163,16 +164,18 @@ const tests = {
     expect(files(at.api.draft) === '0,77,0', `draft ${files(at.api.draft)}`);
   },
   'a discarded picture goes away and never goes live': async (at) => {
+    let letGo;
+    at.api.held = new Promise((done) => (letGo = done));
     await editText(at);
     await upload(at);
     await until(async () => (await ringed(at)) > 0, 'the preview shows');
     await discard(at);
-    await wait(100);
-    expect(at.api.sent.at(-1) !== 'uploaded' && (await ringed(at)) === 0, 'the discarded preview stays');
+    await until(async () => (await ringed(at)) === 0, 'the discarded preview goes while its upload is on its way');
     await editText(at);
     await at.page.locator('#about-done').click();
     await closed(at);
     expect(!at.api.sent.includes('uploaded'), 'publish waited for the discarded picture');
+    letGo();
     await until(() => at.api.sent.includes('uploaded'), 'the upload ended');
     await wait(1000);
     expect(files(at.api.live) === '0,0' && at.api.draft === null, `live ${files(at.api.live)}, draft ${files(at.api.draft)}`);
