@@ -1,7 +1,7 @@
 type State = Record<string, unknown> | null;
 
 export function tab(entries: State[], at = entries.length - 1) {
-  const pops: (() => void)[] = [];
+  const pops: { run: () => void; once: boolean }[] = [];
   const queue: number[] = [];
   const list = [...entries];
   const urls = list.map(() => 'http://site.test/');
@@ -36,7 +36,7 @@ export function tab(entries: State[], at = entries.length - 1) {
     get location() {
       return new URL(urls[index]!);
     },
-    addEventListener: (name: string, run: () => void) => void (name === 'popstate' && pops.push(run)),
+    addEventListener: (name: string, run: () => void, options?: { once?: boolean }) => void (name === 'popstate' && pops.push({ run, once: options?.once === true })),
     removeEventListener: () => undefined
   };
   const settle = async () => {
@@ -45,7 +45,11 @@ export function tab(entries: State[], at = entries.length - 1) {
       const to = index + (queue.shift() ?? 0);
       if (to < 0 || to >= list.length) continue;
       index = to;
-      for (const run of pops) run();
+      const told = pops.slice();
+      for (const one of told) {
+        if (one.once) pops.splice(pops.indexOf(one), 1);
+        one.run();
+      }
       await new Promise((done) => setTimeout(done, 1));
     }
   };

@@ -65,6 +65,30 @@ test('a sheet that opens by itself while the page loads stays open and closes wi
   assert.equal(on.where(), 1);
 });
 
+test('back from a page opened in a sheet keeps a sheet that is up again before the step back lands', async () => {
+  const on = tab([page('people'), page('board')]);
+  const { holdBack } = await boot(on);
+  const letGo = holdBack({ dismiss: () => undefined });
+  await on.settle();
+  on.history.pushState(page('thread'), '');
+  letGo();
+  await on.settle();
+  let shut = 0;
+  let up = false;
+  on.window.addEventListener('popstate', () => {
+    if (!up) holdBack({ dismiss: () => void (shut += 1) });
+    up = true;
+  });
+  on.history.back();
+  await on.settle();
+  assert.equal(shut, 0);
+  assert.deepEqual(on.history.state, sheet('board'));
+  on.history.back();
+  await on.settle();
+  assert.equal(shut, 1);
+  assert.equal(on.where(), 1);
+});
+
 test('a sheet that opens and closes while the page loads goes back once, not twice', async () => {
   const on = tab([page('people'), page('profile'), sheet('profile')]);
   const { holdBack } = await boot(on);

@@ -488,6 +488,12 @@ board's name are one link, with a rule in the board's colour under the row.
 - `PhoneBar` ends with `PhoneYou`, the picture of the home header. A long board name is cut before it reaches the buttons.
   The arrow, the name and the + sit on the picture's centre line, 25.5px from the top of the row.
 - `PhoneBoardBar` adds the only new-thread button on a phone, a + left of the picture. The archive has none, and has the small word `archive` behind the name.
+- Left of the + is the search button, on the archive too. It turns the row into `BoardSearchBox`, the desktop's field with its kept words
+  (`useBoardQuery`) and rules (`threadMatches`), with an arrow that closes it; the picture stays. The field holds a step in the
+  history like a sheet (`useSheetBack`), so phone back closes it first. Closing takes the words out. The list keeps its scroll by
+  history entry and words, so the whole list and the results each have their own place, and back from a thread opens the results
+  again. As on the desktop only loaded threads are searched: a board has all of its threads, the archive loads on while the results do
+  not fill the screen.
 - `PhoneThreadBar` has the name and the picture only. A thread's counts are on its row in the board list.
 - `PhonePost` floats a lone picture or clip beside the text; several files keep the attachment row. Anonymous
   posts draw no face, since a bury would name the account.

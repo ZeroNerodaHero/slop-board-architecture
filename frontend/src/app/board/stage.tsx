@@ -100,7 +100,7 @@ export function BoardStage() {
       <PageFrame
         fit
         titleId={titleId}
-        phoneBar={open ? <PhoneThreadBar board={board} /> : <PhoneBoardBar key={slug} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
+        phoneBar={open ? <PhoneThreadBar board={board} /> : <PhoneBoardBar key={slug} slug={slug} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
       >
         <div className={PHONE_STAGE}>
           {open && board ? (
@@ -110,7 +110,7 @@ export function BoardStage() {
           ) : open ? (
             <PhoneThreadBones />
           ) : board ? (
-            <PhoneBoard key={location.key} place={location.key} loading={!listReady} failed={!!listFailure} cards={archive ? archived.cards : active.cards} more={archive && archived.more} next={archived.next} />
+            <PhoneBoard key={location.key} place={location.key} query={query} loading={!listReady} failed={!!listFailure} cards={archive ? archived.cards : active.cards} more={archive && archived.more} next={archived.next} />
           ) : (
             <PhoneBoardBones />
           )}
