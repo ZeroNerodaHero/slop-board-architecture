@@ -387,6 +387,93 @@ sizing('a size that is over the limit leaves the caret', LONG, LONG.replace('sum
   await press();
 });
 
+const UNDO = 'ControlOrMeta+z';
+const REDO = 'ControlOrMeta+Shift+z';
+const TWO = '{lg|one}\n\n{lg|two}';
+const LEFT = ['ArrowLeft', 'ArrowLeft', 'ArrowLeft'];
+for (const [what, md, at, keys, want] of [
+  ['backspace, undo and a letter keep both lines', TWO, ['two', 0], ['Backspace', UNDO], '{lg|one}\n\n{lg|xtwo}'],
+  ['delete, undo and a letter keep both lines', TWO, ['one'], ['Delete', UNDO], '{lg|onex}\n\n{lg|two}'],
+  ['delete, undo, redo and a letter go in at the join', TWO, ['one'], ['Delete', UNDO, REDO], '{lg|onextwo}'],
+  ['two joins, two undos and two redos keep every letter', `${TWO}\n\n{lg|six}`, ['six', 0], ['Backspace', ...LEFT, 'Backspace', UNDO, UNDO, REDO, REDO], '{lg|onextwosix}'],
+  ['two enters, two backspaces, undo and redo', '{lg|one} **two**', ['one'], ['Enter', 'Enter', 'Backspace', 'Backspace', UNDO, REDO], '{lg|onex} **two**'],
+  ['two enters, a letter and its backspace join with the space', '{lg|one} **two**', ['one'], ['Enter', 'Enter', 'Backspace', 'q', 'Backspace', 'Backspace'], '{lg|onex} **two**'],
+  ['enter and delete keep the space', '{lg|one} **two**', ['one'], ['Enter', 'ArrowLeft', 'Delete'], '{lg|onex} **two**'],
+  ['two enters and two deletes keep the space', '{lg|one} **two**', ['one'], ['Enter', 'Enter', 'ArrowLeft', 'ArrowLeft', 'Delete', 'Delete'], '{lg|onex} **two**'],
+  ['backspace inside the second line takes one letter', '{lg|one}\n\n**two**', ['two', 1], ['Backspace'], '{lg|one}\n\n**xwo**'],
+  ['delete inside the first line takes one letter', '{lg|one}\n\n**two**', ['one', 2], ['Delete'], '{lg|onx}\n\n**two**'],
+  ['backspace on a quote after a line', '**one**\n\n> two', ['two', 0], ['Backspace'], '**onex**two'],
+  ['backspace after a quote', '> one\n\n**two**', ['two', 0], ['Backspace'], '> onex**two**'],
+  ['delete on the empty line before a quote keeps the quote', 'one\n\n> two', ['one'], ['Enter', 'Delete'], 'one\n\n> xtwo'],
+  ['backspace on the empty line after a line', '**one**\n\n*two*', ['one'], ['Enter', 'Backspace'], '**onex**\n\n*two*'],
+  ['backspace on the empty line after a link', `[one]${LINK}`, ['one'], ['Enter', 'Backspace'], `[one]${LINK}x`]
+])
+  CASES.push([
+    `${what} in ${JSON.stringify(md)}`,
+    async (browser, user) => {
+      await edit(browser, user, false, md, async ({ page, caret }) => {
+        await caret(...at);
+        for (const key of keys) await page.keyboard.press(key);
+        await page.keyboard.type('x');
+        return want;
+      });
+    }
+  ]);
+
+const JAPANESE = ['n', 'に', 'にほ', '日本'];
+const compose = async (page, steps = JAPANESE) => {
+  const session = await page.context().newCDPSession(page);
+  for (const text of steps) await session.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  return session;
+};
+if (ENGINE === 'chromium')
+  for (const [what, md, act] of [
+    ...[JAPANESE, ['n', 'ni', 'ni h', '你好'], ['ㅎ', '하', '한']].map((steps) => [
+      `composing ${steps.at(-1)} in a sized line`,
+      '{lg|one two} six',
+      async ({ page, caret }) => {
+        await caret('two', 0);
+        await (await compose(page, steps)).send('Input.insertText', { text: steps.at(-1) });
+        await page.keyboard.type('x');
+        return `{lg|one ${steps.at(-1)}xtwo} six`;
+      }
+    ]),
+    [
+      'composing after two enters and a backspace',
+      '{lg|one} **two**',
+      async ({ page, caret }) => {
+        await caret('one');
+        for (const key of ['Enter', 'Enter', 'Backspace']) await page.keyboard.press(key);
+        await (await compose(page)).send('Input.insertText', { text: '日本' });
+        return '{lg|one}\n\n**日本two**';
+      }
+    ],
+    [
+      'backspace while composing at the start of a line joins nothing',
+      TWO,
+      async ({ page, caret }) => {
+        await caret('two', 0);
+        await compose(page, ['に']);
+        await page.keyboard.press('Backspace');
+        await page.keyboard.type('x');
+        return '{lg|one}\n\n{lg|xtwo}';
+      }
+    ],
+    [
+      'composing over a picked break and one undo keep every letter',
+      PICKED,
+      async (box) => {
+        await over(box, 'two', 7);
+        await (await compose(box.page)).send('Input.insertText', { text: '日本' });
+        const line = (await box.page.locator(INK).innerText()).trim();
+        expect(line === 'one t日本ten', `the line is ${JSON.stringify(line)}`);
+        await box.page.keyboard.press(UNDO);
+        return PICKED;
+      }
+    ]
+  ])
+    CASES.push([what, async (browser, user) => void (await edit(browser, user, false, md, act))]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
   const todo = CASES.filter(([name]) => ONLY.test(name));

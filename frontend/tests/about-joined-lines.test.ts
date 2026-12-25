@@ -29,7 +29,14 @@ test('only marks that are the same on both sides become one', () => {
   assert.equal(joinedLine('<em>a</em> one', '<em>b</em>'), '<em>a</em> one<em>b</em>');
 });
 
+test('a size the browser wrote as a style is no other mark', () => {
+  const lg = '<span data-size="lg">';
+  assert.equal(joinedLine(`${lg}a</span>`, '<span data-size="lg" style="font-size: 2em;">b</span>'), `${lg}ab</span>`);
+  assert.equal(joinedLine('<strong style="font-size: 2em;">a</strong>', '<strong>b</strong>'), '<strong style="font-size: 2em;">ab</strong>');
+});
+
 test('an empty line adds nothing', () => {
+  assert.equal(joinedLine('<strong><br></strong>', '<em>b</em>'), '<em>b</em>');
   assert.equal(joinedLine('<br>', '<em>b</em>'), '<em>b</em>');
   assert.equal(joinedLine('<em>a</em>', '<em><br></em>'), '<em>a</em>');
   assert.equal(joinedLine('<em>a<br></em>', '<em>b</em>'), '<em>ab</em>');
