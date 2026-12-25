@@ -484,6 +484,88 @@ if (process.platform === 'darwin')
         });
       }
     ]);
+const THREE = '{lg|summer days}\n\n{lg|winter nights}\n\n{lg|spring rain}';
+const linesIn = (page) => page.locator(INK).evaluate((el) => [...el.children].map((line) => line.textContent.replace(/\u00a0/g, ' ')).join(' / '));
+for (const phone of [false, true])
+  for (const key of ['Enter', 'Backspace', 'Delete', 'q'])
+    for (const rounds of phone ? [1] : [0, 1, 3])
+      for (const forward of [false, true])
+        CASES.push([
+          `${phone ? 'phone' : 'desktop'}: ${key.toLowerCase()} over a picked break after ${rounds} undo and redo, then undo${forward ? ' and redo' : ''} to the end`,
+          async (browser, user) => {
+            const typed = ' abc';
+            const middle = { Enter: 'summer d / ter nights', q: 'summer dqter nights' }[key] ?? 'summer dter nights';
+            const start = 'summer days / winter nights / spring rain';
+            const joined = `${middle} / spring rain${typed}`;
+            await edit(browser, user, phone, THREE, async ({ page, caret }) => {
+              const press = async (step) => {
+                await page.keyboard.press(step);
+                return linesIn(page);
+              };
+              await caret('rain');
+              await page.keyboard.type(typed);
+              for (let i = 0; i < rounds; i += 1) {
+                while ((await linesIn(page)) !== start) await press(UNDO);
+                while ((await linesIn(page)) !== start + typed) await press(REDO);
+              }
+              await caret('summer d');
+              for (let i = 0; i < 7; i += 1) await page.keyboard.press('Shift+ArrowRight');
+              expect((await press(key)) === joined, `the join is ${await linesIn(page)}`);
+              const walk = async (step, end, right) => {
+                for (let was = await linesIn(page), i = 0; was !== end; i += 1) {
+                  const now = await press(step);
+                  expect(now !== was && right.test(now) && i < 9, `${step} from ${was} gives ${now}`);
+                  was = now;
+                }
+              };
+              await walk(UNDO, start, /^summer days \/ winter nights \/ spring rain[ abc]*$/);
+              if (!forward) return THREE;
+              await walk(REDO, joined, new RegExp(`^(?:summer days / winter nights|${middle}) / spring rain[ abc]*$`));
+              await page.keyboard.type('s');
+              const line = { Enter: '{lg|summer d}\n\n{lg|ster nights}', q: '{lg|summer dqster nights}' }[key] ?? '{lg|summer dster nights}';
+              return `${line}\n\n{lg|spring rain abc}`;
+            });
+          }
+        ]);
+
+for (const keys of [
+  ['Enter', 'Backspace', 'Enter'],
+  ['Enter', 'Backspace', 'Enter', 'Backspace'],
+  ['Enter', UNDO, 'Backspace', 'Enter'],
+  ['Enter', 'q', 'Backspace', 'Backspace']
+])
+  CASES.push([
+    `${keys.join(', ').toLowerCase()} over a picked break, then undo and redo to the end`,
+    async (browser, user) => {
+      await edit(browser, user, false, THREE, async ({ page, caret }) => {
+        await caret('rain');
+        const steps = [await linesIn(page)];
+        const press = async (key) => {
+          await page.keyboard.press(key);
+          return linesIn(page);
+        };
+        steps.push(await press('a'));
+        await press(UNDO);
+        await press(REDO);
+        await caret('summer d');
+        for (let i = 0; i < 7; i += 1) await page.keyboard.press('Shift+ArrowRight');
+        for (const key of keys) {
+          const now = await press(key);
+          if (key === UNDO) steps.pop();
+          else steps.push(now);
+        }
+        const last = steps.length - 1;
+        for (const [key, by, end] of [[UNDO, -1, 0], [REDO, 1, last]])
+          for (let at = last - end; at !== end;) {
+            const now = await press(key);
+            at += by;
+            while (ENGINE === 'webkit' && at !== end && steps[at] !== now) at += by;
+            expect(steps[at] === now, `${key} gives ${now}, not ${steps[at]}`);
+          }
+        return page.locator(INK).evaluate((el) => [...el.children].map((line) => `{lg|${line.textContent}}`).join('\n\n'));
+      });
+    }
+  ]);
 
 const JAPANESE = ['n', 'に', 'にほ', '日本'];
 const compose = async (page, steps = JAPANESE) => {

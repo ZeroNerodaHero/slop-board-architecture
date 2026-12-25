@@ -188,7 +188,7 @@ function dropPick(root: HTMLElement, splits: readonly Split[]) {
   if (splits.some((s) => s.first === first.innerHTML && s.second === second.innerHTML)) placeCaret(second, 0);
 }
 
-type Pick = { was: string; joined: string; tip: string; split: string; composed?: boolean; from: [number, number]; to: [number, number]; at: [number, number] };
+type Pick = { was: string; joined: string; tip: string; split: string; composed?: boolean; undone?: boolean; from: [number, number]; to: [number, number]; at: [number, number] };
 
 const DELETES = /^delete(Content|Word|SoftLine|HardLine)(Back|For)ward$|^deleteByCut$/;
 
@@ -282,18 +282,27 @@ function joinComposed(root: HTMLElement, picks: Pick[], { was, from, to, left, p
   return true;
 }
 
-function stepPick(root: HTMLElement, picks: readonly Pick[], before: string, back: boolean): boolean {
+function splitAgain(root: HTMLElement, picks: Pick[], before: string) {
   const now = root.innerHTML;
-  const pick = picks.findLast((p) =>
-    back
-      ? (p.was === now && [p.joined, p.tip, p.split].includes(before)) || (p.joined === now && p.split === before)
-      : (p.was === before && p.joined === now) || (p.composed && p.split === now && [p.was, p.joined].includes(before))
-  );
-  if (!pick) return false;
+  const caret = spotIn(root);
+  if (!caret || !picks.some((p) => p.joined === before && p.split === now)) return;
+  const at = spotOf(root, caret.startContainer, caret.startOffset);
+  const join = picks.findLast((p) => p.joined === before)?.at ?? at;
+  picks.push({ was: before, joined: now, tip: now, split: '', from: join, to: join, at });
+}
+
+function stepPick(root: HTMLElement, picks: readonly Pick[], before: string, back: boolean): 'whole' | 'half' | null {
+  const now = root.innerHTML;
+  const forth = (p: Pick) => (p.was === before && p.joined === now) || (p.composed && p.split === now && [p.was, p.joined].includes(before));
+  const pick = back
+    ? picks.findLast((p) => !p.undone && ((p.was === now && [p.joined, p.tip, p.split].includes(before)) || (p.joined === now && p.split === before)))
+    : (picks.find((p) => p.undone && forth(p)) ?? picks.findLast(forth));
+  if (!pick) return null;
+  pick.undone = back && now === pick.was;
   if (back && now === pick.was) pickSpots(root, pick.from, pick.to);
-  else if (pick.split && pick.split !== now) document.execCommand(back ? 'undo' : 'redo');
+  else if (pick.split && pick.split !== now) return 'half';
   else pickSpots(root, pick.at, pick.at);
-  return true;
+  return 'whole';
 }
 
 type Spot = { x: number; y: number; min: number; max: number };
@@ -356,6 +365,7 @@ export function RichText({
   const joining = useRef(false);
   const held = useRef<Held | null>(null);
   const inserting = useRef(false);
+  const half = useRef<{ html: string; back: boolean } | null>(null);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
   const tooLong = (next: string) => next.length > Math.max(MD_MAX, htmlToMarkdown(good.current).length);
@@ -396,6 +406,14 @@ export function RichText({
       emit(later);
     }
   };
+  const finishStep = () => {
+    const el = ref.current;
+    const step = half.current;
+    half.current = null;
+    if (!el || !step) return;
+    if (el.innerHTML === step.html) document.execCommand(step.back ? 'undo' : 'redo');
+    if (!half.current) emit();
+  };
   const link = useLinkEdit(() => emit());
   const whole = (join: () => boolean) => {
     joining.current = true;
@@ -418,6 +436,7 @@ export function RichText({
     drawn.current = how;
     composing.current = false;
     held.current = null;
+    half.current = null;
     el.innerHTML = html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
     good.current = el.innerHTML;
@@ -445,9 +464,12 @@ export function RichText({
       if (over && breaks && whole(() => joinPicked(el, picks.current, over, ''))) {
         e.preventDefault();
         split.current = splitAt(el);
-        document.execCommand(e.inputType);
         const pick = picks.current.at(-1);
-        if (pick) pick.split = pick.tip = el.innerHTML;
+        document.execCommand(e.inputType);
+        if (pick) {
+          pick.split = pick.tip = el.innerHTML;
+          picks.current.splice(picks.current.indexOf(pick) + 1);
+        }
         return;
       }
       const cut = fitText(el, spot, data);
@@ -520,7 +542,14 @@ export function RichText({
           const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
           if (made) splits.current.push(made);
           const back = native.inputType === 'historyUndo';
+          if (!native.inputType.startsWith('history')) picks.current.splice(0, Infinity, ...picks.current.filter((p) => !p.undone));
+          if (native.inputType === 'insertParagraph') splitAgain(e.currentTarget, picks.current, good.current);
           const stepped = (back || native.inputType === 'historyRedo') && stepPick(e.currentTarget, picks.current, good.current, back);
+          if (stepped === 'half') {
+            half.current = { html: e.currentTarget.innerHTML, back };
+            requestAnimationFrame(finishStep);
+            return;
+          }
           if (back && !stepped) dropPick(e.currentTarget, splits.current);
           const pick = picks.current.at(-1);
           if (pick && native.inputType === 'insertText' && pick.tip === good.current) pick.tip = e.currentTarget.innerHTML;
@@ -542,7 +571,10 @@ export function RichText({
           }
           emit(true);
         }}
+        onBlur={finishStep}
+        onKeyUp={finishStep}
         onKeyDown={(e) => {
+          finishStep();
           const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
           const k = e.key.toLowerCase();
           if (mod && k === 'b') {
