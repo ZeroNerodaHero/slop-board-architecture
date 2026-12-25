@@ -103,7 +103,7 @@ a row back means it happened, and only then does the fact go to redis. unfollow 
 
 ## the push
 
-**as built:** the gateway keeps no followers. a new follow or an unfollow sends a `follows_changed` fact to the follower's own sockets, and a new follow one to the followed login too (`notifications.md`); a page that hears one reads `GET /api/following` again, except the page that made the change. when that page never got the answer to its press (no connection, or a 5xx) it reads the list again once too, and for two minutes also when its own frame comes later; the `not added` or `not removed` line goes when the list read shows the press went through. a refusal (4xx) reads nothing. what follows is the plan from before.
+**as built:** the gateway keeps no followers. a new follow or an unfollow sends a `follows_changed` fact to the follower's own sockets, and a new follow one to the followed login too (`notifications.md`); a page that hears one reads `GET /api/following` again, except the page that made the change. when that page never got the answer to its press (no connection, or a 5xx) it reads the list again once too, and for two minutes also when its own frame comes later; the `not added` or `not removed` line goes when the list read shows the press went through. a refusal (4xx) reads nothing. the line goes away with the account. what follows is the plan from before.
 
 ```mermaid
 sequenceDiagram
