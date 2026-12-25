@@ -243,7 +243,7 @@ function joinPicked(root: HTMLElement, picks: Pick[], spot: Parameters<typeof pi
   const picked = pickOver(root, spot);
   const at = spotIn(root);
   if (!picked || !at) return false;
-  const html = pickedLine(picked.before.innerHTML, picked.after.innerHTML, text);
+  const html = pickedLine(picked.before.innerHTML, picked.after.innerHTML, text, picked.soft);
   if (html === null || liftsLine(picked)) return false;
   writeLine(root, picks, at, picked.first, picked.last, html, lineSpot(picked.after));
   return true;
@@ -267,7 +267,9 @@ function joinComposed(root: HTMLElement, picks: Pick[], { was, from, to, left, p
   const typed = document.createElement('div');
   typed.textContent = text;
   if (!at || !line || lines.length !== left || wordsOf(line) !== wordsOf(picked.before, typed, picked.after)) return false;
-  const html = composedLine(picked.before.innerHTML, picked.after.innerHTML, text && fitGap(text, gap));
+  const sides = [picked.before.innerHTML, picked.after.innerHTML, text && fitGap(text, gap)] as const;
+  const html = picked.soft ? pickedLine(...sides, true) : composedLine(...sides);
+  if (html === null) return false;
   const copy = root.cloneNode(true) as HTMLElement;
   const place = linesOf(copy)[from[0]];
   if (place) place.innerHTML = html;

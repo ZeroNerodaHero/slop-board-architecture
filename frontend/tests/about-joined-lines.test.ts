@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 import { htmlToMarkdown } from '../src/infra/about-blocks.ts';
 import { composedLine, drawnLine, joinedLine, pickedLine } from '../src/infra/about-lines.ts';
+import { inline } from '../src/infra/markdown.ts';
 
 type Case = { engine: string; md: string; first: string; second: string; left: string };
 const CASES = JSON.parse(readFileSync(new URL('./about-joined-lines.json', import.meta.url), 'utf8')) as Case[];
@@ -100,4 +101,79 @@ test('composed words over the break keep the marks after it, with or without a s
   assert.equal(line(composedLine('<strong>one t</strong>', '<strong>ten</strong>', '한 ')), '**one t한 ten**');
   assert.equal(line(composedLine('one t', '<s>ten</s>', '')), 'one t~~ten~~');
   assert.equal(line(composedLine('<span data-size="lg">one t</span>', '<span data-size="sm"><strong>ten</strong></span>', '你好')), '{lg|one t你好}{sm|**ten**}');
+});
+
+const LINK = '<a href="https://x.example/a">';
+const STACKS = ['', 's', 'u', 'strong', 'span data-size="lg"', 'a href="https://x.example/a"'];
+const wrapped = (tags: readonly string[], words: string) => tags.reduceRight((html, tag) => (tag ? `<${tag}>${html}</${tag.split(' ')[0]}>` : html), words);
+
+function looks(html: string): string[] {
+  const open: string[] = [];
+  const out: string[] = [];
+  for (const [all, end, tag] of html.matchAll(/<(\/?)([^>]*)>|[^<]/g)) {
+    if (tag === undefined) out.push(`${all} ${[...new Set(open)].sort().join()}`);
+    else if (end) open.pop();
+    else open.push(tag);
+  }
+  return out;
+}
+
+test('italic words that meet italic words are saved as one stretch', () => {
+  assert.equal(line('<em>one tQ</em><em>ten</em>'), '*one tQten*');
+  assert.equal(line('<i>one</i><em style="font-size: 1em;">ten</em>'), '*oneten*');
+  assert.equal(line('<em>one</em>\u200b<em></em><span><em>ten</em></span> on'), '*oneten* on');
+  assert.equal(line('<strong>x</strong><em>one</em><em>ten</em><em>six</em>'), '**x***onetensix*');
+  assert.equal(line('<em><s>one</s></em><em><s>ten</s></em>'), '*~~one~~~~ten~~*');
+  assert.equal(line('<em>one</em><em> ten</em>'), '*one* *ten*');
+  assert.equal(htmlToMarkdown('<ul><li><em>one</em><em>ten</em></li></ul>'), '- *oneten*');
+  assert.equal(htmlToMarkdown('<h2><em>one</em><em>ten</em></h2>'), '## *oneten*');
+});
+
+test('bold words that meet inside italic words are saved as one stretch', () => {
+  assert.equal(line('<em><strong>one</strong><strong>ten</strong></em>'), '***oneten***');
+  assert.equal(line('<em>a <strong>one</strong><strong>ten</strong> b</em>'), '*a **oneten** b*');
+});
+
+test('marks that meet and look right are saved as before', () => {
+  assert.equal(line('<strong>one</strong><strong>ten</strong>'), '**one****ten**');
+  assert.equal(line('<s>one</s><s>ten</s>'), '~~one~~~~ten~~');
+  assert.equal(line('<u>one</u><u>ten</u>'), '__one____ten__');
+  assert.equal(line('<strong><em>one</em></strong><em>ten</em>'), '***one****ten*');
+  assert.equal(line('<strong><em>one</em></strong><strong><em>ten</em></strong>'), '***one******ten***');
+  assert.equal(line('<em>one</em><strong>ten</strong>'), '*one***ten**');
+  assert.equal(line(`${LINK}one</a>${LINK}ten</a>`), '[one](https://x.example/a)[ten](https://x.example/a)');
+  assert.equal(line('<span data-size="lg">one</span><span data-size="lg">ten</span>'), '{lg|one}{lg|ten}');
+  assert.equal(line('<em>one</em>*<em>ten</em>'), '*one***ten*');
+  assert.equal(line('<em>one</em><em><em>ten</em></em>'), '*one***ten**');
+});
+
+test('no two marks that meet show a sign or lose a look', () => {
+  const stacks = STACKS.flatMap((a) => [[a], ['em', a], [a, 'em'], ['em', 'strong', a], ['strong', 'em', a]]).filter((tags) => new Set(tags).size === tags.length);
+  for (const a of stacks)
+    for (const b of stacks) {
+      const html = `x ${wrapped(a, 'one')}${wrapped(b, 'ten')} y`;
+      const inside = `<em>x ${wrapped(a.filter((tag) => tag !== 'em'), 'one')}${wrapped(b.filter((tag) => tag !== 'em'), 'ten')} y</em>`;
+      for (const all of [html, inside]) assert.deepEqual(looks(inline(line(all))), looks(all), `${all} is ${line(all)}`);
+    }
+});
+
+test('a letter typed between two halves of a link stays in the link', () => {
+  for (const soft of [false, true]) {
+    assert.equal(pickedLine(`${LINK}one t</a>`, `${LINK}ten</a>`, 'q', soft), `${LINK}one tqten</a>`);
+    assert.equal(line(pickedLine(`<strong>${LINK}one</a></strong>`, `${LINK}<strong>ten</strong></a>`, 'q', soft) ?? ''), '**[oneq](https://x.example/a)**[**ten**](https://x.example/a)');
+    assert.equal(pickedLine(`${LINK}one</a>`, '<a href="https://x.example/b">ten</a>', 'q', soft), null);
+    assert.equal(pickedLine(`${LINK}one</a>`, `${LINK}ten</a>`, '', soft), null);
+    assert.equal(pickedLine(`${LINK}one</a>`, `${LINK}ten</a>`, ' ', soft), null);
+    assert.equal(pickedLine(`${LINK}one</a>`, `${LINK}</a> ten`, 'q', soft), null);
+    assert.equal(pickedLine(`${LINK}</a>`, `${LINK}ten</a>`, 'q', soft), null);
+  }
+});
+
+test('a letter over a break inside a paragraph keeps the marks the lines share', () => {
+  assert.equal(pickedLine('<strong><em>one</em></strong>', '<strong><em>ten</em></strong>', 'q', true), '<strong><em>oneq</em></strong><strong><em>ten</em></strong>');
+  assert.equal(pickedLine('<b>one</b>', '<em><strong>ten</strong></em>', 'q', true), '<b>oneq</b><em><strong>ten</strong></em>');
+  assert.equal(pickedLine('<strong>one</strong>', '<em>ten</em>', 'q', true), null);
+  assert.equal(pickedLine('<strong>one</strong>', '<strong>ten</strong>', '', true), null);
+  assert.equal(pickedLine('<strong></strong>', '<strong>ten</strong>', 'q', true), null);
+  assert.equal(pickedLine('<strong>one</strong>', '<strong>ten</strong>', 'q'), null);
 });

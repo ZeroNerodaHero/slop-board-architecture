@@ -81,7 +81,20 @@ function typedAfter(before: string, typed: string, after: string): string {
   return words + ends + marks.join('') + text + ends.replace('</a>', '');
 }
 
-export const pickedLine = (before: string, after: string, typed: string) => (sizedWords(after) ? composedLine(before, after, typed) : null);
+const EMPTY_START = /^(?:<[^>]*>)*<\//;
+
+const openEnd = (html: string) => openAt(oneName(html).replace(CLOSERS, '')).map(kindOf);
+
+const openStart = (html: string) => (OPENERS.exec(oneName(html))?.[0].match(/<[^>]*>/g) ?? []).map(kindOf);
+
+export function pickedLine(before: string, after: string, typed: string, soft = false): string | null {
+  if (!soft && sizedWords(after)) return composedLine(before, after, typed);
+  if (!typed || before.replace(CLOSERS, '').endsWith('>')) return null;
+  const next = openStart(after);
+  const shared = openEnd(before).filter((el) => next.includes(el));
+  if (shared.some((el) => el.startsWith('<a '))) return typed.endsWith(' ') || EMPTY_START.test(after) ? null : composedLine(before, after, typed);
+  return soft && shared.length ? typedAfter(before, typed, after) + after : null;
+}
 
 export function composedLine(before: string, after: string, typed: string): string {
   let head = typed ? typedAfter(before, typed, after) : before;
