@@ -5,6 +5,7 @@ on:
     paths: &paths
       - 'api/**'
       - 'admin/api/**'
+      - 'frontend/tests/video-link-cases.json'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'scripts/admin.sh'

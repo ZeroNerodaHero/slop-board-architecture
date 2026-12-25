@@ -21,6 +21,7 @@ const LINKS = [
   'https://streamable.com/moo',
   'https://www.tiktok.com/@somebody/video/123'
 ]
+const CASES = JSON.parse(read('./video-link-cases.json')) as { link: string; player: string | null }[]
 const policies = (path: string) => [...read(path).matchAll(/default-src [^"]+/g)].map(([policy]) => new Map(policy.split(';').map((part) => part.trim().split(/\s+/)).map(([name, ...values]) => [name, values])))
 const FILES: [string, number][] = [
   ['../Caddyfile', 1],
@@ -45,6 +46,10 @@ for (const [path, count] of FILES)
       for (const name of ['script-src', 'connect-src']) for (const host of Object.values(PLAYERS)) assert.ok(!policy.get(name)!.includes(host), `${name} has ${host}`)
     }
   })
+
+test('a link opens the video it names, or stays a link', () => {
+  assert.deepEqual(CASES.map(({ link }) => ({ link, player: embedOf(link)?.player ?? null })), CASES)
+})
 
 test('a dailymotion link has no player and stays a link', () => {
   for (const link of ['https://www.dailymotion.com/video/xc7hqh6', 'https://dai.ly/xc7hqh6']) assert.equal(embedOf(link), null, link)
