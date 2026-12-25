@@ -114,6 +114,7 @@ const thread = {
   failed: '#thread-notice:has-text("could not reach the server")',
   remove: '#thread-tray [aria-label^="remove"]',
   post: (page) => page.click('#thread-send'),
+  sending: '#thread-send[aria-busy="true"]',
   ready: async (page) => {
     await page.click('#board-new-thread');
     await page.fill('#thread-subject', 'a clip');
@@ -126,6 +127,7 @@ const comment = {
   failed: 'text=could not reach the server',
   remove: '#reply-tray [aria-label="remove"]',
   post: (page) => page.click('#reply-send'),
+  sending: '#reply-send:disabled',
   ready: (page) => page.locator('#reply-text').waitFor()
 };
 const CHATS = { 'group chat': chat('/groups/slop', 'chat'), 'direct message': chat('/profile/mira', 'friend-chat') };
@@ -155,6 +157,7 @@ async function open(browser, place, cuts, posted) {
   await place.ready(page);
   await wait(500);
   await page.setInputFiles(place.file, VIDEO);
+  await page.locator(place.remove).first().waitFor({ state: 'attached' });
   if (posted) await place.post(page);
   await page.locator(place.word, { hasText: WORD }).first().waitFor();
   await page.evaluate((word) => {
@@ -171,7 +174,7 @@ async function open(browser, place, cuts, posted) {
     server.closeAllConnections();
     server.close();
   };
-  return { page, seen, close, place };
+  return { page, seen, close, place, posted };
 }
 
 const secondTry = ({ seen }) => until(() => seen.finish, `${seen.uploads.length} uploads after the cut, not 2`);
@@ -209,6 +212,7 @@ const failsTwice = async (at) => {
 };
 const takenOut = async (at) => {
   await secondTry(at);
+  if (at.posted) expect(await at.page.locator(at.place.sending).count() === 1, 'post was not on its way');
   await at.page.locator(at.place.remove).first().evaluate((button) => button.click());
   await stops(at);
 };
