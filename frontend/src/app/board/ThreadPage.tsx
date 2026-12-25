@@ -272,6 +272,7 @@ export function ThreadPage({
   const [askSure, setAskSure] = useState<((sure: boolean) => void) | null>(null)
   const [moreFailed, setMoreFailed] = useState<string | null>(null)
   const sent = useRef<number | null>(null)
+  const followed = useRef<number | null>(null)
   const held = useRef(0)
   const away = useRef(false)
   const meName = typeof me === 'string' ? me : null
@@ -348,12 +349,22 @@ export function ThreadPage({
     else if (pin.current || typing.current) pin.current = 'end'
   }
   const sentPost = () => (sent.current === null ? null : document.getElementById(`p${sent.current}`))
+  const cut = (el: HTMLElement, post: HTMLElement) => {
+    const box = el.getBoundingClientRect()
+    const at = post.getBoundingClientRect()
+    return at.top < box.top - 1 || at.bottom > box.bottom + 1
+  }
   const follow = useCallback(() => {
     if (holdPin()) return
     const el = scroller.current
     const post = sentPost()
     if (!el || !post || away.current) return
+    if (followed.current === sent.current && el.clientWidth === wide.current && el.scrollTop !== held.current && cut(el, post)) {
+      sent.current = null
+      return
+    }
     post.scrollIntoView({ block: 'nearest' })
+    followed.current = sent.current
     held.current = el.scrollTop
   }, [holdPin])
   const heed = () => {
@@ -365,9 +376,7 @@ export function ThreadPage({
       held.current = Math.max(held.current, el.scrollTop)
       return
     }
-    const box = el.getBoundingClientRect()
-    const at = post.getBoundingClientRect()
-    if (at.top < box.top - 1 || at.bottom > box.bottom + 1) sent.current = null
+    if (cut(el, post)) sent.current = null
     held.current = el.scrollTop
   }
   const dockKey = found ? `${board}:${slug}:${found.posts.length}` : ''
@@ -440,6 +449,7 @@ export function ThreadPage({
     baseDock.current = Infinity
     toEnd.current = Infinity
     sent.current = null
+    followed.current = null
     spot.current = null
     settled.current = -1
     pin.current = null
