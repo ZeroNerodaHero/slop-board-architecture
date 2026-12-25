@@ -328,7 +328,8 @@ night. How safe it is:
   have its end. Otherwise the run fails.
 - When a link cannot be made, the piece is a copy.
 - An old night that is removed frees only the pieces no other night has, so a deleted file is gone with the last night that
-  held it, after the same 14 days as before.
+  held it, after the same 14 days as before. Only the hidden `.<date>.part` of a run that was killed outright, or a `keep-`
+  folder, can hold it longer, as before.
 - Backups made before this have `s3.tar.gz` instead of `s3/`, and nothing touches them. A machine without `perl` still makes
   that kind, a full copy.
 
@@ -472,7 +473,7 @@ whole &&
   ssh thinkpad 'sudo docker stop s3' &&
   stopped &&
   ssh thinkpad "sudo docker run --rm --volumes-from s3 --entrypoint sh chrislusf/seaweedfs:4.48 -c 'mkdir /data/$aside && find /data -mindepth 1 -maxdepth 1 ! -name before-restore-\* -exec mv {} /data/$aside/ \; && ! find /data -mindepth 1 -maxdepth 1 ! -name before-restore-\* | grep -q .'" &&
-  pictures | ssh thinkpad 'sudo docker run --rm -i --volumes-from s3 --entrypoint tar chrislusf/seaweedfs:4.48 -C /data -xzf -' &&
+  (set -o pipefail; pictures | ssh thinkpad 'sudo docker run --rm -i --volumes-from s3 --entrypoint tar chrislusf/seaweedfs:4.48 -C /data -xzf -') &&
   stopped &&
   ssh thinkpad 'sudo docker start s3' &&
   echo "the pictures are in"

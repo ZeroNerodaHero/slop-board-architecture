@@ -255,6 +255,13 @@ for night in "$two" "$three"; do
   is_eq "a later night: only the backup is in the storage" "$(now)" "./blog_4.dat ./filerldb2/list ./nodentity_3.dat "
   is_eq "a later night: every byte is back" "$(cat "$C/data/blog_4.dat" "$C/data/nodentity_3.dat" | cksum)" "$(cat "$D/old/blog_4.dat" "$D/old/nodentity_3.dat" | cksum)"
 done
+take_night "$three"
+mkdir "$D/broken"
+printf '#!/usr/bin/env bash\n%q "$@" || exit\ncase "$*:$(tail -n 1 "$C/did")" in *.gz:move|*.gz:unpack) exit 1 ;; esac\n' "$(command -v cat)" > "$D/broken/cat"
+chmod +x "$D/broken/cat"
+PATH="$D/broken:$PATH" restore pieces-unreadable
+is_eq "a read error on the way: it had started to unpack" "$(did)" "stop move unpack "
+is_eq "a read error on the way is not called a success" "$(grep -c 'pictures are in' <<< "$OUT" || true)" 0
 take_night "$one"
 restore pieces-first
 has "the first night has the deleted file" "$(now)" "./blog_2.dat "

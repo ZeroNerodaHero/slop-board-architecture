@@ -73,8 +73,11 @@ keep_finished() {
     rm -rf "$part"
     return
   fi
-  rm -rf "$part"/unfinished-* || true
-  mv "$part" "$DIR/partial-$stamp"
+  mv "$part" "$DIR/partial-$stamp" 2>/dev/null || {
+    rm -rf "$part"/unfinished-* || true
+    mv "$part" "$DIR/partial-$stamp"
+  }
+  rm -rf "$DIR/partial-$stamp"/unfinished-* || true
   drop_older_partials
   printf 'backup-pull: this backup is not complete, the finished dumps are in %s\n' "$DIR/partial-$stamp" >&2 || true
 }
@@ -82,6 +85,7 @@ keep_finished() {
 CUT="$(cat <<'PERL'
 use strict;
 use warnings;
+no warnings 'portable';
 $SIG{PIPE} = 'IGNORE';
 my ($to, $before) = @ARGV;
 my $size = 1 << 20;
@@ -135,7 +139,10 @@ binmode STDIN;
 binmode STDOUT;
 while (length(my $head = take(512))) {
   $held .= $head;
-  my $left = length $head == 512 && substr($head, 124, 12) =~ /^ *([0-7]+)/ ? int((oct($1) + 511) / 512) * 512 : 0;
+  my $field = length $head == 512 ? substr $head, 124, 12 : '';
+  my $bytes = $field =~ /^\x80/ ? unpack 'Q>', substr $field, 4 : $field =~ /^ *([0-7]+)/ ? oct $1 : 0;
+  my $left = int(($bytes + 511) / 512) * 512;
+  my $body = $left;
   my $big = $left >= $size;
   if ($big) {
     keep($held);
@@ -147,6 +154,7 @@ while (length(my $head = take(512))) {
     $left -= length $part;
     if ($big) { keep($part) } else { $held .= $part }
   }
+  $end = '' if $body;
   if (length $held >= $size) {
     keep($held);
     $held = '';

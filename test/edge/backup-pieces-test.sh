@@ -31,6 +31,7 @@ case "${*: -1}" in
       cut-in-a-file) files | head -c 5000000; exit 0 ;;
       cut-at-the-end) size="$(files | wc -c)"; files | head -c $((size - 20480)); exit 0 ;;
       nothing) exit 0 ;;
+      as-given) cat "$FAKE_STATE/night.tar"; exit 0 ;;
       hang) files | head -c 5000000; : > "$FAKE_STATE/hangs"; exec "$REAL_SLEEP" 20 ;;
     esac
     files ;;
@@ -78,6 +79,13 @@ night() {
   CODE=0
   OUT="$(settings "$1" "$BASH" "$SCRIPT" 2>&1)" || CODE=$?
   LAST="$(readlink "$B/latest" || true)"
+}
+one_file() {
+  perl -e 'binmode STDOUT; my ($kind, $fill) = @ARGV; my $n = 2000000;
+    my $size = $kind eq "big" ? "\x80\0\0\0" . pack("Q>", $n) : sprintf("%011o\0", $n);
+    my $h = pack("a100 a8 a8 a8 a12 a12 a8 a1 a100 a8", "one.dat", "0000644\0", "0000000\0", "0000000\0", $size, "00000000000\0", " " x 8, "0", "", "ustar  \0") . "\0" x 247;
+    substr($h, 148, 8) = sprintf("%06o\0 ", unpack("%32C*", $h));
+    print $h, $fill x $n, "\0" x 384' "$1" "$2"
 }
 used() { du -sk "$B" | cut -f1; }
 archive() { if [ -d "$1/s3" ]; then (cd "$1/s3" && find . -name '*.gz' | sort | xargs cat); else cat "$1/s3.tar.gz"; fi; }
@@ -222,6 +230,22 @@ night good
 is_eq "it comes back as it was" "$CODE $(unpacks "$LAST" "$DATA")" "0 same"
 night good
 is_eq "and from the next night" "$CODE $(unpacks "$LAST" "$DATA")" "0 same"
+
+echo "a size too big for the usual field"
+fresh big-size
+{ one_file big 7; head -c 1024 /dev/zero; } > "$C/state/night.tar"
+is_eq "tar reads such a size" "$(tar -xOf "$C/state/night.tar" one.dat | tr -d 7 | wc -c | tr -d ' ') $(tar -xOf "$C/state/night.tar" one.dat | wc -c | tr -d ' ')" "0 2000000"
+night as-given
+is_eq "it is ok and every byte is there" "$CODE $(archive "$LAST" | gunzip -c | cksum)" "0 $(cksum < "$C/state/night.tar")"
+night as-given
+has "the next night shares it" "$OUT" "are 4 pieces, 4 of them shared"
+
+echo "the files stop after one that ends in zeros"
+fresh zeros
+one_file usual $'\001' | tr '\001' '\0' > "$C/state/night.tar"
+night as-given
+is_eq "it fails, no night is made" "$CODE $LAST" "1 "
+has "it says why" "$OUT" "the files end too early"
 
 echo "no perl on this machine"
 fresh no-perl
