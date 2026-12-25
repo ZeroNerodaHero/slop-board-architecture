@@ -40,6 +40,19 @@ const TALL_WORDS = {
   'a text with a wide margin': [8, { md: BREAD.slice(0, 120), pad: 48 }],
   'a chinese text': [8, { md: '漢字かなはい、今日は猫と庭の絵を描きました。'.repeat(5) }]
 };
+const HILLS = 'we close for two weeks and visit my sister in the hills, where the snow stays until March. Write to me when you want a loaf set aside, or just stop by and say hello to the cat. I draw small comics about';
+const COMICS = `I post a new one here. ${BREAD} In winter ${HILLS}`;
+const PRESSED_WORDS = [
+  ['a heading over a long text', 900, 125, 10, { md: `### the hills, where\n${HILLS}` }],
+  ['a long plain text', 900, 125, 12, { md: `my cat and the garden, and most weeks ${COMICS.slice(0, 225)}` }],
+  ['a list of long lines', 900, 125, 9, { md: '- rye loaves are gone before\n- On weekends I bake\n- and sell it at the small market by the river.\n- In winter we close for two\n- rye loaves are gone before ten most days.' }],
+  ['two paragraphs', 900, 125, 8, { md: `In winter ${HILLS.slice(0, 49)}\n\nbefore ten most days. In winter ${HILLS.slice(0, 83)}` }],
+  ['a very large text', 700, 125, 11, { md: '{xl|I draw small comics about my cat and the garden, and most weeks I post a new one here. On weekends I}' }],
+  ['a heading over a short text', 1024, 125, 5, { md: `# Bread and other news\n${WORDS} ${BREAD.slice(0, 23)}` }],
+  ['a very long plain text', 700, 100, 8, { md: COMICS }],
+  ['a text with a margin of 16', 600, 100, 5, { md: BREAD, pad: 16 }],
+  ['a very long plain text from the large grid', 700, 100, 16, { md: COMICS }, 32]
+];
 const PANELS = ROW([3, 5, 3, 5]).map((b, i) => (i % 2 ? { ...b, h: 5, kind: 'panel', file: 7, title: i === 1 ? 'illustrations' : 'announcements' } : b));
 const FULL_PAGE = '1,1,9,5 12,1,5,5 3,6,3,13 6,6,4,13 10,6,7,13 1,19,14,3 1,22,16,11 1,33,5,15 9,33,2,15 11,33,3,15 14,33,3,15 1,48,7,7 8,48,9,7 1,55,6,12 8,55,4,12 12,55,4,12 4,67,7,17 11,67,3,17 14,67,2,17 16,67,1,17 1,84,16,4 1,88,10,10 11,88,2,10 13,88,4,10 4,98,4,14 8,98,4,14 12,98,1,14 13,98,1,14 14,98,3,14 1,112,6,15 9,112,5,15 14,112,2,15 16,112,1,15 1,127,3,14 4,127,3,14 7,127,3,14 10,127,4,14 1,141,16,9 1,150,16,1 1,151,3,10 4,151,1,10 5,151,2,10 7,151,5,10 12,151,5,10'
   .split(' ')
@@ -53,13 +66,14 @@ const sameFromEveryWindow = (at, what, saved) => {
   expect(now === first, `small saves ${now} from this window and ${first} from another`);
 };
 
-async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest = false, lateFonts = false, cols = COLS }) {
+async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest = false, lateFonts = false, cols = COLS, textSize = 100 }) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const context = await browser.newContext({ ...(phone ? device : { viewport: { width, height: 1000 } }), serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
   });
+  if (textSize !== 100) await context.addInitScript((size) => localStorage.setItem('settings.textSize', String(size)), textSize);
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
@@ -759,6 +773,23 @@ const CASES = {
       }
     ])
   ),
+  ...Object.fromEntries(
+    PRESSED_WORDS.map(([what, width, textSize, h, mid, cols = COLS]) => [
+      `${what} that showed every word shows them all on the small grid, text size ${textSize}`,
+      {
+        on: 'desktop',
+        width,
+        textSize,
+        cols,
+        blocks: [...[5, 5, 6].map((w, i) => ({ ...block(`r${i}`, 1 + ([0, 5, 10][i] * cols) / COLS, 1, (w * cols) / COLS, h, 'a few words'), ...(i === 1 ? mid : {}) })), block('foot', 1, h + 1, cols, 2, 'thanks for reading')],
+        run: async (at) => {
+          await at.whole('before the press');
+          sameFromEveryWindow(at, what, await at.pressed('small'));
+          await at.whole('after small');
+        }
+      }
+    ])
+  ),
   'the titles on picture panels are whole for a visitor after small': {
     on: 'desktop',
     width: 900,
@@ -814,7 +845,7 @@ async function main() {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
         let at;
         try {
-          at = await open(browser, engine, { phone: job.where === 'phone', width: job.one.width, blocks: job.one.blocks, lateFonts: job.one.lateFonts });
+          at = await open(browser, engine, { phone: job.where === 'phone', width: job.one.width, blocks: job.one.blocks, lateFonts: job.one.lateFonts, cols: job.one.cols, textSize: job.one.textSize });
           await job.one.run(at, browser);
           expect(!at.errors.length, `page errors: ${at.errors}`);
           good += 1;
