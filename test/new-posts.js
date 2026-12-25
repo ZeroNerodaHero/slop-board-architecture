@@ -47,7 +47,7 @@ async function open(browser, count, width = 1440) {
   page.setDefaultTimeout(20000);
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#home-feed li');
-  return { context, page, answer, live: (id) => sockets.at(-1).send(JSON.stringify({ type: 'board_feed', ...postOf(id) })) };
+  return { context, page, answer, live: (id, more) => sockets.at(-1).send(JSON.stringify({ type: 'board_feed', ...postOf(id), ...more })) };
 }
 const look = (page) =>
   page.evaluate(() => {
@@ -128,6 +128,45 @@ async function few(browser, engine) {
   check(`${engine}: 3 posts keep ${ROWS} rows and do not scroll`, same(seen, [3, 2, 1, 0, 0, 0, 0, 0]) && still, `${seen}`);
   await context.close();
 }
+const MIXED = [
+  ['מה שלומך היום', '12 people here'],
+  ['كيف حالك اليوم', '3) this one'],
+  ['מה שלומך היום', 'הכל טוב תודה'],
+  ['how are you', '12 people here']
+];
+async function mixed(browser, engine) {
+  const { context, page, answer, live } = await open(browser, 3);
+  answer();
+  await landed(page, 3);
+  for (const [i, [quote, text]] of MIXED.entries()) {
+    live(10 + i, { text, reply: { postId: 1, text: quote } });
+    await landed(page, 10 + i);
+  }
+  for (const [i, [quote, text]] of MIXED.entries()) {
+    const [said, own] = await page.evaluate(
+      ([id, quote, text]) => {
+        const row = document.querySelector(`#home-feed a[href$="#p${id}"]`).children[2];
+        const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+        const boxes = [];
+        for (let node = walk.nextNode(); node; node = walk.nextNode()) boxes.push(node);
+        const range = document.createRange();
+        const spans = (words) => {
+          const node = boxes.find((box) => box.data.includes(words));
+          return words.split(' ').map((word) => {
+            const at = node.data.indexOf(word);
+            range.setStart(node, at);
+            range.setEnd(node, at + word.length);
+            return range.getBoundingClientRect();
+          });
+        };
+        return [quote, text].map(spans).map((words) => ({ left: Math.min(...words.map((word) => word.left)), right: Math.max(...words.map((word) => word.right)) }));
+      },
+      [10 + i, quote, text]
+    );
+    check(`${engine}: "${text}" stands after the quote "${quote}"`, own.left >= said.right, `${said.right} then ${own.left}`);
+  }
+  await context.close();
+}
 async function noBar(browser, engine, width) {
   const { context, page, answer } = await open(browser, HELD, width);
   answer();
@@ -172,7 +211,7 @@ async function noBar(browser, engine, width) {
     [chromium, webkit].map(async (type) => {
       const browser = await type.launch(type.name() === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
       try {
-        await Promise.all([full(browser, type.name()), few(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280)]);
+        await Promise.all([full(browser, type.name()), few(browser, type.name()), mixed(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280)]);
       } catch (e) {
         check(`${type.name()}: ran to the end`, false, e.message);
       }
