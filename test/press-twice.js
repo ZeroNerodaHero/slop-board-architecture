@@ -189,6 +189,7 @@ const CASES = {
   },
   'the shown page pressed as a sheet closes': { from: NOTE, run: closing(null) },
   'the shown page pressed right after a sheet closed': { from: NOTE, run: closing(0) },
+  'the shown page pressed a moment after a sheet closed': { from: NOTE, run: closing(200) },
   'the shown page pressed as a window closes': { wide: true, from: NOTE, run: closing(null) },
   'the shown page with nothing on its way': {
     wide: true,
