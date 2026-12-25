@@ -7,7 +7,7 @@ import './alias.ts';
 
 const { markdownToHtml } = await import('../src/infra/about-blocks.ts');
 const { turnReader } = await import('../src/shared-components/about/directions.ts');
-const { BLOCK_MOST, calm, costOf, NO_LIMITS, roomOf, tooDear, tooMuch, weigh } = await import('../src/shared-components/about/drawing-cost.ts');
+const { BLOCK_MOST, calm, costOf, NO_LIMITS, PAGE_MOST, roomOf, tooDear, tooMuch, weigh } = await import('../src/shared-components/about/drawing-cost.ts');
 const { cheapPieces } = await import('../src/shared-components/about/cheap-drawing.ts');
 
 const src = (file: string) => readFileSync(join(import.meta.dirname, '../src/shared-components/about', file), 'utf8');
@@ -175,6 +175,25 @@ test('glued lists with a space every 100 to 1,500 letters are drawn cheaply, and
   const pieces = cheapPieces(page, DESK);
   assert.equal(pieces.join(''), page);
   assert.ok(pieces.length > 10 && pieces.slice(0, -1).every((piece) => piece.endsWith(' ')));
+});
+
+test('a page of half-full glued lists, or of digits with wide spaces, is cut at its spaces', () => {
+  const list = (stretch: number, letters: number) => fill(`${fill('tree=עץ,car=מכונית,milk=חלב,', stretch)} `, letters);
+  const pages: [string, number, RegExp][] = [
+    [list(1_000, 4_004), 5, / $/],
+    [fill(`${'א1'.repeat(100)}\u2003`), 6, /\u2003$/],
+    [fill(`${'א1'.repeat(100)}\u3000`), 6, /\u3000$/]
+  ];
+  for (const [text, blocks, space] of pages)
+    for (const room of [roomOf(1_000, 1, 12), roomOf(366, 1, 12)]) {
+      const weight = weigh(markdownToHtml(text));
+      assert.ok(costOf(weight, room.wide) * blocks > PAGE_MOST && tooDear(weight, room), `${space} at ${room.wide}`);
+      const pieces = cheapPieces(text, room);
+      assert.equal(pieces.join(''), text);
+      assert.ok(pieces.length > 2 && pieces.slice(0, -1).every((piece) => space.test(piece)), `${space} at ${room.wide}`);
+    }
+  for (const prose of ['השתמשנו ב-React ו-TypeScript עם ה-API של ה-Vercel בגרסה 5.2 ', 'מחיר\u200912\u2009₪, ', 'שלום עולם 2024 '])
+    for (const wide of [1_000, 366]) assert.equal(tooDear(weigh(markdownToHtml(fill(prose))), roomOf(wide, 1, 12)), false, prose);
 });
 
 test('one glued list with spaces is cut at its spaces, also on a page that has nothing else', () => {
