@@ -235,6 +235,7 @@ async function low(browser, width, height, how) {
       await page.mouse.move(150, 250);
       await page.mouse.wheel(0, 600);
     } else {
+      await page.waitForFunction(() => { const text = document.querySelector('#panel-profile'); return !!text && text.scrollHeight > text.clientHeight; });
       const session = await context.newCDPSession(page);
       await drag(session, 550, 280, 110);
       await wait(500);
