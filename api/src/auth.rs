@@ -1433,7 +1433,7 @@ pub(crate) mod tests {
             tokio::spawn(async move { change_name(State(s), HeaderMap::new(), Me(Some(me)), Ok(Json(NameChange { name: now, password: Default::default() }))).await.map(|_| ()) })
         };
         pause().await;
-        let making = crate::groups::make_group(&s.db, &s.redis, maker, &was, "bnm", "T", "#ffffff", "", true, 5);
+        let making = crate::groups::make_group(&s.db, &s.redis, maker, &was, "bnm", "T", "#ffffff", None, "", true, 5);
         let mut banning = None;
         let mut member_held = pool.begin().await.unwrap();
         if let Ok(made) = tokio::time::timeout(std::time::Duration::from_secs(1), making).await {

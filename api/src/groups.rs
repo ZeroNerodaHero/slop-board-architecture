@@ -723,6 +723,7 @@ pub(crate) async fn make_group(
     title: &str,
     badge: &str,
     color: &str,
+    text_color: Option<&str>,
     about: &str,
     public: bool,
     per_owner: i64,
@@ -747,8 +748,8 @@ pub(crate) async fn make_group(
         let slug = tagged(title, tag);
         let made: Option<String> = sqlx::query_scalar(
             "WITH g AS (
-                INSERT INTO groups (name, badge, color, about, created_by, created_by_id, public, title, tag)
-                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
+                INSERT INTO groups (name, badge, color, about, created_by, created_by_id, public, title, tag, text_color)
+                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $12
                 WHERE NOT EXISTS (SELECT 1 FROM group_slugs WHERE slug = $1)
                 ON CONFLICT (name) DO NOTHING RETURNING name
              ),
@@ -774,6 +775,7 @@ pub(crate) async fn make_group(
         .bind(tag)
         .bind(VOICE_CHANNEL)
         .bind(GENERAL)
+        .bind(text_color)
         .fetch_optional(&mut *tx)
         .await?;
         if made.is_some() {
@@ -811,11 +813,8 @@ async fn new_group(s: AppState, me: Option<Account>, body: Result<Json<NewGroup>
     if reserved_group(&title) {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
-    let (slug, tag) = make_group(&s.db, &s.redis, maker.id, &maker.name, &title, &badge, &color, &about, body.public, s.groups_per_owner).await?;
+    let (slug, tag) = make_group(&s.db, &s.redis, maker.id, &maker.name, &title, &badge, &color, text_color.as_deref(), &about, body.public, s.groups_per_owner).await?;
     saved.keep(&json!(slug)).await;
-    if text_color.is_some() {
-        crate::db_pool::follow_up(|| sqlx::query("UPDATE groups SET text_color = $2 WHERE name = $1").bind(&slug).bind(&text_color).execute(&s.db)).await?;
-    }
     log::info!("{}: made the group {slug} ({badge})", maker.name);
     tell_also(&s, &slug, "joined", json!({ "who": maker.name, "members": 1 }), std::slice::from_ref(&maker.name)).await;
     Ok((StatusCode::CREATED, Json(group_json((slug.clone(), badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, None, false, false, text_color, slug)))))
@@ -1980,7 +1979,7 @@ mod tests {
 
     #[allow(clippy::too_many_arguments)]
     async fn make_group(db: &PgPool, maker: Uuid, name: &str, title: &str, badge: &str, color: &str, about: &str, public: bool, per_owner: i64) -> Result<(String, i32), ApiError> {
-        super::make_group(db, &test_redis().await, maker, name, title, badge, color, about, public, per_owner).await
+        super::make_group(db, &test_redis().await, maker, name, title, badge, color, None, about, public, per_owner).await
     }
 
     async fn add_channel(db: &PgPool, server: &str, channel: &str, about: &str, by: Uuid, kind: &str) -> Result<Uuid, ApiError> {
@@ -3625,6 +3624,11 @@ mod tests {
         let (a, b) = tokio::join!(make(0, Some(key.clone())), make(0, Some(key.clone())));
         let again = make(0, Some(key.clone())).await;
         let once = owned(0).await.unwrap();
+        let one_step: bool = sqlx::query_scalar("SELECT g.xmin = m.xmin FROM groups g JOIN memberships m ON m.group_name = g.name AND m.owner WHERE g.name = $1")
+            .bind(a["name"].as_str())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         let theirs = make(1, Some(key.clone())).await;
         make(1, None).await;
         let old_page = owned(1).await.unwrap();
@@ -3637,11 +3641,13 @@ mod tests {
         assert_eq!(once, 1, "groups after making it again: {a} {b} {again}");
         assert!(a["name"].is_string() && a["name"] == b["name"] && a["name"] == again["name"]);
         for part in ["title", "tag", "badge", "color", "text_color", "about", "made_by", "public", "mine", "members"] {
-            assert_eq!(again[part], a[part], "{part}");
+            assert_eq!([&a[part], &b[part]], [&again[part]; 2], "{part}");
         }
+        assert_eq!(again["text_color"], "#ffffff");
+        assert!(one_step, "a group is there only with its text colour");
         assert_ne!(theirs["name"], a["name"], "one key is one person's");
         assert_eq!(old_page, 2, "a page with no key makes each group");
-        assert!(after_delete["name"].is_string() && after_delete["name"] != a["name"], "a deleted group can be made again");
+        assert!(after_delete["name"].is_string() && after_delete["name"] != a["name"], "a deleted group can be made again: {after_delete}");
     }
 
     #[tokio::test]
