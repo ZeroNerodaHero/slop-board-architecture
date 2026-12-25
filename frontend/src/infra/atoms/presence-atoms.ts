@@ -1,6 +1,7 @@
 import { atom, type Atom } from 'jotai';
 
 import { api, messageOf } from '@/infra/api';
+import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import type { Presence, PresenceChoice } from '@/infra/frames';
 import { isValidName } from '@/infra/names';
 import { store } from '@/infra/store';
@@ -51,14 +52,17 @@ export async function setPresenceChoice(name: string, choice: PresenceChoice): P
     store.set(presenceChoiceNoteAtom, 'pick a name first');
     return;
   }
+  const same = sameAccount();
   const before = store.get(presenceChoiceAtom);
   store.set(presenceChoiceAtom, choice);
   store.set(presenceChoiceNoteAtom, '');
   try {
     const saved = await api.setPresence(name, choice);
+    if (!same()) return;
     store.set(presenceChoiceAtom, saved.status);
     store.set(myPresenceAtom, saved.presence);
   } catch (err) {
+    if (!same()) return;
     store.set(presenceChoiceAtom, before);
     store.set(presenceChoiceNoteAtom, `not saved: ${messageOf(err)}`);
   }
@@ -67,3 +71,5 @@ export async function setPresenceChoice(name: string, choice: PresenceChoice): P
 export function clearPresenceNote() {
   store.set(presenceChoiceNoteAtom, '');
 }
+
+onAccountLeft(clearPresenceNote);

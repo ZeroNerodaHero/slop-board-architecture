@@ -17,7 +17,7 @@ import { ThreadListSheet } from '@/app/board/ThreadSidebar'
 import { ask } from '@/contracts/ask'
 import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms'
+import { meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
 import { type RowSpot, rowSpotIn, showRowSpot } from '@/infra/keep-place'
 import { forgetScroll, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard'
@@ -270,6 +270,17 @@ export function ThreadPage({
   const [reply, setReply] = useState<ReplyTarget | null>(null)
   const [askFailed, setAskFailed] = useState<string | null>(null)
   const [askSure, setAskSure] = useState<((sure: boolean) => void) | null>(null)
+  useLayoutEffect(
+    () =>
+      onAccountLeft(() => {
+        setAskFailed(null)
+        setAskSure((answer: ((sure: boolean) => void) | null) => {
+          answer?.(false)
+          return null
+        })
+      }),
+    []
+  )
   const [moreFailed, setMoreFailed] = useState<string | null>(null)
   const sent = useRef<number | null>(null)
   const followed = useRef<number | null>(null)
@@ -391,18 +402,20 @@ export function ThreadPage({
         openAuthDialog('login')
         throw new Error('sign in')
       }
+      const same = sameAccount()
       const sure = await new Promise<boolean>((answer) => setAskSure(() => answer))
-      if (!sure) throw new Error('not sent')
+      if (!sure || !same()) throw new Error('not sent')
       try {
         await ask(board, slug, id)
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 409) || isWriterChanged(err.data)) {
-          setAskFailed(failureOf(err))
+          if (same()) setAskFailed(failureOf(err))
           throw err
         }
       } finally {
         void queryClient.invalidateQueries({ queryKey: boardKeys.asks })
       }
+      if (!same()) throw new Error('not sent')
     }
   })
   const setPin = useCallback((next: Pin, pressed: boolean) => {

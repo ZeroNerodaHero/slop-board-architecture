@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { showDmNotice, turnOffChatShield } from '@/infra/atoms/dm-atoms';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { BrokenShield } from '@/shared-components/icons/BrokenShield';
@@ -26,10 +27,11 @@ export function TurnOffChat({
   const [error, setError] = useState<string | null>(null);
   const here = useWindowUp();
   async function turnOff() {
+    const same = sameAccount();
     setBusy(true);
     const failed = await off(name);
     if (!here.current) {
-      if (failed) onLate(`not turned off: ${failed}`);
+      if (failed && same()) onLate(`not turned off: ${failed}`);
       return;
     }
     setBusy(false);

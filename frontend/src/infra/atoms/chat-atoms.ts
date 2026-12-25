@@ -626,8 +626,9 @@ export class ChatRoom {
       return;
     }
     const topic = chatTopicOf(`${this.server}/${line.channel ?? this.channel}`);
+    const same = this.accountStays();
     void rtAsk({ type: 'react', topic, id: line.id, emoji, on, as: me }).then((answer) => {
-      if (answer.type !== 'nack') return;
+      if (answer.type !== 'nack' || !same()) return;
       writerChanged(answer);
       this.showNotice(REACT_WORDS[answer.error] ?? answer.error);
     });
@@ -672,10 +673,12 @@ export class ChatRoom {
   }
 
   hideEmbed(line: ChatLine) {
+    const same = this.accountStays();
     const channel = line.channel ?? this.channel;
     const was = line.embed ?? null;
     this.setEmbed(line.id, null, channel);
     api.hideGroupEmbed(this.server, channel, line.id).catch((err: unknown) => {
+      if (!same()) return;
       if (this.openNow(line) === line) this.setEmbed(line.id, was, channel);
       this.showNotice(messageOf(err));
     });

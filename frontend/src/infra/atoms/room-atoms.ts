@@ -4,7 +4,7 @@ import { selectAtom } from 'jotai/utils';
 
 import { api, type Channel, type GroupLines, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf } from '@/infra/api';
 import { askAgain, SLOW_MS } from '@/infra/ask-again';
-import { accountAtom, mayRecover, meAtom, onOwnRename, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { accountAtom, mayRecover, meAtom, onOwnRename, sameAccount, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import { type AskedAt, type ChatLine, findServerChat, linesAskedNow, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
 import { renameCallChannel } from '@/infra/atoms/voice-pip-atoms';
@@ -208,6 +208,7 @@ function tellModLists(change: ModListChange): void {
 export async function setPinned(server: string, channel: string, id: string, on: boolean): Promise<void> {
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
+  const same = sameAccount();
   const was = room.pins;
   store.set(roomAtom, { ...room, pins: withPin(was, channel, id, on) });
   try {
@@ -216,7 +217,7 @@ export async function setPinned(server: string, channel: string, id: string, on:
     store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
   } catch (err) {
     const current = store.get(roomAtom);
-    if (current && current.name === server) store.set(roomAtom, { ...current, pins: was });
+    if (same() && current && current.name === server) store.set(roomAtom, { ...current, pins: was });
     throw err;
   }
 }

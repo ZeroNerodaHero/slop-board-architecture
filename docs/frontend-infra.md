@@ -426,8 +426,10 @@ A new name is not a new account. `accountAtom` in `auth-atoms.ts` counts account
 someone signs in, signs out or another account answers, and stays put when the same account is renamed, here or in
 another tab. The group page and the recorder follow it, so a rename keeps the open group, the words typed and a voice
 message half recorded, while another account starts afresh. `onAccountLeft` runs when an account is left: it closes the
-picture windows and empties the status text and the notices of the group pages. What is answered later speaks only to
-the account that asked (`sameAccount`). A tab takes the new name from the `renamed` event itself, so
+picture windows and empties the status text and the notices. What is answered later speaks only to the account that
+asked (`sameAccount`): it changes nothing on the page, moves no page and sends nothing more once that account is left.
+A visitor who logs in meanwhile is still the one who asked. When the page asks whether it is still the same account, it
+compares ids where it knows them, so a new name it never heard of keeps everything open. A tab takes the new name from the `renamed` event itself, so
 a failed `/api/me` right after it never looks like a sign-out. The open group and the open direct message chats are asked
 for again behind the page (`onOwnRename`), and the lines already on screen take the new name at once.
 

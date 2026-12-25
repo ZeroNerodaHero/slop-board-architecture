@@ -177,13 +177,14 @@ const PERMS = { appearance: true, roles: true, channels: true, kick: true, ban: 
 const role = (id: string) => ({ id, name: id, color: '#5865f2', perms: PERMS, channels: [], cooldown: 0 })
 const roomOf = (name: string) => ({ ...groupOf(name, true), channels: ['general', 'one', 'two'].map((one) => channelOf(one)), icon: null, banner: null, perms: PERMS, roles: [role('red'), role('blue')], pins: {}, voice: {}, roster: [], roster_next: null, holders: {}, shield: null, join: null })
 let room = roomOf('slop')
+let myName = 'ann'
 let owned: ReturnType<typeof groupOf>[] = []
 let cap = 2
 
 stage.answer = (path) => {
   if (path === '/api/explore') return says(200, { yours: owned, discover: [groupOf('open', false)], groups_per_owner: cap })
   if (path === '/api/groups') return says(200, { ...groupOf('new', true) })
-  if (path === '/api/me') return says(200, { id: 'ann', name: 'ann' })
+  if (path === '/api/me') return says(200, { id: 'ann', name: myName })
   if (path.startsWith('/api/groups/join/')) return says(200, { group: 'club', title: 'club', members: 2, color: '#112233', pending: false })
   if (/^\/api\/groups\/\w+$/.test(path)) return says(200, room)
   if (/\/roles\/\w+$/.test(path)) return says(200, role(path.split('/').at(-1)!))
@@ -212,6 +213,7 @@ beforeEach(() => {
   owned = []
   cap = 2
   room = roomOf('slop')
+  myName = 'ann'
   store.set(auth.meAtom, 'ann')
 })
 
@@ -1123,4 +1125,63 @@ test('a hidden channel given a role in manage is that role\'s', async () => {
   await press('channel-role-blue')
   await submit('channel-name')
   assert.deepEqual([seers, seenAs('one')], [[['blue']], '1 role'])
+})
+
+const deleteChannel = async () => {
+  await manage('/groups/slop/one', 'channels')
+  await press('channel-open-one')
+  await press('channel-delete')
+  slow = /^DELETE /
+  say('manage-channel-delete-one')
+  await settle()
+}
+const deleteGroup = async () => {
+  await manage('/groups/slop', 'channels')
+  await press('room-delete-ask')
+  slow = /^DELETE /
+  say('room-delete')
+  await settle()
+}
+for (const [what, start, from, to] of [
+  ['joining the featured group', joinLate, '/groups', '/groups/open'],
+  ['joining by address', joinByCode, '/join/code', '/groups/club'],
+  ['leaving as the last one', lastLeaves, '/groups/slop', '/groups'],
+  ['deleting the group', deleteGroup, '/groups/slop', '/groups'],
+  ['deleting the open channel', deleteChannel, '/groups/slop/one', '/groups/slop']
+] as const)
+  test(`${what} moves the page only for the account that pressed`, async () => {
+    for (const who of ['ann', 'anna', 'bob', null]) {
+      room = roomOf('slop')
+      await start()
+      myName = who === 'anna' ? 'anna' : 'ann'
+      if (who === 'anna') flushSync(() => void auth.nameChanged('anna'))
+      else await become(who)
+      await pass(500)
+      const held = waits
+      waits = []
+      slow = null
+      for (const one of held) one.go()
+      await pass(500)
+      assert.equal(at, who?.startsWith('ann') ? to : from, `for ${who}`)
+      leave()
+      myName = 'ann'
+      store.set(auth.meAtom, 'ann')
+    }
+  })
+
+test('a channel save of several parts sends nothing more once the account has changed', async () => {
+  for (const [who, renames] of [['ann', true], ['bob', false]] as const) {
+    await inChannels()
+    await press('channel-open-one')
+    type('channel-name', 'uno')
+    await press('channel-cooldown-15')
+    slow = /\/cooldown$/
+    await submit('channel-name')
+    await become(who)
+    said.length = 0
+    await land()
+    assert.equal(said.some((one) => /^P\w+ .*\/channels\/one$/.test(one)), renames)
+    leave()
+    store.set(auth.meAtom, 'ann')
+  }
 })

@@ -68,7 +68,7 @@ import type { WriteBody } from '@/contracts/model'
 import { openThread } from '@/contracts/open-thread'
 import { postReply } from '@/contracts/post-reply'
 import { chars, MAX_CHAT_CHARS } from '@/infra/atoms/chat-atoms'
-import { meAtom, reloadMe, sameViewerLater } from '@/infra/atoms/auth-atoms'
+import { meAtom, reloadMe, sameAccount, sameViewerLater } from '@/infra/atoms/auth-atoms'
 import { asAccountAt, chipWords, PostAsChanged, postAsChanged, type PostAsBody, readPostAs, type Shown, shownAt, shownOf, strand, subscribePostAs, togglePostAs } from '@/app/board/post-as'
 import { chipClassName, type ChipSize } from '@/app/board/post-as-chip'
 import { printOf, putBack, type Redo, redoOf, wordsOf } from '@/app/board/redo'
@@ -888,6 +888,7 @@ function useDraft({
     sending.current = true
     onStart?.()
     const pressed: Pressed = { as: shown, same: sameViewerLater() }
+    const stays = sameAccount()
     const flight = takeOff(saveId, files.map((item) => item.key), clip?.blob ?? null)
     const keyOf = (stored?: KeptKey) => sendKeyOf({ draft: saveId, mode, board, slug: place?.slug, subject, text, files: flight.files, voice: flight.voice, replyTo, as: pressed.as }, stored)
     const firstKey = (row: readonly Held[]) => {
@@ -949,7 +950,7 @@ function useDraft({
         if (err && !sending.current) fail(failureOf(err))
       })
     } catch (err) {
-      const changed = postAsChanged(err)
+      const changed = postAsChanged(err) || !stays()
       if (changed && !(err instanceof PostAsChanged)) freshMe()
       if (openId.current !== saveId) return
       if (clip && flight.voice && here.current) recorder.restore(clip)
@@ -1399,12 +1400,13 @@ export function NewThreadDialog({
     images: THREAD_IMAGES,
     single: true,
     onSend: async (body, key) => {
+      const same = sameAccount()
       const made = await openThread(board, { subject: subject.trim(), ...body }, key)
       void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
       void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
       if (!dialogRef.current?.open) return null
       onClose()
-      navigate(`/board/${board}/${made.thread.slug}`)
+      if (same()) navigate(`/board/${board}/${made.thread.slug}`)
       return null
     }
   })
@@ -2127,10 +2129,11 @@ export function ReplyComposer({
       place={place}
       onStart={onStart}
       onSend={async (body, key) => {
+        const same = sameAccount()
         const made = await postReply(board, slug, { ...body, replyTo: reply?.id }, key)
         takePost(board, slug, made.post)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
-        return here.current ? { reload: onSent(made.post.id) } : null
+        return here.current && same() ? { reload: onSent(made.post.id) } : null
       }}
     />
   )

@@ -17,7 +17,8 @@ import {
   meAtom,
   passwordBusyAtom,
   passwordStatusAtom,
-  passwordTeller
+  passwordTeller,
+  sameAccount
 } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { addShieldPasskey, shieldBusyAtom, shieldErrorAtom } from '@/infra/atoms/shield-atoms';
@@ -76,9 +77,10 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
   };
   const add = () => {
     setSaid('');
+    const same = sameAccount();
     void addShieldPasskey().then((result) => {
       if (!here.current) {
-        if (result !== 'ok' && result !== 'none' && result !== 'unsupported') store.set(shieldErrorAtom, PASSKEY_WORDS[result]);
+        if (same() && result !== 'ok' && result !== 'none' && result !== 'unsupported') store.set(shieldErrorAtom, PASSKEY_WORDS[result]);
         return;
       }
       if (result === 'ok') return keep();
@@ -279,8 +281,10 @@ function LoggedIn({ me }: { me: string }) {
             onClick={() => {
               if (loggingOut) return;
               setLoggingOut(true);
+              const same = sameAccount();
               void logoutCheck()
                 .then((w) => {
+                  if (!same()) return;
                   if (w === 'last' || w === 'note') {
                     store.set(logoutWarnKindAtom, w);
                     store.set(logoutWarningAtom, true);

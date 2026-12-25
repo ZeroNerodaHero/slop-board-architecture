@@ -154,3 +154,182 @@ test('a picture being cropped stays for the same person with a new name', async 
   assert.equal(store.get(cropRequestAtom), before)
   dropCrop()
 })
+
+const presence = await import('../src/infra/atoms/presence-atoms.ts')
+const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { roomAtom, setPinned } = await import('../src/infra/atoms/room-atoms.ts')
+const auth = await import('../src/infra/atoms/auth-atoms.ts')
+const shield = await import('../src/infra/atoms/shield-state.ts')
+const passkeys = await import('../src/infra/atoms/shield-atoms.ts')
+
+const heldBack = async (slow: RegExp, answer: () => Response, start: () => Promise<unknown>, meanwhile: () => Promise<unknown>) => {
+  const inner = globalThis.fetch
+  const land: (() => void)[] = []
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    if (!slow.test(`${init?.method ?? 'GET'} ${path}`)) return inner(path, init)
+    await new Promise<void>((done) => land.push(done))
+    return answer()
+  }) as typeof fetch
+  try {
+    const sent = start()
+    await settle()
+    assert.equal(land.length, 1)
+    await meanwhile()
+    land[0]!()
+    const done = await sent
+    await settle()
+    return done
+  } finally {
+    globalThis.fetch = inner
+  }
+}
+const broke = () => says(400, { error: 'broke' })
+const stays = async () => undefined
+const AFTER = [
+  ['the same person', stays, true],
+  ['the same person with a new name', () => rename('anna'), true],
+  ['the next account', () => become('bob'), false],
+  ['nobody', () => become(null), false]
+] as const
+
+const shownPresence = () => [store.get(presence.presenceChoiceAtom), store.get(presence.myPresenceAtom), store.get(presence.presenceChoiceNoteAtom)]
+for (const [who, move, own] of AFTER) {
+  test(`a presence choice answered late is for the account that chose: ${who}`, async () => {
+    for (const works of [true, false]) {
+      profiles()
+      await become('ann')
+      presence.identifiedAs('ann', 'online', 'online')
+      presence.clearPresenceNote()
+      await heldBack(/^PUT .*presence/, () => (works ? says(200, { status: 'dnd', presence: 'dnd' }) : broke()), () => presence.setPresenceChoice('ann', 'dnd'), async () => {
+        await move()
+        if (!own) presence.identifiedAs('bob', 'offline', 'invisible')
+      })
+      assert.deepEqual(shownPresence(), !own ? ['invisible', 'offline', ''] : works ? ['dnd', 'dnd', ''] : ['online', 'online', 'not saved: broke'])
+    }
+  })
+
+  test(`a presence choice that was not saved is told only to the account that chose: ${who}`, async () => {
+    profiles()
+    await become('ann')
+    await heldBack(/^PUT .*presence/, broke, () => presence.setPresenceChoice('ann', 'dnd'), stays)
+    assert.equal(store.get(presence.presenceChoiceNoteAtom), 'not saved: broke')
+    await move()
+    assert.equal(store.get(presence.presenceChoiceNoteAtom), own ? 'not saved: broke' : '')
+    presence.clearPresenceNote()
+  })
+
+  test(`a new name refused late is told only to the account that asked: ${who}`, async () => {
+    profiles()
+    await become('ann')
+    await heldBack(/^POST .*\/api\/name$/, broke, () => auth.renameMe('annie', 'password1'), move)
+    assert.equal(store.get(auth.renameStatusAtom), own ? 'broke' : '')
+    await become('cat')
+    assert.equal(store.get(auth.renameStatusAtom), '')
+  })
+
+  test(`a link preview whose hiding is refused late comes back only for the account that hid it: ${who}`, async () => {
+    profiles()
+    await become('ann')
+    const chat = serverChat('club')
+    const line = { id: 'm1', from: 'ann', text: 'words', at: 1, images: [], reactions: [], channel: 'general', embed: { url: 'https://a.b', title: 'a' } }
+    store.set(chat.linesAtom, [line] as never)
+    chat.clearNotice()
+    await heldBack(/embed/, broke, async () => chat.hideEmbed(line as never), async () => {
+      await move()
+      if (!own) store.set(chat.linesAtom, [{ ...line, embed: null }] as never)
+    })
+    assert.deepEqual([!!store.get(chat.linesAtom)[0]?.embed, store.get(chat.noticeAtom)?.words ?? ''], own ? [true, 'broke'] : [false, ''])
+    store.set(chat.linesAtom, [])
+    chat.clearNotice()
+  })
+
+  test(`a pin refused late puts the pins back only for the account that pinned: ${who}`, async () => {
+    profiles()
+    await become('ann')
+    const room = { name: 'club', channels: [], pins: { general: ['m1'] } }
+    store.set(roomAtom, room as never)
+    const pinned = heldBack(/\/pin/, broke, () => setPinned('club', 'general', 'm2', true).catch((err: Error) => err.message), async () => {
+      await move()
+      if (!own) store.set(roomAtom, { ...room, pins: { general: ['m1', 'm3'] } } as never)
+    })
+    await pinned
+    assert.deepEqual(store.get(roomAtom)?.pins, { general: own ? ['m1'] : ['m1', 'm3'] })
+    store.set(roomAtom, null)
+  })
+
+  test(`encryption keys asked for before a log out stay with their account: ${who}`, async () => {
+    for (const ask of [shield.lastDeviceWarning, shield.logoutWarning]) {
+      profiles()
+      await become('ann')
+      await heldBack(/shield\/me/, () => says(200, { key: null, history: [], logins: 7 }), () => {
+        store.set(shield.shieldConfigAtom, null)
+        store.set(shield.shieldStateAtom, 'ready')
+        return ask()
+      }, async () => {
+        await move()
+        if (!own) store.set(shield.shieldMeAtom, { key: null, history: [], logins: 2 })
+      })
+      assert.equal(store.get(shield.shieldMeAtom)?.logins, own ? 7 : 2)
+      store.set(shield.shieldMeAtom, null)
+      store.set(shield.shieldStateAtom, 'hidden')
+    }
+  })
+
+  test(`a passkey changed late stays with its account: ${who}`, async () => {
+    const key = (cred: string, label: string) => ({ cred_hash: cred, cred_id: cred, label })
+    for (const [works, run, left] of [
+      [true, () => passkeys.renameShieldPasskey('a', 'new'), [key('a', 'new')]],
+      [true, () => passkeys.removeShieldPasskey('a'), []],
+      [false, () => passkeys.renameShieldPasskey('a', 'new'), [key('a', 'old')]],
+      [false, () => passkeys.removeShieldPasskey('a'), [key('a', 'old')]]
+    ] as const) {
+      profiles()
+      await become('ann')
+      store.set(passkeys.shieldErrorAtom, '')
+      store.set(shield.shieldPasskeysAtom, [key('a', 'old')] as never)
+      await heldBack(/passkeys/, () => (works ? says(200, { passkey: key('a', 'new') }) : broke()), run, async () => {
+        await move()
+        if (!own) store.set(shield.shieldPasskeysAtom, null)
+      })
+      assert.deepEqual([store.get(shield.shieldPasskeysAtom), store.get(passkeys.shieldErrorAtom)], own ? [left, works ? '' : 'broke'] : [null, ''])
+      await become('cat')
+      assert.equal(store.get(passkeys.shieldErrorAtom), '')
+    }
+  })
+}
+
+test('the same person with a new name nobody told the page about stays, another account does not', async () => {
+  for (const [id, stay] of [['id-1', true], ['id-2', false]] as const) {
+    name = 'ann'
+    stage.answer = (path) => (path === '/api/me' ? says(200, { id: 'id-1', name: 'ann' }) : says(200, {}))
+    store.set(meAtom, undefined)
+    await auth.reloadMe()
+    await settle()
+    let left = 0
+    const stop = onAccountLeft(() => (left += 1))
+    stage.answer = (path) => (path === '/api/me' ? says(200, { id, name: 'anna' }) : says(200, {}))
+    const changed = await auth.viewerChanged()
+    await settle()
+    assert.deepEqual([changed, left, store.get(meAtom)], stay ? [false, 0, 'anna'] : [true, 0, 'ann'])
+    stop()
+  }
+  stage.answer = usual
+})
+
+test('a name that now belongs to another account is another account', async () => {
+  stage.answer = (path) => (path === '/api/me' ? says(200, { id: 'id-1', name: 'ann' }) : says(200, {}))
+  store.set(meAtom, undefined)
+  await auth.reloadMe()
+  stage.answer = (path) => (path === '/api/me' ? says(200, { id: 'id-9', name: 'ann' }) : says(200, {}))
+  assert.equal(await auth.viewerChanged(), true)
+  stage.answer = usual
+})
+
+test('a press before the name is known is for the account that turns up', async () => {
+  store.set(meAtom, undefined)
+  const same = auth.sameAccount()
+  store.set(meAtom, 'ann')
+  assert.equal(same(), true)
+  store.set(meAtom, 'bob')
+  assert.equal(same(), false)
+})

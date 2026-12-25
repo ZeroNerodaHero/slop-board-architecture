@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, type ShieldConfig, type ShieldMe, type ShieldPasskey } from '@/infra/api';
-import { myIdAtom } from '@/infra/atoms/auth-atoms';
+import { myIdAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
 import { askOnOpen, type LogoutWarning, logoutWarningFrom } from '@/infra/shield/unlock-logic';
 import { store } from '@/infra/store';
@@ -164,7 +164,9 @@ function boot() {
       const { loadShield } = await import('@/infra/atoms/shield-atoms');
       await loadShield(config);
     })
-    .catch(() => store.set(shieldStateAtom, 'hidden'));
+    .catch(() => {
+      if (store.get(myIdAtom) === id) store.set(shieldStateAtom, 'hidden');
+    });
   void shieldTurns(booting);
 }
 store.sub(myIdAtom, boot);
@@ -172,8 +174,10 @@ boot();
 
 export async function lastDeviceWarning(): Promise<boolean> {
   if (store.get(shieldStateAtom) !== 'ready') return false;
+  const same = sameAccount();
   try {
     const info = await api.shieldMe();
+    if (!same()) return false;
     store.set(shieldMeAtom, info);
     return info.logins <= 1;
   } catch {
@@ -193,8 +197,10 @@ export async function logoutCheck(): Promise<LogoutWarning> {
 export async function logoutWarning(): Promise<LogoutWarning> {
   if (store.get(shieldStateAtom) !== 'ready') return 'none';
   const passkeysOn = store.get(shieldPasskeysOnAtom);
+  const same = sameAccount();
   try {
     const info = await api.shieldMe();
+    if (!same()) return 'none';
     store.set(shieldMeAtom, info);
     const passkeys = passkeysOn ? ((await loadShieldPasskeys()) ?? []).length : 0;
     return logoutWarningFrom({ ready: true, passkeysOn, passkeys, logins: info.logins });

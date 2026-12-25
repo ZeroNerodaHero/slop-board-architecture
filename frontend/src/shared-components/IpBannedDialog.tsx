@@ -1,9 +1,9 @@
 import { RiForbidLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 
 import { api, messageOf } from '@/infra/api';
-import { sameAccount } from '@/infra/atoms/auth-atoms';
+import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { closeIpBan, ipBannedAtom } from '@/infra/atoms/ip-ban-atoms';
 import { store } from '@/infra/store';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -13,6 +13,7 @@ export function IpBannedDialog() {
   const group = useAtomValue(ipBannedAtom);
   const [asking, setAsking] = useState<readonly string[]>([]);
   const [error, setError] = useState('');
+  useLayoutEffect(() => onAccountLeft(() => setError('')), []);
 
   async function ask(group: string) {
     setAsking((now) => [...now, group]);

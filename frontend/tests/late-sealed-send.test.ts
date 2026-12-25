@@ -113,6 +113,8 @@ const BEN = person('ben', '22222222-2222-4222-8222-222222222222')
 const SID = '33333333-3333-4333-8333-333333333333'
 const GENERAL = '44444444-4444-4444-8444-444444444444'
 const CAT = person('cat', '55555555-5555-4555-8555-555555555555')
+const DAN = person('dan', '66666666-6666-4666-8666-666666666666')
+let hasKeys = false
 const { K, epoch } = await createEpoch(BEN.signer, SID, 1, 'create', [ANN.id, BEN.id, CAT.id], null)
 const wraps = new Map<string, unknown>()
 for (const one of [ANN, CAT]) wraps.set(one.id, wrapWire(await wrapTo(BEN.signer, one.pub, SID, 1, K)))
@@ -121,6 +123,9 @@ type Person = typeof ANN
 let cookie: Person | null = ANN
 let sent = 0
 let answering: Gate | null = null
+let pressing: Gate | null = null
+let works = true
+const approved: string[] = []
 let sealing: Gate | null = null
 const encrypt = crypto.subtle.encrypt.bind(crypto.subtle)
 crypto.subtle.encrypt = async (...args: Parameters<typeof encrypt>) => {
@@ -136,7 +141,7 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
   if (path === '/api/me') return Response.json({ id: who?.id ?? null, name: who?.name ?? null })
   if (path === '/api/shield/config')
     return Response.json({ enabled: { keys: true, dms: true, media: true, groups: true, unfurl: false, passkeys: false, link: false, optin: false }, allowed: true, moderation_keys: [], rp_id: 'local' })
-  if (path === '/api/shield/me') return Response.json({ key: who?.wire ?? null, history: [], logins: 1 })
+  if (path === '/api/shield/me') return Response.json({ key: who === DAN && !hasKeys ? null : (who?.wire ?? null), history: [], logins: 1 })
   if (path === '/api/groups/club')
     return Response.json({
       name: 'club', badge: 'clb', color: '#f2cc60', about: '', members: 3, mine: !!who, public: true, owner: false, icon: null, banner: null, member_order: 'name',
@@ -154,6 +159,26 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
     const line = { from: who!.name, verified: true, groups: [], avatar: null, at: Date.now(), reactions: [], sealed }
     return Response.json(path === '/api/dm/ben' ? { ...line, id: row, to: 'ben', text: '', images: [], reply: null } : { ...line, id: `s${row}`, from_id: who!.id, channel: 'general' }, { status: 201 })
   }
+  if (init.method === 'PUT' && path === '/api/shield/keys') {
+    const { created_ms: _made, ...key } = JSON.parse(String(init.body)) as Row
+    await pressing?.pass()
+    if (!works) return Response.json({ error: 'broke' }, { status: 400 })
+    who!.wire = { ...who!.wire, ...key }
+    if (who === DAN) hasKeys = true
+    return Response.json({ key: { ...who!.wire, user_id: who!.id } })
+  }
+  if (path === '/api/shield/keys/ben') {
+    await pressing?.pass()
+    return Response.json(BEN.wire)
+  }
+  if (path.endsWith('/approve')) {
+    approved.push(who!.name)
+    return Response.json({})
+  }
+  if (path.includes('/react')) {
+    await pressing?.pass()
+    return works ? Response.json({ reactions: [{ emoji: '👍', names: ['ann'], count: 1, mine: true }] }) : Response.json({ error: 'broke' }, { status: 400 })
+  }
   if (path.endsWith('/sealed')) return Response.json({ lines: [], next: null })
   if (path.endsWith('/messages')) return Response.json({ general: [] })
   if (path === '/api/dms') return Response.json([{ id: BEN.id, name: 'ben', avatar: null, verified: true, bio: '', presence: 'online', unread: 0 }])
@@ -168,9 +193,9 @@ const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { accountAtom, askWhoAfresh, loadMe, meAtom, nameChanged } = await import('../src/infra/atoms/auth-atoms.ts')
 const { closeAllDms, dmThreadsAtom, loadDms, selectDm } = await import('../src/infra/atoms/dm-atoms.ts')
 const { shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
-const { unlockShield } = await import('../src/infra/atoms/shield-atoms.ts')
+const { confirmSetup, shieldBusyAtom, shieldErrorAtom, shieldSigner, unlockShield } = await import('../src/infra/atoms/shield-atoms.ts')
 const { groupKeysAtom } = await import('../src/infra/atoms/shield-group-atoms.ts')
-const { send } = await import('../src/infra/shield/group-crypto.ts')
+const { approve, send } = await import('../src/infra/shield/group-crypto.ts')
 const { sendSealed } = await import('../src/infra/shield/dm-crypto.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -293,3 +318,72 @@ for (const [where, { say, lines }] of Object.entries(places)) {
     })
   }
 }
+
+const near = [['the same person', null, true], ['the same person with a new name', 'anna', true], ['someone else', CAT, false], ['nobody', undefined, false]] as const
+const turn = async (to: Person | string | null | undefined) => {
+  if (to === null) return
+  if (typeof to !== 'string') return become(to ?? null)
+  cookie = { ...cookie!, name: to }
+  await nameChanged(to)
+}
+const LINE = { id: 's1', from: 'ben', text: 'words', at: 1, images: [], reactions: [], channel: 'general', sealed: 'x', lock: 'ok' }
+for (const [who, to, own] of near)
+  for (const good of [true, false])
+    test(`a reaction in an encrypted group ${good ? 'taken' : 'refused'} late is for the account that pressed: ${who}`, async () => {
+      const chat = serverChat('club')
+      store.set(chat.linesAtom, [LINE] as never)
+      chat.clearNotice()
+      works = good
+      const gate = (pressing = new Gate())
+      chat.react(store.get(chat.linesAtom)[0]!, '👍')
+      await until(() => gate.reached, 'never sent')
+      await turn(to)
+      if (!own) store.set(chat.linesAtom, [LINE] as never)
+      gate.open()
+      await settle()
+      pressing = null
+      works = true
+      assert.deepEqual([store.get(chat.noticeAtom)?.words ?? '', store.get(chat.linesAtom)[0]?.reactions?.length], [own && !good ? 'broke' : '', own && good ? 1 : 0])
+      store.set(chat.linesAtom, [])
+      chat.clearNotice()
+    })
+
+const start = async () => {
+  hasKeys = false
+  cookie = DAN
+  leaveRoom()
+  await askWhoAfresh()
+  await until(() => store.get(shieldStateAtom) === 'off', 'the keys never loaded')
+}
+const keptFor = () => (disk.get('self')?.get('self') as { accountId?: string } | undefined)?.accountId
+for (const [who, to, own] of near)
+  for (const good of [true, false])
+    test(`a secret phrase ${good ? 'taken' : 'refused'} late unlocks only the account that typed it: ${who}`, async () => {
+      await start()
+      works = good
+      const gate = (pressing = new Gate())
+      const done = confirmSetup(DAN.phrase)
+      await until(() => gate.reached, 'never sent')
+      await turn(to === 'anna' ? 'danny' : to)
+      gate.open()
+      await done
+      await settle()
+      pressing = null
+      works = true
+      const mine = own ? (good ? DAN.id : undefined) : to?.id
+      assert.deepEqual([shieldSigner()?.userId, keptFor(), store.get(shieldErrorAtom), store.get(shieldBusyAtom)], [mine, mine, own && !good ? 'broke' : '', false])
+      assert.equal(store.get(shieldStateAtom), own ? (good ? 'ready' : 'off') : to ? 'ready' : 'hidden')
+    })
+
+for (const [who, to, own] of near)
+  test(`a member let in is let in by the account that pressed: ${who}`, async () => {
+    approved.length = 0
+    const gate = (pressing = new Gate())
+    const done = approve('club', 'ben', BEN.wire.kid)
+    await until(() => gate.reached, 'never asked')
+    await turn(to)
+    gate.open()
+    assert.equal(await done, null)
+    pressing = null
+    assert.deepEqual(approved, own ? [to ?? 'ann'] : [])
+  })

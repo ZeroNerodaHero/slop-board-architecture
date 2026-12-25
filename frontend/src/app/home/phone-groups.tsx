@@ -1,14 +1,14 @@
 import { RiGlobalLine } from '@remixicon/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAtom, useAtomValue } from 'jotai'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { sortGroups } from '@/app/home/arrange'
 import { useShownOnce } from '@/app/home/page-shown'
 import { Failed } from '@/app/home/phone-lists'
 import { type Explore, groupBanner, groupMatches, groupWords, type Trending, type TrendingGroup } from '@/infra/api'
-import { meAtom, openAuthDialog, viewerSure } from '@/infra/atoms/auth-atoms'
+import { meAtom, onAccountLeft, openAuthDialog, sameAccount, viewerSure } from '@/infra/atoms/auth-atoms'
 import { joinErrorAtom, joinGroup, loadExplore } from '@/infra/atoms/groups-atoms'
 import { trendingQuery } from '@/infra/atoms/home-atoms'
 import { paletteAtom } from '@/infra/atoms/settings-atoms'
@@ -74,6 +74,14 @@ function JoinButton({ group, title }: { group: Listed; title: string }) {
   const client = useQueryClient()
   const [busy, setBusy] = useState(false)
   const [asked, setAsked] = useState(false)
+  useLayoutEffect(
+    () =>
+      onAccountLeft(() => {
+        setBusy(false)
+        setAsked(false)
+      }),
+    []
+  )
   if (group.mine) {
     return (
       <span
@@ -96,8 +104,10 @@ function JoinButton({ group, title }: { group: Listed; title: string }) {
       return
     }
     if (!me || busy || asked) return
+    const same = sameAccount()
     setBusy(true)
     const done = await joinGroup(group.name)
+    if (!same()) return
     if (done?.pending) setAsked(true)
     else if (done) {
       if (store.get(meAtom) === me) {

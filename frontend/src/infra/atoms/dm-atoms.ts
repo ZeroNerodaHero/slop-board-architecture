@@ -1028,11 +1028,12 @@ export const dropShieldAsk = onePerKey(accountNow, async (name: string, how: 'ca
 
 export const acceptShield = onePerKey(accountNow, async (name: string): Promise<boolean> => {
   const me = store.get(meAtom);
+  const same = accountStays();
   const press = nextTurn();
   const done = await sealer()
-    .then((s) => s.acceptShield(name, press))
+    .then((s) => same() && s.acceptShield(name, press))
     .catch((err: unknown) => {
-      refused(messageOf(err));
+      if (same()) refused(messageOf(err));
       return false;
     });
   if (!done && store.get(meAtom) === me) void fetchThread(name);

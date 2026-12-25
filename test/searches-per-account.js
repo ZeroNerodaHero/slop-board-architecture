@@ -31,8 +31,13 @@ const person = (name) => ({ name, bio: 'a few words', verified: true, oauth_veri
 function answer(p, me) {
   if (p === '/api/me') return me ? { id: `id-${me}`, name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true } : undefined;
   if (p === '/api/boards') return { boards: [tech], totals: { threads: 12, posts: 12, images: 0, archived: 0 }, at: NOW };
-  if (p === '/api/boards/tech/threads') return { board: tech, threads: cards, next: null };
+  if (p === '/api/boards/tech/threads') return { board: tech, threads: cards, next: null, thread: { slug: 't1' } };
   if (/^\/api\/boards\/tech\/threads\/t[13]$/.test(p)) return { board: tech, thread: { subject: 'thread 1', archived: false, closed: false, replies: 4, views: 9, posts: Array.from({ length: 5 }, (_, i) => post(i)), hasMoreAfter: false } };
+  if (p === '/api/boards/tech/threads/t3/posts') return { post: { ...post(5), text: WORD } };
+  if (p === '/api/board-images') return { id: 'pic1' };
+  if (p === '/api/anon-requests') return { requests: [] };
+  if (p.endsWith('/ask')) return { id: 'r1' };
+  if (p.endsWith('/mine')) return { ids: [] };
   if (p === '/api/board-threads') return { boards: [{ slug: 'tech', threads: cards, next: null }] };
   if (p === '/api/search/all') return { boards: none, threads: none, replies: none, groups: none, people: none };
   if (p === '/api/groups/trending') return { updated_at: NOW / 1000, groups };
@@ -67,7 +72,7 @@ async function open(browser, size, me, path) {
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const server = { me, down: false, told: 0, held: null, nobody: false, making: null, refuses: null, answered: null, open: false, sent: [] };
+  const server = { me, down: false, told: 0, held: null, nobody: false, making: null, refuses: null, answered: null, open: false, sent: [], holds: null };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const p = new URL(route.request().url()).pathname;
     if (p === '/api/me') server.told += 1;
@@ -79,6 +84,7 @@ async function open(browser, size, me, path) {
       await server.answered;
       return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"not now"}' }).catch(() => undefined);
     }
+    if (server.holds?.test(asks)) await server.answered;
     if (p === '/api/login') server.me = route.request().postDataJSON().name;
     const makes = p === '/api/groups' && route.request().method() === 'POST';
     const refused = makes && (await server.making) === 'refused';
@@ -487,6 +493,80 @@ for (const [name, [box, path, notice, press]] of Object.entries(REFUSED))
       await wait(1500);
       expect((await page.locator(notice).count()) === (next === 'ann' ? 1 : 0), next === 'ann' ? 'nothing is said' : 'the notice is there');
     };
+
+const WRITES = {
+  'a new thread': [
+    { size: DESK, path: '/board/tech' },
+    /^POST \/api\/boards\/tech\/threads$/,
+    async (page) => {
+      await click(page, '#board-new-thread');
+      await page.locator('#thread-image-file').setInputFiles(FILE);
+      await page.locator('#thread-subject').fill(WORD);
+      await wait(1200);
+      await click(page, '#thread-send');
+    }
+  ],
+  'a reply': [
+    { size: DESK, path: '/board/tech/t3' },
+    /^POST \/api\/boards\/tech\/threads\/t3\/posts$/,
+    async (page) => {
+      await page.locator('#reply-text').fill(WORD);
+      await click(page, '#reply-send:not([disabled])');
+    }
+  ],
+  'a friend request to a poster': [
+    { size: DESK, path: '/board/tech/t3' },
+    /\/ask$/,
+    async (page) => {
+      await askPoster(page);
+      await click(page, '#ask-confirm-yes');
+    }
+  ]
+};
+const askPoster = async (page) => {
+  await page.locator('#thread').hover();
+  await page.locator('text=post 3').first().hover();
+  await click(page, '[aria-label="more"]');
+  await wait(300);
+  await page.locator('text=add friend').first().click();
+  await page.locator('#ask-confirm').waitFor();
+};
+const toldOf = (page) => page.evaluate(() => ['#thread-notice', '#reply-notice', '#reply-status', '#ask-failed'].map((id) => document.querySelector(id)?.textContent ?? '').join('') + ([...document.querySelectorAll('dialog[open], [role=alert]')].some((el) => el.textContent.includes('not now')) ? 'not now' : ''));
+for (const [name, [box, path, write]] of Object.entries(WRITES))
+  for (const [next, who] of [
+    ['ann', 'the same account'],
+    ['bob', 'another account'],
+    [null, 'nobody']
+  ])
+    for (const works of [true, false])
+      TESTS[`${name}, ${works ? 'taken' : 'refused'} late: ${who}`] = async (begin) => {
+        const page = await begin('ann', box);
+        const { server } = page;
+        let answerNow;
+        Object.assign(server, { [works ? 'holds' : 'refuses']: path, answered: new Promise((done) => (answerNow = done)) });
+        const asked = page.waitForRequest((r) => r.method() === 'POST' && path.test(`POST ${new URL(r.url()).pathname}`));
+        await write(page);
+        await asked;
+        if (next !== 'ann') await elsewhere(page, next);
+        answerNow();
+        await wait(1500);
+        const at = new URL(page.url()).pathname;
+        const moves = name === 'a new thread' && works && next === 'ann';
+        expect(at === (moves ? '/board/tech/t1' : box.path), `the page is ${at}`);
+        const told = await toldOf(page);
+        expect(told.includes('not now') === (!works && next === 'ann'), `it says ${told}`);
+      };
+for (const [next, who] of [
+  ['bob', 'another account'],
+  [null, 'nobody']
+])
+  TESTS[`a question about a friend request leaves with the account: ${who}`] = async (begin) => {
+    const page = await begin('ann', { size: DESK, path: '/board/tech/t3' });
+    await askPoster(page);
+    await elsewhere(page, next);
+    expect((await page.locator('#ask-confirm').count()) === 0, 'the question is still there');
+    expect(!page.server.sent.some((one) => one.endsWith('/ask')), 'it was sent');
+  };
 
 (async () => {
   let failed = 0;

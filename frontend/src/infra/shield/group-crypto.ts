@@ -1,5 +1,5 @@
 import { api, ApiError, messageOf } from '@/infra/api';
-import { accountAtom } from '@/infra/atoms/auth-atoms';
+import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatReply, serverChat } from '@/infra/atoms/chat-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
@@ -327,8 +327,7 @@ export async function send(group: string, channel: string, text: string, reply: 
   const cid = cidOf(channel);
   if (!cid) return 'update the app to chat here';
   if (taken.pictures.some((p) => !p.sealed) || (taken.video && !taken.video.sealed) || (taken.voice && !taken.voice.sealed)) return NO_MEDIA;
-  const account = store.get(accountAtom);
-  const same = () => store.get(accountAtom) === account;
+  const same = sameAccount();
   const words = encodeEmotes(text, group);
   if ([...plainEmotes(words)].length > SEALED_CHARS) return 'too long';
   const images = taken.pictures.map((p) => p.sealed as MediaRef);
@@ -479,6 +478,7 @@ export async function flip(group: string, keepers: string[]): Promise<string | n
   const signer = shieldSigner();
   const cache = shieldCacheKey();
   if (!signer || !cache) return 'unlock private messages first';
+  const same = sameAccount();
   const shieldId = crypto.randomUUID();
   const keyed = new Map<string, PublicKey>();
   for (const key of (await bookOf(group).catch(() => new Map<string, PublicKey>())).values()) keyed.set(key.userId, key);
@@ -487,6 +487,7 @@ export async function flip(group: string, keepers: string[]): Promise<string | n
     const { K, epoch } = await createEpoch(signer, shieldId, 1, 'create', [...keyed.keys()], null);
     const wraps = [];
     for (const key of keyed.values()) wraps.push(wrapWire(await wrapTo(signer, key, shieldId, 1, K)));
+    if (!same()) return null;
     try {
       await groupApi.flip(group, { shield_id: shieldId, epoch: epochWire(epoch), wraps, keepers: keepers.slice(0, 10) });
       await keepKey(cache, shieldId, 1, K).catch(() => undefined);
@@ -520,10 +521,12 @@ export async function approve(group: string, name: string, kid: string | null): 
   if (!signer || !o || o.group !== group) return 'unlock private messages first';
   const K = o.keys.get(o.newest);
   if (!K) return 'awaiting keys';
+  const same = sameAccount();
   const wire = await api.shieldKeysOf(name);
   const key = fromWire(wire);
   if (!key || wire.kid !== kid || key.userId !== wire.user_id) return "their keys don't check out";
   const wrap = await wrapTo(signer, key, o.sid, o.newest, K);
+  if (!same()) return null;
   await groupApi.approve(group, name, [wrapWire(wrap)]);
   return null;
 }
