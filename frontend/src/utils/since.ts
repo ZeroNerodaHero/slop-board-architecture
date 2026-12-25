@@ -28,6 +28,11 @@ export function agoShort(iso: string, now: number): string {
   return `${Math.floor(hours / 24)}d`;
 }
 
+export function agoBrief(iso: string, now: number): string {
+  const text = agoShort(iso, now).replace('just now', 'now');
+  return text.endsWith('d') ? text : text.padStart(3);
+}
+
 const DAY_MS = 86400000;
 
 function two(n: number): string {

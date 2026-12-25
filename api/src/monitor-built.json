@@ -3935,6 +3935,7 @@
       "pr": 1193,
       "how": [
         "The first story is marked \"hottest\".",
+        "The top line of each card shows the board, the number, the writer and the age.",
         "The two after it are half width, and the rest sit under \"classifieds\".",
         "Tap one to open the thread."
       ],
