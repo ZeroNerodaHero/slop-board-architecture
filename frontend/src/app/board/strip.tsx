@@ -1,5 +1,5 @@
 import { primaryOf, type StripItem } from '@/app/board/attach-order';
-import { useReorder } from '@/shared-components/Reorderable';
+import { TILE_HELD, useReorder } from '@/shared-components/Reorderable';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -13,14 +13,20 @@ export function stripName(items: readonly (StripItem & { file: { name: string } 
 }
 
 export function useStrip(items: readonly (StripItem & { file: { name: string } })[], onMove: (key: string, to: number) => void) {
-  const reorder = useReorder({ keys: items.map((item) => item.key), name: (key) => stripName(items, key), onMove, axis: 'x', hold: STRIP_HOLD_MS });
-  const primary = primaryOf(items);
-  return { ...reorder, primary, name: (key: string) => stripName(items, key), movable: (key: string) => items.length > 1 && key !== primary };
+  const reorder = useReorder({ keys: items.map((item) => item.key), name: (key) => stripName(items, key), onMove, axis: 'x', hold: STRIP_HOLD_MS, glide: true });
+  return {
+    ...reorder,
+    primary: primaryOf(items),
+    name: (key: string) => stripName(items, key),
+    movable: items.length > 1,
+    tile: (key: string) => ({ ...reorder.item(key), ...reorder.grip(key) }),
+    look: (key: string) => cn(items.length > 1 && 'cursor-grab select-none [-webkit-touch-callout:none]', reorder.held === key && TILE_HELD)
+  };
 }
 
-export function PrimaryButton({ id, name, primary, onPrimary }: { id: string; name: string; primary: boolean; onPrimary: () => void }) {
+export function PrimaryButton({ id, name, primary, held, onPrimary }: { id: string; name: string; primary: boolean; held: boolean; onPrimary: () => void }) {
   return (
-    <Tooltip content={primary ? 'primary image' : 'make primary'}>
+    <Tooltip content={held ? null : primary ? 'primary' : 'make primary'}>
       <button
         id={id}
         type="button"
@@ -28,7 +34,7 @@ export function PrimaryButton({ id, name, primary, onPrimary }: { id: string; na
         onClick={primary ? undefined : onPrimary}
         className={cn(
           'absolute inset-0 rounded-[inherit] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
-          primary && 'cursor-default'
+          primary && 'cursor-[inherit]'
         )}
       />
     </Tooltip>

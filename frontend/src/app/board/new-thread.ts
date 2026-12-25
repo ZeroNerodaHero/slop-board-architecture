@@ -1,4 +1,3 @@
-import { leadFirst } from '@/app/board/attach-order'
 import { type PickedVideo, type Shot, shotOf } from '@/app/board/picked-video'
 import { isFileDrag } from '@/infra/file-drop'
 
@@ -27,7 +26,7 @@ export function leadsThread(files: readonly { kind: string }[]): boolean {
 }
 
 export function previewRow(files: readonly LeadFile[], voice: string | null): PreviewTile[] {
-  const tiles = leadFirst(files).flatMap((item): PreviewTile[] => {
+  const tiles = files.flatMap((item): PreviewTile[] => {
     if (item.kind === 'image') return item.url ? [{ key: item.key, kind: 'image', url: item.url }] : []
     if (item.kind === 'video') return [{ key: item.key, kind: 'video', shot: shotOf(item) }]
     return [{ key: item.key, kind: 'chip', chip: item.kind, name: item.file.name, meta: item.kind }]

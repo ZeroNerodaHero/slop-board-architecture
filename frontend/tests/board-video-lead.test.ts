@@ -28,6 +28,10 @@ test('a new video thread lands in the catalog with its poster and the video mark
   const [card] = bumpCards([], post) ?? []
   assert.equal(card?.thumb, video.poster)
   assert.equal(card?.video, true)
+  const [both] = bumpCards([], { ...post, images: [image], fileAt: 0 }) ?? []
+  assert.deepEqual([both?.thumb, both?.video], [video.poster, true], 'a video dropped in front of the pictures leads')
+  const [after] = bumpCards([{ ...both!, last: [] }], { ...post, postId: 6, kind: 'reply', images: [image], fileAt: 0 }) ?? []
+  assert.deepEqual([after?.last?.[0]?.thumb, after?.last?.[0]?.video], [video.poster, true])
 })
 
 test('every lead thumb draws a video tile, never a broken image', () => {

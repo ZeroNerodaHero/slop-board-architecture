@@ -115,6 +115,7 @@ export interface LastReply {
   at: number
   text: string
   thumb: string | null
+  video?: boolean
 }
 
 export interface FeedPost {
@@ -126,6 +127,7 @@ export interface FeedPost {
   text: string
   images: PostImage[]
   file?: PostFile | null
+  fileAt?: number | null
   reply: ReplyPreview | null
   at: number
   closed: boolean
@@ -140,7 +142,6 @@ export interface WriteBody {
   audioId?: string
   fileId?: string
   order?: string[]
-  primary?: string
   replyTo?: number
   asAccount?: boolean
   asName?: string

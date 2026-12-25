@@ -464,12 +464,13 @@ struct LastRow {
     body: String,
     name: Option<String>,
     image_id: Option<Uuid>,
+    video: bool,
 }
 
 fn last_json(row: &LastRow) -> Value {
     json!({
         "no": row.public_id, "name": row.name, "at": ms(row.created_at), "text": row.body,
-        "thumb": row.image_id.map(|id| format!("/api/chat-images/{id}")),
+        "thumb": row.image_id.map(|id| format!("/api/chat-images/{id}")), "video": row.video,
     })
 }
 
@@ -480,7 +481,7 @@ async fn last_replies(db: &sqlx::PgPool, threads: &[Uuid]) -> Result<HashMap<Uui
     let rows: Vec<LastRow> = sqlx::query_as(
         "SELECT r.thread_id, r.public_id, r.created_at, left(r.body, $3) AS body,
                 CASE WHEN r.as_account THEN COALESCE(u.name, 'deleted') END AS name,
-                (SELECT i.image_id FROM board_post_images i WHERE i.post_id = r.id ORDER BY i.position LIMIT 1) AS image_id
+                l.image_id, f.id IS NOT NULL AND f.poster IS NOT DISTINCT FROM l.image_id AS video
          FROM unnest($1::uuid[]) AS t(id)
          CROSS JOIN LATERAL (
            SELECT p.id, p.thread_id, p.public_id, p.created_at, p.body, p.as_account, p.author_id
@@ -488,6 +489,10 @@ async fn last_replies(db: &sqlx::PgPool, threads: &[Uuid]) -> Result<HashMap<Uui
            ORDER BY p.public_id DESC LIMIT $2
          ) r
          LEFT JOIN users u ON r.as_account AND u.id = r.author_id
+         LEFT JOIN board_post_files f ON f.post_id = r.id AND f.kind = 'video'
+         CROSS JOIN LATERAL (
+           SELECT COALESCE(CASE WHEN f.position = 0 THEN f.poster END, (SELECT i.image_id FROM board_post_images i WHERE i.post_id = r.id ORDER BY i.position LIMIT 1), f.poster) AS image_id
+         ) l
          ORDER BY r.public_id ASC",
     )
     .bind(threads)
@@ -1190,28 +1195,25 @@ struct WriteBody {
 fn display_order(images: &[Uuid], file: Option<Uuid>, order: &[String], primary: Option<&str>) -> Result<Vec<Uuid>, ApiError> {
     let bad_order = || coded(StatusCode::BAD_REQUEST, "bad order", "bad_order");
     let chosen: Vec<Uuid> = images.iter().copied().chain(file).collect();
-    let full = if order.is_empty() {
-        chosen.clone()
-    } else {
-        let mut out = Vec::with_capacity(order.len());
-        for raw in order {
-            let id = Uuid::parse_str(raw.trim()).map_err(|_| bad_order())?;
-            if !chosen.contains(&id) || out.contains(&id) {
-                return Err(bad_order());
-            }
-            out.push(id);
-        }
-        if out.len() != chosen.len() {
-            return Err(bad_order());
-        }
-        out
-    };
     let primary = match primary.map(str::trim).filter(|raw| !raw.is_empty()) {
-        Some(raw) => Some(Uuid::parse_str(raw).ok().filter(|id| images.contains(id)).ok_or_else(|| coded(StatusCode::BAD_REQUEST, "bad primary", "bad_primary"))?),
+        Some(raw) => Some(Uuid::parse_str(raw).ok().filter(|id| chosen.contains(id)).ok_or_else(|| coded(StatusCode::BAD_REQUEST, "bad primary", "bad_primary"))?),
         None => None,
     };
-    let Some(lead) = primary.or_else(|| full.iter().copied().find(|id| images.contains(id))) else { return Ok(full) };
-    Ok(std::iter::once(lead).chain(full.into_iter().filter(|id| *id != lead)).collect())
+    if order.is_empty() {
+        return Ok(primary.into_iter().chain(chosen.into_iter().filter(|id| Some(*id) != primary)).collect());
+    }
+    let mut out = Vec::with_capacity(order.len());
+    for raw in order {
+        let id = Uuid::parse_str(raw.trim()).map_err(|_| bad_order())?;
+        if !chosen.contains(&id) || out.contains(&id) {
+            return Err(bad_order());
+        }
+        out.push(id);
+    }
+    if out.len() != chosen.len() {
+        return Err(bad_order());
+    }
+    Ok(out)
 }
 
 fn placed(display: &[Uuid], file: Option<Uuid>) -> (Vec<Uuid>, Option<i16>) {
@@ -1270,17 +1272,17 @@ async fn write_thread(s: AppState, headers: HeaderMap, slug: String, poster: Pos
         None => None,
     };
     let video_poster = match file {
-        Some(id) if images.is_empty() => {
+        Some(id) if file_at == Some(0) => {
             let held = hold_file(&mut tx, id, &poster.hash).await?;
             held.poster.filter(|_| held.kind == "video")
         }
         _ => None,
     };
     let (bump_limit, auto_archive): (i32, bool) = sqlx::query_as("SELECT bump_limit, auto_archive FROM boards WHERE id = $1").bind(board.0).fetch_one(&mut *tx).await?;
-    if !leads_thread(held.len(), video_poster.is_some()) {
+    let lead = lead_of(&held, file_at, video_poster);
+    if lead.is_none() {
         return Err(coded(StatusCode::BAD_REQUEST, "image or video required", "image_required"));
     }
-    let lead = held.first().map(|image| image.id).or(video_poster);
     let (thread_id, thread_slug) = insert_thread(&mut tx, board.0, subject, poster.account, &poster.hash, bump_limit, auto_archive, &excerpt_of(&text), lead, held.len() as i32).await?;
     let anon = ensure_anon(&mut tx, thread_id, &poster.hash).await?;
     let saved = save_post(&mut tx, thread_id, poster.account, &poster.hash, &anon, true, &text, &net, show, &held, lead, voice.as_ref(), None).await?;
@@ -1406,8 +1408,9 @@ async fn write_reply(s: AppState, slug: String, thread: String, poster: Poster, 
     Ok(made)
 }
 
-fn leads_thread(images: usize, video_poster: bool) -> bool {
-    images > 0 || video_poster
+fn lead_of(images: &[HeldImage], file_at: Option<i16>, video_poster: Option<Uuid>) -> Option<Uuid> {
+    let image = images.first().map(|image| image.id);
+    if file_at == Some(0) { video_poster.or(image) } else { image.or(video_poster) }
 }
 
 fn feed_event(id: i64, board: &str, slug: &str, subject: &str, kind: &str, text: &str, images: &[HeldImage], audio: Option<&HeldAudio>, file: Option<&HeldFile>, file_at: Option<i16>, reply_to: Option<i64>, reply: Option<&Value>, closed: bool, sunk: bool, author: Option<&Value>) -> Value {
@@ -4009,20 +4012,21 @@ mod tests {
     }
 
     #[test]
-    fn the_first_image_leads_even_when_the_video_comes_first() {
+    fn the_order_sent_is_the_order_kept() {
         let (a, b, v) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(9));
-        assert_eq!(display_order(&[a, b], Some(v), &strs(&[v, b, a]), None).unwrap(), vec![b, v, a]);
-        assert_eq!(placed(&[b, v, a], Some(v)), (vec![b, a], Some(1)));
-        assert_eq!(laid_out(vec![a, b], Some(v), &strs(&[v, a, b]), None).unwrap(), (vec![a, b], Some(1)));
+        assert_eq!(display_order(&[a, b], Some(v), &strs(&[v, b, a]), None).unwrap(), vec![v, b, a]);
+        assert_eq!(laid_out(vec![a, b], Some(v), &strs(&[v, b, a]), None).unwrap(), (vec![b, a], Some(0)));
+        assert_eq!(laid_out(vec![a, b], Some(v), &strs(&[b, v, a]), None).unwrap(), (vec![b, a], Some(1)));
+        assert_eq!(laid_out(vec![a, b], Some(v), &strs(&[a, b, v]), None).unwrap(), (vec![a, b], Some(2)));
+        assert_eq!(laid_out(vec![a, b], None, &strs(&[b, a]), None).unwrap(), (vec![b, a], None));
     }
 
     #[test]
-    fn a_chosen_primary_moves_first_and_the_rest_keep_their_order() {
-        let (a, b, c, v) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3), Uuid::from_u128(9));
-        assert_eq!(display_order(&[a, b, c], Some(v), &strs(&[a, v, b, c]), Some(&c.to_string())).unwrap(), vec![c, a, v, b]);
-        assert_eq!(laid_out(vec![a, b, c], Some(v), &strs(&[a, v, b, c]), Some(&c.to_string())).unwrap(), (vec![c, a, b], Some(2)));
-        assert_eq!(laid_out(vec![a, b], Some(v), &strs(&[v, a, b]), Some(&format!(" {b} "))).unwrap(), (vec![b, a], Some(1)));
-        assert_eq!(laid_out(vec![a, b], None, &strs(&[b, a]), Some(&a.to_string())).unwrap(), (vec![a, b], None));
+    fn a_primary_moves_first_only_when_no_order_is_sent() {
+        let (a, b, v) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(9));
+        assert_eq!(laid_out(vec![a, b], Some(v), &[], Some(&format!(" {b} "))).unwrap(), (vec![b, a], Some(2)));
+        assert_eq!(laid_out(vec![a, b], Some(v), &[], Some(&v.to_string())).unwrap(), (vec![a, b], Some(0)));
+        assert_eq!(laid_out(vec![a, b], Some(v), &strs(&[v, a, b]), Some(&b.to_string())).unwrap(), (vec![a, b], Some(0)));
         assert_eq!(laid_out(vec![a, b], None, &strs(&[b, a]), Some("")).unwrap(), (vec![b, a], None));
     }
 
@@ -4039,7 +4043,6 @@ mod tests {
         let (a, b, v) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(9));
         assert_eq!(laid_out(vec![a, b], Some(v), &[], None).unwrap(), (vec![a, b], Some(2)));
         assert_eq!(laid_out(vec![a, b], None, &[], None).unwrap(), (vec![a, b], None));
-        assert_eq!(laid_out(vec![a, b], Some(v), &[], Some(&b.to_string())).unwrap(), (vec![b, a], Some(2)));
     }
 
     #[tokio::test]
@@ -4054,10 +4057,10 @@ mod tests {
             assert_eq!(code(laid_out(vec![a, b], Some(v), &order, None)).await, "bad_order", "{order:?}");
         }
         assert_eq!(code(laid_out(vec![a, b], None, &strs(&[a, b, v]), None)).await, "bad_order");
-        for primary in [v.to_string(), x.to_string(), "nope".into()] {
+        for primary in [x.to_string(), "nope".into()] {
             assert_eq!(code(laid_out(vec![a, b], Some(v), &strs(&[a, b, v]), Some(&primary))).await, "bad_primary", "{primary}");
         }
-        assert_eq!(code(laid_out(vec![], Some(v), &[], Some(&v.to_string()))).await, "bad_primary");
+        assert_eq!(code(laid_out(vec![], Some(v), &[], Some(&x.to_string()))).await, "bad_primary");
     }
 
     #[test]
@@ -4099,11 +4102,15 @@ mod tests {
     }
 
     #[test]
-    fn a_video_or_an_image_starts_a_thread() {
-        assert!(leads_thread(1, false));
-        assert!(leads_thread(2, false));
-        assert!(leads_thread(0, true));
-        assert!(!leads_thread(0, false));
+    fn the_first_picture_or_video_leads_a_thread() {
+        let (a, b, poster) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(9));
+        let held = [a, b].map(|id| HeldImage { id, w: 1, h: 1 });
+        assert_eq!(lead_of(&held, None, None), Some(a));
+        assert_eq!(lead_of(&held, Some(0), Some(poster)), Some(poster));
+        assert_eq!(lead_of(&held, Some(1), Some(poster)), Some(a));
+        assert_eq!(lead_of(&held, Some(0), None), Some(a), "a pdf in front, or a video with no still, leaves the picture as the lead");
+        assert_eq!(lead_of(&[], Some(0), Some(poster)), Some(poster));
+        assert_eq!(lead_of(&[], Some(0), None), None);
     }
 
     #[test]
@@ -4129,12 +4136,12 @@ mod tests {
         assert_eq!((card["opText"].clone(), card["opName"].clone()), (json!("hi"), json!("cockkiller")));
         assert_eq!(card_json("tech", &rows[1])["opName"], Value::Null);
         let image = Uuid::from_u128(9);
-        let reply = LastRow { thread_id: rows[0].id, public_id: 40, created_at: at, body: ">>1\nyes".into(), name: None, image_id: Some(image) };
+        let reply = LastRow { thread_id: rows[0].id, public_id: 40, created_at: at, body: ">>1\nyes".into(), name: None, image_id: Some(image), video: false };
         let (mut threads, _) = card_page("tech", &rows, 2);
         let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
         let mut last = HashMap::from([(rows[0].id, vec![last_json(&reply)])]);
         with_last(&mut threads, &ids, &mut last);
-        assert_eq!(threads[0]["last"], json!([{ "no": 40, "name": null, "at": ms(at), "text": ">>1\nyes", "thumb": format!("/api/chat-images/{image}") }]));
+        assert_eq!(threads[0]["last"], json!([{ "no": 40, "name": null, "at": ms(at), "text": ">>1\nyes", "thumb": format!("/api/chat-images/{image}"), "video": false }]));
         assert_eq!(threads[1]["last"], json!([]));
     }
 
@@ -5265,7 +5272,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
-    async fn db_a_chosen_primary_leads_the_thread_and_the_video_keeps_its_place() {
+    async fn db_a_video_put_first_leads_the_thread_and_keeps_its_place() {
         board_keys();
         let s = admin_state().await;
         let db = s.db.clone();
@@ -5290,11 +5297,11 @@ mod tests {
         .await
         .unwrap();
 
-        let (images, file_at) = laid_out(vec![a, b], Some(file), &strs(&[file, a, b]), Some(&b.to_string())).unwrap();
-        assert_eq!((images.clone(), file_at), (vec![b, a], Some(1)));
+        let (images, file_at) = laid_out(vec![a, b], Some(file), &strs(&[file, b, a]), None).unwrap();
+        assert_eq!((images.clone(), file_at), (vec![b, a], Some(0)));
         let mut tx = db.begin().await.unwrap();
         let held = claim_images(&mut tx, &images, &slug, hash).await.unwrap();
-        let lead = held.first().map(|image| image.id);
+        let lead = lead_of(&held, file_at, Some(poster));
         let (tid, thread_slug) = insert_thread(&mut tx, board, "pick", None, hash, 10, true, "", lead, held.len() as i32).await.unwrap();
         let anon = ensure_anon(&mut tx, tid, hash).await.unwrap();
         let saved = save_post(&mut tx, tid, None, hash, &anon, true, "", &None, false, &held, lead, None, None).await.unwrap();
@@ -5304,20 +5311,32 @@ mod tests {
 
         let thumb: Option<Uuid> = sqlx::query_scalar("SELECT thumb_image_id FROM board_threads WHERE id = $1").bind(tid).fetch_one(&db).await.unwrap();
         let op_image: Option<Uuid> = sqlx::query_scalar("SELECT image_id FROM board_posts WHERE id = $1").bind(saved.id).fetch_one(&db).await.unwrap();
-        assert_eq!((thumb, op_image), (Some(b), Some(b)));
+        assert_eq!((thumb, op_image), (Some(poster), Some(poster)));
         let positions: Vec<(Uuid, i16)> = sqlx::query_as("SELECT image_id, position FROM board_post_images WHERE post_id = $1 ORDER BY position").bind(saved.id).fetch_all(&db).await.unwrap();
         assert_eq!(positions, vec![(b, 0), (a, 1)]);
         let at: Option<i16> = sqlx::query_scalar("SELECT position FROM board_post_files WHERE id = $1").bind(file).fetch_one(&db).await.unwrap();
-        assert_eq!(at, Some(1));
+        assert_eq!(at, Some(0));
 
         let page = body_of(thread_page(State(s.clone()), Path((slug.clone(), thread_slug.clone())), list_query(None, None)).await.unwrap()).await;
         let op = &page["thread"]["op"];
         let shown: Vec<Value> = op["images"].as_array().unwrap().iter().map(|image| image["id"].clone()).collect();
         assert_eq!(shown, vec![json!(b), json!(a)]);
-        assert_eq!((op["file"]["id"].clone(), op["fileAt"].clone()), (json!(file), json!(1)));
+        assert_eq!((op["file"]["id"].clone(), op["fileAt"].clone()), (json!(file), json!(0)));
         let listed = body_of(catalogue(State(s.clone()), Path(slug.clone()), list_query(None, None)).await.unwrap()).await;
         let card = listed["threads"].as_array().unwrap().iter().find(|c| c["slug"] == json!(thread_slug)).cloned().unwrap();
-        assert_eq!((card["thumb"].clone(), card["video"].clone()), (json!(format!("/api/chat-images/{b}")), json!(false)));
+        assert_eq!((card["thumb"].clone(), card["video"].clone()), (json!(format!("/api/chat-images/{poster}")), json!(true)));
+
+        sqlx::query("UPDATE board_posts SET is_op = false WHERE id = $1").bind(saved.id).execute(&db).await.unwrap();
+        for (place, picture, video) in [(Some(0i16), poster, true), (Some(1), b, false), (None, b, false)] {
+            sqlx::query("UPDATE board_post_files SET position = $2 WHERE id = $1").bind(file).bind(place).execute(&db).await.unwrap();
+            let last = last_replies(&db, &[tid]).await.unwrap().remove(&tid).unwrap();
+            assert_eq!((last[0]["thumb"].clone(), last[0]["video"].clone()), (json!(format!("/api/chat-images/{picture}")), json!(video)), "{place:?}");
+        }
+        sqlx::query("UPDATE board_post_files SET position = 0, poster = NULL WHERE id = $1").bind(file).execute(&db).await.unwrap();
+        let last = last_replies(&db, &[tid]).await.unwrap().remove(&tid).unwrap();
+        assert_eq!((last[0]["thumb"].clone(), last[0]["video"].clone()), (json!(format!("/api/chat-images/{b}")), json!(false)), "a video with no still");
+        sqlx::query("UPDATE board_post_files SET poster = $2 WHERE id = $1").bind(file).bind(poster).execute(&db).await.unwrap();
+        sqlx::query("UPDATE board_posts SET is_op = true WHERE id = $1").bind(saved.id).execute(&db).await.unwrap();
 
         sqlx::query("UPDATE board_post_files SET position = NULL WHERE id = $1").bind(file).execute(&db).await.unwrap();
         let page = body_of(thread_page(State(s.clone()), Path((slug.clone(), thread_slug.clone())), list_query(None, None)).await.unwrap()).await;
@@ -5327,7 +5346,7 @@ mod tests {
         sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(video).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM board_post_images WHERE post_id = $1").bind(saved.id).execute(&db).await.unwrap();
         drop_boards(&db, &[board]).await;
-        sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(vec![a, poster]).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(vec![a, b, poster]).execute(&db).await.unwrap();
     }
 
     #[tokio::test]

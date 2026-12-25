@@ -97,7 +97,7 @@ export function newestCard(cards: readonly ThreadCard[]): number {
 
 function lastOf(card: ThreadCard, post: FeedPost): LastReply[] | undefined {
   if (!card.last) return card.last
-  const reply: LastReply = { no: post.postId, name: post.author?.name ?? null, at: post.at, text: post.text, thumb: post.images[0]?.src ?? null }
+  const reply: LastReply = { no: post.postId, name: post.author?.name ?? null, at: post.at, text: post.text, ...postLead(post) }
   return [...card.last.filter((item) => item.no !== post.postId), reply].slice(-LAST_REPLIES)
 }
 
