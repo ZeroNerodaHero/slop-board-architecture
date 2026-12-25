@@ -8,6 +8,7 @@ import { boardColor, useThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { useLostPicture } from '@/app/board/lost-picture'
 import { greenLine, matchesQuery, plainSnippet } from '@/app/board/post-format'
+import { onAccountLeft } from '@/infra/atoms/auth-atoms'
 import { TOP_VIEW } from '@/infra/page-snap'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import type { Board, ThreadCard } from '@/contracts/model'
@@ -55,6 +56,11 @@ const queryListeners = new Set<() => void>()
 function emitQuery() {
   queryListeners.forEach((fn) => fn())
 }
+
+onAccountLeft(() => {
+  queries.clear()
+  emitQuery()
+})
 
 export function useBoardQuery(slug: string): string {
   return useSyncExternalStore(

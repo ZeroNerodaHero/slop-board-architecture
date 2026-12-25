@@ -1,14 +1,14 @@
 import { RiGlobalLine } from '@remixicon/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAtom, useAtomValue } from 'jotai'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { sortGroups } from '@/app/home/arrange'
 import { useShownOnce } from '@/app/home/page-shown'
 import { Failed } from '@/app/home/phone-lists'
 import { type Explore, groupBanner, groupMatches, groupWords, type Trending, type TrendingGroup } from '@/infra/api'
-import { meAtom, openAuthDialog, viewerSure } from '@/infra/atoms/auth-atoms'
+import { meAtom, onAccountLeft, openAuthDialog, viewerSure } from '@/infra/atoms/auth-atoms'
 import { joinErrorAtom, joinGroup, loadExplore } from '@/infra/atoms/groups-atoms'
 import { trendingQuery } from '@/infra/atoms/home-atoms'
 import { paletteAtom } from '@/infra/atoms/settings-atoms'
@@ -196,6 +196,7 @@ export function PhoneGroups({ groups, failed, retry }: ReturnType<typeof usePhon
   const box = useRef<HTMLDivElement>(null)
   const shown = useShownOnce(box)
   const [text, setText] = useState('')
+  useLayoutEffect(() => onAccountLeft(() => setText('')), [])
   const { found, looking, broken, missed, again } = useFoundGroups(groups, text)
   return (
     <div ref={box}>
