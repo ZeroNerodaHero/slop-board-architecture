@@ -251,12 +251,13 @@ export function RichText({
   const undoing = useRef(false);
   const splits = useRef<Split[]>([]);
   const split = useRef<ReturnType<typeof splitAt>>(null);
+  const inserting = useRef(false);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
   const tooLong = (next: string) => next.length > Math.max(MD_MAX, htmlToMarkdown(good.current).length);
   const emit = (later = false, further = false) => {
     const el = ref.current;
-    if (!el || undoing.current) return;
+    if (!el || undoing.current || inserting.current) return;
     let next = htmlToMarkdown(el.innerHTML);
     if (composing.current) {
       if (next.length > MD_MAX) return;
@@ -277,6 +278,13 @@ export function RichText({
     if (next === last.current) return;
     last.current = next;
     onChange(next);
+  };
+  const insert = (text: string, later = false) => {
+    const nested = inserting.current;
+    inserting.current = true;
+    document.execCommand('insertText', false, text);
+    inserting.current = nested;
+    emit(later);
   };
   const link = useLinkEdit(() => emit());
 
@@ -311,11 +319,11 @@ export function RichText({
       e.preventDefault();
       if (!cut) return;
       window.getSelection()?.setBaseAndExtent(spot.startContainer, spot.startOffset, spot.endContainer, spot.endOffset);
-      document.execCommand('insertText', false, cut);
+      insert(cut, true);
     };
     el.addEventListener('beforeinput', cap);
     return () => el.removeEventListener('beforeinput', cap);
-  }, [editable]);
+  });
 
   useEffect(() => {
     const el = ref.current;
@@ -423,8 +431,10 @@ export function RichText({
             document.execCommand('insertHTML', false, markdownToHtml(fitInsert(htmlToMarkdown(el.innerHTML), 0, 0, htmlToMarkdown(html), MD_MAX)));
           else {
             const heads = new Set(headsIn(el));
-            document.execCommand('insertText', false, fitText(el, spot, text.replace(/\r\n?/g, '\n')));
-            dropHeads(headsIn(el).filter((head) => !heads.has(head)));
+            insert(fitText(el, spot, text.replace(/\r\n?/g, '\n')));
+            const added = headsIn(el).filter((head) => !heads.has(head));
+            if (!added.length) return;
+            dropHeads(added);
             emit();
           }
         }}
