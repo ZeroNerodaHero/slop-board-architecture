@@ -486,7 +486,8 @@ board's name are one link, with a rule in the board's colour under the row.
 - `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row and a fresh visit starts
   at the top. It always sorts by bump and ignores the desktop search and sort; hidden words still apply.
 - `PhoneBar` ends with `PhoneYou`, the picture of the home header. A long board name is cut before it reaches the buttons.
-- `PhoneBoardBar` adds the thread count under the name and the only new-thread button on a phone, a + left of the picture. The archive has none.
+  The arrow, the name and the + sit on the picture's centre line, 25.5px from the top of the row.
+- `PhoneBoardBar` adds the only new-thread button on a phone, a + left of the picture. The archive has none, and has the small word `archive` behind the name.
 - `PhoneThreadBar` has the name and the picture only. A thread's counts are on its row in the board list.
 - `PhonePost` floats a lone picture or clip beside the text; several files keep the attachment row. Anonymous
   posts draw no face, since a bury would name the account.

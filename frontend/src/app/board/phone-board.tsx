@@ -31,11 +31,6 @@ function park(place: string, top: number) {
   if (tops.size > KEEP && oldest !== undefined) tops.delete(oldest)
 }
 
-function threadCount(board: Board, archive: boolean): string {
-  const count = archive ? board.archived : board.threads
-  return `${archive ? 'archive · ' : ''}${count} ${count === 1 ? 'thread' : 'threads'}${board.title === board.slug ? '' : ` · ${board.title}`}`
-}
-
 export function PhoneBoardBar({ board, archive, onCompose }: { board: Board | null; archive: boolean; onCompose: () => void }) {
   const back = usePhoneBack()
   return (
@@ -44,8 +39,7 @@ export function PhoneBoardBar({ board, archive, onCompose }: { board: Board | nu
       name={board && `/${board.slug}/`}
       color={board ? boardColor(board.hue) : undefined}
       titleId="board-title"
-      note={board ? threadCount(board, archive) : undefined}
-      noted
+      tag={archive ? 'archive' : undefined}
     >
       {!archive && (
         <Tooltip content="new thread" hideOnPress>
@@ -56,7 +50,7 @@ export function PhoneBoardBar({ board, archive, onCompose }: { board: Board | nu
             aria-label="new thread"
             disabled={!board}
             onClick={onCompose}
-            className="relative mx-1 size-9 shrink-0 px-0 py-0 after:absolute after:-inset-[5px] after:content-[''] max-md:min-h-9"
+            className="relative mx-1 mb-[5px] size-9 shrink-0 px-0 py-0 after:absolute after:-inset-[5px] after:content-[''] max-md:min-h-9"
           >
             <RiAddLine aria-hidden size={20} />
           </Button>
