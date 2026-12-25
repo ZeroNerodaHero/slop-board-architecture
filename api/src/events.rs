@@ -1356,7 +1356,7 @@ fn board_topics(kind: &str, board: &str, slug: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn seated(registry: &Registry, leaves: &mpsc::UnboundedSender<Left>, id: SocketId, name: Option<&str>) -> (Seat, mpsc::Receiver<Frame>, Arc<Notify>) {
@@ -1747,6 +1747,49 @@ mod tests {
         let redis_url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
         let gateway = Gateway::new(one, s.redis.clone(), redis::Client::open(redis_url).unwrap(), shutdown, Vec::new());
         (s.db, gateway, stop)
+    }
+
+    pub(crate) struct Ears {
+        redis: Redis,
+        names: Vec<String>,
+        open: Vec<(Seat, mpsc::Receiver<Frame>)>,
+        asked: i64,
+        _stop: watch::Sender<bool>,
+    }
+
+    impl Ears {
+        pub(crate) async fn of(names: &[&str]) -> Ears {
+            let (_db, g, stop) = on_one_connection().await;
+            let mut open = Vec::new();
+            for name in names {
+                let (tx, rx) = mpsc::channel(OUT_QUEUE);
+                open.push((g.sit(tx, Arc::new(Notify::new()), Some(name.to_string()), None).await, rx));
+            }
+            Ears { redis: g.redis.clone(), names: names.iter().map(|n| n.to_string()).collect(), open, asked: 0, _stop: stop }
+        }
+
+        pub(crate) async fn heard(&mut self, kind: &str) -> Vec<Vec<Value>> {
+            self.asked -= 1;
+            for name in self.names.iter().collect::<HashSet<_>>() {
+                presence::publish_notify_read(&mut self.redis, name, self.asked).await;
+            }
+            let mut heard = Vec::new();
+            for (_, rx) in &mut self.open {
+                let mut frames = Vec::new();
+                loop {
+                    let frame = tokio::time::timeout(Duration::from_secs(20), rx.recv()).await.expect("the end of the step").expect("an open socket");
+                    let frame: Value = serde_json::from_str(&frame).unwrap();
+                    if frame["type"] == "notify_read" && frame["id"] == self.asked {
+                        break;
+                    }
+                    if frame["type"] == kind {
+                        frames.push(frame);
+                    }
+                }
+                heard.push(frames);
+            }
+            heard
+        }
     }
 
     #[tokio::test]

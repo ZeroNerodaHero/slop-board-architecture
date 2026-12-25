@@ -525,10 +525,11 @@ async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot, s
     let (id, at) = insert_mascot(&s.db, me.id, other.id, mascot).await?.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, MASCOT_FIRST))?;
     saved.keep(&json!(id)).await;
     let text = mascot.words();
-    read_own(&s.db, me.id, other.id, id).await;
+    let passed = read_own(&s.db, me.id, other.id, id).await;
     notify::messaged(s, &other, me, text).await;
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &me.name, &other.name, id, text, (&[], &Default::default()), (None, None), at, &me.id.to_string(), None, &[], None, Some(mascot.name())).await;
+    tell_own_read(&mut r, me, &other, passed).await;
     log::info!("{}: dm to {} (a {} mascot)", me.name, other.name, mascot.name());
     let mut line = json!({ "id": id, "from": me.name, "to": other.name, "text": text, "at": at, "images": [], "reply": null });
     mascot_onto(&mut line, Some(mascot.name()));
@@ -626,11 +627,12 @@ async fn post_dm(s: AppState, name: String, me: Option<Account>, body: Result<Js
     let image = if images.is_empty() { None } else { Some(images.join(",")) };
     let (id, at) = insert(&s.db, me.id, other.id, &text, image.as_deref(), body.reply, (video.as_ref(), audio.as_ref()), &mentions).await?;
     saved.keep(&json!(id)).await;
-    read_own(&s.db, me.id, other.id, id).await;
+    let passed = read_own(&s.db, me.id, other.id, id).await;
     notify::messaged(&s, &other, &me, &text).await;
     let sizes = if images.is_empty() { Default::default() } else { crate::chat_images::sizes(&s.db, &images.iter().map(String::as_str).collect::<Vec<_>>()).await };
     let mut r = s.redis.clone();
     presence::publish_dm(&mut r, &me.name, &other.name, id, &text, (&images, &sizes), (video.as_ref(), audio.as_ref()), at, &me.id.to_string(), reply.as_ref(), &mentions, None, None).await;
+    tell_own_read(&mut r, &me, &other, passed).await;
     if let Some(url) = crate::unfurl::wanted(&text) {
         crate::unfurl::enqueue(&mut r, &crate::unfurl::Job::Dm { id, from: me.id, to: other.id, url, at: crate::unfurl::now_ms() }).await;
     }
@@ -946,28 +948,41 @@ async fn delete_plaintext(State(s): State<AppState>, Name(name): Name, Me(me): M
     Ok(Json(json!({ "deleted": deleted })))
 }
 
-async fn read_own(db: &PgPool, me: Uuid, peer: Uuid, id: i64) {
-    if let Err(e) = crate::db_pool::follow_up(|| mark_read(db, me, peer, id)).await {
-        log::warn!("dm {id}: the sender's read mark: {e}");
+async fn read_own(db: &PgPool, me: Uuid, peer: Uuid, id: i64) -> Option<i64> {
+    match crate::db_pool::follow_up(|| mark_read(db, me, peer, id)).await {
+        Ok(passed) => (passed == Some(true)).then_some(id),
+        Err(e) => {
+            log::warn!("dm {id}: the sender's read mark: {e}");
+            None
+        }
     }
 }
 
-async fn mark_read(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<bool, sqlx::Error> {
-    let moved = sqlx::query(
+async fn tell_own_read(r: &mut crate::timings::Redis, me: &Account, other: &Account, passed: Option<i64>) {
+    if let Some(id) = passed {
+        presence::publish_dm_read(r, &me.name, &other.name, &other.id.to_string(), id).await;
+    }
+}
+
+async fn mark_read(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<Option<bool>, sqlx::Error> {
+    let passed: Option<bool> = sqlx::query_scalar(
         "INSERT INTO dm_reads (reader_id, peer_id, last_read_id) VALUES ($1, $2, $3)
          ON CONFLICT (reader_id, peer_id) DO UPDATE SET last_read_id = EXCLUDED.last_read_id, read_at = now()
-         WHERE dm_reads.last_read_id < EXCLUDED.last_read_id",
+         WHERE dm_reads.last_read_id < EXCLUDED.last_read_id
+         RETURNING EXISTS (
+            SELECT 1 FROM dms un WHERE un.from_id = $2 AND un.to_id = $1 AND un.id <= $3
+              AND un.id > COALESCE((SELECT r.last_read_id FROM dm_reads r WHERE r.reader_id = $1 AND r.peer_id = $2), 0)
+         )",
     )
     .bind(reader)
     .bind(peer)
     .bind(id)
-    .execute(db)
+    .fetch_optional(db)
     .await?;
-    let moved = moved.rows_affected() > 0;
-    if moved {
+    if passed.is_some() {
         crate::db_pool::follow_up(|| notify::dm_read(db, reader, peer)).await?;
     }
-    Ok(moved)
+    Ok(passed)
 }
 
 async fn read_upto(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<Option<i64>, sqlx::Error> {
@@ -975,7 +990,7 @@ async fn read_upto(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<Opt
     let Some(upto) = newest.map(|n| n.min(id)) else {
         return Ok(None);
     };
-    Ok(mark_read(db, reader, peer, upto).await?.then_some(upto))
+    Ok(mark_read(db, reader, peer, upto).await?.map(|_| upto))
 }
 
 #[derive(Deserialize)]
@@ -1145,10 +1160,11 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody, sa
     crate::shield_media::attach_dm(&mut tx, &blobs, me.id, other.id, id).await?;
     tx.commit().await?;
     saved.keep(&json!(id)).await;
-    read_own(&s.db, me.id, other.id, id).await;
+    let passed = read_own(&s.db, me.id, other.id, id).await;
     notify::messaged_sealed(s, &other, &me).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&env), None).await;
+    tell_own_read(&mut r, &me, &other, passed).await;
     let bytes = serde_json::to_vec(&env).map(|b| b.len()).unwrap_or(0);
     log::info!("{}: sealed dm to {} ({} bytes, {} blobs)", me.name, other.name, bytes, blobs.len());
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "from": me.name, "to": other.name, "text": "", "at": at, "images": [], "reply": null, "sealed": env }))))
@@ -1207,9 +1223,10 @@ pub(crate) async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(m
             Flipped::KeysMoved => return keys_moved(&s.db, me.id, other.id).await,
         }
     };
-    read_own(&s.db, me.id, other.id, id).await;
+    let passed = read_own(&s.db, me.id, other.id, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&body.sealed), Some(notice)).await;
+    tell_own_read(&mut r, &me, &other, passed).await;
     if optin {
         presence::publish_dm_shield_req(&mut r, &me.name, &other.name, None, None, "on").await;
         log::info!("{}: shield request from {} accepted", me.name, other.name);
@@ -1344,9 +1361,10 @@ async fn nudge(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
     .bind(other.id)
     .fetch_one(&s.db)
     .await?;
-    read_own(&s.db, me.id, other.id, id).await;
+    let passed = read_own(&s.db, me.id, other.id, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), None, Some("shield_nudge")).await;
+    tell_own_read(&mut r, &me, &other, passed).await;
     notify::messaged(&s, &other, &me, NUDGE_WORDS).await;
     log::info!("{}: nudged {} to chat privately", me.name, other.name);
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "from": me.name, "to": other.name, "text": "", "at": at, "images": [], "reply": null, "notice": "shield_nudge" }))).into_response())
@@ -1524,6 +1542,60 @@ mod tests {
         let none: i64 = sqlx::query_scalar("SELECT count(*) FROM dm_reads WHERE reader_id = $1 AND peer_id = $2").bind(me).bind(quiet).fetch_one(&pool).await.unwrap();
         assert_eq!(none, 0);
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me, friend, quiet]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn answering_past_a_friends_line_tells_your_own_devices_alone() {
+        use crate::auth::tests::{row, test_db};
+
+        let s = crate::test_state(test_db().await, shield::Config::from_vars(|_| None)).await;
+        let p = format!("ro{}-", std::process::id());
+        let me = Account { id: row(&s.db, &format!("{p}m"), Some("h")).await, name: format!("{p}m") };
+        let friend = Account { id: row(&s.db, &format!("{p}f"), Some("h")).await, name: format!("{p}f") };
+        let third = Account { id: row(&s.db, &format!("{p}t"), Some("h")).await, name: format!("{p}t") };
+        sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2), ($2, $1)").bind(me.id).bind(friend.id).execute(&s.db).await.unwrap();
+        let say = async |from: &Account, to: &Account, body: Value| -> i64 {
+            let body: TextBody = serde_json::from_value(body).unwrap();
+            let (status, Json(line)) = post_dm(s.clone(), to.name.clone(), Some(from.clone()), Ok(Json(body)), Saved::default()).await.unwrap();
+            assert_eq!(status, StatusCode::CREATED);
+            line["id"].as_i64().unwrap()
+        };
+        let mut ears = crate::events::tests::Ears::of(&[&me.name, &me.name, &friend.name, &third.name]).await;
+        let mut told = async || -> [Vec<i64>; 4] {
+            let ids: Vec<Vec<i64>> = ears.heard("dm_read").await.iter().map(|frames| frames.iter().map(|f| f["id"].as_i64().unwrap()).collect()).collect();
+            ids.try_into().unwrap()
+        };
+        let nobody: [Vec<i64>; 4] = Default::default();
+
+        say(&me, &friend, json!({ "text": "start" })).await;
+        assert_eq!(told().await, nobody, "nothing of theirs was unread");
+
+        say(&friend, &me, json!({ "text": "theirs" })).await;
+        told().await;
+        let mine = say(&me, &friend, json!({ "text": "mine" })).await;
+        assert_eq!(told().await, [vec![mine], vec![mine], vec![], vec![]], "both of my devices hear it, my friend and a stranger do not");
+        say(&me, &friend, json!({ "text": "and more" })).await;
+        assert_eq!(told().await, nobody, "nothing new was passed");
+
+        say(&friend, &me, json!({ "text": "wave back" })).await;
+        told().await;
+        let wave = say(&me, &friend, json!({ "kind": "mascot", "mascot": "heart" })).await;
+        assert_eq!(told().await, [vec![wave], vec![wave], vec![], vec![]], "a mascot is an answer too");
+
+        let theirs = say(&friend, &me, json!({ "text": "seen first" })).await;
+        told().await;
+        read(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Json(IdBody { id: theirs }))).await.unwrap();
+        assert_eq!(told().await, [vec![theirs], vec![theirs], vec![], vec![]]);
+        say(&me, &friend, json!({ "text": "answered after" })).await;
+        assert_eq!(told().await, nobody, "a line already read is told once");
+
+        say(&friend, &me, json!({ "text": "can't talk" })).await;
+        told().await;
+        call_line(&s, &me, &friend, "missed call", &json!({ "outcome": "missed", "secs": 0 })).await.unwrap();
+        assert_eq!(told().await, nobody, "a call that ends is not an answer");
+
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![me.id, friend.id, third.id]).execute(&s.db).await.unwrap();
     }
 
     #[tokio::test]
