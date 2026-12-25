@@ -7,7 +7,9 @@ import { PhoneBoards } from '@/app/home/phone-boards'
 import { PhoneBulletin } from '@/app/home/phone-bulletin'
 import { PhoneGroups, usePhoneGroups } from '@/app/home/phone-groups'
 import { PhoneProfileTab } from '@/app/home/phone-profile-tab'
+import { HOME_SEARCH_OPENER, PhoneHomeFound, PhoneHomeSearch, useHomeSearch } from '@/app/home/phone-search'
 import { PHONE_SHELL } from '@/infra/mobile'
+import { PhoneSearchButton } from '@/shared-components/PhoneSearch'
 import { PhoneTop } from '@/shared-components/PhoneTop'
 import { cn } from '@/utils/cn'
 import { HIDE_BARS } from '@/utils/hide-bars'
@@ -153,6 +155,7 @@ export function PhoneHome() {
   const arrived = useNavigationType()
   const [restore] = useState(arrived === 'POP' || named)
   const groups = usePhoneGroups()
+  const search = useHomeSearch()
 
   const onKey = (e: KeyboardEvent) => {
     if (RING_KEYS.includes(e.key)) ring(true)
@@ -172,10 +175,11 @@ export function PhoneHome() {
             ref={tabs}
             role="tablist"
             aria-label="home pages"
+            inert={search.on}
             onKeyDown={onKey}
             onKeyUp={(e) => e.key === 'Tab' && ring(true)}
             onPointerDown={() => ring(false)}
-            className={cn('group/tabs relative flex min-w-0 flex-1 overflow-x-auto overflow-y-hidden overscroll-x-contain', WORD_SIZES, HIDE_BARS)}
+            className={cn('group/tabs relative flex min-w-0 flex-1 overflow-x-auto overflow-y-hidden overscroll-x-contain', WORD_SIZES, HIDE_BARS, search.on && 'invisible')}
           >
             {HOME_VIEWS.map((view, i) => (
               <button
@@ -202,26 +206,32 @@ export function PhoneHome() {
             ))}
           </div>
         </div>
-        <span aria-hidden data-search-place="" className="w-11 shrink-0" />
+        <div className={cn('flex h-14 shrink-0 items-center', search.on && 'invisible')}>
+          <PhoneSearchButton id={HOME_SEARCH_OPENER} onClick={search.open} />
+        </div>
         <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1.5">
           <span className="absolute inset-x-0 bottom-0 h-px bg-secondaryStroke" />
-          <span ref={fill} className="absolute bottom-0 left-0 h-px bg-primaryBlue" />
-          <span ref={bar} className="absolute bottom-0 left-0 h-1.5 bg-primaryBlue will-change-transform" />
+          <span ref={fill} className={cn('absolute bottom-0 left-0 h-px bg-primaryBlue', search.on && 'invisible')} />
+          <span ref={bar} className={cn('absolute bottom-0 left-0 h-1.5 bg-primaryBlue will-change-transform', search.on && 'invisible')} />
         </div>
+        {search.on && <PhoneHomeSearch {...search} />}
       </PhoneTop>
-      <div ref={pages} id="home-pages" className={cn('flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain', HIDE_BARS)}>
-        <Page at={0} name="bulletin" restore={restore}>
-          <PhoneBulletin />
-        </Page>
-        <Page at={1} name="boards" restore={restore} className="flex min-h-full flex-col pb-[max(0.25rem,env(safe-area-inset-bottom))]">
-          <PhoneBoards />
-        </Page>
-        <Page at={2} name="groups" restore={restore}>
-          <PhoneGroups {...groups} />
-        </Page>
-        <Page at={PROFILE} name="profile" restore={restore} className="flex min-h-full flex-col px-0 [&_.overflow-x-auto]:overscroll-x-contain">
-          <PhoneProfileTab near={near} />
-        </Page>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={pages} id="home-pages" inert={search.on} className={cn(search.on && 'invisible', 'flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain', HIDE_BARS)}>
+          <Page at={0} name="bulletin" restore={restore}>
+            <PhoneBulletin />
+          </Page>
+          <Page at={1} name="boards" restore={restore} className="flex min-h-full flex-col pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+            <PhoneBoards />
+          </Page>
+          <Page at={2} name="groups" restore={restore}>
+            <PhoneGroups {...groups} />
+          </Page>
+          <Page at={PROFILE} name="profile" restore={restore} className="flex min-h-full flex-col px-0 [&_.overflow-x-auto]:overscroll-x-contain">
+            <PhoneProfileTab near={near} />
+          </Page>
+        </div>
+        {search.on && <PhoneHomeFound words={search.words} />}
       </div>
     </main>
   )

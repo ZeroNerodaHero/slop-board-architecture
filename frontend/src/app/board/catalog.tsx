@@ -1,4 +1,4 @@
-import { RiArchiveLine, RiChat3Line, RiCloseLine, RiImageLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
+import { RiArchiveLine, RiChat3Line, RiImageLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -12,6 +12,7 @@ import { TOP_VIEW } from '@/infra/page-snap'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
+import { SearchBox } from '@/shared-components/SearchBox'
 import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -277,45 +278,7 @@ export const ROW_HEIGHT = 'h-[34px] max-md:h-11'
 
 export function BoardSearchBox({ board, id = 'board-search' }: { board: string; id?: string }) {
   const query = useBoardQuery(board)
-  const field = useRef<HTMLInputElement>(null)
-  return (
-    <div id={`${id}-box`} className={cn('relative min-w-0 flex-1', ROW_HEIGHT)}>
-      <RiSearchLine aria-hidden size={16} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-textTertiary" />
-      <input
-        ref={field}
-        id={id}
-        type="search"
-        value={query}
-        placeholder="search"
-        aria-label="search threads"
-        autoComplete="off"
-        enterKeyHint="search"
-        onChange={(e) => setBoardQuery(board, e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape' || !query) return
-          e.preventDefault()
-          if (!shouldIgnore(e.nativeEvent)) setBoardQuery(board, '')
-        }}
-        className="h-full w-full min-w-0 appearance-none rounded-control border border-primaryStroke bg-backgroundSecondary pl-8 pr-8 text-sm text-textPrimary outline-none placeholder:text-textTertiary hover:border-secondaryStroke focus:border-primaryBlue max-md:pr-11 max-md:text-base [&::-webkit-search-cancel-button]:hidden"
-      />
-      {query && (
-        <Tooltip content="clear">
-          <button
-            id={`${id}-clear`}
-            type="button"
-            aria-label="clear"
-            onClick={() => {
-              setBoardQuery(board, '')
-              field.current?.focus()
-            }}
-            className="absolute inset-y-0 right-0 flex w-8 items-center justify-center rounded-control border border-transparent text-textTertiary outline-none hover:text-textPrimary focus-visible:border-primaryBlue max-md:w-11"
-          >
-            <RiCloseLine aria-hidden size={14} />
-          </button>
-        </Tooltip>
-      )}
-    </div>
-  )
+  return <SearchBox id={id} label="search threads" value={query} onChange={(value) => setBoardQuery(board, value)} className={ROW_HEIGHT} />
 }
 
 export function BoardHead({

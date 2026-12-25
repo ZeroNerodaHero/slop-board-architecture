@@ -65,6 +65,7 @@ mod pages_scan;
 mod send_once;
 mod sensors;
 mod set_aside;
+mod site_search;
 mod og;
 mod open_logins;
 mod share;
@@ -478,6 +479,7 @@ fn routes(state: AppState) -> Router {
         .merge(group_automod::routes())
         .merge(pins::routes())
         .merge(follows::routes())
+        .merge(site_search::routes())
         .merge(dms::routes())
         .merge(dm_calls::routes())
         .merge(mentions::routes())

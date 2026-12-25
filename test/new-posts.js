@@ -3,6 +3,7 @@ const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, ''
 const ROWS = 8;
 const HELD = 40;
 const USUAL_MS = 600;
+const NARROW = { chromium: 768, webkit: process.platform === 'darwin' ? 768 : 774 };
 const SETTLE_MS = Number(process.env.SETTLE_MS || USUAL_MS);
 const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 1, posts: HELD, images: 0, archived: 0, postMax: 2000 };
 const postOf = (id) => ({ postId: id, board: 'random', slug: 'hello', subject: 'hello', kind: 'reply', text: `post ${id}`, images: [], audio: null, file: null, reply: null, at: 1765000000000 + id, closed: false, sunk: false });
@@ -171,7 +172,7 @@ async function noBar(browser, engine, width) {
     [chromium, webkit].map(async (type) => {
       const browser = await type.launch(type.name() === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
       try {
-        await Promise.all([full(browser, type.name()), few(browser, type.name()), noBar(browser, type.name(), 768), noBar(browser, type.name(), 1280)]);
+        await Promise.all([full(browser, type.name()), few(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280)]);
       } catch (e) {
         check(`${type.name()}: ran to the end`, false, e.message);
       }

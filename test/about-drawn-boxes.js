@@ -51,6 +51,7 @@ const PRESSED_WORDS = [
   ['a heading over a short text', 1024, 125, 5, { md: `# Bread and other news\n${WORDS} ${BREAD.slice(0, 23)}` }],
   ['a very long plain text', 700, 100, 8, { md: COMICS }],
   ['a text with a margin of 16', 600, 100, 5, { md: BREAD, pad: 16 }],
+  ['a word in 33 nested sizes', 1060, 125, 18, { md: `${'{xl|'.repeat(33)}cat${'}'.repeat(33)}` }],
   ['a very long plain text from the large grid', 700, 100, 16, { md: COMICS }, 32]
 ];
 const thingsOf = (count) => Array.from({ length: count }, (_, i) => `- thing number ${i + 1}`).join('\n');

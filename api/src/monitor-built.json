@@ -915,7 +915,7 @@
       "how": [
         "A reply can have words, up to 10 pictures and one file.",
         "The attach button has files and voice messages. After you pick something, a square + adds more files.",
-        "You can also paste or drop files anywhere on the thread.",
+        "You can also paste or drop files anywhere on the thread. On a phone a press on the box brings the last post right above it.",
         "It is gone on closed threads, which say \"comments closed\"."
       ],
       "also": [
@@ -3834,14 +3834,13 @@
       "group": "search",
       "name": "search threads on a board",
       "what": "Finds threads on the board you have open as you type.",
-      "where": "any board on a computer, the \"search\" box",
+      "where": "any board, the \"search\" box; on a phone, the round search button",
       "date": "2026-12-17",
       "pr": 914,
       "how": [
         "It looks in the subject and about the first 140 characters of the first post.",
         "It does not look in replies or other boards.",
-        "\"no threads match\" means nothing was found, and Escape clears the box.",
-        "It is not on the phone board page."
+        "\"no threads match\" means nothing was found, and Escape clears the box."
       ],
       "also": [
         "find thread",
@@ -3866,6 +3865,29 @@
         "side search",
         "magnifier",
         "thread list search"
+      ]
+    },
+    {
+      "id": "phone-home-search",
+      "group": "search",
+      "name": "search the whole site on a phone",
+      "what": "Finds boards, threads, replies, groups and people in one box.",
+      "where": "home page on a phone, the round search button next to your picture",
+      "link": "https://nodentity.xyz/",
+      "date": "2026-12-25",
+      "pr": 1886,
+      "how": [
+        "Results come while you type, up to 5 of each kind, and a + after the number means there are more.",
+        "Archived threads count too, and a reply opens its thread at that reply.",
+        "Private and nsfw groups only show for their members, and your hidden words stay hidden.",
+        "It never looks in private messages or group chats."
+      ],
+      "also": [
+        "global search",
+        "site search",
+        "find a post",
+        "find a reply",
+        "search everything"
       ]
     },
     {

@@ -357,6 +357,7 @@ export function useThreadPosts(board: string, slug: string) {
     failure,
     retry,
     more: hasNextPage && !query.isFetching && !query.isFetchNextPageError,
+    rest: hasNextPage,
     loadMore,
     loadToEnd: async (): Promise<unknown> => {
       const run = ++runs.current

@@ -53,6 +53,11 @@ export function Ago({ at, className, short = false, brief = false }: { at: strin
   )
 }
 
+export function useAgoBrief(at: number): string {
+  const read = () => agoBrief(new Date(at).toISOString(), tick).trim()
+  return useSyncExternalStore(subscribeTick, read, read)
+}
+
 export function LastPost({ card, className }: { card: ThreadCard; className?: string }) {
   const now = useSyncExternalStore(subscribeTick, readTick, readTick)
   const at = lastPostAt(card)
