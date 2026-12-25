@@ -872,6 +872,30 @@ const CASES = {
       }
     ])
   ),
+  'a chat whose mark as read is lost sends it again while it stays open': async (start) => {
+    const { page, files, box } = await withUnread(start);
+    cutOff(files);
+    let lost = 0;
+    await page.route('**/api/dm/pal1/read', async (route) => {
+      if (lost) return route.fulfill({ status: 204 });
+      lost += 1;
+      await wait(50);
+      box.read = 1;
+      return route.abort('internetdisconnected');
+    });
+    await page.locator('#friend-pal1').tap();
+    await page.locator('#friend-chat').getByText('line 3').first().waitFor();
+    await wait(2500);
+    same([lost, box.puts, box.read], [1, 2, 3], 'the marks lost and sent, and the line read');
+    await back(page);
+    await shows(page, 'account', 'closed');
+    same(await unread(page), ['0', 'dm'], 'the unread numbers');
+    await page.reload();
+    await page.locator('#user-drawer-open').waitFor();
+    await wait(800);
+    if (!(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
+    same(await unread(page), ['0', 'dm'], 'the unread numbers after a reload');
+  },
   [`notifications and settings by turns ${TIMES} times, no step is left`]: async (start) => {
     const { page } = await start('/news');
     const steps = await page.evaluate(() => history.length);

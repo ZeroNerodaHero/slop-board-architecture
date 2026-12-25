@@ -64,6 +64,7 @@ const PAGE = 50;
 const NOTICE_MS = FLASH_MS;
 const PROMPT_MS = 8000;
 const LEARN_MS = 20_000;
+const READ_TRIES = 5;
 export const NOT_LOADED = 'could not load the chat';
 
 let sealing: Promise<typeof import('@/infra/shield/dm-crypto')> | null = null;
@@ -178,6 +179,21 @@ function personFor(name: string): Person {
 
 let shown = false;
 let readOwed: number | null = null;
+let readGoing: { id: number } | null = null;
+const readAgain = askAgain(
+  () => markRead(store.get(dmActiveAtom)!),
+  () => viewerSure() && viewingDm(store.get(dmActiveAtom) ?? ''),
+  READ_TRIES
+);
+
+function stopReadAgain() {
+  readGoing = null;
+  readAgain.stop();
+}
+for (const changed of [accountAtom, dmActiveAtom, dmOpenAtom]) store.sub(changed, stopReadAgain);
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) readAgain.returned();
+});
 
 export function dmsShown(): () => void {
   shown = true;
@@ -187,6 +203,7 @@ export function dmsShown(): () => void {
   if (owed && active && viewingDm(active)) markRead(active);
   return () => {
     shown = false;
+    stopReadAgain();
   };
 }
 
@@ -1112,9 +1129,18 @@ function readUpTo(name: string, id: number | undefined) {
   setUnread(name, (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.from === name && l.id > id).length);
   const read = { id, asks: Infinity };
   reads.set(name, read);
+  readGoing = read;
+  readAgain.asking();
   api.readDm(name, id).then(
-    () => void (read.asks = listAsks),
-    () => void (reads.get(name) === read && reads.delete(name))
+    () => {
+      read.asks = listAsks;
+      if (readGoing === read) stopReadAgain();
+    },
+    (err: unknown) => {
+      const newest = reads.get(name) === read;
+      if (newest) reads.delete(name);
+      if (readGoing === read && !(newest && onScreen(name) && readAgain.missed(err))) stopReadAgain();
+    }
   );
 }
 
