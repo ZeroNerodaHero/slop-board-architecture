@@ -420,7 +420,7 @@ export function weigh(html: string): Weight {
           const times = letter.fontless ? FONTLESS_TIMES : 1;
           run.strangers += times;
           if (letter.home > 0 || letter.varies) strangers += times;
-          if (letter.home > 0) run.broad += STRANGER_WIDE * size;
+          run.broad += STRANGER_WIDE * size;
         }
       } else {
         stack = [];

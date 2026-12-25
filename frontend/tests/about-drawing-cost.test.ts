@@ -161,6 +161,27 @@ test('a variation sign or an accent on a letter whose font lacks it counts like 
     assert.ok(cost(fill(words), DESK.wide) < 25 && !dear(fill(words), QUARTER), words);
 });
 
+test('a variation sign or an accent widens its stretch, so a row of them between spaces is broken into pieces', () => {
+  for (const [unit, letters] of [
+    ['a\ufe0f', 50],
+    ['a\ufe0f', 100],
+    ['ж\u0301', 50]
+  ] as const) {
+    const text = fill(`${unit.repeat(letters)} `);
+    const pieces = cheapPieces(text, DESK);
+    assert.ok(cost(text, DESK.wide) > PAGE_MOST, `${unit} ${letters}`);
+    assert.ok(pieces.length > 200, `${unit} ${letters}: ${pieces.length}`);
+    assert.equal(pieces.join(''), text, `${unit} ${letters}`);
+  }
+  const short = fill(`${'a\ufe0f'.repeat(10)} `);
+  assert.ok(cost(short, DESK.wide) > BLOCK_MOST && cost(short, DESK.wide) < PAGE_MOST);
+  assert.deepEqual(cheapPieces(short, DESK), [short]);
+  for (const words of [SENTENCES.vietnamese!, 'Приве́т, меня́ зову́т А́ня. ', SENTENCES.emoji!, SENTENCES.keycaps!]) {
+    assert.ok(cost(fill(words), DESK.wide) < BLOCK_MOST, words);
+    assert.deepEqual(cheapPieces(fill(words), DESK), [fill(words)], words);
+  }
+});
+
 test('a text of marks that no font has ends in an ellipsis', () => {
   const kept = (unit: string) => cheapPieces(fill(unit), DESK).join('').length;
   for (const mark of ['\u0c04', '\u0d00', '\u0afa', '\u08d3']) assert.ok(kept(`a${mark} `) > 1_500 && kept(`a${mark} `) < 6_000, mark);
