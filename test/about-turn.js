@@ -22,10 +22,12 @@ const block = (id, row, md, kind = 'text') => ({
   id, kind, col: 1, row, w: 6, h: 3, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
   font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md, file: 0, bg: 0
 });
+const THIRD = 'tttttttttt5';
+const COLUMN = [block('tttttttttt3', 1, 'ONE'), block('tttttttttt4', 5, 'TWO'), block(THIRD, 9, 'THREE'), block('tttttttttt6', 13, 'FOUR'), block('tttttttttt7', 17, 'FIVE')];
 const doc = (md) => ({ cols: 16, blocks: [block(TEXT, 1, md), block(PIC, 5, '', 'image')] });
 const words = (page) => page.blocks.filter((b) => b.kind === 'text').map((b) => b.md).join('|');
 
-async function open(browser, engine, { desktop = false, sideways = false, narrow = 700 } = {}) {
+async function open(browser, engine, { desktop = false, sideways = false, narrow = 700, blocks } = {}) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const upright = desktop ? { width: 1280, height: 900 } : engine === 'webkit' ? { width: 390, height: 844 } : device.viewport;
   const wide = desktop ? { width: narrow, height: 900 } : { width: upright.height, height: upright.width };
@@ -37,7 +39,7 @@ async function open(browser, engine, { desktop = false, sideways = false, narrow
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const api = { live: doc('LIVE'), draft: null, version: '~start', log: [], ms: {}, fails: {}, holds: {}, puts: 0 };
+  const api = { live: blocks ? { cols: 16, blocks } : doc('LIVE'), draft: null, version: '~start', log: [], ms: {}, fails: {}, holds: {}, puts: 0 };
   const own = (page, changed) => ({ pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, ...page, changed });
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
@@ -284,6 +286,109 @@ const slowDrag = (widths) => async (at) => {
   }
   await arrows(at);
 };
+const spot = (page) =>
+  page.evaluate(() => {
+    const at = document.activeElement;
+    return at.closest('[data-block]')?.dataset.block ?? at.dataset.cell ?? (at === document.body ? 'nothing' : at.id || at.tagName);
+  });
+const onSpot = async (at, want, when) => {
+  let last;
+  await until(async () => (last = await spot(at.page)) === want, `${want} has the focus ${when}`, 3000).catch((err) => {
+    throw new Error(`${err.message}, ${last} has it`);
+  });
+};
+const removes = async (at, id) => {
+  await at.page.keyboard.press('Delete');
+  await until(() => at.api.draft, 'the removal is saved');
+  const left = at.api.draft.blocks.map((b) => b.id);
+  expect(left.length === COLUMN.length - 1 && !left.includes(id), `Delete left ${left}`);
+};
+const byArrows = (steps) => async (at) => {
+  for (let i = 0; i < steps; i += 1) await at.page.keyboard.press('ArrowDown');
+};
+const byClick = async (at) => {
+  await at.opened(THIRD);
+  await at.page.keyboard.press('Escape');
+  await at.field.waitFor({ state: 'detached' });
+};
+const onResizer = async (at) => {
+  await byClick(at);
+  await at.page.locator(`[data-block="${THIRD}"] [aria-label="resize"], [data-block="${THIRD}"] [id^="about-resize"]`).first().focus();
+};
+const CELL = '1:8';
+const REACH = {
+  'the third block, by arrow keys': [byArrows(4), THIRD],
+  'the third block, by a click': [byClick, THIRD],
+  'a handle of the third block': [onResizer, THIRD],
+  'an empty cell': [byArrows(3), CELL]
+};
+const DRAGS = { 'made narrow slowly': [700, 450], 'made wide slowly': [450, 650, 1280], 'made narrow in one jump': [450], 'made wide in one jump': [450, 1280] };
+const stays = (reach, want, move) => async (at) => {
+  await reach(at);
+  await onSpot(at, want, 'before');
+  await move(at, want);
+  if (want === CELL) {
+    await at.page.keyboard.press('ArrowDown');
+    await onSpot(at, THIRD, 'after an arrow key');
+  }
+  await removes(at, THIRD);
+};
+const dragged = (widths) => async (at, want) => {
+  const last = widths.at(-1);
+  for (const width of widths) {
+    await sized(at, width);
+    await onSpot(at, want, `at ${width} px`);
+  }
+  await wait(100);
+  await onSpot(at, want, `later at ${last} px`);
+};
+const turnedBack = async (at, want) => {
+  for (const way of ['sideways', 'upright']) {
+    await at.turn();
+    await at.settled();
+    await onSpot(at, want, way);
+  }
+};
+const heldKey = (first, ...widths) => async (at) => {
+  const { page } = at;
+  const key = at.context.browser().browserType().name() === 'webkit' ? 'Delete' : 'Backspace';
+  if (first < 768) {
+    await page.locator('#friends-search').click();
+    await sized(at, first);
+  }
+  await page.locator('#friends-search').click();
+  await page.keyboard.type('abc');
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    for (let i = 0; i < 10; i += 1) {
+      await page.keyboard.down(key);
+      await wait(50);
+    }
+  }
+  await page.keyboard.up(key);
+  expect((await page.locator('#about-canvas [data-block]').count()) === COLUMN.length, 'the held key removed a block');
+};
+const leftAlone = (widths) => async (at) => {
+  await at.page.evaluate(() => document.activeElement.blur());
+  for (const width of widths) {
+    await sized(at, width);
+    await onSpot(at, 'nothing', `at ${width} px`);
+  }
+};
+const backAndForth = async (at) => {
+  await byArrows(4)(at);
+  for (const width of [450, 1280, 450, 700, 450, 1280]) await at.page.setViewportSize({ width, height: 900 });
+  await at.settled();
+  await onSpot(at, THIRD, 'after six fast changes');
+  await removes(at, THIRD);
+};
+const sameCases = () =>
+  Object.fromEntries(
+    Object.entries(REACH).flatMap(([what, [reach, want]]) => [
+      ...Object.entries(DRAGS).map(([how, widths]) => [`same: ${what}, a window ${how}`, { desktop: true, blocks: COLUMN, run: stays(reach, want, dragged(widths)) }]),
+      [`same: ${what}, a phone turned and back`, { blocks: COLUMN, run: stays(reach, want, turnedBack) }]
+    ])
+  );
 const heldBack = (meanwhile, want) => async (at) => {
   const { page } = at;
   await at.turn();
@@ -800,6 +905,10 @@ const CASES = {
     }
   },
   ...focusCases(),
+  ...sameCases(),
+  'same: the third block, a window made narrow and wide fast': { desktop: true, blocks: COLUMN, run: backAndForth },
+  ...Object.fromEntries([[700, 450], [450], [450, 1280]].map((widths) => [`focus: nothing has it, a window made ${widths.join(', then ')} px`, { desktop: true, blocks: COLUMN, run: leftAlone(widths) }])),
+  ...Object.fromEntries([[1280, 700, 450], [1280, 450], [1280, 450, 1280], [450, 1280]].map((widths) => [`held: a delete key in the friends search, a window of ${widths.join(', then ')} px`, { desktop: true, blocks: COLUMN, run: heldKey(...widths) }])),
   ...backCases(),
   'held: cells drawn for a new block': {
     desktop: true,
