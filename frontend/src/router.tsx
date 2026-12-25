@@ -25,7 +25,7 @@ import { loadHomePage, loadServerPage } from '@/infra/prefetch';
 import { pressOnce } from '@/infra/press-once';
 import { trackBackTrails } from '@/infra/back-trail';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
-import { trackSheetPages, watchSheetPages } from '@/infra/sheet-back';
+import { movesAfterSheets, trackSheetPages, watchSheetPages } from '@/infra/sheet-back';
 import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
 import { lazyPage, lazyPart, OfflineDialog, PartGate } from '@/shared-components/lazy-part';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
@@ -367,6 +367,7 @@ export const router = createBrowserRouter([
   }
 ]);
 trackSheetPages(router);
+movesAfterSheets(router);
 trackBackTrails(router);
 trackScroll(router);
 trackHeldPages(router);

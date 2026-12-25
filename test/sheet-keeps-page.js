@@ -180,10 +180,31 @@ const fails = async (at) => {
   await at.page.getByText('line 2').first().waitFor();
   same(await at.path(), THREAD, 'after the one reload');
 };
+const pressed = async (at) => {
+  at.net.arrive();
+  await at.page.locator('#user-drawer-open').click();
+  await at.page.locator('[data-drawer-open]').waitFor();
+  await wait(400);
+  await at.page.evaluate((to) => {
+    const back = history.back;
+    history.back = () => {
+      delete history.back;
+      back.call(history);
+      document.querySelector(`#page a[href="${to}"]`).click();
+    };
+    document.querySelector('#user-drawer-back').click();
+  }, THREAD);
+  await at.page.getByText('line 2').first().waitFor({ timeout: 5000 });
+  await wait(500);
+  same(await at.path(), THREAD, 'the page pressed');
+  await at.back();
+  same(await at.path(), '/', 'one back');
+};
 
 const CASES = {
   'phone, two sheets, the x and then back': { run: closed('x') },
   'phone, two sheets, back and back': { run: closed('back') },
+  'phone, a link pressed while the last sheet steps back opens its page': { run: pressed },
   'desktop, the x': { wide: true, run: closed('x') },
   'desktop, back with a window open is a real step to the shown page': {
     wide: true,

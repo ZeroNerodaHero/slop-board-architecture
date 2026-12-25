@@ -32,12 +32,16 @@ export function tab(entries: State[], at = entries.length - 1) {
   };
   const window = {
     history,
-    setTimeout,
+    setTimeout: (run: () => void, ms?: number) => setTimeout(run, ms),
+    clearTimeout: (id?: ReturnType<typeof setTimeout>) => clearTimeout(id),
     get location() {
       return new URL(urls[index]!);
     },
     addEventListener: (name: string, run: () => void, options?: { once?: boolean }) => void (name === 'popstate' && pops.push({ run, once: options?.once === true })),
-    removeEventListener: () => undefined
+    removeEventListener: (name: string, run: () => void) => {
+      const at = pops.findIndex((one) => one.run === run);
+      if (name === 'popstate' && at >= 0) pops.splice(at, 1);
+    }
   };
   const settle = async () => {
     await new Promise((done) => setTimeout(done, 1));
@@ -47,6 +51,7 @@ export function tab(entries: State[], at = entries.length - 1) {
       index = to;
       const told = pops.slice();
       for (const one of told) {
+        if (!pops.includes(one)) continue;
         if (one.once) pops.splice(pops.indexOf(one), 1);
         one.run();
       }

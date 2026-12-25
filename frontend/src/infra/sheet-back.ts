@@ -1,3 +1,7 @@
+import type { createBrowserRouter } from 'react-router-dom';
+
+type Router = ReturnType<typeof createBrowserRouter>;
+type Move = (to: unknown, how?: { replace?: boolean }) => Promise<void>;
 type State = Record<string, unknown> | null;
 interface Place {
   key: string;
@@ -9,6 +13,7 @@ interface Routed {
 
 const KEY = 'mobileSheet';
 const MORE = 'mobileSheetMore';
+const BACK_MS = 1000;
 
 export interface SheetPlace {
   nth: number;
@@ -128,6 +133,40 @@ export function stepTo(steps: () => number | null): void {
   if (by === null) return;
   closing = true;
   window.history.go(by);
+}
+
+function onceBack(run: () => void): void {
+  if (!closing && !leaving) return run();
+  const again = () => {
+    window.clearTimeout(late);
+    window.removeEventListener('popstate', again);
+    onceBack(run);
+  };
+  const late = window.setTimeout(() => {
+    closing = false;
+    leaving = false;
+    again();
+  }, BACK_MS);
+  window.addEventListener('popstate', again);
+}
+
+export function movesAfterSheets(router: Pick<Router, 'navigate'>): void {
+  const move = router.navigate as Move;
+  const waiting = new Map<unknown, Promise<void>>();
+  const wait: Move = (to, how) => {
+    if ((!closing && !leaving) || (how?.replace && waiting.size === 0)) return move(to, how);
+    const same = waiting.get(to);
+    if (same) return same;
+    const moved = new Promise<void>((done, fail) =>
+      onceBack(() => {
+        waiting.delete(to);
+        move(to, how).then(done, fail);
+      })
+    );
+    waiting.set(to, moved);
+    return moved;
+  };
+  router.navigate = wait as Router['navigate'];
 }
 
 export const nextSheet = () => ++opened;
