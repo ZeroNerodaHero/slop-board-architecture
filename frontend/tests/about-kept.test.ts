@@ -19,6 +19,7 @@ const disk = new Map<string, string>();
 let full = false;
 let blocked = false;
 let room = Number.POSITIVE_INFINITY;
+let writes = (_key: string, value: string) => value;
 const used = () => [...disk].reduce((sum, [key, value]) => sum + key.length + value.length, 0);
 const open = () => {
   if (blocked) throw new Error('blocked');
@@ -30,8 +31,9 @@ const localStorage = {
   },
   key: (i: number) => [...open().keys()][i] ?? null,
   getItem: (key: string) => open().get(key) ?? null,
-  setItem: (key: string, value: string) => {
+  setItem: (key: string, text: string) => {
     if (full) throw new Error('full');
+    const value = writes(key, text);
     const was = open().get(key);
     if (used() + value.length - (was === undefined ? -key.length : was.length) > room) throw new Error('full');
     disk.set(key, value);
@@ -210,6 +212,7 @@ beforeEach(() => {
   full = false;
   blocked = false;
   room = Number.POSITIVE_INFINITY;
+  writes = (_key, value) => value;
   live = doc('a');
   draft = null;
   save = 'ok';
@@ -5479,3 +5482,184 @@ test('a picture picked after the words and the press still moves their time when
   assert.ok(slotNow().nth! > before.pressed.nth!);
   assert.equal(slotNow().pressed, undefined);
 });
+
+type Row = [string, number, number, ...unknown[]];
+const beforeNumbers = (typedAt: () => number) => (key: string, text: string): string => {
+  const raw = JSON.parse(text) as Record<string, unknown> & { at: number; times: Row[] };
+  if (key === 'about-sent:id-ann') return JSON.stringify({ at: raw.at, own: raw.own, times: [...raw.times.slice(0, -1), [...raw.times.at(-1)!.slice(0, 2), typedAt()]] });
+  if (!key.startsWith('about-edit:id-ann')) return text;
+  return JSON.stringify({ ...raw, nth: undefined });
+};
+const inOlderBuild = async (work: () => Promise<void>, typedAt = () => Date.now()) => {
+  writes = beforeNumbers(typedAt);
+  try {
+    await work();
+  } finally {
+    writes = (_key, value) => value;
+  }
+};
+const putsSent = () => calls.filter((c) => c.method === 'PUT').length;
+
+const openForPicture = async () => {
+  const { desk } = await (await openTab()).edit();
+  const two = await (await openTab()).edit();
+  await wait(3);
+  const place = (id: string, part: object) => desk.edit(desk.latest.current.map((b) => (b.id === id ? { ...b, ...part } : b)), 16, true);
+  const close = desk.open({ changed: () => undefined, saved: () => undefined, place, stopped: () => undefined });
+  let end: (part: { file: number; video: boolean }) => void = () => undefined;
+  const done = desk.carry('a', () => new Promise((go) => (end = go)));
+  await wait(3);
+  const land = async () => {
+    end({ file: 7, video: false });
+    await done;
+    await wait(5);
+    await settle();
+  };
+  return { desk, close, land, two };
+};
+
+for (const older of [false, true])
+  for (const left of [false, true])
+    test(`words typed in ${older ? 'an older' : 'a second'} tab after a pick stay when the picture lands ${left ? 'after its editor was left' : 'in the open editor'}, whatever the device clock did`, async () => {
+      for (const back of [0, 8000, 3_600_000]) {
+        disk.clear();
+        draft = null;
+        const { two, ...one } = await openForPicture();
+        await withClock(-back, async () => {
+          const type = async () => {
+            await typed(two, 'a', 'newest');
+            await wait(5);
+            await settle();
+          };
+          await (older ? inOlderBuild(type) : type());
+          assert.deepEqual([back, idsOf(draft)], [back, ['a', 'newest']]);
+          if (left) {
+            one.close();
+            await settle();
+          }
+          await one.land();
+          assert.deepEqual([back, idsOf(draft)], [back, ['a', 'newest']]);
+          if (!left) assert.deepEqual([back, one.desk.unsaved], [back, true]);
+          one.close();
+          two.close();
+          await settle();
+          const next = await (await openTab()).edit();
+          assert.deepEqual([back, shownIn(next), idsOf(draft)], [back, ['a', 'newest'], ['a', 'newest']]);
+        });
+        assert.equal(calls.some((c) => c.url.endsWith('/publish')), false);
+      }
+    });
+
+test('a pick has a number the other tab counts on from, also once the other tab has saved', async () => {
+  const { two } = await openForPicture();
+  const { picked } = JSON.parse(disk.get('about-sent:id-ann')!) as { picked: number };
+  await withClock(-60_000, async () => {
+    for (const word of ['one', 'two']) {
+      await typed(two, 'a', word);
+      await wait(5);
+      await settle();
+      const sent = JSON.parse(disk.get('about-sent:id-ann')!) as { picked: number; times: Row[] };
+      assert.equal(sent.picked, picked);
+      assert.ok(sent.times.at(-1)![2] > picked);
+    }
+  });
+});
+
+for (const stepped of ['before both', 'between the two', 'not at all'] as const)
+  for (const reopened of ['with the clock still back', 'with the clock put right'] as const)
+    test(`the newest words of a tab from a build without numbers stay, clock set back ${stepped}, opened again ${reopened}`, async () => {
+      for (const back of [8000, 60_000, 3_600_000]) {
+        disk.clear();
+        draft = null;
+        calls = [];
+        const one = await (await openTab()).edit();
+        await typed(one, 'a', 'first');
+        await wait(5);
+        const two = await (await openTab()).edit();
+        const early = stepped === 'before both' ? -back : 0;
+        const late = stepped === 'not at all' ? 0 : -back;
+        await withClock(early, async () => {
+          save = 'cut';
+          await typed(one, 'a', 'first', 'older');
+          await wait(5);
+          save = 'ok';
+        });
+        await withClock(late, () => inOlderBuild(async () => {
+          await typed(two, 'a', 'first', 'newest');
+          await wait(5);
+          await settle();
+        }));
+        assert.deepEqual([back, idsOf(draft)], [back, ['a', 'first', 'newest']]);
+        await withClock(late, async () => {
+          one.close();
+          await settle();
+          two.close();
+          await settle();
+          assert.deepEqual([back, one.desk.unsaved, idsOf(draft)], [back, true, ['a', 'first', 'newest']]);
+        });
+        await withClock(reopened === 'with the clock still back' ? late : 0, async () => {
+          for (let visit = 0; visit < 2; visit++) {
+            const next = await (await openTab()).edit();
+            await settle();
+            next.close();
+            await settle();
+            assert.deepEqual([back, visit, idsOf(draft)], [back, visit, ['a', 'first', 'newest']]);
+          }
+        });
+        assert.equal(calls.some((c) => c.url.endsWith('/publish')), false);
+      }
+    });
+
+test('with a steady clock words typed last still go over an older save an older tab sends late', async () => {
+  const one = await (await openTab()).edit();
+  const two = await (await openTab()).edit();
+  const saves: (() => void)[] = [];
+  held = saves;
+  let twoTyped = 0;
+  await inOlderBuild(async () => {
+    two.set(true, 'a', 'one');
+    await wait(5);
+    two.set(true, 'a', 'one', 'two');
+    twoTyped = Date.now();
+    await wait(5);
+  });
+  held = null;
+  save = 'fail';
+  await typed(one, 'a', 'mine');
+  one.close();
+  await settle();
+  save = 'ok';
+  await inOlderBuild(() => letGo(saves), () => twoTyped);
+  assert.deepEqual(idsOf(draft), ['a', 'one', 'two']);
+  const next = await (await openTab()).edit();
+  await settle();
+  assert.deepEqual([shownIn(next), idsOf(draft), next.desk.unsaved], [['a', 'mine'], ['a', 'mine'], false]);
+});
+
+for (const by of [0, -300, -4000, -60_000, -3_600_000])
+  for (const again of [false, true])
+    test(`one press on retry saves after the server clock went ${by} ms right after another device saved${again ? ', also after a reload' : ''}`, async () => {
+      const tab = await openTab();
+      const e = await tab.edit();
+      await typed(e, 'a', 'one');
+      await wait(20);
+      draft = doc('a', 'theirs');
+      version();
+      await wait(20);
+      serverNow = () => realNow() + by;
+      await typed(e, 'a', 'one', 'two');
+      await wait(5);
+      await settle();
+      if (by === 0) {
+        assert.deepEqual([e.desk.unsaved, idsOf(draft)], [false, ['a', 'one', 'two']]);
+        return;
+      }
+      assert.deepEqual([e.desk.unsaved, idsOf(draft)], [true, ['a', 'theirs']]);
+      if (again) await tab.hide();
+      const shown = again ? await (await openTab()).edit() : e;
+      assert.deepEqual([shownIn(shown), shown.desk.unsaved], [['a', 'one', 'two'], true]);
+      const before = putsSent();
+      assert.equal(await shown.desk.flush(true), true);
+      assert.deepEqual([shown.desk.unsaved, idsOf(draft)], [false, ['a', 'one', 'two']]);
+      assert.ok(putsSent() - before <= 2);
+    });

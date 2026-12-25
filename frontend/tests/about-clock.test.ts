@@ -253,3 +253,45 @@ test('a kept edit is not called newer once the server clock went back against th
   assert.equal(clock.orderOf(typed, read(5_055_000, 50_000, START + 40_000), day), 'after');
   assert.equal(clock.orderOf(typed, read(5_025_000, 22_000, START + 40_000)), 'after');
 });
+
+test('one press is enough when another device saved shortly before the server clock went back', async () => {
+  for (const by of [-300, -4000, -60_000, -3_600_000])
+    for (const ago of [100, 1500, 10_000]) {
+      await fresh();
+      moved = 0;
+      ask();
+      pass(20_000);
+      const other = serverNow();
+      pass(ago);
+      moved = by;
+      pass(1000);
+      const typed = clock.rightNow();
+      pass(700);
+      assert.equal(clock.orderNow(typed, ask(other)), 'unsure', `${by} ${ago}`);
+      for (let press = 0; press < 3; press++) {
+        pass(1500);
+        const pressed = clock.rightNow();
+        assert.equal(clock.orderNow(pressed, ask(other)), 'after', `${by} ${ago} ${press}`);
+      }
+    }
+});
+
+test('an edit from before a save that the server clock dates ahead is never called newer', async () => {
+  for (const by of [-4000, -60_000, -3_600_000])
+    for (const heard of [true, false]) {
+      await fresh();
+      moved = 0;
+      ask();
+      pass(5000);
+      const early = clock.rightNow();
+      pass(5000);
+      if (heard) ask();
+      const other = serverNow();
+      pass(500);
+      moved = by;
+      for (let look = 0; look < 3; look++) {
+        pass(500);
+        assert.notEqual(clock.orderNow(early, ask(other)), 'after', `${by} ${heard} ${look}`);
+      }
+    }
+});

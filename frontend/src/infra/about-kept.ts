@@ -1,5 +1,5 @@
 import { type AboutBlock, type AboutItem, ALIGNS, BLOCK_KINDS, BLOCKS_MAX, COLOR_KEYS, FILLS, FONTS, PHONES } from '@/infra/about-blocks';
-import type { Span } from '@/infra/about-clock';
+import { dayNow, type Span } from '@/infra/about-clock';
 import { lastLogin } from '@/infra/login-mark';
 
 const VERSION = 3;
@@ -222,9 +222,11 @@ export function sentFrom(id: string): Record<string, number> {
   }
 }
 
-const isTimed = (row: unknown): row is [string, number, number] => Array.isArray(row) && typeof row[0] === 'string' && Number.isSafeInteger(row[1]) && typeof row[2] === 'number';
+type Sent = [desk: string, n: number, nth: number, numbered?: 1];
 
-function sentTimes(id: string): [string, number, number][] {
+const isTimed = (row: unknown): row is Sent => Array.isArray(row) && typeof row[0] === 'string' && Number.isSafeInteger(row[1]) && typeof row[2] === 'number';
+
+function sentTimes(id: string): Sent[] {
   try {
     const times = rawIn(SENT_PREFIX + id)?.times;
     return Array.isArray(times) ? times.filter(isTimed) : [];
@@ -239,16 +241,27 @@ export const mostOf = (...all: Record<string, number>[]): Record<string, number>
   return most;
 };
 
-export function sentBefore(id: string, nth: number, own: Record<string, number>): Record<string, number> {
+export function sentBefore(id: string, nth: number, day: number, own: Record<string, number>): Record<string, number> {
   const others = sentTimes(id).filter(([desk, n]) => n > (own[desk] ?? 0));
-  return others.some(([, , typed]) => typed > nth) ? own : mostOf(own, ...others.map(([desk, n]) => ({ [desk]: n })));
+  return others.some(([, , typed, numbered]) => typed > (numbered ? nth : Math.min(nth, day))) ? own : mostOf(own, ...others.map(([desk, n]) => ({ [desk]: n })));
 }
+
+const pickedIn = (id: string): number => {
+  const picked = rawIn(SENT_PREFIX + id)?.picked;
+  return Number.isSafeInteger(picked) ? (picked as number) : 0;
+};
 
 export function noteSent(id: string, desk: string, n: number, typed: number): void {
   try {
     const { [desk]: _, ...rest } = sentFrom(id);
     const own = Object.fromEntries([...Object.entries(rest), [desk, n]].slice(-SENT_DESKS));
-    localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ at: Date.now(), own, times: [...sentTimes(id), [desk, n, typed]].slice(-SENT_TIMES) }));
+    localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ at: Date.now(), own, times: [...sentTimes(id), [desk, n, typed, 1]].slice(-SENT_TIMES), picked: pickedIn(id) }));
+  } catch {}
+}
+
+export function notePick(id: string, nth: number): void {
+  try {
+    localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ at: Date.now(), own: sentFrom(id), times: sentTimes(id), picked: nth }));
   } catch {}
 }
 
@@ -257,7 +270,7 @@ export function notePress(id: string, desk: string, nth: number): void {
     const raw = rawIn(SENT_PREFIX + id);
     const times = sentTimes(id);
     const last = times.findLastIndex(([key]) => key === desk);
-    if (raw && last >= 0) localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ ...raw, times: times.map((row, i) => (i === last ? [desk, row[1], Math.max(row[2], nth)] : row)) }));
+    if (raw && last >= 0) localStorage.setItem(SENT_PREFIX + id, JSON.stringify({ ...raw, times: times.map((row, i) => (i === last ? [desk, row[1], Math.max(row[2], nth), 1] : row)) }));
   } catch {}
 }
 
@@ -266,7 +279,7 @@ export function nextNth(id: string): number {
   try {
     const copies = keptKeys().filter((key) => isOf(key, id)).map((key) => rawIn(key) ?? {});
     const kept = copies.flatMap((raw) => [nthOf(raw), isRaw(raw.pressed) ? nthOf(raw.pressed) : 0]);
-    return Math.max(now, ...[...kept, ...sentTimes(id).map(([, , typed]) => typed)].map((nth) => nth + 1));
+    return Math.max(now, ...[...kept, pickedIn(id), ...sentTimes(id).map(([, , typed]) => typed)].map((nth) => nth + 1));
   } catch {
     return now;
   }
@@ -300,7 +313,7 @@ function editIn(key: string): KeptCopy | null {
 
 export function keptOf(id: string, name: string): KeptCopy[] {
   const rank = (key: string) => [`${OLDER_PREFIX}${id}:${name}`, `${OLDER_PREFIX}${id}:`, keyOf(id)].indexOf(key);
-  const known = (edit: KeptCopy) => (edit.key === keyOf(id) && edit.dated ? { ...edit, own: sentBefore(id, edit.nth, edit.own) } : edit);
+  const known = (edit: KeptCopy) => (edit.key === keyOf(id) && edit.dated ? { ...edit, own: sentBefore(id, edit.nth, dayNow(edit.at, edit.typed), edit.own) } : edit);
   try {
     const all = keptKeys().filter((key) => isOf(key, id));
     return all
