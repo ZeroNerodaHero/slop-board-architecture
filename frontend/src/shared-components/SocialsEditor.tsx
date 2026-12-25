@@ -85,13 +85,13 @@ function LinkRow({ link, i, focus, handle, item, onChange, onRemove }: LinkRowPr
       data-kind={link.kind}
       {...item}
       className={cn(
-        'grid grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 sm:grid-cols-[auto_auto_minmax(0,1fr)_9rem_auto]',
+        'grid grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 slim:gap-1.5 slim:px-2 sm:grid-cols-[auto_auto_minmax(0,1fr)_9rem_auto]',
         handle.held && 'bg-backgroundTertiary'
       )}
     >
       <DragHandle id={`socials-drag-${i}`} {...handle} />
       <Tooltip content={link.kind}>
-        <span role="img" aria-label={link.kind} className="flex h-9 w-9 items-center justify-center text-textSecondary">
+        <span role="img" aria-label={link.kind} className="flex h-9 w-9 items-center justify-center text-textSecondary slim:w-7">
           <Icon aria-hidden size={20} />
         </span>
       </Tooltip>
@@ -126,7 +126,7 @@ function LinkRow({ link, i, focus, handle, item, onChange, onRemove }: LinkRowPr
           type="button"
           aria-label={`remove link ${i + 1}`}
           onClick={onRemove}
-          className={cn(ICON_BUTTON, 'col-start-4 row-start-1 hover:border-decrease hover:text-decrease sm:col-start-5')}
+          className={cn(ICON_BUTTON, 'slim:relative slim:after:absolute slim:after:-inset-x-1 slim:after:-inset-y-[7px] col-start-4 row-start-1 hover:border-decrease hover:text-decrease sm:col-start-5')}
         >
           <RiCloseLine aria-hidden size={16} />
         </button>
@@ -206,7 +206,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone, bar
   const SizeIcon = SOCIAL_ICON[kinds[0] ?? 'web'];
 
   return (
-    <div ref={root} id="socials-editor" className="flex flex-col gap-5 rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
+    <div ref={root} id="socials-editor" className="flex flex-col gap-5 rounded-card border border-primaryStroke bg-backgroundSecondary p-4 slim:gap-4 slim:p-2.5">
       <h2 ref={heading} tabIndex={-1} className={cn('font-semibold text-textPrimary outline-none', bare && 'sr-only')}>
         your links
       </h2>
@@ -289,7 +289,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone, bar
 
           <fieldset className="m-0 border-0 p-0">
             <legend className={SECTION_TITLE}>size</legend>
-            <div role="presentation" className="mt-1.5 grid grid-cols-3 gap-4 max-md:gap-2">
+            <div role="presentation" className="mt-1.5 grid grid-cols-3 gap-4 max-md:gap-2 slim:grid-cols-[repeat(auto-fit,minmax(4rem,1fr))]">
               {SOCIALS_SIZES.map((size) => (
                 <OptionCard
                   key={size}

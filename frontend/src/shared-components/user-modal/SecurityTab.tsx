@@ -320,7 +320,7 @@ function LoggedIn({ me }: { me: string }) {
 
 const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
 const CHIP =
-  'flex min-w-0 items-center gap-2 rounded-control border border-primaryStroke bg-backgroundSecondary py-1.5 pl-1.5 pr-3 text-sm font-semibold leading-5 text-textPrimary max-md:min-h-11';
+  'flex min-w-0 items-center gap-2 rounded-control border border-primaryStroke bg-backgroundSecondary py-1.5 pl-1.5 pr-3 text-sm font-semibold leading-5 text-textPrimary max-md:min-h-11 slim:min-h-9';
 
 function LinkedPicture({ provider, src }: { provider: string; src?: string | null }) {
   const [broken, setBroken] = useState<string | null>(null);
@@ -335,7 +335,7 @@ function LinkedPicture({ provider, src }: { provider: string; src?: string | nul
   return <img src={src} alt="" referrerPolicy="no-referrer" onError={() => setBroken(src)} className={`${box} object-cover`} />;
 }
 
-const SLOT_BONE = 'h-[34px] w-14 shrink-0 max-md:h-11';
+const SLOT_BONE = 'h-[34px] w-14 shrink-0 max-md:h-11 slim:h-9';
 
 function LinkedLoginsSkeleton() {
   return (
@@ -408,14 +408,14 @@ function LinkedLogins() {
                 key={p}
                 id={`sec-provider-${p}`}
                 data-linked={on ? 'true' : 'false'}
-                className={`flex items-center justify-between gap-x-4 gap-y-1.5 py-1.5 ${on ? '' : 'flex-wrap'}`}
+                className={`flex items-center justify-between gap-x-4 gap-y-1.5 py-1.5 slim:flex-wrap ${on ? '' : 'flex-wrap'}`}
               >
-                <span className="flex shrink-0 items-center gap-2 text-sm font-semibold">
+                <span className="flex shrink-0 items-center gap-2 text-sm font-semibold slim:text-[0.9375rem]">
                   <ProviderIcon provider={p} />
                   {providerLabel(p)}
                 </span>
                 {on ? (
-                  <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="flex min-w-0 items-center gap-1.5 slim:ml-auto">
                     <span className={CHIP}>
                       <LinkedPicture provider={p} src={on.avatar} />
                       <Tooltip content={`since ${new Date(on.linked_at).toLocaleDateString()}`}>

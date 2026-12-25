@@ -374,7 +374,7 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
 
   return (
     <div className="group/bubble relative mt-3.5">
-      <div className="flex h-16 items-center rounded-control border border-primaryStroke bg-background pl-3.5 pr-1 focus-within:border-primaryBlue bubble:rounded-card">
+      <div className="flex h-16 items-center rounded-control slim:h-12 border border-primaryStroke bg-background pl-3.5 pr-1 focus-within:border-primaryBlue bubble:rounded-card">
         <textarea
           ref={area}
           id="profile-bio"
@@ -503,7 +503,7 @@ export function ProfileTab() {
           )}
           {picking && <AvatarDialog name={name} version={avatar} custom={customAvatar} onClose={() => setPicking(false)} />}
           <div className="min-w-0 flex-1 select-none">
-            <p className="flex items-center gap-1.5 font-semibold leading-tight">
+            <p className="flex items-center gap-1.5 font-semibold leading-tight slim:flex-wrap">
               <span className={cn('truncate', !name && 'font-normal text-textTertiary')}>{me ?? 'anonymous'}</span>
               {me ? (
                 <Tooltip content="logged in: this name is yours">
@@ -520,7 +520,7 @@ export function ProfileTab() {
                   const words = groupWords(group);
                   return (
                     <Tooltip key={group.name} content={`${words.title}${words.tag ? ` #${words.tag}` : ''}: change it in groups`}>
-                      <button type="button" onClick={() => pickTab('groups')} className="shrink-0">
+                      <button type="button" onClick={() => pickTab('groups')} className="shrink-0 slim:relative slim:after:absolute slim:after:inset-x-0 slim:after:-bottom-1 slim:after:-top-4">
                         <Badge group={group} />
                       </button>
                     </Tooltip>
@@ -528,7 +528,7 @@ export function ProfileTab() {
                 })}
             </p>
             {named && (
-              <div className="mt-1 flex flex-wrap gap-1.5">
+              <div className="mt-1 flex flex-wrap gap-1.5 slim:mt-2 slim:gap-y-2">
                 <Link
                   id="profile-your-page"
                   to={`/profile/${name}`}

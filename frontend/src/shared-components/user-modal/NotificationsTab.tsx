@@ -15,7 +15,7 @@ import {
 import type { NotificationKind } from '@/infra/frames';
 import { Button } from '@/shared-components/Button';
 import { AccountGate } from '@/shared-components/user-modal/AccountGate';
-import { Checkbox, FIELDSET, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
+import { Checkbox, FIELDSET, ROW_CARD, ROW_ICON, ROW_LIST, ROW_NAME, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { SoundsSection } from '@/shared-components/user-modal/SoundsSection';
 import { cn } from '@/utils/cn';
 
@@ -61,7 +61,7 @@ export function NotificationsTab() {
       <fieldset className={FIELDSET}>
         <legend className={SECTION_TITLE}>inbox</legend>
         <div className="relative mt-2">
-          <ul className="flex flex-col gap-3" inert={!loaded && failed}>
+          <ul className={cn(ROW_LIST, 'gap-3')} inert={!loaded && failed}>
             {KINDS.map(({ kind, label, icon }) => {
               const on = loaded && settings[kind];
               return (
@@ -69,14 +69,15 @@ export function NotificationsTab() {
                   <label
                     htmlFor={`notify-${kind}`}
                     className={cn(
-                      'flex items-center gap-4 rounded-card border bg-background p-4 transition-[border-color,color] duration-150',
+                      ROW_CARD,
+                      'gap-4 p-4 transition-[border-color,color] duration-150',
                       loaded ? 'cursor-pointer' : 'cursor-default',
                       on ? 'border-primaryBlue' : 'border-primaryStroke hover:border-secondaryStroke',
                       'has-[:focus-visible]:border-primaryBlue'
                     )}
                   >
-                    <span className={cn('shrink-0', on ? 'text-primaryBlue' : 'text-textTertiary')}>{icon}</span>
-                    <span className="min-w-0 flex-1 font-semibold leading-tight">{label}</span>
+                    <span className={cn(ROW_ICON, on ? 'text-primaryBlue' : 'text-textTertiary')}>{icon}</span>
+                    <span className={cn(ROW_NAME, 'min-w-0 flex-1')}>{label}</span>
                     <span className={cn('shrink-0 text-xs font-semibold', on ? 'text-primaryBlue' : 'text-textTertiary', !loaded && 'invisible')}>
                       {on ? 'on' : 'off'}
                     </span>

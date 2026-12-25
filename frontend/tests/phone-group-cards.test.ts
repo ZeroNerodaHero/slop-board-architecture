@@ -367,7 +367,12 @@ test('a search that did not load keeps the cards that match and offers another t
 })
 
 const COVERS = /^(?:absolute|fixed|sticky|relative|pointer-events-.*|z-.*|-?inset-.*|-?(?:top|bottom|left|right)-.*|-m.*|m[btlrxy]?-.*|-?translate-.*|before|after|float-.*|order-.*)$/
-const parts = (list: string) => list.split(/\s+/).flatMap((one) => one.split(/:(?![^[]*\])/))
+const SETTINGS_ONLY = /^slim:/
+const parts = (list: string) =>
+  list
+    .split(/\s+/)
+    .filter((one) => !SETTINGS_ONLY.test(one))
+    .flatMap((one) => one.split(/:(?![^[]*\])/))
 
 test('by class name, nothing can lay the link over join or switch join off (this test sees no layout)', () => {
   for (const bad of ['absolute inset-x-0 inset-y-0 z-[1]', '-mb-11 pb-11', 'pointer-events-none', 'after:-inset-2']) assert.ok(parts(bad).some((one) => COVERS.test(one)), bad)

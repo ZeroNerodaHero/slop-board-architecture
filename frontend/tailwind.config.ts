@@ -106,6 +106,7 @@ export default {
     plugin(({ addVariant }) => {
       addVariant('soft', ':root[data-shape="soft"] &');
       addVariant('bubble', ':root[data-shape="bubble"] &');
+      addVariant('slim', '@media (max-width: 767.98px) { [data-slim] &:where(:not([data-slim] dialog *)) }');
       addVariant('beside', ['@media (min-width: 1024px) { &:where(:not([data-chat] *, [data-chat])) }', '&:where([data-chat="beside"], [data-chat="beside"] *)']);
     })
   ]

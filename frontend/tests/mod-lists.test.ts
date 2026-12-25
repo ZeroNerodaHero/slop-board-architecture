@@ -200,7 +200,7 @@ test('cards hold a face, a name, one muted line and a boxed action', () => {
   assert.match(lists, /<div className="truncate text-sm font-semibold">/);
   assert.match(lists, /<div className="truncate text-xs text-textTertiary">\{line\}<\/div>/);
   assert.match(lists, /const CARD_GRID = 'grid grid-cols-2 content-start gap-2 p-2\.5 max-sm:grid-cols-1';/);
-  assert.match(lists, /export const CARD_ACTION = '!h-6 !px-2 !py-0 text-xs max-md:!min-h-0';/);
+  assert.match(lists, /export const CARD_ACTION = '!h-6 !px-2 !py-0 text-xs max-md:!min-h-0 slim:!h-9 slim:!px-2\.5 slim:text-sm';/);
   assert.match(timeouts, /<span className="inline-grid tabular-nums text-decrease">\s*<span aria-hidden className="invisible col-start-1 row-start-1">\s*\{clockShape\(secs\)\} left\s*<\/span>\s*<span className="col-start-1 row-start-1">\{clockWords\(secs\)\} left<\/span>/);
   assert.doesNotMatch(timeouts + lists, /min-w-\[\d+ch\]/);
   assert.match(lists, /<div className="truncate text-sm font-semibold">\{head \? head\(marked\) : marked\}<\/div>/);
@@ -213,7 +213,7 @@ test('every action is a labelled button with a tooltip', () => {
   assert.match(timeouts, /head=\{\s*item\.member && more\.length > 0\s*\? \(marked\) => \(\s*<Tooltip content="extend">\s*<HoverMenu label=\{`extend \$\{item\.name\}`\} items=\{more\} onPick=\{\(add\) => extend\(item, add\)\} className=\{NAME_MENU\}>\s*\{marked\}/);
   assert.doesNotMatch(timeouts, />\s*extend\s*<\/HoverMenu>/);
   assert.match(bans, /<Tooltip content="unban">\s*<Button[^>]*?aria-label=\{`unban \$\{item\.name\}`\}/);
-  assert.match(bans, /<Button id="ban-submit" type="submit" size="sm" variant="danger" disabled=\{!who \|\| listed \|\| banning\} className="w-16 shrink-0">/);
+  assert.match(bans, /<Button id="ban-submit" type="submit" size="sm" variant="danger" disabled=\{!who \|\| listed \|\| banning\} className="w-16 shrink-0 slim:ml-auto">/);
   assert.match(bans, /<ConfirmDialog\s+id="unban-confirm"/);
   assert.match(bans, /onKeyDown=\{opensOnDelete\(\(\) => setUnbanning\(item\)\)\}/);
 });

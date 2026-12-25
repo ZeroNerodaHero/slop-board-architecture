@@ -327,6 +327,7 @@ export function DragHandle({ id, label, held, hold = false, axis = 'y', handleRe
         onContextMenu={hold ? noMenu : undefined}
         className={cn(
           'flex shrink-0 select-none items-center justify-center rounded-control border border-transparent p-0.5 text-textTertiary transition-colors duration-150 hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none',
+          'slim:relative slim:after:absolute slim:after:-inset-x-1.5 slim:after:-inset-y-[11px]',
           hold ? 'touch-manipulation [-webkit-touch-callout:none]' : 'touch-none',
           held ? 'cursor-grabbing border-primaryBlue text-primaryBlue' : 'cursor-grab active:cursor-grabbing',
           className

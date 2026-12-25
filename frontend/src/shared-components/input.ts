@@ -5,7 +5,9 @@ export const PREFIX_TAG = 'flex shrink-0 items-center justify-center font-code t
 
 export const PREFIX_TONE = { empty: 'bg-backgroundTertiary text-textTertiary', filled: 'bg-primaryBlue text-background', bad: 'bg-decrease text-background' } as const;
 
-export const CONTROL_HEIGHT = 'h-7 max-md:h-11';
+export const CONTROL_HEIGHT = 'h-7 max-md:h-11 slim:h-9';
+
+export const SLIM_TAP = 'slim:relative slim:after:absolute slim:after:inset-x-0 slim:after:-inset-y-[5px]';
 
 export const INPUT_BUTTON = 'px-3 py-[3px] text-base leading-snug max-md:min-h-10';
 

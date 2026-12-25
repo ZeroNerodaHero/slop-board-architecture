@@ -438,7 +438,7 @@ function PicturesSection({ server, room, draft, pictures }: ManageProps & { draf
   }
 
   return (
-    <section id="manage-pictures" className="flex flex-wrap items-start gap-4 py-6 first:pt-0 last:pb-0">
+    <section id="manage-pictures" className="flex flex-wrap items-start gap-4 py-6 first:pt-0 last:pb-0 slim:py-4 slim:first:pt-0 slim:last:pb-0">
       {pictures && (
         <div className="flex flex-col gap-2">
           <h3 className={SECTION_TITLE}>group image</h3>
@@ -456,7 +456,7 @@ function PicturesSection({ server, room, draft, pictures }: ManageProps & { draf
         </div>
       )}
       {pictures && (
-        <div className="flex min-w-48 flex-1 flex-col gap-2">
+        <div className="flex min-w-48 flex-1 flex-col gap-2 slim:min-w-40">
           <h3 className={SECTION_TITLE}>group banner</h3>
           <div id="manage-banner" className="group/banner relative h-24 overflow-hidden rounded-card border border-primaryStroke" style={{ backgroundColor: color }}>
             <UploadProgress kind="bucket" state={bannerUp.state} onRetry={() => clickInput('manage-banner-pick')} className="h-full">
@@ -494,9 +494,10 @@ function PicturesSection({ server, room, draft, pictures }: ManageProps & { draf
   );
 }
 
-const TEXT_SAVE = 'text-sm font-semibold text-primaryBlue transition-transform duration-100';
+const TEXT_SAVE =
+  'text-sm font-semibold text-primaryBlue transition-transform duration-100 slim:relative slim:self-stretch slim:after:absolute slim:after:-inset-x-1 slim:after:-inset-y-0.5';
 
-const COLOR_ROW_LABEL = 'w-20 shrink-0 text-sm text-textSecondary max-md:w-full';
+const COLOR_ROW_LABEL = 'w-20 shrink-0 text-sm text-textSecondary max-md:w-full slim:-mb-1.5';
 
 function ColorSection({ server, room, run, draft }: ManageProps & { draft: ColorDraft }) {
   const { color, ink, changed } = draft;
@@ -522,11 +523,11 @@ function ColorSection({ server, room, run, draft }: ManageProps & { draft: Color
           if (changed) void save();
         }}
       >
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 slim:gap-y-4">
           <span className={COLOR_ROW_LABEL}>primary</span>
           <GroupColorPick id="group-color" value={color} onChange={(hex) => draft.pick({ color: hex })} />
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 slim:gap-y-4">
           <span className={COLOR_ROW_LABEL}>secondary</span>
           <GroupTextPick id="group-text-color" value={ink} background={color} onChange={(hex) => draft.pick({ ink: hex })} />
         </div>
@@ -728,7 +729,7 @@ function PrivacySection({ server, room, run }: ManageProps) {
   const why = nsfwLock(room);
   const showNsfw = room.owner || room.admin;
   return (
-    <section id="manage-privacy" className="flex flex-col gap-4 py-6 first:pt-0 last:pb-0">
+    <section id="manage-privacy" className="flex flex-col gap-4 py-6 first:pt-0 last:pb-0 slim:gap-3 slim:py-4 slim:first:pt-0 slim:last:pb-0">
       <div className="flex items-center justify-between gap-4">
         <label htmlFor="room-private" className="text-sm font-semibold text-textPrimary">
           server privacy
@@ -743,7 +744,7 @@ function PrivacySection({ server, room, run }: ManageProps) {
       <GroupShieldSection server={server} room={room} />
       {showNsfw && (
         <div>
-          <div id="manage-nsfw" className="flex min-h-[34px] items-center justify-between gap-4 max-md:min-h-10">
+          <div id="manage-nsfw" className="flex min-h-[34px] items-center justify-between gap-4 max-md:min-h-10 slim:min-h-9">
             <span className="flex items-center gap-1.5">
               <label htmlFor="group-adult" className="text-sm font-semibold text-textPrimary">
                 nsfw
@@ -811,7 +812,7 @@ function NsfwTip() {
         onKeyDown={(e) => {
           if (e.key === 'Escape') setTapped(false);
         }}
-        className="-m-1 inline-flex rounded-control p-1 text-textTertiary transition-[color,transform] duration-150 hover:text-textPrimary focus-visible:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+        className="-m-1 inline-flex rounded-control p-1 slim:relative slim:after:absolute slim:after:-inset-2.5 text-textTertiary transition-[color,transform] duration-150 hover:text-textPrimary focus-visible:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
       >
         <RiInformationLine aria-hidden size={16} />
       </button>
@@ -820,7 +821,7 @@ function NsfwTip() {
 }
 
 const MEMBER_ACT =
-  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke text-textTertiary transition-[color,border-color,transform] duration-100 hover:border-secondaryStroke hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100';
+  'slim:relative slim:after:absolute slim:after:-inset-x-[3px] slim:after:-inset-y-[7px] inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke text-textTertiary transition-[color,border-color,transform] duration-100 hover:border-secondaryStroke hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100';
 
 function MembersSection({ server, room, me, run }: ManageProps & { me: string | null }) {
   const [handing, setHanding] = useState<string | null>(null);
@@ -834,7 +835,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
 
   return (
     <section id="manage-members-section" className="flex flex-col gap-2">
-      <div id="manage-members-tools" className="flex items-center gap-2">
+      <div id="manage-members-tools" className="flex items-center gap-2 slim:flex-wrap">
         <SearchInput
           id="manage-members-search"
           label="search members"
@@ -845,7 +846,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}
-          className="flex-1"
+          className="flex-1 slim:basis-24"
         />
         {room.perms.appearance && room.member_order !== undefined && (
           <Segmented
@@ -854,7 +855,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
             options={ORDERS}
             value={order}
             onChange={(next) => void run(() => api.setMemberOrder(server, next))}
-            className="h-8 shrink-0 max-md:h-10"
+            className="h-8 shrink-0 max-md:h-10 slim:grow"
           />
         )}
       </div>
@@ -875,17 +876,17 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
               key={member.name}
               data-member={member.name}
               data-owner={member.owner || undefined}
-              className="flex flex-col gap-2 rounded-card border border-primaryStroke p-3"
+              className="flex flex-col gap-2 rounded-card border border-primaryStroke p-3 slim:gap-3.5"
             >
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 slim:flex-wrap slim:gap-y-3">
                 <Face name={member.name} version={member.avatar ?? null} className="h-8 w-8 shrink-0" />
-                <div className="flex min-w-0 flex-1 items-center gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2 slim:basis-[4.5rem]">
                   <span className="truncate font-medium">{member.name}</span>
                   {member.owner && <OwnerMark name={ownerRoleOf(room)} words size={12} />}
                   {member.possible_alt && <AltChip id={`member-alt-${member.name}`} />}
                 </div>
                 {acts && (
-                  <div data-acts className="flex shrink-0 items-center gap-1">
+                  <div data-acts className="flex shrink-0 items-center gap-1 slim:ml-auto">
                     {kickable &&
                       (quiet ? (
                         <Tooltip content={`lift timeout · until ${untilWords(member.timeout ?? 0)}`}>
@@ -965,7 +966,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                 )}
               </div>
               {second && (
-                <div data-roles className="flex flex-wrap items-center gap-1.5 pl-10">
+                <div data-roles className="flex flex-wrap items-center gap-1.5 pl-10 slim:gap-y-4">
                   {member.roles.map((role) => (
                     <span
                       key={role.id}
@@ -979,7 +980,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           <button
                             type="button"
                             data-icon14
-                            className="-mr-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-control text-textTertiary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+                            className="-mr-1 inline-flex h-4 w-4 slim:relative slim:after:absolute slim:after:-inset-x-1 slim:after:-inset-y-3 shrink-0 items-center justify-center rounded-control text-textTertiary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                             aria-label={`take ${role.name} from ${member.name}`}
                             onClick={() => void run(() => api.takeRole(server, role.id, member.name))}
                           >
@@ -995,7 +996,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                         label={`give ${member.name} a role`}
                         items={offer.map((role) => ({ key: role.id, label: role.name, color: role.color }))}
                         onPick={(id) => void run(() => api.giveRole(server, id, member.name))}
-                        className={cn(MEMBER_ACT, 'h-6 w-6')}
+                        className={cn(MEMBER_ACT, 'h-6 w-6 slim:after:-inset-y-[9px]')}
                       >
                         <RiAddLine aria-hidden size={14} />
                       </HoverMenu>
@@ -1228,7 +1229,7 @@ function BansSection({ server }: ManageProps) {
   return (
     <div className="flex flex-col gap-2.5">
       <form
-        className="flex gap-2 max-sm:grid max-sm:grid-cols-[1fr_1fr_auto]"
+        className="flex gap-2 max-sm:grid max-sm:grid-cols-[1fr_1fr_auto] slim:flex slim:flex-wrap"
         onSubmit={(e) => {
           e.preventDefault();
           void ban();
@@ -1244,7 +1245,7 @@ function BansSection({ server }: ManageProps) {
           onKeyDown={clearOnEscape(name, () => setName(''))}
           placeholder="username"
           maxLength={32}
-          className="flex-1"
+          className="flex-1 slim:basis-28"
         />
         <ModField
           id="ban-reason"
@@ -1254,9 +1255,9 @@ function BansSection({ server }: ManageProps) {
           onKeyDown={clearOnEscape(reason, () => setReason(''))}
           placeholder="reason"
           maxLength={ABOUT_CAP}
-          className="flex-1"
+          className="flex-1 slim:basis-28"
         />
-        <Button id="ban-submit" type="submit" size="sm" variant="danger" disabled={!who || listed || banning} className="w-16 shrink-0">
+        <Button id="ban-submit" type="submit" size="sm" variant="danger" disabled={!who || listed || banning} className="w-16 shrink-0 slim:ml-auto">
           ban
         </Button>
       </form>
@@ -1521,14 +1522,14 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
       return (
         <li key={name} data-channel={name} data-open {...reorder.item(name)} className="rounded-card border border-primaryBlue bg-background">
           <form id="channel-form" onSubmit={(e) => void save(e)}>
-            <div className="flex items-center gap-2.5 border-b border-primaryStroke px-2.5 py-2">
+            <div className="flex items-center gap-2.5 border-b border-primaryStroke px-2.5 py-2 slim:flex-wrap slim:gap-y-2">
               {handle}
-              <span className="flex min-w-0 flex-1 text-[15px] font-semibold">
+              <span className="flex min-w-0 flex-1 text-[15px] font-semibold slim:basis-auto slim:text-[0.9375rem]">
                 <ChannelWord item={item} name={clean || name} />
               </span>
               <SeersMark roles={shown} />
               {canDelete && (
-                <Button id="channel-delete" size="sm" variant="outline-danger" className="gap-1 border-decrease/40 px-2 py-1 text-xs" onClick={() => setSure(name)}>
+                <Button id="channel-delete" size="sm" variant="outline-danger" className="gap-1 border-decrease/40 px-2 py-1 text-xs slim:ml-auto slim:px-3 slim:text-sm" onClick={() => setSure(name)}>
                   <RiDeleteBinLine aria-hidden size={14} />
                   delete
                 </Button>
@@ -1647,7 +1648,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
                         aria-pressed={open.cooldown === seconds}
                         onClick={() => setDraft({ ...open, cooldown: seconds })}
                         className={cn(
-                          'py-1.5 text-sm font-semibold focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
+                          'py-1.5 text-sm font-semibold slim:min-h-10 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
                           open.cooldown === seconds ? 'bg-primaryBlue/10 text-primaryBlue' : 'text-textTertiary hover:text-textPrimary'
                         )}
                       >
@@ -1674,7 +1675,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     const seconds = item.cooldown ?? 0;
     const body = (
       <>
-        <span className="flex min-w-0 flex-1 font-semibold">
+        <span className="flex min-w-0 flex-1 font-semibold slim:basis-auto slim:text-[0.9375rem]">
           <ChannelWord item={item} name={name} />
         </span>
         <SeersMark roles={keptTo(room, name)} />
@@ -1704,14 +1705,14 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
             id={`channel-open-${name}`}
             type="button"
             aria-label={`edit ${isVoice(item) ? '' : '#'}${name}`}
-            className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2.5 text-left focus-visible:outline-none focus-visible:[&>span:first-child]:text-primaryBlue"
+            className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2.5 text-left slim:relative slim:min-h-10 slim:flex-wrap slim:gap-y-0 slim:py-1 slim:pr-8 focus-visible:outline-none focus-visible:[&>span:first-child]:text-primaryBlue"
             onClick={() => setDraft(draftOf(item))}
           >
             {body}
-            <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary" />
+            <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary slim:absolute slim:right-2.5 slim:top-1/2 slim:-translate-y-1/2" />
           </button>
         ) : (
-          <span className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2.5">{body}</span>
+          <span className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2.5 slim:min-h-10 slim:flex-wrap slim:gap-y-0 slim:py-1">{body}</span>
         )}
       </li>
     );
@@ -1933,7 +1934,15 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     }
   }
 
-  const slot = (node: ReactNode) => (head ? createPortal(node, head) : node);
+  const slot = (node: ReactNode) =>
+    head
+      ? createPortal(
+          <div data-slim className="contents">
+            {node}
+          </div>,
+          head
+        )
+      : node;
   const backButton = (
     <Tooltip content="back">
       <button id="role-back" type="button" aria-label="back" onClick={back} className={ROLE_BACK}>
@@ -2018,14 +2027,14 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
         {slot(
           <div id="role-head" className={ROLE_HEAD}>
             {backButton}
-            <h2 id="role-title" className={cn(ROLE_TITLE, 'flex-1')} style={{ borderColor: open.color }}>
+            <h2 id="role-title" className={cn(ROLE_TITLE, 'flex-1 slim:basis-auto')} style={{ borderColor: open.color }}>
               <span className="truncate">{open.name.trim() || openRole.name}</span>
             </h2>
             <Button
               id="role-delete"
               size="sm"
               variant="outline-danger"
-              className="shrink-0 gap-1 border-decrease/40 px-2 py-1 text-xs"
+              className="shrink-0 gap-1 border-decrease/40 px-2 py-1 text-xs slim:ml-auto slim:px-3 slim:text-sm"
               disabled={removing || !mayWrite}
               onClick={() => void remove()}
             >
@@ -2039,7 +2048,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
             <label htmlFor="role-name" className={ROLE_LABEL}>
               name
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 slim:flex-wrap">
               <input
                 id="role-name"
                 value={open.name}
@@ -2053,7 +2062,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
                   selected.current = e.currentTarget;
                   e.currentTarget.select();
                 }}
-                className={cn(INPUT, 'min-w-0 flex-1')}
+                className={cn(INPUT, 'min-w-0 flex-1 slim:basis-32')}
               />
               <div role="group" aria-label="colour" className="flex shrink-0 items-center gap-1">
                 {SWATCHES.map((swatch) => {
@@ -2087,7 +2096,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
                       value={open.color}
                       onChange={(e) => setDraft({ ...open, color: e.target.value })}
                       aria-label="any colour"
-                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0 slim:-top-[7px] slim:h-10"
                     />
                   </label>
                 </Tooltip>
@@ -2133,7 +2142,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
                   aria-pressed={open.cooldown === seconds}
                   onClick={() => setDraft({ ...open, cooldown: seconds })}
                   className={cn(
-                    'py-1.5 text-sm font-semibold focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
+                    'py-1.5 text-sm font-semibold slim:min-h-10 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
                     open.cooldown === seconds ? 'bg-primaryBlue/10 text-primaryBlue' : 'text-textTertiary hover:text-textPrimary'
                   )}
                 >
@@ -2164,7 +2173,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
               }}
             >
               <OwnerRowBody name={ownerRole} />
-              <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary" />
+              <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary slim:absolute slim:right-2.5 slim:top-1/2 slim:-translate-y-1/2" />
             </button>
           ) : (
             <span className={cn(ROLE_ROW, 'cursor-default hover:bg-transparent')}>
@@ -2203,7 +2212,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
                   }}
                 >
                   {body}
-                  <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary" />
+                  <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary slim:absolute slim:right-2.5 slim:top-1/2 slim:-translate-y-1/2" />
                 </button>
               ) : (
                 <span className={cn(ROLE_ROW, 'cursor-default hover:bg-transparent')}>{body}</span>
@@ -2224,10 +2233,10 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
   );
 }
 
-const ROLE_HEAD = 'flex min-w-0 items-center gap-3 pr-12 max-md:pr-0';
+const ROLE_HEAD = 'flex min-w-0 items-center gap-3 pr-12 max-md:pr-0 slim:flex-wrap slim:gap-y-2';
 
 const ROLE_BACK =
-  'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-[color,border-color,transform] duration-100 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100';
+  'slim:relative slim:after:absolute slim:after:-inset-[7px] flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-[color,border-color,transform] duration-100 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100';
 
 const ROLE_TITLE = 'flex min-w-0 items-center gap-2 border-l-4 pl-3 text-xl font-semibold leading-tight';
 
@@ -2239,7 +2248,7 @@ const ROLE_LABEL = 'text-xs font-semibold text-textSecondary';
 
 const TILE_GRID = 'grid grid-cols-6 gap-1.5 md:grid-cols-[repeat(6,minmax(0,1fr))]';
 
-const ROLE_ROW = 'flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left hover:bg-primaryStroke/20';
+const ROLE_ROW = 'flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left slim:relative slim:min-h-10 slim:flex-wrap slim:gap-y-0 slim:py-1 slim:pr-8 slim:[&>span:first-child]:basis-auto slim:[&>span:first-child]:text-[0.9375rem] hover:bg-primaryStroke/20';
 
 function OwnerRowBody({ name }: { name: string }) {
   return (
@@ -2255,7 +2264,7 @@ function OwnerRowBody({ name }: { name: string }) {
 
 const SWATCHES: string[] = COLORS.slice(0, 3).map((color) => color.toLowerCase());
 
-const SWATCH = 'h-[30px] w-[30px] shrink-0 rounded-control border-2';
+const SWATCH = 'slim:relative slim:after:absolute slim:after:-inset-x-0.5 slim:after:-inset-y-2 h-[30px] w-[30px] shrink-0 rounded-control border-2';
 
 const SWATCH_ON = 'border-textPrimary outline outline-2 -outline-offset-4 outline-background';
 
@@ -2279,7 +2288,7 @@ export function ManageBody({
   head: HTMLElement | null;
 }) {
   return (
-    <>
+    <div data-slim className="contents">
       {tab === 'about' && (
         <div className="divide-y divide-primaryStroke">
           <ProfileSections server={server} room={room} run={run} />
@@ -2299,6 +2308,6 @@ export function ManageBody({
       {tab === 'timeouts' && <TimeoutsSection server={server} room={room} run={run} />}
       {tab === 'bans' && <BansSection server={server} room={room} run={run} />}
       {tab === 'automod' && <AutomodSection server={server} />}
-    </>
+    </div>
   );
 }

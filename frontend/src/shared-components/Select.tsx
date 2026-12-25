@@ -2,6 +2,7 @@ import { RiCheckLine, RiExpandUpDownLine } from '@remixicon/react';
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { SLIM_TAP } from '@/shared-components/input';
 import { cn } from '@/utils/cn';
 
 export interface SelectOption<T extends string = string> {
@@ -205,7 +206,7 @@ export function Select<T extends string>({ id, label, value, options, onChange, 
         onClick={() => (shown ? setOpen(false) : show())}
         onKeyDown={onKeyDown}
         onBlur={() => setOpen(false)}
-        className={cn(BOX, shown && 'border-primaryBlue hover:border-primaryBlue', disabled && 'cursor-default opacity-40 hover:border-primaryStroke', className)}
+        className={cn(BOX, 'slim:h-9 slim:py-0 slim:text-sm', SLIM_TAP, shown && 'border-primaryBlue hover:border-primaryBlue', disabled && 'cursor-default opacity-40 hover:border-primaryStroke', className)}
       >
         <span className={cn('min-w-0 flex-1 truncate', chosen < 0 && 'text-textTertiary', options[chosen]?.className)}>
           {options[chosen]?.label ?? placeholder ?? '\u00a0'}
