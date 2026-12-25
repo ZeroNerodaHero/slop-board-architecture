@@ -2,10 +2,11 @@ import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
+import { askSoon } from '@/infra/ask-soon';
 import { asksChanged, asksChangedSoon, asksStale, asksWait, receivedAsksChangedSoon, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
 import { idOfThisLogin, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom, chatCovered, chatShownAtom } from '@/infra/atoms/chat-atoms';
-import { dmSheetAtom, viewingDm } from '@/infra/atoms/dm-atoms';
+import { dmSheetAtom, newestFrom, readsAll, viewingDm } from '@/infra/atoms/dm-atoms';
 import { awaitsLostPress, catchUpFollowing } from '@/infra/atoms/follow-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { linkTookOver, onEvents } from '@/infra/events';
@@ -56,6 +57,10 @@ let readTo = 0;
 let removedDuring = new Set<number>();
 
 let goneIds = new Set<number>();
+
+const newestAtNotice = new Map<string, number>();
+
+const bellSoon = askSoon(askAfresh);
 
 const listAgain = askAgain(
   () => void askNotifications(),
@@ -146,6 +151,8 @@ export function forgetNotifications() {
   readTo = 0;
   removedDuring = new Set();
   goneIds = new Set();
+  newestAtNotice.clear();
+  bellSoon.stop();
   forgetUnsaved();
   savedSettings = ALL_ON;
   store.set(notificationsAtom, undefined);
@@ -448,6 +455,7 @@ function arrived(frame: {
   if (goneIds.has(frame.id)) return;
   const list = store.get(notificationsAtom);
   const row = rowOf(frame);
+  if (row.kind === 'dm') newestAtNotice.set(row.actor || row.name, newestFrom(row.name));
   if (inRoom(row) && row.read) {
     const at = roomOf(row);
     if (at) api.readChannel(at.server, at.channel).catch(() => undefined);
@@ -561,10 +569,15 @@ function readWhere(hit: (n: Notification) => boolean) {
   if (list) store.set(notificationsAtom, mark(list));
 }
 
-function dmReadElsewhere(frame: { name: string; peer: string; peer_id?: string }) {
+function dmReadElsewhere(frame: { name: string; peer: string; peer_id?: string; id: number }) {
   if (frame.name !== store.get(meAtom)) return;
-  const peerId = frame.peer_id || '';
-  readWhere((n) => n.kind === 'dm' && !n.read && (peerId ? n.actor === peerId : n.name === frame.peer));
+  const who = frame.peer_id || frame.peer;
+  const theirs = (n: Notification) => n.kind === 'dm' && !n.read && (frame.peer_id ? n.actor : n.name) === who;
+  const all = readsAll(frame.peer, frame.id);
+  const heard = newestFrom(frame.peer) > (newestAtNotice.get(who) ?? -1);
+  if (all && heard) readWhere(theirs);
+  if (all !== false && !(all && heard) && (asking || store.get(notificationsAtom)?.some(theirs))) bellSoon.unsure(who);
+  else bellSoon.sure(who);
 }
 
 function chatReadElsewhere(frame: { name: string; channel: string }) {
