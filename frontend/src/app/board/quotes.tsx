@@ -6,6 +6,7 @@ import { lineClass, parsePost, plainPost, quoteIdsOf, renderInline } from '@/app
 import type { Post } from '@/contracts/model'
 import { clock, stamp } from '@/shared-components/ChatLine'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
+import { markedPieces } from '@/shared-components/direction-marks'
 import { ExternalLink } from '@/shared-components/ExternalLink'
 import { Face } from '@/shared-components/Face'
 import { textBound } from '@/shared-components/text-bound'
@@ -19,7 +20,7 @@ export const POST_LINK =
 export function PostLink({ href, label, host }: { href: string; label: string; host: string | null }) {
   return (
     <ExternalLink href={href} from={POSTER_FROM} ugc data-site={new URL(href).hostname} className={POST_LINK}>
-      {label}
+      {markedPieces(label)}
       {host && <span className="text-textTertiary">{` (${host})`}</span>}
     </ExternalLink>
   )

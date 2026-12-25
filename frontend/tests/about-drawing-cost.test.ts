@@ -146,6 +146,19 @@ test('rows of tibetan dots, burmese marks, wide closing signs and a doubled arab
   assert.ok(tooMuch(Array<number>(60).fill(cost(fill('\u0f0b'), DESK.wide))).length > 50);
 });
 
+test('a long row of marks is counted in every script, on a calm page too', () => {
+  const calm = { ...DESK, calm: true };
+  const over = (text: string) => tooDear(plainWeight(text), DESK) && cost(text, DESK.wide) > PAGE_MOST;
+  for (const code of [0x102b, 0x1063, 0x1087, 0x11046, 0x1134d, 0x1a61, 0x1b44, 0x1bf2, 0xa9c0, 0xaa7d]) {
+    const mark = String.fromCodePoint(code);
+    for (const n of [3_333, 9_990]) assert.ok(over(mark.repeat(n).slice(0, 9_990).toWellFormed()), `${code.toString(16)} ${n}`);
+    const pieces = cheapPieces(mark.repeat(3_333), calm);
+    assert.ok(pieces.length > 60 && pieces.join('') === mark.repeat(3_333), code.toString(16));
+  }
+  for (const unit of ['\u1b13\u1b44\u1b44', '\ua98f\ua9c0\ua9c0\ua9c0', '\u1780\u17b6\u17b6']) assert.ok(over(fill(unit, 3_333)), unit);
+  for (const words of ['ᬲ᭄ᬯᬲ᭄ᬢ᭄ᬬᬲ᭄ᬢᬸ', 'ꦱꦸꦒꦼꦁꦫꦮꦸꦃꦧꦱꦗꦮ', 'ကြွှေးကျောင်း', 'क्षत्रिय', 'གཏྲྀས་', 'گَرمِی', 'בְּרֵאשִׁ֖ית', 'z̷̢̛̈́̓a̶̡̛̾̏l̵̨̛̐']) assert.equal(weigh(fill(`${words} `)).runs.reduce((sum, run) => sum + run.stacked, 0), 0, words);
+});
+
 test('a separator from another font than the letters around it is counted, whatever the separator', () => {
   for (const unit of ['W\u3000', 'a\u3000', 'ק\u3000', '1\u3000', '•\u3000', '😀\u3000', 'WW\u1361', 'a\u1680', 'ק\u0f0b', 'music\u3000and\u3000art\u3000'])
     assert.equal(dear(fill(unit, 4_900), COLUMN), true, unit);

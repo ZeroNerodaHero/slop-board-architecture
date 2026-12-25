@@ -166,3 +166,22 @@ test('the new posts, the replies in a card and a thread without a subject on a p
   assert.match(src('app/home/bulletin-replies.tsx'), /<RowText text=\{reply\.text\} \/>/)
   assert.match(src('app/home/phone-bulletin.tsx'), /<RowText text=\{head\} \/>/)
 })
+
+test('in safari a long unbroken stretch that mixes scripts, numbers or marks is drawn in short pieces, a list people write is not', async () => {
+  const { markedPieces } = await import('../src/shared-components/direction-marks.ts')
+  const pieces = (text: string) => [markedPieces(text)].flat()
+  for (const unit of ['\u05b7\u0661', '\u06611', '\u0670\u10d0', 'a\u1712', '\u1a68\u1a08', '\u0c2b\u0c04', '\u0a69\u0a76', '\u20d3\u20d0\u2098', '\u0ba4a', '\u0627.', '\u0e96\u0ece'])
+    for (const n of [400, 1_990]) {
+      if (n === 400 && unit === '\u0627.') continue
+      const text = fill(unit, n)
+      assert.equal(pieces(text).join(''), text, unit)
+      assert.ok(pieces(text).length >= n / 90, `${unit} ${n}: ${pieces(text).length}`)
+    }
+  const lists = ['tree=עץ,car=מכונית,milk=חלב,', 'tree=شجرة,car=سيارة,milk=حليب,', 'tree=درخت,car=ماشین,milk=شیر,', 'דנה+052-3456789,', 'дерево,машина,молоко,']
+  for (const text of [...REAL, ...PEOPLE, ...lists.map((words) => fill(words, 1_990))]) assert.equal(markedPieces(text), text, text.slice(0, 30))
+})
+
+test('every place that shows what people write draws it in those pieces', () => {
+  for (const file of ['app/board/post-format.ts', 'app/board/quotes.tsx', 'app/board/thread-row.tsx', 'app/board/catalog.tsx', 'app/home/news-words.tsx', 'app/search/SearchResults.tsx', 'shared-components/RowText.tsx', 'shared-components/BoundText.tsx', 'shared-components/LinkedText.tsx', 'shared-components/ChatCode.tsx'])
+    assert.match(src(file), /markedPieces\(/, file)
+})

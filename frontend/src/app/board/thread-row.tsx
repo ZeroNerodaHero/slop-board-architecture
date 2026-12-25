@@ -6,6 +6,7 @@ import { LastPost } from '@/app/board/clock'
 import { LeadThumb, RowThumb } from '@/app/board/lead-thumb'
 import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
 import type { LastReply, ThreadCard } from '@/contracts/model'
+import { markedPieces } from '@/shared-components/direction-marks'
 import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -38,7 +39,7 @@ function Words({ text, className }: { text: string; className: string }) {
   const lines = useMemo(() => parsePost(bound.text, location.origin).flat(), [bound])
   const link = (_href: string, label: string, key: string) => (
     <span key={key} className="text-primaryBlue underline underline-offset-2">
-      {label}
+      {markedPieces(label)}
     </span>
   )
   const bare = (url: string, key: string) => link(url, url, key)

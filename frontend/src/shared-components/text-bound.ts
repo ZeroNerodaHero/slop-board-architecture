@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 
 import { mixes } from './about/directions.ts';
 import { BLOCK_MOST, costOf, plainWeight } from './about/drawing-cost.ts';
+import { fewTurns } from './few-turns.ts';
 
 const GAPS = /[\s/\-\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}\p{RI}]+/u;
 const SIMPLE = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Common}]/gu;
@@ -41,7 +42,7 @@ function runCost(run: string): number {
   return letters ** 2 + run.replace(SIMPLE, '').length * LETTER_COST;
 }
 
-const turnsMs = (text: string): number => (mixes(text) ? costOf({ ...plainWeight(text), directions: 0, reach: 0 }, NARROW) : 0);
+const turnsMs = (text: string): number => (mixes(text) && !fewTurns(text) ? costOf({ ...plainWeight(text), directions: 0, reach: 0 }, NARROW) : 0);
 
 const switches = (text: string): boolean => mixes(text) && plainWeight(text).runs.some(({ turns, letters }) => turns * 20 > letters);
 

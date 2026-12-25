@@ -9,6 +9,7 @@ import { allows, type BoardFilters } from '@/contracts/board-filters'
 import { groupWords } from '@/infra/api'
 import { groupPath } from '@/infra/group-slugs'
 import type { FoundKind, FoundReply, FoundThread, SiteAnswer } from '@/infra/site-search'
+import { markedPieces } from '@/shared-components/direction-marks'
 import { Face } from '@/shared-components/Face'
 import { GroupMark } from '@/shared-components/GroupMark'
 import { OAuthMark } from '@/shared-components/OAuthMark'
@@ -28,10 +29,10 @@ function Marked({ text, words, className }: { text: string; words: string; class
       {foundPieces(bound.text, words).map((piece, i) =>
         piece.found ? (
           <mark key={i} className="rounded-control bg-primaryBlue/25 text-inherit">
-            {piece.text}
+            {markedPieces(piece.text)}
           </mark>
         ) : (
-          <span key={i}>{piece.text}</span>
+          <span key={i}>{markedPieces(piece.text)}</span>
         )
       )}
     </span>

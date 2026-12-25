@@ -63,7 +63,7 @@ const SWAP_MS = 0.004;
 const SIGN_MS = 0.003;
 const SIGN_NS = 0.22;
 const STRANGER_NS = 380;
-const STACK_NS = 45;
+const STACK_NS = 90;
 const STACK_LEAST = 6;
 const DOT_NS = 290;
 const HOP_NS = 140_000;
@@ -159,6 +159,10 @@ function homeOf(c: string): number {
 }
 
 export const strange = (letter: Letter, home: number): boolean => letter.mark && letter.home > 0 && letter.home !== home;
+const family = (home: number): number => (home === 0xd ? 0xc : home);
+export const looseMark = (c: string, letter: Letter, home: number, before: string, marks: readonly string[]): boolean =>
+  letter.home > 0 && ((letter.mark && family(letter.home) !== family(home) && !KEYCAP.test(before + c)) || marks.length >= STACK_LEAST || marks.includes(c));
+export const withMark = (marks: readonly string[], c: string): readonly string[] => (marks.length < STACK_LEAST ? [...marks, c] : marks);
 
 const GAP_FACES: Record<string, number> = { '\u3000': faceOf('字'), '\u0f0b': faceOf('ཀ'), '\u1361': faceOf('አ'), '\u1680': -1 };
 
@@ -292,7 +296,7 @@ export function weigh(html: string): Weight {
   let swaps = 0;
   let signs = 0;
   let dots = 0;
-  let stack = 0;
+  let stack: readonly string[] = [];
   let home = 0;
   let before = '';
   let apart = 0;
@@ -385,11 +389,11 @@ export function weigh(html: string): Weight {
       if (!letter.mark) inkBefore = c;
       run.letters += c === DOUBLE ? 2 : 1;
       if (letter.mark) {
-        stack += 1;
-        if (letter.kind === 'worded' && stack >= STACK_LEAST) run.stacked += 2 * stack;
+        if (looseMark(c, letter, home, before, stack)) run.stacked += 1;
+        stack = withMark(stack, c);
         if (strange(letter, home) && !KEYCAP.test(before + c)) run.strangers += 1;
       } else {
-        stack = 0;
+        stack = [];
         home = letter.home;
       }
       before = letter.mark && before.length < 4 ? before + c : c;
@@ -414,7 +418,8 @@ export function weigh(html: string): Weight {
 function runMs({ letters, ems, boxes, bare, turns, strangers, stacked, hops, signs, kind }: Run, wide: number): number {
   const lines = Math.min(letters, (ems * FONT) / wide);
   const drawn = kind === 'joined' ? Math.min(letters, lines * JOINED_WIDER) : lines;
-  const marks = kind === 'other' && lines <= 1 ? letters ** 2 * 5 : STACK_NS * stacked;
+  const loose = stacked > STACK_LEAST ? 3 * stacked : 0;
+  const marks = STACK_NS * Math.min(letters, loose) * letters + (kind === 'other' && lines <= 1 ? letters ** 2 * 5 : 0);
   if (lines <= 1) return marks / 1e6;
   const fits = letters / lines;
   const blink = LINE_NS[kind] * drawn + (LETTER_NS[kind] + (BARE_NS * bare) / letters) * letters * drawn;
