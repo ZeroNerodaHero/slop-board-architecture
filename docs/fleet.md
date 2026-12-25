@@ -55,8 +55,8 @@ the token works once, for 60 minutes (`--ttl`). on the hub, `sudo slop-fleet-hub
 
 1. On your own computer (the one with gcloud or ssh to the hub), pick the trust level on purpose:
    ```
-   ./scripts/pair.sh --invite thinkpad --trusted     # it will run api, chat or events
-   ./scripts/pair.sh --invite thinkpad --untrusted   # stats and control only
+   ./scripts/pair.sh --invite home --trusted     # it will run api, chat or events
+   ./scripts/pair.sh --invite home --untrusted   # stats and control only
    ```
    Without either flag it asks. The output says `trust: TRUSTED` or `trust: NOT TRUSTED` and prints the one-time token (60 minutes).
 2. On the new machine, as a user with sudo:
@@ -66,13 +66,13 @@ the token works once, for 60 minutes (`--ttl`). on the hub, `sudo slop-fleet-hub
    ```
    It installs what is missing from apt (`wireguard-tools iptables iproute2 iputils-ping procps curl openssh-client python3 docker.io`, the compose v2 plugin, `tcpdump`), brings the tunnel up, installs the node firewall, starts agent and node-ctl on the hub's image tag, and ends with a self-check: the hub opens 4300 and 4301 over the tunnel and join prints `PASS` or `FAIL` with a hint. Debian 12 has no compose v2 package: install Docker's own `docker-ce` and `docker-compose-plugin` first.
 3. If it says `FAIL`: `sudo ./scripts/pair.sh --check` again after fixing what the hint says (usually `sudo ./scripts/pair.sh --firewall`). The node manager (`sudo ./scripts/slop-node`) shows `hub reachability` on every refresh (`h`).
-4. On a trusted node, pick services in the manager (`p`). When it is healthy and you want it to take traffic before the hub: on the hub, `sudo slop-fleet-hub priority thinkpad ahead`.
+4. On a trusted node, pick services in the manager (`p`). When it is healthy and you want it to take traffic before the hub: on the hub, `sudo slop-fleet-hub priority home ahead`.
 
 Nothing else is manual: the tunnel (`wg-quick@wg-slop`), docker, the containers (`restart: unless-stopped`) and the node firewall (`slop-node-firewall.service`, run after docker starts and again on every docker restart) all come back after a reboot.
 
 ## the idea in one paragraph
 
-The GCP VM stays the public front door and the only primary for data. Physical machines (home PCs, old mini PCs) join it over WireGuard with a one-time token Billy makes, and run the services he picks. Machines come and go, and a machine never gets a login on the VM. The VM is called the **hub**, every other machine a **node**. Nothing about the hub is GCP specific except the one firewall rule `pair.sh` creates, so moving to Linode later means "open one UDP port there instead".
+The hub stays the public front door, and the only primary for data unless its locks are released to a node (`docs/edge.md`). Physical machines (home PCs, old mini PCs) join it over WireGuard with a one-time token Billy makes, and run the services he picks. Machines come and go, and a machine never gets a login on the VM. The VM is called the **hub**, every other machine a **node**. Nothing about the hub is GCP specific except the one firewall rule `pair.sh` creates, so moving to Linode later means "open one UDP port there instead".
 
 ## words
 
@@ -240,7 +240,7 @@ Redis:
 - Pull, not push: the monitor polls each node's `agent` every 15 s.
 - A node's status card: up and down come from its agent. The overview (release, build, env, api up) comes from that node's own `GET /api/health` on `http://<node ip>:4000`, the same address fleet routes to, no token. Postgres, redis and debug db are the hub's (the node's api uses them over the tunnel), so the card marks them `· hub`. A node's error reports land in the hub's debug db, so its card shows the hub's rows with its machine name instead of asking the node. A box with only an agent shows `n/a`.
 - `machine` label = the node's registry name (stable, picked at pair time). Never the WireGuard address. `service` = the container's `com.docker.compose.service` label.
-- Target discovery: `STATS_TARGETS_URL=http://10.66.0.1:4400/stats-targets`, re-read every 30 s. It returns `[{name, url, token, state, ip, priority, trusted}]`; the last three are for the stats page's machines view. Static `STATS_TARGETS` works beside it (`test-machine`).
+- Target discovery: `STATS_TARGETS_URL=http://10.66.0.1:4400/stats-targets`, re-read every 30 s. It returns `[{name, url, token, state, ip, priority, trusted}]`; the last three are for the stats page's machines view. Static `STATS_TARGETS` works beside it (`edge`).
 - The token: `STATS_TARGETS_TOKEN` in `.env` (the containers see it as `TARGETS_TOKEN`, next to `TARGETS_URL`). fleet's `/stats-targets` and the monitor both need it, and both refuse it when it is empty or the same as `OPS_TOKEN`, because the list hands out every node's ops token. Make one with `openssl rand -hex 24`. `/stats-targets` is only on the WireGuard address.
 - What the monitor accepts from the list: names `[a-z0-9-]`, and urls that are exactly `http://<ipv4 in STATS_FLEET_NET>:4300` (default `10.66.0.0/16`; no https, login, path or query). It polls them without following redirects, so a bad list can't point it at the metadata server or another internal service. Each dropped row (bad url, a name already in `STATS_TARGETS`, past the cap of 20) is logged once per name.
 - A list that can't be read is an error, not an empty fleet: fleet answers 503 when the registry can't be read, and the monitor keeps its last list. A machine only leaves after it is missing from 3 lists in a row (about 90 s), so one empty or short answer drops nobody. When it does leave, its uptime, events, metrics and fault history go with it.

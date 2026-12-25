@@ -21,12 +21,12 @@
 
 ## running it on the data node
 
-Run as `eve` on the ThinkPad, from the repo, inside `tmux` so a dropped ssh session can't stop it halfway. The old bucket is served from a temporary seaweedfs container on `127.0.0.1`; the live bucket is reached at the `s3` container's address. The s3 tar is unpacked into a docker volume, so check free space under `/home/docker` first.
+Run on the home machine, from the repo, inside `tmux` so a dropped ssh session can't stop it halfway. The old bucket is served from a temporary seaweedfs container on `127.0.0.1`; the live bucket is reached at the `s3` container's address. The s3 tar is unpacked into a docker volume, so check free space under `/home/docker` first.
 
 ```
-cd /home/eve/STREAM/slop-stream-architecture && git pull
-ls /home/eve/STREAM/backups/
-B=/home/eve/STREAM/backups/pre-boards-cutover-20261217
+cd <repo> && git pull
+ls <backups>
+B=<backups>/pre-boards-cutover-20261217
 python3 scripts/about_import.py --dry-run --docker "sudo docker" --dump $B/stream.dump --s3-tar $B/s3.tar.gz
 ```
 

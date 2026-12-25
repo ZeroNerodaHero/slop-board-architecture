@@ -4,7 +4,7 @@ text chat in a group's channels. short lines, newest at the bottom. the last 500
 
 ```mermaid
 flowchart LR
-  member[member] -->|websocket /chat/server/channel| chat
+  member[member] -->|websocket /rt| chat
   chat -->|XADD, XREAD| redis
   chat -->|who is this login| database
 ```
@@ -21,11 +21,13 @@ flowchart LR
 
 ## the service
 
-`chat` is its own container, the `api` binary run as `api chat` (same image, no extra build), listening on `:4100`. caddy forwards `/chat/*` to it. the chat only: the gateway of `status.md` (`/events`, one socket per browser, presence and pushes) is the `events` container, the same binary run as `api events`, and the two share nothing but the websocket plumbing in `api/src/socket.rs` and redis. it reads redis and the database, nothing else. it keeps no state that matters: if it restarts, browsers reconnect and ask for what came after the last line they hold (`since`, below). on sigterm every socket gets a close frame (1001) and up to 2s to leave before the process ends; the panel tries again after about 250ms (plus up to half again, at random, so a room does not come back at once), then doubles the wait each time up to 15s, and starts over once a socket hears a frame. each new socket's hello names its newest line (`since`), so the drop leaves no gap.
+`chat` is its own container, the `api` binary run as `api chat` (same image, no extra build), listening on `:4100`. caddy forwards `/rt` and `/chat/*` to it. `/rt` is the one socket a page opens, for chat, presence and pushes (`rt.md`); the gateway of `status.md` runs in this process for it. the `events` container, the same binary run as `api events`, still serves the older `/events`, which the pages no longer open. it reads redis and the database, nothing else. it keeps no state that matters: if it restarts, browsers reconnect and ask for what came after the last line they hold (`since`, below). on sigterm every socket gets a close frame (1001) and up to 2s to leave before the process ends; the panel tries again after about 250ms (plus up to half again, at random, so a room does not come back at once), then doubles the wait each time up to 15s, and starts over once a socket hears a frame. each new socket's hello names its newest line (`since`), so the drop leaves no gap.
 
 one task per room with at least one socket runs `XREAD BLOCK 5000 STREAMS chat:<room> <last id>` and pushes every new entry to that room's sockets. it writes each entry's frame once (`Event` carries the json beside the value) and every single-channel socket in the room sends those same bytes, each within the 10s send bound; a server socket writes its own, since its frame says the `channel`. the first socket's join takes the start id (`XREVRANGE … COUNT 1`) before it loads history, so a line between the two is in both and dropped by id, never in neither. the task keeps retrying redis while the room has sockets, and ends when the last one leaves. sending a message is `XADD`, nothing else; the sender sees its own line come back through the stream like everyone else, so order is the same on every screen.
 
 ## protocol
+
+the pages talk to a room over `/rt` (`rt.md`), and read its history over http ("kept lines" below). the two socket shapes here, `/chat/<server>/<channel>` and `/chat/<server>/*`, are older: the service still answers them, no page opens them. the rules on what a line may hold are the same on all of them.
 
 one websocket per reader at `wss://<host>/chat/<server>/<channel>` (`groups.md`): the room key is `server/channel`, redis `chat:server/channel`. anyone can read a public group's, including the history below; a private group's is its members' (`no such channel` to anyone else, `groups.md`). a line is accepted only from a login that has joined that server; anyone else hears `join the group first` and the line is not kept. a channel that is not there says `no such channel` and the panel stops. json text frames.
 
@@ -72,7 +74,7 @@ server → client
 
 ### a whole server on one socket
 
-the room page (`groups.md`) opens `wss://<host>/chat/<server>/*` instead of one socket per channel: every channel of the server on the one socket, so changing channels on the page opens nothing. `*` is not a name, so no channel can be called it. the same `hello`. no `history`: the page drew every channel from `GET /api/groups/:group/messages` (the last 100 of each), and tells the socket the newest id it has per channel; the socket sends what came after each, so nothing falls between the api's answer and the socket, and nothing across a drop either (the panel says it again on the reconnect). a channel added while the socket is open is followed after `join` (the events socket says one was added). the channels followed are the ones the login sees (`groups.md`: a channel kept to roles is its holders', the owners', the channels power's and a site admin's; `ADMIN_NAMES` is read here too), read as the socket opens; `join` asks the same of a channel, and a say in one not followed is `say which channel`. a single channel's socket (`/chat/<server>/<channel>`) and the history routes under it say `no such channel` for one the login does not see, like one that is not there. what differs:
+the room page opened `wss://<host>/chat/<server>/*` before `/rt`, instead of one socket per channel: every channel of the server on the one socket, so changing channels on the page opens nothing. `*` is not a name, so no channel can be called it. the same `hello`. no `history`: the page drew every channel from `GET /api/groups/:group/messages` (the last 100 of each), and tells the socket the newest id it has per channel; the socket sends what came after each, so nothing falls between the api's answer and the socket, and nothing across a drop either (the panel says it again on the reconnect). a channel added while the socket is open is followed after `join` (the events socket says one was added). the channels followed are the ones the login sees (`groups.md`: a channel kept to roles is its holders', the owners', the channels power's and a site admin's; `ADMIN_NAMES` is read here too), read as the socket opens; `join` asks the same of a channel, and a say in one not followed is `say which channel`. a single channel's socket (`/chat/<server>/<channel>`) and the history routes under it say `no such channel` for one the login does not see, like one that is not there. what differs:
 
 ```json
 {"type":"since","since":{"general":"1729000000000-4","clips":"1728999990000-0"}}

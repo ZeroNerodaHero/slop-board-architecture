@@ -94,7 +94,7 @@ nothing is compiled on the server. every push to `main` makes github build the i
 
 `./scripts/deploy.sh --build` compiles the images on the machine it runs on instead of pulling them.
 
-to try unpushed changes on the box without compiling there, `./scripts/ship.sh --to gcloud:test-machine` on the laptop builds for the box, sends the images over ssh and prints a tag; `./scripts/deploy.sh --images <that tag>` on the box starts them and pulls nothing. `--to billy@1.2.3.4` for a box that is not on gcloud.
+to try unpushed changes on the box without compiling there, `./scripts/ship.sh --to gcloud:<vm>` on the laptop builds for the box, sends the images over ssh and prints a tag; `./scripts/deploy.sh --images <that tag>` on the box starts them and pulls nothing. `--to you@1.2.3.4` for a box that is not on gcloud.
 
 ## test
 
@@ -105,7 +105,7 @@ to try unpushed changes on the box without compiling there, `./scripts/ship.sh -
 
 - `./scripts/manage.sh --db` — the database in a terminal. read-only
 - `./scripts/manage.sh --redis` — every key with its type and ttl
-- `./scripts/manage.sh --to billy@1.2.3.4 --db` — the same against the box, over ssh
+- `./scripts/manage.sh --to you@1.2.3.4 --db` — the same against the box, over ssh
 - `./scripts/seed.sh 5` — five accounts that look like people. names and passwords land in `.seeded-users`
 
 ## working on the pages

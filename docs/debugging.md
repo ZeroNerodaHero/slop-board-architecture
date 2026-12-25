@@ -2,7 +2,7 @@
 
 how you find out something broke, and what. three layers, each cheap.
 
-- **is the box up** — a monitor polls every box and tells you. our own code: `api monitor`, one container, one json file, one page. it runs on test-machine as the stats site, https://stats.nodentity.xyz, in a compose project of its own (`monitor/`), and the same compose file runs it on a machine of its own, which is the only place that sees test-machine itself die.
+- **is the box up** — a monitor polls every box and tells you. our own code: `api monitor`, one container, one json file, one page. it runs on the edge machine as the stats site, https://stats.nodentity.xyz, in a compose project of its own (`monitor/`), and the same compose file runs it on a machine of its own, which is the only place that sees the edge machine itself die.
 
 **never restart the monitor during app deploys.** a full `./scripts/deploy.sh`, `--pull`, `api`, `frontend`, any named service, `docker compose down` or `up` of the app: none of them stop, restart or recreate it, and nothing you add to them should. only `./scripts/deploy.sh stats` deploys it. a monitor that goes down with the app sees nothing of the outage it is for. how that holds: `docs/metrics.md`, "the monitor and app deploys".
 - **what broke for a person** — the pages report their own failures to `/api/errors`. the api keeps them in a separate `debug` database. `/admin` shows them, and so does the monitor, for every box at once.
@@ -15,7 +15,7 @@ built: the health answer, the error reports, the debug database, `/admin`, the m
 
 ```mermaid
 flowchart LR
-  subgraph prod["test-machine"]
+  subgraph prod["the edge machine"]
     pfe[pages] -->|"POST /api/errors<br/>same origin · sendBeacon"| papi[api]
     pstats["monitor · api monitor · own compose project<br/>stats.nodentity.xyz · github sign-in"] -->|"health · errors · metrics"| papi
     pstats -->|"/api/metrics"| pagent["agent<br/>docker + /proc"]
@@ -149,7 +149,7 @@ in the pages, for a name in `ADMIN_NAMES`. the droplet's own `/api/health` at th
 
 ## the monitor box
 
-`monitor/docker-compose.yml` runs the api image as `api monitor` (`api/src/monitor.rs`), compose project `monitor`: one container, one volume, `restart: unless-stopped`, and a caddy in front under the profile `tls`. on test-machine `./scripts/deploy.sh stats` runs it with `monitor/beside-app.yml`, which puts it on the app's `nodentity_stats` network as `stats`. on a box of its own (an e2-micro does: it pulls the image, nothing to compile):
+`monitor/docker-compose.yml` runs the api image as `api monitor` (`api/src/monitor.rs`), compose project `monitor`: one container, one volume, `restart: unless-stopped`, and a caddy in front under the profile `tls`. on the edge machine `./scripts/deploy.sh stats` runs it with `monitor/beside-app.yml`, which puts it on the app's `nodentity_stats` network as `stats`. on a box of its own (an e2-micro does: it pulls the image, nothing to compile):
 
 ```
 git clone <repo> && cd slop-stream-architecture/monitor
@@ -157,9 +157,9 @@ cp .env.example .env
 docker compose --profile tls pull && docker compose --profile tls up -d --no-build
 ```
 
-with `STATS_TARGETS=prod=https://1.2.3.4,dev=https://5.6.7.8`, `STATS_TOKENS=prod=…,dev=…`, `STATS_ALERT_WEBHOOK=…`, `MONITOR_IMAGE` and `STATS_GITHUB_*` in that `.env`. the page is then `https://<its name>` through its caddy, or `ssh -L 3002:127.0.0.1:3002` and http://localhost:3002 without the `tls` profile. moving it off test-machine, step by step: `docs/metrics.md`, "the monitor on a box of its own".
+with `STATS_TARGETS=prod=https://1.2.3.4,dev=https://5.6.7.8`, `STATS_TOKENS=prod=…,dev=…`, `STATS_ALERT_WEBHOOK=…`, `MONITOR_IMAGE` and `STATS_GITHUB_*` in that `.env`. the page is then `https://<its name>` through its caddy, or `ssh -L 3002:127.0.0.1:3002` and http://localhost:3002 without the `tls` profile. moving it off the edge machine, step by step: `docs/metrics.md`, "the monitor on a box of its own".
 
-- **stop it**: `docker compose -p monitor stop` (on test-machine, from the repo). `docker compose -p monitor down` removes the containers and keeps the history volume. never with `-v` unless the history should go.
+- **stop it**: `docker compose -p monitor stop` (on the edge machine, from the repo). `docker compose -p monitor down` removes the containers and keeps the history volume. never with `-v` unless the history should go.
 - **logs**: `docker logs -f monitor`. a box going down is a `warn` line with the reason; the monitor itself carries on.
 
 per box in `STATS_TARGETS`:
@@ -181,16 +181,16 @@ per box in `STATS_TARGETS`:
 - a box keeps 200 events, and the page shows 30, newest first. a promote writes about 13 routine ones, so each group has places of its own and only takes more while the others leave room: down, up, off and on keep 60; an agent down or up, a roll that went back or ran out of its lease, and any kind it doesn't know 30; an api, chat, events, voice or storage down or up 20; a restart outside a deploy 25; heat 15; builds, releases, ordinary roll steps and a deploy's own restarts 50. a new `api build` accounts for 3 api restarts within 5 minutes of it (one just before it only up to 60 s), without one each `restarting` step of the api for 1; any more, or a build seen before coming back, count as outside a deploy. of the 30 shown, 10, 4, 3, 3 and 1 are held for the newest of the first five groups, and the rest are the newest lines left, so an outage stays for days of deploys while routine lines between it and the newest drop out. a text is cut at 300 characters. the grouping is in `api/src/monitor_events.rs`; an older stats reads the file too, but drops its oldest lines first, so a rollback of stats loses the held outages with the next deploys, and it forgets which restarts stood alone.
 - its memory is one file, `/data/monitor.json` in the volume, rewritten after every round as a temp file and a rename. a restart or a rebuild keeps everything; a name removed from `STATS_TARGETS` is forgotten, a renamed one starts over. `docker exec monitor cat /data/monitor.json` is the whole database.
 - the page (`api/src/monitor.html`, built into the binary; no node, no vite) polls `GET /api/monitor` every 5s. the tabs are host, containers, endpoints and calls. the host tab has a row of machine cards on top (up/down/off, cpu, memory, load), a click picks one, and under it that box's graphs and its card, in a sidebar whose edge drags from 180 to 600 px: the pill, the 24-hour bar, the health grid (greyed while down, showing the last answer), the events, the error table, a row opening on click, then the host graphs over 1h, 24h or 7d. the rest is in `docs/metrics.md`. plain html and js, every string through `textContent`: the reports come from strangers' browsers.
-- the monitor has no login of its own: a caddy in front holds the password (the app's on test-machine, its own `monitor-caddy` elsewhere), or `ssh -L` is the door to its loopback port. `GET /health` on it answers `{ ok, up_secs, targets, build }` for whoever watches the watcher.
+- the monitor has no login of its own: a caddy in front holds the password (the app's on the edge machine, its own `monitor-caddy` elsewhere), or `ssh -L` is the door to its loopback port. `GET /health` on it answers `{ ok, up_secs, targets, build }` for whoever watches the watcher.
 - what it is not: alerts on cpu use or memory (the graphs are there, the thresholds are not yet; a hot cpu and a nearly full disk do alert: `docs/metrics.md`).
 
 ## the stats site
 
-https://stats.nodentity.xyz is the monitor beside the stack on test-machine: compose project `monitor`, on the app's `stats` network (`nodentity_stats`) that only caddy shares, its port on loopback only. caddy's `https://stats.nodentity.xyz` block proxies all of it with `Cache-Control: private, no-store` on every answer, and the monitor asks for its own sign-in: a form at `/` until the browser holds a session, a 401 from every `/api/monitor*` data route without one. it watches `STATS_TARGETS` (empty: this box alone, as `https://frontend`) with `STATS_TOKENS` or this box's `OPS_TOKEN`, and posts down and up to `STATS_ALERT_WEBHOOK`. every box runs an `agent` for its numbers, reached at `/api/metrics` with that box's `OPS_TOKEN`.
+https://stats.nodentity.xyz is the monitor beside the stack on the edge machine: compose project `monitor`, on the app's `stats` network (`nodentity_stats`) that only caddy shares, its port on loopback only. caddy's `https://stats.nodentity.xyz` block proxies all of it with `Cache-Control: private, no-store` on every answer, and the monitor asks for its own sign-in: a form at `/` until the browser holds a session, a 401 from every `/api/monitor*` data route without one. it watches `STATS_TARGETS` (empty: this box alone, as `https://frontend`) with `STATS_TOKENS` or this box's `OPS_TOKEN`, and posts down and up to `STATS_ALERT_WEBHOOK`. every box runs an `agent` for its numbers, reached at `/api/metrics` with that box's `OPS_TOKEN`.
 
 - **the login**: github only, `STATS_GITHUB_CLIENT_ID`, `STATS_GITHUB_CLIENT_SECRET` and `STATS_GITHUB_ALLOWED_IDS` in `.env`, then `./scripts/deploy.sh stats`. `deploy.sh stats` refuses to start the monitor while the id or secret is empty or the allowlist is not a comma list of numbers, and names the key. a session lasts 30 days from its last use, kept on the monitor's data volume, so a restart or redeploy keeps everyone signed in; a new client secret signs everyone out (`docs/metrics.md`, "sign in").
-- **another vm**: deploy the stack on it with an `OPS_TOKEN` in its `.env`; on test-machine add it to `STATS_TARGETS` (`test-machine=https://frontend,vm2=https://<its ip>`) and its token to `STATS_TOKENS` (`vm2=<token>`); `./scripts/deploy.sh stats`.
-- the stats site cannot report test-machine itself down: it is on it. it does report the app on it down (caddy, api, database), since app deploys and outages leave it running. `monitor/` on a box of its own also sees the box die.
+- **another vm**: deploy the stack on it with an `OPS_TOKEN` in its `.env`; on the edge machine add it to `STATS_TARGETS` (`edge=https://frontend,vm2=https://<its ip>`) and its token to `STATS_TOKENS` (`vm2=<token>`); `./scripts/deploy.sh stats`.
+- the stats site cannot report the edge machine itself down: it is on it. it does report the app on it down (caddy, api, database), since app deploys and outages leave it running. `monitor/` on a box of its own also sees the box die.
 - the page goes through the app's caddy, so it is away for the seconds caddy is recreated, unless `STATS_HTTPS_PORT` and a cloudflare origin rule send it to the monitor's own caddy (`docs/metrics.md`, "the page while the app's caddy restarts").
 
 the whole story, what each number means, who can reach what, and the cert: `docs/metrics.md`.
@@ -226,6 +226,6 @@ from then on `./scripts/deploy.sh --pull` is the normal update again, and it reb
 - `docker-compose.yml`, `deploy.sh`, the three dockerfiles (`api/`, `voice/`, `frontend/`), `.env.example` — `BUILD`, `ENV_NAME`, `ADMIN_NAMES`, `OPS_TOKEN`, `DEBUG_DATABASE_URL`.
 - `api/src/monitor.rs` — `api monitor`: the rounds, the events, the file, the webhook, the metrics history, `GET /api/monitor`, `GET /api/monitor/metrics`, `/timings`, `/architecture`. `api/src/monitor.html` — its page. `api/src/architecture.rs` and `architecture.json` — the containers graph.
 - `api/src/agent.rs` — `api agent`: the host and container numbers, `GET /api/metrics`. `docker-compose.yml` (`agent`, the `stats` network), the Caddyfile's stats block, `deploy.sh stats`. `api/Cargo.toml` gives reqwest a tls stack for it (rustls with ring, which the tree already had).
-- `monitor/docker-compose.yml`, `monitor/Caddyfile`, `monitor/.env.example` — the monitor's own compose project and caddy, on test-machine or a box of its own. `monitor/beside-app.yml` — the overlay that puts it on the app's `nodentity_stats` network on test-machine.
+- `monitor/docker-compose.yml`, `monitor/Caddyfile`, `monitor/.env.example` — the monitor's own compose project and caddy, on the edge machine or a box of its own. `monitor/beside-app.yml` — the overlay that puts it on the app's `nodentity_stats` network on the edge machine.
 - `test/errors.js` — a report lands, a bad body is 400, the route hides without an admin, health has the new fields, a thrown error in the page shows up in the api log, `/admin` renders. a step it cannot check off-box (no `OPS_TOKEN`) is `SKIP`, not `PASS`; locally it deletes the rows it inserted afterwards.
 - `test/monitor.js` — local only: runs the monitor's compose file as a throwaway project on the stack's network, watching this stack and a dead address. up with the stack's own build, down with a reason after `DOWN_AFTER` rounds, error reports pulled when there is a token (`SKIP` otherwise), the local box's host and container numbers through its agent (`SKIP` without a token), the page shows both and draws a box's graphs, a restart keeps the events. removes everything it made.

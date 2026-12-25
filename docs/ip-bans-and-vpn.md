@@ -191,14 +191,14 @@ Every failure allows: no lists yet, a list that never loaded, redis down, the ne
 
 ## the stats mod tab
 
-The stats page (`api/src/monitor.html`, tab `mod`) shows and edits the whitelist, the group ip bans and the block log. Stats runs on the edge with no database, so it goes through admin the way shared-account logins do (`shared-accounts.md`): `api/src/monitor_mod.rs` forwards the signed-in account's admin token as `Authorization: Bearer <token>` to `ADMIN_ACCOUNTS_URL`, with the client's ip in `X-Forwarded-For`, and `admin/api/src/ipmod.rs` checks the token and the account's `stats_level` and reads or writes the main database on eve.
+The stats page (`api/src/monitor.html`, tab `mod`) shows and edits the whitelist, the group ip bans and the block log. Stats runs on the edge with no database, so it goes through admin the way shared-account logins do (`shared-accounts.md`): `api/src/monitor_mod.rs` forwards the signed-in account's admin token as `Authorization: Bearer <token>` to `ADMIN_ACCOUNTS_URL`, with the client's ip in `X-Forwarded-For`, and `admin/api/src/ipmod.rs` checks the token and the account's `stats_level` and reads or writes the main database on the home machine.
 
 ```mermaid
 flowchart LR
   page[stats page, tab mod] -->|/api/monitor/mod/*| stats[monitor_mod.rs on the edge]
-  stats -->|Bearer admin token, X-Forwarded-For| admin[ipmod.rs on eve]
+  stats -->|Bearer admin token, X-Forwarded-For| admin[ipmod.rs on the home machine]
   admin -->|admin_ro reads, admin_rw writes| db[(ip_allow, group_ip_bans, ip_block_log)]
-  admin -->|PUBLISH mod:allow| redis[(redis on eve)]
+  admin -->|PUBLISH mod:allow| redis[(redis on the home machine)]
   redis --> api[api whitelist reload]
 ```
 
@@ -220,11 +220,11 @@ flowchart LR
 - raw ips show only for whitelist rows, which were typed on purpose. Ip bans and blocks show the first 8 characters of `net_hash`, never the whole hash.
 - every write appends an admin audit line before it commits (`mod.allow.add`, `mod.allow.remove`, `mod.ip_ban.lift`, with `site: stats`, the actor, the client ip, the id and the cidr or account); if the line can't be written nothing changes (`503 audit log failed, nothing changed`).
 - writes are limited to 30 a minute per account (`adminsite:modwrites:<account id>`, `429 too many changes, wait a bit`); stats' own per-ip limiter sits in front as for every monitor route.
-- after every committed write admin publishes `mod:allow` on eve's redis (payload `allow` or `ip_ban`). Admin already has `REDIS_URL` on `nodentity_default`, the same redis the api uses, so no new env or secret is needed. A failed publish is only logged: the api's whitelist reload every 60 s catches up.
+- after every committed write admin publishes `mod:allow` on the home machine's redis (payload `allow` or `ip_ban`). Admin already has `REDIS_URL` on `nodentity_default`, the same redis the api uses, so no new env or secret is needed. A failed publish is only logged: the api's whitelist reload every 60 s catches up.
 - the page: a summary (whitelist, live ip bans, vpn blocks 24 h and 7 d, where vpn means any kind but `group_ip_ban`, and a kind and provider table), the whitelist with the add form (`ip` and `note` boxes, `add`, `allow my ip`) and a `remove` per row, the ip bans with a search box and a `lift` per live row, and the blocks with `since` and `kind` buttons. View accounts get the same tables with no form and no buttons. `remove` and `lift` open the `#ask` confirm; a refusal opens the `#note` notice; an empty add marks the box `aria-invalid`. The tab refreshes every 30 s.
 
 ### deploy order
 
 1. The api (the usual app deploy).
-2. `./scripts/deploy.sh admin` on eve: grants the tables (the `role` step in `scripts/admin.sh`, idempotent) and starts the admin with the `/api/shared/mod/*` routes.
+2. `./scripts/deploy.sh admin` on the home machine: grants the tables (the `role` step in `scripts/admin.sh`, idempotent) and starts the admin with the `/api/shared/mod/*` routes.
 3. `./scripts/deploy.sh --images <tag> stats` on the edge. A stats on the old build has no mod tab; a new stats before step 2 shows `accounts are unreachable, try again` on the tab until admin is up.

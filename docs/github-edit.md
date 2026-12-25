@@ -28,7 +28,7 @@ account (Settings, Developer settings, OAuth Apps, New OAuth App):
 
 | site | homepage | authorization callback URL | where its env lives |
 |---|---|---|---|
-| admin | `https://admin.nodentity.xyz` | `https://admin.nodentity.xyz/api/github/callback` | eve, `~/STREAM/slop-stream-architecture/.env`, passed by `admin/docker-compose.yml` |
+| admin | `https://admin.nodentity.xyz` | `https://admin.nodentity.xyz/api/github/callback` | the home machine, `.env` in the repo, passed by `admin/docker-compose.yml` |
 | stats | `https://stats.nodentity.xyz` | `https://stats.nodentity.xyz/api/monitor/github/callback` | the edge, `~/slop-stream-architecture/.env` (or `monitor/.env` on a box of its own), passed by `monitor/docker-compose.yml` |
 
 No scope is asked for: the public profile (`id`, `login`, `avatar_url`) is enough. Device flow and
@@ -55,7 +55,7 @@ Anyone on the allowlist can now get into the site with GitHub alone, so it is th
 who can read and edit.
 
 `.env.example` and `monitor/.env.example` carry the names with empty values. After setting them,
-`./scripts/deploy.sh admin` on eve, or `./scripts/deploy.sh stats` on the edge.
+`./scripts/deploy.sh admin` on the home machine, or `./scripts/deploy.sh stats` on the edge.
 
 ## the flow
 

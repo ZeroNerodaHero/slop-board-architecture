@@ -2,7 +2,7 @@
 
 `https://admin.nodentity.xyz`: user and group search for site admins. Its own service, apart from the
 main site: `admin/api` (a small Rust server) and `admin/web` (Vite + React, served by its own caddy),
-in their own compose project `admin` on the data node (eve). It reads, and writes one thing: a user's group cap.
+in their own compose project `admin` on the data node. It reads, and writes one thing: a user's group cap.
 
 ## who gets in (for now)
 
@@ -165,7 +165,7 @@ publishes `mod:allow` on redis so the api reloads its whitelist at once (its 60 
 lost message). There is no mod page on the admin site itself. Details: `ip-bans-and-vpn.md`,
 "the stats mod tab"; the shared token: `shared-accounts.md`, "mod (stats)".
 
-Deploy order: the api first, then `./scripts/deploy.sh admin` on eve (grants and the
+Deploy order: the api first, then `./scripts/deploy.sh admin` on the home machine (grants and the
 new routes), then `./scripts/deploy.sh --images <tag> stats` on the edge.
 
 ### the admin log
@@ -226,7 +226,7 @@ better on every background), an orange favicon and `theme-color`. Always block s
 
 ```
 browser ─ Cloudflare (admin A record, proxied) ─ edge caddy :443 admin.nodentity.xyz
-        ─ wg ─ eve 10.66.7.2:4600 admin-web (caddy) ─ admin-api :4700 ─ database, redis (nodentity_default)
+        ─ wg ─ home 10.66.7.2:4600 admin-web (caddy) ─ admin-api :4700 ─ database, redis (nodentity_default)
 ```
 
 - `frontend/Caddyfile.edge`: the `https://admin.nodentity.xyz` site, `reverse_proxy {$ADMIN_UPSTREAM:10.66.7.2:4600}`.
