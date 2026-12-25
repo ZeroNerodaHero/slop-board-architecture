@@ -3,7 +3,9 @@ import { type CSSProperties, type ReactNode, useState } from 'react';
 
 import { type RowEntry, rowOf } from '@/app/board/attach-order';
 import { fileMeta, FileView } from '@/app/board/FileCard';
-import { LeadThumb, PlayMark } from '@/app/board/lead-thumb';
+import { LeadThumb } from '@/app/board/lead-thumb';
+import { ShotFace } from '@/app/board/picked-shot';
+import type { Shot } from '@/app/board/picked-video';
 import type { Post, PostFile } from '@/contracts/model';
 import { pictureSrc } from '@/infra/chat-video';
 import { pictureKey, videoKey } from '@/infra/media-gallery';
@@ -76,11 +78,10 @@ export function PreviewPicture({ src }: { src: string }) {
   );
 }
 
-export function PreviewVideo({ src }: { src: string }) {
+export function PreviewVideo({ shot, onPlay }: { shot: Shot; onPlay: () => void }) {
   return (
-    <Tile kind="video">
-      <video src={src} muted playsInline preload="metadata" className="h-full w-auto min-w-12 max-w-[260px] object-cover" />
-      <PlayMark mark="md" />
+    <Tile kind="video" label="play video" onOpen={shot.play ? onPlay : undefined} className={shot.play ? undefined : 'min-w-[104px] justify-center'}>
+      <ShotFace shot={shot} mark="md" className="h-full w-auto min-w-12 max-w-[260px]" />
     </Tile>
   );
 }

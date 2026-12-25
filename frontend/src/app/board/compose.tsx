@@ -56,6 +56,8 @@ import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/boa
 import { leadFirst, movedIn, orderBody, removedFrom, withPrimary } from '@/app/board/attach-order'
 import { dropClip, holdFiles, keepClip, keptClip, keptFile, releaseFiles } from '@/app/board/kept-files'
 import { leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
+import { PickedPlayer, ShotTile } from '@/app/board/picked-shot'
+import { lookAt, lookedAt, shotOf, toLookAt } from '@/app/board/picked-video'
 import { plainPost } from '@/app/board/post-format'
 import { FormatButton, FormatDialog } from '@/app/board/format-help'
 import { PrimaryButton, TILE_HANDLE, useStrip } from '@/app/board/strip'
@@ -75,6 +77,7 @@ import { store } from '@/infra/store'
 import { trimBlankLines } from '@/infra/code-text'
 import { identityChanged, myAvatarVersionAtom } from '@/infra/atoms/profile-atoms'
 import { queryClient } from '@/infra/query-client'
+import type { ChatVideo } from '@/infra/chat-video'
 import { MAX_CHAT_IMAGES, type PendingPicture } from '@/infra/chat-attach'
 import { AttachMenu } from '@/shared-components/AttachMenu'
 import { Button } from '@/shared-components/Button'
@@ -219,6 +222,8 @@ interface Held {
   gone?: boolean
   print?: string
   sent?: SentFile
+  plays?: boolean
+  served?: boolean | 'gone'
 }
 
 export interface DraftPlace {
@@ -403,6 +408,7 @@ function useDraft({
   const [voice, setVoice] = useState<{ clip: RecordedClip; id: string } | null>(null)
   const [flash, setFlash] = useState<ComposerFlash | null>(null)
   const [busy, setBusy] = useState(false)
+  const [opening, setOpening] = useState<{ key: string; video: ChatVideo } | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const filesRef = useRef(files)
   const redo = useRef<Redo | null>(redoOf(opened, start.held))
@@ -514,6 +520,27 @@ function useDraft({
     },
     []
   )
+
+  const looking = useRef(new Set<string>())
+  useEffect(() => {
+    for (const item of files) {
+      const src = toLookAt(item)
+      if (!src || looking.current.has(src)) continue
+      looking.current.add(src)
+      void lookAt(src, isFile(item.file) && item.url === src && !item.thumb).then((look) => {
+        looking.current.delete(src)
+        if (here.current) setFiles((prev) => prev.map((one) => (one.key === item.key ? lookedAt(one, src, look) : one)))
+      })
+    }
+  }, [files])
+
+  const play = useCallback((key: string) => {
+    const item = filesRef.current.find((one) => one.key === key)
+    const video = item && shotOf(item).play
+    if (video) setOpening({ key, video })
+  }, [])
+  const stopPlaying = useCallback(() => setOpening(null), [])
+  const playing = opening && files.some((item) => item.key === opening.key) ? opening.video : null
 
   const ready = !busy && (mode === 'thread' ? files.length > 0 : text.trim().length > 0 || files.length > 0 || !!recorder.clip)
 
@@ -702,6 +729,7 @@ function useDraft({
     setNextId(crypto.randomUUID())
     setSavedAt(draft?.at ?? null)
     setFlash(null)
+    setOpening(null)
   }
 
   const forget = () => {
@@ -872,6 +900,9 @@ function useDraft({
     addFiles,
     paste,
     removeFile,
+    play,
+    playing,
+    stopPlaying,
     makePrimary,
     moveFile,
     clearFiles,
@@ -918,7 +949,7 @@ function BoardComposer({
   onSend: OnSend
 }) {
   const textRef = useRef<ComposerElement | null>(null)
-  const { account, me, shown, stored, typed, setText, composition, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, makePrimary, moveFile, over } =
+  const { account, me, shown, stored, typed, setText, composition, files, flash, setFlash, fail, ready, recorder, fileRef, pictures, left, publish, addFiles, paste, removeFile, play, playing, stopPlaying, makePrimary, moveFile, over } =
     useDraft({ mode, board, box: textRef, seed, take, place, replyTo: reply?.id, onStart, onSend })
   const trayOpen = files.length > 0
   const strip = useStrip(files, moveFile)
@@ -964,14 +995,14 @@ function BoardComposer({
             <div className="relative min-h-0 flex-1 rounded-t-[inherit] bg-backgroundTertiary">
               {item.kind === 'image' && item.url ? (
                 <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
-              ) : item.kind === 'video' && isFile(item.file) ? (
-                <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+              ) : item.kind === 'video' ? (
+                <ShotTile id={`${id}-play-${item.key}`} shot={shotOf(item)} onPlay={() => play(item.key)} />
               ) : (
                 <span aria-hidden className="flex h-full w-full items-center justify-center text-textSecondary">
                   <KindIcon kind={item.kind} />
                 </span>
               )}
-              {item.gone && <GoneMark />}
+              {item.gone && item.kind !== 'video' && <GoneMark />}
               {item.kind === 'image' && <PrimaryButton id={`${id}-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} onPrimary={() => makePrimary(item.key)} />}
               {strip.movable(item.key) && <DragHandle id={`${id}-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
               <Tooltip content="remove">
@@ -997,6 +1028,7 @@ function BoardComposer({
 
   return (
     <div className={cn('relative', trayOpen && 'flex min-h-0 flex-col')} onPaste={paste}>
+      {playing && <PickedPlayer video={playing} onClose={stopPlaying} />}
       {reply && (
         <div
           id="chat-replying"
@@ -1488,6 +1520,7 @@ export function NewThreadDialog({
                 shakeAt={shakeAt}
                 onAdd={draft.addFiles}
                 onRemove={draft.removeFile}
+                onPlay={draft.play}
                 onPrimary={draft.makePrimary}
                 onMove={draft.moveFile}
                 onClear={draft.clearFiles}
@@ -1502,7 +1535,7 @@ export function NewThreadDialog({
                 <FormatButton id="thread-format" className={FORMAT_BUTTON} />
               </div>
             </div>
-            <ThreadPreview boardTitle={boardTitle} subject={subject} text={draft.text} tiles={tiles} name={postName} />
+            <ThreadPreview boardTitle={boardTitle} subject={subject} text={draft.text} tiles={tiles} name={postName} onPlay={draft.play} />
           </div>
           <div
             className={cn(
@@ -1624,6 +1657,7 @@ export function NewThreadDialog({
             onStay={stay}
           />
         )}
+        {draft.playing && <PickedPlayer video={draft.playing} onClose={draft.stopPlaying} />}
         <HumanCheck id="thread-human" human={human} />
         {asking && asking !== 'leave' && <DeleteDraftDialog draft={asking} onDelete={() => remove(asking)} onClose={() => setAsking(null)} />}
         {drop.over && (
@@ -1715,6 +1749,7 @@ function ThreadMedia({
   shakeAt,
   onAdd,
   onRemove,
+  onPlay,
   onPrimary,
   onMove,
   onClear,
@@ -1728,6 +1763,7 @@ function ThreadMedia({
   shakeAt: number
   onAdd: TakeFiles
   onRemove: (key: string) => void
+  onPlay: (key: string) => void
   onPrimary: (key: string) => void
   onMove: (key: string, to: number) => void
   onClear: () => void
@@ -1853,26 +1889,22 @@ function ThreadMedia({
             {strip.order.flatMap((key) => {
               const item = files.find((one) => one.key === key)
               if (!item) return []
+              const tile = item.kind === 'image' || item.kind === 'video'
               const tools = (
                 <>
                   {item.kind === 'image' && <PrimaryButton id={`thread-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} onPrimary={() => onPrimary(item.key)} />}
-                  {strip.movable(item.key) && <DragHandle id={`thread-drag-${item.key}`} {...strip.handle(item.key)} className={cn(TILE_HANDLE, item.kind === 'image' && 'max-md:after:-inset-[4px]')} />}
-                  <TileRemove onRemove={() => onRemove(item.key)} className={item.kind === 'image' ? 'max-md:after:-inset-[5px]' : undefined} />
+                  {strip.movable(item.key) && <DragHandle id={`thread-drag-${item.key}`} {...strip.handle(item.key)} className={cn(TILE_HANDLE, tile && 'max-md:after:-inset-[4px]')} />}
+                  <TileRemove onRemove={() => onRemove(item.key)} className={tile ? 'max-md:after:-inset-[5px]' : undefined} />
                 </>
               )
-              return item.kind === 'image' || item.kind === 'video' ? (
+              return tile ? (
                 <div key={item.key} {...strip.item(item.key)} data-media={item.kind} data-primary={strip.primary === item.key || undefined} className={cn(MEDIA_THUMB, strip.primary === item.key && 'border-primaryBlue')}>
                   {item.kind === 'image' ? (
                     <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />
                   ) : (
-                    <>
-                      <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-                      <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center text-white">
-                        <RiPlayFill size={22} />
-                      </span>
-                    </>
+                    <ShotTile id={`thread-play-${item.key}`} shot={shotOf(item)} onPlay={() => onPlay(item.key)} />
                   )}
-                  {item.gone && <GoneMark />}
+                  {item.gone && item.kind === 'image' && <GoneMark />}
                   {tools}
                 </div>
               ) : (
