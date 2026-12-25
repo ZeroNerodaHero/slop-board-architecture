@@ -16,15 +16,16 @@ const build = (file: string) => {
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (!specifier.startsWith('.') || !context.parentURL?.includes('/web/src/')) return next(specifier, context);
+    const shared = specifier.startsWith('@/');
+    if ((!shared && !specifier.startsWith('.')) || !context.parentURL?.includes('/web/src/')) return next(specifier, context);
     const parent = new URL(context.parentURL);
-    const base = new URL(specifier, parent).href;
+    const base = shared ? new URL(`../src/site/${specifier.slice(2)}`, import.meta.url).href : new URL(specifier, parent).href;
     const file = [`${base}.ts`, `${base}.tsx`].find((href) => existsSync(fileURLToPath(href))) ?? base;
     return { url: file + parent.search, shortCircuit: true };
   },
   load(url, context, next) {
     if (/\.css(\?|$)/.test(url)) return { format: 'module', source: '', shortCircuit: true };
-    if (!/\/web\/src\/[^/]+\.tsx?(\?|$)/.test(url)) return next(url, context);
+    if (!/\/web\/src\/.+\.tsx?(\?|$)/.test(url)) return next(url, context);
     return { format: 'module', source: build(fileURLToPath(url)), shortCircuit: true };
   }
 });
