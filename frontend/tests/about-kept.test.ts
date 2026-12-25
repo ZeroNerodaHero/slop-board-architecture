@@ -2190,6 +2190,7 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     keptPcols: desk.pcols,
     unsaved: desk.unsaved,
     published: { current: null },
+    setRefusal: () => undefined,
     onClose: (page: AboutPage | null, left: boolean) => Object.assign(seen, { closed: page, draft: left })
   };
   const stop = desk.stop.bind(desk);
