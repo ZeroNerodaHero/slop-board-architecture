@@ -754,6 +754,44 @@ const composeOver = async (box, count, steps = JAPANESE, end = ENDS['a commit'])
   const session = await compose(box.page, steps);
   await end(session, steps.at(-1));
 };
+const hello = async (page) => commit(await compose(page, ['h', 'he', 'hel', 'hell', 'hello']), 'hello');
+const pressFace = (page) =>
+  page.evaluate(() => {
+    getSelection().removeAllRanges();
+    document.activeElement.blur();
+    document.querySelector('#about-modal-block').click();
+  });
+for (const phone of [false, true])
+  for (const [what, md, act, want] of [
+    ['a text', 'ab', [], 'abhello'],
+    ['an empty text', '', [], 'hello'],
+    ['two paragraphs', 'one\n\ntwo', [], 'one\n\ntwohello'],
+    ['bold words', '**ab**', [], '**abhello**'],
+    ['sized bold words', '{lg|**ab**}', [], '{lg|**abhello**}'],
+    ['a list', '- one\n- two', [], '- one\n- twohello'],
+    ['a quote', '> one\n> two', [], '> one\n> twohello'],
+    ['a link', `[shop]${LINK}`, [], `[shop]${LINK}hello`],
+    ['a text that ends in a smiley', 'ab 😀', [], 'ab 😀hello'],
+    ['a new line at the end, after a press beside the words', '**ab**', [(page) => page.keyboard.press('Shift+Enter'), pressFace], ENGINE === 'webkit' ? '**ab**\n\n**hello**' : '**ab**\n**hello**'],
+    ['an empty last line, after a press beside the words', 'ab', [(page) => page.keyboard.press('Enter'), pressFace], 'ab\n\nhello'],
+    [
+      'a text after the text size button without a caret',
+      'ab',
+      [(page) => page.evaluate(() => (getSelection().removeAllRanges(), document.activeElement.blur())), (page) => page.locator('#about-set-format-size-more').click()],
+      '{lg|abhello}'
+    ]
+  ].slice(0, phone ? 6 : undefined))
+    for (const [how, write] of ENGINE === 'chromium' ? [['composing', hello], ['typing', (page) => page.keyboard.type('hello')]] : [['typing', (page) => page.keyboard.type('hello')]])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: ${how} right after opening ${what}`,
+        async (browser, user) => {
+          await edit(browser, user, phone, md, async ({ page }) => {
+            for (const step of act) await step(page);
+            await write(page);
+            return want;
+          });
+        }
+      ]);
 if (ENGINE === 'chromium') {
   for (const [i, mark] of MARKED.entries())
     for (const phone of i < 2 ? [false, true] : [false]) {
