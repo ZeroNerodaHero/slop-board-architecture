@@ -1032,7 +1032,7 @@ function shieldAskOn(frame: ShieldReqFrame) {
 export async function nudgeShield(name: string): Promise<boolean> {
   const same = accountStays();
   try {
-    const line = await api.nudgeDmShield(name, store.get(meAtom) ?? '');
+    const line = await api.nudgeDmShield(name, store.get(meAtom) ?? '', viewOf(name));
     if (line && same()) append(name, lineOf(line));
     return true;
   } catch (err) {

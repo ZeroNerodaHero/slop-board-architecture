@@ -1361,11 +1361,16 @@ pub(crate) async fn upsert_shield<'e, E: sqlx::PgExecutor<'e>>(ex: E, me: Uuid, 
 struct NudgeBody {
     #[serde(default, rename = "as")]
     wrote_as: Option<String>,
+    #[serde(default)]
+    viewing: Option<bool>,
+    #[serde(default)]
+    seen: Option<i64>,
 }
 
 async fn nudge(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Option<Json<NudgeBody>>, JsonRejection>) -> Result<Response, ApiError> {
     let me = shield::gate(&s, me, s.shield.dms)?;
-    auth::same_writer(&s.db, &me, body?.and_then(|Json(body)| body.wrote_as).as_deref()).await?;
+    let (wrote_as, viewed) = body?.map_or((None, (None, None)), |Json(body)| (body.wrote_as, (body.viewing, body.seen)));
+    auth::same_writer(&s.db, &me, wrote_as.as_deref()).await?;
     let other = friend_of(&s, &me, name).await?;
     let (lo, hi) = if me.id < other.id { (me.id, other.id) } else { (other.id, me.id) };
     let fresh: Option<String> = redis::cmd("SET")
@@ -1387,7 +1392,7 @@ async fn nudge(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Re
     .bind(other.id)
     .fetch_one(&s.db)
     .await?;
-    let passed = read_own(&s.db, me.id, other.id, id).await;
+    let passed = read_viewed(&s.db, viewed, me.id, other.id, id).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), None, Some("shield_nudge")).await;
     tell_own_read(&mut r, &me, &other, passed).await;
@@ -1793,7 +1798,7 @@ mod tests {
         let nobody: Vec<Vec<i64>> = vec![vec![], vec![]];
         let mut wrong = Vec::new();
 
-        for what in ["text", "mascot", "sealed", "shield"] {
+        for what in ["text", "mascot", "nudge", "sealed", "shield"] {
             for (case, news, drawn, on) in [("up to date", 1, 1, false), ("one of two", 2, 1, true), ("none of two", 2, 0, false)] {
                 let mut ids = vec![0];
                 for _ in 0..news {
@@ -1806,6 +1811,8 @@ mod tests {
                     let body = json!({ "on": on, "sealed": envelope(), "viewing": true, "seen": seen });
                     let (_, Json(now)) = set_shield(State(s.clone()), Name(friend.name.clone()), Me(Some(me.clone())), Ok(Json(serde_json::from_value(body).unwrap()))).await.unwrap();
                     now["id"].as_i64().unwrap()
+                } else if what == "nudge" {
+                    nudged(&s, &me, &friend, json!({ "viewing": true, "seen": seen })).await
                 } else {
                     let mut words = match what {
                         "text" => json!({ "text": "mine" }),
@@ -1902,6 +1909,17 @@ mod tests {
             let (heard, now) = (told().await, left().await);
             if (heard.clone(), now) != if viewing == Some(false) { (nobody.clone(), before) } else { (vec![vec![id], vec![]], (0, 0)) } {
                 wrong.push(format!("shield {on} {viewing:?}: told {heard:?}, left {now:?}"));
+            }
+        }
+
+        for (what, body) in [("away", json!({ "viewing": false })), ("away with a line", json!({ "viewing": false, "seen": i64::MAX })), ("nothing drawn", json!({ "viewing": true, "seen": 0 })), ("past the end", json!({ "viewing": true, "seen": i64::MAX })), ("an older page", json!({ "as": me.name })), ("no body", Value::Null)] {
+            dm(&s, &friend, &me, None, json!({ "kind": "plain", "text": "theirs" })).await.unwrap();
+            told().await;
+            let before = left().await;
+            let id = nudged(&s, &me, &friend, body).await;
+            let (heard, now) = (told().await, left().await);
+            if (heard.clone(), now) != if what.starts_with("away") || what == "nothing drawn" { (nobody.clone(), before) } else { (vec![vec![id], vec![]], (0, 0)) } {
+                wrong.push(format!("nudge {what}: told {heard:?}, left {now:?}"));
             }
         }
 
@@ -2341,6 +2359,16 @@ mod tests {
             sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2)").bind(x).bind(y).execute(&s.db).await.unwrap();
         }
         (s, a, b)
+    }
+
+    async fn nudged(s: &AppState, from: &Account, to: &Account, body: Value) -> i64 {
+        let (lo, hi) = (from.id.min(to.id), from.id.max(to.id));
+        let () = redis::cmd("DEL").arg(format!("shield:nudge:{lo}:{hi}")).query_async(&mut s.redis.clone()).await.unwrap();
+        let body = serde_json::from_value::<Option<NudgeBody>>(body).unwrap().map(Json);
+        let answer = nudge(State(s.clone()), Name(to.name.clone()), Me(Some(from.clone())), Ok(body)).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::CREATED);
+        let bytes = axum::body::to_bytes(answer.into_body(), 10_000).await.unwrap();
+        serde_json::from_slice::<Value>(&bytes).unwrap()["id"].as_i64().unwrap()
     }
 
     async fn dm(s: &AppState, from: &Account, to: &Account, key: Option<&str>, body: Value) -> Result<Value, String> {
