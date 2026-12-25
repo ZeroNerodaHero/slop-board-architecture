@@ -1333,11 +1333,12 @@ mod tests {
 
         assert!(channel_read(&pool, sees, false, &room, None).await.unwrap(), "reading the channel reads its mention");
         assert_eq!(mention_count(&pool, sees, &room).await, (1, 0));
+        assert_eq!(item_ids(&pool, sees, false).await.len(), 1);
 
         sqlx::query("UPDATE channels SET hidden = true WHERE server = $1").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM roles WHERE id = $1").bind(role).execute(&pool).await.unwrap();
         assert_eq!(says(&pool, place, sender, &everyone, "still here").await, Vec::<Uuid>::new(), "hidden, its last role gone");
-        assert_eq!(mention_count(&pool, sees, &room).await, (0, 0), "what was in the inbox is hidden with it");
+        assert_eq!(item_ids(&pool, sees, false).await, Vec::<i64>::new(), "what was in the inbox is hidden with it");
         sqlx::query("UPDATE memberships SET owner = true WHERE group_name = $1 AND user_id = $2").bind(&group).bind(blind).execute(&pool).await.unwrap();
         assert_eq!(says(&pool, place, sender, &everyone, "owner").await, vec![blind], "its owners still hear of it");
 
