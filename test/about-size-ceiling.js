@@ -457,14 +457,23 @@ async function enterInDeepMarks(browser, phone) {
 }
 
 const twoLines = (marks) => `${nest(marks, 'cat **bold** and [link](https://x.example)')}\n${nest(marks, 'second line')}`;
+const steps = (n, left, right) => Array.from({ length: n }, (_, i) => ['xs', 'sm', 'lg', 'xl', '2xl'][i % 5]).reduceRight((inner, m) => `${left} {${m}|${inner}} ${right}`, 'z');
+const PIECES = [
+  `${steps(31, 'a', 'b')} `.repeat(6),
+  `${steps(8, 'one', 'two')} `.repeat(24),
+  `${steps(31, 'a', 'b')}\n`.repeat(6),
+  `# ${steps(31, 'a', 'b')} ${steps(31, 'a', 'b')}\n- ${`${steps(16, 'a **b**', '[c](https://x.example)')} `.repeat(6)}`,
+  nest(Array(4).fill('xl'), 'a **b** '.repeat(300)),
+  nest(Array(8).fill('sm'), 'a *b* '.repeat(300))
+];
 const NESTED = [4, 5, 8, 16, 32].flatMap((n) => [
   twoLines(Array(n).fill('xl')),
   twoLines(Array.from({ length: n }, (_, i) => ['2xl', 'sm', 'xl', 'xs', 'lg'][i % 5])),
   `one ${nest(Array(n - 1).fill('lg'), `two **{xl|three}** four`)} five\n**${nest(Array(n).fill('lg'), 'six')}**`
-]);
+]).concat(PIECES);
 
 async function linesApart(browser, phone, textSize, place) {
-  const { context, page } = await open(browser, phone, textSize, NESTED.map((md, i) => ({ ...block(md, i), col: 1, row: 1 + 10 * i, w: 16, h: 10 })));
+  const { context, page } = await open(browser, phone, textSize, NESTED.map((md, i) => ({ ...block(md, i), col: 1, row: 1 + 7 * i, w: 16, h: 7 })));
   try {
     const root = await PLACES[place](page, block('', NESTED.length - 1).id);
     await page.evaluate(() => document.fonts.ready);
