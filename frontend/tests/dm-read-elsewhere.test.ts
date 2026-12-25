@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { after, beforeEach, test } from 'node:test'
+import { after, beforeEach, mock, test } from 'node:test'
 
 await import('./alias.ts')
+mock.timers.enable({ apis: ['Date'], now: Date.now() })
 
 type Frame = Record<string, unknown>
 type Ask = { who: string | null; answer: (rows?: Frame[]) => Promise<void>; fail: () => Promise<void> }
@@ -133,6 +134,7 @@ const { loadNotifications, notificationsAtom } = await import('../src/infra/atom
 const { startEvents } = await import('../src/infra/events.ts')
 
 const settle = (ms = 15) => new Promise<void>((done) => setTimeout(done, ms))
+const later = () => mock.timers.tick(2_000)
 const until = async (ok: () => boolean) => {
   for (let i = 0; i < 450 && !ok(); i++) await settle(10)
   assert.ok(ok(), 'waited too long')
@@ -188,12 +190,14 @@ beforeEach(async () => {
   said = []
   asks = []
   hideDms()
+  await settle()
   boxes.clear()
   be('ann')
   for (const id of [1, 2, 3, 4]) send(id)
   await loadDms()
   assert.equal(unread(), 4)
   puts = []
+  later()
 })
 
 after(() => setTimeout(() => process.exit(), 500))
@@ -311,6 +315,7 @@ test('an open chat stays read when the list still counts its lines', async () =>
   assert.equal(unread(), 0)
   putFails = false
   puts = []
+  later()
   await loadDms()
   await settle()
   assert.equal(unread(), 0)
@@ -537,6 +542,7 @@ test('a send says the last line it was told of, not the ones it never drew, and 
   openDmWith('bob')
   await settle()
   assert.deepEqual(puts.filter((put) => put.id > 4), [])
+  later()
   await drop(() => undefined)
   assert.deepEqual(puts.at(-1), { path: '/api/dm/bob/read', id: 6 })
   assert.equal(unread(), 0)
@@ -602,6 +608,7 @@ test('lines drawn from an answer the link opened during are read, the ones after
   assert.equal(loaded(), false)
   assert.deepEqual(puts.map((put) => put.id), [4])
   assert.equal(unread(), 1)
+  later()
   await second.open()
   assert.deepEqual(puts.map((put) => put.id), [4, 5])
   assert.equal(unread(), 0)

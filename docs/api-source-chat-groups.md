@@ -1348,7 +1348,7 @@ a member's: a mute outlives a leave, so joining again finds the channel as it wa
 bell again. 204, also when it was not muted. 401 for nobody, 404 `no such channel`, also for one the login does not see.
 
 `async fn read_channel`: `PUT /api/groups/:group/channels/:channel/read`: the login has the channel on screen, so
-what was said in it is not news any more: its `chat` rows for the room are read. 204. A
+what was said in it is not news any more: its `chat` rows for the room are read, up to row `id` when the body names one. 204. A
 `chat_read` fact tells the login's other devices when anything was still unread. A channel the
 login does not see is 204 too, and changes nothing.
 

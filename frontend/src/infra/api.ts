@@ -963,7 +963,7 @@ export const api = {
   unpinLine: (server: string, channel: string, id: string) =>
     request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/pins/${encodeURIComponent(id)}`),
   unmuteChannel: (server: string, channel: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/mute`),
-  readChannel: (server: string, channel: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/read`),
+  readChannel: (server: string, channel: string, id: number) => request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/read`, { id }, { keepalive: true }),
   saveGroupName: (name: string, title: string) =>
     request<{ title: string; renamed_at: number | null; slug: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/name`, { name: title }),
   setGroupBadge: (name: string, badge: string) =>
@@ -1108,7 +1108,7 @@ export const api = {
   mascotDm: (name: string, mascot: Mascot, key: string, as: string, view: DmView) => request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'mascot', mascot, as, ...view }, keyed(key)),
   reactDm: (name: string, id: number, emoji: string, on: boolean, as: string) =>
     request<{ id: number; reactions: unknown }>('PUT', `/api/dm/${encodeURIComponent(name)}/react`, { id, emoji, on, as }),
-  readDm: (name: string, id: number) => request<null>('PUT', `/api/dm/${encodeURIComponent(name)}/read`, { id }),
+  readDm: (name: string, id: number) => request<null>('PUT', `/api/dm/${encodeURIComponent(name)}/read`, { id }, { keepalive: true }),
   hideDmEmbed: (name: string, id: number) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/embed/hide`, { id }),
   deleteDm: (name: string, id: number) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/delete`, { id }),
   deleteDmPlaintext: (name: string) => request<{ deleted: number }>('POST', `/api/dm/${encodeURIComponent(name)}/delete-plaintext`),
