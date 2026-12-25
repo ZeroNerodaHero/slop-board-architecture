@@ -1856,12 +1856,19 @@ async fn unmute_channel(State(s): State<AppState>, Path((group, channel)): Path<
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn read_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
+#[derive(Deserialize)]
+struct ReadBody {
+    id: i64,
+}
+
+async fn read_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me, body: Result<Option<Json<ReadBody>>, JsonRejection>) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let (server, channel) = channel_names(&group, &channel)?;
+    let upto = body?.map(|Json(body)| body.id);
     let room = notify::room_of(&server, &channel);
-    if notify::channel_read(&s.db, me.id, s.admins.iter().any(|a| a.id == me.id), &room).await? {
-        presence::publish_chat_read(&mut s.redis.clone(), &me.name, &room).await;
+    let changed = notify::channel_read(&s.db, me.id, s.admins.iter().any(|a| a.id == me.id), &room, upto).await?;
+    if changed || upto.is_some() {
+        presence::publish_chat_read(&mut s.redis.clone(), &me.name, &room, upto).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2437,10 +2444,37 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn a_channel_is_read_up_to_the_newest_line_the_page_has_shown() {
+        let it = Inbox::new("inu").await;
+        let mut ears = crate::events::tests::Ears::of(&[&it.friend.name]).await;
+        it.names("memes", &it.friend).await;
+        it.says("memes", "came later").await;
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM notifications WHERE user_id = $1 ORDER BY id").bind(it.friend.id).fetch_all(&it.s.db).await.unwrap();
+        let read = async |body: Option<i64>| {
+            let place = Path((it.group.clone(), "memes".to_owned()));
+            let status = read_channel(State(it.s.clone()), place, Me(Some(it.friend.clone())), Ok(body.map(|id| Json(ReadBody { id })))).await.ok().unwrap();
+            assert_eq!(status, StatusCode::NO_CONTENT);
+            sqlx::query_scalar::<_, i64>("SELECT id FROM notifications WHERE user_id = $1 AND read_at IS NULL ORDER BY id").bind(it.friend.id).fetch_all(&it.s.db).await.unwrap()
+        };
+        let mut told = async || ears.heard("chat_read").await[0].iter().map(|f| f["id"].as_i64()).collect::<Vec<_>>();
+        told().await;
+        let shown = (read(Some(ids[0])).await, told().await);
+        sqlx::query("DELETE FROM notifications WHERE id = $1").bind(ids[0]).execute(&it.s.db).await.unwrap();
+        let replaced = (read(Some(ids[0])).await, told().await);
+        let all = (read(None).await, told().await);
+        it.end().await;
+        assert_eq!(ids.len(), 2);
+        assert_eq!(shown, (vec![ids[1]], vec![Some(ids[0])]), "the line that came later stays unread");
+        assert_eq!(replaced, (vec![ids[1]], vec![Some(ids[0])]), "in a busy channel a newer line has taken the row's place, and the other pages still hear how far it was read");
+        assert_eq!(all, (vec![], vec![None]), "a page from before reads the whole channel");
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn a_deleted_channel_leaves_no_inbox_row_and_a_new_one_starts_clean() {
         let it = Inbox::new("inb").await;
         it.says("memes", "first").await;
-        notify::channel_read(&it.s.db, it.friend.id, false, &notify::room_of(&it.group, "memes")).await.unwrap();
+        notify::channel_read(&it.s.db, it.friend.id, false, &notify::room_of(&it.group, "memes"), None).await.unwrap();
         it.says("memes", "old words").await;
         it.says("general", "stays").await;
         assert_eq!(it.names("memes", &it.friend).await, vec![it.friend.id]);
@@ -2526,7 +2560,7 @@ mod tests {
                         let it = it.clone();
                         tokio::spawn(async move {
                             let room = notify::room_of(&it.group, "memes");
-                            if whole { notify::inbox_read(&it.s.db, it.friend.id, false, high).await } else { notify::channel_read(&it.s.db, it.friend.id, false, &room).await }.map(|_| ()).map_err(|e| e.to_string())
+                            if whole { notify::inbox_read(&it.s.db, it.friend.id, false, high).await } else { notify::channel_read(&it.s.db, it.friend.id, false, &room, None).await }.map(|_| ()).map_err(|e| e.to_string())
                         })
                     };
                     let goes = || {

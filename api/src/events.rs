@@ -311,7 +311,12 @@ enum Out {
         to_id: Option<Uuid>,
     },
     #[serde(rename = "chat_read")]
-    ChatRead { name: String, channel: String },
+    ChatRead {
+        name: String,
+        channel: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<i64>,
+    },
     Group {
         group: String,
         what: String,
@@ -1059,7 +1064,7 @@ impl Gateway {
             }
             "chat_read" => {
                 let Some(channel): Option<String> = entry.get("channel") else { return };
-                self.tell(&[&name], Out::ChatRead { name: name.clone(), channel }).await;
+                self.tell(&[&name], Out::ChatRead { name: name.clone(), channel, id: entry.get("id") }).await;
             }
             "group" => {
                 let Some(what): Option<String> = entry.get("what") else { return };

@@ -386,8 +386,10 @@ pub(crate) async fn publish_asks_changed<C: AsyncCommands>(r: &mut C, asked: &st
     publish(r, &[("type", "asks_changed".into()), ("name", asked.into())]).await;
 }
 
-pub(crate) async fn publish_chat_read<C: AsyncCommands>(r: &mut C, reader: &str, channel: &str) {
-    publish(r, &[("type", "chat_read".into()), ("name", reader.into()), ("channel", channel.into())]).await;
+pub(crate) async fn publish_chat_read<C: AsyncCommands>(r: &mut C, reader: &str, channel: &str, upto: Option<i64>) {
+    let mut fields = vec![("type", "chat_read".into()), ("name", reader.into()), ("channel", channel.into())];
+    fields.extend(upto.map(|id| ("id", id.to_string())));
+    publish(r, &fields).await;
 }
 
 pub(crate) async fn publish_group_tell<C: AsyncCommands>(r: &mut C, group: &str, what: &str, data: &serde_json::Value, to: &[String]) {

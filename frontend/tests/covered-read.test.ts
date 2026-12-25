@@ -260,6 +260,7 @@ test('a private chat opened under a cover is read once when the cover goes, also
 
 test('a private chat closed under the cover stays unread', async () => {
   await showDm()
+  await pass(2000)
   puts = []
   cover()
   await write(2)

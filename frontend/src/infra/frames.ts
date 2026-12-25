@@ -134,7 +134,7 @@ export type ServerFrame =
   | { type: 'notify_back'; name: string; id: number }
   | { type: 'follows_changed'; to: string; to_id?: string; by?: number }
   | { type: 'asks_changed'; to: string; to_id?: string }
-  | { type: 'chat_read'; name: string; channel: string }
+  | { type: 'chat_read'; name: string; channel: string; id?: number }
   | ({ type: 'group'; group: string } & GroupChange)
   | ({ type: 'call'; caller: string; callee: string } & CallChange)
   | ({ type: 'board_feed' } & FeedPost)

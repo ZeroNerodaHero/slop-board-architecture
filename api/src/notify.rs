@@ -831,10 +831,10 @@ fn seen_channel_sql(user: &str, admin: &str) -> String {
     )
 }
 
-pub(crate) async fn channel_read(db: &PgPool, reader: Uuid, admin: bool, room: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn channel_read(db: &PgPool, reader: Uuid, admin: bool, room: &str, upto: Option<i64>) -> Result<bool, sqlx::Error> {
     let sql = format!(
         "UPDATE notifications SET read_at = now() WHERE id IN (
-            SELECT n.id FROM notifications n WHERE n.user_id = $1 AND n.kind IN ('chat', 'mention') AND n.channel = $2 AND n.read_at IS NULL AND {}
+            SELECT n.id FROM notifications n WHERE n.user_id = $1 AND n.kind IN ('chat', 'mention') AND n.channel = $2 AND n.read_at IS NULL AND n.id <= COALESCE($4, n.id) AND {}
             ORDER BY n.id FOR NO KEY UPDATE OF n
          )",
         seen_channel_sql("$1", "$3")
@@ -843,6 +843,7 @@ pub(crate) async fn channel_read(db: &PgPool, reader: Uuid, admin: bool, room: &
         .bind(reader)
         .bind(room)
         .bind(admin)
+        .bind(upto)
         .execute(db)
         .await?;
     Ok(done.rows_affected() > 0)
@@ -1329,7 +1330,7 @@ mod tests {
         assert_eq!(admitted, vec![blind], "a site admin sees every channel");
         assert!(mention_targets(&pool, (&group, "nowhere"), sender, &[n("s")], &[]).await.unwrap().is_empty());
 
-        assert!(channel_read(&pool, sees, false, &room).await.unwrap(), "reading the channel reads its mention");
+        assert!(channel_read(&pool, sees, false, &room, None).await.unwrap(), "reading the channel reads its mention");
         assert_eq!(mention_count(&pool, sees, &room).await, (1, 0));
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();

@@ -442,7 +442,7 @@ every channel. Never fails the line: it is in the room already; a miss is logged
 process has no `AppState`, so this takes the handles.
 
 `pub`: `reader` has `channel` (`<server>/<channel>`) on screen (`PUT /api/groups/:group/channels/:channel/read`):
-what was said there is not news any more. True when a row was still unread; the `chat_read`
+what was said there is not news any more, up to the row `upto` when the page names one. True when a row was still unread; the `chat_read`
 fact the caller publishes then tells the reader's other devices.
 
 `type ItemRow`: id, kind, actor name, actor verified, actor avatar, at (ms), read, text, actor id, channel, sealed

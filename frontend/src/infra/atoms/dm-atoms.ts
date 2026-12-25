@@ -1,9 +1,9 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, type DmThread, type DmView, messageOf, type ShieldKey } from '@/infra/api';
-import { askAgain } from '@/infra/ask-again';
+import { askAgain, READ_TRIES } from '@/infra/ask-again';
 import { askSoon } from '@/infra/ask-soon';
-import { accountAtom, loginRefused, meAtom, onOwnRename, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { accountAtom, loginRefused, meAtom, onOwnRename, onViewerChange, refusedForMs, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldDmsAtom, shieldLocksAtom, shieldStateAtom, shieldStill, unlockSheetAtom, untilShieldStill } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
 import { openChatUnasked } from '@/infra/atoms/chat-unasked';
@@ -26,6 +26,7 @@ import { eventsSteady, linkTookOver, onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { sizesOf } from '@/infra/picture-size';
+import { readPace } from '@/infra/read-pace';
 import { type FailedLine, firstName, moveFailed, nextTurn, type Way } from '@/infra/failed-lines';
 import { holdsKey, letGo, NO_DRAFT_KEPT_MS, type SendKey, sendKey } from '@/infra/send-key';
 import { onePerKey } from '@/infra/one-per-key';
@@ -67,7 +68,6 @@ const PAGE = 50;
 const NOTICE_MS = FLASH_MS;
 const PROMPT_MS = 8000;
 const LEARN_MS = 20_000;
-const READ_TRIES = 5;
 export const NOT_LOADED = 'could not load the chat';
 
 let sealing: Promise<typeof import('@/infra/shield/dm-crypto')> | null = null;
@@ -136,7 +136,12 @@ interface ListAsk {
 }
 
 let listAsked: ListAsk | null = null;
-const reads = new Map<string, { id: number; asks: number }>();
+interface Read {
+  id: number;
+  asks: number;
+}
+
+const reads = new Map<string, Read>();
 const listSoon = askSoon(() => {
   if (listAsked?.busy) listAsked.again = true;
   else void loadDms();
@@ -187,12 +192,13 @@ function personFor(name: string): Person {
 let shown = false;
 let shownLines: Lines = () => null;
 let readOwed: number | null = null;
-let readGoing: { id: number } | null = null;
+let readGoing: Read | null = null;
+const readTurns = readPace<Read>(sendRead, (_, newer) => newer);
 const readAgain = askAgain(
   () => {
     const name = store.get(dmActiveAtom)!;
-    if (viewingDm(name)) markRead(name);
-    else readUpTo(name, readGoing?.id);
+    const seen = viewingDm(name) ? store.get(dmThreadsAtom)[name]?.heard : Math.max(readGoing?.id ?? 0, reads.get(name)?.id ?? 0);
+    readUpTo(name, seen, readTurns.markNow);
   },
   () => viewerSure() && drawn(store.get(dmActiveAtom) ?? ''),
   READ_TRIES
@@ -206,7 +212,13 @@ function stopReadAgain() {
   readGoing = null;
   readAgain.stop();
 }
-for (const changed of [accountAtom, dmActiveAtom, dmOpenAtom]) store.sub(changed, stopReadAgain);
+
+function readsLeft() {
+  readTurns.flush();
+  stopReadAgain();
+}
+store.sub(accountAtom, stopReadAgain);
+for (const changed of [dmActiveAtom, dmOpenAtom]) store.sub(changed, readsLeft);
 store.sub(viewerUnsureAtom, () => {
   if (viewerSure()) readAgain.returned();
 });
@@ -220,7 +232,7 @@ export function dmsShown(lines: Lines = () => null): () => void {
   if (owed && active && drawn(active)) markRead(active);
   return () => {
     shown = false;
-    stopReadAgain();
+    readsLeft();
   };
 }
 
@@ -308,6 +320,7 @@ export function pickDm() {
 
 export function closeAllDms() {
   restoredFor = null;
+  readTurns.forget();
   store.set(dmsAtom, []);
   store.set(dmActiveAtom, null);
   store.set(dmOpenAtom, false);
@@ -1154,19 +1167,24 @@ export function markRead(name: string) {
   else readUpTo(name, thread.heard);
 }
 
-function readUpTo(name: string, id: number | undefined) {
+function readUpTo(name: string, id: number | undefined, mark = readTurns.mark) {
   if (!find(name) || !id) return;
   setUnread(name, (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.from === name && l.id > id).length);
   const read = { id, asks: Infinity };
   reads.set(name, read);
+  mark(name, read);
+}
+
+function sendRead(name: string, read: Read): Promise<void> {
   readGoing = read;
   readAgain.asking();
-  api.readDm(name, id).then(
+  return api.readDm(name, read.id).then(
     () => {
       read.asks = listAsks;
       if (readGoing === read) stopReadAgain();
     },
     (err: unknown) => {
+      readTurns.hold(name, refusedForMs(err));
       const newest = reads.get(name) === read;
       if (newest) reads.delete(name);
       if (readGoing === read && !(newest && onScreen(name) && readAgain.missed(err))) stopReadAgain();
@@ -1542,6 +1560,7 @@ export function readsAll(name: string, id: number): boolean | null {
 
 function readElsewhere(frame: { name: string; peer: string; id: number }) {
   if (frame.name !== store.get(meAtom)) return;
+  readTurns.heard(frame.peer, (first) => frame.id >= first.id);
   const upTo = reads.get(frame.peer)?.id ?? 0;
   if (frame.id < upTo) return;
   if (frame.id > upTo) reads.set(frame.peer, { id: frame.id, asks: listAsks });

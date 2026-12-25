@@ -1,10 +1,10 @@
 import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
-import { askAgain } from '@/infra/ask-again';
+import { askAgain, READ_TRIES } from '@/infra/ask-again';
 import { askSoon } from '@/infra/ask-soon';
 import { asksChanged, asksChangedSoon, asksStale, asksWait, receivedAsksChangedSoon, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
-import { idOfThisLogin, meAtom, onViewerChange, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { accountAtom, idOfThisLogin, meAtom, onViewerChange, refusedForMs, sameAccount, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom, chatCovered, chatShownAtom } from '@/infra/atoms/chat-atoms';
 import { dmSheetAtom, newestFrom, readsAll, viewingDm } from '@/infra/atoms/dm-atoms';
 import { awaitsLostPress, catchUpFollowing } from '@/infra/atoms/follow-atoms';
@@ -14,6 +14,7 @@ import type { GroupChange, NotificationKind } from '@/infra/frames';
 import { lookAgain } from '@/infra/lines-covered';
 import { lastLogin } from '@/infra/login-mark';
 import { PAGE } from '@/infra/page-account';
+import { readPace } from '@/infra/read-pace';
 import { store } from '@/infra/store';
 
 export const KEEP = 30;
@@ -147,6 +148,8 @@ function askAfresh() {
 export function forgetNotifications() {
   asking = null;
   listAgain.stop();
+  roomReads.forget();
+  stopRoomAgain();
   pending = [];
   readTo = 0;
   removedDuring = new Set();
@@ -315,6 +318,89 @@ function viewingRoom(n: Pick<Notification, 'kind' | 'channel'>): boolean {
 
 const readOnceUncovered = lookAgain(readViewed);
 
+interface RoomRead {
+  upTo: number;
+  ids: Set<number>;
+}
+
+const both = (older: RoomRead, newer: RoomRead): RoomRead => ({ upTo: Math.max(older.upTo, newer.upTo), ids: new Set([...older.ids, ...newer.ids]) });
+const roomReads = readPace<RoomRead>(sendRoomRead, both);
+let roomGoing: RoomRead | null = null;
+let roomLost: { room: string; read: RoomRead } | null = null;
+const roomAgain = askAgain(
+  () => {
+    if (roomLost) roomReads.markNow(roomLost.room, roomLost.read);
+  },
+  () => viewerSure() && !!roomLost && roomLost.room === shownRoom(),
+  READ_TRIES
+);
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) roomAgain.returned();
+});
+
+function stopRoomAgain() {
+  roomGoing = null;
+  roomLost = null;
+  roomAgain.stop();
+}
+store.sub(accountAtom, stopRoomAgain);
+
+function shownRoom(): string | null {
+  const viewed = viewedRoom();
+  return viewed && `${viewed.server}/${viewed.channel}`;
+}
+
+function markRoomRead(room: string, ids: number[]) {
+  roomReads.mark(room, { upTo: Math.max(...ids), ids: new Set(ids) });
+}
+
+function sendRoomRead(room: string, mark: RoomRead): Promise<void> {
+  const read = roomLost?.room === room ? both(roomLost.read, mark) : mark;
+  const same = sameAccount();
+  const { server, channel } = roomOf({ kind: 'chat', channel: room })!;
+  roomGoing = read;
+  roomLost = null;
+  roomAgain.asking();
+  return api.readChannel(server, channel, read.upTo).then(
+    () => {
+      if (roomGoing === read) stopRoomAgain();
+    },
+    (err: unknown) => {
+      if (!same()) return;
+      roomReads.hold(room, refusedForMs(err));
+      if (roomGoing !== read) return;
+      if (shownRoom() === room && roomAgain.missed(err)) {
+        roomLost = { room, read };
+        return;
+      }
+      stopRoomAgain();
+      if (!roomReads.left(room)) unreadAgain(read.ids);
+    }
+  );
+}
+
+function unreadAgain(ids: ReadonlySet<number>) {
+  const list = store.get(notificationsAtom);
+  if (!list?.some((n) => ids.has(n.id))) return;
+  store.set(
+    notificationsAtom,
+    list.map((n) => (ids.has(n.id) ? { ...n, read: false } : n))
+  );
+}
+
+function leaveOtherRooms() {
+  const room = shownRoom();
+  roomReads.flush(room);
+  if (!roomLost || roomLost.room === room) return;
+  const { ids } = roomLost.read;
+  stopRoomAgain();
+  unreadAgain(ids);
+}
+
+function roomChanged() {
+  queueMicrotask(leaveOtherRooms);
+}
+
 function readChannelNotifications(server: string, channel: string) {
   if (!store.get(meAtom)) return;
   const list = store.get(notificationsAtom);
@@ -330,14 +416,7 @@ function readChannelNotifications(server: string, channel: string) {
     notificationsAtom,
     list.map((n) => (ids.has(n.id) ? { ...n, read: true } : n))
   );
-  api.readChannel(server, channel).catch(() => {
-    const current = store.get(notificationsAtom);
-    if (!current?.some((n) => ids.has(n.id))) return;
-    store.set(
-      notificationsAtom,
-      current.map((n) => (ids.has(n.id) ? { ...n, read: false } : n))
-    );
-  });
+  markRoomRead(room, [...ids]);
 }
 
 function readViewed() {
@@ -352,6 +431,8 @@ function withRenamed(list: Notification[], from: string, to: string): Notificati
 
 function channelRenamed(from: string, to: string) {
   if (asking) asking.crossed = true;
+  roomReads.move(from, to);
+  if (roomLost?.room === from) roomLost.room = to;
   pending = withRenamed(pending, from, to);
   const list = store.get(notificationsAtom);
   if (list) store.set(notificationsAtom, withRenamed(list, from, to));
@@ -385,9 +466,11 @@ function groupChanged(event: GroupChange & { group: string }) {
   else void loadNotifications();
 }
 
-store.sub(chatChannelAtom, readViewed);
-store.sub(chatShownAtom, readViewed);
-store.sub(dmSheetAtom, readViewed);
+for (const changed of [chatChannelAtom, chatShownAtom, dmSheetAtom]) {
+  store.sub(changed, roomChanged);
+  store.sub(changed, readViewed);
+}
+store.sub(roomAtom, roomChanged);
 
 let entered = '';
 store.sub(roomAtom, () => {
@@ -456,10 +539,7 @@ function arrived(frame: {
   const list = store.get(notificationsAtom);
   const row = rowOf(frame);
   if (row.kind === 'dm') newestAtNotice.set(row.actor || row.name, newestFrom(row.name));
-  if (inRoom(row) && row.read) {
-    const at = roomOf(row);
-    if (at) api.readChannel(at.server, at.channel).catch(() => undefined);
-  }
+  if (row.read && row.channel && roomOf(row)) markRoomRead(row.channel, [row.id]);
   if (list === undefined) {
     if (asking && !pending.some((n) => n.id === row.id)) pending.push(row);
     return;
@@ -580,9 +660,11 @@ function dmReadElsewhere(frame: { name: string; peer: string; peer_id?: string; 
   else bellSoon.sure(who);
 }
 
-function chatReadElsewhere(frame: { name: string; channel: string }) {
+function chatReadElsewhere(frame: { name: string; channel: string; id?: number }) {
   if (frame.name !== store.get(meAtom)) return;
-  readWhere((n) => inRoom(n) && !n.read && n.channel === frame.channel);
+  const upTo = frame.id ?? Infinity;
+  roomReads.heard(frame.channel, (first) => upTo >= first.upTo);
+  readWhere((n) => inRoom(n) && !n.read && n.channel === frame.channel && n.id <= upTo);
 }
 
 let linkWasOpen = false;
