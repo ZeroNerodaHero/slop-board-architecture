@@ -123,6 +123,33 @@ export function pickOver(root: HTMLElement, spot: Spot): Picked | null {
   return { first, last, before, after, soft };
 }
 
+export type Broken = { first: HTMLElement; last: HTMLElement; before: HTMLElement; after: HTMLElement; rest: HTMLElement | null; end: Range };
+
+export function breakOver(root: HTMLElement, spot: Spot): Broken | null {
+  const first = lineAt(root, spot.startContainer);
+  const last = lineAt(root, spot.endContainer);
+  if (!first || !last) return null;
+  const start = document.createRange();
+  start.setStart(spot.startContainer, spot.startOffset);
+  const end = document.createRange();
+  end.setStart(spot.endContainer, spot.endOffset);
+  end.setEnd(last, last.childNodes.length);
+  const lines = linesOf(root);
+  if (first === last) {
+    start.setEnd(spot.endContainer, spot.endOffset);
+    const part = start.cloneContents();
+    if (/[^ \n\u200b]/.test(part.textContent ?? '') || part.querySelectorAll('br').length !== 1) return null;
+  } else if (lines.indexOf(last) !== lines.indexOf(first) + 1 || !atEdge(first, start, false) || !atEdge(last, end, true)) return null;
+  else end.setStart(last, 0);
+  const before = boxed(partOf(first, start, true));
+  const br = first.tagName === last.tagName ? null : last.querySelector('br');
+  if (!br) return { first, last, before, after: boxed(end.cloneContents()), rest: null, end };
+  const tail = document.createRange();
+  tail.setStartAfter(br);
+  end.setEndBefore(br);
+  return { first, last, before, after: boxed(end.cloneContents()), rest: boxed(partOf(last, tail, false)), end };
+}
+
 function inside(outer: Node, inner: Node): Node {
   outer.appendChild(inner);
   return outer;
