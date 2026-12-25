@@ -103,6 +103,7 @@ export function enterRoom(server: string): void {
   chatHold?.();
   const chat = serverChat(server);
   chat.mayRead(true);
+  chat.openToAll = false;
   chatHold = chat.join();
   chat.awaitPutAway();
   store.set(roomAtom, null);
@@ -683,6 +684,12 @@ function applyNow(change: GroupChange): void {
 }
 
 let heldMembers = new Set<string>();
+store.sub(roomAtom, () => {
+  const room = store.get(roomAtom);
+  const chat = room && findServerChat(room.name);
+  if (chat) chat.openToAll = room.public === true && !room.shield;
+});
+
 store.sub(roomAtom, () => {
   const names = new Set((store.get(roomAtom)?.roster ?? []).map((member) => member.name));
   for (const name of heldMembers) if (!names.has(name)) releasePresence(name);

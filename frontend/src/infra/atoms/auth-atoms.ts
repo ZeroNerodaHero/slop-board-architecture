@@ -5,6 +5,7 @@ import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/inf
 import { renameFailed } from '@/infra/failed-lines';
 import { lastLogin, loginChangedSince, tellLogin } from '@/infra/login-mark';
 import { pageShows, tellWriterChanged } from '@/infra/page-account';
+import { dropReloadWords, giveBackWords } from '@/infra/reload-words';
 import { retryDelay } from '@/infra/rt/wire';
 import { sessionGoneWith } from '@/infra/session-check';
 import { wipe as wipeShield } from '@/infra/shield/db';
@@ -64,6 +65,7 @@ function setMeInfo(r: MeInfo) {
   known = r.id && r.name ? { name: r.name, id: r.id } : null;
   if (r.id) keepOnlyOf(r.id);
   else guestKept();
+  giveBackWords(r.id, r.name);
   clearLeft(!!r.id, leaving !== null);
   idLogin = lastLogin();
   store.set(myIdAtom, r.id ?? null);
@@ -221,6 +223,7 @@ export function loadMe(): Promise<void> {
 }
 
 function clearMe(name: null | undefined) {
+  dropReloadWords();
   turn += 1;
   asked = null;
   known = null;

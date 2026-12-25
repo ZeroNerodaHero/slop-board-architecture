@@ -145,8 +145,23 @@ export async function mendPart(err: unknown, bring = bringFile): Promise<boolean
   return true;
 }
 
+type Ahead = () => () => void;
+const aheads = new Set<Ahead>();
+
+export function onChunkReload(run: Ahead): void {
+  aheads.add(run);
+}
+
 export async function reloadOnChunkError(err: unknown): Promise<boolean> {
-  if (!isChunkLoadError(err) || (await isOffline(err))) return false;
+  if (!isChunkLoadError(err)) return false;
+  const stays = [...aheads].map((run) => run());
+  if (await reloadOnce(err)) return true;
+  for (const stay of stays) stay();
+  return false;
+}
+
+async function reloadOnce(err: unknown): Promise<boolean> {
+  if (await isOffline(err)) return false;
   const event = chunkEventFor(err, sessionStorage, Date.now());
   if (!event) return false;
   beacon(event);

@@ -2,7 +2,7 @@ import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
 import { api, type GroupBadge, type GroupLines, linesInTime, messageOf, type PinnedLine, textInPieces } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
-import { accountAtom, meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
+import { accountAtom, idOfThisLogin, meAtom, openAuthDialog, signOutIfGone } from '@/infra/atoms/auth-atoms';
 import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import type { LineSpot } from '@/infra/keep-place';
 import { chatErrorAction } from '@/infra/session-check';
@@ -25,6 +25,7 @@ import { type Late, LateChanges } from '@/infra/late-changes';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
 import { BOX_REST_MS, type BoxedLine, type FailedLine, keepFailed, leftVoicesAtom, moveFailed, nextTurn, stillHolds, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
+import { boxCloses, readBoxes, type TypedWords } from '@/infra/reload-words';
 import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, type ServerWaits, settledWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
 import type { SealedMedia } from '@/infra/shield/inner';
@@ -220,6 +221,7 @@ export function chars(text: string): number {
 }
 
 const rooms = new Map<string, ChatRoom>();
+readBoxes({ owner: idOfThisLogin, typed: () => [...rooms.values()].flatMap((room) => room.typedWords()) });
 const mineIn = new Map<string, Set<string>>();
 
 function mineOf(key: string): Set<string> {
@@ -290,6 +292,7 @@ export class ChatRoom {
     () => this.seal?.sealing() ?? null
   );
   seal: SealHooks | null = null;
+  openToAll = false;
   readonly sealHoldAtom: PrimitiveAtom<SealHold | null> = atom<SealHold | null>(null);
   readonly sealedAtom: PrimitiveAtom<boolean> = atom(false);
   private sealNext = new Map<string, string | null>();
@@ -501,6 +504,8 @@ export class ChatRoom {
   }
 
   private close() {
+    boxCloses(this.typedWords());
+    this.openToAll = false;
     this.unbox();
     this.unpark(store.get(meAtom) ?? null);
     for (const out of this.carried) out.topic ??= acquireTopic(this.every);
@@ -1007,6 +1012,14 @@ export class ChatRoom {
 
   private box(): Box {
     return { text: store.get(this.draftAtom), reply: store.get(this.replyAtom), pictures: this.attach.pictures(), video: this.attach.video(), voice: this.attach.voice() };
+  }
+
+  typedWords(): TypedWords[] {
+    const by = idOfThisLogin();
+    const me = store.get(meAtom);
+    if (!by || !me || this.me !== me || !this.openToAll || this.seal) return [];
+    const typed = [...this.parked, { who: me, channel: this.channel, text: store.get(this.draftAtom) }];
+    return typed.filter((one) => one.who === me && one.channel && one.text.trim()).map((one) => ({ by, place: this.placeOf(one.channel), text: one.text }));
   }
 
   private emptyBox() {
