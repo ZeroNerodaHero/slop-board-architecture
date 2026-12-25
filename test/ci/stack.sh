@@ -6,6 +6,7 @@ ip="$(hostname -I | awk '{print $1}')"
 word() { openssl rand -hex 32; }
 
 {
+  echo "COMPOSE_FILE=docker-compose.yml:test/ci/ports.yml"
   echo "PUBLIC_IP=$ip"
   echo "ENV_NAME=ci"
   echo "BUILD=$BUILD"
@@ -26,8 +27,7 @@ docker network connect --alias database nodentity_default "$POSTGRES_ID"
 docker network connect --alias redis nodentity_default "$REDIS_ID"
 docker compose up -d --no-deps --no-build --wait s3
 docker compose up -d --no-deps --no-build --wait api
-rest() { docker compose up -d --no-deps --no-build --wait chat events agent voice frontend; }
-rest || { sudo ss -tnap '( sport = :80 or sport = :443 )'; sleep 10; rest; }
+docker compose up -d --no-deps --no-build --wait chat events agent voice frontend
 docker run -d --name voice-open --network host -e VOICE_DEV_OPEN=1 -e VOICE_UDP_PORT=7884 -e TIMINGS_PORT=9301 -e "PUBLIC_IP=$ip" nodentity-voice:latest
 curl -ksS --fail --retry 20 --retry-delay 1 --retry-all-errors https://127.0.0.1/api/health
 curl -sS --fail --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:7881/health
