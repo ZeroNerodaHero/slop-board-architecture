@@ -1,6 +1,6 @@
 import { RiCheckLine, RiLinkUnlinkM, RiLogoutBoxRLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { api, messageOf, type OAuthIdentities } from '@/infra/api';
 import {
@@ -160,12 +160,15 @@ function PasswordForm({ me }: { me: string }) {
   const [old, setOld] = useState('');
   const [fresh, setFresh] = useState('');
   const [again, setAgain] = useState('');
+  const unsure = useRef(false);
   const ready = passwordOk(passwordChecks(fresh)) && again === fresh && (!hasPassword || !!old);
   const changeRef = useSaveShortcut({ dirty: ready, busy, save: change });
 
   async function change() {
     if (!ready || busy) return;
-    if (await changePassword(hasPassword ? old : '', fresh)) {
+    const answer = await changePassword(hasPassword ? old : '', fresh, unsure.current);
+    unsure.current = !answer.ok && answer.unsure;
+    if (answer.ok) {
       setOld('');
       setFresh('');
       setAgain('');
@@ -198,7 +201,10 @@ function PasswordForm({ me }: { me: string }) {
             <PasswordInput
               id="sec-new"
               value={fresh}
-              onChange={setFresh}
+              onChange={(value) => {
+                unsure.current = false;
+                setFresh(value);
+              }}
               autoComplete="new-password"
               minLength={8}
               placeholder="new"

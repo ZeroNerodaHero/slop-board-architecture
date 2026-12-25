@@ -1072,6 +1072,12 @@ so a password manager can still fill new and again together. A wrong current pas
 the first page; any other failure stays where it is, ready to press again. It does not close while
 it saves until `useWindowHold` lets go; an answer after that shows on the row or in a notice.
 
+A save whose answer is lost may have gone through (`askPassword`, auth-atoms.ts, the desktop form
+too). It asks once, with the new password as the current one: a yes is the done page. No answer to
+that either is only remembered as "unsure", never the password itself, until the new field is typed
+in again, and the next "wrong password" asks once more. A right password clears the login counter,
+so the question costs a try only when nothing was saved, two at most for one lost answer.
+
 ## `frontend/src/shared-components/user-modal/SidebarTab.tsx`
 
 `export function SidebarTab`: This browser's settings for the column beside every page (Friends.tsx, docs/follows.md):

@@ -13,10 +13,18 @@ const check = (name, ok, more = '') => {
 async function start(browser, { theme = 'dark', shape = 'bubble', has = true, width = 390 } = {}) {
   const { context, page, errors } = await open(browser, { width, height: width < 768 ? 844 : 800, theme, shape });
   const sent = [];
-  const state = { reply: 'ok', hold: null };
+  const state = { reply: 'ok', hold: null, real: null, cut: [] };
   await context.route(/\/api\/password$/, async (route) => {
     sent.push(route.request().postDataJSON());
     if (state.hold) await state.hold;
+    if (state.real !== null) {
+      const { old, new: next } = route.request().postDataJSON();
+      const right = old === state.real;
+      const cut = state.cut.shift();
+      if (right && cut !== 'before') state.real = next;
+      if (cut) return route.abort('connectionreset');
+      return right ? route.fulfill({ status: 204, body: '' }) : route.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"wrong password"}' });
+    }
     if (state.reply === 'offline') return route.abort('internetdisconnected');
     if (state.reply === 'wrong') return route.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"wrong password"}' });
     return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
@@ -194,6 +202,37 @@ async function first(browser) {
   await context.close();
 }
 
+async function lost(browser) {
+  for (const [name, cut, presses] of [['the answer is lost after the save', ['after'], 1], ['the question is lost too', ['after', 'before'], 2]]) {
+    const { context, page, errors, sent, state } = await start(browser);
+    Object.assign(state, { real: OLD, cut: [...cut] });
+    await walk(page);
+    for (let i = 0; i < presses; i += 1) {
+      const before = sent.length;
+      await next(page);
+      await page.waitForFunction(() => document.querySelector('#sec-change').textContent !== 'changing…');
+      if (i + 1 < presses) check(`${name}: it stays, ready to press again`, (await at(page)).step === 'again' && !(await at(page)).off && sent.length > before, await at(page));
+    }
+    const now = await at(page);
+    check(`${name}: the done page`, now.step === 'done' && now.said === '' && state.real === NOW, now);
+    check(`${name}: one question for a press`, sent.length === presses * 2 && sent.at(-1).old === NOW && sent.at(-1).new === NOW, sent.length);
+    check(`${name}: no page errors`, errors.length === 0, errors);
+    await context.close();
+
+    const wide = await start(browser, { width: 1280 });
+    Object.assign(wide.state, { real: OLD, cut: [...cut] });
+    for (const [key, value] of [['old', OLD], ['new', NOW], ['again', NOW]]) await wide.page.locator(`#sec-${key}`).fill(value);
+    for (let i = 0; i < presses; i += 1) {
+      if (i > 0) await wide.page.keyboard.press('Escape');
+      await wide.page.locator('#sec-change').click();
+      await wide.page.waitForFunction(() => document.querySelector('#sec-status').textContent !== '');
+    }
+    const said = await wide.page.locator('#sec-status').textContent();
+    check(`${name}: desktop says so`, said === 'password changed' && wide.state.real === NOW && (await wide.page.locator('#sec-new').inputValue()) === '', said);
+    await wide.context.close();
+  }
+}
+
 async function desktop(browser) {
   const { context, page, shot } = await start(browser, { width: 1280 });
   check('desktop keeps its three fields in the tab', (await page.locator('#panel-security form input[type="password"]').count()) === 3 && (await page.locator('#sec-password').count()) === 0);
@@ -203,7 +242,7 @@ async function desktop(browser) {
 
 (async () => {
   const browser = await playwright[ENGINE].launch();
-  const jobs = [() => whole(browser, 'dark', 'bubble'), () => whole(browser, 'light', 'bubble'), () => whole(browser, 'dark', 'block'), () => ways(browser), () => first(browser), () => desktop(browser)];
+  const jobs = [() => whole(browser, 'dark', 'bubble'), () => whole(browser, 'light', 'bubble'), () => whole(browser, 'dark', 'block'), () => ways(browser), () => first(browser), () => lost(browser), () => desktop(browser)];
   await Promise.all(Array.from({ length: 3 }, async () => {
     for (let job = jobs.shift(); job; job = jobs.shift()) await job();
   }));
