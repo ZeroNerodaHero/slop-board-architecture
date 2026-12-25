@@ -17,6 +17,9 @@ const LINE_COST = 2_500;
 const MOST = 500_000;
 const LINE_LETTERS = 45;
 const PREVIEW = 800;
+const UNBROKEN = 150;
+const WEBKIT = !!globalThis.CSS?.supports?.('-webkit-nbsp-mode', 'space');
+const FIVE_WORDS = /(?:[^\s\u200b]+[\s\u200b]*|[\s\u200b]+){1,5}/g;
 const NOT_LATIN = /[\u0250-\uffff]/;
 const LONG = /\S{40}(?!\p{M})/gu;
 const LONG_NOT_LATIN = /(?:(?!\s)[^\0-\u024f]){40}(?!\p{M})/gu;
@@ -52,12 +55,30 @@ export function textBound(raw: string): TextBound | null {
   };
 }
 
+const phrases = 'Segmenter' in Intl ? new Intl.Segmenter('th', { granularity: 'word' }) : null;
+
+function unbroken(run: string): number {
+  if (run.length <= WORD) return 0;
+  const parts = !phrases || run.search(SPACELESS) < 0 ? [run] : Array.from(phrases.segment(run), (part) => part.segment);
+  return parts.reduce((sum, part) => sum + (part.length > WORD ? part.replace(SIMPLE, '').length : 0), 0);
+}
+
 export function wordsBound(raw: string): TextBound | null {
-  return NOT_LATIN.test(raw) ? textBound(raw) : null;
+  const bound = NOT_LATIN.test(raw) ? textBound(raw) : null;
+  if (!bound || bound.typed || bound.text !== raw) return bound;
+  return raw.split(GAPS).reduce((sum, run) => sum + unbroken(run), 0) > UNBROKEN ? bound : null;
+}
+
+export function cardBound(raw: string): { text: string; className?: string } {
+  return wordsBound(raw) ? previewBound(raw) : { text: raw };
+}
+
+export function rowPieces(text: string): string[] {
+  return (WEBKIT && NOT_LATIN.test(text) && text.match(FIVE_WORDS)) || [text];
 }
 
 export function previewBound(raw: string): { text: string; className?: string } {
-  if (!wordsBound(raw)) return { text: raw };
+  if (!NOT_LATIN.test(raw) || !textBound(raw)) return { text: raw };
   const start = raw.slice(0, PREVIEW).replace(/[\ud800-\udbff]$/, '');
   const bound = textBound(start);
   const text = bound?.text ?? start;

@@ -22,6 +22,7 @@ await import('./alias.ts')
 const nothing = () => undefined
 Object.assign(globalThis, {
   __BUILD__: 'test',
+  CSS: { supports: (name: string) => name === '-webkit-nbsp-mode' },
   window: Object.assign(new EventTarget(), { location: new URL('http://localhost/'), matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }) }),
   location: new URL('http://localhost/'),
   document: Object.assign(new EventTarget(), { visibilityState: 'visible', documentElement: { classList: { add: nothing, remove: nothing, toggle: nothing }, style: { setProperty: nothing }, dataset: {} } })
@@ -37,6 +38,8 @@ const { MemoryRouter } = await import('react-router-dom')
 const { SearchHit } = await import('../src/shared-components/ChatSearch.tsx')
 const { OpText } = await import('../src/app/board/catalog.tsx')
 const { ThreadRow } = await import('../src/app/board/thread-row.tsx')
+const { RowText } = await import('../src/shared-components/RowText.tsx')
+const { classifiedThreads } = await import('../src/app/home/bulletin-service.ts')
 
 const src = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
 const draw = (node: ReactNode) => renderToString(createElement(MemoryRouter, null, node))
@@ -63,6 +66,14 @@ const REAL = [
   `${'final-office_flow%20'.repeat(24)}?token=${'f'.repeat(200)}`,
   fill('A1b2C3d4', 1_490)
 ]
+const PEOPLE = [
+  `😀 https://a.example/one?X-Amz-Signature=${'A1b2C3d4'.repeat(100)}`,
+  `she said \u201clook\u201d https://a.example/one?token=${'f0e1d2c3'.repeat(100)}`,
+  `😀 ${'ه'.repeat(120)}`,
+  'да\n'.repeat(300),
+  'วันนี้อากาศดีมากเราจึงไปเดินเล่นที่สวนสาธารณะกับเพื่อนแล้วก็กินข้าวด้วยกัน'.repeat(10)
+]
+const onHome = (text: string) => classifiedThreads([{ color: '#fff', cards: [{ ...card, opText: text } as never] }], [])[0]!
 
 test('a search result that switches direction at every letter waits until it is near and is drawn as typed', () => {
   for (const unit of SWITCHING) {
@@ -98,4 +109,60 @@ test('the same places draw what people write as before, every letter of it', () 
 test('pins and the lines in a member card pass their text through the bound', () => {
   assert.match(src('app/explore/ServerRoom.tsx'), /<BoundText text=\{pin\.text\} \/>/)
   assert.match(src('shared-components/GroupMod.tsx'), /<BoundText text=\{words\} \/>/)
+})
+
+test('a search result keeps a costly text people write in place behind the name', () => {
+  for (const text of PEOPLE) {
+    const html = result(text)
+    assert.doesNotMatch(html, /isolate-override|content-visibility/, text.slice(0, 30))
+    assert.ok(words(html).endsWith(`: ${text}`), text.slice(0, 30))
+  }
+  for (const unit of ['ا', 'ᠠ', '\u0e40']) assert.match(result(fill(unit, 1_490)), /content-visibility:auto/, unit)
+})
+
+test('a home card lays out only the start of a text that switches direction at every letter, as typed', () => {
+  for (const unit of SWITCHING) {
+    const item = onHome(fill(unit, 2_000))
+    assert.match(item.typed ?? '', /\[unicode-bidi:isolate-override\]/, unit)
+    assert.ok(item.lines.join('').length < 900, `${unit}: ${item.lines.join('').length} letters`)
+    assert.ok(run(item.lines.join(' ')) <= 40, unit)
+  }
+  for (const unit of ['ا', 'ᠠ', '\u0e40']) assert.ok(run(onHome(fill(unit, 2_000)).lines.join(' ')) <= 40, unit)
+})
+
+test('a home card keeps every letter people write, and its size', () => {
+  for (const text of [...REAL, ...PEOPLE]) {
+    const item = onHome(text)
+    assert.equal(item.typed, undefined, text.slice(0, 30))
+    assert.equal(item.lines.join('\n'), text.replace(/ +/g, ' ').trim(), text.slice(0, 30))
+  }
+  const size = (text: string) => (({ rows, chars, size }) => ({ rows, chars, size }))(onHome(text))
+  assert.deepEqual(size(fill('aא', 2_000)), size(fill('ab', 2_000)))
+})
+
+test('every look of the home page draws such a card as typed', () => {
+  assert.match(src('app/home/phone-bulletin.tsx'), /<Text lines=\{lines\} typed=\{item\.typed\}/)
+  for (const file of ['app/home/bulletin-classifieds.tsx', 'app/home/bulletin-terminal.tsx']) {
+    assert.match(src(file), /<Words lines=\{body\.own\}[^>]* typed=\{(?:item\.)?typed\} \/>/, file)
+    assert.match(src(file), /className=\{cn\(\w+, (?:item\.)?typed\)\}/, file)
+  }
+})
+
+test('in safari a row cut with dots draws right-to-left text in short pieces, every letter of it', () => {
+  const row = (text: string) => draw(createElement(RowText, { text }))
+  for (const text of [...REAL, ...PEOPLE]) {
+    const html = row(text)
+    assert.equal(words(html), text, text.slice(0, 30))
+    assert.doesNotMatch(html, /isolate-override/, text.slice(0, 30))
+  }
+  for (const text of [REAL[2]!, REAL[4]!]) for (const piece of row(text).split(/<[^>]*>/)) assert.ok(piece.trim().split(/\s+/).length <= 5, piece)
+  assert.equal(row('plain words, nothing else in here at all'), 'plain words, nothing else in here at all')
+  assert.ok(run(row(fill('ا', 280))) <= 40)
+  assert.match(row(fill('aאا', 280)), /isolate-override/)
+})
+
+test('the new posts, the replies in a card and a thread without a subject on a phone are such rows', () => {
+  assert.match(src('app/home/boards-feed.tsx'), /<RowText text=\{plainSnippet\(post\.text, 280\)\} \/>/)
+  assert.match(src('app/home/bulletin-replies.tsx'), /<RowText text=\{reply\.text\} \/>/)
+  assert.match(src('app/home/phone-bulletin.tsx'), /<RowText text=\{head\} \/>/)
 })

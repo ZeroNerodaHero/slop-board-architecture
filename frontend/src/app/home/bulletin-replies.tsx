@@ -2,6 +2,7 @@ import { RiImageLine } from '@remixicon/react'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
 import { REPLY_GAP, type ReplyFit, replyFit, replyNumber, type ReplyRow } from '@/app/home/bulletin-service'
+import { RowText } from '@/shared-components/RowText'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
@@ -15,7 +16,9 @@ function Row({ reply, line, round }: { reply: ReplyRow; line: number; round: boo
       <span className="shrink-0 font-code text-[10px] tracking-[0.02em]" style={{ color: NUMBER_INK }}>
         {replyNumber(reply.id)}
       </span>
-      <span className={cn('min-w-0 flex-1 truncate text-textSecondary', reply.green && GREEN_BAR)}>{reply.text}</span>
+      <span className={cn('min-w-0 flex-1 truncate text-textSecondary', reply.green && GREEN_BAR)}>
+        <RowText text={reply.text} />
+      </span>
       {reply.picture ? (
         <Tooltip content="picture">
           <span role="img" aria-label="picture" className="inline-flex shrink-0 text-textTertiary">

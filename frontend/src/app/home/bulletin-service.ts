@@ -1,6 +1,7 @@
 import { postLead } from '@/app/board/lead'
 import { greenLine, plainSnippet } from '@/app/board/post-format'
 import type { FeedPost, ThreadCard } from '@/contracts/model'
+import { cardBound } from '@/shared-components/text-bound'
 
 type SizeClass = 'big' | 'mid' | 'small'
 
@@ -33,6 +34,7 @@ export interface BulletinItem {
   by: string | null
   subject: string
   lines: string[]
+  typed?: string
   replies: number
   views: number
   image: string | null
@@ -106,7 +108,8 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
   const subject = card.subject.trim()
   const text = card.opText ?? card.excerpt
   const glyphs = [...text]
-  let lines = opLines(text, glyphs.length + 1)
+  const bound = cardBound(text)
+  let lines = opLines(bound.text, glyphs.length + 1)
   let head = opLines(glyphs.slice(0, 140).join(''), 140)
   const first = lines[0]
   if (first && subject && norm(first) === norm(subject)) {
@@ -130,6 +133,7 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
     by: card.opName ?? null,
     subject,
     lines,
+    typed: bound.className,
     replies: card.replies,
     views: card.views,
     image,

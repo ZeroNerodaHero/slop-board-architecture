@@ -18,6 +18,7 @@ import { loadOptions, comesBack, useFirstLoad } from '@/infra/first-load'
 import { useReducedMotion } from '@/infra/mobile'
 import { olderThan } from '@/infra/tab-return'
 import { Button } from '@/shared-components/Button'
+import { RowText } from '@/shared-components/RowText'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -127,7 +128,7 @@ function NewPosts() {
                 <span className={cn(CELL, post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{post.subject}</span>
                 <span className={cn(CELL, 'text-textSecondary')}>
                   {quote && <span className="text-textTertiary">{`> ${quote} `}</span>}
-                  {plainSnippet(post.text, 280)}
+                  <RowText text={plainSnippet(post.text, 280)} />
                 </span>
                 <span className="flex items-center justify-center">
                   {(lead.thumb || lead.video) && (
