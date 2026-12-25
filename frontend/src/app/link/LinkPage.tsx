@@ -63,7 +63,7 @@ export function LinkPage() {
 
   return (
     <PageFrame title="link this phone" titleId="link-title">
-      <div id="link-page" className="flex max-w-md flex-col gap-3">
+      <div key="link" id="link-page" className="flex max-w-md flex-col gap-3">
         {loading ? (
           <p className="text-textTertiary">loading…</p>
         ) : me === null ? (

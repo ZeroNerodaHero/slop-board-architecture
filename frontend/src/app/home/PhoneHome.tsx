@@ -138,7 +138,7 @@ function Page({ at, name, restore, className, children }: { at: number; name: st
   )
 }
 
-export function PhoneHome() {
+export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string; onGroupSearch: (text: string) => void }) {
   const pages = useRef<HTMLDivElement>(null)
   const tabs = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLSpanElement>(null)
@@ -226,7 +226,7 @@ export function PhoneHome() {
             <PhoneBoards />
           </Page>
           <Page at={2} name="groups" restore={restore}>
-            <PhoneGroups {...groups} />
+            <PhoneGroups {...groups} text={groupSearch} onText={onGroupSearch} />
           </Page>
           <Page at={PROFILE} name="profile" restore={restore} className="flex min-h-full flex-col px-0 [&_.overflow-x-auto]:overscroll-x-contain">
             <PhoneProfileTab near={near} />
