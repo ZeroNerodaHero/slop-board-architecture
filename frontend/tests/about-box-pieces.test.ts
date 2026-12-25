@@ -107,6 +107,25 @@ test('redo of a join puts the caret where the lines met', () => {
   ]);
 });
 
+test('a break deleted beside a space leaves the space', () => {
+  for (const [md, at, want] of [
+    ['we\n**summer**', 2, 'we **summer**'],
+    ['{lg|we\nsummer}', 2, '{lg|we} {lg|summer}'],
+    ['**we**\nsummer', 2, '**we** summer']
+  ] as const) {
+    open(md);
+    pick([0, at]);
+    press('insertText', ' ');
+    const line = window.getSelection()!;
+    const spot = (box: Node) => [...box.childNodes].findIndex((kid) => kid.nodeName === 'BR');
+    let box = line.anchorNode!;
+    while (spot(box) < 0) box = box.parentNode!;
+    line.setBaseAndExtent(box, spot(box), box, spot(box) + 1);
+    assert.equal(press('deleteContentBackward'), false, html());
+    assert.equal(text(), want);
+  }
+});
+
 test('undo right after a split leaves no picked break behind', () => {
   open('onetwo');
   pick([0, 3]);
