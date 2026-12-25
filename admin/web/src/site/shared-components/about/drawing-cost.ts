@@ -29,6 +29,9 @@ const LAO = /\p{Script=Lao}/u;
 const BARE = /(?!\p{M})\p{Script=Myanmar}/u;
 const JOINED = /[\u0600-\u07bf\u0860-\u08ff\ufb50-\ufdff\ufe70-\ufefc]/;
 const SIMPLE = /[\u00a1-\u02af\u0370-\u052f\u05be\u05d0-\u05ea\u2000-\u206f\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const NEAR_HYPHEN = /[147Tfvwxy]/;
+const LATIN = /[a-z]/i;
+const UNSEEN = /[\u00ad\u200b]/;
 const ANYWHERE = /[\u0300-\u036f\ufe00-\ufe0f]/;
 const DOT = '\u0f0b';
 export const KEYCAP = /^[0-9#*]\ufe0f?\u20e3$/;
@@ -64,6 +67,8 @@ const STACK_LEAST = 6;
 const DOT_NS = 290;
 const HOP_NS = 140_000;
 const HOP_WIDE = 960;
+const KERN_NS = 130;
+const APART_NS = 30;
 
 export const BLOCK_MOST = 250;
 export const ROW_MOST = 500;
@@ -96,6 +101,10 @@ interface Letter {
   word: boolean;
   rare: number;
 }
+interface Chain {
+  letters: number;
+  ems: number;
+}
 interface Run {
   nth: number;
   letters: number;
@@ -111,7 +120,8 @@ interface Run {
 }
 export interface Weight {
   runs: Run[];
-  rows: { ems: number; size: number; deep: number }[];
+  chains: Chain[];
+  rows: { ems: number; size: number; deep: number; apart: number }[];
   odd: number;
   swaps: number;
   parts: number;
@@ -123,10 +133,15 @@ export interface Weight {
 
 const DIRECTION_MARK = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 const LATIN_FACE = 3;
+const LETTER = /\p{L}/u;
+const HANGUL_FACE = 9_999;
+const HANGUL = /\p{Script=Hangul}/u;
+const FACED = /\p{L}|(?=[\p{N}\p{P}\p{S}])(?![\u2000-\u2bff\u3000-\u303f\ufe10-\uffef\u{1f000}-\u{1fbff}])[\u0590-\u{1ffff}]/u;
 function faceOf(c: string): number {
   if (c < '\u00a1') return LATIN_FACE;
-  if (!/\p{L}/u.test(c)) return 0;
+  if (!FACED.test(c)) return 0;
   const code = c.codePointAt(0) ?? 0;
+  if (HANGUL.test(c)) return HANGUL_FACE;
   if (COMMON.test(c)) return 1;
   if (JOINED.test(c)) return 2;
   const script = SCRIPTS.findIndex((letters) => letters.test(c));
@@ -142,6 +157,51 @@ function homeOf(c: string): number {
 }
 
 export const strange = (letter: Letter, home: number): boolean => letter.mark && letter.home > 0 && letter.home !== home;
+
+const GAP_FACES: Record<string, number> = { '\u3000': faceOf('字'), '\u0f0b': faceOf('ཀ'), '\u1361': faceOf('አ'), '\u1680': -1 };
+
+export function setsApart(gap: string, before: string | undefined): boolean {
+  const own = GAP_FACES[gap];
+  if (own === undefined || before === undefined) return false;
+  const face = faceOf(before);
+  return face !== own && face !== HANGUL_FACE && (face > 0 || !/[\u3000-\uffef]/.test(before));
+}
+
+export const CHAIN_LEAST = 40;
+
+const leans = (one: string, other: string): boolean =>
+  UNSEEN.test(one)
+    ? /[0-9a-z]/i.test(other)
+    : one === '-'
+      ? NEAR_HYPHEN.test(other)
+      : other === '-' || UNSEEN.test(other)
+        ? leans(other, one)
+        : (one === '1' && other === '1') || (LATIN.test(one) && LATIN.test(other));
+
+export function chainReader(): { read: (c: string, letter: Letter) => Chain | undefined; end: () => Chain | undefined; letters: () => number } {
+  let chain: Chain = { letters: 0, ems: 0 };
+  let last = '';
+  let links = 0;
+  const end = () => {
+    const done = links > 0 && chain.letters >= CHAIN_LEAST ? chain : undefined;
+    links = 0;
+    chain = { letters: 0, ems: 0 };
+    last = '';
+    return done;
+  };
+  return {
+    end,
+    letters: () => (links > 0 ? chain.letters : 0),
+    read: (c, letter) => {
+      const done = last !== '' && !leans(last, c) ? end() : undefined;
+      chain.letters += 1;
+      chain.ems += letter.ems;
+      if (c === '-' || UNSEEN.test(c)) links += 1;
+      last = c;
+      return done;
+    }
+  };
+}
 
 const known = new Map<string, Letter>();
 export function letterOf(c: string): Letter {
@@ -219,6 +279,11 @@ const matters = (run: Run) => run.letters > (run.kind === 'plain' ? 8 : 1) || ru
 
 export function weigh(html: string): Weight {
   const runs: Run[] = [];
+  const chains: Chain[] = [];
+  const chain = chainReader();
+  const link = (done: Chain | undefined) => {
+    if (done) chains.push(done);
+  };
   const rows: Weight['rows'] = [];
   const sizes: number[] = [];
   let odd = 0;
@@ -228,6 +293,8 @@ export function weigh(html: string): Weight {
   let stack = 0;
   let home = 0;
   let before = '';
+  let apart = 0;
+  let inkBefore: string | undefined;
   let face = 0;
   let open = 0;
   let deep = 0;
@@ -249,11 +316,14 @@ export function weigh(html: string): Weight {
   };
   const endLine = () => {
     endRun();
+    link(chain.end());
     run.boxes = 0;
     last = undefined;
     breaks = lineBreaks();
+    inkBefore = undefined;
     if (!inked) return;
-    rows.push({ ems, size: tallest, deep });
+    rows.push({ ems, size: tallest, deep, apart });
+    apart = 0;
     inked = false;
     ems = 0;
     tallest = 0;
@@ -289,13 +359,15 @@ export function weigh(html: string): Weight {
       let hop = false;
       if (letter.face > 0 && letter.face !== face) {
         if (face > 0) swaps += 1;
-        hop = face > 0;
+        hop = face > 0 && (c < '\u00a1' || LETTER.test(c));
         face = letter.face;
       }
       if (letter.rare > 0) rare.add(c);
       const sign = c > '\u2fff' && (letter.opens || letter.closes);
       if (sign) signs += 1;
       if (c === DOT && before === DOT) dots += 1;
+      if (setsApart(c, inkBefore)) apart += 1;
+      link(chain.read(c, letter));
       if (breaks(letter)) endRun();
       if (sign) run.signs += 1;
       if (letter.gap) {
@@ -304,6 +376,7 @@ export function weigh(html: string): Weight {
         continue;
       }
       if (hop && run.letters > 0) run.hops += 1;
+      if (!letter.mark) inkBefore = c;
       run.letters += c === DOUBLE ? 2 : 1;
       if (letter.mark) {
         stack += 1;
@@ -327,7 +400,7 @@ export function weigh(html: string): Weight {
     }
   }
   endLine();
-  return { runs, rows, odd, swaps, parts, directions, signs, dots, rare };
+  return { runs, chains, rows, odd, swaps, parts, directions, signs, dots, rare };
 }
 
 function runMs({ letters, ems, boxes, bare, turns, strangers, stacked, hops, signs, kind }: Run, wide: number): number {
@@ -350,13 +423,14 @@ export function heavyRuns({ runs }: Weight, { wide, share }: Room): ReadonlySet<
 
 export const swapMs = (wide: number): number => SWAP_MS * (1 + 80 / (wide + 8));
 
-export function costOf({ runs, rows, odd, swaps, parts, directions, signs, dots }: Weight, wide: number): number {
+export function costOf({ runs, chains, rows, odd, swaps, parts, directions, signs, dots }: Weight, wide: number): number {
   const room = Math.max(8, wide);
   const words = runs.reduce((ms, run) => ms + runMs(run, room), 0);
-  const boxes = rows.reduce((ms, { ems, deep }) => ms + ((ems * FONT) / room) * deep * DEEP_MS, 0);
+  const boxes = rows.reduce((ms, { ems, deep, apart }) => ms + ((ems * FONT) / room) * (deep * DEEP_MS + (apart * APART_NS) / 1e6), 0);
+  const kerned = chains.reduce((ms, { letters, ems }) => ms + (KERN_NS * letters * ems * FONT) / room / 1e6, 0);
   const marks = parts * PART_MS;
   const row = (dots * DOT_NS * room) / FONT / 1e6;
-  return words + boxes + row + signs * SIGN_MS + Math.max(directions, swaps * swapMs(room)) + (marks > PARTS_FREE_MS ? marks : 0) + (room < SLIM ? odd * ODD_MS : 0);
+  return words + kerned + boxes + row + signs * SIGN_MS + Math.max(directions, swaps * swapMs(room)) + (marks > PARTS_FREE_MS ? marks : 0) + (room < SLIM ? odd * ODD_MS : 0);
 }
 
 export function tallOf(weight: Weight, wide: number): number {

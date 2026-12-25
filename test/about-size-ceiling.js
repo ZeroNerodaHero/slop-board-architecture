@@ -362,6 +362,8 @@ const HEAVY = {
   'latin letters with burmese marks': [fill('a\u102b'), 6, 2500],
   'burmese marks alone': [fill('\u102b'), 6, 2500],
   'closing signs': [fill('\uff60', 5000), 6, 2500],
+  'latin letters with full-width spaces': [fill('W\u3000', 4900), 60, 2500],
+  'words with full-width spaces': [fill('music\u3000and\u3000art\u3000', 4900), 60, 2500],
   'tibetan dots': [fill('\u0f0b'), 40, 2500]
 };
 

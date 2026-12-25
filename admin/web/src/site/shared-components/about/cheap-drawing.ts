@@ -1,5 +1,5 @@
 import { turnReader } from './directions.ts';
-import { CHEAP_MOST, FONT, heavyRuns, INLINE, JOINED_WIDER, KEYCAP, letterOf, lineBreaks, LINES, plainWeight, type Room, SLIM, strange, swapMs, TURN_MS, type Weight } from './drawing-cost.ts';
+import { CHAIN_LEAST, chainReader, CHEAP_MOST, FONT, heavyRuns, INLINE, JOINED_WIDER, KEYCAP, letterOf, lineBreaks, LINES, plainWeight, type Room, setsApart, SLIM, strange, swapMs, TURN_MS, type Weight } from './drawing-cost.ts';
 
 const LINKS = '[\\u094d\\u09cd\\u0a4d\\u0acd\\u0b4d\\u0bcd\\u0c4d\\u0ccd\\u0d4d\\u0dca\\u1039\\u17d2\\u1a60\\u1b44\\ua9c0]';
 const MARKS = '(?:[\\p{M}\\p{EMod}\\u0e33\\u0eb3\\u1160-\\u11ff\\uff9e\\uff9f\\u{e0020}-\\u{e007f}]|\\u200d[^]?){0,12}';
@@ -11,6 +11,7 @@ const TAG_MS = 0.025;
 const SLIM_TAG_MS = 0.06;
 const STRANGER_MS = 0.018;
 const STACK_MS = 0.02;
+const APART_LEAST = 8;
 
 export const ELLIPSIS = '…';
 export const TEXT_BREAK = '\u200b';
@@ -43,6 +44,9 @@ function cutter(weight: Weight, room: Room) {
   let run = 0;
   let inRun = false;
   let dotted = false;
+  const chain = chainReader();
+  let apart = 0;
+  let before: string | undefined;
   let face = 0;
   const spent = () => ms > CHEAP_MOST * share || made > Math.min(parts, piecesMost) || rareMs > rare;
   const see = (c: string) => {
@@ -54,9 +58,15 @@ function cutter(weight: Weight, room: Room) {
     if (inRun) run += 1;
     inRun = false;
   };
+  const cutHere = () => {
+    since = 0;
+    apart = 0;
+    chain.end();
+  };
   const line = () => {
     endRun();
-    since = 0;
+    cutHere();
+    before = undefined;
     breaks = lineBreaks();
   };
   const startsRun = (c: string) => {
@@ -75,6 +85,7 @@ function cutter(weight: Weight, room: Room) {
     },
     cut: (text: string, deep: number) => {
       const pieces: string[] = [];
+      const firm = new Set<number>();
       let piece = '';
       for (const cluster of clustersOf(text)) {
         ms += letterMs(cluster, wide, deep);
@@ -88,21 +99,28 @@ function cutter(weight: Weight, room: Room) {
           if (face > 0 && next !== face) ms += swapMs(wide);
           face = next;
         }
-        if (spent()) return { pieces: [...pieces, piece + ELLIPSIS], full: true };
-        if (letters.map(startsRun)[0]) since = 0;
+        if (spent()) return { pieces: [...pieces, piece + ELLIPSIS], full: true, firm };
+        const parted = letters.map(startsRun)[0];
+        const long = parted && (chain.letters() >= CHAIN_LEAST || apart >= APART_LEAST);
+        if (parted) since = 0;
         const dot = gap && !space;
         const may = gap ? dot && dotted : heavy.has(run);
         dotted = dot;
-        if (may && since >= pieceLetters) {
+        if (long || (may && since >= pieceLetters)) {
           made += wide < SLIM ? INLINE : 1;
           pieces.push(piece);
+          if (long) firm.add(pieces.length);
           piece = '';
-          since = 0;
+          cutHere();
         }
+        const [first = ''] = letters;
+        chain.read(first, letterOf(first));
+        if (setsApart(first, before)) apart += 1;
+        if (!gap) before = first;
         piece += cluster;
         since += cluster.length + 4 * strangers;
       }
-      return { pieces: [...pieces, piece], full: false };
+      return { pieces: [...pieces, piece], full: false, firm };
     }
   };
 }
@@ -131,7 +149,7 @@ export function drawCheaply(root: Element, weight: Weight, room: Room, inText = 
         const done = pen.cut((node as Text).data, deep);
         full = done.full;
         if (!full && done.pieces.length < 2) continue;
-        (node as Text).replaceWith(...done.pieces.flatMap((piece, i) => (i === 0 ? [piece] : inText ? [TEXT_BREAK + piece] : [document.createElement('wbr'), piece])));
+        (node as Text).replaceWith(...done.pieces.flatMap((piece, i) => (i === 0 ? [piece] : inText && !done.firm.has(i) ? [TEXT_BREAK + piece] : [document.createElement('wbr'), piece])));
       } else if (node.nodeType === Node.ELEMENT_NODE) {
         const line = LINES[node.nodeName.toLowerCase()];
         full = pen.tag(line ?? INLINE);
