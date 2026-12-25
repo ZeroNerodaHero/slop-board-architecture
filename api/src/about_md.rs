@@ -1,10 +1,13 @@
-use crate::about_files::{http_url, sanitize_html, SIZES};
+use crate::about_files::{http_url, sanitize_html, sanitize_within, PAGE_HTML_MAX, SIZES, TEXT_HTML_LEAST};
 
-pub(crate) fn render(md: &str) -> String {
-    if md.trim().is_empty() {
-        return String::new();
+pub(crate) fn render_page<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let raw: Vec<String> = texts.map(to_html).collect();
+    let whole: Vec<String> = raw.iter().map(|html| sanitize_html(html)).collect();
+    if whole.iter().map(String::len).sum::<usize>() <= PAGE_HTML_MAX {
+        return whole;
     }
-    sanitize_html(&to_html(md))
+    let share = PAGE_HTML_MAX / whole.iter().filter(|html| !html.is_empty()).count();
+    raw.iter().map(|html| sanitize_within(html, share.max(TEXT_HTML_LEAST))).collect()
 }
 
 enum Open {
@@ -431,6 +434,10 @@ pub(crate) fn inline(s: &str, links: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn render(md: &str) -> String {
+        render_page([md].into_iter()).remove(0)
+    }
 
     #[test]
     fn markdown_becomes_the_allowed_tags() {
