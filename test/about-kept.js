@@ -23,7 +23,7 @@ async function until(check, what) {
 }
 
 function server() {
-  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', who: { id: ID, name: 'ann' } };
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, who: { id: ID, name: 'ann' } };
   api.now = () => Date.now() + api.shift;
   api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
@@ -60,6 +60,7 @@ function server() {
     }
     if (p === '/api/users/ann/about-blocks/publish') {
       api.published.push(req.postDataJSON().blocks[0].md);
+      if (api.refuses) return json({ error: 'down' }, 503);
       if (api.who.id !== ID) return json({ error: 'the account changed', code: 'post_as_changed' }, 409);
       api.live = api.published.at(-1);
       api.save(api.live, req.postDataJSON().stamp);
@@ -455,6 +456,47 @@ const stuckThenPublish = async ({ api, open }) => {
   same([api.published, api.live], [['start one two'], 'start one two'], 'published and public');
 };
 
+const failedPublishStays = async ({ api, open, phone }) => {
+  const page = await open();
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  const says = () =>
+    page.evaluate((small) => {
+      const el = document.querySelector(small ? '#about-status-notice' : '#about-draft');
+      const box = el?.getBoundingClientRect();
+      return box && box.width > 20 && getComputedStyle(el).opacity === '1' && el.textContent.includes('not published') ? 'not published' : (el?.textContent ?? '');
+    }, phone);
+  api.refuses = true;
+  let answer;
+  api.held = new Promise((done) => (answer = done));
+  await type(page, ' more');
+  await until(() => api.md === 'start mine more', 'the next words on their way');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.locator('#about-done').click();
+  await type(page, ' later');
+  if (!phone) {
+    await page.keyboard.press('Escape');
+    await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  }
+  api.held = null;
+  answer();
+  await until(async () => (await says()) === 'not published', 'the failure is said');
+  await until(() => api.md === 'start mine more later', 'the later words saved');
+  for (let i = 0; i < 15; i += 1) {
+    same(await says(), 'not published', 'once the later words are saved it says');
+    await wait(100);
+  }
+  same([api.live, await page.locator('#about-done').innerText()], ['start', 'publish'], 'public and the button');
+  if (phone) return;
+  api.refuses = false;
+  await page.locator('#about-done').click();
+  await page.locator('#about-undo').waitFor({ state: 'detached' });
+  same(api.live, 'start mine more later', 'public after the next press');
+};
+
 const asleep = (theirs) => async ({ api, context, open }) => {
   await context.addInitScript(() => {
     const day = Date.now.bind(Date);
@@ -501,6 +543,7 @@ const asleep = (theirs) => async ({ api, context, open }) => {
 const CASES = {
   'a press on done never publishes a preset loaded while a picture uploads': doneThenPreset,
   'a press on publish with a picture uploading and a save stuck never hangs the page': stuckThenPublish,
+  'a failed publish stays readable while later words are saved': failedPublishStays,
   'after a sleep the words saved last in another tab stay': asleep(false),
   'after a sleep a text another device saved past waits for a press': asleep(true),
   'the last words are saved before a log out': leaves(false),
