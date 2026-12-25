@@ -139,6 +139,44 @@ test('switches beside a sign cost more the further they are into the text', () =
   assert.equal(cost('א,\na', 340) < 0.1, true);
 });
 
+test('a text that switches is drawn as it is up to a length, and over the budget a little past it', () => {
+  for (const [unit, ...most] of [
+    ['aא', 1_250, 1_750, 850],
+    ['سa', 1_300, 1_000, 900],
+    ['س1', 1_400, 950, 950],
+    ['א1', 1_300, 1_850, 900],
+    ["س1'", 1_650, 1_050, 1_150],
+    ['\u202ea\u202c', 1_000, 1_350, 700],
+    ['בا', 3_350, 1_350, 1_900],
+    ['א, a, ', 7_600, 7_600, 5_300],
+    ['ب, a, ', 7_600, 7_600, 5_300],
+    ['ب1 ', 5_300, 5_350, 3_700],
+    ['字־', 4_300, 4_350, 3_000],
+    ['กא ', 3_100, 3_100, 2_150]
+  ] as const)
+    [PHONE, DESK, roomOf(1_000, 1 / 4, 12)].forEach((room, i) => {
+      const at = (letters: number) => tooDear(weigh(markdownToHtml(fill(unit, Math.round(letters)))), room);
+      assert.equal(at(most[i]! * 0.92), false, `${unit} at ${room.wide}`);
+      assert.equal(at(most[i]! * 1.08), true, `${unit} at ${room.wide}`);
+    });
+});
+
+test('glued lists with a space every 100 to 1,500 letters are drawn cheaply, and only a space ends a piece of a list of word pairs', () => {
+  const groups = (unit: string, letters: number) => fill(`${fill(unit, letters)} `);
+  const pairs = ['tree=עץ', 'car=מכונית', 'milk=חלב', 'door=דלת', 'moon=ירח'];
+  const page = items(15, (k) => items(60, (i) => pairs[(i + k) % 5]!), ' ');
+  assert.equal(page.length, 8_279);
+  const texts = [page, ...[100, 300, 500, 1_000, 1_500].map((n) => groups('tree=עץ,', n)), groups('سa', 200), groups('#עץ#car', 500), groups('שלום,hello,', 1_000)];
+  for (const text of texts)
+    for (const room of [PHONE, DESK, roomOf(1_000, 1 / 4, 12)]) {
+      assert.equal(tooDear(weigh(markdownToHtml(text)), room), true, `${text.slice(0, 20)} at ${room.wide}`);
+      assert.ok(cheapPieces(text, room).every((piece) => piece.length <= 1_600), text.slice(0, 20));
+    }
+  const pieces = cheapPieces(page, DESK);
+  assert.equal(pieces.join(''), page);
+  assert.ok(pieces.length > 10 && pieces.slice(0, -1).every((piece) => piece.endsWith(' ')));
+});
+
 test('a page of words with commas between two directions is drawn in parts', () => {
   const page = (unit: string, wide: number) => tooMuch(Array<number>(60).fill(cost(fill(unit), wide)));
   for (const unit of ['א, a, ', 'שלום, hello, עולם, world, ', 'ب, a, ']) for (const { wide } of [PHONE, DESK, QUARTER]) assert.ok(page(unit, wide).length > 40, unit);
