@@ -27,6 +27,8 @@ refused with: `not an mp4, mov or webm`, `can't use that kind of video` (prores,
 
 two run at once on a machine, over all its apis (`machine_turn.rs`), at the lowest priority with a memory and a cpu limit. the others wait up to 10 minutes. it stops when the sender leaves.
 
+each job works in a folder of its own, `chat-video-<id>` in the temp folder, and removes it when it ends. an api that is killed cannot, so one that starts removes the folders left there. it takes only folders with such a name that are its own user's, never a link, that nothing has written to for an hour, and whose `held` file nobody holds a lock on: a running api keeps that lock for as long as the job lasts, so several apis may share a temp folder. a folder without a `held` file, made before 2026-12-26, stays.
+
 ## the page while it waits
 
 cloudflare drops a request that says nothing for 100 seconds, and the page gives up after 180. so the page asks for a late answer (`x-late-ok: 1`): after 5 seconds the api answers 200 with `x-late: 1` and sends a space every 10 seconds, then `{"status":201,"type":"application/json"}`, a line end and the real body. an old page does not ask and gets the plain answer.
