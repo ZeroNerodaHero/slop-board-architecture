@@ -10,6 +10,7 @@ import { NotificationsBell } from '@/shared-components/NotificationsBell';
 import { useProfileCard } from '@/shared-components/ProfilePopup';
 import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { signPieces } from '@/shared-components/direction-marks';
 
 export const WORDS = 'relative ml-0.5 mr-1.5 flex h-9 min-w-0 flex-1 flex-col justify-center';
 export const NAME = 'truncate text-[0.9375rem] font-semibold leading-[1.125rem]';
@@ -89,7 +90,7 @@ function Person({ name, mine, avatar, state }: { name: string; mine: boolean; av
         </h1>
         {bio && (
           <p ref={setLine} id="profile-line" dir="auto" className={BIO}>
-            {bio}
+            {signPieces(bio)}
           </p>
         )}
         {bio && cut && <BioReader name={name} bio={bio} />}

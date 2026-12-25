@@ -5,13 +5,14 @@ import { isSameOrigin, linkHref } from '@/infra/about';
 import { hasCode, splitCode } from '@/infra/code-text';
 import { onlyEmotes, plainEmotes, splitEmotes, useEmotes } from '@/infra/emotes';
 import { splitMentions } from '@/infra/mention-text';
+import { type Signs, signsIn } from '@/shared-components/about/sign-font';
 import { CodeBlock, InlineCode } from '@/shared-components/ChatCode';
 import { ClosedText } from '@/shared-components/ClosedText';
 import { markedPieces } from '@/shared-components/direction-marks';
 import { Emote } from '@/shared-components/Emote';
 import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
 import { Mention } from '@/shared-components/Mention';
-import { textBound } from '@/shared-components/text-bound';
+import { drawnWhole, textBound } from '@/shared-components/text-bound';
 import { cn } from '@/utils/cn';
 
 const LINK_RE =
@@ -73,20 +74,21 @@ export function splitLinks(text: string): Part[] {
 
 export function LinkedText({ text, mentions }: { text: string; mentions?: readonly string[] }) {
   const bound = useMemo(() => textBound(text), [text]);
+  const signs = useMemo(() => signsIn(text), [text]);
   if (!bound)
     return (
       <ClosedText text={text}>
-        <LineText text={text} mentions={mentions} />
+        <LineText text={text} mentions={mentions} signs={signs} />
       </ClosedText>
     );
   return (
-    <span className={cn('block', bound.className)} style={bound.style}>
-      <LineText text={bound.text} mentions={mentions} />
+    <span ref={drawnWhole} className={cn('block', bound.className)} style={bound.style}>
+      <LineText text={bound.text} mentions={mentions} signs={signs} />
     </span>
   );
 }
 
-function LineText({ text, mentions }: { text: string; mentions?: readonly string[] }) {
+function LineText({ text, mentions, signs }: { text: string; mentions?: readonly string[]; signs: Signs }) {
   const pieces = splitCode(text);
   const coded = hasCode(pieces);
   const words = pieces.map((piece) => (typeof piece === 'string' ? splitEmotes(piece) : null));
@@ -97,14 +99,14 @@ function LineText({ text, mentions }: { text: string; mentions?: readonly string
       {pieces.map((piece, n) => {
         if (typeof piece !== 'string') {
           const code = plainEmotes(piece.code);
-          return piece.block ? <CodeBlock key={n} code={code} lang={piece.lang} /> : <InlineCode key={n} code={code} />;
+          return piece.block ? <CodeBlock key={n} code={code} lang={piece.lang} signs={signs} /> : <InlineCode key={n} code={code} signs={signs} />;
         }
         const parts = words[n] ?? [];
         return (
           <Fragment key={n}>
             {parts.map((part, i) =>
               typeof part === 'string' ? (
-                <Links key={i} text={part} mentions={mentions} />
+                <Links key={i} text={part} mentions={mentions} signs={signs} />
               ) : (
                 <Emote key={i} id={part.id} name={part.name} info={emotes.get(part.id)} jumbo={jumbo} />
               )
@@ -116,44 +118,46 @@ function LineText({ text, mentions }: { text: string; mentions?: readonly string
   );
 }
 
-function Links({ text, mentions }: { text: string; mentions?: readonly string[] }) {
+function Links({ text, mentions, signs }: { text: string; mentions?: readonly string[]; signs: Signs }) {
   const parts = splitLinks(text);
   return (
     <>
       {parts.map((part, i) =>
         typeof part !== 'string' ? (
-          <TalkLink key={i} text={part.text} href={part.href} />
+          <TalkLink key={i} text={part.text} href={part.href} signs={signs} />
         ) : mentions && mentions.length > 0 ? (
-          <Mentioned key={i} text={part} mentions={mentions} />
+          <Mentioned key={i} text={part} mentions={mentions} signs={signs} />
         ) : (
-          <Fragment key={i}>{markedPieces(part)}</Fragment>
+          <Fragment key={i}>{markedPieces(part, signs)}</Fragment>
         )
       )}
     </>
   );
 }
 
-function Mentioned({ text, mentions }: { text: string; mentions: readonly string[] }) {
+function Mentioned({ text, mentions, signs }: { text: string; mentions: readonly string[]; signs: Signs }) {
   const parts = splitMentions(text, mentions);
   return (
     <>
-      {parts.map((part, i) => (typeof part === 'string' ? <Fragment key={i}>{markedPieces(part)}</Fragment> : <Mention key={i} name={part.mention} text={part.text} />))}
+      {parts.map((part, i) =>
+        typeof part === 'string' ? <Fragment key={i}>{markedPieces(part, signs)}</Fragment> : <Mention key={i} name={part.mention} text={part.text} />
+      )}
     </>
   );
 }
 
-function TalkLink({ text, href }: { text: string; href: string }) {
+function TalkLink({ text, href, signs }: { text: string; href: string; signs: Signs }) {
   if (isSameOrigin(href)) {
     const url = new URL(href);
     return (
       <Link to={url.pathname + url.search + url.hash} className={LINK}>
-        {markedPieces(text)}
+        {markedPieces(text, signs)}
       </Link>
     );
   }
   return (
     <ExternalLink href={href} from={TALK_FROM} title={siteOf(href)} data-site={siteOf(href)} className={LINK}>
-      {markedPieces(text)}
+      {markedPieces(text, signs)}
     </ExternalLink>
   );
 }

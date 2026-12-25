@@ -175,6 +175,7 @@ import {
   RESERVED,
   sendGroupPicture
 } from '@/app/explore/room-parts';
+import { signPieces } from '@/shared-components/direction-marks';
 
 const ROOM_GRID = `grid ${SECTION_SNAP} items-start gap-2 py-[7px] -mb-10 max-md:mb-0 max-md:gap-0 max-md:py-0`;
 
@@ -921,7 +922,7 @@ export function ServerPage({ server }: { server: string }) {
           </h2>
           {!mobile && room.about && (
             <p id="group-about-line" className="mt-2 max-w-xl text-textSecondary">
-              {room.about}
+              {signPieces(room.about)}
             </p>
           )}
         </div>
@@ -1002,7 +1003,7 @@ export function ServerPage({ server }: { server: string }) {
       </div>
       {mobile && room.about && (
         <p id="group-about-line" className="-mt-1 px-4 text-textSecondary">
-          {room.about}
+          {signPieces(room.about)}
         </p>
       )}
     </>

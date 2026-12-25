@@ -6,6 +6,7 @@ import { groupApi, type JoinRequest } from '@/infra/shield/group-api';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { AltChip, IpBannedChip } from '@/shared-components/FlagChip';
+import { signPieces } from '@/shared-components/direction-marks';
 
 export function JoinRequests({ server, sealed = true, run }: { server: string; sealed?: boolean; run: (work: () => Promise<unknown>, doing?: string) => Promise<void> }) {
   const tick = useAtomValue(joinTickAtom);
@@ -48,7 +49,7 @@ export function JoinRequests({ server, sealed = true, run }: { server: string; s
               {sealed && !ask.kid && <span className="ml-2 text-xs text-textTertiary">no keys yet</span>}
               {ask.ip_banned && <IpBannedChip id={`request-ip-banned-${ask.name}`} className="ml-2" />}
               {ask.possible_alt && <AltChip id={`request-alt-${ask.name}`} className="ml-2" />}
-              {ask.note && <p className="whitespace-pre-wrap break-words text-textSecondary">{ask.note}</p>}
+              {ask.note && <p className="whitespace-pre-wrap break-words text-textSecondary">{signPieces(ask.note)}</p>}
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 <Button
                   id={`request-approve-${ask.name}`}

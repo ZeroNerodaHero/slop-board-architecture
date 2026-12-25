@@ -1,6 +1,7 @@
 import { NEVER_FIRST, plainLetter } from '@/infra/about-letters.ts';
 
 import { mixes, turnReader } from './directions.ts';
+import { lateSigns, SIGN_MS as LATE_MS, type Signs, signsIn } from './sign-font.ts';
 
 const PARTS = /<(\/?)([a-z0-9]+)([^>]*)>|[^<]+/gi;
 const SIGN = /&(?:lt|gt|quot|#39|amp);/g;
@@ -159,6 +160,8 @@ export interface Weight {
   signs: number;
   dots: number;
   strangers: number;
+  late: number;
+  face: Signs;
   rare: ReadonlySet<string>;
 }
 
@@ -339,6 +342,7 @@ export function weigh(html: string): Weight {
   let signs = 0;
   let dots = 0;
   let strangers = 0;
+  const texts: string[] = [];
   let stack: readonly string[] = [];
   let base = letterOf(' ');
   let before = '';
@@ -403,6 +407,7 @@ export function weigh(html: string): Weight {
     }
     const text = part.includes('&') ? part.replace(SIGN, (sign) => SIGNS[sign] ?? sign) : part;
     inked ||= text !== '';
+    texts.push(text);
     tallest = Math.max(tallest, size);
     deep = Math.max(deep, open);
     let nth = 0;
@@ -470,7 +475,8 @@ export function weigh(html: string): Weight {
     }
   }
   endLine();
-  return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, strangers, rare };
+  const words = texts.join('\n');
+  return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, strangers, late: lateSigns(words), face: signsIn(words), rare };
 }
 
 function runMs({ letters, ems, boxes, bare, burmese, turns, strangers, broad, joints, parted, stacked, hops, signs, kind }: Run, wide: number): number {
@@ -530,6 +536,8 @@ function ownMs({ runs, chains, rows, odd, swaps, parts, directions, signs, dots,
 }
 
 export const costOf = (weight: Weight, wide: number): number => ownMs(weight, wide) + reachMs(weight, wide);
+
+export const waitOf = (weight: Weight, wide: number): number => costOf(weight, wide) + weight.late * LATE_MS;
 
 export function tallOf(weight: Weight, wide: number): number {
   const room = Math.max(8, wide);

@@ -13,6 +13,7 @@ import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
 import { ownSteps } from './own-steps';
 import { useRoom } from './room';
+import { signFace, signsIn } from './sign-font.ts';
 import { boxWords, deepSizes, wayOf } from './size-boxes.ts';
 import {
   atEdge,
@@ -735,7 +736,7 @@ export function RichText({
             emit();
           }
         }}
-        className={cn(RICH, EMPTY_HINT, editable && 'pointer-events-auto cursor-text select-text', className)}
+        className={cn(RICH, EMPTY_HINT, editable ? 'pointer-events-auto cursor-text select-text' : signFace(signsIn(md)), className)}
       />
       {editable && bar && (spot || link.linking) && (
         <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={() => emit()} kit={kit} />

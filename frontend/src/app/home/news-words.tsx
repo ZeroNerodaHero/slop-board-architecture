@@ -7,5 +7,5 @@ import { cn } from '@/utils/cn'
 
 export function NewsWords({ body }: { body: string }) {
   const bound = useMemo(() => previewBound(newsLine(body)), [body])
-  return <span className={cn('block truncate text-textSecondary', bound.className)}>{markedPieces(bound.text)}</span>
+  return <span className={cn('block truncate text-textSecondary', bound.className)}>{markedPieces(bound.text, bound.signs)}</span>
 }

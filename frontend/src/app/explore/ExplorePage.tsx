@@ -29,6 +29,7 @@ import { useTabTitle } from '@/infra/use-tab-title';
 import { groupPath } from '@/infra/group-slugs';
 import { samePage } from '@/infra/same-page';
 import { olderThanOrRegrouped } from '@/infra/tab-return';
+import { signPieces } from '@/shared-components/direction-marks';
 
 const SQUARES = 'grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-3 max-md:grid-cols-2';
 const SUB_TITLE = 'flex min-w-0 items-baseline gap-2 font-semibold text-textSecondary';
@@ -383,7 +384,7 @@ function FeaturedGroup({ group }: { group: Server }) {
           </span>
           {words.tag && <span className="shrink-0 text-[22px] font-normal text-white/60">#{words.tag}</span>}
         </h2>
-        {group.about && <p className="mt-1.5 line-clamp-2 max-w-xl text-[15px] text-white/80 [overflow-wrap:anywhere]">{group.about}</p>}
+        {group.about && <p className="mt-1.5 line-clamp-2 max-w-xl text-[15px] text-white/80 [overflow-wrap:anywhere]">{signPieces(group.about)}</p>}
         <div className={cn('mt-3 flex flex-wrap gap-2', group.mine ? 'max-md:pr-8' : 'max-md:pr-28', 'md:pr-36')}>
           <span className={cn(PILL, 'tabular-nums')}>
             {compactCount(group.members)} {group.members === 1 ? 'member' : 'members'}

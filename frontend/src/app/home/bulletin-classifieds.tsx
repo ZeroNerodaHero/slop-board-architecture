@@ -9,7 +9,8 @@ import { ReplyText } from '@/app/home/bulletin-replies'
 import { bodyOf, type BulletinItem, type CardBody, gallery, isStill, type Placement, posterHeight, replyGap } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
-import { markedPieces } from '@/shared-components/direction-marks'
+import type { Signs } from '@/shared-components/about/sign-font'
+import { markedPieces, signPieces } from '@/shared-components/direction-marks'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -20,15 +21,15 @@ const GAP = 6
 const BOX =
   'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-none border border-primaryStroke bg-backgroundSecondary outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
 
-function Words({ lines, lineH, breaks }: { lines: string[]; lineH: number; breaks?: string }) {
+function Words({ lines, lineH, breaks, signs }: { lines: string[]; lineH: number; breaks?: string; signs?: Signs }) {
   return lines.map((line, i) => (
     <span key={i} className={cn('block', greenLine(line) && 'text-increase', breaks)} style={{ minHeight: lineH }}>
-      {markedPieces(line) || '\u00a0'}
+      {markedPieces(line, signs) || '\u00a0'}
     </span>
   ))
 }
 
-function Lines({ lines, lineH, className }: { lines: string[]; lineH: number; className?: string }) {
+function Lines({ lines, lineH, signs, className }: { lines: string[]; lineH: number; signs?: Signs; className?: string }) {
   const box = useRef<HTMLSpanElement>(null)
   const [fit, setFit] = useState<{ rows: number; cut: boolean } | null>(null)
   useLayoutEffect(() => {
@@ -54,15 +55,15 @@ function Lines({ lines, lineH, className }: { lines: string[]; lineH: number; cl
         className={cn('block min-w-0 overflow-hidden break-words', className)}
         style={{ maxHeight: fit ? fit.rows * lineH : undefined, maskImage: fade, WebkitMaskImage: fade, visibility: fit && fit.rows === 0 ? 'hidden' : undefined }}
       >
-        <Words lines={lines} lineH={lineH} />
+        <Words lines={lines} lineH={lineH} signs={signs} />
       </span>
     </span>
   )
 }
 
-function BodyText({ body, breaks, lineH, className }: { body: CardBody; breaks?: string; lineH: number; className: string }) {
-  if (!body.replies.length) return <Lines lines={body.own} lineH={lineH} className={cn(className, breaks)} />
-  return <ReplyText own={body.own.length ? <Words lines={body.own} lineH={lineH} breaks={breaks} /> : null} replies={body.replies} line={lineH} className={className} />
+function BodyText({ body, breaks, signs, lineH, className }: { body: CardBody; breaks?: string; signs?: Signs; lineH: number; className: string }) {
+  if (!body.replies.length) return <Lines lines={body.own} lineH={lineH} signs={signs} className={cn(className, breaks)} />
+  return <ReplyText own={body.own.length ? <Words lines={body.own} lineH={lineH} signs={signs} breaks={breaks} /> : null} replies={body.replies} line={lineH} className={className} />
 }
 
 function Pic({ src, className, style, lead = false, video = false }: { src: string; className?: string; style?: CSSProperties; lead?: boolean; video?: boolean }) {
@@ -130,9 +131,9 @@ const Display = memo(function Display({ item, place, w, h }: { item: BulletinIte
           </span>
         ) : null}
         <span className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <span className="line-clamp-2 shrink-0 text-lg font-bold uppercase leading-6 tracking-tight text-textPrimary">{item.subject}</span>
+          <span className="line-clamp-2 shrink-0 text-lg font-bold uppercase leading-6 tracking-tight text-textPrimary">{signPieces(item.subject)}</span>
           <span className="mt-1 flex min-h-0 flex-1 flex-col">
-            <BodyText body={body} breaks={item.breaks} lineH={17} className="text-xs leading-[17px] text-textSecondary" />
+            <BodyText body={body} breaks={item.breaks} signs={item.signs} lineH={17} className="text-xs leading-[17px] text-textSecondary" />
           </span>
         </span>
       </span>
@@ -178,10 +179,10 @@ const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; 
   const gridCount = Math.max(2, Math.min(pics.length, Math.floor((w - pad) / 90)))
   const posterCount = posterH < (w - pad) * 0.55 ? (wide ? 3 : 2) : 1
   const lead = pics[0]
-  const text = textH >= lineH && count(textW) ? <BodyText body={body} breaks={item.breaks} lineH={lineH} className={cn('text-textSecondary', phone ? 'text-xs leading-[16px]' : 'text-[11px] leading-[15px]')} /> : null
+  const text = textH >= lineH && count(textW) ? <BodyText body={body} breaks={item.breaks} signs={item.signs} lineH={lineH} className={cn('text-textSecondary', phone ? 'text-xs leading-[16px]' : 'text-[11px] leading-[15px]')} /> : null
   return (
     <Link to={'/board/' + item.board + '/' + item.slug} className={cn(BOX, 'p-1.5')} data-size={place.size}>
-      {item.subject ? <span className={cn('line-clamp-2 shrink-0 font-bold leading-4 text-textPrimary', wide && !phone ? 'text-[13px]' : 'text-xs')}>{item.subject}</span> : null}
+      {item.subject ? <span className={cn('line-clamp-2 shrink-0 font-bold leading-4 text-textPrimary', wide && !phone ? 'text-[13px]' : 'text-xs')}>{signPieces(item.subject)}</span> : null}
       {mode === 'grid' ? (
         <Strip item={item} pics={pics} count={gridCount} className="mt-1 flex-1" />
       ) : (

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { onFontArrives } from '@/infra/font-arrivals';
 import { useSheetBack } from '@/shared-components/MobileSheet';
+import { signPieces } from '@/shared-components/direction-marks';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 
 const GAP = 6;
@@ -84,7 +85,7 @@ function BioPanel({ name, bio, opener, onClose }: { name: string; bio: string; o
           {name}
         </p>
         <p id="profile-bio-text" dir="auto" className="mt-1 text-sm text-textSecondary [overflow-wrap:anywhere]">
-          {bio}
+          {signPieces(bio)}
         </p>
       </div>
     </div>,

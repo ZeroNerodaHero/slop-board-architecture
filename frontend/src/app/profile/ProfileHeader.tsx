@@ -18,6 +18,7 @@ import { PresenceSquare, presenceStatus } from '@/shared-components/PresenceSqua
 import { type ProfilePeek, useProfileCard } from '@/shared-components/ProfilePopup';
 import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { signPieces } from '@/shared-components/direction-marks';
 import { cn } from '@/utils/cn';
 
 export const GHOST = 'h-9 w-9 border-transparent bg-transparent text-textSecondary hover:border-transparent hover:bg-backgroundTertiary hover:text-textPrimary';
@@ -172,7 +173,7 @@ function Person({ name, mine, state, pageAvatar, editing, noteRef }: ProfileHead
         </>
       ) : ready ? (
         <p id="profile-line" dir="auto" className="truncate">
-          {peek.card?.bio}
+          {signPieces(peek.card?.bio ?? '')}
         </p>
       ) : (
         <Bone className="h-2.5 w-48" />

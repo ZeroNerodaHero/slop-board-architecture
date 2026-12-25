@@ -11,6 +11,7 @@ import { BuryWall } from '@/shared-components/bury-wall';
 import { groupTitle, memberWords } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { signPieces } from '@/shared-components/direction-marks';
 
 const MARK = { xs: 'h-3.5 w-3.5 text-[9px] leading-none', sm: 'h-4 w-4 text-[10px] leading-none', md: 'h-6 w-6 text-xs leading-none' };
 const PILL = { xs: 'text-[10px] leading-[14px]', sm: undefined, md: 'px-1.5 leading-6' };
@@ -103,7 +104,7 @@ function GroupCard({ group, icon, banner: version }: { group: GroupBadge; icon: 
             )}
           </span>
         </span>
-        {group.about && <span className="mt-[14px] line-clamp-3 break-words text-sm leading-[1.4] text-textSecondary">{group.about}</span>}
+        {group.about && <span className="mt-[14px] line-clamp-3 break-words text-sm leading-[1.4] text-textSecondary">{signPieces(group.about)}</span>}
       </span>
       {group.badge && (
         <span className="absolute right-2 top-2 flex overflow-hidden rounded-control border border-black/20">

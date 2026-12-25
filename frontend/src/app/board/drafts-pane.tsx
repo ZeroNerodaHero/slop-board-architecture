@@ -10,6 +10,7 @@ import { meAtom } from '@/infra/atoms/auth-atoms'
 import { Button } from '@/shared-components/Button'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
 import { Tooltip } from '@/shared-components/Tooltip'
+import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
 
 const LABEL = 'flex h-5 items-center justify-between font-code text-[11px] text-textTertiary'
@@ -79,7 +80,7 @@ function DraftRow({
             <span className={cn('min-w-0 truncate', head ? 'font-semibold' : 'text-textTertiary')}>{head || 'untitled'}</span>
             {open && <span className={cn(CHIP, 'text-textSecondary')}>open</span>}
           </span>
-          <span className="mt-0.5 truncate text-xs text-textSecondary">{plainPost(draft.text) || ' '}</span>
+          <span className="mt-0.5 truncate text-xs text-textSecondary">{signPieces(plainPost(draft.text)) || ' '}</span>
           <span className="mt-0.5 font-code text-[11px] text-textTertiary">
             <Ago at={draft.at} />
             {` · ${mediaWords(draft.media)}`}
@@ -115,7 +116,7 @@ function DraftPreview({ draft }: { draft: SavedDraft | null }) {
               <span className={cn(CHIP, 'text-caution')}>draft</span>
             </div>
             <div className={cn('break-words text-[15px] leading-[1.3]', head ? 'font-semibold' : 'text-textTertiary')}>{head || 'untitled'}</div>
-            {draft.text.trim() && <p className="whitespace-pre-wrap break-words text-[13px] leading-normal text-textSecondary">{draft.text.trim()}</p>}
+            {draft.text.trim() && <p className="whitespace-pre-wrap break-words text-[13px] leading-normal text-textSecondary">{signPieces(draft.text.trim())}</p>}
             {draft.media.length > 0 && (
               <div className="mt-1 flex flex-col gap-2">
                 {draft.media.map((item) => (

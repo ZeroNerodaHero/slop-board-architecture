@@ -11,6 +11,7 @@ export const SHARED = [
   'shared-components/about/cheap-drawing.ts',
   'shared-components/about/drawing-cost.ts',
   'shared-components/about/room.tsx',
+  'shared-components/about/sign-font.ts',
   'shared-components/about/size-boxes.ts'
 ];
 

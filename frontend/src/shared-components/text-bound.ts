@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 
 import { mixes } from './about/directions.ts';
 import { BLOCK_MOST, costOf, plainWeight } from './about/drawing-cost.ts';
+import { lateSigns, type Signs, SIGNS_MOST, signsIn } from './about/sign-font.ts';
 import { fewTurns } from './few-turns.ts';
 
 const GAPS = /[\s/\-\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}\p{RI}]+/u;
@@ -10,6 +11,7 @@ const SPACELESS = /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanm
 const STACKS = /(?:\p{L}\u1039){30}/gu;
 
 const LAZY = '[content-visibility:auto]';
+const UNCLIPPED = '[overflow-clip-margin:4rem]';
 const ANYWHERE = '[line-break:anywhere]';
 
 const WORD = 40;
@@ -25,6 +27,8 @@ const NEAR_MOST = 5;
 const ROW_MOST = 10;
 const PREVIEW_MOST = 20;
 const WEBKIT = !!globalThis.CSS?.supports?.('-webkit-nbsp-mode', 'space');
+const GLUE = /[\u0f0b\u180e\u2060\ufeff]|\u00a0(?=\p{M})|(?<=\p{RI})\u200d/gu;
+const GLUE_MOST = 100;
 const FIVE_WORDS = /(?:[^\s\u200b]+[\s\u200b]*|[\s\u200b]+){1,5}/g;
 const NOT_LATIN = /[\u0250-\uffff]/;
 const LONG_NOT_LATIN = /(?:(?!\s)[^\0-\u024f]){40}(?!\p{M})/gu;
@@ -46,17 +50,31 @@ const turnsMs = (text: string): number => (mixes(text) && !fewTurns(text) ? cost
 
 const switches = (text: string): boolean => mixes(text) && plainWeight(text).runs.some(({ turns, letters }) => turns * 20 > letters);
 
+const waits = (text: string): boolean => (WEBKIT ? (text.match(GLUE)?.length ?? 0) > GLUE_MOST : lateSigns(text) > SIGNS_MOST);
+
+export function drawnWhole(el: HTMLElement | null): void {
+  el?.addEventListener('contentvisibilityautostatechange', (e) => {
+    const shown = e.target === el && !(e as ContentVisibilityAutoStateChangeEvent).skipped;
+    if (shown && el.classList.contains(UNCLIPPED)) el.style.contentVisibility = 'visible';
+  });
+}
+
 export function textBound(raw: string): TextBound | null {
+  return boundOf(raw, waits(raw));
+}
+
+function boundOf(raw: string, late = false): TextBound | null {
   if (raw.length <= WORD) return null;
   const ms = turnsMs(raw);
   const text = raw.replace(STACKS, '$&\u200b');
   const lines = text.split('\n');
   const cost = text.split(GAPS).reduce((sum, run) => sum + runCost(run), lines.length * LINE_COST);
-  if (text === raw && ms <= NEAR_MOST && cost <= MOST) return null;
+  const light = text === raw && ms <= NEAR_MOST && cost <= MOST;
+  if (light && !late) return null;
   const tall = lines.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / LINE_LETTERS)), 0);
   return {
     text,
-    className: ms > BLOCK_MOST ? `${LAZY} ${ANYWHERE}` : LAZY,
+    className: ms > BLOCK_MOST ? `${LAZY} ${ANYWHERE}` : light ? `${LAZY} ${UNCLIPPED}` : LAZY,
     style: { containIntrinsicSize: `100vw auto ${tall}lh` }
   };
 }
@@ -70,23 +88,30 @@ function unbroken(run: string): number {
 }
 
 export function wordsBound(raw: string): TextBound | null {
-  const bound = NOT_LATIN.test(raw) ? textBound(raw) : null;
+  const bound = NOT_LATIN.test(raw) ? boundOf(raw) : null;
   if (!bound || bound.text !== raw) return bound;
   if (switches(raw)) return turnsMs(raw) > ROW_MOST ? bound : null;
   return raw.split(GAPS).reduce((sum, run) => sum + unbroken(run), 0) > UNBROKEN ? bound : null;
 }
 
-export function cardBound(raw: string): { text: string; className?: string } {
-  return wordsBound(raw) ? previewBound(raw) : { text: raw };
+export interface CardBound {
+  text: string;
+  signs: Signs;
+  className?: string;
+}
+
+export function cardBound(raw: string): CardBound {
+  return wordsBound(raw) ? previewBound(raw) : { text: raw, signs: signsIn(raw) };
 }
 
 export function rowPieces(text: string): string[] {
   return (WEBKIT && NOT_LATIN.test(text) && text.match(FIVE_WORDS)) || [text];
 }
 
-export function previewBound(raw: string): { text: string; className?: string } {
-  if (!NOT_LATIN.test(raw) || !textBound(raw)) return { text: raw };
+export function previewBound(raw: string): CardBound {
+  const signs = signsIn(raw);
+  if (!NOT_LATIN.test(raw) || !boundOf(raw)) return { text: raw, signs };
   const start = raw.slice(0, PREVIEW).replace(/[\ud800-\udbff]$/, '');
-  const text = (textBound(start)?.text ?? start).replace(LONG_NOT_LATIN, '$&\u200b');
-  return turnsMs(start) > PREVIEW_MOST ? { text, className: ANYWHERE } : { text };
+  const text = (boundOf(start)?.text ?? start).replace(LONG_NOT_LATIN, '$&\u200b');
+  return turnsMs(start) > PREVIEW_MOST ? { text, signs, className: ANYWHERE } : { text, signs };
 }

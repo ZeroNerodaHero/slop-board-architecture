@@ -163,6 +163,7 @@ import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle
 import { type Held, heldPlace, movedBy, showSpot, type Spot, spotIn } from '@/infra/keep-place';
 import { cantGrab } from '@/infra/modal-guard';
 import { shouldIgnore } from '@/infra/save-shortcut';
+import { signPieces } from '@/shared-components/direction-marks';
 
 type DmFailed = FailedLine<DmLine>;
 type Out = Marked & { peer: string; line: DmFailed; sending: SendKey | null; boxed: boolean; aside: boolean; keys: ReadonlySet<string>; held: Attached | null; uploading: boolean; press: number };
@@ -961,7 +962,7 @@ function CallLine({ line }: { line: DmLine }) {
   return (
     <p data-id={line.id} data-call={line.call?.outcome} className="flex items-center gap-1.5 px-1 py-0.5 text-xs text-textTertiary">
       <RiPhoneLine aria-hidden size={12} className="shrink-0" />
-      <span className="min-w-0 truncate">{line.text}</span>
+      <span className="min-w-0 truncate">{signPieces(line.text)}</span>
       <Tooltip content={stamp(line.at)}>
         <time dateTime={new Date(line.at).toISOString()} className="shrink-0 tabular-nums">
           {clock(line.at)}

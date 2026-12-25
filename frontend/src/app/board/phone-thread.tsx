@@ -22,6 +22,7 @@ import { OAuthMark } from '@/shared-components/OAuthMark'
 import { PhoneBar } from '@/shared-components/PhoneBar'
 import { PhoneSearchButton, PhoneSearchRow } from '@/shared-components/PhoneSearch'
 import { ProfileLink } from '@/shared-components/ProfileLink'
+import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
 
 const TALL = "relative after:absolute after:inset-x-0 after:-bottom-2 after:-top-1.5 after:content-['']"
@@ -52,7 +53,7 @@ export function PhoneThreadBar({ board, place, children }: { board: Board | null
 export function PhoneThreadHead({ subject }: { subject: string }) {
   return (
     <h1 id="thread-title" className="pb-2 pt-2.5 text-[19px] font-bold leading-[1.15] tracking-[-0.02em] [overflow-wrap:anywhere]">
-      {subject}
+      {signPieces(subject)}
     </h1>
   )
 }
@@ -103,7 +104,7 @@ function Figure({ post }: { post: Post }) {
       >
         {image ? <MediaBox src={pictureSrc(image.id)} fit="cover" className="h-full w-full" /> : <LeadThumb src={file?.poster ?? null} video mark="md" />}
       </button>
-      {file && <span className="mt-[3px] block truncate font-code text-[9.5px] leading-3 text-textTertiary">{file.name}</span>}
+      {file && <span className="mt-[3px] block truncate font-code text-[9.5px] leading-3 text-textTertiary">{signPieces(file.name)}</span>}
     </span>
   )
 }

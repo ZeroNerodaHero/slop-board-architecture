@@ -25,6 +25,7 @@ import { allows } from '@/contracts/board-filters'
 import { useIsMobile } from '@/infra/mobile'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { PageFrame } from '@/shared-components/PageFrame'
+import { signPieces } from '@/shared-components/direction-marks'
 
 export function BoardStage() {
   const { board: slug = '', slug: threadSlug = '' } = useParams()
@@ -72,7 +73,7 @@ export function BoardStage() {
       subject={
         open ? (
           <>
-            <span className="hidden min-w-0 truncate text-lg font-semibold leading-none lg:block">{subject}</span>
+            <span className="hidden min-w-0 truncate text-lg font-semibold leading-none lg:block">{subject && signPieces(subject)}</span>
             <button
               type="button"
               id="thread-list-open"
@@ -81,7 +82,7 @@ export function BoardStage() {
               className="inline-flex min-h-11 min-w-0 max-w-full items-center gap-1 rounded-control border border-transparent text-left text-lg font-semibold leading-none outline-none focus-visible:border-primaryBlue lg:hidden"
               onClick={() => setListOpen(true)}
             >
-              <span className="min-w-0 truncate">{subject}</span>
+              <span className="min-w-0 truncate">{subject && signPieces(subject)}</span>
               <RiArrowDownSLine aria-hidden size={16} className="shrink-0" />
             </button>
           </>

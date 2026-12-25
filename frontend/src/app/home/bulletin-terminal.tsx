@@ -9,7 +9,8 @@ import { ReplyText } from '@/app/home/bulletin-replies'
 import { bodyOf, type BulletinItem, gallery, isStill, type Placement, posterHeight, replyGap } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
-import { markedPieces } from '@/shared-components/direction-marks'
+import type { Signs } from '@/shared-components/about/sign-font'
+import { markedPieces, signPieces } from '@/shared-components/direction-marks'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -22,7 +23,7 @@ const BIG_LINE = 21
 const TILE =
   'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary font-code outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
 
-function Words({ lines, breaks }: { lines: string[]; breaks?: string }) {
+function Words({ lines, breaks, signs }: { lines: string[]; breaks?: string; signs?: Signs }) {
   return lines.map((line, i) => (
     <span key={i} className={cn('block', greenLine(line) && 'text-increase', breaks)} style={{ minHeight: LINE }}>
       {line.split(/(>>\d+)/g).map((part, j) =>
@@ -31,18 +32,18 @@ function Words({ lines, breaks }: { lines: string[]; breaks?: string }) {
             {part}
           </span>
         ) : (
-          <span key={j}>{markedPieces(part) || '\u00a0'}</span>
+          <span key={j}>{markedPieces(part, signs) || '\u00a0'}</span>
         )
       )}
     </span>
   ))
 }
 
-function Lines({ lines, clamp, className }: { lines: string[]; clamp: number; className?: string }) {
+function Lines({ lines, clamp, signs, className }: { lines: string[]; clamp: number; signs?: Signs; className?: string }) {
   if (clamp <= 0 || lines.length === 0) return null
   return (
     <span className={cn('block min-w-0 overflow-hidden whitespace-pre-wrap break-words', className)} style={{ maxHeight: clamp * LINE }}>
-      <Words lines={lines} />
+      <Words lines={lines} signs={signs} />
     </span>
   )
 }
@@ -123,7 +124,7 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
       <Head item={item} />
       {item.subject ? (
         <span className={cn('min-w-0 shrink-0 break-words font-semibold text-textPrimary', big ? 'line-clamp-2 text-[15px] leading-[22px]' : 'line-clamp-2 text-[13px] leading-[18px]')}>
-          {item.subject}
+          {signPieces(item.subject)}
         </span>
       ) : null}
       {mode === 'grid' ? (
@@ -140,12 +141,13 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
             </span>
           ) : null}
           {clamp > 0 && body.replies.length ? (
-            <ReplyText own={body.own.length ? <Words lines={body.own} breaks={item.breaks} /> : null} replies={body.replies} line={LINE} round className={cn('whitespace-pre-wrap', textClass)} />
+            <ReplyText own={body.own.length ? <Words lines={body.own} signs={item.signs} breaks={item.breaks} /> : null} replies={body.replies} line={LINE} round className={cn('whitespace-pre-wrap', textClass)} />
           ) : clamp > 0 && body.own.length ? (
             <span className={cn('min-h-0 min-w-0 overflow-hidden', mode === 'side' ? 'flex-1' : 'shrink-0')}>
               <Lines
                 lines={body.own}
                 clamp={mode === 'stack' ? Math.max(0, Math.floor((avail - Math.round(avail * 0.5) - 6) / LINE)) : clamp}
+                signs={item.signs}
                 className={cn(textClass, item.breaks)}
               />
             </span>

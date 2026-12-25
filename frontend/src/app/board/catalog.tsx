@@ -13,7 +13,7 @@ import { TOP_VIEW } from '@/infra/page-snap'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { buttonClassName } from '@/shared-components/Button'
-import { markedPieces } from '@/shared-components/direction-marks'
+import { markedPieces, signPieces } from '@/shared-components/direction-marks'
 import { SearchBox } from '@/shared-components/SearchBox'
 import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -43,7 +43,7 @@ export function OpText({ text }: { text: string }) {
     <>
       {lines.map((line, i) => (
         <span key={i} className={cn('block', greenLine(line) && 'text-increase', bound.className)}>
-          {markedPieces(line)}
+          {markedPieces(line, bound.signs)}
         </span>
       ))}
     </>
@@ -142,7 +142,7 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
             </span>
           </Tooltip>
         )}
-        <span className="min-w-0 [overflow-wrap:anywhere]">{card.subject}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{signPieces(card.subject)}</span>
       </span>
       {lines.length > 0 && (
         <span className="mt-0.5 block max-h-[4.8em] overflow-hidden text-xs leading-[1.2] text-textPrimary">

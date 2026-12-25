@@ -6,7 +6,7 @@ import { LastPost } from '@/app/board/clock'
 import { LeadThumb, RowThumb } from '@/app/board/lead-thumb'
 import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
 import type { LastReply, ThreadCard } from '@/contracts/model'
-import { markedPieces } from '@/shared-components/direction-marks'
+import { markedPieces, signPieces } from '@/shared-components/direction-marks'
 import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -39,7 +39,7 @@ function Words({ text, className }: { text: string; className: string }) {
   const lines = useMemo(() => parsePost(bound.text, location.origin).flat(), [bound])
   const link = (_href: string, label: string, key: string) => (
     <span key={key} className="text-primaryBlue underline underline-offset-2">
-      {markedPieces(label)}
+      {markedPieces(label, bound.signs)}
     </span>
   )
   const bare = (url: string, key: string) => link(url, url, key)
@@ -53,7 +53,7 @@ function Words({ text, className }: { text: string; className: string }) {
       {lines.map((line, i) => (
         <Fragment key={i}>
           {i > 0 && '\n'}
-          <span className={lineClass(line)}>{renderInline(line.parts, { link, quote, bare })}</span>
+          <span className={lineClass(line)}>{renderInline(line.parts, { link, quote, bare, signs: bound.signs })}</span>
         </Fragment>
       ))}
     </span>
@@ -147,7 +147,7 @@ export function ThreadRow({ card, color, onOpen }: { card: ThreadCard; color: st
           <Thumb src={card.thumb} video={card.video} size="h-[84px] w-[84px] max-md:h-16 max-md:w-16" onOpen={onOpen} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-x-2 text-[13px] leading-[18px] max-md:gap-x-1.5">
-              {card.subject && <span className="font-bold [overflow-wrap:anywhere]" style={{ color }}>{card.subject}</span>}
+              {card.subject && <span className="font-bold [overflow-wrap:anywhere]" style={{ color }}>{signPieces(card.subject)}</span>}
               <Name name={card.opName} />
               <time dateTime={new Date(card.createdAt).toISOString()} className={META}>
                 {longStamp(card.createdAt)}

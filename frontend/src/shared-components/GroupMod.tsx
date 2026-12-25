@@ -34,6 +34,7 @@ import { TextNotice } from '@/shared-components/NoticeDialog';
 import { SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import type { CardAction } from '@/shared-components/peek';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { signPieces } from '@/shared-components/direction-marks';
 import { cn } from '@/utils/cn';
 
 export type ModKind = 'delete' | 'kick' | 'timeout' | 'ban' | 'mute' | 'disconnect';
@@ -546,7 +547,7 @@ function LogLine({ server, line }: { server: string; line: MemberLine }) {
               <Face name={line.reply.from ?? ''} version={line.reply.avatar ?? null} className="h-4 w-4 shrink-0 text-[9px]" />
               <span className="shrink-0 font-semibold text-textPrimary">{line.reply.from}</span>
               <span className="min-w-0 truncate text-textSecondary">
-                {quoteWords({ text: line.reply.text ?? '', images: line.reply.images ?? 0, video: line.reply.video, audio: line.reply.audio })}
+                {signPieces(quoteWords({ text: line.reply.text ?? '', images: line.reply.images ?? 0, video: line.reply.video, audio: line.reply.audio }))}
               </span>
             </>
           )}

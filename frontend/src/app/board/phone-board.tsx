@@ -16,6 +16,7 @@ import { usePhoneBack } from '@/infra/back-trail'
 import { BAR_BUTTON, PhoneBar } from '@/shared-components/PhoneBar'
 import { PhoneSearchButton, PhoneSearchRow } from '@/shared-components/PhoneSearch'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
+import { signPieces } from '@/shared-components/direction-marks'
 import { shortCount } from '@/utils/count'
 
 const MORE_PX = 600
@@ -101,7 +102,7 @@ function Row({ card }: { card: ThreadCard }) {
           </span>
         )}
         <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
-          <span className="text-[15px] font-bold leading-[1.2] [overflow-wrap:anywhere]">{card.subject || `no.${card.opNum}`}</span>
+          <span className="text-[15px] font-bold leading-[1.2] [overflow-wrap:anywhere]">{signPieces(card.subject || `no.${card.opNum}`)}</span>
           <span className="line-clamp-2 text-[13px] leading-[1.42] text-textSecondary [overflow-wrap:anywhere]">
             <OpText text={card.opText ?? card.excerpt} />
           </span>
