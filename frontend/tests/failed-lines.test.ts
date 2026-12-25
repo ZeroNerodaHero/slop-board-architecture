@@ -850,6 +850,25 @@ test('a message still uploading goes to the channel it was sent from, not the on
   leave()
 })
 
+for (const [what, start, left] of [
+  ['one edit that replaces its words keeps the new ones whole', 0, 'okay sure'],
+  ['words typed straight on stay without the sent ones', 2, 'ay sure']
+] as const) {
+  test(`while a message is still uploading, ${what}`, async () => {
+    const { room, leave } = await enter()
+    const upload = await speak(room)
+    const going = say(room, 'ok')
+    await settle()
+    room.setDraft('okay sure', { start, end: 2 })
+    upload.finish('v1')
+    await going
+    await settle()
+    assert.deepEqual(heard(), [{ to: 'general', text: 'ok', audio: 'v1' }])
+    assert.equal(store.get(room.draftAtom), left)
+    leave()
+  })
+}
+
 test('coming back while it uploads shows the message again, and it goes out once', async () => {
   const { room, leave } = await enter()
   const upload = await speak(room)

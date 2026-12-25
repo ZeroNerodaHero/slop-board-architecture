@@ -203,7 +203,7 @@ interface Probe {
 }
 const probe = () => (globalThis as unknown as { composer: Probe }).composer
 const box = () => probe().field({}).props
-const type = (value: string) => flushSync(() => box().onChange({ target: { value }, currentTarget: { value } }))
+const type = (value: string, took: { start: number; end: number } | null = null) => flushSync(() => box().onChange({ target: { value }, currentTarget: { value }, took }))
 const idle = () => !probe().send.props.children.props['aria-busy']
 const submit = () => {
   const form = made.findLast((node) => node.nodeName === 'FORM' && propsOf(node)?.onSubmit)!
@@ -406,6 +406,33 @@ test('new words that happen to hold the old ones do not swallow them', async () 
   type('')
   await until(() => box().value === 'ok')
   assert.deepEqual(pictures(), ['photo'])
+  await tidy()
+})
+
+for (const [what, edits, left] of [
+  ['one edit that replaces the sent words keeps the new ones whole', [['okay see you', 0, 2]], 'okay see you'],
+  ['words typed straight on after the sent ones stay without them', [['okay see you', 2, 2]], 'ay see you'],
+  ['one edit of the words typed since leaves the sent ones out', [['ok see yu', 2, 2], ['ok see you', 7, 9]], 'see you'],
+  ['one edit that replaces the sent words after others were put in front keeps all', [['so ok', 0, 0], ['so not ok', 3, 5]], 'so not ok'],
+  ['one edit that is taken back leaves nothing behind', [['okay see you', 0, 2], ['ok', 0, 0]], '']
+] as const) {
+  test(`while a direct message is on its way, ${what}`, async () => {
+    const answer = await out('ok')
+    for (const [text, start, end] of edits) type(text, { start, end })
+    await answer(false)
+    assert.equal(box().value, left)
+    await tidy()
+  })
+}
+
+test('a direct message replaced in one edit comes back by itself when it fails', async () => {
+  const answer = await out('ok')
+  type('okay see you', { start: 0, end: 2 })
+  await answer(true)
+  assert.equal(box().value, 'okay see you')
+  await press()
+  assert.equal(bodies[1]!.text, 'okay see you')
+  await until(() => box().value === 'ok')
   await tidy()
 })
 

@@ -103,7 +103,7 @@ import { COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
-import { BOX_REST_MS, type BoxedLine, type FailedLine, failedLinesAtom, keepFailed, nameNow, nextTurn, placeNow, stillHolds, takeFailed, typedSince, type Way } from '@/infra/failed-lines';
+import { BOX_REST_MS, type BoxedLine, type FailedLine, failedLinesAtom, keepFailed, nameNow, nextTurn, placeNow, type Replaced, replacedBy, type Span, takeFailed, typedSince, type Way } from '@/infra/failed-lines';
 import { holdsKey, keepKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -159,7 +159,7 @@ import { cantGrab } from '@/infra/modal-guard';
 import { shouldIgnore } from '@/infra/save-shortcut';
 
 type DmFailed = FailedLine<DmLine>;
-type Out = { peer: string; line: DmFailed; sending: SendKey | null; boxed: boolean; aside: boolean; replaced: boolean; keys: ReadonlySet<string>; held: Attached | null; uploading: boolean; press: number };
+type Out = { peer: string; line: DmFailed; sending: SendKey | null; boxed: boolean; aside: boolean; replaced: Replaced; keys: ReadonlySet<string>; held: Attached | null; uploading: boolean; press: number };
 
 const fromBox = (outs: Out[], peer: string) => outs.find((one) => one.peer === peer && one.boxed && !one.aside);
 
@@ -1383,14 +1383,14 @@ export function FriendChat() {
 
   if (!open) return null;
 
-  function setDraft(text: string) {
+  function setDraft(text: string, took?: Span | null) {
     if (!name) return;
     if (text !== draft) {
       letGoDm(name);
       askAhead(name);
     }
     const out = fromBox(going.current, name);
-    if (out && text !== out.line.text && !stillHolds(text, out.line.text)) out.replaced = true;
+    if (out) out.replaced = replacedBy(out.replaced, draft, text, out.line.text, took);
     setDrafts((prev) => ({ ...prev, [name]: text }));
   }
 
@@ -2049,7 +2049,7 @@ export function FriendChat() {
                     value={draft}
                     {...mentions.box}
                     onChange={(e) => {
-                      setDraft(e.target.value);
+                      setDraft(e.target.value, e.took);
                       mentions.box.onSelect(e);
                       clearDmNotice();
                       clearDmPrompt(name);

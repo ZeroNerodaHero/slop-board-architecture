@@ -56,6 +56,23 @@ export function stillHolds(now: string, words: string): boolean {
   return said !== '' && (has.startsWith(said) || has.endsWith(said));
 }
 
+export interface Span {
+  start: number;
+  end: number;
+}
+
+export type Replaced = false | 'gone' | 'swapped';
+
+export function replacedBy(before: Replaced, was: string, now: string, words: string, took?: Span | null): Replaced {
+  if (before === 'gone') return before;
+  if (now === words) return false;
+  if (!stillHolds(now, words)) return 'gone';
+  if (before || !took || took.start === took.end) return before;
+  const said = words.trim();
+  const at = was.trim().startsWith(said) ? was.length - was.trimStart().length : was.trimEnd().length - said.length;
+  return took.start < at + said.length && took.end > at && 'swapped';
+}
+
 export function typedSince(now: string, words: string): string {
   if (!stillHolds(now, words)) return now;
   const [has, said] = [now.trim(), words.trim()];
