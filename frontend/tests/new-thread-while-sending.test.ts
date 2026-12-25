@@ -44,7 +44,7 @@ const nodeOf = (name: string): FakeNode => {
     tagName: name.toUpperCase(),
     namespaceURI: 'http://www.w3.org/1999/xhtml',
     ownerDocument: page,
-    style: { setProperty: nothing },
+    style: { setProperty: nothing, removeProperty: nothing },
     dataset: {},
     textContent: '',
     open: false,
@@ -54,6 +54,7 @@ const nodeOf = (name: string): FakeNode => {
       node.open = false
       setTimeout(() => (propsOf(node)?.onClose as (() => void) | undefined)?.(), 0)
     },
+    closest: () => null,
     querySelector: () => null,
     querySelectorAll: () => [],
     contains: () => false,
@@ -666,6 +667,7 @@ test('an upload that ends late adds its picture id to the newer copy and nothing
 const hasVoice = () => (globalThis as unknown as { preview: { tiles: { key: string }[] } }).preview.tiles.some((tile) => tile.key === 'voice')
 const speak = async (what: string) => {
   said = what
+  press('thread-add-more')
   press('thread-voice')
   await until(hasVoice)
 }
@@ -741,7 +743,6 @@ test('a clip is still there after the box closes and opens again', async () => {
 test('a recording that still runs is kept with its own draft', async () => {
   saveOther()
   await fill()
-  press('thread-add-more')
   await speak('a')
   resume('other')
   assert.equal(hasVoice(), false)
@@ -827,7 +828,6 @@ test('a clip in a box with nothing else waits for the next blank box and stays o
 test('going back to the open draft leaves a running recording alone', async () => {
   await fill()
   await until(() => drafts().length === 1)
-  press('thread-add-more')
   await speak('a')
   resume(idOf('hello'))
   assert.equal(hasVoice(), true)

@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { leadFirst, movedIn, orderBody, primaryOf, removedFrom, rowOf, withPrimary } = await import('../src/app/board/attach-order.ts')
+const { arranged, leadFirst, movedIn, orderBody, primaryOf, removedFrom, rowOf, withPrimary } = await import('../src/app/board/attach-order.ts')
 const { postLead } = await import('../src/app/board/lead.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
@@ -39,6 +39,16 @@ test('a drag in front of the primary lands right after it', () => {
   assert.deepEqual(keys(movedIn(strip, 'v', 1)), ['a', 'v', 'b', 'c'])
   assert.deepEqual(keys(movedIn(strip, 'a', 2)), ['a', 'b', 'v', 'c'], 'the primary stays first')
   assert.equal(primaryOf(movedIn(strip, 'c', 0)), 'a')
+})
+
+test('in the new thread box every tile moves and the first image is the primary', () => {
+  const strip = [img('a'), img('b'), vid, img('c')]
+  assert.deepEqual(keys(arranged(strip, 'a', 2)), ['b', 'v', 'a', 'c'])
+  assert.equal(primaryOf(arranged(strip, 'a', 2)), 'b')
+  assert.deepEqual(keys(arranged(strip, 'c', 0)), ['c', 'a', 'b', 'v'])
+  assert.deepEqual(keys(arranged(strip, 'v', 0)), ['a', 'v', 'b', 'c'], 'a video never leads the images')
+  assert.deepEqual(keys(arranged(strip, 'b', 9)), ['a', 'v', 'c', 'b'])
+  assert.deepEqual(keys(arranged(strip, 'gone', 1)), ['a', 'b', 'v', 'c'])
 })
 
 test('removing the primary falls back to the first remaining image', () => {
@@ -98,7 +108,7 @@ test('both strips reorder sideways by a handle and pick the primary by its image
   assert.match(strip, /useReorder\(\{ keys: items\.map\(\(item\) => item\.key\), name: \(key\) => stripName\(items, key\), onMove, axis: 'x', hold: STRIP_HOLD_MS \}\)/)
   assert.match(strip, /aria-label=\{primary \? `\$\{name\}, primary` : `\$\{name\}, make primary`\}/)
   assert.equal(compose.match(/const strip = useStrip\(files, /g)?.length, 2)
-  assert.equal(compose.match(/<DragHandle id=\{`[^`]+`\} \{\.\.\.strip\.handle\(item\.key\)\} className=\{(?:TILE_HANDLE|cn\(TILE_HANDLE, [^}]+\))\} \/>/g)?.length, 2)
+  assert.equal(compose.match(/<DragHandle id=\{`[^`]+`\} \{\.\.\.strip\.handle\(item\.key\)\} className=\{(?:TILE_HANDLE|MEDIA_HANDLE)\} \/>/g)?.length, 2)
   assert.equal(compose.match(/<PrimaryButton /g)?.length, 2)
   assert.equal(compose.match(/\{strip\.status\}/g)?.length, 2)
   assert.match(compose, /\.\.\.orderBody\(made\)/)
