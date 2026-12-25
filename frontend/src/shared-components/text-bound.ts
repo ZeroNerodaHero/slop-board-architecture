@@ -41,7 +41,7 @@ function runCost(run: string): number {
   return letters ** 2 + run.replace(SIMPLE, '').length * LETTER_COST;
 }
 
-const turnsMs = (text: string): number => (mixes(text) ? costOf({ ...plainWeight(text), directions: 0 }, NARROW) : 0);
+const turnsMs = (text: string): number => (mixes(text) ? costOf({ ...plainWeight(text), directions: 0, reach: 0 }, NARROW) : 0);
 
 const switches = (text: string): boolean => mixes(text) && plainWeight(text).runs.some(({ turns, letters }) => turns * 20 > letters);
 
