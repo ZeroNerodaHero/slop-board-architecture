@@ -50,7 +50,7 @@ import { cn } from '@/utils/cn';
 const LinkGiver = lazyPart(() => import('@/shared-components/shield/LinkGiver').then((m) => ({ default: m.LinkGiver })), 'quiet');
 
 const ROW = 'flex min-h-11 items-center justify-between gap-x-3 py-1';
-const LABEL = 'flex min-w-0 items-center gap-2.5 text-sm font-semibold text-textPrimary';
+const LABEL = 'flex min-w-0 items-center gap-2.5 text-sm font-semibold text-textPrimary slim:text-[0.9375rem]';
 const ICON = 'shrink-0 text-textSecondary';
 
 const passkeyWords = (result: PasskeyUnlock | null): string => (result && result !== 'ok' ? PASSKEY_WORDS[result] : '');
@@ -222,7 +222,7 @@ function Ready({ support }: { support: PrfSupport | null }) {
   return (
     <div className="relative flex flex-col">
       <div className={ROW}>
-        <p id="shield-on" className="flex min-w-0 items-center gap-2.5 text-sm font-semibold">
+        <p id="shield-on" className="flex min-w-0 items-center gap-2.5 text-sm font-semibold slim:text-[0.9375rem]">
           <RiShieldLine aria-hidden size={18} className="shrink-0 text-increase" />
           <span className="text-increase">private dms on</span>
         </p>
@@ -245,8 +245,8 @@ function Ready({ support }: { support: PrfSupport | null }) {
         </div>
       )}
       {unfurl && (
-        <div className={ROW}>
-          <label htmlFor="shield-previews" className="text-sm font-semibold text-textPrimary">
+        <div className={cn(ROW, 'slim:relative')}>
+          <label htmlFor="shield-previews" className="text-sm font-semibold text-textPrimary slim:text-[0.9375rem] slim:after:absolute slim:after:inset-0">
             link previews in private chats
           </label>
           <Checkbox id="shield-previews" checked={previews} onChange={(e) => setShieldPreviews(e.target.checked)} />

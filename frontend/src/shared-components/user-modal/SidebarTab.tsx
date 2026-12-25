@@ -5,7 +5,7 @@ import { type PanelSide, type SidebarList, moveSidebarList, panelSideAtom, setPa
 import { useIsMobile } from '@/infra/mobile';
 import { DragHandle, useReorder } from '@/shared-components/Reorderable';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { Checkbox, FIELDSET, OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
+import { Checkbox, FIELDSET, OptionCard, ROW_CARD, ROW_ICON, ROW_LIST, ROW_NAME, SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
 const PANEL_SIDE_OPTIONS: readonly { side: PanelSide; label: string }[] = [
@@ -50,7 +50,7 @@ function SidebarLists() {
 
   return (
     <div className="relative">
-      <ul id="sidebar-lists" {...reorder.list} className="flex flex-col gap-2">
+      <ul id="sidebar-lists" {...reorder.list} className={cn(ROW_LIST, 'gap-2')}>
         {reorder.order.map((list) => {
           const on = byList.get(list)?.on ?? false;
           const { icon: Icon, label } = SIDEBAR_LIST_WORDS[list];
@@ -62,22 +62,23 @@ function SidebarLists() {
               data-on={on}
               {...reorder.item(list)}
               className={cn(
-                'flex items-center gap-3 rounded-card border bg-background p-3 transition-[border-color] duration-150',
+                ROW_CARD,
+                'gap-3 p-3 slim:flex-wrap transition-[border-color] duration-150',
                 reorder.held === list ? 'border-primaryBlue' : 'border-primaryStroke',
                 !on && 'text-textTertiary'
               )}
             >
               <DragHandle id={`sidebar-list-${list}-drag`} {...reorder.handle(list)} />
-              <span className={cn('shrink-0', on ? 'text-primaryBlue' : 'text-textTertiary')}>
+              <span className={cn(ROW_ICON, on ? 'text-primaryBlue' : 'text-textTertiary')}>
                 <Icon aria-hidden size={24} />
               </span>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className={cn('font-semibold leading-tight', on ? 'text-textPrimary' : 'text-textTertiary')}>{label}</span>
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5 slim:basis-auto">
+                <span className={cn(ROW_NAME, on ? 'text-textPrimary' : 'text-textTertiary')}>{label}</span>
               </span>
               <Tooltip content={last ? 'one list stays' : null}>
                 <label
                   className={cn(
-                    'flex shrink-0 items-center gap-2 text-xs font-semibold',
+                    'flex shrink-0 items-center gap-2 text-xs font-semibold slim:relative slim:ml-auto slim:after:absolute slim:after:-inset-x-3 slim:after:-inset-y-3.5',
                     on ? 'text-primaryBlue' : 'text-textTertiary',
                     last ? 'cursor-default' : 'cursor-pointer'
                   )}

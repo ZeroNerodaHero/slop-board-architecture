@@ -195,7 +195,7 @@ export function ChatTab() {
 
       <fieldset className={FIELDSET}>
         <legend className={SECTION_TITLE}>show in chat</legend>
-        <div role="presentation" className="mt-2 grid grid-cols-2 gap-2 sm:gap-4">
+        <div role="presentation" className="mt-2 grid grid-cols-2 gap-2 sm:gap-4 slim:grid-cols-1">
           <ShowTile id="show-embeds" label="embeds" icon={<RiLinkM aria-hidden size={20} />} on={showEmbeds} onChange={setShowEmbeds} />
         </div>
       </fieldset>
@@ -212,7 +212,7 @@ function ShowTile({ id, label, icon, on, onChange }: { id: string; label: string
       aria-checked={on}
       onClick={() => onChange(!on)}
       className={cn(
-        'flex min-h-14 min-w-0 cursor-pointer items-center gap-2.5 rounded-card border px-3.5 text-left text-sm font-semibold transition-[border-color,color,transform] duration-100 focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100',
+        'flex min-h-14 slim:min-h-12 slim:px-3 slim:text-[0.9375rem] min-w-0 cursor-pointer items-center gap-2.5 rounded-card border px-3.5 text-left text-sm font-semibold transition-[border-color,color,transform] duration-100 focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100',
         on ? 'border-primaryBlue bg-primaryBlue/5 text-primaryBlue' : 'border-primaryStroke bg-background text-textSecondary hover:border-secondaryStroke'
       )}
     >

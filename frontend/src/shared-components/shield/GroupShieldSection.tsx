@@ -58,7 +58,7 @@ export function GroupShieldSection({ server, room }: { server: string; room: Gro
 
   return (
     <div id="group-shield" className="flex flex-col gap-2">
-      <div className="flex min-h-[34px] items-center justify-between gap-4 max-md:min-h-10">
+      <div className="flex min-h-[34px] items-center justify-between gap-4 max-md:min-h-10 slim:min-h-9">
         <span className="text-sm font-semibold text-textPrimary">{shield ? 'keepers' : 'end-to-end encryption'}</span>
         {shield ? (
           <Button

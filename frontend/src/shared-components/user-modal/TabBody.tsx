@@ -14,7 +14,7 @@ const VoiceTab = lazyPart(() => import('@/shared-components/user-modal/VoiceTab'
 
 export function TabBody({ tab }: { tab: UserTab }) {
   return (
-    <>
+    <div data-slim className="contents">
       {tab === 'profile' && <ProfileTab />}
       {tab === 'groups' && <GroupsTab />}
       {tab === 'security' && <SecurityTab />}
@@ -28,6 +28,6 @@ export function TabBody({ tab }: { tab: UserTab }) {
       )}
       {tab === 'sidebar' && <SidebarTab />}
       {tab === 'advanced' && <AdvancedTab />}
-    </>
+    </div>
   );
 }
