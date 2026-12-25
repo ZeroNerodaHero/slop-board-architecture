@@ -127,6 +127,9 @@ const error = () => seen['automod-error-dialog']!.text
 const saved = (group = 'one') => ({ enabled: kept[group]!.enabled, mode: kept[group]!.mode, window: kept[group]!.window_minutes, ban: kept[group]!.warns_before_ban })
 const SAME = { enabled: true, mode: 'block', window: 10, ban: 5 }
 
+const late: string[] = []
+const run = (work: () => Promise<unknown>, doing = 'saved') =>
+  work().then(nothing, (why) => void late.push(`not ${doing}: ${why}`))
 let leave: () => void = nothing
 let show: (server: string) => Promise<void> = async () => undefined
 
@@ -134,7 +137,7 @@ async function open(server: string) {
   for (const id of Object.keys(seen)) delete seen[id]
   const root = createRoot(nodeOf('div') as unknown as Element)
   show = async (to) => {
-    flushSync(() => root.render(createElement(Provider, { store }, createElement(AutomodSection, { server: to }))))
+    flushSync(() => root.render(createElement(Provider, { store }, createElement(AutomodSection, { server: to, run }))))
     await settle()
   }
   leave = () => flushSync(() => root.unmount())
@@ -155,6 +158,7 @@ beforeEach(async () => {
   kept = { one: { ...START }, two: { ...START, mode: 'censor', window_minutes: 99 } }
   saves = []
   limits = []
+  late.length = 0
   store.set(meAtom, 'ann')
   slowly = null
   store.set(viewerUnsureAtom, false)
@@ -359,6 +363,7 @@ test('a save that fails after coming back shows what the server has and says so'
   await saves.shift()!.go(false)
   assert.deepEqual(shown(), SAME)
   assert.equal(error(), 'server is down')
+  assert.deepEqual(late, [])
   assert.equal(saves.length, 0)
 })
 
@@ -397,6 +402,7 @@ test('another group opened while a save runs has its own settings and saves', as
   assert.deepEqual(saves.map((s) => s.group), ['one', 'two'])
   await saves.shift()!.go(false)
   assert.equal(error(), '')
+  assert.deepEqual(late, ['not saved: server is down'])
   await finish()
   assert.deepEqual(saved('one'), SAME)
   assert.deepEqual(saved('two'), { ...SAME, mode: 'censor', window: 98 })
@@ -414,6 +420,7 @@ test('another account opening the group never gets the changes of the first', as
   await saves.shift()!.go(false)
   assert.equal(saves.length, 0)
   assert.equal(error(), '')
+  assert.deepEqual(late, [])
   assert.deepEqual(shown(), SAME)
 })
 

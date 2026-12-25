@@ -66,6 +66,7 @@ import { clickInput, useUpload } from '@/infra/upload';
 import { Badge } from '@/shared-components/Badge';
 import { Button, PRESS } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { useLateError } from '@/shared-components/late-error';
 import { GroupShieldSection } from '@/shared-components/shield/GroupShieldSection';
 import { InvitesSection } from '@/shared-components/shield/InvitesSection';
 import { JoinRequests } from '@/shared-components/shield/JoinRequests';
@@ -427,16 +428,17 @@ function ProfileSections({ server, room, run }: ManageProps) {
   );
 }
 
-function PicturesSection({ server, room, draft, pictures }: ManageProps & { draft: ColorDraft; pictures: boolean }) {
+function PicturesSection({ server, room, run, draft, pictures }: ManageProps & { draft: ColorDraft; pictures: boolean }) {
   const color = room.color || '#5865f2';
   const banner = groupBanner(server, room.banner, 'wide');
   const iconUp = useUpload();
   const bannerUp = useUpload();
+  const late = useLateError(run);
 
   async function pick(file: File, kind: 'icon' | 'banner') {
     const jpeg = await cropPicture(file, kind === 'icon' ? GROUP_ICON : GROUP_BANNER);
     if (!jpeg) return;
-    await sendGroupPicture(kind === 'icon' ? iconUp : bannerUp, server, kind, jpeg);
+    await sendGroupPicture(kind === 'icon' ? iconUp : bannerUp, server, kind, jpeg, late());
   }
 
   return (
@@ -743,7 +745,7 @@ function PrivacySection({ server, room, run }: ManageProps) {
           onChange={(next) => void run(() => api.setGroupPublic(server, next))}
         />
       </div>
-      <GroupShieldSection server={server} room={room} />
+      <GroupShieldSection server={server} room={room} run={run} />
       {showNsfw && (
         <div>
           <div id="manage-nsfw" className="flex min-h-[34px] items-center justify-between gap-4 max-md:min-h-10 slim:min-h-9">
@@ -1049,8 +1051,9 @@ function opensOnDelete(open: () => void) {
   };
 }
 
-function TimeoutsSection({ server }: ManageProps) {
+function TimeoutsSection({ server, run }: ManageProps) {
   const tick = useAtomValue(timeoutsTickAtom);
+  const late = useLateError(run);
   const [q, setQ] = useState('');
   const [error, setError] = useState('');
   const field = useRef<HTMLInputElement | null>(null);
@@ -1069,16 +1072,20 @@ function TimeoutsSection({ server }: ManageProps) {
   });
 
   async function lift(item: GroupTimeout) {
+    const toldLate = late('lifted');
     try {
       await api.liftTimeout(server, item.name);
       list.put((rows) => rows.filter((t) => t.name !== item.name));
     } catch (err) {
-      setError(messageOf(err));
+      if (!toldLate(err)) setError(messageOf(err));
     }
   }
 
   function extend(item: GroupTimeout, add: string) {
-    api.timeoutMember(server, item.name, extendedSeconds(item.until, add), item.reason).catch((err: unknown) => setError(messageOf(err)));
+    const toldLate = late('extended');
+    api.timeoutMember(server, item.name, extendedSeconds(item.until, add), item.reason).catch((err: unknown) => {
+      if (!toldLate(err)) setError(messageOf(err));
+    });
   }
 
   const running = (list.items ?? []).filter((item) => item.until * 1000 > now);
@@ -1173,7 +1180,8 @@ function TimeoutsSection({ server }: ManageProps) {
   );
 }
 
-function BansSection({ server }: ManageProps) {
+function BansSection({ server, run }: ManageProps) {
+  const late = useLateError(run);
   const [name, setName] = useState('');
   const [reason, setReason] = useState('');
   const [banning, setBanning] = useState(false);
@@ -1199,6 +1207,7 @@ function BansSection({ server }: ManageProps) {
 
   async function ban() {
     if (!who || listed || banning) return;
+    const toldLate = late('banned');
     setBanning(true);
     const why = reason.trim();
     try {
@@ -1207,19 +1216,20 @@ function BansSection({ server }: ManageProps) {
       setName('');
       setReason('');
     } catch (err) {
-      setError(messageOf(err));
+      if (!toldLate(err)) setError(messageOf(err));
     } finally {
       setBanning(false);
     }
   }
 
   async function unban(item: GroupBan) {
+    const toldLate = late('unbanned');
     setBusy(true);
     try {
       await api.unbanMember(server, item.name);
       list.put((rows) => rows.filter((b) => b.name !== item.name));
     } catch (err) {
-      setError(messageOf(err));
+      if (!toldLate(err)) setError(messageOf(err));
     } finally {
       setBusy(false);
       setUnbanning((now) => (now?.name === item.name ? null : now));
@@ -2313,13 +2323,13 @@ export function ManageBody({
       )}
       {tab === 'channels' && <ChannelsSection server={server} channel={channel} room={room} run={run} />}
       {tab === 'roles' && <RolesSection server={server} room={room} run={run} head={head} />}
-      {tab === 'emotes' && <EmotesSection server={server} />}
+      {tab === 'emotes' && <EmotesSection server={server} run={run} />}
       {tab === 'members' && <MembersSection server={server} room={room} me={me} run={run} />}
       {tab === 'requests' && <JoinRequests server={server} sealed={!!room.shield} run={run} />}
       {tab === 'invites' && <InvitesSection server={server} run={run} />}
       {tab === 'timeouts' && <TimeoutsSection server={server} room={room} run={run} />}
       {tab === 'bans' && <BansSection server={server} room={room} run={run} />}
-      {tab === 'automod' && <AutomodSection server={server} />}
+      {tab === 'automod' && <AutomodSection server={server} run={run} />}
     </div>
   );
 }

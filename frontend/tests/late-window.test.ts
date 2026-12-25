@@ -9,7 +9,8 @@ await setStage(
     [/\/(PageFrame|EmptyBand|SwipeDrawer|SaveTip|Tooltip)\.tsx$/, ['PageFrame', 'EmptyBand', 'SwipeDrawer', 'SaveTip', 'Tooltip'].map((name) => `export const ${name} = ${KIDS}`).join(';')],
     [/UploadProgress\.tsx$/, "export const UploadProgress = ({ state, children }) => { shows(state?.phase === 'fail' ? state.error : null); return children }"],
     [/PicturePick\.tsx$/, 'export const PicturePick = ({ id, onPick }) => { globalThis.picks[id] = onPick; return null }'],
-    [/crop-atoms\.ts$/, 'export const cropPicture = async (file) => file'],
+    [/crop-atoms\.ts$/, "export const cropPicture = async (file) => file; export const cropNamedPicture = async (file, _, { save }) => (await save(file, 'wave'), true)"],
+    [/shield\/group-crypto\.ts$/, "export const load = async () => null; export const flip = async (group) => { const answer = await fetch(`/api/groups/${group}/shield`, { method: 'POST' }); return answer.ok ? null : (await answer.json()).error }"],
     [/user-modal\/parts\.tsx$/, `export const Section = ${KIDS}; export const SECTION_TITLE = ''`],
     [/lazy-part\.tsx$/, 'import { lazy } from "react"; export const lazyPart = lazy'],
     [/Reorderable\.tsx$/, 'export const useReorder = ({ keys }) => ({ order: keys, list: {}, item: () => ({}), handle: () => ({}) }); export const movedTo = () => []'],
@@ -19,11 +20,11 @@ await setStage(
     [/ChatSearch\.tsx$/, "export const useChatSearch = () => ({ query: '' })"],
     [/useSaveShortcut\.ts$/, 'export const useSaveShortcut = (options) => { if (options.enabled !== false) globalThis.keys.save = options; return null }'],
     [/NoticeDialog\.tsx$/, "export const TextNotice = ({ id, text }) => { shows(text ? `${id}: ${text}` : ''); return null }"],
-    [/ConfirmDialog\.tsx$/, 'import { useLayoutEffect } from "react"; export const ConfirmDialog = ({ id, onYes, onNo, stayOpen }) => { globalThis.yes[id] = onYes; globalThis.no[id] = onNo; useLayoutEffect(() => () => { if (stayOpen) onNo() }, []); return null }'],
+    [/ConfirmDialog\.tsx$/, 'import { useLayoutEffect } from "react"; export const ConfirmDialog = ({ id, onYes, onNo, stayOpen, error }) => { shows(error ? `${id}: ${error}` : ""); globalThis.yes[id] = onYes; globalThis.no[id] = onNo; useLayoutEffect(() => () => { if (stayOpen) onNo() }, []); return null }'],
     [/TypeToConfirm\.tsx$/, 'export const TypeToConfirm = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }']
   ],
   '/groups',
-  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|ManageSections|room-parts|Button|PrefixField|group-card)\.tsx$/
+  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|ManageSections|AutomodSection|EmotesSection|GroupShieldSection|ModLists|group-disabled|Switch|Segmented|room-parts|Button|PrefixField|group-card)\.tsx$/
 )
 
 const { flushSync } = await import('react-dom')
@@ -39,6 +40,7 @@ const servers = await import('../src/infra/atoms/groups-atoms.ts')
 const { startEvents } = await import('../src/infra/events.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
+const { shieldConfigAtom, shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
 
 type Props = Record<string, (e: object) => void> & { id?: string; value?: string; disabled?: boolean; children?: unknown }
 type Node = Record<string, unknown> & { open?: boolean }
@@ -181,6 +183,11 @@ stage.answer = (path) => {
   if (/^\/api\/groups\/\w+$/.test(path)) return says(200, room)
   if (/\/roles\/\w+$/.test(path)) return says(200, role(path.split('/').at(-1)!))
   if (path.endsWith('/roles')) return says(200, { ...role('fresh') })
+  if (/^\/api\/groups\/\w+\/emotes$/.test(path)) return says(200, { emotes: [{ id: 'e1', name: 'first', by: 'ann' }], max: 50, manage: true })
+  if (path.endsWith('/timeouts')) return says(200, { items: [{ name: 'bob', avatar: null, until: Math.floor(Date.now() / 1000) + 3600, reason: '', by: 'ann', member: true, created_at: 1 }], next_cursor: null, total: 1 })
+  if (path.endsWith('/bans')) return says(200, { items: [{ name: 'cat', avatar: null, reason: '', banned_at: 1, by: 'ann' }], next_cursor: null, total: 1 })
+  if (path.endsWith('/automod')) return says(200, { enabled: true, mode: 'censor', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 0 })
+  if (path.endsWith('/automod/words')) return says(200, { items: [{ word: 'bad', normalized: 'bad' }], next_cursor: null, total: 1 })
   return says(200, {})
 }
 const arrive = async (from: object | string) => {
@@ -212,6 +219,8 @@ afterEach(async () => {
   queryClient.clear()
   servers.forgetMyServers()
   store.set(auth.meAtom, undefined)
+  store.set(shieldConfigAtom, null)
+  store.set(shieldStateAtom, 'hidden')
   await pass(100)
 })
 
@@ -675,6 +684,135 @@ for (const [i, [words, ask, work]] of WORKS.entries()) {
     await move('/elsewhere')
     await fails()
     assert.deepEqual(stage.shown, [])
+  })
+}
+
+const picture = () => new File(['x'], 'a.png', { type: 'image/png' })
+const inTab = async (tab: string) => {
+  await manage('/groups/slop', tab)
+  await pass(300)
+}
+const propsWith = (what: string, value: string) => {
+  const node = nodes.findLast((one) => (propsOf(one) as Record<string, unknown> | undefined)?.[what] === value)
+  assert.ok(node, `no ${what} ${value}`)
+  return propsOf(node)!
+}
+const pressWith = async (what: string, value: string) => {
+  flushSync(() => propsWith(what, value).onClick!(EVENT))
+  await settle()
+}
+const yesTo = async (id: string) => {
+  say(id)
+  await settle()
+}
+const extend = async () => {
+  await inTab('timeouts')
+  flushSync(() => propsWith('aria-label', 'extend bob').onPointerEnter!({ pointerType: 'mouse' }))
+  await settle()
+  await pressWith('data-pick', '600')
+}
+const viewEmote = async () => {
+  await inTab('emotes')
+  await pressWith('data-emote-id', 'e1')
+}
+const pickEmote = async () => {
+  await inTab('emotes')
+  flushSync(() => propsAt('emote-file').onChange!({ target: { files: [picture()], value: '' } }))
+  await settle()
+}
+const pickFor = (id: string) => async () => {
+  await inTab('about')
+  picks[id]!(picture())
+  await settle()
+}
+const keep = async () => {
+  room = { ...room, shield: { keepers: [] } as never }
+  await inTab('about')
+  await press('group-keepers-edit')
+  await yesTo('group-shield-keepers')
+}
+const encrypt = async () => {
+  store.set(shieldConfigAtom, { enabled: { groups: true }, allowed: true } as never)
+  store.set(shieldStateAtom, 'ready')
+  await inTab('about')
+  await press('group-make-private')
+  await yesTo('group-shield-confirm')
+  await yesTo('group-shield-keepers')
+}
+const OWN: [string, string, string, RegExp | null, () => Promise<void>][] = [
+  ['a timeout is not lifted', 'not lifted', 'timeouts-error-dialog: ', /^DELETE .*\/timeout\/bob$/, async () => (await inTab('timeouts'), await press('timeouts-lift-bob'))],
+  ['a name is not banned', 'not banned', 'bans-error-dialog: ', /^POST .*\/ban$/, async () => (await inTab('bans'), type('ban-name', 'dan'), await submit('ban-name'))],
+  ['a name is not unbanned', 'not unbanned', 'bans-error-dialog: ', /^DELETE .*\/bans\/cat$/, async () => (await inTab('bans'), await press('bans-unban-cat'), await yesTo('unban-confirm'))],
+  ['the filter mode is not saved', 'not saved', 'automod-error-dialog: ', /^PUT .*\/automod$/, async () => (await inTab('automod'), await press('automod-mode-block'))],
+  ['the filter is not switched off', 'not saved', 'automod-error-dialog: ', /^PUT .*\/automod$/, async () => (await inTab('automod'), await press('automod-enabled'))],
+  ['a filter word is not added', 'not added', 'automod-error-dialog: ', /^POST .*\/words$/, async () => (await inTab('automod'), type('automod-word', 'worse'), await submit('automod-word'))],
+  ['a filter word is not removed', 'not removed', 'automod-error-dialog: ', /^DELETE .*\/words\/bad$/, async () => (await inTab('automod'), await press('automod-remove-bad'), await yesTo('automod-remove-confirm'))],
+  ['a group picture is not saved', 'not saved', '', null, pickFor('manage-icon-pick')],
+  ['an emote is not added', 'not added', '', null, pickEmote],
+  ['a timeout is not extended', 'not extended', 'timeouts-error-dialog: ', /^POST .*\/timeout$/, extend],
+  ['a group banner is not saved', 'not saved', '', null, pickFor('manage-banner-pick')],
+  ['an emote is not renamed', 'not saved', 'emote-error-dialog: ', /^PATCH .*\/emotes\/e1$/, async () => (await viewEmote(), await press('emote-view-rename'), type('emote-rename-e1', 'second'), await submit('emote-rename-e1'))],
+  ['an emote is not deleted', 'not deleted', 'emote-error', /^DELETE .*\/emotes\/e1$/, async () => (await viewEmote(), await press('emote-view-delete'), await yesTo('emote-delete-confirm'))],
+  ['the keepers are not saved', 'not saved', 'group-shield-keepers: ', /^PUT .*\/keepers$/, keep],
+  ['a group is not made private', 'not saved', 'group-shield-keepers: ', /^POST .*\/shield$/, encrypt]
+]
+const failsNow = async () => {
+  if (uploads.length === 0) return fails()
+  Object.assign(uploads.pop()!, { status: 400, responseText: '{"error":"broke"}' }).onload!()
+  await pass(500)
+}
+
+for (const [what, words, own, ask, work] of OWN) {
+  const start = async () => {
+    slow = ask
+    await work()
+    assert.deepEqual([waits.length + uploads.length, stage.shown], [1, []])
+  }
+
+  test(`${what}: said on the page once the window is gone, also over a new one`, async () => {
+    for (const again of [false, true]) {
+      await start()
+      await shut()
+      if (again) await press('group-manage-open')
+      await failsNow()
+      assert.deepEqual(stage.shown, [`group-action-error: ${words}: broke`])
+      if (again) assert.equal(inManage(), '')
+      leave()
+    }
+  })
+
+  test(`${what}: said in the window that is open at another section`, async () => {
+    await start()
+    await press('manage-tab-members')
+    await failsNow()
+    assert.deepEqual([inManage(), stage.shown], ['broke', []])
+  })
+
+  test(`${what}: said once and where it always was while the section is open`, async () => {
+    await start()
+    await failsNow()
+    const line = own === 'emote-error'
+    assert.deepEqual([inManage(), stage.shown], ['', line ? [] : [`${own}broke`]])
+    if (line) assert.equal(propsAt(own).children, 'broke')
+  })
+
+  test(`${what}: a page that is left and another account hear nothing`, async () => {
+    await start()
+    await shut()
+    await move('/elsewhere')
+    await failsNow()
+    assert.deepEqual(stage.shown, [])
+    leave()
+    for (const next of ['eve', null]) {
+      store.set(auth.meAtom, 'ann')
+      await start()
+      await shut()
+      store.set(auth.meAtom, next)
+      await settle()
+      await failsNow()
+      assert.deepEqual(stage.shown, [])
+      leave()
+    }
   })
 }
 

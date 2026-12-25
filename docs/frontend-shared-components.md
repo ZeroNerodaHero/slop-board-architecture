@@ -534,6 +534,12 @@ cap on owned groups (`groups_per_owner`, the api's); past it the api says so her
 it goes nowhere: the group is made all the same and `/groups` lists it. A refusal, or a picture that did not go up,
 is then said on that page (`onLateError`).
 
+## `frontend/src/shared-components/late-error.ts`
+
+`export function useLateError`: For a part of `manage` that shows its own errors. Taken when a change starts, it answers
+false while the part is still up, so the part shows the error itself. Once the part is gone it hands the error to `run`
+and answers true. An account that changed meanwhile is told nothing.
+
 ## `frontend/src/shared-components/window-hold.ts`
 
 `export function useWindowHold`: Whether a working window still refuses to close: true from the start of `busy` until
