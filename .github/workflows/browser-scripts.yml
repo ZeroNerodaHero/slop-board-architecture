@@ -10,8 +10,8 @@ on:
         default: ''
 
 concurrency:
-  group: ${{ github.ref == 'refs/heads/main' && 'browser-scripts-main' || 'browser-scripts' }}
-  queue: max
+  group: ${{ github.event_name == 'push' && github.run_attempt == 1 && 'browser-scripts-main' || 'browser-scripts' }}
+  queue: ${{ github.event_name == 'push' && github.run_attempt == 1 && 'single' || 'max' }}
 
 permissions:
   contents: read
@@ -32,10 +32,14 @@ jobs:
 
       - id: newest
         run: |
-          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          for pause in 2 5 10 0; do
+            head=$(git ls-remote origin refs/heads/main | cut -f1)
+            [ -z "$head" ] || break
+            sleep "$pause"
+          done
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$head" ] && [ "$head" != "$GITHUB_SHA" ]; then
             echo "newest=no" >> "$GITHUB_OUTPUT"
-            echo "Not run: main has moved on to ${head::7}, and the run for that commit covers this one." >> "$GITHUB_STEP_SUMMARY"
+            echo "Not run: main has moved on to ${head::7}." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "newest=yes" >> "$GITHUB_OUTPUT"
           fi
@@ -49,19 +53,18 @@ jobs:
 
   passed-over:
     needs: plan
-    if: needs.plan.outputs.newest == 'no'
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.plan.outputs.newest != 'yes' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       actions: write
+      contents: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - run: |
-          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" || true
-          sleep 120
-          echo "the run was passed over but could not be cancelled"
-          exit 1
+      - uses: actions/checkout@v4
+
+      - run: node test/ci/passed-over.mjs
 
   frontend:
     needs: plan
