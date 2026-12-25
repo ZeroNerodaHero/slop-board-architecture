@@ -73,7 +73,7 @@ test('the add button is a fixed plus and add, as tall as the field', () => {
   assert.doesNotMatch(section, /addLabel|<Tooltip content=\{label\}>/);
   assert.doesNotMatch(src('app/explore/mod-lists.ts'), /addLabel/);
   const lists = src('app/explore/ModLists.tsx');
-  assert.match(lists, /export const MOD_FIELD =\s*'flex h-7 [^']*max-md:h-11'/);
+  assert.match(lists, /export const MOD_FIELD =\s*'flex h-7 [^']*max-md:h-11 slim:h-10'/);
   assert.match(src('shared-components/Button.tsx'), /active:scale-\[0\.97\]/);
 });
 
