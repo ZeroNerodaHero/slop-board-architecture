@@ -21,7 +21,7 @@ import {
   writeLocalFilters,
   writeSeenFilters
 } from '@/contracts/board-filters'
-import { meAtom, viewerIs } from '@/infra/atoms/auth-atoms'
+import { meAtom, sameAccount, viewerIs } from '@/infra/atoms/auth-atoms'
 import { dropOnSignChange, PRIVATE_READ } from '@/infra/private-read'
 import { queryClient } from '@/infra/query-client'
 import { Button, buttonClassName } from '@/shared-components/Button'
@@ -56,7 +56,13 @@ export function useFilters() {
       writeLocalFilters({ words: on ? [...filters.words, word] : filters.words.filter((item) => item !== word) })
       return
     }
-    await (on ? hideWord(word) : showWord(word))
+    const same = sameAccount()
+    try {
+      await (on ? hideWord(word) : showWord(word))
+    } catch (err) {
+      if (same()) throw err
+      return
+    }
     await queryClient.invalidateQueries({ queryKey: boardKeys.filters })
   }
   return { filters, ready: known !== null, change }

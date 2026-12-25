@@ -99,6 +99,7 @@ Object.assign(globalThis, {
 
 const calls: string[] = []
 let pending = false
+let joining: Promise<void> | null = null
 let listDown = false
 let more: unknown[] = []
 let asked = 0
@@ -108,6 +109,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const path = new URL(String(input instanceof Request ? input.url : input), 'http://localhost/').pathname
   const method = init?.method ?? 'GET'
   if (method !== 'GET') calls.push(`${method} ${path}`)
+  if (method === 'POST') await joining
   if (method === 'GET' && path === '/api/explore') asked += 1
   if (searchDown && path === '/api/explore') return new Response('{"error":"down"}', { status: 500 })
   if (listDown && path === '/api/groups/trending') return new Response('{"error":"down"}', { status: 500 })
@@ -223,6 +225,28 @@ test('a join that waits for a yes says asked', async () => {
   assert.equal(words(join), 'asked')
   close()
 })
+
+for (const [who, own] of [['ann', true], ['bob', false], [null, false]] as const)
+  test(`what a join answered is not left for ${own ? 'nobody else' : who ?? 'nobody'}`, async () => {
+    for (const late of [false, true]) {
+      flushSync(() => store.set(meAtom, 'ann'))
+      pending = true
+      let land = nothing as () => void
+      joining = late ? new Promise((done) => (land = done)) : null
+      const { cards, tap, close } = mount()
+      const join = part(cards[1]!, 'BUTTON')!
+      tap(join)
+      if (late) await settle()
+      else await until(() => words(join) === 'asked')
+      flushSync(() => store.set(meAtom, who))
+      land()
+      await settle()
+      assert.equal(words(join), own ? 'asked' : 'join')
+      assert.equal(join.marks['aria-disabled'], String(own))
+      joining = null
+      close()
+    }
+  })
 
 test('signed out, join asks for a log in and nothing else', async () => {
   flushSync(() => store.set(meAtom, null))

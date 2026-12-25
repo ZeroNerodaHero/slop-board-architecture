@@ -50,6 +50,7 @@ import {
   VOICE_CHANNEL_CAP
 } from '@/infra/api';
 import { AltChip } from '@/shared-components/FlagChip';
+import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { loadMoreMembers, editChannel, roomAtom, rosterMoreAtom, setChannelOrder, timeoutsTickAtom } from '@/infra/atoms/room-atoms';
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
@@ -1500,11 +1501,13 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     const clean = cleanName(open.name);
     const was = baseOf(open, item);
     typedAt.current = caretNow();
+    const same = sameAccount();
     setSaving(true);
     try {
       await run(async () => {
         if (orders && seersChanged(open, was.roles, item)) {
           const done = await api.setChannelRoles(server, open.from, open.roles);
+          if (!same()) return;
           patchRoom(server, (now) => ({
             ...now,
             channels: now.channels?.map((c) => (c.name === open.from ? { ...c, hidden: false } : c)),
@@ -1512,6 +1515,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
           }));
         }
         if (orders && !isVoice(item) && open.cooldown !== was.cooldown) await api.setChannelCooldown(server, open.from, open.cooldown);
+        if (!same()) return;
         if (clean !== open.from) await editChannel(server, open.from, { name: clean });
         if (openNow.current?.from !== open.from) return;
         if (stay && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
@@ -1534,9 +1538,10 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
 
   async function remove(name: string) {
     const here = samePage();
+    const same = sameAccount();
     await run(async () => {
       await api.deleteChannel(server, name);
-      if (name === channel && here()) navigate(groupPath(server));
+      if (name === channel && same() && here()) navigate(groupPath(server));
     }, 'deleted');
   }
 

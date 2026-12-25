@@ -295,11 +295,15 @@ export function loginRefused(err: unknown): void {
 export async function sameViewer(): Promise<boolean | null> {
   if (store.get(meAtom) === undefined) await loadMe();
   const name = store.get(meAtom);
-  const now = await api.me(WHO_WAIT_MS).then(
-    (r) => r.name,
-    (err: unknown) => (err instanceof ApiError && err.status === 401 ? null : undefined)
-  );
-  return now === undefined || name === undefined || store.get(meAtom) !== name ? null : now === name;
+  const now = await api.me(WHO_WAIT_MS).catch((err: unknown) => (err instanceof ApiError && err.status === 401 ? { id: null, name: null } : undefined));
+  if (now === undefined || name === undefined || store.get(meAtom) !== name) return null;
+  if (!now.id || !now.name || known?.name !== name) return now.name === name;
+  if (now.id !== known.id) return false;
+  if (now.name !== name)
+    void nameChanged(now.name).then(() => {
+      for (const run of nameBack) run();
+    });
+  return true;
 }
 
 export const viewerSure = (): boolean => !store.get(viewerUnsureAtom);
@@ -333,9 +337,15 @@ export function onAccountLeft(then: () => void): () => void {
   });
 }
 
+let accountsLeft = 0;
+onAccountLeft(() => {
+  accountsLeft += 1;
+  clearRenameStatus();
+});
+
 export function sameAccount(): () => boolean {
-  const account = store.get(accountAtom);
-  return () => store.get(accountAtom) === account;
+  const left = accountsLeft;
+  return () => accountsLeft === left;
 }
 
 export const viewerIs = (name: string | null | undefined): boolean => name !== undefined && store.get(meAtom) === name && !store.get(viewerUnsureAtom);
@@ -644,6 +654,7 @@ export async function renameMe(name: string, password: string): Promise<boolean>
   store.set(renameBusyAtom, true);
   store.set(renameStatusAtom, '');
   const from = turn;
+  const same = sameAccount();
   const was = store.get(meAtom);
   try {
     const r = await api.rename(name.trim().toLowerCase(), password);
@@ -656,7 +667,7 @@ export async function renameMe(name: string, password: string): Promise<boolean>
     void fillMeInfo();
     return true;
   } catch (err) {
-    store.set(renameStatusAtom, messageOf(err));
+    if (same()) store.set(renameStatusAtom, messageOf(err));
     return false;
   } finally {
     store.set(renameBusyAtom, false);

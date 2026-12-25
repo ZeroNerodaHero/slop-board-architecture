@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type FormEvent, Fragment, useState } from 'react';
+import { type FormEvent, Fragment, useLayoutEffect, useState } from 'react';
 
 import { type ClientError, type Health, api, messageOf, statusOf } from '@/infra/api';
-import { viewerSure } from '@/infra/atoms/auth-atoms';
+import { onAccountLeft, sameAccount, viewerSure } from '@/infra/atoms/auth-atoms';
 import { resetOnSignChange } from '@/infra/private-read';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
@@ -156,12 +156,14 @@ function SiteJannies() {
   const list = useQuery({ queryKey: ['site-jannies'], queryFn: api.siteJannies, enabled: viewerSure, retry: false });
   const [adding, setAdding] = useState('');
   const [status, setStatus] = useState('');
+  useLayoutEffect(() => onAccountLeft(() => setStatus('')), []);
   const run = async (what: () => Promise<unknown>) => {
+    const same = sameAccount();
     setStatus('');
     try {
       await what();
     } catch (err) {
-      setStatus(messageOf(err));
+      if (same()) setStatus(messageOf(err));
     }
     void client.invalidateQueries({ queryKey: ['site-jannies'] });
   };

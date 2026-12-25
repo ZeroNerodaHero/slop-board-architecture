@@ -815,6 +815,7 @@ export function ServerPage({ server }: { server: string }) {
       await api.leaveGroup(server);
       reconnectChat();
       void loadMyEmotes();
+      if (!same()) return;
       if (lastOne && here.current) {
         navigate('/groups');
         return;
@@ -1214,7 +1215,7 @@ export function ServerPage({ server }: { server: string }) {
           me={me ?? null}
           onClose={() => setManaging(false)}
           onLateError={tellError}
-          onDeleted={() => here.current && navigate('/groups')}
+          onDeleted={() => here.current && store.get(accountAtom) === account && navigate('/groups')}
         />
       )}
     </>

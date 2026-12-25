@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type ShieldConfig, type ShieldMe } from '@/infra/api';
-import { meAtom, myIdAtom, signOutIfGone } from '@/infra/atoms/auth-atoms';
+import { meAtom, myIdAtom, onAccountLeft, sameAccount, signOutIfGone } from '@/infra/atoms/auth-atoms';
 import { isWriterChanged } from '@/infra/page-account';
 import { rtIdentify } from '@/infra/rt/client';
 import { b64u } from '@/infra/shield/codec';
@@ -74,13 +74,23 @@ const forget = async (state: ShieldState, owner?: string) => {
   store.set(shieldStateAtom, state);
 };
 
-const failed = async (err: unknown) => {
+const failed = async (err: unknown, same = sameAccount()) => {
+  if (!same()) return;
   if (await shieldAuthLost(err instanceof ApiError ? err.status : null, signOutIfGone)) {
     rtIdentify();
     await forget('hidden');
   }
-  store.set(shieldErrorAtom, err instanceof Error ? err.message : 'something broke');
+  if (same()) store.set(shieldErrorAtom, err instanceof Error ? err.message : 'something broke');
 };
+
+const over = (same: () => boolean) => {
+  if (same()) store.set(shieldBusyAtom, false);
+};
+
+onAccountLeft(() => {
+  store.set(shieldErrorAtom, '');
+  store.set(shieldBusyAtom, false);
+});
 
 const loadRemember = async (myId: string, kid: string | null) => {
   store.set(shieldRememberAtom, await getRememberPref().catch(() => true));
@@ -167,16 +177,17 @@ export function loadShield(known?: ShieldConfig): Promise<void> {
   return shieldTurns(work);
 }
 
-const busy = async <T>(work: () => Promise<T>): Promise<T | null> => {
+const busy = async <T>(work: (same: () => boolean) => Promise<T>): Promise<T | null> => {
+  const same = sameAccount();
   store.set(shieldBusyAtom, true);
   store.set(shieldErrorAtom, '');
   try {
-    return await work();
+    return await work(same);
   } catch (err) {
-    await failed(err);
+    await failed(err, same);
     return null;
   } finally {
-    store.set(shieldBusyAtom, false);
+    over(same);
   }
 };
 
@@ -185,22 +196,42 @@ const remembered = async (seed: Uint8Array, accountId: string, kid: string) => {
   if (SHIELD_REMEMBER) store.set(shieldRememberedAtom, kept);
 };
 
-const seedDeps: SeedDeps = {
-  put: (body) => api.putShieldKeys(body),
-  keep: (k, id, at, s) => keepSelf(k, id, at, s),
-  ready: async (record) => void (await setReady(record)),
-  now: Date.now,
-  done: async (seed, accountId, kid) => {
-    if (SHIELD_REMEMBER) await remembered(seed, accountId, kid);
-    tellLock('open');
-  }
+const seedDeps = (same: () => boolean): SeedDeps => {
+  const stillHere = () => {
+    if (!same()) throw new Error('account changed');
+  };
+  return {
+    put: async (body) => {
+      const answer = await api.putShieldKeys(body);
+      stillHere();
+      return answer;
+    },
+    keep: async (k, id, at, s) => {
+      stillHere();
+      const record = await keepSelf(k, id, at, s);
+      if (!same() && store.get(myIdAtom) !== id) await wipe(id);
+      stillHere();
+      return record;
+    },
+    ready: async (record) => {
+      await setReady(record, same);
+      stillHere();
+    },
+    now: Date.now,
+    done: async (seed, accountId, kid) => {
+      stillHere();
+      if (SHIELD_REMEMBER) await remembered(seed, accountId, kid);
+      if (same()) tellLock('open');
+    }
+  };
 };
 
 const useSeed = async (seed: Uint8Array, expectKid: string | null): Promise<SeedResult> => {
   const myId = store.get(myIdAtom);
   if (!myId) return 'bad';
-  const { result, key } = await useSeedWith(seedDeps, seed, expectKid, myId, store.get(shieldMeAtom)?.key ?? null);
-  if (result === 'ok') store.set(shieldMeAtom, { ...(store.get(shieldMeAtom) ?? { history: [], logins: 1 }), key });
+  const same = sameAccount();
+  const { result, key } = await useSeedWith(seedDeps(same), seed, expectKid, myId, store.get(shieldMeAtom)?.key ?? null);
+  if (result === 'ok' && same()) store.set(shieldMeAtom, { ...(store.get(shieldMeAtom) ?? { history: [], logins: 1 }), key });
   return result;
 };
 
@@ -225,6 +256,7 @@ const tryPasskey = async (): Promise<PasskeyTry> => {
   const config = store.get(shieldConfigAtom);
   const current = store.get(shieldMeAtom)?.key?.kid ?? null;
   if (!myId || !config?.rp_id || !current) return { result: 'unsupported', cred: null };
+  const same = sameAccount();
   store.set(shieldBusyAtom, true);
   store.set(shieldErrorAtom, '');
   try {
@@ -241,10 +273,10 @@ const tryPasskey = async (): Promise<PasskeyTry> => {
     }
   } catch (err) {
     if (err instanceof PasskeyError) return { result: err.why, cred: err.cred };
-    await failed(err);
+    await failed(err, same);
     return { result: 'unsupported', cred: null };
   } finally {
-    store.set(shieldBusyAtom, false);
+    over(same);
   }
 };
 
@@ -256,6 +288,7 @@ export const addShieldPasskey = async (phrase?: string): Promise<PasskeyUnlock> 
   const config = store.get(shieldConfigAtom);
   const kid = store.get(shieldMeAtom)?.key?.kid;
   if (!myId || !me || !config?.rp_id || !kid || store.get(shieldStateAtom) !== 'ready') return 'unsupported';
+  const same = sameAccount();
   store.set(shieldBusyAtom, true);
   store.set(shieldErrorAtom, '');
   let seed: Uint8Array | null = null;
@@ -265,7 +298,9 @@ export const addShieldPasskey = async (phrase?: string): Promise<PasskeyUnlock> 
     if (b64u.encode(deriveFromSeed(seed, myId).kid) !== kid) return 'stale';
     const existing = ((await loadShieldPasskeys()) ?? []).map((p) => p.cred_id);
     const body = await addPasskey({ seed, accountId: myId, name: me, kid: b64u.decode(kid), rpId: config.rp_id, existing });
+    if (!same()) return 'cancelled';
     const { passkey } = await api.addShieldPasskey(body);
+    if (!same()) return 'cancelled';
     store.set(shieldPasskeysAtom, [...(store.get(shieldPasskeysAtom) ?? []).filter((p) => p.cred_hash !== passkey.cred_hash), passkey]);
     if (phrase) await storeLink(seed).catch(() => undefined);
     return 'ok';
@@ -273,25 +308,27 @@ export const addShieldPasskey = async (phrase?: string): Promise<PasskeyUnlock> 
     if (err instanceof PasskeyError) return err.why;
     const changed = err instanceof ApiError && isWriterChanged(err.data);
     if (err instanceof ApiError && err.status === 409 && !changed) return err.message === 'keys changed' ? 'stale' : 'already';
-    await failed(err);
-    return changed ? 'cancelled' : 'unsupported';
+    await failed(err, same);
+    return changed || !same() ? 'cancelled' : 'unsupported';
   } finally {
     seed?.fill(0);
-    store.set(shieldBusyAtom, false);
+    over(same);
   }
 };
 
 export const renameShieldPasskey = (cred: string, label: string) =>
-  busy(async () => {
+  busy(async (same) => {
     const { passkey } = await api.renameShieldPasskey(cred, label);
+    if (!same()) return null;
     store.set(shieldPasskeysAtom, (store.get(shieldPasskeysAtom) ?? []).map((p) => (p.cred_hash === cred ? passkey : p)));
     return passkey;
   });
 
 export const removeShieldPasskey = (cred: string) =>
-  busy(async () => {
+  busy(async (same) => {
     const row = (store.get(shieldPasskeysAtom) ?? []).find((p) => p.cred_hash === cred);
     await api.removeShieldPasskey(cred);
+    if (!same()) return null;
     store.set(shieldPasskeysAtom, (store.get(shieldPasskeysAtom) ?? []).filter((p) => p.cred_hash !== cred));
     const rpId = store.get(shieldConfigAtom)?.rp_id;
     if (row && rpId) forgetPasskey(rpId, row.cred_id);
@@ -301,14 +338,15 @@ export const removeShieldPasskey = (cred: string) =>
 const tryLink = async (payload: Uint8Array): Promise<'ok' | 'bad' | 'stale'> => {
   const myId = store.get(myIdAtom);
   if (!myId || store.get(shieldStateAtom) !== 'locked') return 'bad';
+  const same = sameAccount();
   store.set(shieldBusyAtom, true);
   try {
-    return await receiveSeed(seedDeps, payload, myId, store.get(shieldMeAtom)?.key ?? null);
+    return await receiveSeed(seedDeps(same), payload, myId, store.get(shieldMeAtom)?.key ?? null);
   } catch (err) {
-    await failed(err);
+    await failed(err, same);
     return 'bad';
   } finally {
-    store.set(shieldBusyAtom, false);
+    over(same);
   }
 };
 
@@ -344,6 +382,7 @@ export const seedFromPasskey = async (): Promise<GiveSeed | PasskeyFailure> => {
   const myId = store.get(myIdAtom);
   const rpId = store.get(shieldConfigAtom)?.rp_id;
   if (!myId || !rpId) return 'unsupported';
+  const same = sameAccount();
   try {
     const { row, seed } = await unlockWithPasskey((await loadShieldPasskeys()) ?? [], myId, rpId);
     const got = giveSeedOf(seed);
@@ -351,13 +390,17 @@ export const seedFromPasskey = async (): Promise<GiveSeed | PasskeyFailure> => {
       seed.fill(0);
       return 'stale';
     }
+    if (!same()) {
+      seed.fill(0);
+      return 'cancelled';
+    }
     void api.usedShieldPasskey(row.cred_hash).catch(() => undefined);
     await storeLink(seed).catch(() => undefined);
     return got;
   } catch (err) {
     if (err instanceof PasskeyError) return err.why;
-    await failed(err);
-    return 'unsupported';
+    await failed(err, same);
+    return same() ? 'unsupported' : 'cancelled';
   }
 };
 

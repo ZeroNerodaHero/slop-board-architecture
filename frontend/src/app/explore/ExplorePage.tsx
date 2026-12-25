@@ -8,7 +8,7 @@ import { createAs, privateOwned, shownSections } from '@/app/explore/empty-state
 import { EmptyBand } from '@/app/explore/EmptyBand';
 import { featuredGroup, GROUP_SORTS, type GroupSort, sortGroups } from '@/app/home/arrange';
 import { api, groupBanner, groupMatches, groupWords, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
-import { meAtom, onAccountLeft, openAuthDialog, viewerSure } from '@/infra/atoms/auth-atoms';
+import { meAtom, onAccountLeft, openAuthDialog, sameAccount, viewerSure } from '@/infra/atoms/auth-atoms';
 import { joinErrorAtom, joinGroup, loadExplore } from '@/infra/atoms/groups-atoms';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
@@ -328,10 +328,11 @@ function FeaturedGroup({ group }: { group: Server }) {
     }
     if (!me || busy) return;
     const here = samePage();
+    const same = sameAccount();
     setBusy(true);
     const joined = await joinGroup(group.name);
     setBusy(false);
-    if (joined && here()) navigate(groupPath(group.name));
+    if (joined && same() && here()) navigate(groupPath(group.name));
   }
 
   return (
