@@ -346,7 +346,8 @@
       "pr": 1803,
       "how": [
         "News is written in markdown and shown the same way on the news page and on its own page.",
-        "The post itself holds any links, so there is no separate link button."
+        "The post itself holds any links, so there is no separate link button.",
+        "A numbered list starts at the number that was typed, also after an empty line."
       ],
       "also": [
         "markdown news",

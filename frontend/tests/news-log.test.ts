@@ -58,6 +58,15 @@ test('blank lines part a body, and a small heading stays apart from a big one', 
 const post = (id: string, at: number) => ({ id, slug: id, title: `title ${id}`, body: `body ${id}`, publishedAt: at })
 const POSTS = [post('one', local(12, 24, 14)), post('two', local(12, 23, 9)), post('three', local(11, 30, 9))]
 
+test('a numbered list counts on from its first typed number', () => {
+  const drawn = (body: string) => newsParts(body).map(siteMarkdownToHtml).join('')
+  assert.equal(drawn('1. a\n\n2. b\n\n3) c'), '<ol><li>a</li></ol><ol start="2"><li>b</li></ol><ol start="3"><li>c</li></ol>')
+  assert.equal(drawn('3. a\n4. b'), '<ol start="3"><li>a</li><li>b</li></ol>')
+  assert.equal(drawn('1. a\nmore\n2. b'), '<ol><li>a</li></ol><p>more</p><ol start="2"><li>b</li></ol>')
+  assert.equal(drawn('1. a\n1. b'), '<ol><li>a</li><li>b</li></ol>')
+  assert.equal(drawn('0. a'), '<ol start="0"><li>a</li></ol>')
+})
+
 test('the rail groups by month in order', () => {
   assert.deepEqual(byMonth(POSTS).map((group) => [group.month, group.posts.length]), [['dec 2026', 2], ['nov 2026', 1]])
 })

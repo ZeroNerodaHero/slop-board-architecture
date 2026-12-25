@@ -328,13 +328,14 @@ export function inline(s: string, links = true, depth = 0, site = false): string
   return out;
 }
 
-type Open = { kind: 'p' | 'blockquote'; lines: string[] } | { kind: 'ul' | 'ol'; lines: string[] } | null;
+type Open = { kind: 'p' | 'blockquote' | 'ul' | 'ol'; lines: string[]; from: number } | null;
 
 function closeOpen(open: Open): string {
   if (!open) return '';
   if (open.kind === 'p') return `<p>${open.lines.join('<br>')}</p>`;
   if (open.kind === 'blockquote') return `<blockquote>${open.lines.join('<br>')}</blockquote>`;
-  return `<${open.kind}>${open.lines.map((l) => `<li>${l}</li>`).join('')}</${open.kind}>`;
+  const start = open.from === 1 ? '' : ` start="${open.from}"`;
+  return `<${open.kind}${start}>${open.lines.map((l) => `<li>${l}</li>`).join('')}</${open.kind}>`;
 }
 
 const line = (words: string, site: boolean) => inline(words, true, 0, site);
@@ -362,14 +363,14 @@ export function markdownToHtml(md: string, headHtml = pageHead, site = false): s
   if (!md.trim()) return '';
   let out = '';
   let open: Open = null;
-  const push = (kind: 'p' | 'blockquote' | 'ul' | 'ol', html: string) => {
+  const push = (kind: 'p' | 'blockquote' | 'ul' | 'ol', html: string, from = 1) => {
     const cur: Open = open;
     if (cur && cur.kind === kind) {
       cur.lines.push(html);
       return;
     }
     out += closeOpen(cur);
-    open = { kind, lines: [html] };
+    open = { kind, lines: [html], from };
   };
   for (const raw of md.replace(/\r\n?/g, '\n').split('\n')) {
     const words = raw.trim();
@@ -395,9 +396,9 @@ export function markdownToHtml(md: string, headHtml = pageHead, site = false): s
       push('ul', line(bullet[1].trim(), site));
       continue;
     }
-    const numbered = /^\d{1,3}[.)] (.*)$/.exec(words);
-    if (numbered && numbered[1]?.trim()) {
-      push('ol', line(numbered[1].trim(), site));
+    const numbered = /^(\d{1,3})[.)] (.*)$/.exec(words);
+    if (numbered && numbered[2]?.trim()) {
+      push('ol', line(numbered[2].trim(), site), site ? Number(numbered[1]) : 1);
       continue;
     }
     push('p', line(words, site));

@@ -13,6 +13,11 @@ const BODY = [
   '1. first',
   '2. second',
   '',
+  '3. third',
+  '',
+  '99. almost',
+  '100. there',
+  '',
   '> said on the site',
   '',
   '[trap](javascript:document.title=1) <img src=x onerror=alert(1)>'
@@ -54,6 +59,8 @@ async function open(browser, width, path) {
 const drawn = (root) => ({
   tags: ['h3', 'strong', 'em', 'code', 'br', 'ul li', 'ol li', 'blockquote'].filter((tag) => !root.querySelector(`.about-md ${tag}`)),
   links: [...root.querySelectorAll('.about-md a')].map((a) => a.getAttribute('href')),
+  numbers: [...root.querySelectorAll('.about-md ol')].flatMap((ol) => [...ol.children].map((_, i) => Number(getComputedStyle(ol).counterReset.split(' ')[1]) + i + 1)),
+  tight: [...root.querySelectorAll('.about-md ol li')].filter((li) => parseFloat(getComputedStyle(li, '::before').width) > parseFloat(getComputedStyle(li).paddingLeft)).length,
   images: root.querySelectorAll('img').length,
   text: root.innerText
 });
@@ -67,6 +74,7 @@ async function run(engine, type) {
     const list = await page.$eval('#news-list', drawn);
     check(`${at}: the list draws every mark`, list.tags.length === 0, list.tags.join());
     check(`${at}: only the safe links are links`, list.links.join() === '/board/tech,https://docs.example/start', list.links.join());
+    check(`${at}: numbered lists count on over an empty line`, list.numbers.join() === '1,2,3,99,100' && list.tight === 0, `${list.numbers.join()}, ${list.tight} over their words`);
     check(`${at}: html stays text and the link chip is gone`, list.images === 0 && list.text.includes('<img src=x') && !list.text.includes('nodentity.xyz'));
     check(`${at}: nothing is wider than the page`, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.click('#news-list a[href="https://docs.example/start"]');
