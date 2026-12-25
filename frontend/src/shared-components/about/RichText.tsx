@@ -28,6 +28,7 @@ import {
   type Picked,
   pickOver,
   placeCaret,
+  spacedBreak,
   spotIn,
   spotsAfter
 } from './text-room';
@@ -267,6 +268,14 @@ function joinPicked(root: HTMLElement, picks: Pick[], spot: Parameters<typeof pi
   const html = pickedLine(picked.before.innerHTML, picked.after.innerHTML, text, picked.soft);
   if (html === null || liftsLine(picked)) return false;
   writeLine(root, picks, at, picked.first, picked.last, html, lineSpot(picked.after));
+  return true;
+}
+
+function joinSpaced(root: HTMLElement, picks: Pick[], spot: Over): boolean {
+  const spaced = spacedBreak(root, spot);
+  const at = spotIn(root);
+  if (!spaced || !at) return false;
+  writeLine(root, picks, at, spaced.line, spaced.line, spaced.copy.innerHTML, spaced.after);
   return true;
 }
 
@@ -525,7 +534,7 @@ export function RichText({
       if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && whole(() => joinLines(el, splits.current, picks.current, back)))
         return e.preventDefault();
       const over = e.cancelable && !composing.current ? (bare ?? range) : undefined;
-      if (over && DELETES.test(e.inputType) && whole(() => joinPicked(el, picks.current, over, ''))) return e.preventDefault();
+      if (over && DELETES.test(e.inputType) && whole(() => joinPicked(el, picks.current, over, '') || joinSpaced(el, picks.current, over))) return e.preventDefault();
       if (!e.inputType.startsWith('insert') || !e.cancelable) return;
       if (composing.current && e.inputType === 'insertFromComposition') return;
       const breaks = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak';

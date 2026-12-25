@@ -130,6 +130,32 @@ export function pickOver(root: HTMLElement, spot: Spot): Picked | null {
   return { first, last, before, after, soft };
 }
 
+function rowsOf(part: HTMLElement): string {
+  for (const br of part.querySelectorAll('br')) br.replaceWith('\n');
+  return part.textContent ?? '';
+}
+
+export function spacedBreak(root: HTMLElement, spot: Spot): { line: HTMLElement; copy: HTMLElement; after: number } | null {
+  const line = lineAt(root, spot.startContainer);
+  if (!line || line !== lineAt(root, spot.endContainer)) return null;
+  const over = document.createRange();
+  over.setStart(spot.startContainer, spot.startOffset);
+  over.setEnd(spot.endContainer, spot.endOffset);
+  if (over.collapsed || /[^\u200b]/.test(over.toString())) return null;
+  const breaks = [...line.querySelectorAll('br')];
+  const picked = breaks.filter((br) => over.intersectsNode(br));
+  const [br] = picked;
+  if (!br || picked.length > 1) return null;
+  over.setStartAfter(br);
+  const before = boxed(partOf(line, over, true));
+  const after = boxed(partOf(line, over, false));
+  const spots = lineSpot(after);
+  if (!/[^ \n](?: \n\n|\n\n )[^ \n]/.test(`${rowsOf(before)}\n${rowsOf(after)}`)) return null;
+  const copy = line.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll('br')[breaks.indexOf(br)]?.remove();
+  return { line, copy, after: spots };
+}
+
 export type Broken = { first: HTMLElement; last: HTMLElement; before: HTMLElement; after: HTMLElement; rest: HTMLElement | null; end: Range };
 
 export function breakOver(root: HTMLElement, spot: Spot): Broken | null {
