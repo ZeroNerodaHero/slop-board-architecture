@@ -159,7 +159,7 @@ export function PhoneProfile({ phone = true, name, mine, editing, peek, joined, 
           </div>
         </div>
       )}
-      <div className={!phone ? 'contents' : editing ? 'pt-3' : 'p-3'}>{children}</div>
+      <div className={!phone ? 'contents' : editing ? 'pt-[calc(0.6875rem+4px)]' : 'p-3'}>{children}</div>
     </div>
   );
 }

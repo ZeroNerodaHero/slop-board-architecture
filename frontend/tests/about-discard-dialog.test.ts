@@ -212,6 +212,8 @@ const doc = (md: string) => ({
 type Ask = { what: string; answer: (body: unknown, status?: number) => Promise<void> };
 let asks: Ask[] = [];
 let saves: string[] = [];
+let line: Promise<void> | null = null;
+let refuse = false;
 let limits: number[] = [];
 const timeout = AbortSignal.timeout.bind(AbortSignal);
 AbortSignal.timeout = (ms) => {
@@ -224,6 +226,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (init?.method === 'PUT') {
     const sent = JSON.parse(String(init.body)) as { blocks: AboutBlock[]; stamp: string };
     saves.push(sent.blocks[0]!.md!);
+    await line;
+    if (refuse) return Response.json({ error: 'down' }, { status: 500 });
     return Response.json({ ...doc(sent.blocks[0]!.md!), changed: true, cut: sent.blocks[0]!.md === 'long', version: sent.stamp });
   }
   const what = pathname.endsWith('/publish') ? 'publish' : pathname.endsWith('/draft') ? 'draft' : pathname.endsWith('/about-blocks') ? 'page' : null;
@@ -286,6 +290,8 @@ beforeEach(() => {
   asks = [];
   saves = [];
   limits = [];
+  line = null;
+  refuse = false;
   closedOnScreen = [];
   frame = null;
   disk.clear();
@@ -308,7 +314,9 @@ test('a refused publish says it was not published', async () => {
   assert.match(at('about-draft')!.textContent, /^not published/, `after a refused publish the bar says "${at('about-draft')!.textContent}"`);
 });
 
-const PART = 'too long: visitors see part';
+const PART = 'too long';
+const WHOLE = 'too long: visitors see part of it';
+const spoken = () => at('about-draft')!.attrs.get('aria-label') ?? at('about-draft')!.textContent;
 const retyped = async (md: string) => {
   desk.edit(doc(md).blocks, 16, true);
   await new Promise((done) => setTimeout(done, 5));
@@ -342,10 +350,10 @@ for (const compact of [false, true]) {
     assert.notEqual(seen(), PART);
     await retyped('long');
     assert.equal(seen(), PART, 'the page is cut and nothing in the bar says so');
-    assert.equal(at('about-draft')!.textContent, PART);
+    assert.equal(spoken(), WHOLE);
     await retyped('short');
     assert.notEqual(seen(), PART, 'the page fits again and the notice is still there');
-    assert.equal(at('about-draft')!.textContent, 'draft');
+    assert.equal(spoken(), 'draft');
   });
 
   test(`${where} says a page is too long as soon as the editor opens`, async () => {
@@ -354,6 +362,44 @@ for (const compact of [false, true]) {
     assert.ok(!at('about-done')!.attrs.has('disabled'), 'a page that is too long cannot be published');
   });
 }
+
+test('a page that is too long says saving… while it saves, in the place of the notice', async () => {
+  barred(false, true);
+  const saving = () => at('note')!.all().find((one) => one.textContent === 'saving…' && one.kids.every((kid) => kid.nodeType === 3));
+  const notice = () => at('about-draft')!.attrs.get('class')!;
+  assert.equal(saving(), undefined);
+  let free = nothing;
+  line = new Promise((done) => {
+    free = done as typeof nothing;
+  });
+  await retyped('long');
+  assert.ok(saving(), 'a page that is too long hides that it is being saved');
+  assert.match(saving()!.attrs.get('class')!, /absolute/);
+  assert.match(notice(), /opacity-0/, 'saving… is written over the notice');
+  assert.equal(spoken(), WHOLE);
+  free();
+  await settle();
+  assert.equal(saving(), undefined);
+  assert.doesNotMatch(notice(), /opacity-0/);
+  assert.equal(at('about-draft')!.textContent, PART);
+});
+
+for (const compact of [false, true])
+  test(`${compact ? 'a phone' : 'a wide screen'} says a refused publish also when the page is too long`, async () => {
+    barred(compact, true);
+    await press('about-done');
+    await asks[0]!.answer({ error: 'the draft changed since', code: 'draft_moved', version: 'other-1', age: 0 }, 409);
+    assert.match(spoken(), /^not published/);
+  });
+
+for (const compact of [false, true])
+  test(`${compact ? 'a phone' : 'a wide screen'} says a failed save also when the page is too long`, async () => {
+    barred(compact, true);
+    refuse = true;
+    await retyped('long');
+    assert.equal(spoken(), 'not saved');
+    if (compact) assert.equal(at('about-too-long')!.textContent, PART);
+  });
 
 test('the discard dialog stays until the published page is there', async () => {
   await discarding();
