@@ -110,6 +110,9 @@ class FakeNode {
     const next = this.nextSibling;
     for (const kid of kids) box.insertBefore(typeof kid === 'string' ? new FakeText(kid) : kid, next);
   }
+  before(node: FakeNode) {
+    this.parentNode!.insertBefore(node, this);
+  }
   replaceWith(...kids: Kid[]) {
     this.after(...kids);
     this.remove();
@@ -206,7 +209,7 @@ class FakeElement extends FakeNode {
   override get html(): string {
     const name = this.nodeName.toLowerCase();
     const open = `<${name}${[...this.names].map(([key, value]) => ` ${key}="${escaped(value, /[&"\u00a0]/g)}"`).join('')}>`;
-    return name === 'br' ? open : `${open}${super.html}</${name}>`;
+    return name === 'br' || name === 'wbr' ? open : `${open}${super.html}</${name}>`;
   }
   override copy() {
     const twin = new FakeElement(this.nodeName);
@@ -231,7 +234,15 @@ class FakeElement extends FakeNode {
   closest(what: string): FakeElement | null {
     return this.matches(what) ? this : (this.parentElement?.closest(what) ?? null);
   }
+  under(root: FakeElement, whats: string[]): boolean {
+    const above = whats.slice(0, -1);
+    if (!this.matches(whats.at(-1)!)) return false;
+    for (let at = this.parentElement; above.length > 0 && at && at !== root; at = at.parentElement) if (at.under(root, above)) return true;
+    return above.length === 0;
+  }
   querySelectorAll(what: string) {
+    const [scope, ...whats] = what.split(' ');
+    if (scope === ':scope') return this.all.filter((node): node is FakeElement => node instanceof FakeElement && node.under(this, whats));
     return this.all.filter((node): node is FakeElement => node instanceof FakeElement && node.matches(what));
   }
   querySelector(what: string) {
@@ -268,10 +279,16 @@ function parsed(html: string): FakeFragment {
       const el = new FakeElement(name);
       for (const [, key = '', value = ''] of names.matchAll(/([a-z-]+)(?:="([^"]*)")?/g)) el.names.set(key, plain(value));
       at.append(el);
-      if (name !== 'br') at = el;
+      if (name !== 'br' && name !== 'wbr') at = el;
     }
   }
   return top;
+}
+
+export function pageOf(html: string): FakeElement {
+  const body = new FakeElement('body');
+  body.innerHTML = html;
+  return body;
 }
 
 const pathOf = (node: FakeNode): number[] => (node.parentNode ? [...pathOf(node.parentNode), node.spot] : []);
@@ -466,6 +483,9 @@ Object.assign(globalThis, {
   NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4 },
   CompositionEvent: class {},
   TextEvent: class {},
+  DOMParser: class {
+    parseFromString = (html: string) => ({ body: pageOf(html) });
+  },
   getSelection: () => selection,
   requestAnimationFrame: (run: () => void) => frames.push(run),
   addEventListener: () => undefined,
