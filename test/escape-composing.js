@@ -169,19 +169,54 @@ async function run(page, [, ready, there], how) {
   expect(!(await there(page)), 'still there after a plain escape');
 }
 
+async function composedAsItLands(page, ending) {
+  const said = [];
+  let land;
+  const held = new Promise((done) => (land = done));
+  await page.route('**/api/dm/ann', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const { text } = route.request().postDataJSON();
+    said.push(text);
+    if (said.length === 1) await held;
+    return route.fulfill({ status: 201, json: { id: 200 + said.length, from: 'billy', to: 'ann', text, at: NOW, images: [], reply: null } });
+  });
+  const box = () => page.evaluate(() => document.querySelector('#friend-chat-text').innerText.trim());
+  const shown = (text) => page.waitForFunction((t) => document.querySelector('#friend-chat-log').innerText.includes(t), text);
+  await friend(page);
+  await page.keyboard.type('hello');
+  await page.keyboard.press('Enter');
+  const cdp = await page.context().newCDPSession(page);
+  const compose = (text) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  await compose(WORD);
+  land();
+  await shown('hello');
+  await wait(200);
+  if (ending !== WORD) await compose(`${WORD}ご`);
+  await cdp.send('Input.insertText', { text: ending });
+  await wait(300);
+  expect((await box()) === ending, `the box says ${await box()}`);
+  await page.keyboard.press('Enter');
+  await shown(ending);
+  expect(said.join() === `hello,${ending}`, `sent ${said.join()}`);
+  expect((await box()) === '', `left in the box: ${await box()}`);
+}
+
+const LANDINGS = { 'words composed on while a message lands': '日本語', 'words composed before a message lands': WORD };
+
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
     const jobs = Object.entries(CASES)
       .flatMap(([name, one]) => Object.keys(KEYS).map((how) => ({ name: `${engine}, ${how}: ${name}`, one, how })))
+      .concat(Object.entries(LANDINGS).map(([name, ending]) => ({ name: `${engine}, composing: ${name}`, one: ['/profile/ann'], how: 'composing', ending })))
       .filter(({ name, how }) => ONLY.test(name) && (how !== 'composing' || engine === 'chromium'));
     await Promise.all(
       many(LANES, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
           const { context, page } = await open(browser, job.one[0]);
           try {
-            await run(page, job.one, job.how);
+            await (job.ending ? composedAsItLands(page, job.ending) : run(page, job.one, job.how));
             console.log(`PASS  ${job.name}`);
           } catch (e) {
             failed += 1;

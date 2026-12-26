@@ -200,7 +200,7 @@ const until = async (done: () => boolean) => {
 }
 
 interface Probe {
-  field: (slot: object) => ReactElement<{ value: string; onChange: (e: unknown) => void }>
+  field: (slot: object) => ReactElement<{ value: string; onChange: (e: unknown) => void; ref: unknown }>
   send: ReactElement<{ children: ReactElement<{ 'aria-busy'?: boolean }> }>
 }
 const probe = () => (globalThis as unknown as { composer: Probe }).composer
@@ -469,6 +469,116 @@ for (const [what, sent, edits, more, whole] of [
     await tidy()
   })
 }
+
+const asItLands = async (act: () => boolean) => {
+  for (let i = 0; i < 2000; i += 1) {
+    if (act()) return
+    await Promise.resolve()
+  }
+  assert.fail('the answer never came')
+}
+const enterAsItLands = async (answer: (fails: boolean) => Promise<void>) => {
+  const landing = answer(false)
+  await asItLands(() => {
+    submit()
+    return keys.length === 2
+  })
+  await landing
+  await until(idle)
+}
+
+for (const [what, locked, ids] of [
+  ['a direct message', false, []],
+  ['a direct message with a picture', false, ['photo']],
+  ['an encrypted direct message', true, []]
+] as const) {
+  test(`enter pressed as ${what} lands sends only the words typed since`, async () => {
+    flushSync(() => patchShield('bob', { on: locked }))
+    sealedOut.length = 0
+    const answer = await out('hello', ...ids)
+    type('hello good')
+    await enterAsItLands(answer)
+    assert.deepEqual(locked ? sealedOut.map(([, text]) => text) : bodies.map((one) => one.text), ['hello', 'good'])
+    if (!locked) assert.deepEqual(bodies.map((one) => one.images?.length ?? 0), [ids.length, 0])
+    assert.equal(box().value, '')
+    assert.deepEqual(pictures(), [])
+    flushSync(() => patchShield('bob', { on: false }))
+    await tidy()
+  })
+}
+
+test('a letter typed as a direct message lands does not bring the sent words back', async () => {
+  const answer = await out('hello', 'photo')
+  type('hello good')
+  const landing = answer(false)
+  await asItLands(() => {
+    if (pictures().length > 0) return false
+    type(`${box().value}s`, { start: box().value.length, end: box().value.length })
+    return true
+  })
+  await landing
+  assert.equal(box().value, 'goods')
+  await press()
+  assert.deepEqual(bodies.map((one) => one.text), ['hello', 'goods'])
+  await tidy()
+})
+
+test('a reply and its direct message leave the box in one step, never into the next one', async () => {
+  const reply = { id: 77, from: 'bob', text: 'a question', at: 1, images: [], reply: null }
+  flushSync(() => keepFailed({ turn: 0, who: 'ann', place: 'dm:bob', key: 'reply-key', text: 'hello', reply, pictures: [], video: null }))
+  await until(() => box().value === 'hello')
+  const answer = await out('hello')
+  type('hello good')
+  await enterAsItLands(answer)
+  assert.deepEqual(bodies.map((one) => [one.text, one.reply ?? null]), [['hello', 77], ['good', null]])
+  await tidy()
+})
+
+const composing = (shown: string) => {
+  const ref = box().ref as { current: unknown }
+  const field = { value: shown, focus: nothing, setSelectionRange: nothing }
+  ref.current = field
+  return {
+    write: (value: string) => {
+      const was = field.value
+      field.value = value
+      flushSync(() => box().onChange({ target: field, currentTarget: field, took: { start: was.length, end: was.length }, was }))
+    },
+    over: () => {
+      ref.current = null
+    }
+  }
+}
+
+test('words being composed when a direct message lands stay without the sent ones', async () => {
+  const answer = await out('hello')
+  const keyboard = composing('hello')
+  keyboard.write('hello go')
+  await answer(false)
+  assert.equal(box().value, 'go')
+  keyboard.write('hello goo')
+  keyboard.write('hello good')
+  assert.equal(box().value, 'good')
+  keyboard.over()
+  await press()
+  assert.deepEqual(bodies.map((one) => one.text), ['hello', 'good'])
+  assert.equal(box().value, '')
+  await tidy()
+})
+
+test('after composing, the sent words typed again by hand stay', async () => {
+  const answer = await out('hello')
+  const keyboard = composing('hello')
+  keyboard.write('hello go')
+  await answer(false)
+  keyboard.write('hello good')
+  const field = (box().ref as { current: { value: string } }).current
+  field.value = 'good'
+  keyboard.write('hello good')
+  assert.equal(box().value, 'hello good')
+  keyboard.over()
+  await tidy()
+})
 
 test('a direct message whose replaced words are undone stays in the box once when it fails', async () => {
   const answer = await out('ok')

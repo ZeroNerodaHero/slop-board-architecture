@@ -28,7 +28,7 @@ import {
   useRef,
   useState
 } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 
 import { type DmLine } from '@/infra/api';
@@ -1135,6 +1135,7 @@ export function FriendChat() {
   }, [drafts, replies]);
   const going = useRef<Out[]>([]);
   const carried = useRef<Out[]>([]);
+  const stillShown = useRef<Out[]>([]);
   const backs = useRef<Record<string, BoxedLine>>({});
   const again = useRef<Way | undefined>(undefined);
   const failed = useAtomValue(failedLinesAtom);
@@ -1567,8 +1568,9 @@ export function FriendChat() {
 
   if (!open) return null;
 
-  function setDraft(text: string, edit?: Edit) {
+  function setDraft(typed: string, edit?: Edit) {
     if (!name) return;
+    const text = withoutLanded(typed, edit);
     if (text !== draft) {
       letGoDm(name);
       askAhead(name);
@@ -1576,6 +1578,15 @@ export function FriendChat() {
     const out = fromBox(going.current, name);
     if (out) markEdit(out, draft, text, out.line.text, edit);
     setDrafts((prev) => ({ ...prev, [name]: text }));
+  }
+
+  function withoutLanded(typed: string, edit?: Edit): string {
+    const was = edit?.was ?? draft;
+    stillShown.current = was === draft ? [] : stillShown.current.filter((one) => one.peer === name);
+    return stillShown.current.reduce((text, out) => {
+      markEdit(out, was, text, out.line.text, edit);
+      return out.replaced ? text : typedSince(text, out.line.text);
+    }, typed);
   }
 
   function closeSearch() {
@@ -1696,7 +1707,15 @@ export function FriendChat() {
     if (!going.current.includes(out)) nowGoing([...going.current, out]);
     sentJump.current.add(peer);
     const error = await sendDm(peer, line.text, idsOf(line.pictures), line.reply?.id ?? null, line.video?.video?.id ?? null, line.voice?.audio?.id ?? null, sealedParts(line), (what) => (out.sending = boxed && !out.aside ? boxKey(peer, what) : ownKey(out.line.key)), line.way, out.press);
-    nowGoing(going.current.filter((one) => one !== out));
+    const emptied = !error && boxed && !out.aside;
+    const done = () => {
+      nowGoing(going.current.filter((one) => one !== out));
+      if (!emptied) return;
+      liftOut(out);
+      if (!out.replaced) setDrafts((prev) => ({ ...prev, [peer]: typedSince(prev[peer] ?? '', line.text) }));
+    };
+    if (emptied) flushSync(done);
+    else done();
     if (error) sentJump.current.delete(peer);
     if (out.aside) {
       if (error) return;
@@ -1705,10 +1724,8 @@ export function FriendChat() {
       return;
     }
     if (!error) {
-      if (!boxed) return releaseAttached(line);
-      liftOut(out);
+      if (store.get(dmActiveAtom) === peer && input.current && input.current.value !== (latest.current.drafts[peer] ?? '')) stillShown.current = [...stillShown.current, out];
       releaseAttached(line);
-      if (!out.replaced) setDrafts((prev) => ({ ...prev, [peer]: typedSince(prev[peer] ?? '', line.text) }));
       return;
     }
     const key = out.sending?.key ?? (line.key || crypto.randomUUID());
