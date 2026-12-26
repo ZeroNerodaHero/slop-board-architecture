@@ -330,19 +330,38 @@ struct Registry {
     map: RwLock<HashMap<String, Arc<Entry>>>,
 }
 
-static REG: LazyLock<Registry> = LazyLock::new(|| Registry { started: Utc::now().timestamp_millis(), map: RwLock::new(HashMap::new()) });
+static REG: LazyLock<Registry> = LazyLock::new(Registry::new);
+
+impl Registry {
+    fn new() -> Registry {
+        Registry { started: Utc::now().timestamp_millis(), map: RwLock::new(HashMap::new()) }
+    }
+
+    fn entry(&self, kind: &'static str, method: &str, name: &str, dir: Dir) -> Arc<Entry> {
+        let key = line_key(kind, method, name, dir.as_str());
+        if let Some(e) = self.map.read().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return e.clone();
+        }
+        let mut map = self.map.write().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= MAX_KEYS && !map.contains_key(&key) {
+            let other = line_key(kind, "", "(other)", dir.as_str());
+            return map.entry(other).or_insert_with(|| Arc::new(Entry::new(kind, "", "(other)", dir))).clone();
+        }
+        map.entry(key).or_insert_with(|| Arc::new(Entry::new(kind, method, name, dir))).clone()
+    }
+
+    fn record(&self, kind: &'static str, method: &str, name: &str, dir: Dir, took: Duration, outcome: Outcome) {
+        self.entry(kind, method, name, dir).add(micros(took), outcome);
+    }
+
+    fn snapshot(&self) -> Value {
+        let rows: Vec<Timing> = self.map.read().unwrap_or_else(|e| e.into_inner()).values().map(|e| e.read()).filter(Timing::active).collect();
+        json!({ "started": self.started, "rows": rows })
+    }
+}
 
 fn entry(kind: &'static str, method: &str, name: &str, dir: Dir) -> Arc<Entry> {
-    let key = line_key(kind, method, name, dir.as_str());
-    if let Some(e) = REG.map.read().unwrap_or_else(|e| e.into_inner()).get(&key) {
-        return e.clone();
-    }
-    let mut map = REG.map.write().unwrap_or_else(|e| e.into_inner());
-    if map.len() >= MAX_KEYS && !map.contains_key(&key) {
-        let other = line_key(kind, "", "(other)", dir.as_str());
-        return map.entry(other).or_insert_with(|| Arc::new(Entry::new(kind, "", "(other)", dir))).clone();
-    }
-    map.entry(key).or_insert_with(|| Arc::new(Entry::new(kind, method, name, dir))).clone()
+    REG.entry(kind, method, name, dir)
 }
 
 fn micros(d: Duration) -> u64 {
@@ -354,7 +373,7 @@ pub(crate) fn record(kind: &'static str, method: &str, name: &str, took: Duratio
 }
 
 pub(crate) fn record_dir(kind: &'static str, method: &str, name: &str, dir: Dir, took: Duration, outcome: Outcome) {
-    entry(kind, method, name, dir).add(micros(took), outcome);
+    REG.record(kind, method, name, dir, took, outcome);
 }
 
 pub(crate) fn record_noted(kind: &'static str, method: &str, name: &str, dir: Dir, took: Duration, outcome: Outcome, why: impl FnOnce() -> (String, String)) {
@@ -473,8 +492,7 @@ fn faults_of(q: &FaultQuery) -> Value {
 }
 
 pub(crate) fn snapshot() -> Value {
-    let rows: Vec<Timing> = REG.map.read().unwrap_or_else(|e| e.into_inner()).values().map(|e| e.read()).filter(Timing::active).collect();
-    json!({ "started": REG.started, "rows": rows })
+    REG.snapshot()
 }
 
 fn method_name(m: &axum::http::Method) -> &'static str {
@@ -1416,16 +1434,29 @@ mod tests {
 
     #[test]
     fn the_registry_counts_and_classifies() {
-        record("http", "GET", "/api/test-registry/{x}", Duration::from_millis(3), Outcome::Ok);
-        record("http", "GET", "/api/test-registry/{x}", Duration::from_millis(7), Outcome::Server);
-        record("http", "GET", "/api/test-registry/{x}", Duration::from_millis(1), Outcome::Client);
-        let snap: Snapshot = serde_json::from_value(snapshot()).unwrap();
-        let row = snap.rows.iter().find(|r| r.name == "/api/test-registry/{x}").unwrap();
+        let name = "/api/test-registry/{x}";
+        let reg = Registry::new();
+        reg.record("http", "GET", name, Dir::In, Duration::from_millis(3), Outcome::Ok);
+        reg.record("http", "GET", name, Dir::In, Duration::from_millis(7), Outcome::Server);
+        reg.record("http", "GET", name, Dir::In, Duration::from_millis(1), Outcome::Client);
+        let read = || -> Timing {
+            let snap: Snapshot = serde_json::from_value(reg.snapshot()).unwrap();
+            assert_eq!(snap.rows.len(), 1);
+            snap.rows.into_iter().find(|r| r.name == name).unwrap()
+        };
+        let row = read();
         assert_eq!((row.n, row.e4, row.e5, row.err), (3, 1, 1, 1));
         assert_eq!(row.max_us, 7000);
         assert_eq!(row.b.iter().map(|(_, c)| c).sum::<u64>(), 3);
-        let again: Snapshot = serde_json::from_value(snapshot()).unwrap();
-        assert_eq!(again.rows.iter().find(|r| r.name == "/api/test-registry/{x}").unwrap().max_us, 0);
+        assert_eq!(read().max_us, 0);
+    }
+
+    #[test]
+    fn a_recorded_call_shows_in_the_shared_snapshot() {
+        let name = "/api/test-shared-registry/{x}";
+        record("http", "GET", name, Duration::from_millis(3), Outcome::Server);
+        let row = testing::line("http", name);
+        assert_eq!((row.n, row.e5, row.err, row.sum_us, row.dir.as_str()), (1, 1, 1, 3000, "in"));
     }
 
     #[test]
