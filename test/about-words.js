@@ -1003,7 +1003,7 @@ for (const phone of [false, true])
     ['a quote', '> one\n> two', [], '> one\n> twohello'],
     ['a link', `[shop]${LINK}`, [], `[shop]${LINK}hello`],
     ['a text that ends in a smiley', 'ab 😀', [], 'ab 😀hello'],
-    ['a new line at the end, after a press beside the words', '**ab**', [(page) => page.keyboard.press('Shift+Enter'), pressFace], ENGINE === 'webkit' ? '**ab**\n\n**hello**' : '**ab**\n**hello**'],
+    ['a new line at the end, after a press beside the words', '**ab**', [(page) => page.keyboard.press('Shift+Enter'), pressFace], ENGINE === 'webkit' && process.platform === 'darwin' ? '**ab**\n\n**hello**' : '**ab**\n**hello**'],
     ['an empty last line, after a press beside the words', 'ab', [(page) => page.keyboard.press('Enter'), pressFace], 'ab\n\nhello'],
     [
       'a text after the text size button without a caret',

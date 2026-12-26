@@ -83,12 +83,13 @@ const read = (page) =>
     const bar = document.querySelector('#phone-board-rule') && document.querySelector('#phone-back');
     const plus = document.querySelector('#board-new-thread');
     const at = box(plus);
-    const hits = at && [[-3.5, 0], [0, -3.5], [39.5, 0], [0, 39.5]].every(([x, y]) => plus.contains(document.elementFromPoint(at.left + (x || 18), at.top + (y || 18))));
+    const hits = at && [[-4.5, 0], [0, -3.5], [38.5, 0], [0, 39.5]].every(([x, y]) => plus.contains(document.elementFromPoint(at.left + (x || 18), at.top + (y || 18))));
     return {
       you: JSON.stringify([box(you), box(you.querySelector('canvas, img, #user-drawer-open, [aria-hidden]'))]),
       left: you.getBoundingClientRect().left,
       buttons: document.querySelectorAll('#user-drawer-open').length,
       plus: at,
+      search: box(document.querySelector('#board-search-open')),
       label: plus?.getAttribute('aria-label'),
       words: plus?.textContent,
       hits,
@@ -127,7 +128,7 @@ const TESTS = {
             if (board) {
               expect(now.label === 'new thread' && !now.words, `${path}: the + says ${now.label} ${now.words}`);
               expect(now.hits, `${path}: the + is smaller than 44px`);
-              expect(now.plus.right - now.plus.left === 36 && now.plus.bottom - now.plus.top === 36 && now.plus.right === now.left - 4, `${path}: the + is at ${JSON.stringify(now.plus)}`);
+              expect(now.plus.right - now.plus.left === 36 && now.plus.bottom - now.plus.top === 36 && now.plus.right === now.search.left - 8 && now.search.right === now.left - 4, `${path}: the + is at ${JSON.stringify(now.plus)}, the search at ${JSON.stringify(now.search)}`);
               expect(now.name.right <= now.plus.left, `${path}: the name runs into the +`);
             }
             if (now.line) {

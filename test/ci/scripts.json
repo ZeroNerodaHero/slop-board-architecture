@@ -36,6 +36,7 @@
     { "script": "dialog-keeps-place", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
     { "script": "dm-rewrite", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40 },
     { "script": "dm-sheet-drag", "on": "build", "engines": ["chromium", "webkit"], "seconds": 50 },
+    { "script": "dm-window", "on": "dev", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "draft-upload", "on": "dev", "engines": ["chromium"], "seconds": 15 },
     { "script": "escape-composing", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "home-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
