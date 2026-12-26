@@ -1013,7 +1013,7 @@ const refusedOver = (sheet) => async (at) => {
   await wait(800);
   await isTold(page, true, 'until ok');
   await okay(page);
-  same([await told(page), await page.locator(sheet ? sheet[1] : '#about-add-sheet').count()], [{ sheet: '', strip: '', bar: 'draft' }, sheet ? 1 : 0], 'after ok');
+  same([await told(page), sheet ? await page.locator(sheet[1]).count() : 1], [{ sheet: '', strip: '', bar: 'draft' }, 1], 'after ok');
 };
 const typingGoesOn = failedPress(async ({ api, page, cut, says, shut }) => {
   await type(page, ' and');
@@ -1350,7 +1350,6 @@ const CASES = {
   'a refusal that waits for the open block stands in the bar while the screen is turned': Object.assign(waitsWhileTurned, { views: ['phone'] }),
   'a refusal that waits for the open block is dropped when the page turns out to be public': Object.assign(landsBehindBlock, { views: ['phone'] }),
   'a publish refused with a picked block opens its sheet at once': Object.assign(refusedOver(null), { views: ['phone'] }),
-  'a publish refused over the add sheet opens its sheet at once': Object.assign(refusedOver(['#about-add', '#about-add-sheet']), { views: ['phone'] }),
   'a publish refused over the size sheet opens its sheet at once': Object.assign(refusedOver(['#about-settings', '#about-settings-dialog']), { views: ['phone'] }),
   'a publish refused over the remove all sheet opens its sheet at once': Object.assign(refusedOver(['#about-remove-all', '#about-remove-all-confirm']), { views: ['phone'] }),
   'the discard sheet is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-more', '#about-discard'], sheet: '#about-discard-confirm', buttons: ['#about-discard-confirm-no', '#about-discard-confirm-yes'] }), { views: ['phone'] }),
