@@ -1617,6 +1617,35 @@ if (ENGINE === 'chromium') {
               return want(`${steps.at(-1)}s`);
             }))
         ]);
+  for (const [what, md, from, end] of [
+    ['the only line', 'one two', 'two', (w) => `one two${w}`],
+    ['the last line', lines('one two', 'six ten'), 'ten', (w) => lines('one two', `six ten${w}`)],
+    ['the first line', lines('one two', 'six ten'), 'two', (w) => lines(`one two${w}`, 'six ten')],
+    ['a bold line', bold('one two'), 'two', (w) => bold(`one two${w}`)],
+    ['a sized line', '{lg|one two}', 'two', (w) => `{lg|one two${w}}`],
+    ['a list line', '- one two\n- six ten', 'ten', (w) => `- one two\n- six ten${w}`],
+    ['a line before a list', lines('one two', '- six ten'), 'two', (w) => lines(`one two${w}`, '- six ten')],
+    ['a quote', '> one two', 'two', (w) => `> one two${w}`]
+  ])
+    for (const [how, keys] of [
+      ['enter and a letter', ['Enter', 'x', UNDO]],
+      ['enter and a letter, done, redone and undone', ['Enter', 'x', UNDO, REDO, UNDO]],
+      ['a second new line', ['Enter', 'x', 'Enter', 'y', UNDO, UNDO]]
+    ])
+      for (const [write, words] of [
+        [(box) => composeBreak(box, JAPANESE), '日本'],
+        [(box) => box.page.keyboard.type('q'), 'q']
+      ])
+        CASES.push([
+          `${words} after the undo of ${how} at the end of ${what} in ${JSON.stringify(md)} stands there once`,
+          async (browser, user) =>
+            void (await edit(browser, user, false, md, async (box) => {
+              await box.caret(from);
+              await presses(box.page, ...keys);
+              await write(box);
+              return end(words);
+            }))
+        ]);
   CASES.push([
     'an accent made with the option key over a picked break joins the lines',
     async (browser, user) => void (await edit(browser, user, false, lines('one two', 'six ten'), async (box) => (await onlyBreak(box), await composeBreak(box, ['´'], 'é'), 'one twoésix ten')))

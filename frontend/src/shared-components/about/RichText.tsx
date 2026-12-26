@@ -18,6 +18,7 @@ import { boxWords, deepSizes, wayOf } from './size-boxes.ts';
 import {
   atEdge,
   breakOver,
+  caretIntoLine,
   caretPastBreak,
   caretPastRedo,
   enterAtLink,
@@ -792,6 +793,7 @@ export function RichText({
             return;
           }
           if (back && !stepped) dropPick(e.currentTarget, splits.current, taken.current);
+          if (back) caretIntoLine(e.currentTarget);
           if (native.inputType === 'historyRedo' && !stepped) caretPastRedo(e.currentTarget, good.current);
           if (native.inputType === 'insertText') followTip(picks.current, good.current, e.currentTarget);
           if (native.inputType === 'insertCompositionText' && composing.current) first.current ||= native.data ?? '';

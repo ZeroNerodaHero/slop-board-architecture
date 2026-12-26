@@ -74,11 +74,19 @@ export function placeCaret(line: HTMLElement, spot: number) {
   window.getSelection()?.collapse(...nodeAt(line, spot));
 }
 
-export function caretToEnd(root: HTMLElement) {
-  let last: Node = root;
+export function caretToEnd(root: HTMLElement, of: Node = root) {
+  let last = of;
   while (last.lastChild) last = last.lastChild;
   const line = lineAt(root, last) ?? root;
   placeCaret(line, lineSpot(line));
+}
+
+export function caretIntoLine(root: HTMLElement) {
+  const at = spotIn(root);
+  if (!at?.collapsed || !(at.startContainer instanceof Element) || lineAt(root, at.startContainer)) return;
+  const [above, below] = [at.startOffset - 1, at.startOffset].map((spot) => at.startContainer.childNodes[spot]);
+  const lined = (part: Node) => linesOf(root).some((line) => part.contains(line));
+  if (above && lined(above) && (!below || lined(below))) caretToEnd(root, above);
 }
 
 export function caretPastBreak(root: HTMLElement) {
