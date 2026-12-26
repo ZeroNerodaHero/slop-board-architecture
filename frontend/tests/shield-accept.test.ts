@@ -131,6 +131,7 @@ let answers: ((path: string) => Response | null) | null = null
 let calls: string[] = []
 let sentFor: string[] = []
 let onScreen: unknown[] = []
+let drawnTo: unknown[] = []
 let lines: Record<string, unknown[]> = {}
 let media = false
 
@@ -157,6 +158,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   if (path === '/api/dm/dan') return Response.json({ name: 'dan', friends: true, lines: [] })
   if (path === '/api/dm/ben/shield' && method === 'PUT') {
     onScreen.push((JSON.parse(String(init.body)) as Frame).viewing)
+    drawnTo.push((JSON.parse(String(init.body)) as Frame).seen)
     if (!bensKey || refusesEvery) return Response.json({ error: "they haven't set up private messaging", nudge: true }, { status: 409 })
     if (!asked) return Response.json({ error: 'ask first', code: 'ask_first' }, { status: 409 })
     on = true
@@ -164,8 +166,9 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     return Response.json({ on, by: who.name, at: 2, id: 1 })
   }
   if (path === '/api/dm/ben' && method === 'POST') {
-    const { sealed, text, viewing } = JSON.parse(String(init.body)) as { sealed?: { keys: { kid: string }[] }; text?: string; viewing?: boolean }
+    const { sealed, text, viewing, seen } = JSON.parse(String(init.body)) as { sealed?: { keys: { kid: string }[] }; text?: string; viewing?: boolean; seen?: number }
     onScreen.push(viewing)
+    drawnTo.push(seen)
     sentFor.push(sealed?.keys.find(({ kid }) => kid !== who.wire.kid)?.kid ?? `plain: ${text}`)
     return Response.json({ id: 50 + sentFor.length, from: who.name, to: 'ben', text: '', at: Date.now(), images: [], reply: null, sealed }, { status: 201 })
   }
@@ -242,6 +245,7 @@ beforeEach(async () => {
   calls = []
   sentFor = []
   onScreen = []
+  drawnTo = []
   lines = {}
   media = false
 })
@@ -1320,3 +1324,19 @@ for (const { where, sees, go } of PLACES) {
     assert.deepEqual([accepted, on, onScreen], [true, true, [sees]])
   })
 }
+
+for (const [what, start, press] of [
+  ['words', open, (tab) => tab.dms.sendDm('ben', 'hello')],
+  ['a private message', shielded, (tab) => tab.dms.sendDm('ben', 'hello')],
+  ['private chat turned on', askedAfterOpening, (tab) => tab.dms.acceptShield('ben')],
+  ['private chat turned off', shielded, (tab) => ((asked = true), tab.dms.toggleShield('ben', false))]
+] as [string, () => ReturnType<typeof open>, (tab: Awaited<ReturnType<typeof open>>) => Promise<unknown>][])
+  test(`${what} says the last message its page had shown`, async () => {
+    lines = { ann: [{ id: 7, from: 'ben', to: 'ann', text: 'hi', at: 1, images: [], reply: null }] }
+    const tab = await start()
+    tab.dms.dmsShown()
+    tab.dms.openDmWith('ben')
+    await settle()
+    await press(tab)
+    assert.deepEqual([onScreen, drawnTo], [[true], [7]])
+  })

@@ -1743,18 +1743,36 @@ mod tests {
     #[ignore]
     async fn a_line_read_while_it_is_being_sent_is_told_read_after_it_is_told() {
         let (s, me, friend) = sending("rs").await;
+        let envelope = sealing(&s, &friend, &me).await;
         let mut ears = crate::events::tests::Ears::of(&[&me.name, &friend.name]).await;
         let mut wrong = Vec::new();
-        for (what, words) in [("text", json!({ "text": "theirs" })), ("mascot", json!({ "kind": "mascot", "mascot": "heart" }))] {
+        for (what, words) in [("text", json!({ "text": "theirs" })), ("mascot", json!({ "kind": "mascot", "mascot": "heart" })), ("nudge", json!({})), ("sealed", json!({ "kind": "sealed" }))] {
+            if what == "sealed" {
+                let body = json!({ "on": true, "sealed": envelope() });
+                set_shield(State(s.clone()), Name(me.name.clone()), Me(Some(friend.clone())), Ok(Json(serde_json::from_value(body).unwrap()))).await.unwrap();
+                ears.heard_all(&[]).await;
+            }
             for early in [true, false] {
                 let () = redis::cmd("DEL").arg(format!("rl:dmmood:name:{}", friend.name)).query_async(&mut s.redis.clone()).await.unwrap();
                 let upto: i64 = if early { i64::MAX } else { 0 };
                 sqlx::query("INSERT INTO dm_reads (reader_id, peer_id, last_read_id) VALUES ($1, $2, $3) ON CONFLICT (reader_id, peer_id) DO UPDATE SET last_read_id = $3").bind(me.id).bind(friend.id).bind(upto).execute(&s.db).await.unwrap();
-                let id = dm(&s, &friend, &me, None, words.clone()).await.unwrap()["id"].as_i64().unwrap();
+                let id = if what == "nudge" {
+                    nudged(&s, &friend, &me, words.clone()).await
+                } else {
+                    let mut words = words.clone();
+                    if what == "sealed" {
+                        words["sealed"] = envelope();
+                    }
+                    dm(&s, &friend, &me, None, words).await.unwrap()["id"].as_i64().unwrap()
+                };
                 let heard: Vec<Vec<(String, i64)>> = ears.heard_all(&["dm", "dm_read", "notification"]).await;
                 let mine: Vec<&str> = heard[0].iter().map(|(kind, _)| kind.as_str()).collect();
                 let theirs: Vec<&str> = heard[1].iter().map(|(kind, _)| kind.as_str()).collect();
-                let want = if early { vec!["dm", "dm_read"] } else { vec!["notification", "dm"] };
+                let want = match (early, what) {
+                    (true, _) => vec!["dm", "dm_read"],
+                    (false, "nudge") => vec!["dm", "notification"],
+                    (false, _) => vec!["notification", "dm"],
+                };
                 if mine != want || theirs != ["dm"] || heard[0].iter().any(|(kind, of)| kind.starts_with("dm") && *of != id) {
                     wrong.push(format!("{what} early {early}: {heard:?}"));
                 }
