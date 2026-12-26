@@ -7,6 +7,8 @@ const NEWEST = 200;
 const MOST = 300;
 const MOST_UNDER_HAND = 600;
 const STILL_PX = 20;
+const LATE_STILL_PX = 7;
+const LATE_MS = 1500;
 const PULL_LINES = 10;
 const WHEEL_PULL_LINES = 3;
 const PICTURE_MS = 250;
@@ -238,13 +240,14 @@ async function cardsLand(page, read, above, on) {
 const KINDS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '👏', '👎', '😡', '🙏', '💯', '👀', '🤔', '😍', '😎', '🤣', '😭', '😅', '🙌'];
 const reacts = (id, emoji, on, who = 'user1') => ({ type: 'react', id, emoji, who, on });
 
-async function readsOn(page, net, dy) {
+async function readsOn(page, net, dy, late = 0, still = STILL_PX) {
   let open;
   net.gate = new Promise((done) => (open = done));
   const asked = net.older.length;
   expect(await wheelUntil(page, () => net.older.length > asked, dy), `no older page was asked for after ${asked}, at line ${await firstSeen(page)}, ${(await look(page)).top}px down`);
   await page.waitForTimeout(120);
   const before = (await heldBy(page)).first;
+  await page.waitForTimeout(late);
   const watch = watchPaint(page);
   await page.waitForTimeout(300);
   open();
@@ -252,7 +255,7 @@ async function readsOn(page, net, dy) {
   net.gate = null;
   expect(numberOf((await heldBy(page)).first) < numberOf(before), 'the older page did not arrive');
   const moved = Math.max(...tops.map((top) => (top === null ? Infinity : Math.abs(top - tops[0]))));
-  expect(moved < STILL_PX, `the line being read moved ${moved}px`);
+  expect(moved < still, `the line being read moved ${moved}px`);
   return moved;
 }
 
@@ -579,6 +582,11 @@ const LONG = {
   'the line being read stays put': async ({ page, net }) => {
     const moved = [];
     for (const dy of [-200, -1500, -200]) moved.push(await readsOn(page, net, dy));
+    return `moved ${Math.max(...moved).toFixed(1)}px at most`;
+  },
+  'the line being read stays put under a page that lands late': async ({ page, net }) => {
+    const moved = [];
+    for (const dy of [-200, -1500, -200]) moved.push(await readsOn(page, net, dy, LATE_MS, LATE_STILL_PX));
     return `moved ${Math.max(...moved).toFixed(1)}px at most`;
   },
   'lines cut far above do not move the text': async ({ page, net }) => {
