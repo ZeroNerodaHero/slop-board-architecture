@@ -103,7 +103,10 @@ const look = (page) =>
       scrolls: document.documentElement.scrollHeight > document.documentElement.clientHeight || document.documentElement.scrollWidth > innerWidth,
       column: box(document.querySelector('#home-top')?.firstElementChild),
       rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
-      tiles: [...(list?.children ?? [])].map((tile) => {
+      none: document.querySelector('#home-recent-none')?.textContent ?? null,
+      bones: document.querySelectorAll('#home-recent-loading > *').length,
+      empty: [...document.querySelectorAll('#home-recent-list > [data-empty]')].map((tile) => ({ box: box(tile), quiet: tile.getAttribute('aria-hidden') === 'true' && !tile.textContent && !tile.querySelector('a, button, [tabindex]') })),
+      tiles: [...document.querySelectorAll('#home-recent-list > li:not([data-empty])')].map((tile) => {
         const link = tile.querySelector('a');
         const tag = tile.querySelector('[data-tag]');
         return {
@@ -136,7 +139,7 @@ const frames = () => {
   window.__frames = [];
   const watch = () => {
     const groups = document.querySelector('#home-groups');
-    const tiles = document.querySelectorAll('#home-recent-list > li').length;
+    const tiles = document.querySelectorAll('#home-recent-list > li:not([data-empty])').length;
     if (groups && document.querySelector('#home-boards a[href^="/board/"]')) window.__frames.push([Math.round(groups.getBoundingClientRect().top), tiles, document.querySelectorAll('#home-recent-loading > *').length]);
     requestAnimationFrame(watch);
   };
@@ -172,37 +175,47 @@ const TESTS = {
     await shoot(page, `${engine}-ten`);
   },
   async fewAndNone(browser, engine) {
-    for (const [count, rows] of [[1, 1], [3, 1], [5, 1], [6, 2]]) {
+    const tops = new Set();
+    for (const count of [1, 3, 5, 6]) {
       const page = await open(browser, { kept: mixed(count) });
       const now = await until(page, ({ tiles }) => tiles.length === count, `${count} tiles`);
-      expect(new Set(now.tiles.map(({ box }) => Math.round(box.top))).size === rows, `${count} threads in ${rows} rows`);
-      expect(Math.abs(now.list.height - rows * 72 - (rows - 1) * 6) < 1, `${count} threads take ${now.list.height}`);
-      if (count === 3) await shoot(page, `${engine}-three`);
+      const all = [...now.tiles, ...now.empty];
+      expect(now.empty.length === 10 - count && now.empty.every(({ quiet }) => quiet) && now.none === null, `${count} threads: ${now.empty.length} empty tiles, ${now.none}`);
+      expect(all.every(({ box }) => Math.abs(box.width - all[0].box.width) < 1 && Math.abs(box.height - all[0].box.height) < 0.5), `${count} threads: tiles of one size`);
+      expect(new Set(all.map(({ box }) => Math.round(box.top))).size === 2 && Math.abs(now.list.height - 150) < 1, `${count} threads take ${now.list.height}`);
+      tops.add(Math.round(now.groups.top));
+      if (count === 3 || count === 5) await shoot(page, `${engine}-${count}`);
       await page.context().close();
     }
-    const page = await open(browser);
-    await wait(300);
-    const now = await look(page);
-    expect(now.title === null && now.list === null && Math.abs(now.groups.top - now.boards.bottom) < 1, `nothing is left of it: ${JSON.stringify(now)}`);
-    await shoot(page, `${engine}-none`);
+    for (const me of ['ann', null]) {
+      const page = await open(browser, { me, seen: { me, words: [] } });
+      const now = await until(page, ({ none }) => none !== null, 'the line for somebody who has been nowhere');
+      expect(now.none === 'threads you open show here' && now.title === 'recent' && now.empty.length === 10 && now.tiles.length === 0, JSON.stringify(now.none));
+      tops.add(Math.round(now.groups.top));
+      if (me) await shoot(page, `${engine}-none`);
+      await page.context().close();
+    }
+    expect(tops.size === 1, `the groups start at ${[...tops]}`);
   },
   async everySize(browser, engine) {
-    const sizes = [[880, 790, 100], [1024, 768, 100], [1280, 720, 100], [1280, 800, 125], [1440, 900, 125], [1920, 1080, 100]];
-    for (const [width, height, textSize] of sizes) {
-      const page = await open(browser, { kept: mixed(10), width, height, textSize, shape: textSize === 125 ? 'block' : 'bubble' });
+    const sizes = [[880, 790, 100], [900, 700, 100], [1024, 768, 100], [1280, 720, 100], [1280, 720, 100, 'block'], [1280, 800, 125, 'bubble'], [1280, 800, 125], [1440, 900, 125], [1920, 1080, 100]];
+    for (const [width, height, textSize, shape = textSize === 125 ? 'block' : 'bubble'] of sizes) {
+      const page = await open(browser, { kept: mixed(10), width, height, textSize, shape });
       const now = await until(page, ({ tiles }) => tiles.length > 0, 'tiles');
-      const at = `${width}x${height} at ${textSize}`;
+      const at = `${width}x${height} at ${textSize}, ${shape}`;
       expect(!now.scrolls, `${at}: the page scrolls`);
       expect(now.tiles.every(({ box, tag }) => box.width >= 60 && within(box, now.column) && within(tag, box)), `${at}: ${JSON.stringify(now.tiles.map(({ box }) => box.width))}`);
-      expect(now.groupRows >= 1, `${at}: no group is whole`);
-      if (height === 720) expect(now.list.height < 100 && now.tiles.length === 5, `${at}: a low window keeps one row: ${now.list.height}`);
-      if (height === 1080) expect(now.tiles.length === 10, `${at}: ${now.tiles.length} tiles`);
-      await shoot(page, `${engine}-${width}x${height}-${textSize}`);
+      expect(now.groupRows >= 2, `${at}: ${now.groupRows} whole groups`);
+      expect(new Set(now.tiles.map(({ box }) => Math.round(box.top))).size === 2, `${at}: not two rows`);
+      expect(now.tiles.every(({ quoteBox, tag }) => !quoteBox || quoteBox.bottom <= tag.top + 0.5), `${at}: words under a tag`);
+      if (height === 720) expect(now.groupRows >= 2 && now.tiles.length === 10 && now.list.height < 150, `${at}: ${now.groupRows} groups under ${now.list.height}`);
+      if (height === 1080) expect(now.list.height === 150, `${at}: ${now.list.height}`);
+      await shoot(page, `${engine}-${width}x${height}-${textSize}-${shape}`);
       await page.context().close();
     }
   },
   async lightAndSharp(browser, engine) {
-    for (const [scheme, shape] of [['light', 'block'], ['light', 'bubble'], ['dark', 'block']]) {
+    for (const [scheme, shape] of [['light', 'block'], ['light', 'bubble'], ['dark', 'block'], ['dark', 'soft']]) {
       const page = await open(browser, { kept: mixed(10), scheme, shape });
       const now = await until(page, ({ tiles }) => tiles.length === 10 && tiles.every(({ src, drawn }) => !src || drawn), 'tiles');
       expect(!now.scrolls && now.groupRows >= 3, `${scheme} ${shape}: ${now.groupRows} rows of groups`);
@@ -228,15 +241,24 @@ const TESTS = {
     await still(low, 'a low window');
     await low.context().close();
     const posted = { opened: [], posted: many(9, (i) => been(i)) };
-    const fresh = await open(browser, { before: frames, on: slow('/api/me/threads', 400, posted) });
-    await wait(1000);
+    const fresh = await open(browser, { before: frames, on: slow('/api/me/threads', 600, posted) });
+    const waiting = await look(fresh);
+    expect(waiting.bones === 10 && waiting.none === null, `grey tiles until the api answers: ${waiting.bones} ${waiting.none}`);
+    const filled = await until(fresh, ({ tiles }) => tiles.length === 9, 'a new browser fills when the api answers');
+    expect(filled.empty.length === 1, `${filled.empty.length} empty tiles`);
     await still(fresh, 'threads of an account in a new browser');
-    await fresh.reload();
-    await until(fresh, ({ tiles }) => tiles.length === 9, 'they are there the next time');
     await fresh.context().close();
+    const nowhere = await open(browser, { before: frames, on: slow('/api/me/threads', 300, { opened: [], posted: [] }) });
+    await until(nowhere, ({ none }) => none !== null, 'the line');
+    await still(nowhere, 'nothing to show');
+    await nowhere.context().close();
+    const broken = await open(browser, { before: frames, on: (p) => (p === '/api/me/threads' ? 400 : undefined) });
+    await wait(500);
+    await still(broken, 'an api that fails');
+    await broken.context().close();
     const late = await open(browser, { kept, before: frames, on: slow('/api/me', 700) });
     await until(late, ({ tiles }) => tiles.length === 6, 'the tiles after a late login');
-    expect((await still(late, 'a late login')).some(([, tiles, bones]) => tiles === 0 && bones === 6), 'the room was kept before the login was known');
+    expect((await still(late, 'a late login')).some(([, tiles, bones]) => tiles === 0 && bones === 10), 'the room was kept before the login was known');
   },
   async asksAfterTheBoards(browser) {
     let answer;
@@ -259,7 +281,7 @@ const TESTS = {
     await boards.context().close();
     const other = await open(browser, { me: 'bob', kept });
     await wait(400);
-    expect((await look(other)).title === null, 'another account sees them');
+    expect((await until(other, ({ none }) => none !== null, 'an empty part')).tiles.length === 0, 'another account sees them');
     await other.context().close();
     const guest = await open(browser, { me: null, guest: kept, local: { words: ['rotten'] }, seen: { me: null, words: [] } });
     expect(hrefs(await until(guest, ({ tiles }) => tiles.length > 0, 'tiles')) === 't0 t3', 'a visitor sees their own');
@@ -279,7 +301,7 @@ const TESTS = {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${BASE}/`);
     await page.locator('#home-groups-list').waitFor({ state: 'attached' });
-    expect((await look(page)).title === null && errors.length === 0, `errors: ${errors}`);
+    expect((await look(page)).tiles.length === 0 && errors.length === 0, `errors: ${errors}`);
   },
   async coveredAndLost(browser, engine) {
     const kept = [been(0), been(1), been(2, { video: true }), been(3)];

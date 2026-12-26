@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { skipToken, useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
@@ -122,14 +122,6 @@ export function recentOf({ opened, posted }: Kept, shown: (one: MyThread) => boo
   return [...visits, ...newestFirst(posted).filter((one) => !visited.has(placeOf(one)))].filter(shown).slice(0, MOST)
 }
 
-export function lastKept(shown: (one: MyThread) => boolean): number {
-  let keys: string[] = []
-  try {
-    keys = Object.keys(localStorage).filter((key) => key.startsWith(PREFIX))
-  } catch {}
-  return recentOf(keptAt(keys.find((key) => key !== PREFIX + GUEST) ?? PREFIX + GUEST), shown).length
-}
-
 function takeOver() {
   const key = keyNow()
   if (!key || key === PREFIX + GUEST) return tell()
@@ -243,4 +235,10 @@ export function useMyThreads(shown: (one: MyThread) => boolean = anyone, on = tr
     refetchOnReconnect: 'always'
   })
   return useMemo(() => recentOf(kept, shown), [kept, shown])
+}
+
+export function useThreadsAsked(): boolean {
+  const me = useAtomValue(meAtom)
+  const { isFetched, fetchStatus } = useQuery({ queryKey: [QUERY, me ?? ''], queryFn: skipToken })
+  return isFetched || fetchStatus === 'paused'
 }

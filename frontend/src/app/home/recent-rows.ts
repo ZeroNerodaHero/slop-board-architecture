@@ -1,23 +1,26 @@
-import { fitRows, rowHeight, TIGHT_BELOW } from '@/app/home/fit-rows'
+import { ROW_GAP, rowHeight, TIGHT_BELOW } from '@/app/home/fit-rows'
 
 export const RECENT_GAP = 6
-const ROWS = 2
+export const RECENT_ROWS = 2
+export const TILE_REM = 4.5
+const LEAST_TILE_REM = 2.25
+const TAG_REM = 1.375
+const LINE_REM = 0.875
 const MOST_COLS = 5
 const LEAST_COLS = 3
 const LEAST_W = 62
 const LEAST_GROUPS = 2
-export const GROUPS_TITLE = 64
 
 export function recentCols(width: number): number {
   return Math.min(MOST_COLS, Math.max(LEAST_COLS, Math.floor((width + RECENT_GAP) / (LEAST_W + RECENT_GAP))))
 }
 
-export function recentRows(count: number, cols: number, most = ROWS): number {
-  return Math.min(most, Math.ceil(count / cols))
+export function tileRem(free: number, title: number, rem: number, width: number): number {
+  const groups = title + LEAST_GROUPS * (rowHeight(width < TIGHT_BELOW) + ROW_GAP) - ROW_GAP
+  const room = Math.floor((free - groups - RECENT_GAP * (RECENT_ROWS - 1)) / RECENT_ROWS)
+  return Math.min(TILE_REM, Math.max(LEAST_TILE_REM, room / rem))
 }
 
-export function mostRows(free: number, tile: number, width: number): number {
-  const tight = width < TIGHT_BELOW
-  const left = free - ROWS * tile - (ROWS - 1) * RECENT_GAP - GROUPS_TITLE
-  return left >= rowHeight(tight) && fitRows(left, tight) >= LEAST_GROUPS ? ROWS : 1
+export function quoteLines(tile: number): number {
+  return Math.min(3, Math.floor((tile - TAG_REM) / LINE_REM))
 }
