@@ -1191,7 +1191,7 @@
       "how": [
         "The pictures button goes through every picture and video of the thread.",
         "A press on a picture goes only through the ones of that post.",
-        "Swipe on a phone, or use the arrows, the arrow keys or the mouse wheel.",
+        "Swipe on a phone, or use the arrows, the arrow keys or the mouse wheel. Three small pictures at the bottom show the one before, the open one and the next one, and a press on a side one goes there.",
         "The download button saves a picture as png, jpg, webp or the original."
       ],
       "also": [
@@ -1611,7 +1611,7 @@
       "date": "2026-12-06",
       "pr": 539,
       "how": [
-        "previous and next go through the pictures of that message.",
+        "previous and next go through the pictures of that message, and three small pictures at the bottom show where you are.",
         "There is a download button.",
         "Close it with the x or Escape."
       ],

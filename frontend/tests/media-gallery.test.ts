@@ -46,8 +46,8 @@ test('every chat opens the viewer per message, never per conversation', () => {
 test('one item means no counter, no arrows and no key paging', () => {
   const view = source('shared-components/MediaView.tsx');
   assert.match(view, /const many = \(items\.length > 1 \|\| more\) && !!onStep;/);
-  assert.match(view, /if \(!many \|\| !onStep/);
-  assert.match(view, /\{many && onStep && \(/);
+  assert.match(view, /if \(!many \|\| \(e\.key/);
+  assert.match(view, /\{many && \(\s*<>\s*<MediaStrip/);
 });
 
 test('chat media opens on click with a label and no hover tip', () => {

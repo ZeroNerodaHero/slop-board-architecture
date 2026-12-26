@@ -8,9 +8,11 @@ import { DOWNLOAD_FORMATS, type DownloadFormat } from '@/infra/media-download';
 import { type MediaItem, mediaKey } from '@/infra/media-gallery';
 import { listenSteps } from '@/infra/media-steps';
 import { downloadMedia } from '@/infra/media-save';
+import type { Turn } from '@/infra/media-strip';
 import { Button } from '@/shared-components/Button';
 import { clock } from '@/shared-components/ChatLine';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
+import { MediaStrip, STRIP_ROOM } from '@/shared-components/MediaStrip';
 import { Face } from '@/shared-components/Face';
 import { useLineInUse } from '@/shared-components/line-in-use';
 import { MenuButton } from '@/shared-components/MenuButton';
@@ -35,11 +37,14 @@ type Status = 'ok' | 'sensitive' | MediaGone;
 
 const EDGE = 3;
 const SPAN = 100 - 2 * EDGE;
+const HIGH = `${SPAN}cqh`;
+const HIGH_OVER_STRIP = `(${100 - EDGE}cqh - var(--strip))`;
 const PRESS = 'active:scale-[0.97] motion-reduce:active:scale-100';
 const TOP_BUTTON = cn(CHIP_BUTTON, 'h-10 w-10 justify-center', PRESS);
 const AT_END = 'opacity-40 hover:border-white/10 hover:bg-black/70 hover:text-white active:scale-100';
 
 const shownKey = (item: MediaItem) => (item.kind === 'picture' ? item.id : item.video.poster);
+const isSealedSensitive = (item: MediaItem) => sealedSensitive(shownKey(item)) || (item.kind === 'video' && sealedSensitive(item.video.id));
 
 export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, more = false, onStep, onClose }: MediaViewProps) {
   useLineInUse(true);
@@ -50,13 +55,17 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
     Object.fromEntries(
       items.flatMap((i): [string, Status][] => {
         if (i.kind === 'video' && isBlobUrl(i.video.id)) return [[mediaKey(i), 'ok']];
-        return sealedSensitive(shownKey(i)) && !shownAtFirst.includes(shownKey(i)) ? [[mediaKey(i), 'sensitive']] : [];
+        return isSealedSensitive(i) && !shownAtFirst.includes(shownKey(i)) ? [[mediaKey(i), 'sensitive']] : [];
       })
     )
   );
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set(shownAtFirst));
   const [note, setNote] = useState<string | null>(null);
+  const [turn, setTurn] = useState<Turn>(0);
   const many = (items.length > 1 || more) && !!onStep;
+  const [roomy, setRoomy] = useState(many);
+  if (many && !roomy) setRoomy(true);
+  const high = roomy ? HIGH_OVER_STRIP : HIGH;
   const count = `${at + 1} / ${items.length}${more ? '+' : ''}`;
   const first = !loop && at === 0;
   const last = !loop && !more && at === items.length - 1;
@@ -86,7 +95,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
   const close = () => dialogRef.current?.close();
   useSheetBack(close);
   const beside = (target: EventTarget) =>
-    target instanceof Element && !target.closest('button, a, img, video, [role="menu"], [role="slider"], [data-sensitive], [data-media-controls]');
+    target instanceof Element && !target.closest('button, a, img, video, [role="menu"], [role="slider"], [data-sensitive], [data-media-controls], [data-media-strip]');
   const measured = (k: string, w: number, h: number) => {
     if (w && h) setRatios((all) => (all[k] === w / h ? all : { ...all, [k]: w / h }));
   };
@@ -97,6 +106,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
     });
   const show = () => {
     if (!item || key === undefined) return;
+    dialogRef.current?.focus();
     setShown((all) => new Set(all).add(shownKey(item)));
     setStatus((all) => {
       const next = { ...all };
@@ -107,24 +117,19 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
   const pictureUrl = (id: string) => (shown.has(id) ? shownSrc(pictureSrc(id)) : pictureSrc(id));
   const posterUrl = (poster: string) => (shown.has(poster) ? shownSrc(posterSrc(poster)) : posterSrc(poster));
 
-  const latestStep = useRef(onStep);
+  const stillUrl = (i: MediaItem) => (i.kind === 'picture' ? pictureUrl(i.id) : i.video.poster ? posterUrl(i.video.poster) : null);
+
+  const step = (by: -1 | 1) => {
+    setTurn(by);
+    onStep?.(by);
+  };
+  const latestStep = useRef(step);
   useLayoutEffect(() => {
-    latestStep.current = onStep;
+    latestStep.current = step;
   });
   useEffect(() => {
-    if (many && dialogRef.current) return listenSteps(dialogRef.current, (by) => latestStep.current?.(by));
+    if (many && dialogRef.current) return listenSteps(dialogRef.current, (by) => latestStep.current(by));
   }, [many]);
-
-  const beyond = many ? [-1, 1].flatMap((by) => items[loop ? (at + by + items.length) % items.length : at + by] ?? []) : [];
-  useEffect(() => {
-    for (const near of beyond) {
-      const k = mediaKey(near);
-      if (k === key || (status[k] !== undefined && status[k] !== 'ok')) continue;
-      const img = new Image();
-      if (near.kind === 'picture') img.onload = () => measured(k, img.naturalWidth, img.naturalHeight);
-      img.src = near.kind === 'picture' ? pictureUrl(near.id) : posterUrl(near.video.poster);
-    }
-  }, [beyond.map(mediaKey).join()]);
 
   const download = async (format: DownloadFormat) => {
     if (!item) return;
@@ -155,12 +160,15 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
         if (pressedBeside.current && beside(e.target)) close();
       }}
       onKeyDown={(e) => {
-        if (!many || !onStep || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+        if (!many || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
         if (e.target instanceof Element && e.target.closest('[role="slider"], [role="menu"]')) return;
         e.preventDefault();
-        onStep(e.key === 'ArrowLeft' ? -1 : 1);
+        step(e.key === 'ArrowLeft' ? -1 : 1);
       }}
-      className="fixed inset-0 m-0 hidden outline-none h-auto w-auto max-h-none max-w-none flex-col overflow-hidden border-0 bg-neutral-700/85 p-0 backdrop:bg-transparent open:flex [container-type:size]"
+      className={cn(
+        'fixed inset-0 m-0 hidden outline-none h-auto w-auto max-h-none max-w-none flex-col overflow-hidden border-0 bg-neutral-700/85 p-0 backdrop:bg-transparent open:flex [container-type:size]',
+        roomy && STRIP_ROOM
+      )}
     >
       <div className="flex-1" />
       {item &&
@@ -182,10 +190,11 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
             key={key + (isShown ? ':shown' : '')}
             src={pictureUrl(item.id)}
             alt=""
+            data-media-picture=""
             draggable={false}
             onLoad={(e) => measured(key, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
             onError={() => failed(key, pictureUrl(item.id))}
-            style={ratio === undefined ? undefined : { width: `min(${SPAN}cqw, calc(${SPAN}cqh * ${ratio}))` }}
+            style={ratio === undefined ? undefined : { width: `min(${SPAN}cqw, calc(${high} * ${ratio}))` }}
             className={cn('shrink-0 self-center', ratio === undefined && 'invisible')}
           />
         ) : (
@@ -207,6 +216,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
                 src={videoSrc(item.video.id)}
                 poster={item.video.poster ? posterUrl(item.video.poster) : undefined}
                 ratio={ratio ?? (item.video.width && item.video.height ? item.video.width / item.video.height : undefined)}
+                high={high}
                 seconds={item.video.duration_ms ? item.video.duration_ms / 1000 : 0}
                 onSize={(w, h) => measured(key, w, h)}
               />
@@ -214,8 +224,9 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
           </>
         ))}
       <div className="flex-1" />
+      {roomy && <div className="h-[var(--strip)] shrink-0" />}
       {item?.sender && (
-        <span id="chat-media-sender" className={cn(CHIP, 'pointer-events-none absolute left-3 top-3 inline-flex h-10 items-center gap-2 pl-1.5 pr-3', many ? (count.length > 8 ? 'max-w-[calc(100%-15rem)]' : 'max-w-[calc(100%-13rem)]') : 'max-w-[calc(100%-9rem)]')}>
+        <span id="chat-media-sender" className={cn(CHIP, 'pointer-events-none absolute left-3 top-3 inline-flex h-10 max-w-[calc(100%-9rem)] items-center gap-2 pl-1.5 pr-3')}>
           <Face name={item.sender.from} version={item.sender.avatar} className="h-7 w-7 shrink-0 text-xs" />
           <span className="min-w-0 truncate py-1 leading-none [text-box:trim-both_cap_alphabetic]">{item.sender.from}</span>
           {item.sender.at > 0 && <span className="shrink-0 text-xs font-normal leading-none tabular-nums text-white/70 [text-box:trim-both_cap_alphabetic]">{clock(item.sender.at)}</span>}
@@ -254,22 +265,35 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
           {note}
         </span>
       )}
-      {many && onStep && (
+      {many && (
         <>
-          <span
-            id="chat-picture-count"
-            aria-hidden
-            className={cn(CHIP, 'pointer-events-none absolute right-[6.25rem] top-3 h-10 items-center px-3 text-sm font-semibold tabular-nums')}
-          >
-            {count}
-          </span>
+          <MediaStrip
+            items={items}
+            at={at}
+            loop={loop}
+            turn={turn}
+            count={count}
+            lookOf={(i) => {
+              const s = status[mediaKey(i)];
+              return s === undefined || s === 'ok' ? 'picture' : s === 'sensitive' ? s : 'gone';
+            }}
+            srcOf={stillUrl}
+            onLoad={(i, img) => {
+              if (i.kind === 'picture') measured(mediaKey(i), img.naturalWidth, img.naturalHeight);
+              else mark(mediaKey(i), 'ok');
+            }}
+            onError={(i, src) => {
+              if (mediaKey(i) !== key) failed(mediaKey(i), src);
+            }}
+            onStep={step}
+          />
           <button
             type="button"
             id="chat-picture-prev"
             aria-label="previous"
             aria-disabled={first || undefined}
-            className={cn(CHIP_BUTTON, 'group/control absolute left-3 top-1/2 h-12 w-12 -translate-y-1/2 justify-center', PRESS, first && AT_END)}
-            onClick={() => onStep(-1)}
+            className={cn(CHIP_BUTTON, 'group/control absolute left-3 top-[calc((100%-var(--strip))/2)] h-12 w-12 -translate-y-1/2 justify-center', PRESS, first && AT_END)}
+            onClick={() => step(-1)}
           >
             <RiArrowLeftSLine aria-hidden size={32} />
             <ControlTip at="above-left">previous</ControlTip>
@@ -279,8 +303,8 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
             id="chat-picture-next"
             aria-label="next"
             aria-disabled={last || undefined}
-            className={cn(CHIP_BUTTON, 'group/control absolute right-3 top-1/2 h-12 w-12 -translate-y-1/2 justify-center', PRESS, last && AT_END)}
-            onClick={() => onStep(1)}
+            className={cn(CHIP_BUTTON, 'group/control absolute right-3 top-[calc((100%-var(--strip))/2)] h-12 w-12 -translate-y-1/2 justify-center', PRESS, last && AT_END)}
+            onClick={() => step(1)}
           >
             <RiArrowRightSLine aria-hidden size={32} />
             <ControlTip at="above-right">next</ControlTip>
@@ -295,18 +319,19 @@ interface VideoStageProps {
   src: string;
   poster: string | undefined;
   ratio: number | undefined;
+  high: string;
   seconds: number;
   onSize: (w: number, h: number) => void;
 }
 
-function VideoStage({ src, poster, ratio, seconds, onSize }: VideoStageProps) {
+function VideoStage({ src, poster, ratio, high, seconds, onSize }: VideoStageProps) {
   const video = useRef<HTMLVideoElement | null>(null);
   useLeftVideo(video);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [now, setNow] = useState(0);
   const [length, setLength] = useState(seconds);
-  const fit = ratio === undefined ? undefined : { width: `min(${SPAN}cqw, calc((${SPAN}cqh - 4.5rem) * ${ratio}))` };
+  const fit = ratio === undefined ? undefined : { width: `min(${SPAN}cqw, calc((${high} - 4.5rem) * ${ratio}))` };
 
   useEffect(() => {
     const el = video.current;
