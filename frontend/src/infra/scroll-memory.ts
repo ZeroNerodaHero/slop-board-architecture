@@ -53,7 +53,7 @@ export function freshTop(path: string): Landing {
 }
 
 export function topFor(prev: Location | null, next: Location, action: Action, saved: (key: string) => number | undefined): Landing | null {
-  if (next.hash) return null;
+  if (next.hash || (action === 'PUSH' && (next.state as { spot?: unknown } | null)?.spot)) return null;
   if (prev && (action === 'REPLACE' || pageOf(prev.pathname) === pageOf(next.pathname))) return null;
   if (!prev) return freshTop(next.pathname) === 'mark' ? 'mark' : (saved(next.key) ?? 0);
   if (action === 'POP') return saved(next.key) ?? freshTop(next.pathname);

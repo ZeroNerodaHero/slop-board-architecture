@@ -151,6 +151,8 @@ const doc = (...ids: string[]): Doc => ({ cols: 16, blocks: ids.map((id, i) => b
 let live = doc('one', 'two');
 let draft: Doc | null = null;
 let sent: string[] = [];
+let stamp: string | null = null;
+let line: (() => void)[] | null = null;
 const says = (body: unknown, status = 200) => Response.json(body, { status });
 const pageOf = (d: Doc) => ({ ...d, avatar: null, joined: null, followers: 1, socials: { layout: 'row', size: 'medium', links: [] } });
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -159,9 +161,16 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (pathname === '/api/me') return says({ id: 'id-ann', name: 'ann' });
   if (pathname.endsWith('/presets')) return says({ slots: [null, null, null] });
   if (method !== 'GET') sent.push(pathname);
-  if (method === 'PUT') draft = JSON.parse(String(init?.body)) as Doc;
-  if (method === 'PUT' || pathname.endsWith('/draft')) return says({ ...pageOf(draft ?? live), changed: draft !== null });
-  if (pathname.endsWith('/about-blocks')) return says(pageOf(live));
+  if (method === 'PUT') {
+    const { cols, blocks, stamp: by } = JSON.parse(String(init?.body)) as Doc & { stamp: string };
+    draft = { cols, blocks };
+    if (stamp) stamp = by;
+  }
+  const drafted = method === 'PUT' || pathname.endsWith('/draft');
+  const answer = drafted ? { ...pageOf(draft ?? live), changed: draft !== null, ...(stamp ? { version: stamp, owner: 'id-ann' } : {}) } : pageOf(live);
+  const waiting = line;
+  if (waiting && pathname.includes('/about-blocks')) await new Promise<void>((go) => waiting.push(go));
+  if (drafted || pathname.endsWith('/about-blocks')) return says(answer);
   if (pathname.startsWith('/api/users/')) return says({ name: 'ann', followers: 1, presence: 'offline', verified: true, avatar: null, following: false });
   return says({});
 }) as typeof fetch;
@@ -173,7 +182,8 @@ const { createRoot } = await import('react-dom/client');
 const { MemoryRouter, Route, Routes } = await import('react-router-dom');
 const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
 const { store } = await import('../src/infra/store.ts');
-const { AboutDesk, SAVE_WAIT_MS } = await import('../src/infra/about-desk.ts');
+const { AboutDesk, heldDesk, SAVE_WAIT_MS } = await import('../src/infra/about-desk.ts');
+const { forgetHeld, heldDraft, heldPage, holdPublished, OTHERS_MAX, readPage } = await import('../src/infra/about-held.ts');
 const { ProfilePage } = await import('../src/app/profile/ProfilePage.tsx');
 await import('../src/shared-components/about/AboutEditor.tsx');
 
@@ -194,12 +204,15 @@ const until = async (ready: () => boolean, what: string) => {
   for (const end = Date.now() + 10_000; !ready() && Date.now() < end; ) await new Promise((done) => setImmediate(done));
   assert.ok(ready(), `never: ${what}`);
 };
-const opened = async (phone: boolean) => {
+const shown = (phone: boolean) => {
   seen.phone = phone;
   const root = createRoot(nodeOf('div') as unknown as Element);
   const route = createElement(Route, { path: '/profile/:name', element: createElement(ProfilePage) });
   flushSync(() => root.render(createElement(Provider, { store }, createElement(MemoryRouter, { initialEntries: ['/profile/ann'] }, createElement(Routes, null, route)))));
   cleanups.push(() => flushSync(() => root.unmount()));
+};
+const opened = async (phone: boolean) => {
+  shown(phone);
   await until(() => seen.page === 'one,two', 'the page shows');
   seen.edit();
   await until(() => seen.button !== null, 'the editor opens');
@@ -214,6 +227,9 @@ beforeEach(() => {
   live = doc('one', 'two');
   draft = null;
   sent = [];
+  stamp = null;
+  line = null;
+  forgetHeld();
   disk.clear();
   Object.assign(seen, { page: '', notice: '', pending: false, button: null, drawn: [] });
   centered = false;
@@ -331,4 +347,116 @@ test('Escape puts a picked up block down where it was', async () => {
   pressed('Enter');
   await settle();
   assert.deepEqual([desk.past.length, desk.latest.current[1]!.row], [0, 7]);
+});
+
+const hold = () => (line = [] as (() => void)[]);
+const release = async (held: (() => void)[]) => {
+  line = null;
+  held.splice(0).forEach((go) => go());
+  await settle();
+};
+const ids = () => desk.latest.current.map((b) => b.id).join();
+const known = async (phone: boolean) => {
+  stamp = 'v1';
+  shown(phone);
+  await until(() => seen.page === 'one,two' && heldDraft('ann') !== null, 'the page and its draft are held');
+};
+const left = async () => {
+  cleanups.splice(0).forEach((run) => run());
+  await settle();
+  Object.assign(seen, { page: '', button: null });
+};
+
+for (const [where, phone] of [
+  ['a computer', false],
+  ['a phone', true]
+] as const) {
+  test(`on ${where}, a page seen before shows and opens for editing before any answer`, async () => {
+    await known(phone);
+    await left();
+    const held = hold();
+    shown(phone);
+    assert.equal(seen.page, 'one,two');
+    flushSync(() => seen.edit());
+    assert.ok(seen.button, 'the editor is there in the same turn');
+    assert.equal(ids(), 'one,two');
+    await release(held);
+    assert.deepEqual([ids(), sent, kept()], ['one,two', [], []]);
+  });
+}
+
+test('an editor opened on an old page takes the newer one while nothing is changed', async () => {
+  await known(false);
+  draft = doc('one', 'two', 'three');
+  stamp = 'v2';
+  const held = hold();
+  flushSync(() => seen.edit());
+  assert.equal(ids(), 'one,two');
+  await release(held);
+  await until(() => ids() === 'one,two,three', 'the newer draft is on the grid');
+  await rested();
+  assert.deepEqual([desk.past.length, desk.changed, sent], [0, true, []]);
+});
+
+test('an editor opened on an old page keeps what was changed before the answer', async () => {
+  await known(false);
+  draft = doc('one', 'two', 'three');
+  stamp = 'v2';
+  const held = hold();
+  flushSync(() => seen.edit());
+  const first = desk;
+  desk.remember(true);
+  flushSync(() => desk.edit([{ ...desk.latest.current[0]!, md: 'mine' }], 16, false));
+  await release(held);
+  assert.equal(desk, first);
+  assert.deepEqual(desk.latest.current.map((b) => (b as { md?: string }).md), ['mine']);
+});
+
+test('an edit drops the held draft and its save holds the new one', async () => {
+  await known(false);
+  flushSync(() => seen.edit());
+  desk.remember(true);
+  flushSync(() => desk.edit(desk.latest.current.map((b) => ({ ...b, md: 'new' })), 16, false));
+  assert.equal(heldDraft('ann'), null);
+  await rested();
+  assert.deepEqual(heldDraft('ann')?.blocks.map((b) => (b as { md?: string }).md), ['new', 'new']);
+  assert.equal(heldDraft('ann')?.changed, true);
+});
+
+test('an edit kept on this device is never passed over for the held page', async () => {
+  await known(false);
+  assert.ok(heldDesk('ann'));
+  flushSync(() => seen.edit());
+  desk.remember(true);
+  flushSync(() => desk.edit([desk.latest.current[0]!], 16, false));
+  assert.equal(heldDesk('ann'), null);
+});
+
+test('another account sees nothing of what was held', async () => {
+  await known(false);
+  await left();
+  assert.ok(heldPage('ann') && heldDraft('ann'));
+  store.set(meAtom, 'bob');
+  assert.deepEqual([heldPage('ann'), heldDraft('ann'), heldDesk('ann')], [null, null, null]);
+});
+
+test('a page asked for before a publish does not cover the published one', async () => {
+  const held = hold();
+  const asked = readPage('ann');
+  await settle();
+  holdPublished('ann', { ...pageOf(doc('new')), changed: false, version: 'v9' } as never);
+  await release(held);
+  assert.deepEqual((await asked).blocks.map((b) => b.id), ['new']);
+  assert.deepEqual([heldPage('ann')?.blocks.length, heldPage('ann')?.version], [1, undefined]);
+});
+
+test('only the last pages of other people are held, and yours stays', async () => {
+  await readPage('ann');
+  for (let i = 0; i <= OTHERS_MAX + 2; i++) {
+    await readPage(`p${i}`);
+    await new Promise((done) => setTimeout(done, 2));
+  }
+  assert.ok(heldPage('ann'));
+  assert.equal(heldPage('p0'), null);
+  assert.equal(Array.from({ length: OTHERS_MAX + 3 }, (_, i) => heldPage(`p${i}`)).filter(Boolean).length, OTHERS_MAX);
 });

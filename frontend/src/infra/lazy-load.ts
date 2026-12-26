@@ -84,6 +84,7 @@ async function showBusy(tried: Promise<unknown>, set: (busy: boolean) => void): 
 
 export interface Part<T> {
   body: () => T;
+  here: () => boolean;
   waiting: (mine: number) => boolean;
   stale: () => boolean;
   busy: () => boolean;
@@ -131,6 +132,7 @@ export function makePart<T extends AnyComponent>(load: Load<T>, waitingOf: (turn
   };
   return {
     body: () => (body ??= source.here() ?? first()),
+    here: () => source.here() !== null,
     waiting: (mine) => waiting && mine === turn,
     stale: () => Date.now() - failedAt > STALE_MS,
     busy: () => busy,

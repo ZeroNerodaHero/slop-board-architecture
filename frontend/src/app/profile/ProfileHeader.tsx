@@ -148,6 +148,7 @@ interface ProfileHeaderProps {
   state: 'loading' | 'page' | 'gone' | 'failed';
   pageAvatar: number | null;
   editing: boolean;
+  opening: boolean;
   pending: boolean;
   onEdit: () => void;
   startRef: Ref<HTMLDivElement>;
@@ -187,7 +188,7 @@ function Person({ name, mine, state, pageAvatar, editing, noteRef }: ProfileHead
   );
 }
 
-function EditButton({ state, pending, onEdit, focus }: { state: ProfileHeaderProps['state']; pending: boolean; onEdit: () => void; focus: boolean }) {
+function EditButton({ state, opening, pending, onEdit, focus }: { state: ProfileHeaderProps['state']; opening: boolean; pending: boolean; onEdit: () => void; focus: boolean }) {
   const ref = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (focus) ref.current?.focus({ preventScroll: true });
@@ -202,11 +203,12 @@ function EditButton({ state, pending, onEdit, focus }: { state: ProfileHeaderPro
         size="sm"
         variant="primary"
         disabled={state !== 'page'}
+        aria-busy={opening || undefined}
         className="relative h-9 w-[118px] shrink-0 gap-1.5 whitespace-nowrap px-0 py-0 text-[13px] font-medium"
         aria-label={pending ? 'edit about, draft waiting' : 'edit about'}
         onClick={onEdit}
       >
-        <RiPencilLine size={18} aria-hidden />
+        <RiPencilLine size={18} aria-hidden className={opening ? 'motion-safe:animate-pulse' : undefined} />
         edit about
         {pending && <span id="about-edit-draft" aria-hidden className="absolute -right-[5px] -top-[5px] size-3 rounded-control border-2 border-backgroundSecondary bg-caution" />}
       </Button>
@@ -215,7 +217,7 @@ function EditButton({ state, pending, onEdit, focus }: { state: ProfileHeaderPro
 }
 
 export function ProfileHeader(props: ProfileHeaderProps) {
-  const { name, mine, state, editing, pending, onEdit, startRef, endRef } = props;
+  const { name, mine, state, editing, opening, pending, onEdit, startRef, endRef } = props;
   const [edited, setEdited] = useState(false);
   if (editing && !edited) setEdited(true);
   const tight = useAtomValue(textSizeAtom) > 100 && editing;
@@ -235,7 +237,7 @@ export function ProfileHeader(props: ProfileHeaderProps) {
           <NotificationsBell className={cn(BELL, tight && 'max-[960px]:w-[36px]')} />
         </span>
         {editing && <div ref={endRef} className={cn('flex h-9 min-w-[215px] bubble:min-w-[219px] shrink-0 justify-end gap-2', tight && 'max-[960px]:min-w-0 max-[960px]:bubble:min-w-0')} />}
-        {mine && !editing && <EditButton state={state} pending={pending} onEdit={onEdit} focus={edited} />}
+        {mine && !editing && <EditButton state={state} opening={opening} pending={pending} onEdit={onEdit} focus={edited} />}
       </div>
     </div>
   );

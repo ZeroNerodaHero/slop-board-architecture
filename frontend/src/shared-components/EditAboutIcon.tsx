@@ -10,16 +10,17 @@ interface EditAboutIconProps {
   ref?: Ref<HTMLButtonElement>;
   pending: boolean;
   disabled?: boolean;
+  opening?: boolean;
   className: string;
   dotClassName: string;
   onClick: () => void;
 }
 
-export function EditAboutIcon({ id, ref, pending, disabled, className, dotClassName, onClick }: EditAboutIconProps) {
+export function EditAboutIcon({ id, ref, pending, disabled, opening = false, className, dotClassName, onClick }: EditAboutIconProps) {
   return (
     <Tooltip content={pending ? 'draft not published' : 'edit about'}>
-      <Button id={id} ref={ref} size="sm" variant="primary" disabled={disabled} className={className} aria-label={pending ? 'edit about, draft waiting' : 'edit about'} onClick={onClick}>
-        <RiPencilLine size={18} aria-hidden />
+      <Button id={id} ref={ref} size="sm" variant="primary" disabled={disabled} aria-busy={opening || undefined} className={className} aria-label={pending ? 'edit about, draft waiting' : 'edit about'} onClick={onClick}>
+        <RiPencilLine size={18} aria-hidden className={opening ? 'motion-safe:animate-pulse' : undefined} />
         {pending && <span id={`${id}-draft`} aria-hidden className={cn('absolute size-3 rounded-control border-2 bg-caution', dotClassName)} />}
       </Button>
     </Tooltip>

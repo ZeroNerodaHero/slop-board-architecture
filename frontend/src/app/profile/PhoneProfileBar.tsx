@@ -101,7 +101,7 @@ function Person({ name, mine, avatar, state }: { name: string; mine: boolean; av
   );
 }
 
-function EditButton({ pending, ready, wasEditing, onEdit }: { pending: boolean; ready: boolean; wasEditing: boolean; onEdit: () => void }) {
+function EditButton({ pending, ready, opening, wasEditing, onEdit }: { pending: boolean; ready: boolean; opening: boolean; wasEditing: boolean; onEdit: () => void }) {
   const ref = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (wasEditing) ref.current?.focus({ preventScroll: true });
@@ -112,6 +112,7 @@ function EditButton({ pending, ready, wasEditing, onEdit }: { pending: boolean; 
       ref={ref}
       pending={pending}
       disabled={!ready}
+      opening={opening}
       className="relative size-11 shrink-0 p-0"
       dotClassName="-right-[calc(0.125rem+1px)] -top-[4px] border-backgroundSecondary bubble:-right-px bubble:-top-px"
       onClick={onEdit}
@@ -128,13 +129,14 @@ interface PhoneProfileBarProps {
   avatar: number | null;
   pending: boolean;
   editing: boolean;
+  opening: boolean;
   onEdit: () => void;
   startRef: (el: HTMLElement | null) => void;
   endRef: (el: HTMLElement | null) => void;
   noteRef: (el: HTMLElement | null) => void;
 }
 
-export function PhoneProfileBar({ name, back, state, known, mine, avatar, pending, editing, onEdit, startRef, endRef, noteRef }: PhoneProfileBarProps) {
+export function PhoneProfileBar({ name, back, state, known, mine, avatar, pending, editing, opening, onEdit, startRef, endRef, noteRef }: PhoneProfileBarProps) {
   const [edited, setEdited] = useState(editing);
   if (editing && !edited) setEdited(true);
   if (editing) {
@@ -165,7 +167,7 @@ export function PhoneProfileBar({ name, back, state, known, mine, avatar, pendin
         </>
       )}
       {known && mine && state === 'loading' && <Bone className="size-11 shrink-0" />}
-      {known && mine && (state === 'page' || state === 'failed') && <EditButton pending={pending} ready={state === 'page'} wasEditing={edited} onEdit={onEdit} />}
+      {known && mine && (state === 'page' || state === 'failed') && <EditButton pending={pending} ready={state === 'page'} opening={opening} wasEditing={edited} onEdit={onEdit} />}
     </Bar>
   );
 }
