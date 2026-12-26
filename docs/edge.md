@@ -431,6 +431,9 @@ pictures | tar -tzvf - | grep -E '/filerldb2/$|\.dat$'
 whole && echo "the archive is complete, it needs $(pictures | gunzip -c | wc -c) bytes on the node"
 ```
 
+   A night with `stream.dump` and no `nodentity.dump` (2026-12-17 and before) does not fit these steps: it needs the images of its own
+   time. Every night with `nodentity.dump` works with today's.
+
    There must be `nodentity.dump`, `debug.dump`, `blog.dump`, `s3` (or `s3.tar.gz`) and `admin-audit.tar.gz` (older backups
    have no admin log: skip step 7). It must say `the archive is complete` and list `filerldb2/`, a `nodentity_<n>.dat` and a
    `blog_<n>.dat`, none of them 0 bytes. If not, take another backup. Nights share pieces, so the
@@ -461,33 +464,50 @@ sudo ./scripts/slop-node --services database,redis,s3 --allow-primary
 sudo docker stop blog-api admin-api
 ```
 
-4. The databases, from the edge again. Paste the whole block. It first copies what the node holds now to
-   `/srv/backups/before-restore-<time>` on the edge and reads each copy to its end. Only when all three are whole does it restore.
-   When it says `STOP`, nothing was restored: fix the cause (often a full disk or a dropped connection) and paste it again.
+4. The databases, from the edge again, in the folder of step 1. Paste the whole block, never a part of it. In this order it
+   - looks that nothing is connected to the `nodentity` database. The live site always is, so there it stops;
+   - reads the three dumps of the backup to their end;
+   - copies what the node holds now to `/srv/backups/before-restore-<time>` on the edge and reads each copy to its end;
+   - only when all three copies are whole and still nothing is connected, empties the `nodentity` database and restores.
+
+   When it says `STOP`, nothing was restored, and the line above it often says why. Fix the cause and paste the
+   whole block again: an app that still runs (step 3), somebody who just used the fleet page (gone after two minutes), a full
+   disk or a dropped connection. When it names only `pg_restore`, `pg_dump` or `psql`, an earlier try still runs on the node: run
+   `sudo docker restart database` there first. When `what the node had is in` came before `STOP`, the `nodentity` database can be
+   empty: do not go on to step 6 before the whole block has run well.
 
 ```
 now="before-restore-$(date +%Y%m%d-%H%M%S)"
 part="/srv/backups/unfinished-$now"
-copy() {
-  ssh thinkpad "sudo docker exec database pg_dump -U nodentity -Fc $1" </dev/null >"$part/$1.dump" &&
-    [ "$(head -c 5 "$part/$1.dump")" = PGDMP ] &&
-    cat "$part/$1.dump" | ssh thinkpad 'sudo docker exec -i database pg_restore -f /dev/null'
+unused() {
+  who="$(ssh thinkpad "sudo docker exec database psql -U nodentity -d nodentity -tAc \"SELECT usename, client_addr, application_name FROM pg_stat_activity WHERE datname = 'nodentity' AND backend_type = 'client backend' AND pid <> pg_backend_pid()\"" </dev/null)" &&
+    { [ -z "$who" ] || { echo "still connected to the database: $who"; false; }; }
 }
-if mkdir -m 0700 "$part" && copy nodentity && copy debug && copy blog && [ ! -e "/srv/backups/$now" ] && mv "$part" "/srv/backups/$now"; then
-  echo "what the node had is in /srv/backups/$now"
+readable() {
+  { [ "$(head -c 5 "$1")" = PGDMP ] && cat "$1" | ssh thinkpad 'sudo docker exec -i database pg_restore -f /dev/null'; } ||
+    { echo "$1 is not whole"; false; }
+}
+copy() { ssh thinkpad "sudo docker exec database pg_dump -U nodentity -Fc $1" </dev/null >"$part/$1.dump" && readable "$part/$1.dump"; }
+if unused && readable nodentity.dump && readable debug.dump && readable blog.dump &&
+  mkdir -m 0700 "$part" && copy nodentity && copy debug && copy blog && [ ! -e "/srv/backups/$now" ] && mv "$part" "/srv/backups/$now" &&
+  echo "what the node had is in /srv/backups/$now" &&
+  unused &&
+  [ -s "/srv/backups/$now/nodentity.dump" ] && ssh thinkpad "sudo docker exec database psql -U nodentity -d nodentity -v ON_ERROR_STOP=1 -qc 'SET client_min_messages = warning; SET lock_timeout = 5000; DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION pg_database_owner; GRANT USAGE ON SCHEMA public TO PUBLIC'" </dev/null; then
   cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists'
   cat debug.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d debug --clean --if-exists'
   cat blog.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d blog --clean --if-exists'
 else
   rm -rf "$part"
-  echo "STOP: the copy failed, nothing was restored"
+  echo "STOP: nothing was restored"
 fi
 ```
 
-   When the node runs a newer version than the backup, `cannot drop`, `already exists` and `multiple primary keys` do no harm.
-   Any other error means stop. After a dropped connection during a restore, go back to the folder of step 1 and run only that
-   `cat` line again, and the ones after it: only then is `COPY failed` with `duplicate key` fine too, those rows were already in.
-   Pasting the whole block again is safe too: it makes a new folder and leaves the first one alone.
+   The database is emptied because a restore replaces only what the backup knows. A table made after that night would stay, the api
+   would make it again and end at each start. `debug` and `blog` are not emptied: they make a table only when it is missing.
+
+   No restore should show an error: any error means stop. After a dropped connection during a restore, go back to the folder of
+   step 1 and run only that `cat` line again, and the ones after it: only then is `COPY failed` with `duplicate key` fine, those rows
+   were already in. Pasting the whole block again is safe too: it makes a new folder and leaves the first one alone.
 
 5. The pictures. The storage has to be stopped and its `/data` empty before the archive goes in: a running one keeps its own
    list of files and does not see the restored ones, and its own volumes next to the restored ones make pictures come and go
@@ -508,7 +528,7 @@ whole &&
   echo "the pictures are in"
 ```
 
-6. On the node, start the apps again. The api brings a backup from an older version up to the running one. When `admin role`
+6. On the node, start the apps again. The api adds what is newer than the backup when it starts. When `admin role`
    says something does not exist, the api is not done yet: run it again.
 
 ```
