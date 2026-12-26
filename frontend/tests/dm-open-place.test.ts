@@ -367,6 +367,31 @@ test('older lines keep the place of someone still reading', async () => {
   assert.equal(said(), 0)
 })
 
+test('older lines asked for before a trip to the end are asked for again at the top', async (t) => {
+  t.mock.method(performance, 'now', Date.now)
+  await reading()
+  while (held('bob') < 200) {
+    const more = held('bob') + PAGE
+    scrollTo(20)
+    await until(() => held('bob') === more)
+  }
+  for (let id = NEWEST + 1; id <= NEWEST + 12; id += 1) arrives('bob', id)
+  assert.equal(held('bob'), 212)
+  let go = nothing as () => void
+  lateOlder = new Promise((done) => (go = done))
+  scrollTo(20)
+  await pass(20)
+  scrollTo(log().scrollHeight)
+  await until(() => held('bob') === 200)
+  scrollTo(0)
+  await pass(20)
+  lateOlder = null
+  go()
+  const ids = () => store.get(dmThreadsAtom).bob!.lines.map((l) => l.id)
+  await until(() => ids()[0]! < 13)
+  assert.deepEqual(ids(), Array.from({ length: held('bob') }, (_, i) => i - 37), 'no line is missing')
+})
+
 test('a new line leaves the place alone and is counted', async () => {
   await reading()
   arrives('bob', NEWEST + 1)

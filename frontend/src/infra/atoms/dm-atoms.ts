@@ -134,6 +134,7 @@ interface Load {
   reads: Reads;
   latest: boolean;
   live: DmLine[];
+  cut: boolean;
   error?: unknown;
 }
 
@@ -169,7 +170,7 @@ function startLoad(name: string, reads: Reads): Load {
   let end!: Load['end'];
   const heard = new Promise<Heard>((tell) => (hear = tell));
   const done = new Promise<void>((tell) => (end = tell));
-  const load: Load = { heard, hear, done, end, late: false, reads, latest: false, live: [] };
+  const load: Load = { heard, hear, done, end, late: false, reads, latest: false, live: [], cut: false };
   loading.set(name, load);
   return load;
 }
@@ -613,6 +614,8 @@ function holdThread(name: string, next: (prev: Thread | undefined) => Thread) {
   const grown = next(store.get(dmThreadsAtom)[name]);
   const held = fitted(name, grown);
   const first = held.lines[0]?.id ?? Infinity;
+  const load = loading.get(name);
+  if (load && held.lines[0] !== grown.lines[0]) load.cut = true;
   setThread(name, () => held);
   if (held !== grown && !held.missed) noteSaid(name, grown.lines.filter((l) => l.id < first));
 }
@@ -871,16 +874,17 @@ async function readPage<T>(name: string, reads: 'older' | 'newer', ask: (landed:
   }
 }
 
-export async function loadOlderDm(name: string): Promise<boolean> {
+export async function loadOlderDm(name: string): Promise<boolean | null> {
   const thread = store.get(dmThreadsAtom)[name];
   const oldest = thread?.lines[0];
   if (!thread?.loaded || thread.start || !oldest || loading.has(name)) return false;
-  return readPage(
+  return readPage<boolean | null>(
     name,
     'older',
-    async (landed, me, late) => {
+    async (landed, me, late, load) => {
       const lines = (await api.dmThread(name, oldest.id)).lines.map(lineOf);
       if (!landed()) return false;
+      if (load.cut) return null;
       holdThread(name, (prev) => withoutNewest(name, { ...prev, lines: merge(late.redo(sinceRenamed(lines, me)), prev?.lines ?? []), loaded: prev?.loaded ?? false, start: lines.length < PAGE }));
       openThread(name);
       return lines.length > 0;
