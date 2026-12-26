@@ -7,7 +7,7 @@ await setStage([], '/', /nothing\.tsx$/)
 
 const { startEvents } = await import('../src/infra/events.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { closeAllDms, dmsAtom, dmThreadsAtom, loadDms, loadThread } = await import('../src/infra/atoms/dm-atoms.ts')
+const { closeAllDms, dmsAtom, dmsShown, dmThreadsAtom, hideDms, loadDms, loadThread, openDmWith } = await import('../src/infra/atoms/dm-atoms.ts')
 const { forgetNotifications, loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -207,6 +207,134 @@ test('a read that lands while both lists are on their way is not undone by their
   assert.deepEqual([number(), bell()], [1, ['bob']])
   assert.ok(asked().every((times) => times <= 2), String(asked()))
 })
+
+const ask = async (what: () => Promise<void> = loadDms) => {
+  const held = hold()
+  void what()
+  await pass(50)
+  assert.equal(held.length, 1)
+  stage.line = null
+  return held
+}
+
+test('a list asked before a read landed, with a newer line this page never heard, is asked once more', async () => {
+  save()
+  const held = await ask()
+  readTo(old[3]!)
+  assert.equal(number(), 0)
+  await release(held)
+  await pass(QUIET_MS)
+  assert.deepEqual([number(), asked()], [1, [2, 0]])
+  await pass(60_000)
+  assert.deepEqual([number(), asked()], [1, [2, 0]])
+})
+
+test('the same with your own line as the newest one', async () => {
+  inboxOf('ann').lines.push({ id: (ids += 1), from: 'ann', to: 'bob' })
+  const held = await ask()
+  readTo(old[3]!)
+  await release(held)
+  await pass(QUIET_MS)
+  assert.deepEqual([number(), asked()], [0, [2, 0]])
+})
+
+test('many reads and many chats while the list is on its way ask once more, not once each', async () => {
+  const eves = [save('eve'), save('eve'), save('eve')].map(({ line }) => line.id)
+  save()
+  save('eve')
+  const held = await ask()
+  for (const id of old) readTo(id)
+  for (const id of eves) readTo(id, 'eve')
+  await release(held)
+  await pass(60_000)
+  assert.deepEqual([number(), number('eve'), asked()], [1, 1, [2, 0]])
+})
+
+test('a list with nothing new, or none newer than the read, is not asked for again', async () => {
+  const held = await ask()
+  readTo(old[3]!)
+  await release(held)
+  await pass(60_000)
+  assert.deepEqual([number(), asked()], [0, [1, 0]])
+})
+
+for (const later of ['before', 'after'])
+  test(`a read of this page that lands while the list is on its way, its answer ${later} the list, is counted right`, async () => {
+    stage.holds = /\/read$/
+    const mark = hold()
+    const away = dmsShown()
+    openDmWith('bob')
+    await pass(50)
+    assert.equal(mark.length, 1)
+    hideDms()
+    away()
+    stage.holds = /^\/api\/dms$/
+    save()
+    stage.asks.length = 0
+    const held = await ask()
+    readTo(old[3]!)
+    for (const answer of later === 'before' ? [mark, held] : [held, mark]) {
+      await release(answer)
+      await pass(50)
+    }
+    await pass(60_000)
+    assert.deepEqual([number(), asked()[0]], [1, 2])
+  })
+
+test('a read of this page that hangs does not make the list go round', async () => {
+  stage.holds = /\/read$/
+  hold()
+  const away = dmsShown()
+  openDmWith('bob')
+  await pass(50)
+  hideDms()
+  away()
+  save()
+  stage.asks.length = 0
+  void loadDms()
+  await pass(8_000)
+  assert.deepEqual(asked(), [1, 0])
+})
+
+test('with the api down the list is asked for ever more slowly, and once it answers the number is right', async () => {
+  save()
+  const held = await ask()
+  readTo(old[3]!)
+  await release(held)
+  failing = true
+  await pass(10 * 60_000)
+  const early = asked()[0]!
+  assert.ok(early <= 30, `${early} asks in ten minutes`)
+  await pass(60_000)
+  assert.ok(asked()[0]! - early <= 2)
+  failing = false
+  await pass(60_000)
+  assert.equal(number(), 1)
+  const all = asked()[0]
+  await pass(60_000)
+  assert.equal(asked()[0], all)
+})
+
+for (const next of ['cat', null])
+  for (const [what, wait] of [['before', 0], ['during', QUIET_MS]] as const)
+    test(`${next ? 'another account' : 'signing out'} ${what} that second ask sees nothing of the first one`, async () => {
+      const cats = save('bob', 'cat').line.id
+      save()
+      const held = await ask()
+      readTo(old[3]!)
+      await release(held)
+      const second = hold()
+      await pass(wait)
+      assert.equal(second.length, wait ? 1 : 0)
+      stage.line = null
+      await become(next)
+      await release(second)
+      await pass(60_000)
+      assert.deepEqual(store.get(dmsAtom).map((d) => [d.unread, d.last?.id]), next ? [[1, cats]] : [])
+      assert.deepEqual(asked(), [0, 0])
+      await become('ann')
+      assert.equal(number(), 1)
+    })
 
 test('a refresh that fails keeps the old number, and a later one puts it right', async () => {
   failing = true
