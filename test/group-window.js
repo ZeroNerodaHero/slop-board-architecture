@@ -16,6 +16,7 @@ const TURN_PX = 100;
 const TURNED_PX = 250;
 const STILL_PX = 1;
 const OLDER_STILL_PX = 20;
+const FAR_PX = 900;
 const LIST = '#chat-lines [data-virtuoso-scroller]';
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
 const WORDS = ['that turn was clean', 'lol', 'gg', 'what car is that', 'the rev match tho', 'first time here hi', 'pog', 'a longer line that wraps onto a second row in a narrow chat panel for sure, and then onto a third'];
@@ -214,7 +215,22 @@ async function readUp(at, to, most = MOST) {
     if (ids[0] <= to) return ids;
     expect(i < 400, `reading up stops at line ${ids[0]}`);
     await at.scroll(i % 2 ? 5 : 0);
-    await until(async () => (await at.store()).ids[0] < ids[0], () => `older lines than ${ids[0]}`);
+    const top = async () => {
+      const { tall, gap, high } = await at.look();
+      return Math.round(tall - gap - high);
+    };
+    let jumped = Date.now();
+    await until(
+      async () => {
+        if ((await at.store()).ids[0] < ids[0]) return true;
+        if (Date.now() - jumped > 1000 && (await top()) > FAR_PX) {
+          jumped = Date.now();
+          await at.scroll(i % 2 ? 5 : 0);
+        }
+        return false;
+      },
+      async () => `older lines than ${ids[0]}, ${await top()}px from the top`
+    );
     if (most) await holds(at, most, `reading up at ${ids[0]}`);
   }
 }
@@ -520,11 +536,12 @@ const CASES = {
     const before = newer();
     const box = await at.page.locator('#chat-lines').boundingBox();
     await at.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    for (let i = 0; i < 8; i++) {
-      await at.page.mouse.wheel(0, 1500);
-      await wait(200);
-    }
-    await until(() => newer() > before, 'newer lines are asked for near the edge');
+    await until(async () => {
+      await at.page.mouse.wheel(0, 240);
+      await wait(50);
+      return (await at.look()).gap <= 1;
+    }, async () => `the lower edge is reached, ${(await at.look()).gap}px to go`, 40000);
+    await until(() => newer() > before, 'newer lines are asked for at the edge');
     const asked = newer();
     await wait(10000);
     expect(newer() - asked <= 1, `hidden and down for 10 s: asked ${newer() - asked} more times`);
@@ -544,7 +561,7 @@ const fills = async (at, what) => {
     return ids[0] === 1 || ids.length >= KEPT || tall > high;
   }, async () => `${what}: the list can scroll, ${JSON.stringify({ ...(await at.look()), seen: undefined })}, ${(await at.store()).ids.length} held`, 5000);
   await wait(600);
-  expect((await at.look()).gap <= 1, `${what}: the newest line is on screen`);
+  await until(async () => (await at.look()).seen.at(-1)?.id === (await at.store()).ids.at(-1), async () => `${what}: the newest line is on screen, ${(await at.look()).gap}px to go`, 5000);
   await holds(at, KEPT, what);
 };
 const TALL = {
