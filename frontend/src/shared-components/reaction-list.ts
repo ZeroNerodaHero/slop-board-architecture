@@ -118,6 +118,10 @@ export function redoReaction(list: readonly Reaction[] | undefined, emoji: strin
   return known ? applyReaction(list, emoji, who, on, me) : [...list!];
 }
 
+export function chipSpace(list: readonly Reaction[] = []): string {
+  return list.map((r) => `${r.emoji}${String(r.count).length}`).join(' ');
+}
+
 export function whoReacted(r: Reaction, me: string | null | undefined, glyph: string = r.emoji): string {
   const mine = reacted(r, me);
   const names = mine ? ['you', ...r.who.filter((n) => n !== me)] : r.who.slice();

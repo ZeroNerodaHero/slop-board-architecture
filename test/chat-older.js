@@ -184,12 +184,14 @@ async function readLine(page) {
 
 const mostMoved = (tops, at) => Math.max(...tops.map((top) => (top === null ? Infinity : Math.abs(top - at))));
 
-async function cardsLand(page, read, above, on) {
+async function lands(page, read, steps, rest = 30) {
   return page.evaluate(
-    async ([name, read, above, on]) => {
+    async ([name, read, steps, rest]) => {
       const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
       const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
       const row = () => list.querySelector(`[data-id="${read}"]`);
+      const changed = steps.at(-1).at(-1).id;
+      const height = () => list.querySelector(`[data-id="${changed}"]`)?.getBoundingClientRect().height;
       const tops = [];
       const kick = document.createElement('div');
       kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
@@ -213,19 +215,28 @@ async function cardsLand(page, read, above, on) {
       };
       await frames(5);
       window.landsToo?.();
-      for (const id of above) room.onWire({ type: 'embed', id, embed: on ? { url: 'https://a.example/', title: 'a page' } : null }, 'general');
-      await frames(30);
+      const heights = [height()];
+      for (const step of steps) {
+        for (const frame of step) room.onWire(frame, 'general');
+        await frames(rest);
+        heights.push(height());
+      }
       first.disconnect();
       last.disconnect();
       kick.remove();
-      return {
-        tops,
-        tall: list.querySelector(`[data-id="${above.at(-1)}"]`)?.getBoundingClientRect().height
-      };
+      return { tops, heights };
     },
-    [NAME, read, above, on]
+    [NAME, read, steps, rest]
   );
 }
+
+async function cardsLand(page, read, above, on) {
+  const { tops, heights } = await lands(page, read, [above.map((id) => ({ type: 'embed', id, embed: on ? { url: 'https://a.example/', title: 'a page' } : null }))]);
+  return { tops, tall: heights.at(-1) };
+}
+
+const KINDS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '👏', '👎', '😡', '🙏', '💯', '👀', '🤔', '😍', '😎', '🤣', '😭', '😅', '🙌'];
+const reacts = (id, emoji, on, who = 'user1') => ({ type: 'react', id, emoji, who, on });
 
 async function readsOn(page, net, dy) {
   let open;
@@ -462,6 +473,33 @@ const CASES = {
     }
     expect(most < 4, `the line being read moved ${most}px`);
     return `${most.toFixed(1)}px`;
+  },
+  'a reaction above the line being read does not move it': async ({ page }) => {
+    await wheelUntil(page, atLine(page, 150));
+    await comeToRest(page);
+    const { read, above, at } = await readLine(page);
+    const { tops, heights } = await lands(page, read, [true, false].map((on) => above.map((id) => reacts(id, KINDS[0], on))));
+    const [bare, worn, last] = heights;
+    expect(worn - bare > 15 && last === bare, `the line above is ${heights.join(', then ')}px tall`);
+    expect(tops.length > 60, `only ${tops.length} frames were seen`);
+    const most = mostMoved(tops, at);
+    expect(most < 4, `the line being read moved ${most}px`);
+    return `${most.toFixed(1)}px, the line above grew ${worn - bare}px`;
+  },
+  'a new row of reactions above the line being read does not move it': async ({ page }) => {
+    await wheelUntil(page, atLine(page, 150));
+    await comeToRest(page);
+    const { read, above } = await readLine(page);
+    const id = above.at(-1);
+    await lands(page, read, [[reacts(id, KINDS[0], true)]]);
+    await page.waitForTimeout(200);
+    const from = await topOf(page, read);
+    const { tops, heights } = await lands(page, read, [true, false].flatMap((on) => KINDS.slice(1).map((kind) => [reacts(id, kind, on)])), 12);
+    const talls = [...new Set(heights)];
+    expect(talls.length > 1, `the line above stayed ${talls[0]}px tall`);
+    const most = mostMoved(tops, from);
+    expect(most < 4, `the line being read moved ${most}px, the line above was ${talls.join(', ')}px tall`);
+    return `${most.toFixed(1)}px, the line above was ${talls.join(', ')}px tall`;
   },
   'link previews that land with an older page do not move the line being read': async ({ page, net }) => {
     let open;
