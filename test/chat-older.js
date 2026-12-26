@@ -313,9 +313,9 @@ async function readLine(page) {
 
 const mostMoved = (tops, at) => Math.max(...tops.map((top) => (top === null ? Infinity : Math.abs(top - at))));
 
-async function lands(page, read, steps, rest = 30) {
+async function lands(page, read, steps, rest = 30, end = rest) {
   return page.evaluate(
-    async ([name, read, steps, rest]) => {
+    async ([name, read, steps, rest, end]) => {
       const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
       const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
       const row = () => list.querySelector(`[data-id="${read}"]`);
@@ -347,7 +347,7 @@ async function lands(page, read, steps, rest = 30) {
       const heights = [height()];
       for (const step of steps) {
         for (const frame of step) frame.type === 'group' ? window.hears(frame) : room.onWire(frame, 'general');
-        await frames(rest);
+        await frames(step === steps.at(-1) ? end : rest);
         heights.push(height());
       }
       first.disconnect();
@@ -355,12 +355,14 @@ async function lands(page, read, steps, rest = 30) {
       kick.remove();
       return { tops, heights };
     },
-    [NAME, read, steps, rest]
+    [NAME, read, steps, rest, end]
   );
 }
 
+const cards = (above, on) => above.map((id) => ({ type: 'embed', id, embed: on ? { url: 'https://a.example/', title: 'a page' } : null }));
+
 async function cardsLand(page, read, above, on) {
-  const { tops, heights } = await lands(page, read, [above.map((id) => ({ type: 'embed', id, embed: on ? { url: 'https://a.example/', title: 'a page' } : null }))]);
+  const { tops, heights } = await lands(page, read, [cards(above, on)]);
   return { tops, tall: heights.at(-1) };
 }
 
@@ -448,7 +450,7 @@ async function heardUpToTheCut(page, net) {
     await page.waitForTimeout(300);
   }
   await page.waitForTimeout(800);
-  return { more, fill };
+  return { more, fill, newest: () => lineOf(next++) };
 }
 
 const deleteOldestAsItLands = (page) =>
@@ -733,6 +735,24 @@ const LONG = {
     const moved = Math.max(...tops.map((one) => (one === null ? Infinity : Math.abs(one - tops[0]))));
     expect(moved < 2, `the line being read moved ${moved}px`);
     return `moved ${moved.toFixed(1)}px, ${cut} lines cut`;
+  },
+  'lines cut just after a link preview landed do not blank the chat': async ({ page, net }) => {
+    const { fill, newest } = await heardUpToTheCut(page, net);
+    let most = 0;
+    for (const on of [true, false]) {
+      const { first } = await fill();
+      await comeToRest(page);
+      const { read, above, at } = await readLine(page);
+      const line = newest();
+      page.saves([line]);
+      const { tops } = await lands(page, read, [cards(above, on), [{ ...line, type: 'message' }]], 2, 30);
+      const cut = numberOf((await heldBy(page)).first) - numberOf(first);
+      expect(cut >= 40, `only ${cut} lines were cut`);
+      expect(tops.every((top) => top !== null), `the line being read was gone for ${tops.filter((top) => top === null).length} frames`);
+      most = Math.max(most, mostMoved(tops, at));
+    }
+    expect(most < 4, `the line being read moved ${most}px`);
+    return `${most.toFixed(1)}px`;
   },
   'a wheel after lines were cut far above goes its full way': async ({ page, net }) => {
     const { fill } = await heardUpToTheCut(page, net);
