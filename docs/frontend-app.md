@@ -504,8 +504,11 @@ a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by s
   whole is not drawn. The press area of a word is the full height of the row and reaches half way to its neighbours. The focus
   ring is round the word and only shows for the keyboard: a press puts it away until the next tab, arrow, enter or space.
 - The profile page (`phone-profile-tab.tsx`) is `ProfileTab` of `ProfilePage.tsx`, the viewer's own `/profile/<name>` with no
-  `PageFrame`: the bar's picture, name, bell and edit are the first row of the page and scroll with it. Its file and its answers
-  are asked for once the groups page is reached, never with the bulletin or the boards. Edit about opens `/profile/<name>` in the
+  `PageFrame` and no bar: the about page starts right under the words. The pencil stands in the header in the place of the search
+  button, which is there on the other three pages: both are in one grid cell (`Swap` in `PhoneHome.tsx`), fade over when the lit
+  word changes, and the hidden one is `inert`. A visitor and an account with no name keep the search button; until it is known who
+  is there, neither shows. The pencil works before the page has loaded, because it only opens the editor's own page, and
+  `onDraft` brings it the mark of a waiting draft. Its file and its answers are asked for once the groups page is reached, never with the bulletin or the boards. Edit about opens `/profile/<name>` in the
   editor (`state.edit`, taken out of the history entry at once), because the editor needs the whole screen; back returns to the
   tab. Signed out it has sign up and log in, and an account that has no name yet has `pick a name`. Rows on it that scroll
   sideways keep their swipe and do not hand it on to the pages.

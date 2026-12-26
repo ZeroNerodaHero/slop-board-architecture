@@ -1,11 +1,12 @@
-import { RiArrowLeftLine, RiPencilLine } from '@remixicon/react';
+import { RiArrowLeftLine } from '@remixicon/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { BioReader, useCut } from '@/app/profile/PhoneBio';
+import { ActionsRoom, PhoneProfileActions } from '@/app/profile/PhoneProfileActions';
 import { MyPicture, PhonePicture } from '@/app/profile/ProfileHeader';
 import type { PhoneBack } from '@/infra/back-trail';
-import { Button } from '@/shared-components/Button';
+import { EditAboutIcon } from '@/shared-components/EditAboutIcon';
 import { useProfileCard } from '@/shared-components/ProfilePopup';
 import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -16,14 +17,7 @@ export const NAME = 'truncate text-[0.9375rem] font-semibold leading-[1.125rem]'
 export const BIO = 'truncate text-left text-[0.8125rem] leading-[1.125rem] text-textSecondary';
 const SLOT = 'rounded-control empty:bg-backgroundTertiary';
 
-function Bar({ back, children }: { back: PhoneBack | null; children?: ReactNode }) {
-  if (!back) {
-    return (
-      <div id="phone-profile-bar" className="flex h-16 min-w-0 items-center pl-2 pr-3 [&_[data-presence]]:border-background">
-        {children}
-      </div>
-    );
-  }
+function Bar({ back, children }: { back: PhoneBack; children?: ReactNode }) {
   return (
     <div
       id="phone-profile-bar"
@@ -64,7 +58,8 @@ function PersonLoading({ name }: { name: string }) {
 
 function Person({ name, mine, avatar, state }: { name: string; mine: boolean; avatar: number | null; state: PhoneProfileBarProps['state'] }) {
   const loading = state === 'loading';
-  const { card, presence, failed, gone, retry } = useProfileCard(name);
+  const peek = useProfileCard(name);
+  const { card, presence, failed, gone, retry } = peek;
   const bio = card?.bio;
   const [line, setLine] = useState<HTMLElement | null>(null);
   const cut = useCut(line, bio);
@@ -72,7 +67,14 @@ function Person({ name, mine, avatar, state }: { name: string; mine: boolean; av
     if (state !== 'failed' && failed) retry();
   }, [state]);
   const real = mine || Boolean(card) || state === 'page';
-  if ((!card && !failed && !gone) || (!real && loading)) return <PersonLoading name={name} />;
+  if ((!card && !failed && !gone) || (!real && loading)) {
+    return (
+      <>
+        <PersonLoading name={name} />
+        {!mine && <ActionsRoom busy />}
+      </>
+    );
+  }
   const version = card ? card.avatar : avatar;
   return (
     <>
@@ -94,6 +96,7 @@ function Person({ name, mine, avatar, state }: { name: string; mine: boolean; av
         )}
         {bio && cut && <BioReader name={name} bio={bio} />}
       </div>
+      {!mine && <PhoneProfileActions name={name} ready={state === 'page'} peek={peek} />}
     </>
   );
 }
@@ -104,33 +107,21 @@ function EditButton({ pending, ready, wasEditing, onEdit }: { pending: boolean; 
     if (wasEditing) ref.current?.focus({ preventScroll: true });
   }, [wasEditing]);
   return (
-    <Tooltip content={pending ? 'draft not published' : 'edit about'}>
-      <Button
-        id="about-edit"
-        ref={ref}
-        size="sm"
-        variant="primary"
-        disabled={!ready}
-        className="relative size-11 shrink-0 p-0"
-        aria-label={pending ? 'edit about, draft waiting' : 'edit about'}
-        onClick={onEdit}
-      >
-        <RiPencilLine size={18} aria-hidden />
-        {pending && (
-          <span
-            id="about-edit-draft"
-            aria-hidden
-            className="absolute -right-[calc(0.125rem+1px)] -top-[4px] size-3 rounded-control border-2 border-backgroundSecondary bg-caution bubble:-right-px bubble:-top-px"
-          />
-        )}
-      </Button>
-    </Tooltip>
+    <EditAboutIcon
+      id="about-edit"
+      ref={ref}
+      pending={pending}
+      disabled={!ready}
+      className="relative size-11 shrink-0 p-0"
+      dotClassName="-right-[calc(0.125rem+1px)] -top-[4px] border-backgroundSecondary bubble:-right-px bubble:-top-px"
+      onClick={onEdit}
+    />
   );
 }
 
 interface PhoneProfileBarProps {
   name: string;
-  back: PhoneBack | null;
+  back: PhoneBack;
   state: 'loading' | 'page' | 'gone' | 'failed';
   known: boolean;
   mine: boolean;
@@ -168,7 +159,10 @@ export function PhoneProfileBar({ name, back, state, known, mine, avatar, pendin
       ) : known ? (
         <Person key={String(mine)} name={name} mine={mine} avatar={avatar} state={state} />
       ) : (
-        <PersonLoading name={name} />
+        <>
+          <PersonLoading name={name} />
+          <ActionsRoom busy />
+        </>
       )}
       {known && mine && state === 'loading' && <Bone className="size-11 shrink-0" />}
       {known && mine && (state === 'page' || state === 'failed') && <EditButton pending={pending} ready={state === 'page'} wasEditing={edited} onEdit={onEdit} />}

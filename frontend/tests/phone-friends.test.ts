@@ -32,7 +32,7 @@ test('opening the phone chat list picks no chat, so nothing is marked read', () 
 
 test('accept, decline and message stay 44px tall on phones', () => {
   assert.match(read('shared-components/ChatList.tsx'), /const ASK_BUTTON = 'h-11 /);
-  assert.match(read('app/profile/PhoneProfile.tsx'), /export const ACTION = 'h-11 /);
+  assert.match(read('app/profile/PhoneProfileActions.tsx'), /const ICON =\s+'flex size-\[44px\] shrink-0 /);
 });
 
 test('a heading on the account page answers only over its own box, never over the row above', () => {

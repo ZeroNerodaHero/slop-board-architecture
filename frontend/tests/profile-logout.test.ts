@@ -12,9 +12,9 @@ registerHooks({
     return next(/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context)
   },
   load(url, context, next) {
-    if (url.endsWith('/PhoneProfile.tsx'))
-      return { format: 'module', source: 'export const PhoneProfileLoading = () => { globalThis.drawn.push("loading"); return null }; export const ProfileEmpty = () => null; export const PhoneProfile = ({ name, mine, peek }) => { globalThis.drawn.push([name, mine ? "mine" : "theirs", peek.card?.followers ?? "no card"].join(" ")); return null }', shortCircuit: true }
-    if (/\/(About|PageFrame|PhoneBar|Face)\.tsx$/.test(url)) return { format: 'module', source: 'export const About = () => null; export const PageFrame = ({ children }) => children; export const HomeLink = () => null; export const PhoneBar = () => null; export const Face = () => null', shortCircuit: true }
+    if (url.endsWith('/ProfileHeader.tsx'))
+      return { format: 'module', source: 'const says = (whose) => ({ name, avatar, version }) => { globalThis.drawn.push([name, whose, avatar ?? version ?? "no card"].join(" ")); return null }; export const MyPicture = says("mine"); export const PhonePicture = says("theirs"); export const ProfileHeader = () => null', shortCircuit: true }
+    if (/\/(About|PageFrame|PhoneBar|Face|PhoneProfileActions)\.tsx$/.test(url)) return { format: 'module', source: 'export const ActionsRoom = () => null; export const PhoneProfileActions = () => null; export const About = () => null; export const PageFrame = ({ phoneBar }) => phoneBar; export const HomeLink = () => null; export const PhoneBar = () => null; export const Face = () => null', shortCircuit: true }
     if (!url.endsWith('.tsx')) return next(url, context)
     const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext }
     return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true }
@@ -90,7 +90,7 @@ globalThis.fetch = (async (input: string | URL | Request) => {
   if (line) await new Promise<void>((done) => line.push(done))
   if (down) return Response.json({ error: 'down' }, { status: 503 })
   if (path.startsWith('/api/users/none')) return Response.json({ error: 'no such user' }, { status: 404 })
-  if (/^\/api\/users\/\w+$/.test(path)) return Response.json({ name: path.split('/').at(-1), followers: me === 'ann' ? 1 : me === 'bob' ? 3 : 2, presence: 'offline', verified: true, avatar: null, following: me === 'ann' })
+  if (/^\/api\/users\/\w+$/.test(path)) return Response.json({ name: path.split('/').at(-1), followers: me === 'ann' ? 1 : me === 'bob' ? 3 : 2, presence: 'offline', verified: true, avatar: me === 'ann' ? 1 : me === 'bob' ? 3 : 2, following: me === 'ann' })
   if (path.startsWith('/api/users/')) return Response.json({ blocks: [], cols: 12, meta: {}, socials: { links: [] }, avatar: null, joined: '2026-01-01T00:00:00Z', followers: 1 })
   return Response.json({})
 }) as typeof fetch

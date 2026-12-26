@@ -605,13 +605,13 @@ for (const phone of [true, false]) {
   });
 }
 
-test('a computer never asks for the card that only a phone draws, a phone does', async () => {
+test('the page under the bar never asks for the card, on a computer or a phone', async () => {
   forgetFollowing();
   seen.phone = false;
   profile();
   await shows('old');
   await settle();
-  assert.deepEqual(asked.filter((path) => path === '/api/users/ann'), []);
   await turn();
-  await until(() => asked.includes('/api/users/ann'), 'the phone asks for the card');
+  await settle();
+  assert.deepEqual(asked.filter((path) => path === '/api/users/ann'), []);
 });

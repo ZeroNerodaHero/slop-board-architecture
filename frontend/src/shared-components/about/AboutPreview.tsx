@@ -4,7 +4,7 @@ import { type KeyboardEvent, type MouseEvent, type ReactNode, type SyntheticEven
 import { createPortal } from 'react-dom';
 
 import { ProfileEmpty } from '@/app/profile/PhoneProfile';
-import { PhoneActionsSample, PhoneBarSample } from '@/app/profile/PhoneProfileSample';
+import { PhoneBarSample } from '@/app/profile/PhoneProfileSample';
 import { type AboutBlock, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import type { PresetSlots } from '@/infra/about-presets';
 import { textSizeAtom } from '@/infra/atoms/settings-atoms';
@@ -71,7 +71,6 @@ function PhoneView({ name, peek, doc }: { name: string; peek: ProfilePeek; doc: 
       <PhoneBarSample name={name} avatar={doc.meta.avatar} peek={peek} />
       <div id="about-preview-phone-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <ReadOnly>
-          <PhoneActionsSample />
           <div className="p-3">
             {shownBlocks(visited.blocks, 0).length === 0 ? (
               <ProfileEmpty />

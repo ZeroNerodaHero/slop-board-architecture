@@ -61,7 +61,7 @@ const { follow, followingAtom, followingFailedAtom, forgetFollowing, loadFollowi
 const { addedYouWords, FRIEND_WORDS, friendState } = await import('../src/infra/friend-words.ts')
 const { store } = await import('../src/infra/store.ts')
 const { FollowButton } = await import('../src/shared-components/FollowButton.tsx')
-const { PhoneProfile } = await import('../src/app/profile/PhoneProfile.tsx')
+const { PhoneProfileActions } = await import('../src/app/profile/PhoneProfileActions.tsx')
 
 const root = fileURLToPath(new URL('../src/', import.meta.url))
 const file = (path: string) => readFileSync(root + path, 'utf8')
@@ -71,8 +71,9 @@ const HIDDEN = /<span aria-hidden="true"[^>]*invisible[^>]*>.*?<\/span>/g
 const shown = (html: string) => html.replace(HIDDEN, '').replace(/<[^>]+>/g, '')
 const label = (html: string) => html.match(/<button[^>]*aria-label="([^"]*)"/)?.[1]
 const profile = (addedYou: boolean | undefined) =>
-  drawn(PhoneProfile as never, { name: 'bob', mine: false, editing: false, peek: { card: addedYou === undefined ? undefined : { name: 'bob', follows_you: addedYou }, failed: false, gone: false, retry: nothing }, children: null })
-    .match(/id="profile-friend"[^>]*>([^<]*)</)?.[1]
+  drawn(PhoneProfileActions as never, { name: 'bob', ready: true, peek: { card: addedYou === undefined ? undefined : { name: 'bob', follows_you: addedYou }, failed: false, gone: false, retry: nothing } })
+    .match(/id="profile-friend"[^>]*aria-label="([^"]*)"/)?.[1]
+    ?.replace('&#x27;', "'")
 
 const YOURS = '2026-11-02T00:00:00.000Z'
 const added = async (mutual: boolean) => {
@@ -179,11 +180,11 @@ test('once your list is there it is the one that counts', () => {
 })
 
 for (const { what, mine, addedYou, icon, popup, phone } of [
-  { what: 'nobody added anybody', mine: false, addedYou: false, icon: 'send friend request', popup: 'send friend request', phone: 'send friend request' },
-  { what: 'they added you', mine: false, addedYou: true, icon: 'accept request', popup: 'accept request', phone: 'accept request' },
-  { what: 'you added them', mine: true, addedYou: false, icon: 'cancel request', popup: 'request sent', phone: 'request sent' },
-  { what: 'both added each other', mine: true, addedYou: true, icon: 'unfriend', popup: 'friends', phone: 'friends ✓' },
-  { what: 'their side is not known yet', mine: false, addedYou: undefined, icon: 'add friend', popup: 'add friend', phone: 'add friend' }
+  { what: 'nobody added anybody', mine: false, addedYou: false, icon: 'send friend request', popup: 'send friend request', phone: 'send bob a friend request' },
+  { what: 'they added you', mine: false, addedYou: true, icon: 'accept request', popup: 'accept request', phone: "accept bob's friend request" },
+  { what: 'you added them', mine: true, addedYou: false, icon: 'cancel request', popup: 'request sent', phone: 'cancel friend request to bob' },
+  { what: 'both added each other', mine: true, addedYou: true, icon: 'unfriend', popup: 'friends', phone: 'unfriend bob' },
+  { what: 'their side is not known yet', mine: false, addedYou: undefined, icon: 'add friend', popup: 'add friend', phone: 'add bob as a friend' }
 ]) {
   test(`in a group, ${what}: "${icon}" on the card and "${popup}" in the popup`, async () => {
     if (mine) await added(!!addedYou)
@@ -204,7 +205,7 @@ test('a list with no word on their side says add friend, and knows a friend from
 test('a friend in the list stays a friend when the card was read before they accepted', async () => {
   await added(true)
   assert.equal(label(button({ icon: true, addedYou: false })), 'unfriend')
-  assert.equal(profile(false), 'friends ✓')
+  assert.equal(profile(false), 'unfriend bob')
 })
 
 test('a visitor with no account keeps follow: nothing is sent for them', () => {
@@ -214,7 +215,7 @@ test('a visitor with no account keeps follow: nothing is sent for them', () => {
   kept.clear()
   assert.equal(friendState({ guest: true, added: true, addedYou: false }), 'following')
   assert.equal(FRIEND_WORDS.following.act, 'unfollow')
-  assert.equal(profile(false), 'add friend')
+  assert.equal(profile(false), 'follow bob')
 })
 
 test('the button keeps room for every word it can say', async () => {

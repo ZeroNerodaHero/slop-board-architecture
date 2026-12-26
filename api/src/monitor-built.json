@@ -3082,7 +3082,7 @@
       "pr": 1456,
       "how": [
         "The menu has \"change picture\" and the three choices online, do not disturb and appear offline.",
-        "It only opens on your own page."
+        "It only opens on your own page. On a phone, settings has the same choices."
       ],
       "also": [
         "picture menu",
@@ -4018,7 +4018,7 @@
       "group": "search",
       "name": "search the whole site on a phone",
       "what": "Finds boards, threads, groups and people in one box.",
-      "where": "home page on a phone, the round search button next to your picture; on a board, take the board's name out of the box",
+      "where": "home page on a phone, the round search button next to your picture on bulletin, boards and groups; on a board, take the board's name out of the box",
       "link": "https://nodentity.xyz/",
       "date": "2026-12-25",
       "pr": 1886,
@@ -4366,14 +4366,17 @@
       "date": "2026-12-22",
       "pr": 1199,
       "how": [
-        "On your own page the pencil edits your about page.",
-        "On someone else's you can add them, and message them once you are friends.",
+        "On your own page the pencil edits your about page. On the home page's profile tab it is at the top, in place of the search button.",
+        "On someone else's the icons beside their name add them, and message them once you are friends.",
+        "The friend icon shows if you can add them, sent a request, have one to accept, or are friends.",
         "A long bio is cut short, and a tap opens all of it."
       ],
       "also": [
         "mobile profile",
         "full bio",
-        "read more"
+        "read more",
+        "add friend icon",
+        "message icon"
       ]
     },
     {
@@ -7031,6 +7034,13 @@
     }
   ],
   "removed": [
+    {
+      "id": "phone-home-profile-row",
+      "name": "your pfp, name and status on the phone home's profile tab",
+      "what": "The row under the tabs. Your page starts right there now, and your pfp, status and online status are changed in settings, profile.",
+      "date": "2026-12-26",
+      "pr": 2164
+    },
     {
       "id": "site-stats-table",
       "name": "site stats table on the home page",

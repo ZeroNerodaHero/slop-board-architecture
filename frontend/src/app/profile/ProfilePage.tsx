@@ -23,7 +23,6 @@ import { Face } from '@/shared-components/Face';
 import { NoSuchUser } from '@/shared-components/NoSuchUser';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { profilePath } from '@/shared-components/ProfileLink';
-import { useProfileCard } from '@/shared-components/ProfilePopup';
 import { WindowKeeper } from '@/shared-components/WindowKeeper';
 import { cn } from '@/utils/cn';
 
@@ -64,16 +63,6 @@ function usePage(name: string) {
     };
   }, [name]);
   return { load, retry, published, reread };
-}
-
-function PageBody({ phone, tab, name, mine, editing, children }: { phone: boolean; tab: boolean; name: string; mine: boolean; editing: boolean; children: ReactNode }) {
-  const peek = useProfileCard(name, phone);
-  if (phone && !mine && !peek.card && !peek.failed && !peek.gone) return <PhoneProfileLoading mine={false} tab={tab} />;
-  return (
-    <PhoneProfile phone={phone} tab={tab} name={name} mine={mine} editing={editing} peek={peek}>
-      {children}
-    </PhoneProfile>
-  );
 }
 
 function Nothing({ name, avatar }: { name: string; avatar: number | null }) {
@@ -122,18 +111,13 @@ function Loaded({
   );
 }
 
-function InTab({ phoneBar, children }: { phoneBar: ReactNode; children: ReactNode }) {
-  return (
-    <>
-      {phoneBar}
-      {children}
-    </>
-  );
+function InTab({ children }: { children: ReactNode }) {
+  return children;
 }
 
 const wantsEditor = (state: unknown) => (state as { edit?: boolean } | null)?.edit === true;
 
-function Body({ name, tab = false }: { name: string; tab?: boolean }) {
+function Body({ name, tab = false, onDraft }: { name: string; tab?: boolean; onDraft?: (waits: boolean) => void }) {
   const { load, retry, published, reread } = usePage(name);
   useBarShift();
   const me = useAtomValue(meAtom);
@@ -149,7 +133,6 @@ function Body({ name, tab = false }: { name: string; tab?: boolean }) {
     if (!tab && wantsEditor(asked)) void navigate(profilePath(name), { replace: true, state: null, preventScrollReset: true });
   }, [tab, asked, name, navigate]);
   const edit = () => {
-    if (tab) return void navigate(profilePath(name), { state: { edit: true } });
     held.set(null);
     setEditing(true);
   };
@@ -180,7 +163,7 @@ function Body({ name, tab = false }: { name: string; tab?: boolean }) {
       phoneBar={
         <PhoneProfileBar
           name={name}
-          back={tab ? null : back}
+          back={back}
           state={load.kind}
           known={me !== undefined}
           mine={mine}
@@ -210,7 +193,7 @@ function Body({ name, tab = false }: { name: string; tab?: boolean }) {
     >
       <div className="max-md:px-4 max-md:pb-8">
         <div id="profile-page" className={cn('mx-auto flex w-full flex-col gap-4 md:w-4/5', editing && mine && 'overflow-x-clip max-md:-mx-4 max-md:w-auto max-md:px-4')}>
-          {waiting && mobile && <PhoneProfileLoading mine={me === undefined ? undefined : mine} tab={tab} />}
+          {waiting && mobile && <PhoneProfileLoading known={me !== undefined} />}
           {waiting && !mobile && (
             <div aria-busy="true" className="flex flex-col gap-2">
               {[0, 1, 2].map((i) => (
@@ -220,18 +203,18 @@ function Body({ name, tab = false }: { name: string; tab?: boolean }) {
           )}
           {load.kind === 'page' && me !== undefined && (
             <AboutBar key={String(mine)} value={bar}>
-              <PageBody phone={mobile} tab={tab} name={name} mine={mine} editing={editing && mine}>
+              <PhoneProfile phone={mobile} editing={editing && mine}>
                 <Loaded
                   name={name}
                   page={mine || !mobile ? load.page : withoutSocials(load.page)}
                   mine={mine}
                   editing={editing && mine}
                   setEditing={setEditing}
-                  setPending={setPending}
+                  setPending={onDraft ?? setPending}
                   onPage={published}
                   held={held}
                 />
-              </PageBody>
+              </PhoneProfile>
             </AboutBar>
           )}
           {load.kind === 'gone' && <NoSuchUser id="profile-gone" />}
@@ -260,6 +243,6 @@ export function ProfilePage() {
   );
 }
 
-export function ProfileTab({ name }: { name: string }) {
-  return <Body key={name} name={name} tab />;
+export function ProfileTab({ name, onDraft }: { name: string; onDraft: (waits: boolean) => void }) {
+  return <Body key={name} name={name} tab onDraft={onDraft} />;
 }
