@@ -425,6 +425,27 @@ const CASES = {
     await holds(at, MOST, 'after the outage');
     return at;
   },
+  'scrolled to the top while the held lines are checked after a lost link: the older page comes': async (browser) => {
+    const at = await open(browser);
+    await at.open();
+    await readUp(at, 1001);
+    await at.scroll(5000);
+    await wait(300);
+    let free;
+    at.net.gate = new Promise((done) => (free = done));
+    const asked = at.net.asked.length;
+    await at.net.sockets.at(-1).close({ code: 1001 });
+    await until(() => at.net.asked.length === asked + 2, () => `the check of the held lines, asked for ${at.net.asked.slice(asked)}`, 20000);
+    at.net.gate = null;
+    await at.scroll(0);
+    await until(async () => (await at.store()).ids[0] <= 951, 'the older page');
+    const was = (await at.store()).ids;
+    free();
+    await wait(500);
+    expect(JSON.stringify((await at.store()).ids) === JSON.stringify(was), 'the late answer changed the lines');
+    await holds(at, MOST, 'after the late answer');
+    return at;
+  },
   'a voice message keeps playing when its line is let go': async (browser) => {
     const at = await open(browser, { media: true });
     await at.open();
