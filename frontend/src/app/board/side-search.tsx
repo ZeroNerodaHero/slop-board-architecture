@@ -53,7 +53,7 @@ export function SideSearch({ place, title }: { place: string; title: ReactNode }
     )
   }
   return (
-    <div className="flex h-7 min-w-0 flex-1 justify-end">
+    <div className="flex h-7 min-w-0 flex-1 overflow-hidden">
       <div
         role="search"
         onMouseDown={(e) => {

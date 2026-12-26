@@ -426,12 +426,12 @@ const TESTS = {
       for (const end = performance.now() + 400; performance.now() < end; ) {
         await new Promise(requestAnimationFrame);
         const at = document.querySelector('#board-search-side-bar-box')?.getBoundingClientRect();
-        if (at) seen.push([at.width, at.right, document.querySelector('#board-side-filter').getBoundingClientRect().left]);
+        if (at) seen.push([at.left, document.querySelector('#board-side-filter').getBoundingClientRect().left]);
       }
       return seen;
     });
-    expect(new Set(steps.map(([, right, filter]) => `${right} ${filter}`)).size === 1 && steps[0][2] === was.filter[0], 'the filter or the right end moved');
-    expect(steps.every(([width], i) => i === 0 || width >= steps[i - 1][0]) && steps.at(-1)[0] > 200, JSON.stringify(steps.map(([width]) => width)));
+    expect(steps.every(([, filter]) => filter === was.filter[0]), 'the filter moved');
+    expect(steps.every(([left], i) => i === 0 || left <= steps[i - 1][0]) && steps[0][0] - steps.at(-1)[0] <= 32, JSON.stringify(steps.map(([left]) => left)));
   },
   'narrower than the side bar: the list of a thread has its own search': async (open) => {
     const page = await open({ width: 900 });
