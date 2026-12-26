@@ -29,6 +29,7 @@ interface Inbox {
 let who: string | null = null
 let failing = false
 let readsFail = false
+let threadsFail = false
 let leave: () => void = () => undefined
 let ids = 0
 let inboxes = new Map<string, Inbox>()
@@ -51,7 +52,7 @@ stage.answer = (path) => {
   }
   if (path === NOTES) return says(200, { settings: {}, items: me ? [...inboxOf(me).notices].map(([name, id]) => noticeOf(name, id, unreadOn(me, name) === 0)).toSorted((a, b) => b.id - a.id) : [] })
   const thread = /^\/api\/dm\/(\w+)$/.exec(path)?.[1]
-  if (thread) return says(200, { name: thread, friends: true, lines: between(me!, thread).slice(-50).map(drawn) })
+  if (thread) return threadsFail ? down() : says(200, { name: thread, friends: true, lines: between(me!, thread).slice(-50).map(drawn) })
   return says(200, {})
 }
 
@@ -68,6 +69,10 @@ const say = (from = 'bob', me = 'ann') => {
   said.notice()
   said.dm()
   return said.line.id
+}
+const unsay = (id: number, from = 'bob', me = 'ann') => {
+  inboxOf(me).lines = inboxOf(me).lines.filter((l) => l.id !== id)
+  frame({ type: 'dm_delete', from, to: me, id })
 }
 const answers = (to = 'bob', me = 'ann') => {
   const line = { id: (ids += 1), from: me, to }
@@ -101,7 +106,7 @@ await pass(50)
 
 let old: number[] = []
 beforeEach(async () => {
-  failing = readsFail = false
+  failing = readsFail = threadsFail = false
   inboxes = new Map()
   stage.line = null
   stage.holds = /^\/api\/(dms|notifications)$/
@@ -110,7 +115,7 @@ beforeEach(async () => {
   assert.deepEqual([number(), bell()], [4, ['bob']])
 })
 afterEach(async () => {
-  failing = readsFail = false
+  failing = readsFail = threadsFail = false
   store.set(dmResultsAtom, null)
   hideDms()
   leave()
@@ -363,6 +368,121 @@ for (const further of [true, false])
     await pass(60_000)
     assert.equal(number(), further ? 1 : 3)
   })
+
+const many = (one: () => number) => Array.from({ length: 60 }, () => one())
+
+test('another device reads some of more new lines than a closed chat holds: the number never falls too low', async () => {
+  const lines = many(() => say())
+  assert.deepEqual([number(), asked()], [64, [0, 0]])
+  readTo(lines[4]!)
+  assert.equal(number(), 64)
+  await pass(QUIET_MS)
+  assert.deepEqual([number(), bell(), asked()[0]], [55, ['bob'], 1])
+  await pass(60_000)
+  assert.equal(asked()[0], 1)
+  readTo(lines.at(-1)!)
+  assert.deepEqual([number(), bell()], [0, []])
+})
+
+test('more new lines than the chat holds, then an old mark sent again: all of them count', async () => {
+  leave = dmsShown()
+  readsFail = true
+  openDmWith('bob')
+  await pass(100)
+  store.set(dmResultsAtom, { name: 'bob', query: 'words', lines: [] })
+  link(false)
+  many(() => save().line.id)
+  inboxOf('ann').read.set('bob', old[3]!)
+  link(true)
+  await pass(50)
+  readsFail = false
+  await pass(QUIET_MS)
+  assert.equal(number(), 60)
+  await pass(60_000)
+  assert.deepEqual([number(), bell()], [60, ['bob']])
+})
+
+test('a read elsewhere after a lost mark does not cancel the look at the list', async () => {
+  const lines = many(() => save().line.id)
+  await become('ann')
+  readsFail = true
+  leave = dmsShown()
+  openDmWith('bob')
+  await pass(100)
+  assert.equal(number(), 0)
+  hideDms()
+  readTo(lines[4]!)
+  await pass(QUIET_MS)
+  assert.deepEqual([number(), bell()], [55, ['bob']])
+})
+
+test('more lines than a closed chat holds come while the list is on its way: all of them count', async () => {
+  const held = await ask()
+  many(() => say())
+  assert.equal(number(), 64)
+  await release(held)
+  assert.equal(number(), 64)
+  await pass(QUIET_MS)
+  assert.deepEqual([number(), store.get(dmsAtom)[0]!.last?.id], [64, inboxOf('ann').lines.at(-1)!.id])
+  const all = asked()[0]
+  await pass(60_000)
+  assert.deepEqual([number(), asked()[0]], [64, all])
+})
+
+test('a new line deleted while the list is on its way is not counted by its older answer', async () => {
+  const held = await ask()
+  unsay(old[2]!)
+  await release(held)
+  await pass(QUIET_MS)
+  assert.deepEqual([number(), asked()[0]], [3, 2])
+})
+
+test('a new line the page never heard is deleted: the number follows', async () => {
+  await loadThread('bob')
+  threadsFail = true
+  link(false)
+  const missed = [save(), save(), save()].map((one) => one.line.id)
+  link(true)
+  await pass(50)
+  say()
+  assert.equal(number(), 8)
+  unsay(missed[1]!)
+  await pass(QUIET_MS)
+  assert.equal(number(), 7)
+})
+
+test('a line the open chat never heard does not make the list go round, and no number stays on it', async () => {
+  leave = dmsShown()
+  openDmWith('bob')
+  await pass(100)
+  save()
+  stage.asks.length = 0
+  void loadDms()
+  await pass(10 * 60_000)
+  assert.equal(number(), 0)
+  assert.ok(asked()[0]! <= 2, `${asked()[0]} asks`)
+})
+
+for (const next of ['cat', null])
+  for (const fails of [false, true])
+    test(`${next ? 'another account' : 'signing out'} with that look at the list on its way${fails ? ' and failing' : ''} sees nothing of it`, async () => {
+      const cats = save('bob', 'cat').line.id
+      const lines = many(() => say())
+      readTo(lines[4]!)
+      const held = hold()
+      await pass(QUIET_MS)
+      assert.ok(held.length > 0)
+      stage.line = null
+      failing = fails
+      const gone = become(next)
+      failing = false
+      await gone
+      await release(held)
+      await pass(60_000)
+      assert.deepEqual(store.get(dmsAtom).map((d) => [d.unread, d.last?.id]), next ? [[1, cats]] : [])
+      await become('ann')
+      assert.equal(number(), 55)
+    })
 
 test('a refresh that fails keeps the old number, and a later one puts it right', async () => {
   failing = true
