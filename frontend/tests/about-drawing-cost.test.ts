@@ -211,6 +211,22 @@ test('ordinary words with a joining sign break where they would without its char
   assert.deepEqual([stretches('persian'), stretches('hindi'), stretches('urdu')], [92, 517, 205]);
 });
 
+test('a joining sign costs nothing beside an emoji, and something from the fourth in a stretch on', () => {
+  const freed = (md: string) => {
+    const weight = weigh(md);
+    return { weight, free: { ...weight, runs: weight.runs.map((run) => ({ ...run, joints: 0, parted: 0 })) } };
+  };
+  for (const unit of ['❤\u00a0', '😀\u00a0', '❤\u200c']) assert.ok(weigh(unit.repeat(100)).runs.every((run) => run.joints === 0), unit);
+  const row = (signs: number) => freed(`${'ب\u200c'.repeat(signs)}${'ب'.repeat(300)}`);
+  const three = row(3);
+  const four = row(4);
+  assert.equal(costOf(three.weight, PHONE.wide), costOf(three.free, PHONE.wide));
+  assert.ok(costOf(four.weight, PHONE.wide) > costOf(four.free, PHONE.wide));
+  const word = freed('ب\u0e31\u200cب\u200cبب');
+  assert.equal(word.weight.runs[0]?.joints, 2);
+  for (let wide = 8; wide <= 200; wide += 1) assert.equal(costOf(word.weight, wide), costOf(word.free, wide), `${wide}`);
+});
+
 test('greek with separate accents stays under the budget in a block of an eighth of the page', () => {
   const john = 'Ἐν ἀρχῇ ἦν ὁ λόγος, καὶ ὁ λόγος ἦν πρὸς τὸν θεόν, καὶ θεὸς ἦν ὁ λόγος. '.normalize('NFD');
   const eighth = roomOf(1_000, 1 / 8, 12);
