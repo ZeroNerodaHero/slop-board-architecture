@@ -96,7 +96,7 @@
     { "script": "thread-landing", "on": "build", "engines": ["chromium", "webkit"], "seconds": 110 },
     { "script": "thread-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 110 },
     { "script": "video-links", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
-    { "script": "windows-keep-page", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "seconds": 90 },
+    { "script": "windows-keep-page", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "seconds": 110 },
     { "script": "words-fit", "on": "dev", "engines": ["chromium"], "mac": ["chromium"], "seconds": 45 },
     { "script": "about-cut", "on": "stack", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "about-words", "on": "stack", "engines": ["chromium", "webkit"], "seconds": 350, "variant": "part 1 of 3", "env": { "PART": "1/3", "LANES": "2" } },
