@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 
-import { go, leave, openPage, pass, says, setStage, stage } from './fake-page.ts'
+import { event, go, leave, link, openPage, pass, says, setStage, stage } from './fake-page.ts'
 
 const hide = (...words: string[]) => Object.assign(globalThis, { hidden: { words } })
 
@@ -18,6 +18,7 @@ await setStage(
   /\/app\/board\/stage\.tsx$/
 )
 
+const { startEvents } = await import('../src/infra/events.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { archivePlace, setBoardQuery } = await import('../src/app/board/board-search.ts')
 const { setView } = await import('../src/app/board/view-prefs.ts')
@@ -46,6 +47,7 @@ stage.answer = (path) => {
 }
 
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 })
+startEvents()
 
 const BOARD = '/board/tech'
 const ARCHIVE = '/board/tech/archive'
@@ -58,7 +60,16 @@ async function search(to: string, words: string) {
   return [...stage.shown].sort()
 }
 
+async function comeLive(...cards: ReturnType<typeof card>[]) {
+  live = []
+  go(BOARD)
+  await pass(200)
+  for (const { slug, opNum, opText } of cards) event({ kind: 'frame', frame: { type: 'board_feed', postId: opNum, board: 'tech', slug, subject: slug, kind: 'thread', text: opText, images: [], reply: null, at: opNum, closed: false, sunk: false } })
+  await pass(50)
+}
+
 beforeEach(async () => {
+  stage.asks.length = 0
   hide('rotten')
   live = [card('good', 3, `${START}and then a fresh apple at the end`), card('bad', 2, `${START}and then a rotten apple at the end`)]
   old = []
@@ -66,10 +77,12 @@ beforeEach(async () => {
   hits = []
   setView('catalog')
   await openPage('/', { '/board/:board': BoardStage, '/board/:board/archive': BoardStage, '/board/:board/:slug': BoardStage })
+  link(true)
 })
 
 afterEach(async () => {
   leave()
+  link(false)
   await pass(1_000)
   queryClient.clear()
 })
@@ -99,18 +112,25 @@ test('the open thread stays in the list beside it', async () => {
 
 test('a cut first post that the server finds by a line with a hidden word is left out', async () => {
   const cut = 'x '.repeat(140)
-  live = [card('good', 3, cut), card('bad', 2, cut)]
+  await comeLive(card('good', 3, cut), card('bad', 2, cut))
   hits = [hit('good', 3, '…a fresh apple', { archived: false, excerpt: cut.slice(0, 140) }), hit('bad', 2, '…a rotten apple', { archived: false, excerpt: cut.slice(0, 140) })]
   assert.deepEqual(await search(BOARD, 'apple'), ['count 1', 'list good'])
 })
 
 test('a cut first post is judged by the line that is drawn too, not only by the one of the server', async () => {
   const cut = `${START.slice(0, 200)}a rotten apple ${START}`.slice(0, 280)
-  live = [card('bad', 2, cut)]
+  await comeLive(card('bad', 2, cut))
   hits = [hit('bad', 2, '…the plain truth', { archived: false, excerpt: cut.slice(0, 140) })]
   assert.deepEqual(await search(BOARD, 'apple truth'), ['count 0', 'list '])
   hide()
   assert.deepEqual(await search(BOARD, 'apple truth'), ['count 1', 'list bad'])
+})
+
+test('a whole first post of 280 characters is judged by the page alone', async () => {
+  const whole = `${START.slice(0, 200)}a rotten apple ${START}`.slice(0, 280)
+  live = [card('good', 3, whole.replace('rotten', 'fresher')), card('bad', 2, whole)]
+  assert.deepEqual(await search(BOARD, 'apple'), ['count 1', 'list good'])
+  assert.ok(!stage.asks.some((ask) => ask.path === '/api/search/all'), 'the server is not asked')
 })
 
 test('a thread is judged by the line around the word that its start does not show', async () => {

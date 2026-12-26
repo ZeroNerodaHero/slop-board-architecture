@@ -1,6 +1,5 @@
 import { startTransition, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
-import { FEED_CHARS } from '@/app/board/patch'
 import { flatPost, opLines, plainSnippet } from '@/app/board/post-format'
 import { arrange, type BoardView, type ViewPrefs } from '@/app/board/view-prefs'
 import { allowed } from '@/app/search/found-text'
@@ -79,7 +78,7 @@ function flatOf(card: ThreadCard): string {
   return flat
 }
 
-export const isCut = ({ opText }: ThreadCard) => opText === undefined || (opText.length >= FEED_CHARS && [...opText].length === FEED_CHARS)
+export const isCut = ({ opText, cut = false }: ThreadCard) => cut || opText === undefined
 
 export function lineOf(card: ThreadCard, query: string, seen: string): string | null {
   const shown = `${card.subject}\n${seen}`.toLowerCase()

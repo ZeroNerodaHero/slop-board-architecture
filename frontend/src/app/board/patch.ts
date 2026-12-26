@@ -9,7 +9,7 @@ export type ThreadPages = InfiniteData<GetThreadResponse, number>
 
 const EXCERPT_CHARS = 140
 const LAST_REPLIES = 3
-export const FEED_CHARS = 280
+const FEED_CHARS = 280
 
 function byId(a: Post, b: Post): number {
   return a.id - b.id
@@ -123,6 +123,7 @@ function cardOf(post: FeedPost): ThreadCard {
     excerpt: [...post.text].slice(0, EXCERPT_CHARS).join(''),
     ...postLead(post),
     opText: post.text,
+    ...([...post.text].length >= FEED_CHARS && { cut: true }),
     opName: post.author?.name ?? null,
     last: []
   }
