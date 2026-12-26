@@ -107,6 +107,7 @@ export interface ThreadCard {
   video?: boolean
   closed?: boolean
   opText?: string
+  cut?: boolean
   opName?: string | null
   last?: LastReply[]
   lastPostAt?: number

@@ -53,7 +53,8 @@ test('a card shows the line with the word when its start does not have it', () =
 })
 
 test('only a first post that came live and was cut needs the server', () => {
-  assert.ok(isCut(card('a', { opText: 'x'.repeat(280) })))
+  assert.ok(isCut(card('a', { opText: 'x'.repeat(280), cut: true })))
+  assert.ok(!isCut(card('a', { opText: 'x'.repeat(280) })))
   assert.ok(isCut(card('a', { opText: undefined })))
   assert.ok(!isCut(card('a', { opText: 'x'.repeat(279) })))
   assert.ok(!isCut(card('a', { opText: 'x'.repeat(5000) })))
@@ -101,7 +102,7 @@ test('spaces around and between the words count once', () => {
 
 test('an answer for other words keeps no thread the words are not in, and the exact answer keeps its own', () => {
   const hits = ['deep', 'cut', 'rotten'].map((slug) => ({ board: 'tech', hue: 1, slug, subject: slug, archived: slug !== 'cut', archivedAt: 1, at: 1, line: null }))
-  const cut = card('cut', { subject: 'live', opText: 'x '.repeat(140) })
+  const cut = card('cut', { subject: 'live', opText: 'x '.repeat(140), cut: true })
   const [deep, , rotten] = hits.map(cardOf)
   const all = [card('open'), cut, deep, rotten, card('other')]
   const lines = new Map([['deep', 'far down'], ['rotten', null]])

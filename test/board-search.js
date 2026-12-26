@@ -341,8 +341,12 @@ const TESTS = {
     let go;
     const held = new Promise((done) => (go = done));
     const cut = card(0, { opText: 'x '.repeat(140), opNum: 9000, full: 'the hidden truth' });
-    const page = await open({ cards: [cut, ...many(50, (i) => card(i + 1))], on: async (p) => (p === '/api/search/all' ? void (await held) : undefined) });
+    const cards = many(50, (i) => card(i + 1));
+    const page = await open({ cards, on: async (p) => (p === '/api/search/all' ? void (await held) : undefined) });
     await visit(page);
+    cards.push(cut);
+    page.live({ postId: 9000, slug: 't0', subject: cut.subject, kind: 'thread', text: cut.opText });
+    await until(page, (at) => at.rows[0] === 't0', 'the live thread');
     await page.locator(FIELD).fill('truth');
     await wait(500);
     const waits = await seen(page);
@@ -351,6 +355,18 @@ const TESTS = {
     await until(page, (at) => same(at.rows, ['t0']), 'the thread of the server');
     await page.locator(FIELD).fill('nowhere');
     await until(page, (at) => at.empty === 'no threads found', 'nothing');
+  },
+  'a whole first post of 280 letters asks the server for nothing': async (open) => {
+    const page = await open({ cards: many(150, (i) => card(i, i === 149 && { opText: 'about the winter '.repeat(17).slice(0, 280) })) });
+    await visit(page);
+    await page.locator(FIELD).click();
+    for (const words of ['the', 'game music']) {
+      await page.keyboard.type(words, { delay: 270 });
+      await until(page, (at) => at.told === (words === 'the' ? '3 threads' : 'no threads found'), words);
+      await wait(600);
+      await page.locator(FIELD).fill('');
+    }
+    expect(page.asked.length === 0, `${page.asked.length} searches for what the page has`);
   },
   'the archive: only archived threads, older ones from the server on scrolling, in the order of the archive': async (open) => {
     const page = await open();
