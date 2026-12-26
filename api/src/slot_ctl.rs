@@ -2587,6 +2587,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn a_caller_who_leaves_mid_run_does_not_stop_it() {
+        let dir = test_dir("left-mid-run");
+        let (runner, hit) = counting_runner(Duration::from_millis(800)).await;
+        let base = listen(app(dir.clone(), &runner)).await;
+        let gone = http().post(format!("{base}/api/monitor/slots/deploy")).bearer_auth("0123456789abcdef").timeout(Duration::from_millis(300)).json(&json!({ "slot": "alpha", "version": "v32" })).send().await;
+        assert!(gone.is_err());
+        assert_eq!(slot_view(&view_of(&base).await, "alpha")["running"].as_bool(), Some(true), "the run goes on after its caller hung up");
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let view = view_of(&base).await;
+        let alpha = slot_view(&view, "alpha");
+        assert_eq!((alpha["version"].as_str(), alpha["running"].as_bool(), hit.load(std::sync::atomic::Ordering::SeqCst)), (Some("v32"), Some(false), 1));
+        assert_eq!((view["events"][0]["status"].as_str(), view["events"][0]["version"].as_str()), (Some("ok"), Some("v32")), "the end is in the audit for the page to find");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn sleepy_root(name: &str, secs: &str) -> PathBuf {
         let root = test_dir(name);
         std::fs::create_dir_all(root.join("scripts")).unwrap();

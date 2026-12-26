@@ -43,6 +43,8 @@ function startFake(opts = {}) {
     f.rescans = 0;
     f.editDeploys = null;
     f.editSlots = null;
+    f.onPost = null;
+    f.build = 'fakebuild';
     f.editBuilt = null;
     f.builtAfter = 12;
     f.tagged = false;
@@ -134,7 +136,7 @@ function startFake(opts = {}) {
   function monitor() {
     return {
       now: iso(nowMs()),
-      monitor: { build: 'fakebuild', up_secs: 86400, check_every_secs: 15, errors_every_secs: 60, metrics_every_secs: 15, down_after: 3, webhook: false, user: 'pl-user' },
+      monitor: { build: f.build, up_secs: 86400, check_every_secs: 15, errors_every_secs: 60, metrics_every_secs: 15, down_after: 3, webhook: false, user: 'pl-user' },
       targets: names().map(target),
       probes: [
         { name: 'hub', url: 'https://hub.box.example/health', status: 'up', since: at(86400), failures: 0, checked_at: checkAt(), last_ok: checkAt(), latency_ms: 30, http_status: 200, reason: null, uptime_24h: 100, uptime_7d: 100, hours: [], recent: [{ at: at(4), ok: true, status: 200, ms: 30 }], events: [] },
@@ -388,10 +390,16 @@ function startFake(opts = {}) {
       req.on('data', (c) => { raw += c; });
       req.on('end', () => {
         let keys = [];
+        let sent = {};
+        try { sent = JSON.parse(raw || '{}'); } catch { sent = {}; }
         try { const j = JSON.parse(raw || '{}'); keys = j && typeof j === 'object' ? Object.keys(j).sort() : []; } catch { keys = ['(not json)']; }
         f.posts.push({ method: 'POST', path: p, keys, test: f.test });
         if (!writeOk(p)) { f.unknown.push(`POST ${p}`); send(404, JSON.stringify({ error: 'not found' })); return; }
         count(p);
+        if (f.onPost && /\/slots\/(deploy|promote)$/.test(p)) {
+          Promise.resolve(f.onPost(p, sent)).then((got) => (got ? send(got[0], typeof got[1] === 'string' ? got[1] : JSON.stringify(got[1])) : req.socket.destroy()));
+          return;
+        }
         if (p === '/api/monitor/logout') { res.writeHead(204); res.end(); return; }
         send(p.endsWith('/allow') ? 201 : 200, JSON.stringify({ ok: true, id: 9 }));
       });
@@ -446,6 +454,8 @@ function startFake(opts = {}) {
         setDeploys: (fn) => { f.editDeploys = fn; },
         setBuilt: (fn) => { f.editBuilt = fn; },
         setSlots: (fn) => { f.editSlots = fn; },
+        setPost: (fn) => { f.onPost = fn; },
+        setBuild: (v) => { f.build = v; },
         at,
         oneMachine: (on) => { f.one = on; },
         setClock: (c) => { f.clock = c; },

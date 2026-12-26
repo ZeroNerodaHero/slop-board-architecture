@@ -2285,6 +2285,20 @@ async function dialogsOpenOnSafeButton(browser) {
       await page.waitForTimeout(650);
       FAKE.setSlot('alpha', 'v824');
       await page.click('#slot-deploy-go');
+      await page.waitForFunction(() => document.querySelector('#says .say b') && document.querySelector('#says .say b').textContent === 'alpha is already on v824', null, { timeout: 10000 });
+      const under = await page.evaluate(() => [document.getElementById('slot-deploy').open, document.getElementById('note').open, document.activeElement.dataset.slot || '']);
+      expect(under.join() === 'false,false,alpha', `${width}: a refused deploy left ${under.join()}, want no dialog and focus on alpha`);
+      await page.click('.scard[data-slot="charlie"]');
+      await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+      await page.evaluate(() => {
+        const row = [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === 'v824');
+        row.disabled = false;
+        const list = [...document.querySelectorAll('.spick-row')];
+        window.__row = list.indexOf(row);
+      });
+      FAKE.setSlot('charlie', 'v824');
+      await polls(page, '/api/monitor/slots', 1, 40000);
+      await page.evaluate(() => { const row = document.querySelectorAll('.spick-row')[window.__row]; row.disabled = false; row.click(); });
       await page.waitForSelector('#note[open]', { timeout: 10000 });
       const said = await page.textContent('#note-text');
       const nfirst = await focus();
@@ -3305,14 +3319,14 @@ async function deployChoiceMainStates(browser) {
   expect(/several versions for this build \(off\)$/.test(r.line), `several versions: ${r.line}`);
   out.push('no version and several versions');
   r = await read({}, 'ccccccc', mainSlot({ running: true, asked: 'v690' }));
-  expect(/deploying \(off\)$/.test(r.line), `main running: ${r.line}`);
+  expect(/promoting \(off\)$/.test(r.line), `main running: ${r.line}`);
   for (const [k, word] of [['timed_out', 'timed out'], ['lost_track', 'lost track'], ['failed', 'failed']]) {
     r = await read({}, 'ccccccc', mainSlot({ [k]: true }));
     expect(r.line.endsWith(` ${word}`), `main ${k}: ${r.line}`);
     r = await read({}, 'aaaaaaa', mainSlot({ [k]: true }));
     expect(r.line.endsWith('current (off)'), `main ${k} on the build live everywhere: ${r.line}`);
   }
-  out.push('deploying when the server runs one, failed states stay pressable, but current wins on the live build');
+  out.push('promoting when the server runs one, failed states stay pressable, but current wins on the live build');
   r = await read({}, 'ccccccc', mainSlot({ version: 'v853+abc1234' }));
   expect(r.line === 'v853+abc1234 → v806 roll back', `a hand-deploy name: ${r.line}`);
   r = await read({}, 'ccccccc', mainSlot({ version: '1234567' }));
@@ -3346,14 +3360,14 @@ async function deployChoiceMainStates(browser) {
     await page.waitForTimeout(700);
     await page.click('#slot-promote-go');
     await page.waitForFunction(() => !document.getElementById('slot-promote').open, null, { timeout: 15000 });
-    await page.waitForFunction(() => document.querySelector('.scard[data-slot="main"] .spill').textContent === 'deploying', null, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('.scard[data-slot="main"] .spill').textContent === 'promoting', null, { timeout: 10000 });
     await choiceOpen(page, 'ccccccc');
     const es = await choiceRead(page);
-    expect(/deploying \(off\)$/.test(mainLine(es)) && promotes.length === 1 && parked.length >= 1, `while this page's promote finishes: ${mainLine(es)}, ${promotes.length} answered in the browser, ${parked.length} reloads held`);
+    expect(/promoting \(off\)$/.test(mainLine(es)) && promotes.length === 1 && parked.length >= 1, `while this page's promote finishes: ${mainLine(es)}, ${promotes.length} answered in the browser, ${parked.length} reloads held`);
     expect(!FAKE.posts.some((p) => /\/slots\/promote$/.test(p.path)), 'a promote post reached the fake');
     expect(!aborted.some((a) => /promote/.test(a)), 'a promote request left for another host');
     await page.keyboard.press('Escape');
-    out.push('deploying while this page holds a promote, whose one post was answered by the in-browser stub and never reached the fake');
+    out.push('promoting while this page holds a promote, whose one post was answered by the in-browser stub and never reached the fake');
   } finally {
     await held.context.close();
   }
@@ -3679,17 +3693,281 @@ async function deployChoicePressComparesDrawn(browser) {
   }
 }
 
-const FROZEN = { slotInfo: '11ab16fb29b3093a', deploySlot: 'b0718588e00f667a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '131718960e17f100', slotStrip: 'ea0bb8995e89e09d', pickRows: '7e3ed944fef81bb4', placePicker: '58a437348a8092c0', openPicker: 'dbc9eb9bbc89a9b5', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: '4e7d785f95c21886', note: '1a0f60a846f7fe62', openSlotDeploy: '9cc13df8c18c6732', openPromote: '1f1198507857c171', sendJson: 'e74b0d95d2644c67' };
+function fakeRuns({ hold = 1500 } = {}) {
+  const run = { going: '', asked: '', on: {}, events: [], id: 100, posts: [], ends: [], hold };
+  const event = (slot, version, op, status, error = '') => run.events.unshift({ id: (run.id += 1), op, slot, version, services: [], by: 'gh:pl-gh', at: new Date().toISOString(), status, error, duration_ms: 1000 });
+  FAKE.setSlots((s) => ({
+    ...s,
+    slots: s.slots.map((x) => (run.going === x.slot ? { ...x, version: '', running: true, asked: run.asked, at: new Date().toISOString() } : run.on[x.slot] ? { ...x, version: run.on[x.slot], at: new Date().toISOString() } : x)),
+    events: [...run.events, ...s.events],
+  }));
+  run.start = (slot, version, op = 'slot') => { run.going = slot; run.asked = version; event(slot, version, op, 'started'); };
+  run.end = (status = 'ok', error = '') => {
+    const slot = run.going;
+    if (status === 'ok') run.on[slot] = run.asked;
+    event(slot, run.asked, slot === 'main' ? 'promote' : 'slot', status, error);
+    run.going = '';
+  };
+  run.busy = (slot, version) => event(slot, version, 'slot', 'busy', 'runner is busy with an earlier run');
+  run.answer = async (path, sent) => {
+    const slot = path.endsWith('promote') ? 'main' : sent.slot;
+    run.start(slot, sent.version, slot === 'main' ? 'promote' : 'slot');
+    await new Promise((ok) => { run.finish = ok; if (run.hold) setTimeout(ok, run.hold); });
+    if (run.going) run.end();
+    return [200, { ok: true, slot, version: sent.version }];
+  };
+  FAKE.setPost((path, sent) => { run.posts.push([path.split('/').pop(), sent.slot || 'main', sent.version, sent.voice]); return run.answer(path, sent); });
+  return run;
+}
+
+const card = (page, slot) => page.evaluate((s) => {
+  const c = document.querySelector(`.scard[data-slot="${s}"]`);
+  const t = c.querySelector('.s-follow');
+  return { word: c.querySelector('.spill').textContent, rel: c.querySelector('.s-rel').textContent, line: c.querySelector('.s-meta').textContent, tag: t ? t.textContent : '', h: Math.round(c.getBoundingClientRect().height) };
+}, slot);
+const cardSays = (page, slot, word, ms = 15000) => page.waitForFunction(([s, w]) => { const c = document.querySelector(`.scard[data-slot="${s}"] .spill`); return c && c.textContent === w; }, [slot, word], { timeout: ms });
+const saysText = (page) => page.evaluate(() => [...document.querySelectorAll('#says .say')].map((b) => [...b.querySelectorAll('b, span')].map((x) => x.textContent).join(' / ')));
+const saysNow = (page, text, ms = 20000) => page.waitForFunction((t) => [...document.querySelectorAll('#says .say')].some((b) => [...b.querySelectorAll('b, span')].map((x) => x.textContent).join(' / ') === t), text, { timeout: ms }).catch(async () => { throw new Error(`no note "${text}", there is "${(await saysText(page)).join('" and "')}"`); });
+
+async function askRun(page, slot, version) {
+  const dlg = slot === 'main' ? 'slot-promote' : 'slot-deploy';
+  await page.click(`.scard[data-slot="${slot}"]`);
+  await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+  await page.evaluate((v) => [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === v).click(), version);
+  await page.waitForSelector(`#${dlg}[open]`, { timeout: 5000 });
+  await page.waitForTimeout(650);
+  return dlg;
+}
+
+async function pressRun(page, slot, version) {
+  const dlg = await askRun(page, slot, version);
+  await page.click(`#${dlg}-go`);
+  return page.evaluate(([d, s]) => ({ open: document.getElementById(d).open, word: document.querySelector(`.scard[data-slot="${s}"] .spill`).textContent }), [dlg, slot]);
+}
+
+const shot = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
+
+async function deployRunsBehind(browser) {
+  const out = [];
+  for (const [width, height] of [[1280, 800], [390, 844]]) {
+    FAKE.reset({ clock: 'live', baseNow: true });
+    const run = fakeRuns({ hold: 0 });
+    const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width, height }, ...(width < 721 ? { hasTouch: true, isMobile: true } : {}) });
+    try {
+      await page.waitForSelector('.scard[data-slot="alpha"]', { timeout: 20000 });
+      await polls(page, '/api/monitor/slots', 1);
+      const before = await card(page, 'alpha');
+      FAKE.delay('/api/monitor/slots', 900);
+      const pressed = await pressRun(page, 'alpha', 'v824');
+      expect(!pressed.open && pressed.word === 'checking', `${width}: right after the press ${JSON.stringify(pressed)}`);
+      const checking = await card(page, 'alpha');
+      expect(checking.rel === before.rel && checking.line === 'v824 is next' && checking.h === before.h, `${width}: while checking ${JSON.stringify(checking)}, before ${JSON.stringify(before)}`);
+      await shot(page, `checking-${width}`);
+      await cardSays(page, 'alpha', 'deploying');
+      FAKE.delay('/api/monitor/slots', 0);
+      const going = await card(page, 'alpha');
+      expect(going.rel === before.rel && going.line === 'v824 in progress' && going.h === before.h, `${width}: while deploying ${JSON.stringify(going)}`);
+      await shot(page, `deploying-${width}`);
+      expect(!(await page.evaluate(() => document.querySelector('dialog[open]'))), `${width}: a dialog stands in front of the page`);
+      await page.click('.scard[data-slot="alpha"]');
+      await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+      const rows = await page.evaluate(() => [...document.querySelectorAll('.spick-row')].map((r) => `${r.querySelector('.spick-rel').textContent} ${r.querySelector('.spick-btn').textContent}${r.disabled ? ' off' : ''}`));
+      expect(rows[1] === 'v824 deploying off' && rows.every((r) => r.endsWith(' off')), `${width}: alpha's own list reads ${rows.join(', ')}`);
+      await page.keyboard.press('Escape');
+      await page.click('table.dps tr.pick >> nth=1');
+      await page.waitForSelector('.drawer.on', { timeout: 5000 });
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.drawer.on'), null, { timeout: 5000 });
+      const second = await pressRun(page, 'charlie', 'v823');
+      expect(!second.open, `${width}: the second dialog stayed`);
+      await saysNow(page, 'charlie waits for alpha / keep this page open');
+      expect((await card(page, 'charlie')).word === 'waiting' && run.posts.length === 1, `${width}: charlie ${JSON.stringify(await card(page, 'charlie'))} with ${run.posts.length} posts`);
+      await shot(page, `waiting-${width}`);
+      run.finish();
+      await saysNow(page, 'alpha is on v824');
+      const done = await card(page, 'alpha');
+      expect(done.rel === 'v824' && done.word !== 'deploying' && done.h === before.h, `${width}: after it ${JSON.stringify(done)}`);
+      const box = await page.evaluate(() => { const r = document.querySelector('#says').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth; });
+      expect(box, `${width}: the note runs off the screen`);
+      await shot(page, `ended-${width}`);
+      await cardSays(page, 'charlie', 'deploying');
+      for (let i = 0; i < 100 && run.going !== 'charlie'; i += 1) await page.waitForTimeout(100);
+      expect(run.going === 'charlie', `${width}: charlie was never sent`);
+      run.finish();
+      await saysNow(page, 'charlie is on v823');
+      expect(JSON.stringify(run.posts) === JSON.stringify([['deploy', 'alpha', 'v824', undefined], ['deploy', 'charlie', 'v823', undefined]]), `${width}: posted ${JSON.stringify(run.posts)}`);
+      await page.waitForFunction(() => !document.querySelector('#says .say'), null, { timeout: 15000 });
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      out.push(`${width}: the dialog shuts at the press, alpha checks then deploys, the list, a row and a second slot work meanwhile, the second waits its turn, both end in a note that leaves`);
+    } finally {
+      await context.close();
+    }
+  }
+  return out.join('; ');
+}
+
+async function deployFailsInWords(browser) {
+  FAKE.reset({ clock: 'live', baseNow: true });
+  const run = fakeRuns({ hold: 300 });
+  const { context, page, errors } = await open(browser, '#tab=deploys');
+  const good = run.answer;
+  try {
+    await page.waitForSelector('.scard[data-slot="alpha"]', { timeout: 20000 });
+    await polls(page, '/api/monitor/slots', 1);
+    run.answer = async (path, sent) => { run.start(sent.slot, sent.version); run.end('error', 'no space left'); return [503, { error: 'no space left' }]; };
+    await pressRun(page, 'alpha', 'v824');
+    await saysNow(page, 'v824 did not reach alpha / no space left');
+    let c = await card(page, 'alpha');
+    expect(c.rel === 'v699' && c.tag === 'v824 failed', `after a failure ${JSON.stringify(c)}`);
+    await shot(page, 'failed-1280');
+    await page.waitForTimeout(9500);
+    expect((await saysText(page)).length === 1, 'the failure note left by itself');
+    await page.click('#says .say .x');
+    expect(!(await saysText(page)).length, 'the close button left the note');
+    await page.reload();
+    await page.waitForFunction(() => { const t = document.querySelector('.scard[data-slot="alpha"] .s-follow'); return t && t.textContent === 'v824 failed'; }, null, { timeout: 20000 });
+    run.answer = async (path, sent) => { run.busy(sent.slot, sent.version); return [423, { error: 'runner is busy with an earlier run' }]; };
+    await pressRun(page, 'alpha', 'v823');
+    await saysNow(page, 'v823 did not reach alpha / another deploy is running, try again');
+    c = await card(page, 'alpha');
+    expect(c.tag === 'v823 failed', `after a refusal ${JSON.stringify(c)}`);
+    run.answer = async () => [400, { error: 'version is not released' }];
+    await pressRun(page, 'charlie', 'v823');
+    await saysNow(page, 'v823 did not reach charlie / version is not released');
+    expect((await card(page, 'charlie')).tag === 'v823 failed', 'a refusal the server does not record leaves no mark');
+    run.answer = async () => [504, { error: 'timed out, may still finish' }];
+    await pressRun(page, 'beta', 'v823');
+    await saysNow(page, 'beta timed out, v823 may still finish');
+    run.answer = good;
+    await pressRun(page, 'alpha', 'v824');
+    await cardSays(page, 'alpha', 'deploying');
+    expect(!(await card(page, 'alpha')).tag, 'the failed mark stays through the next deploy');
+    await saysNow(page, 'alpha is on v824');
+    c = await card(page, 'alpha');
+    expect(c.rel === 'v824' && !c.tag, `after the next deploy ${JSON.stringify(c)}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'a failure, a refusal and a timeout say so and stay until closed, the slot keeps its failed mark over a reload and loses it with the next deploy';
+  } finally {
+    await context.close();
+  }
+}
+
+async function deployOutlivesTheLine(browser) {
+  FAKE.reset({ clock: 'live', baseNow: true });
+  const run = fakeRuns();
+  const { context, page, errors } = await open(browser, '#tab=deploys');
+  const asked = [];
+  page.on('request', (q) => { if (/\/slots\/(deploy|promote)$/.test(q.url())) asked.push(q.postData()); });
+  try {
+    await page.waitForSelector('.scard[data-slot="alpha"]', { timeout: 20000 });
+    await polls(page, '/api/monitor/slots', 1);
+    run.answer = async (path, sent) => { run.start(sent.slot, sent.version); return null; };
+    await pressRun(page, 'alpha', 'v824');
+    await cardSays(page, 'alpha', 'deploying');
+    FAKE.setBuild('nextbuild');
+    await page.evaluate(() => { window.__same = true; });
+    await page.waitForTimeout(7000);
+    expect((await card(page, 'alpha')).word === 'deploying' && !(await saysText(page)).length, `a dropped line ended the watch: ${(await saysText(page)).join()}`);
+    expect(await page.evaluate(() => window.__same === true), 'a new stats build reloaded the page in the middle of a deploy');
+    FAKE.setBuild('fakebuild');
+    run.end();
+    await saysNow(page, 'alpha is on v824');
+    run.answer = async (path, sent) => { run.start(sent.slot, sent.version); return [524, '<html>timeout</html>']; };
+    await pressRun(page, 'alpha', 'v823');
+    await cardSays(page, 'alpha', 'deploying');
+    await page.waitForTimeout(3500);
+    await page.reload();
+    await cardSays(page, 'alpha', 'deploying', 20000);
+    await page.click('.scard[data-slot="alpha"]');
+    await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+    expect(await page.evaluate(() => [...document.querySelectorAll('.spick-row')].every((r) => r.disabled)), 'after a reload the running slot can be sent again');
+    await page.keyboard.press('Escape');
+    run.end();
+    await page.waitForFunction(() => document.querySelector('.scard[data-slot="alpha"] .s-rel').textContent === 'v823', null, { timeout: 12000 });
+    run.answer = async () => null;
+    await pressRun(page, 'charlie', 'v824');
+    await saysNow(page, 'v824 did not reach charlie / it never started, try again', 30000);
+    expect(asked.length === 3, `the page asked ${asked.length} times, want 3: ${asked.join(' ')}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'a dropped line and a proxy timeout keep the slot on deploying until the server ends it, a reload shows it too, a new stats build waits, one that never started says so, and the page asks once for each' + ` (${asked.length} asked, ${run.posts.length} arrived)`;
+  } finally {
+    await context.close();
+  }
+}
+
+async function promoteRunsBehind(browser) {
+  FAKE.reset({ clock: 'live', baseNow: true });
+  const run = fakeRuns({ hold: 0 });
+  const { context, page, errors } = await open(browser, '#tab=deploys');
+  try {
+    await page.waitForSelector('.scard[data-slot="main"]', { timeout: 20000 });
+    await polls(page, '/api/monitor/slots', 1);
+    await askRun(page, 'main', 'v824');
+    await page.click('#slot-promote label');
+    await page.click('#slot-promote-go');
+    const now = await page.evaluate(() => [document.getElementById('slot-promote').open, document.querySelector('.scard[data-slot="main"] .spill').textContent]);
+    expect(!now[0] && ['checking', 'promoting'].includes(now[1]), `right after the press ${now.join()}`);
+    await cardSays(page, 'main', 'promoting');
+    await shot(page, 'promoting-1280');
+    run.finish();
+    await saysNow(page, 'main is on v824');
+    expect((await card(page, 'main')).rel === 'v824', 'main does not show v824');
+    expect(JSON.stringify(run.posts) === JSON.stringify([['promote', 'main', 'v824', true]]), `posted ${JSON.stringify(run.posts)}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'one press shuts the question, main says promoting, voice goes along, one post, and a note ends it';
+  } finally {
+    await context.close();
+  }
+}
+
+async function deployPressGuards(browser) {
+  FAKE.reset({ clock: 'live', baseNow: true });
+  const run = fakeRuns({ hold: 2500 });
+  const { context, page, errors } = await open(browser, '#tab=deploys');
+  try {
+    await page.waitForSelector('.scard[data-slot="alpha"]', { timeout: 20000 });
+    await polls(page, '/api/monitor/slots', 1);
+    await askRun(page, 'alpha', 'v824');
+    const at = await page.evaluate(() => { const r = document.getElementById('slot-deploy-go').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    const hash = await page.evaluate(() => location.hash);
+    await page.mouse.dblclick(at.x, at.y);
+    await page.waitForTimeout(200);
+    const after = await page.evaluate(() => [location.hash, !!document.querySelector('.spick, .bchoice, dialog[open]')]);
+    expect(after[0] === hash && !after[1], `the second click of a double click hit the page behind: ${after.join()}`);
+    await cardSays(page, 'alpha', 'deploying');
+    await saysNow(page, 'alpha is on v824');
+    expect(run.posts.length === 1, `a double click posted ${run.posts.length}`);
+    await askRun(page, 'charlie', 'v823');
+    await page.focus('#slot-deploy-go');
+    await page.keyboard.down('Enter');
+    for (let i = 0; i < 4; i += 1) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    expect(!(await page.evaluate(() => document.querySelector('.spick, dialog[open]'))), 'a held Enter opened something behind');
+    await saysNow(page, 'charlie is on v823');
+    expect(run.posts.length === 2, `a held Enter posted ${run.posts.length - 1}`);
+    await askRun(page, 'beta', 'v824');
+    await page.route('**/api/monitor/slots', (route) => route.fulfill({ status: 500, json: { error: 'down' } }));
+    await page.click('#slot-deploy-go');
+    await saysNow(page, 'v824 did not reach beta / could not check beta, try again');
+    expect((await card(page, 'beta')).tag === 'v824 failed' && run.posts.length === 2, `an unchecked slot was sent: ${JSON.stringify(run.posts)}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'a double click and a held Enter send once and touch nothing behind, and a slot that can not be checked is never sent';
+  } finally {
+    await context.close();
+  }
+}
+
+const FROZEN = { slotInfo: '11ab16fb29b3093a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '40d5af084d38ae2d', slotStrip: '8ef28dd071bf791c', pickRows: 'd918c033e062d095', placePicker: '58a437348a8092c0', openPicker: 'dbc9eb9bbc89a9b5', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: 'd54a0574cb8c3e14', note: '1a0f60a846f7fe62', openSlotDeploy: '631b4ef1e8dd5aaa', openPromote: '8183030c1679e63c', sendJson: 'e74b0d95d2644c67' };
 
 async function oneWayToSend() {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'api', 'src', 'monitor.html'), 'utf8');
   const n = (s) => src.split(s).length - 1;
-  const want = [["sendJson('/api/monitor/slots/deploy'", 1], ["sendJson('/api/monitor/slots/promote'", 1], ['openSlotDeploy(', 2], ['openPromote(', 2], ['deploySlot(', 2], ['redeploy:', 0], ["redeploy'", 0], ['redeploy"', 0], ['pickVersion(', 3], ["pickVersion('main'", 0]];
+  const want = [["sendJson('/api/monitor/slots/deploy'", 1], ["sendJson('/api/monitor/slots/promote'", 1], ['openSlotDeploy(', 2], ['openPromote(', 2], ['startRun(', 3], ['send()', 1], ['redeploy:', 0], ["redeploy'", 0], ['redeploy"', 0], ['pickVersion(', 3], ["pickVersion('main'", 0]];
   const bad = want.filter(([s, k]) => n(s) !== k).map(([s, k]) => `${s} ${n(s)} times, want ${k}`);
   const words = src.split("main's version unknown, may redeploy it").join('');
   if (/redeploy/i.test(words)) bad.push('redeploy appears outside the confirm wording');
   const page = src.slice(src.indexOf('const PREVIEW_SLOTS'), src.indexOf('function deployCell('));
-  for (const k of ['openSlotDeploy(', 'openPromote(', 'deploySlot(', 'sendJson(', 'fetch(', 'showModal(', 'requestSubmit', '.submit(', 'dispatchEvent', 'armedAt', 'dp.busy[slot] =', 'dp.picker =', 'closePicker(', 'openPicker(', 'togglePicker(']) if (page.includes(k)) bad.push(`the choice code calls ${k}`);
+  for (const k of ['openSlotDeploy(', 'openPromote(', 'startRun(', 'sendJson(', 'fetch(', 'showModal(', 'requestSubmit', '.submit(', 'dispatchEvent', 'armedAt', 'dp.busy[slot] =', 'dp.busy =', 'dp.picker =', 'closePicker(', 'openPicker(', 'togglePicker(']) if (page.includes(k)) bad.push(`the choice code calls ${k}`);
   for (const [name, h] of Object.entries(FROZEN)) {
     const m = new RegExp(`\\n  (async )?function ${name}\\(`).exec(src);
     const body = m ? src.slice(m.index + 1, src.indexOf('\n  }\n', m.index) + 4) : '';
@@ -4163,6 +4441,11 @@ const NEW = [
   { name: 'buildsTwoHundred', fn: buildsTwoHundred },
   { name: 'oneWayToSend', fn: oneWayToSend },
   { name: 'deployFlowStaysOnTheFake', fn: deployFlowStaysOnTheFake, writes: ['/api/monitor/slots/deploy'] },
+  { name: 'deployRunsBehind', fn: deployRunsBehind, writes: ['/api/monitor/slots/deploy'] },
+  { name: 'deployFailsInWords', fn: deployFailsInWords, writes: ['/api/monitor/slots/deploy'] },
+  { name: 'deployOutlivesTheLine', fn: deployOutlivesTheLine, writes: ['/api/monitor/slots/deploy'] },
+  { name: 'promoteRunsBehind', fn: promoteRunsBehind, writes: ['/api/monitor/slots/promote'] },
+  { name: 'deployPressGuards', fn: deployPressGuards, writes: ['/api/monitor/slots/deploy'] },
   { name: 'noTitlesAnywhere', fn: noTitlesAnywhere },
   { name: 'hintsFollowHoverAndKeys', fn: hintsFollowHoverAndKeys },
   { name: 'copyIsShortAndLowercase', fn: copyIsShortAndLowercase },
@@ -4236,7 +4519,8 @@ async function main() {
   if (aborted.length) end.push(`FAIL  requests to another host: ${[...new Set(aborted)].join(', ')}`);
   else end.push('PASS  no request left 127.0.0.1');
   if (ran.has('deployFlowStaysOnTheFake')) {
-    const ok = deploysPosted.length === 1 && deploysPosted[0].test === 'deployFlowStaysOnTheFake';
+    const named = NEW.filter((t) => (t.writes || []).some((w) => /\/slots\/(deploy|promote)$/.test(w))).map((t) => t.name);
+    const ok = deploysPosted.filter((p) => p.test === 'deployFlowStaysOnTheFake').length === 1 && deploysPosted.every((p) => named.includes(p.test));
     end.push(`${ok ? 'PASS' : 'FAIL'}  deploy and promote posts: ${deploysPosted.length}${deploysPosted.length ? `, ${deploysPosted.map((p) => `${p.path} [${p.keys.join(',')}] in ${p.test}`).join('; ')}` : ''}`);
   }
   if (FAKE.unknown.length) end.push(`note  unknown routes asked: ${[...new Set(FAKE.unknown)].join(', ')}`);

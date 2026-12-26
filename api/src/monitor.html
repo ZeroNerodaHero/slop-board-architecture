@@ -91,6 +91,19 @@
     #note .x { width: 44px; height: 44px; }
     #note p { margin: 28px 0 24px; }
   }
+  #says { position: fixed; right: 16px; bottom: 16px; z-index: var(--z-hint); width: min(22rem, calc(100vw - 2rem)); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  #says .say { position: relative; padding: 12px 44px 12px 12px; box-sizing: border-box; background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); border-left: 2px solid var(--blue); pointer-events: auto; overflow-wrap: anywhere; }
+  #says .say.up { border-left-color: var(--up); }
+  #says .say.down { border-left-color: var(--down); }
+  #says .say b { display: block; font-weight: 600; line-height: 1.35; }
+  #says .say span { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--t2); }
+  #says .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; }
+  #says .x svg { display: block; width: 12px; height: 12px; stroke: currentColor; stroke-width: 2; }
+  @media (max-width: 767px) {
+    #says { right: 1rem; bottom: calc(16px + env(safe-area-inset-bottom)); }
+    #says .say { min-height: 56px; padding-right: 60px; }
+    #says .x { width: 44px; height: 44px; }
+  }
   #ask { width: min(22rem, calc(100vw - 2rem)); background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; box-sizing: border-box; }
   #ask::backdrop { background: rgb(15 17 21 / .7); }
   #ask p { margin: 18px 0 14px; text-align: center; font-weight: 600; overflow-wrap: anywhere; }
@@ -941,6 +954,7 @@
   <dialog id="slot-deploy" aria-labelledby="slot-deploy-title"><button id="slot-deploy-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-deploy-title" class="title">deploy</p><form id="slot-deploy-form"><div class="foot"><button type="button" id="slot-deploy-cancel" class="btn">cancel</button><button type="submit" id="slot-deploy-go" class="btn save">deploy</button></div></form></dialog>
   <dialog id="slot-promote" aria-labelledby="slot-promote-title"><button id="slot-promote-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-promote-title" class="title">promote</p><form id="slot-promote-form"><p id="slot-promote-unknown" class="maybe">main's version unknown, may redeploy it</p><label><input id="slot-promote-voice" type="checkbox"> include voice</label><div class="foot"><button type="button" id="slot-promote-no" class="btn">cancel</button><button type="submit" id="slot-promote-go" class="btn save">promote</button></div></form></dialog>
   <main id="main" role="tabpanel"></main>
+  <div id="says" role="status" aria-live="polite"></div>
 </div>
 <script>
 (() => {
@@ -1161,13 +1175,14 @@
   const mc = { data: null, error: null, at: 0 };
   const am = { data: null, error: null, at: 0, built: null };
   const MACHINES_EVERY = 5000;
-  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, open: '', picker: '', slots: null, pick: '', go: '', busy: {}, promote: '', choice: '', held: false, sub: 'deploys', drawer: null, grip: null, dsig: '', order: [], shown: null, rows: [] };
+  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, open: '', picker: '', slots: null, pick: '', go: '', busy: {}, failed: {}, promote: '', choice: '', held: false, sub: 'deploys', drawer: null, grip: null, dsig: '', order: [], shown: null, rows: [] };
   const DEPLOYS_SHOWN = 100;
   const bt = { data: null, error: '', at: 0, q: '', open: new Set(), days: new Set(), inner: new Set(), last: '', goto: '', shell: null, drawn: '', index: null };
   const BUILT_EVERY = 300000;
   const BUILT_DAY_SHOWS = 12;
   const DP_SUBS = ['deploys', 'builds', 'timeline'];
   const DEPLOYS_EVERY = 30000;
+  const RUNNING_EVERY = 4000;
   const REPO = 'https://github.com/ZeroNerodaHero/slop-stream-architecture';
   let state = null, stateError = null, pageBuild = null;
   const charts = [];
@@ -6371,7 +6386,7 @@
       build: toSlot ? '' : d.build, reloads: toSlot || !d.build ? null : c.chunk_reload, stuck: toSlot || !d.build ? null : c.chunk_stuck,
       kept: toSlot ? [] : keptOf(d, machines).map((r, j) => [machines[j].name, r ? [r.present, r.listed, r.bytes, r.seq, r.at] : null]),
       before: prev ? prev.release : '',
-      now: info.slots.filter((s) => s.version && s.version === d.release).map((s) => s.slot),
+      now: [...info.slots.filter((s) => s.version && s.version === d.release).map((s) => s.slot), ...slotRows(data, info).filter((s) => askedOf(s) && askedOf(s) === d.release).map((s) => `${s.slot} ${workWord(s)}`)],
     };
   }
 
@@ -6517,33 +6532,6 @@
     openDeploy(order[j]);
   }
 
-  async function deploySlot(version, slot) {
-    dp.busy[slot] = version;
-    render();
-    try {
-      const r = await sendJson('/api/monitor/slots/deploy', { slot, version });
-      if (!r.ok) {
-        note(r.status === 504 ? `deploy to ${slot} timed out, may still finish` : (r.status === 409 || r.status === 423) && str(r.data.error) ? str(r.data.error) : `deploy to ${slot} failed: ${str(r.data.error) || 'no reason given'}`);
-        dp.at = 0;
-        await loadDeploys(true);
-        return false;
-      }
-      dp.at = 0;
-      await loadDeploys(true);
-      return true;
-    } catch (e) {
-      if (e.message !== 'signed out') {
-        note(`deploy to ${slot} failed: could not reach stats`);
-        dp.at = 0;
-        await loadDeploys(true);
-      }
-      return false;
-    } finally {
-      delete dp.busy[slot];
-      render();
-    }
-  }
-
   const SLOT_NAMES = ['main', 'alpha', 'beta', 'charlie'];
   let pickEl = null;
   const roughAgo = (iso, now) => `${human(secsSince(iso, now)).split(' ')[0]} ago`;
@@ -6604,9 +6592,31 @@
     });
   }
 
+  function workWord(s) {
+    const job = dp.busy[s.slot];
+    if (job && job.step !== 'sent') return job.step;
+    if (!job && !s.running) return '';
+    return s.slot === 'main' ? 'promoting' : 'deploying';
+  }
+
+  function askedOf(s) {
+    const job = dp.busy[s.slot];
+    return job ? job.version : s.running ? s.asked : '';
+  }
+
+  function failedMark(slot, data, info) {
+    const e = info.events.find((x) => x.slot === slot && ['slot', 'promote', 'main'].includes(x.op) && x.status !== 'denied' && !(x.by === 'auto' && x.status === 'busy'));
+    const own = dp.failed[slot];
+    const mark = own && !(e && e.id > own.after) ? own : e && e.by !== 'auto' && ['error', 'busy'].includes(e.status) ? e : null;
+    if (!mark) return null;
+    const top = slot === 'main' ? data.deploys[0] : null;
+    if (top && (Date.parse(top.at) || 0) > (Date.parse(mark.at) || 0)) return null;
+    return { version: mark.version, error: mark.error };
+  }
+
   function slotStatus(s, info) {
-    if (dp.busy[s.slot]) return { g: 'busy', word: 'deploying' };
-    if (s.running) return { g: 'busy', word: 'deploying' };
+    const work = workWord(s);
+    if (work) return { g: 'busy', word: work };
     if (s.lostTrack) return { g: 'warn', word: 'lost track' };
     if (s.timedOut) return { g: 'warn', word: 'timed out' };
     if (s.unknown) return { g: 'down', word: 'failed' };
@@ -6641,10 +6651,15 @@
       box.dataset.slot = s.slot;
       box.setAttribute('aria-haspopup', 'dialog');
       box.setAttribute('aria-expanded', 'false');
+      box.addEventListener('keydown', (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); });
+      const work = st.g === 'busy';
+      const job = dp.busy[s.slot];
+      const from = work && !s.version && job ? job.from : '';
       const head = el('span', 's-head');
       head.append(el('span', 's-name', s.slot));
       const live = info.live || liveOf(null);
-      const f = s.slot === info.follow.slot ? followTag(info.follow) : s.slot === 'main' && live.on ? liveTag(live) : null;
+      const mark = work || st.word === 'failed' ? null : failedMark(s.slot, data, info);
+      const f = mark ? { cls: ' down', text: `${mark.version} failed`, tip: RUN_WORDS[mark.error] || mark.error } : s.slot === info.follow.slot ? followTag(info.follow) : s.slot === 'main' && live.on ? liveTag(live) : null;
       if (f) {
         const tag = el('span', `s-follow${f.cls}${f.tip ? ' tipped' : ''}`, f.text);
         if (f.tip) {
@@ -6654,15 +6669,18 @@
         head.append(tag);
       }
       head.append(el('span', `tint spill${st.g ? ` ${st.g}` : ''}`, st.word));
-      const rel = el('span', `s-rel mono${s.version && !s.bare ? '' : ' none'}`, s.version ? (s.bare ? 'unknown' : s.release) : s.unknown ? 'unknown' : s.known ? 'not deployed' : '—');
+      const rel = el('span', `s-rel mono${(s.version && !s.bare) || from ? '' : ' none'}`, from ? from : s.version ? (s.bare ? 'unknown' : s.release) : s.unknown ? 'unknown' : s.known ? 'not deployed' : '—');
       const meta = el('span', 's-meta mono');
-      if (s.version) {
+      if (work) {
+        const asked = askedOf(s) || 'deploy';
+        meta.append(el('span', 's-line', job && job.step !== 'sent' ? `${asked} is next` : `${asked} in progress`));
+      } else if (s.version) {
         if (s.commit) meta.append(el('span', 'sha', s.commit.slice(0, 7)));
         if (s.pr) meta.append(el('span', null, `#${s.pr}`));
         if (s.branch) meta.append(el('span', null, s.branch));
         if (!meta.childNodes.length) meta.append(el('span', null, '—'));
       } else {
-        meta.append(el('span', 's-line', s.running ? (s.asked ? `${s.asked} in progress` : 'deploy in progress') : s.lostTrack ? (s.asked ? `stats restarted during ${s.asked}` : 'stats restarted mid-run') : s.timedOut ? (s.asked ? `${s.asked} may still finish` : 'may still finish') : s.unknown ? 'last deploy failed' : 'click to pick a version'));
+        meta.append(el('span', 's-line', s.lostTrack ? (s.asked ? `stats restarted during ${s.asked}` : 'stats restarted mid-run') : s.timedOut ? (s.asked ? `${s.asked} may still finish` : 'may still finish') : s.unknown ? 'last deploy failed' : 'click to pick a version'));
       }
       const foot = el('span', 's-foot mono');
       const age = el('span', 's-age', s.at ? roughAgo(s.at, now) : '—');
@@ -6678,18 +6696,19 @@
   function pickRows(s, data, q) {
     const want = q.trim().toLowerCase();
     const now = srvNow();
-    const busy = dp.busy[s.slot];
+    const work = workWord(s);
+    const asked = askedOf(s);
     const rows = (data.offered.length ? data.offered : sendable(data)).filter((d) => !want || [d.release, d.commit, d.pr ? `#${d.pr}` : '', d.subject].join(' ').toLowerCase().includes(want)).slice(0, DEPLOYS_SHOWN);
     if (!rows.length) return [el('div', 'spick-empty', 'no versions match')];
     return rows.map((d) => {
       const cur = !!s.version && (d.release === s.version || (!!s.dep && d.release === s.dep.release));
-      const going = busy === d.release;
+      const going = !!work && asked === d.release;
       const word = s.slot === 'main' ? 'promote' : 'deploy';
       const row = button(`spick-row${cur ? ' cur' : ''}`, null, () => pickVersion(s.slot, d.release));
-      row.disabled = cur || !!busy;
+      row.disabled = cur || !!work;
       const mid = el('span', 'spick-mid');
       mid.append(el('span', 'spick-subj', d.subject || '—'), el('span', 'spick-sub mono', [d.commit.slice(0, 7), d.pr ? `#${d.pr}` : '', d.at ? roughAgo(d.at, now) : ''].filter(Boolean).join(' · ')));
-      row.append(el('span', 'spick-rel mono', d.release), mid, el('span', `tint spick-btn ${cur ? 'up' : going ? 'busy' : 'go'}`, cur ? 'current' : going ? 'deploying' : word));
+      row.append(el('span', 'spick-rel mono', d.release), mid, el('span', `tint spick-btn ${going ? 'busy' : cur ? 'up' : 'go'}`, going ? work : cur ? 'current' : word));
       return row;
     });
   }
@@ -6846,7 +6865,7 @@
       const w = slotStatus(s, info);
       const now = runs(s);
       const e = { slot, version, shown: version ? `${now} → ${version}` : now, word: '', g: '', ok: false };
-      if (dp.busy[slot] || w.word === 'deploying') return { ...e, word: 'deploying', g: 'busy' };
+      if (w.g === 'busy') return { ...e, word: w.word, g: 'busy' };
       if (!version) return { ...e, word: why };
       const on = !!s.version && !!s.commit && (s.commit.startsWith(build) || build.startsWith(s.commit));
       if (runsAlready(slot, version) || on) return { ...e, shown: now, word: 'current', g: 'up' };
@@ -6862,7 +6881,7 @@
     const e = { slot: 'main', version, shown: version ? `${now} → ${version}` : now, word: '', g: '', ok: false };
     if (!s) return { ...e, word: 'slot states not loaded' };
     const w = slotStatus(s, info);
-    if (dp.busy.main || w.word === 'deploying') return { ...e, word: 'deploying', g: 'busy' };
+    if (w.g === 'busy') return { ...e, word: w.word, g: 'busy' };
     if (!version) return { ...e, word: why };
     const on = !!s.version && !!s.commit && (s.commit.startsWith(build) || build.startsWith(s.commit));
     if (liveEverywhere(build, dp.data) || runsAlready('main', version) || on) return { ...e, shown: now, word: 'current', g: 'up' };
@@ -7170,7 +7189,7 @@
     const d0 = dp.data;
     const info = slotInfo();
     const sig = d0
-      ? JSON.stringify([d0.version, d0.deploys.length, versionsSig(d0), dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages ? [m.pages.truncated, m.pages.releases] : m.agentBuild]), dp.error, info.slots, info.services, info.follow, info.live, info.events.length, SLOT_NAMES.map((n) => slotHealth(n, info)), dp.busy, st.edit])
+      ? JSON.stringify([d0.version, d0.deploys.length, versionsSig(d0), dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages ? [m.pages.truncated, m.pages.releases] : m.agentBuild]), dp.error, info.slots, info.services, info.follow, info.live, info.events.length, SLOT_NAMES.map((n) => [slotHealth(n, info), failedMark(n, d0, info)]), dp.busy, st.edit])
       : `none|${dp.error || ''}`;
     if (dp.picker && !(pickEl && pickEl.isConnected)) {
       dp.picker = '';
@@ -8440,7 +8459,7 @@
   }
 
   async function loadDeploys(force) {
-    if (!force && Date.now() - dp.at < DEPLOYS_EVERY) return false;
+    if (!force && Date.now() - dp.at < (slotInfo().slots.some((s) => s.running) ? RUNNING_EVERY : DEPLOYS_EVERY)) return false;
     dp.at = Date.now();
     try {
       const have = dp.data && dp.data.version ? `?have=${dp.data.version}` : '';
@@ -8609,7 +8628,7 @@
       return;
     }
     const build = next.monitor.build;
-    if (build && pageBuild && build !== pageBuild) {
+    if (build && pageBuild && build !== pageBuild && !Object.keys(dp.busy).length && !unread()) {
       location.reload();
       return;
     }
@@ -8650,6 +8669,40 @@
     document.getElementById('note-ok').focus();
   }
 
+  const $says = document.getElementById('says');
+  const says = new Map();
+  function unsay(slot) {
+    const s = says.get(slot);
+    if (!s) return;
+    says.delete(slot);
+    s.box.remove();
+  }
+  function say(slot, text, why, look) {
+    unsay(slot);
+    const box = el('div', `say${look ? ` ${look}` : ''}`);
+    const x = button('btn x', null, () => unsay(slot));
+    x.setAttribute('aria-label', 'close');
+    x.innerHTML = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg>';
+    box.append(el('b', null, text));
+    if (why) box.append(el('span', null, why));
+    box.append(x);
+    says.set(slot, { box, seen: 0, stays: look === 'down' });
+    $says.append(box);
+  }
+  const SAY_MS = 8000;
+  const SAY_STEP = 250;
+  const FAIL_MS = 60000;
+  const MOUSE = matchMedia('(hover: hover)');
+  const unread = () => [...says.values()].some((s) => s.seen < (s.stays ? FAIL_MS : SAY_MS));
+  setInterval(() => {
+    if (!says.size || document.hidden || dp.picker || document.querySelector('dialog[open]')) return;
+    for (const [slot, s] of says) {
+      if (s.box.matches(MOUSE.matches ? ':hover, :focus-within' : ':focus-within')) continue;
+      s.seen += SAY_STEP;
+      if (!s.stays && s.seen >= SAY_MS) unsay(slot);
+    }
+  }, SAY_STEP);
+
   for (const id of ['note-x', 'note-ok']) document.getElementById(id).addEventListener('click', () => $note.close());
   $note.addEventListener('close', () => arm());
 
@@ -8684,13 +8737,6 @@
     const box = document.querySelector(`.scard[data-slot="${slot}"]`);
     if (box) box.focus();
   }
-  function idle(b, word) {
-    b.disabled = false;
-    b.textContent = word;
-  }
-  function holdDialog(d, on) {
-    for (const x of d.querySelectorAll('.x, .foot button[type="button"], input')) x.disabled = on;
-  }
   let armedAt = 0;
   let openedAt = 0;
   let openPress = null;
@@ -8702,10 +8748,7 @@
     armedAt = openedAt + 500;
     openPress = lastPress;
   }
-  let submits = 0;
   const CHECK_MS = 4000;
-  const sending = { deploy: false, promote: false };
-  const owner = { deploy: 0, promote: 0 };
   async function freshSlots() {
     const before = dp.slotsRead || 0;
     dp.at = 0;
@@ -8717,14 +8760,20 @@
   const armed = (e) => performance.now() >= armedAt && !(e && e.detail > 1) && !nearOpen(e);
   for (const b of [$slotGo, $promoteGo]) b.addEventListener('click', (e) => { if (!armed(e)) e.preventDefault(); });
   document.querySelector('#slot-promote label').addEventListener('click', (e) => { if (performance.now() < armedAt) e.preventDefault(); });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && (($slotDeploy.open && sending.deploy) || ($slotPromote.open && sending.promote))) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }
+  let sentAt = -Infinity;
+  let sentPress = null;
+  window.addEventListener('click', (e) => {
+    if (!sentPress || !e.detail || performance.now() - sentAt > 500 || Math.hypot(e.clientX - sentPress.x, e.clientY - sentPress.y) > 32) return;
+    e.preventDefault();
+    e.stopPropagation();
   }, true);
+  function atWork(slot) {
+    if (!dp.busy[slot] && !(dp.data && workWord(slotRows(dp.data, slotInfo()).find((r) => r.slot === slot)))) return false;
+    note(`${slot} already has a deploy going`);
+    return true;
+  }
   function openSlotDeploy(version, slot) {
-    if (dp.busy[slot] || sending.deploy) return;
+    if (atWork(slot)) return;
     if (runsAlready(slot, version)) {
       note(`${slot} is already on ${version}`);
       return;
@@ -8732,124 +8781,152 @@
     dp.pick = version;
     dp.go = slot;
     document.getElementById('slot-deploy-title').textContent = `deploy ${version} to ${slot}`;
-    idle($slotGo, 'deploy');
-    holdDialog($slotDeploy, false);
     arm();
     $slotDeploy.showModal();
     document.getElementById('slot-deploy-cancel').focus();
   }
   function openPromote(version) {
-    if (sending.promote) return;
+    if (atWork('main')) return;
     dp.promote = version;
     document.getElementById('slot-promote-title').textContent = `promote ${version}`;
     const main = dp.data ? slotRows(dp.data, slotInfo()).find((r) => r.slot === 'main') : null;
     document.getElementById('slot-promote-unknown').classList.toggle('known', !!main && !!main.version && !main.bare);
     document.getElementById('slot-promote-voice').checked = false;
-    idle($promoteGo, 'promote');
-    holdDialog($slotPromote, false);
     arm();
     $slotPromote.showModal();
     document.getElementById('slot-promote-no').focus();
   }
-  $slotDeploy.addEventListener('cancel', (e) => { if ($slotGo.disabled) e.preventDefault(); });
-  $slotPromote.addEventListener('cancel', (e) => { if ($promoteGo.disabled) e.preventDefault(); });
-  $slotDeploy.addEventListener('close', () => {
-    if (sending.deploy) $slotDeploy.showModal();
-    else focusSlot(dp.go);
-  });
-  $slotPromote.addEventListener('close', () => {
-    if (sending.promote) $slotPromote.showModal();
-    else focusSlot('main');
-  });
+  $slotDeploy.addEventListener('close', () => focusSlot(dp.go));
+  $slotPromote.addEventListener('close', () => focusSlot('main'));
   for (const id of ['slot-deploy-x', 'slot-deploy-cancel']) document.getElementById(id).addEventListener('click', () => $slotDeploy.close());
   for (const id of ['slot-promote-x', 'slot-promote-no']) document.getElementById(id).addEventListener('click', () => $slotPromote.close());
-  document.getElementById('slot-deploy-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if ($slotGo.disabled || sending.deploy || !armed()) return;
-    const version = dp.pick;
-    const slot = dp.go;
-    const id = ++submits;
-    owner.deploy = id;
-    sending.deploy = true;
-    $slotGo.disabled = true;
-    $slotGo.textContent = 'checking';
-    holdDialog($slotDeploy, true);
-    const fresh = await freshSlots();
-    if (owner.deploy !== id) return;
-    const stop = (text) => {
-      sending.deploy = false;
-      idle($slotGo, 'deploy');
-      holdDialog($slotDeploy, false);
-      if ($slotDeploy.open) $slotDeploy.close();
-      note(text);
-    };
-    if (!fresh) return stop(`could not check ${slot}, try again`);
-    if (dp.pick !== version || dp.go !== slot || !$slotDeploy.open) return stop(`could not check ${slot}, try again`);
-    if (runsAlready(slot, version)) return stop(`${slot} is already on ${version}`);
-    $slotGo.textContent = 'deploying';
-    try {
-      await deploySlot(version, slot);
-    } finally {
-      if (owner.deploy === id) sending.deploy = false;
+
+  const TURN_MS = 3000;
+  const LOST_MS = 50 * 60000;
+  const RUN_WORDS = { 'runner is busy with an earlier run': 'another deploy is running, try again', 'runner is unreachable': 'the deploy machine did not answer' };
+  let turns = 0;
+  const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const rawSlot = (slot) => slotInfo().slots.find((s) => s.slot === slot) || {};
+  const lastEvent = () => slotInfo().events.reduce((a, e) => Math.max(a, e.id), 0);
+  const landed = (slot, version) => ({ look: 'up', text: `${slot} is on ${version}` });
+  const missed = (slot, version, why) => ({ look: 'down', text: `${version} did not reach ${slot}`, why: RUN_WORDS[why] || why || 'no reason given', failed: true });
+  const slow = (slot, version) => ({ look: 'down', text: `${slot} timed out, ${version} may still finish` });
+  const lost = (slot, version) => ({ look: 'down', text: `lost track of ${version} on ${slot}`, why: 'it may still finish' });
+
+  function aheadOf(slot, turn) {
+    return SLOT_NAMES.find((n) => n !== slot && dp.busy[n] && dp.busy[n].turn < turn) || SLOT_NAMES.find((n) => rawSlot(n).running) || '';
+  }
+
+  async function takeTurn(slot, job) {
+    let misses = 0;
+    for (;;) {
+      const waits = job.step === 'waiting';
+      if (await freshSlots()) {
+        misses = 0;
+        if (runsAlready(slot, job.version)) return { text: `${slot} is already on ${job.version}` };
+        if (!waits && rawSlot(slot).running) return { look: 'down', text: `${slot} already has a deploy going` };
+        const ahead = aheadOf(slot, job.turn);
+        if (!ahead) return null;
+        if (!waits) {
+          job.step = 'waiting';
+          say(slot, `${slot} waits for ${ahead}`, 'keep this page open');
+          render();
+        }
+      } else {
+        misses += 1;
+        if (!waits || misses > 20) return missed(slot, job.version, `could not check ${slot}, try again`);
+      }
+      await pause(TURN_MS);
     }
-    if (owner.deploy !== id) return;
-    idle($slotGo, 'deploy');
-    holdDialog($slotDeploy, false);
-    if ($slotDeploy.open) $slotDeploy.close();
-  });
-  document.getElementById('slot-promote-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if ($promoteGo.disabled || sending.promote || !armed()) return;
-    const version = dp.promote;
-    const id = ++submits;
-    owner.promote = id;
-    sending.promote = true;
-    $promoteGo.disabled = true;
-    $promoteGo.textContent = 'checking';
-    holdDialog($slotPromote, true);
-    const fresh = await freshSlots();
-    if (owner.promote !== id) return;
-    const stop = (text) => {
-      sending.promote = false;
-      idle($promoteGo, 'promote');
-      holdDialog($slotPromote, false);
-      if ($slotPromote.open) $slotPromote.close();
-      note(text);
-    };
-    if (!fresh || dp.promote !== version || !$slotPromote.open) return stop('could not check main, try again');
-    if (runsAlready('main', version)) return stop(`main is already on ${version}`);
-    $promoteGo.textContent = 'promoting';
-    dp.busy.main = version;
+  }
+
+  async function watchRun(slot, version, after) {
+    const until = Date.now() + LOST_MS;
+    let quiet = 0;
+    while (Date.now() < until) {
+      if (await freshSlots()) {
+        const raw = rawSlot(slot);
+        const mine = slotInfo().events.filter((e) => e.id > after && e.slot === slot && e.version === version);
+        const e = mine.find((x) => x.status !== 'denied') || mine[0];
+        const said = e ? e.status : '';
+        if (said === 'ok') return landed(slot, version);
+        if (!raw.running) {
+          if (said === 'timed out') return slow(slot, version);
+          if (['error', 'busy', 'denied'].includes(said)) return missed(slot, version, e.error);
+          if (raw.lostTrack) return lost(slot, version);
+          if (runsAlready(slot, version)) return landed(slot, version);
+          if (!slotInfo().slots.some((s) => s.running)) quiet += 1;
+          if (quiet > 3) return missed(slot, version, 'it never started, try again');
+        }
+      }
+      await pause(TURN_MS);
+    }
+    return lost(slot, version);
+  }
+
+  async function runOn(slot, job, send) {
+    const stop = await takeTurn(slot, job);
+    if (stop) return stop;
+    const { version } = job;
+    const after = lastEvent();
+    job.step = 'sent';
+    unsay(slot);
+    render();
+    let r = null;
+    try {
+      r = await send();
+    } catch (e) {
+      if (e.message === 'signed out') throw e;
+    }
+    const why = r ? str(r.data.error) : '';
+    if (!r || (r.ok ? r.data.ok !== true : !why)) return watchRun(slot, version, after);
+    await freshSlots();
+    if (r.ok) return landed(slot, version);
+    if (r.status === 504) return slow(slot, version);
+    if (r.status === 409) return { text: why };
+    return missed(slot, version, why);
+  }
+
+  async function startRun(slot, version, send) {
+    if (dp.busy[slot]) return;
+    const was = dp.data ? slotRows(dp.data, slotInfo()).find((r) => r.slot === slot) : null;
+    const job = { version, step: 'checking', turn: ++turns, from: was && was.version && !was.bare ? was.release : '' };
+    dp.busy[slot] = job;
+    delete dp.failed[slot];
+    unsay(slot);
     render();
     try {
-      const r = await sendJson('/api/monitor/slots/promote', { version, voice: document.getElementById('slot-promote-voice').checked });
-      sending.promote = false;
-      if (!r.ok) {
-        note(r.status === 504 ? 'promote to main timed out, may still finish' : (r.status === 409 || r.status === 423) && str(r.data.error) ? str(r.data.error) : `promote to main failed: ${str(r.data.error) || 'no reason given'}`);
-        dp.at = 0;
-        await loadDeploys(true);
-        return;
-      }
-      if ($slotPromote.open && dp.promote === version) $slotPromote.close();
-      dp.at = 0;
-      await loadDeploys(true);
-    } catch (err) {
-      sending.promote = false;
-      if (err.message !== 'signed out') {
-        note('promote to main failed: could not reach stats');
-        dp.at = 0;
-        await loadDeploys(true);
-      }
+      const end = await runOn(slot, job, send);
+      if (end.failed) dp.failed[slot] = { version, error: end.why, at: new Date(srvNow()).toISOString(), after: lastEvent() };
+      say(slot, end.text, end.why, end.look);
+    } catch (e) {
+      if (e.message !== 'signed out') throw e;
     } finally {
-      if (owner.promote === id) sending.promote = false;
-      delete dp.busy.main;
-      if (owner.promote === id) {
-        idle($promoteGo, 'promote');
-        holdDialog($slotPromote, false);
-        if ($slotPromote.open) $slotPromote.close();
-      }
+      delete dp.busy[slot];
       render();
     }
+  }
+
+  function shut(d) {
+    sentAt = performance.now();
+    sentPress = lastPress;
+    d.close();
+  }
+  document.getElementById('slot-deploy-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!$slotDeploy.open || !armed()) return;
+    const version = dp.pick;
+    const slot = dp.go;
+    shut($slotDeploy);
+    startRun(slot, version, () => sendJson('/api/monitor/slots/deploy', { slot, version }));
+  });
+  document.getElementById('slot-promote-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!$slotPromote.open || !armed()) return;
+    const version = dp.promote;
+    const voice = document.getElementById('slot-promote-voice').checked;
+    shut($slotPromote);
+    startRun('main', version, () => sendJson('/api/monitor/slots/promote', { version, voice }));
   });
 
   function renderGitHub(me) {
