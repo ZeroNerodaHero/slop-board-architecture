@@ -82,11 +82,26 @@ test('a group says its number, its members and that you are in it', () => {
 })
 
 test('a change is kept in every stored answer', () => {
-  queryClient.setQueryData(['search-all', null, 'apple'], { pages: [{ ...none, people, groups }], pageParams: [null] })
+  type Page = { people: typeof people; groups: { items: { mine: boolean; members?: number }[] } }
+  const keys = [
+    ['search-all', null, 'apple'],
+    ['search-all', null, 'apples']
+  ]
+  const uncounted = group('apples3', { members: undefined })
+  for (const queryKey of keys) queryClient.setQueryData(queryKey, { pages: [{ ...none, people, groups: kind([...groups.items, uncounted]) }], pageParams: [null] })
+  const pages = () => keys.map((queryKey) => queryClient.getQueryData<{ pages: Page[] }>(queryKey)!.pages[0]!)
   markFoundPerson('apple4', true)
   markFoundGroup('apples1', true)
-  const page = queryClient.getQueryData<{ pages: { people: typeof people; groups: typeof groups }[] }>(['search-all', null, 'apple'])!.pages[0]!
-  assert.deepEqual(page.people.items.map((one) => one.following), [true, true, false, true])
-  assert.deepEqual(page.groups.items.map((one) => one.mine), [true, true])
+  for (const page of pages()) {
+    assert.deepEqual(page.people.items.map((one) => one.following), [true, true, false, true])
+    assert.deepEqual(page.groups.items.map((one) => one.mine), [true, true, false])
+    assert.deepEqual(page.groups.items.map((one) => one.members), [2, 1200, undefined])
+  }
+  markFoundGroup('apples1', true)
+  markFoundGroup('apples3', true)
+  for (const page of pages()) {
+    assert.deepEqual(page.groups.items.map((one) => one.mine), [true, true, true])
+    assert.deepEqual(page.groups.items.map((one) => one.members), [2, 1200, undefined])
+  }
   queryClient.clear()
 })
