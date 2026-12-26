@@ -1,26 +1,39 @@
 type Spot = [Node, number] | null;
-type Shot = { parts: [Node, ChildNode[] | string][]; from: Spot; to: Spot };
+type Part = [Node, ChildNode[] | string];
+type Shot = { parts: Part[]; from: Spot; to: Spot };
 
-function shotOf(root: HTMLElement): Shot {
-  const parts: Shot['parts'] = [];
+const holds = (node: Node, kids: readonly ChildNode[]) => node.childNodes.length === kids.length && kids.every((kid, i) => node.childNodes[i] === kid);
+
+const isStill = ([node, was]: Part) => (typeof was === 'string' ? (node as Text).data === was : holds(node, was));
+
+function partsOf(root: HTMLElement, last: Part[]): Part[] {
+  const known = new Map(last.map((part) => [part[0], part]));
+  const parts: Part[] = [];
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-  for (let n: Node | null = root; n; n = walk.nextNode()) parts.push([n, n instanceof Text ? n.data : [...n.childNodes]]);
+  for (let n: Node | null = root; n; n = walk.nextNode()) {
+    const part = known.get(n);
+    parts.push(part && isStill(part) ? part : [n, n instanceof Text ? n.data : [...n.childNodes]]);
+  }
+  return parts.length === last.length && parts.every((part, i) => part === last[i]) ? last : parts;
+}
+
+function shotOf(root: HTMLElement, last: Part[] = []): Shot {
+  const parts = partsOf(root, last);
   const s = window.getSelection();
   const spot = (node: Node | null | undefined, offset = 0): Spot => (node && root.contains(node) ? [node, offset] : null);
   return { parts, from: spot(s?.anchorNode, s?.anchorOffset), to: spot(s?.focusNode, s?.focusOffset) };
 }
-
-const holds = (node: Node, kids: readonly ChildNode[]) => node.childNodes.length === kids.length && kids.every((kid, i) => node.childNodes[i] === kid);
 
 function pick({ from, to }: Shot) {
   if (from && to) window.getSelection()?.setBaseAndExtent(...from, ...to);
 }
 
 function show(shot: Shot) {
-  for (const [node, was] of shot.parts) {
-    if (typeof was !== 'string') {
-      if (!holds(node, was)) (node as HTMLElement).replaceChildren(...was);
-    } else if ((node as Text).data !== was) (node as Text).data = was;
+  for (const part of shot.parts) {
+    const [node, was] = part;
+    if (isStill(part)) continue;
+    if (typeof was === 'string') (node as Text).data = was;
+    else (node as HTMLElement).replaceChildren(...was);
   }
   pick(shot);
 }
@@ -70,12 +83,12 @@ export function ownSteps(root: HTMLElement, onStep: () => void) {
 
   return {
     press(change: () => boolean): boolean {
-      const was = shotOf(root);
+      const was = shotOf(root, steps[at - 1]?.now.parts);
       if (!change()) {
         show(was);
         return false;
       }
-      const now = shotOf(root);
+      const now = shotOf(root, was.parts);
       steps = [...steps.slice(0, at), { was, now }];
       note(now);
       at = count();
