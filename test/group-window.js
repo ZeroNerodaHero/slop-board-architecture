@@ -601,6 +601,53 @@ const CASES = {
       }
     }
   }, { media: true }],
+  'a playing voice message goes on when its channel is renamed': [async (at) => {
+    const { page, net } = at;
+    const row = `#chat-lines [data-id="${idOf(376)}"]`;
+    net.said.slide = net.said.glide = net.said.side;
+    const sound = () =>
+      page.evaluate(() => ({
+        there: window.heard.isConnected,
+        hosted: !!window.heard.closest('[data-put-away]'),
+        hosts: document.querySelectorAll('[data-put-away]').length
+      }));
+    const goesOn = async (when) => {
+      const now = await sound();
+      expect(now.there && now.hosted && now.hosts === 1, `${when}: ${JSON.stringify(now)}`);
+    };
+    const rename = async (channel, name) => {
+      net.sockets.at(-1).send(JSON.stringify({ type: 'group', group: NAME, what: 'channel_renamed', channel, name }));
+      await page.waitForFunction((name) => document.querySelector('#channel')?.textContent === `#${name}`, name);
+      await wait(500);
+    };
+    const putAway = async (when) => {
+      await at.scroll(0);
+      await until(async () => (await sound()).hosted, async () => `${when}: the voice is put away, ${JSON.stringify(await sound())}`, 5000);
+    };
+    await at.open('side');
+    await until(async () => {
+      if (await page.evaluate((row) => !!document.querySelector(`${row} audio`), row)) return true;
+      await page.evaluate((list) => (document.querySelector(list).scrollTop -= 200), LIST);
+      return false;
+    }, 'the voice is drawn');
+    await page.evaluate((row) => {
+      window.heard = document.querySelector(`${row} audio`);
+      document.querySelector(`${row} [data-chat-audio] button`).click();
+    }, row);
+    await until(() => page.evaluate(() => document.querySelectorAll('[data-playing]').length === 1), 'the voice plays');
+    await rename('side', 'slide');
+    const still = await sound();
+    expect(still.there && !still.hosted, `renamed on screen: ${JSON.stringify(still)}`);
+    await putAway('renamed, then scrolled away');
+    await goesOn('renamed, then scrolled away');
+    await rename('slide', 'glide');
+    await goesOn('scrolled away, then renamed');
+    await at.open();
+    await until(async () => {
+      const now = await sound();
+      return !now.there && now.hosts === 0;
+    }, async () => `renamed, then another channel: the voice ends, ${JSON.stringify(await sound())}`, 5000);
+  }, { media: true }],
   'a hidden tab asks once for newer lines while the server is down, and reads on when it is shown': async (at) => {
     await at.open();
     await readUp(at, 701);
