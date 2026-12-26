@@ -10,7 +10,8 @@ const DESK = box(320, 200, 960, 700)
 for (const [what, cover, lines, want] of [
   ['settings, the whole phone', box(0, 0, 390, 844), PHONE, true],
   ['the group drawer, nine tenths wide', box(39, 0, 390, 844), PHONE, true],
-  ['the menu, all but a strip', box(19.5, 0, 390, 844), PHONE, true],
+  ['the menu with its strip', box(0, 0, 390, 844), PHONE, true],
+  ['the menu alone, without its strip', box(46.8, 0, 390, 844), PHONE, false],
   ['the group drawer half pulled out', box(200, 0, 551, 844), PHONE, false],
   ['a confirm sheet at the bottom', box(0, 560, 390, 844), PHONE, false],
   ['a pin list from the top', box(0, 60, 390, 500), PHONE, false],

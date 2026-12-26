@@ -163,6 +163,7 @@ export function SwipeDrawer({ side, open, covered = false, stacked = false, stri
       ref={root}
       data-drawer={side}
       data-drawer-open={open || undefined}
+      data-covers={strip && open ? '' : undefined}
       className={cn('fixed inset-0 z-50 overflow-hidden max-md:bottom-auto max-md:top-[var(--vvt,0px)] max-md:h-[var(--vvh,100dvh)]', !shown && 'invisible', !open && 'pointer-events-none')}
     >
       <div

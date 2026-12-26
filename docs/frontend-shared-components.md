@@ -918,7 +918,9 @@ the page blurred (3px) and not dimmed, because even a light dim reads as a grey 
 (`data-drawer-strip`) sits on the panel's edge and slides with it, so it never pops in, and it is only as wide as the
 strip, so a scroll in the panel does not blur the whole page again. It takes no taps: they fall on the layer under it,
 which shuts the drawer. While the drawer is open the page under it (`#page`, router.tsx) is `inert`; the page is given
-back before the focus is, or the button that opened the drawer could not take it. Without `strip` nothing changes.
+back before the focus is, or the button that opened the drawer could not take it. Nobody can read a chat through the
+blurred strip, so an open drawer with `strip` counts as covering the whole page (`data-covers`, lines-covered.ts),
+however wide the strip is: a line that comes under it stays unread. Without `strip` nothing changes.
 
 ## `frontend/src/shared-components/Tooltip.tsx`
 
