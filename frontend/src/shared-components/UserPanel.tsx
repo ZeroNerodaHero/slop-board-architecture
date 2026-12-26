@@ -31,6 +31,8 @@ import { cn } from '@/utils/cn';
 
 const COLLAPSED = 'w-14';
 const EXPANDED = 'w-[min(300px,calc(100vw-12rem))]';
+const COLLAPSED_IN = 'w-[calc(3.5rem-1px)]';
+const EXPANDED_IN = 'w-[calc(min(300px,100vw-12rem)-1px)]';
 const COLUMN =
   'sticky top-[var(--banner-h,0px)] h-[calc(100vh-var(--banner-h,0px))] w-14 shrink-0 self-start bubble:top-[calc(var(--banner-h,0px)+0.5rem)] bubble:mt-2 bubble:h-[calc(100vh-var(--banner-h,0px)-1rem)] bubble:data-[side=left]:ml-2 bubble:data-[side=right]:mr-2';
 const panelClass = (side: 'left' | 'right') =>
@@ -393,12 +395,14 @@ export function UserPanel() {
       className={cn(COLUMN, friendsOpen && 'z-40')}
     >
       <div className={cn(panelClass(side), WIDEN, friendsOpen ? EXPANDED : COLLAPSED, side === 'left' && 'sidebar-edge-shadow')}>
-        <div className="flex min-h-0 flex-1 flex-col">
-          <PartGate fallback={<FriendsSkeleton side={side} open={friendsOpen} />}>
-            <Friends open={friendsOpen} side={side} onPick={closeFriends} />
-          </PartGate>
+        <div className={cn('flex min-h-0 flex-1 flex-col', mirrored && 'self-end', friendsOpen ? EXPANDED_IN : COLLAPSED_IN)}>
+          <div className="flex min-h-0 flex-1 flex-col">
+            <PartGate fallback={<FriendsSkeleton side={side} open={friendsOpen} />}>
+              <Friends open={friendsOpen} side={side} onPick={closeFriends} />
+            </PartGate>
+          </div>
+          {youRow}
         </div>
-        {youRow}
       </div>
     </aside>
   );

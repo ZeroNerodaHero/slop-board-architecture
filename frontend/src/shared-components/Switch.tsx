@@ -30,7 +30,7 @@ export function Switch({ id, checked, onChange, label, disabled, className }: Sw
     >
       <span
         aria-hidden
-        className={cn('absolute left-px top-px h-4 w-4 rounded-control transition-transform duration-150', checked ? 'translate-x-4 bg-background' : 'bg-textTertiary')}
+        className={cn('absolute left-px top-px h-4 w-4 rounded-control transition-transform duration-150 motion-reduce:transition-none', checked ? 'translate-x-4 bg-background' : 'bg-textTertiary')}
       />
     </button>
   );

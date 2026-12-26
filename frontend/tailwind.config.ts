@@ -60,10 +60,6 @@ export default {
           '20%, 60%': { transform: 'translateX(-4px)' },
           '40%, 80%': { transform: 'translateX(4px)' }
         },
-        dot: {
-          '0%, 60%, 100%': { opacity: '0.2' },
-          '30%': { opacity: '1' }
-        },
         'update-in': {
           from: { opacity: '0', transform: 'translateY(8px) scale(0.97)' }
         },
@@ -98,7 +94,6 @@ export default {
       },
       animation: {
         shake: 'shake 0.4s ease-in-out',
-        dot: 'dot 1.2s ease-in-out infinite both',
         'update-in': `update-in 240ms ${EASE_OUT}`,
         'update-sweep': `update-sweep 1.4s ${EASE_MOVE} infinite`,
         'update-breathe': 'update-breathe 1.6s ease-in-out infinite',

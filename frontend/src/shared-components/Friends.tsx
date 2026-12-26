@@ -762,7 +762,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
 
   return (
     <div id="friends" role="region" aria-label="friends and groups" className="flex min-h-0 flex-1 flex-col">
-      <div ref={stack} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div ref={stack} className="flex min-h-0 flex-1 flex-col overflow-hidden [contain:layout_paint]">
         <div
           className={cn('shrink-0 transition-[padding]', SLIDE, INSET[side])}
           style={{ paddingTop: (spacing.gaps.top ?? MIN_GAP) + TOP_EXTRA_PX, paddingBottom: spacing.gaps.search }}
