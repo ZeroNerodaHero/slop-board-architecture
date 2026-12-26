@@ -508,10 +508,8 @@ const failedPublishStays = async ({ api, open, phone }) => {
   await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
   await page.locator('#about-done').click();
   await type(page, ' later');
-  if (!phone) {
-    await page.keyboard.press('Escape');
-    await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
-  }
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
   api.held = null;
   answer();
   await until(async () => (await says()) === 'not published', 'the failure is said');
@@ -1007,15 +1005,15 @@ const landsBehindBlock = async (at) => {
 const refusedOver = (sheet) => async (at) => {
   const { page, answer } = await pressThen(at, REFUSALS['a server error']);
   if (sheet) {
-    await page.locator('#about-add').click();
-    await page.locator('#about-add-sheet').waitFor();
+    await page.locator(sheet[0]).click();
+    await page.locator(sheet[1]).waitFor();
   }
   answer();
   await isTold(page, true, 'at once');
   await wait(800);
   await isTold(page, true, 'until ok');
   await okay(page);
-  same([await told(page), await page.locator('#about-add-sheet').count()], [{ sheet: '', strip: '', bar: 'draft' }, sheet ? 1 : 0], 'after ok');
+  same([await told(page), await page.locator(sheet ? sheet[1] : '#about-add-sheet').count()], [{ sheet: '', strip: '', bar: 'draft' }, sheet ? 1 : 0], 'after ok');
 };
 const typingGoesOn = failedPress(async ({ api, page, cut, says, shut }) => {
   await type(page, ' and');
@@ -1351,8 +1349,10 @@ const CASES = {
   ...Object.fromEntries(Object.entries(REFUSALS).map(([what, refusal], i) => [`a publish refused while a block is typed in is told after the block, ${what}`, waitsForBlock(refusal, ['x', 'escape', 'back'][i % 3])])),
   'a refusal that waits for the open block stands in the bar while the screen is turned': Object.assign(waitsWhileTurned, { views: ['phone'] }),
   'a refusal that waits for the open block is dropped when the page turns out to be public': Object.assign(landsBehindBlock, { views: ['phone'] }),
-  'a publish refused with a picked block opens its sheet at once': Object.assign(refusedOver(false), { views: ['phone'] }),
-  'a publish refused over another sheet opens its sheet at once': Object.assign(refusedOver(true), { views: ['phone'] }),
+  'a publish refused with a picked block opens its sheet at once': Object.assign(refusedOver(null), { views: ['phone'] }),
+  'a publish refused over the add sheet opens its sheet at once': Object.assign(refusedOver(['#about-add', '#about-add-sheet']), { views: ['phone'] }),
+  'a publish refused over the size sheet opens its sheet at once': Object.assign(refusedOver(['#about-settings', '#about-settings-dialog']), { views: ['phone'] }),
+  'a publish refused over the remove all sheet opens its sheet at once': Object.assign(refusedOver(['#about-remove-all', '#about-remove-all-confirm']), { views: ['phone'] }),
   'the discard sheet is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-more', '#about-discard'], sheet: '#about-discard-confirm', buttons: ['#about-discard-confirm-no', '#about-discard-confirm-yes'] }), { views: ['phone'] }),
   'the remove all sheet is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-remove-all'], sheet: '#about-remove-all-confirm', buttons: ['#about-remove-all-confirm-no', '#about-remove-all-confirm-yes'] }), { views: ['phone'] }),
   'the notice of a preset that is not saved is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-save-preset', '#about-save-preset-2'], sheet: '#about-preset-error', buttons: ['#about-preset-error-ok'] }), { views: ['phone'] }),
