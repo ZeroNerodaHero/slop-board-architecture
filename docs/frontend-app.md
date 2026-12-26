@@ -584,3 +584,7 @@ board's name are one link, with a rule in the board's colour under the row.
   drawn again still gets the old answer: with a newer one `PageFrame` would draw the new layout with the old content first
   and build the thread anew. The place is kept as soon as the posts are drawn, so a thread that was never scrolled by hand
   has one too, and a scroll caused by the turn itself counts neither as a new place nor as scrolling away from a sent comment.
+- Texts that are laid out only near the screen get their real height after a landing, so a link, a jump and the place after a turn
+  are put again each time the posts change height (`holdPlace` in `infra/keep-place.ts`), until nothing has moved for 10 frames
+  and 300 ms, or for 600 frames at most. The first wheel, finger, press or key lets go. A thread without such texts (`WAITING`)
+  is put once.

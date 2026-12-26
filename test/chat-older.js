@@ -14,6 +14,7 @@ const PERMS = { appearance: false, roles: false, channels: false, kick: false, b
 const ROOM = { name: NAME, badge: 'old', color: '#f2cc60', about: '', members: 1, mine: false, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }, { name: 'small', about: '', home: false, can_delete: false }], roster: [], roster_next: null };
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
 const WORDS = ['that turn was clean', 'lol', 'gg', 'what car is that', 'the rev match tho', 'first time here hi', 'pog', 'a longer line that wraps onto a second row in a narrow chat panel for sure'];
+const LONG_WORD = String.fromCodePoint(0x627).repeat(1400);
 const results = [];
 async function step(name, fn) {
   const t0 = Date.now();
@@ -33,9 +34,9 @@ const lineOf = (n) => ({ id: `${T0 + n * 20000}-0`, from: `user${(n >> 1) % 5}`,
 const SMALL = Array.from({ length: 5 }, (_, i) => ({ ...lineOf(9000 + i), channel: 'small' }));
 const numberOf = (id) => (Number(id.split('-')[0]) - T0) / 20000;
 
-async function open(browser, view, mobile, count, hasty) {
+async function open(browser, view, mobile, count, hasty, far) {
   const host = new URL(BASE).host;
-  const all = Array.from({ length: count }, (_, n) => lineOf(n));
+  const all = Array.from({ length: count }, (_, n) => (far && n % 3 === 0 ? { ...lineOf(n), text: LONG_WORD } : lineOf(n)));
   if (count > 200) all.at(-1).reply = { id: all[100].id, from: all[100].from, text: all[100].text, verified: false };
   const net = { older: [], fail: false, delay: 60, gate: null };
   const context = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: 1280, height: 800 } });
@@ -1065,10 +1066,35 @@ const SHORT = {
   }
 };
 
+const FAR = {
+  'a jump over texts laid out only near the screen rests in the middle': async ({ page }) => {
+    const ends = [];
+    for (const n of [115, 121, 130]) {
+      await tell(page, [{ jump: lineOf(n).id }]);
+      await page.waitForTimeout(2500);
+      const offs = await page.evaluate(async (id) => {
+        const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+        const seen = [];
+        for (let i = 0; i < 20; i++) {
+          await new Promise(requestAnimationFrame);
+          const row = list.querySelector(`[data-id="${id}"]`)?.getBoundingClientRect();
+          const box = list.getBoundingClientRect();
+          seen.push(row ? Math.round((row.top + row.bottom - box.top - box.bottom) / 2) : null);
+        }
+        return seen;
+      }, lineOf(n).id);
+      const rests = [...new Set(offs)];
+      ends.push(rests.join(' and '));
+      expect(rests.length === 1 && rests[0] !== null && Math.abs(rests[0]) <= 60, `line ${n} is at ${rests.join(' and ')} px from the middle`);
+    }
+    return `${ends.join(', ')} px from the middle`;
+  }
+};
+
 (async () => {
   const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
   const runs = [];
-  for (const [cases, count, hasty] of [
+  for (const [cases, count, hasty, far] of [
     [CASES, 262],
     [LONG, 812],
     [DRAWN, 262],
@@ -1083,7 +1109,8 @@ const SHORT = {
     [SLOW_DRAG, 312],
     [HELD, 262],
     [FROZEN, 262],
-    [SHORT_QUOTES, 5]
+    [SHORT_QUOTES, 5],
+    [FAR, 160, false, true]
   ])
     for (const [name, run] of Object.entries(cases))
       for (const [view, mobile] of [
@@ -1097,7 +1124,7 @@ const SHORT = {
         if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
-            const opened = await open(browser, view, mobile, count, hasty);
+            const opened = await open(browser, view, mobile, count, hasty, far);
             try {
               return await run(opened);
             } finally {

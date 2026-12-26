@@ -116,3 +116,37 @@ export function showLineSpot(el: HTMLElement, { id, into, below }: LineSpot): bo
   bring(el, row, into, below);
   return true;
 }
+
+const HANDS = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown'] as const;
+const CALM_FRAMES = 10;
+const CALM_MS = 300;
+const MOST_FRAMES = 600;
+
+export function holdPlace(el: HTMLElement, list: Element, put: () => void): () => void {
+  let frame = 0;
+  let frames = 0;
+  let calm = 0;
+  let moved = performance.now();
+  const sized = new ResizeObserver(() => {
+    calm = 0;
+    moved = performance.now();
+    put();
+  });
+  const letGo = () => {
+    sized.disconnect();
+    cancelAnimationFrame(frame);
+    for (const type of HANDS) window.removeEventListener(type, letGo, { capture: true });
+  };
+  const look = () => {
+    calm += 1;
+    frames += 1;
+    if (frames >= MOST_FRAMES || (calm >= CALM_FRAMES && performance.now() - moved >= CALM_MS)) letGo();
+    else frame = requestAnimationFrame(look);
+  };
+  put();
+  sized.observe(el);
+  sized.observe(list);
+  for (const type of HANDS) window.addEventListener(type, letGo, { capture: true, passive: true });
+  frame = requestAnimationFrame(look);
+  return letGo;
+}

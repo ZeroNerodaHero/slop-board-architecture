@@ -73,6 +73,7 @@ export function splitLinks(text: string): Part[] {
 }
 
 export function LinkedText({ text, mentions }: { text: string; mentions?: readonly string[] }) {
+  const drawn = useMemo(() => drawnWhole(text), [text]);
   const bound = useMemo(() => textBound(text), [text]);
   const signs = useMemo(() => signsIn(text), [text]);
   if (!bound)
@@ -82,7 +83,7 @@ export function LinkedText({ text, mentions }: { text: string; mentions?: readon
       </ClosedText>
     );
   return (
-    <span ref={drawnWhole} className={cn('block', bound.className)} style={bound.style}>
+    <span ref={drawn} className={cn('block', bound.className)} style={bound.style}>
       <LineText text={bound.text} mentions={mentions} signs={signs} />
     </span>
   );
