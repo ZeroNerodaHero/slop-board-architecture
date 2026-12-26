@@ -175,6 +175,58 @@ const watchPaint = (page) =>
       })
   );
 
+async function readLine(page) {
+  const { rows } = await look(page);
+  const read = rows.find(({ top }) => top >= 0).id;
+  const above = rows.slice(0, rows.findIndex(({ id }) => id === read)).slice(-3).map(({ id }) => id);
+  return { read, above, at: await topOf(page, read) };
+}
+
+const mostMoved = (tops, at) => Math.max(...tops.map((top) => (top === null ? Infinity : Math.abs(top - at))));
+
+async function cardsLand(page, read, above, on) {
+  return page.evaluate(
+    async ([name, read, above, on]) => {
+      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+      const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+      const row = () => list.querySelector(`[data-id="${read}"]`);
+      const tops = [];
+      const kick = document.createElement('div');
+      kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
+      let deep = kick;
+      for (let i = 0; i < 120; i++) deep = deep.appendChild(document.createElement('div'));
+      deep.style.cssText = 'width:1px;height:1px';
+      document.body.appendChild(kick);
+      let wide = false;
+      const first = new ResizeObserver(() => (deep.style.width = wide ? '2px' : '1px'));
+      const last = new ResizeObserver(() => tops.push(row() ? row().getBoundingClientRect().top - list.getBoundingClientRect().top : null));
+      first.observe(kick);
+      last.observe(deep);
+      const frames = async (count) => {
+        for (let i = 0; i < count; i++)
+          await new Promise((done) =>
+            requestAnimationFrame(() => {
+              kick.style.width = (wide = !wide) ? '2px' : '1px';
+              done();
+            })
+          );
+      };
+      await frames(5);
+      window.landsToo?.();
+      for (const id of above) room.onWire({ type: 'embed', id, embed: on ? { url: 'https://a.example/', title: 'a page' } : null }, 'general');
+      await frames(30);
+      first.disconnect();
+      last.disconnect();
+      kick.remove();
+      return {
+        tops,
+        tall: list.querySelector(`[data-id="${above.at(-1)}"]`)?.getBoundingClientRect().height
+      };
+    },
+    [NAME, read, above, on]
+  );
+}
+
 async function readsOn(page, net, dy) {
   let open;
   net.gate = new Promise((done) => (open = done));
@@ -396,6 +448,43 @@ const CASES = {
     expect(await atLine(page, 205)(), `line ${await firstSeen(page)} is on screen, not 205`);
     expect(await wheelUntil(page, atLine(page, 120)), `after a second jump, stopped at line ${await firstSeen(page)}`);
     return `${net.older.length} older pages`;
+  },
+  'a link preview above the line being read does not move it': async ({ page }) => {
+    await wheelUntil(page, atLine(page, 150));
+    await comeToRest(page);
+    const { read, above, at } = await readLine(page);
+    let most = 0;
+    for (const on of [true, false]) {
+      const { tops, tall } = await cardsLand(page, read, above, on);
+      expect(on ? tall > 50 : tall < 50, `the line above is ${tall}px tall`);
+      expect(tops.length > 30, `only ${tops.length} frames were seen`);
+      most = Math.max(most, mostMoved(tops, at));
+    }
+    expect(most < 4, `the line being read moved ${most}px`);
+    return `${most.toFixed(1)}px`;
+  },
+  'link previews that land with an older page do not move the line being read': async ({ page, net }) => {
+    let open;
+    await page.exposeFunction('landsToo', () => open());
+    let most = 0;
+    for (const slowed of [1, SLOWED]) {
+      net.gate = new Promise((done) => (open = done));
+      const asked = net.older.length;
+      expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
+      await comeToRest(page);
+      const { read, above, at } = await readLine(page);
+      const cdp = process.env.WEBKIT ? null : await page.context().newCDPSession(page);
+      await cdp?.send('Emulation.setCPUThrottlingRate', { rate: slowed });
+      const first = (await heldBy(page)).first;
+      const { tops, tall } = await cardsLand(page, read, above, true);
+      await cdp?.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      net.gate = null;
+      expect(numberOf((await heldBy(page)).first) < numberOf(first), 'the older page did not arrive');
+      expect(tall > 50, `the line above is ${tall}px tall`);
+      most = Math.max(most, mostMoved(tops, at));
+    }
+    expect(most < STILL_PX, `the line being read moved ${most}px`);
+    return `${most.toFixed(1)}px`;
   },
   'search results close back to the same place': async ({ page }) => {
     await wheelUntil(page, atLine(page, 150));

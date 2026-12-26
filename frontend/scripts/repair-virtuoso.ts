@@ -114,7 +114,7 @@ function xn(t) {`
     'S > 0 ? (N(n, { behavior: "auto", top: -S }), N(t, 0)) : (N(t, 0), N(n, { behavior: "auto", top: -S }));',
     'S > 0 ? (N(n, { behavior: "auto", top: -S, firm: cutWaits }), N(t, 0)) : (N(n, { behavior: "auto", top: -S, lifts: et(t) < 0 }), N(t, 0));'
   ],
-  ['      }), i.current.scrollBy(h);', '      }), h.firm ? firmly(i.current, h.top) : h.lifts ? lifted(i.current, h.top) : i.current.scrollBy(h);'],
+  ['      }), i.current.scrollBy(h);', '      });\n      const from = i.current.scrollTop;\n      h.firm ? firmly(i.current, h.top) : h.lifts ? lifted(i.current, h.top) : i.current.scrollBy(h), i.current.corrected = (i.current.corrected ?? 0) + i.current.scrollTop - from;'],
   ['        Mt(1)\n      ),\n      x\n', `        Mt(1)
       ),
       () => {

@@ -24,7 +24,7 @@ import { whileHidden } from '@/infra/while-hidden';
 import { fromWire } from '@/infra/chat-wire';
 import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } from '@/infra/composer-state';
 import { forgetPictures } from '@/infra/forget-pictures';
-import { type Late, LateChanges } from '@/infra/late-changes';
+import { type Change, type Late, LateChanges } from '@/infra/late-changes';
 import { type Lines, linesCovered } from '@/infra/lines-covered';
 import { lastLogin } from '@/infra/login-mark';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
@@ -35,7 +35,7 @@ import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from 
 import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, type ServerWaits, settledWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { PictureSizes } from '@/infra/picture-size';
-import { applyReaction, type Reaction, reacted, reactionsOf, redoReaction } from '@/shared-components/reaction-list';
+import { applyReaction, type Reaction, reacted, redoReaction } from '@/shared-components/reaction-list';
 
 export interface ChatLine {
   id: string;
@@ -371,6 +371,7 @@ export class ChatRoom {
   private readonly deleting = new Map<string, string>();
   readonly flashAtom: PrimitiveAtom<string | null> = atom<string | null>(null);
   readonly droppedAtom: PrimitiveAtom<number> = atom(0);
+  readonly resizedAtom: PrimitiveAtom<number> = atom(0);
   readonly late = new LateChanges<ChatLine>();
 
   readonly visibleLinesAtom: Atom<ChatLine[]>;
@@ -424,6 +425,7 @@ export class ChatRoom {
 
   private doubts = new Map<string, Doubts>();
   private doubtRun = {};
+  private readonly hiding = new Set<Change<ChatLine>>();
   private readonly doubtAgain = askAgain(
     () => void this.checkDoubts(),
     () => store.get(this.phaseAtom) === 'open'
@@ -758,7 +760,12 @@ export class ChatRoom {
       );
   }
 
+  private resizes(channel: string | null, changes: (line: ChatLine) => boolean) {
+    if ((channel === null || channel === this.channel) && store.get(this.linesAtom).some(changes)) store.set(this.resizedAtom, store.get(this.resizedAtom) + 1);
+  }
+
   setEmbed(id: string, embed: LinkEmbed | null, channel: string | null = null) {
+    this.resizes(channel, (line) => line.id === id && !line.embed !== !embed);
     this.hearLine(channel, id, (line) => ({ ...line, embed }));
   }
 
@@ -766,8 +773,11 @@ export class ChatRoom {
     const same = this.accountStays();
     const channel = line.channel ?? this.channel;
     const was = line.embed ?? null;
+    const hide: Change<ChatLine> = (lines, place) => (place === channel ? withLine(lines, line.id, (one) => ({ ...one, embed: null })) : lines);
+    this.hiding.add(hide);
     this.setEmbed(line.id, null, channel);
-    api.hideGroupEmbed(this.server, channel, line.id).catch((err: unknown) => {
+    const sent = api.hideGroupEmbed(this.server, channel, line.id).finally(() => this.hiding.delete(hide));
+    sent.catch((err: unknown) => {
       if (!same()) return;
       if (this.openNow(line) === line) this.setEmbed(line.id, was, channel);
       this.showNotice(messageOf(err));
@@ -1402,6 +1412,7 @@ export class ChatRoom {
       this.unpark(null);
       this.unchecked = undefined;
       this.dropDoubts();
+      this.hiding.clear();
       this.since = nextTurn();
       const pending = store.get(this.pendingAtom);
       if (pending.length > 0) store.set(this.pendingAtom, pending.filter((line) => line.from === (known ?? '')));
@@ -1623,7 +1634,7 @@ export class ChatRoom {
   }
 
   ask(): Asked {
-    return { order: ++asks, late: this.late.open(), held: this.heldNow() };
+    return { order: ++asks, late: this.late.open(this.hiding), held: this.heldNow() };
   }
 
   heldNow(): Map<string, Set<string>> {
@@ -1747,13 +1758,13 @@ export class ChatRoom {
       const { channel, newest } = next;
       const doubts = this.doubts.get(channel);
       const same = this.accountStays();
-      const late = this.late.open();
+      const late = this.late.open(this.hiding);
       this.doubtAgain.asking();
       try {
         const page = await chatPage(`/chat/${chatPath(`${this.server}/${channel}`)}/before?id=${encodeURIComponent(justAfter(newest))}`, wanted);
         if (!wanted()) return;
         if (!same() || this.doubts.get(channel) !== doubts) continue;
-        this.wearReactions(channel, page.lines, late);
+        this.wearFresh(channel, page.lines, late);
         this.settleDoubts(channel, page);
       } catch (err) {
         if (!wanted()) return;
@@ -2311,7 +2322,7 @@ export class ChatRoom {
       if (!Array.isArray(raw) || this.filedAfter(channel, asked.order)) continue;
       if (!loaded || this.unheld.has(channel) || this.lacks(channel, raw)) unheard[channel] = raw;
       else this.files(channel, raw, asked.order);
-      this.wearReactions(channel, raw.map((line) => ({ ...line, reactions: reactionsOf(line.reactions) })), asked.late);
+      this.wearFresh(channel, raw.map(fromWire), asked.late);
       this.dropDeleted(channel, raw, asked);
     }
     if (!loaded || Object.keys(unheard).length > 0) this.seedChannels(unheard, asked);
@@ -2324,10 +2335,12 @@ export class ChatRoom {
     return true;
   }
 
-  private wearReactions(channel: string, page: ChatLine[], late: Late<ChatLine>) {
-    const fresh = new Map(late.redo(page, channel).map((line) => [line.id, line.reactions]));
-    const wear = (lines: ChatLine[]) => lines.map((line) => (fresh.has(line.id) ? { ...line, reactions: fresh.get(line.id) } : line));
+  private wearFresh(channel: string, page: ChatLine[], late: Late<ChatLine>) {
+    const fresh = new Map(late.redo(page, channel).map(({ id, reactions, embed }) => [id, { reactions, embed }]));
+    const wear = (lines: ChatLine[]) => lines.map((line) => (fresh.has(line.id) ? { ...line, ...fresh.get(line.id) } : line));
     if (channel === this.channel) {
+      const look = ({ reactions = [], embed = null }: Pick<ChatLine, 'reactions' | 'embed'>) => JSON.stringify([reactions, embed]);
+      this.resizes(channel, (line) => fresh.has(line.id) && look(line) !== look(fresh.get(line.id)!));
       store.set(this.linesAtom, wear(store.get(this.linesAtom)));
       return;
     }

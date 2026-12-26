@@ -1,4 +1,4 @@
-type Change<L> = (lines: L[], place?: string) => L[];
+export type Change<L> = (lines: L[], place?: string) => L[];
 
 export interface Late<L> {
   redo: Change<L>;
@@ -17,8 +17,8 @@ export class LateChanges<L> {
     for (const load of this.loads) load.crossed = true;
   }
 
-  open(): Late<L> {
-    const load = { heard: [] as Change<L>[], crossed: false };
+  open(owed: Iterable<Change<L>> = []): Late<L> {
+    const load = { heard: [...owed], crossed: false };
     this.loads.add(load);
     return {
       redo: (lines, place) => load.heard.reduce((now, change) => change(now, place), lines),

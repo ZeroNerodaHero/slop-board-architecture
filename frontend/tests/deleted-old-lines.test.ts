@@ -41,12 +41,13 @@ let noList = false
 let refuse = false
 let who: string | null = 'ann'
 let words = (id: number) => `line ${id}`
-let lines: { id: number; reactions?: Frame[] }[] = []
+let lines: { id: number; reactions?: Frame[]; embed?: Frame }[] = []
+let hides: { done: () => void; fail: () => void }[] = []
 let pins: number[] = []
 let others: Record<string, typeof lines> = {}
 let tags = true
 let keptFrom: number | null = 0
-const lineOf = ({ id, reactions = [] }: (typeof lines)[number]) => ({ id: `${id}-0`, from: 'bob', text: words(id), at: id, verified: true, groups: [], avatar: null, images: [], reactions })
+const lineOf = ({ id, reactions = [], embed }: (typeof lines)[number]) => ({ id: `${id}-0`, from: 'bob', text: words(id), at: id, verified: true, groups: [], avatar: null, images: [], reactions, ...(embed ? { embed } : {}) })
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false }
 
 const LINES = 100
@@ -88,6 +89,7 @@ const pastTo = (path: string, query: URLSearchParams): [string, ResponseInit] =>
 globalThis.fetch = ((input: string | URL | Request, asked?: RequestInit) => {
   const { pathname: path, searchParams: query } = new URL(String(input), 'http://local')
   if (refuse && asked?.method === 'DELETE') return Promise.resolve(Response.json({ error: 'no' }, { status: 500 }))
+  if (path.endsWith('/embed/hide')) return new Promise<Response>((done) => hides.push({ done: () => done(new Response(null, { status: 204 })), fail: () => done(Response.json({ error: 'no' }, { status: 500 })) }))
   const [said, init] = path.endsWith('/messages') ? linesTo(query) : path.startsWith('/chat/') ? pastTo(path, query) : [JSON.stringify(answerTo(path)), {}]
   return new Promise<Response>((done, fail) => {
     const ask = { path, query, status: init.status ?? 200, size: said?.length ?? 0, who, answer: () => done(new Response(said, init)), fail: () => fail(new TypeError('Failed to fetch')) }
@@ -148,6 +150,7 @@ beforeEach(() => {
   refuse = false
   keptFrom = 0
   history.clear()
+  hides = []
   asks = []
 })
 afterEach(async () => {
@@ -895,4 +898,150 @@ test('an answer that lands between two accounts, before the page has turned over
   pastAsks()[0]!.answer()
   await settle()
   assert.deepEqual(wornBy(190), { fire: ['cat'] })
+})
+
+const card = (title: string) => ({ url: 'https://a.example/page', title })
+const cardOn = (id: number) => lineAt(id)?.embed?.title ?? null
+const lineAt = (id: number) => store.get(chat().linesAtom).find((line) => line.id === `${id}-0`)
+const withCard = (id: number, title: string | null, of = lines) => of.map(({ embed, ...line }) => (line.id === id ? { ...line, ...(title ? { embed: card(title) } : {}) } : { ...line, ...(embed ? { embed } : {}) }))
+const hearCard = (id: number, title: string | null) => hear({ type: 'embed', topic: `chat:${server}/general`, id: `${id}-0`, embed: title ? card(title) : null })
+
+for (const at of [290, 200, 150, 128])
+  for (const said of [false, true])
+    test(`a link preview made or taken away on line ${at} of 300 while the connection was down${said ? ', and a new line said,' : ''} is right once it is back, without another ask`, async () => {
+      lines = withCard(at + 1, 'old', many(1, 300))
+      await readTwoPagesUp()
+      assert.deepEqual([cardOn(at), cardOn(at + 1)], [null, 'old'])
+      await drop()
+      lines = give(at, { up: ['bob'] }, withCard(at + 1, null))
+      lines = withCard(at, 'new')
+      if (said) lines = [...lines, { id: 301 }]
+      await link()
+      await pass(60_000)
+      assert.deepEqual([cardOn(at), cardOn(at + 1)], ['new', null])
+      assert.deepEqual(wornBy(at), { up: ['bob'] })
+      assert.deepEqual(pastAsks().map((ask) => ask.query.get('id')), said ? ['201-1', '151-1'] : ['200-1', '150-1'])
+      assert.equal(lineAsks().length, 1)
+    })
+
+const upTo = async (id: number) => {
+  if (id > 200) return void lineAsks().at(-1)!.answer()
+  hold = false
+  lineAsks().at(-1)!.answer()
+  await settle()
+  pastAsks()[0]!.answer()
+}
+
+for (const at of [290, 190])
+  test(`a preview heard on line ${at} while the answer is on its way stays, one taken away meanwhile stays away, and one that comes later shows`, async () => {
+    lines = withCard(at, 'old', many(1, 300))
+    await readTwoPagesUp()
+    await drop()
+    hold = holdPast = true
+    await link()
+    if (at < 200) {
+      lineAsks().at(-1)!.answer()
+      await settle()
+    }
+    hearCard(at, null)
+    hearCard(at + 1, 'live')
+    await upTo(at)
+    await settle()
+    assert.deepEqual([cardOn(at), cardOn(at + 1), cardOn(at + 2)], [null, 'live', null])
+    hearCard(at + 2, 'later')
+    assert.equal(cardOn(at + 2), 'later')
+  })
+
+for (const at of [290, 190])
+  for (const ends of ['is done', 'fails'])
+    test(`a preview on line ${at} the reader takes away before the connection is back stays away while that is being sent, and is right when it ${ends}`, async () => {
+      lines = withCard(at, 'old', many(1, 300))
+      await readTwoPagesUp()
+      await drop()
+      chat().hideEmbed(lineAt(at)!)
+      assert.equal(cardOn(at), null)
+      lines = [...lines, { id: 301 }]
+      await link()
+      assert.equal(shown().at(-1), 301)
+      assert.equal(cardOn(at), null)
+      if (ends === 'is done') hides[0]!.done()
+      else hides[0]!.fail()
+      await settle()
+      assert.equal(cardOn(at), ends === 'is done' ? null : 'old')
+    })
+
+for (const at of [290, 190])
+  test(`a preview on line ${at} taken away for good before an older answer lands does not come back with it`, async () => {
+    lines = withCard(at, 'old', many(1, 300))
+    await readTwoPagesUp()
+    await drop()
+    hold = holdPast = true
+    await link()
+    if (at < 200) {
+      lineAsks().at(-1)!.answer()
+      await settle()
+    }
+    chat().hideEmbed(lineAt(at)!)
+    hides[0]!.done()
+    await settle()
+    await upTo(at)
+    await settle()
+    assert.equal(cardOn(at), null)
+  })
+
+for (const [what, next] of [['switching accounts', 'cat'], ['signing out', null], ['signing in', 'dan']] as const)
+  for (const fails of [false, true])
+    test(`${what} while a missed preview is asked for and one is being taken away, and the ask ${fails ? 'fails' : 'answers'}: the next viewer sees only their own`, async () => {
+      if (what === 'signing in') {
+        who = null
+        store.set(meAtom, null)
+      }
+      lines = withCard(291, 'kept', many(1, 300))
+      await readTwoPagesUp()
+      await drop()
+      lines = withCard(190, 'theirs')
+      holdPast = true
+      await link()
+      chat().hideEmbed(lineAt(291)!)
+      const [old] = pastAsks()
+      leaveRoom()
+      who = next
+      store.set(meAtom, next)
+      lines = withCard(190, 'mine')
+      await enter()
+      await link()
+      if (fails) old!.fail()
+      else old!.answer()
+      await settle()
+      assert.notEqual(cardOn(190), 'theirs')
+      assert.equal(cardOn(291), 'kept')
+      hides[0]!.fail()
+      holdPast = false
+      await pass(40_000)
+      chat().setFollowing(false)
+      await settle()
+      while (!shown().includes(190)) await chat().loadOlder()
+      assert.deepEqual([cardOn(190), cardOn(291)], ['mine', 'kept'])
+      assert.equal(store.get(chat().noticeAtom), null)
+    })
+
+test('the panel is told to keep its place once for an answer that changes held lines, and not for one that changes none', async () => {
+  lines = many(1, 300)
+  await readTwoPagesUp()
+  const told = () => store.get(chat().resizedAtom)
+  const start = told()
+  await drop()
+  await link()
+  await pass(60_000)
+  assert.equal(told(), start)
+  await drop()
+  lines = withCard(290, 'new', give(150, { up: ['bob'] }))
+  await link()
+  await pass(60_000)
+  assert.equal(told(), start + 2)
+  hearCard(150, 'live')
+  assert.equal(told(), start + 3)
+  hearCard(20, 'not held')
+  hear({ type: 'embed', topic: `chat:${server}/side`, id: '150-0', embed: null })
+  assert.equal(told(), start + 3)
 })
