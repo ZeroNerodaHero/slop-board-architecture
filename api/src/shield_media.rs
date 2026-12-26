@@ -32,6 +32,7 @@ const CHECK_SLACK: usize = 64 * 1024;
 const MAX_CHECK_BODY: usize = 10 * 1024 * 1024 + CHECK_SLACK;
 const MAX_BLOB_BODY: usize = 10 * 1024 * 1024 + CHECK_SLACK;
 const UNPOSTED_SECS: i64 = 24 * 3600;
+const SWEEP_FIRST: Duration = Duration::from_secs(60);
 const SWEEP_EVERY: Duration = Duration::from_secs(600);
 const SWEEP_BATCH: i64 = 200;
 const SWEEP_ROUNDS: usize = 25;
@@ -782,10 +783,15 @@ async fn unfurl_card(State(s): State<AppState>, Me(me): Me, body: Result<Json<Un
     Ok(multipart(parts))
 }
 
-pub(crate) async fn sweep(s: AppState) {
-    let start = tokio::time::Instant::now() + SWEEP_EVERY;
+fn ticks() -> tokio::time::Interval {
+    let start = tokio::time::Instant::now() + SWEEP_FIRST;
     let mut tick = tokio::time::interval_at(start, SWEEP_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tick
+}
+
+pub(crate) async fn sweep(s: AppState) {
+    let mut tick = ticks();
     loop {
         tick.tick().await;
         if !lease(&s).await {
@@ -941,6 +947,19 @@ mod tests {
 
     fn keys(k: &Signer) -> Vec<(String, [u8; 32])> {
         vec![(B64U.encode(k.mkid()), k.pk())]
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_sweep_comes_within_two_minutes_of_a_start_but_not_at_once_and_the_next_ten_minutes_later() {
+        let started = tokio::time::Instant::now();
+        let mut tick = ticks();
+        tick.tick().await;
+        assert!((30..=120).contains(&started.elapsed().as_secs()), "the first came after {:?}", started.elapsed());
+        for _ in 0..2 {
+            let last = tokio::time::Instant::now();
+            tick.tick().await;
+            assert_eq!(last.elapsed(), Duration::from_secs(600));
+        }
     }
 
     #[test]
