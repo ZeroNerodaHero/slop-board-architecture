@@ -2,6 +2,7 @@ import { RiFileLine, RiFileTextLine, RiMicLine } from '@remixicon/react';
 import { type CSSProperties, type ReactNode, useState } from 'react';
 
 import { type RowEntry, rowOf } from '@/app/board/attach-order';
+import { type TileWidth, twoRowWidth } from '@/app/board/attach-rows';
 import { fileMeta, FileView } from '@/app/board/FileCard';
 import { LeadThumb } from '@/app/board/lead-thumb';
 import { ShotFace } from '@/app/board/picked-shot';
@@ -17,11 +18,28 @@ import { cn } from '@/utils/cn';
 const TILE = 'relative flex h-[var(--row-h)] shrink-0 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary';
 const PRESS = 'cursor-pointer text-left hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none';
 const CHIP = 'w-40 flex-col justify-between gap-1 p-2.5 max-md:w-32 max-md:p-2';
+const DESK = { tall: 150, chip: { px: 0, rem: 10 }, voice: { px: 2, rem: 15 } };
+const PHONE = { tall: 112, chip: { px: 0, rem: 8 }, voice: { px: 2, rem: 13 } };
 const CHIP_ICON = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary';
 
 export function ratioOf(aspect: number | undefined): number {
   if (!aspect || !Number.isFinite(aspect)) return 1;
   return Math.min(2.4, Math.max(0.5, aspect));
+}
+
+function widthIn(entry: RowEntry, size: typeof DESK): TileWidth {
+  if (entry.kind === 'voice') return size.voice;
+  if (entry.kind === 'file' && entry.file.kind !== 'video') return size.chip;
+  return { px: size.tall * (entry.kind === 'image' ? ratioOf(entry.image.aspect) : videoRatio(entry.file)), rem: 0 };
+}
+
+function twoRows(row: readonly RowEntry[]): CSSProperties {
+  const least = (size: typeof DESK) => twoRowWidth(row.map((entry) => widthIn(entry, size)));
+  return { '--two-rows': least(DESK), '--two-rows-phone': least(PHONE) } as CSSProperties;
+}
+
+function videoRatio(file: PostFile): number {
+  return ratioOf(file.w && file.h ? file.w / file.h : 16 / 9);
 }
 
 export function AttachRow({ id, size = 'post', children }: { id?: string; size?: 'post' | 'preview'; children: ReactNode }) {
@@ -124,42 +142,50 @@ export function PostAttachments({ post }: { post: Post }) {
   const place = (i: number) => (total > 1 ? ` ${row.slice(0, i + 1).filter(opens).length} of ${total}` : '');
   return (
     <AttachRow id={`p${post.id}-media`}>
-      {row.map((entry, i) => {
-        if (entry.kind === 'image') {
+      <div style={twoRows(row)} className="flex min-w-[var(--two-rows)] flex-1 flex-wrap gap-1.5 max-md:min-w-[var(--two-rows-phone)]">
+        {row.map((entry, i) => {
+          if (entry.kind === 'image') {
+            return (
+              <Tile
+                key={entry.image.id}
+                kind="image"
+                ratio={ratioOf(entry.image.aspect)}
+                label={`open image${place(i)}`}
+                onOpen={() => open?.(pictureKey(entry.image.id))}
+              >
+                <MediaBox src={pictureSrc(entry.image.id)} fit="cover" className="h-full w-full" />
+              </Tile>
+            );
+          }
+          if (entry.kind === 'voice') {
+            return (
+              <Tile key="voice" kind="voice" className="items-center px-2">
+                <AudioPlayer
+                  src={entry.audio.src}
+                  durationMs={entry.audio.durationMs}
+                  peaks={entry.audio.peaks}
+                  label="voice message"
+                  className="mt-0 w-56 max-md:w-48"
+                />
+              </Tile>
+            );
+          }
+          const file = entry.file;
+          if (file.kind !== 'video') return <FileTile key="file" file={file} />;
+          const videoId = file.videoId;
           return (
             <Tile
-              key={entry.image.id}
-              kind="image"
-              ratio={ratioOf(entry.image.aspect)}
-              label={`open image${place(i)}`}
-              onOpen={() => open?.(pictureKey(entry.image.id))}
+              key="file"
+              kind="video"
+              ratio={videoRatio(file)}
+              label={videoId ? `open video${place(i)}` : undefined}
+              onOpen={videoId ? () => open?.(videoKey(videoId)) : undefined}
             >
-              <MediaBox src={pictureSrc(entry.image.id)} fit="cover" className="h-full w-full" />
+              <LeadThumb src={file.poster ?? null} video mark="md" />
             </Tile>
           );
-        }
-        if (entry.kind === 'voice') {
-          return (
-            <Tile key="voice" kind="voice" className="items-center px-2">
-              <AudioPlayer src={entry.audio.src} durationMs={entry.audio.durationMs} peaks={entry.audio.peaks} label="voice message" className="mt-0 w-56 max-md:w-48" />
-            </Tile>
-          );
-        }
-        const file = entry.file;
-        if (file.kind !== 'video') return <FileTile key="file" file={file} />;
-        const videoId = file.videoId;
-        return (
-          <Tile
-            key="file"
-            kind="video"
-            ratio={ratioOf(file.w && file.h ? file.w / file.h : 16 / 9)}
-            label={videoId ? `open video${place(i)}` : undefined}
-            onOpen={videoId ? () => open?.(videoKey(videoId)) : undefined}
-          >
-            <LeadThumb src={file.poster ?? null} video mark="md" />
-          </Tile>
-        );
-      })}
+        })}
+      </div>
     </AttachRow>
   );
 }

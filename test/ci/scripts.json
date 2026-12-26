@@ -27,6 +27,7 @@
     { "script": "account-notifications", "on": "build", "engines": ["chromium", "webkit"], "seconds": 230 },
     { "script": "account-strip", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": 30 },
     { "script": "attach-panel", "on": "build", "engines": ["chromium", "webkit"], "seconds": 90 },
+    { "script": "attach-rows", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "chat-jitter", "on": "dev", "engines": ["chromium"], "seconds": 80 },
     { "script": "chat-older", "on": "dev", "engines": ["chromium"], "seconds": 270 },
     { "script": "chat-older", "on": "dev", "engines": ["webkit"], "seconds": 270, "env": { "LANES": "2" } },
