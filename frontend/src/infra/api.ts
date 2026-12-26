@@ -1124,7 +1124,7 @@ export const api = {
   searchDm: (name: string, q: string) =>
     linesInTime((wait) => request<{ lines: DmLine[] }>('GET', `/api/dm/${encodeURIComponent(name)}/search?q=${encodeURIComponent(q)}`, undefined, wait)),
   notifications: (timeoutMs?: number, again = false) =>
-    request<{ settings: NotifySettings; items: Notification[]; asks_wait?: boolean }>('GET', '/api/notifications', undefined, { timeoutMs, ...quietly(again) }),
+    request<{ settings: NotifySettings; items: Notification[]; asks_wait?: boolean }>('GET', '/api/notifications', undefined, { timeoutMs, untilSilent: timeoutMs === undefined, report: !again }),
   readNotifications: (id: number) => request<null>('PUT', '/api/notifications/read', { id }),
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),
   saveNotifySettings: (settings: NotifySettings, timeoutMs?: number) => request<NotifySettings>('PUT', '/api/notifications/settings', settings, { timeoutMs }),

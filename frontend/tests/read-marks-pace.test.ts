@@ -82,7 +82,7 @@ globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
     inboxAsks.push(me ?? '')
     const items = me === 'ann' ? saved.map(noticeOf).toSorted((a, b) => b.id - a.id) : []
     const fail = inboxFails
-    await inboxGate
+    await Promise.race([inboxGate, cutBy(init.signal)])
     if (fail === 'cut') throw new TypeError('Failed to fetch')
     return fail ? Response.json({ error: 'down' }, { status: fail.status }) : Response.json({ settings: {}, items })
   }
@@ -103,7 +103,7 @@ const { logout, meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/au
 const { enterRoom, leaveRoom } = await import('../src/infra/atoms/room-atoms.ts')
 const { chatChannelAtom, chatShown, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { closeAllDms, dmsAtom, dmsShown, hideDms, loadDms, openDmWith, selectDm } = await import('../src/infra/atoms/dm-atoms.ts')
-const { closeNotifications, forgetNotifications, loadNotifications, markNotificationsRead, notificationsAtom, notificationsOpenAtom } = await import('../src/infra/atoms/notification-atoms.ts')
+const { closeNotifications, forgetNotifications, loadNotifications, markNotificationsRead, notificationsAtom, notificationsFailedAtom, notificationsOpenAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 
 const settle = async () => {
   for (let i = 0; i < 12; i++) await new Promise((done) => setImmediate(done))
@@ -989,3 +989,110 @@ for (const next of ['bea', null])
         await signIn('ann')
         assert.deepEqual(bell(), [101])
       })
+
+const hungBell = () => {
+  let come = nothing as () => void
+  inboxGate = new Promise((done) => (come = done))
+  return () => {
+    inboxGate = null
+    come()
+  }
+}
+const bellAsked = () => hear({ type: 'link', phase: 'open' })
+
+test('a private chat left with a lost mark is new in the bell once the first list request, which hangs, has had its 30 quiet seconds', async () => {
+  await shown(bob)
+  down = ['bob']
+  listed = { bob: 1 }
+  await privateLine(101)
+  hungBell()
+  hideDms()
+  await pass(5000)
+  assert.deepEqual([bell(), inboxAsks], [[], ['ann']])
+  inboxGate = null
+  await pass(35_000, 250)
+  assert.deepEqual([bell(), inboxAsks], [[101], ['ann', 'ann']])
+  await pass(60_000, 250)
+  assert.equal(inboxAsks.length, 2)
+})
+
+for (const had of [true, false])
+  test(`a first bell list request that hangs with ${had ? 'a' : 'no'} list there shows what a failed one shows, and is made again`, async () => {
+    saved = [{ id: 90, channel: 'cat', from: 'cat', read: false }]
+    forgetNotifications()
+    if (had) await loadNotifications()
+    const before = had ? [90] : undefined
+    const rows = () => store.get(notificationsAtom)?.map((n) => n.id)
+    inboxAsks = []
+    hungBell()
+    void loadNotifications()
+    await pass(29_000, 250)
+    assert.deepEqual([rows(), store.get(notificationsFailedAtom), inboxAsks.length], [before, false, 1])
+    saved = saved.map((n) => ({ ...n, read: true }))
+    await pass(1000, 250)
+    assert.deepEqual([rows(), store.get(notificationsFailedAtom)], [before, true])
+    inboxGate = null
+    await pass(5000, 250)
+    assert.deepEqual([rows(), bell(), store.get(notificationsFailedAtom), inboxAsks.length], [[90], [], false, 2])
+  })
+
+test('a link that opens again while the first bell list request hangs has the list asked for after it', async () => {
+  await bellAsked()
+  inboxAsks = []
+  hungBell()
+  await bellAsked()
+  saved = [{ id: 90, channel: 'cat', from: 'cat', read: false }]
+  await bellAsked()
+  inboxGate = null
+  await pass(31_000, 250)
+  assert.deepEqual([bell(), inboxAsks.length], [[90], 2])
+})
+
+test('a first bell list request answered after 25 seconds is waited for and not made twice', async () => {
+  saved = [{ id: 90, channel: 'cat', from: 'cat', read: false }]
+  inboxAsks = []
+  const come = hungBell()
+  void loadNotifications()
+  await pass(25_000, 250)
+  come()
+  await pass(60_000, 250)
+  assert.deepEqual([bell(), store.get(notificationsFailedAtom), inboxAsks.length], [[90], false, 1])
+})
+
+for (const next of ['bea', null])
+  test(`a first bell list request that hangs shows nothing of the last account once ${next ? 'another signed in' : 'nobody is signed in'}`, async () => {
+    saved = [{ id: 90, channel: 'cat', from: 'cat', read: false }]
+    hungBell()
+    void loadNotifications()
+    await pass(10_000, 250)
+    inboxGate = null
+    inboxAsks = []
+    await signIn(next)
+    await pass(60_000, 250)
+    assert.deepEqual([store.get(notificationsAtom), store.get(notificationsFailedAtom), inboxAsks], [[], false, next ? [next] : []])
+  })
+
+for (const [what, comeBack] of [
+  ['closed and opened again', () => (hideDms(), openDmWith('bob'))],
+  ['left for another chat and opened again', () => (selectDm('cat'), selectDm('bob'))]
+] as const)
+  for (const ending of ['fails', 'never gets an answer'])
+    test(`a private chat ${what} under a cover is new in the list and the bell when its old mark ${ending}, and is read once uncovered`, async () => {
+      await shown(bob)
+      down = ['bob']
+      listed = { bob: 1 }
+      const come = gate()
+      await privateLine(101)
+      covers = [element]
+      comeBack()
+      await pass(1000)
+      assert.deepEqual([ids('bob'), bob.unread(), bell()], [[101], 0, []])
+      if (ending === 'fails') come()
+      await pass(40_000, 250)
+      assert.deepEqual([ids('bob'), bob.unread(), bell(), inboxAsks], [[101], 1, [101], ['ann']])
+      ;[putGate, down, covers] = [null, [], []]
+      await pass(5000)
+      await hear({ type: 'dm', ...said(102) })
+      await pass(5000)
+      assert.deepEqual([ids('bob').at(-1), bob.unread()], [102, 0])
+    })
