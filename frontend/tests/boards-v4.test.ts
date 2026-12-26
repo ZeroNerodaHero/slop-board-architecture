@@ -130,7 +130,7 @@ test('every treemap block with room says its thread count, sized in real pixels'
 test('a post file sits in the attachments row and opens in the shared viewers', () => {
   assert.match(attachRow, /onOpen=\{videoId \? \(\) => open\?\.\(videoKey\(videoId\)\) : undefined\}/)
   assert.match(attachRow, /<FileView file=\{file\} onClose=\{\(\) => setOpen\(false\)\} \/>/)
-  assert.match(attachRow, /<AudioPlayer src=\{entry\.audio\.src\}/)
+  assert.match(attachRow, /<AudioPlayer\s+src=\{entry\.audio\.src\}/)
   assert.match(files, /\?download=1/)
   assert.match(thread, /<PostAttachments post=\{post\} \/>/)
 })

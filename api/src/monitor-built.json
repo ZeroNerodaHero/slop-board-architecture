@@ -1194,12 +1194,12 @@
       "id": "attachment-row",
       "group": "posting",
       "name": "files on a post",
-      "what": "Shows the pictures and files of a post in one row above its words.",
+      "what": "Shows the pictures and files of a post above its words, in one row or two.",
       "where": "any post with files",
       "date": "2026-12-19",
       "pr": 1165,
       "how": [
-        "The row scrolls sideways when it does not fit.",
+        "What does not fit in the first row goes on in a second one. When two rows are not enough, both scroll sideways together.",
         "Voice clips play in place, and other files open when you press them."
       ],
       "also": [
