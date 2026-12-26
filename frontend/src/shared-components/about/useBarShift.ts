@@ -51,14 +51,13 @@ export function useBarShift() {
         if (root.scrollHeight > root.clientHeight) free();
       }, FLIP_MS);
     };
-    const keepWidth = () => {
+    const readBar = () => {
       const now = window.innerWidth - root.clientWidth;
       if (!locked() && (now > 0 || frame === 0)) {
         if (now === 0 && bar > 0) went = performance.now();
         if (now > 0 && bar === 0 && performance.now() - went < FLIP_MS) stay();
         bar = now;
       }
-      style.maxWidth = bar > 0 ? `${root.getBoundingClientRect().width - bar + now}px` : '';
     };
     const keepHeight = () => {
       const on = locked();
@@ -70,11 +69,11 @@ export function useBarShift() {
       }
       frame = 0;
       style.minHeight = '';
-      keepWidth();
+      readBar();
     };
     const onResize = () => {
       free();
-      keepWidth();
+      readBar();
       went = Number.NEGATIVE_INFINITY;
       cancelAnimationFrame(second);
       second = requestAnimationFrame(() => {
@@ -86,8 +85,8 @@ export function useBarShift() {
     const onDialog = () => {
       if (frame === 0 && bar > 0 && locked()) keepHeight();
     };
-    keepWidth();
-    const stop = onWindowWidth(keepWidth);
+    readBar();
+    const stop = onWindowWidth(readBar);
     const dialogs = new MutationObserver(onDialog);
     dialogs.observe(document, { subtree: true, attributeFilter: ['open'] });
     window.addEventListener('resize', onResize);
@@ -98,7 +97,6 @@ export function useBarShift() {
       cancelAnimationFrame(frame);
       cancelAnimationFrame(second);
       free();
-      style.maxWidth = '';
       style.minHeight = '';
     };
   }, []);

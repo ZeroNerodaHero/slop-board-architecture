@@ -6,6 +6,18 @@ the header comment of each file in `frontend/src/shared-components` and the doc 
 
 `export function About`: Keyed on the name by the caller: another name is another page, read fresh.
 
+## the page stands still behind a window
+
+the page's scrollbar takes 6px on a computer. a window stops the page with `overflow: hidden`, which takes the bar and
+its room away. `scrollbar-gutter: stable` does not keep that room on a Mac: the system's own bars lie over the page, so
+Chrome and Safari keep 0px for them and do not count the bar drawn by `::-webkit-scrollbar`. so `bar-room.ts`
+measures the bar while no window is open and writes `--bar-room` on `html`, and the one rule in `globals.css` that stops
+the page gives that room back as a right margin, on `html` and on every `.fixed` part that is not in the window itself.
+the dark cover is drawn over the whole window, so no strip is left. a phone's bar takes no room and gets no margin.
+
+a new fixed part needs nothing as long as it has the class `fixed`. one that is centred uses `left-1/2`.
+`test/windows-keep-page.js` measures it.
+
 ## `frontend/src/shared-components/AuthDialog.tsx`
 
 `export function AuthDialog`: Log in or sign up over the page you are on, instead of a page of its own: the sidebar's two

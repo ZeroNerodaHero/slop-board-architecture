@@ -9,11 +9,14 @@ const rule = css.match(/@supports \(font: -apple-system-body\) \{\s*@media \(poi
 const phone = Number(MOBILE_QUERY.match(/[\d.]+/)?.[0]);
 const bar = (width: number) => Math.floor(new Function('min', 'max', 'vw', `return ${rule.replace(/100vw/g, 'vw').replace(/px/g, '')}`)(Math.min, Math.max, width));
 
-test('the page scrollbar never moves a safari window across the phone width', () => {
+const LAYOUTS = [768, 1024, 1280];
+
+test('the page scrollbar never moves a safari window across a width where the layout changes', () => {
   assert.ok(rule);
-  for (let width = 320; width <= 1920; width++) assert.equal(width - bar(width) <= phone, width <= phone, `${width}px`);
+  assert.equal(Math.ceil(phone), LAYOUTS[0]);
+  for (let width = 320; width <= 1920; width++) for (const from of LAYOUTS) assert.equal(width - bar(width) >= from, width >= from, `${width}px at ${from}px`);
 });
 
-test('the page scrollbar is 6px in every window but 768 to 773px', () => {
-  for (let width = 320; width <= 1920; width++) if (width < 768 || width > 773) assert.equal(bar(width), 6, `${width}px`);
+test('the page scrollbar is 6px in every window but the 6 widths where a layout begins', () => {
+  for (let width = 320; width <= 1920; width++) if (!LAYOUTS.some((from) => width >= from && width < from + 6)) assert.equal(bar(width), 6, `${width}px`);
 });

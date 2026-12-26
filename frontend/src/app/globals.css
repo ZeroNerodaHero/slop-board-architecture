@@ -108,7 +108,12 @@ html[data-bar-stays] {
 @supports (font: -apple-system-body) {
   @media (pointer: fine) {
     :is(html, body)::-webkit-scrollbar {
-      width: min(6px, max(100vw - 768px, (768px - 100vw) * 6));
+      width: min(
+        6px,
+        max(100vw - 768px, (768px - 100vw) * 6),
+        max(100vw - 1024px, (1024px - 100vw) * 6),
+        max(100vw - 1280px, (1280px - 100vw) * 6)
+      );
     }
   }
 }
@@ -126,13 +131,16 @@ html[data-bar-stays] {
   }
 }
 
-html:has(dialog:modal) {
+html:has(dialog:modal, [data-drawer-open], [data-sheet-open]) {
   overflow: hidden;
+  scrollbar-gutter: auto;
+  margin-right: var(--bar-room, 0px);
 }
-
-html:has([data-drawer-open]),
-html:has([data-sheet-open]) {
-  overflow: hidden;
+html:has(dialog:modal, [data-drawer-open], [data-sheet-open]) .fixed:not(:is(dialog:modal, [data-drawer-open], [data-sheet-open], [data-sheet]), :is(dialog:modal, [data-drawer-open], [data-sheet-open], [data-sheet]) *) {
+  margin-right: var(--bar-room, 0px);
+  &.left-1\/2 {
+    margin-left: calc(var(--bar-room, 0px) / -2);
+  }
 }
 
 @media (max-width: 767.98px) {

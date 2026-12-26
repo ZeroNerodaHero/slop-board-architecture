@@ -21,7 +21,7 @@ async function computer(local = false) {
   const root = { dataset: {} as Record<string, string>, scrollHeight: 900, clientHeight: 700, clientWidth: 794, getBoundingClientRect: () => ({ width: root.clientWidth }) };
   const page = { height: 5000, getBoundingClientRect: () => ({ height: page.height }) };
   const lines = new Set<unknown>();
-  const body = { style: { maxWidth: '', minHeight: '' }, appendChild: (line: unknown) => lines.add(line), removeChild: (line: unknown) => lines.delete(line) };
+  const body = { style: { minHeight: '' }, appendChild: (line: unknown) => lines.add(line), removeChild: (line: unknown) => lines.delete(line) };
   const win = {
     innerWidth: 800,
     HTMLIFrameElement: class {},
@@ -121,15 +121,6 @@ async function computer(local = false) {
   return { win, root, beside, page, style: body.style, lines, frames, scrolls, seen, measure, draw, dialog, closeSameWidth, flip, resize, glimpse, tree, heard, watches: () => [...watches, ...opens] };
 }
 
-test('the page is held at its width with the scrollbar, dialog or not', async () => {
-  const c = await computer();
-  assert.equal(c.style.maxWidth, '794px');
-  await c.dialog(true);
-  assert.equal(c.style.maxWidth, '794px');
-  await c.dialog(false);
-  assert.equal(c.style.maxWidth, '794px');
-});
-
 test('the page cannot get shorter for a moment while the scrollbar is gone', async () => {
   const c = await computer();
   assert.equal(c.style.minHeight, '');
@@ -153,15 +144,6 @@ test('a dialog closed before the page is measured holds the height too', async (
   for (let i = 0; i < 3; i += 1) c.draw();
   assert.equal(c.style.minHeight, '');
   assert.equal(c.frames.size, 0);
-});
-
-test('the width stays held when the scrollbar comes back late', async () => {
-  const c = await computer();
-  await c.dialog(true);
-  await c.dialog(false);
-  c.root.clientWidth = c.win.innerWidth;
-  await c.measure();
-  assert.equal(c.style.maxWidth, '794px');
 });
 
 test('a page that changes behind a dialog is followed', async () => {
@@ -188,26 +170,12 @@ test('the scroll is never written, so no other scroll is undone', async () => {
   assert.deepEqual(c.scrolls, []);
 });
 
-test('a resized window lets the page out, with a dialog open too', async () => {
-  const c = await computer();
-  c.win.innerWidth = 1000;
-  c.root.clientWidth = 994;
-  c.heard.forEach((run) => run());
-  assert.equal(c.style.maxWidth, '994px');
-  await c.dialog(true);
-  c.win.innerWidth = 900;
-  c.root.clientWidth = 900;
-  c.heard.forEach((run) => run());
-  assert.equal(c.style.maxWidth, '894px');
-});
-
 test('a scrollbar that takes no room holds nothing', async () => {
   const c = await computer();
   c.root.clientWidth = c.win.innerWidth;
   await c.measure();
   c.draw();
   await c.glimpse();
-  assert.equal(c.style.maxWidth, '');
   assert.equal(c.style.minHeight, '');
   assert.equal(c.frames.size, 0);
 });
@@ -272,7 +240,6 @@ test('a width that is measured too early is measured again on the next frame', a
   c.root.clientWidth = 794;
   await act(async () => c.draw());
   assert.equal(c.seen.width, 558);
-  assert.equal(c.style.maxWidth, '794px');
 });
 
 test('the editor keeps its layout while a dialog is open, and follows a real resize', async () => {
@@ -315,7 +282,7 @@ test('nothing is held or watched once the page is gone', async () => {
   assert.ok(c.lines.size > 0);
   await act(async () => c.tree.unmount());
   c.draw();
-  assert.deepEqual(c.style, { maxWidth: '', minHeight: '' });
+  assert.deepEqual(c.style, { minHeight: '' });
   assert.equal(c.lines.size, 0);
   assert.equal(c.heard.size, 0);
   assert.equal(c.frames.size, 0);
