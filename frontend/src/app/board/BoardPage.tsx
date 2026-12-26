@@ -133,7 +133,7 @@ export function BoardColumn({
     else if (list.more) list.next()
     else if (archivedPage && !words && archive.more) void archive.next()
   }
-  useEffect(loadNext, [archive.pages, archive.more, grow, list.more, list.cards.length, open])
+  useEffect(loadNext, [archive.pages, archive.more, grow, list.more, list.loaded, list.cards.length, open])
   const color = boardColor(board.hue)
   const listView = view === 'list' && !archivedPage && !open
 

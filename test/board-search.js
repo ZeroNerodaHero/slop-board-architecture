@@ -389,6 +389,26 @@ const TESTS = {
     await page.locator(FIELD).fill('t1 nowhere');
     await until(page, (at) => at.empty === 'no threads found', 'nothing');
   },
+  'typing in the archive loads only the words in the box, and scrolling loads more of them': async (open) => {
+    const winters = many(250, (i) => ({ ...old(i), opText: i % 3 === 0 ? 'the winter' : 'the summer', excerpt: 'some words' }));
+    const page = await open({ archive: winters });
+    await visit(page, ARCHIVE);
+    await page.locator(FIELD).click();
+    await page.keyboard.type('the winter', { delay: 110 });
+    await until(page, (at) => at.words === 'the winter' && at.rows.length > 17 && page.asked.at(-1)?.q === 'the winter', 'the winters');
+    await wait(600);
+    const before = page.asked.filter((ask) => ask.q === 'the').length;
+    expect(before <= 2, `${before} searches for "the"`);
+    const toEnd = async (words, count) => {
+      for (const end = Date.now() + 8000; Date.now() < end && (await seen(page)).rows.length < count; await wait(100)) await scrollBy(page, 1e5);
+      await until(page, (at) => at.words === words && at.rows.length === count, `all of "${words}"`);
+    };
+    await toEnd('the winter', 84);
+    page.asked.length = 0;
+    await page.locator(FIELD).fill('the');
+    await toEnd('the', 250);
+    expect(page.asked.every((ask) => ask.q === 'the'), page.asked.map((ask) => ask.q).join());
+  },
   'the archive without a connection says so, and try again asks again': async (open) => {
     let down = true;
     const page = await open({ on: (p) => (p === '/api/search/all' && down ? 'offline' : undefined) });
