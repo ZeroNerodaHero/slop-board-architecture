@@ -11,6 +11,7 @@ const CASES = JSON.parse(readFileSync(new URL('./about-joined-lines.json', impor
 type Join = { engine: string; join: string; md: string; before: string; typed: string; after: string; left: string; want: string };
 const JOINS = JSON.parse(readFileSync(new URL('./about-picked-lines.json', import.meta.url), 'utf8')) as Join[];
 const line = (html: string) => htmlToMarkdown(`<p>${html}</p>`);
+const unsized = (html: string) => html.replace(/<span style="[^"]*">/g, '<span>');
 
 test('two lines that become one keep the marks the browser loses', () => {
   assert.ok(CASES.length > 25);
@@ -48,7 +49,7 @@ test('a join by word, over a picked break or with a list line keeps the size of 
     for (const join of ['word', 'pick', 'typed', 'list']) assert.ok(JOINS.filter((c) => c.engine === engine && c.join === join).length > 5, `${engine} ${join}`);
   for (const { engine, join, md, before, typed, after, left, want } of JOINS) {
     const what = `${engine} ${join} ${md}`;
-    assert.notEqual(line(left), want, what);
+    assert.notEqual(line(unsized(left)), want, what);
     assert.equal(line(pickedLine(before, after, typed) ?? ''), want, what);
   }
 });
