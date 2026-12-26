@@ -102,6 +102,10 @@ test('will-change is set only on the block in the hand and the 6 px bar under th
 });
 
 test('an animation nobody sees rests', () => {
-  assert.match(readFileSync(join(SRC, 'main.tsx'), 'utf8'), /\nrestUnseen\(\);\n/);
+  assert.match(readFileSync(join(SRC, 'main.tsx'), 'utf8'), /\ndropLoopEnds\(\);\nrestUnseen\(\);\n/);
   for (const one of ['.mood', '.animate-pulse', '.motion-safe\\:animate-pulse', '.motion-safe\\:animate-spin']) assert.ok(css.includes(`html:has(dialog:modal, [data-drawer-open], [data-sheet-open]) ${one}:not(`), `${one} rests under a window`);
+});
+
+test('nothing listens for the end of a loop, which would wake the page once per loop of every endless animation', () => {
+  assert.deepEqual(files.filter(({ text }) => /onAnimationIteration|animationiteration/.test(text)).map(({ path }) => path), ['infra/loop-ends.ts']);
 });

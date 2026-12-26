@@ -4,6 +4,7 @@ import { afterEach, test } from 'node:test';
 import { soundStep } from '../src/infra/chat-audio.ts';
 import { drawWhileSeen } from '../src/infra/draw-loop.ts';
 import { restUnseen } from '../src/infra/endless.ts';
+import { dropLoopEnds } from '../src/infra/loop-ends.ts';
 
 type Entry = { target: unknown; isIntersecting: boolean };
 let look: ((entries: Entry[]) => void) | null = null;
@@ -145,4 +146,18 @@ test('a playing sound is drawn once per step it can show', () => {
   assert.equal(soundStep(2_000, 512), 16);
   assert.equal(soundStep(120_000, 256), 100);
   assert.equal(soundStep(1_000, 0), 100);
+});
+
+test('only the end of a loop is not listened for', () => {
+  const heard: unknown[] = [];
+  const at = {
+    addEventListener(this: unknown, ...all: unknown[]) {
+      heard.push([this === at, ...all]);
+    }
+  };
+  dropLoopEnds(at as unknown as EventTarget);
+  const run = () => undefined;
+  at.addEventListener('animationiteration', run, false);
+  at.addEventListener('animationend', run, { once: true });
+  assert.deepEqual(heard, [[true, 'animationend', run, { once: true }]]);
 });
