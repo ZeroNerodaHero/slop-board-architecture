@@ -427,6 +427,7 @@
       "how": [
         "Each board has a small graph of the last 3 hours, its 6 newest thread pictures, its counts and the time of the last post.",
         "A dot marks boards with a post in the last 10 minutes.",
+        "The whole row under the mouse turns a soft tint of its board's color.",
         "A link to a board that does not exist lands here."
       ],
       "also": [
