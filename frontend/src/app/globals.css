@@ -91,6 +91,10 @@ html {
   scroll-padding-top: calc(var(--title-row, 4rem) + var(--banner-h, 0px));
 }
 
+html:has([data-desk-page]):has(#desk-search:focus) {
+  scroll-padding-top: 0;
+}
+
 @media (min-width: 768px) {
   html {
     overflow-y: scroll;

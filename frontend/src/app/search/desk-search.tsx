@@ -3,7 +3,7 @@ import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from '
 import { useLocation } from 'react-router-dom'
 
 import { SearchField } from '@/app/search/search-field'
-import { type Chip, CLOSED, forget, put, type Search, searchesAtom, typed, useChips } from '@/app/search/search-state'
+import { type Chip, CLOSED, dropUnder, forget, keptAt, keptUnder, put, type Search, searchesAtom, typed, useChips } from '@/app/search/search-state'
 import { useIsMobile } from '@/infra/mobile'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import { lazyPart, PartGate } from '@/shared-components/lazy-part'
@@ -84,21 +84,30 @@ export function DeskTitle({ title }: { title: string }) {
 }
 
 export function DeskPage({ children }: { children: ReactNode }) {
+  const { place, open } = useDeskSearch(null)
   const [title, setTitle] = useState<string | null>(null)
   const under = useRef<number | null>(null)
   const covered = title !== null
-  const onTitle = useCallback((next: string | null) => {
-    if (next !== null) under.current ??= window.scrollY
-    setTitle(next)
-  }, [])
+  const onTitle = useCallback(
+    (next: string | null) => {
+      if (next !== null) keptAt(place).under ??= window.scrollY
+      setTitle(next)
+    },
+    [place]
+  )
   useLayoutEffect(() => {
-    if (covered || under.current === null) return
+    if (covered || (open && under.current === null)) {
+      under.current = keptUnder(place) ?? under.current
+      return
+    }
+    if (under.current === null) return
     window.scrollTo(0, under.current)
     under.current = null
-  }, [covered])
+    dropUnder(place)
+  }, [covered, open, place])
   return (
     <>
-      <div className={covered ? 'hidden' : 'contents'}>{children}</div>
+      <div data-desk-page="" className={covered ? 'hidden' : 'contents'}>{children}</div>
       <DeskArea page={null} covered={covered} onTitle={onTitle} />
     </>
   )
