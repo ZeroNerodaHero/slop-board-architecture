@@ -610,8 +610,8 @@ board's name are one link, with a rule in the board's colour under the row.
   `/news`, a profile and the rest go to `/`. Signing out marks every trail as left (`leaveTrails`), and the arrow
   then uses those same places. The group search of the phone home and of `/groups` stays for a step back
   (`infra/kept-words.ts`). On a computer only threads use the trails (`useBackTarget`).
-- `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row and a fresh visit starts
-  at the top. It always sorts by bump and ignores the desktop's sort; hidden words still apply.
+- `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row, also after a reload, and a
+  fresh visit starts at the top. It always sorts by bump and ignores the desktop's sort; hidden words still apply.
 - `PhoneBar` ends with `PhoneYou`, the picture of the home header. A long board name is cut before it reaches the buttons.
   The arrow, the name and the + sit on the picture's centre line, 25.5px from the top of the row.
 - `PhoneBoardBar` adds the only new-thread button on a phone, a + left of the search button. The archive has none, and has the small word `archive` behind the name.

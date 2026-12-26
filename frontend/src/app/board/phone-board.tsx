@@ -13,6 +13,7 @@ import { PhoneSearchField, usePhoneSearch } from '@/app/search/phone-search'
 import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
+import { readKept, writeKept } from '@/infra/session-kept'
 import { BAR_BUTTON, PhoneBar } from '@/shared-components/PhoneBar'
 import { PhoneSearchButton, PhoneSearchRow } from '@/shared-components/PhoneSearch'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
@@ -24,7 +25,9 @@ const BONES = 7
 const KEEP = 50
 const ROW = 'flex min-h-[88px] w-full gap-2.5 border-b border-primaryStroke p-2.5'
 
-const tops = new Map<string, number>()
+const TOPS = 'board-tops'
+const tops = new Map(readKept<[string, number]>(TOPS).list)
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => writeKept(TOPS, [...tops]))
 
 function park(place: string, top: number) {
   tops.delete(place)
