@@ -827,15 +827,38 @@ const watchPull = (page, ms, moving = false) => {
         const look = () => {
           const top = list.getBoundingClientRect().top;
           const row = [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top <= top + 10 && one.getBoundingClientRect().bottom > top);
-          if (row && hand) {
-            const at = Number(row.getAttribute('data-id').split('-')[0]) / 20000;
-            pull = Math.max(pull, at - least);
-            least = Math.min(least, at);
-          }
-          if (performance.now() < end) requestAnimationFrame(look);
-          else done(pull);
+          if (!row || !hand) return;
+          const at = Number(row.getAttribute('data-id').split('-')[0]) / 20000;
+          pull = Math.max(pull, at - least);
+          least = Math.min(least, at);
         };
-        requestAnimationFrame(look);
+        const nested = (depth) => {
+          const outer = document.createElement('div');
+          outer.style.cssText = 'position:fixed;top:0;left:-9px;height:1px;visibility:hidden';
+          let inner = outer;
+          for (let i = 0; i < depth; i++) inner = inner.appendChild(document.createElement('div'));
+          inner.style.height = '1px';
+          document.body.append(outer);
+          return { outer, inner };
+        };
+        const { outer, inner } = nested(120);
+        let flip = 0;
+        const last = new ResizeObserver(look);
+        const first = new ResizeObserver(() => (inner.style.width = `${flip}px`));
+        first.observe(outer);
+        last.observe(inner);
+        const turn = () => {
+          if (performance.now() >= end) {
+            first.disconnect();
+            last.disconnect();
+            outer.remove();
+            return done(pull);
+          }
+          flip = 3 - (flip || 1);
+          outer.style.width = `${flip}px`;
+          requestAnimationFrame(turn);
+        };
+        requestAnimationFrame(turn);
       }),
     [ms, moving]
   );
@@ -857,7 +880,7 @@ const AWAY = {
         await page.waitForTimeout(40);
       }
       const pull = await watch;
-      if (pull > PULL_LINES) pulls.push(`${pull} lines, ${wait} ms in`);
+      if (pull > (process.env.WEBKIT ? WHEEL_PULL_LINES : PULL_LINES)) pulls.push(`${pull} lines, ${wait} ms in`);
       await tell(page, [{ resume: true, frames: 60 }]);
     }
     expect(pulls.length === 0, `pulled back ${pulls.join('; ')}`);
