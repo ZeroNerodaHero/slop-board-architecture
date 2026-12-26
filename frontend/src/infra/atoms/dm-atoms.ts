@@ -383,6 +383,11 @@ function unreadOf({ name, unread, last }: DmThread, ask: number, before: Record<
   return (upTo > 0 && upTo >= newest ? 0 : unread) + came.length;
 }
 
+function readMeanwhile({ name, unread, last }: DmThread, ask: number): boolean {
+  const read = reads.get(name);
+  return unread > 0 && !!read && read.asks !== Infinity && read.asks >= ask && (last?.id ?? 0) > read.id;
+}
+
 const listAgain = askAgain(
   () => void loadDms(),
   () => !!store.get(meAtom) && viewerSure()
@@ -424,6 +429,7 @@ export async function loadDms(): Promise<void> {
   listShown = ask;
   let gone = false;
   const have = store.get(dmsAtom);
+  const crossed = list.filter((t) => readMeanwhile(t, ask));
   const fresh: Dm[] = list.map((t) => {
     const [last] = t.last ? late.redo([lineOf(t.last)]) : [];
     const lost = !!t.last && !last;
@@ -450,6 +456,7 @@ export async function loadDms(): Promise<void> {
   for (const d of fresh) if (d.last?.sealed) openLast(d.name, d.last);
   if (gone) void loadDms();
   else if (mine.again) askListAgain(mine);
+  else for (const { name } of crossed) listSoon.unsure(name);
 }
 
 function askListAgain(was: ListAsk | null) {
@@ -1819,7 +1826,7 @@ function readElsewhere(frame: { name: string; peer: string; id: number }) {
   readTurns.heard(frame.peer, (first) => frame.id >= first.id);
   const upTo = reads.get(frame.peer)?.id ?? 0;
   if (frame.id < upTo) return;
-  if (frame.id > upTo) reads.set(frame.peer, { id: frame.id, asks: listAsks });
+  reads.set(frame.peer, { id: frame.id, asks: listAsks });
   const dm = find(frame.peer);
   const left = theirsAfter(frame.peer, frame.id).length;
   const sure = !!dm && (left >= dm.unread || knowsAfter(frame.peer, frame.id));
