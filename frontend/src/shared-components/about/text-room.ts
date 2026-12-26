@@ -130,8 +130,8 @@ export function pickOver(root: HTMLElement, spot: Spot): Picked | null {
   return { first, last, before, after, soft };
 }
 
-function rowsOf(part: HTMLElement): string {
-  for (const br of part.querySelectorAll('br')) br.replaceWith('\n');
+function rowsOf(part: HTMLElement, sign = '\n'): string {
+  for (const br of part.querySelectorAll('br')) br.replaceWith(sign);
   return part.textContent ?? '';
 }
 
@@ -158,6 +158,20 @@ export function spacedBreak(root: HTMLElement, spot: Spot): { line: HTMLElement;
 
 export type Broken = { first: HTMLElement; last: HTMLElement; before: HTMLElement; after: HTMLElement; rest: HTMLElement | null; end: Range };
 
+function kept(end: Range, cut: boolean): HTMLElement {
+  const part = boxed(end.cloneContents());
+  if (!cut) return part;
+  for (const el of [...part.querySelectorAll('*')].reverse()) if (el.nodeName !== 'BR' && !el.textContent && !el.querySelector('br')) el.remove();
+  const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const text = walk.currentNode as Text;
+    if (!text.length) continue;
+    text.data = text.data.replace(/^ /, '\u00a0');
+    break;
+  }
+  return part;
+}
+
 export function breakOver(root: HTMLElement, spot: Spot): Broken | null {
   const first = lineAt(root, spot.startContainer);
   const last = lineAt(root, spot.endContainer);
@@ -167,20 +181,19 @@ export function breakOver(root: HTMLElement, spot: Spot): Broken | null {
   const end = document.createRange();
   end.setStart(spot.endContainer, spot.endOffset);
   end.setEnd(last, last.childNodes.length);
-  const lines = linesOf(root);
-  if (first === last) {
-    start.setEnd(spot.endContainer, spot.endOffset);
-    const part = start.cloneContents();
-    if (/[^ \n\u200b]/.test(part.textContent ?? '') || part.querySelectorAll('br').length !== 1) return null;
-  } else if (lines.indexOf(last) !== lines.indexOf(first) + 1 || !atEdge(first, start, false) || !atEdge(last, end, true)) return null;
-  else end.setStart(last, 0);
+  const soft = first === last;
+  if (soft) start.setEnd(spot.endContainer, spot.endOffset);
+  const words = soft ? rowsOf(boxed(start.cloneContents()), '\r') : '';
+  if (soft ? !/^[ \n\u200b]*\r/.test(words) : !atEdge(first, start, false)) return null;
+  const cut = soft ? /[^ \n\r\u200b]/.test(words) : !atEdge(last, end, true);
+  if (!soft && !cut) end.setStart(last, 0);
   const before = boxed(partOf(first, start, true));
-  const br = first.tagName === last.tagName ? null : last.querySelector('br');
-  if (!br) return { first, last, before, after: boxed(end.cloneContents()), rest: null, end };
+  const br = first.tagName === last.tagName ? null : [...last.querySelectorAll('br')].find((el) => end.comparePoint(el, 0) === 0);
+  if (!br) return { first, last, before, after: kept(end, cut), rest: null, end };
   const tail = document.createRange();
   tail.setStartAfter(br);
   end.setEndBefore(br);
-  return { first, last, before, after: boxed(end.cloneContents()), rest: boxed(partOf(last, tail, false)), end };
+  return { first, last, before, after: kept(end, cut), rest: boxed(partOf(last, tail, false)), end };
 }
 
 function inside(outer: Node, inner: Node): Node {

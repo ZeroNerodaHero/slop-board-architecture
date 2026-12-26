@@ -557,6 +557,67 @@ CASES.push([
   }
 ]);
 
+const INTO = [
+  ['one two\n\n**six ten**', 5, 'one two\n\n**xten**'],
+  ['one two\n\n*six ten*', 5, 'one two\n\n*xten*'],
+  ['one two\n\n*six ten*', 4, 'one two\n\n*x ten*'],
+  ['one two\n\nsix *ten*', 4, 'one two\n\nx *ten*'],
+  ['one two\n\n**six** ten', 4, 'one two\n\nx ten'],
+  ['one two\n\n~~six ten~~', 5, 'one two\n\n~~xten~~'],
+  ['one two\n\n## six ten', 5, 'one two\n\n**xten**', 'one two\n\n**six ten**'],
+  ['one two\n\n***six ten***', 5, 'one two\n\n***xten***'],
+  ['one two\n\n**[six ten](https://x.example/a)**', 6, 'one two\n\n**x[en](https://x.example/a)**'],
+  ['one two\n\n{lg|*six ten*}', 5, 'one two\n\n{lg|*xten*}'],
+  ['one two\n\nsix **ten**', 5, 'one two\n\n**xten**'],
+  ['**one two**\n\n*six ten*', 5, '**one two**\n\n*xten*'],
+  ['one two\n**six ten**\nsun', 5, 'one two\n\n**xten**\nsun'],
+  ['one two\n\nsea\n\n**six ten**', 9, 'one two\n\n**xten**'],
+  ['- one two\n- **six ten**\n- sun', 5, '- one two\n- **xten**\n- sun'],
+  ['> one two\n\n**six ten**', 5, '> one two\n\n> **xten**'],
+  ['one two\n\n- **six ten**\n- sun', 5, 'one two\n\n**xten**\n\n- sun'],
+  ['- one two\n\n> **six ten**\n> sun', 5, '- one two\n- **xten**\n\n> sun']
+];
+for (const phone of [false, true])
+  for (const [md, picked, want, back = md] of phone ? INTO.slice(0, 5) : INTO)
+    for (const keys of [[], [UNDO], [UNDO, REDO]])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: ${['enter', ...keys.map((key) => (key === UNDO ? 'undo' : 'redo'))].join(', ')} over a break and ${picked - 1} letters in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          await edit(browser, user, phone, md, async ({ page, caret }) => {
+            await caret('one two');
+            for (let i = 0; i < picked; i++) await page.keyboard.press('Shift+ArrowRight');
+            const words = await page.evaluate(() => getSelection().toString());
+            for (const key of ['Enter', ...keys]) await page.keyboard.press(key);
+            if (keys.length === 1) {
+              expect((await page.evaluate(() => getSelection().toString())) === words, 'the words are not picked again');
+              return back;
+            }
+            await page.keyboard.type('x');
+            return want;
+          });
+        }
+      ]);
+for (const [mark, picked, left] of [
+  [(w) => `**${w}**`, 2, 'six ten'],
+  [(w) => `*${w}*`, 2, 'six ten'],
+  [(w) => `*${w}*`, 6, 'ten'],
+  [(w) => `{lg|${w}}`, 6, 'ten']
+])
+  CASES.push([
+    `enter over an empty line and ${picked - 2} letters keeps ${mark('words')}`,
+    async (browser, user) => {
+      await edit(browser, user, false, `one two\n\n${mark('six ten')}`, async ({ page, caret }) => {
+        await caret('one two');
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('ArrowLeft');
+        for (let i = 0; i < picked; i++) await page.keyboard.press('Shift+ArrowRight');
+        await page.keyboard.press('Enter');
+        await page.keyboard.type('x');
+        return `one two\n\n${mark(`x${left}`)}`;
+      });
+    }
+  ]);
+
 const LINE_BACK = 'Meta+Backspace';
 const TURNED = [...PAIRS, [(w) => `**${w}**`, (w) => `*${w}*`], [(w) => `*${w}*`, (w) => `~~${w}~~`]];
 if (process.platform === 'darwin')
