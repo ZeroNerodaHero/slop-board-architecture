@@ -82,7 +82,7 @@ function calm(t, held = () => !1) {
   };
 }
 function hold(el, items, lift, size) {
-  if (el === null || !cr() || navigator.maxTouchPoints) return;
+  if (el === null || cr() && navigator.maxTouchPoints) return;
   if (el.style.translate) el.style.translate = "";
   if (!rises || performance.now() - wheeled > 1000 || el.children.length !== items.length) return;
   const box = el.closest("[data-virtuoso-scroller]"), high = box.clientHeight, edge = box.scrollTop - lift + high;
