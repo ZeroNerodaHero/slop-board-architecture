@@ -2251,7 +2251,7 @@ export class ChatRoom {
     const unheard: Record<string, ChatLine[]> = {};
     for (const [channel, raw] of Object.entries(asked.pages)) {
       if (!Array.isArray(raw) || this.filedAfter(channel, asked.order)) continue;
-      if (!loaded || this.lacks(channel, raw)) unheard[channel] = raw;
+      if (!loaded || this.unheld.has(channel) || this.lacks(channel, raw)) unheard[channel] = raw;
       else this.files(channel, raw, asked.order);
       this.wearReactions(channel, raw.map((line) => ({ ...line, reactions: reactionsOf(line.reactions) })), asked.late);
       this.dropDeleted(channel, raw, asked);
@@ -2501,6 +2501,10 @@ export class ChatRoom {
     return heard;
   }
 
+  private keepHeard(lines: ChatLine[]) {
+    for (const heard of this.hears) if (heard.channel === this.channel) heard.lines.push(...lines);
+  }
+
   private openSealed(lines: ChatLine[]) {
     const shut = lines.filter((line) => line.sealed && line.lock !== 'ok');
     if (shut.length > 0) this.seal?.open(shut);
@@ -2540,7 +2544,8 @@ export class ChatRoom {
     const order = ++asks;
     try {
       const { lines, plain, next } = await this.newestPage(channel);
-      if (!wanted() || this.filedAfter(channel, order)) return false;
+      if (!wanted()) return false;
+      if (this.filedAfter(channel, order)) return await this.askNewest(channel);
       const page = late.redo(mergeLines(lines, heard.lines), channel);
       if (this.seal) this.sealNext.set(channel, next);
       this.unheld.delete(channel);
@@ -2652,6 +2657,7 @@ export class ChatRoom {
         return false;
       }
       this.goesDown = false;
+      if (this.unheld.delete(this.channel)) this.keepHeard(store.get(this.linesAtom));
       this.follow(false);
       if (!this.pinned) this.pin(store.get(this.linesAtom));
       this.noMoreOlder = false;
@@ -2690,7 +2696,7 @@ export class ChatRoom {
       return;
     }
     if (this.pinned) {
-      for (const heard of this.hears) if (heard.channel === this.channel) heard.lines.push(line);
+      this.keepHeard([line]);
       const known = this.newest !== null && lineOrder(line, this.newest) <= 0;
       this.comeAway([line]);
       if (known) this.countNewer([line]);
