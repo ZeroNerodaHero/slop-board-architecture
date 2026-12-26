@@ -37,6 +37,14 @@ export function useSwapGuard(editing: boolean) {
     if (shown.current === editing) return;
     shown.current = editing;
     guard.swap(performance.now());
-    requestAnimationFrame(() => guard.drawn(performance.now()));
+    const frame = requestAnimationFrame(() => guard.drawn(performance.now()));
+    return () => cancelAnimationFrame(frame);
   }, [editing]);
+  useLayoutEffect(
+    () => () => {
+      shown.current = false;
+      guard.end(performance.now());
+    },
+    []
+  );
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { DOUBLE_MS } from '../src/infra/press-guard.ts';
-import { type Spot, SWAP_MS, SwapGuard } from '../src/infra/swap-guard.ts';
+import { FRAME_MS, type Spot, SWAP_MS, SwapGuard } from '../src/infra/swap-guard.ts';
 
 const PENCIL = { x: 690, y: 40 };
 const PUBLISH = { x: 670, y: 44 };
@@ -87,4 +87,65 @@ test('a key held over the swap does nothing until it is pressed again', () => {
 
 test('a key works right after a mouse swapped the bar', () => {
   assert.equal(press(swapped('mouse'), 'keyboard', null, 1200), true);
+});
+
+for (const by of WAYS) {
+  test(`a frame drawn long after the quiet time does not block a press by ${by}`, () => {
+    const guard = new SwapGuard();
+    assert.equal(press(guard, by, PENCIL, 1000), true);
+    guard.swap(1035);
+    guard.drawn(5000);
+    assert.equal(press(guard, by, PUBLISH, 5100), true);
+  });
+
+  test(`a late frame leaves the quiet time for a press by ${by} where it was`, () => {
+    const early = new SwapGuard();
+    const after = new SwapGuard();
+    for (const guard of [early, after]) {
+      press(guard, by, PENCIL, 1000);
+      guard.swap(1035);
+      guard.drawn(1035 + FRAME_MS + 1);
+    }
+    assert.equal(press(early, by, PUBLISH, 1034 + SWAP_MS, 0), false);
+    assert.equal(press(after, by, PUBLISH, 1035 + SWAP_MS), true);
+  });
+
+  test(`leaving the profile ends the quiet time for a press by ${by}`, () => {
+    const guard = swapped(by);
+    guard.end(1200);
+    guard.drawn(1210);
+    assert.equal(press(guard, by, PUBLISH, 1250), true);
+  });
+
+  test(`a press by ${by} before the profile was left still counts for the next swap`, () => {
+    const guard = swapped(by);
+    guard.end(1200);
+    guard.swap(1200);
+    assert.equal(press(guard, by, PUBLISH, 1300), false);
+  });
+}
+
+test('a frame from an older swap does not extend a quiet time that has ended', () => {
+  const guard = new SwapGuard();
+  assert.equal(press(guard, 'finger', PENCIL, 1000), true);
+  guard.swap(1035);
+  assert.equal(press(guard, 'finger', PENCIL, 2000), true);
+  guard.swap(2035);
+  guard.drawn(2035 + SWAP_MS + 10);
+  assert.equal(press(guard, 'finger', PUBLISH, 2035 + SWAP_MS + 50), true);
+});
+
+test('a key held while the profile is left stays held until it is pressed again', () => {
+  const guard = swapped('keyboard');
+  guard.end(1500);
+  for (let at = 1510; at < 4000; at += 33) assert.equal(guard.key(true, at), true, `at ${at}`);
+  assert.equal(press(guard, 'keyboard', null, 4100), true);
+});
+
+test('a press under way while the profile is left does nothing and blocks nothing after it', () => {
+  const guard = swapped('finger');
+  guard.point(PUBLISH, 1190);
+  guard.end(1200);
+  assert.equal(guard.click(PUBLISH, 1230), true);
+  assert.equal(press(guard, 'finger', PUBLISH, 1300), true);
 });
