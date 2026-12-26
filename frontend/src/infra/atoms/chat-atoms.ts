@@ -35,7 +35,7 @@ import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from 
 import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, type ServerWaits, settledWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { PictureSizes } from '@/infra/picture-size';
-import { applyReaction, type Reaction, reacted, redoReaction } from '@/shared-components/reaction-list';
+import { applyReaction, chipSpace, type Reaction, reacted, redoReaction } from '@/shared-components/reaction-list';
 
 export interface ChatLine {
   id: string;
@@ -732,8 +732,10 @@ export class ChatRoom {
   }
 
   applyReact(channel: string | null, id: string, emoji: string, who: string, on: boolean) {
+    const next = (line: ChatLine): ChatLine => ({ ...line, reactions: applyReaction(line.reactions, emoji, who, on, store.get(meAtom)) });
+    this.resizes(channel, (line) => line.id === id && chipSpace(line.reactions) !== chipSpace(next(line).reactions));
     this.hear(channel, (lines) => withLine(lines, id, (line) => ({ ...line, reactions: redoReaction(line.reactions, emoji, who, on, store.get(meAtom)) })));
-    this.patchLine(channel, id, (line) => ({ ...line, reactions: applyReaction(line.reactions, emoji, who, on, store.get(meAtom)) }));
+    this.patchLine(channel, id, next);
   }
 
   hearLine(channel: string | null, id: string, next: (line: ChatLine) => ChatLine) {
