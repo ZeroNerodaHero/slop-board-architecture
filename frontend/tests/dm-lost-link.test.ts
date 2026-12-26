@@ -12,6 +12,7 @@ let sealed = new Set<number>()
 let asked: string[] = []
 let refuses: (page: string) => boolean = () => false
 let gate: Promise<void> | null = null
+let deletes: Promise<void> | null = null
 let up = true
 
 class Socket {
@@ -69,6 +70,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const path = decodeURIComponent(url.pathname)
   if (path.includes('/rt/ticket')) return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
   if (path === '/api/me') return Response.json({ name: store.get(meAtom) })
+  if (path.endsWith('/delete') && deletes) {
+    await deletes
+    return Response.json({ error: 'no' }, { status: 503 })
+  }
   if (path.endsWith('/read') || path.endsWith('/delete')) return new Response(null, { status: 204 })
   const thread = /^\/api\/dm\/(\w+)(\/after)?$/.exec(path)
   if (!thread) return Response.json([])
@@ -148,6 +153,16 @@ function heldPage() {
   return { land, others: () => (gate = null) }
 }
 
+function deleting(id: number) {
+  let refuse: () => void = () => undefined
+  deletes = new Promise((done) => (refuse = done))
+  const answer = deleteDm('bob', line(id)!)
+  return async () => {
+    refuse()
+    await answer
+  }
+}
+
 const gone = (id: number) => (mail = mail.filter((n) => n !== id))
 
 async function linkDown() {
@@ -209,6 +224,7 @@ beforeEach(async () => {
   worn = new Map()
   sealed = new Set()
   gate = null
+  deletes = null
   refuses = () => false
   up = true
   dmsShown(looking)
@@ -620,3 +636,108 @@ for (const fails of [false, true])
     assert.equal(pages().length, 1)
     assert.equal(store.get(dmNoticeAtom), null)
   })
+
+for (const [what, heard, picked] of [
+  ['the first line heard after a gap', 1, 1],
+  ['the first of three lines heard after a gap', 3, 1],
+  ['a later line heard after a gap', 3, 3]
+] as const)
+  for (const [how, hidden, reopens] of [
+    ['', false, false],
+    [', nor when the server hid it meanwhile', true, false],
+    [' in the chat opened again', false, true]
+  ] as const)
+    test(`${what} that could not be deleted leaves no hole${how}`, async () => {
+      await opened(3, [ALL - 125, ALL - 115])
+      const [kept, newest] = [ALL + 400 + picked, ALL + 400 + heard]
+      refuses = (what) => what === 'newest'
+      await linkLost(() => mail.push(...range(ALL + 1, ALL + 400)))
+      for (const id of range(ALL + 401, newest)) {
+        mail.push(id)
+        Socket.live!.hear({ type: 'dm', ...lineAt(id) })
+      }
+      await rest()
+      const fails = deleting(kept)
+      assert.ok(!line(kept))
+      const all = mail
+      if (hidden) gone(kept)
+      refuses = () => false
+      await until(() => thread().loaded, 'the chat loads again')
+      assert.equal(ids().at(-1), ALL)
+      if (reopens) {
+        store.set(dmReadingAtom, null)
+        hideDms()
+        openDm(person('bob'))
+        await until(() => thread().loaded, 'the chat opens again')
+      }
+      mail = all
+      await fails()
+      whole()
+      if (!reopens) assert.deepEqual(thread().missed, range(ALL + 1, newest).map((id) => ({ id, from: lineAt(id).from })))
+      await toTheEnd()
+      whole()
+      assert.ok(line(kept))
+    })
+
+for (const [what, id, read] of [
+  ['inside the window', ALL - 640, false],
+  ['at the end of the window', null, false],
+  ['at the end of the window, in the chat opened again', null, true]
+] as const)
+  test(`far back: a line ${what} that could not be deleted leaves no hole`, async () => {
+    await opened(12, [ALL - 640, ALL - 630])
+    assert.ok(thread().missed)
+    const kept = id ?? ids().at(-1)!
+    const was = ids()
+    const fails = deleting(kept)
+    if (read) {
+      store.set(dmReadingAtom, null)
+      hideDms()
+      openDm(person('bob'))
+      await until(() => thread().loaded, 'the chat opens again')
+    }
+    await fails()
+    whole()
+    if (!read) assert.deepEqual(ids(), was)
+    await toTheEnd()
+    store.set(dmReadingAtom, 'bob')
+    for (let i = 0; i < 20 && !line(kept); i++) {
+      view = [ids()[0]!, ids()[5]!]
+      assert.ok(await loadOlderDm('bob'))
+      whole()
+    }
+    assert.ok(line(kept))
+  })
+
+test('a line that left the window while its deletion was failing is brought by the way down', async () => {
+  await opened(3, [ALL - 125, ALL - 115])
+  const kept = ALL - 1
+  const fails = deleting(kept)
+  view = [ids()[4]!, ids()[9]!]
+  for (let i = 0; i < 9; i++) {
+    assert.ok(await loadOlderDm('bob'))
+    view = [ids()[4]!, ids()[9]!]
+  }
+  assert.ok(thread().missed && ids().at(-1)! < kept - 1)
+  const was = ids()
+  await fails()
+  assert.deepEqual(ids(), was)
+  whole()
+  await toTheEnd()
+  assert.ok(line(kept))
+})
+
+test('a found line outside the window that could not be deleted leaves no hole', async () => {
+  await opened(12, [ALL - 640, ALL - 630])
+  const was = ids()
+  for (const id of [ALL - 100, 20]) {
+    let refuse: () => void = () => undefined
+    deletes = new Promise((done) => (refuse = done))
+    const answer = deleteDm('bob', lineAt(id) as unknown as Parameters<typeof deleteDm>[1])
+    refuse()
+    await answer
+    assert.deepEqual(ids(), was)
+  }
+  await toTheEnd()
+  whole()
+})
