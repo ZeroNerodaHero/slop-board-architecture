@@ -307,6 +307,8 @@ const CASES = {
       const at = await open(browser, { view: { width, height } });
       if (width >= 768) {
         await tallPage(at, 700);
+        const bar = await at.page.evaluate(() => window.innerWidth - document.documentElement.clientWidth);
+        if (bar > 0) await at.page.setViewportSize({ width: width + bar, height });
         await at.open();
         const under = await at.page.evaluate(() => Math.round(document.querySelector('#friend-chat-text').getBoundingClientRect().bottom - window.innerHeight));
         expect(under <= 0, `${width}x${height}: the writing box is ${under}px below the screen edge`);

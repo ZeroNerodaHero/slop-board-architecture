@@ -1367,7 +1367,7 @@ const FAR = {
         ...(cases === SLOW_DRAG || cases === HELD ? [['log', true]] : [])
       ]) {
         const title = `${view} ${mobile ? 'phone' : 'desktop'}: ${name}`;
-        if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW, REACH].includes(cases) && mobile) || (cases === LOW && !process.env.WEBKIT) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
+        if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW, REACH].includes(cases) && mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
             const opened = await open(browser, view, mobile, count, hasty, far);

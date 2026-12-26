@@ -1720,7 +1720,7 @@ export function ChatPanel({
             }}
             className={cn(
               'min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-1 text-sm',
-              '[@media(hover:hover)_and_(pointer:fine)_and_(min-height:560px)]:[&:has(>[data-virtuoso-scroller]:not([data-back]))]:overscroll-y-auto',
+              '[@media(hover:hover)_and_(pointer:fine)]:[&:has(>[data-virtuoso-scroller]:not([data-back]))]:overscroll-y-auto',
               shape === 'bubbles' ? 'leading-tight' : 'leading-snug',
               !waiting && lines.length === 0 && 'flex flex-col'
             )}
