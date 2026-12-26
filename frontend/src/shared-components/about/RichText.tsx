@@ -477,13 +477,13 @@ export function RichText({
     last.current = next;
     onChange(next);
   };
-  const keepSizes = (el: HTMLElement, again = false) => {
+  const keepSizes = (el: HTMLElement, { again = false, pasted = false } = {}) => {
     if (kit !== 'marks' || composing.current || inserting.current) return;
     const at = spotIn(el);
     const { startContainer: from, startOffset, endContainer: to, endOffset } = at ?? document.createRange();
     const left = () => SPANS_MAX - sizedCount(el);
     const fits = () => !tooLong(htmlToMarkdown(el.innerHTML));
-    if ((again ? refillSizes(el) : nameSizes(el, left, fits)) && at) window.getSelection()?.setBaseAndExtent(from, Math.min(startOffset, roomIn(from)), to, Math.min(endOffset, roomIn(to)));
+    if ((again ? refillSizes(el) : nameSizes(el, left, fits, pasted)) && at) window.getSelection()?.setBaseAndExtent(from, Math.min(startOffset, roomIn(from)), to, Math.min(endOffset, roomIn(to)));
   };
   const insert = (text: string, later = false) => {
     const nested = inserting.current;
@@ -492,7 +492,7 @@ export function RichText({
       document.execCommand('insertText', false, text);
     } finally {
       inserting.current = nested;
-      if (ref.current) keepSizes(ref.current);
+      if (ref.current) keepSizes(ref.current, { pasted: true });
       emit(later);
     }
   };
@@ -591,7 +591,7 @@ export function RichText({
       }
       const cut = fitText(el, spot, data);
       if (over && cut && e.inputType === 'insertParagraph' && whole(() => keepBreak(el, picks.current, over))) return e.preventDefault();
-      if (over && e.inputType === 'insertText' && cut && whole(() => joinPicked(el, picks.current, over, cut))) {
+      if (over && e.inputType === 'insertText' && cut && !cut.includes('\n') && whole(() => joinPicked(el, picks.current, over, cut))) {
         e.preventDefault();
         if (KIT_KEYS[kit].includes(cut) && markTyped(el)) emit();
         return;
@@ -659,7 +659,7 @@ export function RichText({
         onFocus={() => document.execCommand('defaultParagraphSeparator', false, 'p')}
         onInput={(e) => {
           const native = e.nativeEvent as InputEvent;
-          if (SIZE_INPUTS.has(native.inputType)) keepSizes(e.currentTarget, native.inputType === 'historyRedo');
+          if (SIZE_INPUTS.has(native.inputType)) keepSizes(e.currentTarget, { again: native.inputType === 'historyRedo' });
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
           if (native.inputType === 'insertLineBreak') caretPastBreak(e.currentTarget);

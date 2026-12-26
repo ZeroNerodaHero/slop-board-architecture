@@ -307,3 +307,14 @@ test('cmd and backspace inside a line is left to the browser', () => {
   pick([1, 3]);
   assert.equal(press('deleteSoftLineBackward'), true);
 });
+
+test('one line of words over a pick is joined by the editor, two lines are left to the browser', () => {
+  for (const [words, left] of [
+    ['a', false],
+    ['a\nb', true]
+  ] as const) {
+    open('{lg|one}\n\n{lg|two}');
+    pick([0, 3], [1, 0]);
+    assert.equal(press('insertText', words), left);
+  }
+});
