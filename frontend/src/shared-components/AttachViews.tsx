@@ -17,6 +17,7 @@ import { emoteRow, filterSections, ROW_KEYS, rowMove, uploadPercent, voiceClock,
 import type { AttachStatus, PendingClip, PendingPicture, PendingVoice } from '@/infra/chat-attach';
 import { type Emote, emotePickerEmpty, type MineSection, notePicked, useEmoteSections, useMyEmoteGroup } from '@/infra/emotes';
 import { MOBILE_QUERY } from '@/infra/mobile';
+import { EASE_OUT } from '@/infra/motion';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { Button } from '@/shared-components/Button';
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer';
@@ -29,6 +30,7 @@ import { PictureLabel } from '@/shared-components/PictureLabel';
 import { SearchInput } from '@/shared-components/SearchInput';
 import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useFlip } from '@/shared-components/useFlip';
 import type { RecordedClip, VoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { cn } from '@/utils/cn';
 
@@ -162,6 +164,8 @@ function Converting() {
 }
 
 function Progress({ id, percent, label }: { id?: string; percent: number; label: string }) {
+  const bar = useRef<HTMLSpanElement>(null);
+  useFlip(bar, percent, { ms: 150, easing: EASE_OUT, grow: 'x' });
   return (
     <span
       id={id}
@@ -172,7 +176,7 @@ function Progress({ id, percent, label }: { id?: string; percent: number; label:
       aria-valuenow={percent}
       className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-background/60"
     >
-      <span className="absolute inset-y-0 left-0 bg-primaryBlue transition-[width] duration-150" style={{ width: `${percent}%` }} />
+      <span ref={bar} className="absolute inset-y-0 left-0 bg-primaryBlue" style={{ width: `${percent}%` }} />
     </span>
   );
 }

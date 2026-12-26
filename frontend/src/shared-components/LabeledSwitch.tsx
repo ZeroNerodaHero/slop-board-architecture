@@ -1,6 +1,9 @@
 import type { RemixiconComponentType } from '@remixicon/react';
+import { useRef } from 'react';
 
+import { EASE_MOVE } from '@/infra/motion';
 import { SLIM_TAP } from '@/shared-components/input';
+import { useFlip } from '@/shared-components/useFlip';
 import { cn } from '@/utils/cn';
 
 interface LabeledSwitchProps {
@@ -16,6 +19,8 @@ interface LabeledSwitchProps {
 
 export function LabeledSwitch({ id, checked, onChange, label, on, off, className, disabled }: LabeledSwitchProps) {
   const Icon = checked ? on.Icon : off.Icon;
+  const knob = useRef<HTMLSpanElement>(null);
+  useFlip(knob, checked, { ms: 150, easing: EASE_MOVE });
   return (
     <button
       id={id}
@@ -33,9 +38,10 @@ export function LabeledSwitch({ id, checked, onChange, label, on, off, className
       )}
     >
       <span
+        ref={knob}
         aria-hidden
         className={cn(
-          'absolute top-[3px] flex h-[26px] w-[26px] items-center justify-center rounded-control transition-[left] duration-150 ease-move motion-reduce:transition-none max-md:h-8 max-md:w-8 slim:h-7 slim:w-7',
+          'absolute top-[3px] flex h-[26px] w-[26px] items-center justify-center rounded-control max-md:h-8 max-md:w-8 slim:h-7 slim:w-7',
           checked ? 'left-[calc(100%-29px)] bg-background text-textPrimary max-md:left-[calc(100%-35px)] slim:left-[calc(100%-1.75rem-3px)]' : 'left-[3px] bg-increase text-white'
         )}
       >

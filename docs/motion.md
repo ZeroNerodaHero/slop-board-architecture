@@ -1,0 +1,34 @@
+# motion
+
+What moves on the site, what it costs, and the rules that keep it cheap. `frontend/tests/cheap-motion.test.ts` reads the sources and fails on anything outside the rules; a new exception goes in one of its lists with a reason.
+
+## the rules
+
+- A movement changes `transform` or `opacity`, or a colour. A bar that grows is laid out at its new size at once and scaled from the old one, a thing that changes place is translated from the old place (`useFlip`). At rest nothing is left on the element.
+- A transition names what it moves. `transition-all` is never used.
+- What has to be laid out while it moves is short, contained, and stands in `MOVES_LAYOUT` with its reason.
+- Nothing runs without an end unless it tells something: a wait, a recording, a download, a mood face. Such a movement stops when nobody sees it and goes on when somebody does.
+- A loop that draws (a level, a sound's place) draws only when its picture changes and stops out of sight. No `requestAnimationFrame` loop waits for something: a `MutationObserver` or a `ResizeObserver` does.
+- No `will-change` that stays on. Two exceptions: the about block in the hand, and the 6 px bar under the phone home's tabs, whose ends are drawn differently without its own layer.
+- Under reduced motion nothing slides, grows or pulses.
+
+## how an endless movement rests
+
+- `infra/endless.ts` hears `animationstart` once for the whole page. An endless animation is watched by an `IntersectionObserver`: more than 100 px out of the window, in a folded panel or on another page of the phone's home it is paused. Back in sight it goes on at the place it would have had, so placeholders side by side keep pulsing together.
+- The mood faces (`Mascot.tsx`) rest by the same rule with `data-off`, since each is made of up to ten small animations.
+- Under a window, a drawer or a sheet everything endless on the page behind rests (`globals.css`, the rules on `html:has(dialog:modal, …)`). What is inside the window goes on.
+- The browser stops all of them itself in a hidden tab.
+- `infra/draw-loop.ts` is for what a script draws: `drawWhileSeen(el, draw)`. `draw` says whether the picture changed. After 15 draws without a change it looks 16 times a second instead of 30, and out of sight it stops.
+
+## what stays laid out, and why
+
+| what | why |
+| --- | --- |
+| the desktop sidebar's width | it opens over the page in 100 ms. Its inside has a fixed width, so only the edge is laid out |
+| a folded list in the sidebar | the lists under it move up; contained in the sidebar |
+| the phone chat's and the phone sheet's height | the text box and the foot have to stay at the bottom |
+| the previews under the picture viewer | the one you go to grows; each stands alone |
+| the rings around an upload and in the update window | one small drawing, only while something is on its way |
+| the dots of the password steps | three dots of 6 px, once per step |
+
+Looked at and kept: the dim behind a window changes its background colour, not its opacity, because Safari takes the tint of its bars from it (`tests/scrim-tint.test.ts`). The performance overlay counts frames, so it has to run per frame; it is off unless switched on. Dragging near an edge scrolls per frame until the release.

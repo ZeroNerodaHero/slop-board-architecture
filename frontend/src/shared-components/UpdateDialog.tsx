@@ -2,9 +2,11 @@ import { RiDownload2Line, RiErrorWarningLine, RiInstallLine, RiRestartLine } fro
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, type SyntheticEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { EASE_OUT } from '@/infra/motion';
 import { downloadPercent, downloadShare, type InstallStep, sizeText } from '@/infra/update-check';
 import { Button } from '@/shared-components/Button';
 import { useSheetBack } from '@/shared-components/MobileSheet';
+import { useFlip } from '@/shared-components/useFlip';
 import { cn } from '@/utils/cn';
 
 export type UpdateView = InstallStep | { phase: 'failed' };
@@ -66,13 +68,13 @@ function useCountUp(target: number): number {
     const tick = (now: number) => {
       const k = ms === 0 ? 1 : Math.min(1, (now - start) / ms);
       at.current = from + (target - from) * (1 - (1 - k) ** 3);
-      setShown(at.current);
+      setShown(Math.floor(at.current));
       if (k < 1) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [target]);
-  return Math.floor(shown);
+  return shown;
 }
 
 function UpdateBox({ version, view, onRetry, onClose }: UpdateDialogProps) {
@@ -125,6 +127,8 @@ function UpdateBox({ version, view, onRetry, onClose }: UpdateDialogProps) {
   const size = view.phase === 'downloading' ? sizeText(view.done, view.total) : null;
   const shownPercent = useCountUp(percent ?? 0);
   const ring = share ?? (failed ? 1 : 0);
+  const bar = useRef<HTMLSpanElement>(null);
+  useFlip(bar, share, { ms: 500, easing: EASE_OUT, grow: 'x' });
 
   return (
     <dialog
@@ -215,10 +219,11 @@ function UpdateBox({ version, view, onRetry, onClose }: UpdateDialogProps) {
               />
             ) : (
               <span
+                ref={bar}
                 aria-hidden
                 style={{ width: `${(share ?? 0) * 100}%` }}
                 className={cn(
-                  'absolute inset-y-0 left-0 overflow-hidden rounded-[inherit] bg-primaryBlue transition-[width] duration-500 ease-out motion-reduce:transition-none',
+                  'absolute inset-y-0 left-0 overflow-hidden rounded-[inherit] bg-primaryBlue',
                   view.phase === 'installing' && 'motion-safe:animate-update-breathe'
                 )}
               >

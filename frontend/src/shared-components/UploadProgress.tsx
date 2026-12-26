@@ -1,8 +1,9 @@
 import { RiCheckLine, RiCloseLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type CSSProperties, type ReactNode, useEffect, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { shapeAtom } from '@/infra/atoms/settings-atoms';
+import { EASE_OUT } from '@/infra/motion';
 import {
   bucketLevel,
   FADE_MS,
@@ -19,6 +20,7 @@ import {
   UPLOAD_FAILED
 } from '@/infra/upload';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useFlip } from '@/shared-components/useFlip';
 import { cn } from '@/utils/cn';
 
 interface UploadProgressProps {
@@ -163,21 +165,27 @@ function Ring({ p, phase, thin, round }: { p: number; phase: UploadPhase; thin: 
 function Bucket({ p, phase }: { p: number; phase: UploadPhase }) {
   const level = bucketLevel(p);
   const full = p >= 1 && phase !== 'fail';
+  const veil = useRef<HTMLSpanElement>(null);
+  const edge = useRef<HTMLSpanElement>(null);
+  useFlip(veil, level, { ms: 150, easing: EASE_OUT, grow: 'y' });
+  useFlip(edge, level, { ms: 150, easing: EASE_OUT });
   return (
     <>
       {!full && (
         <span
+          ref={veil}
           aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 bg-background/[0.72] backdrop-grayscale motion-safe:transition-[height] motion-safe:duration-150 motion-safe:ease-out"
+          className="pointer-events-none absolute inset-x-0 top-0 bg-background/[0.72] backdrop-grayscale"
           style={{ height: level }}
         />
       )}
       {phase === 'fail' && <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 bg-decrease/[0.28]" style={{ top: level }} />}
       {!full && (
         <span
+          ref={edge}
           aria-hidden
           className={cn(
-            'pointer-events-none absolute inset-x-0 -mt-[1.5px] h-[3px] motion-safe:transition-[top,background-color] motion-safe:duration-150 motion-safe:ease-out',
+            'pointer-events-none absolute inset-x-0 -mt-[1.5px] h-[3px] motion-safe:transition-[background-color] motion-safe:duration-150 motion-safe:ease-out',
             phase === 'fail' ? 'bg-decrease' : 'bg-primaryBlue'
           )}
           style={{ top: level }}
