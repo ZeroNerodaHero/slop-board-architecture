@@ -83,9 +83,15 @@ export function caretToEnd(root: HTMLElement) {
 
 export function caretPastBreak(root: HTMLElement) {
   const at = spotIn(root);
-  const line = at?.collapsed && !(at.startContainer instanceof Text) ? lineAt(root, at.startContainer) : null;
-  if (!at || !line) return;
-  const [node, offset] = nodeAt(line, lineSpot(line, at));
+  const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
+  const br = at && line && [...line.querySelectorAll('br')].filter((one) => at.comparePoint(one, 0) < 0).at(-1);
+  if (!line || !br) return;
+  const past = document.createRange();
+  past.setStartAfter(br);
+  past.collapse(true);
+  const spot = lineSpot(line, past);
+  if (lineSpot(line, at) - spot > 1) return;
+  const [node, offset] = nodeAt(line, spot);
   if (!(node instanceof Text) || offset > 0 || !/^[ \u00a0]/.test(node.data)) return;
   if (node.data === ' ') node.data = '\u00a0';
   window.getSelection()?.collapse(node, 0);

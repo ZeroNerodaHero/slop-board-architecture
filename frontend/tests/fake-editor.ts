@@ -637,6 +637,8 @@ function breakLine() {
   selection.collapse(second.textContent ? second.all.find((node) => node instanceof FakeText)! : second, 0);
 }
 
+export const engine = { chrome: false };
+
 function breakInside() {
   const { startContainer: node } = clear();
   const mark = node.parentElement!;
@@ -645,6 +647,10 @@ function breakInside() {
   end.after(new FakeElement('br'));
   if (next instanceof FakeText) next.data = next.data.replace(/^ (?=.)/, '\u00a0');
   selection.collapse(end.parentNode!, end.spot + 2);
+  if (!engine.chrome) return;
+  const texts = box().all.filter((one) => one instanceof FakeText);
+  const words = texts.slice(texts.indexOf(next as FakeText)).find((one) => one.data !== ' ');
+  if (words) selection.collapse(words, 0);
 }
 
 function step(back: boolean) {
