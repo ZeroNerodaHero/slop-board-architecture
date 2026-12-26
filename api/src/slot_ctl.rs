@@ -24,6 +24,8 @@ const TOO_MANY: &str = "too many tries";
 const BODY: usize = 4096;
 pub(crate) const FOLLOWER: &str = "beta";
 const FOLLOW_BACKOFF: i64 = 6 * 3600;
+const PULL_AGAIN: [i64; 4] = [60, 120, 300, 600];
+const PULL_QUIET: chrono::TimeDelta = chrono::TimeDelta::minutes(25);
 const AUTO: &str = "auto";
 const MOVE_SEEN_SECS: i64 = 60;
 const DEPLOY_LOCKED: i32 = 75;
@@ -170,6 +172,19 @@ pub(crate) struct Follow {
     status: String,
     #[serde(default)]
     error: String,
+    #[serde(default)]
+    pulls: u32,
+    #[serde(default)]
+    again: String,
+    #[serde(default)]
+    since: String,
+}
+
+impl Follow {
+    fn pull_again(&self, cur: Option<&Current>) -> Option<chrono::DateTime<chrono::Utc>> {
+        let left_as_it_failed = cur.is_some_and(|c| c.failed && !c.timed_out && !c.pending && c.by == AUTO);
+        time_of(&self.again).filter(|_| self.status == "error" && left_as_it_failed)
+    }
 }
 
 #[derive(Default)]
@@ -820,6 +835,7 @@ enum RunError {
     TimedOut,
     Failed(String),
     Landed(String),
+    NotPulled,
 }
 
 pub(crate) const BUSY: &str = "runner is busy with an earlier run";
@@ -858,8 +874,11 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
     let kept = plan.op == "slot" || plan.op == "promote";
     let disk = ctl.load();
     let (before, top_before, owed_before) = (disk.current.get(&plan.slot).cloned(), disk.live_top, disk.owed);
+    let near_try = plan.slot == FOLLOWER && by == AUTO && disk.follow.version == plan.version && disk.follow.pulls > 0;
+    let mut replaced_before = None;
     let _running = kept.then(|| {
         let mut marks = ctl.marks.lock().unwrap_or_else(|e| e.into_inner());
+        replaced_before = marks.replacing;
         marks.running = Some(plan.slot.clone());
         if plan.slot == FOLLOWER {
             marks.replacing = Some((chrono::Utc::now(), None));
@@ -955,8 +974,10 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
             let ms = started.elapsed().as_millis() as u64;
             let timed_out = matches!(fault, RunError::TimedOut);
             let landed = matches!(fault, RunError::Landed(_));
+            let not_pulled = matches!(fault, RunError::NotPulled);
             let (status, error) = match fault {
                 RunError::Failed(error) | RunError::Landed(error) => ("error", error),
+                RunError::NotPulled => ("error", REFUSED.to_owned()),
                 _ => ("timed out", TIMED_OUT.to_owned()),
             };
             if landed && plan.op == "promote" && !extra.by_auto {
@@ -992,9 +1013,18 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
             } else {
                 ctl.audit(&event);
             }
+            if not_pulled && near_try {
+                let mut marks = ctl.marks.lock().unwrap_or_else(|e| e.into_inner());
+                marks.running = None;
+                marks.replacing = replaced_before;
+            }
             ctl.forget_promotes(&plan.slot);
             let code = if timed_out { StatusCode::GATEWAY_TIMEOUT } else { StatusCode::SERVICE_UNAVAILABLE };
-            Err((code, Json(json!({ "error": error }))))
+            let mut body = json!({ "error": error });
+            if not_pulled {
+                body["not_pulled"] = json!(plan.version);
+            }
+            Err((code, Json(body)))
         }
     }
 }
@@ -1009,6 +1039,7 @@ async fn check_landed(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunEr
     match call_runner(ctl, plan, extra).await {
         Ok(()) => {}
         Err(RunError::Failed(e)) => return Err(RunError::Landed(format!("{first}; the second roll failed: {e}"))),
+        Err(RunError::NotPulled) => return Err(RunError::Landed(format!("{first}; the second roll failed: {REFUSED}"))),
         Err(RunError::Busy) => return Err(RunError::Landed(format!("{first}; the runner was busy for a second roll"))),
         Err(e) => return Err(e),
     }
@@ -1041,7 +1072,11 @@ async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunErr
         return Err(RunError::Busy);
     }
     if !res.status().is_success() {
-        let error = res.json::<Value>().await.ok().and_then(|b| b["error"].as_str().map(str::to_owned)).filter(|e| !e.is_empty() && e.len() <= 200).unwrap_or_else(|| REFUSED.into());
+        let body = res.json::<Value>().await.unwrap_or_default();
+        if plan.op == "slot" && body["error"] == REFUSED && body["not_pulled"] == plan.version.as_str() {
+            return Err(RunError::NotPulled);
+        }
+        let error = body["error"].as_str().map(str::to_owned).filter(|e| !e.is_empty() && e.len() <= 200).unwrap_or_else(|| REFUSED.into());
         return Err(RunError::Failed(error));
     }
     let body = res.json::<Value>().await.unwrap_or_default();
@@ -1144,11 +1179,15 @@ fn follow_pick(latest: &str, cur: Option<&Current>, last: &Follow, now: chrono::
             if last.status == "ok" {
                 return None;
             }
-            let at = chrono::DateTime::parse_from_rfc3339(&last.at).map(|t| t.with_timezone(&chrono::Utc)).ok();
-            at.is_none_or(|t| (now - t).num_seconds() >= FOLLOW_BACKOFF).then(|| latest.to_owned())
+            let waited = time_of(&last.at).is_none_or(|t| (now - t).num_seconds() >= FOLLOW_BACKOFF);
+            (waited || last.pull_again(cur).is_some_and(|t| now >= t)).then(|| latest.to_owned())
         }
         _ => Some(latest.to_owned()),
     }
+}
+
+fn clock(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.format("%H:%M utc").to_string()
 }
 
 fn follow_why(latest: &str, cur: Option<&Current>, last: &Follow) -> String {
@@ -1162,7 +1201,7 @@ fn follow_why(latest: &str, cur: Option<&Current>, last: &Follow) -> String {
         Some(tried) if tried > n => format!("already tried {}", last.version),
         Some(_) if last.status == "ok" => format!("held at {} by hand", beta.unwrap_or("unknown")),
         Some(_) => {
-            let at = chrono::DateTime::parse_from_rfc3339(&last.at).map(|t| (t + chrono::TimeDelta::seconds(FOLLOW_BACKOFF)).with_timezone(&chrono::Utc).format("%H:%M utc").to_string()).unwrap_or_default();
+            let at = last.pull_again(cur).or_else(|| Some(time_of(&last.at)? + chrono::TimeDelta::seconds(FOLLOW_BACKOFF))).map(clock).unwrap_or_default();
             format!("{} {latest}, retry after {at}", if last.status == "started" { "cut off" } else { last.status.as_str() })
         }
         None => format!("waiting {latest}"),
@@ -1175,6 +1214,7 @@ pub(crate) enum Followed {
     Unreleased(String, String),
     Deployed(String),
     TimedOut(String),
+    NotPulled(String, String),
     Failed(String, String),
 }
 
@@ -1220,6 +1260,7 @@ impl Ctl {
             (live.on, live.waiting.clone())
         };
         let disk = self.load();
+        let retry_at = self.pull_retry(&disk, chrono::Utc::now());
         let last = disk.follow;
         let failed = matches!(last.status.as_str(), "error" | "timed out");
         json!({
@@ -1230,9 +1271,18 @@ impl Ctl {
             "at": disk.check.at,
             "failed": failed,
             "error": last.error,
-            "deploy": { "version": last.version, "status": last.status, "error": last.error, "at": last.at },
+            "deploy": { "version": last.version, "status": last.status, "error": last.error, "at": last.at, "retry_at": retry_at },
             "waiting_for_images": waiting,
         })
+    }
+
+    fn pull_retry(&self, disk: &Disk, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
+        let last = &disk.follow;
+        let cur = disk.current.get(FOLLOWER);
+        let again = time_of(&last.again).filter(|_| last.status == "error")?;
+        let early = last.pull_again(cur).is_some() && time_of(&last.since).is_some_and(|since| since <= now && now < since + PULL_QUIET);
+        let there = cur.filter(|c| c.settled()).and_then(|c| vnum(&c.version)).is_some_and(|on| vnum(&last.version).is_some_and(|n| on >= n));
+        (early || there || self.runs.try_lock().is_err()).then(|| again.to_rfc3339())
     }
 
     pub(crate) fn follow_wanted(&self, latest: &str) -> Result<String, String> {
@@ -1277,7 +1327,14 @@ pub(crate) async fn follow_main(ctl: &Arc<Ctl>, latest: &str) -> Followed {
     }
     let before = disk.follow.clone();
     let at = chrono::Utc::now().to_rfc3339();
-    ctl.write_follow(Follow { version: version.clone(), at: at.clone(), status: "started".into(), error: String::new() });
+    let mut pulls = if before.version == version { before.pulls } else { 0 };
+    let mut again = String::new();
+    let mut since = if disk.current.get(FOLLOWER).is_some_and(|c| !c.settled()) { before.since.clone() } else { String::new() };
+    let started = Follow { version: version.clone(), at: at.clone(), status: "started".into(), pulls, since: since.clone(), ..Follow::default() };
+    ctl.write_follow(started.clone());
+    if pulls > 0 && ctl.load().follow != started {
+        return Followed::Idle;
+    }
     let arrived = ctl.mark_now();
     let done = run_and_save(ctl.clone(), turn, plan, AUTO.into(), "stats".into(), false, arrived, Extra { by_auto: true, ..Extra::default() }).await;
     let (status, error, out) = match done {
@@ -1289,11 +1346,30 @@ pub(crate) async fn follow_main(ctl: &Arc<Ctl>, latest: &str) -> Followed {
         Err((code, _)) if code == StatusCode::CONFLICT => ("ok", String::new(), Followed::Deployed(version.clone())),
         Err((code, _)) if code == StatusCode::GATEWAY_TIMEOUT => ("timed out", TIMED_OUT.to_owned(), Followed::TimedOut(version.clone())),
         Err((_, Json(body))) => {
-            let error = body["error"].as_str().unwrap_or("runner refused").to_owned();
-            ("error", error.clone(), Followed::Failed(version.clone(), error))
+            let error = body["error"].as_str().unwrap_or(REFUSED).to_owned();
+            let refused = body["not_pulled"] == version.as_str();
+            if !refused {
+                since.clear();
+            } else if since.is_empty() {
+                since = at.clone();
+            }
+            let wait = PULL_AGAIN.get(pulls as usize).filter(|_| refused);
+            let out = match wait {
+                Some(secs) => {
+                    let due = chrono::Utc::now() + chrono::TimeDelta::seconds(*secs);
+                    pulls += 1;
+                    again = due.to_rfc3339();
+                    Followed::NotPulled(version.clone(), clock(due))
+                }
+                None => Followed::Failed(version.clone(), error.clone()),
+            };
+            ("error", error, out)
         }
     };
-    ctl.write_follow(Follow { version, at, status: status.into(), error });
+    if status != "error" {
+        since.clear();
+    }
+    ctl.write_follow(Follow { version, at, status: status.into(), error, pulls, again, since });
     out
 }
 
@@ -1816,7 +1892,11 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
     if !status.success() {
         log::warn!("slot-apply {} failed ({}): {}", label, status, tail(&stderr));
         let error = String::from_utf8_lossy(&stderr).lines().rev().find_map(steps_missed).map_or_else(|| REFUSED.into(), |steps| format!("{MAIN_DONE}{}{MISSED}", steps.join(" ")));
-        return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": error }))));
+        let mut body = json!({ "error": error });
+        if plan.op == "slot" && status.code() == Some(1) && not_pulled(&String::from_utf8_lossy(&stderr), &plan.version) {
+            body["not_pulled"] = json!(plan.version);
+        }
+        return Err((StatusCode::SERVICE_UNAVAILABLE, Json(body)));
     }
     log::info!("slot-apply {} ok in {} ms", label, started.elapsed().as_millis());
     let mut body = json!({ "ok": true, "duration_ms": started.elapsed().as_millis() as u64 });
@@ -1835,6 +1915,13 @@ async fn run_plan(State(runner): State<Arc<Runner>>, headers: HeaderMap, Json(wi
 
 const MAIN_DONE: &str = "the main deploy is done but ";
 const MISSED: &str = " did not deploy";
+const NOT_PULLED: &str = "could not pull ";
+const UNCHANGED: &str = ", nothing changed";
+
+fn not_pulled(said: &str, version: &str) -> bool {
+    let names = ["pages", "api"].map(|name| format!("nodentity-{name}:{version}"));
+    said.lines().filter_map(|line| line.trim_end().strip_prefix(NOT_PULLED)?.strip_suffix(UNCHANGED)).any(|image| image.rsplit('/').next().is_some_and(|last| names.iter().any(|name| name == last)))
+}
 
 pub(crate) fn steps_missed(said: &str) -> Option<Vec<&str>> {
     let steps: Vec<&str> = said.trim().strip_prefix(MAIN_DONE)?.strip_suffix(MISSED)?.split(' ').collect();
@@ -3275,7 +3362,7 @@ mod tests {
     }
 
     fn tried(version: &str, status: &str, ago: i64) -> Follow {
-        Follow { version: version.into(), at: at_ago(ago), status: status.into(), error: String::new() }
+        Follow { version: version.into(), at: at_ago(ago), status: status.into(), ..Follow::default() }
     }
 
     #[test]
@@ -3317,7 +3404,7 @@ mod tests {
         assert_eq!(follow_why("v848", Some(&on("v849")), &none), "current v849");
         assert_eq!(follow_why("v848", Some(&on("v840")), &tried("v848", "ok", 60)), "held at v840 by hand");
         let failed = Current { failed: true, ..Current::default() };
-        let why = follow_why("v848", Some(&failed), &Follow { version: "v848".into(), at: "2026-12-18T23:00:00+00:00".into(), status: "error".into(), error: String::new() });
+        let why = follow_why("v848", Some(&failed), &Follow { version: "v848".into(), at: "2026-12-18T23:00:00+00:00".into(), status: "error".into(), ..Follow::default() });
         assert_eq!(why, "error v848, retry after 05:00 utc");
         assert_eq!(follow_why("v848", Some(&failed), &tried("v849", "error", 60)), "already tried v849");
         assert_eq!(follow_why("abc1234", None, &none), "not a v tag abc1234");
@@ -3435,6 +3522,282 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 2);
         assert_eq!(c.follow_status()["failed"].as_bool(), Some(false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const PULL_REFUSED: &str = "Error response from daemon: unauthorized\ncould not pull ghcr.io/zeronerodahero/nodentity-api:v1714, nothing changed";
+
+    fn saying(root: &std::path::Path, said: &str, code: i32) {
+        script_run::write_script(&root.join("scripts").join("slot-apply.sh"), &format!("#!/bin/sh\necho \"$1 $2 $3\" >> \"$(dirname \"$0\")/../ran\"\ncat >&2 <<'EOF'\n{said}\nEOF\nexit {code}\n"));
+    }
+
+    fn tries(root: &std::path::Path) -> usize {
+        std::fs::read_to_string(root.join("ran")).unwrap_or_default().lines().count()
+    }
+
+    fn older(dir: &std::path::Path, secs: i64) {
+        let mut state = state_of(dir);
+        for (of, key) in [("follow", "at"), ("follow", "again"), ("follow", "since")] {
+            if let Some(at) = state[of][key].as_str().and_then(time_of) {
+                state[of][key] = json!((at - chrono::TimeDelta::seconds(secs)).to_rfc3339());
+            }
+        }
+        std::fs::write(dir.join("slot-state.json"), state.to_string()).unwrap();
+    }
+
+    fn alerts(c: &Ctl) -> bool {
+        let status = c.follow_status();
+        status["failed"] == true && !status["deploy"]["retry_at"].is_string()
+    }
+
+    async fn on_v1713(name: &str, said: &str, code: i32) -> (PathBuf, PathBuf, String) {
+        let (dir, root) = (test_dir(&format!("{name}-stats")), sleepy_root(&format!("{name}-runner"), "0"));
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v1713", "by": "auto", "at": at_ago(900) } } }).to_string()).unwrap();
+        saying(&root, said, code);
+        let runner = listen(runner_router("runner-token-0123456789abcdef0123".into(), root.clone())).await;
+        (dir, root, runner)
+    }
+
+    #[tokio::test]
+    async fn a_refused_image_pull_is_tried_again_soon_and_after_a_few_tries_waits_long() {
+        let (dir, root, runner) = on_v1713("pull-again", PULL_REFUSED, 1).await;
+        assert!(!matches!(follow_main(&follower(dir.clone(), &runner), "v1714").await, Followed::Deployed(_)));
+        for (n, wait) in [60, 120, 300, 600].into_iter().enumerate() {
+            let c = follower(dir.clone(), &runner);
+            assert_eq!(tries(&root), n + 1);
+            let told = alerts(&c);
+            older(&dir, wait - 30);
+            assert!(matches!(follow_main(&c, "v1714").await, Followed::Idle), "not before {wait} seconds");
+            older(&dir, 30);
+            assert!(!matches!(follow_main(&c, "v1714").await, Followed::Idle), "try {} comes after {wait} seconds", n + 2);
+            assert!(!told, "no alert while the next try is near");
+        }
+        let c = follower(dir.clone(), &runner);
+        assert_eq!(tries(&root), 5);
+        assert!(alerts(&c), "the last near try failed too");
+        older(&dir, 5 * 3600);
+        assert!(matches!(follow_main(&c, "v1714").await, Followed::Idle));
+        older(&dir, 3600);
+        assert!(matches!(follow_main(&c, "v1714").await, Followed::Failed(v, e) if v == "v1714" && e == "runner refused"));
+        older(&dir, 5 * 3600);
+        assert!(matches!(follow_main(&c, "v1714").await, Followed::Idle), "the near tries are used up for this version");
+        assert_eq!(tries(&root), 6);
+        for gone in [dir, root] {
+            let _ = std::fs::remove_dir_all(&gone);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pull_that_works_the_second_time_deploys_without_an_alert() {
+        let (dir, root, runner) = on_v1713("pull-repaired", PULL_REFUSED, 1).await;
+        let c = follower(dir.clone(), &runner);
+        assert!(matches!(follow_main(&c, "v1714").await, Followed::NotPulled(v, _) if v == "v1714"));
+        let status = c.follow_status();
+        assert_eq!((status["failed"].as_bool(), status["error"].as_str(), status["deploy"]["status"].as_str()), (Some(true), Some("runner refused"), Some("error")), "the page reads what it read before");
+        assert!(c.follow_wanted("v1714").unwrap_err().starts_with("error v1714, retry after "));
+        assert!(!alerts(&c));
+        saying(&root, "up", 0);
+        older(&dir, 60);
+        assert!(matches!(follow_main(&c, "v1714").await, Followed::Deployed(v) if v == "v1714"));
+        assert_eq!((c.slot_on("beta").as_deref(), c.follow_status()["failed"].as_bool()), (Some("v1714"), Some(false)));
+        assert!(!alerts(&c));
+        for gone in [dir, root] {
+            let _ = std::fs::remove_dir_all(&gone);
+        }
+    }
+
+    #[tokio::test]
+    async fn any_other_failure_still_waits_six_hours_and_alerts() {
+        let other = [
+            ("container slot-beta-backend is unhealthy", 1),
+            ("live migrations for v1714 not applied, nothing changed", 1),
+            ("the node could not pull v1714, nothing changed", 1),
+            ("could not pull ghcr.io/o/nodentity-api:v1713, nothing changed", 1),
+            ("could not pull ghcr.io/o/nodentity-api:v1714", 1),
+            ("x could not pull ghcr.io/o/nodentity-api:v1714, nothing changed", 1),
+            (PULL_REFUSED, 255),
+            ("", 1),
+        ];
+        for (i, (said, code)) in other.into_iter().enumerate() {
+            let (dir, root, runner) = on_v1713(&format!("pull-other-{i}"), said, code).await;
+            let c = follower(dir.clone(), &runner);
+            assert!(matches!(follow_main(&c, "v1714").await, Followed::Failed(..)), "{said} {code}");
+            assert!(alerts(&c), "{said} {code}");
+            older(&dir, 5 * 3600);
+            assert!(matches!(follow_main(&c, "v1714").await, Followed::Idle), "{said} {code}");
+            older(&dir, 3600);
+            assert!(matches!(follow_main(&c, "v1714").await, Followed::Failed(..)), "{said} {code}");
+            assert_eq!(tries(&root), 2);
+            for gone in [dir, root] {
+                let _ = std::fs::remove_dir_all(&gone);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_whole_answer_about_this_version_counts_as_not_pulled() {
+        for (i, (body, near)) in [
+            (json!({ "error": "runner refused", "not_pulled": "v1714" }), true),
+            (json!({ "error": "runner refused" }), false),
+            (json!({ "error": "runner refused", "not_pulled": true }), false),
+            (json!({ "error": "runner refused", "not_pulled": "v1713" }), false),
+            (json!({ "error": "stopped after 20 minutes without finishing", "not_pulled": "v1714" }), false),
+            (json!({ "not_pulled": "v1714" }), false),
+            (json!("v1714"), false),
+        ].into_iter().enumerate() {
+            let dir = test_dir(&format!("pull-answer-{i}"));
+            let said = body.clone();
+            let runner = listen(Router::new().route("/", post(move || { let said = said.clone(); async move { (StatusCode::SERVICE_UNAVAILABLE, Json(said)) } }))).await;
+            let c = follower(dir.clone(), &runner);
+            assert_eq!(matches!(follow_main(&c, "v1714").await, Followed::NotPulled(..)), near, "{body}");
+            assert_eq!(state_of(&dir)["follow"]["again"] != "", near, "{body}");
+            assert_eq!(alerts(&c), !near, "{body}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pull_refused_on_the_second_roll_is_a_real_failure() {
+        let dir = test_dir("pull-second-roll");
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = asked.clone();
+        let runner = listen(Router::new().route("/", post(move || {
+            let first = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            async move { if first { (StatusCode::OK, Json(json!({ "ok": true }))) } else { (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "runner refused", "not_pulled": "v1714" }))) } }
+        }))).await;
+        let c = follower(dir.clone(), &runner);
+        landing(&c, 1);
+        assert!(matches!(follow_main(&c, "v1714").await, Followed::Failed(_, e) if e == "beta on v897, not v1714; the second roll failed: runner refused"));
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert!(alerts(&c));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_near_try_gives_way_to_a_newer_version_and_to_a_person() {
+        let now = chrono::Utc::now();
+        let last = Follow { again: at_ago(1), pulls: 1, ..tried("v12", "error", 61) };
+        let ours = Current { failed: true, by: AUTO.into(), version: "v11".into(), ..Current::default() };
+        assert_eq!(follow_pick("v12", Some(&ours), &last, now).as_deref(), Some("v12"));
+        assert_eq!(follow_pick("v13", Some(&ours), &Follow { again: at_ago(-600), ..last.clone() }, now).as_deref(), Some("v13"));
+        for person in [on("v11"), Current { failed: true, by: "gh:x".into(), ..ours.clone() }, Current { pending: true, ..ours.clone() }, Current { timed_out: true, ..ours.clone() }] {
+            assert_eq!(follow_pick("v12", Some(&person), &last, now), None);
+        }
+        assert_eq!(follow_pick("v12", None, &last, now), None);
+        for status in ["started", "timed out", "ok"] {
+            assert_eq!(follow_pick("v12", Some(&ours), &Follow { status: status.into(), ..last.clone() }, now), None, "{status}");
+        }
+        assert_eq!(follow_pick("v12", Some(&ours), &Follow { again: "soon".into(), ..last.clone() }, now), None);
+    }
+
+    #[tokio::test]
+    async fn an_alert_waits_only_for_a_try_that_really_comes() {
+        let dir = test_dir("pull-overdue");
+        let c = follower(dir.clone(), "http://127.0.0.1:9");
+        let state = |since: i64, beta: Value| {
+            std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": beta }, "follow": { "version": "v12", "at": at_ago(60), "status": "error", "error": REFUSED, "pulls": 1, "again": at_ago(0), "since": at_ago(since) } }).to_string()).unwrap();
+            !alerts(&c)
+        };
+        let ours = json!({ "version": "v11", "by": "auto", "at": at_ago(60), "failed": true });
+        assert!(state(60, ours.clone()) && state(24 * 60, ours.clone()));
+        assert!(!state(26 * 60, ours.clone()), "the pulls fail for too long");
+        assert!(!state(-3600, ours.clone()), "the clock was set back");
+        assert!(!state(60, json!({ "version": "v11", "by": "gh:x", "at": at_ago(5) })), "a person put the older one on, so no near try comes");
+        assert!(state(26 * 60, json!({ "version": "v12", "by": "gh:x", "at": at_ago(5) })), "a person got it there");
+        let turn = c.runs.clone().lock_owned().await;
+        assert!(state(26 * 60, ours), "another run holds it up");
+        drop(turn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn pulls_that_fail_for_every_new_version_alert_within_half_an_hour() {
+        let dir = test_dir("pull-every-version");
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "beta": { "version": "v1713", "by": "auto", "at": at_ago(900) } } }).to_string()).unwrap();
+        let ok = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let answer = ok.clone();
+        let runner = listen(Router::new().route("/", post(move |Json(wire): Json<Value>| {
+            let ok = answer.load(std::sync::atomic::Ordering::SeqCst);
+            async move { if ok { (StatusCode::OK, Json(json!({ "ok": true }))) } else { (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "runner refused", "not_pulled": wire["version"] }))) } }
+        }))).await;
+        let mut first = None;
+        for minute in 0..60 {
+            let c = follower(dir.clone(), &runner);
+            follow_main(&c, &format!("v{}", 1714 + minute / 4)).await;
+            if alerts(&c) {
+                first = first.or(Some(minute));
+            }
+            older(&dir, 60);
+        }
+        assert_eq!(first, Some(25));
+        let c = follower(dir.clone(), &runner);
+        ok.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(follow_main(&c, "v1800").await, Followed::Deployed(_)));
+        ok.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(follow_main(&c, "v1801").await, Followed::NotPulled(..)));
+        assert!(!alerts(&c), "a version that landed starts the count anew");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_near_try_that_cannot_be_written_down_is_not_sent() {
+        let (dir, root, runner) = on_v1713("pull-unwritten", PULL_REFUSED, 1).await;
+        let c = follower(dir.clone(), &runner);
+        assert!(matches!(follow_main(&c, "v1714").await, Followed::NotPulled(..)));
+        older(&dir, 60);
+        std::fs::create_dir(dir.join("slot-state.json.tmp")).unwrap();
+        for _ in 0..3 {
+            assert!(matches!(follow_main(&c, "v1714").await, Followed::Idle));
+        }
+        assert_eq!(tries(&root), 1);
+        std::fs::remove_dir(dir.join("slot-state.json.tmp")).unwrap();
+        assert!(matches!(follow_main(&c, "v1714").await, Followed::NotPulled(..)));
+        for gone in [dir, root] {
+            let _ = std::fs::remove_dir_all(&gone);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_near_try_that_changes_nothing_does_not_hide_beta_for_longer() {
+        let (dir, root, runner) = on_v1713("pull-replacing", PULL_REFUSED, 1).await;
+        let c = follower(dir.clone(), &runner);
+        follow_main(&c, "v1714").await;
+        assert!(c.beta_replacing(chrono::Utc::now(), 120), "the first try counts as before");
+        let long_ago = chrono::Utc::now() - chrono::TimeDelta::seconds(300);
+        c.marks.lock().unwrap().replacing = Some((long_ago, Some(long_ago)));
+        older(&dir, 60);
+        assert!(matches!(follow_main(&c, "v1714").await, Followed::NotPulled(..)));
+        assert!(!c.beta_replacing(chrono::Utc::now(), 120) && c.running().is_none());
+        saying(&root, "up", 0);
+        older(&dir, 120);
+        assert!(matches!(follow_main(&c, "v1714").await, Followed::Deployed(_)));
+        assert!(c.beta_replacing(chrono::Utc::now(), 120), "one that did change beta counts");
+        for gone in [dir, root] {
+            let _ = std::fs::remove_dir_all(&gone);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_promote_never_carries_the_pull_answer() {
+        let root = sleepy_root("pull-promote", "0");
+        saying(&root, PULL_REFUSED, 1);
+        let base = listen(runner_router("runner-token-0123456789abcdef0123".into(), root.clone())).await;
+        for (op, slot, want) in [("promote", "main", json!({ "error": "runner refused" })), ("slot", "beta", json!({ "error": "runner refused", "not_pulled": "v1714" }))] {
+            let services = if op == "slot" { json!(["frontend", "backend"]) } else { json!(["api"]) };
+            let (status, body) = post_json(&base, "/", Some("runner-token-0123456789abcdef0123"), json!({ "op": op, "slot": slot, "version": "v1714", "services": services })).await;
+            assert_eq!((status, body), (StatusCode::SERVICE_UNAVAILABLE, want));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_pull_words_are_the_ones_slot_up_says_before_it_touches_anything() {
+        let script = include_str!("../../scripts/slot-up.sh");
+        let words = [format!("echo \"{NOT_PULLED}$ref{UNCHANGED}\" >&2\n    exit 1"), format!("echo \"{NOT_PULLED}${{p#*=}}{UNCHANGED}\" >&2\n    exit 1")];
+        let last = words.iter().map(|w| script.find(w.as_str()).unwrap_or_else(|| panic!("{w}"))).max().unwrap();
+        for change in ["migrate-additive;", ": > \"$envfile\"", "docker compose -p"] {
+            assert!(script.find(change).unwrap() > last, "{change}");
+        }
+        assert_eq!(script.matches(NOT_PULLED).count(), 2);
     }
 
     #[tokio::test]

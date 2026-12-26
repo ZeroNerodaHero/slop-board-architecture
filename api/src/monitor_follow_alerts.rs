@@ -106,7 +106,7 @@ fn clock(at: Option<DateTime<Utc>>) -> String {
 
 fn failure(who: &str, v: &Value, now: DateTime<Utc>) -> Option<(String, String)> {
     let (run, action) = if v["deploy"].is_object() { (&v["deploy"], &v["deploy"]["status"]) } else { (&v["last"], &v["last"]["action"]) };
-    if v["checking"] == true {
+    if v["checking"] == true || run["retry_at"].is_string() {
         return None;
     }
     let at = time(&run["at"]);
@@ -307,6 +307,28 @@ mod tests {
         off["on"] = json!(false);
         let a = Alerts::default();
         assert!(!a.notice(&dir, &[("live", off), ("runner", json!({ "on": null, "last": {} }))], false, now, Instant::now()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pull_that_is_tried_again_soon_makes_no_alert_until_the_last_near_try() {
+        let dir = folder("pull");
+        let slots = crate::slot_ctl::ctl(dir.clone(), String::new(), String::new(), String::new(), None, reqwest::Client::new());
+        slots.set_follow(true);
+        let a = Alerts::default();
+        let told = |again: String| {
+            let state = json!({
+                "current": { "beta": { "version": "v900", "by": "auto", "at": ago(1), "failed": true } },
+                "follow": { "version": "v901", "at": ago(2), "status": "error", "error": "runner refused", "pulls": 1, "again": again, "since": ago(4) },
+                "check": { "status": "x", "version": "v901", "at": ago(0) },
+            });
+            std::fs::write(dir.join("slot-state.json"), state.to_string()).unwrap();
+            a.notice(&dir, &[("beta", slots.follow_status())], false, Utc::now(), Instant::now())
+        };
+        assert!(!told(ago(-1)) && !told(ago(3)));
+        assert!(told(String::new()) && told(String::new()));
+        let got = waiting(&a);
+        assert!(got.len() == 1 && got[0].starts_with("beta deploy FAILED at ") && got[0].ends_with(": v901 (runner refused)"), "{got:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
