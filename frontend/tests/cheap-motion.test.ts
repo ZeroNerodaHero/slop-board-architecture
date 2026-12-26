@@ -42,6 +42,17 @@ const ENDLESS: Record<string, string> = {
   'update-sheen': 'the update installs'
 };
 
+const BLURS: Record<string, string> = {
+  'app/explore/ExplorePage.tsx backdrop-blur-sm': 'small pills over the picture of the group on top, drawn with it and never apart from it',
+  'shared-components/VideoControls.tsx backdrop-blur-sm': 'small pills over a picture or the still of a video, the controls of a playing one stand under it',
+  'shared-components/AuthDialog.tsx backdrop-blur-sm': 'behind a window that stands still, the page under it rests',
+  'shared-components/ProfilePopup.tsx backdrop-blur-sm': 'behind a window that stands still, the page under it rests',
+  'shared-components/UserModal.tsx backdrop-blur-sm': 'behind a window that stands still, the page under it rests',
+  'shared-components/UpdateDialog.tsx backdrop-blur-sm': 'behind a window that stands still, the page under it rests',
+  'shared-components/BlurredPicture.tsx blur-xl': 'a covered picture, its own blur is drawn once and then moved along',
+  'shared-components/BlurredPicture.tsx blur-[40px]': 'a covered picture, its own blur is drawn once and then moved along'
+};
+
 const HEAVY_FRAMES: Record<string, string> = {
   'feed-in backgroundColor': 'one row of 24 px flashes once when a post arrives'
 };
@@ -55,6 +66,10 @@ function moved(text: string): string[] {
   const named = classes.flatMap((name) => (name.startsWith('[') ? name.slice(1, -1).split(',') : [name]));
   const lists = [...text.matchAll(/\btransition(?:: ?|:|\s*=\s*)([^;\]\n]+)/g)].flatMap((m) => [...(m[1] ?? '').matchAll(/(?:^|[,`'"_ ])(all|[a-z]+(?:-[a-z]+)*)[ _](?=\$\{|[\d.]+m?s)/g)].map((one) => one[1] ?? ''));
   return [...named, ...lists];
+}
+
+function blurs(text: string): string[] {
+  return [...text.matchAll(/\bbackdrop-blur(?:-(?:\[[^\]]+\]|\w+))?|\bbackdrop-?[fF]ilter\b|(?<![\w.-])blur-(?:\[[^\]]+\]|\w+)|(?<![\w.])blur\((?=[\d.$v])/g)].map(([name]) => name);
 }
 
 test('no transition of everything at once', () => {
@@ -95,6 +110,26 @@ test('keyframes change only transform and opacity, and none is left over', () =>
     assert.match(all, new RegExp(`animate-${name}\\b`), `${name} is not used`);
   }
   assert.deepEqual(sorted(heavy), Object.keys(HEAVY_FRAMES));
+});
+
+test('no blur on what slides or scrolls, and each one left stands in the list with its reason', () => {
+  const found = files.flatMap(({ path, text }) => blurs(text).map((name) => `${path} ${name}`));
+  assert.deepEqual(sorted(found), Object.keys(BLURS).sort());
+  assert.doesNotMatch(config, /blur|backdropFilter/i);
+});
+
+test('the search for blurs finds every way to write one', () => {
+  for (const [text, name] of [
+    ["'absolute backdrop-blur w-4'", 'backdrop-blur'],
+    ["'backdrop-blur-[3px]'", 'backdrop-blur-[3px]'],
+    ["'md:backdrop:backdrop-blur-sm'", 'backdrop-blur-sm'],
+    ["'absolute md:blur-xl'", 'blur-xl'],
+    ["'[backdrop-filter:saturate(2)]'", 'backdrop-filter'],
+    ['  backdrop-filter: blur(8px);', 'backdrop-filter'],
+    ['  filter: blur(8px);', 'blur('],
+    ["style={{ backdropFilter: 'blur(8px)' }}", 'backdropFilter']
+  ] as const) assert.ok(blurs(text).includes(name), text);
+  assert.deepEqual(blurs("at.blur(); on('blur', stop); input?.blur(); blur(e: FocusEvent) {}"), []);
 });
 
 test('will-change is set only on the block in the hand and the 6 px bar under the phone tabs', () => {

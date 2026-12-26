@@ -191,7 +191,7 @@ export function SwipeDrawer({ side, open, covered = false, stacked = false, stri
         )}
         style={{ transform: strip ? `translateX(calc(${offset}% + ${offset / 100} * ${STRIP}))` : `translateX(${offset}%)` }}
       >
-        {strip && <div aria-hidden data-drawer-strip="" className={cn('pointer-events-none absolute inset-y-0 w-[max(32px,12vw)] backdrop-blur-[3px]', side === 'left' ? 'left-[calc(100%+1px)]' : 'right-[calc(100%+1px)]')} />}
+        {strip && <div aria-hidden data-drawer-strip="" className={cn('pointer-events-none absolute inset-y-0 w-[calc(max(32px,12vw)+1px)] border-primaryStroke bg-[#0a0b0e]', side === 'left' ? 'left-full border-l' : 'right-full border-r')} />}
         {children(shown)}
       </div>
     </div>,
