@@ -680,19 +680,27 @@ export function joinSteps() {
   if (first && last) past.push({ ...last, was: first.was });
 }
 
-export function undo(...left: Spot[]) {
-  after = left;
-  step(true);
+export function nextFrame() {
   while (frames.length) frames.shift()!();
   show(text());
 }
 
-export function redo(...left: Spot[]) {
+export function firstHalf(back: boolean, ...left: Spot[]) {
   after = left;
-  step(false);
-  while (frames.length) frames.shift()!();
-  show(text());
+  step(back);
 }
+
+export function undo(...left: Spot[]) {
+  firstHalf(true, ...left);
+  nextFrame();
+}
+
+export function redo(...left: Spot[]) {
+  firstHalf(false, ...left);
+  nextFrame();
+}
+
+export const happen = (type: string, about: object = {}) => fire(type, about);
 
 export function compose(words: string, left: string, caret: Spot) {
   fire('compositionstart', { data: '' });
