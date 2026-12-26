@@ -259,7 +259,7 @@
       "where": "home page on a phone, the boards tab, \"new\"",
       "link": "https://nodentity.xyz/?view=boards",
       "date": "2026-12-25",
-      "pr": 999999,
+      "pr": 2081,
       "how": [
         "Each row is in the color of its board, with the text, the board, the post number and the age.",
         "A new thread shows its picture and a reply shows an arrow.",
@@ -6986,7 +6986,7 @@
       "name": "site totals on the phone boards tab",
       "what": "Five rows that counted posts, boards, threads, images and archived threads. The newest posts are there now, and a computer still shows the totals.",
       "date": "2026-12-25",
-      "pr": 999999
+      "pr": 2081
     },
     {
       "id": "phone-search-replies",
