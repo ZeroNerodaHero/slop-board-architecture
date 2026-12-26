@@ -52,6 +52,13 @@ export function usePressGuard() {
     };
   }, [guard, sync]);
 
+  const free = useCallback(() => {
+    guard.free();
+    sync();
+  }, [guard, sync]);
+
+  const countNext = useCallback(() => guard.countNext(), [guard]);
+
   return useMemo(
     () => ({
       held,
@@ -59,6 +66,8 @@ export function usePressGuard() {
         guard.setFailed(failed, performance.now());
         sync();
       },
+      free,
+      countNext,
       take: (e: MouseEvent, clicks: number): PressMeans => {
         const means = guard.take(byClick(e), performance.now(), clicks);
         sync();
@@ -84,7 +93,7 @@ export function usePressGuard() {
         onBlur: () => guard.leave('keys')
       }
     }),
-    [guard, held, sync]
+    [countNext, free, guard, held, sync]
   );
 }
 

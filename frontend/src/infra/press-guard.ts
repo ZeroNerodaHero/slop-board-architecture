@@ -8,6 +8,7 @@ export type PressMeans = 'retry' | 'go' | null;
 export class PressGuard {
   wary = false;
   private failed = false;
+  private freed = false;
   private locked = false;
   private since = 0;
   private keyAt = 0;
@@ -22,8 +23,22 @@ export class PressGuard {
     if (failed) {
       this.locked = true;
       this.wary = true;
+      this.freed = false;
     } else if (this.failed) this.restart(now);
     this.failed = failed;
+    if (!failed && this.freed) this.free();
+  }
+
+  countNext() {
+    this.presses += 1;
+  }
+
+  free() {
+    this.freed = this.failed;
+    if (this.failed) return;
+    this.locked = false;
+    this.countNext();
+    for (const by of this.began.keys()) this.began.set(by, 'go');
   }
 
   start(by: PressBy, now: number) {

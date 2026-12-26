@@ -643,21 +643,64 @@ for (const compact of [false, true]) {
     assert.deepEqual([publishes().map((ask) => ask.sent), saves.at(-1)], [['on screen'], 'on screen']);
   });
 
-  test(`${where}: a save that lands by itself after a failed press publishes nothing${compact ? ' and opens no sheet' : ' and says not published'}`, async () => {
+  test(`${where}: a save that lands by itself after a failed press publishes nothing and says not published${compact ? ' without a sheet' : ''}`, async () => {
     for (const by of ['an edit', 'the page']) {
       await failedPress(compact);
       refuse = false;
       if (by === 'an edit') await retyped('edited');
       await until(() => !desk.unsaved, 'the save landed');
       await settle();
-      assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, compact ? 'draft' : 'not published', 'publish'], by);
-      assert.equal(at('about-status-notice'), null, by);
+      assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, 'not published', 'publish'], by);
+      assert.deepEqual([at('about-status-notice'), at('about-not-published')?.textContent], [null, compact ? 'not published' : undefined], by);
       quit();
       quit = nothing;
       asks = [];
     }
   });
 }
+
+test('a phone keeps not published under the bar while the page is too long and while later saves fail, until the next press', async () => {
+  await failedPress(true);
+  refuse = false;
+  await until(() => !desk.unsaved && !desk.sending, 'the save landed');
+  await settle();
+  await retyped('long');
+  assert.deepEqual([at('about-not-published')?.textContent, at('about-too-long')], ['not published', null], 'also when the page is too long');
+  refuse = true;
+  await retyped('later');
+  assert.deepEqual([at('about-not-published')?.textContent, at('about-retry-save')?.textContent], ['not published', 'retry'], 'also when a later save fails');
+  refuse = false;
+  await press('about-retry-save');
+  await retyped('long');
+  await new Promise((done) => setTimeout(done, 1100));
+  await press('about-done');
+  assert.deepEqual([at('about-not-published'), at('about-too-long')?.textContent], [null, PART], 'the next press takes the words away');
+});
+
+test('a phone: a press right after the save of a failed press landed by itself publishes', async () => {
+  await failedPress(true);
+  refuse = false;
+  await until(() => !desk.unsaved && !desk.sending, 'the save landed');
+  await settle();
+  assert.equal(at('about-done')!.attrs.get('aria-disabled'), undefined);
+  await press('about-done');
+  await until(() => publishes().length > 0, 'the publish sent');
+  assert.equal(at('about-not-published'), null);
+  await press('about-done');
+  assert.equal(publishes().length, 1);
+});
+
+test('a phone: a press right after a failed save without a press on publish still waits a second', async () => {
+  barred(true, false);
+  refuse = true;
+  await retyped('mine');
+  refuse = false;
+  await until(() => !desk.unsaved && !desk.sending, 'the save landed');
+  await settle();
+  await press('about-done');
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(publishes().length, 0);
+});
 
 const MOVED = 'not published: the draft changed since';
 const refusedPress = async (compact = false) => {
@@ -691,7 +734,7 @@ for (const compact of [false, true]) {
     await retyped('edited');
     await until(() => !desk.unsaved, 'the save landed');
     await settle();
-    assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, compact ? 'draft' : MOVED, 'publish']);
+    assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, compact ? 'not published' : MOVED, 'publish']);
     assert.equal(at('about-status-notice'), null);
   });
 }

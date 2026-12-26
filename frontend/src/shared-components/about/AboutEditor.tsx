@@ -181,7 +181,7 @@ export function AboutEditor({
   const [unsaved, setUnsaved] = useState(desk.unsaved);
   const [sending, setSending] = useState(desk.sending);
   const finger = usePressGuard();
-  const failedPress = finger.setFailed;
+  const { setFailed: failedPress, free: freePress } = finger;
   const [asking, setAsking] = useState(false);
   const failed = useRef(desk.unsaved);
   const differed = useRef(desk.changed);
@@ -327,6 +327,7 @@ export function AboutEditor({
           if (wish.current?.desk === desk && !desk.unsaved && !desk.sending && !desk.finishing) {
             wish.current = null;
             if (desk.changed) setRefusal((why) => why || NOT_PUBLISHED);
+            if (keepNotice) freePress();
           }
           setSending(desk.sending);
           setPublishing(desk.finishing);
@@ -345,7 +346,7 @@ export function AboutEditor({
           setRefusal('');
         }
       }),
-    [desk, keepNotice]
+    [desk, keepNotice, freePress]
   );
   useLayoutEffect(() => failedPress(unsaved), [failedPress, unsaved]);
 
@@ -650,10 +651,13 @@ export function AboutEditor({
     const status = goes && desk.barred ? notPublished(desk.barred) : out.status;
     desk.stop(status);
     if (!goes || (status !== NOT_SAVED && !moved)) return;
-    if (desk.unsaved || desk.sending) wish.current = { desk, login };
-    else if (!moved) {
+    if (desk.unsaved || desk.sending) {
+      wish.current = { desk, login };
+      if (keepNotice) finger.countNext();
+    } else if (!moved) {
       setStatus('');
       setRefusal(NOT_PUBLISHED);
+      if (keepNotice) freePress();
     }
   };
   const carryFile = (kind: FileKind, id: string, file: File) =>
@@ -1719,8 +1723,8 @@ export function AboutEditor({
   const failing = unsaved && !(publishing && finishes);
   const retrying = bar !== null && failing;
   const off = !unsaved && !publishing && finger.held;
-  const refused = compact && refusal === NOT_PUBLISHED ? '' : refusal;
-  const told = (status !== NOT_SAVED && status) || refused || status;
+  const told = (status !== NOT_SAVED && status) || refusal || status;
+  const wordOnly = compact && refusal === NOT_PUBLISHED;
   const unpublished = told !== '' && told === refusal;
   const sayNow = unsaved && !unpublished ? NOT_SAVED : told || (cut ? TOO_LONG : changed ? 'draft' : '');
   const retryButton = unsaved && (
@@ -1870,8 +1874,8 @@ export function AboutEditor({
   );
   const phoneNote = (
     <div aria-hidden className="absolute inset-x-0 top-full -mt-px flex justify-end border-b border-primaryStroke bg-backgroundSecondary px-4 pb-px pt-px">
-      <span id="about-too-long" className="whitespace-nowrap px-1 font-code text-[0.6875rem] leading-none text-decrease">
-        {TOO_LONG}
+      <span id={wordOnly ? 'about-not-published' : 'about-too-long'} className="whitespace-nowrap px-1 font-code text-[0.6875rem] leading-none text-decrease">
+        {wordOnly ? NOT_PUBLISHED : TOO_LONG}
       </span>
     </div>
   );
@@ -1906,7 +1910,7 @@ export function AboutEditor({
           {bar.start && createPortal(barStart, bar.start)}
           {bar.end && createPortal(barEnd, bar.end)}
           {inBar && bar.note && createPortal(barNote, bar.note)}
-          {compact && cut && bar.note && createPortal(phoneNote, bar.note)}
+          {(wordOnly || (compact && cut)) && bar.note && createPortal(phoneNote, bar.note)}
         </>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
@@ -1933,7 +1937,7 @@ export function AboutEditor({
           busy={publishing || unsaved}
           held={finger.held}
           failed={failing}
-          note={unpublished ? (compact ? '' : told) : unsaved && !sending ? NOT_SAVED : ''}
+          note={unpublished ? (compact && !wordOnly ? '' : told) : unsaved && !sending ? NOT_SAVED : ''}
           sending={unsaved && sending && !unpublished}
           publishWord={publishWord}
           presets={presets}
@@ -2022,7 +2026,7 @@ export function AboutEditor({
       {compact && told !== NOT_SAVED && (
         <TextNotice
           id="about-status-notice"
-          text={told}
+          text={told === refusal && wordOnly ? '' : told}
           onClose={() => {
             setStatus('');
             setRefusal('');
