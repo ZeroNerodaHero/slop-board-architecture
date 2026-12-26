@@ -121,7 +121,15 @@ function xn(t) {`
         const settle = () => et(t) === 0 || et(b) || (x(et(t)), cutWaits = !1);
         cutWaits && et(i) ? requestAnimationFrame(settle) : settle();
       }
-`]
+`],
+  ['    const b = y([]), g = y(0), x = pt(', '    let drawn = [];\n    const b = y([]), g = y(0), x = pt('],
+  [
+    '            return be(zt, Rt, R, P, ct, q);',
+    `            const stands = [Z, R, ct];
+            if (zt.length > 0) drawn = stands;
+            else if (stands.every((part, i) => part === drawn[i])) return null;
+            return be(zt, Rt, R, P, ct, q);`
+  ]
 ] as const;
 
 export const repairVirtuoso = (source: string): string =>
