@@ -169,6 +169,11 @@ const listSoon = askSoon(() => {
 
 const liveAfter = ({ live }: Load, page: DmLine[]): DmLine[] => live.filter((l) => l.id > (page.at(-1)?.id ?? 0));
 
+function reading(name: string): boolean {
+  const load = loading.get(name);
+  return !!load && load.reads !== 'again';
+}
+
 function startLoad(name: string, reads: Reads): Load {
   let hear!: Load['hear'];
   let end!: Load['end'];
@@ -494,7 +499,7 @@ function sinceRenamed(lines: DmLine[], was: string | null | undefined): DmLine[]
 function askThreadsAgain(emptyStays = false) {
   const threads = store.get(dmThreadsAtom);
   const active = store.get(dmActiveAtom);
-  const stays = (name: string, t: Thread) => emptyStays && name === active && t.loaded && t.lines.length === 0 && !loading.has(name);
+  const stays = (name: string, t: Thread) => emptyStays && name === active && t.loaded && t.lines.length === 0 && !reading(name);
   store.set(dmThreadsAtom, Object.fromEntries(Object.entries(threads).map(([name, t]) => [name, { ...t, loaded: stays(name, t), drawn: t.drawn && t.lines.length > 0, seam: lastHeard(t) ?? 0 }])));
   if (active) void (store.get(dmThreadsAtom)[active]?.loaded ? fetchThread(active, true) : loadThread(active));
 }
@@ -747,12 +752,12 @@ function knownOn(name: string): boolean | null {
 }
 
 export async function loadThread(name: string): Promise<void> {
-  if (store.get(dmThreadsAtom)[name]?.loaded || loading.has(name)) return;
+  if (store.get(dmThreadsAtom)[name]?.loaded || reading(name)) return;
   await fetchThread(name);
 }
 
 export function askAhead(name: string) {
-  if (!store.get(dmThreadsAtom)[name]?.loaded || loading.has(name) || !eventsSteady() || !viewerSure() || knownOn(name) !== null) return;
+  if (!store.get(dmThreadsAtom)[name]?.loaded || reading(name) || !eventsSteady() || !viewerSure() || knownOn(name) !== null) return;
   if (askedAhead.get(name) === moment()) return;
   askedAhead.set(name, moment());
   void fetchThread(name, true);
@@ -779,7 +784,7 @@ function newerShield(prev: DmShield | undefined, was: DmShield | undefined, answ
 }
 
 async function fetchThread(name: string, quiet = false, latest = false): Promise<void> {
-  if (loading.get(name)?.late === false) return;
+  if (reading(name) && !loading.get(name)!.late) return;
   const me = store.get(meAtom);
   const account = store.get(accountAtom);
   const link = links;
@@ -903,7 +908,7 @@ async function readPage<T>(name: string, reads: Exclude<Reads, 'newest'>, ask: (
 export async function loadOlderDm(name: string): Promise<boolean | null> {
   const thread = store.get(dmThreadsAtom)[name];
   const oldest = thread?.lines[0];
-  if (!thread?.loaded || thread.start || !oldest || loading.has(name)) return false;
+  if (!thread?.loaded || thread.start || !oldest || reading(name)) return false;
   return readPage<boolean | null>(
     name,
     'older',
@@ -926,7 +931,7 @@ function reachedNewest(prev: Thread | undefined, page: DmLine[]): boolean {
 export async function loadNewerDm(name: string): Promise<boolean> {
   const thread = store.get(dmThreadsAtom)[name];
   const newest = thread?.lines.at(-1);
-  if (!thread?.loaded || !thread.missed || loading.has(name) || Date.now() < (newerRetryAt.get(name) ?? 0)) return false;
+  if (!thread?.loaded || !thread.missed || reading(name) || Date.now() < (newerRetryAt.get(name) ?? 0)) return false;
   if (!newest) return latestDm(name);
   return readPage(
     name,
@@ -1106,7 +1111,7 @@ async function learnOn(name: string, over: () => boolean): Promise<boolean> {
   while (!over()) {
     const known = knownOn(name);
     if (known !== null) return known;
-    if (!loading.has(name) || loading.get(name)!.late) void fetchThread(name, true);
+    if (!reading(name) || loading.get(name)!.late) void fetchThread(name, true);
     const load = loading.get(name)!;
     const heard = await load.heard;
     if (heard === 'failed') {
@@ -1562,7 +1567,7 @@ export async function openDmLine(name: string, id: number): Promise<boolean | nu
   const before = leaves;
   const thread = () => store.get(dmThreadsAtom)[name];
   const held = () => !!thread()?.lines.some((l) => l.id === id);
-  while (!held() && leaves === before && loading.has(name)) await new Promise((done) => setTimeout(done, 100));
+  while (!held() && leaves === before && reading(name)) await new Promise((done) => setTimeout(done, 100));
   if (leaves !== before) return null;
   if (!held()) {
     if (!thread()?.loaded) return false;

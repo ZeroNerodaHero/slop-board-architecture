@@ -64,7 +64,7 @@ const theirs = (n: number) => n % 2 === 0
 const lineAt = (n: number, peer = 'bob') => ({ id: n, from: theirs(n) ? peer : 'ann', to: theirs(n) ? 'ann' : peer, text: sealed.has(n) ? '' : `line ${n}`, at: n * 1000, images: [], reply: null, reactions: [] as unknown[], ...(sealed.has(n) ? { sealed: { v: 1 } } : {}) })
 const facesOf = (n: number) => (worn.has(n) ? [{ emoji: worn.get(n), count: 1, mine: false, who: ['bob'] }] : [])
 
-globalThis.fetch = (async (input: string | URL | Request) => {
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(String(input), 'http://localhost')
   const path = decodeURIComponent(url.pathname)
   if (path.includes('/rt/ticket')) return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
@@ -72,6 +72,10 @@ globalThis.fetch = (async (input: string | URL | Request) => {
   if (path.endsWith('/read') || path.endsWith('/delete')) return new Response(null, { status: 204 })
   const thread = /^\/api\/dm\/(\w+)(\/after)?$/.exec(path)
   if (!thread) return Response.json([])
+  if (init?.method === 'POST') {
+    mail.push(mail.at(-1)! + 1)
+    return Response.json(lineAt(mail.at(-1)!, thread[1]))
+  }
   const before = url.searchParams.get('before')
   const from = thread[2] ? Number(url.searchParams.get('id')) : null
   const what = from === null ? (before ?? 'newest') : `after ${from}`
@@ -88,7 +92,7 @@ mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_700_000
 
 const { store } = await import('../src/infra/store.ts')
 const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { closeAllDms, deleteDm, dmNoticeAtom, dmReadingAtom, dmsAtom, dmsShown, dmThreadsAtom, hideDms, latestDm, loadNewerDm, loadOlderDm, openDm } = await import('../src/infra/atoms/dm-atoms.ts')
+const { askAhead, closeAllDms, deleteDm, dmNoticeAtom, dmReadingAtom, dmsAtom, dmsShown, dmThreadsAtom, hideDms, latestDm, loadNewerDm, loadOlderDm, openDm, openDmLine, sendDm } = await import('../src/infra/atoms/dm-atoms.ts')
 const { eventsPhaseAtom, onEvents, startEvents } = await import('../src/infra/events.ts')
 
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
@@ -137,6 +141,11 @@ function held() {
     free()
     await rest()
   }
+}
+
+function heldPage() {
+  const land = held()
+  return { land, others: () => (gate = null) }
 }
 
 const gone = (id: number) => (mail = mail.filter((n) => n !== id))
@@ -383,6 +392,107 @@ test('at the end the lines stay readable while the server is away, and nothing i
   assert.ok(!line(ALL - 120))
   whole()
 })
+
+const OVER: { what: string; more: number; ask: () => Promise<unknown>; wants: () => string[]; brings: () => number }[] = [
+  { what: 'older lines', more: 3, ask: () => loadOlderDm('bob'), wants: () => [String(ids()[0])], brings: () => ids()[0]! - 50 },
+  { what: 'newer lines', more: 12, ask: () => loadNewerDm('bob'), wants: () => [`after ${ids().at(-1)}`], brings: () => ids().at(-1)! + 50 },
+  { what: 'a jump to a line', more: 3, ask: () => openDmLine('bob', 400), wants: () => ['401', 'after 400'], brings: () => 400 }
+]
+for (const { what, more, ask, wants, brings } of OVER)
+  test(`${what}: asked for during a check they come at once, and its late answer changes nothing`, async () => {
+    await opened(more, [ALL - 125, ALL - 115])
+    if (more > 3) view = [ids().at(-10)!, ids().at(-5)!]
+    const { land, others } = heldPage()
+    await linkLost()
+    assert.equal(pages().length, 1)
+    others()
+    const [wanted, brought] = [[...pages(), ...wants()], brings()]
+    const read = ask()
+    await rest()
+    assert.deepEqual(pages(), wanted)
+    assert.equal(await read, true)
+    assert.ok(line(brought))
+    const now = thread()
+    await land()
+    assert.equal(thread(), now)
+    whole()
+  })
+
+test('a check that made way goes on after its pause and puts the lines right', async () => {
+  await opened(3, [ALL - 125, ALL - 115])
+  const { land, others } = heldPage()
+  await linkLost(() => gone(ALL - 120))
+  others()
+  assert.equal(await loadOlderDm('bob'), true)
+  Socket.live!.hear({ type: 'dm_delete', id: ALL - 55, from: 'bob', to: 'ann' })
+  gone(ALL - 55)
+  await land()
+  assert.ok(line(ALL - 120) && !line(ALL - 55))
+  assert.equal(pages().length, 2)
+  await pass(9_000)
+  assert.equal(pages().length, 2, 'not before the pause is over')
+  await pass(2_000)
+  assert.ok(!line(ALL - 120) && !line(ALL - 55))
+  whole()
+  const before = pages().length
+  await pass(60_000)
+  assert.equal(pages().length, before, 'and then it is quiet')
+})
+
+test('a check that made way asks for no page again that it had checked', async () => {
+  await opened(3, [ALL - 125, ALL - 115])
+  let land: () => Promise<void> = async () => undefined
+  let others = () => null as null
+  refuses = (what) => {
+    if (what === String(ALL - 99) && pages().length === 2) ({ land, others } = heldPage())
+    return false
+  }
+  await linkLost(() => gone(ALL - 120))
+  assert.deepEqual(pages(), [49, 99].map((n) => String(ALL - n)))
+  others()
+  assert.equal(await loadOlderDm('bob'), true)
+  await land()
+  await pass(10_000)
+  assert.ok(!line(ALL - 120))
+  assert.equal(pages().filter((one) => one === String(ALL - 49)).length, 1)
+  whole()
+})
+
+test('a page that is never answered does not hold back the newest lines after the next loss', async () => {
+  await atTheEnd()
+  const { land, others } = heldPage()
+  await linkLost()
+  assert.deepEqual(asked, ['newest', String(ALL - 49)])
+  others()
+  await linkLost(() => mail.push(ALL + 1, ALL + 2, ALL + 3))
+  assert.deepEqual(asked, ['newest', String(ALL - 49), 'newest'])
+  assert.equal(ids().at(-1), ALL + 3)
+  gone(ALL - 120)
+  await pass(10_000)
+  assert.ok(!line(ALL - 120), 'the check goes on without the old answer')
+  const now = ids()
+  await land()
+  assert.deepEqual(ids(), now)
+  whole()
+})
+
+for (const [what, ask] of [
+  ['the ask ahead of a message', () => askAhead('bob')],
+  ['a message', () => void sendDm('bob', 'hi')]
+] as [string, () => void][])
+  test(`${what} does not wait for a check`, async () => {
+    await atTheEnd()
+    const { land, others } = heldPage()
+    await linkLost()
+    others()
+    store.set(dmThreadsAtom, { bob: { ...thread(), asked: undefined } })
+    asked = []
+    ask()
+    await rest()
+    assert.deepEqual(asked, ['newest'])
+    await land()
+    whole()
+  })
 
 test('a line deleted here while its page is on its way does not come back', async () => {
   await atTheEnd()
