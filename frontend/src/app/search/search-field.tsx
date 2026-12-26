@@ -3,7 +3,7 @@ import type { Chip } from '@/app/search/search-state'
 import { SEARCH_LETTERS } from '@/infra/site-search'
 import { SearchBox } from '@/shared-components/SearchBox'
 
-export function SearchField({ id, words, chip, onType, onDrop, onClose, className }: { id: string; words: string; chip: Chip | null; onType: (next: string) => void; onDrop: () => void; onClose?: () => void; className: string }) {
+export function SearchField({ id, words, chip, onType, onDrop, onClose, className }: { id: string; words: string; chip: Chip | null; onType: (next: string) => void; onDrop?: () => void; onClose?: () => void; className: string }) {
   const name = chip && `/${chip.slug}/`
   return (
     <SearchBox

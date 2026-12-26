@@ -99,15 +99,16 @@ use its index or walk back from the newest post. measured on 60,000 threads (29,
 
 the field can hold one board as a chip (`chip` of `SearchBox`), and then only that board is searched.
 
-- a board page and its archive open the search with their board in it. the phone home opens it empty, and a board's name between
-  slashes and a space (`/tech/ `) becomes the chip (`namedBoard`), there and on a board.
+- on a phone a board page and its archive open the search with their board in it. the phone home and `/board` open it empty, and a board's name between
+  slashes and a space (`/tech/ `) becomes the chip (`namedBoard`), there and on a phone board. on a computer the board of a board page is not a chip that can go:
+  see "on a computer".
 - the x takes it out, and so does backspace before the first letter. the words stay, the field keeps the focus, and the same words
   are asked for the whole site at once. closing and opening brings the board's chip back.
 - with a chip the field holds an invisible letter (`GUARD`) before the words, because a phone keyboard may send no key for a
   backspace in an empty field. deleting it is what takes the chip out. the caret is kept behind it, and it is never part of the
   words.
 - a chip is only drawn for a board of the board list that the login does not hide. without one the whole site is searched.
-- with nothing typed it is "your threads", with and without a chip, so on a board the last threads of every board are there. on a
+- with nothing typed it is "your threads", with and without a chip, so on a phone board the last threads of every board are there. on a
   phone, a board whose visitor has been on no thread yet keeps its own list under the chip (see "your threads").
 - a card has no board name while there is a chip. the next 20 threads come near the end of the list. when they do not load, a
   button in the same row asks again.
@@ -154,16 +155,19 @@ shrinks to 176px before the title is cut. a thread's pictures button is left of 
   above the threads and the + stay where they are, and the sort button makes room for a short title (`recent threads`, `12 threads`,
   `20+ threads`).
 - the results (`desk-results.tsx`) are loaded when somebody first focuses the field. they are the board's own cards (`CatalogTile`)
-  in the board's own grid (`CATALOG_GRID`), also for somebody who reads the board as a list. a card has its board's name when the
-  results can be from several boards, `archive` for an archived thread, and the found line in place of the first words.
+  in the board's own grid (`CATALOG_GRID`), also for somebody who reads the board as a list. a card has its board's name on
+  `/board` when the results can be from several boards, `archive` for an archived thread, and the found line in place of the first words.
 - they show threads only. the boards, groups and people of the same answer are left out.
-- a click, a letter or arrow down opens it, tab alone does not. with nothing typed it has "your threads" of all boards, also
-  while there is a chip. with none of them the page keeps its own threads.
+- a click, a letter or arrow down opens it, tab alone does not. with nothing typed `/board` has "your threads" of all boards,
+  also while there is a chip, and a board has only the ones of that board. with none of them the page keeps its own threads.
+- on a board, its archive and its threads the search never leaves that board. its name stands in the field as a plain label without
+  an x (`SearchChip` without `onDrop`), and a typed `/other/` or backspace at the start are words like any others. on `/board` a typed
+  `/tech/` still makes a chip that can be taken away.
 - the first answer leaves what is on the screen until it is there, and a later one the answer before it.
 - escape clears the words, then closes. the x in the field closes at once. with nothing typed a click outside the field and the cards
   closes too, with words it does not. it is a click and not a press down, so a tap never lands on the thread that comes back under it.
 - arrow down goes from the field to the first card, the arrows go through the grid, and up from the first row is the field again. tab
-  follows the page: the chip, the x, the bell, the +, the cards. the number of threads is told (`role="status"`).
+  follows the page: the x of a chip on `/board`, the x of the field, the bell, the +, the cards. the number of threads is told (`role="status"`).
 - each entry of the browser's history keeps its own search (`desk:<key>` in `searchesAtom`, the last 20). a thread opened from the
   results starts with an empty field, and back shows the same results at the same place.
 

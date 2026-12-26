@@ -74,8 +74,8 @@ function joined(shown: MyThread[], known: MyThread[]): MyThread[] {
   return [...still, ...known.filter((one) => !places.has(placeOf(one)))]
 }
 
-export function useYours(place: string, box: RefObject<HTMLElement | null>, on: boolean): MyThread[] {
-  const known = useRecentThreads()
+export function useYours(place: string, box: RefObject<HTMLElement | null>, on: boolean, board?: string): MyThread[] {
+  const known = useRecentThreads(true, board)
   const [rows, setRows] = useState(() => keptAt(place).yours ?? known)
   const [since] = useState(() => (keptAt(place).yours ? -JOIN_MS : performance.now()))
   const latest = useRef(known)
@@ -120,8 +120,8 @@ export function useYours(place: string, box: RefObject<HTMLElement | null>, on: 
   return rows
 }
 
-export function useOwnList(place: string, resting: boolean): boolean {
-  const none = useRecentThreads(resting).length === 0
+export function useOwnList(place: string, resting: boolean, board?: string): boolean {
+  const none = useRecentThreads(resting, board).length === 0
   const [stays, setStays] = useState(() => keptOwnList(place))
   if (stays && !resting) setStays(false)
   useEffect(() => {

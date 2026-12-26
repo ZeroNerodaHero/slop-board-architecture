@@ -24,20 +24,20 @@ function useDeskSearch(page: Chip | null) {
   const kept = useAtomValue(searchesAtom)[place]
   const mobile = useIsMobile()
   const open = !!kept?.on && !mobile
-  const chipOf = useChips(page, page !== null || open)
-  const now = kept ?? { ...CLOSED, board: page?.slug ?? null }
+  const chipOf = useChips(null, page === null && open)
+  const now = kept ?? CLOSED
   const change = (next: Partial<Search>) => put(place, { ...now, ...next })
   return {
     place,
     open,
     words: now.words,
-    chip: chipOf(now.board),
+    chip: page ?? chipOf(now.board),
     show: () => {
       if (!open) change({ on: true })
     },
     close: () => forget(place),
-    type: (next: string) => change({ ...typed(next, chipOf), on: open || next !== '' }),
-    dropChip: () => change({ board: null, on: true })
+    type: (next: string) => change({ ...(page ? { words: next } : typed(next, chipOf)), on: open || next !== '' }),
+    dropChip: page ? undefined : () => change({ board: null, on: true })
   }
 }
 
@@ -73,7 +73,7 @@ export function DeskArea({ page, covered = false, over, rest, onTitle }: { page:
   return (
     open && (
       <PartGate>
-        <Results key={place} field={FIELD} place={place} words={words} board={chip?.slug ?? null} covered={covered} over={over} rest={rest} onTitle={onTitle} onType={type} onClose={close} />
+        <Results key={place} field={FIELD} place={place} words={words} board={chip?.slug ?? null} only={page?.slug} covered={covered} over={over} rest={rest} onTitle={onTitle} onType={type} onClose={close} />
       </PartGate>
     )
   )

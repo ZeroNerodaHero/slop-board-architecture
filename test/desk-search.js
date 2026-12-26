@@ -199,7 +199,7 @@ const TESTS = {
         const was = await spots();
         const card = await first();
         await page.locator(FIELD).click();
-        const now = await until(page, (at) => at.rows.length === 2 && at.head === 'recent threads', 'your threads');
+        const now = await until(page, (at) => at.rows.length === 1 && at.head === 'recent threads', 'your threads');
         expect(JSON.stringify(now.card) === JSON.stringify(card), `a card is at ${JSON.stringify(now.card)}, the board's at ${JSON.stringify(card)}`);
         expect((await spots()) === was && !now.sort && now.own === 0 && !now.wide, `something moved or stayed: ${JSON.stringify(now)}`);
         await shoot(page, `recent-${width}`);
@@ -234,7 +234,7 @@ const TESTS = {
   },
   ...Object.fromEntries(
     ['board', 'archive', 'thread'].map((name) => [
-      `the ${name}: its board is the chip, more rows on scrolling, the x and backspace search everywhere`,
+      `the ${name}: the search stays on its board, more rows on scrolling, and backspace or a typed board are only words`,
       async (open) => {
         const page = await open();
         await visit(page, PAGES[name]);
@@ -246,25 +246,37 @@ const TESTS = {
         await shoot(page, `${name}-results`);
         expect(now.rows.length < APPLES, 'all rows were loaded before anybody scrolled');
         await toEnd(page);
-        await page.locator('#desk-search-chip-drop').click();
-        await until(page, (at) => at.chip === null && at.words === 'apple' && at.rows.length === 4 && at.on === 'desk-search', 'all boards');
-        for (const _ of 'apple') await page.keyboard.press('Backspace');
-        await page.keyboard.type('/tech/ apple');
-        await until(page, (at) => at.chip === '/tech/' && at.words === 'apple' && at.rows.length === APPLES, 'a typed chip');
+        expect((await page.locator('#desk-search-chip button').count()) === 0, 'the board can be taken away');
         await page.evaluate(() => document.querySelector('#desk-search').setSelectionRange(0, 0));
-        await page.waitForFunction(() => document.querySelector('#desk-search').selectionStart === 1);
         await page.keyboard.press('Backspace');
-        await until(page, (at) => at.chip === null && at.words === 'apple' && at.rows.length === 4, 'backspace');
+        await wait(300);
+        const same = await seen(page);
+        expect(same.chip === '/tech/' && same.words === 'apple' && same.rows.length === APPLES, `backspace: ${JSON.stringify(same)}`);
+        await page.keyboard.press('ControlOrMeta+a');
+        for (const _ of 'ab') await page.keyboard.press('Backspace');
+        await until(page, (at) => at.chip === '/tech/' && at.words === '' && at.label === 'recent threads', 'no words');
+        await page.keyboard.type('/random/ apple');
+        await until(page, (at) => at.chip === '/tech/' && at.words === '/random/ apple' && at.told === 'nothing found', 'a typed board is only words');
+        expect(page.asked.length > 0 && page.asked.every((ask) => ask.includes('board=tech')), `asked outside the board: ${page.asked}`);
       }
     ])
   ),
-  'a board named on the boards page becomes the chip': async (open) => {
+  'a board named on the boards page becomes the chip, and the x and backspace search everywhere again': async (open) => {
     const page = await open();
     await visit(page, PAGES.boards);
     await type(page, '/random/ apple');
-    await until(page, (at) => at.chip === '/random/' && at.words === 'apple' && full(at), 'the chip');
+    await until(page, (at) => at.chip === '/random/' && at.words === 'apple' && full(at) && !at.text.includes('/random/'), 'the chip');
+    await page.locator('#desk-search-chip-drop').click();
+    await until(page, (at) => at.chip === null && at.words === 'apple' && at.rows.length === 4 && at.on === 'desk-search', 'all boards');
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('/tech/ apple');
+    await until(page, (at) => at.chip === '/tech/' && at.words === 'apple' && full(at), 'another chip');
+    await page.evaluate(() => document.querySelector('#desk-search').setSelectionRange(0, 0));
+    await page.waitForFunction(() => document.querySelector('#desk-search').selectionStart === 1);
+    await page.keyboard.press('Backspace');
+    await until(page, (at) => at.chip === null && at.words === 'apple' && at.rows.length === 4, 'backspace');
   },
-  'nothing typed: your threads of all boards, also with a chip, each with its board, and a visitor keeps the page': async (open) => {
+  'nothing typed: your threads of all boards on the boards page, only its own on a board, and with none the page stays': async (open) => {
     const page = await open();
     await visit(page, PAGES.boards);
     await page.locator(FIELD).click();
@@ -272,11 +284,14 @@ const TESTS = {
     await shoot(page, 'your-threads');
     await visit(page);
     await page.locator(FIELD).click();
-    await until(page, (at) => at.chip === '/tech/' && at.rows.length === 2 && at.text.includes('/random/') && at.text.includes('/tech/'), 'both with the chip');
-    await page.locator('#desk-search-chip-drop').click();
-    await until(page, (at) => at.rows.length === 2 && at.chip === null, 'both without the chip');
+    await until(page, (at) => at.chip === '/tech/' && at.told === '1 recent thread' && at.text.includes('my tech thread') && !at.text.includes('/tech/'), 'the one of this board');
     await page.keyboard.press('Escape');
     await until(page, (at) => !at.shows && at.own > 0 && at.chip === '/tech/', 'closed, with the chip again');
+    await visit(page, `/board/${LONG}`);
+    await page.locator(FIELD).click();
+    await wait(600);
+    const empty = await seen(page);
+    expect(!empty.shows && empty.own > 0 && empty.sort, 'a board without a thread of yours lost its threads');
     const guest = await open({ me: null });
     await visit(guest, PAGES.boards);
     await guest.locator(FIELD).click();
@@ -288,7 +303,7 @@ const TESTS = {
     const page = await open();
     await visit(page);
     await page.locator(FIELD).click();
-    await until(page, (at) => at.rows.length === 2, 'your threads');
+    await until(page, (at) => at.rows.length === 1, 'your threads');
     await page.mouse.click(500, 700);
     await until(page, (at) => !at.shows && at.path === PAGES.board && at.own > 0, 'a press beside the cards');
     await type(page, 'apple');
@@ -310,7 +325,7 @@ const TESTS = {
       await page.keyboard.press(key);
       await until(page, (at) => at.on === on, `${key} to ${on}`);
     }
-    for (const on of ['desk-search-chip-drop', 'desk-search-clear', 'notifications', 'board-new-thread', '/board/tech/t0']) {
+    for (const on of ['desk-search-clear', 'notifications', 'board-new-thread', '/board/tech/t0']) {
       await tab(page);
       if (on === 'board-new-thread' && (await seen(page)).on !== on) await tab(page);
       await until(page, (at) => at.on === on, `tab to ${on}`);
@@ -334,7 +349,7 @@ const TESTS = {
     await type(page, 'apple');
     await wait(500);
     const now = await seen(page);
-    expect(now.rows.length === 2 && now.head === 'recent threads' && now.words === 'apple', `while it waits: ${JSON.stringify(now)}`);
+    expect(now.rows.length === 1 && now.head === 'recent threads' && now.words === 'apple', `while it waits: ${JSON.stringify(now)}`);
     answered();
     await until(page, (at) => full(at) && at.told === `${at.rows.length}+ threads`, 'the results');
     const guest = await open({ me: null, on: async (p) => (p === '/api/search/all' ? 'offline' : undefined) });
