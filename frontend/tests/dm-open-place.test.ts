@@ -116,7 +116,14 @@ class FakeElement {
 }
 
 const LOG = 'friend-chat-log'
-const page: Record<string, unknown> = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null }
+const seen = new Set<() => void>()
+const page: Record<string, unknown> = {
+  nodeType: 9,
+  nodeName: '#document',
+  addEventListener: (type: string, run: () => void) => void (type === 'visibilitychange' && seen.add(run)),
+  removeEventListener: (_: string, run: () => void) => void seen.delete(run),
+  activeElement: null
+}
 page.createElement = (name: string) => new FakeElement(name)
 page.createElementNS = (_: string, name: string) => new FakeElement(name)
 page.createTextNode = (nodeValue: string) => ({ nodeType: 3, nodeValue, ownerDocument: page })
@@ -190,6 +197,10 @@ let first = -Infinity
 let refuses = false
 let sealed = false
 const olderAsked: string[] = []
+let downFrom = Infinity
+const newerAsked: number[] = []
+const EDGE = 110
+let lateNewer: Promise<void> | null = null
 let slowSend: Promise<void> | null = null
 globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
   const url = new URL(String(input), 'http://localhost')
@@ -201,6 +212,10 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   }
   if (after) {
     const id = Number(url.searchParams.get('id'))
+    newerAsked.push(id)
+    const fails = id >= downFrom
+    if (id >= EDGE) await lateNewer
+    if (fails) return Response.json({ error: 'no' }, { status: 503 })
     return Response.json({ lines: Array.from({ length: Math.min(PAGE, NEWEST - id) }, (_, i) => raw(id + 1 + i, peer)) })
   }
   const before = Number(url.searchParams.get('before') ?? NEWEST + 1)
@@ -223,13 +238,14 @@ const { MemoryRouter } = await import('react-router-dom')
 const { FriendChat } = await import('../src/shared-components/FriendChat.tsx')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { append, closeAllDms, dmNoticeAtom, dmsAtom, dmThreadsAtom, hideDms, lineOf, openDm, openDmLine, pickDm, selectDm, showDms } = await import('../src/infra/atoms/dm-atoms.ts')
+const { eventsPhaseAtom } = await import('../src/infra/events.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
 const { store } = await import('../src/infra/store.ts')
 
-const pass = async (ms: number) => {
-  for (let at = 0; at < ms; at += 5) {
-    mock.timers.tick(5)
+const pass = async (ms: number, step = 5) => {
+  for (let at = 0; at < ms; at += step) {
+    mock.timers.tick(step)
     for (let turn = 0; turn < 4; turn += 1) await new Promise((next) => setImmediate(next))
   }
 }
@@ -414,7 +430,10 @@ afterEach(() => {
   VIEW = LOW
   first = -Infinity
   refuses = sealed = false
-  lateOlder = null
+  lateOlder = lateNewer = null
+  downFrom = Infinity
+  Object.assign(document, { visibilityState: 'visible' })
+  store.set(eventsPhaseAtom, 'off')
   store.set(meAtom, 'ann')
   act(() => asked.get(PHONE)?.forEach((run) => run()))
 })
@@ -674,5 +693,115 @@ test('older lines for a tall window never reach the next account', async () => {
     assert.equal(store.get(dmNoticeAtom), null)
     assert.deepEqual(olderAsked, ['bob 151'])
     act(() => store.set(meAtom, 'ann'))
+  }
+})
+
+const OUTAGE = 25_000
+const show = (visibilityState: 'visible' | 'hidden') => {
+  Object.assign(document, { visibilityState })
+  act(() => seen.forEach((run) => run()))
+}
+const link = (phase: 'open' | 'closed' | 'connecting') => act(() => store.set(eventsPhaseAtom, phase))
+const failingAtTheEdge = async (before: () => void) => {
+  link('open')
+  await reading()
+  downFrom = EDGE
+  before()
+  newerAsked.length = 0
+  await openDmLine('bob', 60)
+  await until(() => newerAsked.includes(EDGE))
+}
+const asksAtEdge = () => newerAsked.filter((id) => id === EDGE).length
+const readsOn = async (what: string) => {
+  await until(() => store.get(dmThreadsAtom).bob!.lines.at(-1)!.id > EDGE)
+  assert.equal(store.get(dmThreadsAtom).bob!.lines.at(-1)!.id, EDGE + PAGE, what)
+}
+
+test('newer lines that fail are asked for every few seconds while someone looks', async () => {
+  await failingAtTheEdge(nothing)
+  await pass(OUTAGE, 100)
+  assert.ok(asksAtEdge() >= 7, `asked ${asksAtEdge()} times`)
+  downFrom = Infinity
+  await pass(3200, 100)
+  await readsOn('once the server is back')
+})
+
+test('a hidden tab asks once for newer lines that fail, and reads on when it is shown', async () => {
+  await failingAtTheEdge(() => show('hidden'))
+  await pass(OUTAGE, 100)
+  assert.equal(asksAtEdge(), 1)
+  downFrom = Infinity
+  show('visible')
+  await pass(20)
+  assert.equal(asksAtEdge(), 2, 'at once')
+  await readsOn('once it is shown')
+})
+
+test('a tab hidden after newer lines failed stops asking', async () => {
+  await failingAtTheEdge(nothing)
+  show('hidden')
+  await pass(OUTAGE, 100)
+  assert.equal(asksAtEdge(), 1)
+  show('visible')
+  await pass(20)
+  assert.equal(asksAtEdge(), 2)
+  downFrom = Infinity
+  await pass(3200, 100)
+  await readsOn('shown while the server was still down')
+})
+
+test('a tab without a connection asks once for newer lines that fail, and reads on when it is back', async () => {
+  await failingAtTheEdge(() => link('closed'))
+  await pass(OUTAGE, 100)
+  link('connecting')
+  await pass(OUTAGE, 100)
+  assert.equal(asksAtEdge(), 1)
+  downFrom = Infinity
+  show('hidden')
+  link('open')
+  await pass(OUTAGE, 100)
+  assert.equal(asksAtEdge(), 1, 'connected but hidden')
+  show('visible')
+  await readsOn('connected and shown')
+})
+
+test('coming back soon after a failure still waits a few seconds between two asks', async () => {
+  await failingAtTheEdge(() => show('hidden'))
+  show('visible')
+  await pass(2000, 100)
+  assert.equal(asksAtEdge(), 1)
+  downFrom = Infinity
+  await pass(1500, 100)
+  await readsOn('after the wait')
+})
+
+test('newer lines still owed or on their way never reach the next account', async () => {
+  for (const onItsWay of [false, true]) {
+    let go = nothing as () => void
+    await failingAtTheEdge(() => {
+      show('hidden')
+      if (onItsWay) lateNewer = new Promise((done) => (go = done))
+    })
+    await pass(100)
+    act(() => {
+      closeAllDms()
+      store.set(meAtom, null)
+    })
+    first = 191
+    act(() => {
+      store.set(meAtom, 'eve')
+      openDm(person('bob'))
+    })
+    await until(() => held('bob') === 10)
+    act(() => store.set(dmNoticeAtom, null))
+    show('visible')
+    go()
+    await pass(4000, 100)
+    assert.equal(held('bob'), 10, 'only what the next account may see')
+    assert.equal(asksAtEdge(), 1)
+    assert.equal(store.get(dmNoticeAtom), null)
+    act(() => store.set(meAtom, 'ann'))
+    first = -Infinity
+    lateNewer = null
   }
 })
