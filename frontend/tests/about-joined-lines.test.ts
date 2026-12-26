@@ -178,6 +178,51 @@ test('a typed star that reads as a star is saved as before', () => {
   assert.equal(line('<strong>one</strong>*'), '**one***');
 });
 
+test('a typed underscore or tilde is a plain sign wherever it would be read as a mark', () => {
+  for (const [html, md] of [
+    ['see _ok_', 'see \\_ok\\_'],
+    ['see ~~ok~~', 'see \\~\\~ok~~'],
+    ['see __init__ here', 'see \\_\\_init__ here'],
+    [' _ok_ ~~no~~ *it* **bo** end', '\\_ok\\_ \\~\\~no\\~\\~ \\*it\\* \\*\\*bo\\*\\* end'],
+    ['my_file_name and _ok_', 'my_file_name and \\_ok\\_'],
+    ['_ok_ and my_file_name, 5~6 and _no_', '\\_ok\\_ and my_file_name, 5~6 and \\_no\\_'],
+    ['a__b__c', 'a\\_\\_b__c'],
+    ['<u>a_</u>', '__a\\___'],
+    ['<strong>one</strong> _ok_', '**one** \\_ok\\_'],
+    ['<em>_ok_</em>', '*\\_ok\\_*'],
+    ['<span data-size="lg">_ok_</span>', '{lg|\\_ok\\_}']
+  ] as const) {
+    assert.equal(line(html), md);
+    assert.equal(line(inline(md)), md);
+  }
+  assert.equal(line('_ok_ https://x.example/a_b'), '\\_ok\\_ https://x.example/a_b');
+  assert.equal(line('<a href="https://x.example/a">https://x.example/a</a>_ok_'), '[https://x.example/a](https://x.example/a)\\_ok\\_');
+  assert.equal(line('_ok_ <a href="https://x.example/q">https://x.example/_a_</a>'), '\\_ok\\_ [https://x.example/_a_](https://x.example/q)');
+  assert.equal(htmlToMarkdown('<ul><li>_ok_</li></ul>'), '- \\_ok\\_');
+  assert.equal(htmlToMarkdown('<h2>__init__</h2>'), '## \\_\\_init__');
+  assert.equal(line('\u00af_(\u30c4)_/\u00af'), '\u00af\\_(\u30c4)\\_/\u00af');
+});
+
+test('an underscore or tilde that reads as a plain sign is saved as before', () => {
+  for (const html of ['my_file_name', 'a_b_c', '_note', 'name_', '5 ~ 6', '~5 and ~6', '~~ x ~~', 'https://x.example/a_b_c', 'https://x.example/_a_', '\\_ok\\_', '\\~~ok~~', '5*_', '___']) assert.equal(line(html), html);
+  assert.equal(line('*_*'), '\\*_\\*');
+  assert.equal(line('<em>ok</em> <s>no</s> <u>so</u>'), '*ok* ~~no~~ __so__');
+  assert.equal(line(inline('_ok_ __so__ ~~no~~')), '*ok* __so__ ~~no~~');
+});
+
+test('an underscore that no backslash can help leaves the stars beside it right', () => {
+  assert.equal(line('<u><strong>_*</strong> https://x.example/_a_</u> one'), '__**_\\*** https://x.example/_a___ one');
+});
+
+test('a full text of typed underscores is written in a moment', () => {
+  const before = performance.now();
+  for (const html of ['_'.repeat(9900), '_a_ '.repeat(2400), '~~a~~ '.repeat(1600)]) {
+    const md = line(html);
+    assert.ok(!inline(md).includes('<'), md.slice(0, 40));
+  }
+  assert.ok(performance.now() - before < 3000, `${performance.now() - before} ms`);
+});
+
 test('a line grows only by the stars that would be marks', () => {
   for (const html of [`*${'5* '.repeat(3000)}`, `${'5* '.repeat(3000)}*a* b`]) {
     const md = line(html);

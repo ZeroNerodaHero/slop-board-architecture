@@ -874,7 +874,7 @@ export function blockWord(b: AboutBlock): string {
       .split('\n')
       .find((l) => l.trim())
       ?.replace(/^[#>*\-+\d.)\s]+/, '')
-      .replace(/[*_~[\]]/g, '') ?? '';
+      .replace(/\\([*_~])|[*_~[\]]/g, '$1') ?? '';
   const word = (WANTS[b.kind].title ? b.title : '') || first;
   return word ? `${kindWord(b.kind)} · ${word.slice(0, 40)}` : kindWord(b.kind);
 }
@@ -985,11 +985,16 @@ const BOLD_ON = '\ufdd2';
 const BOLD_OFF = '\ufdd3';
 const TYPED_STAR = '\ufdd4';
 const TYPED_SLASH = '\ufdd5';
-const OWN_SIGNS = /[\ufdd0-\ufdd5]/g;
+const TYPED_BAR = '\ufdd6';
+const TYPED_WAVE = '\ufdd7';
+const TYPED_AS: Record<string, string> = { '*': TYPED_STAR, '\\': TYPED_SLASH, _: TYPED_BAR, '~': TYPED_WAVE };
+const SIGN_OF: Record<string, string> = Object.fromEntries(Object.entries(TYPED_AS).map(([sign, typed]) => [typed, sign]));
+const OWN_SIGNS = /[\ufdd0-\ufdd7]/g;
 const STAR_SIGNS = /[\ufdd0-\ufdd3]/g;
-const TYPED_SIGNS = /[\ufdd4\ufdd5]/g;
-const SIGNS_IN_TEXT = /\\[\\`*_{}[\]()#+\-.!~>|<&"']|\\(?=\s*$)|\*/g;
-const ADDRESS_OR_SIGN = /\]\((?:[^()\s\ufdd4\ufdd5]|\([^()\s\ufdd4\ufdd5]*\))+\)|https?:\/\/[^\s<>"]+|[\ufdd4\ufdd5]/g;
+const TYPED_SIGNS = /[\ufdd4-\ufdd7]/g;
+const TYPED_LINES = /[\ufdd6\ufdd7]/g;
+const SIGNS_IN_TEXT = /\\[\\`*_{}[\]()#+\-.!~>|<&"']|\\(?=\s*$)|\*|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|(?<=[~\s]|^)~|~(?=[~\s]|$)/gu;
+const ADDRESS_OR_SIGN = /\]\((?:[^()\s\ufdd4-\ufdd7]|\([^()\s\ufdd4-\ufdd7]*\))+\)|https?:\/\/(?:(?!\]\()[^\s<>"])+|[\ufdd4-\ufdd7]/g;
 const LEANS_MEET = /(?<![\ufdd1\ufdd3])\ufdd1\ufdd0(?![\ufdd0\ufdd2])/g;
 const LEANS_MEET_ALONE = /(?<![*\ufdd1\ufdd3\ufdd4])\ufdd1\ufdd0(?![\ufdd0\ufdd2\ufdd4])/g;
 const LEANING = /\ufdd0[^\ufdd0\ufdd1]*\ufdd1/g;
@@ -1050,7 +1055,7 @@ function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
         .replace(/\u00a0/g, ' ')
         .replace(/[\t\n\r]+/g, ' ')
         .replace(/\{(?=(?:xs|sm|lg|xl|2xl)\|)/g, '\\{');
-      out += (sized ? text.replace(/\}/g, '\\}') : text).replace(SIGNS_IN_TEXT, (sign) => (sign === '*' ? TYPED_STAR : sign === '\\' ? TYPED_SLASH : sign));
+      out += (sized ? text.replace(/\}/g, '\\}') : text).replace(SIGNS_IN_TEXT, (sign) => TYPED_AS[sign] ?? sign);
       continue;
     }
     if (n.tag === 'br') {
@@ -1083,16 +1088,16 @@ function starred(line: string, leans: RegExp, bolds: RegExp): string {
     .replace(STAR_SIGNS, (sign) => (sign < BOLD_ON ? '*' : '**'));
 }
 
-const asTyped = (s: string) => s.replace(TYPED_SIGNS, (sign) => (sign === TYPED_STAR ? '*' : '\\'));
+const asTyped = (s: string) => s.replace(TYPED_SIGNS, (sign) => SIGN_OF[sign] ?? sign);
 
 const readBack = (line: string) => inline(line).replace(/<\/?a\b[^>]*>|<\/em><em>|<\/strong><strong>/g, '');
 
 const signsIn = (html: string) => html.match(TYPED_SIGNS)?.length ?? 0;
 
-function writtenLine(line: string): string {
+function slashed(line: string): string | null {
   const alone = starred(line, LEANS_MEET_ALONE, BOLDS_MEET_ALONE);
   const typed = asTyped(alone);
-  if (typed === alone || typed.search(/[*\\]/) === typed.length - 1) return typed;
+  if (typed === alone || typed.search(/[*\\_~]/) === typed.length - 1) return typed;
   const whole = starred(line, LEANS_MEET, BOLDS_MEET);
   const shown = readBack(whole);
   const want = asTyped(shown);
@@ -1109,16 +1114,24 @@ function writtenLine(line: string): string {
     const read = readBack(now);
     if (read === want) return now;
     const left = [...kept.keys()].filter((i) => !kept[i]);
-    if (!left.length) return typed;
+    if (!left.length) return null;
     let at = 0;
     while (read[at] === want[at]) at += 1;
-    const beside = at <= last || /[\ufdd4\ufdd5](?:<[^>]*>)*$/.test(shown.slice(0, at));
+    const beside = at <= last || /[\ufdd4-\ufdd7](?:<[^>]*>)*$/.test(shown.slice(0, at));
     const from = signsIn(shown.slice(0, at)) - (beside ? 1 : 0);
     const next = left.findIndex((i) => i >= from);
     const start = next < 0 || (step > 2 && next > left.length - step) ? Math.max(0, left.length - step) : next;
     for (const i of left.slice(start, start + step)) kept[i] = true;
     last = at;
   }
+}
+
+function writtenLine(signed: string): string {
+  const line = signed.replace(ADDRESS_OR_SIGN, (found) => (found.length > 1 ? found.replace(TYPED_LINES, asTyped) : found));
+  const starsOnly = line.replace(TYPED_LINES, asTyped);
+  const stars = slashed(starsOnly) ?? asTyped(starred(starsOnly, LEANS_MEET_ALONE, BOLDS_MEET_ALONE));
+  if (starsOnly === line || readBack(stars) === asTyped(readBack(starred(line, LEANS_MEET, BOLDS_MEET)))) return stars;
+  return slashed(line) ?? stars;
 }
 
 type MdBlock = { kind: 'p' | 'h2' | 'h3' | 'ul' | 'ol' | 'quote'; lines: string[] };
