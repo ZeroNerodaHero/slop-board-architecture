@@ -1722,7 +1722,7 @@ export function AboutEditor({
   const retrying = bar !== null && failing;
   const off = !unsaved && !publishing && finger.held;
   const told = (status !== NOT_SAVED && status) || refusal || status;
-  const wordOnly = compact && refusal === NOT_PUBLISHED;
+  const wordOnly = compact && refusal !== '' && (refusal === NOT_PUBLISHED || modalBlock !== undefined);
   const sheetSays = !compact || told === NOT_SAVED || (told === refusal && wordOnly) ? '' : told;
   const unpublished = told !== '' && told === refusal;
   const sayNow = unsaved && !unpublished ? NOT_SAVED : told || (cut ? TOO_LONG : changed ? 'draft' : '');

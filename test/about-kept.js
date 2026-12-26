@@ -23,7 +23,7 @@ async function until(check, what) {
 }
 
 function server() {
-  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, why: 'down', broken: false, between: null, answers: true, late: null, who: { id: ID, name: 'ann' } };
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, refusing: null, why: 'down', broken: false, between: null, answers: true, late: null, who: { id: ID, name: 'ann' } };
   api.now = () => Date.now() + api.shift;
   api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
@@ -62,7 +62,9 @@ function server() {
     }
     if (p === '/api/users/ann/about-blocks/publish') {
       api.published.push(req.postDataJSON().blocks[0].md);
-      if (api.refuses) return json({ error: api.why }, 503);
+      await api.refusing;
+      if (api.refuses === 'cut') return route.abort();
+      if (api.refuses) return json({ error: api.why }, api.refuses === true ? 503 : api.refuses);
       if (api.who.id !== ID) return json({ error: 'the account changed', code: 'post_as_changed' }, 409);
       api.between?.();
       api.between = null;
@@ -506,10 +508,8 @@ const failedPublishStays = async ({ api, open, phone }) => {
   await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
   await page.locator('#about-done').click();
   await type(page, ' later');
-  if (!phone) {
-    await page.keyboard.press('Escape');
-    await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
-  }
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
   api.held = null;
   answer();
   await until(async () => (await says()) === 'not published', 'the failure is said');
@@ -907,6 +907,114 @@ const turnedUnderSheet = ({ press, sheet, buttons }) => async ({ api, open }) =>
   await page.locator(sheet).waitFor({ state: 'detached' });
   await dockThere('after the sheet');
 };
+const REFUSALS = {
+  'a server error': [500, 'down'],
+  'another device': [409, 'the draft changed since'],
+  'a page too large': [413, 'too large'],
+  'another login': [401, 'not logged in'],
+  'too many tries': [429, 'too many'],
+  'a server that is down': [503, 'down'],
+  'a cut connection': ['cut', '']
+};
+const told = (page) =>
+  page.evaluate(() => {
+    const sheet = document.querySelector('#about-status-notice');
+    const bar = document.querySelector('#about-draft');
+    return { sheet: sheet?.open ? sheet.innerText.replace(/\s+/g, ' ').trim() : '', strip: document.querySelector('#about-not-published')?.textContent ?? '', bar: bar?.textContent ?? '' };
+  });
+const pressThen = async ({ api, open }, refusal) => {
+  const page = await open();
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !history.state?.mobileSheet);
+  let answer;
+  api.refusing = new Promise((done) => (answer = done));
+  [api.refuses, api.why] = refusal;
+  await page.locator('#about-done').click();
+  await until(() => api.published.length === 1, 'the press sent');
+  return { page, answer };
+};
+const okay = async (page) => {
+  await page.locator('#about-status-notice button', { hasText: 'ok' }).click();
+  await page.locator('#about-status-notice').waitFor({ state: 'detached' });
+  await wait(300);
+};
+const isTold = async (page, phone, when) => {
+  await until(async () => (phone ? (await told(page)).sheet.startsWith('not published ') : (await told(page)).bar.startsWith('not published: ')), `the refusal ${when}`);
+  await wait(400);
+  const { sheet, strip } = await told(page);
+  same([sheet.startsWith('not published '), strip], [phone, ''], `the sheet and the strip ${when}`);
+};
+const waitsForBlock = (refusal, shut) => async (at) => {
+  const { api, phone } = at;
+  const { page, answer } = await pressThen(at, refusal);
+  await type(page, ' ab');
+  answer();
+  await until(async () => (await told(page)).bar.startsWith('not published: '), 'the refusal');
+  await page.keyboard.type(' cd ef', { delay: 30 });
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('gh', { delay: 30 });
+  same([(await seen(page)).text.replace(/\s+/g, ' '), await told(page).then(({ sheet, strip }) => [sheet, strip])], ['start mine ab cd ef gh', ['', phone ? 'not published' : '']], 'the words, the sheet and the strip while typing');
+  if (refusal[0] !== 409) await until(() => /gh/.test(api.md), 'the later words saved');
+  await wait(300);
+  same([(await told(page)).strip, api.published.length], [phone ? 'not published' : '', 1], 'the strip and the publishes after a later save');
+  if (shut === 'back' && phone) await page.goBack();
+  else if (shut === 'escape') await page.keyboard.press('Escape');
+  else await page.locator('#about-modal-close').click();
+  await page.locator('#about-block-modal').waitFor({ state: 'detached' });
+  await isTold(page, phone, 'after the block');
+  if (refusal[1]) same((phone ? (await told(page)).sheet : (await told(page)).bar).includes(refusal[1]), true, 'the reason');
+  if (!phone) return;
+  await okay(page);
+  same(await told(page), { sheet: '', strip: '', bar: 'draft' }, 'after ok');
+  same(api.live, 'start', 'public');
+};
+const waitsWhileTurned = async (at) => {
+  const { page, answer } = await pressThen(at, REFUSALS['a server error']);
+  await type(page, ' ab');
+  answer();
+  await until(async () => (await told(page)).strip === 'not published', 'the strip');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await until(async () => (await told(page)).bar === 'not published: down', 'the bar');
+  await wait(400);
+  same(await told(page), { sheet: '', strip: '', bar: 'not published: down' }, 'turned');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await until(async () => (await told(page)).strip === 'not published', 'the strip again');
+  await wait(400);
+  same((await told(page)).sheet, '', 'the sheet over the open block');
+  await page.locator('#about-modal-close').click();
+  await isTold(page, true, 'after the block');
+};
+const landsBehindBlock = async (at) => {
+  const { api } = at;
+  api.answers = 'late';
+  const { page, answer } = await pressThen(at, [false, '']);
+  await page.locator('#about-editor [data-block]').first().locator('[role="button"]').first().click();
+  await page.locator('#about-block-modal').waitFor();
+  answer();
+  await until(async () => (await told(page)).strip === 'not published', 'the strip');
+  api.late();
+  await until(async () => (await told(page)).strip === '', 'the page is public');
+  await page.locator('#about-modal-close').click();
+  await page.locator('#about-block-modal').waitFor({ state: 'detached' });
+  await wait(800);
+  same(await told(page), { sheet: '', strip: '', bar: '' }, 'after the block');
+};
+const refusedOver = (sheet) => async (at) => {
+  const { page, answer } = await pressThen(at, REFUSALS['a server error']);
+  if (sheet) {
+    await page.locator(sheet[0]).click();
+    await page.locator(sheet[1]).waitFor();
+  }
+  answer();
+  await isTold(page, true, 'at once');
+  await wait(800);
+  await isTold(page, true, 'until ok');
+  await okay(page);
+  same([await told(page), sheet ? await page.locator(sheet[1]).count() : 1], [{ sheet: '', strip: '', bar: 'draft' }, 1], 'after ok');
+};
 const typingGoesOn = failedPress(async ({ api, page, cut, says, shut }) => {
   await type(page, ' and');
   await cut(false);
@@ -1238,6 +1346,12 @@ const CASES = {
   'a failed press on publish whose save lands while words are typed opens no sheet': typingGoesOn,
   'a failed press in the preview whose save lands by itself says not published there': landsInPreview,
   'the reason of a refused publish stays when the screen is turned, until ok': turnedAfterRefusal,
+  ...Object.fromEntries(Object.entries(REFUSALS).map(([what, refusal], i) => [`a publish refused while a block is typed in is told after the block, ${what}`, waitsForBlock(refusal, ['x', 'escape', 'back'][i % 3])])),
+  'a refusal that waits for the open block stands in the bar while the screen is turned': Object.assign(waitsWhileTurned, { views: ['phone'] }),
+  'a refusal that waits for the open block is dropped when the page turns out to be public': Object.assign(landsBehindBlock, { views: ['phone'] }),
+  'a publish refused with a picked block opens its sheet at once': Object.assign(refusedOver(null), { views: ['phone'] }),
+  'a publish refused over the size sheet opens its sheet at once': Object.assign(refusedOver(['#about-settings', '#about-settings-dialog']), { views: ['phone'] }),
+  'a publish refused over the remove all sheet opens its sheet at once': Object.assign(refusedOver(['#about-remove-all', '#about-remove-all-confirm']), { views: ['phone'] }),
   'the discard sheet is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-more', '#about-discard'], sheet: '#about-discard-confirm', buttons: ['#about-discard-confirm-no', '#about-discard-confirm-yes'] }), { views: ['phone'] }),
   'the remove all sheet is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-remove-all'], sheet: '#about-remove-all-confirm', buttons: ['#about-remove-all-confirm-no', '#about-remove-all-confirm-yes'] }), { views: ['phone'] }),
   'the notice of a preset that is not saved is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-save-preset', '#about-save-preset-2'], sheet: '#about-preset-error', buttons: ['#about-preset-error-ok'] }), { views: ['phone'] }),
