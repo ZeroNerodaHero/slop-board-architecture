@@ -15,6 +15,7 @@ import { PageFrame } from '@/shared-components/PageFrame';
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { WindowKeeper } from '@/shared-components/WindowKeeper';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { SiteNews } from '@/app/home/boards-feed';
@@ -239,7 +240,7 @@ export function HomePage() {
   useHeldFeed();
   const [groupSearch, setGroupSearch] = useState('');
   useLayoutEffect(() => onAccountLeft(() => setGroupSearch('')), []);
-  return phone ? <PhoneHome groupSearch={groupSearch} onGroupSearch={setGroupSearch} /> : <WideHome />;
+  return <WindowKeeper>{phone ? <PhoneHome groupSearch={groupSearch} onGroupSearch={setGroupSearch} /> : <WideHome />}</WindowKeeper>;
 }
 
 function WideHome() {

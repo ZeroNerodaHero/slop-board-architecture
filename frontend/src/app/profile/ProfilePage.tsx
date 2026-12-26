@@ -24,6 +24,7 @@ import { NoSuchUser } from '@/shared-components/NoSuchUser';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { profilePath } from '@/shared-components/ProfileLink';
 import { useProfileCard } from '@/shared-components/ProfilePopup';
+import { WindowKeeper } from '@/shared-components/WindowKeeper';
 import { cn } from '@/utils/cn';
 
 type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'gone' } | { kind: 'failed' };
@@ -252,7 +253,11 @@ function Body({ name, tab = false }: { name: string; tab?: boolean }) {
 export function ProfilePage() {
   const { name } = useParams<{ name: string }>();
   const clean = cleanName(name);
-  return <Body key={clean} name={clean} />;
+  return (
+    <WindowKeeper key={clean}>
+      <Body name={clean} />
+    </WindowKeeper>
+  );
 }
 
 export function ProfileTab({ name }: { name: string }) {

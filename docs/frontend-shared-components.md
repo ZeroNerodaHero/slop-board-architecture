@@ -651,11 +651,19 @@ left. A provider login nobody here has asks for a name first; a known one logs s
 api adds later). Beside the ✓, which says only that the name has an account. Blue, a badge,
 so the two never read as one.
 
+## `frontend/src/shared-components/WindowKeeper.tsx`
+
+`export function WindowKeeper`: Draws windows for buttons that crossing 768 px takes away, so the window and what was picked in it stay. It
+goes round a whole page (`ProfilePage`, `HomePage` for the profile tab of the phone home). A button inside it calls
+`useContext(KeptWindow)(id, window)` to open one and `(id, null)` to close it: `MyPicture` does for change picture and for a status that
+was not saved. They go when the page goes or when the name logged in changes.
+
 ## `frontend/src/shared-components/PageFrame.tsx`
 
 Crossing 768 px (a turned phone, a window made narrow) draws another tree, so what is inside `PageFrame` starts anew. A window with typed
 words is drawn beside it (`ExplorePage`, `ServerPage`, `BoardStage`), and a page with a form in it gives its one child a `key`
-(`LinkPage`, `AdminPage`), which carries it over. `test/page-turn.js` checks both.
+(`LinkPage`, `AdminPage`), which carries it over. A window opened from a button in the bar goes through `WindowKeeper`.
+`test/page-turn.js` checks all three.
 
 `export function HomeLink`: Back (where the back trail says, or home), to the left of a page's title: a caret alone, named for
 screen readers and for nobody else. The one icon without a tooltip (tooltips.mdc): the row
