@@ -144,6 +144,19 @@ async function open(browser, { count = 1200, phone = false, media = false, uneve
       return { tall: el.scrollHeight, rows: rows.length, seen: rows.filter((r) => r.bottom > 0 && r.top < box.height), gap: el.scrollHeight - el.scrollTop - el.clientHeight, high: el.clientHeight, fresh: Number(button?.dataset.count ?? 0), paused: button?.dataset.paused === 'true' };
     }, LIST).then((now) => now && { ...now, seen: now.seen.map((row) => ({ ...row, id: numberOf(row.id) })) });
   at.go = (path) => page.evaluate(async (path) => (await import('/src/router.tsx')).router.navigate(path), path);
+  at.hears = () =>
+    page.evaluate((list) => {
+      const el = document.querySelector(list);
+      let heard = false;
+      const hear = (e) => {
+        heard = true;
+        e.stopImmediatePropagation();
+      };
+      el.addEventListener('wheel', hear, { capture: true });
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: 0 }));
+      el.removeEventListener('wheel', hear, { capture: true });
+      return heard;
+    }, LIST);
   at.open = async (channel = 'general') => {
     await at.go(`/groups/${NAME}${channel === 'general' ? '' : `/${channel}`}`);
     await page.waitForSelector('#chat-lines', { state: 'attached' });
@@ -155,6 +168,7 @@ async function open(browser, { count = 1200, phone = false, media = false, uneve
     await page.waitForFunction(([list, channel]) => document.querySelector('#channel')?.textContent === `#${channel}` && document.querySelectorAll(`${list} [data-id]`).length > 0, [LIST, channel]);
     await until(async () => (await at.look()).gap <= 1, async () => `the newest line is on screen, ${(await at.look()).gap}px to go`);
     await wait(300);
+    await until(() => at.hears(), 'the chat is open and takes the wheel');
   };
   at.show = (state) =>
     page.evaluate((state) => {

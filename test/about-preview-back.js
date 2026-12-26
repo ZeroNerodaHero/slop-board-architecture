@@ -95,7 +95,7 @@ async function open(browser, engine, { width, height, desktop, first = HOME }) {
     await wait(300);
   };
   at.change = async () => {
-    await page.locator('#about-canvas [data-block]').first().focus();
+    await page.locator('#about-canvas [data-block] > [role=button]').first().focus();
     await page.keyboard.press('Delete');
     await wait(1100);
   };
@@ -252,6 +252,7 @@ const CASES = {
       gap = await at.page.evaluate((n) => window.presses.at(-2) - window.presses[n], from);
       await wait(500);
       expect(gap >= 1000 || !at.api.sent.includes('publish'), `${Math.round(gap)} ms after the retry sent ${at.api.sent}`);
+      if (at.api.sent.includes('publish') || (await at.page.locator('#about-done[aria-busy="true"]').count()) > 0) await at.page.locator('#about-edit:not([disabled])').waitFor();
     }
     expect(gap < 1000, 'the computer is too slow to press inside a second');
   },

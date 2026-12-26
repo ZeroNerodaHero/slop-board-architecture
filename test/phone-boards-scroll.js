@@ -122,7 +122,16 @@ const until = async (page, ok, what) => {
 };
 const drag = async (page, from, by) => {
   page.cdp ??= await page.context().newCDPSession(page);
-  await page.cdp.send('Input.synthesizeScrollGesture', { x: Math.round(from[0]), y: Math.round(from[1]), xDistance: by[0], yDistance: by[1], gestureSourceType: 'touch', speed: 1200, preventFling: true });
+  const at = (part) => [{ x: Math.round(from[0] + by[0] * part), y: Math.round(from[1] + by[1] * part) }];
+  const touch = (type, touchPoints) => page.cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  await touch('touchStart', at(0));
+  for (let step = 1; step <= 12; step += 1) {
+    await touch('touchMove', at(step / 12));
+    await wait(16);
+  }
+  await wait(120);
+  await touch('touchMove', at(1));
+  await touch('touchEnd', []);
   await wait(250);
 };
 const scrollTo = (page, top) => page.evaluate((to) => (document.querySelector('#home-boards-new-list').scrollTop = to), top);

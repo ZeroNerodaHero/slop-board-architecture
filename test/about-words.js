@@ -3,6 +3,7 @@ const BASE = (process.env.BASE_URL || 'https://127.0.0.1').replace(/\/$/, '');
 const ENGINE = process.env.ENGINE || 'chromium';
 const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 4);
+const ACCOUNTS = 3;
 const [PART, PARTS] = (process.env.PART || '1/1').split('/').map(Number);
 const INK = '#about-modal-ink-b0-md';
 const expect = (cond, what) => {
@@ -30,6 +31,7 @@ const pressAll = async (page, keys) => {
 async function edit(browser, { name, state }, phone, md, act) {
   const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce', ignoreHTTPSErrors: true, storageState: state });
   context.setDefaultTimeout(30000);
+  const refused = new Set();
   try {
     const about = `${BASE}/api/users/${name}/about-blocks`;
     const call = async (method, url, data) => {
@@ -39,6 +41,9 @@ async function edit(browser, { name, state }, phone, md, act) {
     };
     await call('PUT', about, { blocks: [block(md)], cols: 16 });
     const page = await context.newPage();
+    page.on('response', (res) => {
+      if (res.status() === 429) refused.add(new URL(res.url()).pathname);
+    });
     await page.goto(`${BASE}/profile/${name}`, { waitUntil: 'domcontentloaded' });
     await page.locator('#about-edit').click();
     await page.locator('#about-canvas [data-block="b0"] > [role=button]').focus();
@@ -73,6 +78,9 @@ async function edit(browser, { name, state }, phone, md, act) {
     expect(draft === want, `saved ${JSON.stringify(draft)}, not ${JSON.stringify(want)}`);
     await call('POST', `${about}/publish`);
     return (await call('GET', about)).blocks[0].html;
+  } catch (err) {
+    if (refused.size > 0) err.message = `the server said too many requests for ${[...refused].join(' ')}: ${err.message}`;
+    throw err;
   } finally {
     await context.close();
   }
@@ -1742,9 +1750,11 @@ for (const phone of [false, true])
   const todo = CASES.filter(([name], i) => ONLY.test(name) && i % PARTS === PART - 1);
   let failed = 0;
   const lane = async (_, i) => {
-    const user = await join(browser, i);
-    for (let next = todo.shift(); next; next = todo.shift()) {
+    const users = [];
+    for (let n = 0; n < ACCOUNTS; n += 1) users.push(await join(browser, `${i}${n}`));
+    for (let next = todo.shift(), turn = 0; next; next = todo.shift(), turn += 1) {
       const [name, run] = next;
+      const user = users[turn % ACCOUNTS];
       try {
         await run(browser, user);
         console.log(`ok   ${ENGINE} ${name}`);

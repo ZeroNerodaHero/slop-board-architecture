@@ -70,10 +70,10 @@ export function warmOverlays(): void {
   const load = () => {
     if (done) return;
     done = true;
-    void import('@/shared-components/UserModal');
-    void import('@/shared-components/AuthDialog');
-    void import('@/shared-components/ProfilePopup');
-    void import('@/shared-components/CropDialog');
+    void import('@/shared-components/UserModal').catch(() => undefined);
+    void import('@/shared-components/AuthDialog').catch(() => undefined);
+    void import('@/shared-components/ProfilePopup').catch(() => undefined);
+    void import('@/shared-components/CropDialog').catch(() => undefined);
   };
   const schedule = () => {
     const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
