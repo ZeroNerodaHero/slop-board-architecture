@@ -258,6 +258,57 @@ async function chatFirst(browser, under) {
   }
 }
 
+const NEWS = '#notifications-panel';
+const DIM = '#notifications-dim';
+
+async function newsOver(page) {
+  await page.keyboard.press('Tab');
+  await page.locator('#notifications').focus();
+  await page.keyboard.press('Enter');
+  await page.locator(NEWS).waitFor();
+}
+
+async function newsFirst(browser, turned, { modal, open: opens }) {
+  const { context, page } = await open(browser, turned, 5);
+  const { width, height } = page.viewportSize();
+  const ways = { escape: () => page.keyboard.press('Escape'), 'its x': () => page.locator('#notifications-close').click(), ...(turned && { 'a press beside it': () => page.mouse.click(width / 2, 10) }) };
+  try {
+    for (const [what, leave] of Object.entries(ways)) {
+      if (turned) {
+        await page.setViewportSize({ width: height, height: width });
+        await page.locator('#about-more').waitFor({ state: 'detached' });
+      }
+      await opens(page);
+      await newsOver(page);
+      if (turned) {
+        await page.setViewportSize({ width, height });
+        await page.locator(DIM).waitFor();
+      }
+      const seen = await page.evaluate((news) => {
+        const el = document.querySelector(news);
+        const { x, y, width: w, height: h } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(x + w / 2, y + h / 2));
+      }, NEWS);
+      expect(seen, 'the window covers the notifications');
+      await leave();
+      await gone(page, NEWS);
+      expect(await page.locator(modal).isVisible(), `${what} closed the notifications and the window`);
+      await page.keyboard.press('Escape');
+      await page.locator(modal).waitFor({ state: 'detached', timeout: 5000 }).catch(() => {
+        throw new Error(`after ${what} the next escape leaves the window open`);
+      });
+      expect(await page.locator('#about-canvas').isVisible(), 'the editor closed too');
+    }
+    if (turned) return;
+    await newsOver(page);
+    await page.keyboard.press('Escape');
+    await gone(page, NEWS);
+    expect((await focused(page)) === 'notifications', 'with no window open the bell does not have the focus back');
+  } finally {
+    await context.close();
+  }
+}
+
 async function drawerFirst(browser, phone, { modal, open: opens }) {
   const { context, page } = await open(browser, phone, 5, 503);
   try {
@@ -330,7 +381,8 @@ async function drawerFirst(browser, phone, { modal, open: opens }) {
       ['escape after a press in the save menu closes the menu, then the preview', () => overFirst(light.page, OPENED.preview, '#about-preview-save-preset', MENU, [MENU, 0.5, 3])],
       ['escape on the question over the preview closes the question, then the preview', () => overFirst(light.page, OPENED.preview, '#about-preview-save-preset', '#about-preview-replace-preset', ['#about-preview-replace-preset', 0.5, 0.5], false, '#about-preview-save-preset-1')],
       ...Object.entries(OPENED).map(([what, how]) => [`escape with the account drawer over the ${what} closes the drawer, then the ${what}`, () => drawerFirst(browser, phone, how)]),
-      ...(phone ? [] : [['', null], ...Object.entries(OPENED)].map(([what, how]) => [`escape closes a chat${what && ` over the ${what}`} wherever the last press in it was${what && `, then the ${what}`}`, () => chatFirst(browser, how)]))
+      ...(phone ? [] : [['', null], ...Object.entries(OPENED)].map(([what, how]) => [`escape closes a chat${what && ` over the ${what}`} wherever the last press in it was${what && `, then the ${what}`}`, () => chatFirst(browser, how)])),
+      ...Object.entries(OPENED).map(([what, how]) => [`the notifications over the ${what}${phone ? ' lie on top after a turn and' : ''} close first, then the ${what}`, () => newsFirst(browser, phone, how)])
     ];
     for (const [what, run] of keys) {
       const name = `${ENGINE} ${phone ? 'phone' : 'desktop'}: ${what}`;

@@ -1,6 +1,6 @@
 import { RiAtLine, RiChat3Line, RiCloseLine, RiHashtag, RiNotification3Line, RiSettings3Line, RiShieldLine, RiUserAddLine, RiUserFollowLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { messageOf, type Notification, roomOf } from '@/infra/api';
@@ -32,7 +32,7 @@ import { QUIET } from '@/infra/focus-trap';
 import { useIsMobile } from '@/infra/mobile';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
-import { raiseWindow } from '@/infra/window-stack';
+import { raiseWindow, stackOrder, stackZ, subscribeStack } from '@/infra/window-stack';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
@@ -43,6 +43,7 @@ import { Who } from '@/shared-components/PersonRow';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useFocusBack } from '@/shared-components/useFocusBack';
+import { behindBox } from '@/shared-components/useLooseEscape';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { ago } from '@/utils/since';
@@ -87,8 +88,13 @@ function channelPath(at: { server: string; channel: string }): string {
   return at.channel === 'general' ? groupPath(server) : groupPath(server, at.channel);
 }
 
+function backToBell(how: FocusOptions) {
+  const bell = document.getElementById('notifications');
+  if (bell && !behindBox(bell)) bell.focus(how);
+}
+
 function leaveByTap() {
-  document.getElementById('notifications')?.focus(QUIET);
+  backToBell(QUIET);
   closeNotifications();
 }
 
@@ -97,23 +103,43 @@ function leaveForPage() {
   closeNotifications();
 }
 
-function Dim({ over }: { over: boolean }) {
+const boxOpen = () => stackOrder().some((id) => id === 'about-block' || id === 'about-preview');
+
+function Dim({ stacked }: { stacked: boolean }) {
   const dim = useRef<HTMLDivElement | null>(null);
-  useStackedWindow(dim, 'notifications', over);
+  useLayoutEffect(() => {
+    const el = dim.current;
+    if (!stacked || !el) return;
+    const paint = () => {
+      el.style.zIndex = String(stackZ('notifications'));
+    };
+    const unsubscribe = subscribeStack(paint);
+    paint();
+    return () => {
+      unsubscribe();
+      el.style.removeProperty('z-index');
+    };
+  }, [stacked]);
   return <div ref={dim} id="notifications-dim" aria-hidden data-sheet-open="" onClick={leaveByTap} className="fixed inset-0 z-50 touch-none bg-black/60" />;
 }
 
-export function Notifications() {
-  const open = useAtomValue(notificationsOpenAtom);
+function Layers() {
   const mobile = useIsMobile();
-  const over = useAtomValue(notificationsOverAtom);
-  if (!open) return null;
+  const opener = useAtomValue(notificationsOverAtom);
+  const box = useSyncExternalStore(subscribeStack, boxOpen);
+  const [was, setWas] = useState(box);
+  const stacked = !mobile || opener !== null || (was && box);
+  if (stacked !== was) setWas(stacked);
   return (
     <>
-      {mobile && <Dim over={over !== null} />}
-      <NotificationsList opener={over} />
+      {mobile && <Dim stacked={stacked} />}
+      <NotificationsList opener={opener} stacked={stacked} />
     </>
   );
+}
+
+export function Notifications() {
+  return useAtomValue(notificationsOpenAtom) ? <Layers /> : null;
 }
 
 function personOf(n: Notification) {
@@ -323,7 +349,7 @@ function RemoveButton({ id }: { id: number }) {
   );
 }
 
-function NotificationsList({ opener }: { opener: string | null }) {
+function NotificationsList({ opener, stacked }: { opener: string | null; stacked: boolean }) {
   const me = useAtomValue(meAtom);
   const list = useAtomValue(notificationsAtom);
   const failed = useAtomValue(notificationsFailedAtom);
@@ -336,7 +362,7 @@ function NotificationsList({ opener }: { opener: string | null }) {
   const openedAt = useRef(pathname);
   const mobile = useIsMobile();
   const over = opener !== null;
-  useStackedWindow(dialogRef, 'notifications', !mobile || over);
+  useStackedWindow(dialogRef, 'notifications', stacked);
 
   useLayoutEffect(() => {
     if (over) raiseWindow('notifications');
@@ -372,8 +398,10 @@ function NotificationsList({ opener }: { opener: string | null }) {
     return () => {
       window.removeEventListener('resize', place);
       window.clearInterval(clock);
-      if (dialog?.contains(document.activeElement)) document.getElementById('notifications')?.focus({ preventScroll: true });
+      if (dialog?.contains(document.activeElement)) backToBell({ preventScroll: true });
       if (dialog?.open) dialog.close();
+      const bellNow = document.getElementById('notifications');
+      if (bellNow && bellNow === document.activeElement && behindBox(bellNow)) bellNow.blur();
     };
   }, []);
 
