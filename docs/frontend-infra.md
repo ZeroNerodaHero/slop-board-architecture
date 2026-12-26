@@ -83,6 +83,26 @@ list to tell an outage from a broken shared answer, so it costs two asks and not
 Your friend requests (`use-asks.ts`) come back the same way while you are signed in. A visitor's do
 not, so an outage costs a signed out page nothing more; they are asked for on the next return to the tab.
 
+## `last-copy.ts`
+
+A small saved copy of an answer, for the first paint of the next page. `lastCopy({ name, most, now, slim, open, from })` keeps it in
+localStorage under `last:<name>` as `<version> <time> <json>`.
+
+- `slim` picks the fields to keep, `most` is the longest text: a longer one is cut to a smaller share of the rows, and not kept
+  if that does not fit either. `open` checks what was read. A copy that is broken, from another version or older than a day is removed.
+- It is read once, when it is first asked for, and saved a few seconds after a change while the page is idle, or at once when the
+  page is hidden or left. A tab with an older answer never writes over a newer copy.
+- `from` names the queries whose answers it follows. `patch` changes the copy itself, for live frames.
+- Closed or full storage: there is no copy and the page loads as without one.
+
+Change `VERSION` when the shape of a copy changes.
+
+## `last-who.ts`
+
+Who used this browser last: id, name, picture version, the joined trending groups and the favorites. It counts only while `login-mark.ts` says that nobody
+logged in or out since, it is removed when the account is left, and an ask that failed never writes it. `lastWho()` is for the time
+before `/api/me` has answered: the account corner, the recent threads, the favorites and the joined marks. Nothing is asked or sent with it.
+
 ## `atoms/auth-atoms.ts`
 
 Who is logged in. The cookie is httponly, so the page never sees it; it asks
@@ -226,6 +246,7 @@ The home page's groups: `homeGroups` takes the trending groups asked for on the 
 cancelled, `mine` is cleared on the cached groups and the list is asked for again. The list
 stays on screen meanwhile. A rename does the same: at that moment it looks like another
 account logging in.
+`useTrending` gives the answer, or the saved copy until there is one.
 It is asked again every minute, and on a return to the tab only as `tab-return.ts` says. An ask that stays silent
 gets a second one beside it (`ask-beside.ts`).
 

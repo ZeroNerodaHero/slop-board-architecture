@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { setStage } from './fake-page.ts'
 
-await setStage([[/app\/board\/prefs\.tsx$/, `export const useFilters = () => ({ filters: { words: ['rotten'] }, ready: true })`]], '/')
+await setStage([[/app\/board\/prefs\.tsx$/, `export const useFilters = () => ({ filters: { words: ['rotten'] }, ready: true }); export const useEarlyFilters = useFilters`]], '/')
 
 const { createElement } = await import('react')
 const { renderToStaticMarkup } = await import('react-dom/server')

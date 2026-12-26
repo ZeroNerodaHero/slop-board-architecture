@@ -195,7 +195,7 @@ test('signing in while a poll is running never brings the old joined marks back'
 test('the desktop and the phone home share the one trending query', () => {
   for (const file of ['HomePage.tsx', 'phone-groups.tsx']) {
     const src = readFileSync(new URL(`../src/app/home/${file}`, import.meta.url), 'utf8');
-    assert.ok(src.includes('useQuery(trendingQuery)'), file);
+    assert.ok(src.includes('useTrending()'), file);
     assert.ok(!src.includes('refetchInterval'), file);
   }
 });

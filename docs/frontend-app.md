@@ -414,6 +414,29 @@ dialog it opens: a closable `ConfirmDialog` with one `ok` and five
 rows, the typed text in mono on the left and the post's look on the right, drawn by the
 formatter.
 
+## What the home shows before an answer
+
+What this browser has seen before is on the screen in the first paint; the fetch runs behind it. Skeletons are for a first visit.
+
+- In the tab: the boards, thread lists, new posts, site news and trending groups stay in the query cache as long as the tab lives
+  (`TAB_LONG` in `infra/query-client.ts`). A return asks for each of them once.
+- After a reload or in a new tab: `infra/last-copy.ts` keeps a small saved copy of each. `boardsCopy`, `threadsCopy` and `feedCopy`
+  are in `app/board/last-lists.ts`, `newsCopy` in `app/home/last-news.ts`, `groupsCopy` in `infra/last-groups.ts`.
+- A copy never goes into the query cache. The home reads it only where the cache has no answer (`home-lists.ts`, `feed-hold.ts`,
+  `useTrending`), so a copy never counts as held for the live line and never stops an ask. What the live line says is
+  written into the copy too, so a removed post or thread does not come back with a reload.
+- While a copy is shown a failed ask says nothing, and the quiet retry of `first-load.ts` goes on.
+- The copies are public: the api gives the same boards, threads, posts and news to everybody. `mine` of a group is left out and
+  comes from `infra/last-who.ts`, the one private record. The favorites of the account are in it as well: the first 24 whole, the
+  rest by place only, so every star is right in the first paint.
+- The bulletin keeps its mix for the tab (`bulletin-kept.ts`): the seed and the held list. A load of the site makes a new mix, from
+  the copy if there is one. `settleHeld` changes single tiles only: a thread that is gone gives its tile to a spare one, and
+  up to three threads that are newer than the mix take the tiles with the fewest replies, on a return and once with the first
+  answer after it. No other tile moves. When there are fewer threads than tiles, new ones wait for the next return.
+- The boards map keeps its places while it is open, on the computer too, and only its numbers change (`keptTiles`).
+- The profile page of the phone home shows your page as you left it on a return in the same tab (`infra/about-held.ts`). After a reload it
+  loads as before.
+
 ## Recent threads on the computer home
 
 `src/app/home/recent.tsx` draws "recent" between the boards and the trending groups: the last 10 threads this person was on, as
@@ -427,8 +450,9 @@ favorite threads in their place (see below).
   size, which is not read out and takes no focus. With no thread at all, `threads you open show here` lies over the empty tiles.
 - A tile is 4.5rem high. In a window where that leaves less than two groups the tiles get lower (`tileRem`), down to 2.25rem, and
   show fewer lines of words; a row is never given up.
-- Until the login is known, and in a browser that keeps no thread until the api has answered (`useThreadsAsked`), the places are
-  grey loading tiles.
+- Before the login is known the list of the last account in this browser is shown, with its hidden words and boards
+  (`useEarlyFilters`), as long as nobody logged in or out since (`last-who.ts`). Without such a record, and in a browser that keeps no
+  thread until the api has answered (`useThreadsAsked`), the places are grey loading tiles.
 - A tile takes the 160px picture (`?thumb=160`) and holds an animated one still. A picture the api answers with 409 (marked
   sensitive) gets the black `sensitive` cover, one that does not load gets the start of the text, like a thread without one.
 - Tiles, tags and words are sized in rem, so they follow the text size setting.

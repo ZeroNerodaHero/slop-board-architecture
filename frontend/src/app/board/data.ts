@@ -5,8 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
 import { asking, fellBehind, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
 import { appendPosts, bumpCards, countUnloaded, dropFeedPost, dropPost, feedPostOf, findPost, framedSince, keepHeld, lacksCard, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards, unpostThread, withoutPosts } from '@/app/board/patch'
+import { boardKeys } from '@/app/board/keys'
+import { boardsCopy, feedCopy, patchLastCards } from '@/app/board/last-lists'
 import { askEarly, dropEarly, everyThread, freshRound, sharedThreads } from '@/app/board/lists'
-import { ASKS_KEY, type GetAsksResponse } from '@/contracts/ask'
+import type { GetAsksResponse } from '@/contracts/ask'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import { getFeed, type GetFeedResponse } from '@/contracts/get-feed'
 import { getMine, getThread, viewThread } from '@/contracts/get-thread'
@@ -20,22 +22,12 @@ import { loadOptions, askNow, comesBack, heldFailure, useFirstLoad, useHeldFailu
 import type { ServerFrame } from '@/infra/frames'
 import { forgetPicture } from '@/infra/kept-pictures'
 import { dropOnSignChange } from '@/infra/private-read'
-import { queryClient } from '@/infra/query-client'
+import { queryClient, TAB_LONG } from '@/infra/query-client'
 import { listenTopic, onRtFrame, rtFresh } from '@/infra/rt/client'
 import type { RtFrame } from '@/infra/rt/wire'
 import { store } from '@/infra/store'
 
-export const boardKeys = {
-  boards: ['boards'] as const,
-  board: ['board'] as const,
-  feed: ['board', 'feed'] as const,
-  threads: (board: string) => ['board', board, 'threads'] as const,
-  archive: (board: string) => ['board', board, 'archive'] as const,
-  thread: (board: string, slug: string) => ['board', board, 'thread', slug] as const,
-  mine: (board: string, slug: string) => ['board', board, 'mine', slug] as const,
-  filters: ['board-filters'] as const,
-  asks: ASKS_KEY
-}
+export { boardKeys }
 
 export function boardColor(hue: number): string {
   return `hsl(${hue} 55% 62%)`
@@ -65,6 +57,7 @@ export const FRAMED = { staleTime: Infinity, refetchOnWindowFocus: false } as co
 export const FEED_MAX = 72
 export const BOARDS_FRESH_MS = 60_000
 const COUNTS_MS = 500
+const GIVEN_UP_MS = 300_000
 
 const heldCounts = new Map<string, BoardCounts>()
 let countsTimer: ReturnType<typeof setTimeout> | null = null
@@ -73,7 +66,7 @@ async function loadBoards(changed?: number): Promise<GetBoardsResponse> {
   return applyCounts(await getBoards(changed, loadOptions(boardKeys.boards)), heldCounts)
 }
 
-export const boardsQuery = { queryKey: boardKeys.boards, queryFn: () => loadBoards(), staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true, meta: COMES_BACK }
+export const boardsQuery = { queryKey: boardKeys.boards, queryFn: () => loadBoards(), staleTime: BOARDS_FRESH_MS, refetchOnWindowFocus: true, meta: COMES_BACK, ...TAB_LONG }
 
 export function useBoards() {
   const query = useQuery(boardsQuery)
@@ -84,6 +77,7 @@ function flushCounts() {
   countsTimer = null
   const before = queryClient.getQueryData<GetBoardsResponse>(boardKeys.boards)
   const after = queryClient.setQueryData<GetBoardsResponse>(boardKeys.boards, (data) => applyCounts(data, heldCounts))
+  boardsCopy.patch((data) => applyCounts(data, heldCounts))
   for (const board of archivedMoved(before, after)) queryClient.removeQueries({ queryKey: boardKeys.archive(board), type: 'inactive' })
 }
 
@@ -128,11 +122,18 @@ function readAgain(mark: string, queryKey: QueryKey) {
 function askOnReturn() {
   freshRound()
   for (const { queryKey, state } of queryClient.getQueryCache().findAll({ queryKey: boardKeys.board, type: 'active' })) {
-    if (state.data === undefined) continue
+    if (state.data === undefined) {
+      if (state.status === 'error' && Date.now() - state.errorUpdatedAt > GIVEN_UP_MS) void queryClient.refetchQueries({ queryKey, exact: true, type: 'active' }, { cancelRefetch: false })
+      continue
+    }
     const [, board, list] = queryKey
     if (list === 'threads') readAgain(listMark(String(board)), queryKey)
     else if (list === undefined) readAgain(FEED_MARK, queryKey)
   }
+}
+
+function askBoardsOnReturn() {
+  if (queryClient.getQueryData(boardKeys.boards) !== undefined) void queryClient.refetchQueries({ queryKey: boardKeys.boards, exact: true, type: 'active' }, { cancelRefetch: false })
 }
 
 function fillAfter(mark: string, queryKey: QueryKey) {
@@ -161,7 +162,9 @@ async function withFrames<T>(mark: string, queryKey: QueryKey, ask: (seen: numbe
 }
 
 function toFeed(post: FeedPost) {
-  queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => prependFeed(data, [post], FEED_MAX))
+  const put = (data: GetFeedResponse | undefined) => prependFeed(data, [post], FEED_MAX)
+  queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, put)
+  feedCopy.patch(put)
 }
 
 function landInFeed(post: FeedPost, put: (post: FeedPost) => void): boolean {
@@ -176,6 +179,7 @@ function landInList(post: FeedPost): boolean {
   const frames = arriving.get(listMark(post.board))
   const cards = queryClient.getQueryData<ThreadCard[]>(queryKey)
   frames?.push(post)
+  patchLastCards(post.board, (kept) => landCard(kept, post))
   if (cards) queryClient.setQueryData<ThreadCard[]>(queryKey, landCard(cards, post))
   return !!frames || (!!cards && !lacksCard(cards, post))
 }
@@ -219,7 +223,7 @@ function newestInFeed(data: GetFeedResponse): number {
 }
 
 function threadsQuery(board: string, listed: boolean, load: LoadThreads = everyThread) {
-  return { queryKey: boardKeys.threads(board), queryFn: () => listThreads(board, load), retry: retryUnlessMissing, retryOnMount: false, enabled: listed, meta: COMES_BACK, ...FRAMED }
+  return { queryKey: boardKeys.threads(board), queryFn: () => listThreads(board, load), retry: retryUnlessMissing, retryOnMount: false, enabled: listed, meta: COMES_BACK, ...FRAMED, ...TAB_LONG }
 }
 
 function filled(board: string): boolean {
@@ -238,7 +242,7 @@ export function useThreads(board: string) {
     ...threadsQuery(board, listed),
     enabled: ({ state }) => listed || (early && state.status !== 'error'),
     retry: (count, err) => slotsOf(board) !== undefined && retryUnlessMissing(count, err),
-    gcTime: listed ? undefined : 0
+    gcTime: listed ? TAB_LONG.gcTime : 0
   })
   const { failure, retry } = useFailure(boardKeys.threads(board), query)
   const unlisted = !listed && (boards.loaded || !!boards.failure)
@@ -277,7 +281,8 @@ export function useEveryBoardThreads(listed: readonly Board[] | undefined) {
       const waiting = results.map((_, i) => heldFailure(boardKeys.threads(boards[i]?.slug ?? '')))
       const failures = results.map((result, i) => waiting[i] ?? failed(result))
       return {
-        lists: boards.map((board, i) => ({ board, cards: results[i]?.data ?? NO_CARDS, failed: !!failures[i] })),
+        lists: boards.map((board, i) => ({ board, cards: results[i]?.data ?? NO_CARDS, known: results[i]?.data !== undefined, failed: !!failures[i] })),
+        asking: results.some((result) => result.isFetching),
         settled: results.every((result, i) => !!waiting[i] || answered(result)),
         failure: failures.find(Boolean) ?? null,
         retry: () => {
@@ -522,17 +527,23 @@ export function removedFrame(frame: ServerFrame): number | null {
   if (!removedIds.has(frame.postId)) {
     const removal = { frame, images: picturesOf(frame) }
     removedIds.set(frame.postId, removal)
+    const without = (cards: ThreadCard[] | undefined) => unpostCards(cards, frame.postId, removedIds)
     queryClient.setQueryData<ThreadPages>(boardKeys.thread(frame.board, frame.slug), (data) => unpostThread(data, removal))
-    queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), (cards) => unpostCards(cards, frame.postId, removedIds))
+    queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), without)
+    patchLastCards(frame.board, without)
   }
-  queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => dropFeedPost(data, frame.postId))
+  const drop = (data: GetFeedResponse | undefined) => dropFeedPost(data, frame.postId)
+  queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, drop)
+  feedCopy.patch(drop)
   return frame.postId
 }
 
 function stateFrame(frame: ServerFrame) {
   if (frame.type !== 'board_thread_state') return
   dropEarly()
-  queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), (cards) => stateCards(cards, frame))
+  const placed = (cards: ThreadCard[] | undefined) => stateCards(cards, frame)
+  queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), placed)
+  patchLastCards(frame.board, placed)
   queryClient.setQueryData<ThreadPages>(boardKeys.thread(frame.board, frame.slug), (data) => markThread(data, { archived: frame.archived, closed: frame.closed }))
 }
 
@@ -568,6 +579,7 @@ export function useFeedEvents(take: (post: FeedPost) => void, drop: (postId: num
     []
   )
   useEffect(askOnReturn, [])
+  useEffect(askBoardsOnReturn, [])
 }
 
 export function useFeedFrames() {

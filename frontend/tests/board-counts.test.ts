@@ -112,7 +112,7 @@ test('every board:feed hook hears counts frames, batched into one write', () => 
 })
 
 test('the treemap reads only the fields it draws', () => {
-  assert.match(side, /useQuery\(\{ \.\.\.boardsQuery, select: tiles \}\)/)
+  assert.match(side, /data \? tiles\(data\) : NO_TILES/)
   assert.match(side, /data\.boards\.map\(\(\{ slug, hue, threads, category \}\) => \(\{ slug, hue, threads, category \}\)\)/)
 })
 

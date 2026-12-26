@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 
 import { boardColor } from '@/app/board/data'
 import { plainSnippet } from '@/app/board/post-format'
-import { useFilters } from '@/app/board/prefs'
+import { useEarlyFilters, useFilters } from '@/app/board/prefs'
 import { Marked } from '@/app/search/Marked'
 import { HEADING, textOf, ThreadCards } from '@/app/search/ThreadCards'
 import { allows, type BoardFilters } from '@/contracts/board-filters'
@@ -51,7 +51,7 @@ function useShownThread() {
   const {
     filters: { words },
     hiddenBoards
-  } = useFilters()
+  } = useEarlyFilters()
   return useCallback((one: MyThread) => !hiddenBoards?.includes(one.board) && allowedThread(one, words), [words, hiddenBoards])
 }
 
@@ -60,7 +60,7 @@ export function useRecentThreads(on = true): MyThread[] {
 }
 
 export function useFavoriteThreads(options?: Parameters<typeof useFavorites>[0]) {
-  const { ready } = useFilters()
+  const { ready } = useEarlyFilters()
   const shown = useShownThread()
   const { threads, known, ...favorites } = useFavorites(options)
   return { ...favorites, known: known && ready, threads: useMemo(() => threads.filter(shown), [threads, shown]) }

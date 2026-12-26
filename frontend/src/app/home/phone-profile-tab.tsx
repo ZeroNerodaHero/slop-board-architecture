@@ -2,6 +2,7 @@ import { useAtomValue } from 'jotai'
 
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms'
 import { openUserModal } from '@/infra/atoms/user-modal-atoms'
+import { useLastWho } from '@/infra/last-who'
 import { isValidName } from '@/infra/names'
 import { Button } from '@/shared-components/Button'
 import { lazyPart, PartGate } from '@/shared-components/lazy-part'
@@ -48,7 +49,8 @@ function SignIn() {
 
 export function PhoneProfileTab({ near, seen, onDraft }: { near: boolean; seen: boolean; onDraft: (waits: boolean) => void }) {
   const me = useAtomValue(meAtom)
-  if (me === null) return <SignIn />
+  const who = useLastWho()
+  if (me === null || who?.name === null) return <SignIn />
   if (!me || !near) return <ProfileBones />
   if (!isValidName(me)) return <PickName />
   return (

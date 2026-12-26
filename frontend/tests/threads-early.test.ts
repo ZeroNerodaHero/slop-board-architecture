@@ -36,7 +36,7 @@ const { boardKeys, useBoards, useEveryBoardThreads, useFeedFrames, useThreads } 
 const { useBulletinSource } = await import('../src/app/home/bulletin-window.ts')
 const { useHeldFeed } = await import('../src/app/home/feed-hold.ts')
 const { QueryClientProvider } = await import('@tanstack/react-query')
-const { createElement, useEffect } = await import('react')
+const { createElement, Fragment, useEffect } = await import('react')
 const { createRoot } = await import('react-dom/client')
 
 type Thread = { board: string; slug: string; ids: number[]; closed: boolean }
@@ -97,6 +97,10 @@ function Index() {
     shown = Object.fromEntries(lists.flatMap(({ board, cards }) => cards.map((item) => [`${board.slug}/${item.slug}`, item.replies])))
   })
   return null
+}
+
+function TwoReaders() {
+  return createElement(Fragment, null, createElement(Home), createElement(Index))
 }
 
 function OneBoard() {
@@ -351,6 +355,18 @@ test('the page of one board asks for its own list only', async () => {
 
 test('home and the board index hand over the board list as it is, also while it is missing', () => {
   const read = (path: string) => readFileSync(new URL(`../src/app/${path}`, import.meta.url), 'utf8')
-  assert.match(read('home/bulletin-window.ts'), /const boards = listed\.data\?\.boards\n  const threads = useEveryBoardThreads\(boards\)/)
+  assert.match(read('home/home-lists.ts'), /asked: boards\.data,/)
+  assert.match(read('home/home-lists.ts'), /useEveryBoardThreads\(asked\?\.boards\)/)
   assert.match(read('board/index-page.tsx'), /useEveryBoardThreads\(listed\.data\?\.boards\)/)
+})
+
+test('two parts of one page that wait for the board list share one early question', async () => {
+  const listed = gate(BOARDS)
+  draw(TwoReaders)
+  await until(() => asked.length > 0)
+  await sleep(20)
+  assert.deepEqual(asked, [BOARDS, ALL])
+  listed()
+  await settle()
+  assert.deepEqual(asked, [BOARDS, ALL])
 })

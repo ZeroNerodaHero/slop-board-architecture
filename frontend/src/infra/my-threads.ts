@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { request } from '@/infra/api'
 import { accountAtom, meAtom, myIdAtom, onAccountLeft, viewerIs } from '@/infra/atoms/auth-atoms'
 import { forgetPicture } from '@/infra/kept-pictures'
+import { lastWho } from '@/infra/last-who'
 import { dropOnSignChange } from '@/infra/private-read'
 import { store } from '@/infra/store'
 
@@ -54,6 +55,11 @@ function keyNow(): string | null {
   if (me === undefined) return null
   const id = me === null ? GUEST : store.get(myIdAtom)
   return id && PREFIX + id
+}
+
+function keyShown(): string | null {
+  const who = store.get(meAtom) === undefined ? lastWho() : undefined
+  return who ? PREFIX + (who.id ?? GUEST) : keyNow()
 }
 
 function textOf(key: string): string | null {
@@ -233,7 +239,7 @@ function subscribe(run: () => void) {
 
 export function useMyThreads(shown: (one: MyThread) => boolean = anyone, on = true): MyThread[] {
   const me = useAtomValue(meAtom)
-  const kept = useSyncExternalStore(subscribe, () => keptAt(keyNow()))
+  const kept = useSyncExternalStore(subscribe, () => keptAt(keyShown()))
   useQuery({
     queryKey: [QUERY, me ?? ''],
     queryFn: ({ signal }) => ask(signal),

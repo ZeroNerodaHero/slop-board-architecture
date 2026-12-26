@@ -49,15 +49,17 @@ test('seen filters round trip through this browser', () => {
   assert.equal(readSeenFilters(), null)
   writeSeenFilters({ me: 'ann', words: ['spoiler'] })
   assert.deepEqual(readSeenFilters(), { me: 'ann', words: ['spoiler'] })
+  writeSeenFilters({ me: 'ann', words: [], hiddenBoards: ['random'] })
+  assert.deepEqual(readSeenFilters(), { me: 'ann', words: [], hiddenBoards: ['random'] })
   kept.set('boards:filters:seen', '{bad')
   assert.equal(readSeenFilters(), null)
 })
 
 test('useFilters says when the filters are known and remembers them', () => {
-  assert.match(prefs, /return \{ filters, hiddenBoards: remote\.data\?\.hiddenBoards, ready: known !== null, change \}/)
+  assert.match(prefs, /return \{ filters, hiddenBoards, ready: known !== null, change \}/)
   assert.match(prefs, /const seen = useMemo\(\(\) => readSeenFilters\(\), \[me\]\)/)
   assert.match(prefs, /setTimeout\(\(\) => setGaveUp\(\{ me \}\), FILTERS_WAIT_MS\)/)
-  assert.match(prefs, /writeSeenFilters\(\{ me, words: remote\.data\.words \}\)/)
+  assert.match(prefs, /writeSeenFilters\(\{ me, words: remote\.data\.words, hiddenBoards: remote\.data\.hiddenBoards \}\)/)
   assert.match(prefs, /writeSeenFilters\(\{ me: null, words: \[\] \}\)/)
 })
 

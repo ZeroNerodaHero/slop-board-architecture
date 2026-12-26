@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom'
 
 import { boardsQuery } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
-import { useFilters } from '@/app/board/prefs'
+import { useEarlyFilters } from '@/app/board/prefs'
 import { FavoriteFailed, TileStar } from '@/app/board/star-button'
 import { boardHue } from '@/app/home/board-hue'
 import { BoardPicture, usePictureRound } from '@/app/home/board-picture'
@@ -17,6 +17,7 @@ import { textOf } from '@/app/search/ThreadCards'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { whyGone } from '@/infra/chat-video'
 import { whyPictureGone } from '@/infra/kept-pictures'
+import { useLastWho } from '@/infra/last-who'
 import { type MyThread, placeOf, useThreadsAsked } from '@/infra/my-threads'
 import { storedAtom } from '@/infra/stored-atom'
 import { unreadLabel } from '@/infra/unread'
@@ -40,11 +41,13 @@ const LOW_MARK = '[&_[data-play-mark]]:top-[calc((100%-1.125rem)/2)]'
 
 function useRecentList(): MyThread[] | null {
   const me = useAtomValue(meAtom)
-  const { ready } = useFilters()
+  const who = useLastWho()
+  const shownMe = me === undefined ? who?.name : me
+  const { ready } = useEarlyFilters()
   const boardsAsked = !useQuery({ ...boardsQuery, select: () => null }).isPending
   const threads = useRecentThreads(boardsAsked)
   const asked = useThreadsAsked()
-  if (me === undefined || !ready || (me !== null && threads.length === 0 && !asked)) return null
+  if (shownMe === undefined || !ready || (shownMe !== null && threads.length === 0 && !asked)) return null
   return threads
 }
 
@@ -189,7 +192,7 @@ export function ThreadTiles() {
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const recent = useRecentList()
-  const favorites = useFavoriteThreads({ fresh: true })
+  const favorites = useFavoriteThreads({ fresh: true, last: true })
   const kept = tab === 'favorites'
   const threads: (MyThread & { unread?: number })[] | null = kept ? (favorites.known ? favorites.threads : null) : recent
   const pressed = useStarFocus(list, threads)

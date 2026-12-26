@@ -6,7 +6,7 @@ import { Ago } from '@/app/board/clock'
 import { postLead } from '@/app/board/lead'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { plainSnippet } from '@/app/board/post-format'
-import { useFilters } from '@/app/board/prefs'
+import { useEarlyFilters } from '@/app/board/prefs'
 import { boardHue } from '@/app/home/board-hue'
 import { useArrivals } from '@/app/home/boards-feed'
 import { FEED_ROW, wholeRows } from '@/app/home/boards-room'
@@ -143,7 +143,7 @@ export function FeedOutline({ stands }: { stands: boolean }) {
 type ListProps = { posts: readonly FeedPost[]; hues: ReadonlyMap<string, number>; near: boolean }
 
 function useAllowed(posts: readonly FeedPost[]): FeedPost[] {
-  const { filters } = useFilters()
+  const { filters } = useEarlyFilters()
   return posts.filter((post) => allows(filters, `${post.subject} ${plainSnippet(post.text, 280)}`))
 }
 
@@ -189,7 +189,7 @@ function StandingList({ posts, hues, near, restore }: ListProps & { restore: boo
 
 export function PhoneFeed({ hues, near, stands, restore }: { hues: ReadonlyMap<string, number>; near: boolean; stands: boolean; restore: boolean }) {
   const { posts, failed, retry } = useFeedLoad()
-  const { ready } = useFilters()
+  const { ready } = useEarlyFilters()
   const lists = stands && !failed && !!posts && ready
   const [past, setPast] = useState({ lists: false, listed: false })
   if (past.lists !== lists) setPast({ lists, listed: past.listed || past.lists })

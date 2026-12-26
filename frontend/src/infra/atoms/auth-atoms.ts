@@ -37,6 +37,8 @@ let idLogin: string | null = null;
 
 export const idOfThisLogin = (): string | null => (idLogin === lastLogin() ? store.get(myIdAtom) : null);
 
+export const loginAnswered = (): boolean => idLogin === lastLogin();
+
 store.sub(meAtom, () => {
   const now = store.get(meAtom);
   if (now === named) return;

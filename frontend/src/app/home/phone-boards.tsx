@@ -2,11 +2,11 @@ import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useStat
 import { Link } from 'react-router-dom'
 
 import { Ago } from '@/app/board/clock'
-import { useBoards, useEveryBoardThreads } from '@/app/board/data'
-import { useFilters } from '@/app/board/prefs'
+import { useEarlyFilters } from '@/app/board/prefs'
 import { boardHue } from '@/app/home/board-hue'
 import { allowedCards, type Latest, latestOf } from '@/app/home/board-latest'
 import { BoardPicture, usePictureRound } from '@/app/home/board-picture'
+import { useHomeBoards, useHomeLists } from '@/app/home/home-lists'
 import { useShownOnce } from '@/app/home/page-shown'
 import { keepRest, type Rest, restOf, type Room, useRoom } from '@/app/home/boards-room'
 import { FeedBones, FeedOutline, PhoneFeed } from '@/app/home/phone-boards-feed'
@@ -142,8 +142,8 @@ type PageProps = { size: Room; near: boolean; restore: boolean }
 
 function Loaded({ data, size, near, restore }: PageProps & { data: GetBoardsResponse }) {
   const { boards } = data
-  const { lists } = useEveryBoardThreads(boards)
-  const { filters, ready } = useFilters()
+  const { lists } = useHomeLists()
+  const { filters, ready } = useEarlyFilters()
   const round = usePictureRound()
   const latest = useMemo(() => new Map(lists.map(({ board, cards }) => [board.slug, ready ? latestOf(allowedCards(cards, filters)) : null])), [lists, filters, ready])
   const [held, setHeld] = useState(() => tiles(data))
@@ -181,7 +181,7 @@ function Column({ stands, children }: { stands: boolean; children: ReactNode }) 
 }
 
 function Body(props: PageProps) {
-  const { data, failure, retry } = useBoards()
+  const { data, failure, retry } = useHomeBoards()
   const rest = useMemo(() => restOf(props.size), [props.size])
   if (data) return <Loaded data={data} {...props} />
   if (failure) {

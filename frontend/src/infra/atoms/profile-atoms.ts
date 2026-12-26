@@ -8,6 +8,7 @@ import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import type { AvatarPick } from '@/infra/avatar-pick';
 import { onEvents, reconnectEvents } from '@/infra/events';
+import { lastWho, tellWho } from '@/infra/last-who';
 import { onLoginElsewhere } from '@/infra/login-mark';
 import { isValidName } from '@/infra/names';
 import { onWriterChanged } from '@/infra/page-account';
@@ -19,16 +20,25 @@ export const myNameAtom = atom((get) => get(meAtom) ?? '');
 export const profileForAtom = atom('');
 export const profileBioAtom = atom('');
 export const profileBioStatusAtom = atom('');
-const profileAvatarAtom = atom<number | null>(null);
+const profileAvatarAtom = atom<number | null | undefined>(undefined);
 const profileCustomAvatarAtom = atom<number | null>(null);
 export const profileAvatarStatusAtom = atom('');
 
-export const myAvatarVersionAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileAvatarAtom) : null));
+export const myAvatarVersionAtom = atom((get) => {
+  const name = get(myNameAtom);
+  const loaded = get(profileForAtom) === name ? get(profileAvatarAtom) : undefined;
+  return loaded === undefined ? (name && lastWho()?.avatar) || null : loaded;
+});
 export const myCustomAvatarAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileCustomAvatarAtom) : null));
 
 export const canEditProfileAtom = atom((get) => Boolean(get(meAtom)));
 
 export const whyNotEditAtom = atom((get) => (get(meAtom) ? '' : 'log in as that name to edit.'));
+
+store.sub(profileAvatarAtom, () => {
+  const avatar = store.get(profileAvatarAtom);
+  if (avatar !== undefined && store.get(profileForAtom) === store.get(myNameAtom)) tellWho({ avatar });
+});
 
 const loadedBioAtom = atom('');
 export const profileBioDirtyAtom = atom((get) => get(profileBioAtom).trim() !== get(loadedBioAtom));
@@ -51,7 +61,7 @@ store.sub(viewerUnsureAtom, () => {
 function showProfileOf(name: string) {
   store.set(profileBioStatusAtom, '');
   store.set(profileAvatarStatusAtom, '');
-  store.set(profileAvatarAtom, null);
+  store.set(profileAvatarAtom, undefined);
   store.set(profileCustomAvatarAtom, null);
   store.set(profileForAtom, name);
   store.set(loadedBioAtom, '');

@@ -6,16 +6,19 @@ import { Ago } from '@/app/board/clock'
 import { postLead } from '@/app/board/lead'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { plainSnippet } from '@/app/board/post-format'
-import { useFilters } from '@/app/board/prefs'
+import { useEarlyFilters } from '@/app/board/prefs'
 import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
 import { allows } from '@/contracts/board-filters'
+import { NEWS_KEY, newsCopy } from '@/app/home/last-news'
 import { newsSlot } from '@/app/home/news-slot'
 import { newsPath } from '@/app/home/news-slug'
 import { NewsWords } from '@/app/home/news-words'
 import { getSiteNews } from '@/contracts/get-site-news'
 import type { FeedPost } from '@/contracts/model'
 import { loadOptions, comesBack, useFirstLoad } from '@/infra/first-load'
+import { useLastCopy } from '@/infra/last-copy'
 import { useReducedMotion } from '@/infra/mobile'
+import { TAB_LONG } from '@/infra/query-client'
 import { olderThan } from '@/infra/tab-return'
 import { Button } from '@/shared-components/Button'
 import { ClosedText } from '@/shared-components/ClosedText'
@@ -75,8 +78,8 @@ function quoteOf(post: FeedPost): string | null {
 }
 
 function NewPosts() {
-  const posts = useFeedPosts()
-  const { filters } = useFilters()
+  const { filters, ready } = useEarlyFilters()
+  const posts = useFeedPosts(ready)
   const shown = posts.filter((post) => allows(filters, `${post.subject} ${plainSnippet(post.text, 280)} ${quoteOf(post) ?? ''}`))
   const arrived = useArrivals(shown.map((post) => post.postId))
   const still = useReducedMotion()
@@ -167,10 +170,8 @@ function NewPosts() {
 }
 
 
-const NEWS_KEY = ['site-news']
-
 export function useSiteNews() {
-  const query = useQuery({ queryKey: NEWS_KEY, queryFn: () => getSiteNews(loadOptions(NEWS_KEY)), refetchOnWindowFocus: olderThan(60_000), meta: comesBack() })
+  const query = useQuery({ queryKey: NEWS_KEY, queryFn: () => getSiteNews(loadOptions(NEWS_KEY)), refetchOnWindowFocus: olderThan(60_000), meta: comesBack(), ...TAB_LONG })
   const { failure, retry } = useFirstLoad(NEWS_KEY, query.refetch)
   const failed = !!failure || (query.isError && !query.data)
   return {
@@ -182,12 +183,18 @@ export function useSiteNews() {
   }
 }
 
+function useHomeNews() {
+  const last = useLastCopy(newsCopy)
+  const news = useSiteNews()
+  return last && (news.loading || news.failed) ? { ...news, posts: last.posts, loading: false, failed: false } : news
+}
+
 const PANE = 'flex min-w-0 flex-col justify-between'
 const NEWS_LINK =
   'outline-none hover:border-textPrimary focus-visible:border-textPrimary bubble:hover:bg-secondaryStroke bubble:focus-visible:bg-secondaryStroke'
 
 export function SiteNews() {
-  const { posts: headlines, loading, failed, retrying, retry } = useSiteNews()
+  const { posts: headlines, loading, failed, retrying, retry } = useHomeNews()
   const show = newsSlot({ loading, failed, count: headlines.length })
   return (
     <div className="grid shrink-0 gap-6 md:grid-cols-[minmax(0,7fr)_minmax(0,4fr)]">
