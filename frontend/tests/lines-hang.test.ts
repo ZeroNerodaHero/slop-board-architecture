@@ -327,6 +327,18 @@ test('direct message: a first ask that hangs says so, and trying again works', a
   assert.deepEqual(store.get(dmThreadsAtom).bob?.lines.map((line) => line.id), [1, 2, 3])
 })
 
+test('direct message: older lines lost to a dropped connection say so in one whole line', async () => {
+  mail = range(1, 120)
+  openDmWith('bob')
+  await settle()
+  hang = (path) => path === '/api/dm/bob'
+  const asked = loadOlderDm('bob')
+  await settle()
+  asks.at(-1)!.cut(new TypeError('Load failed'))
+  await asked
+  assert.equal(store.get(dmNoticeAtom)?.words, 'lines not loaded: could not reach the server')
+})
+
 test('direct message: older lines that hang can be asked for again', async () => {
   mail = range(1, 120)
   openDmWith('bob')
@@ -335,7 +347,7 @@ test('direct message: older lines that hang can be asked for again', async () =>
   void loadOlderDm('bob')
   await pass(31_000)
   assert.equal(notes, 0)
-  assert.match(String(store.get(dmNoticeAtom)?.words), /could not load older lines: no answer/)
+  assert.match(String(store.get(dmNoticeAtom)?.words), /lines not loaded: no answer/)
   hang = () => false
   await loadOlderDm('bob')
   assert.equal(store.get(dmThreadsAtom).bob?.lines[0]?.id, 21)
@@ -712,7 +724,7 @@ test('an empty answer does not count as the lines of a channel', async () => {
 })
 
 const aborted = () => new DOMException('Fetch is aborted', 'AbortError')
-for (const [how, reason, words] of [['a lost connection', () => new TypeError('Load failed'), 'Load failed'], ['the time limit in Safari', aborted, 'no answer']] as const) {
+for (const [how, reason, words] of [['a lost connection', () => new TypeError('Load failed'), 'could not reach the server'], ['the time limit in Safari', aborted, 'no answer']] as const) {
   test(`older lines cut off halfway by ${how} are a failed ask, not the end of the history`, async () => {
     pages = { general: range(1, 300) }
     await enter()

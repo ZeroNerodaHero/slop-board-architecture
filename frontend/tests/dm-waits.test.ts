@@ -280,7 +280,7 @@ test('a removed picture does not go up when its conversation has loaded', async 
 test('a message whose conversation did not load is not sent, and goes when it does', async () => {
   shield = PRIVATE
   broken = 'net'
-  assert.equal(await sendDm('bob', 'one'), 'Failed to fetch')
+  assert.equal(await sendDm('bob', 'one'), 'could not reach the server')
   picture()
   await until(() => items()[0]!.status === 'error')
   assert.deepEqual([said(), sealed, uploads], [[], [], []])
@@ -426,7 +426,7 @@ for (const back of ['ann', 'cat']) {
     enter(back)
     broken = 'net'
     shield = PRIVATE
-    assert.equal(await sendDm('bob', 'one'), 'Failed to fetch')
+    assert.equal(await sendDm('bob', 'one'), 'could not reach the server')
     assert.deepEqual([said(), sealed, asks], [[], [], before + 1])
     broken = null
     assert.equal(await sendDm('bob', 'one'), null)

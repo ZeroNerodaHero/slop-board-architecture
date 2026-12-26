@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { api, ApiError, type ShieldConfig, type ShieldMe } from '@/infra/api';
+import { api, ApiError, messageOf, type ShieldConfig, type ShieldMe } from '@/infra/api';
 import { meAtom, myIdAtom, onAccountLeft, sameAccount, signOutIfGone } from '@/infra/atoms/auth-atoms';
 import { isWriterChanged } from '@/infra/page-account';
 import { rtIdentify } from '@/infra/rt/client';
@@ -80,7 +80,7 @@ const failed = async (err: unknown, same = sameAccount()) => {
     rtIdentify();
     await forget('hidden');
   }
-  if (same()) store.set(shieldErrorAtom, err instanceof Error ? err.message : 'something broke');
+  if (same()) store.set(shieldErrorAtom, err instanceof Error ? messageOf(err) : 'something broke');
 };
 
 const over = (same: () => boolean) => {

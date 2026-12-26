@@ -74,7 +74,7 @@ for (const path of ['answer lost', 'gateway'] as const) {
 test('saved, and the question is lost too: the next press says changed', async () => {
   paths = ['answer lost', 'never sent'];
   const first = await press(OLD, NOW);
-  assert.deepEqual(first, { said: 'Failed to fetch', unsure: true });
+  assert.deepEqual(first, { said: 'could not reach the server', unsure: true });
   assert.deepEqual(await press(OLD, NOW, first.unsure), { said: 'changed', unsure: false });
   assert.equal(sent.length, 4);
   assert.equal(tries, 0);
@@ -91,7 +91,7 @@ test('a first password whose answer is gone is told as set', async () => {
 test('never sent: nothing changed, and the next press works', async () => {
   paths = ['never sent', 'never sent'];
   const first = await press(OLD, NOW);
-  assert.deepEqual(first, { said: 'Failed to fetch', unsure: true });
+  assert.deepEqual(first, { said: 'could not reach the server', unsure: true });
   assert.equal(real, OLD);
   assert.equal(tries, 0);
   assert.equal((await press(OLD, NOW, first.unsure)).said, 'changed');

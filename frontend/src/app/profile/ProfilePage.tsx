@@ -10,7 +10,7 @@ import { useSwapGuard } from '@/app/profile/useSwapGuard';
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import { deskHold, type DeskHold, heldDesk, heldWaits, openDesk } from '@/infra/about-desk';
 import { dropPage, heldPage, onLive, readPage } from '@/infra/about-held';
-import { isMissingPage } from '@/infra/api';
+import { isMissingPage, messageOf } from '@/infra/api';
 import { askUntilAnswered } from '@/infra/ask-until-answered';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { usePhoneBack } from '@/infra/back-trail';
@@ -161,7 +161,7 @@ function useEditor(name: string, mine: boolean, asked: boolean) {
         setStage('open');
       },
       (err: unknown) => {
-        if (live) setFailed(err instanceof Error && err.message ? err.message : 'could not open the editor');
+        if (live) setFailed(err instanceof Error && err.message ? messageOf(err) : 'could not open the editor');
       }
     );
     return () => {

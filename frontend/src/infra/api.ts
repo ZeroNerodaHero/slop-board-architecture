@@ -23,6 +23,7 @@ import type { DmWire } from '@/infra/shield/envelope';
 import type { SealedMedia } from '@/infra/shield/inner';
 import type { Socials } from '@/infra/socials';
 import { tellGroupsChanged } from '@/infra/tab-return';
+import { readable } from '@/infra/unreached';
 import { uploadLimit } from '@/infra/upload-limit';
 import { noticeVpn, type UploadKind, withKind } from '@/infra/vpn';
 import type { Reaction } from '@/shared-components/reaction-list';
@@ -1165,7 +1166,7 @@ export function statusOf(err: unknown): number | undefined {
 }
 
 export function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return err instanceof Error ? readable(err) : String(err);
 }
 
 export function isMissingPage(err: unknown): boolean {

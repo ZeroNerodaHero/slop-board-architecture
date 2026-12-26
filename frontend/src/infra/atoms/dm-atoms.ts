@@ -899,12 +899,12 @@ async function fetchThread(name: string, quiet = false, latest = false, again = 
     load.error = err;
     if (name === showing && (whole(store.get(dmThreadsAtom)[name]) || !openAgain.missed(err))) openAgain.stop();
     if (whole(store.get(dmThreadsAtom)[name])) {
-      if (load.latest) showDmNotice(`${NOT_LOADED}: ${messageOf(err)}`);
+      if (load.latest) showDmNotice(`chat not loaded: ${messageOf(err)}`);
       if (quiet || load.latest) return;
     }
     setThread(name, (prev) => ({ ...prev, lines: prev?.lines ?? [], loaded: whole(prev), start: prev?.start ?? false, failed: true }));
     const failed = store.get(dmThreadsAtom)[name];
-    if ((!load.again || load.latest) && (failed?.loaded || (failed?.lines.length && failed.drawn))) showDmNotice(`${NOT_LOADED}: ${messageOf(err)}`);
+    if ((!load.again || load.latest) && (failed?.loaded || (failed?.lines.length && failed.drawn))) showDmNotice(`chat not loaded: ${messageOf(err)}`);
   } finally {
     late.close();
     load.hear('failed');
@@ -930,7 +930,7 @@ async function readPage<T>(name: string, reads: Exclude<Reads, 'newest'>, ask: (
   try {
     return await ask(landed, me, late, load);
   } catch (err) {
-    if (landed() && reads !== 'again') showDmNotice(`could not load ${reads} lines: ${messageOf(err)}`);
+    if (landed() && reads !== 'again') showDmNotice(`lines not loaded: ${messageOf(err)}`);
     return failed(err);
   } finally {
     late.close();
@@ -1756,7 +1756,7 @@ export async function deleteDm(name: string, line: DmLine): Promise<void> {
         dmsAtom,
         store.get(dmsAtom).map((d) => (d.name === name ? { ...d, last: openNow(last) } : d))
       );
-    showDmNotice(`could not delete it: ${messageOf(err)}`);
+    showDmNotice(`not deleted: ${messageOf(err)}`);
   }
 }
 
@@ -1784,7 +1784,7 @@ export const deleteMyPlaintext = onePerKey(accountNow, async (name: string): Pro
   try {
     await api.deleteDmPlaintext(name);
   } catch (err) {
-    if (same()) showDmNotice(`could not delete them: ${messageOf(err)}`);
+    if (same()) showDmNotice(`not deleted: ${messageOf(err)}`);
     return false;
   }
   if (!same()) return true;

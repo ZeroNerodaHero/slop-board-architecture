@@ -821,7 +821,7 @@ export class ChatRoom {
       if (at >= 0) this.putBack(place, line, lines.slice(at + 1), cut);
       const found = store.get(this.resultsAtom);
       if (found && hit >= 0 && !found.some((l) => l.id === line.id)) store.set(this.resultsAtom, [...found.slice(0, hit), this.openNow(line), ...found.slice(hit)]);
-      this.showNotice(`could not delete it: ${messageOf(err)}`);
+      this.showNotice(`not deleted: ${messageOf(err)}`);
     });
   }
 
@@ -2508,7 +2508,7 @@ export class ChatRoom {
     } catch (err) {
       if (!same()) return;
       this.olderRetryAt = Date.now() + OLDER_RETRY_MS;
-      this.showNotice(err instanceof Error ? err.message : 'could not load older lines');
+      this.showNotice(err instanceof Error ? messageOf(err) : 'could not load older lines');
     } finally {
       late.close();
       this.olderBusy = false;
@@ -2563,7 +2563,7 @@ export class ChatRoom {
     } catch (err) {
       if (!same() || this.httpRoom() !== name) return false;
       this.newerRetryAt = Date.now() + OLDER_RETRY_MS;
-      this.showNotice(err instanceof Error ? err.message : 'could not load newer lines');
+      this.showNotice(err instanceof Error ? messageOf(err) : 'could not load newer lines');
       return false;
     } finally {
       late.close();
@@ -2642,7 +2642,7 @@ export class ChatRoom {
       if (!wanted() || channel !== this.channel) return false;
       const { goesDown } = this;
       this.goesDown = false;
-      if (goesDown) this.showNotice(err instanceof Error ? err.message : 'could not load the newest lines');
+      if (goesDown) this.showNotice(err instanceof Error ? messageOf(err) : 'could not load the newest lines');
       else if (!this.seal) void this.fillGap();
       else {
         this.renameAwaited(channel, null);
@@ -2698,7 +2698,7 @@ export class ChatRoom {
       if (!wanted()) return false;
       if (late.crossed()) return true;
       store.set(this.resultsAtom, null);
-      this.showNotice(err instanceof Error ? err.message : 'search failed');
+      this.showNotice(err instanceof Error ? messageOf(err) : 'search failed');
     } finally {
       late.close();
     }
@@ -2752,7 +2752,7 @@ export class ChatRoom {
       return true;
     } catch (err) {
       if (!same()) return false;
-      this.showNotice(missing ?? (err instanceof Error ? err.message : 'could not open that line'));
+      this.showNotice(missing ?? (err instanceof Error ? messageOf(err) : 'could not open that line'));
       return false;
     } finally {
       late.close();
