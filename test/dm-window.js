@@ -262,7 +262,113 @@ const grow = async (at) => {
   await at.page.mouse.up();
 };
 
+const turn = async (at, dy, times) => {
+  const box = await at.page.locator('#friend-chat-log').boundingBox();
+  await at.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < times; i++) {
+    await at.page.mouse.wheel(0, dy);
+    await wait(40);
+  }
+  await wait(600);
+};
+const pageTop = (at) => at.page.evaluate(() => Math.round(window.scrollY));
+const tallPage = async (at, to) => {
+  await at.page.evaluate((to) => {
+    const more = document.createElement('div');
+    more.style.height = '3000px';
+    document.body.append(more);
+    window.scrollTo({ top: to, behavior: 'instant' });
+  }, to);
+  await wait(400);
+  expect((await pageTop(at)) === to, `the page is at ${await pageTop(at)}px, not at ${to}`);
+};
 const CASES = {
+  'wheel turns while reading back leave the page behind the chat alone, also while an older page is late': async (browser) => {
+    const at = await open(browser);
+    await tallPage(at, 700);
+    await at.open();
+    let free;
+    at.net.gate = new Promise((done) => (free = done));
+    for (let i = 0; i < 12 && (await at.look()).top > 0; i++) await turn(at, -240, 10);
+    expect((await at.look()).top === 0, 'the chat never came to its top');
+    await turn(at, -240, 10);
+    expect((await pageTop(at)) === 700, `the page slid from 700 to ${await pageTop(at)}px at the top of the chat`);
+    at.net.gate = null;
+    free();
+    await until(async () => (await at.store()).ids[0] < 1151, 'the older page lands');
+    await turn(at, 240, 3);
+    expect((await pageTop(at)) === 700, `the page slid from 700 to ${await pageTop(at)}px on the way down`);
+    return at;
+  },
+  'a wheel down over a chat at its end moves the page in every window size': async (browser) => {
+    const moves = [];
+    let last;
+    for (const [width, height] of [[1300, 800], [1023, 700], [768, 1024], [700, 900], [1280, 480]]) {
+      const at = await open(browser, { view: { width, height } });
+      if (width >= 768) {
+        await tallPage(at, 700);
+        await at.open();
+        const under = await at.page.evaluate(() => Math.round(document.querySelector('#friend-chat-text').getBoundingClientRect().bottom - window.innerHeight));
+        expect(under <= 0, `${width}x${height}: the writing box is ${under}px below the screen edge`);
+        await turn(at, 120, 4);
+        const early = await pageTop(at);
+        await at.page.evaluate(async () => (await import('/src/infra/atoms/dm-atoms.ts')).openDmLine('bob', 1200));
+        await wait(400);
+        await turn(at, 120, 4);
+        const rested = await pageTop(at);
+        expect(early > 700, `${width}x${height}: the page stands still under a chat at its end`);
+        expect(rested > early, `${width}x${height}: the page stands still after a jump to the newest line`);
+        await turn(at, -120, 4);
+        await until(async () => (await at.look()).gap > 100, `${width}x${height}: the chat reads back`);
+        expect((await pageTop(at)) === rested, `${width}x${height}: the page went along up, ${rested} to ${await pageTop(at)}px`);
+        for (let i = 0; i < 20 && (await at.look()).gap > 1; i++) await turn(at, 120, 2);
+        await turn(at, 120, 4);
+        expect((await pageTop(at)) > rested, `${width}x${height}: the page stands still once the chat is back at its end`);
+        moves.push(`${width}x${height}`);
+      } else {
+        await at.open();
+        await turn(at, -120, 4);
+        expect((await at.look()).gap > 100, `${width}x${height}: the chat does not read back in its sheet`);
+      }
+      await at.context.close();
+      last = at;
+    }
+    return Object.assign(last, { info: moves.join(', ') });
+  },
+  'a wheel over a chat too short to scroll moves the page, also after a jump': async (browser) => {
+    const at = await open(browser, { count: 3 });
+    await tallPage(at, 700);
+    await at.open();
+    const { high, gap, top } = await at.look();
+    expect(top + gap === 0, `it scrolls by ${top + gap}px in ${high}`);
+    await turn(at, -120, 2);
+    const up = await pageTop(at);
+    expect(up < 700, 'the page stands still');
+    await at.page.evaluate(async () => (await import('/src/infra/atoms/dm-atoms.ts')).openDmLine('bob', 2));
+    await wait(500);
+    await turn(at, 120, 4);
+    expect((await pageTop(at)) > up, 'the page stands still after a jump');
+    return at;
+  },
+  'a low window and a touch screen scroll as before': async (browser) => {
+    const phone = await open(browser, { phone: true });
+    await phone.open();
+    await phone.scroll(400);
+    await wait(400);
+    const held = await phone.page.evaluate(() => getComputedStyle(document.querySelector('#friend-chat-log')).overscrollBehaviorY);
+    await phone.context.close();
+    expect(held === 'auto', `the chat on a phone has overscroll ${held}`);
+    const at = await open(browser, { view: { width: 1280, height: 480 } });
+    await tallPage(at, 700);
+    await at.open();
+    let free;
+    at.net.gate = new Promise((done) => (free = done));
+    for (let i = 0; i < 20 && (await at.look()).top > 0; i++) await turn(at, -240, 10);
+    await turn(at, -240, 5);
+    free();
+    expect((await pageTop(at)) < 700, 'the page stands still in a low window');
+    return at;
+  },
   'at the newest line a chat holds the newest 200': async (browser) => {
     const at = await open(browser);
     await at.open();
