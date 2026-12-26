@@ -352,9 +352,9 @@ the writer of the other kinds and the chat process (chat.rs, the same binary) of
 row, then a `notify` fact on the `events` stream naming every login it reached and their
 row ids, and the gateway (events.rs) pushes the same row to each one's own sockets, the way
 a direct message reaches every device of its reader. Reading is http. Every write clips
-the login's rows to the last KEEP: an inbox is a short memory, not a log.
+the login's rows to KEEP, read ones first: an inbox is a short memory, not a log.
 
-`pub`: Rows kept per login. Older ones go with every write.
+`pub`: Rows kept per login. With every write the read ones past it go, oldest first, then the oldest unread.
 
 `const TEXT_CHARS`: A direct message's, or a channel line's, words in its row: one line of the list, not the whole message.
 
@@ -367,7 +367,8 @@ document says `false` for it. The settings tab's switches, and the json of the a
 
 `struct Made`: What one write made: a row per login reached, and when. The fact carries all of it.
 
-`async fn clip`: Every login's rows past the newest KEEP go. One statement for any number of logins. A row
+`async fn clip`: Every login's rows past KEEP go: read ones first, then the oldest unread (docs/notifications.md).
+One statement for any number of logins. A row
 another write holds is skipped, and goes with the next write. A trim that fails is only logged: the
 notification is stored by then, and is still told live.
 
@@ -460,8 +461,8 @@ fact the caller publishes then tells the reader's other devices.
 
 `type ItemRow`: id, kind, actor name, actor verified, actor avatar, at (ms), read, text, actor id, channel, sealed
 
-`async fn list`: `GET /api/notifications`: `{ settings, items, asks_wait }`. The login's rows, newest first, the last
-KEEP, each with who did it as they are now (`name`, and `actor`, the id), whether it has
+`async fn list`: `GET /api/notifications`: `{ settings, items, asks_wait }`. The login's rows, newest first, KEEP
+at most and unread ones before read ones, each with who did it as they are now (`name`, and `actor`, the id), whether it has
 been read, and a `chat` row's `channel` and its group's `badge` (null once the group is gone); and which kinds are kept. 401 for nobody.
 
 `async fn read`: `PUT /api/notifications/read` with `{ id }`: the login has seen everything the list shows up to that row,

@@ -176,6 +176,31 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn an_inbox_is_trimmed_and_listed_by_an_index() {
+        let pool = crate::auth::tests::test_db().await;
+        let mut tx = pool.begin().await.unwrap();
+        tx.execute("INSERT INTO users (name) SELECT 'itl' || n FROM generate_series(1, 1000) n").await.unwrap();
+        tx.execute("INSERT INTO notifications (user_id, kind, actor_id, text, channel) SELECT u.id, 'mention', u.id, repeat('words ', 20), 'itl/general' FROM users u, generate_series(1, 31) WHERE u.name LIKE 'itl%'").await.unwrap();
+        tx.execute("ANALYZE notifications").await.unwrap();
+        let mut full = vec![];
+        for (what, sql, who) in [
+            ("trim", crate::notify::clip_sql(), "ARRAY(SELECT id FROM users WHERE name IN ('itl1', 'itl2'))"),
+            ("list", crate::notify::item_sql(), "(SELECT id FROM users WHERE name = 'itl1')"),
+        ] {
+            let (three, four) = if what == "trim" { ("'{}'::uuid[]", "14") } else { ("14", "false") };
+            let sql = sql.replace("$1", who).replace("$2", "30").replace("$3", three).replace("$4", four);
+            let rows: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {sql}")).fetch_all(&mut *tx).await.unwrap();
+            let plan = rows.join("\n");
+            if plan.contains("Seq Scan on notifications") || !plan.contains("notifications_user_idx") {
+                full.push(format!("{what}:\n{plan}"));
+            }
+        }
+        tx.rollback().await.unwrap();
+        assert!(full.is_empty(), "{}", full.join("\n\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn channel_changes_find_their_notifications_by_an_index() {
         let pool = crate::auth::tests::test_db().await;
         let mut tx = pool.begin().await.unwrap();

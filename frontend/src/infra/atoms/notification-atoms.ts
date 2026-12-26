@@ -234,7 +234,7 @@ export function dismissNotification(id: number) {
     removedDuring.delete(id);
     const current = store.get(notificationsAtom);
     if (!current || current.some((n) => n.id === id)) return;
-    store.set(notificationsAtom, [...current, row].toSorted((a, b) => b.id - a.id).slice(0, KEEP));
+    store.set(notificationsAtom, clipped([...current, row].toSorted((a, b) => b.id - a.id)));
   });
 }
 
@@ -633,6 +633,14 @@ function sameThread(row: Notification): (n: Notification) => boolean {
   return () => false;
 }
 
+function clipped(rows: Notification[]): Notification[] {
+  if (rows.length <= KEEP) return rows;
+  const list = rows.toSorted((a, b) => b.id - a.id);
+  const stays = (n: Notification) => !n.read || n === list[0];
+  const kept = new Set([...list.filter(stays), ...list.filter((n) => !stays(n))].slice(0, KEEP));
+  return list.filter((n) => kept.has(n));
+}
+
 function place(list: Notification[], row: Notification): Notification[] {
   if (list.some((n) => n.id === row.id)) return list;
   const actor = row.actor;
@@ -640,11 +648,11 @@ function place(list: Notification[], row: Notification): Notification[] {
   if (actor) rest = rest.map((n) => (n.actor === actor && n.name !== row.name ? { ...n, name: row.name } : n));
   const same = sameThread(row);
   rest = rest.filter((n) => n.read || !same(n));
-  return [row, ...rest].slice(0, KEEP);
+  return clipped([row, ...rest]);
 }
 
 function foldIn(snapshot: Notification[], remembered: readonly Notification[]): Notification[] {
-  let list = snapshot.slice(0, KEEP);
+  let list = clipped(snapshot);
   for (const row of remembered) {
     const same = sameThread(row);
     if (!list.some((n) => n.id > row.id && same(n))) list = place(list, row);

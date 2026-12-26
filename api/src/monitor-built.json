@@ -3729,7 +3729,7 @@
       "date": "2026-10-27",
       "how": [
         "Press a row to go to the message, group or person.",
-        "Older ones than the last 30 are gone.",
+        "Older ones than the last 30 are gone, and read ones go before unread ones.",
         "If the list can not load it offers \"try again\".",
         "Rows about a channel show while you can read that channel."
       ],
