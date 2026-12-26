@@ -229,6 +229,7 @@ test('a video keeps its tile under a new try, and the play mark waits for the pi
   online()
   assert.deepEqual([tile(), play()], [true, false])
   assert.match(img()?.attributes.get('class') ?? '', /absolute inset-0/)
+  assert.match(img()?.parentNode?.attributes.get('class') ?? '', /absolute inset-0/)
   answer('error')
   assert.deepEqual([tile(), play(), img()], [true, false, null])
   pass(2_000)

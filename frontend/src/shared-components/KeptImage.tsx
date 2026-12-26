@@ -29,8 +29,9 @@ export function KeptImage({
     if (cover.on && canvas.current) drawKept(cover.src, canvas.current)
   }, [cover])
   const uncover = () => setCover((was) => (was.src === src && was.on ? { src, on: false } : was))
+  const over = /\babsolute\b/.test(className ?? '')
   return (
-    <>
+    <span className={cn('relative block h-full w-full', over && 'absolute inset-0')}>
       <img
         src={src}
         srcSet={srcSet}
@@ -51,6 +52,6 @@ export function KeptImage({
         className={cn('h-full w-full object-cover', className)}
       />
       {cover.on && <canvas ref={canvas} data-kept="" aria-hidden className={cn('absolute inset-0 h-full w-full object-cover', className)} />}
-    </>
+    </span>
   )
 }

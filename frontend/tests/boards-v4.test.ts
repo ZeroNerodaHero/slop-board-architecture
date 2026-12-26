@@ -163,6 +163,7 @@ test('board catalog is the default dense grid and the list stays a divider', () 
   assert.match(catalog, /TOP_VIEW/)
   assert.match(catalog, /h-\[150px\]/)
   assert.match(keptImage, /object-cover/)
+  assert.match(keptImage, /return \(\s*<span className=\{cn\('relative block h-full w-full', over && 'absolute inset-0'\)\}>\s*<img[\s\S]*\{cover\.on && <canvas [^\n]*'absolute inset-0 [^\n]*\/>\}\s*<\/span>\s*\)/)
   assert.doesNotMatch(catalog, /shadow-|ring-/)
 })
 
