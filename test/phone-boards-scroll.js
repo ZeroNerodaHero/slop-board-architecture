@@ -33,7 +33,7 @@ const scene = (name) => {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"><rect width="320" height="320" fill="hsl(${hue} 45% 55%)"/><circle cx="160" cy="150" r="80" fill="hsl(${(hue + 60) % 360} 60% 75%)"/><path d="M0 320 L120 190 L220 320Z" fill="hsl(${(hue + 200) % 360} 30% 30%)"/></svg>`;
 };
 
-async function open(browser, { size: [width, height], count = 9, feed = FEED, shape = 'bubble', textSize, slow = {}, path = '/?view=boards', scale = 1, hold, fail = [] }) {
+async function open(browser, { size: [width, height], count = 9, feed = FEED, shape = 'bubble', textSize, slow = {}, path = '/?view=boards', scale = 1, hold, visited = false, fail = [] }) {
   const { defaultBrowserType, ...phone } = playwright.devices['iPhone 13'];
   const context = await browser.newContext({ ...phone, deviceScaleFactor: scale, viewport: { width, height }, colorScheme: 'dark', serviceWorkers: 'block' });
   await context.addInitScript(
@@ -54,7 +54,7 @@ async function open(browser, { size: [width, height], count = 9, feed = FEED, sh
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const p = new URL(route.request().url()).pathname;
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
-    if (hold && ['/api/feed', '/api/boards', '/api/board-threads'].includes(p)) await hold;
+    if (hold && page.holds && ['/api/feed', '/api/boards', '/api/board-threads'].includes(p)) await hold;
     if (slow[p]) await wait(slow[p]);
     if (fail.includes(p)) return json({ error: 'none' }, 500);
     if (p.startsWith('/api/chat-images/')) return route.fulfill({ contentType: 'image/svg+xml', body: scene(p) }).catch(() => undefined);
@@ -73,11 +73,12 @@ async function open(browser, { size: [width, height], count = 9, feed = FEED, sh
     return json({ error: 'none' }, 404);
   });
   const page = await context.newPage();
+  page.holds = !visited;
   page.setDefaultTimeout(30000);
   page.live = (id) => sockets.forEach((socket) => socket.send(JSON.stringify({ type: 'board_feed', ...postOf(id, boards) })));
   await page.goto(BASE + path);
   await page.locator('#home-tab-1').waitFor();
-  if (hold || fail.length) return page;
+  if ((hold && !visited) || fail.length) return page;
   await page.locator('#home-boards-map').waitFor();
   await page.locator('[data-post], #home-boards-new-list').first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -95,6 +96,10 @@ const look = (page) =>
     const list = document.querySelector('#home-boards-new-list');
     const map = document.querySelector('#home-boards-map');
     const rows = [...(tab?.querySelectorAll('[data-post]') ?? [])];
+    const rest = scrollY;
+    scrollTo(0, 1e6);
+    const lowest = scrollY;
+    scrollTo(0, rest);
     return {
       high: innerHeight,
       map: box(map),
@@ -103,9 +108,9 @@ const look = (page) =>
       top: list?.scrollTop,
       over: list && list.scrollHeight - list.clientHeight,
       bar: list && list.offsetWidth - list.clientWidth,
-      page: { top: tab.scrollTop, over: tab.scrollHeight - tab.clientHeight },
-      root: { top: scrollY, over: document.documentElement.scrollHeight - document.documentElement.clientHeight },
-      tab: document.querySelector('#home-pages').scrollLeft / innerWidth,
+      page: { top: tab?.scrollTop, over: tab && tab.scrollHeight - tab.clientHeight },
+      root: { top: rest, over: lowest },
+      tab: (document.querySelector('#home-pages')?.scrollLeft ?? 0) / innerWidth,
       rows: rows.map((row) => ({ id: Number(row.dataset.post), ...box(row) })),
       tiles: [...(map?.querySelectorAll('[data-board]') ?? [])].map((tile) => ({ slug: tile.dataset.board, picture: !!tile.querySelector('img'), ...box(tile), cut: [...tile.querySelectorAll('span.truncate')].some((word) => !word.classList.contains('font-sans') && word.scrollWidth > word.clientWidth + 1) }))
     };
@@ -160,6 +165,11 @@ for (const size of [...PHONES, ...LOWER]) {
       expect(at.rows.length === FEED && near(at.rows[0].top, at.list.top), `${at.rows.length} posts`);
       await scrollTo(page, 1e6);
       const end = await until(page, (now) => now.top > 0, 'the list does not scroll');
+      if (SHOTS && count === 9) {
+        await scrollTo(page, ROW * 6 + 24);
+        await shot(page, `${size.join('x')}-${count}-scrolled`);
+        await scrollTo(page, 1e6);
+      }
       expect(end.rows.at(-1).bottom <= end.high - 9, 'the last row is not clear of the edge');
       expect(near(end.map.top, at.map.top, 0) && near(end.word.top, at.word.top, 0), 'the map moved');
       await page.context().close();
@@ -271,7 +281,11 @@ CASES['coming back finds the list where it was'] = async (browser) => {
 for (const [name, size, count, feed] of [['nine boards', [390, 844], 9, FEED], ['a small phone', [320, 568], 9, FEED], ['fifteen boards', [375, 667], 15, FEED], ['no new posts', [390, 844], 9, 0], ['two new posts', [375, 553], 9, 2]]) {
   CASES[`no jump when the answers come: ${name}`] = async (browser) => {
     let go;
-    const page = await open(browser, { size, count, feed, scale: SHOTS ? 2 : 1, hold: new Promise((done) => (go = done)) });
+    const page = await open(browser, { size, count, feed, scale: SHOTS ? 2 : 1, visited: count > 9, hold: new Promise((done) => (go = done)) });
+    if (!page.holds) {
+      page.holds = true;
+      await page.reload();
+    }
     await page.locator('#home-boards-loading').waitFor();
     const places = () =>
       page.evaluate(() => {
