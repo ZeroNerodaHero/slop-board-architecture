@@ -465,37 +465,50 @@ sudo docker stop blog-api admin-api
 ```
 
 4. The databases, from the edge again, in the folder of step 1. Paste the whole block, never a part of it. In this order it
-   - looks that nothing is connected to the `nodentity` database. The live site always is, so there it stops;
-   - reads the three dumps of the backup to their end;
+   - looks that nothing is connected to `nodentity`, `debug` or `blog`. The live site always is, so there it stops;
+   - reads the three dumps of the backup to their end, and looks that `nodentity.dump` has the accounts and `blog.dump` the posts;
    - copies what the node holds now to `/srv/backups/before-restore-<time>` on the edge and reads each copy to its end;
-   - only when all three copies are whole and still nothing is connected, empties the `nodentity` database and restores.
+   - only when all three copies are whole and still nothing is connected, empties the `nodentity` database and restores the three,
+     each only after the one before it ended well.
 
-   When it says `STOP`, nothing was restored, and the line above it often says why. Fix the cause and paste the
-   whole block again: an app that still runs (step 3), somebody who just used the fleet page (gone after two minutes), a full
-   disk or a dropped connection. When it names only `pg_restore`, `pg_dump` or `psql`, an earlier try still runs on the node: run
-   `sudo docker restart database` there first. When `what the node had is in` came before `STOP`, the `nodentity` database can be
-   empty: do not go on to step 6 before the whole block has run well.
+   Only `the databases are in` means it worked: do not go on before it says so. When it says `STOP`, the lines above it often say
+   why. Fix the cause and paste the whole block again: an app that still runs (step 3), somebody who just used the fleet page
+   (gone after two minutes), a full disk or a dropped connection. When it names only `pg_restore`, `pg_dump` or `psql`, an earlier
+   try still runs on the node: run `sudo docker restart database` there first. When it says a dump is of another database or an
+   empty one, take another backup (step 1). After `STOP: nothing was restored` the node's databases are as they were before this
+   paste. After any other `STOP` they are not whole, or can be empty: the apps stay stopped until the block has run well.
 
 ```
 now="before-restore-$(date +%Y%m%d-%H%M%S)"
 part="/srv/backups/unfinished-$now"
 unused() {
-  who="$(ssh thinkpad "sudo docker exec database psql -U nodentity -d nodentity -tAc \"SELECT usename, client_addr, application_name FROM pg_stat_activity WHERE datname = 'nodentity' AND backend_type = 'client backend' AND pid <> pg_backend_pid()\"" </dev/null)" &&
-    { [ -z "$who" ] || { echo "still connected to the database: $who"; false; }; }
+  who="$(ssh thinkpad "sudo docker exec database psql -U nodentity -d nodentity -tAc \"SELECT 'still connected to the database ' || datname, usename, client_addr, application_name FROM pg_stat_activity WHERE datname IN ('nodentity', 'debug', 'blog') AND backend_type = 'client backend' AND pid <> pg_backend_pid()\"" </dev/null)" &&
+    { [ -z "$who" ] || { echo "$who"; false; }; }
 }
 readable() {
   { [ "$(head -c 5 "$1")" = PGDMP ] && cat "$1" | ssh thinkpad 'sudo docker exec -i database pg_restore -f /dev/null'; } ||
     { echo "$1 is not whole"; false; }
 }
+holds() {
+  case "$PWD" in */before-restore-*) return 0 ;; esac
+  list="$(ssh thinkpad 'sudo docker exec -i database pg_restore -l' <"$1")" &&
+    { grep -q " TABLE DATA public $2 " <<<"$list" || { echo "$1 is of another database or an empty one: it has no $2"; false; }; }
+}
 copy() { ssh thinkpad "sudo docker exec database pg_dump -U nodentity -Fc $1" </dev/null >"$part/$1.dump" && readable "$part/$1.dump"; }
 if unused && readable nodentity.dump && readable debug.dump && readable blog.dump &&
+  holds nodentity.dump users && holds blog.dump blog_posts &&
   mkdir -m 0700 "$part" && copy nodentity && copy debug && copy blog && [ ! -e "/srv/backups/$now" ] && mv "$part" "/srv/backups/$now" &&
   echo "what the node had is in /srv/backups/$now" &&
-  unused &&
-  [ -s "/srv/backups/$now/nodentity.dump" ] && ssh thinkpad "sudo docker exec database psql -U nodentity -d nodentity -v ON_ERROR_STOP=1 -qc 'SET client_min_messages = warning; SET lock_timeout = 5000; DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION pg_database_owner; GRANT USAGE ON SCHEMA public TO PUBLIC'" </dev/null; then
-  cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists'
-  cat debug.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d debug --clean --if-exists'
-  cat blog.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d blog --clean --if-exists'
+  unused; then
+  if ! { [ -s "/srv/backups/$now/nodentity.dump" ] && ssh thinkpad "sudo docker exec database psql -U nodentity -d nodentity -v ON_ERROR_STOP=1 -qc 'SET client_min_messages = warning; SET lock_timeout = 5000; DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION pg_database_owner; GRANT USAGE ON SCHEMA public TO PUBLIC'" </dev/null; }; then
+    echo "STOP: the nodentity database can be empty. Do not start the apps. Paste the whole block again"
+  elif cat nodentity.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d nodentity --clean --if-exists' &&
+    cat debug.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d debug --clean --if-exists' &&
+    cat blog.dump | ssh thinkpad 'sudo docker exec -i database pg_restore -U nodentity -d blog --clean --if-exists'; then
+    echo "the databases are in"
+  else
+    echo "STOP: the databases are NOT whole. Do not start the apps. Paste the whole block again"
+  fi
 else
   rm -rf "$part"
   echo "STOP: nothing was restored"
@@ -505,9 +518,8 @@ fi
    The database is emptied because a restore replaces only what the backup knows. A table made after that night would stay, the api
    would make it again and end at each start. `debug` and `blog` are not emptied: they make a table only when it is missing.
 
-   No restore should show an error: any error means stop. After a dropped connection during a restore, go back to the folder of
-   step 1 and run only that `cat` line again, and the ones after it: only then is `COPY failed` with `duplicate key` fine, those rows
-   were already in. Pasting the whole block again is safe too: it makes a new folder and leaves the first one alone.
+   After a dropped connection, go back to the folder of step 1 and paste the whole block again, never one line of it. That is
+   always safe: it makes a new folder and leaves the first one alone.
 
 5. The pictures. The storage has to be stopped and its `/data` empty before the archive goes in: a running one keeps its own
    list of files and does not see the restored ones, and its own volumes next to the restored ones make pictures come and go
@@ -578,8 +590,9 @@ SH
 The databases and the admin log are on the edge, in `/srv/backups/before-restore-<time>`. Nothing removes them by itself, and they
 hold private data. Each paste of step 4 makes one more folder. The first one of this restore holds the databases as the node had
 them, and the oldest `admin-audit-<time>.tar` in these folders is its admin log. To go back, stop the apps with the last two lines of
-step 3, then `cd` into that first folder and paste step 4 there: it restores the dumps of the folder you are in. Start the apps with
-step 6. For the admin log, run this in the folder that has it:
+step 3, then `cd` into that first folder and paste step 4 there: it restores the dumps of the folder you are in. A later
+folder can hold an empty database, and the block does not look for that there. Start the apps with step 6. For the admin log, run
+this in the folder that has it:
 
 ```
 cat admin-audit-<time>.tar | ssh thinkpad 'sudo docker exec -i admin-api tar -C /var/lib/admin-audit -xf -'

@@ -121,14 +121,20 @@ case "$*" in
     esac ;;
   "exec database psql -U nodentity -d nodentity "*pg_stat_activity*)
     [ "$FAKE" != no-answer ] || exit 1
-    [ "$FAKE" != busy ] || echo "nodentity|10.0.0.9|"
-    if [ "$FAKE" = busy-late ] && grep -q copy-blog "$C/did"; then echo "nodentity|10.0.0.9|"; fi ;;
-  "exec database psql -U nodentity -d nodentity "*"DROP SCHEMA public CASCADE; CREATE SCHEMA public "*) say empty-nodentity; : > "$C/nodentity" ;;
+    db="${FAKE##*-}"
+    case "$FAKE" in
+      busy-*) ;;
+      late-*) grep -q copy-blog "$C/did" || exit 0 ;;
+      *) exit 0 ;;
+    esac
+    [[ "$*" != *"'$db'"* ]] || echo "still connected to the database $db|$db|10.0.0.9|" ;;
+  "exec database psql -U nodentity -d nodentity "*"DROP SCHEMA public CASCADE; CREATE SCHEMA public "*) say empty-nodentity; printf 'PGDMP\nempty\nend\n' > "$C/nodentity" ;;
   "exec -i database pg_restore -f /dev/null") [ "$(tail -n 1)" = end ] ;;
+  "exec -i database pg_restore -l") [ "$FAKE" != no-list ] || exit 1; grep 'TABLE DATA' || true ;;
   "exec -i database pg_restore -U nodentity -d "*" --clean --if-exists")
     say "restore-$8"
-    cat > "$C/$8"
-    [ "$FAKE" != harmless ] || { echo "pg_restore: error: cannot drop" >&2; exit 1; } ;;
+    if [ "$FAKE" = "cut-restore-$8" ]; then cat >/dev/null; printf 'PGDMP\nhalf\nend\n' > "$C/$8"; exit 255; fi
+    cat > "$C/$8" ;;
   "exec admin-api tar -C /var/lib/admin-audit -cf - .")
     echo copy-log >> "$C/did"
     case "$FAKE" in
@@ -292,6 +298,13 @@ from() {
 }
 copies() { find "$B" -mindepth 1 -maxdepth 1 -name 'before-restore-*' | sort; }
 first() { copies | head -n 1; }
+tables() {
+  case "$1" in
+    nodentity) echo "7; 0 1 TABLE DATA public user_notes nodentity"; echo "8; 0 2 TABLE DATA public users nodentity" ;;
+    debug) echo "7; 0 1 TABLE DATA public reports nodentity" ;;
+    blog) echo "7; 0 1 TABLE DATA public blog_posts blog" ;;
+  esac
+}
 node() {
   local db
   C="$D/dbs-$1"
@@ -301,7 +314,7 @@ node() {
   mkdir -p "$B/keep-1" "$C/log" "$C/old-log"
   for db in nodentity debug blog; do
     printf 'PGDMP\nnode %s\nend\n' "$db" > "$C/$db"
-    printf 'PGDMP\nbackup %s\nend\n' "$db" > "$B/keep-1/$db.dump"
+    printf 'PGDMP\nbackup %s\n%s\nend\n' "$db" "$(tables "$db")" > "$B/keep-1/$db.dump"
   done
   echo node > "$C/log/actions.jsonl"
   echo backup > "$C/old-log/actions.jsonl"
@@ -319,6 +332,8 @@ node good
 from "$B/keep-1" "$DATABASES"
 is_eq "every copy comes before the emptying, and that before the first restore" "$(did)" "$COPY$RESTORE"
 is_eq "the node holds the backup" "$(rows "$C" "")" "$BACKUP"
+is_eq "the last line says the databases are in" "$(tail -n 1 <<< "$OUT")" "the databases are in"
+is_eq "a good run never says STOP" "$(grep -c STOP <<< "$OUT" || true)" 0
 is_eq "the folder holds what the node had" "$(rows "$(first)" .dump)" "$NODE"
 is_eq "only its owner can open the folder" "$(ls -ld "$(first)" | cut -c1-10)" "drwx------"
 is_eq "the backup's own folder gets no extra file" "$(ls "$B/keep-1" | tr '\n' ' ')" "admin-audit.tar.gz blog.dump debug.dump nodentity.dump "
@@ -326,17 +341,29 @@ sleep 1
 from "$B/keep-1" "$DATABASES"
 is_eq "a repeat makes a second folder" "$(copies | grep -c .)" 2
 is_eq "a repeat keeps the first copy" "$(rows "$(first)" .dump)" "$NODE"
-: > "$C/did"
-from "$B/keep-1" "$(grep -F 'cat debug.dump |' <<< "$DATABASES")"
-is_eq "one restore can be repeated by itself" "$(did)" "restore-debug "
-is_eq "and it keeps the first copy too" "$(rows "$(first)" .dump)" "$NODE"
 sleep 1
 from "$(first)" "$DATABASES"
 is_eq "pasted in the first folder it goes back" "$(rows "$C" "")" "$NODE"
+is_eq "and it says so" "$(tail -n 1 <<< "$OUT")" "the databases are in"
 
-node harmless
-from "$B/keep-1" "$DATABASES"
-is_eq "a harmless error does not skip the other restores" "$(did)" "$COPY$RESTORE"
+not_in() {
+  has "$1: it says STOP" "$OUT" "STOP: $2"
+  has "$1: it says to paste the whole block again" "$(tail -n 1 <<< "$OUT")" "Do not start the apps. Paste the whole block again"
+  is_eq "$1: it does not say that all is well, or that nothing was done" "$(grep -cE 'databases are in|nothing was restored' <<< "$OUT" || true)" 0
+}
+for db in nodentity debug blog; do
+  for broken in no cut; do
+    node "$broken-restore-$db"
+    from "$B/keep-1" "$DATABASES"
+    is_eq "$broken-restore-$db: no restore comes after it" "$(did)" "$COPY${RESTORE%%"restore-$db "*}restore-$db "
+    not_in "$broken-restore-$db" "the databases are NOT whole"
+    is_eq "$broken-restore-$db: the copies stay" "$(rows "$(first)" .dump)" "$NODE"
+    export FAKE=good
+    sleep 1
+    from "$B/keep-1" "$DATABASES"
+    is_eq "$broken-restore-$db: the whole block again finishes it" "$(rows "$C" "")$(tail -n 1 <<< "$OUT")" "${BACKUP}the databases are in"
+  done
+done
 
 for db in nodentity debug blog; do
   for broken in failed empty cut garbage; do
@@ -347,16 +374,34 @@ for db in nodentity debug blog; do
     is_eq "a $broken copy of $db: no folder is left" "$(ls "$B")" keep-1
   done
 done
-for stop in busy no-answer; do
+for stop in busy-nodentity busy-debug busy-blog no-answer; do
   node "$stop"
   from "$B/keep-1" "$DATABASES"
   is_eq "$stop: the node is left as it is" "$(did)$(rows "$C" "")" "$NODE"
-  has "$stop: it says so" "$OUT" "STOP"
+  has "$stop: it says so" "$OUT" "STOP: nothing was restored"
+  case "$stop" in busy-*) has "$stop: it says where" "$OUT" "still connected to the database ${stop#busy-}|" ;; esac
 done
-node busy-late
+for db in nodentity debug blog; do
+  node "late-$db"
+  from "$B/keep-1" "$DATABASES"
+  is_eq "an app that comes to $db during the copies: nothing is emptied or restored" "$(did)$(rows "$C" "")" "$COPY$NODE"
+  has "an app that comes to $db during the copies: it says so" "$OUT" "still connected to the database $db|"
+done
+for db in nodentity blog; do
+  for other in nodentity debug blog empty; do
+    [ "$other" != "$db" ] || continue
+    node good
+    { printf 'PGDMP\nbackup %s\n' "$other"; tables "$other"; echo end; } > "$B/keep-1/$db.dump"
+    from "$B/keep-1" "$DATABASES"
+    is_eq "$db.dump of $other: the node is left as it is" "$(did)$(rows "$C" "")" "$NODE"
+    has "$db.dump of $other: it says which file" "$OUT" "$db.dump is of another database or an empty one"
+    has "$db.dump of $other: it says STOP" "$OUT" "STOP: nothing was restored"
+  done
+done
+node no-list
 from "$B/keep-1" "$DATABASES"
-is_eq "an app that comes during the copies: nothing is emptied or restored" "$(did)$(rows "$C" "")" "$COPY$NODE"
-has "an app that comes during the copies: it says so" "$OUT" "still connected to the database: nodentity|10.0.0.9|"
+is_eq "no answer about the tables: the node is left as it is" "$(did)$(rows "$C" "")" "$NODE"
+is_eq "no answer about the tables: the file is not blamed" "$(grep -c 'another database' <<< "$OUT" || true)" 0
 for db in nodentity debug blog; do
   for broken in missing empty cut garbage; do
     node good
@@ -375,9 +420,9 @@ node no-empty-nodentity
 from "$B/keep-1" "$DATABASES"
 is_eq "the emptying fails: nothing is restored" "$(did)$(rows "$C" "")" "${COPY}empty-nodentity $NODE"
 is_eq "the emptying fails: the copies stay" "$(rows "$(first)" .dump)" "$NODE"
-has "the emptying fails: it says so" "$OUT" "STOP"
+not_in "the emptying fails" "the nodentity database can be empty"
 node good
-EMPTYING="$(grep -F 'DROP SCHEMA' <<< "$DATABASES" | sed 's/; then$//' || true)"
+EMPTYING="$(grep -F 'DROP SCHEMA' <<< "$DATABASES" | sed 's/^  if ! { //; s/; }; then$//; s/; then$//' || true)"
 is_eq "one line empties, and only the nodentity database" "$(grep -c . <<< "$EMPTYING" || true)$(grep -oE 'psql .*-d [a-z]+' <<< "$EMPTYING" || true)" "1psql -U nodentity -d nodentity"
 from "$B/keep-1" "$EMPTYING"
 is_eq "that line by itself does nothing without the copies" "$(did)$(rows "$C" "")" "$NODE"
@@ -539,7 +584,7 @@ sql nodentity "CREATE DATABASE blog"
 B="$D/real"
 mkdir -p "$B/keep-1" "$D/real-log"
 for db in nodentity debug blog; do
-  sql "$db" "CREATE TABLE accounts (id int PRIMARY KEY); CREATE TABLE posts (id int REFERENCES accounts, who text, body text); INSERT INTO accounts SELECT generate_series(1, 3000); INSERT INTO posts SELECT id, 'backup', md5(id::text) FROM accounts"
+  sql "$db" "CREATE TABLE users (id int); CREATE TABLE blog_posts (id int); CREATE TABLE accounts (id int PRIMARY KEY); CREATE TABLE posts (id int REFERENCES accounts, who text, body text); INSERT INTO accounts SELECT generate_series(1, 3000); INSERT INTO posts SELECT id, 'backup', md5(id::text) FROM accounts"
   "$REAL" exec "$DB" pg_dump -U nodentity -Fc "$db" > "$B/keep-1/$db.dump"
   sql "$db" "UPDATE posts SET who = 'node'"
 done
@@ -549,6 +594,7 @@ tar -C "$D/real-log" -cf - . | gzip -1 > "$B/keep-1/admin-audit.tar.gz"
 from "$B/keep-1" "$DATABASES"
 is_eq "the databases hold the backup" "$(real_rows)" "backup backup backup "
 is_eq "no restore had an error" "$(grep -c error <<< "$OUT" || true)" 0
+is_eq "the last line says the databases are in" "$(tail -n 1 <<< "$OUT")" "the databases are in"
 from "$B/keep-1" "$ADMIN_LOG"
 is_eq "the admin log is the one of the backup" "$("$REAL" exec "$DB" cat /var/lib/admin-audit/actions.jsonl)" backup
 is_eq "the node's own admin log is kept" "$(logged "$(first)"/admin-audit-*.tar)" node
@@ -616,6 +662,7 @@ for file in "${NIGHTS[@]}"; do
   cp "$B/blog-$(name_of "$blog").dump" "$B/$night/blog.dump"
   from "$B/$night" "$DATABASES"
   is_eq "a night of $night: no restore has an error" "$(grep -m 1 'error' <<< "$OUT" || true)" ""
+  is_eq "a night of $night: the last line says the databases are in" "$(tail -n 1 <<< "$OUT")" "the databases are in"
   is_eq "a night of $night: the api can apply the rest" "$(up nodentity schema_migrations "${MAIN[@]}" | grep -m 1 ERROR || true)" ""
   is_eq "a night of $night: the blog can too" "$(up blog blog_schema_migrations "${BLOG[@]}" | grep -m 1 ERROR || true)" ""
   is_eq "a night of $night: it has the accounts of the backup" "$(sql nodentity "SELECT name FROM users")" backup
@@ -628,8 +675,28 @@ for _ in $(seq 100); do
   sleep 0.1
 done
 from "$B/$night" "$DATABASES"
-has "an app that is connected and rests: it stops" "$OUT" "still connected to the database: admin_ro"
+has "an app that is connected and rests: it stops" "$OUT" "still connected to the database nodentity|admin_ro|"
 is_eq "an app that is connected and rests: no table is gone" "$(diff <(shape nodentity) <(echo "$WANT") | head -n 5)" ""
+"$REAL" exec "$DB" sh -c '{ echo "SELECT 1;"; sleep 60; } | psql -U nodentity -d blog' >/dev/null 2>&1 &
+for _ in $(seq 100); do
+  [ "$(sql nodentity "SELECT count(*) FROM pg_stat_activity WHERE datname = 'blog'")" = 0 ] || break
+  sleep 0.1
+done
+from "$B/$night" "$DATABASES"
+has "somebody on the blog: it says so" "$OUT" "still connected to the database blog|nodentity|"
+mkdir "$B/swapped"
+cp "$B/$night/debug.dump" "$B/swapped/"
+cp "$B/$night/blog.dump" "$B/swapped/"
+cp "$B/$night/blog.dump" "$B/swapped/nodentity.dump"
+sql postgres "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('nodentity', 'blog')" >/dev/null
+from "$B/swapped" "$DATABASES"
+has "the blog's dump under the main name: it stops" "$OUT" "nodentity.dump is of another database or an empty one"
+is_eq "the blog's dump under the main name: no table is gone" "$(diff <(shape nodentity) <(echo "$WANT") | head -n 5)" ""
+"$REAL" exec "$DB" sh -c '{ echo "BEGIN; SELECT count(id) FROM users;"; sleep 60; } | psql -U admin_ro -d nodentity' >/dev/null 2>&1 &
+for _ in $(seq 100); do
+  [ "$(sql nodentity "SELECT count(*) FROM pg_stat_activity WHERE usename = 'admin_ro' AND state = 'idle in transaction'")" = 0 ] || break
+  sleep 0.1
+done
 mkdir -p "$B/before-restore-lock" && echo copy > "$B/before-restore-lock/nodentity.dump"
 from "$B/$night" "now=before-restore-lock
 $EMPTYING"
