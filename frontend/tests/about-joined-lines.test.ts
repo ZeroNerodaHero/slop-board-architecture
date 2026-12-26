@@ -147,6 +147,50 @@ test('marks that meet and look right are saved as before', () => {
   assert.equal(line('<em>one</em><em><em>ten</em></em>'), '*one***ten**');
 });
 
+test('a typed star is a plain sign wherever it would be read as a mark', () => {
+  for (const [html, md] of [
+    ['<em>summer sale</em>*without tax', '*summer sale*\\*without tax'],
+    ['<em>5 euro</em>*', '*5 euro*\\*'],
+    ['<em>one *</em>', '*one \\**'],
+    ['*<strong>one</strong>', '\\***one**'],
+    ['<em>5*</em><em>6</em>', '*5\\*6*'],
+    ['<em>5</em><em>*6</em>', '*5\\*6*'],
+    ['* see 2*3*4', '* see 2\\*3\\*4'],
+    ['my *star* here', 'my \\*star\\* here'],
+    ['2*3*4', '2\\*3\\*4'],
+    ['\\<em>one</em>', '\\\\*one*'],
+    [`${LINK}5*</a>**x*`, '[5*](https://x.example/a)\\*\\*x*'],
+    ['<span data-size="lg"><em>one</em>*</span>', '{lg|*one*\\*}']
+  ] as const) {
+    assert.equal(line(html), md);
+    assert.equal(line(inline(md)), md);
+  }
+  assert.equal(line('<em>one</em>* https://x.example/a*b'), '*one*\\* https://x.example/a*b');
+  assert.equal(htmlToMarkdown('<ul><li><em>one</em>*ten</li></ul>'), '- *one*\\*ten');
+  assert.equal(htmlToMarkdown('<h2><em>one</em>*ten</h2>'), '## *one*\\*ten');
+  assert.equal(htmlToMarkdown('<p><strong>one<br>*ten*</strong></p>'), '**one**\n**\\*ten\\***');
+});
+
+test('a typed star that reads as a star is saved as before', () => {
+  for (const html of ['5*', 'tickets 5 euro * and * without tax', '5 * 3 = 15', 'see (*)', '* one', 'https://x.example/a*b', '\\*one\\*', '¯\\_(ツ)_/¯', 'f**k']) assert.equal(line(html), html);
+  for (const md of ['*a****b c*', '**5*****6**', '*one***ten*']) assert.equal(line(inline(md)), md);
+  assert.equal(line('<em>one</em> *ten'), '*one* *ten');
+  assert.equal(line('<strong>one</strong>*'), '**one***');
+});
+
+test('a line grows only by the stars that would be marks', () => {
+  for (const html of [`*${'5* '.repeat(3000)}`, `${'5* '.repeat(3000)}*a* b`]) {
+    const md = line(html);
+    assert.ok(md !== html.trim() && md.length < html.length + 4, `${md.length}`);
+  }
+});
+
+test('a long row of typed stars before italic words is written in a moment', () => {
+  const before = performance.now();
+  assert.equal(line(`${'*'.repeat(9600)}<em>a</em>`), `${'\\*'.repeat(9600)}*a*`);
+  assert.ok(performance.now() - before < 3000, `${performance.now() - before} ms`);
+});
+
 test('no two marks that meet show a sign or lose a look', () => {
   const stacks = STACKS.flatMap((a) => [[a], ['em', a], [a, 'em'], ['em', 'strong', a], ['strong', 'em', a]]).filter((tags) => new Set(tags).size === tags.length);
   for (const a of stacks)

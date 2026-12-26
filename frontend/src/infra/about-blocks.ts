@@ -993,10 +993,18 @@ const LEAN_ON = '\ufdd0';
 const LEAN_OFF = '\ufdd1';
 const BOLD_ON = '\ufdd2';
 const BOLD_OFF = '\ufdd3';
+const TYPED_STAR = '\ufdd4';
+const TYPED_SLASH = '\ufdd5';
+const OWN_SIGNS = /[\ufdd0-\ufdd5]/g;
 const STAR_SIGNS = /[\ufdd0-\ufdd3]/g;
-const LEANS_MEET = /(?<![*\ufdd1\ufdd3])\ufdd1\ufdd0(?![*\ufdd0\ufdd2])/g;
+const TYPED_SIGNS = /[\ufdd4\ufdd5]/g;
+const SIGNS_IN_TEXT = /\\[\\`*_{}[\]()#+\-.!~>|<&"']|\\(?=\s*$)|\*/g;
+const ADDRESS_OR_SIGN = /\]\((?:[^()\s\ufdd4\ufdd5]|\([^()\s\ufdd4\ufdd5]*\))+\)|https?:\/\/[^\s<>"]+|[\ufdd4\ufdd5]/g;
+const LEANS_MEET = /(?<![\ufdd1\ufdd3])\ufdd1\ufdd0(?![\ufdd0\ufdd2])/g;
+const LEANS_MEET_ALONE = /(?<![*\ufdd1\ufdd3\ufdd4])\ufdd1\ufdd0(?![\ufdd0\ufdd2\ufdd4])/g;
 const LEANING = /\ufdd0[^\ufdd0\ufdd1]*\ufdd1/g;
-const BOLDS_MEET = /(?<!\*)\ufdd3\ufdd2(?!\*)/g;
+const BOLDS_MEET = /\ufdd3\ufdd2/g;
+const BOLDS_MEET_ALONE = /(?<![*\ufdd4])\ufdd3\ufdd2(?!\ufdd4)/g;
 const LEAN_TAGS = new Set(['i', 'em']);
 const MD_MARKS: Record<string, string> = { u: '__', s: '~~', strike: '~~', del: '~~' };
 
@@ -1046,11 +1054,11 @@ function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
     if (typeof n === 'string') {
       const text = n
         .replace(/\u200b/g, '')
-        .replace(STAR_SIGNS, '')
+        .replace(OWN_SIGNS, '')
         .replace(/\u00a0/g, ' ')
         .replace(/[\t\n\r]+/g, ' ')
         .replace(/\{(?=(?:xs|sm|lg|xl|2xl)\|)/g, '\\{');
-      out += sized ? text.replace(/\}/g, '\\}') : text;
+      out += (sized ? text.replace(/\}/g, '\\}') : text).replace(SIGNS_IN_TEXT, (sign) => (sign === '*' ? TYPED_STAR : sign === '\\' ? TYPED_SLASH : sign));
       continue;
     }
     if (n.tag === 'br') {
@@ -1075,11 +1083,49 @@ function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
   return out;
 }
 
-function inlineMd(nodes: HNode[], bold: Bold = 'mark'): string {
-  return markedMd(nodes, false, bold)
-    .replace(LEANS_MEET, '')
-    .replace(LEANING, (words) => words.replace(BOLDS_MEET, ''))
+function starred(line: string, leans: RegExp, bolds: RegExp): string {
+  return line
+    .replace(leans, '')
+    .replace(LEANING, (words) => words.replace(bolds, ''))
     .replace(STAR_SIGNS, (sign) => (sign < BOLD_ON ? '*' : '**'));
+}
+
+const asTyped = (s: string) => s.replace(TYPED_SIGNS, (sign) => (sign === TYPED_STAR ? '*' : '\\'));
+
+const readBack = (line: string) => inline(line).replace(/<\/?a\b[^>]*>|<\/em><em>|<\/strong><strong>/g, '');
+
+const signsIn = (html: string) => html.match(TYPED_SIGNS)?.length ?? 0;
+
+function writtenLine(line: string): string {
+  const alone = starred(line, LEANS_MEET_ALONE, BOLDS_MEET_ALONE);
+  const typed = asTyped(alone);
+  if (typed === alone || typed.search(/[*\\]/) === typed.length - 1) return typed;
+  const whole = starred(line, LEANS_MEET, BOLDS_MEET);
+  const shown = readBack(whole);
+  const want = asTyped(shown);
+  if (readBack(typed) === want) return typed;
+  const kept = Array.from({ length: signsIn(whole) }, () => false);
+  let last = -1;
+  for (let step = 2; ; step *= 2) {
+    let sign = 0;
+    const now = whole.replace(ADDRESS_OR_SIGN, (found) => {
+      const slash = found.length === 1 && kept[sign] ? '\\' : '';
+      sign += signsIn(found);
+      return slash + asTyped(found);
+    });
+    const read = readBack(now);
+    if (read === want) return now;
+    const left = [...kept.keys()].filter((i) => !kept[i]);
+    if (!left.length) return typed;
+    let at = 0;
+    while (read[at] === want[at]) at += 1;
+    const beside = at <= last || /[\ufdd4\ufdd5](?:<[^>]*>)*$/.test(shown.slice(0, at));
+    const from = signsIn(shown.slice(0, at)) - (beside ? 1 : 0);
+    const next = left.findIndex((i) => i >= from);
+    const start = next < 0 || (step > 2 && next > left.length - step) ? Math.max(0, left.length - step) : next;
+    for (const i of left.slice(start, start + step)) kept[i] = true;
+    last = at;
+  }
 }
 
 type MdBlock = { kind: 'p' | 'h2' | 'h3' | 'ul' | 'ol' | 'quote'; lines: string[] };
@@ -1108,7 +1154,9 @@ function splitAtBreaks(nodes: HNode[]): HNode[][] {
   return lines;
 }
 
-const textLines = (nodes: HNode[], bold: Bold = 'mark') => splitAtBreaks(nodes).flatMap((line) => linesOf(inlineMd(line, bold)));
+const signedLines = (nodes: HNode[], bold: Bold = 'mark') => splitAtBreaks(nodes).flatMap((line) => linesOf(markedMd(line, false, bold)));
+
+const textLines = (nodes: HNode[]) => signedLines(nodes).map(writtenLine);
 
 function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
   let run: HNode[] = [];
@@ -1124,11 +1172,11 @@ function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
     }
     flush();
     if (n.tag === 'ul' || n.tag === 'ol') {
-      const lines = n.kids.flatMap((k) => (typeof k !== 'string' && k.tag === 'li' ? [linesOf(inlineMd(k.kids)).join(' ')] : linesOf(inlineMd([k]))));
+      const lines = n.kids.flatMap((k) => (typeof k !== 'string' && k.tag === 'li' ? [writtenLine(linesOf(markedMd(k.kids, false, 'mark')).join(' '))] : linesOf(markedMd([k], false, 'mark')).map(writtenLine)));
       const items = lines.filter(Boolean);
       if (items.length) out.push({ kind: n.tag, lines: items });
     } else if (/^h[1-6]$/.test(n.tag)) {
-      const text = linesOf(inlineMd(n.kids)).join(' ');
+      const text = writtenLine(linesOf(markedMd(n.kids, false, 'mark')).join(' '));
       if (text) out.push({ kind: Number(n.tag[1]) <= 2 ? 'h2' : 'h3', lines: [text] });
     } else if (n.tag === 'blockquote') {
       const lines = textLines(n.kids);
@@ -1136,8 +1184,8 @@ function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
     } else if (n.kids.some((k) => typeof k !== 'string' && BLOCK_TAGS.has(k.tag))) mdBlocks(n.kids, out);
     else {
       const level = headLevel(n.kids);
-      const lines = textLines(n.kids, level ? 'line' : 'mark');
-      if (lines.length) out.push({ kind: 'p', lines: level ? lines.map((l, i) => (i && !inline(l).includes('<') ? `**${l}**` : `${'#'.repeat(level)} ${l}`)) : lines });
+      const lines = signedLines(n.kids, level ? 'line' : 'mark');
+      if (lines.length) out.push({ kind: 'p', lines: lines.map((l, i) => (!level ? writtenLine(l) : i && !inline(starred(l, LEANS_MEET_ALONE, BOLDS_MEET_ALONE)).includes('<') ? writtenLine(`**${l}**`) : `${'#'.repeat(level)} ${writtenLine(l)}`)) });
     }
   }
   flush();

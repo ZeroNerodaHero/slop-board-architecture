@@ -318,3 +318,10 @@ test('one line of words over a pick is joined by the editor, two lines are left 
     assert.equal(press('insertText', words), left);
   }
 });
+
+test('a letter over a break inside a paragraph is written by the editor and keeps both marks', () => {
+  open('**one**\n**ten**');
+  pick([0, 2], [0, 4]);
+  assert.equal(press('insertText', 'q'), false);
+  assert.equal(html(), lines('<strong>onq</strong><strong>en</strong>'));
+});
