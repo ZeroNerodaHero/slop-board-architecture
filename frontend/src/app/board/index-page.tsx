@@ -5,6 +5,7 @@ import { useNow } from '@/app/board/clock'
 import { boardColor, useBoards, useEveryBoardThreads, useFeedFrames } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { RowThumb } from '@/app/board/lead-thumb'
+import { boardHue } from '@/app/home/board-hue'
 import type { ThreadCard } from '@/contracts/model'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { PageFrame } from '@/shared-components/PageFrame'
@@ -33,7 +34,7 @@ const W = 600
 const H = 72
 const PAD = 6
 const COLS = 'md:grid md:grid-cols-[11.75rem_minmax(0,1fr)_auto] md:items-center'
-const ROW = 'flex min-h-11 flex-col gap-2 px-3 py-2.5 md:h-[84px] md:gap-0 md:py-0'
+const ROW = 'flex min-h-11 flex-col gap-2 py-2.5 pl-3.5 pr-3 md:h-[84px] md:gap-0 md:py-0'
 const BONE_ROWS = 6
 
 function shortWhen(at: number, now: number): string {
@@ -114,7 +115,7 @@ function Thumbs({ thumbs }: { thumbs: Activity['thumbs'] }) {
       {Array.from({ length: 6 }).map((_, i) => {
         const shot = thumbs[i]
         return (
-          <span key={i} className="block h-9 w-9 overflow-hidden rounded-control bg-backgroundTertiary md:h-10 md:w-10">
+          <span key={i} className="block h-9 w-9 overflow-hidden rounded-control bg-backgroundTertiary group-hover:bg-[color-mix(in_srgb,var(--board-picture)_50%,transparent)] md:h-10 md:w-10">
             {shot && <RowThumb src={shot} className="opacity-80 group-hover:opacity-100" />}
           </span>
         )
@@ -125,7 +126,7 @@ function Thumbs({ thumbs }: { thumbs: Activity['thumbs'] }) {
 
 function Counts({ threads, posts, when }: { threads: number; posts: number; when: string }) {
   return (
-    <span className="flex shrink-0 items-center gap-1.5 font-code text-xs tabular-nums text-textTertiary">
+    <span className="flex shrink-0 items-center gap-1.5 font-code text-xs tabular-nums text-textTertiary group-hover:text-textSecondary">
       <Tooltip content={counted(threads, 'thread', 'threads')}>
         <span role="img" aria-label={counted(threads, 'thread', 'threads')} className="inline-flex w-9 items-center justify-end gap-0.5">
           <RiStackLine aria-hidden size={12} />
@@ -149,7 +150,7 @@ function RowBones() {
     <Skeleton id="board-index-skeleton">
       <ul>
         {Array.from({ length: BONE_ROWS }, (_, i) => (
-          <li key={i} className={cn('border-b border-l-2 border-primaryStroke border-l-transparent last:border-b-0', ROW, COLS)}>
+          <li key={i} className={cn('border-b border-primaryStroke last:border-b-0', ROW, COLS)}>
             <span className="flex h-5 items-center gap-2.5">
               <Bone className="h-4 w-28" />
             </span>
@@ -185,7 +186,6 @@ export function BoardIndex() {
       board,
       n: String(i + 1).padStart(2, '0'),
       when: last ? shortWhen(last, now) : '',
-      color: boardColor(board.hue),
       activity: activityOf(active, now)
     }
   })
@@ -215,16 +215,17 @@ export function BoardIndex() {
               <Link
                 to={`/board/${row.board.slug}`}
                 className={cn(
-                  'group rounded-control border-l-2 border-l-transparent outline-none hover:border-l-[color:var(--scope)] hover:bg-backgroundTertiary/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
+                  'group outline-none [--scope:var(--board)] hover:bg-[color:var(--board-row)] hover:[--scope:var(--board-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
+                  'max-md:[li:first-child>&]:rounded-t-[calc(var(--r-panel)-1px)] [li:last-child>&]:rounded-b-[calc(var(--r-panel)-1px)]',
                   ROW,
                   COLS
                 )}
-                style={{ ['--scope' as string]: row.color }}
+                style={{ ...boardHue(row.board.hue), ['--board' as string]: boardColor(row.board.hue) }}
               >
                 <span className="flex items-center gap-2.5 md:w-auto">
-                  <Pulse recent={row.activity.recent} color={row.color} />
-                  <span className="w-6 shrink-0 font-code text-xs tabular-nums text-textTertiary">{row.n}</span>
-                  <span className="min-w-0 flex-1 truncate font-code text-sm" style={{ color: row.color }}>
+                  <Pulse recent={row.activity.recent} color="var(--scope)" />
+                  <span className="w-6 shrink-0 font-code text-xs tabular-nums text-textTertiary group-hover:text-textSecondary">{row.n}</span>
+                  <span className="min-w-0 flex-1 truncate font-code text-sm text-[color:var(--scope)]">
                     /{row.board.title}/
                   </span>
                   <span className="md:hidden">
@@ -232,7 +233,7 @@ export function BoardIndex() {
                   </span>
                 </span>
                 <span className="block h-14 min-w-0 overflow-hidden md:mx-3 md:h-[60px]">
-                  <Trace activity={row.activity} color={row.color} id={row.board.slug} />
+                  <Trace activity={row.activity} color="var(--scope)" id={row.board.slug} />
                 </span>
                 <span className="flex items-center justify-between gap-3 md:justify-end md:pr-3">
                   <Thumbs thumbs={row.activity.thumbs} />
