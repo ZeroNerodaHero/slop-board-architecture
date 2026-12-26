@@ -20,7 +20,7 @@ const card = (i, more) => ({
   slug: `t${i}`, board: 'tech', subject: `${i % 3 === 0 ? 'apple' : i % 3 === 1 ? 'banana' : 'cherry'} ${i}`, opNum: 5000 - i, opName: null, createdAt: NOW - ((i * 37) % COUNT) * 60000, bumpedAt: NOW - i * 60000, lastPostAt: NOW - i * 60000,
   replies: (i * 7) % 90, images: 1, views: 9, sticky: false, sunk: false, closed: false, excerpt: text(i).slice(0, 140), opText: text(i), thumb: `/api/chat-images/p${i}`, last: [], ...more
 });
-const old = (i) => card(1000 + i, { opNum: 1000 - i, bumpedAt: NOW - (1000 + i) * 60000, closed: true, archived: true });
+const old = (i) => card(1000 + i, { opNum: 1000 - ((i * 37) % OLD), bumpedAt: NOW - (1000 + i) * 60000, closed: true, archived: true });
 const hit = ({ slug, board, subject, opNum, createdAt, bumpedAt, excerpt, opText, replies, images, lastPostAt, archived = false }, line = null) => ({
   board, hue: 120, slug, subject, archived, archivedAt: archived ? bumpedAt : null, at: createdAt, line, excerpt: archived ? null : excerpt, text: opText.slice(0, 300), no: opNum, thumb: null, video: false, replies, images, lastPostAt
 });
@@ -30,9 +30,13 @@ const none = { items: [], more: false };
 function answer(p, asks, now) {
   if (p === '/api/search/all') {
     const words = asks.get('q').toLowerCase().split(/\s+/);
-    const from = now.archive.concat(asks.get('archived') ? [] : now.cards).filter((one) => words.every((word) => `${one.subject} ${one.opText} ${one.full ?? ''}`.toLowerCase().includes(word)) && one.opNum < Number(asks.get('before') ?? 1e9));
-    from.sort((a, b) => b.opNum - a.opNum);
-    return { boards: none, replies: none, groups: none, people: none, threads: { items: from.slice(0, 20).map((one) => hit(one)), more: from.length > 20 } };
+    const from = now.archive.concat(asks.get('archived') ? [] : now.cards).filter((one) => words.every((word) => `${one.subject} ${one.opText} ${one.full ?? ''}`.toLowerCase().includes(word)));
+    const archived = asks.get('archived') === 'true';
+    const place = (one) => (archived ? one.bumpedAt : one.opNum);
+    const after = Number(asks.get(archived ? 'cursor' : 'before') ?? Infinity);
+    const rest = from.filter((one) => place(one) < after).sort((a, b) => place(b) - place(a));
+    const more = rest.length > 20;
+    return { boards: none, replies: none, groups: none, people: none, threads: { items: rest.slice(0, 20).map((one) => hit(one)), more, ...(archived && more && { next: `${place(rest[19])}` }) } };
   }
   if (p === '/api/me/threads') return { posted: [], opened: [] };
   if (p === '/api/me/board-filters') return { hiddenBoards: [], words: ['rotten'], hiddenThreads: [] };
@@ -324,7 +328,11 @@ const TESTS = {
     await page.keyboard.type('few');
     expect((await seen(page)).rows.length === 50, 'the loaded ones at once');
     await until(page, (at) => at.words === 'few' && page.asked.length > 0, 'asks');
-    for (const end = Date.now() + 8000; Date.now() < end && (await seen(page)).rows.length < OLD; await wait(100)) await scrollBy(page, 1e5);
+    for (const end = Date.now() + 8000; Date.now() < end && (await seen(page)).rows.length < OLD; await wait(100)) {
+      const { rows } = await seen(page);
+      expect(same(rows, slugs(many(rows.length, old))), 'a later page came in between');
+      await scrollBy(page, 1e5);
+    }
     const now = await until(page, (at) => at.rows.length === OLD, 'all of them');
     expect(same(now.rows, slugs(many(OLD, old))), 'another order');
     expect(page.asked.every((ask) => ask.board === 'tech' && ask.archived === 'true'), JSON.stringify(page.asked[0]));

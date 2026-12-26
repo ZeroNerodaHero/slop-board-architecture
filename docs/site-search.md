@@ -42,7 +42,10 @@ a thread does.
 archived, that have every word in the title or in the first post, newest first.
 
 - 20 at most. `before=<no of the last one>` gives the next ones.
-- `archived=true` leaves the open threads out. `archivedAt` says when a thread was archived, and is null for an open one.
+- `archived=true` leaves the open threads out and goes in the order of the archive, newest archived first (`archived_at`, then `id`).
+  `next` is there while there is more, and `cursor=<next>` gives the next ones. a page from before the cursor sends `before=` here
+  too, and goes on behind that thread in the same order. a cursor that cannot be read is a 400.
+- `archivedAt` says when a thread was archived, and is null for an open one.
 - a board that is not there, was taken down or is hidden by the login (`board_filter_boards`) gives the same empty answer as
   words that are nowhere, so the answer does not tell which it is.
 - the letters, the words, the time limit and the 180 a minute are the same, and both searches count together.
@@ -78,7 +81,7 @@ index on the text of replies is not read any more. the group index is on one exp
 index (a rare word) and walking back from the newest post (a common one), so the queries are never kept as prepared
 statements with a plan for any word.
 
-the search of one board asks for the newest 21 by title and the newest 21 by text on their own and joins them, so each half can
+the search of one board asks for the first 21 by title and the first 21 by text on their own and joins them, so each half can
 use its index or walk back from the newest post. measured on 60,000 threads (29,000 on one board) and 720,000 replies: at most
 12 ms for any word and board, where the search of the whole site took up to 25 ms with replies and 24 ms without.
 
@@ -190,7 +193,9 @@ else on the page stay.
   thread that came in live is cut (280 letters, `FEED_CHARS`) until the list is read again. while there is one, the server is
   asked too, and `no threads found` waits for it.
 - the archive is loaded in pages. a search in it narrows the loaded ones at once and asks for the others with `archived=true`, 20
-  at a time as the end comes near. they are put in at their place by `archivedAt`. one letter alone only looks at the loaded ones.
+  at a time as the end comes near. they come in the order of the archive (`archivedAt`), so a later page goes below the ones before it. one letter alone only looks at the loaded ones.
+- a thread that only the server found (deep in an archived first post, or in a live one that was cut) is in the list only while
+  the answer is for the very words in the field (`foundCards`). an answer for other words shows only what the page finds itself.
 - 100 threads are drawn, and 100 more as the end comes near (`useDrawnCards`). a search counts from 100 again.
 - the threads of the board that were drawn stay in the page while a search hides them (`hidden`), so clearing the words draws no picture again.
 - every letter filters the whole list at once, and the first paint has all the cards that fit in the window (`usePainted`). cards below that had to be built, and the marks on them, follow in the next frame. clearing the words is one step, so the scroll place is right at once.

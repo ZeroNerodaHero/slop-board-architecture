@@ -12,7 +12,7 @@ registerHooks({
 })
 await import('./alias.ts')
 
-const { cardHolds, drawnOf, isCut, lineOf, NOTHING, reach, tidy } = await import('../src/app/board/board-search.ts')
+const { cardHolds, cardOf, drawnOf, foundCards, isCut, lineOf, NOTHING, reach, tidy } = await import('../src/app/board/board-search.ts')
 const { foundPieces } = await import('../src/utils/found-words.ts')
 
 const card = (slug: string, more: Partial<ThreadCard> = {}): ThreadCard => ({
@@ -88,4 +88,18 @@ test('the list of an open thread is drawn past that thread', () => {
 
 test('spaces around and between the words count once', () => {
   assert.equal(tidy('  green   apples '), 'green apples')
+})
+
+test('an answer for other words keeps no thread the words are not in, and the exact answer keeps its own', () => {
+  const hits = ['deep', 'cut', 'rotten'].map((slug) => ({ board: 'tech', hue: 1, slug, subject: slug, archived: slug !== 'cut', archivedAt: 1, at: 1, line: null }))
+  const cut = card('cut', { subject: 'live', opText: 'x '.repeat(140) })
+  const [deep, , rotten] = hits.map(cardOf)
+  const all = [card('open'), cut, deep, rotten, card('other')]
+  const lines = new Map([['deep', 'far down'], ['rotten', null]])
+  const slugs = (answered: string, words: string, earlier = false) =>
+    foundCards({ all, words, keep: 'open', lines, answer: { words: answered, threads: { items: hits, more: false } }, earlier }).map((one) => one.slug)
+  assert.deepEqual(slugs('ro', 'rot'), ['open', 'rotten'], 'a shorter answer')
+  assert.deepEqual(slugs('rott', 'rot'), ['open', 'rotten'], 'a longer answer')
+  assert.deepEqual(slugs('rot', 'rot', true), ['open', 'rotten'], 'an answer that stands in for the next one')
+  assert.deepEqual(slugs('rot', 'rot'), ['open', 'cut', 'deep', 'rotten'], 'the exact answer')
 })

@@ -670,11 +670,11 @@ fn decode_catalogue(raw: &str) -> Result<(bool, bool, DateTime<Utc>, Uuid), ApiE
     Ok((sticky, sunk, at, id))
 }
 
-fn encode_pair(at: DateTime<Utc>, id: Uuid) -> String {
+pub(crate) fn encode_pair(at: DateTime<Utc>, id: Uuid) -> String {
     URL_SAFE_NO_PAD.encode(format!("{}:{id}", at.timestamp_micros()))
 }
 
-fn decode_archive(raw: &str) -> Result<(DateTime<Utc>, Uuid), ApiError> {
+pub(crate) fn decode_archive(raw: &str) -> Result<(DateTime<Utc>, Uuid), ApiError> {
     let text = URL_SAFE_NO_PAD.decode(raw).ok().and_then(|b| String::from_utf8(b).ok()).ok_or_else(|| coded(StatusCode::BAD_REQUEST, "bad cursor", "bad_cursor"))?;
     let (micros, id) = text.split_once(':').ok_or_else(|| coded(StatusCode::BAD_REQUEST, "bad cursor", "bad_cursor"))?;
     let at = micros.parse::<i64>().ok().and_then(DateTime::from_timestamp_micros).ok_or_else(|| coded(StatusCode::BAD_REQUEST, "bad cursor", "bad_cursor"))?;
