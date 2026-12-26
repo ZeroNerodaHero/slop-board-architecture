@@ -196,6 +196,68 @@ async function overFirst(page, { modal, open }, opener, over, spot, loose = fals
   await gone(page, modal);
 }
 
+const CHAT = '#friend-chat';
+const CHAT_HOLDS = {
+  'its title': [`${CHAT} header`, 0.5, 0.5],
+  'its empty room': ['#friend-chat-log', 0.5, 0.5],
+  'the room beside its buttons': [`${CHAT} form`, 3, 3],
+  'a line': ['#friend-chat-log [data-id] .whitespace-pre-wrap', 0.5, 0.5]
+};
+
+async function chatOver(page, under) {
+  if (under) await under.open(page);
+  await page.keyboard.press('Tab');
+  await page.locator('#you').focus();
+  await page.locator('#friend-chat-pal1').focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#friend-chat-log [data-id]').first().waitFor();
+  await page.waitForFunction(() => document.activeElement?.id === 'friend-chat-text');
+}
+
+async function chatFirst(browser, under) {
+  const { context, page } = await open(browser, false, 5);
+  try {
+    const line = { id: 1, from: 'pal1', to: NAME, text: 'hello', at: Date.now() - 60000, images: [], reply: null };
+    const pal = { name: 'pal1', bio: '', verified: true, avatar: null, presence: 'online' };
+    const answer = (what, body) => context.route(what, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined));
+    await answer(/\/api\/following$/, [{ ...pal, oauth_verified: false, following: true, followed_at: '2026-12-02T00:00:00Z', mutual: true }]);
+    await answer(/\/api\/dms$/, [{ ...pal, id: 'd1', last: line, unread: 0 }]);
+    await answer(/\/api\/dm\/pal1/, { name: 'pal1', friends: true, lines: [line] });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('#about-edit').click();
+    await page.locator(BOX).waitFor();
+    const stuck = [];
+    for (const [what, spot] of Object.entries(CHAT_HOLDS)) {
+      await chatOver(page, under);
+      await pressAt(page, spot);
+      await page.keyboard.press('Escape');
+      try {
+        await gone(page, CHAT);
+      } catch {
+        stuck.push(`after a press on ${what} it stays open`);
+        await page.locator('#friend-chat-close').click();
+        await gone(page, CHAT);
+        if (under) await page.locator(under.x).click();
+      }
+      if (under && !stuck.at(-1)?.includes(what)) {
+        expect(await page.locator(under.modal).isVisible(), 'one escape closed the chat and the window under it');
+        await page.keyboard.press('Escape');
+      }
+      if (under) await gone(page, under.modal);
+      expect(await page.locator('#about-canvas').isVisible(), 'the editor closed too');
+    }
+    expect(stuck.length === 0, stuck.join('; '));
+    await chatOver(page, under);
+    await page.locator('#friend-chat-picture').click();
+    await page.locator('#friend-chat-picture-menu').waitFor();
+    await page.keyboard.press('Escape');
+    await gone(page, '#friend-chat-picture-menu');
+    expect(await page.locator(CHAT).isVisible(), 'one escape closed the menu and the chat');
+  } finally {
+    await context.close();
+  }
+}
+
 async function drawerFirst(browser, phone, { modal, open: opens }) {
   const { context, page } = await open(browser, phone, 5, 503);
   try {
@@ -267,7 +329,8 @@ async function drawerFirst(browser, phone, { modal, open: opens }) {
       ['escape after a press on a color closes the colors, then the box', () => overFirst(light.page, OPENED.box, COLOR, PICKER, [`${PICKER} [data-preset]`, 0.5, 0.5])],
       ['escape after a press in the save menu closes the menu, then the preview', () => overFirst(light.page, OPENED.preview, '#about-preview-save-preset', MENU, [MENU, 0.5, 3])],
       ['escape on the question over the preview closes the question, then the preview', () => overFirst(light.page, OPENED.preview, '#about-preview-save-preset', '#about-preview-replace-preset', ['#about-preview-replace-preset', 0.5, 0.5], false, '#about-preview-save-preset-1')],
-      ...Object.entries(OPENED).map(([what, how]) => [`escape with the account drawer over the ${what} closes the drawer, then the ${what}`, () => drawerFirst(browser, phone, how)])
+      ...Object.entries(OPENED).map(([what, how]) => [`escape with the account drawer over the ${what} closes the drawer, then the ${what}`, () => drawerFirst(browser, phone, how)]),
+      ...(phone ? [] : [['', null], ...Object.entries(OPENED)].map(([what, how]) => [`escape closes a chat${what && ` over the ${what}`} wherever the last press in it was${what && `, then the ${what}`}`, () => chatFirst(browser, how)]))
     ];
     for (const [what, run] of keys) {
       const name = `${ENGINE} ${phone ? 'phone' : 'desktop'}: ${what}`;

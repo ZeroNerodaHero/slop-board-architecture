@@ -150,6 +150,7 @@ import { ComposerSlot } from '@/shared-components/ComposerSlot';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { type RetryFocus, useRetryFocus } from '@/shared-components/useRetryFocus';
+import { behindBox, useLooseEscape } from '@/shared-components/useLooseEscape';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
@@ -1027,7 +1028,7 @@ export function FriendChat() {
       const now = document.activeElement;
       if (store.get(dmOpenAtom)) return;
       if (now && now !== document.body && !section?.contains(now)) return;
-      if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected) opener.focus();
+      if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected && !behindBox(opener)) opener.focus();
     };
   }, [open, mobile]);
   const input = useRef<ComposerElement | null>(null);
@@ -1117,6 +1118,7 @@ export function FriendChat() {
   const [nudged, setNudged] = useState<Record<string, boolean>>({});
   const form = useRef<HTMLFormElement | null>(null);
   const noMedia = !!shieldOn && (!mediaOn || plainHere(shieldState));
+  useLooseEscape(ref, 'dm', hideDms, () => tipShown() || (!noMedia && (pictures.length > 0 || !!video || !!voice || recording)));
   useUnlockOnOpen(open && name && shieldOn ? `dm:${name}` : null);
   const sending = !!name && sendingTo.includes(name);
   useEffect(() => {

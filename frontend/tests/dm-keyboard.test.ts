@@ -16,7 +16,7 @@ test('escape anywhere in the desktop dm window closes it unless a modal is open'
 
 test('the dm window gives focus back to its opener when it closes', () => {
   assert.match(chat, /const opener = document\.activeElement;/);
-  assert.match(chat, /opener\.isConnected\) opener\.focus\(\)/);
+  assert.match(chat, /opener\.isConnected && !behindBox\(opener\)\) opener\.focus\(\)/);
 });
 
 test('the dm window keeps focus in the phone sheet when the screen narrows', () => {
