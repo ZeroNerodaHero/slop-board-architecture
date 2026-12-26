@@ -168,6 +168,7 @@ const page = {
   body
 };
 const disk = new Map<string, string>();
+let small = false;
 Object.assign(globalThis, {
   window: globalThis,
   document: page,
@@ -190,7 +191,7 @@ Object.assign(globalThis, {
   MutationObserver: Watcher,
   ResizeObserver: Watcher,
   IntersectionObserver: Watcher,
-  matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }),
+  matchMedia: (query: string) => ({ matches: small && query === '(max-width: 767.98px)', addEventListener: nothing, removeEventListener: nothing }),
   addEventListener: nothing,
   removeEventListener: nothing,
   dispatchEvent: nothing,
@@ -273,6 +274,11 @@ const press = async (id: string) => {
   assert.ok(button, `${id} is not on the screen`);
   if (!button.attrs.has('disabled')) flushSync(() => button.props.onClick!({ detail: 1, target: button, currentTarget: button, timeStamp: 0 }));
   await settle();
+};
+const okay = async () => {
+  small = true;
+  await press('about-status-notice-ok');
+  small = false;
 };
 const isOpen = () => at(DIALOG)?.open === true;
 let desk: InstanceType<typeof AboutDesk>;
@@ -710,7 +716,7 @@ const refusedPress = async (compact = false) => {
   await until(() => publishes().length === 1, 'the publish sent');
   await publishes()[0]!.answer({ error: 'the draft changed since', code: 'draft_moved', version: 'other-1', age: 0 }, 409);
   assert.deepEqual([spoken(), at('about-retry-save')?.textContent], [MOVED, 'retry']);
-  if (compact) await press('about-status-notice-ok');
+  if (compact) await okay();
   asks = [];
 };
 
@@ -1011,7 +1017,7 @@ test('a second press on retry in the same moment saves nothing more', async () =
 
 test('ok on the sheet of a failed publish takes its words away for good', async () => {
   await refused(true);
-  await press('about-status-notice-ok');
+  await okay();
   assert.equal(at('about-status-notice'), null);
   await retyped('later');
   assert.deepEqual([at('about-status-notice'), spoken()], [null, 'draft']);

@@ -67,6 +67,7 @@ import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, 
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
 import { lastLogin } from '@/infra/login-mark';
+import { MOBILE_QUERY } from '@/infra/mobile';
 import { onFontArrives } from '@/infra/font-arrivals';
 import { isHeic } from '@/infra/heic';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -2028,6 +2029,7 @@ export function AboutEditor({
           id="about-status-notice"
           text={told === refusal && wordOnly ? '' : told}
           onClose={() => {
+            if (!window.matchMedia(MOBILE_QUERY).matches) return;
             setStatus('');
             setRefusal('');
           }}

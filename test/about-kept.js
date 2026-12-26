@@ -822,6 +822,38 @@ const landsInPreview = async ({ api, open, phone }) => {
   await closed(page);
   same([api.published, api.live], [['start mine'], 'start mine'], 'published and public after the next press');
 };
+const turnedAfterRefusal = async ({ api, open, phone }) => {
+  const page = await open();
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !history.state?.mobileSheet);
+  const bar = () => page.evaluate(() => (document.querySelector('#about-draft')?.getBoundingClientRect().width > 5 ? document.querySelector('#about-draft').textContent : ''));
+  const sheet = () => page.evaluate(() => (document.querySelector('#about-status-notice')?.open ? document.querySelector('#about-status-notice').innerText.replace(/\s+/g, ' ') : ''));
+  const reads = async (small, when) => {
+    await until(async () => (small ? /not published down/.test(await sheet()) : (await bar()) === 'not published: down' && !(await sheet())), `the reason ${when}`);
+    await wait(400);
+    same([/not published down/.test(await sheet()), !small && (await bar()) === 'not published: down'], [small, !small], `the sheet and the bar ${when}`);
+  };
+  const turn = (small) => page.setViewportSize(small ? { width: 390, height: 844 } : { width: 844, height: 390 });
+  api.refuses = true;
+  await page.locator('#about-done').click();
+  await reads(phone, 'after the press');
+  for (const small of [!phone, phone, !phone]) {
+    await turn(small);
+    await reads(small, `after a turn to ${small ? 'the phone' : 'the wide'} layout`);
+  }
+  if (phone) {
+    await turn(true);
+    await reads(true, 'back on the phone');
+  }
+  await page.locator('#about-status-notice button', { hasText: 'ok' }).click();
+  await page.locator('#about-status-notice').waitFor({ state: 'detached' });
+  await turn(false);
+  await wait(600);
+  same([await bar(), await sheet()], ['', ''], 'the words after ok');
+};
 const typingGoesOn = failedPress(async ({ api, page, cut, says, shut }) => {
   await type(page, ' and');
   await cut(false);
@@ -1152,6 +1184,7 @@ const CASES = {
   'a save that lands by itself after a failed press on publish publishes nothing and says only not published': landsAlone,
   'a failed press on publish whose save lands while words are typed opens no sheet': typingGoesOn,
   'a failed press in the preview whose save lands by itself says not published there': landsInPreview,
+  'the reason of a refused publish stays when the screen is turned, until ok': turnedAfterRefusal,
   'a tap as soon as publish is back after a failed press publishes': Object.assign(nextTap(1), { views: ['phone'] }),
   'a tap on retry right after a failed press publishes': Object.assign(nextTap(1, { onRetry: true }), { views: ['phone'] }),
   'two fast taps on retry right after a failed press publish once': Object.assign(nextTap(2, { onRetry: true }), { views: ['phone'] }),
