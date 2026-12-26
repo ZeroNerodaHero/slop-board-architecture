@@ -244,6 +244,7 @@ export interface ShownList {
   held: () => boolean;
   glides: () => boolean;
   seen: () => Seen | null;
+  draws?: (id: string) => boolean;
   touch: boolean;
 }
 
@@ -308,6 +309,8 @@ const shutLine = (line: ChatLine): ChatLine => {
   const shut = lockedLine(line);
   return shut !== line && line.reply ? { ...shut, quotes: line.reply.id } : shut;
 };
+
+const spaceOf = ({ lock, embed, reactions }: ChatLine) => `${lock} ${!!embed} ${chipSpace(reactions)}`;
 
 const shutLines = (lines: ChatLine[]) => (lines.some((l) => shutLine(l) !== l) ? lines.map(shutLine) : lines);
 
@@ -733,7 +736,6 @@ export class ChatRoom {
 
   applyReact(channel: string | null, id: string, emoji: string, who: string, on: boolean) {
     const next = (line: ChatLine): ChatLine => ({ ...line, reactions: applyReaction(line.reactions, emoji, who, on, store.get(meAtom)) });
-    this.resizes(channel, (line) => line.id === id && chipSpace(line.reactions) !== chipSpace(next(line).reactions));
     this.hear(channel, (lines) => withLine(lines, id, (line) => ({ ...line, reactions: redoReaction(line.reactions, emoji, who, on, store.get(meAtom)) })));
     this.patchLine(channel, id, next);
   }
@@ -744,6 +746,7 @@ export class ChatRoom {
   }
 
   patchLine(channel: string | null, id: string, next: (line: ChatLine) => ChatLine) {
+    this.resizes(channel, (line) => line.id === id && spaceOf(line) !== spaceOf(next(line)));
     const touch = (lines: ChatLine[]) => withLine(lines, id, next);
     if (channel !== null && channel !== this.channel) {
       const tail = this.tails.get(channel);
@@ -763,11 +766,11 @@ export class ChatRoom {
   }
 
   private resizes(channel: string | null, changes: (line: ChatLine) => boolean) {
-    if ((channel === null || channel === this.channel) && store.get(this.linesAtom).some(changes)) store.set(this.resizedAtom, store.get(this.resizedAtom) + 1);
+    const drawn = (line: ChatLine) => this.list.draws?.(line.id) ?? true;
+    if ((channel === null || channel === this.channel) && store.get(this.linesAtom).some((line) => changes(line) && drawn(line))) store.set(this.resizedAtom, store.get(this.resizedAtom) + 1);
   }
 
   setEmbed(id: string, embed: LinkEmbed | null, channel: string | null = null) {
-    this.resizes(channel, (line) => line.id === id && !line.embed !== !embed);
     this.hearLine(channel, id, (line) => ({ ...line, embed }));
   }
 

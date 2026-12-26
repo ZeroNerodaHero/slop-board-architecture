@@ -107,9 +107,9 @@ const CLIPS = '55555555-5555-4555-8555-555555555555'
 const { K, epoch } = await createEpoch(BEN.signer, SID, 1, 'create', [ANN.id, BEN.id], null)
 const wrap = wrapWire(await wrapTo(BEN.signer, ANN.pub, SID, 1, K))
 
-const sealedBy = async (n: number, text: string, cid: string, channel: string, reply: string | null = null) => ({
+const sealedBy = async (n: number, text: string, cid: string, channel: string, reply: string | null = null, embed: { url: string; title: string } | null = null) => ({
   id: `s${n}`, from: 'ben', from_id: BEN.id, verified: true, groups: [], avatar: null, at: Date.now(), reactions: [], channel,
-  sealed: (await sealGroup(BEN.signer, { sid: SID, cid, epoch: 1, K }, textInner(text, reply ? { reply: { id: reply } } : undefined))).wire
+  sealed: (await sealGroup(BEN.signer, { sid: SID, cid, epoch: 1, K }, textInner(text, { reply: reply ? { id: reply } : null, embed }))).wire
 })
 let posted: Row[] = []
 let earlier: Row[] = []
@@ -211,4 +211,22 @@ test('a reply in an encrypted channel says deleted when its line is deleted, and
   store.set(chat.deletedAtom, new Set<string>())
   await openLines('club', store.get(chat.linesAtom))
   assert.equal(gone('s201'), false, 'lines that are no page prove nothing')
+})
+
+test('the panel is told to keep its place when an encrypted line opens and when its link preview is hidden, once each', async () => {
+  const told = () => store.get(chat.resizedAtom)
+  const line = () => store.get(chat.linesAtom).find((l) => l.id === 's301')
+  const start = told()
+  hear({ type: 'group', group: 'club', what: 'sealed', channel: 'clips', line: await sealedBy(301, 'see this', CLIPS, 'clips', null, { url: 'https://a.example/', title: 'a page' }) })
+  await until(() => line()?.lock === 'ok', () => shown().join())
+  assert.equal(line()?.embed?.title, 'a page')
+  assert.equal(told(), start + 1)
+  const hide = (hidden: boolean, channel = 'clips') => hear({ type: 'group', group: 'club', what: 'sealed_embed', channel, id: 's301', hidden })
+  hide(true, 'general')
+  assert.equal(told(), start + 1)
+  hide(true)
+  assert.equal(line()?.embed, null)
+  assert.equal(told(), start + 2)
+  hide(true)
+  assert.equal(told(), start + 2)
 })
