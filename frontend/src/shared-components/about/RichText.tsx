@@ -17,7 +17,6 @@ import { signFace, signsIn } from './sign-font.ts';
 import { boxWords, deepSizes, wayOf } from './size-boxes.ts';
 import {
   atEdge,
-  breakBefore,
   breakOver,
   caretPastBreak,
   caretPastRedo,
@@ -26,6 +25,7 @@ import {
   keepLook,
   keptSpot,
   lineAt,
+  lineBack,
   lineSpot,
   linesOf,
   nodeAt,
@@ -596,7 +596,7 @@ export function RichText({
       if ((e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') && !composing.current) keepLook(el);
       split.current = e.inputType === 'insertParagraph' ? splitAt(el) : null;
       const range = e.getTargetRanges()[0];
-      const bare = e.inputType === 'deleteSoftLineBackward' && range?.collapsed ? breakBefore(el) : null;
+      const bare = range && /^delete(Soft|Hard)LineBackward$/.test(e.inputType) ? lineBack(el, range) : null;
       const back = e.inputType === 'deleteContentBackward' || bare !== null;
       if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && whole(() => joinLines(el, splits.current, picks.current, back)))
         return e.preventDefault();

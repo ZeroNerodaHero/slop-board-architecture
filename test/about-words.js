@@ -463,6 +463,19 @@ for (const [what, md, at, keys, want] of [
   ['shift enter after a word and backspace keep the space', `{lg|we [summer]${LINK} now}`, ['summer'], ['Shift+Enter', 'Backspace'], `{lg|we [summer]${LINK}x now}`],
   ['shift enter after a word and backspace keep the space', 'we **summer** now', ['summer'], ['Shift+Enter', 'Backspace'], 'we **summerx** now'],
   ['shift enter after a word, backspace, undo and redo keep the space', `we [summer]${LINK} now`, ['summer'], ['Shift+Enter', 'Backspace', UNDO, REDO], `we [summer]${LINK}x now`],
+  ['enter, shift enter and two backspaces keep the space', 'we **love** **summer** days', ['love'], ['Enter', 'Shift+Enter', 'Backspace', 'Backspace'], 'we **lovex** **summer** days'],
+  ['enter, shift enter and two backspaces keep the space', '- we **love** *summer* days', ['love'], ['Enter', 'Shift+Enter', 'Backspace', 'Backspace'], '- we **lovex** *summer* days'],
+  ['enter, shift enter and two backspaces keep the space', '{lg|love} {lg|summer}', ['love'], ['Enter', 'Shift+Enter', 'Backspace', 'Backspace'], '{lg|lovex} {lg|summer}'],
+  ...(process.platform === 'darwin'
+    ? [
+        ['shift enter before a word, cmd and backspace keep the space', 'we love summer days', ['summer', 0], ['Shift+Enter', 'Meta+Backspace'], 'we love xsummer days'],
+        ['shift enter before a word, cmd and backspace keep the space', '- we love **summer** days', ['summer', 0], ['Shift+Enter', 'Meta+Backspace'], '- we love x**summer** days'],
+        ['shift enter before a word, cmd and backspace, undo and redo keep the space', 'we **love** *summer*', ['summer', 0], ['Shift+Enter', 'Meta+Backspace', UNDO, REDO], 'we **love** x*summer*'],
+        ['enter after a word, cmd and backspace keep the space', 'we **love** summer days', ['love'], ['Enter', 'Meta+Backspace'], 'we **lovex** summer days'],
+        ['enter after a word, cmd and backspace keep the space', `we [love]${LINK} summer days`, ['love'], ['Enter', 'Meta+Backspace'], `we [love]${LINK}x summer days`],
+        ['enter after a word, cmd and backspace keep the space', '# we love summer days', ['love'], ['Enter', 'Meta+Backspace'], '**we lovex summer days**']
+      ]
+    : []),
   ...(ENGINE === 'webkit' && process.platform === 'darwin'
     ? []
     : [

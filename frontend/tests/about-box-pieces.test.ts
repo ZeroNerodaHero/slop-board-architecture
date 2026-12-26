@@ -11,6 +11,12 @@ const lines = (...words: string[]) => words.map((line) => `<p>${line}</p>`).join
 const link = (words: string) => lg(`<a href="https://x.example/a">${words}</a>`);
 const LG = 3;
 const linesOf = () => box().querySelectorAll('p').map((line) => line.textContent);
+const put = (words: string, from: string, start = 0, end = start) => {
+  open('we');
+  box().innerHTML = words;
+  const node = [...box().querySelectorAll('*')].find((el) => el.innerHTML === from)!;
+  window.getSelection()!.setBaseAndExtent(node as unknown as Node, start, node as unknown as Node, end);
+};
 
 test('the open box draws a mark an old save broke over two lines whole again', () => {
   open('{lg|net\ntea}');
@@ -338,6 +344,40 @@ test('cmd and backspace at a line start joins the lines and keeps their looks', 
     pick([0, 0]);
     assert.equal(press('deleteSoftLineBackward'), true, md);
   }
+});
+
+test('cmd and backspace behind a break in a line takes the break and leaves the space', () => {
+  put('<p>we love <br><strong>summer</strong></p>', 'summer');
+  assert.equal(press('deleteSoftLineBackward'), false);
+  assert.equal(text(), 'we love **summer**');
+  assert.deepEqual(picked(), [
+    [0, 8],
+    [0, 8]
+  ]);
+  put('<p>we love <br><strong>summer</strong></p>', 'summer', 1);
+  assert.equal(press('deleteSoftLineBackward'), true);
+});
+
+test('cmd and backspace of safari at a line start joins the lines and leaves the space', () => {
+  put('<p>we <strong>love</strong></p><p> summer days</p>', ' summer days');
+  const over: [[number, number], [number, number]] = [
+    [0, 7],
+    [1, 0]
+  ];
+  assert.equal(press('deleteHardLineBackward', null, over), false);
+  assert.equal(text(), 'we **love** summer days');
+});
+
+test('a break taken back at the start of a line leaves the space before it', () => {
+  put('<p>we <strong>love</strong></p><p> <strong><br>summer</strong> days</p>', '<br>summer', 0, 1);
+  assert.equal(press('deleteContentBackward'), false);
+  assert.match(html(), /<p>(&nbsp;|\u00a0)<strong>summer/);
+  assert.deepEqual(picked(), [
+    [1, 0],
+    [1, 0]
+  ]);
+  assert.equal(press('deleteContentBackward'), false);
+  assert.equal(text(), 'we **love** **summer** days');
 });
 
 test('cmd and backspace inside a line is left to the browser', () => {
