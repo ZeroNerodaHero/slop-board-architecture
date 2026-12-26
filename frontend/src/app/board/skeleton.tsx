@@ -1,7 +1,4 @@
-import type { ReactNode } from 'react'
-
 import { SideBones, storedListWidth } from '@/app/board/ThreadSidebar'
-import { PageFrame } from '@/shared-components/PageFrame'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 
 export const STAGE = 'flex h-full min-h-0 items-stretch gap-6 overflow-clip max-md:block max-md:h-[calc(var(--vvh,100dvh)-var(--banner-h,0px)-var(--title-row,3.5rem)-1rem)]'
@@ -20,7 +17,7 @@ function listView(): boolean {
   }
 }
 
-function TitleBone() {
+export function TitleBone() {
   return (
     <span className="inline-flex h-8 items-center">
       <Bone className="h-5 w-36 max-md:w-28" />
@@ -98,52 +95,29 @@ export function ThreadBones() {
   )
 }
 
-export function BoardSkeleton({
-  title,
-  titleId,
-  open,
-  archive,
-  mobile,
-  aside,
-  search,
-  searchMin
-}: {
-  title?: ReactNode
-  titleId: string
-  open: boolean
-  archive: boolean
-  mobile: boolean
-  aside?: ReactNode
-  search?: ReactNode
-  searchMin?: string
-}) {
+export function BoardBones({ open, archive }: { open: boolean; archive: boolean }) {
+  if (!open) {
+    return (
+      <Skeleton className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {!archive && listView() ? <RowBones /> : <TileBones />}
+      </Skeleton>
+    )
+  }
   return (
-    <PageFrame wide shell fit boardHead titleId={titleId} title={title ?? <TitleBone />} aside={aside} search={search} searchMin={searchMin}>
-      <div className={STAGE}>
-        {open ? (
-          <>
-            {!mobile && (
-              <div className="relative flex h-full min-h-0 min-w-0 shrink-0 flex-col max-lg:hidden">
-                <Skeleton
-                  id="board-skeleton-sidebar"
-                  style={{ width: storedListWidth() }}
-                  className="h-full min-h-0 overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary px-1 pt-1"
-                >
-                  <Bone className="mx-1 mb-3 h-4 w-16" />
-                  <SideBones />
-                </Skeleton>
-              </div>
-            )}
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
-              <ThreadBones />
-            </div>
-          </>
-        ) : (
-          <Skeleton className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            {!archive && listView() ? <RowBones /> : <TileBones />}
-          </Skeleton>
-        )}
+    <>
+      <div className="relative flex h-full min-h-0 min-w-0 shrink-0 flex-col max-lg:hidden">
+        <Skeleton
+          id="board-skeleton-sidebar"
+          style={{ width: storedListWidth() }}
+          className="h-full min-h-0 overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary px-1 pt-1"
+        >
+          <Bone className="mx-1 mb-3 h-4 w-16" />
+          <SideBones />
+        </Skeleton>
       </div>
-    </PageFrame>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
+        <ThreadBones />
+      </div>
+    </>
   )
 }

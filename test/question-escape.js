@@ -104,6 +104,7 @@ async function open(browser, path, { answers = {}, drafts = [] }) {
 }
 
 const FORM = '#new-thread-dialog';
+const READY = '#board-tools > div:not([inert]) #board-new-thread';
 const up = (page, selector) => page.evaluate((s) => !!document.querySelector(s)?.open, selector);
 const seen = (page, selector) => page.locator(`${selector}[open]`).waitFor();
 const escape = async (page) => {
@@ -193,7 +194,41 @@ async function givingKeys(page) {
   await page.locator('#shield-link-giving').waitFor();
 }
 
+const arriving = (before, after) => {
+  let come;
+  const answers = () => {
+    const held = new Promise((done) => (come = done));
+    const list = async () => {
+      await held;
+      return { status: 200, body: ANSWERS['/api/boards/g/threads'] };
+    };
+    return { '/api/boards/g/threads': list };
+  };
+  return [
+    '/board/g',
+    async (page) => {
+      await page.locator(READY).waitFor();
+      expect((await page.locator('#board-skeleton-grid').count()) === 1, 'the list is there too early');
+      await before(page);
+      come();
+      await page.locator('a[href="/board/g/t1-g"]').first().waitFor();
+      await wait(200);
+      await after(page);
+      await seen(page, FORM);
+    },
+    { answers }
+  ];
+};
+
 const CASES = {
+  'enter on new thread, picked before the list arrives': arriving((page) => page.locator(READY).focus(), (page) => page.keyboard.press('Enter')),
+  'a press on new thread, held while the list arrives': arriving(
+    async (page) => {
+      await page.locator(READY).hover();
+      await page.mouse.down();
+    },
+    (page) => page.mouse.up()
+  ),
   'three escapes in a row on a form with words': ['/board/g', inARow(3, true)],
   'four escapes in a row on a form with words': ['/board/g', inARow(4, false)],
   'seven escapes in a row on a form with words': ['/board/g', inARow(7, true)],
@@ -226,7 +261,7 @@ const CASES = {
   'a half typed word, then an empty form': [
     '/board/g',
     async (page) => {
-      await page.locator('#board-new-thread').first().focus();
+      await page.locator(READY).focus();
       await page.keyboard.press('Enter');
       await seen(page, FORM);
       await page.locator('#thread-subject').fill('hello');

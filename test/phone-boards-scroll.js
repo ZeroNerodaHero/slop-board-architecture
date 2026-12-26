@@ -170,7 +170,9 @@ for (const size of [...PHONES, ...LOWER]) {
         return page.context().close();
       }
       stands(at, what);
-      expect(at.tiles.some((tile) => tile.picture), 'no board has a picture');
+      const pictured = await until(page, (now) => now.tiles.some((tile) => tile.picture), 'no board has a picture');
+      stands(pictured, `${what} with pictures`);
+      expect(near(pictured.map.top, at.map.top, 0) && near(pictured.word.top, at.word.top, 0), 'the pictures moved the map');
       expect(at.rows.length === FEED && near(at.rows[0].top, at.list.top), `${at.rows.length} posts`);
       await scrollTo(page, 1e6);
       const end = await until(page, (now) => now.top > 0, 'the list does not scroll');

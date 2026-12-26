@@ -16,7 +16,7 @@ await setStage(
     [/\/board\/compose\.tsx$/, `export const NewThreadDialog = ({ initialFile }) => shows('box ' + initialFile?.name)`],
     [/\/ThreadSidebar\.tsx$/, `export const ThreadSidebar = () => shows('list')`],
     [/\/ThreadPage\.tsx$/, `export const ThreadPage = () => shows('thread')`],
-    [/\/board\/skeleton\.tsx$/, `export const BoardSkeleton = () => shows('loading')`],
+    [/\/board\/skeleton\.tsx$/, `export const TitleBone = () => null; export const BoardBones = () => shows('loading')`],
     [/\/board\/catalog\.tsx$/, `export const threadMatches = () => true; export const useBoardQuery = () => ''`],
     [/\/board\/prefs\.tsx$/, 'const filters = { words: [] }; export const useFilters = () => ({ filters, ready: true })']
   ],
