@@ -1,3 +1,5 @@
+import { onWindowWidth } from './window-width.ts';
+
 const COARSE = '(pointer: coarse)';
 
 export function installBarRoom() {
@@ -15,10 +17,11 @@ export function installBarRoom() {
   };
   const measure = () => {
     if (locked()) return;
-    room = touch.matches ? 0 : window.innerWidth - root.clientWidth;
-    keep(root.getBoundingClientRect().width);
+    const { width } = root.getBoundingClientRect();
+    room = touch.matches ? 0 : Math.round(window.innerWidth - width);
+    keep(width);
   };
   measure();
-  new ResizeObserver(measure).observe(root);
+  onWindowWidth(measure);
   window.addEventListener('resize', () => (locked() ? keep(window.innerWidth - room) : measure()));
 }

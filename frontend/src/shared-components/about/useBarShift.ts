@@ -1,32 +1,9 @@
 import { useLayoutEffect, useState } from 'react';
 
+import { onSize, onWindowWidth } from '@/infra/window-width';
+
 const FRAMES_AFTER = 3;
 const FLIP_MS = 1000;
-
-function onSize(el: Element, run: () => void) {
-  let frame = 0;
-  const watcher = new ResizeObserver(() => {
-    run();
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(run);
-  });
-  watcher.observe(el);
-  return () => {
-    watcher.disconnect();
-    cancelAnimationFrame(frame);
-  };
-}
-
-function onWindowWidth(run: () => void) {
-  const line = document.createElement('div');
-  line.style.cssText = 'position:fixed;inset:0 0 auto;height:0;pointer-events:none';
-  document.body.appendChild(line);
-  const stop = onSize(line, run);
-  return () => {
-    stop();
-    document.body.removeChild(line);
-  };
-}
 
 export function useBarShift() {
   useLayoutEffect(() => {

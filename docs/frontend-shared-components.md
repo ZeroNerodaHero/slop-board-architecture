@@ -11,7 +11,10 @@ the header comment of each file in `frontend/src/shared-components` and the doc 
 the page's scrollbar takes 6px on a computer. a window stops the page with `overflow: hidden`, which takes the bar and
 its room away. `scrollbar-gutter: stable` does not keep that room on a Mac: the system's own bars lie over the page, so
 Chrome and Safari keep 0px for them and do not count the bar drawn by `::-webkit-scrollbar`. so `bar-room.ts` measures
-the page while no window is open and writes its width as `--page-width` on `html`. the one rule in `globals.css` that
+the page while no window is open and writes its width as `--page-width` on `html`. on Windows and Linux Chrome keeps the
+6px also on a page that has no bar, such as a phone board, where only the list inside scrolls. so it measures `html`
+itself, not `clientWidth`, which leaves those 6px out. it watches an empty line across the window (`window-width.ts`)
+and not `html`, whose height changes with every post. the one rule in `globals.css` that
 stops the page holds `html` at that width, and gives every `.fixed` part that is not in the window itself the rest as a
 right margin. it is a width and not a margin on `html`, because Safari lays the page out once more before the bar is
 gone, and a page that is too narrow for that moment can lose its place. the dark cover is drawn over the whole window,

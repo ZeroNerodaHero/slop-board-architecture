@@ -5,6 +5,7 @@ const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 3);
 const SHOTS = process.env.SHOTS;
 const NOW = Date.now();
+const AFTER = 6;
 const LONG = 'a-board-with-a-very-long-name-that-never-fits';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
@@ -146,9 +147,11 @@ const frames = () => {
   requestAnimationFrame(watch);
 };
 const still = async (page, what) => {
+  await page.waitForFunction((least) => window.__frames.length >= least, (await page.evaluate(() => window.__frames.length)) + AFTER).catch(() => undefined);
   const seen = await page.evaluate(() => window.__frames);
   const tops = [...new Set(seen.map(([top]) => top))];
-  expect(seen.length > 5 && tops.length === 1, `${what}: the groups moved: ${tops} in ${seen.length} frames`);
+  expect(seen.length > 5, `${what}: only ${seen.length} frames were drawn`);
+  expect(tops.length === 1, `${what}: the groups were at ${tops} in ${seen.length} frames`);
   return seen;
 };
 const within = (box, outer) => box.left >= outer.left - 0.5 && box.right <= outer.right + 0.5 && box.top >= outer.top - 0.5 && box.bottom <= outer.bottom + 0.5;

@@ -4,13 +4,13 @@ import { test } from 'node:test';
 
 import { installBarRoom } from '../src/infra/bar-room.ts';
 
-function computer({ inner = 1280, room = 6, touch = false } = {}) {
+function computer({ inner = 1280, room = 6, gutter = false, touch = false } = {}) {
   const runs: (() => void)[] = [];
   const resizes: (() => void)[] = [];
-  const at = { overflowY: 'scroll', inner, room, kept: '' };
+  const at = { overflowY: 'scroll', inner, room, kept: '', line: null as unknown, watched: [] as unknown[] };
   const root = {
     get clientWidth() {
-      return at.inner - at.room;
+      return gutter ? at.inner : at.inner - at.room;
     },
     getBoundingClientRect: () => ({ width: at.inner - at.room + 0.25 }),
     style: {
@@ -19,7 +19,11 @@ function computer({ inner = 1280, room = 6, touch = false } = {}) {
     }
   };
   Object.assign(globalThis, {
-    document: { documentElement: root },
+    document: {
+      documentElement: root,
+      createElement: () => ({ style: { cssText: '' } }),
+      body: { appendChild: (line: unknown) => (at.line = line), removeChild: () => undefined }
+    },
     window: {
       get innerWidth() {
         return at.inner;
@@ -28,11 +32,15 @@ function computer({ inner = 1280, room = 6, touch = false } = {}) {
       addEventListener: (_: string, run: () => void) => resizes.push(run)
     },
     getComputedStyle: () => ({ overflowY: at.overflowY }),
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => undefined,
     ResizeObserver: class {
       constructor(run: () => void) {
         runs.push(run);
       }
-      observe() {}
+      observe(el: unknown) {
+        at.watched.push(el);
+      }
     }
   });
   installBarRoom();
@@ -69,6 +77,20 @@ test('a scrollbar that comes or goes with the page is followed', () => {
   at.room = 0;
   look();
   assert.equal(at.kept, '');
+});
+
+test('room the browser keeps for a scrollbar that is not there is held too', () => {
+  const { at, look } = computer({ inner: 390, gutter: true });
+  assert.equal(at.kept, '--page-width 384.25px');
+  Object.assign(at, { overflowY: 'hidden', room: 0 });
+  look();
+  assert.equal(at.kept, '--page-width 384.25px');
+});
+
+test('only an empty line across the window is watched, never the page and its height', () => {
+  const { at } = computer();
+  assert.ok(at.line);
+  assert.deepEqual(at.watched, [at.line]);
 });
 
 test('a phone holds no width, also when it is zoomed', () => {
