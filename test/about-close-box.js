@@ -214,18 +214,40 @@ async function chatOver(page, under) {
   await page.waitForFunction(() => document.activeElement?.id === 'friend-chat-text');
 }
 
+async function chatPage(browser, phone = false) {
+  const { context, page } = await open(browser, phone, 5);
+  const line = { id: 1, from: 'pal1', to: NAME, text: 'hello', at: Date.now() - 60000, images: [], reply: null };
+  const pal = { name: 'pal1', bio: '', verified: true, avatar: null, presence: 'online' };
+  const answer = (what, body, status = 200) => context.route(what, (route) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined));
+  await answer(/\/api\/following$/, [{ ...pal, oauth_verified: false, following: true, followed_at: '2026-12-02T00:00:00Z', mutual: true }]);
+  await answer(/\/api\/dms$/, [{ ...pal, id: 'd1', last: line, unread: 0 }]);
+  await answer(/\/api\/dm\/pal1/, { name: 'pal1', friends: true, lines: [line] });
+  await answer(/\/api\/chat-images/, { id: '00000001-0000-4000-8000-000000000000' }, 201);
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [], getAudioTracks: () => [] }) } });
+    window.MediaRecorder = class {
+      static isTypeSupported = () => true;
+      state = 'inactive';
+      mimeType = 'audio/webm';
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob(['sound'], { type: this.mimeType }) });
+        this.onstop?.();
+      }
+    };
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('#about-edit').click();
+  await page.locator(BOX).waitFor();
+  return { context, page };
+}
+
 async function chatFirst(browser, under) {
-  const { context, page } = await open(browser, false, 5);
+  const { context, page } = await chatPage(browser);
   try {
-    const line = { id: 1, from: 'pal1', to: NAME, text: 'hello', at: Date.now() - 60000, images: [], reply: null };
-    const pal = { name: 'pal1', bio: '', verified: true, avatar: null, presence: 'online' };
-    const answer = (what, body) => context.route(what, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined));
-    await answer(/\/api\/following$/, [{ ...pal, oauth_verified: false, following: true, followed_at: '2026-12-02T00:00:00Z', mutual: true }]);
-    await answer(/\/api\/dms$/, [{ ...pal, id: 'd1', last: line, unread: 0 }]);
-    await answer(/\/api\/dm\/pal1/, { name: 'pal1', friends: true, lines: [line] });
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.locator('#about-edit').click();
-    await page.locator(BOX).waitFor();
     const stuck = [];
     for (const [what, spot] of Object.entries(CHAT_HOLDS)) {
       await chatOver(page, under);
@@ -256,6 +278,75 @@ async function chatFirst(browser, under) {
   } finally {
     await context.close();
   }
+}
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const MIC = '#friend-chat-picture-voice';
+const record = async (page) => {
+  await page.locator('#friend-chat-picture').click();
+  await page.locator(MIC).click();
+  await page.locator(`${MIC}-live`).waitFor();
+};
+const recorded = async (page) => {
+  await record(page);
+  await page.locator(`${MIC}-stop`).click();
+  await page.locator(`${MIC}-clip`).waitFor();
+};
+const UNSENT = {
+  'a picture': {
+    pick: (page) => page.locator('#friend-chat-picture-file').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: PNG }),
+    there: '#friend-chat-picture-panel img',
+    drop: '#friend-chat-picture-panel [data-attach-remove]'
+  },
+  'a running recording': { pick: record, there: `${MIC}-live`, drop: `${MIC}-cancel` },
+  'a recorded voice note': { pick: recorded, there: `${MIC}-clip`, drop: `${MIC}-discard` },
+  'a voice note that did not go out': {
+    pick: async (page) => {
+      await recorded(page);
+      await page.locator('#friend-chat-send').click();
+      await page.locator('#friend-chat-error').waitFor();
+      await page.locator('#friend-chat-error').waitFor({ state: 'detached' });
+    },
+    there: `${MIC}-preview[data-status=error]`,
+    drop: `${MIC}-remove`
+  }
+};
+
+async function looseEscape(page) {
+  const loose = () => page.evaluate(() => document.activeElement === document.body && !document.querySelector('[role=tooltip]'));
+  for (let i = 0; i < 5 && (i === 0 || !(await loose())); i += 1) {
+    await pressAt(page, CHAT_HOLDS['its empty room']);
+    await page.waitForTimeout(300);
+  }
+  expect(await loose(), `the press on its empty room left the focus on ${await focused(page)} or a tooltip open`);
+  await page.keyboard.press('Escape');
+}
+
+async function unsentHolds(browser, under, { pick, there, drop }) {
+  const { context, page } = await chatPage(browser);
+  try {
+    await chatOver(page, under);
+    await pick(page);
+    await page.locator(there).waitFor();
+    await looseEscape(page);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await page.locator(CHAT).isVisible(), 'escape closed the chat');
+    expect(await page.locator(there).isVisible(), 'escape took it out of the chat');
+    if (under) expect(await page.locator(under.modal).isVisible(), 'escape closed the window under the chat');
+    await page.locator(drop).click();
+    await page.locator(there).waitFor({ state: 'detached' });
+    await looseEscape(page);
+    await gone(page, CHAT);
+    if (under) expect(await page.locator(under.modal).isVisible(), 'one escape closed the chat and the window under it');
+  } finally {
+    await context.close();
+  }
+}
+
+async function allUnsent(browser, under) {
+  const wrong = [];
+  await Promise.all(Object.entries(UNSENT).map(([what, how]) => unsentHolds(browser, under, how).catch((err) => wrong.push(`${what}: ${err.message.split('\n')[0]}`))));
+  expect(wrong.length === 0, wrong.join('; '));
 }
 
 const NEWS = '#notifications-panel';
@@ -382,6 +473,7 @@ async function drawerFirst(browser, phone, { modal, open: opens }) {
       ['escape on the question over the preview closes the question, then the preview', () => overFirst(light.page, OPENED.preview, '#about-preview-save-preset', '#about-preview-replace-preset', ['#about-preview-replace-preset', 0.5, 0.5], false, '#about-preview-save-preset-1')],
       ...Object.entries(OPENED).map(([what, how]) => [`escape with the account drawer over the ${what} closes the drawer, then the ${what}`, () => drawerFirst(browser, phone, how)]),
       ...(phone ? [] : [['', null], ...Object.entries(OPENED)].map(([what, how]) => [`escape closes a chat${what && ` over the ${what}`} wherever the last press in it was${what && `, then the ${what}`}`, () => chatFirst(browser, how)])),
+      ...(phone ? [] : [['', null], ['box', OPENED.box]].map(([what, how]) => [`escape leaves a chat${what && ` over the ${what}`} open while a picture or a voice note in it is not sent`, () => allUnsent(browser, how)])),
       ...Object.entries(OPENED).map(([what, how]) => [`the notifications over the ${what}${phone ? ' lie on top after a turn and' : ''} close first, then the ${what}`, () => newsFirst(browser, phone, how)])
     ];
     for (const [what, run] of keys) {
