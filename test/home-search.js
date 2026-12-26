@@ -424,14 +424,14 @@ const TESTS = {
     await wait(500);
     expect((await seen(guest)).words === 'apple', 'the words of a visitor went away with the log in');
   },
-  'the threads you were in are there before you type, newest first and each once': async (open) => {
+  'the threads you opened are there before you type, newest first and each once, then those you posted in': async (open) => {
     const posted = [own(1, { at: Date.now() + 6e4 }), own(2, { slug: 't2', at: 5 }), own(3, { at: 9, archived: true })];
     const page = await open('ann', { yours: (asked) => ({ posted, opened: listed(asked) }) });
     for (const slug of ['t1', 't2', 't4']) await readThread(page, slug);
     await visit(page);
     expect(page.server.yoursAsked.length === 0, 'asked before the search is open');
     await start(page);
-    const now = await yours(page, 'own1 t4 t2 t1 own3', 'the list');
+    const now = await yours(page, 't4 t2 t1 own1 own3', 'the list');
     expect(page.server.yoursAsked[0].join() === 'tech/t4,tech/t2,tech/t1', `asked ${page.server.yoursAsked}`);
     expect(now.kinds === 'yours' && now.heads === '' && now.cards === 'wide half half mini mini' && now.wide <= 0, `the list is ${now.kinds} ${now.heads} ${now.cards}`);
     await shot(page, 'yours');
@@ -439,18 +439,18 @@ const TESTS = {
       page.locator(selector).first().evaluate((row) => [row, ...row.children].map((el) => [el.tagName, el.className, getComputedStyle(el).font, row === el ? row.getBoundingClientRect().height : 0].join()).join('|'));
     const mine = await looks('[data-search-yours] li a');
     await page.keyboard.insertText('a');
-    await yours(page, 'own1 t4 t2 t1 own3', 'one letter finds nothing yet');
+    await yours(page, 't4 t2 t1 own1 own3', 'one letter finds nothing yet');
     await page.keyboard.insertText('pple');
     await until(page, results, 'the results');
     expect((await looks('[data-found=threads] li a')) === mine, 'a row looks different from a row of the results');
     await page.locator(`${FIELD}-clear`).tap();
-    await yours(page, 'own1 t4 t2 t1 own3', 'the list after the x');
+    await yours(page, 't4 t2 t1 own1 own3', 'the list after the x');
   },
   'back from one of your threads: the search is open with the list where it was': async (open) => {
     const page = await open('ann', { height: 460, yours: (asked) => ({ posted: many(20, (i) => own(i)).map((one) => ({ ...one, slug: `t${one.slug.slice(3)}` })), opened: listed(asked) }) });
     await visit(page);
     await start(page);
-    const { yours: before } = await until(page, (now) => now.yours.split(' ').length === 20, 'the list');
+    const { yours: before } = await until(page, (now) => now.yours.split(' ').length === 10, 'ten of twenty threads');
     await page.evaluate(() => (document.querySelector('[data-search-yours]').scrollTop = 176));
     await wait(200);
     await page.locator('[data-search-yours] a[href$="/t2"]').tap();
@@ -489,7 +489,7 @@ const TESTS = {
     await yours(page, 't4 t1 own1 own2', 'the answer joins below, without the thread that is gone');
     await closed(page);
     await start(page);
-    await yours(page, 'own1 t4 t1 own2', 'in order the next time');
+    await yours(page, 't4 t1 own1 own2', 'the same order the next time');
   },
   'your threads work signed out, and without an answer': async (open) => {
     const page = await open(null, { yours: () => 'offline' });

@@ -3913,11 +3913,12 @@
       "how": [
         "It looks through all threads of the board, also archived ones, with the whole first post. It shows their pictures and loads more as you scroll.",
         "The board's name sits in the box: press its x, or backspace before the first letter, to search every board.",
-        "On a computer the results open under the box, and before you type it lists your threads of every board.",
+        "Before you type it shows the last 10 threads you were on, from all boards. On a computer they open under the box.",
         "It does not look in replies."
       ],
       "also": [
         "find thread",
+        "recent threads",
         "catalog search",
         "filter threads",
         "search one board",
@@ -3975,7 +3976,7 @@
       "date": "2026-12-25",
       "pr": 2099,
       "how": [
-        "Before you type it lists the threads you opened or posted in, newest first, and only you see that list.",
+        "Before you type it lists the last 10 threads you opened, newest first. Threads you posted in fill free places. Only you see that list.",
         "Results come while you type, up to 20 threads. With no board, this box does not load a further page.",
         "Type a board's name like /tech/ and a space to search only that board.",
         "Archived threads count too, replies do not, and hidden words stay hidden."
@@ -3997,7 +3998,7 @@
       "date": "2026-12-25",
       "pr": 1886,
       "how": [
-        "Before you type it shows the threads you opened or posted in, newest first, with their pictures. Only you see them.",
+        "Before you type it shows the last 10 threads you opened, newest first, with their pictures. Threads you posted in fill free places. Only you see them.",
         "Results come while you type: up to 20 threads with the picture of their first post, then boards, groups and people.",
         "Archived threads count too, replies do not. Type a board's name like /tech/ and a space to search only that board.",
         "Private and nsfw groups only show for their members, hidden words stay hidden, and it never looks in private messages or group chats."

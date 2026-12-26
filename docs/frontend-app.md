@@ -476,7 +476,7 @@ a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by s
   drawn in the first frame (`ready` on `Face`), so it neither moves nor blinks from page to page. Group chat, dms, profiles and
   settings keep their own buttons there.
 - The round search button left of the picture (`app/search/phone-search.tsx`) grows into a field over the header, as on a phone board, and
-  puts your threads, then the results, over the pages, which stay where they were. The words, the last answer and the scroll place are kept
+  puts your last 10 threads, then the results, over the pages, which stay where they were. The words, the last answer and the scroll place are kept
   while you open a result and come back; the arrow, escape and phone back close it and forget them. See `site-search.md`.
 - `railAt` in `front-page.ts` places the blue block under the words from the scroll position, so it follows the finger. It
   rests under a word and is longer between two.
@@ -553,9 +553,9 @@ board's name are one link, with a rule in the board's colour under the row.
 - `PhoneBoardBar` adds the only new-thread button on a phone, a + left of the search button. The archive has none, and has the small word `archive` behind the name.
 - Between the + and the picture is the search button, on the archive too. It turns the row into the field of the site search
   with this board as a chip in it (`site-search.md`), with an arrow that closes it; the picture stays. The field holds a step in the
-  history like a sheet (`useSheetBack`), so phone back closes it first. Closing takes the words out. The results lie over the list
-  (`PhoneBoardUnder`), which stays as it is under them (`inert`, with its scroll), and back from a thread opens the results
-  again. The filter of the thread list beside a thread (`BoardSearch`, `BoardSearchBox`, `useBoardQuery`, `threadMatches`) only looks at the loaded threads and has no part in this.
+  history like a sheet (`useSheetBack`), so phone back closes it first. Closing takes the words out. The last threads the viewer was on,
+  then the results, lie over the list (`PhoneBoardUnder`), which stays as it is under them (`inert`, with its scroll), and back from a
+  thread opens them again. The list itself stays only when there is no last thread to show. The filter of the thread list beside a thread (`BoardSearch`, `BoardSearchBox`, `useBoardQuery`, `threadMatches`) only looks at the loaded threads and has no part in this.
 - `PhoneThreadBar` has the name, the pictures button, the search button and the picture. A thread's counts are on its row in the board list.
 - The search of a thread is `thread-search.tsx`. Its place and words are one atom, so a letter draws the field and the results
   again and not the thread. From one word of two letters on, `ThreadFound` lies over the thread, which stays as it is under it

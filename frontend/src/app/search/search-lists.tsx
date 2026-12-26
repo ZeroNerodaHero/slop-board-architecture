@@ -3,15 +3,15 @@ import { type MouseEvent, type ReactNode, type RefObject, useEffect, useLayoutEf
 import { failureOf } from '@/app/board/failure'
 import { Failed } from '@/app/home/phone-lists'
 import { keptAt } from '@/app/search/search-state'
-import { SearchResults, YourThreads } from '@/app/search/SearchResults'
-import { type MyThread, placeOf, useMyThreads } from '@/infra/my-threads'
+import { SearchResults, useRecentThreads, YourThreads } from '@/app/search/SearchResults'
+import { type MyThread, placeOf } from '@/infra/my-threads'
 import { type SiteAnswer, useSiteSearch } from '@/infra/site-search'
 import { Button } from '@/shared-components/Button'
 import { Bone } from '@/shared-components/Skeleton'
 import { cn } from '@/utils/cn'
 import { HIDE_BARS } from '@/utils/hide-bars'
 
-const JOIN_MS = 300
+export const JOIN_MS = 300
 const MORE_PX = 200
 
 const LIST = cn('h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[env(safe-area-inset-bottom)]', HIDE_BARS)
@@ -81,7 +81,7 @@ function joined(shown: MyThread[], known: MyThread[]): MyThread[] {
 }
 
 function useYours(place: string, box: RefObject<HTMLElement | null>, on: boolean): MyThread[] {
-  const known = useMyThreads()
+  const known = useRecentThreads()
   const [rows, setRows] = useState(() => keptAt(place).yours ?? known)
   const [since] = useState(() => (keptAt(place).yours ? -JOIN_MS : performance.now()))
   const latest = useRef(known)
