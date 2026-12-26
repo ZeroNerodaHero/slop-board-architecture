@@ -376,6 +376,10 @@ pub(crate) async fn publish_notify_gone<C: AsyncCommands>(r: &mut C, to: &serde_
     publish(r, &[("type", "notify_removed".into()), ("name", String::new()), ("to", to.to_string())]).await;
 }
 
+pub(crate) async fn publish_notify_fell_back<C: AsyncCommands>(r: &mut C, to: &serde_json::Value, back: &serde_json::Value) {
+    publish(r, &[("type", "notify_removed".into()), ("name", String::new()), ("to", to.to_string()), ("back", back.to_string())]).await;
+}
+
 pub(crate) async fn publish_follows_changed<C: AsyncCommands>(r: &mut C, name: &str, by: Option<u64>) {
     let mut fields = vec![("type", "follows_changed".to_owned()), ("name", name.to_owned())];
     fields.extend(by.map(|page| ("by", page.to_string())));

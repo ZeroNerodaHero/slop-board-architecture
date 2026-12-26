@@ -10,7 +10,7 @@ import { dmSheetAtom, newestFrom, readsAll, viewingDm } from '@/infra/atoms/dm-a
 import { awaitsLostPress, catchUpFollowing } from '@/infra/atoms/follow-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { linkTookOver, onEvents } from '@/infra/events';
-import type { GroupChange, NotificationKind } from '@/infra/frames';
+import type { GroupChange, NotificationKind, NotificationWords } from '@/infra/frames';
 import { lookAgain } from '@/infra/lines-covered';
 import { lastLogin } from '@/infra/login-mark';
 import { PAGE } from '@/infra/page-account';
@@ -553,21 +553,7 @@ function linkIs(name: string | null) {
   unplaced = false;
 }
 
-function arrived(frame: {
-  to?: string;
-  to_id?: string;
-  id: number;
-  kind: NotificationKind;
-  name: string;
-  verified: boolean;
-  avatar: number | null;
-  at: number;
-  text: string;
-  session: number | null;
-  actor?: string;
-  channel?: string;
-  sealed?: boolean;
-}) {
+function arrived(frame: { to?: string; to_id?: string; id: number } & NotificationWords) {
   if (!store.get(meAtom)) return;
   if (!forThisLogin(frame)) {
     if (!frame.to) unplaced = true;
@@ -597,19 +583,7 @@ function sealedRow(n: Notification): Notification {
   return n.sealed ? { ...n, text: SEALED_NOTE } : n;
 }
 
-function rowOf(frame: {
-  id: number;
-  kind: NotificationKind;
-  name: string;
-  verified: boolean;
-  avatar: number | null;
-  at: number;
-  text: string;
-  session: number | null;
-  actor?: string;
-  channel?: string;
-  sealed?: boolean;
-}): Notification {
+function rowOf(frame: { id: number } & NotificationWords): Notification {
   const channel = frame.channel ?? null;
   if (frame.sealed) return sealedRow({ ...rowOf({ ...frame, sealed: false }), sealed: true });
   return {
@@ -683,10 +657,21 @@ function removedElsewhere(frame: { name: string; id: number }) {
   dropRow(frame.id);
 }
 
-function backElsewhere(frame: { name: string; id: number }) {
+function backElsewhere(frame: { name: string; id: number; row?: NotificationWords }) {
   if (frame.name !== store.get(meAtom)) return;
   goneIds.delete(frame.id);
-  askAfresh();
+  const list = store.get(notificationsAtom);
+  const had = list?.find((n) => n.id === frame.id);
+  if (!list || !had || !frame.row || asking) {
+    askAfresh();
+    return;
+  }
+  const row = { ...rowOf({ ...frame.row, id: frame.id }), read: had.read };
+  store.set(
+    notificationsAtom,
+    list.map((n) => (n.id === row.id ? row : n))
+  );
+  if (!row.read) readViewed();
 }
 
 function readWhere(hit: (n: Notification) => boolean) {

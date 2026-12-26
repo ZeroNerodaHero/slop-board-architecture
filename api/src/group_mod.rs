@@ -2232,6 +2232,7 @@ async fn delete_line(s: AppState, who: crate::auth::Account, group: String, chan
     }
     let Removable { group, channel, mut held, id, line } = removable(&s, &who, &group, &channel, &id).await?;
     let mut r = s.redis.clone();
+    crate::notify::deletes_take_turns(&mut held.tx, held.uid).await?;
     let unpinned = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3")
         .bind(&group)
         .bind(&channel)
@@ -2241,7 +2242,8 @@ async fn delete_line(s: AppState, who: crate::auth::Account, group: String, chan
     crate::reactions::lock_line(&mut held.tx, &format!("{} {id}", held.key)).await?;
     let files = crate::media::line_deleted(&mut held.tx, &group, &held.key, &id, &crate::chat::media_on(&line)).await?;
     let noted = crate::let_go::note_a_group_lines(&mut held.tx, &files).await?;
-    let removed = crate::chat::remove_line(held, &mut r, &id).await;
+    let admins: Vec<uuid::Uuid> = s.admins.iter().map(|a| a.id).collect();
+    let removed = crate::chat::remove_line(held, &mut r, &id, &admins).await;
     crate::let_go::of_a_group_line(&s, noted).await;
     removed?;
     if unpinned.rows_affected() > 0 {

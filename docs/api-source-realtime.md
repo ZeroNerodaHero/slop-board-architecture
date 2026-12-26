@@ -409,6 +409,16 @@ gone by then.
 (called while they are locked and still there). A row without a line id goes when only these lines fit its words and time.
 When the unread row goes, `older_dm` writes the one of the newest older line that is still unread, from `since_line` on.
 
+`async fn drop_line`, `async fn drop_sealed_line`: The `chat` and `mention` rows about a channel line go inside the transaction that
+deletes the line, after `fall_back` had its try. Ask `deletes_take_turns` first, before anything else in that transaction is locked.
+
+`async fn fall_back`: Every unread `chat` row about the line becomes the one of the newest line its member has not read, in place and
+in one statement. It runs in a savepoint with its own time limit; when it fails the rows are dropped.
+
+`fn hears_chat_sql`: Whose inbox a line of the channel reaches. The writer and `fall_back` share it.
+
+`async fn tell_dropped`: After the commit: one `notify_removed` fact, with the rows that fell back in `back`.
+
 `async fn hold_inbox`: The account row of the person written to, first of all locks, for the writer and the delete alike.
 
 `async fn tell_dropped_dms`: After the commit: what a read at the same moment covered goes, then `notify_removed` for the

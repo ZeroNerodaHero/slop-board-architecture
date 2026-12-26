@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use crate::timings::Redis;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgPool};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::{timeout_at, Instant};
 use uuid::Uuid;
@@ -692,6 +692,12 @@ pub(crate) fn room_of(server: &str, channel: &str) -> String {
 }
 
 const LINE_LOCK: i32 = 7_312;
+const DELETES_LOCK: i32 = 7_313;
+const LINES_LOOKED_AT: i64 = 100;
+const PASSED_KEPT: i32 = 100;
+const FALL_BACK_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 1 });
+const SAID_PLACE: &str = "(EXTRACT(EPOCH FROM l.at) * 1000000)::bigint + LEAST(l.seq, 999)";
+const SEALED_PLACE: &str = "(EXTRACT(EPOCH FROM l.sent_at) * 1000000)::bigint";
 
 pub(crate) enum Line {
     Said { channel: Uuid, id: String },
@@ -717,16 +723,14 @@ impl Line {
         }
     }
 
-    async fn still_there(&self, tx: &mut PgConnection, redis: &Redis) -> Result<bool, ApiError> {
+    async fn place(&self, tx: &mut PgConnection, redis: &Redis) -> Result<Option<i64>, ApiError> {
         match self {
             Line::Said { channel, id } => {
                 lock_line_rows(tx, *channel, id).await?;
-                Ok(!crate::chat::was_deleted(redis, *channel, id).await?)
+                let gone = crate::chat::was_deleted(redis, *channel, id).await?;
+                Ok(crate::history::at_seq(id).filter(|_| !gone).map(|(at, seq)| at.timestamp_micros() + seq.min(999)))
             }
-            Line::Sealed(id) => {
-                let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM sealed_lines WHERE id = $1 FOR KEY SHARE").bind(id).fetch_optional(tx).await?;
-                Ok(there.is_some())
-            }
+            Line::Sealed(id) => Ok(sqlx::query_scalar(&format!("SELECT {SEALED_PLACE} FROM sealed_lines l WHERE l.id = $1 FOR KEY SHARE")).bind(id).fetch_optional(tx).await?),
         }
     }
 }
@@ -734,6 +738,22 @@ impl Line {
 async fn lock_line_rows(tx: &mut PgConnection, channel: Uuid, id: &str) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))").bind(LINE_LOCK).bind(format!("{channel} {id}")).execute(tx).await?;
     Ok(())
+}
+
+pub(crate) async fn deletes_take_turns(tx: &mut PgConnection, channel: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))").bind(DELETES_LOCK).bind(channel.to_string()).execute(tx).await?;
+    Ok(())
+}
+
+fn hears_chat_sql(server: &str, channel: &str, admins: &str) -> String {
+    format!(
+        "SELECT m.user_id FROM memberships m JOIN users u ON u.id = m.user_id
+            WHERE m.group_name = {server} AND u.password_hash IS NOT NULL
+              AND COALESCE((u.notify->>'chat')::boolean, true)
+              AND NOT EXISTS (SELECT 1 FROM channel_mutes cm WHERE cm.user_id = m.user_id AND cm.server = {server} AND cm.channel = {channel})
+              AND EXISTS (SELECT 1 FROM channels c WHERE c.server = {server} AND c.name = {channel} AND c.kind = 'text' AND {})",
+        crate::groups::member_sees_sql("m.user_id", &format!("m.user_id = ANY({admins})"))
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -765,32 +785,42 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, line
     let left = until.saturating_duration_since(Instant::now()).as_millis().max(1);
     let mut tx = db.begin_with(format!("BEGIN; SET LOCAL statement_timeout = {left}")).await?;
     let held: Option<Uuid> = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2 AND kind = 'text' FOR NO KEY UPDATE").bind(server).bind(channel).fetch_optional(&mut *tx).await?;
-    if !held.is_some_and(|uid| line.is_in(uid)) || !line.still_there(&mut tx, redis).await? {
+    if !held.is_some_and(|uid| line.is_in(uid)) {
         return Ok(());
     }
+    let Some(place) = line.place(&mut tx, redis).await? else { return Ok(()) };
+    sqlx::query("SELECT count(*) FROM (SELECT 1 FROM notifications WHERE kind = 'chat' AND channel = $1 AND read_at IS NULL ORDER BY id FOR UPDATE) held").bind(&room).execute(&mut *tx).await?;
     let sql = format!(
         "WITH recipients AS (
-            SELECT m.user_id FROM memberships m JOIN users u ON u.id = m.user_id
-            WHERE m.group_name = $1 AND m.user_id <> $3 AND m.user_id <> ALL($7) AND u.password_hash IS NOT NULL
-              AND COALESCE((u.notify->>'chat')::boolean, true)
-              AND NOT EXISTS (SELECT 1 FROM channel_mutes cm WHERE cm.user_id = m.user_id AND cm.server = $1 AND cm.channel = $2)
-              AND EXISTS (SELECT 1 FROM channels c WHERE c.server = $1 AND c.name = $2 AND c.kind = 'text' AND {sees})
+            {hears} AND m.user_id <> $3 AND m.user_id <> ALL($7)
          ),
          gone AS (
-            DELETE FROM notifications WHERE id IN (
-                SELECT n.id FROM notifications n JOIN recipients r ON r.user_id = n.user_id
-                WHERE n.kind = 'chat' AND n.channel = $4 AND n.read_at IS NULL
-                ORDER BY n.id FOR UPDATE OF n
-            )
+            DELETE FROM notifications n USING recipients r
+            WHERE n.user_id = r.user_id AND n.kind = 'chat' AND n.channel = $4 AND n.read_at IS NULL
+            RETURNING n.id, n.user_id, n.since_line, n.passed_lines
+         ),
+         unread AS (
+            SELECT DISTINCT ON (user_id) user_id, since_line, passed_lines FROM gone ORDER BY user_id, id DESC
+         ),
+         passed AS (
+            UPDATE notifications n SET
+                since_line = CASE WHEN k.kept THEN n.since_line END,
+                passed_lines = CASE WHEN k.kept THEN array_append(n.passed_lines, $9) END
+            FROM (
+                SELECT p.id, p.user_id = ANY($7) AND COALESCE(cardinality(p.passed_lines), 0) < $11 AS kept FROM notifications p
+                WHERE p.kind = 'chat' AND p.channel = $4 AND p.read_at IS NULL AND p.since_line IS NOT NULL AND p.user_id <> $3
+                  AND NOT EXISTS (SELECT 1 FROM recipients r WHERE r.user_id = p.user_id)
+            ) k WHERE n.id = k.id
          ),
          made AS (
-            INSERT INTO notifications (user_id, kind, actor_id, text, channel, sealed, line_id)
-            SELECT r.user_id, 'chat', $3, $5, $4, $8, $9 FROM recipients r
+            INSERT INTO notifications (user_id, kind, actor_id, text, channel, sealed, line_id, since_line, passed_lines)
+            SELECT r.user_id, 'chat', $3, $5, $4, $8, $9, LEAST(o.since_line, $10), CASE WHEN o.since_line IS NOT NULL THEN o.passed_lines END
+            FROM recipients r LEFT JOIN unread o ON o.user_id = r.user_id
             RETURNING id, user_id, at
          )
          SELECT m.id, u.name, m.user_id, (EXTRACT(EPOCH FROM m.at) * 1000)::bigint
          FROM made m JOIN users u ON u.id = m.user_id",
-        sees = crate::groups::member_sees_sql("m.user_id", "m.user_id = ANY($6)")
+        hears = hears_chat_sql("$1", "$2", "$6")
     );
     let rows: Vec<MadeRow> = sqlx::query_as(&sql)
         .bind(server)
@@ -802,6 +832,8 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, line
         .bind(told)
         .bind(line.sealed())
         .bind(line.stored())
+        .bind(place)
+        .bind(PASSED_KEPT)
         .fetch_all(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -854,7 +886,7 @@ async fn mention_rows(db: &PgPool, redis: &Redis, channel: Uuid, line: &Line, ac
     let mut tx = db.begin().await?;
     let room: Option<String> = sqlx::query_scalar("SELECT server || '/' || name FROM channels WHERE uid = $1 FOR KEY SHARE").bind(channel).fetch_optional(&mut *tx).await?;
     let Some(room) = room else { return Ok(Default::default()) };
-    if !line.still_there(&mut tx, redis).await? {
+    if line.place(&mut tx, redis).await?.is_none() {
         return Ok(Default::default());
     }
     let _held: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE").bind(targets).fetch_all(&mut *tx).await?;
@@ -991,52 +1023,183 @@ fn gone_of(rows: Vec<(String, i64)>) -> Gone {
     gone
 }
 
-pub(crate) async fn drop_line(tx: &mut PgConnection, room: &str, key: &str, channel: Uuid, id: &str) -> Result<Gone, sqlx::Error> {
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Back {
+    pub(crate) to: HashMap<String, i64>,
+    pub(crate) row: Value,
+}
+
+#[derive(Default)]
+pub(crate) struct Dropped {
+    gone: Gone,
+    back: Vec<Back>,
+}
+
+pub(crate) async fn drop_line(tx: &mut PgConnection, room: &str, key: &str, channel: Uuid, id: &str, admins: &[Uuid]) -> Result<Dropped, sqlx::Error> {
     lock_line_rows(tx, channel, id).await?;
-    let rows: Vec<(String, i64)> = sqlx::query_as(
+    let held: Vec<(i64, Uuid)> = sqlx::query_as(
         "WITH said AS (
             SELECT user_id, text, at FROM chat_lines WHERE channel = $2 AND id = $3 AND user_id IS NOT NULL
-         ),
-         held AS (
-            SELECT n.id FROM notifications n
-            WHERE n.kind IN ('chat', 'mention') AND n.channel = $1 AND (n.line_id = $3 OR (n.line_id IS NULL AND NOT n.sealed AND EXISTS (
-                SELECT 1 FROM said s
-                WHERE s.user_id = n.actor_id AND s.at BETWEEN n.at - interval '30 seconds' AND n.at + interval '5 seconds'
-                  AND left(s.text, CASE n.kind WHEN 'chat' THEN $4 ELSE $5 END) = n.text
-                  AND NOT EXISTS (
-                    SELECT 1 FROM chat_lines o
-                    WHERE o.channel = $2 AND o.id <> $3 AND o.user_id = n.actor_id AND o.at BETWEEN n.at - interval '30 seconds' AND n.at + interval '5 seconds'
-                      AND left(o.text, CASE n.kind WHEN 'chat' THEN $4 ELSE $5 END) = n.text
-                  )
-            )))
-            ORDER BY n.id FOR UPDATE
          )
-         DELETE FROM notifications n USING held, users u WHERE n.id = held.id AND u.id = n.user_id
-         RETURNING u.name, n.id",
+         SELECT n.id, n.user_id FROM notifications n
+         WHERE n.kind IN ('chat', 'mention') AND n.channel = $1 AND (n.line_id = $3 OR (n.line_id IS NULL AND NOT n.sealed AND EXISTS (
+            SELECT 1 FROM said s
+            WHERE s.user_id = n.actor_id AND s.at BETWEEN n.at - interval '30 seconds' AND n.at + interval '5 seconds'
+              AND left(s.text, CASE n.kind WHEN 'chat' THEN $4 ELSE $5 END) = n.text
+              AND NOT EXISTS (
+                SELECT 1 FROM chat_lines o
+                WHERE o.channel = $2 AND o.id <> $3 AND o.user_id = n.actor_id AND o.at BETWEEN n.at - interval '30 seconds' AND n.at + interval '5 seconds'
+                  AND left(o.text, CASE n.kind WHEN 'chat' THEN $4 ELSE $5 END) = n.text
+              )
+         )))
+         ORDER BY n.id FOR UPDATE",
     )
     .bind(room)
     .bind(key)
     .bind(id)
     .bind(TEXT_CHARS as i32)
     .bind(MENTION_CHARS as i32)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
-    Ok(gone_of(rows))
+    drop_held(tx, room, id, held, admins).await
 }
 
-pub(crate) async fn drop_sealed_line(tx: &mut PgConnection, room: &str, id: i64) -> Result<Gone, sqlx::Error> {
-    let rows: Vec<(String, i64)> = sqlx::query_as(
-        "WITH held AS (
-            SELECT id FROM notifications WHERE kind IN ('chat', 'mention') AND channel = $1 AND line_id = $2 ORDER BY id FOR UPDATE
+pub(crate) async fn drop_sealed_line(tx: &mut PgConnection, room: &str, id: i64, admins: &[Uuid]) -> Result<Dropped, sqlx::Error> {
+    let line = Line::Sealed(id).stored();
+    let held: Vec<(i64, Uuid)> = sqlx::query_as("SELECT id, user_id FROM notifications WHERE kind IN ('chat', 'mention') AND channel = $1 AND line_id = $2 ORDER BY id FOR UPDATE")
+        .bind(room)
+        .bind(&line)
+        .fetch_all(&mut *tx)
+        .await?;
+    drop_held(tx, room, &line, held, admins).await
+}
+
+async fn drop_held(tx: &mut PgConnection, room: &str, line: &str, held: Vec<(i64, Uuid)>, admins: &[Uuid]) -> Result<Dropped, sqlx::Error> {
+    if held.is_empty() {
+        return Ok(Dropped::default());
+    }
+    let (held, owners): (Vec<i64>, Vec<Uuid>) = held.into_iter().unzip();
+    let mut trial = tx.begin().await?;
+    let back = match fall_back(&mut trial, room, line, (&held, &owners), admins).await {
+        Ok(back) => {
+            trial.commit().await?;
+            back
+        }
+        Err(e) => {
+            log::warn!("notify: the older lines of {room}: {e}");
+            trial.rollback().await?;
+            Vec::new()
+        }
+    };
+    let kept: Vec<i64> = back.iter().flat_map(|b| b.to.values().copied()).collect();
+    let rows: Vec<(String, i64)> = sqlx::query_as("DELETE FROM notifications n USING users u WHERE n.id = ANY($1) AND n.id <> ALL($2) AND u.id = n.user_id RETURNING u.name, n.id")
+        .bind(&held)
+        .bind(&kept)
+        .fetch_all(tx)
+        .await?;
+    Ok(Dropped { gone: gone_of(rows), back })
+}
+
+#[derive(sqlx::FromRow)]
+struct BackAt {
+    id: i64,
+    login: String,
+    line: String,
+    actor: Uuid,
+    name: String,
+    verified: bool,
+    avatar: Option<i64>,
+    at: i64,
+    text: String,
+    sealed: bool,
+}
+
+async fn fall_back(tx: &mut PgConnection, room: &str, line: &str, (held, owners): (&[i64], &[Uuid]), admins: &[Uuid]) -> Result<Vec<Back>, sqlx::Error> {
+    let Some((server, channel)) = room.split_once('/') else { return Ok(Vec::new()) };
+    let (limit, _): (String, String) = sqlx::query_as("WITH was AS MATERIALIZED (SELECT current_setting('statement_timeout') AS at) SELECT at, set_config('statement_timeout', CASE WHEN at IS NOT NULL THEN $1 END, true) FROM was")
+        .bind(FALL_BACK_LIMIT.as_millis().to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+    let sql = format!(
+        "WITH about AS MATERIALIZED (
+            SELECT n.id, n.user_id, n.since_line, n.passed_lines FROM unnest($4::bigint[], $9::uuid[]) AS held(id, user_id) JOIN notifications n ON n.id = held.id AND n.user_id = held.user_id
+            WHERE n.kind = 'chat' AND n.read_at IS NULL AND n.since_line IS NOT NULL
+         ),
+         heirs AS MATERIALIZED (
+            SELECT b.id, b.user_id, b.since_line, COALESCE(b.passed_lines, '{{}}') || ARRAY(
+                SELECT n.line_id FROM notifications n WHERE n.user_id = b.user_id AND n.kind = 'mention' AND n.channel || '' = $3 AND n.line_id IS NOT NULL
+            ) AS passed
+            FROM about b CROSS JOIN LATERAL (
+                {hears} AND m.user_id = b.user_id OFFSET 0
+            ) h
+         ),
+         lines AS MATERIALIZED (
+            (SELECT l.id AS line, l.user_id AS actor, left(l.text, $7) AS text, false AS sealed, l.at, {SAID_PLACE} AS place
+             FROM chat_lines l
+             WHERE l.channel = (SELECT {key} FROM channels c WHERE c.server = $1 AND c.name = $2) AND l.id <> $6 AND l.user_id IS NOT NULL
+               AND l.at >= to_timestamp((SELECT min(since_line) FROM heirs) / 1000000 - 1)
+             ORDER BY l.at DESC, l.seq DESC LIMIT $8)
+            UNION ALL
+            (SELECT 's' || l.id, l.from_id, '', true, l.sent_at, {SEALED_PLACE}
+             FROM sealed_lines l
+             WHERE l.server = $1 AND l.channel = $2 AND 's' || l.id <> $6 AND l.from_id IS NOT NULL
+             ORDER BY l.id DESC LIMIT $8)
+         ),
+         picked AS (
+            SELECT h.id, h.user_id, l.* FROM heirs h CROSS JOIN LATERAL (
+                SELECT * FROM lines WHERE lines.place >= h.since_line AND lines.actor <> h.user_id AND lines.line <> ALL(h.passed)
+                ORDER BY lines.place DESC LIMIT 1
+            ) l
+         ),
+         back AS (
+            UPDATE notifications n SET actor_id = p.actor, text = p.text, sealed = p.sealed, line_id = p.line, at = p.at
+            FROM picked p WHERE n.id = p.id AND n.user_id = p.user_id
+            RETURNING n.id, n.user_id, n.actor_id, n.text, n.sealed, n.line_id, n.at
          )
-         DELETE FROM notifications n USING held, users u WHERE n.id = held.id AND u.id = n.user_id
-         RETURNING u.name, n.id",
-    )
-    .bind(room)
-    .bind(Line::Sealed(id).stored())
-    .fetch_all(tx)
-    .await?;
-    Ok(gone_of(rows))
+         SELECT b.id, u.name AS login, b.line_id AS line, a.id AS actor, a.name, a.password_hash IS NOT NULL AS verified,
+                (EXTRACT(EPOCH FROM a.avatar_at))::bigint AS avatar, (EXTRACT(EPOCH FROM b.at) * 1000)::bigint AS at, b.text, b.sealed
+         FROM back b JOIN users u ON u.id = b.user_id JOIN users a ON a.id = b.actor_id",
+        hears = hears_chat_sql("$1", "$2", "$5"),
+        key = crate::set_aside::key_sql!("c"),
+    );
+    let rows: Vec<BackAt> = sqlx::query_as(&sql)
+        .bind(server)
+        .bind(channel)
+        .bind(room)
+        .bind(held)
+        .bind(admins)
+        .bind(line)
+        .bind(TEXT_CHARS as i32)
+        .bind(LINES_LOOKED_AT)
+        .bind(owners)
+        .fetch_all(&mut *tx)
+        .await?;
+    sqlx::query("SELECT set_config('statement_timeout', $1, true)").bind(&limit).execute(tx).await?;
+    let mut back: HashMap<String, Back> = HashMap::new();
+    for row in rows {
+        back.entry(row.line)
+            .or_insert_with(|| {
+                let shown = json!({
+                    "kind": Kind::Chat.as_str(), "name": row.name, "verified": row.verified, "avatar": row.avatar, "at": row.at,
+                    "text": row.text, "actor": row.actor, "channel": room, "sealed": row.sealed,
+                });
+                Back { to: HashMap::new(), row: shown }
+            })
+            .to
+            .insert(row.login, row.id);
+    }
+    Ok(back.into_values().collect())
+}
+
+pub(crate) async fn tell_dropped(redis: &Redis, Dropped { gone, back }: Dropped) {
+    if back.is_empty() {
+        return tell_gone(redis, &gone).await;
+    }
+    let mut all = gone;
+    for (login, id) in back.iter().flat_map(|b| &b.to) {
+        all.entry(login.clone()).or_default().push(*id);
+    }
+    presence::publish_notify_fell_back(&mut redis.clone(), &json!(all), &json!(back)).await;
 }
 
 pub(crate) async fn rename_room(tx: &mut PgConnection, from: &str, to: &str) -> Result<Gone, sqlx::Error> {
