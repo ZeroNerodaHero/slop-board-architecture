@@ -3895,6 +3895,85 @@ async function deployOutlivesTheLine(browser) {
   }
 }
 
+async function deployNoteFollowsTheRecord(browser) {
+  FAKE.reset({ clock: 'live', baseNow: true });
+  const run = fakeRuns({ hold: 0 });
+  const { context, page, errors } = await open(browser, '#tab=deploys');
+  const asked = [];
+  page.on('request', (q) => { if (/\/slots\/(deploy|promote)$/.test(q.url())) asked.push(q.postData()); });
+  const going = async () => {
+    for (let i = 0; i < 100 && !(run.going === 'alpha' && run.asked === 'v824'); i += 1) await page.waitForTimeout(100);
+    expect(run.going === 'alpha' && run.asked === 'v824', 'the deploy never arrived');
+    await page.waitForTimeout(300);
+  };
+  const spoken = () => page.evaluate(() => window.__spoken);
+  const movedOn = 'v824 reached alpha, then alpha moved on';
+  const follows = async (what) => {
+    await saysNow(page, movedOn);
+    const c = await card(page, 'alpha');
+    expect(c.word === 'deploying' && c.line === 'v823 in progress', `${what}: the box reads ${JSON.stringify(c)}`);
+    expect(!(await spoken()).includes('alpha is on v824'), `${what}: the page said ${(await spoken()).join(' and ')}`);
+    run.end();
+    await page.waitForFunction(() => document.querySelector('.scard[data-slot="alpha"] .s-rel').textContent === 'v823', null, { timeout: 15000 });
+  };
+  try {
+    await page.waitForSelector('.scard[data-slot="alpha"]', { timeout: 20000 });
+    await polls(page, '/api/monitor/slots', 1);
+    await page.evaluate(() => {
+      window.__spoken = [];
+      new MutationObserver(() => { for (const b of document.querySelectorAll('#says .say b')) window.__spoken.push(b.textContent); }).observe(document.getElementById('says'), { childList: true, subtree: true, characterData: true });
+    });
+    run.answer = async (path, sent) => {
+      run.start(sent.slot, sent.version);
+      await new Promise((ok) => { run.finish = ok; });
+      run.end();
+      run.start('alpha', 'v823');
+      return [200, { ok: true, slot: sent.slot, version: sent.version }];
+    };
+    await pressRun(page, 'alpha', 'v824');
+    await cardSays(page, 'alpha', 'deploying');
+    await going();
+    run.finish();
+    await follows('an answer');
+    run.answer = async (path, sent) => { run.start(sent.slot, sent.version); return null; };
+    await pressRun(page, 'alpha', 'v824');
+    await cardSays(page, 'alpha', 'deploying');
+    await going();
+    run.end();
+    run.start('alpha', 'v823');
+    await follows('a dropped line');
+    run.answer = async (path, sent) => {
+      run.start(sent.slot, sent.version);
+      await new Promise((ok) => { run.finish = ok; });
+      run.end();
+      run.going = 'alpha';
+      return [200, { ok: true, slot: sent.slot, version: sent.version }];
+    };
+    await pressRun(page, 'alpha', 'v824');
+    await cardSays(page, 'alpha', 'deploying');
+    await going();
+    const reads = polls(page, '/api/monitor/slots', 2);
+    run.finish();
+    await reads;
+    await page.waitForTimeout(300);
+    expect(!(await saysText(page)).length, `a record read just before the end gave "${(await saysText(page)).join()}"`);
+    run.going = '';
+    await saysNow(page, 'alpha is on v824');
+    await page.hover('#says .say');
+    run.start('alpha', 'v823');
+    await saysNow(page, movedOn, 45000);
+    expect((await saysText(page)).length === 1, `there are ${(await saysText(page)).length} notes`);
+    run.end();
+    await page.waitForFunction(() => document.querySelector('.scard[data-slot="alpha"] .s-rel').textContent === 'v823', null, { timeout: 45000 });
+    expect((await saysText(page)).join() === movedOn, `the note changed again to "${(await saysText(page)).join()}"`);
+    expect(asked.length === 3, `the page asked ${asked.length} times, want 3: ${asked.join(' ')}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'an answer and a dropped line both say the slot moved on while the box shows the later run, a torn read says nothing, and a note that stops being true is replaced once';
+  } finally {
+    await context.close();
+  }
+}
+
 async function promoteRunsBehind(browser) {
   FAKE.reset({ clock: 'live', baseNow: true });
   const run = fakeRuns({ hold: 0 });
@@ -4444,6 +4523,7 @@ const NEW = [
   { name: 'deployRunsBehind', fn: deployRunsBehind, writes: ['/api/monitor/slots/deploy'] },
   { name: 'deployFailsInWords', fn: deployFailsInWords, writes: ['/api/monitor/slots/deploy'] },
   { name: 'deployOutlivesTheLine', fn: deployOutlivesTheLine, writes: ['/api/monitor/slots/deploy'] },
+  { name: 'deployNoteFollowsTheRecord', fn: deployNoteFollowsTheRecord, writes: ['/api/monitor/slots/deploy'] },
   { name: 'promoteRunsBehind', fn: promoteRunsBehind, writes: ['/api/monitor/slots/promote'] },
   { name: 'deployPressGuards', fn: deployPressGuards, writes: ['/api/monitor/slots/deploy'] },
   { name: 'noTitlesAnywhere', fn: noTitlesAnywhere },

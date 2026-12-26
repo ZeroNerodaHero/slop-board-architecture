@@ -8599,7 +8599,7 @@
       else if (sel.cview === 'machines') jobs.push(loadMachines(force));
       else for (const b of boxesShown()) jobs.push(loadSeries(b, force));
     }
-    if (sel.tab === 'deploys') jobs.push(loadDeploys(force), loadMachines(force));
+    if (sel.tab === 'deploys') jobs.push(readDeploys(force), loadMachines(force));
     if (sel.tab === 'built') jobs.push(loadBuilt());
     if (sel.tab === 'settings') jobs.push(loadSettings(force));
     if (sel.tab === 'mod') jobs.push(loadMod(force));
@@ -8752,7 +8752,7 @@
   async function freshSlots() {
     const before = dp.slotsRead || 0;
     dp.at = 0;
-    const read = loadDeploys(true).then(() => !dp.error && (dp.slotsRead || 0) > before, () => false);
+    const read = readDeploys(true).then(() => !dp.error && (dp.slotsRead || 0) > before, () => false);
     const late = new Promise((ok) => setTimeout(() => ok(false), CHECK_MS));
     return Promise.race([read, late]);
   }
@@ -8808,10 +8808,33 @@
   const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
   const rawSlot = (slot) => slotInfo().slots.find((s) => s.slot === slot) || {};
   const lastEvent = () => slotInfo().events.reduce((a, e) => Math.max(a, e.id), 0);
-  const landed = (slot, version) => ({ look: 'up', text: `${slot} is on ${version}` });
+  const landed = (slot, version, since) => ({ look: 'up', text: `${slot} is on ${version}`, holds: { version, since } });
+  const moved = (slot, version) => ({ text: `${version} reached ${slot}, then ${slot} moved on` });
   const missed = (slot, version, why) => ({ look: 'down', text: `${version} did not reach ${slot}`, why: RUN_WORDS[why] || why || 'no reason given', failed: true });
   const slow = (slot, version) => ({ look: 'down', text: `${slot} timed out, ${version} may still finish` });
   const lost = (slot, version) => ({ look: 'down', text: `lost track of ${version} on ${slot}`, why: 'it may still finish' });
+
+  function movedOn(slot, { version, since }) {
+    const raw = rawSlot(slot);
+    if (raw.version === version || lastEvent() < since) return false;
+    return raw.asked !== version || slotInfo().events.some((e) => e.id > since && e.slot === slot && e.status === 'started');
+  }
+
+  function recheckSays() {
+    for (const [slot, s] of says) {
+      if (!s.holds || !movedOn(slot, s.holds)) continue;
+      s.box.className = 'say';
+      s.box.querySelector('b').textContent = moved(slot, s.holds.version).text;
+      s.holds = null;
+      s.seen = 0;
+    }
+  }
+
+  async function readDeploys(force) {
+    const changed = await loadDeploys(force);
+    if (changed) recheckSays();
+    return changed;
+  }
 
   function aheadOf(slot, turn) {
     return SLOT_NAMES.find((n) => n !== slot && dp.busy[n] && dp.busy[n].turn < turn) || SLOT_NAMES.find((n) => rawSlot(n).running) || '';
@@ -8840,7 +8863,7 @@
     }
   }
 
-  async function watchRun(slot, version, after) {
+  async function watchRun(slot, version, after, done) {
     const until = Date.now() + LOST_MS;
     let quiet = 0;
     while (Date.now() < until) {
@@ -8849,12 +8872,17 @@
         const mine = slotInfo().events.filter((e) => e.id > after && e.slot === slot && e.version === version);
         const e = mine.find((x) => x.status !== 'denied') || mine[0];
         const said = e ? e.status : '';
-        if (said === 'ok') return landed(slot, version);
-        if (!raw.running) {
+        if (done || said === 'ok') {
+          const won = mine.find((x) => x.status === 'ok');
+          const since = won ? won.id : after;
+          if (raw.version === version) return landed(slot, version, since);
+          if (movedOn(slot, { version, since })) return moved(slot, version);
+        } else if (!raw.running) {
           if (said === 'timed out') return slow(slot, version);
           if (['error', 'busy', 'denied'].includes(said)) return missed(slot, version, e.error);
           if (raw.lostTrack) return lost(slot, version);
-          if (runsAlready(slot, version)) return landed(slot, version);
+          if (raw.version === version) return landed(slot, version, after);
+          if (runsAlready(slot, version)) return { text: `${version} reached ${slot}` };
           if (!slotInfo().slots.some((s) => s.running)) quiet += 1;
           if (quiet > 3) return missed(slot, version, 'it never started, try again');
         }
@@ -8880,8 +8908,8 @@
     }
     const why = r ? str(r.data.error) : '';
     if (!r || (r.ok ? r.data.ok !== true : !why)) return watchRun(slot, version, after);
+    if (r.ok) return watchRun(slot, version, after, true);
     await freshSlots();
-    if (r.ok) return landed(slot, version);
     if (r.status === 504) return slow(slot, version);
     if (r.status === 409) return { text: why };
     return missed(slot, version, why);
@@ -8899,6 +8927,7 @@
       const end = await runOn(slot, job, send);
       if (end.failed) dp.failed[slot] = { version, error: end.why, at: new Date(srvNow()).toISOString(), after: lastEvent() };
       say(slot, end.text, end.why, end.look);
+      says.get(slot).holds = end.holds;
     } catch (e) {
       if (e.message !== 'signed out') throw e;
     } finally {
