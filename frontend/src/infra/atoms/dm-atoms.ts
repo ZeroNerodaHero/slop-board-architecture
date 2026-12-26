@@ -65,6 +65,7 @@ export interface Thread {
   start: boolean;
   heard?: number;
   seam?: number;
+  cut?: number;
   doubt?: number;
   shield?: DmShield;
   keys?: DmKeys;
@@ -405,10 +406,14 @@ export function lastLine({ last, listed = 0 }: Dm, thread: Thread | undefined): 
   return held && (!last || held.id === last.id || held.id > Math.max(last.id, listed)) ? held : last;
 }
 
+function readSince(name: string, ask: number): number {
+  const read = reads.get(name);
+  return read && read.asks >= ask ? read.id : 0;
+}
+
 function unreadOf({ name, unread, last }: DmThread, ask: number, before: Record<string, Thread>): number {
   const newest = last?.id ?? 0;
-  const read = reads.get(name);
-  const upTo = read && read.asks >= ask ? read.id : 0;
+  const upTo = readSince(name, ask);
   const came = cameSince(name, Math.max(newest, upTo), before).filter((l) => l.from === name);
   return (upTo > 0 && upTo >= newest ? 0 : unread) + came.length;
 }
@@ -416,6 +421,10 @@ function unreadOf({ name, unread, last }: DmThread, ask: number, before: Record<
 function readMeanwhile({ name, unread, last }: DmThread, ask: number): boolean {
   const read = reads.get(name);
   return unread > 0 && !!read && read.asks !== Infinity && read.asks >= ask && (last?.id ?? 0) > read.id;
+}
+
+function cutMeanwhile({ name, last }: DmThread, ask: number, before: Record<string, Thread>): boolean {
+  return (store.get(dmThreadsAtom)[name]?.cut ?? 0) > Math.max(before[name]?.cut ?? 0, last?.id ?? 0, readSince(name, ask));
 }
 
 const listAgain = askAgain(
@@ -459,11 +468,13 @@ export async function loadDms(): Promise<void> {
   listShown = ask;
   let gone = false;
   const have = store.get(dmsAtom);
-  const crossed = list.filter((t) => readMeanwhile(t, ask));
+  const uncounted = new Set(list.filter((t) => find(t.name) && cutMeanwhile(t, ask, before)).map((t) => t.name));
+  const crossed = list.filter((t) => uncounted.has(t.name) || readMeanwhile(t, ask));
   const fresh: Dm[] = list.map((t) => {
     const [last] = t.last ? late.redo([lineOf(t.last)]) : [];
     const lost = !!t.last && !last;
-    const here = lost ? have.find((d) => d.name === t.name) : undefined;
+    const stays = lost || uncounted.has(t.name);
+    const here = stays ? have.find((d) => d.name === t.name) : undefined;
     gone ||= lost;
     return {
       id: t.id,
@@ -472,9 +483,9 @@ export async function loadDms(): Promise<void> {
       verified: t.verified,
       bio: t.bio,
       presence: t.presence,
-      unread: lost ? (here?.unread ?? 0) : unreadOf(t, ask, before),
-      listed: lost ? here?.listed : heldIn(before[t.name]).at(-1)?.id,
-      last: lost ? here?.last : newestOf(t.name, last, cameSince(t.name, last?.id ?? 0, before).at(-1)),
+      unread: stays ? (here?.unread ?? 0) : unreadOf(t, ask, before),
+      listed: stays ? here?.listed : heldIn(before[t.name]).at(-1)?.id,
+      last: stays ? here?.last : newestOf(t.name, last, cameSince(t.name, last?.id ?? 0, before).at(-1)),
       shieldOn: t.shield_on,
       has_page: t.has_page
     };
@@ -563,11 +574,22 @@ function letGoOf(was: DmLine[], now: DmLine[]) {
   forgetPictures(was.filter((l) => !kept.has(l.id)));
 }
 
-function setThread(name: string, next: (prev: Thread | undefined) => Thread) {
+function putThread(name: string, now: Thread) {
   const threads = store.get(dmThreadsAtom);
-  const now = next(threads[name]);
   store.set(dmThreadsAtom, { ...threads, [name]: now });
   letGoOf(threads[name]?.lines ?? [], now.lines);
+}
+
+function cutBy(was: Thread | undefined, { lines, cut = 0 }: Pick<Thread, 'lines' | 'cut'>): number {
+  const first = lines[0]?.id ?? Infinity;
+  const top = was?.lines[0]?.id ?? was?.missed?.[0]?.id ?? Infinity;
+  return Math.max(was?.cut ?? 0, cut, top < first ? heldIn(was).findLast((l) => l.id < first)!.id : 0);
+}
+
+function setThread(name: string, next: (prev: Thread | undefined) => Thread) {
+  const was = store.get(dmThreadsAtom)[name];
+  const now = next(was);
+  putThread(name, { ...now, cut: cutBy(was, now) });
 }
 
 const unmarked = (prev: Thread | undefined, keys: Thread['keys']): Partial<Thread> => (prev?.verified && keys?.them && keys.them.kid !== prev.keys?.them?.kid ? { verified: false } : {});
@@ -664,7 +686,7 @@ function holdThread(name: string, next: (prev: Thread | undefined) => Thread) {
   const first = held.lines[0]?.id ?? Infinity;
   const load = loading.get(name);
   if (load && held.lines[0] !== grown.lines[0]) load.cut = true;
-  setThread(name, () => held);
+  setThread(name, () => (held === grown ? held : { ...held, cut: cutBy(grown, held) }));
   if (held !== grown && !held.missed) noteSaid(name, grown.lines.filter((l) => l.id < first));
 }
 
@@ -1538,7 +1560,7 @@ export function markRead(name: string) {
 function readUpTo(name: string, id: number | undefined, mark = readTurns.mark) {
   const dm = find(name);
   if (!dm || !id) return;
-  setUnread(name, Math.min(dm.unread, theirsAfter(name, id).length));
+  if (viewingDm(name) || knowsAfter(name, id)) setUnread(name, Math.min(dm.unread, theirsAfter(name, id).length));
   const read = { id, asks: Infinity };
   reads.set(name, read);
   mark(name, read);
@@ -1552,6 +1574,7 @@ function sendRead(name: string, read: Read): Promise<void> {
     () => {
       read.asks = listAsks;
       if (readGoing === read) stopReadAgain();
+      if (reads.get(name) === read && !viewingDm(name) && !knowsAfter(name, read.id)) listSoon.unsure(name);
     },
     (err: unknown) => {
       readTurns.hold(name, refusedForMs(err));
@@ -1705,8 +1728,9 @@ function unreadHolds(name: string, id: number): boolean {
   if (!dm || dm.unread === 0) return false;
   const theirs = theirsAfter(name, 0);
   if (theirs.some((l) => l.id === id)) return theirs.slice(-dm.unread).some((l) => l.id === id);
-  if (dm.unread > theirs.length && theirs.length > 0 && id < theirs[0]!.id) listSoon.unsure(name);
-  return dm.last?.id === id && dm.last.from === name;
+  if (dm.last?.id === id) return dm.last.from === name;
+  if (id > (reads.get(name)?.id ?? 0) && dm.unread > theirsAfter(name, id).length && !knowsAfter(name, id - 1)) listSoon.unsure(name);
+  return false;
 }
 
 function hearGone(name: string, id: number) {
@@ -1721,7 +1745,7 @@ function dropDmLine(name: string, id: number) {
       .then((s) => s.forgetLine(name, id))
       .catch(() => undefined);
   const lines = thread ? goneFrom(thread.lines, id) : [];
-  if (thread) setThread(name, () => ({ ...thread, lines, ...(thread.missed ? { missed: thread.missed.filter((l) => l.id !== id) } : {}) }));
+  if (thread) putThread(name, { ...thread, lines, ...(thread.missed ? { missed: thread.missed.filter((l) => l.id !== id) } : {}) });
   const results = store.get(dmResultsAtom);
   if (results?.name === name) store.set(dmResultsAtom, { ...results, lines: goneFrom(results.lines, id) });
   const dm = find(name);
@@ -1769,7 +1793,7 @@ function dropDmLines(name: string, ids: ReadonlySet<number>) {
   lateDms.hear((lines) => withoutLines(lines, ids));
   const thread = store.get(dmThreadsAtom)[name];
   const lines = thread ? withoutLines(thread.lines, ids) : [];
-  if (thread) setThread(name, () => ({ ...thread, lines, ...(thread.missed ? { missed: thread.missed.filter((l) => !ids.has(l.id)) } : {}) }));
+  if (thread) putThread(name, { ...thread, lines, ...(thread.missed ? { missed: thread.missed.filter((l) => !ids.has(l.id)) } : {}) });
   const results = store.get(dmResultsAtom);
   if (results?.name === name) store.set(dmResultsAtom, { ...results, lines: withoutLines(results.lines, ids) });
   const dm = find(name);
@@ -1798,6 +1822,11 @@ export const deleteMyPlaintext = onePerKey(accountNow, async (name: string): Pro
   return true;
 });
 
+function countAgain(peer: string, ids: number[]) {
+  const read = reads.get(peer)?.id ?? 0;
+  if (listAsked?.busy && ids.some((id) => id > read)) listSoon.unsure(peer);
+}
+
 function unsaidManyOn(frame: { ids: number[]; from: string; to: string }) {
   const me = store.get(meAtom);
   if (!me || (frame.from !== me && frame.to !== me)) return;
@@ -1806,6 +1835,7 @@ function unsaidManyOn(frame: { ids: number[]; from: string; to: string }) {
     const held = frame.ids.filter((id) => unreadHolds(peer, id)).length;
     const dm = find(peer);
     if (dm && held > 0) setUnread(peer, Math.max(0, dm.unread - held));
+    countAgain(peer, frame.ids);
   }
   dropDmLines(peer, new Set(frame.ids));
 }
@@ -1814,9 +1844,10 @@ function unsaidOn(frame: { id: number; from: string; to: string }) {
   const me = store.get(meAtom);
   if (!me || (frame.from !== me && frame.to !== me)) return;
   const peer = frame.from === me ? frame.to : frame.from;
-  if (frame.from === peer && unreadHolds(peer, frame.id)) {
+  if (frame.from === peer) {
     const dm = find(peer);
-    if (dm) setUnread(peer, dm.unread - 1);
+    if (dm && unreadHolds(peer, frame.id)) setUnread(peer, dm.unread - 1);
+    countAgain(peer, [frame.id]);
   }
   hearGone(peer, frame.id);
 }
@@ -1886,8 +1917,9 @@ function retarget(fromId: string, peer: string) {
     const there = next[peer];
     const away = !!there && (!!there.missed || !!moved.missed);
     const loaded = !away && (whole(there) || whole(moved));
+    const lines = away ? [] : merge(there?.lines ?? [], moved.lines);
     next[peer] = there
-      ? { ...moved, ...there, lines: away ? [] : merge(there.lines, moved.lines), missed: undefined, loaded, seam: loaded || away ? undefined : (there.seam ?? moved.seam), doubt: away ? undefined : Math.max(there.doubt ?? 0, moved.doubt ?? 0) || undefined, start: !away && there.start && moved.start, drawn: !away && (there.drawn || moved.drawn) }
+      ? { ...moved, ...there, lines, missed: undefined, loaded, seam: loaded || away ? undefined : (there.seam ?? moved.seam), cut: Math.max(cutBy(there, { lines }), cutBy(moved, { lines })), doubt: away ? undefined : Math.max(there.doubt ?? 0, moved.doubt ?? 0) || undefined, start: !away && there.start && moved.start, drawn: !away && (there.drawn || moved.drawn) }
       : moved;
     store.set(dmThreadsAtom, next);
   }
@@ -1951,7 +1983,7 @@ const theirsAfter = (name: string, id: number): Missed[] => heldIn(store.get(dmT
 
 function knowsAfter(name: string, id: number): boolean {
   const thread = store.get(dmThreadsAtom)[name];
-  if (id >= (find(name)?.last?.id ?? 0)) return true;
+  if (id >= Math.max(find(name)?.last?.id ?? 0, thread?.cut ?? 0)) return true;
   return !!thread && !thread.missed && whole(thread) && (thread.start || (thread.lines[0]?.id ?? Infinity) <= id);
 }
 
@@ -1973,7 +2005,7 @@ function readElsewhere(frame: { name: string; peer: string; id: number }) {
   reads.set(frame.peer, { id: frame.id, asks: listAsks });
   const dm = find(frame.peer);
   const left = theirsAfter(frame.peer, frame.id).length;
-  const sure = !!dm && (left >= dm.unread || knowsAfter(frame.peer, frame.id));
+  const sure = !!dm && knowsAfter(frame.peer, frame.id);
   if (sure) setUnread(frame.peer, left);
   const crossed = !!listAsked?.busy && (!dm || left > 0 || frame.id < (dm.last?.id ?? 0));
   if (crossed || (dm && !sure)) listSoon.unsure(frame.peer);
