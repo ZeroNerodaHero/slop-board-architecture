@@ -253,6 +253,30 @@ for (const [what, go, back] of [
     assert.deepEqual([count(), puts], [0, ['/api/dm/bob/read 3']])
   })
 
+const relink = async () => {
+  for (const phase of ['closed', 'open']) port.onmessage?.({ data: { kind: 'phase', phase } })
+  await settle()
+}
+
+test('a private message in a page asked for before the link was lost stays unread behind open search results until they close', async () => {
+  await showDm()
+  await pass(4000)
+  puts = []
+  store.set(dmResultsAtom, { name: 'bob', query: 'line', lines: [] })
+  ;[thread, unreadThere] = [[said(1), said(2)], 1]
+  let come = nothing as () => void
+  held = new Promise((done) => (come = done))
+  await relink()
+  await relink()
+  come()
+  held = null
+  await pass(4000)
+  assert.deepEqual([count(), puts], [1, []])
+  store.set(dmResultsAtom, null)
+  await pass(4000)
+  assert.deepEqual([count(), puts], [0, ['/api/dm/bob/read 2']])
+})
+
 test('search results of another chat hide nothing of this one', async () => {
   await showDm()
   await pass(4000)
