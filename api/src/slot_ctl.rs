@@ -26,6 +26,15 @@ pub(crate) const FOLLOWER: &str = "beta";
 const FOLLOW_BACKOFF: i64 = 6 * 3600;
 const PULL_AGAIN: [i64; 4] = [60, 120, 300, 600];
 const PULL_QUIET: chrono::TimeDelta = chrono::TimeDelta::minutes(25);
+
+pub(crate) fn pull_due(at: &str, pulls: u32) -> Option<chrono::DateTime<chrono::Utc>> {
+    let secs = PULL_AGAIN.get(pulls.checked_sub(1)? as usize)?;
+    Some(time_of(at)? + chrono::TimeDelta::seconds(*secs))
+}
+
+pub(crate) fn pull_quiet(since: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
+    time_of(since).is_some_and(|since| since <= now && now < since + PULL_QUIET)
+}
 const AUTO: &str = "auto";
 const MOVE_SEEN_SECS: i64 = 60;
 const DEPLOY_LOCKED: i32 = 75;
@@ -1096,7 +1105,7 @@ const RUNNER_SEEN_FOR: Duration = Duration::from_secs(15);
 const RUNNER_SWAP_EVERY: Duration = Duration::from_millis(500);
 
 impl Ctl {
-    fn runner_swapping(&self) -> bool {
+    pub(crate) fn runner_swapping(&self) -> bool {
         self.marks.lock().unwrap_or_else(|e| e.into_inner()).runner_swap.is_some_and(|until| Instant::now() < until)
     }
 
@@ -1283,7 +1292,7 @@ impl Ctl {
         let last = &disk.follow;
         let cur = disk.current.get(FOLLOWER);
         let again = time_of(&last.again).filter(|_| last.status == "error")?;
-        let early = last.pull_again(cur).is_some() && time_of(&last.since).is_some_and(|since| since <= now && now < since + PULL_QUIET);
+        let early = last.pull_again(cur).is_some() && pull_quiet(&last.since, now);
         let there = cur.filter(|c| c.settled()).and_then(|c| vnum(&c.version)).is_some_and(|on| vnum(&last.version).is_some_and(|n| on >= n));
         (early || there || self.runs.try_lock().is_err()).then(|| again.to_rfc3339())
     }
@@ -1566,13 +1575,14 @@ impl Ctl {
     pub(crate) fn stats_status(&self) -> Value {
         let disk = self.load();
         let last = disk.stats;
+        let retry_at = last.again().filter(|_| pull_quiet(&last.since, chrono::Utc::now())).map(|due| due.to_rfc3339());
         json!({
             "on": self.stats_on(),
             "status": disk.stats_check.status,
             "version": disk.stats_check.version,
             "at": disk.stats_check.at,
             "failed": matches!(last.status.as_str(), "failed" | "rolled back" | "rollback failed" | "cut off"),
-            "last": { "action": last.status, "version": last.version, "from": last.from, "at": last.at, "error": last.error },
+            "last": { "action": last.status, "version": last.version, "from": last.from, "at": last.at, "error": last.error, "retry_at": retry_at },
         })
     }
 
@@ -1646,6 +1656,37 @@ pub(crate) async fn ask_stats(ctl: &Arc<Ctl>, version: &str, from: &str, sign_in
         423 => StatsAsked::Busy,
         404 | 405 => StatsAsked::Refused("the runner is older than stats follows main".into()),
         _ => StatsAsked::Refused("runner refused".into()),
+    }
+}
+
+pub(crate) async fn runner_again(ctl: &Arc<Ctl>, seen: &Value) {
+    let last = &seen["last"];
+    let due = last["again"].as_str().and_then(time_of).is_some_and(|due| due <= chrono::Utc::now());
+    let Some(version) = last["version"].as_str().filter(|_| due && seen["on"] == true && last["action"] == "failed") else { return };
+    if !ctl.runner_ready() || !ctl.deploys_idle() {
+        return;
+    }
+    let Ok(_turn) = ctl.runs.clone().try_lock_owned() else { return };
+    if ctl.running().is_some() || !ctl.live_checked() || ctl.runner_swapping() {
+        return;
+    }
+    let mark = |until: Option<Instant>| {
+        ctl.marks.lock().unwrap_or_else(|e| e.into_inner()).runner_swap = until;
+        ctl.follow.lock().unwrap_or_else(|e| e.into_inner()).runner_seen = None;
+    };
+    mark(Some(Instant::now() + RUNNER_SWAP_WAIT));
+    let url = format!("{}/follow", ctl.runner_url.trim_end_matches('/'));
+    match ctl.http.post(url).bearer_auth(&ctl.runner_token).json(&json!({ "version": version })).timeout(Duration::from_secs(30)).send().await {
+        Ok(res) if res.status().is_success() => {
+            log::info!("runner follows main: the runner tries {version} again, the next run waits for it");
+            mark(Some(Instant::now() + RUNNER_SWAP_WAIT));
+        }
+        Ok(res) => {
+            log::warn!("runner follows main: the runner did not try {version} again ({})", res.status().as_u16());
+            mark(None);
+        }
+        Err(e) if e.is_connect() => mark(None),
+        Err(_) => log::warn!("runner follows main: no answer on trying {version} again, the next run waits for the runner"),
     }
 }
 
@@ -1770,11 +1811,20 @@ pub(crate) fn stats_router_within(token: String, root: PathBuf, health_url: Stri
 
 fn runner_app(token: String, root: PathBuf, health_url: String, wait: Duration, every: Duration, follow: crate::runner_follow::Follow, limit: Option<Duration>) -> Router {
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
-    let state = Arc::new(Runner { token, root, busy: Arc::default(), stats: Arc::default(), health_url, wait, every, http, follow: Arc::new(follow), limit });
+    runner_routes(Arc::new(Runner { token, root, busy: Arc::default(), stats: Arc::default(), health_url, wait, every, http, follow: Arc::new(follow), limit }))
+}
+
+#[cfg(test)]
+pub(crate) fn runner_that_follows(token: String, root: PathBuf, follow: crate::runner_follow::Follow) -> (Arc<Runner>, Router) {
+    let runner = Arc::new(Runner { token, root, busy: Arc::default(), stats: Arc::default(), health_url: String::new(), wait: Duration::from_millis(100), every: Duration::from_millis(50), http: reqwest::Client::new(), follow: Arc::new(follow), limit: None });
+    (runner.clone(), runner_routes(runner))
+}
+
+fn runner_routes(state: Arc<Runner>) -> Router {
     Router::new()
         .route("/", post(run_plan).get(runner_health))
         .route("/stats", post(crate::stats_follow::ask).get(crate::stats_follow::last))
-        .route("/follow", get(crate::runner_follow::last))
+        .route("/follow", get(crate::runner_follow::last).post(crate::runner_follow::again))
         .layer(axum::extract::DefaultBodyLimit::max(BODY))
         .with_state(state)
 }
