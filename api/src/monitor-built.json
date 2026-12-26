@@ -1256,6 +1256,28 @@
       ]
     },
     {
+      "id": "gifs-hold-still",
+      "group": "posting",
+      "name": "gifs hold still behind a window",
+      "what": "Moving pictures on the page stop while a window covers it, and go on when you close it.",
+      "where": "every page with gifs or moving webp pictures, when a window like the settings is open",
+      "date": "2026-12-26",
+      "pr": 2307,
+      "how": [
+        "Nothing flashes and nothing is loaded again.",
+        "Pictures inside the window on top keep moving. A small menu or a chat at the side stops nothing.",
+        "In Safari a picture stops on the frame you see and goes on from there. In Chrome it shows its first frame and goes on where it would have been by then.",
+        "In Firefox they keep moving."
+      ],
+      "also": [
+        "gif",
+        "pause gifs",
+        "animated webp",
+        "moving pictures",
+        "less heat"
+      ]
+    },
+    {
       "id": "unposted-uploads",
       "group": "posting",
       "name": "unposted uploads get deleted",

@@ -11,6 +11,7 @@ import { installDesktopLogin } from '@/infra/desktop/login';
 import { startEvents } from '@/infra/events';
 import { restUnseen } from '@/infra/endless';
 import { installDropGuard } from '@/infra/file-drop';
+import { holdPictures } from '@/infra/held-pictures';
 import { forgetEveryPicture } from '@/infra/kept-pictures';
 import { installMobileKeyboard } from '@/infra/keyboard';
 import { dropLoopEnds } from '@/infra/loop-ends';
@@ -59,6 +60,7 @@ installTabKey();
 
 dropLoopEnds();
 restUnseen();
+holdPictures();
 
 installSaveShortcut();
 

@@ -140,12 +140,16 @@ html:has(dialog:modal, [data-drawer-open], [data-sheet-open]) {
   overflow: hidden;
   scrollbar-gutter: auto;
   max-width: var(--page-width, none);
+  animation: page-covered 1s paused;
 }
 html:has(dialog:modal, [data-drawer-open], [data-sheet-open]) .fixed:not(:is(dialog:modal, [data-drawer-open], [data-sheet-open], [data-sheet]), :is(dialog:modal, [data-drawer-open], [data-sheet-open], [data-sheet]) *) {
   margin-right: calc(100vw - var(--page-width, 100vw));
   &.left-1\/2 {
     margin-left: calc((100vw - var(--page-width, 100vw)) / -2);
   }
+}
+
+@keyframes page-covered {
 }
 
 @media (max-width: 767.98px) {
