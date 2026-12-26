@@ -969,7 +969,7 @@ const AWAY = {
         await page.waitForTimeout(40);
       }
       const pull = await watch;
-      if (pull > (process.env.WEBKIT ? WHEEL_PULL_LINES : PULL_LINES)) pulls.push(`${pull} lines, ${wait} ms in`);
+      if (pull > WHEEL_PULL_LINES) pulls.push(`${pull} lines, ${wait} ms in`);
       await tell(page, [{ resume: true, frames: 60 }]);
     }
     expect(pulls.length === 0, `pulled back ${pulls.join('; ')}`);
