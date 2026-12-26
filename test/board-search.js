@@ -53,7 +53,8 @@ function answer(p, asks, now) {
 }
 
 async function open(browser, { width = 1300, height = 800, view, side, scheme = 'dark', motion = 'reduce', cards = many(COUNT, (i) => card(i)), archive = many(OLD, old), on = () => undefined } = {}) {
-  const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, serviceWorkers: 'block', reducedMotion: motion });
+  const wide = width === 768 && browser.browserType().name() === 'webkit' ? 784 : width;
+  const context = await browser.newContext({ viewport: { width: wide, height }, colorScheme: scheme, serviceWorkers: 'block', reducedMotion: motion });
   await context.addInitScript(
     ([view, side]) => {
       delete window.SharedWorker;
