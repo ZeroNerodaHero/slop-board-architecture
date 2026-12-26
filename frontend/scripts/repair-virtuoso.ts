@@ -52,13 +52,15 @@ const REPAIRS = [
   ['    isScrolling: h,\n', '    isScrolling: h,\n    glides: glide,\n'],
   [
     'function xn(t) {',
-    `let fingers = 0, cutWaits = !1, wasAt = 0;
+    `let fingers = 0, cutWaits = !1, wasAt = 0, rises = !1, wheeled = -1000;
 function nearsCut(at, waits) {
   const rose = at < wasAt;
   return wasAt = at, rose && cutWaits && fingers === 0 && at - waits < 3000;
 }
-if (typeof window < "u" && window.addEventListener)
+if (typeof window < "u" && window.addEventListener) {
   for (const type of ["touchstart", "touchend", "touchcancel"]) window.addEventListener(type, (e) => fingers = e.touches.length, { capture: !0, passive: !0 });
+  window.addEventListener("wheel", (e) => wheeled = e.deltaY < 0 ? performance.now() : -1000, { capture: !0, passive: !0 });
+}
 function firmly(el, by) {
   const { overflowY } = el.style;
   el.style.overflowY = "hidden", el.scrollTop += by, void el.offsetHeight, el.style.overflowY = overflowY;
@@ -79,10 +81,22 @@ function calm(t, held = () => !1) {
     };
   };
 }
+function hold(el, items, lift, size) {
+  if (el === null || !cr() || navigator.maxTouchPoints) return;
+  if (el.style.translate) el.style.translate = "";
+  if (!rises || performance.now() - wheeled > 1000 || el.children.length !== items.length) return;
+  const box = el.closest("[data-virtuoso-scroller]"), high = box.clientHeight, edge = box.scrollTop - lift + high;
+  if (box.scrollHeight - box.scrollTop < high * 2) return;
+  let off = 0;
+  for (let i = 0; i + 1 < items.length && items[i + 1].offset < edge; i++) off += size(el.children[i], "offsetHeight") - items[i].size;
+  if (off !== 0) el.style.translate = \`0 \${-off}px\`;
+}
 function xn(t) {`
   ],
   ['/iP(ad|od|hone)/i.test(navigator.userAgent) && /WebKit/i.test(navigator.userAgent)', '/WebKit/i.test(navigator.userAgent) && !/Chrom|Android/i.test(navigator.userAgent)'],
-  ['    let c = null;\n    function C() {', '    let c = null, kept = 0, owed = 0, busy = !1, turn = 0;\n    cutWaits = !1;\n    function C() {'],
+  ['g = _("horizontalDirection"), { callbackRef: x } = $n(\n    o,\n    m,', 'g = _("horizontalDirection"), { callbackRef: x, ref: drawn } = $n(\n    o,\n    m,'],
+  ['  he(() => {\n    S(c);\n  }, [c, S]);\n  const w = _("EmptyPlaceholder")', '  he(() => {\n    S(c);\n  }, [c, S]), he(() => {\n    e || hold(drawn.current, n.items, c, m);\n  }, [n, c]);\n  const w = _("EmptyPlaceholder")'],
+  ['    let c = null;\n    function C() {', '    let c = null, kept = 0, owed = 0, busy = !1, turn = 0;\n    cutWaits = rises = !1;\n    X(dt(u, o, b), ([S, w, L]) => {\n      rises = S === de && !w && !L;\n    });\n    function C() {'],
   ['const { offset: S } = c;', 'const { by: S } = c, end = ++turn;'],
   ['c = null, N(n, { top: S }), requestAnimationFrame(() => {\n        N(t, 0), N(b, !1);', 'c = null, N(n, { top: S }), N(i, !1), requestAnimationFrame(() => {\n        c !== null || end !== turn || (busy = !1, N(t, kept), N(b, !1));'],
   [
