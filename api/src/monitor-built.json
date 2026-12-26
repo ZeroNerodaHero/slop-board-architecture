@@ -6529,7 +6529,8 @@
       "pr": 1157,
       "how": [
         "It checks that the new one answers, and puts the old one back if it does not.",
-        "It skips versions that did not change stats."
+        "It skips versions that did not change stats.",
+        "If only its download failed it is tried again after 1, 2, 5 and 10 minutes."
       ],
       "also": [
         "stats deploy",
@@ -6547,7 +6548,8 @@
       "pr": 1189,
       "how": [
         "It runs on the edge machine.",
-        "If the new one does not come up, the old one is put back."
+        "If the new one does not come up, the old one is put back.",
+        "If only its download failed it is tried again after 1, 2, 5 and 10 minutes."
       ],
       "also": [
         "runner",

@@ -1937,6 +1937,14 @@ async fn follow_alerts_loop(app: App) {
     }
 }
 
+async fn runner_again_loop(app: App) {
+    loop {
+        tokio::time::sleep(crate::monitor_follow_alerts::EVERY).await;
+        let runner = app.slots.runner_follow_status().await;
+        crate::slot_ctl::runner_again(&app.slots, &runner).await;
+    }
+}
+
 async fn backup_check(app: &App, url: &str, now: DateTime<Utc>) {
     let mut due = false;
     for (key, text) in crate::monitor_backup::alerts(&app.cfg.backup_dir, &app.cfg.data_dir, now).await {
@@ -3556,6 +3564,10 @@ async fn stats_check(app: &App) -> (String, String, bool) {
             last = done;
         }
     }
+    if last.again().is_some() && last.from != build {
+        last = if last.version == build { Run { status: "ok".into(), error: String::new(), ..last.closed() } } else { last.closed() };
+        app.slots.write_stats_run(last.clone());
+    }
     let ended = match last.status.as_str() {
         "rolled back" | "rollback failed" | "failed" | "cut off" if last.from == build => Some(format!("{} {} ({})", last.status, last.version, last.error)),
         "held" if last.from == build => Some(format!("held {} ({}), needs a hand deploy", last.version, last.error)),
@@ -3566,8 +3578,10 @@ async fn stats_check(app: &App) -> (String, String, bool) {
         let why = app.versions.lock().await.error.clone();
         return (if why.is_empty() { "no version tags yet".into() } else { format!("no version tags ({why})") }, String::new(), false);
     };
+    let again = last.due(&build, &latest);
     let want = match crate::stats_follow::pick(&build, &latest, &last) {
         Ok(want) => want,
+        Err(_) if again => latest.clone(),
         Err(why) => return (with_limit(app, ended.unwrap_or(why)).await, latest, false),
     };
     let change = match compare(app, &build, &want).await {
@@ -3588,7 +3602,24 @@ async fn stats_check(app: &App) -> (String, String, bool) {
         return (format!("{want} waits for {what}{agents}"), want, false);
     }
     let kept: Vec<&str> = [("github", app.github.sign_in_file().1)].into_iter().filter(|(_, there)| *there).map(|(n, _)| n).collect();
-    app.slots.write_stats_run(Run::new(&want, &build, "started", ""));
+    if again {
+        let Some(seen) = app.slots.runner_stats().await else { return (format!("{want} waits for the runner{agents}"), want, false) };
+        if seen.status == "started" {
+            if last.same(&seen) {
+                app.slots.write_stats_run(Run { at: seen.at.clone(), ..last.start(&want, &build) });
+            }
+            return (format!("runner busy, {want} waits{agents}"), want, false);
+        }
+        if !last.is_of(&seen) {
+            app.slots.write_stats_run(last.closed());
+            return (format!("failed {want}, waits for a newer tag{agents}"), want, false);
+        }
+    }
+    let started = last.start(&want, &build);
+    app.slots.write_stats_run(started.clone());
+    if again && app.slots.stats_run() != started {
+        return (format!("{want} waits, slot-state.json cannot be written{agents}"), want, false);
+    }
     match crate::slot_ctl::ask_stats(&app.slots, &want, &build, kept).await {
         StatsAsked::Started => (format!("swapping to {want} from {build}{agents}"), want, false),
         StatsAsked::Busy => {
@@ -4144,6 +4175,9 @@ pub async fn run() -> anyhow::Result<()> {
         }
     }
     tokio::spawn(versions_loop(app.clone()));
+    if app.slots.runner_ready() {
+        tokio::spawn(runner_again_loop(app.clone()));
+    }
     if let Some(url) = cfg.webhook.clone() {
         tokio::spawn(follow_alerts_loop(app.clone()));
         tokio::spawn(backup_loop(app.clone(), url));
@@ -5609,6 +5643,192 @@ mod tests {
         assert!(asked.lock().unwrap().is_empty());
         assert_eq!(app.slots.stats_status()["status"].as_str(), Some("held v901 (STATS_GITHUB_ALLOWED_IDS is not a comma list of numbers), needs a hand deploy"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const STATS_PULL_REFUSED: &str = "Error response from daemon: toomanyrequests: slow down\ncould not pull ghcr.io/o/nodentity-api:v901";
+
+    async fn stats_runner(name: &str, said: &str, code: i32) -> (PathBuf, String) {
+        let root = std::env::temp_dir().join(format!("monitor-stats-{name}-root-{}", crate::github_gate::random_hex()));
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        let script = root.join("scripts").join("stats-follow.sh");
+        crate::script_run::write_script(&script, &format!("#!/bin/sh\necho \"$1\" >> ran\n[ $1 = rollback ] && exit 0\n/bin/cat >&2 <<'SAID'\n{said}\nSAID\nexit {code}\n"));
+        let health = serve(Router::new().route("/health", get(|| async { Json(json!({ "ok": true, "version": "v900" })) }))).await;
+        let runner = crate::slot_ctl::stats_router_within("runner-token-0123456789abcdef0123".into(), root.clone(), format!("{health}/health"), Duration::from_millis(300), Duration::from_secs(20));
+        (root, serve(runner).await)
+    }
+
+    fn stats_again(app: &App, dir: &Path, runner: &str) -> App {
+        let mut app = app.clone();
+        app.slots = crate::slot_ctl::ctl(dir.to_owned(), String::new(), runner.into(), "runner-token-0123456789abcdef0123".into(), None, quick(false));
+        app.slots.set_stats_on(true);
+        app
+    }
+
+    async fn stats_ends(app: &App) {
+        stats_tick(app).await;
+        for _ in 0..400 {
+            if app.slots.runner_stats().await.is_some_and(|r| r.status != "started") {
+                return stats_tick(app).await;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the swap never ended");
+    }
+
+    fn stats_older(dir: &Path, secs: i64) {
+        let path = dir.join("slot-state.json");
+        let mut state: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for key in ["at", "since"] {
+            if let Some(at) = state["stats"][key].as_str().and_then(|at| DateTime::parse_from_rfc3339(at).ok()) {
+                state["stats"][key] = json!((at - TimeDelta::seconds(secs)).to_rfc3339());
+            }
+        }
+        std::fs::write(path, state.to_string()).unwrap();
+    }
+
+    fn swaps(root: &Path) -> usize {
+        std::fs::read_to_string(root.join("ran")).unwrap_or_default().lines().filter(|l| *l == "swap").count()
+    }
+
+    fn stats_alerts(app: &App) -> bool {
+        let status = app.slots.stats_status();
+        status["failed"] == true && !status["last"]["retry_at"].is_string()
+    }
+
+    #[tokio::test]
+    async fn a_refused_image_pull_of_stats_is_tried_again_soon_and_then_waits_for_a_newer_tag() {
+        let (app, _, dir) = stats_env("pull", vec![file("api/src/monitor.rs", "modified")]).await;
+        let (root, runner) = stats_runner("pull", STATS_PULL_REFUSED, 3).await;
+        let app = || stats_again(&app, &dir, &runner);
+        stats_ends(&app()).await;
+        assert_eq!(swaps(&root), 1);
+        for (n, secs) in [60, 120, 300, 600].into_iter().enumerate() {
+            stats_older(&dir, secs - 20);
+            stats_tick(&app()).await;
+            assert_eq!(swaps(&root), n + 1, "try {} waits {secs} seconds", n + 2);
+            stats_older(&dir, 20);
+            stats_ends(&app()).await;
+            assert_eq!(swaps(&root), n + 2, "try {} comes after {secs} seconds", n + 2);
+            assert_eq!(stats_alerts(&app()), n == 3, "only the last near try makes the alert");
+            assert_eq!(app().slots.stats_status()["status"].as_str(), Some("failed v901 (stopped before the switch, nothing changed)"), "the page says what it said before");
+        }
+        stats_older(&dir, 7 * 3600);
+        stats_tick(&app()).await;
+        assert_eq!(swaps(&root), 5, "then only a newer tag goes");
+        assert!(stats_alerts(&app()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn any_other_end_of_a_stats_swap_still_waits_for_a_newer_tag() {
+        for (name, said, code) in [
+            ("backup", "backup failed", 3),
+            ("dry", "could not pull ghcr.io/o/nodentity-api:v901\ndry run failed", 3),
+            ("version", "could not pull ghcr.io/o/nodentity-api:v9012", 3),
+            ("image", "could not pull ghcr.io/o/nodentity-pages:v901", 3),
+            ("switch", STATS_PULL_REFUSED, 1),
+            ("setting", STATS_PULL_REFUSED, 4),
+        ] {
+            let (app, _, dir) = stats_env(name, vec![file("api/src/monitor.rs", "modified")]).await;
+            let (root, runner) = stats_runner(name, said, code).await;
+            let app = stats_again(&app, &dir, &runner);
+            stats_ends(&app).await;
+            assert!(!app.slots.stats_status()["last"]["retry_at"].is_string(), "{name}");
+            for secs in [60, 3600] {
+                stats_older(&dir, secs);
+                stats_tick(&app).await;
+            }
+            assert_eq!(swaps(&root), 1, "{name}: {}", app.slots.stats_status());
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stats_version_put_on_and_taken_off_by_hand_is_not_put_back() {
+        let (app, _, dir) = stats_env("hand", vec![file("api/src/monitor.rs", "modified")]).await;
+        let (root, runner) = stats_runner("hand", STATS_PULL_REFUSED, 3).await;
+        let app = stats_again(&app, &dir, &runner);
+        stats_ends(&app).await;
+        let kept = std::fs::read(dir.join("slot-state.json")).unwrap();
+        let (mut other, _, unused) = stats_env("hand-v901", vec![]).await;
+        Arc::get_mut(&mut other.cfg).unwrap().version = "v901".into();
+        let _ = std::fs::remove_dir_all(&unused);
+        stats_tick(&stats_again(&other, &dir, &runner)).await;
+        assert_eq!((app.slots.stats_run().status.as_str(), stats_alerts(&app)), ("ok", false), "it runs, so there is nothing to tell");
+        stats_older(&dir, 60);
+        stats_tick(&app).await;
+        assert_eq!(swaps(&root), 1);
+        std::fs::write(dir.join("slot-state.json"), &kept).unwrap();
+        Arc::get_mut(&mut other.cfg).unwrap().version = "v899".into();
+        stats_tick(&stats_again(&other, &dir, &runner)).await;
+        assert!(stats_alerts(&app), "the alert is not held for a try that never comes");
+        std::fs::write(dir.join("slot-state.json"), kept).unwrap();
+        stats_older(&dir, 3700);
+        stats_tick(&app).await;
+        assert_eq!(swaps(&root), 1, "a try that is an hour late is not made");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_stats_try_whose_answer_was_lost_is_followed_to_its_end() {
+        let (app, _, dir) = stats_env("lost", vec![file("api/src/monitor.rs", "modified")]).await;
+        let (root, runner) = stats_runner("lost", STATS_PULL_REFUSED, 3).await;
+        let app = stats_again(&app, &dir, &runner);
+        stats_ends(&app).await;
+        stats_older(&dir, 60);
+        crate::script_run::write_script(&root.join("scripts").join("stats-follow.sh"), "#!/bin/sh\necho \"$1\" >> ran\n[ $1 = rollback ] && exit 0\n/bin/sleep 1\nexit 1\n");
+        let sent = reqwest::Client::new().post(format!("{runner}/stats")).bearer_auth("runner-token-0123456789abcdef0123").json(&json!({ "version": "v901", "from": "v900", "sign_ins": [] })).send().await.unwrap();
+        assert_eq!(sent.status(), 202);
+        stats_tick(&app).await;
+        assert_eq!(app.slots.stats_run().status, "started", "{}", app.slots.stats_status());
+        assert!(!stats_alerts(&app));
+        stats_ends(&app).await;
+        assert_eq!((swaps(&root), app.slots.stats_run().status.as_str()), (2, "rolled back"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_stats_swap_is_not_tried_again_over_a_run_nobody_saw_or_a_state_that_cannot_be_kept() {
+        let (app, _, dir) = stats_env("unseen", vec![file("api/src/monitor.rs", "modified")]).await;
+        let (root, runner) = stats_runner("unseen", STATS_PULL_REFUSED, 3).await;
+        let app = stats_again(&app, &dir, &runner);
+        stats_ends(&app).await;
+        stats_older(&dir, 60);
+        let held = app.slots.hold_runs_for_test().await;
+        stats_tick(&app).await;
+        assert_eq!(swaps(&root), 1, "a deploy in flight goes first");
+        assert!(!stats_alerts(&app));
+        drop(held);
+        let kept = std::fs::read(dir.join("slot-state.json")).unwrap();
+        crate::script_run::write_script(&root.join("scripts").join("stats-follow.sh"), "#!/bin/sh\necho \"$1\" >> ran\n[ $1 = rollback ]\n");
+        stats_ends(&app).await;
+        assert_eq!((swaps(&root), app.slots.stats_run().status.as_str()), (2, "rolled back"));
+        std::fs::write(dir.join("slot-state.json"), &kept).unwrap();
+        stats_tick(&app).await;
+        stats_tick(&app).await;
+        assert_eq!(swaps(&root), 2, "the runner says that version was rolled back since");
+        assert!(stats_alerts(&app));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+
+        let (app, asked, dir) = stats_env("unkept", vec![file("api/src/monitor.rs", "modified")]).await;
+        let (root, runner) = stats_runner("unkept", STATS_PULL_REFUSED, 3).await;
+        let app = stats_again(&app, &dir, &runner);
+        stats_ends(&app).await;
+        stats_older(&dir, 60);
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        for _ in 0..3 {
+            stats_tick(&app).await;
+        }
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!((swaps(&root), asked.lock().unwrap().len()), (1, 0), "a try that cannot be counted is not made");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

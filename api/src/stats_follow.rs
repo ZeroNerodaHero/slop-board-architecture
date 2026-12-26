@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::live_follow::vnum;
 use crate::script_run;
-use crate::slot_ctl::{deploy_lock, Runner, BUSY};
+use crate::slot_ctl::{deploy_lock, pull_due, pull_now, Runner, BUSY};
 
 pub(crate) const HEALTH_URL: &str = "http://127.0.0.1:3002/health";
 pub(crate) const SWAP_WAIT: Duration = Duration::from_secs(60);
@@ -103,11 +103,63 @@ pub(crate) struct Run {
     pub(crate) status: String,
     #[serde(default)]
     pub(crate) error: String,
+    #[serde(default)]
+    pub(crate) not_pulled: bool,
+    #[serde(default)]
+    pub(crate) pulls: u32,
+    #[serde(default)]
+    pub(crate) since: String,
 }
 
 impl Run {
     pub(crate) fn new(version: &str, from: &str, status: &str, error: &str) -> Run {
-        Run { version: version.into(), from: from.into(), at: chrono::Utc::now().to_rfc3339(), status: status.into(), error: error.into() }
+        Run { version: version.into(), from: from.into(), at: chrono::Utc::now().to_rfc3339(), status: status.into(), error: error.into(), ..Run::default() }
+    }
+
+    pub(crate) fn again(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        pull_due(&self.at, self.pulls).filter(|_| self.refused())
+    }
+
+    pub(crate) fn due(&self, build: &str, latest: &str) -> bool {
+        self.from == build && self.version == latest && pull_now(self.again())
+    }
+
+    pub(crate) fn closed(self) -> Run {
+        Run { not_pulled: false, pulls: 0, since: String::new(), ..self }
+    }
+
+    pub(crate) fn start(&self, version: &str, build: &str) -> Run {
+        let open = self.refused() && self.from == build;
+        Run {
+            pulls: if open && self.version == version { self.pulls } else { 0 },
+            since: if open { self.since.clone() } else { String::new() },
+            ..Run::new(version, build, "started", "")
+        }
+    }
+
+    pub(crate) fn is_of(&self, runner: &Run) -> bool {
+        runner.version.is_empty() || (runner.refused() && self.same(runner))
+    }
+
+    pub(crate) fn same(&self, runner: &Run) -> bool {
+        runner.version == self.version && runner.from == self.from
+    }
+
+    fn refused(&self) -> bool {
+        self.status == "failed" && self.not_pulled
+    }
+
+    fn ended(&self, runner: &Run) -> Run {
+        if !runner.refused() {
+            return runner.clone().closed();
+        }
+        let since = if self.since.is_empty() { &runner.at } else { &self.since };
+        Run { pulls: self.pulls + 1, since: since.clone(), ..runner.clone() }
+    }
+
+    fn is_older(&self, than: &Run) -> bool {
+        let time = |at: &str| chrono::DateTime::parse_from_rfc3339(at).ok();
+        time(&self.at) < time(&than.at)
     }
 }
 
@@ -133,7 +185,8 @@ pub(crate) fn settle(last: &Run, build: &str, runner: Option<&Run>) -> Option<Ru
         return None;
     }
     match runner {
-        Some(r) if r.version == last.version && r.from == last.from && r.status != "started" => Some(r.clone()),
+        Some(r) if r.version == last.version && r.from == last.from && r.status != "started" && !(last.pulls > 0 && r.not_pulled && r.is_older(last)) => Some(last.ended(r)),
+        Some(r) if r.version == last.version && r.from == last.from && r.status != "started" => Some(Run { status: "cut off".into(), error: "the runner has no record of it".into(), ..last.clone() }),
         Some(r) if r.version == last.version && r.from == last.from => None,
         _ if build == last.version => Some(Run { status: "ok".into(), ..last.clone() }),
         Some(_) => Some(Run { status: "cut off".into(), error: "the runner has no record of it".into(), ..last.clone() }),
@@ -231,6 +284,12 @@ struct Ended {
     code: i32,
     stopped: Option<String>,
     switching: bool,
+    not_pulled: bool,
+}
+
+fn not_pulled(said: &str, version: &str) -> bool {
+    let image = format!("nodentity-api:{version}");
+    said.lines().map(str::trim_end).rfind(|line| !line.is_empty()).and_then(|line| line.strip_prefix("could not pull ")).is_some_and(|name| name.rsplit('/').next() == Some(image.as_str()))
 }
 
 async fn script(root: &Path, op: &str, version: &str, from: &str, limit: Duration) -> Result<Ended, String> {
@@ -264,7 +323,8 @@ async fn script(root: &Path, op: &str, version: &str, from: &str, limit: Duratio
         log::warn!("{label} failed ({code}): {}", crate::slot_ctl::tail(&ran.stderr));
     }
     let switching = String::from_utf8_lossy(&ran.stdout).lines().any(|l| l.starts_with(SWITCHING));
-    Ok(Ended { code, stopped, switching })
+    let not_pulled = code == NOTHING_CHANGED && stopped.is_none() && !switching && not_pulled(&String::from_utf8_lossy(&ran.stderr), version);
+    Ok(Ended { code, stopped, switching, not_pulled })
 }
 
 async fn healthy(runner: &Runner, build: &str, kept: &[String]) -> Result<(), String> {
@@ -307,7 +367,7 @@ async fn swap(runner: &Runner, ask: &Ask) -> Run {
         }
     }
     let why = match ended.code {
-        NOTHING_CHANGED => return done("failed", "stopped before the switch, nothing changed"),
+        NOTHING_CHANGED => return Run { not_pulled: ended.not_pulled, ..done("failed", "stopped before the switch, nothing changed") },
         DEPLOY_LOCKED => return done("failed", "another deploy is running"),
         code if bad_setting(code).is_some() => return done("held", bad_setting(code).unwrap_or_default()),
         0 => match healthy(runner, &ask.version, &ask.sign_ins).await {
@@ -380,8 +440,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_script_pulls_before_it_changes_anything_and_says_so_last() {
+        let text = include_str!("../../scripts/stats-follow.sh");
+        let pull = text.find("docker pull -q \"$repo:$version\" >/dev/null || { echo \"could not pull $repo:$version\" >&2; exit 3; }").expect("the line the runner reads");
+        for later in ["docker run --rm -v", "docker tag ", "up --dry-run", "up -d --no-deps --no-build monitor\n"] {
+            assert!(text.rfind(later).unwrap() > pull, "{later}");
+        }
+        assert!(text.contains("repo=\"${images}nodentity-api\""));
+        assert!(not_pulled("toomanyrequests\ncould not pull ghcr.io/o/nodentity-api:v901\n", "v901"));
+        for said in ["", "could not pull ghcr.io/o/nodentity-api:v901", "could not pull ghcr.io/o/nodentity-api:v90\nbackup failed", "x could not pull ghcr.io/o/nodentity-api:v90", "could not pull ghcr.io/o/other-nodentity-api:v90"] {
+            assert!(!not_pulled(said, "v90"), "{said}");
+        }
+    }
+
+    #[test]
+    fn an_old_answer_of_the_runner_is_not_the_end_of_a_later_try() {
+        let at = |secs: i64| (chrono::Utc::now() - chrono::TimeDelta::seconds(secs)).to_rfc3339();
+        let refused = |secs| Run { not_pulled: true, at: at(secs), ..run("v901", "failed") };
+        let first = settle(&Run { at: at(100), ..run("v901", "started") }, "v900", Some(&refused(90))).unwrap();
+        assert_eq!((first.pulls, first.since == first.at, first.again().is_some()), (1, true, true));
+        let second = Run { at: at(20), ..first.start("v901", "v900") };
+        assert_eq!((second.pulls, second.since == first.since), (1, true));
+        assert_eq!(settle(&second, "v900", Some(&refused(90))).map(|r| r.status), Some("cut off".into()));
+        assert_eq!(settle(&second, "v900", Some(&refused(10))).map(|r| (r.pulls, r.since)), Some((2, first.since.clone())));
+        let ended = settle(&second, "v900", Some(&Run { at: at(10), ..run("v901", "rolled back") })).unwrap();
+        assert_eq!((ended.pulls, ended.since.as_str(), ended.again()), (0, "", None));
+        let newer = first.start("v902", "v900");
+        assert_eq!((newer.pulls, newer.since == first.since), (0, true), "a newer tag has its own tries, the alert waits no longer");
+        assert_eq!(first.start("v902", "v901").since, "");
+    }
+
     fn run(version: &str, status: &str) -> Run {
-        Run { version: version.into(), from: "v900".into(), at: String::new(), status: status.into(), error: String::new() }
+        Run { version: version.into(), from: "v900".into(), status: status.into(), ..Run::default() }
     }
 
     #[test]

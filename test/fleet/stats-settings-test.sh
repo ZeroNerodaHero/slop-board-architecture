@@ -23,6 +23,7 @@ cat > "$D/bin/docker" <<'SH'
 printf '%s\n' "$*" >> "$FAKE_LOG"
 case " $* " in
   " inspect --format "*) echo sha256:old ;;
+  " pull "*) [ -z "${NO_PULL:-}" ] || { echo "toomanyrequests" >&2; exit 1; } ;;
   *" up --dry-run "*) echo "Container monitor Recreate" ;;
   " ps -aq "*) [ -z "${HALF_MADE:-}" ] || echo abc123 ;;
   *" --no-build monitor ") [ -z "${HALF_MADE:-}" ] || exit 1 ;;
@@ -98,6 +99,11 @@ is_eq "a swap with too little time left stops as nothing changed" "$rc" 3
 has "it says why" "$out" "too little time left"
 lacks "it never says it switches" "$out" "switching monitor"
 is_eq "it brings nothing up" "$(grep ' up ' "$FAKE_LOG" | grep -vc -- --dry-run || true)" 0
+write_env "$ID_OK" "$SECRET_OK" "$IDS_OK"
+out="$(NO_PULL=1 follow_run)" && rc=0 || rc=$?
+is_eq "a refused pull ends as nothing changed" "$rc" 3
+is_eq "its last line names the image" "$(printf '%s\n' "$out" | tail -n 1)" "could not pull ghcr.io/o/nodentity-api:v901"
+is_eq "it backs up, tags and starts nothing" "$(grep -Ec '^(run|tag|compose) ' "$FAKE_LOG" || true)" 0
 write_env 'STATS_GITHUB_ALLOWED_IDS=notanid'
 : > "$FAKE_LOG"
 out="$(cd "$D/repo" && DEPLOY_LOCK_HELD=1 PATH="$D/bin:$PATH" scripts/stats-follow.sh rollback v900 v901 2>&1)" && rc=0 || rc=$?

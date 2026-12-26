@@ -70,6 +70,7 @@ fi
 
 from="$other"
 old_id="$(docker inspect --format '{{.Image}}' "$container")" || { echo "no running monitor" >&2; exit 3; }
+docker pull -q "$repo:$version" >/dev/null || { echo "could not pull $repo:$version" >&2; exit 3; }
 
 backups="$(dirname "$root")/backups"
 stamp="monitor-data-$(date +%Y%m%d-%H%M%S).tgz"
@@ -79,7 +80,6 @@ docker run --rm -v "$volume:/data:ro" -v "$backups:/out" alpine \
 echo "backed up $volume to $backups/$stamp"
 
 docker tag "$old_id" "$repo:rollback-$from" || { echo "could not tag rollback-$from" >&2; exit 3; }
-docker pull -q "$repo:$version" >/dev/null || { echo "could not pull $repo:$version" >&2; exit 3; }
 
 plan="$(compose "$version" "$version" up --dry-run -d --no-deps --no-build monitor 2>&1)" || { echo "dry run failed" >&2; exit 3; }
 names="$(printf '%s\n' "$plan" | grep -o 'Container [A-Za-z0-9_.-]*' | sort -u || true)"
