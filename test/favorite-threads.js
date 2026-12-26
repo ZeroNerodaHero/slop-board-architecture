@@ -287,7 +287,7 @@ const TESTS = {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${BASE}/board/${placeOf(state.watches.find(({ slug }) => slug === 't3'))}`);
     await until(page, ({ on }) => on === 'true', 'a favorite from the account');
-    for (const end = Date.now() + 5000; Date.now() < end && !writes(state).includes('/seen'); ) await wait(50);
+    for (const end = Date.now() + 5000; Date.now() < end && !writes(state).endsWith('t3/seen'); ) await wait(50);
     expect(writes(state).endsWith('t3/seen'), `the api is told it was opened: ${writes(state)}`);
   },
   async starNeverJumps(browser) {
