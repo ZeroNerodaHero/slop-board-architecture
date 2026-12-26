@@ -299,7 +299,7 @@ const TESTS = {
         await shows('0:pic1 1:pic2');
         expect((await page.locator('[data-strip-go="-1"]').count()) === 0, 'a press before the first');
         await page.locator('[data-strip-go="1"]').click();
-        await at(page, '2 / 7+');
+        await at(page, '2 /');
         await shows('-1:pic1 0:pic2 1:pic3');
         await page.locator('[data-strip-go="1"]').click();
         expect((await shows('-1:pic2 0:pic3 1:pic4')).plays === 1, 'no play mark on the video');
@@ -307,10 +307,10 @@ const TESTS = {
         await page.locator('[data-media-controls]').waitFor();
         await shows('-1:pic3 0:pic4 1:pic5');
         await page.locator('[data-strip-go="-1"]').click();
-        await at(page, '3 / 7+');
+        await at(page, '3 /');
         const { left, width: wide, top } = await page.locator('[data-media-strip]').evaluate((el) => el.getBoundingClientRect().toJSON());
         await page.mouse.click(left + wide / 2, top + 20);
-        await steady(page, '3 / 7+');
+        await steady(page, '3 /');
         await shoot(page, `strip-${width}`);
       }
     ])

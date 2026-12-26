@@ -367,6 +367,7 @@ function VideoStage({ src, poster, ratio, high, seconds, onSize }: VideoStagePro
         playsInline
         preload="auto"
         aria-label="video"
+        style={{ aspectRatio: ratio }}
         onClick={toggle}
         onLoadedMetadata={(e) => {
           const el = e.currentTarget;
