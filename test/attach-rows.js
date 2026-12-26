@@ -141,6 +141,34 @@ const shoot = async (page, name) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
 
+const TILE_AT = (id, n = 0) => `#p${id} [data-row-tile] >> nth=${n}`;
+async function halfOut(page, id, edge, n = 0) {
+  await page.locator(TILE_AT(id, n)).evaluate((tile, edge) => {
+    const el = document.querySelector('#thread');
+    const box = el.getBoundingClientRect();
+    const at = tile.getBoundingClientRect();
+    el.scrollTop += at.top + at.height / 2 - (edge === 'top' ? box.top : edge === 'bottom' ? box.bottom : (box.top + box.bottom) / 2);
+  }, edge);
+  await wait(400);
+}
+const placeOf = (page, id, n = 0) =>
+  page.locator(TILE_AT(id, n)).evaluate((tile) => {
+    const el = document.querySelector('#thread');
+    const box = el.getBoundingClientRect();
+    const at = tile.getBoundingClientRect();
+    const top = Math.max(at.top, box.top);
+    const bottom = Math.min(at.bottom, box.bottom);
+    return { scroll: el.scrollTop, shown: bottom - top, tall: at.height, x: at.left + at.width / 2, y: (top + bottom) / 2, on: document.activeElement === tile };
+  });
+async function viewed(page, open) {
+  await open();
+  await page.locator('#chat-picture-count').waitFor();
+  await wait(300);
+  await page.keyboard.press('Escape');
+  await page.locator('#chat-picture-count').waitFor({ state: 'detached' });
+  await wait(400);
+}
+
 const TESTS = {
   ...Object.fromEntries(
     [320, 390, 768, 1024, 1440, 1920].flatMap((width) =>
@@ -252,6 +280,46 @@ const TESTS = {
       expect(now.id === was.id && Math.abs(now.into - was.into) * now.height <= 4, `at ${width} wide: ${now.into.toFixed(2)} into ${now.id}, not ${was.into.toFixed(2)} into ${was.id}`);
     }
     expect(tall[0] > was.height + 100, 'the post never had a second row');
+  },
+  ...Object.fromEntries(
+    ['top', 'bottom', 'no'].map((edge) => [
+      `a picture half under ${edge === 'no' ? 'no' : `the ${edge}`} edge, opened with the mouse: escape leaves the page where it was`,
+      async (start) => {
+        const page = await start();
+        const id = idOf('ten mixed');
+        await halfOut(page, id, edge);
+        const was = await placeOf(page, id);
+        expect(near(was.shown, edge === 'no' ? was.tall : was.tall / 2, 2), `${was.shown} of ${was.tall} px shown`);
+        await viewed(page, () => page.mouse.click(was.x, was.y));
+        const now = await placeOf(page, id);
+        expect(near(now.scroll, was.scroll, 1), `the page moved ${now.scroll - was.scroll} px`);
+      }
+    ])
+  ),
+  'tab and shift tab show a picture whole, and enter and escape leave the page there': async (start, engine) => {
+    const page = await start();
+    const id = idOf('ten mixed');
+    const alt = engine === 'webkit' ? 'Alt+' : '';
+    for (const edge of ['top', 'bottom'])
+      for (const [from, key, to] of [[0, 'Tab', 1], [2, 'Shift+Tab', 1]]) {
+        const what = `${key} at the ${edge} edge`;
+        await page.locator(TILE_AT(id, from)).focus();
+        await halfOut(page, id, edge, to);
+        await page.keyboard.press(alt + key);
+        await wait(300);
+        const was = await placeOf(page, id, to);
+        expect(was.on, `${what}: the picture does not have the keyboard`);
+        expect(near(was.shown, was.tall, 1), `${what}: ${was.shown} of ${was.tall} px shown`);
+        await viewed(page, () => page.keyboard.press('Enter'));
+        const now = await placeOf(page, id, to);
+        expect(now.on, `${what}: the picture lost the keyboard`);
+        expect(near(now.scroll, was.scroll, 1), `${what}: escape moved the page ${now.scroll - was.scroll} px`);
+        await halfOut(page, id, edge, to);
+        const half = await placeOf(page, id, to);
+        await viewed(page, () => page.keyboard.press('Enter'));
+        const after = await placeOf(page, id, to);
+        expect(near(after.scroll, half.scroll, 1), `${what}, then scrolled: escape moved the page ${after.scroll - half.scroll} px`);
+      }
   },
   'a reply being written changes no row': async (start) => {
     const page = await start({ width: 1024 });

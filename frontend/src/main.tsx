@@ -18,6 +18,7 @@ import { installPrefetch, loadFirstPage, warmOverlays } from '@/infra/prefetch';
 import { queryClient } from '@/infra/query-client';
 import { installReporting, report } from '@/infra/report';
 import { installSheetBack } from '@/infra/sheet-back';
+import { installTabKey } from '@/infra/tab-key';
 import { inTauri } from '@/infra/update-check';
 import { loadFirstParts, router } from '@/router';
 import { installSaveShortcut } from '@/shared-components/useSaveShortcut';
@@ -53,6 +54,8 @@ startEvents();
 installPrefetch();
 
 installMobileKeyboard();
+
+installTabKey();
 
 dropLoopEnds();
 restUnseen();
