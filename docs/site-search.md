@@ -1,9 +1,10 @@
 # search of the whole site
 
 one box that finds boards, threads, groups and people, or only the threads of one board. phones have it, on the home and on a
-board (`frontend/src/app/search/phone-search.tsx`); the results list is its own part
-(`frontend/src/app/search/SearchResults.tsx`), so a desktop box can use it later. it never finds replies: the search inside a
-thread does.
+board (`frontend/src/app/search/phone-search.tsx`), and a computer has it left of the bell on `/board`, a board, its archive and
+its threads (`frontend/src/app/search/desk-search.tsx`). both share the state (`search-state.ts`), the field
+(`search-field.tsx`), the lists (`search-lists.tsx`) and the rows (`SearchResults.tsx`). it never finds replies: the search inside
+a thread does.
 
 ## the route
 
@@ -104,7 +105,7 @@ the field can hold one board as a chip (`chip` of `SearchBox`), and then only th
   backspace in an empty field. deleting it is what takes the chip out. the caret is kept behind it, and it is never part of the
   words.
 - a chip is only drawn for a board of the board list that the login does not hide. without one the whole site is searched.
-- with a chip and nothing typed the board's own list stays under the bar. without one it is "your threads".
+- on a phone, with a chip and nothing typed, the board's own list stays under the bar. without one it is "your threads".
 - a card has no board name while there is a chip. the next 20 threads come near the end of the list. when they do not load, a
   button in the same row asks again.
 - each page keeps its own search (`searchesAtom`, by place: the home, a board, an archive) while a thread is open, with the
@@ -130,6 +131,24 @@ found threads.
 - the kept rows show at once. an answer within 300 ms, before a touch, sorts the list; a later one leaves the rows on
   screen in their order and adds the new ones below, and it waits while a finger is on the list. the next opening sorts all.
 - opening a thread from the list and coming back finds the search open with the same list at the same place.
+
+## on a computer
+
+`DeskSearch` is the `search` of `PageFrame` on `/board`, a board, its archive and its threads: 300px wide, and under 1200px it
+shrinks to 176px before the title is cut. a thread's pictures button is left of it, so it never moves when the pictures load.
+
+- the panel (`desk-search-panel.tsx`) is loaded when somebody first focuses the field. it is a window of the shared stack
+  (`site-search`), 440px wide, its right edge on the field's, and ends 8px above the foot of the window or the keyboard.
+- it shows threads only. the boards, groups and people of the same answer are left out.
+- a click, a letter or arrow down opens it, tab alone does not. with nothing typed it has "your threads" of all boards, also
+  while there is a chip, and each says its board. with none of them there is no box.
+- escape clears the words, then closes. a click or the focus somewhere else closes it and keeps the words. closed without
+  words, the field has the page's board as its chip again.
+- the arrows and tab go through the rows, and tab after the last one goes on behind the field.
+- a board, its archive and its threads share one search, so the words stay from one thread to the next. another board or page
+  starts empty, except on the way back from a result: then the words are still there, and a click shows the rows where they were.
+- the old wide box of a board, which only filtered the loaded threads, is gone. the thread list beside a thread still filters
+  that way (`BoardSearch`, `useBoardQuery`), and its words go when the thread is left.
 
 ## the bar
 

@@ -3907,13 +3907,13 @@
       "group": "search",
       "name": "search threads on a board",
       "what": "Finds threads on the board you have open as you type.",
-      "where": "any board, the \"search\" box; on a phone, the round search button",
+      "where": "any board, its archive or a thread, the search box next to the bell; on a phone, the round search button on a board",
       "date": "2026-12-17",
       "pr": 914,
       "how": [
-        "On a computer it looks in the subject and about the first 140 characters of the first post, and Escape clears the box.",
-        "On a phone it looks through all threads of the board, also archived ones, with the whole first post. It shows their pictures and loads more as you scroll.",
-        "On a phone the board's name sits in the box: press its x, or backspace before the first letter, to search the whole site.",
+        "It looks through all threads of the board, also archived ones, with the whole first post. It shows their pictures and loads more as you scroll.",
+        "The board's name sits in the box: press its x, or backspace before the first letter, to search every board.",
+        "On a computer the results open under the box, and before you type it lists your threads of every board.",
         "It does not look in replies."
       ],
       "also": [
@@ -3934,7 +3934,7 @@
       "date": "2026-12-17",
       "pr": 914,
       "how": [
-        "It is the same search as on the board page, so the words carry over.",
+        "It only filters the list beside the thread. The search box next to the bell looks through the whole board.",
         "On a narrower window the search is in the list that opens from the thread subject."
       ],
       "also": [
@@ -3963,6 +3963,28 @@
         "search comments",
         "find a post",
         "magnifier"
+      ]
+    },
+    {
+      "id": "boards-search",
+      "group": "search",
+      "name": "search all boards on a computer",
+      "what": "Finds threads on every board in one box.",
+      "where": "the boards page on a computer, the search box next to the bell; on a board, take the board's name out of the box",
+      "link": "https://nodentity.xyz/board",
+      "date": "2026-12-25",
+      "pr": 2099,
+      "how": [
+        "Before you type it lists the threads you opened or posted in, newest first, and only you see that list.",
+        "Results come while you type, up to 5, and a + after the number means there are more.",
+        "Type a board's name like /tech/ and a space to search only that board.",
+        "Archived threads count too, replies do not, and hidden words stay hidden."
+      ],
+      "also": [
+        "search every board",
+        "global search",
+        "find a thread",
+        "your threads"
       ]
     },
     {
@@ -6987,6 +7009,13 @@
       "what": "\"edit profile\", \"friends\", the bell, the joined day and the friend count. Settings, friends and notifications are on the account page, behind your picture on the home page.",
       "date": "2026-12-25",
       "pr": 2087
+    },
+    {
+      "id": "board-wide-search",
+      "name": "wide search box over a board's threads",
+      "what": "The wide box under the banner only filtered the threads already on the page. The search box next to the bell took its place.",
+      "date": "2026-12-25",
+      "pr": 2099
     },
     {
       "id": "phone-site-stats",

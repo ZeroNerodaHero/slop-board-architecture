@@ -30,10 +30,9 @@ function TitleBone() {
 
 function ToolbarBones() {
   return (
-    <div id="board-skeleton-toolbar" className="flex items-center gap-2 bg-background pb-2 max-md:gap-2.5 max-md:py-2.5">
-      <Bone className="h-[34px] min-w-0 flex-1 rounded-control max-md:h-11" />
-      <Bone className="h-[34px] w-[34px] shrink-0 rounded-control max-md:h-11 max-md:w-11" />
-      <Bone className="h-[34px] w-[34px] shrink-0 rounded-control max-md:h-11 max-md:w-11" />
+    <div id="board-skeleton-toolbar" className="flex items-center justify-end gap-2 bg-background pb-2">
+      <Bone className="h-[34px] w-[34px] shrink-0 rounded-control" />
+      <Bone className="h-[34px] w-[34px] shrink-0 rounded-control" />
     </div>
   )
 }
@@ -113,16 +112,18 @@ export function BoardSkeleton({
   titleId,
   open,
   archive,
-  mobile
+  mobile,
+  search
 }: {
   title?: ReactNode
   titleId: string
   open: boolean
   archive: boolean
   mobile: boolean
+  search: ReactNode
 }) {
   return (
-    <PageFrame wide shell fit boardHead titleId={titleId} title={title ?? <TitleBone />}>
+    <PageFrame wide shell fit boardHead titleId={titleId} title={title ?? <TitleBone />} search={search}>
       <div className={STAGE}>
         {open ? (
           <>

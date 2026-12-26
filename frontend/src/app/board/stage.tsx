@@ -20,6 +20,7 @@ import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { ViewMenu } from '@/app/board/view-menu'
 import { arrange, useViewPrefs } from '@/app/board/view-prefs'
+import { DeskSearch } from '@/app/search/desk-search'
 import { PhoneBoardUnder } from '@/app/search/phone-search'
 import { allows } from '@/contracts/board-filters'
 import { useIsMobile } from '@/infra/mobile'
@@ -147,10 +148,15 @@ export function BoardStage() {
       </PageFrame>
     )
   }
+  const search = (
+    <div inert={!board} className="flex min-w-0 flex-1">
+      <DeskSearch page={board} />
+    </div>
+  )
   if (!board || (!open && !listReady)) {
     return withComposer(
       <>
-        <BoardSkeleton title={title} titleId={titleId} open={open} archive={archive} mobile={mobile} />
+        <BoardSkeleton title={title} titleId={titleId} open={open} archive={archive} mobile={mobile} search={search} />
         {failure && (
           <BoardError
             id="board-failed"
@@ -170,7 +176,7 @@ export function BoardStage() {
   const total = listFailure ? null : (archive ? archived.cards : active.cards).length
   const cards = arrange(
     (ready ? (archive ? archived.cards : active.cards) : []).filter(
-      (card) => (card.slug === thread || allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`)) && threadMatches(query, card, thread)
+      (card) => (card.slug === thread || allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`)) && (!open || threadMatches(query, card, thread))
     ),
     prefs
   )
@@ -183,6 +189,7 @@ export function BoardStage() {
       titleId={titleId}
       title={title}
       aside={pictures || undefined}
+      search={search}
     >
       <div className={STAGE}>
         <BoardColumn

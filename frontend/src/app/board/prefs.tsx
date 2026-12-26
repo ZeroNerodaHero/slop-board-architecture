@@ -32,11 +32,11 @@ import { cn } from '@/utils/cn'
 
 dropOnSignChange({ queryKey: boardKeys.filters })
 
-export function useFilters() {
+export function useFilters(asks = true) {
   const me = useAtomValue(meAtom)
   const signedIn = typeof me === 'string'
   const local = useSyncExternalStore(subscribeLocalFilters, readLocalFilters, () => NO_FILTERS)
-  const remote = useQuery({ queryKey: [...boardKeys.filters, me ?? ''], queryFn: getFilters, enabled: () => signedIn && viewerIs(me), ...PRIVATE_READ })
+  const remote = useQuery({ queryKey: [...boardKeys.filters, me ?? ''], queryFn: getFilters, enabled: () => asks && signedIn && viewerIs(me), ...PRIVATE_READ })
   const seen = useMemo(() => readSeenFilters(), [me])
   const [gaveUp, setGaveUp] = useState<{ me: string | null | undefined } | null>(null)
   useEffect(() => {

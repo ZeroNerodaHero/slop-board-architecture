@@ -16,6 +16,7 @@ export const STACK_IDS = [
   'about-preview',
   'shield-optin',
   'board-view',
+  'site-search',
   'profile-bio',
   'password'
 ] as const;

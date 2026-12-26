@@ -1,0 +1,150 @@
+import { type MouseEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+
+import { failureOf } from '@/app/board/failure'
+import { Failed } from '@/app/home/phone-lists'
+import { keptAt } from '@/app/search/search-state'
+import { SearchResults, YourThreads } from '@/app/search/SearchResults'
+import { type MyThread, placeOf, useMyThreads } from '@/infra/my-threads'
+import { type SiteAnswer, useSiteSearch } from '@/infra/site-search'
+import { Button } from '@/shared-components/Button'
+import { Bone } from '@/shared-components/Skeleton'
+import { cn } from '@/utils/cn'
+import { HIDE_BARS } from '@/utils/hide-bars'
+
+const JOIN_MS = 300
+const MORE_PX = 200
+
+const LIST = cn('h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[env(safe-area-inset-bottom)]', HIDE_BARS)
+
+export const isLink = (e: MouseEvent) => (e.target as Element).closest('a') !== null
+
+const NONE = { items: [], more: false }
+
+const threadsOf = (found: SiteAnswer): SiteAnswer => ({ ...found, boards: NONE, groups: NONE, people: NONE })
+
+interface Look {
+  className?: string
+  waiting?: ReactNode
+  threadsOnly?: boolean
+}
+
+export function Found({ place, words, board, className = LIST, waiting, threadsOnly = false }: { place: string; words: string; board: string | null } & Look) {
+  const { found, failure, retry, more, broken, next } = useSiteSearch(words, board)
+  const box = useRef<HTMLDivElement>(null)
+  const shown = found && `${found.board ?? ''} ${found.words}`
+  useLayoutEffect(() => {
+    if (!box.current || shown === undefined) return
+    const kept = keptAt(place)
+    box.current.scrollTop = kept.found === shown ? kept.top : 0
+    kept.found = shown
+  }, [place, shown])
+  const loadNext = () => {
+    const el = box.current
+    if (el && more && !broken && el.scrollHeight - el.scrollTop - el.clientHeight < MORE_PX) next()
+  }
+  useEffect(loadNext, [more, broken, found])
+  return (
+    <div
+      ref={box}
+      data-search-found=""
+      aria-busy={!found && !failure}
+      onScroll={(e) => {
+        keptAt(place).top = e.currentTarget.scrollTop
+        loadNext()
+      }}
+      className={className}
+    >
+      {failure ? <Failed id="search-failed" words={failureOf(failure) ?? 'search did not load'} retry={retry} /> : found ? <SearchResults found={threadsOnly ? threadsOf(found) : found} /> : waiting}
+      {found?.threads.more && found.board !== null && (
+        <div className="flex h-14 items-center px-3">
+          {broken ? (
+            <Button id="search-more" size="sm" onClick={next}>
+              try again
+            </Button>
+          ) : (
+            <Bone className="h-3 w-24" />
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function joined(shown: MyThread[], known: MyThread[]): MyThread[] {
+  const facts = new Map(known.map((one) => [placeOf(one), one]))
+  const places = new Set(shown.map(placeOf))
+  const still = shown.flatMap(({ at, ...one }) => {
+    const fact = facts.get(placeOf(one))
+    return fact ? { ...fact, at } : []
+  })
+  return [...still, ...known.filter((one) => !places.has(placeOf(one)))]
+}
+
+function useYours(place: string, box: RefObject<HTMLElement | null>, on: boolean): MyThread[] {
+  const known = useMyThreads()
+  const [rows, setRows] = useState(() => keptAt(place).yours ?? known)
+  const [since] = useState(() => (keptAt(place).yours ? -JOIN_MS : performance.now()))
+  const latest = useRef(known)
+  const hand = useRef({ down: false, came: false })
+  const take = useRef(() => {
+    const fresh = !hand.current.came && performance.now() - since < JOIN_MS
+    setRows((shown) => (fresh ? latest.current : joined(shown, latest.current)))
+  })
+  useLayoutEffect(() => {
+    latest.current = known
+    if (!hand.current.down) take.current()
+  }, [known])
+  useLayoutEffect(() => {
+    if (on) keptAt(place).yours = rows
+  }, [place, on, rows])
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    let timer = 0
+    const down = () => {
+      window.clearTimeout(timer)
+      hand.current = { down: true, came: true }
+    }
+    const up = (e: Event) => {
+      if (!hand.current.down || ('touches' in e && (e as TouchEvent).touches.length > 0)) return
+      timer = window.setTimeout(() => {
+        hand.current.down = false
+        take.current()
+      })
+    }
+    el.addEventListener('touchstart', down, { passive: true })
+    el.addEventListener('mousedown', down)
+    const ends = ['touchend', 'touchcancel', 'mouseup']
+    for (const end of ends) window.addEventListener(end, up)
+    return () => {
+      window.clearTimeout(timer)
+      el.removeEventListener('touchstart', down)
+      el.removeEventListener('mousedown', down)
+      for (const end of ends) window.removeEventListener(end, up)
+    }
+  }, [box])
+  return rows
+}
+
+export function Yours({ place, on, className = LIST }: { place: string; on: boolean; className?: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  const rows = useYours(place, box, on)
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollTop = keptAt(place).yoursTop
+  }, [place])
+  return (
+    <div
+      ref={box}
+      data-search-yours=""
+      onScroll={(e) => {
+        if (on) keptAt(place).yoursTop = e.currentTarget.scrollTop
+      }}
+      onClick={(e) => {
+        if (isLink(e)) keptAt(place).left = true
+      }}
+      className={className}
+    >
+      <YourThreads threads={rows} />
+    </div>
+  )
+}

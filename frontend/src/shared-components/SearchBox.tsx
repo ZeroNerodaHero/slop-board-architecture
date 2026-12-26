@@ -26,7 +26,7 @@ function Chip({ id, chip, onDrop }: { id: string; chip: SearchChip; onDrop: () =
   }, [])
   return (
     <span ref={box} id={`${id}-chip`} data-search-words="" className="pointer-events-none absolute inset-y-0 left-8 flex max-w-[45%] items-center">
-      <span className="flex h-7 min-w-0 items-center rounded-control border border-secondaryStroke bg-backgroundTertiary pl-2 font-code text-xs font-semibold" style={{ color: chip.color }}>
+      <span className="flex h-7 min-w-0 md:h-[22px] items-center rounded-control border border-secondaryStroke bg-backgroundTertiary pl-2 font-code text-xs font-semibold" style={{ color: chip.color }}>
         <span className="min-w-0 truncate">{chip.name}</span>
         <Tooltip content="remove">
           <button
@@ -35,7 +35,7 @@ function Chip({ id, chip, onDrop }: { id: string; chip: SearchChip; onDrop: () =
             aria-label={`remove ${chip.name}`}
             onMouseDown={(e) => e.preventDefault()}
             onClick={onDrop}
-            className="pointer-events-auto relative flex h-full w-6 shrink-0 items-center justify-center rounded-control text-textTertiary outline-none after:absolute after:-inset-y-[9px] after:-left-1 after:-right-1.5 after:content-[''] hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+            className="pointer-events-auto relative flex h-full w-6 shrink-0 items-center justify-center rounded-control text-textTertiary outline-none after:absolute max-md:after:-inset-y-[9px] after:-inset-y-1 after:-left-1 after:-right-1.5 after:content-[''] hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
           >
             <RiCloseLine aria-hidden size={14} />
           </button>
@@ -84,7 +84,7 @@ export function SearchBox({ id, label, value, onChange, chip, maxLength, classNa
           if (!shouldIgnore(e.nativeEvent)) onChange('')
         }}
         className={cn(
-          'h-full w-full min-w-0 appearance-none rounded-control border border-primaryStroke bg-backgroundSecondary pl-8 pr-8 text-sm text-textPrimary outline-none placeholder:text-textTertiary hover:border-secondaryStroke focus:border-primaryBlue max-md:pr-11 max-md:text-base [&::-webkit-search-cancel-button]:hidden',
+          'h-full w-full min-w-0 appearance-none md:block rounded-control border border-primaryStroke bg-backgroundSecondary pl-8 pr-8 text-sm text-textPrimary outline-none placeholder:text-textTertiary hover:border-secondaryStroke focus:border-primaryBlue max-md:pr-11 max-md:text-base [&::-webkit-search-cancel-button]:hidden',
           chip && 'pl-[calc(2.375rem+var(--chip,0px))]'
         )}
       />

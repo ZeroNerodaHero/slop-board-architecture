@@ -145,7 +145,8 @@ const chat = (...steps) => (page) => panel(page).then(() => presses(CHAT, ...ste
 const CHAT = '[aria-label="chat with fo3"]';
 
 const FAULTY = {
-  'a board': { size: DESK, path: '/board/tech', field: '#board-search' },
+  'a board': { size: DESK, path: '/board/tech', field: '#desk-search' },
+  'the boards page': { size: DESK, path: '/board', field: '#desk-search' },
   'the thread list beside a thread': { size: DESK, path: '/board/tech/t1', field: '#board-search-side-bar', reach: presses('#board-side [aria-label="search"], nav [aria-label="search"]') },
   'the groups page': { size: DESK, path: '/groups', field: '#groups-search' },
   'a board on a phone': { size: PHONE, path: '/board/tech', field: '#phone-board-search', reach: presses('#board-search-open') },
@@ -230,13 +231,19 @@ for (const [name, box] of Object.entries(FAULTY))
     await answered(server);
     await starts(page, box, 'another account after a failed ask');
   };
-TESTS['a board lists all its threads again for another account'] = async (start) => {
-  const page = await start('ann', FAULTY['a board']);
+TESTS['the list beside a thread has all its threads again for another account'] = async (start) => {
+  const box = FAULTY['the thread list beside a thread'];
+  const page = await start('ann', box);
   expect((await cardsOf(page)) === 12, `${await cardsOf(page)} threads at first`);
-  await type(page, FAULTY['a board']);
-  expect((await cardsOf(page)) === 4, `${await cardsOf(page)} threads for the word`);
+  await type(page, box);
+  expect((await cardsOf(page)) === 5, `${await cardsOf(page)} threads for the word and the open one`);
   await elsewhere(page, 'bob');
   expect((await cardsOf(page)) === 12, `${await cardsOf(page)} threads for another account`);
+};
+TESTS['a word in the search of a board leaves the threads of the board'] = async (start) => {
+  const page = await start('ann', FAULTY['a board']);
+  await type(page, FAULTY['a board']);
+  expect((await cardsOf(page)) === 12, `${await cardsOf(page)} threads for the word`);
 };
 TESTS['a board left for a thread: the word comes back for the same account only'] = async (start) => {
   const box = FAULTY['a board on a phone'];

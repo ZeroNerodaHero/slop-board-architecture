@@ -62,7 +62,6 @@ const read = (page) =>
       plus: box('board-new-thread'),
       view: box('board-view'),
       bar: box('board-toolbar'),
-      search: document.querySelector('#board-toolbar > :first-child').getBoundingClientRect().right,
       radius: [css('board-new-thread').borderTopLeftRadius, css('board-view').borderTopLeftRadius],
       fill: css('board-new-thread').backgroundColor,
       edge: css('board-new-thread').borderTopColor,
@@ -70,7 +69,7 @@ const read = (page) =>
       words: plus.textContent
     };
   });
-const sameSpot = (a, b) => ['plus', 'view', 'bar', 'search'].every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
+const sameSpot = (a, b) => ['plus', 'view', 'bar'].every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
 
 const drag = (page, type) =>
   page.evaluate((kind) => {
@@ -90,7 +89,7 @@ const TESTS = {
         expect(now.label === 'new thread' && !now.words, `it says ${now.label} ${now.words}`);
         expect(now.plus.width === now.view.width && now.plus.height === now.view.height && now.plus.width === now.plus.height, `sizes ${JSON.stringify([now.plus, now.view])}`);
         expect(now.plus.top === now.view.top && now.plus.right === now.bar.right, `the + is at ${JSON.stringify(now.plus)}`);
-        expect(now.view.left - now.search === 8 && now.plus.left - now.view.right === 8, 'the search box leaves a gap');
+        expect(now.plus.left - now.view.right === 8, `${now.plus.left - now.view.right}px between the two`);
       }
     ])
   ),

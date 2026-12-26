@@ -226,7 +226,7 @@ export function BoardTitle({ board, subject }: { board: Board; subject?: ReactNo
           {name}
         </Link>
       ) : (
-        <span className={cn(NAME, 'min-w-0 truncate')} style={{ color }}>
+        <span className={cn(NAME, 'block min-w-0 truncate leading-6')} style={{ color }}>
           {name}
         </span>
       )}
@@ -239,6 +239,7 @@ export function BoardSearch({ board, id }: { board: string; id: string }) {
   const query = useBoardQuery(board)
   const [searching, setSearching] = useState(false)
   const field = useRef<HTMLInputElement>(null)
+  useEffect(() => () => setBoardQuery(board, ''), [board])
   useLayoutEffect(() => {
     if (searching) field.current?.focus()
   }, [searching])

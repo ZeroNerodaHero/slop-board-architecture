@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { BoardHead, BoardSearchBox, NoThreads, ROW_HEIGHT, threadMatches, useBoardQuery } from '@/app/board/catalog'
+import { BoardHead, NoThreads, ROW_HEIGHT } from '@/app/board/catalog'
 import { boardColor, useArchive, useThreads } from '@/app/board/data'
 import { BoardError } from '@/app/board/failure'
 import { boardKind, refusalOf } from '@/app/board/files'
@@ -55,7 +55,6 @@ export function BoardColumn({
   const [refused, setRefused] = useState<string | null>(null)
   const prefs = useViewPrefs()
   const view = prefs.view
-  const query = useBoardQuery(slug)
   const threads = useThreads(slug)
   const archive = useArchive(slug, archivedPage)
 
@@ -76,7 +75,7 @@ export function BoardColumn({
 
   const active = threads.cards.filter((card) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`))
   const archived = archive.cards.filter((card) => allows(filters, card.subject))
-  const shown = arrange((archivedPage ? archived : active).filter((card) => threadMatches(query, card)), prefs)
+  const shown = arrange(archivedPage ? archived : active, prefs)
   const scroller = useRef<HTMLDivElement>(null)
   const toolbar = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
@@ -138,8 +137,7 @@ export function BoardColumn({
       <div ref={inner} className={cn(open && 'flex min-h-0 flex-1 flex-col')}>
       {!open && <BoardHead board={board} archived={archivedPage} />}
       {!open && (
-        <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-2.5 max-md:py-2.5">
-          <BoardSearchBox board={slug} />
+        <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center justify-end gap-2 bg-background pb-2">
           {tools}
           <NewThreadButton dropping={drop.over} onClick={() => onCompose(null)} className={cn('w-[34px] max-md:w-11', ROW_HEIGHT)} />
         </div>
