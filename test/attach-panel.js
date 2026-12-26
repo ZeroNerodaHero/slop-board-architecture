@@ -181,6 +181,29 @@ const strip = async (page, at) => {
   await page.locator(`${at.plus}-panel`).waitFor({ state: 'detached' });
   await calm(page);
 };
+const rests = (page, at, id) =>
+  page.evaluate(
+    ([log, id]) =>
+      new Promise((done, fail) => {
+        const el = document.querySelector(log);
+        const from = performance.now();
+        let was = null;
+        let since = from;
+        const tick = () => {
+          const top = el.getBoundingClientRect().top;
+          const rows = [...el.querySelectorAll('[data-id]')].map((row) => ({ id: row.dataset.id, top: Math.round((row.getBoundingClientRect().top - top) * 10) / 10 }));
+          const row = id ? rows.find((one) => one.id === id) : rows.find((one) => one.top >= 100);
+          const now = performance.now();
+          const key = JSON.stringify([row, el.scrollTop, el.scrollHeight]);
+          if (key !== was) [was, since] = [key, now];
+          if (row && now - since >= 300) return done(row);
+          if (now - from > 8000) return fail(new Error(row ? `line ${row.id} never rests` : `line ${id} is not drawn any more`));
+          requestAnimationFrame(tick);
+        };
+        tick();
+      }),
+    [at.log, id]
+  );
 const oneSquare = async (page, panel, plus) => {
   const got = await page.evaluate(([panel, plus]) => {
     const add = document.querySelector(`${plus}-add`);
@@ -304,13 +327,17 @@ const inChat = {
       el.scrollTop -= 900;
     }, at.log);
     await wait(500);
+    const line = await rests(page, at);
     const was = await look(page, at);
+    expect(was.last === null || was.last.top > was.logBottom, 'the reader is still at the end');
     await add(page, at, pictures(6));
     const now = await look(page, at);
     fits(now, was, 'six images');
-    expect(near(now.scroll, was.scroll, 2), `the log went from ${was.scroll} to ${now.scroll}`);
+    const open = await rests(page, at, line.id);
+    expect(near(open.top, line.top, 2), `line ${line.id} went from ${line.top} to ${open.top}`);
     await strip(page, at);
-    expect(near((await look(page, at)).scroll, was.scroll, 2), 'the log moved when the panel closed');
+    const shut = await rests(page, at, line.id);
+    expect(near(shut.top, line.top, 2), `line ${line.id} went from ${line.top} to ${shut.top} when the panel closed`);
   }
 };
 

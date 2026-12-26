@@ -182,6 +182,7 @@ const CASES = {
       await at.chat();
       const { top } = at;
       await at.drag(120);
+      await until(async () => (await at.look()).top === top, async () => `the sheet stands at ${(await at.look()).top}, not ${top}`);
       await at.chat();
       if (at.top !== top) throw new Error(`the sheet stands at ${at.top}, not ${top}`);
     }

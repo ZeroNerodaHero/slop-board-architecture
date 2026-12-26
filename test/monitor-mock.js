@@ -4023,6 +4023,8 @@ async function promoteRunsBehind(browser) {
     expect(!now[0] && ['checking', 'promoting'].includes(now[1]), `right after the press ${now.join()}`);
     await cardSays(page, 'main', 'promoting');
     await shot(page, 'promoting-1280');
+    for (let i = 0; i < 100 && run.going !== 'main'; i += 1) await page.waitForTimeout(100);
+    expect(run.going === 'main', 'main was never sent');
     run.finish();
     await saysNow(page, 'main is on v824');
     expect((await card(page, 'main')).rel === 'v824', 'main does not show v824');
