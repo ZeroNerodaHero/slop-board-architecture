@@ -1725,8 +1725,19 @@ async fn insert_sealed(db: &PgPool, at: &ChannelAt, me: Uuid, env: &Value, mid: 
 #[derive(Deserialize)]
 struct PageQuery {
     before: Option<String>,
+    after: Option<String>,
     around: Option<String>,
     limit: Option<i64>,
+}
+
+async fn sealed_after(db: &PgPool, at: &ChannelAt, id: i64, limit: i64) -> Result<Vec<SealedRow>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {SEALED_COLUMNS} WHERE l.server = $1 AND l.channel = $2 AND l.id > $3 ORDER BY l.id LIMIT $4"))
+        .bind(&at.server)
+        .bind(&at.channel)
+        .bind(id)
+        .bind(limit)
+        .fetch_all(db)
+        .await
 }
 
 async fn page_sealed(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me, q: Result<Query<PageQuery>, QueryRejection>) -> Done {
@@ -1735,19 +1746,17 @@ async fn page_sealed(State(s): State<AppState>, Path((group, channel)): Path<(St
     let at = sealed_channel(&s, &me, &group, &channel).await?;
     let limit = q.limit.unwrap_or(PAGE).clamp(1, MAX_PAGE);
     let pick = |raw: &Option<String>| raw.as_deref().map(|r| line_id(r).ok_or_else(|| err(StatusCode::BAD_REQUEST, "bad id"))).transpose();
-    let (before, around) = (pick(&q.before)?, pick(&q.around)?);
+    let (before, after, around) = (pick(&q.before)?, if q.after.as_deref() == Some("s0") { Some(0) } else { pick(&q.after)? }, pick(&q.around)?);
+    if let Some(id) = after {
+        let rows = sealed_after(&s.db, &at, id, limit).await?;
+        let lines = sealed_json(&s.db, Some(me.id), rows).await?;
+        return ok(json!({ "lines": lines, "next": null }));
+    }
     let older_sql = format!("SELECT {SEALED_COLUMNS} WHERE l.server = $1 AND l.channel = $2 AND l.id < $3 ORDER BY l.id DESC LIMIT $4");
     let (top, want, newer) = match around {
         Some(mid) => {
             let half = (limit / 2).max(1);
-            let newer: Vec<SealedRow> = sqlx::query_as(&format!("SELECT {SEALED_COLUMNS} WHERE l.server = $1 AND l.channel = $2 AND l.id > $3 ORDER BY l.id LIMIT $4"))
-                .bind(&at.server)
-                .bind(&at.channel)
-                .bind(mid)
-                .bind(limit - half)
-                .fetch_all(&s.db)
-                .await?;
-            (mid + 1, half, newer)
+            (mid + 1, half, sealed_after(&s.db, &at, mid, limit - half).await?)
         }
         None => (before.unwrap_or(i64::MAX), limit, Vec::new()),
     };
@@ -2755,6 +2764,43 @@ mod tests {
             }
             r.drop().await;
             assert_eq!(ends, [(0, 0, 0), (0, 5, 5)], "gone at once, or waiting for the sweep when storage fails");
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn sealed_lines_read_on_from_a_line_as_they_read_back() {
+            let r = room("p").await;
+            let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));
+            flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
+            let s = crate::test_state(r.pool.clone(), shield::Config::from_vars(|k| k.starts_with("SHIELD_").then(|| "1".to_owned()))).await;
+            let mut ids = Vec::new();
+            for name in ["talk", "talk", "other", "talk", "talk", "talk"] {
+                sqlx::query("INSERT INTO channels (server, name) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(&r.group).bind(name).execute(&r.pool).await.unwrap();
+                let at = sealed_channel(&s, &r.account(0, &r.owner), &r.group, name).await.unwrap_or_else(|e| panic!("refused {}", e.status()));
+                let id = insert_sealed(&r.pool, &at, r.owner.id, &envelope(sid, at.uid, &r.owner), &rand::random(), &[]).await.unwrap_or_else(|e| panic!("not kept {}", e.status()));
+                if name == "talk" {
+                    ids.push(format!("s{id}"));
+                }
+            }
+            let page = |who: Option<crate::auth::Account>, query: String| {
+                let (s, group) = (s.clone(), r.group.clone());
+                async move {
+                    let query = Query::<PageQuery>::try_from_uri(&format!("/?{query}").parse().unwrap());
+                    let answer = page_sealed(State(s), Path((group, "talk".into())), Me(who), query).await.map_err(|e| e.status())?;
+                    let body: Value = serde_json::from_slice(&axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap()).unwrap();
+                    Ok::<_, StatusCode>(body["lines"].as_array().unwrap().iter().map(|line| line["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>())
+                }
+            };
+            let bob = || Some(r.account(1, &r.bob));
+            let mut read = Vec::new();
+            for query in [format!("after={}&limit=2", ids[0]), format!("after={}&limit=2", ids[2]), format!("after={}&limit=2", ids[4]), "after=s0&limit=3".to_owned(), format!("before={}&limit=2", ids[2])] {
+                read.push(page(bob(), query).await);
+            }
+            let refused = [page(None, format!("after={}", ids[0])).await, page(bob(), "after=x".to_owned()).await];
+            r.drop().await;
+            let some = |from: usize, to: usize| Ok(ids[from..to].to_vec());
+            assert_eq!(read, [some(1, 3), some(3, 5), some(5, 5), some(0, 3), some(0, 2)]);
+            assert_eq!(refused, [Err(StatusCode::UNAUTHORIZED), Err(StatusCode::BAD_REQUEST)]);
         }
 
         #[tokio::test]

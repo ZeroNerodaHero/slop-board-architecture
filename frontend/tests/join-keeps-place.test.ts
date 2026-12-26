@@ -50,6 +50,7 @@ globalThis.fetch = (async (input: string) => {
   const url = new URL(String(input), 'http://local/')
   if (url.pathname.includes('/around/')) return Response.json({ lines: range(20, 70) })
   if (url.pathname.endsWith('/before')) {
+    if (!url.searchParams.has('id')) return Response.json({ lines: range(Math.max(0, said - 50), said) })
     const [ms, seq] = url.searchParams.get('id')!.split('-').map(Number)
     const older = range(0, said).filter(({ at }) => at < ms! || (at === ms && seq! > 0))
     return Response.json({ lines: older.slice(-50) })
@@ -129,7 +130,8 @@ test('joining after a jump to an old line stays at that line', async () => {
   say(1)
   assert.equal(count(), 3)
   chat().resume(false)
-  assert.deepEqual(shown(), Array.from({ length: 103 }, (_, i) => 100 + i))
+  await settle()
+  assert.deepEqual(shown(), Array.from({ length: 50 }, (_, i) => 153 + i))
   assert.equal(count(), 0)
 })
 
