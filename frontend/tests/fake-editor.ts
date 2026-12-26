@@ -713,16 +713,23 @@ export function redo(...left: Spot[]) {
 
 export const happen = (type: string, about: object = {}) => fire(type, about);
 
-export function compose(words: string, left: string, caret: Spot) {
+export function composeInTwo(...steps: [...[words: string, left: string][], Spot]) {
+  const caret = steps.pop() as Spot;
+  let words = '';
   fire('compositionstart', { data: '' });
-  edit(() => {
-    box().innerHTML = left;
-    pick(caret);
-  });
-  input('insertCompositionText', words);
+  for (const [data, left] of steps as [string, string][]) {
+    words = data;
+    edit(() => {
+      box().innerHTML = left;
+      pick(caret[1] > data.length ? [caret[0], data.length] : caret);
+    });
+    input('insertCompositionText', data);
+  }
   fire('compositionend', { data: words });
   show(text());
 }
+
+export const compose = (words: string, left: string, caret: Spot) => composeInTwo([words, left], caret);
 
 export function resize(level: number) {
   for (const one of box().heard) if (one.type === SIZE_EVENT) one.run(new CustomEvent(SIZE_EVENT, { detail: level }));

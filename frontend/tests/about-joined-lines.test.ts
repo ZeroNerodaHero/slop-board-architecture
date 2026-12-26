@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { htmlToMarkdown } from '../src/infra/about-blocks.ts';
-import { composedLine, drawnLine, joinedLine, pickedLine, seenHtml } from '../src/infra/about-lines.ts';
+import { composedLine, drawnLine, isHalfComposed, joinedLine, pickedLine, seenHtml } from '../src/infra/about-lines.ts';
 import { inline } from '../src/infra/markdown.ts';
 
 type Case = { engine: string; md: string; first: string; second: string; left: string };
@@ -232,4 +232,17 @@ test('a left over font size and a bare span do not count as a difference', () =>
     ['<p><span data-size="lg" style="font-size: 14px;">a</span></p>', '<p><span data-size="lg">a</span></p>']
   ] as const)
     assert.equal(seenHtml(html), seen);
+});
+
+test('the first letter of a composed word left in its place is half an undo', () => {
+  const [done, half] = ['日本', 'n'].map((words) => `<p>a &amp; b</p><p><span data-size="lg">${words}</span>noon</p>`) as [string, string];
+  const composed = [{ first: 'n', words: '日本' }];
+  assert.equal(isHalfComposed(done, half, composed), true);
+  assert.equal(isHalfComposed(done, half, []), false);
+  assert.equal(isHalfComposed(done, half, [{ first: 'k', words: '日本' }]), false);
+  assert.equal(isHalfComposed(done, '<p>a &amp; b</p><p>noon</p>', composed), false);
+  assert.equal(isHalfComposed(done, half.replace('noon', 'moon'), composed), false);
+  assert.equal(isHalfComposed(half, done, composed), false);
+  assert.equal(isHalfComposed('<p>a</p><p>日本b</p>', '<p>anb</p>', composed), false);
+  assert.equal(isHalfComposed('<p>hey</p>', '<p>h</p>', [{ first: 'h', words: 'hey' }]), true);
 });

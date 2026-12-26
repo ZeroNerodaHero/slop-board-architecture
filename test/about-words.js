@@ -1102,6 +1102,40 @@ if (ENGINE === 'chromium')
   ])
     CASES.push([what, async (browser, user) => void (await edit(browser, user, false, md, act))]);
 
+if (ENGINE === 'chromium')
+  for (const [md, steps, after] of [
+    ['summer days\n\n{lg|winter nights}', JAPANESE, ''],
+    ['summer days\n\n{lg|winter nights}', ['ㅎ', '하', '한'], ''],
+    ['summer days\n\n{lg|winter nights}', JAPANESE, 'ab'],
+    ['**summer days**\n\n{lg|winter nights}', JAPANESE, ''],
+    ['{lg|summer days}\n\nwinter nights', JAPANESE, ''],
+    ['{lg|summer days}\n\nwinter nights', ['h', 'he', 'hey'], 'ab']
+  ])
+    CASES.push([
+      `undo after enter over a break and composing ${steps.at(-1)}${after && ` and ${after}`} shows only lines that were there in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        await edit(browser, user, false, md, async ({ page, caret }) => {
+          const lines = () => page.locator(INK).evaluate((el) => [...el.children].map((line) => line.textContent).join('|'));
+          await caret('days');
+          await pressAll(page, ['Shift+ArrowRight', 'Enter']);
+          const shown = [await lines()];
+          await (await compose(page, steps)).send('Input.insertText', { text: steps.at(-1) });
+          shown.push(await lines());
+          for (const letter of after) {
+            await page.keyboard.type(letter);
+            shown.push(await lines());
+          }
+          for (const key of [...shown.map(() => UNDO), ...shown.map(() => REDO), ...shown.map(() => UNDO)]) {
+            await page.keyboard.press(key);
+            await page.waitForTimeout(100);
+            expect(shown.includes(await lines()), `${key} shows ${await lines()}`);
+          }
+          expect((await lines()) === shown[0], `the last undo shows ${await lines()}`);
+          return md;
+        });
+      }
+    ]);
+
 const MARKED = [
   ...SAME,
   (w) => `{sm|${w}}`,
