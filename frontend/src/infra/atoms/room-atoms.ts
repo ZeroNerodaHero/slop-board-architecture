@@ -183,9 +183,10 @@ async function catchUp(): Promise<void> {
 
 export function hearOwedRoom(servers: Server[]): void {
   const room = store.get(roomAtom);
-  if (!room?.muted || !store.get(roomOwedAtom)) return;
+  if (!room || !store.get(roomOwedAtom)) return;
   const now = servers.find((server) => server.name === room.name);
-  if (!now?.muted) return;
+  if (now || (room.mine && room.public === false)) findServerChat(room.name)?.onlyOpen((now?.channels ?? []).map((c) => c.name));
+  if (!room.muted || !now?.muted) return;
   const { muted, title = room.title } = now;
   if (title === room.title && muted.length === room.muted.length && muted.every((channel) => room.muted?.includes(channel))) return;
   store.set(roomAtom, { ...room, muted, title });

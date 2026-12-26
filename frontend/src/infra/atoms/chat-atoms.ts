@@ -2,7 +2,7 @@ import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
 import { api, type GroupBadge, type GroupLines, linesInTime, messageOf, type PinnedLine, textInPieces } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
-import { accountAtom, idOfThisLogin, mayRecover, meAtom, openAuthDialog, signOutIfGone, untilViewerSure } from '@/infra/atoms/auth-atoms';
+import { accountAtom, idOfThisLogin, mayRecover, meAtom, openAuthDialog, signOutIfGone, untilViewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import type { LineSpot } from '@/infra/keep-place';
 import { chatErrorAction } from '@/infra/session-check';
@@ -323,7 +323,13 @@ export class ChatRoom {
   );
   readonly owedAtom: PrimitiveAtom<ReadonlySet<Owed>> = atom<ReadonlySet<Owed>>(new Set<Owed>());
   private readonly openedAtom: PrimitiveAtom<ReadonlySet<string>> = atom<ReadonlySet<string>>(new Set<string>());
-  readonly coveredAtom: Atom<boolean> = atom((get) => get(this.owedAtom).size > 0 && !get(this.openedAtom).has(get(this.channelAtom)));
+  private readonly closedAtom: PrimitiveAtom<ReadonlySet<string>> = atom<ReadonlySet<string>>(new Set<string>());
+  private readonly countingAtom: PrimitiveAtom<boolean> = atom(false);
+  readonly coveredAtom: Atom<boolean> = atom((get) => {
+    if (get(this.owedAtom).size === 0) return false;
+    const channel = get(this.channelAtom);
+    return get(viewerUnsureAtom) || get(this.closedAtom).has(channel) || (get(this.countingAtom) && !get(this.openedAtom).has(channel));
+  });
   readonly draftAtom: PrimitiveAtom<string> = atom('');
   readonly attach: Attachments = new Attachments(
     () => 'group',
@@ -1356,6 +1362,7 @@ export class ChatRoom {
         if (this.rt !== rt || phase === 'open') return;
         rt.synced = false;
         store.set(this.openedAtom, new Set<string>());
+        store.set(this.countingAtom, false);
         this.dropFollowCheck();
         this.markSeams();
         if (store.get(this.phaseAtom) === 'open') store.set(this.phaseAtom, 'closed');
@@ -1365,7 +1372,7 @@ export class ChatRoom {
         store.set(this.openedAtom, new Set<string>());
         this.markSeams();
         if (!store.get(this.loadedAtom)) this.uncheckedTo = asks;
-        if (!this.putOff()) void this.refreshReactions();
+        if (!this.putOffCounting()) void this.refreshReactions();
         if (away) this.rtSync();
       })
     );
@@ -1469,6 +1476,10 @@ export class ChatRoom {
       if (refused.error === 'slow down') return;
       rt.synced = false;
       store.set(this.phaseAtom, 'closed');
+      if (chatErrorAction(refused.error) === 'hang-up') {
+        store.set(this.openedAtom, new Set<string>());
+        this.onlyOpen([]);
+      }
       this.onError(refused.error, undefined, typeof this.me === 'string' ? this.me : null);
       return;
     }
@@ -1486,7 +1497,7 @@ export class ChatRoom {
       this.markSeams();
       const loaded = store.get(this.loadedAtom);
       if (!loaded) this.uncheckedTo = asks;
-      if ((this.wasOpen || loaded) && !(back && this.putOff())) void this.refreshReactions();
+      if ((this.wasOpen || loaded) && !(back && this.putOffCounting())) void this.refreshReactions();
       this.wasOpen = true;
     }
     if (rt.synced) return;
@@ -1716,7 +1727,11 @@ export class ChatRoom {
 
   settle(what: Owed) {
     const owed = store.get(this.owedAtom);
-    if (owed.has(what)) store.set(this.owedAtom, new Set([...owed].filter((one) => one !== what)));
+    if (!owed.has(what)) return;
+    store.set(this.owedAtom, new Set([...owed].filter((one) => one !== what)));
+    if (owed.size > 1) return;
+    store.set(this.closedAtom, new Set<string>());
+    store.set(this.countingAtom, false);
   }
 
   private putOff(): boolean {
@@ -1724,6 +1739,12 @@ export class ChatRoom {
     this.owedFrom = asks;
     this.owe('lines');
     return true;
+  }
+
+  private putOffCounting(): boolean {
+    const off = this.putOff();
+    store.set(this.countingAtom, off);
+    return off;
   }
 
   private async catchUp() {
@@ -1740,7 +1761,16 @@ export class ChatRoom {
 
   private hearOpen(channel: string | null) {
     const opened = store.get(this.openedAtom);
-    if (channel !== null && !opened.has(channel)) store.set(this.openedAtom, new Set([...opened, channel]));
+    if (channel === null) return;
+    if (!opened.has(channel)) store.set(this.openedAtom, new Set([...opened, channel]));
+    const closed = store.get(this.closedAtom);
+    if (closed.has(channel)) store.set(this.closedAtom, new Set([...closed].filter((one) => one !== channel)));
+  }
+
+  onlyOpen(names: string[]) {
+    if (store.get(this.owedAtom).size === 0) return;
+    const known = new Set([...names, ...store.get(this.openedAtom)]);
+    store.set(this.closedAtom, new Set([...this.tails.keys(), this.channel].filter((channel) => !known.has(channel))));
   }
 
   private onError(error: string, wait: number | undefined, me: string | null, sent?: InFlight) {
