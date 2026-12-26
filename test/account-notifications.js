@@ -421,8 +421,10 @@ async function liveInSlowChat(start, history = lines, withLive = true) {
     tell(net, { type: 'dm', ...line });
   };
   const asks = [];
+  let answers = 0;
   await page.route('**/api/dm/pal1', async (route) => {
     const how = await new Promise((done) => asks.push(done));
+    answers += 1;
     return how === 'fail' ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' }) : route.fallback();
   });
   cutOff(got.files);
@@ -445,7 +447,7 @@ async function liveInSlowChat(start, history = lines, withLive = true) {
     await page.waitForFunction((sel) => document.querySelector(sel) && !document.querySelector('#chat-loading'), how === 'fail' ? '#friend-chat-older-failed' : '#friend-chat-log [data-id="3"]');
     await wait(300);
   };
-  return { ...got, live, asks, view, answered, again: page.locator('#friend-chat-older-retry') };
+  return { ...got, live, asks, open: () => asks.length - answers, view, answered, again: page.locator('#friend-chat-older-retry') };
 }
 const word = (id, channel, text) => ({ id: `${id}-0`, from: 'pal1', channel, text, verified: true, groups: [], avatar: null, at: id, images: [] });
 const withGroups = () => {
@@ -1311,18 +1313,17 @@ const CASES = {
         [
           `${name}: try again pressed by key leads to the message field, and back when it fails`,
           async (start) => {
-            const { page, asks, failed, on, loads, loaded, words, button } = await failing(start);
+            const { page, open, failed, on, loads, loaded, words, button } = await failing(start);
             await page.locator('#friend-chat-text').focus();
             await page.keyboard.type('ab');
             for (const key of ['Enter', 'Space']) {
-              const before = asks.length;
               await button.focus();
               await page.keyboard.down(key);
               await page.waitForFunction((k) => k === 'Space' || !!document.querySelector('#chat-loading'), key);
               if (key === 'Enter') await page.keyboard.down(key);
               await page.keyboard.up(key);
               await loads();
-              same([await on(), await words(), asks.length], ['friend-chat-text', 'ab', before + 1], `the focus, the words and the asks after ${key}`);
+              same([await on(), await words(), open()], ['friend-chat-text', 'ab', 1], `the focus, the words and the open asks after ${key}`);
               await failed();
               same(await on(), await button.getAttribute('id'), `the focus once it failed again after ${key}`);
             }
@@ -1483,6 +1484,7 @@ const CASES = {
       [false, true].map((fails) => [
         `an empty chat opened before the first link, its second load ${fails ? 'fails' : 'is slow'}, on ${size}`,
         async (start) => {
+          let closed = false;
           let link = () => undefined;
           let answer = () => undefined;
           const linked = new Promise((done) => (link = done));
@@ -1496,9 +1498,8 @@ const CASES = {
           let asks = 0;
           await page.route('**/api/dm/pal1', async (route) => {
             asks += 1;
-            if (asks > 1) return route.fallback();
-            await held;
-            return fails ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' }) : route.fallback();
+            if (asks === 1) await held;
+            return fails && !closed ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' }) : route.fallback();
           });
           link();
           await settled(() => asks, 1, 'the second load');
@@ -1521,6 +1522,7 @@ const CASES = {
           await shot(page, `first-link-${wide ? 'wide' : 'phone'}`);
           await wait(300);
           await closeChat();
+          closed = true;
           same([box.marks, await fresh()], [[], 4], 'the marks and the number after a load that failed');
           await openChat();
           await settled(() => drawnLines(page), [1, 2, 3, 4], 'the messages when opened again');
