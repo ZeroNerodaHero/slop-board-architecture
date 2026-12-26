@@ -20,7 +20,7 @@ test('load failures offer try again, other notices keep ok', () => {
   const thread = read('ThreadPage.tsx')
   assert.match(thread, /id="thread-failed" words=\{words\} retry/)
   assert.match(thread, /id="more-failed"\s+retry/)
-  assert.doesNotMatch(read('BoardPage.tsx'), /id="board-drop-refused"[^/]*retry/)
+  assert.doesNotMatch(read('board-drop.tsx'), /id="board-drop-refused"[^/]*retry/)
 })
 
 test('the new words fit the copy limit', () => {

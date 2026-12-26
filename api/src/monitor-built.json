@@ -550,7 +550,7 @@
       "group": "boards",
       "name": "view menu",
       "what": "Changes how a board is shown, sorted and filtered.",
-      "where": "any board on a computer, the view options button left of the +",
+      "where": "any board on a computer, the view options button at the top, left of the +",
       "date": "2026-12-18",
       "pr": 1089,
       "how": [
@@ -780,14 +780,14 @@
       "group": "posting",
       "name": "new thread box",
       "what": "Opens a form to start a thread.",
-      "where": "any board, the round +",
+      "where": "any board, the + at the top, left of the search",
       "date": "2026-12-18",
       "pr": 934,
       "how": [
         "A thread needs a subject and at least one picture or video.",
         "The subject can be 80 characters.",
         "The post length is set for each board.",
-        "On a computer you can also drop a file on the board to open the box with it."
+        "On a computer you can also drop a file anywhere on the board's page to open the box with it."
       ],
       "also": [
         "create thread",

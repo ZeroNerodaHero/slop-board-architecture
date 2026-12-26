@@ -7,6 +7,8 @@ const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', 
 const catalog = read('app/board/catalog.tsx')
 const prefs = read('app/board/prefs.tsx')
 const page = read('app/board/BoardPage.tsx')
+const stage = read('app/board/stage.tsx')
+const bell = read('shared-components/NotificationsBell.tsx')
 const thread = read('app/board/ThreadPage.tsx')
 const segmented = read('shared-components/Segmented.tsx')
 const viewMenu = read('app/board/view-menu.tsx')
@@ -25,17 +27,16 @@ test('banner archive keeps a 28px look with a 44px reach on phones, search left 
   assert.match(head, /absolute bottom-2 right-2 flex max-md:bottom-3 max-md:right-3/)
 })
 
-test('the board row is view and new thread, one height, with no search', () => {
+test('the board header has view and new thread, as big as the bell, and no row under it', () => {
   assert.match(catalog, /export const ROW_HEIGHT = 'h-\[34px\] max-md:h-11'/)
   const box = between(catalog, 'export function BoardSearchBox', 'export function BoardHead')
   assert.match(box, /<SearchBox .*className=\{ROW_HEIGHT\}/)
   const shared = read('shared-components/SearchBox.tsx')
   assert.match(shared, /'relative min-w-0 flex-1', className/)
   assert.match(shared, /placeholder="search"/)
-  assert.match(page, /\{covered \? <DeskTitle title=\{title\} \/> : tools\}\n\s*<NewThreadButton dropping=\{drop\.over\} /)
-  assert.doesNotMatch(page, /SearchBox|threadMatches/)
-  assert.match(page, /'w-\[34px\] max-md:w-11', ROW_HEIGHT/)
-  assert.match(viewMenu, /'h-\[34px\] max-md:h-11 max-md:w-11'/)
+  assert.match(stage, /<NewThreadButton dropping=\{drop\.over\} .*className=\{cn\(RAIL_BUTTON, 'max-md:h-11 max-md:w-11'\)\}/)
+  assert.match(bell, /RAIL_BUTTON, 'max-md:h-11 max-md:w-11'/)
+  assert.doesNotMatch(page, /SearchBox|threadMatches|NewThreadButton|toolbar/)
 })
 
 test('the phone thread list sheet has the row search at the top of its list', () => {
@@ -51,10 +52,9 @@ test('hide words is a 28px circle on phones, not a tall pill', () => {
 
 test('the view menu is 44px on phones, its rows and sort too', () => {
   assert.match(segmented, /reach = false/)
-  assert.match(viewMenu, /RAIL_BUTTON, 'h-\[34px\] max-md:h-11 max-md:w-11'/)
+  assert.match(viewMenu, /RAIL_BUTTON, 'max-md:h-11 max-md:w-11'/)
   assert.match(viewMenu, /max-md:h-11 max-md:text-base'/)
   assert.match(viewMenu, /max-md:h-10 max-md:text-sm/)
-  assert.match(page, /id="board-toolbar" className="sticky top-0 z-30 flex items-center justify-end gap-2 bg-background pb-2"/)
 })
 
 test('thread page quote number reaches only inside its own post on phones', () => {

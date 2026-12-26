@@ -151,11 +151,12 @@ found threads. each card has the name of its board, also under the chip of a boa
 ## on a computer
 
 `DeskSearch` is the `search` of `PageFrame` on `/board`, a board, its archive and its threads: 300px wide, and under 1200px it
-shrinks to 176px before the title is cut. a thread's pictures button is left of it, so it never moves when the pictures load.
+shrinks to 176px before the title is cut, on a board and its archive to 212px, so a long name and the word search still fit. the
+filter button and the + of a board, and a thread's pictures button, are left of it, so it never moves.
 
 - while the search is on, the results take the place of the board's threads. nothing hangs over the page. the header, the banner
-  above the threads and the + stay where they are, and the sort button makes room for a short title (`recent threads`, `12 threads`,
-  `20+ threads`).
+  above the threads and the filter button and + in the header stay where they are. a short title (`recent threads`, `12 threads`,
+  `20+ threads`) is the first line over the results.
 - the results (`desk-results.tsx`) are loaded when somebody first focuses the field. they are the board's own cards (`CatalogTile`)
   in the board's own grid (`CATALOG_GRID`), also for somebody who reads the board as a list. a card has its board's name on
   `/board` when the results can be from several boards, `archive` for an archived thread, and the found line in place of the first words.
@@ -169,13 +170,13 @@ shrinks to 176px before the title is cut. a thread's pictures button is left of 
 - escape clears the words, then closes. the x in the field closes at once. with nothing typed a click outside the field and the cards
   closes too, with words it does not. it is a click and not a press down, so a tap never lands on the thread that comes back under it.
 - arrow down goes from the field to the first card, the arrows go through the grid, and up from the first row is the field again. tab
-  follows the page: the x of a chip on `/board`, the x of the field, the bell, the +, the cards. the number of threads is told (`role="status"`).
+  follows the page: the x of a chip on `/board`, the x of the field, the bell, the cards. on a board the filter button and the + come before the field. the number of threads is told (`role="status"`).
 - each entry of the browser's history keeps its own search (`desk:<key>` in `searchesAtom`, the last 20). a thread opened from the
   results starts with an empty field, and back shows the same results at the same place.
 
 where the results lie:
 
-- a board and its archive (`BoardColumn`): in the board's own scroller, below the banner and the row with the +. the threads are
+- a board and its archive (`BoardColumn`): in the board's own scroller, below the banner. the threads are
   hidden, not removed, and their scroll place is put back when it closes. the scrollbar stays or stays away as it was, so nothing
   moves sideways.
 - a thread, and a board that is still loading (`DeskArea` with `over`): over the list and the thread, which stay as they are under it (`inert`),

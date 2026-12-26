@@ -699,7 +699,7 @@ it is the page. A crash reloads the document, because the router may be what bro
 tests click `header a[href="/"]`. `square`: a 40px box, the size of the face beside it in a
 person's row (`person`).
 
-`export function PageFrame`: The page's title row and its width. One row: back and the title on the left, the bell on the right, and with `search` (the boards pages, `site-search.md`) that field left of the bell, giving up its width before the title is cut. Sticky: the row stays at the top of the window while the page scrolls
+`export function PageFrame`: The page's title row and its width. One row: back and the title on the left, the bell on the right, and with `search` (the boards pages, `site-search.md`) that field left of the bell, giving up its width (down to `searchMin`) before the title is cut, and `aside` left of the field. Sticky: the row stays at the top of the window while the page scrolls
 under it (the page's own colour, so what scrolls under is hidden). The row is 4rem, and more
 when the title and the actions do not fit on one line (a phone, a tablet with a long title,
 a laptop at a larger text size): its height is measured into `--title-row` on <html>, which

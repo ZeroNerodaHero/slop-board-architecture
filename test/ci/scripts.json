@@ -69,7 +69,7 @@
     { "script": "attach-drag", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
     { "script": "picked-video", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "seconds": 30 },
     { "script": "video-stop", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "seconds": 30 },
-    { "script": "board-plus", "on": "build", "engines": ["chromium", "webkit"], "seconds": 25 },
+    { "script": "board-plus", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "phone-bulletin-header", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "phone-picture", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "phone-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },

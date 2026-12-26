@@ -6,7 +6,7 @@ import { down, event, FAILURES, focus, go, hold, leave, link, openPage, pass, re
 await setStage(
   [
     [/\/ConfirmDialog\.tsx$/, `import { useLayoutEffect, useRef } from 'react'; export const ConfirmDialog = ({ id, onYes, onNo }) => { const open = useRef(true); useLayoutEffect(() => () => { if (open.current) onNo() }, []); globalThis.stage.press = () => { open.current = false; onYes() }; return shows(id) }`],
-    [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ title, phoneBar, children }) => [title, phoneBar, children]'],
+    [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ title, aside, phoneBar, children }) => [title, aside, phoneBar, children]'],
     [/\/board\/skeleton\.tsx$/, `export const PhoneThreadBones = () => shows('loading'); export const ThreadBones = () => shows('loading'); export const BoardSkeleton = () => shows('loading')`],
     [/\/Skeleton\.tsx$/, `export const Skeleton = () => shows('loading')`],
     [
@@ -14,7 +14,9 @@ await setStage(
       `import { useState } from 'react'; export const BoardDropZone = ({ children }) => children; export const ReplyComposer = () => { const [text, setText] = useState(''); globalThis.stage.write = setText; return shows(text && 'reply ' + text) }; export const NewThreadDialog = () => { const [text, setText] = useState(''); globalThis.stage.write = setText; return shows('new thread ' + text) }`
     ],
     [/\/board\/human\.tsx$/, 'export const useHumanTokens = () => ({})'],
-    [/\/BoardPage\.tsx$/, 'export const BoardColumn = ({ children, onCompose }) => { globalThis.stage.compose = () => onCompose(null); return children }'],
+    [/\/BoardPage\.tsx$/, 'export const BoardColumn = ({ children }) => children'],
+    [/\/board-drop\.tsx$/, 'export const useBoardDrop = () => ({ over: false, handlers: {}, refusal: null })'],
+    [/\/new-thread-button\.tsx$/, 'export const NewThreadButton = ({ onClick }) => { globalThis.stage.compose = onClick; return null }'],
     [/\/ThreadSidebar\.tsx$/, `export const ThreadSidebar = ({ active, catalog, loading }) => shows(loading ? 'loading' : (catalog ? 'list ' : 'side ') + active.map((card) => card.slug).join(' '))`],
     [/\/board\/catalog\.tsx$/, `export const NoThreads = () => shows('list '); export const threadMatches = () => true; export const useBoardQuery = () => ''; export const OpText = ({ text }) => shows('row ' + text)`],
     [/\/search\/phone-search\.tsx$/, 'export const PhoneBoardUnder = ({ children }) => children; export const PhoneSearchField = () => null; export const usePhoneSearch = () => ({ on: false })'],

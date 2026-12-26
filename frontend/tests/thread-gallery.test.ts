@@ -57,5 +57,5 @@ test('both headers get the button, only on a thread with pictures', () => {
   assert.match(stage, /const pictures = shots\.length > 0 && <PicturesButton/)
   assert.match(stage, /<PhoneThreadBar board=\{board\} place=\{place\}>\{late && pictures\}\{star\}\{!late && pictures\}<\/PhoneThreadBar>/)
   assert.match(stage, /\{late && pictures\}\n\s*\{star\}\n\s*<ThreadCounts [^\n]+\n\s*\{!late && \(pictures \|\| picturesPlace\)\}/)
-  assert.match(stage, /aside=\{aside \|\| undefined\}/)
+  assert.match(stage, /aside=\{aside \|\| tools\(/)
 })

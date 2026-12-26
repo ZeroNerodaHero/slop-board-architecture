@@ -147,7 +147,7 @@ export function DeskResults({
   onType: (next: string) => void
   onClose: () => void
 }) {
-  const box = useRef<HTMLElement>(null)
+  const box = useRef<HTMLDivElement>(null)
   useKeysAndPresses(field, { words, onType, onClose })
   const fresh = useRef(true)
   const searching = enoughToSearch(words)
@@ -185,7 +185,7 @@ export function DeskResults({
     const el = scrollerOf(list)
     const kept = keptAt(place)
     list.style.minHeight = rest ? `${el.clientHeight}px` : ''
-    const start = rest ? list.offsetTop - (document.getElementById('board-toolbar')?.offsetHeight ?? 0) : 0
+    const start = rest ? list.offsetTop : 0
     el.scrollTop = kept.found === shown ? kept.top : Math.min(start, (rest && fresh.current ? rest() : el.scrollTop) ?? start)
     if (rest) list.style.minHeight = `${el.clientHeight - Math.max(0, list.getBoundingClientRect().top - el.getBoundingClientRect().top)}px`
     kept.found = shown
@@ -215,7 +215,7 @@ export function DeskResults({
   }, [place, covered])
 
   const area = (
-    <section ref={box} id={RESULTS} aria-label={recent ? 'recent threads' : 'search results'} aria-busy={searching && !answer && !failed} className="relative">
+    <section id={RESULTS} aria-label={recent ? 'recent threads' : 'search results'} aria-busy={searching && !answer && !failed} className="relative">
       <Told words={failed || shown === null ? '' : nothing ? 'nothing found' : recent ? counted(threads.length, 'recent thread', 'recent threads') : (title ?? '')} />
       {failed ? (
         <Failed id="search-failed" words={failureOf(failed) ?? 'search did not load'} retry={retry} />
@@ -243,16 +243,15 @@ export function DeskResults({
       {growing && <MoreRow broken={broken} next={next} />}
     </section>
   )
-  if (rest) return area
   const titled = (
-    <>
+    <div ref={box}>
       {title !== null && (
         <div className="mb-2 flex h-[34px] items-center">
           <DeskTitle title={title} />
         </div>
       )}
       {area}
-    </>
+    </div>
   )
   if (!over) return titled
   return (

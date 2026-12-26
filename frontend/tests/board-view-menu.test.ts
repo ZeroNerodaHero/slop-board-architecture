@@ -9,7 +9,6 @@ import { STACK_IDS } from '../src/infra/window-stack.ts'
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 const menu = read('app/board/view-menu.tsx')
 const stage = read('app/board/stage.tsx')
-const page = read('app/board/BoardPage.tsx')
 const frame = read('shared-components/PageFrame.tsx')
 const prefsSrc = read('app/board/view-prefs.ts')
 
@@ -43,8 +42,9 @@ test('the view menu sits by new thread in the window stack', () => {
   assert.doesNotMatch(menu, /z-\[|zIndex/)
   assert.match(menu, /<Tooltip content=\{open \? null : 'view options'\}>/)
   assert.match(menu, /const on = filters\.words\.length > 0 \|\| prefs\.sort !== 'bump'/)
-  assert.match(stage, /tools=\{open \? undefined : <ViewMenu /)
-  assert.match(page, /\{covered \? <DeskTitle title=\{title\} \/> : tools\}\n\s*<NewThreadButton /)
+  const tools = stage.slice(stage.indexOf('id="board-tools"'))
+  assert.match(tools, /^[^]*?<ViewMenu [^]*?<NewThreadButton /)
+  assert.equal(stage.match(/<ViewMenu /g)?.length, 1)
   assert.doesNotMatch(frame, /titleNext/)
 })
 

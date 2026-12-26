@@ -9,6 +9,7 @@ await setStage(
   [
     [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ children }) => children'],
     [/\/BoardPage\.tsx$/, 'export const BoardColumn = ({ children }) => children'],
+    [/\/board-drop\.tsx$/, 'export const useBoardDrop = () => ({ over: false, handlers: {}, refusal: null })'],
     [/\/ThreadSidebar\.tsx$/, `${LIST} export const ThreadSidebar = ({ active }) => shows(listed(active))`],
     [/\/phone-board\.tsx$/, `${LIST} export const PhoneBoard = ({ cards }) => shows(listed(cards))`],
     [/\/board\/skeleton\.tsx$/, `export const BoardSkeleton = () => shows('loading')`],
