@@ -1635,6 +1635,46 @@ for (const [what, md, at, keys, want, html] of [
     }
   ]);
 
+const pasteWords = (page, text) =>
+  page.evaluate(
+    ([where, words]) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', words);
+      document.querySelector(where).dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    },
+    [INK, text]
+  );
+for (const [what, md, act, box, want, html] of [
+  ...(ENGINE === 'chromium'
+    ? [
+        ['_ok_ typed and taken back once', 'see', [' _ok_', UNDO], 'see _ok_', 'see \\_ok\\_', '<p>see _ok_</p>'],
+        ['~~ok~~ typed and taken back once', 'see', [' ~~ok~~', UNDO], 'see ~~ok~~', 'see \\~\\~ok~~', '<p>see ~~ok~~</p>']
+      ]
+    : []),
+  ['__init__ typed', 'see', [' __init__ here'], 'see __init__ here', 'see \\_\\_init__ here', '<p>see __init__ here</p>'],
+  ['pasted words between signs', 'see', [{ paste: ' _ok_ ~~no~~ *it* **bo** end' }], 'see _ok_ ~~no~~ *it* **bo** end', 'see \\_ok\\_ \\~\\~no\\~\\~ \\*it\\* \\*\\*bo\\*\\* end', '<p>see _ok_ ~~no~~ *it* **bo** end</p>'],
+  ['a letter typed after underscores kept with a backslash', 'a \\_b\\_ see', ['s'], 'a _b_ sees', 'a \\_b\\_ sees', '<p>a _b_ sees</p>'],
+  ['a file name typed', 'see', [' my_file_name here'], 'see my_file_name here', 'see my_file_name here', '<p>see my_file_name here</p>'],
+  ['_ok_ typed and kept', 'see', [' _ok_'], 'see ok', 'see *ok*', '<p>see <em>ok</em></p>']
+])
+  CASES.push([
+    `${what} is on the page as in the box`,
+    async (browser, user) => {
+      const page = await edit(browser, user, false, md, async ({ page, caret }) => {
+        await caret('see');
+        for (const step of act) {
+          if (step === UNDO) await presses(page, step);
+          else if (step.paste) await pasteWords(page, step.paste);
+          else await page.keyboard.type(step, { delay: 25 });
+        }
+        const seen = (await page.locator(INK).innerText()).replace(/[\u200b\n]/g, '').replace(/\u00a0/g, ' ');
+        expect(seen === box, `the box shows ${JSON.stringify(seen)}`);
+        return want;
+      });
+      expect(page === html, `the page has ${page}`);
+    }
+  ]);
+
 for (const phone of [false, true])
   for (const [md, at, keys, want, html] of [
     ['**summer sale**', 'sale', ' **now**', '**summer sale now**', '<p><strong>summer sale now</strong></p>'],
