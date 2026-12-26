@@ -440,6 +440,47 @@ for (const chat of CHATS)
     assert.equal(ids(chat.name).length, lost + 1)
   })
 
+for (const chat of CHATS)
+  for (const next of ['bea', null])
+    for (const onItsWay of [false, true])
+      test(`${chat.name}: a mark that failed for a minute${onItsWay ? ' and is on its way' : ''} ends when ${next ? 'another account signs in' : 'the account signs out'}`, async () => {
+        await shown(chat)
+        fails = { status: 503 }
+        await chat.line(101)
+        await pass(60_000, 250)
+        let come = nothing as () => void
+        if (onItsWay) putGate = new Promise((done) => (come = done))
+        await pass(31_000, 250)
+        const sent = puts.length
+        await signIn(next)
+        come()
+        putGate = null
+        await pass(40_000, 250)
+        fails = null
+        await pass(40_000, 250)
+        assert.equal(puts.length, sent)
+        assert.ok(puts.every((put) => put.by === 'ann'))
+        assert.equal(chat.unread(), 0)
+      })
+
+for (const chat of CHATS)
+  test(`${chat.name}: a mark that failed for a minute waits while the login is not sure, and lands once it is`, async () => {
+    await shown(chat)
+    fails = { status: 503 }
+    await chat.line(101)
+    await pass(60_000, 250)
+    whoFails = true
+    store.set(viewerUnsureAtom, true)
+    const sent = puts.length
+    fails = null
+    await pass(60_000, 250)
+    assert.equal(puts.length, sent)
+    whoFails = false
+    store.set(viewerUnsureAtom, false)
+    await pass(31_000, 250)
+    assert.deepEqual(puts.slice(sent).map(({ id, by }) => [id, by]), [[101, 'ann']])
+  })
+
 test('the open channel is tried from the start whatever the channel before it used up, and the left one is not', async () => {
   await shown(club)
   await memesLine(90)
