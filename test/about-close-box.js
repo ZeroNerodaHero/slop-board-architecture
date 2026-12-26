@@ -85,6 +85,7 @@ const OPENED = {
   box: {
     modal: '#about-block-modal',
     title: '#about-modal-title',
+    x: '#about-modal-close',
     open: async (page) => {
       await page.locator(BOX).focus();
       await page.keyboard.press('Enter');
@@ -94,6 +95,7 @@ const OPENED = {
   preview: {
     modal: '#about-preview-modal',
     title: '#about-preview-title',
+    x: '#about-preview-close',
     open: async (page) => {
       if (!(await page.locator('#about-preview').isVisible())) await page.locator('#about-more').click();
       await page.locator('#about-preview').click();
@@ -113,14 +115,14 @@ async function press(page, x, y) {
   return page.evaluate(() => Math.round(window.frozen));
 }
 
-async function pressTitle(page, { modal, title, open }) {
+async function pressTitle(page, { modal, title, x: close, open }) {
   const waits = [];
   for (let i = 0; i < 2; i += 1) {
     await open(page);
     await page.waitForTimeout(1500);
     const { x, y, height } = await page.locator(title).boundingBox();
     waits.push(await press(page, x + 15, y + height / 2));
-    await page.keyboard.press('Escape');
+    await page.locator(close).click();
     await page.locator(modal).waitFor({ state: 'detached' });
     await page.waitForTimeout(600);
   }
