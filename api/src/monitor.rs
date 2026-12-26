@@ -2820,6 +2820,7 @@ async fn follow_check(app: &App, owner: &str) -> (String, String, bool) {
         Followed::Deployed(v) if migrations.is_empty() => (format!("deployed {v}"), v, false),
         Followed::Deployed(v) => (format!("deployed {v} after live got {}", migrations.join(", ")), v, false),
         Followed::TimedOut(v) => (format!("timed out {v}, may still finish, not tried again for 6 hours"), v, false),
+        Followed::NotPulled(v, at) => (format!("could not pull {v}, nothing changed, tried again after {at}"), v, false),
         Followed::Failed(v, e) => (format!("failed {v} ({e}), beta left as it is, retried after 6 hours or at a newer tag"), v, true),
     }
 }

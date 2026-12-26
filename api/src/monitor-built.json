@@ -6424,6 +6424,7 @@
       "how": [
         "It waits until the build is ready.",
         "If a version fails on beta it is tried again after 6 hours, or a newer version goes at once.",
+        "If only its download failed it is tried again after 1, 2, 5 and 10 minutes.",
         "If you put another version on beta by hand it stays until the next new version."
       ],
       "also": [
