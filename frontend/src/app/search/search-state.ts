@@ -4,6 +4,7 @@ import { useBoards } from '@/app/board/data'
 import { useFilters } from '@/app/board/prefs'
 import type { Board } from '@/contracts/model'
 import { onAccountLeft } from '@/infra/atoms/auth-atoms'
+import type { Favorite } from '@/infra/favorites'
 import type { MyThread } from '@/infra/my-threads'
 import { store } from '@/infra/store'
 import { namedBoard } from '@/utils/found-words'
@@ -16,7 +17,7 @@ export interface Search {
 }
 
 export const CLOSED: Search = { on: false, words: '', board: null, opening: 0 }
-const EMPTY = { found: '', top: 0, left: false, yours: null as MyThread[] | null, yoursTop: 0, ownList: false }
+const EMPTY = { found: '', top: 0, left: false, yours: null as MyThread[] | null, favorites: null as Favorite[] | null, yoursTop: 0, ownList: false }
 
 export const searchesAtom = atom<Record<string, Search>>({})
 const places = new Map<string, typeof EMPTY>()

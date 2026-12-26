@@ -1,9 +1,10 @@
-import { type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type MouseEvent, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { failureOf } from '@/app/board/failure'
 import { Failed } from '@/app/home/phone-lists'
 import { keptAt, keptOwnList } from '@/app/search/search-state'
-import { SearchResults, useRecentThreads, YourThreads } from '@/app/search/SearchResults'
+import { SearchResults, useFavoriteThreads, useRecentThreads, YourThreads } from '@/app/search/SearchResults'
+import type { Favorite } from '@/infra/favorites'
 import { type MyThread, placeOf } from '@/infra/my-threads'
 import { useSiteSearch } from '@/infra/site-search'
 import { Button } from '@/shared-components/Button'
@@ -13,6 +14,7 @@ import { HIDE_BARS } from '@/utils/hide-bars'
 
 const JOIN_MS = 300
 const MORE_PX = 200
+const FAVORITES = 4
 
 const LIST = cn('h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[env(safe-area-inset-bottom)]', HIDE_BARS)
 
@@ -74,22 +76,42 @@ function joined(shown: MyThread[], known: MyThread[]): MyThread[] {
   return [...still, ...known.filter((one) => !places.has(placeOf(one)))]
 }
 
-export function useYours(place: string, box: RefObject<HTMLElement | null>, on: boolean, board?: string): MyThread[] {
-  const known = useRecentThreads(true, board)
-  const [rows, setRows] = useState(() => keptAt(place).yours ?? known)
+interface Wanted {
+  board?: string
+  starred?: boolean
+}
+
+interface Lists {
+  yours: MyThread[]
+  favorites: Favorite[]
+}
+
+function stillThere(shown: Favorite[], known: Favorite[]): Favorite[] {
+  const facts = new Map(known.map((one) => [placeOf(one), one]))
+  return shown.flatMap((one) => facts.get(placeOf(one)) ?? [])
+}
+
+export function useYours(place: string, box: RefObject<HTMLElement | null>, on: boolean, { board, starred = false }: Wanted = {}): Lists {
+  const recent = useRecentThreads(true, board)
+  const favorites = useFavoriteThreads({ on: starred }).threads
+  const known = useMemo(() => ({ yours: recent, favorites: starred ? favorites.slice(0, FAVORITES) : [] }), [recent, starred, favorites])
+  const [rows, setRows] = useState<Lists>(() => {
+    const { yours, favorites } = keptAt(place)
+    return yours ? { yours, favorites: favorites ?? [] } : known
+  })
   const [since] = useState(() => (keptAt(place).yours ? -JOIN_MS : performance.now()))
   const latest = useRef(known)
   const hand = useRef({ down: false, came: false })
   const take = useRef(() => {
     const fresh = !hand.current.came && performance.now() - since < JOIN_MS
-    setRows((shown) => (fresh ? latest.current : joined(shown, latest.current)))
+    setRows((shown) => (fresh ? latest.current : { yours: joined(shown.yours, latest.current.yours), favorites: stillThere(shown.favorites, latest.current.favorites) }))
   })
   useLayoutEffect(() => {
     latest.current = known
     if (!hand.current.down) take.current()
   }, [known])
   useLayoutEffect(() => {
-    if (on) keptAt(place).yours = rows
+    if (on) Object.assign(keptAt(place), rows)
   }, [place, on, rows])
   useEffect(() => {
     const el = box.current
@@ -120,8 +142,10 @@ export function useYours(place: string, box: RefObject<HTMLElement | null>, on: 
   return rows
 }
 
-export function useOwnList(place: string, resting: boolean, board?: string): boolean {
-  const none = useRecentThreads(resting, board).length === 0
+export function useOwnList(place: string, resting: boolean, { board, starred = false }: Wanted = {}): boolean {
+  const recent = useRecentThreads(resting, board).length
+  const favorites = useFavoriteThreads({ on: resting && starred }).threads.length
+  const none = recent + (starred ? favorites : 0) === 0
   const [stays, setStays] = useState(() => keptOwnList(place))
   if (stays && !resting) setStays(false)
   useEffect(() => {
@@ -137,7 +161,7 @@ export function useOwnList(place: string, resting: boolean, board?: string): boo
 
 export function Yours({ place, on }: { place: string; on: boolean }) {
   const box = useRef<HTMLDivElement>(null)
-  const rows = useYours(place, box, on)
+  const rows = useYours(place, box, on, { starred: true })
   useLayoutEffect(() => {
     if (box.current) box.current.scrollTop = keptAt(place).yoursTop
   }, [place])
@@ -153,7 +177,7 @@ export function Yours({ place, on }: { place: string; on: boolean }) {
       }}
       className={LIST}
     >
-      <YourThreads threads={rows} />
+      <YourThreads threads={rows.yours} favorites={rows.favorites} />
     </div>
   )
 }

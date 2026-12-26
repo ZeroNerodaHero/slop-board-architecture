@@ -415,7 +415,8 @@ formatter.
 ## Recent threads on the computer home
 
 `src/app/home/recent.tsx` draws "recent" between the boards and the trending groups: the last 10 threads this person was on, as
-small pictures in two rows of five. The phone home does not have it.
+small pictures in two rows of five. The phone home does not have it. "favorites" at the right end of the same title row puts the
+favorite threads in their place (see below).
 
 - The list is the one of the search (`useRecentThreads`, "your threads" in `site-search.md`), so hidden boards, hidden words,
   deleted threads and a change of account count here too. It asks the api only after the boards have answered.
@@ -429,6 +430,26 @@ small pictures in two rows of five. The phone home does not have it.
 - A tile takes the 160px picture (`?thumb=160`) and holds an animated one still. A picture the api answers with 409 (marked
   sensitive) gets the black `sensitive` cover, one that does not load gets the start of the text, like a thread without one.
 - Tiles, tags and words are sized in rem, so they follow the text size setting.
+
+## Favorite threads
+
+A star keeps a thread on the account (`board_watches`, `GET /api/me/watches` in `boards-backend-design.md`). Nobody else sees who
+starred what, and there is no count of it. `src/infra/favorites.ts` holds the list and `src/app/board/star-button.tsx` the stars.
+
+- In an open thread the star (`#thread-star`) comes first, on a computer left of the counts and the pictures button, on a phone left of the pictures button. It is
+  drawn together with that button when the posts are there. In a thread that had no picture then, a later first picture puts its
+  button on the outer side, so the star does not move.
+- A tile of the home has it in a corner: on hover, on keyboard focus and where there is no hover, and always on a favorite.
+- `setFavorite` answers at once: a wish lies over the saved list until the api has said yes. One request per thread is on its way at
+  a time, and the last press wins. When saving fails the wish goes and `FavoriteFailed` opens a window with the words of the api.
+- Without a login it opens the sign in window. The thread is starred after signing in there, and forgotten when the window closes. A
+  sign in that leaves the page (a wallet or provider in its own page) does not carry it over.
+- The list is asked again when a tab comes back to the front (`PRIVATE_READ`), so another tab and another device catch up there.
+- On the home "favorites" shows the same tiles in the same two rows, the last starred first. More than fit scroll inside their place
+  without a bar. The browser remembers which of the two was open (`home.threads`). After unstarring there with the keyboard the
+  focus goes to the next star.
+- A number on a favorite's tile counts the posts of others since it was last opened, 99+ at most. `useSeenFavorite` tells the api
+  when the thread is open in a visible tab, and again for newer posts.
 
 ## The home page on a phone
 
@@ -530,7 +551,7 @@ post page the rail, `newer` and `older` come from the same list, asked for once 
 
 ## `frontend/src/app/board/thread-gallery.tsx`
 
-The pictures button (`#thread-pictures`) is left of the search field and the bell on a desktop and left of the search button on a phone. It is there
+The pictures button (`#thread-pictures`) is between the star and the search, on a phone too. It is there
 once a loaded post of the thread has a picture or a video, and takes no space before that. It opens `MediaView` with
 every picture and video of the thread in order (`threadMedia` in `post-media.ts`), from the first one that is on screen
 or below it (`firstInView`), else the first of the thread. A press on a picture inside a post still opens only that post's.
@@ -591,7 +612,7 @@ board's name are one link, with a rule in the board's colour under the row.
   history like a sheet (`useSheetBack`), so phone back closes it first. Closing takes the words out. The last threads the viewer was on,
   then the results, lie over the list (`PhoneBoardUnder`), which stays as it is under them (`inert`, with its scroll), and back from a
   thread opens them again. The list itself stays only when there is no last thread to show. The filter of the thread list beside a thread (`BoardSearch`, `BoardSearchBox`, `useBoardQuery`, `threadMatches`) only looks at the loaded threads and has no part in this.
-- `PhoneThreadBar` has the name, the pictures button, the search button and the picture. A thread's counts are on its row in the board list.
+- `PhoneThreadBar` has the name, the star, the pictures button, the search button and the picture. A thread's counts are on its row in the board list.
 - The search of a thread is `thread-search.tsx`. Its place and words are one atom, so a letter draws the field and the results
   again and not the thread. From one word of two letters on, `ThreadFound` lies over the thread, which stays as it is under it
   (`inert`, with its scroll, reply and files). A post counts when it has every word (`holdsWords`, the rule of the site search,

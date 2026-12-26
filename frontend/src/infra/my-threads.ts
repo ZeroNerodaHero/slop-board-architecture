@@ -145,9 +145,9 @@ onAccountLeft(() => {
 })
 
 type First = { text: string; thumb: string | null; video: boolean; no: number }
-type Opened = Pick<MyThread, 'board' | 'hue' | 'slug' | 'subject' | 'archived'> & { first: First | null }
+export type Opened = Pick<MyThread, 'board' | 'hue' | 'slug' | 'subject' | 'archived'> & { first: First | null }
 
-const startOf = (text: string, most: number) =>
+export const startOf = (text: string, most = TEXT) =>
   Array.from(text.slice(0, 2 * most))
     .slice(0, most)
     .join('')

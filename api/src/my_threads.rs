@@ -18,6 +18,7 @@ use crate::{ApiError, AppState};
 
 const THREADS: i64 = 20;
 const POSTS_READ: i64 = 1000;
+const UNREAD_COUNTED: i64 = 100;
 const STILL_LISTED: &str = "b.archived_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM board_filter_boards f WHERE f.user_id = $1 AND f.board_id = b.id)
     AND NOT EXISTS (SELECT 1 FROM board_filter_hides h WHERE h.user_id = $1 AND h.thread_id = t.id)";
@@ -74,6 +75,40 @@ async fn opened(db: &PgPool, me: Option<Uuid>, raw: &str) -> Result<Vec<Value>, 
          WHERE {STILL_LISTED}"
     );
     sqlx::query_as(&sql).bind(me).bind(boards).bind(slugs).fetch_all(db).await.map(shown)
+}
+
+#[derive(sqlx::FromRow)]
+struct Watched {
+    #[sqlx(flatten)]
+    place: Place,
+    at: DateTime<Utc>,
+    unread: i64,
+    listed: bool,
+}
+
+pub(crate) async fn watched(db: &PgPool, me: Uuid) -> Result<Value, sqlx::Error> {
+    let sql = format!(
+        "SELECT {PLACE_COLS}, w.created_at AS at, ({STILL_LISTED}) AS listed,
+                (SELECT count(*) FROM (
+                   SELECT 1 FROM board_posts p WHERE p.thread_id = t.id AND p.public_id > w.seen_public_id AND p.author_id IS DISTINCT FROM $1 LIMIT $2
+                 ) fresh) AS unread
+         FROM board_watches w JOIN board_threads t ON t.id = w.thread_id JOIN boards b ON b.id = t.board_id
+         LEFT JOIN board_posts op ON op.thread_id = t.id AND op.is_op
+         WHERE w.user_id = $1
+         ORDER BY w.created_at DESC, w.thread_id"
+    );
+    let rows: Vec<Watched> = sqlx::query_as(&sql).bind(me).bind(UNREAD_COUNTED).fetch_all(db).await?;
+    let (listed, away): (Vec<Watched>, Vec<Watched>) = rows.into_iter().partition(|row| row.listed);
+    let watches: Vec<Value> = listed
+        .into_iter()
+        .map(|row| {
+            let mut shown = row.place.shown();
+            shown["at"] = json!(row.at.timestamp_millis());
+            shown["unread"] = json!(row.unread);
+            shown
+        })
+        .collect();
+    Ok(json!({ "watches": watches, "away": away.iter().map(|row| row.place.path()).collect::<Vec<_>>() }))
 }
 
 #[derive(Deserialize)]
@@ -182,8 +217,13 @@ mod tests {
             (kept, serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap())
         }
 
+        async fn star(&self, who: &Account, thread: Uuid, minutes_ago: i32) {
+            sqlx::query("INSERT INTO board_watches (user_id, thread_id, created_at) VALUES ($1, $2, now() - make_interval(mins => $3))").bind(who.id).bind(thread).bind(minutes_ago).execute(&self.s.db).await.unwrap();
+        }
+
         async fn clear(self) {
             for sql in [
+                "DELETE FROM board_watches WHERE thread_id IN (SELECT id FROM board_threads WHERE board_id = ANY($1))",
                 "DELETE FROM board_filter_hides WHERE thread_id IN (SELECT id FROM board_threads WHERE board_id = ANY($1))",
                 "DELETE FROM board_filter_boards WHERE board_id = ANY($1)",
                 "DELETE FROM board_posts WHERE thread_id IN (SELECT id FROM board_threads WHERE board_id = ANY($1))",
@@ -261,6 +301,77 @@ mod tests {
         assert_eq!((sorted(&after["opened"]), sorted(&after["posted"])), (vec!["two".to_owned()], vec![]));
         assert_eq!(sorted(&ben["opened"]), ["away", "one", "two"], "what ann hides is only hidden for ann");
         assert_eq!((sorted(&nobody["opened"]), &nobody["posted"]), (vec!["away".into(), "one".into(), "two".into()], &json!([])));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn favorites_are_private_and_the_last_starred_comes_first() {
+        let at = Shelf::new().await;
+        let (one, two, old) = (at.thread(0, "one", false).await, at.thread(0, "two", false).await, at.thread(0, "old", true).await);
+        for (thread, minutes) in [(one, 1), (two, 9), (old, 5)] {
+            at.star(&at.ann, thread, minutes).await;
+        }
+        sqlx::query("UPDATE board_threads SET bumped_at = now() + interval '1 hour' WHERE id = $1").bind(two).execute(&at.s.db).await.unwrap();
+        let ann = watched(&at.s.db, at.ann.id).await.unwrap();
+        let ben = watched(&at.s.db, at.ben.id).await.unwrap();
+        let opened = at.ask(Some(&at.ben), &format!("{0}on/one", at.run)).await.1;
+        let run = at.run.clone();
+        at.clear().await;
+        assert_eq!(slugs(&ann["watches"]), ["one", "old", "two"], "by the star, not by the last reply");
+        assert_eq!(ann["away"], json!([]));
+        let (first, archived) = (&ann["watches"][0], &ann["watches"][1]);
+        assert_eq!((&first["board"], &first["hue"], &first["subject"], &first["excerpt"]), (&json!(format!("{run}on")), &json!(200), &json!("about one"), &json!("first words")));
+        assert_eq!((&first["thumb"], &first["video"], &first["unread"], &first["archived"]), (&Value::Null, &json!(false), &json!(0), &json!(false)));
+        assert_eq!((&archived["archived"], &archived["excerpt"]), (&json!(true), &Value::Null));
+        assert!(first["at"].as_i64().unwrap() > archived["at"].as_i64().unwrap());
+        for part in opened["opened"][0].as_object().unwrap().keys() {
+            assert!(first.get(part).is_some(), "a favorite has {part} as any thread of mine");
+        }
+        assert_eq!(ben, json!({ "watches": [], "away": [] }));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn favorites_on_a_hidden_or_removed_board_are_only_named() {
+        let at = Shelf::new().await;
+        let (one, off) = (at.thread(0, "one", false).await, at.thread(1, "gone", false).await);
+        let (hidden, on_hidden) = (at.thread(0, "hidden", false).await, at.thread(2, "away", false).await);
+        for (thread, minutes) in [(one, 1), (off, 2), (hidden, 3), (on_hidden, 4)] {
+            at.star(&at.ann, thread, minutes).await;
+            at.star(&at.ben, thread, minutes).await;
+        }
+        sqlx::query("INSERT INTO board_filter_boards (user_id, board_id) VALUES ($1, $2)").bind(at.ann.id).bind(at.boards[2]).execute(&at.s.db).await.unwrap();
+        sqlx::query("INSERT INTO board_filter_hides (user_id, thread_id) VALUES ($1, $2)").bind(at.ann.id).bind(hidden).execute(&at.s.db).await.unwrap();
+        let ann = watched(&at.s.db, at.ann.id).await.unwrap();
+        let ben = watched(&at.s.db, at.ben.id).await.unwrap();
+        let run = at.run.clone();
+        at.clear().await;
+        assert_eq!(slugs(&ann["watches"]), ["one"]);
+        assert_eq!(ann["away"], json!([format!("{run}off/gone"), format!("{run}on/hidden"), format!("{run}hid/away")]));
+        assert_eq!((slugs(&ben["watches"]), &ben["away"]), (vec!["one", "hidden", "away"], &json!([format!("{run}off/gone")])));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_favorite_counts_the_new_posts_of_others() {
+        let at = Shelf::new().await;
+        let one = at.thread(0, "one", false).await;
+        let first = at.post(one, &at.ben).await;
+        at.star(&at.ann, one, 1).await;
+        let unread = async || watched(&at.s.db, at.ann.id).await.unwrap()["watches"][0]["unread"].clone();
+        let mut counts = vec![unread().await];
+        sqlx::query("UPDATE board_watches SET seen_public_id = $2 WHERE thread_id = $1").bind(one).bind(first).execute(&at.s.db).await.unwrap();
+        counts.push(unread().await);
+        at.post(one, &at.ann).await;
+        counts.push(unread().await);
+        at.post(one, &at.ben).await;
+        counts.push(unread().await);
+        for _ in 0..UNREAD_COUNTED {
+            at.post(one, &at.ben).await;
+        }
+        counts.push(unread().await);
+        at.clear().await;
+        assert_eq!(counts, [json!(1), json!(0), json!(0), json!(1), json!(UNREAD_COUNTED)], "own posts are not new, and the count stops");
     }
 
     #[tokio::test]

@@ -65,7 +65,7 @@ export function PhoneHomeFound(search: PhoneSearch) {
 
 export function PhoneBoardUnder({ place, page, children }: { place: string; page: Chip; children: ReactNode }) {
   const search = useSearch(place, page)
-  const ownList = useOwnList(place, search.on && search.chip !== null && !enoughToSearch(search.words))
+  const ownList = useOwnList(place, search.on && search.chip !== null && !enoughToSearch(search.words), { starred: true })
   const covered = search.on && !ownList
   return (
     <>

@@ -158,8 +158,8 @@ export function DeskResults({
   if (!searching && cleared !== name) setCleared(name)
   const failed = searching && failure
   const answer = searching && !failed && ready && found && !(earlier && name === cleared) ? found : null
-  const rows = useYours(place, box, true, only)
-  const ownList = useOwnList(place, !failed && !answer, only)
+  const rows = useYours(place, box, true, { board: only }).yours
+  const ownList = useOwnList(place, !failed && !answer, { board: only })
   const recent = ready && !failed && !answer && !ownList && rows.length > 0
   const threads: FoundThread[] = answer ? answer.threads.items.filter((post) => allowed(post, filters)) : recent ? rows.map((one) => ({ ...one, line: null })) : []
   const growing = !!answer?.threads.more && answer.board !== null

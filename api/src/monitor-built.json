@@ -189,6 +189,31 @@
       ]
     },
     {
+      "id": "favorite-threads",
+      "group": "boards",
+      "name": "favorite threads",
+      "what": "Keeps a thread for you with a star, on your account.",
+      "where": "the star at the top of any thread; on the home page on a computer, the star on a small picture and \"favorites\" right of \"recent\"",
+      "link": "https://nodentity.xyz/",
+      "date": "2026-12-26",
+      "pr": 2162,
+      "how": [
+        "Press the star to keep a thread, press it again to let it go. You need to be signed in, and you can keep 100.",
+        "\"favorites\" on the home page shows them in place of the recent threads, the last starred first. A number says how many posts are new.",
+        "On a phone the last 4 are above the recent threads when you open a search.",
+        "They are the same on every device, and only you see them."
+      ],
+      "also": [
+        "star",
+        "bookmark",
+        "save thread",
+        "watch thread",
+        "follow thread",
+        "unread",
+        "new posts"
+      ]
+    },
+    {
       "id": "live-counts",
       "group": "home",
       "name": "live counts",
@@ -4023,7 +4048,7 @@
       "date": "2026-12-25",
       "pr": 1886,
       "how": [
-        "Before you type it shows the last 10 threads you opened, newest first, with their pictures. Threads you posted in fill free places. Only you see them.",
+        "Before you type it shows your last 4 favorites and the last 10 threads you opened, with their pictures. Threads you posted in fill free places. Only you see them.",
         "Results come while you type: up to 20 threads with the picture of their first post, then boards, groups and people.",
         "Archived threads count too, replies do not. Type a board's name like /tech/ and a space to search only that board.",
         "Private and nsfw groups only show for their members, hidden words stay hidden, and it never looks in private messages or group chats."

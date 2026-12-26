@@ -720,14 +720,20 @@ Auth account.
 ```json
 {
   "watches": [
-    { "board": "tech", "slug": "fan-curve-2401", "subject": "linux fan curve", "unread": 2 }
-  ]
+    { "board": "tech", "hue": 205, "slug": "fan-curve-2401", "subject": "linux fan curve", "archived": false, "excerpt": null, "no": 2401, "text": "the first words", "thumb": "/api/chat-images/1", "video": false, "replies": 12, "images": 3, "lastPostAt": 1798271000000, "at": 1798270000000, "unread": 2 }
+  ],
+  "away": ["meta/old-thread"]
 }
 ```
 
+The favorites of the page. A watch is a thread of `GET /api/me/threads` (`site-search.md`) with the same rules for its picture and
+words, plus `at`, the time it was starred, and `unread`, the posts of others after the last seen one, 100 at most. The last starred
+comes first. `away` names the starred threads that are on no list now: hidden by the login, or on a board that was taken down. A
+removed thread is in neither. Nothing tells who watches a thread or how many do.
+
 ### PUT /api/me/watches/:board/:slug
 
-Auth account. Optional body `{ "seenPostId": 24014 }`. 204. Idempotent.
+Auth account. Optional body `{ "seenPostId": 24014 }`. 204. Idempotent. 409 `100 favorites at most`, code `watch_limit`.
 
 ### DELETE /api/me/watches/:board/:slug
 
@@ -735,7 +741,7 @@ Auth account. 204.
 
 ### POST /api/me/watches/:board/:slug/seen
 
-Auth account. Body `{ "postId": 24014 }`. Moves `seen_public_id` forward only. 204.
+Auth account. Body `{ "postId": 24014 }`, or `{}` for the newest post. Moves `seen_public_id` forward only. 204.
 
 ### GET /api/me/board-filters
 

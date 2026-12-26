@@ -160,6 +160,10 @@ pub(crate) struct Place {
 }
 
 impl Place {
+    pub(crate) fn path(&self) -> String {
+        format!("{}/{}", self.board, self.slug)
+    }
+
     pub(crate) fn shown(&self) -> Value {
         json!({
             "board": self.board, "hue": self.hue, "slug": self.slug, "subject": self.subject, "archived": self.archived,

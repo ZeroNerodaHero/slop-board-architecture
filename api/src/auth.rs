@@ -755,6 +755,7 @@ pub(crate) async fn take_free_row(conn: &mut PgConnection, free: Uuid, me: Uuid,
     .await?;
     sqlx::query("SELECT 1 FROM notifications WHERE user_id = $1 OR actor_id = $1 ORDER BY id FOR UPDATE").bind(free).execute(&mut *conn).await?;
     crate::notify::follow_marks(&mut *conn, me, &moved).await?;
+    sqlx::query("DELETE FROM board_watches w USING users u WHERE w.user_id = u.id AND u.id = $1 AND u.password_hash IS NULL").bind(free).execute(&mut *conn).await?;
     let gone = sqlx::query("DELETE FROM users WHERE id = $1 AND password_hash IS NULL").bind(free).execute(&mut *conn).await?;
     if gone.rows_affected() == 0 {
         return Err(name_taken());
@@ -1171,6 +1172,33 @@ pub(crate) mod tests {
         let once_gone = shown().await;
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![alice, left, friend]).execute(&pool).await.unwrap();
         assert_eq!([before, after, once_gone], [(0, 1), (0, 1), (0, 1)], "alice took left's request back long ago, and is still friend's friend");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_free_row_with_favorites_is_taken_and_a_claimed_one_keeps_them() {
+        let pool = test_db().await;
+        let run = std::process::id();
+        let alice = row(&pool, &format!("alice-fav{run}"), Some("h")).await;
+        let [free, claimed] = [row(&pool, &format!("free-fav{run}"), None).await, row(&pool, &format!("claimed-fav{run}"), Some("h")).await];
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max) VALUES ($1, $1, 200, 100, 300, 2000) RETURNING id").bind(format!("takefav{run}")).fetch_one(&pool).await.unwrap();
+        let thread: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) VALUES ($1, 'kept', 'kept', '\\x01', 300, true) RETURNING id").bind(board).fetch_one(&pool).await.unwrap();
+        for who in [alice, free, claimed] {
+            sqlx::query("INSERT INTO board_watches (user_id, thread_id) VALUES ($1, $2)").bind(who).bind(thread).execute(&pool).await.unwrap();
+        }
+        let mut tx = pool.begin().await.unwrap();
+        take_free_row(&mut tx, free, alice, &format!("free-fav{run}")).await.expect("the free row is taken");
+        take_free_row(&mut tx, claimed, alice, &format!("claimed-fav{run}")).await.expect_err("the row is somebody's");
+        tx.commit().await.unwrap();
+        let mut left: Vec<Uuid> = sqlx::query_scalar("SELECT user_id FROM board_watches WHERE thread_id = $1").bind(thread).fetch_all(&pool).await.unwrap();
+        sqlx::query("DELETE FROM board_watches WHERE thread_id = $1").bind(thread).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM board_threads WHERE id = $1").bind(thread).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![alice, claimed]).execute(&pool).await.unwrap();
+        left.sort();
+        let mut want = vec![alice, claimed];
+        want.sort();
+        assert_eq!(left, want);
     }
 
     #[tokio::test]

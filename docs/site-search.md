@@ -145,6 +145,8 @@ found threads. each card has the name of its board, also under the chip of a boa
   opening sorts all.
 - opening a thread from the list and coming back finds the search open with the same list at the same place.
 - the home on a computer shows the same threads as small pictures (`frontend-app.md`, "recent threads on the computer home").
+- with favorites (`frontend-app.md`, "favorite threads"), the 4 last starred stand above them as two rows of small cards, under
+  "favorites" and "recent". hidden words and boards count there too, and a late answer never pushes the rows on screen down.
 
 ## on a computer
 
