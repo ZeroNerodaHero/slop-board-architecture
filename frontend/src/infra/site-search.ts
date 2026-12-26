@@ -18,6 +18,7 @@ export interface FoundThread {
   slug: string;
   subject: string;
   archived: boolean;
+  archivedAt?: number | null;
   at: number;
   line: string | null;
   excerpt?: string | null;
@@ -71,19 +72,19 @@ const WAIT_MS = 200;
 const LONGEST_MS = 10_000;
 const KEY = 'search-all';
 
-type Asked = Pick<SiteAnswer, 'words' | 'board'>;
+type Asked = Pick<SiteAnswer, 'words' | 'board'> & { archived: boolean };
 
-const keyOf = ({ words, board }: Asked) => [KEY, board, words];
+const keyOf = ({ words, board, archived }: Asked) => [KEY, board, words, ...(archived ? ['archived'] : [])];
 
 dropOnSignChange({ queryKey: [KEY] });
 
-async function ask({ words, board }: Asked, before: number | null, signal: AbortSignal): Promise<SiteAnswer> {
+async function ask({ words, board, archived }: Asked, before: number | null, signal: AbortSignal): Promise<SiteAnswer> {
   const cut = new AbortController();
   const stop = () => cut.abort();
   signal.addEventListener('abort', stop);
   const limit = window.setTimeout(stop, LONGEST_MS);
   try {
-    const which = new URLSearchParams({ q: words, ...(board !== null && { board }), ...(before !== null && { before: `${before}` }) });
+    const which = new URLSearchParams({ q: words, ...(board !== null && { board }), ...(archived && { archived: 'true' }), ...(before !== null && { before: `${before}` }) });
     const found = await request<SiteFound>('GET', `/api/search/all?${which}`, undefined, { signal: cut.signal });
     learnSlugs(found.groups.items);
     return { words, board, ...found };
@@ -98,15 +99,15 @@ function joined({ pages }: InfiniteData<SiteAnswer>): SiteAnswer | undefined {
   return first && { ...first, threads: { items: pages.flatMap((page) => page.threads.items), more: pages.at(-1)?.threads.more ?? false } };
 }
 
-export function useSiteSearch(typed: string, board: string | null) {
+export function useSiteSearch(typed: string, board: string | null, archived = false) {
   const words = typed.trim().replace(/\s+/g, ' ');
-  const [asked, setAsked] = useState<Asked>(() => ({ words: queryClient.getQueryData(keyOf({ words, board })) ? words : '', board }));
-  if (asked.board !== board) setAsked({ words, board });
+  const [asked, setAsked] = useState<Asked>(() => ({ words: queryClient.getQueryData(keyOf({ words, board, archived })) ? words : '', board, archived }));
+  if (asked.board !== board || asked.archived !== archived) setAsked({ words, board, archived });
   useEffect(() => {
     if (words === asked.words) return;
-    const timer = window.setTimeout(() => setAsked({ words, board }), WAIT_MS);
+    const timer = window.setTimeout(() => setAsked({ words, board, archived }), WAIT_MS);
     return () => window.clearTimeout(timer);
-  }, [words, board, asked]);
+  }, [words, board, archived, asked]);
   const query = useInfiniteQuery({
     queryKey: keyOf(asked),
     queryFn: ({ pageParam, signal }) => ask(asked, pageParam, signal),

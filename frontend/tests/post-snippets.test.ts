@@ -6,7 +6,6 @@ import { test } from 'node:test'
 await import('./alias.ts')
 
 const { parseInline, parseLine, plainSnippet, quoteIdsOf } = await import('../src/app/board/post-format.ts')
-const { matchesQuery } = await import('../src/app/board/post-format.ts')
 
 const ORIGIN = 'https://nodentity.xyz'
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
@@ -63,14 +62,9 @@ test('a cut snippet drops a mark or link the cut left unfinished at its end', ()
   assert.equal(plainSnippet('**a** and [b](https://a.example)', 140), 'a and b')
 })
 
-test('board search and the word filter read the text without marks', () => {
-  const threadMatches = (query: string, card: { subject: string; excerpt: string }) => matchesQuery(query, card.subject, card.excerpt)
-  const card = { subject: 'rules', excerpt: 'read the **rules** first' }
-  assert.ok(threadMatches('the rules', card))
-  assert.ok(threadMatches('badword', { ...card, excerpt: '[bad](https://a.example)word' }))
+test('the word filter reads the text without marks', () => {
   for (const [path, pattern] of [
     ['app/board/stage.tsx', /allows\(filters, `\$\{card\.subject\} \$\{plainSnippet\(card\.excerpt, 140\)\}`\)/],
-    ['app/board/BoardPage.tsx', /allows\(filters, `\$\{card\.subject\} \$\{plainSnippet\(card\.excerpt, 140\)\}`\)/],
     ['app/home/boards-feed.tsx', /allows\(filters, `\$\{post\.subject\} \$\{plainSnippet\(post\.text, 280\)\}/]
   ] as const)
     assert.match(read(path), pattern, path)

@@ -47,16 +47,16 @@ export const allowed = (post: FoundThread, filters: BoardFilters) => allows(filt
 
 export const allowedThread = (one: MyThread, words: string[]) => allowed({ ...one, line: null }, { words })
 
-function useShownThread(board?: string) {
+function useShownThread() {
   const {
     filters: { words },
     hiddenBoards
   } = useFilters()
-  return useCallback((one: MyThread) => (board === undefined || one.board === board) && !hiddenBoards?.includes(one.board) && allowedThread(one, words), [board, words, hiddenBoards])
+  return useCallback((one: MyThread) => !hiddenBoards?.includes(one.board) && allowedThread(one, words), [words, hiddenBoards])
 }
 
-export function useRecentThreads(on = true, board?: string): MyThread[] {
-  return useMyThreads(useShownThread(board), on)
+export function useRecentThreads(on = true): MyThread[] {
+  return useMyThreads(useShownThread(), on)
 }
 
 export function useFavoriteThreads(options?: Parameters<typeof useFavorites>[0]) {

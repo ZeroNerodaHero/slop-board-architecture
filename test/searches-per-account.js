@@ -242,10 +242,10 @@ TESTS['the list beside a thread has all its threads again for another account'] 
   await elsewhere(page, 'bob');
   expect((await cardsOf(page)) === 12, `${await cardsOf(page)} threads for another account`);
 };
-TESTS['a word in the search of a board shows what it found, and closing brings the threads of the board back'] = async (start) => {
+TESTS['a word in the search of a board leaves the threads that have it, and clearing brings all back'] = async (start) => {
   const page = await start('ann', FAULTY['a board']);
   await type(page, FAULTY['a board']);
-  expect((await cardsOf(page)) === 4 && (await cardsOf(page, '#desk-results')) === 4, `${await cardsOf(page)} threads for the word`);
+  expect((await cardsOf(page)) === 4 && (await cardsOf(page, '#board-catalog')) === 4, `${await cardsOf(page)} threads for the word`);
   await page.locator('#desk-search-clear').click();
   await wait(300);
   expect((await cardsOf(page)) === 12, `${await cardsOf(page)} threads after closing`);

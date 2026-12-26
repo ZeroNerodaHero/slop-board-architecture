@@ -76,11 +76,6 @@ function joined(shown: MyThread[], known: MyThread[]): MyThread[] {
   return [...still, ...known.filter((one) => !places.has(placeOf(one)))]
 }
 
-interface Wanted {
-  board?: string
-  starred?: boolean
-}
-
 interface Lists {
   yours: MyThread[]
   favorites: Favorite[]
@@ -91,8 +86,8 @@ function stillThere(shown: Favorite[], known: Favorite[]): Favorite[] {
   return shown.flatMap((one) => facts.get(placeOf(one)) ?? [])
 }
 
-export function useYours(place: string, box: RefObject<HTMLElement | null>, on: boolean, { board, starred = false }: Wanted = {}): Lists {
-  const recent = useRecentThreads(true, board)
+export function useYours(place: string, box: RefObject<HTMLElement | null>, on: boolean, { starred = false }: { starred?: boolean } = {}): Lists {
+  const recent = useRecentThreads()
   const favorites = useFavoriteThreads({ on: starred }).threads
   const known = useMemo(() => ({ yours: recent, favorites: starred ? favorites.slice(0, FAVORITES) : [] }), [recent, starred, favorites])
   const [rows, setRows] = useState<Lists>(() => {
@@ -142,8 +137,8 @@ export function useYours(place: string, box: RefObject<HTMLElement | null>, on: 
   return rows
 }
 
-export function useOwnList(place: string, resting: boolean, { board, starred = false }: Wanted = {}): boolean {
-  const recent = useRecentThreads(resting, board).length
+export function useOwnList(place: string, resting: boolean, { starred = false }: { starred?: boolean } = {}): boolean {
+  const recent = useRecentThreads(resting).length
   const favorites = useFavoriteThreads({ on: resting && starred }).threads.length
   const none = recent + (starred ? favorites : 0) === 0
   const [stays, setStays] = useState(() => keptOwnList(place))

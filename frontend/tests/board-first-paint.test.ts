@@ -69,9 +69,9 @@ test('the board stage draws its frame while it loads', () => {
   assert.match(data, /const unlisted = !listed && \(boards\.loaded \|\| !!boards\.failure\)/)
   assert.match(stage, /const listLoading = !listReady/)
   assert.match(stage, /loading=\{listLoading\}/)
-  assert.match(stage, /\(ready \? \(archive \? archived\.cards : active\.cards\) : \[\]\)/)
+  assert.match(stage, /mobile \|\| !ready \? \[\] : source\.filter/)
   assert.match(skeleton, /<PageFrame wide shell fit boardHead /)
-  assert.match(stage, /<div className=\{cn\(STAGE, covered && 'relative'\)\}>/)
+  assert.match(stage, /<div className=\{STAGE\}>/)
 })
 
 test('the phone board stage shrinks to the space above the keyboard', () => {

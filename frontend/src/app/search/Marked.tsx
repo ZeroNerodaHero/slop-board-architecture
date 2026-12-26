@@ -6,8 +6,8 @@ import { foundPieces } from '@/utils/found-words'
 
 export const CARD_MARK = 'rounded-bubble-join px-0.5 -mx-0.5'
 
-export function FoundText({ text, signs, words, mark = 'rounded-control' }: { text: string; signs: Signs; words: string; mark?: string }) {
-  return foundPieces(text, words).map((piece, i) =>
+export function FoundText({ text, signs, words, mark = 'rounded-control', anywhere }: { text: string; signs: Signs; words: string; mark?: string; anywhere?: boolean }) {
+  return foundPieces(text, words, anywhere).map((piece, i) =>
     piece.found ? (
       <mark key={i} className={cn('bg-primaryBlue/25 text-inherit', mark)}>
         {markedPieces(piece.text, signs)}

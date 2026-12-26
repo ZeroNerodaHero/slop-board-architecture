@@ -106,12 +106,12 @@ test('the board list refetches on focus so a new board shows up', () => {
 })
 
 test('archive pages keep loading while the end is in view', () => {
-  assert.match(board, /useEffect\(loadNext, \[archive\.pages, archive\.more\]\)/)
+  assert.match(board, /useEffect\(loadNext, \[archive\.pages, archive\.more, grow, list\.more, list\.cards\.length, open\]\)/)
 })
 
 test('the thread page is the stage pane only', () => {
   assert.doesNotMatch(thread, /embedded|listOwn|PageFrame|BoardTitle|useThreads|<ThreadSidebar/)
-  assert.match(read('app/board/stage.tsx'), /<ThreadPage spec=\{board\} cards=\{cards\}/)
+  assert.match(read('app/board/stage.tsx'), /<Thread spec=\{board\} list=/)
 })
 
 test('the board map counts its threads in words', () => {
@@ -145,7 +145,7 @@ test('board catalog is the default dense grid and the list stays a divider', () 
   assert.match(stage, /<NewThreadButton /)
   assert.match(stage, /open \? undefined : drop\.handlers/)
   assert.match(board, /ThreadRow/)
-  assert.match(sidebar, /<CatalogGrid id="board-catalog" cards=\{active\} color=\{color\} total=\{total\} \/>/)
+  assert.match(sidebar, /<CatalogGrid id="board-catalog" list=\{list\} drawn=\{shown\} color=\{color\} total=\{total\} \/>/)
   assert.match(viewPrefs, /=== 'list' \? 'list' : 'catalog'/)
   assert.match(drop, /useFileDrop/)
   assert.match(drop, /\}, 'all'\)/)

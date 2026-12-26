@@ -1,11 +1,14 @@
 import { RiArrowRightLine, RiChat3Line, RiImageLine, RiLockLine, RiPushpinLine } from '@remixicon/react'
-import { Fragment, useMemo } from 'react'
+import { Fragment, memo, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
+import { type DrawnCard, lineOf } from '@/app/board/board-search'
 import { LastPost } from '@/app/board/clock'
 import { LeadThumb, RowThumb } from '@/app/board/lead-thumb'
-import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
-import type { LastReply, ThreadCard } from '@/contracts/model'
+import { lineClass, parsePost, plainSnippet, renderInline } from '@/app/board/post-format'
+import { FoundText } from '@/app/search/Marked'
+import type { LastReply } from '@/contracts/model'
+import { signsIn } from '@/shared-components/about/sign-font'
 import { markedPieces, signPieces } from '@/shared-components/direction-marks'
 import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -13,6 +16,8 @@ import { cn } from '@/utils/cn'
 import { counted } from '@/utils/count'
 
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+const SEEN_LETTERS = 300
+const SEEN_LINES = 4
 const META = 'text-xs text-textTertiary max-md:hidden'
 const THUMB =
   'relative flex shrink-0 items-center justify-center overflow-hidden rounded-card border border-primaryStroke bg-background outline-none hover:border-secondaryStroke focus-visible:border-primaryBlue'
@@ -34,12 +39,13 @@ function replyStamp(at: number, opAt: number): string {
   return new Date(at).toDateString() === new Date(opAt).toDateString() ? timeOf(new Date(at)) : longStamp(at)
 }
 
-function Words({ text, className }: { text: string; className: string }) {
+function Words({ text, words = '', className }: { text: string; words?: string; className: string }) {
   const bound = useMemo(() => previewBound(text), [text])
   const lines = useMemo(() => parsePost(bound.text, location.origin).flat(), [bound])
+  const draw = words ? (part: string, key: string) => <FoundText key={key} text={part} signs={bound.signs} words={words} anywhere /> : undefined
   const link = (_href: string, label: string, key: string) => (
     <span key={key} className="text-primaryBlue underline underline-offset-2">
-      {markedPieces(label, bound.signs)}
+      {draw ? draw(label, key) : markedPieces(label, bound.signs)}
     </span>
   )
   const bare = (url: string, key: string) => link(url, url, key)
@@ -53,7 +59,7 @@ function Words({ text, className }: { text: string; className: string }) {
       {lines.map((line, i) => (
         <Fragment key={i}>
           {i > 0 && '\n'}
-          <span className={lineClass(line)}>{renderInline(line.parts, { link, quote, bare, signs: bound.signs })}</span>
+          <span className={lineClass(line)}>{renderInline(line.parts, { link, quote, bare, draw, signs: bound.signs })}</span>
         </Fragment>
       ))}
     </span>
@@ -124,77 +130,78 @@ function Reply({ reply, opAt, onOpen }: { reply: LastReply; opAt: number; onOpen
   )
 }
 
-export function ThreadRow({ card, color, onOpen }: { card: ThreadCard; color: string; onOpen: (src: string) => void }) {
+function DrawnRow({ card, color, words, onOpen }: DrawnCard & { color: string; words: string; onOpen: (src: string) => void }) {
   const last = card.last ?? []
   const omitted = Math.max(0, card.replies - last.length)
-  const text = card.opText ?? card.excerpt
+  const whole = card.opText ?? card.excerpt
+  const text = useMemo(() => (words && lineOf(card, words, plainSnippet(whole, SEEN_LETTERS).split('\n').slice(0, SEEN_LINES).join('\n'))) || whole, [card, whole, words])
   return (
-    <li>
-      <article
-        className={cn(
-          'group relative rounded-card border border-l-[3px] border-primaryStroke bg-backgroundSecondary py-2 pl-[9px] pr-2.5 hover:border-secondaryStroke hover:bg-backgroundTertiary max-md:p-2',
-          card.sticky ? 'border-l-caution hover:border-l-caution' : 'border-l-secondaryStroke hover:border-l-[color:var(--board)]'
-        )}
-        style={{ ['--board' as string]: color }}
-      >
-        <Link
-          to={`/board/${card.board}/${card.slug}`}
-          preventScrollReset
-          aria-label={card.subject || `no.${card.opNum}`}
-          className="absolute inset-0 rounded-[inherit] outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-        />
-        <div className="flex items-start gap-2.5">
-          <Thumb src={card.thumb} video={card.video} size="h-[84px] w-[84px] max-md:h-16 max-md:w-16" onOpen={onOpen} />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-baseline gap-x-2 text-[13px] leading-[18px] max-md:gap-x-1.5">
-              {card.subject && <span className="font-bold [overflow-wrap:anywhere]" style={{ color }}>{signPieces(card.subject)}</span>}
-              <Name name={card.opName} />
-              <time dateTime={new Date(card.createdAt).toISOString()} className={META}>
-                {longStamp(card.createdAt)}
-              </time>
-              <No n={card.opNum} />
-              {card.sticky && (
-                <span className="inline-flex items-center gap-[3px] self-center rounded-control border border-caution/45 bg-background px-[5px] text-[11px] leading-4 text-caution">
-                  <RiPushpinLine aria-hidden size={10} />
-                  sticky
-                </span>
-              )}
-              {card.closed && (
-                <span className="inline-flex items-center gap-[3px] self-center rounded-control border border-decrease/45 bg-background px-[5px] text-[11px] leading-4 text-decrease">
-                  <RiLockLine aria-hidden size={10} />
-                  locked
-                </span>
-              )}
-            </div>
-            {text && <Words text={text} className="mt-[3px] line-clamp-4 text-[13px] leading-[19px] text-textPrimary max-md:line-clamp-3" />}
-            <div className="mt-[5px] flex items-center gap-2.5 text-xs tabular-nums text-textTertiary max-md:gap-2">
-              <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex shrink-0 items-center gap-1">
-                <RiChat3Line aria-hidden size={12} />
-                r: {card.replies}
+    <article
+      className={cn(
+        'group relative rounded-card border border-l-[3px] border-primaryStroke bg-backgroundSecondary py-2 pl-[9px] pr-2.5 hover:border-secondaryStroke hover:bg-backgroundTertiary max-md:p-2',
+        card.sticky ? 'border-l-caution hover:border-l-caution' : 'border-l-secondaryStroke hover:border-l-[color:var(--board)]'
+      )}
+      style={{ ['--board' as string]: color }}
+    >
+      <Link
+        to={`/board/${card.board}/${card.slug}`}
+        preventScrollReset
+        aria-label={card.subject || `no.${card.opNum}`}
+        className="absolute inset-0 rounded-[inherit] outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+      />
+      <div className="flex items-start gap-2.5">
+        <Thumb src={card.thumb} video={card.video} size="h-[84px] w-[84px] max-md:h-16 max-md:w-16" onOpen={onOpen} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-2 text-[13px] leading-[18px] max-md:gap-x-1.5">
+            {card.subject && <span className="font-bold [overflow-wrap:anywhere]" style={{ color }}>{words ? <FoundText text={card.subject} signs={signsIn(card.subject)} words={words} anywhere /> : signPieces(card.subject)}</span>}
+            <Name name={card.opName} />
+            <time dateTime={new Date(card.createdAt).toISOString()} className={META}>
+              {longStamp(card.createdAt)}
+            </time>
+            <No n={card.opNum} />
+            {card.sticky && (
+              <span className="inline-flex items-center gap-[3px] self-center rounded-control border border-caution/45 bg-background px-[5px] text-[11px] leading-4 text-caution">
+                <RiPushpinLine aria-hidden size={10} />
+                sticky
               </span>
-              <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex shrink-0 items-center gap-1">
-                <RiImageLine aria-hidden size={12} />
-                i: {card.images}
+            )}
+            {card.closed && (
+              <span className="inline-flex items-center gap-[3px] self-center rounded-control border border-decrease/45 bg-background px-[5px] text-[11px] leading-4 text-decrease">
+                <RiLockLine aria-hidden size={10} />
+                locked
               </span>
-              <Link to={`/board/${card.board}/${card.slug}`} preventScrollReset tabIndex={-1} className="relative ml-auto min-w-0">
-                <LastPost card={card} className="gap-x-1" />
-              </Link>
-              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap group-hover:text-primaryBlue">
-                open thread
-                <RiArrowRightLine aria-hidden size={12} />
-              </span>
-            </div>
+            )}
+          </div>
+          {text && <Words text={text} words={words} className="mt-[3px] line-clamp-4 text-[13px] leading-[19px] text-textPrimary max-md:line-clamp-3" />}
+          <div className="mt-[5px] flex items-center gap-2.5 text-xs tabular-nums text-textTertiary max-md:gap-2">
+            <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex shrink-0 items-center gap-1">
+              <RiChat3Line aria-hidden size={12} />
+              r: {card.replies}
+            </span>
+            <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex shrink-0 items-center gap-1">
+              <RiImageLine aria-hidden size={12} />
+              i: {card.images}
+            </span>
+            <Link to={`/board/${card.board}/${card.slug}`} preventScrollReset tabIndex={-1} className="relative ml-auto min-w-0">
+              <LastPost card={card} className="gap-x-1" />
+            </Link>
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap group-hover:text-primaryBlue">
+              open thread
+              <RiArrowRightLine aria-hidden size={12} />
+            </span>
           </div>
         </div>
-        {last.length > 0 && (
-          <div className="ml-[94px] mt-1.5 flex flex-col gap-1 max-md:ml-0 max-md:mt-2">
-            {omitted > 0 && <span className="px-2 text-[11px] text-textTertiary">{`${counted(omitted, 'reply', 'replies')} omitted. click to view.`}</span>}
-            {last.map((reply) => (
-              <Reply key={reply.no} reply={reply} opAt={card.createdAt} onOpen={onOpen} />
-            ))}
-          </div>
-        )}
-      </article>
-    </li>
+      </div>
+      {last.length > 0 && (
+        <div className="ml-[94px] mt-1.5 flex flex-col gap-1 max-md:ml-0 max-md:mt-2">
+          {omitted > 0 && <span className="px-2 text-[11px] text-textTertiary">{`${counted(omitted, 'reply', 'replies')} omitted. click to view.`}</span>}
+          {last.map((reply) => (
+            <Reply key={reply.no} reply={reply} opAt={card.createdAt} onOpen={onOpen} />
+          ))}
+        </div>
+      )}
+    </article>
   )
 }
+
+export const ThreadRow = memo(DrawnRow, (was, now) => now.hidden || (was.card === now.card && was.color === now.color && was.words === now.words && was.onOpen === now.onOpen))

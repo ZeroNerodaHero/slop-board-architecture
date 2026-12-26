@@ -16,6 +16,7 @@ export interface FormatParts {
   link: (href: string, label: string, key: string, host: string | null) => ReactNode
   quote?: (id: number, key: string) => ReactNode
   bare?: (text: string, key: string) => ReactNode
+  draw?: (text: string, key: string) => ReactNode
   signs?: Signs
 }
 
@@ -526,12 +527,6 @@ export function plainSnippet(text: string, max: number): string {
   return plainPost(text, length >= max)
 }
 
-export function matchesQuery(query: string, subject: string, excerpt: string): boolean {
-  const q = query.trim().toLowerCase()
-  if (!q) return true
-  return `${subject}\n${plainSnippet(excerpt, 140)}`.toLowerCase().includes(q)
-}
-
 const QUOTE_CACHE_MAX = 4000
 const quoteCache = new Map<string, number[]>()
 
@@ -563,7 +558,7 @@ export function renderInline(parts: Inline[], with_: FormatParts, key = ''): Rea
     const k = `${key}${i}`
     switch (part.kind) {
       case 'text':
-        return keyed(markedPieces(part.text, with_.signs), k)
+        return with_.draw ? with_.draw(part.text, k) : keyed(markedPieces(part.text, with_.signs), k)
       case 'bare':
         return with_.bare ? with_.bare(part.text, k) : keyed(markedPieces(part.text, with_.signs), k)
       case 'quote':

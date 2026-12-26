@@ -572,7 +572,7 @@ post page the rail, `newer` and `older` come from the same list, asked for once 
 
 ## `frontend/src/app/board/thread-gallery.tsx`
 
-The pictures button (`#thread-pictures`) is between the star and the search, on a phone too. It is there
+The pictures button (`#thread-pictures`) is after the star and the counts on a desktop, and between the star and the search on a phone. It is there
 once a loaded post of the thread has a picture or a video, and takes no space before that. It opens `MediaView` with
 every picture and video of the thread in order (`threadMedia` in `post-media.ts`), from the first one that is on screen
 or below it (`firstInView`), else the first of the thread. A press on a picture inside a post still opens only that post's.
@@ -642,7 +642,7 @@ board's name are one link, with a rule in the board's colour under the row.
   with this board as a chip in it (`site-search.md`), with an arrow that closes it; the picture stays. The field holds a step in the
   history like a sheet (`useSheetBack`), so phone back closes it first. Closing takes the words out. The last threads the viewer was on,
   then the results, lie over the list (`PhoneBoardUnder`), which stays as it is under them (`inert`, with its scroll), and back from a
-  thread opens them again. The list itself stays only when there is no last thread to show. The filter of the thread list beside a thread (`BoardSearch`, `BoardSearchBox`, `useBoardQuery`, `threadMatches`) only looks at the loaded threads and has no part in this.
+  thread opens them again. The list itself stays only when there is no last thread to show. The search of a board on a computer (`board-search.ts`, "a board on a computer" in `site-search.md`) has no part in this.
 - `PhoneThreadBar` has the name, the star, the pictures button, the search button and the picture. A thread's counts are on its row in the board list.
 - The search of a thread is `thread-search.tsx`. Its place and words are one atom, so a letter draws the field and the results
   again and not the thread. From one word of two letters on, `ThreadFound` lies over the thread, which stays as it is under it

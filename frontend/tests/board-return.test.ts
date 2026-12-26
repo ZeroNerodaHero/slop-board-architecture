@@ -10,10 +10,10 @@ await setStage(
     [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ children }) => children'],
     [/\/BoardPage\.tsx$/, 'export const BoardColumn = ({ children }) => children'],
     [/\/board-drop\.tsx$/, 'export const useBoardDrop = () => ({ over: false, handlers: {}, refusal: null })'],
-    [/\/ThreadSidebar\.tsx$/, `${LIST} export const ThreadSidebar = ({ active }) => shows(listed(active))`],
+    [/\/ThreadSidebar\.tsx$/, `${LIST} export const ThreadSidebar = ({ list }) => shows(listed(list.cards))`],
     [/\/phone-board\.tsx$/, `${LIST} export const PhoneBoard = ({ cards }) => shows(listed(cards))`],
     [/\/board\/skeleton\.tsx$/, `export const BoardSkeleton = () => shows('loading')`],
-    [/\/board\/catalog\.tsx$/, `export const threadMatches = () => true; export const useBoardQuery = () => ''`],
+    [/\/board\/catalog\.tsx$/, 'export {}'],
     [/\/board\/failure\.tsx$/, `export const failureOf = () => 'failed'; export const BoardError = ({ id }) => shows(id)`],
     [/\/search\/phone-search\.tsx$/, 'export const PhoneBoardUnder = ({ children }) => children'],
     [/\/board\/prefs\.tsx$/, 'const filters = { words: [] }; export const useFilters = () => ({ filters, ready: true })']

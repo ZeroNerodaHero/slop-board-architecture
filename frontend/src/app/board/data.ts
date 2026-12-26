@@ -1,6 +1,6 @@
 import { type QueryKey, type UseQueryResult, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
 import { asking, fellBehind, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
@@ -243,7 +243,7 @@ export function useThreads(board: string) {
   const { failure, retry } = useFailure(boardKeys.threads(board), query)
   const unlisted = !listed && (boards.loaded || !!boards.failure)
   return {
-    cards: (listed && query.data) || [],
+    cards: (listed && query.data) || NO_CARDS,
     settled: unlisted || (listed && (!!query.data || query.isError || !!failure)),
     failure: listed ? failure : null,
     retry
@@ -304,14 +304,16 @@ export function useArchive(board: string, on: boolean) {
     ...FRAMED
   })
   const { failure, retry } = useFailure(boardKeys.archive(board), query)
+  const cards = useMemo(() => query.data?.pages.flatMap((page) => page.threads) ?? NO_CARDS, [query.data])
   return {
     board: query.data?.pages[0]?.board ?? null,
-    cards: query.data?.pages.flatMap((page) => page.threads) ?? [],
+    cards,
     pages: query.data?.pages.length ?? 0,
     settled: !!query.data || query.isError || !!failure,
     missing: isMissing(query.error),
     failure,
     retry,
+    unloaded: query.hasNextPage,
     more: query.hasNextPage && !query.isFetching && !query.isError,
     next: query.fetchNextPage
   }

@@ -1,19 +1,19 @@
-import { RiArchiveLine, RiChat3Line, RiImageLine, RiPushpinLine, RiSearchLine } from '@remixicon/react'
-import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { RiArchiveLine, RiChat3Line, RiImageLine, RiPushpinLine } from '@remixicon/react'
+import { memo, type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
 import { afterPictures, inSight } from '@/app/board/banner-wait'
+import { type BoardCards, type DrawnCard, lineOf, setBoardQuery, useBoardQuery } from '@/app/board/board-search'
 import { LastPost } from '@/app/board/clock'
 import { boardColor, useThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { useLostPicture } from '@/app/board/lost-picture'
-import { greenLine, matchesQuery, plainSnippet } from '@/app/board/post-format'
-import { onAccountLeft } from '@/infra/atoms/auth-atoms'
+import { greenLine, plainSnippet } from '@/app/board/post-format'
+import { CARD_MARK, FoundText } from '@/app/search/Marked'
 import { TOP_VIEW } from '@/infra/page-snap'
-import { shouldIgnore } from '@/infra/save-shortcut'
+import { SEARCH_LETTERS } from '@/infra/site-search'
 import type { Board, ThreadCard } from '@/contracts/model'
-import type { Signs } from '@/shared-components/about/sign-font'
-import { buttonClassName } from '@/shared-components/Button'
+import { type Signs, signsIn } from '@/shared-components/about/sign-font'
 import { markedPieces, signPieces } from '@/shared-components/direction-marks'
 import { SearchBox } from '@/shared-components/SearchBox'
 import { previewBound } from '@/shared-components/text-bound'
@@ -51,63 +51,55 @@ export function OpText({ text, draw }: { text: string; draw?: (line: string, sig
   )
 }
 
-const queries = new Map<string, string>()
-const queryListeners = new Set<() => void>()
-
-function emitQuery() {
-  queryListeners.forEach((fn) => fn())
-}
-
-onAccountLeft(() => {
-  queries.clear()
-  emitQuery()
-})
-
-export function useBoardQuery(slug: string): string {
-  return useSyncExternalStore(
-    (fn) => {
-      queryListeners.add(fn)
-      return () => queryListeners.delete(fn)
-    },
-    () => queries.get(slug) ?? '',
-    () => ''
-  )
-}
-
-export function setBoardQuery(slug: string, value: string) {
-  const prev = queries.get(slug) ?? ''
-  if (prev === value) return
-  if (value) queries.set(slug, value)
-  else queries.delete(slug)
-  emitQuery()
-}
-
-export function threadMatches(query: string, card: ThreadCard, keepSlug = ''): boolean {
-  if (keepSlug && card.slug === keepSlug) return true
-  return matchesQuery(query, card.subject, card.excerpt)
-}
-
-export function NoThreads({ id, total, className }: { id: string; total: number | null; className?: string }) {
-  if (total === null) return null
+export function NoThreads({ id, total, search, className }: { id: string; total: number | null; search?: BoardCards; className?: string }) {
+  const searching = !!search?.words
+  if (total === null || (searching && (search.waiting || search.growing || search.failure))) return null
   return (
     <p id={id} className={cn('flex items-center justify-center py-16 text-center text-sm text-textTertiary', className)}>
-      {total > 0 ? 'no threads match' : 'no threads yet'}
+      {searching ? 'no threads found' : total > 0 ? 'no threads match' : 'no threads yet'}
     </p>
   )
 }
 
 export const CATALOG_GRID = 'grid grid-cols-2 gap-x-1 gap-y-3 min-[420px]:grid-cols-3 lg:grid-cols-6'
 
-export function CatalogGrid({ id, cards, color, total }: { id: string; cards: ThreadCard[]; color: string; total: number | null }) {
-  if (cards.length === 0) return <NoThreads id={`${id}-empty`} total={total} />
+const TILE_LETTERS = 100
+
+const BoardTile = memo(
+  function BoardTile({ card, color, words, line }: DrawnCard & { color: string; words: string; line?: string | null }) {
+    const further = useMemo(() => (words ? (line ?? lineOf(card, words, opLines(card.excerpt).slice(0, 4).join('\n').slice(0, TILE_LETTERS))) : null), [card, words, line])
+    if (!words) return <CatalogTile card={card} color={color} />
+    const draw = (text: string, signs: Signs) => <FoundText text={text} signs={signs} words={words} mark={CARD_MARK} anywhere />
+    return (
+      <CatalogTile
+        card={card}
+        color={color}
+        found={{
+          counted: true,
+          tag: null,
+          subject: draw(card.subject, signsIn(card.subject)),
+          text: further ? <span className="block [overflow-wrap:anywhere]">{draw(further, signsIn(further))}</span> : <OpText text={card.excerpt} draw={draw} />
+        }}
+      />
+    )
+  },
+  (was, now) => now.hidden || (was.card === now.card && was.color === now.color && was.words === now.words && was.line === now.line)
+)
+
+export function CatalogGrid({ id, list, drawn, color, total }: { id: string; list: BoardCards; drawn: DrawnCard[]; color: string; total: number | null }) {
   return (
-    <ul id={id} className={CATALOG_GRID}>
-      {cards.map((card) => (
-        <li key={card.slug} className="min-w-0">
-          <CatalogTile card={card} color={color} />
-        </li>
-      ))}
-    </ul>
+    <>
+      {list.cards.length === 0 && <NoThreads id={`${id}-empty`} total={total} search={list} />}
+      {drawn.length > 0 && (
+        <ul id={id} className={CATALOG_GRID}>
+          {drawn.map(({ card, hidden }) => (
+            <li key={card.slug} hidden={hidden} className="min-w-0">
+              <BoardTile card={card} hidden={hidden} color={color} words={list.words} line={list.lines.get(card.slug)} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   )
 }
 
@@ -246,58 +238,11 @@ export function BoardTitle({ board, subject }: { board: Board; subject?: ReactNo
   )
 }
 
-export function BoardSearch({ board, id }: { board: string; id: string }) {
-  const query = useBoardQuery(board)
-  const [searching, setSearching] = useState(false)
-  const field = useRef<HTMLInputElement>(null)
-  useEffect(() => () => setBoardQuery(board, ''), [board])
-  useLayoutEffect(() => {
-    if (searching) field.current?.focus()
-  }, [searching])
-  const close = () => {
-    setBoardQuery(board, '')
-    setSearching(false)
-  }
-  return (
-    <>
-      {searching && (
-        <input
-          ref={field}
-          id={`board-search-${id}`}
-          value={query}
-          placeholder="search"
-          aria-label="search"
-          autoComplete="off"
-          onChange={(e) => setBoardQuery(board, e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) close()
-          }}
-          className="h-7 w-28 min-w-0 shrink rounded-control border border-transparent bg-background px-2 text-xs text-textPrimary outline-none placeholder:text-textTertiary focus-visible:border-primaryBlue max-md:text-base"
-        />
-      )}
-      <Tooltip content="search">
-        <button
-          type="button"
-          aria-label="search"
-          aria-expanded={searching}
-          onClick={() => {
-            if (searching) close()
-            else setSearching(true)
-          }}
-          className={buttonClassName('secondary', SMALL_SQUARE, 'sm')}
-        >
-          <RiSearchLine aria-hidden size={14} />
-        </button>
-      </Tooltip>
-    </>
-  )
-}
-
 export const ROW_HEIGHT = 'h-[34px] max-md:h-11'
 
 export function BoardSearchBox({ board, id = 'board-search' }: { board: string; id?: string }) {
   const query = useBoardQuery(board)
-  return <SearchBox id={id} label="search threads" value={query} onChange={(value) => setBoardQuery(board, value)} className={ROW_HEIGHT} />
+  return <SearchBox id={id} label="search threads" value={query} onChange={(value) => setBoardQuery(board, value)} maxLength={SEARCH_LETTERS} className={ROW_HEIGHT} />
 }
 
 export function BoardHead({

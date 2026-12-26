@@ -10,5 +10,5 @@ test('the phone thread sheet centers the open thread once, not on every list cha
   assert.match(sheet, /const centered = useRef<string \| null>\(null\)/)
   assert.match(sheet, /centered\.current === currentSlug\) return/)
   assert.match(sheet, /if \(!loading\) centered\.current = currentSlug/)
-  assert.match(sheet, /\}, \[currentSlug, active\.length, loading\]\)/)
+  assert.match(sheet, /\}, \[currentSlug, list\.cards\.length, loading\]\)/)
 })

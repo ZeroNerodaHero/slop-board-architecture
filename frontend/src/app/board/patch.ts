@@ -9,7 +9,7 @@ export type ThreadPages = InfiniteData<GetThreadResponse, number>
 
 const EXCERPT_CHARS = 140
 const LAST_REPLIES = 3
-const FEED_CHARS = 280
+export const FEED_CHARS = 280
 
 function byId(a: Post, b: Post): number {
   return a.id - b.id

@@ -66,6 +66,6 @@ test('thread page quote number reaches only inside its own post on phones', () =
 
 test('board title reaches 44px on phones', () => {
   assert.match(catalog, /const REACH_TALL = "max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2\.5 max-md:after:content-\[''\]"/)
-  const title = between(catalog, 'export function BoardTitle', 'export function BoardSearch(')
+  const title = between(catalog, 'export function BoardTitle', 'export const ROW_HEIGHT')
   assert.match(title, /'relative shrink-0 rounded-control [^']*', REACH_TALL\)/)
 })

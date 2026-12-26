@@ -1,0 +1,211 @@
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+
+import { FEED_CHARS } from '@/app/board/patch'
+import { flatPost, plainSnippet } from '@/app/board/post-format'
+import { arrange, type ViewPrefs } from '@/app/board/view-prefs'
+import type { ThreadCard } from '@/contracts/model'
+import { onAccountLeft } from '@/infra/atoms/auth-atoms'
+import { type FoundThread, useSiteSearch } from '@/infra/site-search'
+import { enoughToSearch, foundLine, wordsOf } from '@/utils/found-words'
+
+export const STEP = 100
+const AROUND = 50
+
+const queries = new Map<string, string>()
+const listeners = new Set<() => void>()
+
+function emit() {
+  listeners.forEach((fn) => fn())
+}
+
+onAccountLeft(() => {
+  queries.clear()
+  emit()
+})
+
+function subscribe(fn: () => void) {
+  listeners.add(fn)
+  return () => void listeners.delete(fn)
+}
+
+export function useBoardQuery(place: string): string {
+  const read = () => queries.get(place) ?? ''
+  return useSyncExternalStore(subscribe, read, read)
+}
+
+export function setBoardQuery(place: string, value: string) {
+  if ((queries.get(place) ?? '') === value) return
+  if (value) queries.set(place, value)
+  else queries.delete(place)
+  emit()
+}
+
+export const archivePlace = (slug: string) => `${slug}/archive`
+
+export function useForgetBoardSearch(slug: string) {
+  useEffect(
+    () => () => {
+      setBoardQuery(slug, '')
+      setBoardQuery(archivePlace(slug), '')
+    },
+    [slug]
+  )
+}
+
+export const tidy = (words: string) => words.trim().replace(/\s+/g, ' ')
+
+const texts = new WeakMap<ThreadCard, string>()
+
+function textOf(card: ThreadCard): string {
+  const kept = texts.get(card)
+  if (kept !== undefined) return kept
+  const text = `${card.subject}\n${plainSnippet(card.excerpt, 140)}\n${card.opText ?? ''}`.toLowerCase()
+  texts.set(card, text)
+  return text
+}
+
+export function cardHolds(card: ThreadCard, query: string): boolean {
+  const text = textOf(card)
+  return wordsOf(query.toLowerCase()).every((word) => text.includes(word))
+}
+
+export const isCut = ({ opText }: ThreadCard) => opText === undefined || (opText.length >= FEED_CHARS && [...opText].length === FEED_CHARS)
+
+export function lineOf(card: ThreadCard, query: string, seen: string): string | null {
+  const shown = `${card.subject}\n${seen}`.toLowerCase()
+  const missing = wordsOf(query).filter((word) => !shown.includes(word.toLowerCase()))
+  if (missing.length === 0) return null
+  const whole = flatPost(card.opText ?? card.excerpt)
+  const low = whole.toLowerCase()
+  const further = missing.filter((word) => low.includes(word.toLowerCase()))
+  return further.length > 0 ? foundLine(whole, further.join(' '), undefined, true) : null
+}
+
+export const cardOf = ({ board, slug, subject, no, at, replies = 0, images = 0, lastPostAt, archivedAt, excerpt, text, thumb = null, video }: FoundThread): ThreadCard => ({
+  board,
+  slug,
+  subject,
+  opNum: no ?? 0,
+  createdAt: at,
+  bumpedAt: archivedAt ?? lastPostAt ?? at,
+  lastPostAt: lastPostAt ?? undefined,
+  replies,
+  images,
+  views: 0,
+  sticky: false,
+  sunk: false,
+  excerpt: excerpt ?? text ?? '',
+  thumb,
+  video
+})
+
+export interface BoardCards {
+  all: ThreadCard[]
+  cards: ThreadCard[]
+  words: string
+  lines: ReadonlyMap<string, string | null>
+  waiting: boolean
+  growing: boolean
+  broken: boolean
+  failure: unknown
+  retry: () => void
+  more: boolean
+  next: () => void
+}
+
+const NO_CARDS: ThreadCard[] = []
+const NO_LINES: ReadonlyMap<string, string | null> = new Map()
+export const NOTHING: BoardCards = { all: NO_CARDS, cards: NO_CARDS, words: '', lines: NO_LINES, waiting: false, growing: false, broken: false, failure: null, retry: () => undefined, more: false, next: () => undefined }
+
+const related = (a: string, b: string) => a.startsWith(b) || b.startsWith(a)
+
+export function useBoardCards({
+  board,
+  archive,
+  unloaded,
+  query,
+  cards,
+  prefs,
+  keep,
+  allowed
+}: {
+  board: string
+  archive: boolean
+  unloaded: boolean
+  query: string
+  cards: ThreadCard[]
+  prefs: ViewPrefs
+  keep: string
+  allowed: (card: ThreadCard) => boolean
+}): BoardCards {
+  const words = tidy(query)
+  const lowest = useMemo(() => (archive ? null : cards.reduce<number | null>((low, card) => (isCut(card) ? Math.min(low ?? card.opNum, card.opNum) : low), null)), [archive, cards])
+  const asks = enoughToSearch(words) && (archive ? unloaded : lowest !== null)
+  const server = useSiteSearch(asks ? words : '', board, archive)
+  const answer = asks && server.found && server.found.board === board && related(server.found.words.toLowerCase(), words.toLowerCase()) ? server.found : null
+  const hits = answer?.threads.items
+  const exact = answer?.words === words && !server.earlier
+  const last = hits?.at(-1)?.no ?? 0
+  const { more, broken, next } = server
+  const further = !archive && exact && more && !broken && lowest !== null && last > lowest
+  useEffect(() => {
+    if (further) next()
+  }, [further, last])
+  const others = useMemo(() => {
+    if (!archive || !hits) return null
+    const held = new Set(cards.map((card) => card.slug))
+    const found = hits.filter((hit) => hit.archived && !held.has(hit.slug)).map((hit) => ({ card: cardOf(hit), line: hit.line }))
+    const shown = found.filter(({ card }) => allowed(card))
+    return shown.length > 0 ? shown : null
+  }, [archive, hits, cards, allowed])
+  const all = useMemo(() => (others ? arrange([...cards, ...others.map(({ card }) => card)].sort((a, b) => b.bumpedAt - a.bumpedAt), prefs) : arrange(cards, prefs)), [cards, others, prefs])
+  const lines = useMemo(() => (others ? new Map(others.map(({ card, line }) => [card.slug, line])) : NO_LINES), [others])
+  const found = useMemo(() => {
+    if (!words) return all
+    const slugs = new Set(hits?.map((hit) => hit.slug))
+    return all.filter((card) => card.slug === keep || lines.has(card.slug) || cardHolds(card, words) || (isCut(card) && slugs.has(card.slug)))
+  }, [all, words, keep, lines, hits])
+  return {
+    all,
+    cards: found,
+    words,
+    lines,
+    waiting: asks && !server.failure && (!exact || further),
+    growing: archive && asks && !!answer?.threads.more,
+    broken,
+    failure: asks ? server.failure : null,
+    retry: server.retry,
+    more: archive && asks && more && !broken,
+    next
+  }
+}
+
+export interface DrawnCard {
+  card: ThreadCard
+  hidden: boolean
+}
+
+export function drawnOf({ all, cards, words }: BoardCards, rest: number, found: number): DrawnCard[] {
+  if (!words) return all.slice(0, rest).map((card) => ({ card, hidden: false }))
+  const shown = new Set(cards.slice(0, found))
+  return all.map((card) => ({ card, hidden: !shown.has(card) })).filter(({ hidden }, i) => !hidden || i < rest)
+}
+
+export function reach(cards: ThreadCard[], slug: string): number {
+  const at = slug ? cards.findIndex((card) => card.slug === slug) : -1
+  return at < 0 ? STEP : Math.ceil((at + 1 + AROUND) / STEP) * STEP
+}
+
+export function useDrawnCards(list: BoardCards, owner: string, place: string, keep = '') {
+  const [made, setMade] = useState({ owner, rest: {} as Record<string, number>, found: {} as Record<string, { words: string; count: number }> })
+  if (made.owner !== owner) setMade({ owner, rest: {}, found: {} })
+  const kept = made.found[place]
+  const rest = Math.max(made.rest[place] ?? STEP, reach(list.all, keep))
+  const found = Math.max(kept && kept.words === list.words ? kept.count : STEP, reach(list.cards, keep))
+  const { words } = list
+  const grow = useCallback(() => {
+    setMade((was) => (words ? { ...was, found: { ...was.found, [place]: { words, count: found + STEP } } } : { ...was, rest: { ...was.rest, [place]: rest + STEP } }))
+  }, [place, words, rest, found])
+  const drawn = useMemo(() => drawnOf(list, rest, found), [list.all, list.cards, words, rest, found])
+  return { drawn, grow: list.cards.length > (words ? found : rest) ? grow : null }
+}
