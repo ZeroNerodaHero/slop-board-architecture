@@ -48,16 +48,17 @@ function lineOf(n, peer, media) {
   return line;
 }
 
-async function open(browser, { count = 1200, phone = false, media = false, unread = 0, delay = 30 } = {}) {
+async function open(browser, { count = 1200, phone = false, media = false, unread = 0, delay = 30, view = null, box = null } = {}) {
   const mail = Object.fromEntries(PEERS.map((peer) => [peer, Array.from({ length: peer === 'bob' ? count : 400 }, (_, i) => i + 1)]));
-  const net = { asked: [], gate: null, sockets: [], mail };
+  const net = { asked: [], gate: null, refuses: false, sockets: [], mail };
   const host = new URL(BASE).host;
-  const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' } : { viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+  const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' } : { viewport: view ?? { width: 1280, height: 800 }, serviceWorkers: 'block' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
     localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name: 'dark' }));
   });
+  if (box) await context.addInitScript((dm) => localStorage.setItem('settings.chatLayout.v1', JSON.stringify({ dm })), box);
   await context.routeWebSocket(/.*/, (ws) => {
     net.sockets.push(ws);
     ws.onMessage((raw) => {
@@ -94,6 +95,7 @@ async function open(browser, { count = 1200, phone = false, media = false, unrea
       net.asked.push(`${peer} ${ask}`);
       await wait(delay);
       if (ask !== 'newest') await net.gate;
+      if (ask !== 'newest' && net.refuses) return json({ error: 'no' }, 503);
       const ids = after ? mail[peer].filter((n) => n > id).slice(0, PAGE) : mail[peer].filter((n) => n < before).slice(-PAGE);
       return json({ name: peer, friends: true, lines: ids.map((n) => lineOf(n, peer, media)) });
     }
@@ -244,6 +246,15 @@ const finger = (at, down) =>
     else window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
   }, down);
 
+const TALL = { view: { width: 1440, height: 2300 }, box: { x: 20, y: 8, w: 700, h: 2284 } };
+const grow = async (at) => {
+  const { x, y, width, height } = await at.page.locator('#friend-chat').boundingBox();
+  await at.page.mouse.move(x + width - 2, y + height - 2);
+  await at.page.mouse.down();
+  await at.page.mouse.move(x + width - 2, TALL.view.height - 20, { steps: 4 });
+  await at.page.mouse.up();
+};
+
 const CASES = {
   'at the newest line a chat holds the newest 200': async (browser) => {
     const at = await open(browser);
@@ -333,6 +344,58 @@ const CASES = {
     const ids = await holds(at, MOST, 'after the jump');
     expect(ids[0] < 400 && ids.at(-1) > 400, `${ids[0]} to ${ids.at(-1)} are held`);
     await readDown(at);
+    return at;
+  },
+  'a window taller than the newest 50 lines fills up with older ones': async (browser) => {
+    const at = await open(browser, TALL);
+    await at.open();
+    const full = async (what) => {
+      await until(async () => (await at.look()).rows > PAGE, `${what}: more than ${PAGE} lines are drawn`, 5000);
+      await wait(500);
+      const now = await at.look();
+      expect(now.gap <= 1 && now.top > 0 && !now.paused, `${what}: ${JSON.stringify({ ...now, seen: undefined })}`);
+      await holds(at, KEPT, what);
+    };
+    await full('opened');
+    expect(JSON.stringify(at.net.asked) === '["bob newest","bob before 1151"]', `asked for ${at.net.asked}`);
+    await at.leave();
+    await at.open();
+    await full('opened again');
+    await at.open('cat');
+    await full('the next friend');
+    return at;
+  },
+  'a window made taller fills up, and asks once when that fails': async (browser) => {
+    const at = await open(browser, { ...TALL, view: { width: 1440, height: 800 } });
+    await at.open();
+    await wait(500);
+    expect((await at.look()).rows === PAGE && at.net.asked.length === 1, `a low window asked for ${at.net.asked}`);
+    at.net.refuses = true;
+    await at.page.setViewportSize(TALL.view);
+    await grow(at);
+    await wait(800);
+    const asked = at.net.asked.length;
+    await wait(1500);
+    expect(asked > 1 && at.net.asked.length === asked, `${asked} pages asked for, then ${at.net.asked.length}`);
+    at.net.refuses = false;
+    await at.page.setViewportSize({ width: 1440, height: 2250 });
+    await until(async () => (await at.look()).rows > PAGE, 'older lines come in at the next size');
+    return at;
+  },
+  'a tall window stops at the first line': async (browser) => {
+    let at;
+    for (const [count, asks] of [
+      [PAGE - 1, 1],
+      [PAGE, 2],
+      [PAGE + 3, 2]
+    ]) {
+      await at?.context.close();
+      at = await open(browser, { ...TALL, count });
+      await at.open();
+      await until(async () => (await at.look()).rows === count, `all ${count} lines are drawn`);
+      await wait(800);
+      expect(at.net.asked.length === asks, `${count} lines: asked for ${at.net.asked}`);
+    }
     return at;
   },
   'a voice message keeps playing when its line is let go': async (browser) => {

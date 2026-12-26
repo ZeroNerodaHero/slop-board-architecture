@@ -34,6 +34,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { type DmLine } from '@/infra/api';
 import { accountAtom, meAtom } from '@/infra/atoms/auth-atoms';
 import { anyAttached, attachedKeys, type Attached, attachError as attachedError, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, settledAttached } from '@/infra/chat-attach';
+import { WINDOW_LINES } from '@/infra/chat-window';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatBox as Box, keepDmBox, keptDmBox } from '@/infra/atoms/chat-layout-atoms';
 import {
@@ -1056,6 +1057,7 @@ export function FriendChat() {
   const wantEnd = useRef(false);
   const counted = useRef(0);
   const drawnAs = useRef('');
+  const inPage = useRef<DmLine[] | undefined>(undefined);
   const rests = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reads = useRef<ReturnType<typeof setTimeout> | null>(null);
   const freed = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1368,6 +1370,7 @@ export function FriendChat() {
   const held = thread?.lines;
   useLayoutEffect(() => {
     away.current = beyond;
+    inPage.current = held;
     const el = log.current;
     const was = anchor.current;
     anchor.current = null;
@@ -1421,6 +1424,8 @@ export function FriendChat() {
     restSoon();
   }, [held, beyond]);
 
+  useEffect(fillUp, [held, shape]);
+
   useLayoutEffect(() => {
     const el = log.current;
     if (!el || !jump || jump.name !== name || jump.n === jumped.current) return;
@@ -1448,6 +1453,7 @@ export function FriendChat() {
     if (!el) return;
     const seen = new ResizeObserver(() => {
       if (el.clientWidth !== wide.current) keepSpot(el);
+      fillUp();
     });
     seen.observe(el);
     return () => seen.disconnect();
@@ -1818,6 +1824,13 @@ export function FriendChat() {
           readOn();
         }, NEWER_AGAIN_MS);
       });
+  }
+
+  function fillUp() {
+    const el = log.current;
+    const now = store.get(dmThreadsAtom)[store.get(dmActiveAtom) ?? ''];
+    if (!el || !now || now.lines !== inPage.current || el.scrollHeight > el.clientHeight || now.lines.length >= WINDOW_LINES) return;
+    if (!now.lines.some((l) => l.lock === 'locked' || l.lock === 'pending')) readOn();
   }
 
   function onScroll(e: UIEvent<HTMLDivElement>) {

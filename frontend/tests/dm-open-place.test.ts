@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { after, afterEach, test } from 'node:test'
+import { after, afterEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import ts from 'typescript'
@@ -31,7 +31,8 @@ await import('./alias.ts')
 
 const nothing = () => undefined
 let ROW = 20
-const VIEW = 200
+const LOW = 200
+let VIEW = LOW
 type Props = Record<string, unknown>
 
 class FakeElement {
@@ -45,7 +46,9 @@ class FakeElement {
   textContent = ''
   children: FakeElement[] = []
   parentElement: FakeElement | null = null
-  clientHeight = VIEW
+  get clientHeight() {
+    return VIEW
+  }
   get clientWidth() {
     return globalThis.innerWidth
   }
@@ -142,7 +145,10 @@ class Sizes {
   constructor(run: () => void) {
     this.run = run
   }
-  observe = () => void sizes.add(this)
+  observe = () => {
+    sizes.add(this)
+    setTimeout(() => sizes.has(this) && this.run(), 0)
+  }
   unobserve = nothing
   disconnect = () => void sizes.delete(this)
 }
@@ -176,9 +182,14 @@ Object.assign(globalThis, {
 })
 
 const PAGE = 50
+const HOLDS = 200
 const NEWEST = 200
 const raw = (id: number, peer: string, from = peer) => ({ id, from, to: from === peer ? 'ann' : peer, text: `line ${id}`, at: id * 1_000_000, images: [], reply: null })
 let lateOlder: Promise<void> | null = null
+let first = -Infinity
+let refuses = false
+let sealed = false
+const olderAsked: string[] = []
 let slowSend: Promise<void> | null = null
 globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
   const url = new URL(String(input), 'http://localhost')
@@ -193,8 +204,14 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     return Response.json({ lines: Array.from({ length: Math.min(PAGE, NEWEST - id) }, (_, i) => raw(id + 1 + i, peer)) })
   }
   const before = Number(url.searchParams.get('before') ?? NEWEST + 1)
-  if (before <= NEWEST) await lateOlder
-  return Response.json({ lines: Array.from({ length: PAGE }, (_, i) => raw(before - PAGE + i, peer)) })
+  const fails = refuses
+  if (before <= NEWEST) {
+    olderAsked.push(`${peer} ${before}`)
+    await lateOlder
+    if (fails) return Response.json({ error: 'no' }, { status: 503 })
+  }
+  const ids = Array.from({ length: PAGE }, (_, i) => before - PAGE + i).filter((id) => id >= first)
+  return Response.json({ lines: ids.map((id) => ({ ...raw(id, peer), ...(sealed ? { sealed: { mid: `m${id}` } } : {}) })) })
 }) as typeof fetch
 
 const { QueryClientProvider } = await import('@tanstack/react-query')
@@ -205,21 +222,28 @@ const { createRoot } = await import('react-dom/client')
 const { MemoryRouter } = await import('react-router-dom')
 const { FriendChat } = await import('../src/shared-components/FriendChat.tsx')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { append, closeAllDms, dmsAtom, dmThreadsAtom, hideDms, lineOf, openDm, openDmLine, pickDm, selectDm, showDms } = await import('../src/infra/atoms/dm-atoms.ts')
+const { append, closeAllDms, dmNoticeAtom, dmsAtom, dmThreadsAtom, hideDms, lineOf, openDm, openDmLine, pickDm, selectDm, showDms } = await import('../src/infra/atoms/dm-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
 const { store } = await import('../src/infra/store.ts')
 
+const pass = async (ms: number) => {
+  for (let at = 0; at < ms; at += 5) {
+    mock.timers.tick(5)
+    for (let turn = 0; turn < 4; turn += 1) await new Promise((next) => setImmediate(next))
+  }
+}
 const until = async (done: () => boolean) => {
-  for (let i = 0; i < 300 && !done(); i += 1) await new Promise((next) => setTimeout(next, 10))
+  for (let i = 0; i < 300 && !done(); i += 1) await pass(10)
   assert.ok(done(), 'timed out')
-  await new Promise((next) => setTimeout(next, 30))
+  await pass(30)
 }
 
 interface Composer {
   field: (slot: object) => { props: { ref: { current: unknown }; onChange: (e: unknown) => void } }
 }
 
+mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
 const host = new FakeElement('div')
 const person = (name: string) => ({ id: name, name, avatar: null, verified: false, bio: '', presence: 'offline' as const })
 store.set(meAtom, 'ann')
@@ -227,6 +251,7 @@ const root = createRoot(host as unknown as Element)
 flushSync(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, createElement(MemoryRouter, null, createElement(FriendChat))))))
 after(() => {
   flushSync(() => root.unmount())
+  mock.timers.reset()
   setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref()
 })
 
@@ -266,11 +291,11 @@ async function older() {
   let go = nothing as () => void
   lateOlder = new Promise((done) => (go = done))
   scrollTo(20)
-  await new Promise((next) => setTimeout(next, 20))
+  await pass(20)
   return async (left = false) => {
     lateOlder = null
     go()
-    await new Promise((next) => setTimeout(next, 30))
+    await pass(30)
     await until(() => held('bob') === (left ? PAGE : PAGE * 2))
   }
 }
@@ -353,7 +378,7 @@ test('your own line sent before the chat was hidden does not pull you down later
   slowSend = new Promise((done) => (go = done))
   act(() => (globalThis as unknown as { composer: Composer }).composer.field({}).props.onChange({ target: { value: 'hi' }, currentTarget: { value: 'hi' } }))
   act(() => (host.all().find((node) => node.nodeName === 'FORM')!.props!.onSubmit as (e: unknown) => void)({ preventDefault: nothing }))
-  await new Promise((next) => setTimeout(next, 30))
+  await pass(30)
   act(hideDms)
   act(showDms)
   atNewest('opened again')
@@ -373,7 +398,7 @@ const widen = async (width: number, row: number) => {
   act(() => asked.get(PHONE)?.forEach((run) => run()))
   act(() => sizes.forEach((one) => one.run()))
   scrolls()
-  await new Promise((next) => setTimeout(next, 10))
+  await pass(10)
 }
 const crossTo = async (width: number, row: number) => {
   const el = log()
@@ -386,6 +411,11 @@ afterEach(() => {
   act(closeAllDms)
   globalThis.innerWidth = 1280
   ROW = 20
+  VIEW = LOW
+  first = -Infinity
+  refuses = sealed = false
+  lateOlder = null
+  store.set(meAtom, 'ann')
   act(() => asked.get(PHONE)?.forEach((run) => run()))
 })
 
@@ -506,4 +536,143 @@ test('the words of the locked line being answered are there again after its chat
   act(() => store.set(shieldStateAtom, 'ready'))
   assert.doesNotMatch(answering()!, /the old secret/)
   act(() => store.set(shieldStateAtom, 'hidden'))
+})
+
+const TALL = 1500
+const resize = (high: number) => {
+  VIEW = high
+  log().scrollTop = log().scrollTop
+  act(() => sizes.forEach((one) => one.run()))
+}
+const openTall = async (from = -Infinity, lines = PAGE) => {
+  act(closeAllDms)
+  olderAsked.length = 0
+  first = from
+  VIEW = TALL
+  act(() => {
+    store.set(dmsAtom, [{ ...person('cat'), unread: 0 }])
+    openDm(person('bob'))
+  })
+  await until(() => held('bob') >= lines)
+  await pass(120)
+}
+
+test('a chat too short for its tall window reads older lines until it can scroll', async () => {
+  await openTall()
+  assert.equal(held('bob'), PAGE * 2)
+  assert.deepEqual(olderAsked, ['bob 151'])
+  assert.ok(log().scrollHeight > log().clientHeight)
+  atNewest('once the older lines are in')
+})
+
+test('a tall window stops at the first line of the chat', async () => {
+  await openTall(141)
+  assert.equal(held('bob'), 60)
+  assert.deepEqual(olderAsked, ['bob 151'])
+  await openTall(151)
+  assert.equal(held('bob'), PAGE)
+  assert.deepEqual(olderAsked, ['bob 151'], 'a chat of one whole page is asked once more')
+  resize(TALL + 100)
+  await pass(120)
+  assert.equal(olderAsked.length, 1)
+})
+
+test('a tall window asks for nothing more in a chat of less than a page', async () => {
+  await openTall(171, 30)
+  assert.equal(held('bob'), 30)
+  assert.deepEqual(olderAsked, [])
+})
+
+test('a window taller than all the lines a chat holds stops asking', async () => {
+  VIEW = TALL
+  ROW = 5
+  await openTall()
+  assert.equal(held('bob'), HOLDS)
+  assert.deepEqual(olderAsked, ['bob 151', 'bob 101', 'bob 51'])
+})
+
+test('a tall window asks once when older lines fail, and again when its size changes', async () => {
+  refuses = true
+  lateOlder = new Promise((done) => setTimeout(done, 20))
+  await openTall()
+  await pass(120)
+  assert.equal(held('bob'), PAGE)
+  assert.deepEqual(olderAsked, ['bob 151'])
+  refuses = false
+  resize(TALL + 100)
+  await until(() => held('bob') === PAGE * 2)
+  assert.deepEqual(olderAsked, ['bob 151', 'bob 151'])
+})
+
+test('a tall window leaves a locked chat alone until it is unlocked', async () => {
+  sealed = true
+  await openTall()
+  const lock = (state: 'pending' | 'locked' | 'ok') =>
+    act(() => store.set(dmThreadsAtom, { bob: { ...store.get(dmThreadsAtom).bob!, lines: store.get(dmThreadsAtom).bob!.lines.map((line) => ({ ...line, lock: state })) } }))
+  for (const state of ['pending', 'locked'] as const) {
+    lock(state)
+    resize(TALL + 100)
+    await pass(120)
+    assert.deepEqual(olderAsked, [], state)
+  }
+  sealed = false
+  lock('ok')
+  await until(() => held('bob') === PAGE * 2)
+  assert.deepEqual(olderAsked, ['bob 151'])
+})
+
+test('a window made taller, a phone turned and a chat come back to fill up too', async () => {
+  await reading()
+  scrollTo(log().scrollHeight)
+  olderAsked.length = 0
+  resize(TALL)
+  await until(() => held('bob') === PAGE * 2)
+  atNewest('made taller')
+  for (const [leave, back] of [
+    [hideDms, showDms],
+    [pickDm, () => selectDm('bob')],
+    [() => selectDm('cat'), () => selectDm('bob')]
+  ] as const) {
+    act(leave)
+    assert.equal(held('bob'), PAGE)
+    act(back)
+    await until(() => held('bob') === PAGE * 2)
+    atNewest('come back to')
+  }
+  act(hideDms)
+  VIEW = LOW
+  act(showDms)
+  await pass(120)
+  assert.equal(held('bob'), PAGE)
+  VIEW = TALL
+  await toPhone(20)
+  await until(() => held('bob') === PAGE * 2)
+  atNewest('turned')
+})
+
+test('older lines for a tall window never reach the next account', async () => {
+  let go = nothing as () => void
+  for (const fails of [false, true]) {
+    refuses = fails
+    lateOlder = new Promise((done) => (go = done))
+    await openTall()
+    assert.deepEqual(olderAsked, ['bob 151'])
+    act(() => {
+      closeAllDms()
+      store.set(meAtom, null)
+    })
+    refuses = false
+    first = 191
+    act(() => {
+      store.set(meAtom, 'eve')
+      openDm(person('bob'))
+    })
+    await until(() => held('bob') === 10)
+    go()
+    await pass(120)
+    assert.equal(held('bob'), 10, 'only what the next account may see')
+    assert.equal(store.get(dmNoticeAtom), null)
+    assert.deepEqual(olderAsked, ['bob 151'])
+    act(() => store.set(meAtom, 'ann'))
+  }
 })
