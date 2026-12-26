@@ -294,9 +294,12 @@ const TESTS = {
     await wait(200);
     const stays = await look(page);
     expect(stays.tiles[2].seen === 1 && stays.tiles[0].seen === 0 && page.url() === `${BASE}/`, 'the star of a favorite stays, and no thread opened');
-    await page.locator('#home-recent-list a').nth(5).focus();
-    await until(page, ({ tiles }) => tiles[5].seen === 1, 'a star at keyboard focus');
-    await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+    const tab = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
+    await star(4).focus();
+    await page.keyboard.press(tab);
+    const reached = await until(page, ({ tiles }) => tiles[5].seen === 1, 'a star at keyboard focus');
+    expect(reached.focus === 't5' && (await page.evaluate(() => document.activeElement.tagName)) === 'A', `tab goes to the picture: ${reached.focus}`);
+    await page.keyboard.press(tab);
     await page.keyboard.press('Enter');
     await until(page, ({ tiles }) => tiles[5].on, 'the keyboard stars');
     expect(writes(state) === `PUT ${placeOf(state.kept[2])}, PUT ${placeOf(state.kept[5])}`, writes(state));
