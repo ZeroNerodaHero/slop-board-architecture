@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 
-import { loginAnswered, meAtom, myIdAtom, onAccountLeft } from '@/infra/atoms/auth-atoms';
+import { loginAnswered, meAtom, myIdAtom, onAccountLeft, onNobody } from '@/infra/atoms/auth-atoms';
 import { allNumbers, allText, everyRow, isFields, lastCopy, textOrNull, type Whole } from '@/infra/last-copy';
 import { lastLogin } from '@/infra/login-mark';
 import type { MyThread } from '@/infra/my-threads';
@@ -84,4 +84,8 @@ onAccountLeft(() => {
   told = {};
   copy.drop();
   if (store.get(meAtom) !== undefined) copy.changed();
+});
+
+onNobody(() => {
+  if (typeof copy.read()?.name === 'string') copy.drop();
 });

@@ -4,7 +4,7 @@ import { Tooltip } from '@/shared-components/Tooltip'
 import { counted, shortCount } from '@/utils/count'
 import { agoLine, agoSpoken } from '@/utils/since'
 
-const LINE = 'flex h-8 min-w-[19ch] shrink-0 items-center justify-end whitespace-pre font-code text-xs tabular-nums text-textTertiary'
+const LINE = 'flex h-8 min-w-[11.4em] shrink-0 items-center justify-end whitespace-pre font-code text-xs tabular-nums text-textTertiary'
 
 function Slash() {
   return <span className="opacity-50"> / </span>

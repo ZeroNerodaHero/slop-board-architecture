@@ -99,7 +99,7 @@ async function open(browser, refused = []) {
     const drawn = /^\/api\/chat-images\/pic(\d+)$/.exec(p);
     if (drawn && refused.includes(Number(drawn[1]))) return json({ error: 'sensitive' }, 409);
     if (drawn) return route.fulfill({ contentType: 'image/png', body: search ? picture(213, 160, colourOf(Number(drawn[1]))) : picture(800, 600, colourOf(Number(drawn[1]))) }).catch(() => undefined);
-    if (p === '/api/me' && !page.me) return json({ error: 'not logged in' }, 401);
+    if (p === '/api/me' && !page.me) return json({ id: null, name: null, renamed_at: null, has_password: null, oauth_verified: null, held: [] });
     if (p === '/api/me') return json({ id: 'id-ann', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true });
     if (p === '/api/me/threads') return json({ posted: [], opened: decodeURIComponent(new URLSearchParams(search).get('opened')).split(',').map((place) => been(Number(place.split('/t')[1]))) });
     if (p === '/api/me/board-filters') return json({ hiddenBoards: [], words: [], hiddenThreads: [] });
@@ -206,6 +206,8 @@ const TESTS = {
     for (const end = Date.now() + 5000; Date.now() < end && !page.asked.includes('/api/me'); ) await wait(50);
     expect(page.asked.includes('/api/me'), 'the page asks who is there after a log out in another tab');
     await wait(500);
+    const lists = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('threads:mine:')));
+    expect(!lists.includes('threads:mine:id-ann'), `the saved list stays: ${lists}`);
     const go = hold(page);
     await page.evaluate(() => (window.__keptDrawn = 0));
     const now = await comeBack(page, 'link', '#home-feed li img');

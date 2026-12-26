@@ -490,7 +490,7 @@ again draws them before its first paint, and the real picture takes their place 
   both bulletins, new posts, the catalog, the thread lists, the group banners on the home) lays it over the picture until the real one is
   decoded.
 - The real picture is always asked for as before, so the browser's own cache decides whether that costs a request, and the final look is
-  the real picture's. Site admins and the uploader get pictures with `no-store`, so for them each return asks again, behind the kept one.
+  the real picture's. A picture everybody may see is kept there for an hour, by a site admin's and its uploader's browser too.
 - A picture up to 200 KB decoded is kept in its own size (a 160px one is about 140 KB), a bigger one is made smaller. The home keeps 60
   pictures and 5 MB at most, all other pages together 40 and 2 MB. The one not seen for longest goes first.
 - A kept picture lives one hour from when it was taken. It goes at once, in every size, when it fails to load, when `whyGone` gets a

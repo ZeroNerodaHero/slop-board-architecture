@@ -68,10 +68,26 @@ function takeName(name: string) {
   for (const run of ownRenames) run(was, name);
 }
 
+const whenNobody = new Set<() => void>();
+let nobodySaid = false;
+
+export function onNobody(run: () => void): () => void {
+  whenNobody.add(run);
+  if (nobodySaid && store.get(meAtom) === null) run();
+  return () => whenNobody.delete(run);
+}
+
+function nobodyHere() {
+  nobodySaid = true;
+  guestKept();
+  for (const run of whenNobody) run();
+}
+
 function setMeInfo(r: MeInfo) {
   known = r.id && r.name ? { name: r.name, id: r.id } : null;
+  nobodySaid = false;
   if (r.id) keepOnlyOf(r.id);
-  else guestKept();
+  else nobodyHere();
   giveBackWords(r.id, r.name);
   clearLeft(!!r.id, leaving !== null);
   idLogin = lastLogin();
@@ -244,7 +260,7 @@ function clearMe(name: null | undefined) {
 }
 
 export function forgetMe() {
-  guestKept();
+  nobodyHere();
   void wipeShield();
   clearMe(null);
 }
@@ -545,6 +561,7 @@ function leave(all: boolean): Promise<boolean> {
       if (!out) return false;
       tellLogin('out');
       dropAllKept();
+      nobodyHere();
       const cleared = clearNow(login);
       if (!all) await cleared;
       clearMe(null);

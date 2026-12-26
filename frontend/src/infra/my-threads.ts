@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai'
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
 import { request } from '@/infra/api'
-import { accountAtom, meAtom, myIdAtom, onAccountLeft, viewerIs } from '@/infra/atoms/auth-atoms'
+import { accountAtom, meAtom, myIdAtom, onNobody, viewerIs } from '@/infra/atoms/auth-atoms'
 import { forgetPicture } from '@/infra/kept-pictures'
 import { lastWho } from '@/infra/last-who'
 import { dropOnSignChange } from '@/infra/private-read'
@@ -145,9 +145,8 @@ function takeOver() {
 store.sub(meAtom, takeOver)
 store.sub(myIdAtom, takeOver)
 
-onAccountLeft(() => {
-  const now = keyNow()
-  if (now) dropKeys((key) => key !== PREFIX + GUEST && key !== now)
+onNobody(() => {
+  dropKeys((key) => key !== PREFIX + GUEST)
   tell()
 })
 
