@@ -333,6 +333,12 @@ under way, or gone. It never waits in postgres, so whoever finds it taken gives 
 `async fn begin_in`: A transaction holding channel `uid`, its key, and its room now, None when it is gone. It waits for a rename or a
 delete under way as long as its caller does. The channel's row is locked before its lines, here as in a rename and a delete.
 
+`async fn look_to_delete`: `look`, and then the channel's turn to delete (`notify::deletes_take_turns`). While another delete has the turn the
+channel counts as taken.
+
+`async fn begin_to_delete`: A transaction holding channel `uid` with its turn to delete, and its room now, for a sealed line
+(shield_groups.rs `unsay`). None when it is gone, `chat is busy, try again` after `HOLD_WAIT`. It keeps no connection between tries.
+
 `const HOLDS`: Channels held at once in a process, of the 5 connections of a chat server (4 in a preview): a redis that does not answer keeps
 each held one for its timeout, and the others still serve everything else. The next one waits for a slot, without a connection.
 
@@ -342,7 +348,10 @@ right after the transaction ends. Whatever is written by room name or key goes i
 line (`remove_line`), a hidden link card (unfurl.rs `hide_line`). Ask only `Held.tx` while it is open, not the pool:
 enough holders waiting for a second connection would wait on each other.
 
-`mod testing`: Built for tests only: how often `hold` found a channel taken. Postgres shows no waiter for it, so a test counts here to know
+`async fn hold_to`: `hold`, for a write or for a delete. A delete of a line also needs its turn, and lets go of the slot and the
+connection between tries, so deletes waiting on each other never keep a post out.
+
+`mod testing`: Built for tests only: how often `hold_to` or `begin_to_delete` found a channel taken. Postgres shows no waiter for it, so a test counts here to know
 that a line waits.
 
 `async fn move_stream`: `RENAMENX`: the stream keeps its expiry and never lands on another one.
