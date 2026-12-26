@@ -41,7 +41,7 @@ const TONGUES = [
 const LISTS = TONGUES.flatMap(([title, words, people]) => [...[27, 45, 62, 200].map((n) => `${title}\n${glued(n, words)}`), `${title}\n${glued(45, people)}`]);
 const LEAK = '\u2069\u202c\u202ehello there';
 const SIGNS = [[0x1b44], [0x102b], [0x5b7, 0x661], [0x661, 0x31], [0x1a68, 0x1a08], [0x61, 0x1712], [0xc2b, 0xc04]].map((codes) => String.fromCodePoint(...codes));
-const EMOJI = [[0x1f54a, 0x1f385], [0x1f1e6, 0x7d5], [0x1f3fb], [0x65b, 0x3000], [0x1f34b, 0x1f3ff]].map((codes) => String.fromCodePoint(...codes));
+const EMOJI = [[0x1f54a, 0x1f385], [0x1f1e6, 0x7d5], [0x1f3fb], [0x65b, 0x3000], [0x1f34b, 0x1f3ff], [0x1f54a, 0x1f385, 0x2764], [0x1f54a, 0x1f385, 0x2600]].map((codes) => String.fromCodePoint(...codes));
 const rowOf = (unit, n) => unit.repeat(Math.floor(n / unit.length));
 const TEXTS = {
   emoji: (n) => (i) => rowOf(EMOJI[i % EMOJI.length], n),

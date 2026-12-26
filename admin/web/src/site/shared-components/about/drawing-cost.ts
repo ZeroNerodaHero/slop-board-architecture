@@ -406,8 +406,8 @@ export function weigh(html: string): Weight {
       continue;
     }
     const text = part.includes('&') ? part.replace(SIGN, (sign) => SIGNS[sign] ?? sign) : part;
+    texts.push(inked ? '\0' : '\n', text.replaceAll('\n', ' '));
     inked ||= text !== '';
-    texts.push(text);
     tallest = Math.max(tallest, size);
     deep = Math.max(deep, open);
     let nth = 0;
@@ -475,7 +475,7 @@ export function weigh(html: string): Weight {
     }
   }
   endLine();
-  const words = texts.join('\n');
+  const words = texts.join('');
   return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, strangers, late: lateSigns(words), face: signsIn(words), rare };
 }
 
