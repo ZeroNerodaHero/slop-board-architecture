@@ -3,7 +3,7 @@ import { memo, type ReactNode, type RefObject, useCallback, useEffect, useMemo, 
 import { Link } from 'react-router-dom'
 
 import { afterPictures, inSight } from '@/app/board/banner-wait'
-import { type BoardCards, type DrawnCard, lineOf, setBoardQuery, useBoardQuery } from '@/app/board/board-search'
+import { type BoardCards, type DrawnCard, lineOf, setBoardQuery, useBoardQuery, useMarkWords } from '@/app/board/board-search'
 import { LastPost } from '@/app/board/clock'
 import { boardColor, useThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
@@ -87,6 +87,7 @@ const BoardTile = memo(
 )
 
 export function CatalogGrid({ id, list, drawn, color, total }: { id: string; list: BoardCards; drawn: DrawnCard[]; color: string; total: number | null }) {
+  const wordsFor = useMarkWords(list.words, 36)
   return (
     <>
       {list.cards.length === 0 && <NoThreads id={`${id}-empty`} total={total} search={list} />}
@@ -94,7 +95,7 @@ export function CatalogGrid({ id, list, drawn, color, total }: { id: string; lis
         <ul id={id} className={CATALOG_GRID}>
           {drawn.map(({ card, hidden }) => (
             <li key={card.slug} hidden={hidden} className="min-w-0">
-              <BoardTile card={card} hidden={hidden} color={color} words={list.words} line={list.lines.get(card.slug)} />
+              <BoardTile card={card} hidden={hidden} color={color} words={wordsFor({ card, hidden })} line={list.lines.get(card.slug)} />
             </li>
           ))}
         </ul>
@@ -110,19 +111,14 @@ interface FoundTile {
   text: ReactNode
 }
 
-export function CatalogTile({ card, color, found }: { card: ThreadCard; color: string; found?: FoundTile }) {
-  const lines = opLines(card.excerpt)
+const TileTop = memo(function TileTop({ card, bare }: { card: ThreadCard; bare: boolean }) {
   return (
-    <Link
-      to={`/board/${card.board}/${card.slug}`}
-      preventScrollReset
-      className="group block scroll-mt-[var(--page-top,5rem)] rounded-card text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-    >
+    <>
       <span className="relative mb-1 flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
         <LeadThumb src={card.thumb} video={card.video} side={320} className="group-hover:brightness-110" />
       </span>
       <span className="flex min-h-4 items-center gap-2 font-code text-xs tabular-nums text-textTertiary">
-        {(!found || found.counted) && (
+        {!bare && (
           <>
             <Tooltip content="replies">
               <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex shrink-0 items-center gap-0.5">
@@ -140,6 +136,19 @@ export function CatalogTile({ card, color, found }: { card: ThreadCard; color: s
           </>
         )}
       </span>
+    </>
+  )
+})
+
+export function CatalogTile({ card, color, found }: { card: ThreadCard; color: string; found?: FoundTile }) {
+  const lines = opLines(card.excerpt)
+  return (
+    <Link
+      to={`/board/${card.board}/${card.slug}`}
+      preventScrollReset
+      className="group block scroll-mt-[var(--page-top,5rem)] rounded-card text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+    >
+      <TileTop card={card} bare={!!found && !found.counted} />
       {found?.tag}
       <span className="mt-0.5 flex items-start gap-1 text-sm font-semibold leading-snug" style={{ color }}>
         {card.sticky && (

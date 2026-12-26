@@ -193,6 +193,7 @@ else on the page stay.
   at a time as the end comes near. they are put in at their place by `archivedAt`. one letter alone only looks at the loaded ones.
 - 100 threads are drawn, and 100 more as the end comes near (`useDrawnCards`). a search counts from 100 again.
 - the threads of the board that were drawn stay in the page while a search hides them (`hidden`), so clearing the words draws no picture again.
+- every letter filters the whole list at once. the marks are drawn at once for the first cards (36, 16 in the list view, `useMarkWords`) and right after that for the rest.
   the scroll place from before the search comes back with them.
 - with words the list starts under the banner, or stays where it is when the banner is in sight. the scrollbar stays or stays away as it was, so
   nothing moves sideways.

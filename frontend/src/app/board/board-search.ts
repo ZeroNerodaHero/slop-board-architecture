@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import { FEED_CHARS } from '@/app/board/patch'
 import { flatPost, plainSnippet } from '@/app/board/post-format'
@@ -183,6 +183,12 @@ export function useBoardCards({
 export interface DrawnCard {
   card: ThreadCard
   hidden: boolean
+}
+
+export function useMarkWords(words: string, most: number): (card: DrawnCard) => string {
+  const late = useDeferredValue(words)
+  let near = 0
+  return ({ hidden }) => (words === late || (!hidden && near++ < most) ? words : late)
 }
 
 export function drawnOf({ all, cards, words }: BoardCards, rest: number, found: number): DrawnCard[] {

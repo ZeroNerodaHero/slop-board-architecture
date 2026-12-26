@@ -354,6 +354,7 @@ const TESTS = {
     await until(page, (at) => at.path === BOARD && at.words === 'apple' && at.rows.length === 100, 'the board');
     await page.locator('#home').click();
     await page.waitForURL((url) => !url.pathname.startsWith(BOARD));
+    await page.locator('#board-catalog').waitFor({ state: 'detached' });
     await page.goBack();
     await until(page, (at) => at.path === BOARD && at.words === '' && at.rows.length === 100, 'the board again');
   },

@@ -7,7 +7,7 @@ import { LastPost } from '@/app/board/clock'
 import { LeadThumb, RowThumb } from '@/app/board/lead-thumb'
 import { lineClass, parsePost, plainSnippet, renderInline } from '@/app/board/post-format'
 import { FoundText } from '@/app/search/Marked'
-import type { LastReply } from '@/contracts/model'
+import type { LastReply, ThreadCard } from '@/contracts/model'
 import { signsIn } from '@/shared-components/about/sign-font'
 import { markedPieces, signPieces } from '@/shared-components/direction-marks'
 import { previewBound } from '@/shared-components/text-bound'
@@ -89,7 +89,7 @@ function No({ n }: { n: number }) {
   )
 }
 
-function Thumb({ src, video = false, size, onOpen }: { src: string | null; video?: boolean; size: string; onOpen: (src: string) => void }) {
+const Thumb = memo(function Thumb({ src, video = false, size, onOpen }: { src: string | null; video?: boolean; size: string; onOpen: (src: string) => void }) {
   if (video)
     return (
       <span aria-hidden className={cn(THUMB, size, 'pointer-events-none')}>
@@ -110,7 +110,7 @@ function Thumb({ src, video = false, size, onOpen }: { src: string | null; video
       <RowThumb src={src} />
     </button>
   )
-}
+})
 
 function Reply({ reply, opAt, onOpen }: { reply: LastReply; opAt: number; onOpen: (src: string) => void }) {
   return (
@@ -130,9 +130,43 @@ function Reply({ reply, opAt, onOpen }: { reply: LastReply; opAt: number; onOpen
   )
 }
 
-function DrawnRow({ card, color, words, onOpen }: DrawnCard & { color: string; words: string; onOpen: (src: string) => void }) {
+const Foot = memo(function Foot({ card }: { card: ThreadCard }) {
+  return (
+    <div className="mt-[5px] flex items-center gap-2.5 text-xs tabular-nums text-textTertiary max-md:gap-2">
+      <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex shrink-0 items-center gap-1">
+        <RiChat3Line aria-hidden size={12} />
+        r: {card.replies}
+      </span>
+      <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex shrink-0 items-center gap-1">
+        <RiImageLine aria-hidden size={12} />
+        i: {card.images}
+      </span>
+      <Link to={`/board/${card.board}/${card.slug}`} preventScrollReset tabIndex={-1} className="relative ml-auto min-w-0">
+        <LastPost card={card} className="gap-x-1" />
+      </Link>
+      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap group-hover:text-primaryBlue">
+        open thread
+        <RiArrowRightLine aria-hidden size={12} />
+      </span>
+    </div>
+  )
+})
+
+const LastReplies = memo(function LastReplies({ card, onOpen }: { card: ThreadCard; onOpen: (src: string) => void }) {
   const last = card.last ?? []
+  if (last.length === 0) return null
   const omitted = Math.max(0, card.replies - last.length)
+  return (
+    <div className="ml-[94px] mt-1.5 flex flex-col gap-1 max-md:ml-0 max-md:mt-2">
+      {omitted > 0 && <span className="px-2 text-[11px] text-textTertiary">{`${counted(omitted, 'reply', 'replies')} omitted. click to view.`}</span>}
+      {last.map((reply) => (
+        <Reply key={reply.no} reply={reply} opAt={card.createdAt} onOpen={onOpen} />
+      ))}
+    </div>
+  )
+})
+
+function DrawnRow({ card, color, words, onOpen }: DrawnCard & { color: string; words: string; onOpen: (src: string) => void }) {
   const whole = card.opText ?? card.excerpt
   const text = useMemo(() => (words && lineOf(card, words, plainSnippet(whole, SEEN_LETTERS).split('\n').slice(0, SEEN_LINES).join('\n'))) || whole, [card, whole, words])
   return (
@@ -173,33 +207,10 @@ function DrawnRow({ card, color, words, onOpen }: DrawnCard & { color: string; w
             )}
           </div>
           {text && <Words text={text} words={words} className="mt-[3px] line-clamp-4 text-[13px] leading-[19px] text-textPrimary max-md:line-clamp-3" />}
-          <div className="mt-[5px] flex items-center gap-2.5 text-xs tabular-nums text-textTertiary max-md:gap-2">
-            <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex shrink-0 items-center gap-1">
-              <RiChat3Line aria-hidden size={12} />
-              r: {card.replies}
-            </span>
-            <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex shrink-0 items-center gap-1">
-              <RiImageLine aria-hidden size={12} />
-              i: {card.images}
-            </span>
-            <Link to={`/board/${card.board}/${card.slug}`} preventScrollReset tabIndex={-1} className="relative ml-auto min-w-0">
-              <LastPost card={card} className="gap-x-1" />
-            </Link>
-            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap group-hover:text-primaryBlue">
-              open thread
-              <RiArrowRightLine aria-hidden size={12} />
-            </span>
-          </div>
+          <Foot card={card} />
         </div>
       </div>
-      {last.length > 0 && (
-        <div className="ml-[94px] mt-1.5 flex flex-col gap-1 max-md:ml-0 max-md:mt-2">
-          {omitted > 0 && <span className="px-2 text-[11px] text-textTertiary">{`${counted(omitted, 'reply', 'replies')} omitted. click to view.`}</span>}
-          {last.map((reply) => (
-            <Reply key={reply.no} reply={reply} opAt={card.createdAt} onOpen={onOpen} />
-          ))}
-        </div>
-      )}
+      <LastReplies card={card} onOpen={onOpen} />
     </article>
   )
 }

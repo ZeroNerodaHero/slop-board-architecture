@@ -3,7 +3,7 @@ import { memo, type MouseEvent, type PointerEvent, type ReactNode, type RefObjec
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { type BoardCards, type DrawnCard, useDrawnCards } from '@/app/board/board-search'
+import { type BoardCards, type DrawnCard, useDrawnCards, useMarkWords } from '@/app/board/board-search'
 import { BoardHead, BoardSearchBox, CatalogGrid, NoThreads, OpText, opLines } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
@@ -321,6 +321,7 @@ function ThreadSidebarList({
   onPick?: () => void
 }) {
   const now = useNow()
+  const wordsFor = useMarkWords(list.words, 36)
   return (
     <div className="flex flex-col gap-2">
       {list.cards.length === 0 && <NoThreads id="thread-list-empty" total={total} search={list} className="py-8 text-xs" />}
@@ -335,7 +336,7 @@ function ThreadSidebarList({
       >
         {drawn.map(({ card, hidden }) => (
           <li key={card.slug} hidden={hidden} className={variant === 'd' ? 'border-b border-primaryStroke last:border-b-0' : undefined}>
-            <ThreadRow board={board} card={card} hidden={hidden} active={card.slug === currentSlug} variant={variant} now={now} words={list.words} onPick={onPick} />
+            <ThreadRow board={board} card={card} hidden={hidden} active={card.slug === currentSlug} variant={variant} now={now} words={wordsFor({ card, hidden })} onPick={onPick} />
           </li>
         ))}
       </ul>
