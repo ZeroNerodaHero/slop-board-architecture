@@ -72,6 +72,7 @@ function fill(since: Record<string, string>) {
 
 let asks: string[] = []
 let refuses: RegExp | null = null
+let refusal = 503
 let holds: RegExp | null = null
 let waiting: { what: string; go: () => void }[] = []
 
@@ -110,13 +111,14 @@ globalThis.fetch = (async (input: string | URL | Request) => {
   const read = answer(url)
   if (holds?.test(what)) await new Promise<void>((go) => waiting.push({ what, go }))
   if (!up) throw new TypeError('failed to fetch')
-  return refuses?.test(what) ? says(503, { error: 'down' }) : read
+  return refuses?.test(what) ? says(refusal, { error: 'down' }) : read
 }) as typeof fetch
 
 const { startEvents } = await import('../src/infra/events.ts')
 const { enterRoom, leaveRoom } = await import('../src/infra/atoms/room-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
-const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { ApiError } = await import('../src/infra/api.ts')
 const { store } = await import('../src/infra/store.ts')
 
 const pass = async (ms: number) => {
@@ -190,6 +192,7 @@ beforeEach(async () => {
   said = 1000
   chans = { general: Array.from({ length: 900 }, () => lineOf(++said)), other: Array.from({ length: 10 }, () => lineOf(++said)) }
   refuses = null
+  refusal = 503
   holds = null
   waiting = []
   asks = []
@@ -412,3 +415,324 @@ test('a group left while a page is asked for again keeps no line and asks no mor
   assert.deepEqual(store.get(old.linesAtom), [])
   assert.deepEqual(asks, [])
 })
+
+const sees = (from: number, to: number) => {
+  const at = (n: number) => store.get(chat().linesAtom).at(n)!.id
+  return chat().watchList({ handOn: () => false, held: () => false, glides: () => false, touch: false, seen: () => ({ first: at(from), last: at(to) }) })
+}
+const readsDown = async () => {
+  const leave = sees(-20, -1)
+  for (let i = 0; i < 40 && away(); i++) {
+    await chat().loadNewer()
+    await pass(150)
+    assert.ok(held().length <= 300)
+    noHole()
+  }
+  leave()
+  atTheEnd()
+}
+
+test('someone who reads up and is back at the end before the messages are cut can go on down', async () => {
+  await readsBack()
+  let leave = sees(0, 20)
+  await chat().loadOlder()
+  await chat().loadOlder()
+  leave()
+  leave = sees(-20, -1)
+  await pass(500)
+  leave()
+  assert.equal(held().length, 300)
+  assert.equal(away(), true)
+  const [top] = held()
+  await readsDown()
+  assert.ok(held()[0]! > top!)
+})
+
+test('a full window asked to go down keeps the messages above someone reading at its top', async () => {
+  await readsBack()
+  const leave = sees(0, 20)
+  await chat().loadOlder()
+  await chat().loadOlder()
+  const [top] = held()
+  asks = []
+  await chat().loadNewer()
+  await pass(500)
+  leave()
+  assert.equal(held()[0], top)
+  noHole()
+})
+
+function renames(from: string, to: string) {
+  chans = Object.fromEntries(Object.entries(chans).map(([name, all]) => [name === from ? to : name, all]))
+  chat().moveChannelLines(from, to)
+}
+
+for (const [how, lands] of [
+  ['first', true],
+  ['last', false]
+] as const)
+  test(`back to latest gets there when the channel is renamed before the answer, the old answer ${how}`, async () => {
+    await readsBack()
+    asks = []
+    holds = /newest/
+    chat().backToLatest()
+    await settle()
+    renames('general', 'talk')
+    say('talk')
+    await settle()
+    if (lands) await free(/general/)
+    await free(/talk/)
+    await free()
+    await pass(200)
+    assert.deepEqual(asks, ['newest general', 'newest talk'])
+    atTheEnd()
+  })
+
+for (const back of [true, false])
+  test(`a channel renamed while its newest page is on its way fills up${back ? '' : ', opened after it'}`, async () => {
+    await readsBack()
+    holds = /newest/
+    chat().showChannel('other')
+    await settle()
+    if (back) chat().showChannel('general')
+    renames('general', 'talk')
+    say('talk')
+    holds = null
+    await free()
+    if (!back) chat().showChannel('talk')
+    await pass(200)
+    assert.ok(held().length >= 50)
+    atTheEnd()
+  })
+
+for (const [how, goes] of [
+  ['back to latest gets there', () => chat().backToLatest()],
+  ['a channel come back to fills up', () => (chat().showChannel('other'), chat().showChannel('general'))]
+] as const)
+  test(`${how} when it is renamed and the old name is answered with "no such channel"`, async () => {
+    await readsBack()
+    holds = /newest/
+    goes()
+    await settle()
+    renames('general', 'talk')
+    refuses = /general/
+    refusal = 404
+    holds = null
+    await free()
+    await pass(200)
+    assert.ok(held().length >= 50)
+    atTheEnd()
+    assert.equal(store.get(chat().noticeAtom)?.text ?? null, null)
+  })
+
+test('a channel dropped from the list while going back to latest can still be scrolled down', async () => {
+  await readsBack()
+  holds = /newest/
+  chat().backToLatest()
+  await settle()
+  chat().dropChannel('general')
+  holds = null
+  await free()
+  await readsDown()
+})
+
+test('back to latest gets there when another channel takes the name before the answer', async () => {
+  await readsBack()
+  holds = /newest/
+  chat().backToLatest()
+  await settle()
+  delete chans.general
+  renames('other', 'general')
+  holds = null
+  await free()
+  await pass(200)
+  atTheEnd()
+})
+
+test('a new channel under the old name does not get the lines of the renamed one', async () => {
+  await readsBack()
+  holds = /newest/
+  chat().backToLatest()
+  await settle()
+  renames('general', 'talk')
+  chans.general = [lineOf(++said)]
+  await free()
+  chat().showChannel('general')
+  await pass(200)
+  assert.equal(held().some((at) => at < said), false)
+})
+
+const sealedOf = (n: number) => ({ ...lineOf(n), id: `s${n}`, sealed: {} })
+let sealedAsks = 0
+let sealedFails = false
+let sealedGate: Promise<void> | null = null
+let sealedTo = 0
+let sealedStatus = 0
+async function comesBackSealed() {
+  await enter()
+  hear({ type: 'subbed', rev: ++rev, topics, refused: [], evicted: [] })
+  await pass(100)
+  sealedAsks = 0
+  sealedFails = false
+  sealedGate = null
+  sealedTo = 5000
+  sealedStatus = 0
+  const page = (from: number, to: number) => ({ lines: Array.from({ length: to - from }, (_, i) => sealedOf(from + 1 + i)) as never[], next: `s${from + 1}` })
+  chat().seal = {
+    newest: async () => {
+      sealedAsks++
+      const now = page(sealedTo - 50, sealedTo)
+      const [fails, status] = [sealedFails, sealedStatus]
+      await sealedGate
+      if (status) throw new ApiError('no', status)
+      if (fails || !up) throw new TypeError('failed to fetch')
+      return now
+    },
+    older: async (_: string, before: string) => page(Number(before.slice(1)) - 51, Number(before.slice(1)) - 1),
+    around: async () => page(3000, 3050),
+    newer: async () => [],
+    open: () => undefined,
+    renew: () => undefined
+  } as never
+  await chat().openLine('s3020')
+  assert.equal(away(), true)
+}
+const sealedRight = () => assert.deepEqual(store.get(chat().linesAtom).map((line) => line.id), Array.from({ length: 50 }, (_, i) => `s${sealedTo - 49 + i}`))
+
+test('an encrypted channel whose newest page fails is asked for again, less and less often, and fills up', async () => {
+  await comesBackSealed()
+  sealedFails = true
+  chat().showChannel('other')
+  await pass(100)
+  chat().showChannel('general')
+  await pass(60_000)
+  assert.ok(sealedAsks > 3 && sealedAsks < 14, `${sealedAsks} asks`)
+  sealedFails = false
+  await pass(60_000)
+  sealedRight()
+  const done = sealedAsks
+  await pass(60_000)
+  assert.equal(sealedAsks, done)
+})
+
+test('an encrypted channel come back to while the link is away fills up once it returns', async () => {
+  await comesBackSealed()
+  await link(false)
+  chat().showChannel('other')
+  chat().showChannel('general')
+  await pass(300)
+  await link(true)
+  await pass(200)
+  sealedRight()
+})
+
+test('an encrypted channel shows its newest messages when the link blips before they are there', async () => {
+  await comesBackSealed()
+  let open = () => undefined as void
+  sealedGate = new Promise((done) => (open = done))
+  chat().showChannel('other')
+  chat().showChannel('general')
+  await blip()
+  await pass(200)
+  open()
+  await pass(200)
+  sealedRight()
+})
+
+test('an encrypted channel whose newest page is asked for again after a blip and then refused fills up later', async () => {
+  await comesBackSealed()
+  let open = () => undefined as void
+  sealedGate = new Promise((done) => (open = done))
+  chat().showChannel('other')
+  chat().showChannel('general')
+  await blip()
+  sealedGate = null
+  open()
+  sealedStatus = 503
+  await pass(300)
+  assert.ok(sealedAsks > 1)
+  assert.equal(held().length, 0)
+  sealedStatus = 0
+  await pass(60_000)
+  sealedRight()
+})
+
+test('an encrypted channel whose newest page is refused for good is not asked for over and over', async () => {
+  await comesBackSealed()
+  sealedStatus = 403
+  chat().showChannel('other')
+  chat().showChannel('general')
+  await pass(120_000)
+  assert.equal(sealedAsks, 1)
+})
+
+test('nothing is asked while the link is away, and once when it is back', async () => {
+  await comesBackSealed()
+  sealedFails = true
+  chat().showChannel('other')
+  chat().showChannel('general')
+  await pass(100)
+  await link(false)
+  sealedAsks = 0
+  await pass(120_000)
+  assert.equal(sealedAsks, 0)
+  sealedFails = false
+  await link(true)
+  await pass(60_000)
+  assert.equal(sealedAsks, 1)
+  sealedRight()
+})
+
+test('an encrypted channel whose newest page failed is left alone once another one is open', async () => {
+  await comesBackSealed()
+  sealedFails = true
+  chat().showChannel('other')
+  chat().showChannel('general')
+  await pass(300)
+  chat().showChannel('other')
+  await pass(300)
+  sealedAsks = 0
+  await pass(120_000)
+  assert.equal(sealedAsks, 0)
+})
+
+test('two channels renamed one after the other: neither shows the messages of the other', async () => {
+  chans.other = Array.from({ length: 900 }, () => lineOf(++said))
+  await enter()
+  holds = /newest/
+  await chat().openLine(chans.general![100]!.id)
+  chat().showChannel('other')
+  await settle()
+  await chat().openLine(chans.other![100]!.id)
+  chat().showChannel('third')
+  await settle()
+  renames('general', 'talk')
+  renames('other', 'general')
+  await free()
+  await free()
+  for (const name of ['general', 'talk']) {
+    chat().showChannel(name)
+    await settle()
+    await free()
+    await pass(200)
+    atTheEnd()
+  }
+})
+
+for (const [what, turns] of [
+  ['signs out', null],
+  ['switches account', 'cy']
+] as const)
+  test(`an encrypted channel that waits to be asked for again: someone who ${what} is not shown the old answer`, async () => {
+    await comesBackSealed()
+    let open = () => undefined as void
+    sealedGate = new Promise((done) => (open = done))
+    chat().showChannel('other')
+    chat().showChannel('general')
+    await settle()
+    store.set(meAtom, turns)
+    store.set(accountAtom, store.get(accountAtom) + 1)
+    open()
+    await settle()
+    assert.equal(store.get(chat().linesAtom).some((line) => line.id.startsWith('s')), false)
+  })
