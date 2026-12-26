@@ -667,6 +667,53 @@ test('a friend renamed while their chat loads has it loaded under the new name',
   assert.equal(store.get(dmThreadsAtom).rob?.loaded, true)
 })
 
+const asRob = (line: Frame) => ({ ...line, from: line.from === 'bob' ? 'rob' : line.from, to: line.to === 'bob' ? 'rob' : line.to })
+async function openUnderBothNames() {
+  await openAndRead()
+  box('ann').lines = box('ann').lines.map(asRob)
+  openDmWith('rob')
+  await until(() => store.get(dmThreadsAtom).rob?.loaded === true)
+  await settle()
+  puts = []
+}
+const hearRob = async (id: number) => {
+  send(id, 'rob')
+  sockets.at(-1)!.hear({ type: 'dm', ...lineOf(id, 'rob'), from_id: 'id-bob' })
+  await settle()
+}
+
+test('an empty chat that waits for its missed messages still waits after a rename', async () => {
+  box('ann').lines = []
+  await openUnderBothNames()
+  const wait = gate()
+  holding = true
+  threadGate = wait.wait
+  for (const name of ['eve', 'ann']) sockets.at(-1)!.hear({ type: 'me', name })
+  assert.equal(store.get(dmThreadsAtom).rob?.loaded, true)
+  await hearRob(6)
+  assert.deepEqual([store.get(dmThreadsAtom).bob, store.get(dmThreadsAtom).rob?.loaded, puts], [undefined, false, []])
+  threadGate = null
+  await wait.open()
+})
+
+test('a chat that missed many messages has no hole in it after a rename', async () => {
+  await openUnderBothNames()
+  const wait = gate()
+  holding = true
+  threadGate = wait.wait
+  await drop(() => {
+    for (let id = 5; id < 65; id++) send(id, 'rob')
+  })
+  await hearRob(65)
+  assert.equal(store.get(dmThreadsAtom).bob, undefined)
+  threadGate = null
+  await wait.open()
+  await until(() => store.get(dmThreadsAtom).rob?.loaded === true)
+  const ids = store.get(dmThreadsAtom).rob!.lines.map((l) => l.id)
+  assert.equal(ids.at(-1), 65)
+  assert.equal(ids.at(-1)! - ids[0]! + 1, ids.length)
+})
+
 test('a message counts under the bell unless its chat is drawn, loaded and open', async () => {
   let id = 100
   const rowRead = () => {
