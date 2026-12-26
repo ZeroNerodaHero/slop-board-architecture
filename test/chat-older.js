@@ -1129,6 +1129,20 @@ const LATE = {
     expect(await wheelUntil(page, atLine(page, 0)), `stopped at line ${await firstSeen(page)} after ${net.older.length} older pages`);
     expect((await pageTop(page)) === from, `the page slid from ${from} to ${await pageTop(page)}px on the way up`);
     return `at ${from}px`;
+  },
+  'fast wheels up from the newest line while an older page is late leave the page alone': async ({ page, net }) => {
+    const from = await pageTop(page);
+    expect(from > 100, `the page opened at ${from}px, so it has no way to slide`);
+    let open;
+    net.gate = new Promise((done) => (open = done));
+    for (let i = 0; i < 30; i++) await wheel(page, -300);
+    await page.waitForTimeout(700);
+    const to = await pageTop(page);
+    const { top } = await look(page);
+    open();
+    expect(top <= 0, `the list stopped ${Math.round(top)}px under its top`);
+    expect(to === from, `the page slid from ${from} to ${to}px`);
+    return `at ${from}px`;
   }
 };
 
@@ -1153,6 +1167,56 @@ const LOW = {
     const to = await box();
     expect(to <= 0, `the writing box is ${to}px below the screen edge`);
     return `${from}px below, then ${to}px`;
+  }
+};
+
+const boxBelow = (page) => page.evaluate(() => Math.round(document.querySelector('#chat [data-dock]').getBoundingClientRect().bottom - window.innerHeight));
+
+async function wheelsToBox(page) {
+  const from = await boxBelow(page);
+  expect(from > 0, `the writing box is on screen already, ${from}px`);
+  const { x, width, y, height } = await page.locator('#chat-lines').boundingBox();
+  const tall = page.viewportSize().height;
+  await page.mouse.move(x + width / 2, (Math.max(0, y) + Math.min(tall, y + height)) / 2);
+  for (let i = 0; i < 25; i++) {
+    await page.mouse.wheel(0, 120);
+    await page.waitForTimeout(25);
+  }
+  await page.waitForTimeout(500);
+  const to = await boxBelow(page);
+  expect(to <= 0, `the writing box is ${to}px below the screen edge, ${from}px before the wheel`);
+  return `${from}px below, then ${to}px`;
+}
+
+const REACH = {
+  'a wheel over a chat at its newest line brings the writing box into a narrow window': async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 800 });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#chat-lines [data-id]', { timeout: 30000 });
+    await page.waitForTimeout(1500);
+    return wheelsToBox(page);
+  },
+  'a wheel over a chat at its newest line brings the writing box back from the top of the page': async ({ page }) => {
+    await page.setViewportSize({ width: 1300, height: 800 });
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await page.waitForTimeout(500);
+    return wheelsToBox(page);
+  },
+  'a wheel down through a chat read back reaches the writing box': async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 800 });
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.scrollTo({ top: 200, behavior: 'instant' }));
+    const from = await pageTop(page);
+    for (let i = 0; i < 6; i++) {
+      await wheel(page, -200);
+      await page.waitForTimeout(30);
+    }
+    await page.waitForTimeout(700);
+    expect((await pageTop(page)) === from, `the page slid from ${from} to ${await pageTop(page)}px on the way up`);
+    const { top, height, client } = await look(page);
+    expect(height - top - client > 500, `the list went up only ${Math.round(height - top - client)}px`);
+    return wheelsToBox(page);
   }
 };
 
@@ -1202,6 +1266,7 @@ const FAR = {
     [SHORT_QUOTES, 5],
     [LATE, 262],
     [LOW, 262],
+    [REACH, 262],
     [FAR, 160, false, true]
   ])
     for (const [name, run] of Object.entries(cases))
@@ -1213,7 +1278,7 @@ const FAR = {
         ...(cases === SLOW_DRAG || cases === HELD ? [['log', true]] : [])
       ]) {
         const title = `${view} ${mobile ? 'phone' : 'desktop'}: ${name}`;
-        if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW].includes(cases) && mobile) || (cases === LOW && !process.env.WEBKIT) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
+        if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW, REACH].includes(cases) && mobile) || (cases === LOW && !process.env.WEBKIT) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
             const opened = await open(browser, view, mobile, count, hasty, far);

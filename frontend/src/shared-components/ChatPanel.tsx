@@ -966,7 +966,17 @@ const ChatLog = memo(function ChatLog({
       if (!el) return;
       wide.current = el.clientWidth;
       if (following.current) endAimed.current = performance.now();
+      const markBack = () => {
+        const most = el.scrollHeight - el.clientHeight;
+        if (isAway() || most <= 0 || most - el.scrollTop > 1) el.setAttribute('data-back', '');
+        else el.removeAttribute('data-back');
+      };
+      const turnMarks = (e: WheelEvent) => {
+        if (e.deltaY < 0 && el.scrollTop > 0) el.setAttribute('data-back', '');
+        else markBack();
+      };
       resizer.current = new ResizeObserver((seen) => {
+        markBack();
         if (el.clientWidth !== wide.current) {
           wide.current = el.clientWidth;
           const spot = room.lineSpot();
@@ -1062,9 +1072,11 @@ const ChatLog = memo(function ChatLog({
       el.addEventListener('wheel', grab, { passive: true });
       el.addEventListener('wheel', turnBack, { passive: true });
       el.addEventListener('wheel', unstall, { passive: true });
+      el.addEventListener('wheel', turnMarks, { passive: true });
       el.addEventListener('touchstart', grab, { passive: true });
       el.addEventListener('pointerdown', grab);
       el.addEventListener('scroll', hold, { passive: true });
+      el.addEventListener('scroll', markBack, { passive: true });
       for (const type of HANDS) el.addEventListener(type, letGo, { passive: true });
       for (const type of TYPING) window.addEventListener(type, letGo, true);
       const unwatch = watchScrollIntent(el, () => following.current);
@@ -1072,6 +1084,7 @@ const ChatLog = memo(function ChatLog({
       unhook.current = () => {
         unwatch();
         el.removeEventListener('scroll', hold);
+        el.removeEventListener('scroll', markBack);
         for (const type of HANDS) el.removeEventListener(type, letGo);
         for (const type of TYPING) window.removeEventListener(type, letGo, true);
         cancelAnimationFrame(holdFrame);
@@ -1080,11 +1093,12 @@ const ChatLog = memo(function ChatLog({
         el.removeEventListener('wheel', grab);
         el.removeEventListener('wheel', turnBack);
         el.removeEventListener('wheel', unstall);
+        el.removeEventListener('wheel', turnMarks);
         el.removeEventListener('touchstart', grab);
         el.removeEventListener('pointerdown', grab);
       };
     },
-    [repin, settle, stopGlide, room, goBackTo, noteSpot, letGo, back]
+    [repin, settle, stopGlide, room, goBackTo, noteSpot, letGo, back, isAway]
   );
 
   const scrollerRef = useCallback((el: HTMLElement | Window | null) => setScroller(el instanceof HTMLElement ? el : null), [setScroller]);
@@ -1428,7 +1442,7 @@ const ChatLog = memo(function ChatLog({
       key={built}
       ref={vref}
       scrollerRef={scrollerRef}
-      className="[@media(hover:hover)_and_(pointer:fine)_and_(min-height:560px)]:overscroll-y-contain"
+      className="[@media(hover:hover)_and_(pointer:fine)_and_(min-height:560px)]:data-[back]:overscroll-y-contain"
       style={{ height: '100%' }}
       data={lines as ChatLine[]}
       firstItemIndex={pre.index}
@@ -1670,6 +1684,7 @@ export function ChatPanel({
             }}
             className={cn(
               'min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-1 text-sm',
+              '[@media(hover:hover)_and_(pointer:fine)_and_(min-height:560px)]:[&:has(>[data-virtuoso-scroller]:not([data-back]))]:overscroll-y-auto',
               shape === 'bubbles' ? 'leading-tight' : 'leading-snug',
               !waiting && lines.length === 0 && 'flex flex-col'
             )}
