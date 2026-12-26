@@ -113,9 +113,9 @@ async function open(browser, { count = 1200, phone = false, media = false, unrea
   at.store = (peer = 'bob') =>
     page.evaluate(async (peer) => {
       const { store } = await import('/src/infra/store.ts');
-      const { dmThreadsAtom, dmsAtom } = await import('/src/infra/atoms/dm-atoms.ts');
+      const { dmReadingAtom, dmThreadsAtom, dmsAtom } = await import('/src/infra/atoms/dm-atoms.ts');
       const thread = store.get(dmThreadsAtom)[peer];
-      return { ids: (thread?.lines ?? []).map((l) => l.id), away: !!thread?.missed, start: !!thread?.start, loaded: !!thread?.loaded, unread: store.get(dmsAtom).find((d) => d.name === peer)?.unread };
+      return { reading: store.get(dmReadingAtom) === peer, ids: (thread?.lines ?? []).map((l) => l.id), away: !!thread?.missed, start: !!thread?.start, loaded: !!thread?.loaded, unread: store.get(dmsAtom).find((d) => d.name === peer)?.unread };
     }, peer);
   at.look = () =>
     page.evaluate(() => {
@@ -251,7 +251,10 @@ const CASES = {
     await readUp(at, 901);
     await readDown(at);
     await at.scroll('end');
-    await until(async () => (await at.store()).ids.length === KEPT && (await at.look()).gap <= 1, async () => `the older lines go, ${(await at.store()).ids.length} held`);
+    await until(async () => {
+      const { ids, reading } = await at.store();
+      return !reading && ids.length === KEPT && (await at.look()).gap <= 1;
+    }, async () => `the older lines go, ${(await at.store()).ids.length} held`);
     const asked = at.net.asked.length;
     for (let i = 0; i < 6; i++) {
       at.arrives('bob', 5);

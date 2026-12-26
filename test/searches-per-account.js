@@ -18,6 +18,7 @@ const none = { items: [], more: false };
 const tech = { slug: 'tech', title: 'tech', hue: 120, slots: 100, threads: 12, posts: 12, images: 0, archived: 0, category: 'main' };
 const card = (i) => ({ slug: `t${i}`, board: 'tech', subject: i % 3 ? `thread ${i}` : `${WORD} ${i}`, opNum: i + 1, opName: null, createdAt: NOW - i * 60000, bumpedAt: NOW - i * 60000, lastPostAt: NOW - i * 60000, replies: 4, images: 0, views: 9, sticky: false, sunk: false, excerpt: 'a few words', opText: 'a few words', thumb: null, last: [] });
 const cards = Array.from({ length: 12 }, (_, i) => card(i));
+const matches = cards.filter(({ subject }) => subject.includes(WORD)).map(({ board, slug, subject, createdAt }) => ({ board, hue: tech.hue, slug, subject, archived: false, at: createdAt, line: null }));
 const post = (i) => ({ id: i + 1, text: `post ${i}`, at: NOW - 9e6 + i * 60000, op: i === 0, images: [], audio: null, file: null, reply: null });
 const perms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
 const groupOf = (name) => ({ name, slug: name, title: name, tag: 100, badge: 'club', color: '#4f8bff', text_color: null, about: 'words', icon: null, banner: null, public: true, members: 3, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [], channels: [{ name: 'general', about: 'talk', home: true, can_delete: false, can_edit: true }] });
@@ -39,7 +40,7 @@ function answer(p, me) {
   if (p.endsWith('/ask')) return { id: 'r1' };
   if (p.endsWith('/mine')) return { ids: [] };
   if (p === '/api/board-threads') return { boards: [{ slug: 'tech', threads: cards, next: null }] };
-  if (p === '/api/search/all') return { boards: none, threads: none, replies: none, groups: none, people: none };
+  if (p === '/api/search/all') return { boards: none, threads: { items: matches, more: false }, groups: none, people: none };
   if (p === '/api/groups/trending') return { updated_at: NOW / 1000, groups };
   if (p === '/api/explore') return { yours: groups, discover: [], groups_per_owner: 2 };
   if (p === '/api/groups/club') return room;
@@ -195,7 +196,8 @@ const starts = async (page, box, who) => {
   await box.reach(page);
   expect((await typed(page)).length === 0, `${who}: the word is back when the search opens again`);
 };
-const cardsOf = (page) => page.evaluate(() => new Set([...document.querySelectorAll('a[href^="/board/tech/t"]')].filter((el) => el.getBoundingClientRect().width > 0).map((el) => el.getAttribute('href'))).size);
+const cardsOf = (page, within = 'body') => page.evaluate((within) => new Set([...document.querySelectorAll(`${within} a[href^="/board/tech/t"]`)].filter((el) => el.getBoundingClientRect().width > 0).map((el) => el.getAttribute('href'))).size, within);
+const FOUND = '#board-under';
 const hits = (page) => page.evaluate(() => document.querySelectorAll('#people li').length);
 
 const TESTS = {};
@@ -250,7 +252,7 @@ TESTS['a board left for a thread: the word comes back for the same account only'
   for (const name of ['ann', 'bob']) {
     const page = await start('ann', box);
     await type(page, box);
-    await click(page, 'a[href="/board/tech/t3"]');
+    await click(page, `${FOUND} a[href="/board/tech/t3"]`);
     await page.waitForURL(/\/board\/tech\/t3$/);
     await page.locator('#thread-title').waitFor({ state: 'attached' });
     await wait(400);
@@ -259,8 +261,9 @@ TESTS['a board left for a thread: the word comes back for the same account only'
     await page.goBack();
     await page.waitForURL(/\/board\/tech$/);
     await wait(700);
-    if (name === 'ann') expect((await typed(page)).length > 0 && (await cardsOf(page)) === 4, 'the word is gone for the same account');
+    if (name === 'ann') expect((await typed(page)).length > 0 && (await cardsOf(page, FOUND)) === 4, 'the word is gone for the same account');
     else {
+      expect((await cardsOf(page, FOUND)) === 0, `${await cardsOf(page, FOUND)} found threads for another account`);
       await starts(page, box, 'another account');
       expect((await cardsOf(page)) === 12, `${await cardsOf(page)} threads for another account`);
     }

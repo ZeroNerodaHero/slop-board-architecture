@@ -213,6 +213,7 @@ const CASES = {
       await page.locator('#home-groups-search').fill('den');
       const found = () => page.evaluate(() => [...document.querySelectorAll('#home-groups-list > li a')].map((a) => a.id).join());
       await keeps(page, '#home-groups-search', 'den')('before the turn');
+      await page.locator('#home-group-row-den').waitFor();
       same(await found(), 'home-group-row-den', 'found before the turn');
       await turn(page, to);
       await turn(page, from);
