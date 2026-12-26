@@ -1773,10 +1773,14 @@ export async function deleteDm(name: string, line: DmLine): Promise<void> {
       const now = store.get(dmThreadsAtom)[name]!;
       const was = new Map(thread.lines.map((l) => [l.id, l]));
       const [prior, next] = [thread.lines.findLast((l) => l.id < line.id), thread.lines.find((l) => l.id > line.id)];
-      const above = !!next && (now.lines[0]?.id ?? 0) > next.id;
-      const apart = above || (!!now.missed && (now.lines.at(-1)?.id ?? 0) < (prior?.id ?? 0)) || (!now.loaded && now.lines.length === 0);
+      const [first, end] = [now.lines[0]?.id ?? 0, now.lines.at(-1)?.id ?? 0];
+      const shown = thread.lines.some((l) => l.id === line.id);
+      const above = line.id < first && (shown && next ? first > next.id : !now.start);
+      const below = !!now.missed && line.id > end && (!shown || end < (prior?.id ?? 0) || now.missed.some((l) => l.id < line.id));
+      const apart = above || below || (!now.loaded && now.lines.length === 0);
       const back = [...now.lines.filter((l) => l.id !== line.id).map((l) => was.get(l.id) ?? l), ...(apart ? [] : [line])].map(openNow).sort((x, y) => x.id - y.id);
-      setThread(name, () => ({ ...now, lines: back, start: now.start && !above }));
+      const missed = below ? [...now.missed!.filter((l) => l.id !== line.id), { id: line.id, from: line.from }].sort((x, y) => x.id - y.id) : now.missed;
+      setThread(name, () => ({ ...now, lines: back, missed, start: now.start && !above }));
     }
     if (results && store.get(dmResultsAtom)?.name === name) store.set(dmResultsAtom, { ...results, lines: results.lines.map(openNow) });
     if (last?.id === line.id)
