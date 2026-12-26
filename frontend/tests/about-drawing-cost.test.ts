@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { Room } from '../src/shared-components/about/drawing-cost.ts';
 
 const { markdownToHtml } = await import('../src/infra/about-blocks.ts');
-const { BLOCK_MOST, costOf, heavyRuns, PAGE_MOST, limitsOf, NO_LIMITS, PARTS_MOST, plainWeight, RARE_MOST, roomOf, shareOut, tooDear, tooMuch, weigh, weightOf } =
+const { BLOCK_MOST, calm, costOf, heavyRuns, PAGE_MOST, limitsOf, NO_LIMITS, PARTS_MOST, plainWeight, RARE_MOST, roomOf, shareOut, tooDear, tooMuch, weigh, weightOf } =
   await import('../src/shared-components/about/drawing-cost.ts');
 const { cheapPieces, clustersOf, drawCheaply, ELLIPSIS, TEXT_BREAK } = await import('../src/shared-components/about/cheap-drawing.ts');
 
@@ -593,4 +593,23 @@ test('ordinary words with the same signs are drawn as they are', () => {
     assert.equal(dear(fill(line), QUARTER), false, name);
     assert.ok(cost(fill(line), DESK.wide) < 100, `${name} ${Math.round(cost(fill(line), DESK.wide))}`);
   }
+});
+
+test('words with stress marks stay whole in narrow columns, long rows of such letters do not', () => {
+  const words: Record<string, string> = {
+    russian: 'Замо\u0301к на горе\u0301 и замо\u0301к на двери\u0301: бо\u0301льшая часть дете\u0301й лю\u0301бит чита\u0301ть кни\u0301ги, а и\u0306 е\u0308жик то\u0301же. ',
+    greek: SENTENCES.greek!.normalize('NFD'),
+    slavonic: 'Гдⷭ҇и поми́лꙋй '
+  };
+  for (const room of [roomOf(1_233, 1 / 16, 8), roomOf(1_053, 1 / 16, 4), QUARTER])
+    for (const [name, line] of Object.entries(words)) {
+      const weight = weigh(markdownToHtml(fill(line, 5_000)));
+      const full = { ...room, ...limitsOf(Array(12).fill(weight)) };
+      const calmly = calm(Array(12).fill(costOf(weight, room.wide)));
+      assert.equal(tooDear(weight, { ...full, calm: calmly }), false, `${name} ${Math.round(room.wide)}`);
+      const crowded = cheapPieces(`${fill(line, 2_000)}\n${fill('ж\u0301', 2_000)}`, full);
+      const last = crowded.findIndex((piece) => piece.includes('\n'));
+      assert.ok(last === 0 && crowded.length > 100, `${name} ${Math.round(room.wide)} ${last}`);
+    }
+  for (const unit of ['ж\u0301', 'жⷭ', 'ω\u0301']) assert.ok(cost(fill(unit), DESK.wide) > PAGE_MOST, unit);
 });
