@@ -1,5 +1,5 @@
 import { RiFileLine, RiFileTextLine, RiMicLine } from '@remixicon/react';
-import { type CSSProperties, type ReactNode, useState } from 'react';
+import { type CSSProperties, type FocusEvent, type ReactNode, useState } from 'react';
 
 import { type RowEntry, rowOf } from '@/app/board/attach-order';
 import { type TileWidth, twoRowWidth } from '@/app/board/attach-rows';
@@ -42,6 +42,10 @@ function videoRatio(file: PostFile): number {
   return ratioOf(file.w && file.h ? file.w / file.h : 16 / 9);
 }
 
+function showWhole({ target, currentTarget }: FocusEvent<HTMLElement>) {
+  if (currentTarget.contains(target) && target.matches(':focus-visible')) target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 export function AttachRow({ id, size = 'post', children }: { id?: string; size?: 'post' | 'preview'; children: ReactNode }) {
   return (
     <div
@@ -49,6 +53,7 @@ export function AttachRow({ id, size = 'post', children }: { id?: string; size?:
       role="group"
       aria-label="attachments"
       data-attach-row=""
+      onFocus={showWhole}
       className={cn(
         'flex max-w-full shrink-0 gap-1.5 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]',
         size === 'post' ? '[--row-h:150px] max-md:[--row-h:112px]' : '[--row-h:104px]'
