@@ -238,7 +238,7 @@ const TESTS = {
       const post = document.getElementById(id);
       el.scrollTop += post.getBoundingClientRect().top - el.getBoundingClientRect().top + post.offsetHeight / 2;
       return id;
-    }, `p${idOf('ten mixed')}`);
+    }, `p${idOf('six mixed')}`);
     await wait(300);
     const was = await place();
     expect(was.id === at, `began at ${was.id}, not ${at}`);
