@@ -1703,15 +1703,22 @@ export class ChatRoom {
     let miss: unknown;
     for (let next = this.nextDoubt(failed); next; next = this.nextDoubt(failed)) {
       const { channel, newest } = next;
+      const doubts = this.doubts.get(channel);
+      const same = this.accountStays();
+      const late = this.late.open();
       this.doubtAgain.asking();
       try {
         const page = await chatPage(`/chat/${chatPath(`${this.server}/${channel}`)}/before?id=${encodeURIComponent(justAfter(newest))}`, wanted);
         if (!wanted()) return;
+        if (!same() || this.doubts.get(channel) !== doubts) continue;
+        this.wearReactions(channel, page.lines, late);
         this.settleDoubts(channel, page);
       } catch (err) {
         if (!wanted()) return;
         failed.add(channel);
         miss = err;
+      } finally {
+        late.close();
       }
     }
     if (failed.size === 0 || !this.doubtAgain.missed(miss)) this.doubtAgain.stop();
@@ -2246,19 +2253,22 @@ export class ChatRoom {
       if (!Array.isArray(raw) || this.filedAfter(channel, asked.order)) continue;
       if (!loaded || this.lacks(channel, raw)) unheard[channel] = raw;
       else this.files(channel, raw, asked.order);
-      const worn = raw.map((line) => ({ ...line, reactions: reactionsOf(line.reactions) }));
-      const fresh = new Map(asked.late.redo(worn, channel).map((line) => [line.id, line.reactions]));
-      const wear = (lines: ChatLine[]) => lines.map((line) => (fresh.has(line.id) ? { ...line, reactions: fresh.get(line.id) } : line));
-      if (channel === this.channel) {
-        store.set(this.linesAtom, wear(store.get(this.linesAtom)));
-      } else {
-        const tail = this.tails.get(channel);
-        if (tail) this.tails.set(channel, wear(tail));
-      }
+      this.wearReactions(channel, raw.map((line) => ({ ...line, reactions: reactionsOf(line.reactions) })), asked.late);
       this.dropDeleted(channel, raw, asked);
     }
     if (!loaded || Object.keys(unheard).length > 0) this.seedChannels(unheard, asked);
     else this.startDoubts();
+  }
+
+  private wearReactions(channel: string, page: ChatLine[], late: Late<ChatLine>) {
+    const fresh = new Map(late.redo(page, channel).map((line) => [line.id, line.reactions]));
+    const wear = (lines: ChatLine[]) => lines.map((line) => (fresh.has(line.id) ? { ...line, reactions: fresh.get(line.id) } : line));
+    if (channel === this.channel) {
+      store.set(this.linesAtom, wear(store.get(this.linesAtom)));
+      return;
+    }
+    const tail = this.tails.get(channel);
+    if (tail) this.tails.set(channel, wear(tail));
   }
 
   private lacks(channel: string, page: ChatLine[]): boolean {

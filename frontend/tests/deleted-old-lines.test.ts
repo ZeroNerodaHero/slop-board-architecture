@@ -689,3 +689,210 @@ for (const [what, next] of [['switching accounts', 'cat'], ['signing out', null]
       assert.ok(shown()[0]! < 150)
       assert.ok(mine())
     })
+
+const wornBy = (id: number) => Object.fromEntries((store.get(chat().linesAtom).find((line) => line.id === `${id}-0`)?.reactions ?? []).map((one) => [one.emoji, one.who]))
+const give = (id: number, given: Record<string, string[]>, of = lines) =>
+  of.map((line) => (line.id === id ? { id, reactions: Object.entries(given).map(([emoji, names]) => ({ emoji, count: names.length, who: names, ...(who && names.includes(who) ? { me: true } : {}) })) } : line))
+const hearReact = (id: number, emoji: string, name: string, on: boolean, channel = 'general') => hear({ type: 'react', topic: `chat:${server}/${channel}`, id: `${id}-0`, emoji, who: name, on })
+const readTwoPagesUp = async () => {
+  await enter()
+  await link()
+  chat().setFollowing(false)
+  await chat().loadOlder()
+  await chat().loadOlder()
+  assert.deepEqual(shown(), ids(128, 300))
+  asks = []
+}
+
+for (const at of [290, 200, 150, 128])
+  test(`reactions given to and taken off line ${at} of 300 while the connection was down show once it is back, without another ask`, async () => {
+    lines = give(at, { up: ['bob', 'cy'], fire: ['dan'] }, many(1, 300))
+    await readTwoPagesUp()
+    assert.deepEqual(wornBy(at), { up: ['bob', 'cy'], fire: ['dan'] })
+    await drop()
+    lines = give(at, { up: ['cy'], wave: ['eve'] })
+    await link()
+    await pass(60_000)
+    assert.deepEqual(wornBy(at), { up: ['cy'], wave: ['eve'] })
+    assert.deepEqual(shown(), ids(128, 300))
+    assert.deepEqual(pastAsks().map((ask) => ask.query.get('id')), ['200-1', '150-1'])
+  })
+
+test('a reaction given to an old line somebody jumped to while the connection was down shows once it is back', async () => {
+  lines = many(1, 300)
+  await enter()
+  await link()
+  await chat().openLine('20-0')
+  await drop()
+  lines = give(20, { up: ['bob'] })
+  await link()
+  assert.deepEqual(wornBy(20), { up: ['bob'] })
+})
+
+test('a reaction missed on an old line of a channel shows once the reader at its end scrolls up', async () => {
+  lines = many(1, 300)
+  await readTwoPagesUp()
+  chat().setFollowing(true)
+  await drop()
+  lines = give(150, { up: ['bob'] })
+  await link()
+  assert.equal(pastAsks().length, 0)
+  chat().setFollowing(false)
+  await settle()
+  assert.deepEqual(wornBy(150), { up: ['bob'] })
+})
+
+test('reactions heard while old lines are checked are kept, given and taken off', async () => {
+  lines = give(150, { up: ['bob', 'cy'], fire: ['dan'] }, many(1, 300))
+  await readTwoPagesUp()
+  await drop()
+  lines = give(150, { up: ['bob', 'cy', 'eve'], fire: ['dan'] })
+  holdPast = true
+  await link()
+  pastAsks()[0]!.answer()
+  await settle()
+  hearReact(150, 'up', 'bob', false)
+  hearReact(150, 'fire', 'dan', false)
+  hearReact(150, 'wave', 'cy', true)
+  pastAsks()[1]!.answer()
+  await settle()
+  assert.deepEqual(wornBy(150), { up: ['cy', 'eve'], wave: ['cy'] })
+})
+
+for (const on of [true, false])
+  for (const first of ['answer', 'press'])
+    test(`a reaction the reader ${on ? 'gives' : 'takes off'} while old lines are checked is right when the ${first} lands first`, async () => {
+      const mine = { up: ['ann'] }
+      lines = give(150, on ? {} : mine, many(1, 300))
+      await readTwoPagesUp()
+      await drop()
+      holdPast = true
+      await link()
+      pastAsks()[0]!.answer()
+      await settle()
+      chat().react(store.get(chat().linesAtom).find((line) => line.id === '150-0')!, 'up')
+      if (first === 'press') hearReact(150, 'up', 'ann', on)
+      pastAsks()[1]!.answer()
+      await settle()
+      if (first === 'answer') hearReact(150, 'up', 'ann', on)
+      assert.deepEqual(wornBy(150), on ? mine : {})
+    })
+
+test('reactions of an old page reach only the channel it was asked for, also when another one is open by then', async () => {
+  lines = many(1, 300)
+  others = { side: many(1, 200) }
+  await readTwoPagesUp()
+  await drop()
+  lines = give(190, { up: ['bob'] })
+  holdPast = true
+  await link()
+  chat().showChannel('side')
+  chat().setFollowing(false)
+  pastAsks()[0]!.answer()
+  await settle()
+  assert.ok(shown().includes(190))
+  assert.deepEqual(wornBy(190), {})
+  holdPast = false
+  chat().showChannel('general')
+  chat().setFollowing(false)
+  while (!shown().includes(190)) await chat().loadOlder()
+  assert.deepEqual(wornBy(190), { up: ['bob'] })
+})
+
+test('a channel renamed while its old lines are checked gets the missed reactions under its new name', async () => {
+  lines = many(1, 300)
+  await readTwoPagesUp()
+  await drop()
+  lines = give(190, { up: ['bob'] })
+  holdPast = true
+  await link()
+  others = { den: lines }
+  lines = give(190, { fire: ['cy'] }, many(1, 300))
+  chat().moveChannelLines('general', 'den')
+  holdPast = false
+  pastAsks()[0]!.answer()
+  await settle()
+  assert.deepEqual(wornBy(190), { up: ['bob'] })
+  assert.match(pastAsks()[1]!.path, /\/den\/before$/)
+})
+
+test('an old page asked for before the connection was lost a second time does not stand for what was missed then', async () => {
+  lines = many(1, 300)
+  await readTwoPagesUp()
+  await drop()
+  holdPast = true
+  await link()
+  await drop()
+  lines = give(190, { up: ['bob'] })
+  chat().setFollowing(true)
+  await link()
+  holdPast = false
+  pastAsks()[0]!.answer()
+  await settle()
+  chat().setFollowing(false)
+  await settle()
+  assert.deepEqual(wornBy(190), { up: ['bob'] })
+})
+
+test('old lines let go while they are checked stay away, and the held ones get their reactions', async () => {
+  lines = many(1, 300)
+  await readTwoPagesUp()
+  await drop()
+  lines = give(200, { up: ['bob'] }, give(160, { up: ['bob'] }))
+  holdPast = true
+  await link()
+  const cut = store.get(chat().linesAtom).filter((line) => Number.parseInt(line.id) > 180)
+  store.set(chat().linesAtom, cut)
+  pastAsks()[0]!.answer()
+  await settle()
+  assert.deepEqual(shown(), ids(181, 300))
+  assert.deepEqual(wornBy(200), { up: ['bob'] })
+})
+
+for (const [what, next] of [['switching accounts', 'cat'], ['signing out', null], ['signing in', 'dan']] as const)
+  for (const fails of [false, true])
+    test(`${what} while missed reactions are asked for, and the ask ${fails ? 'fails' : 'answers'}: the next viewer never sees that answer`, async () => {
+      if (what === 'signing in') {
+        who = null
+        store.set(meAtom, null)
+      }
+      lines = many(1, 300)
+      await readTwoPagesUp()
+      await drop()
+      lines = give(190, { up: ['ann'] })
+      holdPast = true
+      await link()
+      const [old] = pastAsks()
+      leaveRoom()
+      who = next
+      store.set(meAtom, next)
+      lines = give(190, { fire: ['cat', 'dan'] }, many(1, 300))
+      await enter()
+      if (fails) old!.fail()
+      else old!.answer()
+      await settle()
+      assert.deepEqual(wornBy(190).up, undefined)
+      holdPast = false
+      await pass(40_000)
+      chat().setFollowing(false)
+      await settle()
+      assert.ok(pastAsks().slice(1).every((ask) => ask.who === next))
+      while (!shown().includes(190)) await chat().loadOlder()
+      assert.deepEqual(wornBy(190), { fire: ['cat', 'dan'] })
+    })
+
+test('an answer that lands between two accounts, before the page has turned over, is asked for again', async () => {
+  lines = many(1, 300)
+  await readTwoPagesUp()
+  await drop()
+  lines = give(190, { up: ['ann'] })
+  holdPast = true
+  await link()
+  who = null
+  store.set(meAtom, undefined)
+  lines = give(190, { fire: ['cat'] }, many(1, 300))
+  holdPast = false
+  pastAsks()[0]!.answer()
+  await settle()
+  assert.deepEqual(wornBy(190), { fire: ['cat'] })
+})
