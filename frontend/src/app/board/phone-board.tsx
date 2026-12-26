@@ -13,7 +13,7 @@ import { PhoneSearchField, usePhoneSearch } from '@/app/search/phone-search'
 import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
-import { readKept, writeKept } from '@/infra/session-kept'
+import { keptTops } from '@/infra/kept-tops'
 import { BAR_BUTTON, PhoneBar } from '@/shared-components/PhoneBar'
 import { PhoneSearchButton, PhoneSearchRow } from '@/shared-components/PhoneSearch'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
@@ -22,19 +22,9 @@ import { shortCount } from '@/utils/count'
 
 const MORE_PX = 600
 const BONES = 7
-const KEEP = 50
 const ROW = 'flex min-h-[88px] w-full gap-2.5 border-b border-primaryStroke p-2.5'
 
-const TOPS = 'board-tops'
-const tops = new Map(readKept<[string, number]>(TOPS).list)
-if (typeof window !== 'undefined') window.addEventListener('pagehide', () => writeKept(TOPS, [...tops]))
-
-function park(place: string, top: number) {
-  tops.delete(place)
-  tops.set(place, top)
-  const oldest = tops.keys().next().value
-  if (tops.size > KEEP && oldest !== undefined) tops.delete(oldest)
-}
+const tops = keptTops('board-tops')
 
 const FIELD = 'phone-board-search'
 const OPENER = 'board-search-open'
@@ -158,7 +148,7 @@ export function PhoneBoard({
       ref={scroller}
       id="phone-board"
       onScroll={(e) => {
-        if (!loading) park(place, e.currentTarget.scrollTop)
+        if (!loading) tops.set(place, e.currentTarget.scrollTop)
         loadNext()
       }}
       className="h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[env(safe-area-inset-bottom)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"

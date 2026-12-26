@@ -1,7 +1,7 @@
 import { RiUserAddLine } from '@remixicon/react'
 import { useAtomValue } from 'jotai'
 import { type FocusEvent as ReactFocusEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Navigate, useLocation, useParams } from 'react-router-dom'
+import { Navigate, useLocation, useNavigationType, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts, useThreadView } from '@/app/board/data'
@@ -21,6 +21,7 @@ import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
 import { meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
+import { keptTops } from '@/infra/kept-tops'
 import { holdPlace, type RowSpot, rowSpotIn, showRowSpot } from '@/infra/keep-place'
 import { forgetScroll, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
@@ -243,6 +244,8 @@ const PostLine = memo(function PostLine({
   )
 })
 
+const tops = keptTops('thread-tops')
+
 export function ThreadPage({
   spec,
   cards,
@@ -320,6 +323,10 @@ export function ThreadPage({
     spot.current = rowSpotIn(el, posts.current)
   }
   const letGo = useRef<(() => void) | null>(null)
+  const { hash, key } = useLocation()
+  const arrived = useNavigationType()
+  const place = `${board}/${slug}${hash} ${key}`
+  const landed = useRef('')
   const hold = useCallback((put: () => void) => {
     letGo.current?.()
     letGo.current = null
@@ -597,6 +604,7 @@ export function ThreadPage({
     })
 
   const onScroll = () => {
+    if (phone && landed.current === place && scroller.current) tops.set(place, scroller.current.scrollTop)
     note()
     keepSpot()
     heedPin()
@@ -616,7 +624,20 @@ export function ThreadPage({
 
   const sought = useRef('')
   const shownPosts = found?.posts.length ?? 0
-  const { hash } = useLocation()
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!phone || !found || !el || landed.current === place) return
+    const top = arrived === 'POP' && !(key === 'default' && hash) ? tops.get(place) : undefined
+    if (top && more && !moreFailed && el.scrollHeight - el.clientHeight < top) return loadOn()
+    landed.current = place
+    if (top === undefined) return
+    sought.current = `${board}/${slug}${hash || '#'}`
+    pin.current = null
+    hold(() => {
+      el.scrollTop = top
+      held.current = el.scrollTop
+    })
+  }, [phone, place, shownPosts, more, moreFailed])
   useEffect(() => {
     const id = hash.replace('#', '')
     const key = `${board}/${slug}#${id}`
