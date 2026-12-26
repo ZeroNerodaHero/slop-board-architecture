@@ -6030,6 +6030,7 @@
       "pr": 938,
       "how": [
         "Each box shows the version, its pull request, its age and if it is good, deploying or failed.",
+        "A failed deploy leaves a red mark on the box until the next one.",
         "A small tag says \"follows main\" on beta and \"follows beta\" on main.",
         "If a version is held back, the box says why."
       ],
@@ -6051,9 +6052,9 @@
       "pr": 938,
       "how": [
         "You can filter the list by number or title.",
-        "It always asks before it does anything.",
-        "Putting it live has a tick box to include voice.",
-        "You need to press \"edit with github\" first, and someone who may only look can not deploy."
+        "It always asks first, then the window closes and the deploy runs in the background.",
+        "The box shows how far it is, and a short note says when it is done or why it failed.",
+        "Putting it live has a tick box to include voice, and only someone signed in with github can deploy."
       ],
       "also": [
         "promote",
