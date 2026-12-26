@@ -22,7 +22,9 @@ import { SiteNews } from '@/app/home/boards-feed';
 import { Bulletin } from '@/app/home/bulletin';
 import { useHeldFeed } from '@/app/home/feed-hold';
 import { PhoneHome } from '@/app/home/PhoneHome';
-import { BoardCats, BoardLedger } from '@/app/home/side';
+import { GROUPS_TITLE } from '@/app/home/recent-rows';
+import { RecentTiles, useRecentTiles } from '@/app/home/recent';
+import { BoardCats } from '@/app/home/side';
 
 
 const TITLE_LINK =
@@ -235,6 +237,16 @@ function Groups({ rows: fit, tight }: { rows: number; tight: boolean }) {
   );
 }
 
+function Recent() {
+  const recent = useRecentTiles();
+  if (!recent) return null;
+  return (
+    <Part id="home-recent" title="recent" line={OFFLINE_LINE} heading="recent" className="shrink-0" bodyClassName="pb-3">
+      <RecentTiles {...recent} />
+    </Part>
+  );
+}
+
 export function HomePage() {
   const phone = useIsMobile();
   useHeldFeed();
@@ -253,7 +265,7 @@ function WideHome() {
     const measure = () => {
       const narrow = el.clientWidth < TIGHT_BELOW;
       setTight(narrow);
-      setGroupRows(fitRows(el.clientHeight - 64, narrow));
+      setGroupRows(fitRows(el.clientHeight - GROUPS_TITLE, narrow));
     };
     measure();
     const watch = new ResizeObserver(measure);
@@ -276,10 +288,11 @@ function WideHome() {
                 </Link>
               }
               className="shrink-0"
+              bodyClassName="pb-3"
             >
               <BoardCats />
-              <BoardLedger />
             </Part>
+            <Recent />
             <div ref={box} className="min-h-0 flex-1 overflow-hidden max-md:overflow-visible">
               <Groups rows={groupRows} tight={tight} />
             </div>

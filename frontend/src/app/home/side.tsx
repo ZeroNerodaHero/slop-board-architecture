@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { type CSSProperties, type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { boardsQuery, useBoards } from '@/app/board/data'
+import { boardsQuery } from '@/app/board/data'
 import { type Box, fit, grouped, label, type Listed, type Tile, W } from '@/app/home/treemap'
 import type { GetBoardsResponse } from '@/contracts/get-boards'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -87,44 +87,4 @@ export function BoardCats() {
   const boards = useQuery({ ...boardsQuery, select: tiles }).data
   const groups = useMemo(() => grouped(boards ?? []), [boards])
   return <BoardMap groups={groups} />
-}
-
-export function totalRows(data: GetBoardsResponse | undefined): { label: string; value: number | undefined }[] {
-  return [
-    { label: 'posts', value: data?.totals.posts },
-    { label: 'boards', value: data?.boards.length },
-    { label: 'threads', value: data?.totals.threads },
-    { label: 'images', value: data?.totals.images },
-    { label: 'archived', value: data?.totals.archived }
-  ]
-}
-
-export function BoardLedger() {
-  const listed = useBoards()
-  const data = listed.data
-  const failed = !data && !!listed.failure
-  const rows = totalRows(data)
-  return (
-    <div id="home-stats" className="relative mt-2.5 flex h-[122px] justify-end border-t border-primaryStroke pt-1.5">
-      <table aria-label="site stats" className="h-[110px] w-[210px] max-w-full border-collapse">
-        <tbody>
-          {rows.map((row, at) => (
-            <tr key={row.label} className="h-[22px] border-b border-backgroundSecondary last:border-b-0 hover:[&>th]:text-textPrimary">
-              <th scope="row" className="text-left text-xs font-normal text-textSecondary">
-                {row.label}
-              </th>
-              <td className={`whitespace-nowrap text-right font-code text-[13px] tabular-nums text-textPrimary ${at ? '' : 'font-bold'}`}>
-                {row.value === undefined ? ' ' : row.value.toLocaleString('en-US')}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {failed && (
-        <p id="stats-failed" className="absolute inset-0 flex items-center justify-center bg-background text-center text-sm text-textSecondary">
-          stats did not load
-        </p>
-      )}
-    </div>
-  )
 }

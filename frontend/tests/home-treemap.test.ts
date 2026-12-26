@@ -124,16 +124,6 @@ test('the home boards have no old list and no category chips', () => {
   assert.doesNotMatch(side, /BoardList|<dl className="divide-y|setCat|340px/)
 })
 
-test('the stats sit under the map as a fixed-height ledger whose numbers never cut', () => {
-  const side = readFileSync(new URL('../src/app/home/side.tsx', import.meta.url), 'utf8')
-  const home = readFileSync(new URL('../src/app/home/HomePage.tsx', import.meta.url), 'utf8')
-  assert.match(home, /<BoardCats \/>\s*<BoardLedger \/>\s*<\/Part>/)
-  assert.doesNotMatch(home, /HomeStats|heading="stats"/)
-  assert.match(side, /h-\[122px\]/)
-  assert.match(side, /whitespace-nowrap text-right font-code text-\[13px\] tabular-nums/)
-  assert.doesNotMatch(side, /HERO|truncate font-code text-xl/)
-})
-
 const names = ['random', 'pol', 'meta', 'tech', 'music', 'fit', 'ai', 'anime', 'games', 'auto', 'soc', 'diy', 'lit', 'photography', 'mechanical-keys', 'x']
 const kinds = ['misc', 'interests', 'japanese culture', 'video games', '']
 

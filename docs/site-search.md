@@ -141,6 +141,7 @@ found threads. each card has the name of its board, also under the chip of a boa
   leaves the rows on screen in their order and adds the new ones below, and it waits while a finger is on the list. the next
   opening sorts all.
 - opening a thread from the list and coming back finds the search open with the same list at the same place.
+- the home on a computer shows the same threads as small pictures (`frontend-app.md`, "recent threads on the computer home").
 
 ## on a computer
 

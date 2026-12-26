@@ -412,6 +412,23 @@ dialog it opens: a closable `ConfirmDialog` with one `ok` and five
 rows, the typed text in mono on the left and the post's look on the right, drawn by the
 formatter.
 
+## Recent threads on the computer home
+
+`src/app/home/recent.tsx` draws "recent" between the boards and the trending groups: the last 10 threads this person was on, as
+small pictures in two rows of five. The phone home does not have it.
+
+- The list is the one of the search (`useRecentThreads`, "your threads" in `site-search.md`), so hidden boards, hidden words,
+  deleted threads and a change of account count here too. It asks the api only after the boards have answered.
+- `recent-rows.ts` picks the columns: five, or four or three where a tile would be narrower than 62px. One to five threads take
+  one row, and so do ten in a window so low that two rows would leave less than two groups (`mostRows`). Without a thread nothing
+  is drawn, not even the title, and the groups move up.
+- The number of rows is set when the login is first known and stays until the page is opened again, so a thread that comes or
+  goes with the api's answer never moves the groups. Until the login is known, `lastKept` counts the list kept on the device and
+  that many grey tiles hold the room. No thread is shown before that.
+- A tile takes the 160px picture (`?thumb=160`) and holds an animated one still. A picture the api answers with 409 (marked
+  sensitive) gets the black `sensitive` cover, one that does not load gets the start of the text, like a thread without one.
+- Tiles, tags and words are sized in rem, so they follow the text size setting.
+
 ## The home page on a phone
 
 Under the phone breakpoint `HomePage` draws `PhoneHome` (`src/app/home/PhoneHome.tsx`) instead of the desktop columns. It is
