@@ -1118,6 +1118,20 @@ test('words typed while a message uploads stay in the box', async () => {
   leave()
 })
 
+test('a space typed last while a message uploads is still there when it is sent', async () => {
+  const { room, leave } = await enter()
+  const upload = await speak(room)
+  const going = say(room, 'pressed')
+  room.setDraft('pressedgood ')
+  upload.finish('v11')
+  await going
+  await settle()
+  room.setDraft(`${store.get(room.draftAtom)}morning`)
+  await say(room, store.get(room.draftAtom))
+  assert.deepEqual(heard().map((one) => one.text), ['pressed', 'good morning'])
+  leave()
+})
+
 test('a message held up by three quick lines elsewhere still goes out', async () => {
   const { room, leave } = await enter()
   const upload = await speak(room)
