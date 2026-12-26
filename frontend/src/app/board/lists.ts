@@ -53,6 +53,7 @@ function firstPages(stay: Stay, seen = 0): Promise<GetBoardThreadsResponse | nul
 }
 
 export function askEarly() {
+  if (early && Date.now() < early.goodUntil) return
   const stay = new Stay()
   const asked: Early = { pages: firstPages(stay), goodUntil: Infinity, stay }
   early = asked

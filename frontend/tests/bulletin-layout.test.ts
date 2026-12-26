@@ -6,7 +6,7 @@ import { test } from 'node:test'
 await import('./alias.ts')
 
 const { answered } = await import('../src/app/board/data.ts')
-const { bodyOf, bulletinFrame, bulletinView, classifiedThreads, composeBulletin, gallery, holdPool, liveLayout, posterHeight, replyFit, replyNumber } = await import('../src/app/home/bulletin-service.ts')
+const { bodyOf, bulletinFrame, bulletinView, classifiedThreads, composeBulletin, gallery, holdPool, liveLayout, posterHeight, replyFit, replyNumber, settleHeld } = await import('../src/app/home/bulletin-service.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -86,6 +86,51 @@ test('a thread that drops out keeps its tile', () => {
   const live = liveLayout(frame, [])
   assert.deepEqual(rects(live), rects(frame))
   assert.deepEqual(Object.keys(live.items), Object.keys(frame.items))
+})
+
+const bare = { pool: [], gone: () => false, since: Infinity, most: null, grows: false }
+const idsOf = (layout: { placements: { id: string }[] }) => layout.placements.map((one) => one.id)
+const busy = classifiedThreads([{ color: 'a', cards: boardOf('tech', 60) }], [])
+
+test('a thread that is gone gives its tile to another, and every other tile stays', () => {
+  const frame = composeBulletin(win, busy)
+  const [lost] = idsOf(frame)
+  const pool = busy.filter((item) => item.id !== lost)
+  const next = settleHeld(busy, { ...bare, shown: idsOf(frame), pool, gone: (item) => item.id === lost })
+  const after = composeBulletin(win, next)
+  assert.deepEqual(rects(after).slice(1), rects(frame).slice(1))
+  assert.notEqual(idsOf(after)[0], lost)
+  assert.equal(new Set(idsOf(after)).size, idsOf(frame).length)
+  assert.equal(settleHeld(next, { ...bare, shown: idsOf(after), pool, gone: (item) => item.id === lost }), next)
+})
+
+test('a thread that is gone leaves even when no other can take its place', () => {
+  const few = busy.slice(0, 3)
+  const next = settleHeld(few, { ...bare, shown: few.map((item) => item.id), pool: few.slice(1), gone: (item) => item === few[0] })
+  assert.deepEqual(next, few.slice(1))
+})
+
+test('a new thread takes the tile with the fewest replies, and nothing else moves', () => {
+  const frame = composeBulletin(win, busy)
+  const [fresh] = classifiedThreads([{ color: 'a', cards: [{ ...card('art', 'new', 90, text(12), '/img/new'), createdAt: 5000 }] }], [])
+  const pool = [fresh!, ...busy]
+  const settle = { ...bare, shown: idsOf(frame), pool, since: 1000 }
+  const after = composeBulletin(win, settleHeld(busy, settle))
+  const changed = idsOf(after).filter((id, i) => id !== idsOf(frame)[i])
+  assert.deepEqual(changed, ['art/new'])
+  assert.deepEqual(rects(after).map((rect) => rect.split('@')[1]), rects(frame).map((rect) => rect.split('@')[1]))
+  assert.equal(settleHeld(busy, { ...settle, since: 9000 }), busy)
+  assert.equal(settleHeld(busy, { ...settle, pool: busy }), busy)
+})
+
+test('at most three new threads come in at once, and a list with room takes them all', () => {
+  const news = classifiedThreads([{ color: 'a', cards: Array.from({ length: 6 }, (_, i) => ({ ...card('art', `new-${i}`, 90 + i, text(12), '/img/new'), createdAt: 5000 + i })) }], [])
+  const pool = [...news, ...busy]
+  const shown = busy.slice(0, 16).map((item) => item.id)
+  const next = settleHeld(busy, { ...bare, shown, pool, since: 1000, most: 16 })
+  assert.deepEqual(next.slice(0, 16).filter((item) => item.board === 'art').map((item) => item.slug).sort(), ['new-3', 'new-4', 'new-5'])
+  const few = busy.slice(0, 5)
+  assert.equal(settleHeld(few, { ...bare, shown: few.map((item) => item.id), pool: [...news, ...few], since: 1000, most: 16, grows: true }).length, 11)
 })
 
 const base = { held: null, pool: [], listed: true, settled: false, waited: false, failed: false }
@@ -245,7 +290,8 @@ test('a failed board list shows a retry in the bulletin box', () => {
 
 test('the home page subscribes to every board once', () => {
   const sources = ['app/home/bulletin.tsx', 'app/home/bulletin-window.ts', 'app/home/bulletin-terminal.tsx', 'app/home/bulletin-classifieds.tsx'].map(read).join('\n')
-  assert.equal(sources.match(/useEveryBoardThreads\(/g)?.length, 1)
+  assert.equal(sources.match(/useHomeLists\(/g)?.length, 1)
+  assert.equal(read('app/home/home-lists.ts').match(/useEveryBoardThreads\(/g)?.length, 1)
   assert.match(read('app/home/bulletin-window.ts'), /bulletinView\(/)
 })
 

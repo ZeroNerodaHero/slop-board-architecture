@@ -22,6 +22,7 @@ import {
   writeSeenFilters
 } from '@/contracts/board-filters'
 import { meAtom, sameAccount, viewerIs } from '@/infra/atoms/auth-atoms'
+import { useLastWho } from '@/infra/last-who'
 import { dropOnSignChange, PRIVATE_READ } from '@/infra/private-read'
 import { queryClient } from '@/infra/query-client'
 import { Button, buttonClassName } from '@/shared-components/Button'
@@ -41,7 +42,7 @@ export function useFilters(asks = true) {
   const [gaveUp, setGaveUp] = useState<{ me: string | null | undefined } | null>(null)
   useEffect(() => {
     if (me === null) writeSeenFilters({ me: null, words: [] })
-    else if (me && remote.data) writeSeenFilters({ me, words: remote.data.words })
+    else if (me && remote.data) writeSeenFilters({ me, words: remote.data.words, hiddenBoards: remote.data.hiddenBoards })
   }, [me, remote.data])
   const known = knownFilters(me, local, remote, seen, gaveUp !== null && gaveUp.me === me)
   const waiting = known === null
@@ -65,7 +66,20 @@ export function useFilters(asks = true) {
     }
     await queryClient.invalidateQueries({ queryKey: boardKeys.filters })
   }
-  return { filters, hiddenBoards: remote.data?.hiddenBoards, ready: known !== null, change }
+  const hiddenBoards = remote.data?.hiddenBoards ?? (signedIn && seen?.me === me ? seen.hiddenBoards : undefined)
+  return { filters, hiddenBoards, ready: known !== null, change }
+}
+
+export function useEarlyFilters(): Pick<ReturnType<typeof useFilters>, 'filters' | 'hiddenBoards' | 'ready'> {
+  const asked = useFilters()
+  const who = useLastWho()
+  const local = readLocalFilters()
+  return useMemo(() => {
+    const seen = who && readSeenFilters()
+    if (!who || (who.name !== null && !seen?.hiddenBoards)) return asked
+    const filters = knownFilters(who.name, local, { isError: false }, seen ?? null)
+    return filters ? { filters, hiddenBoards: who.name === null ? undefined : seen?.hiddenBoards, ready: true } : asked
+  }, [who, local, asked.filters, asked.hiddenBoards, asked.ready])
 }
 
 function HideWordsDialog({ onClose, onFailed }: { onClose: () => void; onFailed: (message: string) => void }) {

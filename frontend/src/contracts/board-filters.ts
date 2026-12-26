@@ -75,6 +75,7 @@ const SEEN_KEY = 'boards:filters:seen'
 export interface SeenFilters {
   me: string | null
   words: string[]
+  hiddenBoards?: string[]
 }
 
 export function readSeenFilters(): SeenFilters | null {
@@ -82,7 +83,8 @@ export function readSeenFilters(): SeenFilters | null {
     const raw = localStorage.getItem(SEEN_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<SeenFilters>
-    return { me: typeof parsed.me === 'string' ? parsed.me : null, words: strings(parsed.words) }
+    const { me, words, hiddenBoards } = parsed
+    return { me: typeof me === 'string' ? me : null, words: strings(words), ...(hiddenBoards && { hiddenBoards: strings(hiddenBoards) }) }
   } catch {
     return null
   }

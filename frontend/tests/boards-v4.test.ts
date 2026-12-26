@@ -48,7 +48,7 @@ test('home has one layout and no query string flag', () => {
 })
 
 test('the home feed is the api feed, held while hovered and fed by board:feed', () => {
-  assert.match(feedHold, /queryFn: readFeed, \.\.\.FRAMED \}/)
+  assert.match(feedHold, /queryFn: readFeed, \.\.\.FRAMED, \.\.\.TAB_LONG \}/)
   assert.match(feedHold, /const data = await loadFeed\(/)
   assert.match(feedHold, /useFeedEvents\(/)
   assert.match(feedHold, /if \(hover\) queued = \[post, \.\.\.queued\b/)
@@ -56,7 +56,7 @@ test('the home feed is the api feed, held while hovered and fed by board:feed', 
   assert.doesNotMatch(read('app/home/bulletin-window.ts'), /useFeedEvents/)
   assert.match(feed, /useEffect\(\(\) => \(\) => setFeedHover\(false\), \[\]\)/)
   assert.match(data, /export function useFeedEvents\(take: \(post: FeedPost\) => void, drop: \(postId: number\) => void\)/)
-  assert.match(data, /dropFeedPost\(data, frame\.postId\)\)\n  return frame\.postId/)
+  assert.match(data, /dropFeedPost\(data, frame\.postId\)\n[^}]*feedCopy\.patch\(drop\)\n  return frame\.postId/)
   assert.match(feedHold, /queued = queued\.filter\(\(post\) => post\.postId !== postId\)/)
   assert.match(read('app/board/index-page.tsx'), /useFeedFrames\(\)/)
   assert.match(data, /const topics = slug \? \['board:feed', `board:\$\{board\}:\$\{slug\}`\] : \['board:feed'\]/)

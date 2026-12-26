@@ -16,7 +16,7 @@ Object.assign(globalThis, { stories })
 
 await setStage(
   [
-    [/\/bulletin-window\.ts$/, `export const useBulletinSource = () => ({ pool: globalThis.stories, held: globalThis.stories, show: 'tiles', failure: null, retry: () => undefined })`],
+    [/\/bulletin-window\.ts$/, `export const useBulletinSource = () => ({ pool: globalThis.stories, held: globalThis.stories, show: 'tiles', failure: null, retry: () => undefined, settle: () => undefined })`],
     [/\/GeneratedAvatar\.tsx$/, 'export const GeneratedAvatar = () => null']
   ],
   '/'

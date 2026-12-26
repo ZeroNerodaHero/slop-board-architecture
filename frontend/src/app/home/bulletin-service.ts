@@ -75,6 +75,8 @@ export interface BulletinLayout {
 }
 
 const GAP = 6
+const RANKED: Record<SizeClass, number> = { big: 14, mid: 24, small: 24 }
+const NEWCOMERS = 3
 export const FRAME = 14
 export const REPLY_GAP = 3
 const POSTER_SLACK = 12
@@ -352,15 +354,15 @@ function assign(slots: Slot[], pool: BulletinItem[], rand: () => number): Map<Sl
   const out = new Map<Slot, BulletinItem>()
   const ranked: Record<SizeClass, BulletinItem[]> = {
     big: shuffle(
-      pool.filter((i) => i.size === 'big').slice(0, 14),
+      pool.filter((i) => i.size === 'big').slice(0, RANKED.big),
       rand
     ),
     mid: shuffle(
-      pool.filter((i) => i.size === 'mid').slice(0, 24),
+      pool.filter((i) => i.size === 'mid').slice(0, RANKED.mid),
       rand
     ),
     small: shuffle(
-      pool.filter((i) => i.size === 'small').slice(0, 24),
+      pool.filter((i) => i.size === 'small').slice(0, RANKED.small),
       rand
     )
   }
@@ -457,6 +459,63 @@ export function composeBulletin(win: BulletinWindow, pool: BulletinItem[]): Bull
 export function holdPool(held: BulletinItem[] | null, pool: BulletinItem[], ready: boolean): BulletinItem[] | null {
   if (held && (held.length > 0 || pool.length === 0)) return held
   return ready ? pool : held
+}
+
+interface Settling {
+  shown: readonly string[]
+  pool: readonly BulletinItem[]
+  gone: (item: BulletinItem) => boolean
+  since: number
+  most: number | null
+  grows: boolean
+}
+
+export function settleHeld(held: BulletinItem[], { shown, pool, gone, since, most, grows }: Settling): BulletinItem[] {
+  const next = held.slice()
+  const place = new Map(held.map((item, at) => [item.id, at]))
+  const onTiles = new Set(shown)
+  const left = new Set<number>()
+  const put = (at: number, item: BulletinItem) => {
+    const was = next[at]!
+    const from = place.get(item.id)
+    next[at] = { ...item, size: was.size }
+    place.delete(was.id)
+    place.set(item.id, at)
+    if (from !== undefined) {
+      next[from] = { ...was, size: next[from]!.size }
+      place.set(was.id, from)
+    }
+    onTiles.delete(was.id)
+    onTiles.add(item.id)
+  }
+  for (const id of shown) {
+    const at = place.get(id)
+    const item = at === undefined ? undefined : next[at]
+    if (at === undefined || !item || !gone(item)) continue
+    const spares = pool.filter((one) => !onTiles.has(one.id))
+    const spare = spares.find((one) => one.size === item.size) ?? spares[0]
+    if (spare) put(at, spare)
+    else left.add(at)
+  }
+  const ranks = (item: BulletinItem) => (most === null ? pool.filter((one) => one.size === item.size).indexOf(item) < RANKED[item.size] : pool.indexOf(item) < most)
+  const news = pool.filter((item) => item.at > since && !place.has(item.id) && ranks(item)).sort((a, b) => b.at - a.at)
+  if (grows) next.push(...news)
+  else {
+    const replies = new Map(pool.map((item) => [item.id, item.replies]))
+    const quiet = (item: BulletinItem) => replies.get(item.id) ?? 0
+    const fresh = new Set<string>()
+    for (const item of news.slice(0, NEWCOMERS)) {
+      const tiles = next.filter((one) => onTiles.has(one.id) && !fresh.has(one.id))
+      const alike = most === null ? tiles.filter((one) => one.size === item.size) : tiles
+      const [last] = (alike.length > 0 ? alike : tiles).sort((a, b) => quiet(a) - quiet(b))
+      const at = last && place.get(last.id)
+      if (at === undefined) break
+      put(at, item)
+      fresh.add(item.id)
+    }
+  }
+  const out = left.size > 0 ? next.filter((_, at) => !left.has(at)) : next
+  return out.length === held.length && out.every((item, at) => item === held[at]) ? held : out
 }
 
 function sameItem(a: BulletinItem, b: BulletinItem): boolean {

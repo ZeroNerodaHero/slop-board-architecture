@@ -4,6 +4,7 @@ import type { MouseEvent } from 'react';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
+import { useLastWho } from '@/infra/last-who';
 import { store } from '@/infra/store';
 import { useWhoWait } from '@/infra/use-who-wait';
 import { Button } from '@/shared-components/Button';
@@ -21,7 +22,9 @@ function You() {
   const avatar = useAtomValue(myAvatarVersionAtom);
   const open = useAtomValue(friendsOpenAtom);
   const waiting = useWhoWait();
-  if (me === undefined) {
+  const who = useLastWho();
+  const name = me === undefined ? who?.name : me;
+  if (name === undefined) {
     if (waiting) return null;
     return (
       <Skeleton label="loading who you are">
@@ -29,7 +32,7 @@ function You() {
       </Skeleton>
     );
   }
-  if (me === null) {
+  if (name === null) {
     return (
       <Button
         id="user-drawer-open"
@@ -57,8 +60,8 @@ function You() {
       className="group/you -mb-[5px] flex h-14 w-full items-center justify-center rounded-avatar pb-[5px] outline-none"
     >
       <Face
-        name={me}
-        version={avatar}
+        name={name}
+        version={me === undefined ? (who?.avatar ?? null) : avatar}
         ready
         className="block h-10 w-10 border-secondaryStroke bg-backgroundSecondary group-focus-visible/you:border-primaryBlue group-aria-expanded/you:border-primaryBlue"
       />

@@ -10,7 +10,7 @@ import { Failed } from '@/app/home/phone-lists'
 import { type Explore, groupBanner, groupMatches, groupWords, type Trending, type TrendingGroup } from '@/infra/api'
 import { meAtom, onAccountLeft, openAuthDialog, sameAccount, viewerSure } from '@/infra/atoms/auth-atoms'
 import { joinErrorAtom, joinGroup, loadExplore } from '@/infra/atoms/groups-atoms'
-import { trendingQuery } from '@/infra/atoms/home-atoms'
+import { trendingQuery, useTrending } from '@/infra/atoms/home-atoms'
 import { paletteAtom } from '@/infra/atoms/settings-atoms'
 import { cardInkShare } from '@/infra/group-card-ink'
 import { groupPath } from '@/infra/group-slugs'
@@ -36,9 +36,9 @@ type Listed = Omit<TrendingGroup, 'score'>
 type Found = { group: Listed; rank?: number }
 
 export function usePhoneGroups() {
-  const query = useQuery(trendingQuery)
-  const groups = useMemo(() => query.data?.groups.filter((group) => group.public !== false), [query.data])
-  return { groups, failed: !!query.error && !query.data, retry: () => void query.refetch() }
+  const { data, failed, retry } = useTrending()
+  const groups = useMemo(() => data?.groups.filter((group) => group.public !== false), [data])
+  return { groups, failed, retry }
 }
 
 function useFoundGroups(groups: TrendingGroup[] | undefined, text: string) {

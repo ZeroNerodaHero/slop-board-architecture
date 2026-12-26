@@ -1,4 +1,4 @@
-import { type CSSProperties, memo, type ReactNode } from 'react'
+import { type CSSProperties, memo, type ReactNode, useLayoutEffect } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
@@ -200,7 +200,11 @@ function FrontBones() {
 }
 
 export function PhoneBulletin() {
-  const { pool, held, show, failure, retry } = useBulletinSource()
+  const { pool, held, show, failure, retry, settle } = useBulletinSource()
+  useLayoutEffect(() => {
+    if (!held?.length) return
+    settle(held.slice(0, FRONT_STORIES).map((item) => item.id), held.length < FRONT_STORIES, FRONT_STORIES)
+  }, [held, settle])
   const fresh = new Map(pool.map((item) => [item.id, item]))
   const stories = (held ?? []).slice(0, FRONT_STORIES).map((item) => fresh.get(item.id) ?? item)
   const places = frontPage(stories.length)

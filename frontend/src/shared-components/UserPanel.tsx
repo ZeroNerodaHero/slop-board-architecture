@@ -12,6 +12,7 @@ import { myPresenceAtom, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { loadMyProfile, myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
 import { panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
+import { useLastWho } from '@/infra/last-who';
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { isValidName } from '@/infra/names';
 import { shouldIgnore } from '@/infra/save-shortcut';
@@ -123,6 +124,7 @@ export function DrawerOpener() {
 
 export function UserPanel() {
   const me = useAtomValue(meAtom);
+  const who = useLastWho();
   const account = useAtomValue(accountAtom);
   const myName = useAtomValue(myNameAtom);
   const avatar = useAtomValue(myAvatarVersionAtom);
@@ -235,7 +237,13 @@ export function UserPanel() {
               side === 'right' ? 'justify-end pr-[calc(0.75rem-1px)]' : 'pl-[calc(0.75rem-1px)]'
             )}
           >
-            <Bone className="h-[calc(2rem+2px)] w-[calc(2rem+2px)] rounded-avatar" />
+            {who ? (
+              <span data-last-face="" className="inline-flex shrink-0 rounded-avatar border border-transparent">
+                <Face name={who.name ?? ''} version={who.avatar} className={RAIL_FACE} />
+              </span>
+            ) : (
+              <Bone className="h-[calc(2rem+2px)] w-[calc(2rem+2px)] rounded-avatar" />
+            )}
           </div>
         </Skeleton>
       </aside>

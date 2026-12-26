@@ -1,5 +1,4 @@
 import { RiArrowRightSLine, RiCompass3Line, RiUserLine } from '@remixicon/react';
-import { useQuery } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Link } from 'react-router-dom';
@@ -13,7 +12,7 @@ import { useIsMobile } from '@/infra/mobile';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { KeptImage } from '@/shared-components/KeptImage';
-import { trendingQuery } from '@/infra/atoms/home-atoms';
+import { useTrending } from '@/infra/atoms/home-atoms';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
@@ -156,24 +155,24 @@ function GroupRow({ server, eager, tight }: { server: TrendingGroup; eager: bool
 }
 
 function Groups({ rows: fit, tight }: { rows: number; tight: boolean }) {
-  const query = useQuery(trendingQuery);
+  const { data, failed, asking, retry } = useTrending();
   const phone = useIsMobile();
   const [skeletonCount] = useState(groupsSkeletonCount);
   const failedHeight = Math.max(skeletonCount, 1) * 72 - 8;
   const inline = phone && failedHeight < 160;
-  const groups: TrendingGroup[] = useMemo(() => (query.data ? query.data.groups.filter((group) => group.public !== false) : []), [query.data]);
-  const loading = !query.data && !query.error;
+  const groups: TrendingGroup[] = useMemo(() => (data ? data.groups.filter((group) => group.public !== false) : []), [data]);
+  const loading = !data && !failed;
   const rows = groups.slice(0, phone ? GROUPS_PHONE : fit);
   const grid = phone ? undefined : { gridTemplateRows: `repeat(${fit}, minmax(${rowHeight(tight)}px, 1fr))` };
 
   useEffect(() => {
-    if (!query.data) return;
+    if (!data) return;
     try {
       localStorage.setItem(GROUPS_COUNT_KEY, String(groups.length));
     } catch {
       return;
     }
-  }, [query.data, groups.length]);
+  }, [data, groups.length]);
 
   return (
     <Part
@@ -194,7 +193,7 @@ function Groups({ rows: fit, tight }: { rows: number; tight: boolean }) {
           ))}
         </Skeleton>
       )}
-      {query.error && !query.data && (
+      {failed && (
         <div
           id="home-groups-failed"
           aria-live="polite"
@@ -206,12 +205,12 @@ function Groups({ rows: fit, tight }: { rows: number; tight: boolean }) {
         >
           {!inline && <RiCompass3Line aria-hidden size={32} className="text-textTertiary" />}
           <p className="text-textSecondary">groups did not load</p>
-          <Button size="sm" className={inline ? undefined : 'mt-2'} disabled={query.isFetching} onClick={() => void query.refetch()}>
+          <Button size="sm" className={inline ? undefined : 'mt-2'} disabled={asking} onClick={retry}>
             try again
           </Button>
         </div>
       )}
-      {query.data && groups.length === 0 && (
+      {data && groups.length === 0 && (
         <div
           id="home-groups-empty"
           aria-live="polite"

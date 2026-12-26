@@ -86,7 +86,7 @@
       "pr": 914,
       "how": [
         "Each card shows the subject, the first words, a picture if there is one, and the reply and view counts.",
-        "The arrangement is picked at random on each visit and stays put while new posts come in.",
+        "The arrangement is picked at random when the site loads and stays the same when you come back to the page. Only a thread that is gone or new changes a card.",
         "Press a card to open its thread.",
         "If the boards did not load it says so and offers \"try again\"."
       ],
@@ -268,7 +268,7 @@
         "Eight rows show at once, and you scroll inside the list for older ones, with no scroll bar.",
         "Each row has the board, subject, text, a tiny picture and the age.",
         "Press a row to go to that post in its thread. Posts with words you hide are left out.",
-        "When you come back to the page, your own new posts are there at once and the list is read again."
+        "When you come back to the page or reload it, the last list is there at once and the new posts slide in."
       ],
       "also": [
         "latest posts",
@@ -291,7 +291,7 @@
         "Each row is in the color of its board. A new thread shows its picture and a reply shows an arrow.",
         "Press a row to go to that post in its thread. Posts with words you hide are left out.",
         "A new post slides in at the top. While you read further down it waits until you are back at the top. On a very small phone, or one turned on its side, the whole tab can scroll.",
-        "When you come back to the page, your own new posts are there at once and the list is read again."
+        "When you come back to the page or reload it, the last list is there at once, with your own new posts, and newer ones slide in."
       ],
       "also": [
         "latest posts",
@@ -413,8 +413,9 @@
       "date": "2026-12-25",
       "pr": 1286,
       "how": [
+        "The home page shows what you saw last, from this browser, and then brings it up to date.",
         "The page, the friends list and what was asked for load side by side.",
-        "On a phone the spot for your pfp stays empty for a moment until the site knows who you are."
+        "Your pfp is there at once too. On your first visit its spot stays empty for a moment."
       ],
       "also": [
         "fast reload",

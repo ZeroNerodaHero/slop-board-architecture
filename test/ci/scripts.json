@@ -46,6 +46,7 @@
     { "script": "escape-composing", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "favorite-threads", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "group-window", "on": "dev", "engines": ["chromium", "webkit"], "seconds": 60 },
+    { "script": "home-last-copy", "on": "build", "engines": ["chromium", "webkit"], "seconds": 110 },
     { "script": "home-recent", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
     { "script": "home-return", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40 },
     { "script": "home-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },

@@ -4,9 +4,10 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
 import { ApiError, request } from '@/infra/api'
 import { authDialogAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount, viewerIs } from '@/infra/atoms/auth-atoms'
+import { lastWho, tellWho } from '@/infra/last-who'
 import { type MyThread, type Opened, placeOf, startOf } from '@/infra/my-threads'
 import { dropOnSignChange, PRIVATE_READ } from '@/infra/private-read'
-import { queryClient } from '@/infra/query-client'
+import { queryClient, TAB_LONG } from '@/infra/query-client'
 import { store } from '@/infra/store'
 
 export interface Favorite extends MyThread {
@@ -43,7 +44,7 @@ const listeners = new Set<() => void>()
 let wishes: Wishes = new Map()
 let saving = new Set<string>()
 let failure: string | null = null
-let asked: Starred | null = null
+let asked: Pick<Wish, 'thread' | 'on'> | null = null
 
 function tell() {
   for (const run of listeners) run()
@@ -119,8 +120,8 @@ async function save(place: string) {
 export function setFavorite(thread: Starred, on: boolean) {
   const me = store.get(meAtom)
   if (typeof me !== 'string') {
-    if (!on) return
-    asked = thread
+    if (me === null && !on) return
+    asked = { thread, on }
     if (me === null) openAuthDialog('login')
     return
   }
@@ -132,10 +133,10 @@ export function setFavorite(thread: Starred, on: boolean) {
 store.sub(meAtom, () => {
   const me = store.get(meAtom)
   if (!asked || me === undefined) return
-  if (me === null) return openAuthDialog('login')
-  const thread = asked
+  const { thread, on } = asked
+  if (me === null && on) return openAuthDialog('login')
   asked = null
-  setFavorite(thread, true)
+  setFavorite(thread, on)
 })
 
 store.sub(authDialogAtom, () => {
@@ -152,6 +153,13 @@ onAccountLeft(() => {
 
 dropOnSignChange({ queryKey: [KEY] })
 
+queryClient.getQueryCache().subscribe((event) => {
+  if (event.type !== 'updated' || event.action.type !== 'success' || event.query.queryKey[0] !== KEY) return
+  const me = store.get(meAtom)
+  const stars = event.query.state.data as Favorites | undefined
+  if (stars && typeof me === 'string' && event.query.queryKey[1] === me) tellWho({ stars })
+})
+
 export const useFavoriteFailure = (): string | null => useSyncExternalStore(subscribe, () => failure)
 
 export function clearFavoriteFailure() {
@@ -159,23 +167,25 @@ export function clearFavoriteFailure() {
   tell()
 }
 
-export function useFavorites({ on = true, fresh = false }: { on?: boolean; fresh?: boolean } = {}) {
+export function useFavorites({ on = true, fresh = false, last = false }: { on?: boolean; fresh?: boolean; last?: boolean } = {}) {
   const me = useAtomValue(meAtom)
   const wanted = useSyncExternalStore(subscribe, () => wishes)
-  const { data, isError, isFetching, refetch } = useQuery({
+  const { data: own, isError, isFetching, refetch } = useQuery({
     queryKey: [KEY, me ?? ''],
     queryFn: ({ signal }) => request<Favorites>('GET', '/api/me/watches', undefined, { signal }),
     enabled: () => on && typeof me === 'string' && viewerIs(me),
     ...PRIVATE_READ,
+    ...TAB_LONG,
     refetchOnMount: fresh ? 'always' : true
   })
+  const data = own ?? (last ? lastWho()?.stars : undefined)
   const list = useMemo(() => withWishes(data ?? NONE, wanted), [data, wanted])
   const places = useMemo(() => new Set([...list.watches.map(placeOf), ...list.away]), [list])
   return {
     threads: list.watches,
     has: (place: string) => places.has(place),
     saved: (place: string) => !wanted.has(place) && places.has(place),
-    known: me === null || (me !== undefined && data !== undefined),
+    known: me === null || data !== undefined,
     failed: me !== null && isError && data === undefined && !isFetching,
     retry: () => void refetch()
   }
