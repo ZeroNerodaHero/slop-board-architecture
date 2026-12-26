@@ -278,6 +278,7 @@ const TESTS = {
             const box = (el) => el?.getBoundingClientRect();
             const all = [...document.querySelectorAll('[data-strip-seen]')];
             const ring = box(document.querySelector('[data-strip-ring]'));
+            if (!ring) return null;
             const ends = ['prev', 'next'].map((end) => box(document.querySelector(`#chat-picture-${end}`)));
             const big = box(document.querySelector('[data-media-picture]'));
             const tiles = all.map((el) => box(el.firstElementChild));
@@ -297,7 +298,8 @@ const TESTS = {
         const shows = async (first, at) => {
           const want = many(places, (i) => first + i).join();
           let now;
-          for (const end = Date.now() + 5000; Date.now() < end; await wait(50)) if ((now = await row()).ids.join() === want && now.on && now.under < 0) break;
+          for (const end = Date.now() + 5000; Date.now() < end; await wait(50)) if ((now = await row())?.ids.join() === want && now.on && now.under < 0) break;
+          expect(now, 'the row never came');
           expect(now.ids.join() === want, `the row shows ${now.ids}, not ${want}`);
           expect(now.ids[now.open] === at && now.on, `the ring is on ${now.ids[now.open]}, not ${at}`);
           expect(now.under < 0, `the big one lies ${now.under} px under the row`);
