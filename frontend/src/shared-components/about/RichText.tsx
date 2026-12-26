@@ -202,22 +202,37 @@ function splitAt(root: HTMLElement): (() => Split | null) | null {
   };
 }
 
-type Taken = { was: string; at: [number, number] };
+type Taken = { was: string; at: [number, number] | number };
 
 function noteBreak(root: HTMLElement, taken: Taken[], over: Over) {
   const at = spotIn(root);
-  if (!at?.collapsed || !onlyBreak(root, over)) return;
+  if (!at?.collapsed) return;
+  const bare = at.startContainer === root && root.childNodes[at.startOffset]?.nodeName === 'BR';
+  if (!bare && !onlyBreak(root, over)) return;
   const was = seenHtml(root.innerHTML);
   const known = taken.findIndex((t) => t.was === was);
   if (known >= 0) taken.splice(known, 1);
-  taken.push({ was, at: spotOf(root, at.startContainer, at.startOffset) });
+  taken.push({ was, at: bare ? at.startOffset : spotOf(root, at.startContainer, at.startOffset) });
+}
+
+function forgetBare(root: HTMLElement, taken: Taken[]) {
+  if (!taken.some((t) => typeof t.at === 'number') || (spotIn(root)?.collapsed ?? true)) return;
+  const was = seenHtml(root.innerHTML);
+  const known = taken.findIndex((t) => t.was === was && typeof t.at === 'number');
+  if (known >= 0) taken.splice(known, 1);
 }
 
 function dropPick(root: HTMLElement, splits: readonly Split[], taken: readonly Taken[]) {
   const at = spotIn(root);
   if (!at || at.collapsed) return;
-  const now = taken.length > 0 && onlyBreak(root, at) ? seenHtml(root.innerHTML) : null;
-  const caret = taken.find((t) => t.was === now)?.at;
+  const now = taken.length > 0 ? seenHtml(root.innerHTML) : null;
+  const noted = taken.find((t) => t.was === now)?.at;
+  const ends = [at.startContainer === root && at.startOffset, at.endContainer === root && at.endOffset];
+  if (typeof noted === 'number' && ends.includes(noted)) {
+    window.getSelection()?.collapse(root, noted);
+    return;
+  }
+  const caret = typeof noted === 'object' && onlyBreak(root, at) ? noted : null;
   const line = caret && linesOf(root)[caret[0]];
   if (line) {
     placeCaret(line, caret[1]);
@@ -633,6 +648,7 @@ export function RichText({
     const cap = (e: InputEvent) => {
       if (joining.current) return;
       if (e.inputType === 'historyUndo' && pastes.takeOff(el)) setTimeout(putSizesOn);
+      if (!e.inputType.startsWith('history')) forgetBare(el, taken.current);
       if ((e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') && !composing.current) keepLook(el);
       split.current = e.inputType === 'insertParagraph' ? splitAt(el) : null;
       const range = e.getTargetRanges()[0];

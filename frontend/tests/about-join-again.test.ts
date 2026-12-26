@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { html, open, pick, picked, press, redo, takeOut, text, undo } from './fake-editor.ts';
+import { html, open, pick, picked, press, redo, rewrite, type Spot, takeOut, text, undo } from './fake-editor.ts';
 
 const { keepSplit } = await import('../src/infra/about-lines.ts');
 
@@ -92,6 +92,67 @@ for (const md of ['- one\n\ntwo', 'one\n\n> two', '1. one\n\n**two**'])
       undo(...BREAK);
       assert.deepEqual(picked(), [from, from]);
     });
+
+for (const [what, inputType, md, bare, caret, from, to, end] of [
+  ['backspace', 'deleteContentBackward', 'one', '<p>one</p><br>', [-1, 1], [0, 3], [-1, 2], [-1, 1]],
+  ['delete', 'deleteContentForward', 'two', '<br><p>two</p>', [-1, 0], [-1, 0], [0, 0], [0, 0]]
+] as [string, string, string, string, Spot, Spot, Spot, Spot][]) {
+  const openBare = () => {
+    open(md);
+    rewrite(() => bare);
+  };
+
+  test(`the undo of a ${what} at an emptied line with no line of its own puts the caret back`, () => {
+    openBare();
+    for (let round = 1; round <= 3; round += 1) {
+      pick(caret);
+      assert.equal(takeOut(inputType, from, to), true, `round ${round}`);
+      assert.equal(html(), `<p>${md}</p>`, `round ${round}`);
+      undo(from, end);
+      assert.equal(html(), bare, `round ${round}`);
+      assert.deepEqual(picked(), [caret, caret], `round ${round}`);
+    }
+  });
+
+  test(`a break picked by hand beside an emptied line with no line of its own is picked again by the undo of a ${what}`, () => {
+    openBare();
+    pick(from, end);
+    assert.equal(takeOut(inputType, from, to), true);
+    undo(from, end);
+    assert.deepEqual(picked(), [from, end]);
+  });
+}
+
+test('the undo of a word and the break before an emptied line with no line of its own puts the caret back, a pick by hand stays picked', () => {
+  open('one six');
+  rewrite(() => '<p>one six</p><br>');
+  for (const spot of [[-1, 1], [0, 4], [-1, 1]] as Spot[]) {
+    pick(spot, [-1, 1]);
+    assert.equal(takeOut('deleteWordBackward', [0, 4], [-1, 2]), true);
+    undo([0, 4], [-1, 1]);
+    assert.equal(html(), '<p>one six</p><br>');
+    assert.deepEqual(picked(), [spot, [-1, 1]]);
+  }
+});
+
+test('a word and a break picked by hand and typed over are picked again by the undo, also after a delete from the emptied line', () => {
+  open('one six');
+  rewrite(() => '<p>one six</p><br>');
+  pick([-1, 1]);
+  assert.equal(takeOut('deleteWordBackward', [0, 4], [-1, 2]), true);
+  undo([0, 4], [-1, 1]);
+  assert.deepEqual(picked(), [
+    [-1, 1],
+    [-1, 1]
+  ]);
+  pick([0, 4], [-1, 1]);
+  assert.equal(press('insertText', 'q'), true);
+  undo([0, 4], [-1, 1]);
+  assert.deepEqual(picked(), [
+    [0, 4],
+    [-1, 1]
+  ]);
+});
 
 test('a break picked by hand and deleted by the browser is picked again by its undo', () => {
   open('- one\n\ntwo');
