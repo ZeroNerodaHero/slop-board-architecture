@@ -23,6 +23,7 @@ pub(crate) const WAIT: Duration = Duration::from_secs(60);
 pub(crate) const EVERY: Duration = Duration::from_secs(2);
 const LOCK_WAIT: Duration = Duration::from_secs(15);
 const STEP: Duration = Duration::from_secs(60);
+const PULL: Duration = Duration::from_secs(120);
 const STOPPING: Duration = Duration::from_secs(15);
 const STEPS_BEFORE_THE_OLD_ONE_IS_GONE: u32 = 4;
 pub(crate) const CUT_OFF_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
@@ -165,14 +166,14 @@ impl Follow {
             docker: PathBuf::from("docker"),
             wait: WAIT,
             step: STEP,
-            pull: script_run::LIMIT,
+            pull: PULL,
             status: Mutex::new(String::new()),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn off() -> Follow {
-        Follow { on: false, own: "dev".into(), env_file: String::new(), bind: String::new(), docker: PathBuf::from("docker"), wait: WAIT, step: STEP, pull: script_run::LIMIT, status: Mutex::new(String::new()) }
+        Follow { on: false, own: "dev".into(), env_file: String::new(), bind: String::new(), docker: PathBuf::from("docker"), wait: WAIT, step: STEP, pull: PULL, status: Mutex::new(String::new()) }
     }
 
     fn set_status(&self, status: String) {
@@ -381,20 +382,20 @@ impl From<String> for NotLaunched {
 }
 
 fn docker(bin: &Path, args: &[String], limit: Duration) -> Result<String, String> {
-    docker_ends(bin, args, limit).map_err(|(why, _)| why)
+    docker_ends(bin, args, limit).map_err(|e| e.why)
 }
 
-fn docker_ends(bin: &Path, args: &[String], limit: Duration) -> Result<String, (String, Option<i32>)> {
+fn docker_ends(bin: &Path, args: &[String], limit: Duration) -> Result<String, NotLaunched> {
     let what = args.first().map(String::as_str).unwrap_or("");
     let mut cmd = Command::new(bin);
     cmd.args(args).env_remove("SLOTS_RUNNER_TOKEN").env_remove("SLOTS_DEPLOY_TOKEN");
-    let ran = script_run::run(&mut cmd, limit, script_run::GRACE).map_err(|_| (format!("docker {what} did not run"), None))?;
+    let ran = script_run::run(&mut cmd, limit, script_run::GRACE).map_err(|_| format!("docker {what} did not run"))?;
     if ran.status.is_some_and(|s| s.success()) {
         return Ok(String::from_utf8_lossy(&ran.stdout).trim().to_owned());
     }
     let why = if ran.stopped { script_run::stopped_after(limit) } else { "failed".to_owned() };
     log::warn!("docker {what} {why} ({}): {}", ran.status.map(|s| s.to_string()).unwrap_or_else(|| "still there".into()), crate::slot_ctl::tail(&ran.stderr));
-    Err((format!("docker {what} {why}"), ran.status.filter(|_| !ran.stopped).and_then(|s| s.code())))
+    Err(NotLaunched { why: format!("docker {what} {why}"), refused: ran.stopped || ran.status.and_then(|s| s.code()) == Some(1) })
 }
 
 fn take_name(bin: &Path, limit: Duration) -> Result<(), String> {
@@ -448,7 +449,7 @@ fn launch(f: &Follow, root: &Path, version: &str) -> Result<(), NotLaunched> {
     let inspect = docker(&f.docker, &["inspect".into(), "-f".into(), "{{.Config.Image}}|{{.Image}}|{{.HostConfig.NetworkMode}}|{{.HostConfig.RestartPolicy.Name}}|{{json .HostConfig.Binds}}".into(), NAME.into()], f.step)?;
     let seen = shape(&inspect, root_s)?;
     let new_image = next_image(&f.docker, &seen, version, f.step)?;
-    docker_ends(&f.docker, &["pull".into(), "-q".into(), new_image.clone()], f.pull).map_err(|(e, code)| NotLaunched { why: format!("could not pull {new_image}, {e}"), refused: untouched && code == Some(1) })?;
+    docker_ends(&f.docker, &["pull".into(), "-q".into(), new_image.clone()], f.pull).map_err(|e| NotLaunched { why: format!("could not pull {new_image}, {}", e.why), refused: untouched && e.refused })?;
     let mut args: Vec<String> = ["run", "-d", "--rm", "--name", HELPER, "--network", "host", "--log-opt", "max-size=10m", "--log-opt", "max-file=3"].map(String::from).to_vec();
     args.extend(["-v".into(), format!("{SOCKET}:{SOCKET}")]);
     args.extend(["-v".into(), format!("{root_s}:{root_s}")]);
@@ -995,6 +996,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn the_pull_ends_before_stats_stops_waiting_for_the_runner() {
+        for f in [Follow::from_env("127.0.0.1:0"), Follow::off()] {
+            assert!(f.pull + script_run::GRACE + script_run::GONE_WITHIN < crate::slot_ctl::RUNNER_SWAP_WAIT, "a rollback waits for a pull of {:?}", f.pull);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pull_past_its_limit_is_stopped_with_its_children_and_tried_again_like_a_refused_one() {
+        let root = dir("again-slow");
+        tagged(&root);
+        docker_whose_pull(&root, "sleep 60 & echo $! > child; wait");
+        let mut f = follow(root.join("docker"));
+        f.pull = Duration::from_secs(1);
+        let (runner, base) = serving_with(&root, f).await;
+        let started = Instant::now();
+        deployed(&runner, "v906").await;
+        assert!(started.elapsed() < Duration::from_secs(30));
+        let last = read_last(&root);
+        assert_eq!((last.action.as_str(), last.pulls, last.error.as_str()), ("failed", 1, "could not pull ghcr.io/o/nodentity-slots-runner:v906, docker pull stopped after 1 seconds without finishing"));
+        for (n, secs) in [60, 120, 300, 600].into_iter().enumerate() {
+            let child: i32 = std::fs::read_to_string(root.join("child")).unwrap().trim().parse().unwrap();
+            assert_eq!(unsafe { libc::kill(child, 0) }, -1, "the pull left {child} behind");
+            assert!(deploy_lock(&root).unwrap().is_some() && runner.busy.try_lock().is_ok(), "a rollback can go");
+            older(&root, secs - 20);
+            let seen = stats_looks(&root, &runner, &base).await;
+            assert_eq!(pulls(&root), n + 1, "try {} waits {secs} seconds", n + 2);
+            assert!(!tells(&seen), "no alert while a near try is to come: {seen}");
+            older(&root, 20);
+            let seen = stats_looks(&root, &runner, &base).await;
+            assert_eq!(pulls(&root), n + 2, "try {} comes after {secs} seconds: {seen}", n + 2);
+            assert_eq!(tells(&seen), n == 3, "only the last near try makes the alert: {seen}");
+        }
+        let since = (chrono::Utc::now() - chrono::TimeDelta::minutes(26)).to_rfc3339();
+        write_last(&root, &Last { pulls: 4, since, ..read_last(&root) });
+        assert!(tells(&stats(&root, &base).runner_follow_status().await), "25 minutes after the first one the alert comes, also with a try to come");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn a_pull_that_works_again_replaces_the_runner_and_stats_waits_for_it() {
         let root = dir("again-ok");
@@ -1029,7 +1069,7 @@ mod tests {
 
     #[tokio::test]
     async fn any_other_end_of_a_runner_swap_still_waits_for_a_newer_tag() {
-        for (name, pull) in [("hangs", "sleep 25"), ("killed", "kill -9 $$"), ("other-code", "exit 125"), ("helper", "exit 0; }; [ $1 = run ] && { exit 1"), ("renamed", "exit 1; }; [[ \"$*\" = *BUILD_VERSION=v903*slots-runner-next ]] && { echo yes")] {
+        for (name, pull) in [("killed", "kill -9 $$"), ("other-code", "exit 125"), ("helper", "exit 0; }; [ $1 = run ] && { exit 1"), ("renamed", "exit 1; }; [[ \"$*\" = *BUILD_VERSION=v903*slots-runner-next ]] && { echo yes")] {
             let root = dir(name);
             tagged(&root);
             docker_whose_pull(&root, pull);

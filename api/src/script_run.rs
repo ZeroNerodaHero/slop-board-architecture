@@ -10,7 +10,7 @@ pub(crate) const LIMIT: Duration = Duration::from_secs(20 * 60);
 pub(crate) const BUILD_LIMIT: Duration = Duration::from_secs(40 * 60);
 pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(45 * 60);
 pub(crate) const GRACE: Duration = Duration::from_secs(10);
-const GONE_WITHIN: Duration = Duration::from_secs(5);
+pub(crate) const GONE_WITHIN: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(50);
 const BUILT_ON_THE_NODE: [&str; 3] = ["admin-web", "admin-api", "blog"];
 
