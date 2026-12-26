@@ -237,3 +237,58 @@ test('random styled words show every letter as the html did', () => {
     assert.equal(letterLooks(markdownToHtml(md)), letterLooks(html), `${html}\n${md}`);
   }
 });
+
+const SHOP = 'https://x.example/a';
+const FAIR = 'https://x.example/b';
+const linked = (words: string, href = SHOP) => `<a href="${href}">${words}</a>`;
+
+test('a link the browser put inside a link is saved beside it, and each word keeps its address', () => {
+  for (const [html, md] of [
+    [linked(`one <br><br>${linked('two')}`), `[one](${SHOP})\n[two](${SHOP})`],
+    [linked(`one <br><a href="${SHOP}" style="font-size: 0.875rem;">two</a>`), `[one](${SHOP})\n[two](${SHOP})`],
+    [linked(`one <br>${linked('two', FAIR)}`), `[one](${SHOP})\n[two](${FAIR})`],
+    [linked(`one ${linked('two', FAIR)} six`), `[one](${SHOP}) [two](${FAIR}) [six](${SHOP})`],
+    [linked(`<b>one ${linked('two', FAIR)}</b> six`), `[**one**](${SHOP}) **[two](${FAIR})** [six](${SHOP})`],
+    [`<span data-size="lg">${linked(`one ${linked('two', FAIR)}`)}</span>`, `{lg|[one](${SHOP}) [two](${FAIR})}`],
+    [linked(linked('two')), `[two](${SHOP})`],
+    [`<a name="top">one ${linked('two')}</a>`, `one [two](${SHOP})`],
+    [linked('one <b>two</b> six'), `[one **two** six](${SHOP})`]
+  ] as const) {
+    assert.equal(htmlToMarkdown(`<p>${html}</p>`), md);
+    assert.equal(htmlToMarkdown(markdownToHtml(md)), md);
+  }
+  assert.equal(htmlToMarkdown(`<ul><li>${linked(`one<br>${linked('two', FAIR)}`)}</li></ul>`), `- [one](${SHOP}) [two](${FAIR})`);
+});
+
+const letterLinks = (html: string): string => {
+  const open: string[] = [];
+  let out = '';
+  for (const [all, end, tag, attrs, words = ''] of html.matchAll(/<(\/?)([a-z0-9]+)([^>]*)>|([^<]+)/g)) {
+    const at = open.findLast((href) => href) ?? '';
+    if (!tag) out += [...words].filter((c) => c.trim()).map((c) => `${c}${at.at(-1) ?? '-'}`).join('');
+    else if (end) open.pop();
+    else if (all !== '<br>') open.push(tag === 'a' ? (/href="([^"]*)"/.exec(attrs ?? '')?.[1] ?? '') : '');
+  }
+  return out;
+};
+
+test('random links inside links show every letter with the address the html gave it', () => {
+  let seed = 11;
+  const pick = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  let letter = 0;
+  const word = () => Array.from({ length: 1 + pick(3) }, () => String.fromCodePoint(0x4e00 + (letter += 1))).join('');
+  const make = (depth: number): string =>
+    Array.from({ length: 1 + pick(3) }, () => {
+      const kind = depth > 3 ? 0 : pick(6);
+      if (kind === 1 || kind === 2) return linked(make(depth + 1), kind === 1 ? SHOP : FAIR);
+      if (kind === 3) return `<strong>${make(depth + 1)}</strong>`;
+      if (kind === 4) return `<span data-size="lg">${make(depth + 1)}</span>`;
+      return word();
+    }).join(['', ' ', '<br>'][pick(3)]);
+  for (let round = 0; round < 3000; round += 1) {
+    letter = 0;
+    const html = `<p>${make(0)}</p>`;
+    const page = markdownToHtml(htmlToMarkdown(html));
+    assert.equal(letterLinks(page), letterLinks(html), html);
+  }
+});

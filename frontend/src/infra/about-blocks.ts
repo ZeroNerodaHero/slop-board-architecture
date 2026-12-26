@@ -1046,6 +1046,28 @@ function pairedAddress(href: string): string {
   return out.length <= LINK_MAX ? out : href;
 }
 
+const isLink = (n: HEl) => n.tag === 'a' && httpUrl(n.href) !== null;
+
+function besideLinks(nodes: HNode[], outer: HEl): HNode[] {
+  let kids: HNode[] = [];
+  const parts: HNode[] = [{ ...outer, kids }];
+  const next = (link?: HNode) => {
+    kids = [];
+    if (link) parts.push(link);
+    parts.push({ ...outer, kids });
+  };
+  for (const n of nodes) {
+    if (typeof n === 'string') kids.push(n);
+    else if (isLink(n)) next(n);
+    else
+      besideLinks(n.kids, n).forEach((part, i, all) => {
+        if (i % 2) next({ ...n, kids: [part] });
+        else if (typeof part !== 'string' && (part.kids.length || all.length === 1)) kids.push(part);
+      });
+  }
+  return parts;
+}
+
 function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
   let out = '';
   for (const n of nodes) {
@@ -1065,6 +1087,11 @@ function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
     }
     if (isBold(n)) {
       out += boldMd(n, sized, bold);
+      continue;
+    }
+    const beside = isLink(n) ? besideLinks(n.kids, n) : [n];
+    if (beside.length > 1) {
+      out += markedMd(beside, sized, bold);
       continue;
     }
     const inner = markedMd(n.kids, sized || (n.tag === 'span' && n.size !== null), bold);
