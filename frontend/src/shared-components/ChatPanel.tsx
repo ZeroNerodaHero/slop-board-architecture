@@ -8,9 +8,11 @@ import {
   type SyntheticEvent,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useInsertionEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore
@@ -23,9 +25,10 @@ import { CHAT_TIER, type ChatLine, type ChatReply, type ChatRoom, chars, chatSho
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { roleColorsAtom, roomNameAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
-import { openShieldSetup, openUnlockSheet, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
+import { openShieldSetup, openUnlockSheet, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { FACE_SIZE } from '@/infra/chat-face';
+import type { ChatAudio } from '@/infra/chat-audio';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ComposerState, fieldDisabled, groupHoldState, loginState, READY } from '@/infra/composer-state';
 import { type ChatVideo, type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
@@ -61,6 +64,7 @@ import { Face } from '@/shared-components/Face';
 import { DropTarget, useFileDrop, useOfferDrop } from '@/shared-components/FileDrop';
 import { COMPOSER_SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
 import { ComposerSlot } from '@/shared-components/ComposerSlot';
+import { KeepVoices, useKeptVoice } from '@/shared-components/kept-voice';
 import { LinkedText } from '@/shared-components/LinkedText';
 import { SealedMark } from '@/shared-components/shield/SealedMark';
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
@@ -78,7 +82,7 @@ import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoice
 import { backTo, type LineSpot, lineSpotIn, type Place, placeIn, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
 import { forgetScroll, glidesOn, handOn, keepFocus, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
-import { chatTopicOf } from '@/infra/rt/wire';
+import { chatTopicOf, compareIds } from '@/infra/rt/wire';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { cn } from '@/utils/cn';
@@ -385,6 +389,15 @@ function LineQuote({ room, shape, channel, reply, color, onJump }: { room: ChatR
   return <ReplyQuote shape={shape} quote={quote} color={color} onJump={onJump} />;
 }
 
+function LineVoice({ line, audio }: { line: ChatLine; audio: ChatAudio }) {
+  const keeper = useContext(KeepVoices);
+  const keep = useMemo(
+    () => (keeper && !line.pending ? { take: keeper.take, leave: (sound: HTMLAudioElement) => keeper.leave(line, sound) } : undefined),
+    [keeper, line]
+  );
+  return <ChatAudioPlayer audio={audio} keep={keep} />;
+}
+
 const ChatRow = memo(function ChatRow({
   line,
   room,
@@ -461,7 +474,7 @@ const ChatRow = memo(function ChatRow({
           <>
             {line.audio && (
               <SealedMedia media={line.sealedMedia} ids={[line.audio.id]}>
-                <ChatAudioPlayer audio={line.audio} />
+                <LineVoice line={line} audio={line.audio} />
               </SealedMedia>
             )}
             <ChatEmbeds text={line.text} card={line.sealed ? null : line.embed} />
@@ -1438,6 +1451,15 @@ export function ChatPanel({
   const [attachError, setAttachError] = useState<string | null>(null);
   const showAttachError = setAttachError;
   const shown = useAtomValue(room.channelAtom);
+  const shield = useAtomValue(shieldStateAtom);
+  const { keeper, host: keptVoice } = useKeptVoice(`${room.key} ${shown} ${me ?? ''}`, (line) => {
+    if (deleted.has(lineKey(shown, line.id)) || (line.sealed && shield !== 'ready')) return false;
+    const now = lines.find((one) => one.id === line.id);
+    if (now) return !!now.audio && (!now.sealed || now.lock === 'ok');
+    const said = lines.filter((one) => !one.pending);
+    const [first, last] = [said[0], said.at(-1)];
+    return !first || !last || compareIds(line.id, first.id) < 0 || compareIds(line.id, last.id) > 0;
+  });
   const recorder = useChatRecorder(me, shown ? chatTopicOf(`${room.server}/${shown}`) : null, showAttachError, voice !== null);
   const recording = recorder.phase !== 'idle';
   useEffect(() => {
@@ -1572,18 +1594,20 @@ export function ChatPanel({
               </div>
             )}
             {!waiting && lines.length > 0 && (
-              <ChatLog
-                room={room}
-                lines={lines}
-                scrollTick={scrollTick}
-                lineMark={lineMark}
-                lineActions={lineActions}
-                lineMenu={lineMenu}
-                embedMod={embedMod}
-                replies={!!me}
-                reacts
-                jumps
-              />
+              <KeepVoices.Provider value={keeper}>
+                <ChatLog
+                  room={room}
+                  lines={lines}
+                  scrollTick={scrollTick}
+                  lineMark={lineMark}
+                  lineActions={lineActions}
+                  lineMenu={lineMenu}
+                  embedMod={embedMod}
+                  replies={!!me}
+                  reacts
+                  jumps
+                />
+              </KeepVoices.Provider>
             )}
           </div>
           <ScrollFades target={linesRef} bottom={touch || !paused} />
@@ -1620,6 +1644,7 @@ export function ChatPanel({
             })}
           </SearchResults>
         )}
+        {keptVoice}
       </div>
 
       <footer ref={dockRef} data-dock data-attach-dock="" className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', awaiting && 'flex flex-col justify-end')}>
