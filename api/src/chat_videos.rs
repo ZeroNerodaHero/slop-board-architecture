@@ -224,8 +224,6 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
         &mut out,
         media::CacheFacts {
             access_public: access == media::Access::Public,
-            uploader,
-            site_admin,
             nsfw,
             graphic,
             shown: raw.as_deref().is_some_and(|q| q.split('&').any(|pair| pair == "show=1")),

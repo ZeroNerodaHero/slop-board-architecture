@@ -383,8 +383,6 @@ pub(crate) fn refused(access: &Access) -> Option<ApiError> {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct CacheFacts {
     pub(crate) access_public: bool,
-    pub(crate) uploader: bool,
-    pub(crate) site_admin: bool,
     pub(crate) nsfw: bool,
     pub(crate) graphic: bool,
     pub(crate) shown: bool,
@@ -395,7 +393,7 @@ pub(crate) struct CacheFacts {
 }
 
 pub(crate) fn chat_media_cache(f: CacheFacts) -> &'static str {
-    let private = !f.access_public || !f.canonical_path || f.uploader || f.site_admin || f.nsfw || f.graphic || f.shown || f.in_group || f.adult_context || f.extra_query;
+    let private = !f.access_public || !f.canonical_path || f.nsfw || f.graphic || f.shown || f.in_group || f.adult_context || f.extra_query;
     if private {
         PRIVATE_CACHE
     } else {
@@ -481,8 +479,6 @@ mod tests {
         let public = CacheFacts { access_public: true, canonical_path: true, ..CacheFacts::default() };
         let cases = [
             ("plain public", public, CHAT_MEDIA_CACHE),
-            ("uploader", CacheFacts { uploader: true, ..public }, PRIVATE_CACHE),
-            ("site admin", CacheFacts { site_admin: true, ..public }, PRIVATE_CACHE),
             ("nsfw", CacheFacts { nsfw: true, ..public }, PRIVATE_CACHE),
             ("graphic", CacheFacts { graphic: true, ..public }, PRIVATE_CACHE),
             ("nsfw shown", CacheFacts { nsfw: true, shown: true, extra_query: true, ..public }, PRIVATE_CACHE),
@@ -1294,6 +1290,82 @@ mod tests {
         t.run("UPDATE groups SET adult_content = true WHERE name = $1").await;
         let (status, _, said) = ask(Kind::Image, id, "?show=1").await;
         assert!(status == 403 && said.contains("nsfw. join to see"), "{status} {said}");
+        t.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_picture_everybody_may_see_is_kept_the_same_for_all_and_no_other_is_kept_for_anybody() {
+        let t = town("kpt").await;
+        let mut s = crate::test_state(t.db.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let account = |who: &str| crate::auth::Account { id: t.people[who], name: format!("{}-{who}", t.group) };
+        s.admins = vec![account("admin")];
+        let mut cookies = vec![("visitor", String::new())];
+        for who in ["member", "poster", "admin"] {
+            cookies.push((who, format!("login={}", crate::auth::open_login(&t.db, &account(who)).await.unwrap())));
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, crate::chat_images::routes().with_state(s)).await });
+        let all = |path: String| {
+            let (base, cookies) = (base.clone(), cookies.clone());
+            async move {
+                let mut out = Vec::new();
+                for (who, cookie) in cookies {
+                    let res = reqwest::Client::new().get(format!("{base}/api/chat-images/{path}")).header(header::COOKIE, cookie).header(header::IF_NONE_MATCH, "*").send().await.unwrap();
+                    let kept = res.headers().get(header::CACHE_CONTROL).is_some_and(|v| v == CHAT_MEDIA_CACHE);
+                    assert!(kept || res.headers().get(header::CACHE_CONTROL).is_none_or(|v| v == PRIVATE_CACHE), "{who}: {:?}", res.headers());
+                    out.push((who, res.status().as_u16(), kept));
+                }
+                out
+            }
+        };
+        let everybody = |status: u16, kept: bool| vec![("visitor", status, kept), ("member", status, kept), ("poster", status, kept), ("admin", status, kept)];
+        let sized = |id: Uuid| sqlx::query("UPDATE chat_images SET width = 1, height = 1 WHERE id = $1").bind(id).execute(&t.db);
+        let set = |id: Uuid, what: &'static str| {
+            let db = t.db.clone();
+            async move { sqlx::query(&format!("UPDATE chat_images SET {what} WHERE id = $1")).bind(id).execute(&db).await.unwrap() }
+        };
+
+        let id = upload(&t.db, Kind::Image, t.people["poster"]).await;
+        sized(id).await.unwrap();
+        assert_eq!(all(id.to_string()).await, [("visitor", 401, false), ("member", 403, false), ("poster", 304, false), ("admin", 403, false)], "not posted yet");
+
+        set(id, "posted_kind = 'public', posted_at = now()").await;
+        assert_eq!(all(id.to_string()).await, everybody(304, true), "on a board");
+        assert_eq!(all(format!("{id}?thumb=160")).await, everybody(304, true), "its small picture");
+        assert_eq!(all(format!("{id}?show=1")).await, everybody(304, false), "asked with the cover off");
+        assert_eq!(all(format!("{id}?x=1")).await, everybody(304, false), "another address of it");
+        assert_eq!(all(id.simple().to_string()).await, everybody(304, false), "another spelling of the id");
+
+        for covered in ["graphic", "nsfw"] {
+            set(id, if covered == "nsfw" { "nsfw = true, graphic = false" } else { "graphic = true" }).await;
+            assert_eq!(all(id.to_string()).await, [("visitor", 409, false), ("member", 409, false), ("poster", 304, false), ("admin", 409, false)], "{covered}");
+            assert_eq!(all(format!("{id}?show=1")).await, everybody(304, false), "{covered}, uncovered");
+        }
+        set(id, "nsfw = false").await;
+        assert_eq!(all(id.to_string()).await, everybody(304, true), "plain again");
+
+        remember_removed(&t.db, Kind::Image, id, None).await.unwrap();
+        for path in [id.to_string(), format!("{id}?thumb=160"), format!("{id}?show=1")] {
+            assert_eq!(all(path).await, everybody(410, false), "taken down");
+        }
+        sqlx::query("DELETE FROM media_removed WHERE id = $1").bind(id).execute(&t.db).await.unwrap();
+
+        let open = t.posted(Kind::Image, "general").await;
+        sized(open).await.unwrap();
+        assert_eq!(all(open.to_string()).await, everybody(304, false), "a public group");
+        set(open, "nsfw = true").await;
+        assert_eq!(all(format!("{open}?show=1")).await, [("visitor", 403, false), ("member", 403, false), ("poster", 304, false), ("admin", 304, false)], "hidden in a group");
+        t.run("UPDATE groups SET public = false WHERE name = $1").await;
+        let private = t.posted(Kind::Image, "general").await;
+        sized(private).await.unwrap();
+        assert_eq!(all(private.to_string()).await, [("visitor", 401, false), ("member", 304, false), ("poster", 304, false), ("admin", 403, false)], "a private group");
+
+        let dm = upload(&t.db, Kind::Image, t.people["poster"]).await;
+        sized(dm).await.unwrap();
+        mark_posted(&t.db, Kind::Image, &[&dm.to_string()], &Place::dm(t.people["poster"], t.people["member"])).await.unwrap();
+        assert_eq!(all(dm.to_string()).await, [("visitor", 401, false), ("member", 304, false), ("poster", 304, false), ("admin", 403, false)], "a direct message");
         t.done().await;
     }
 

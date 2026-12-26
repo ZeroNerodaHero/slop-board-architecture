@@ -287,7 +287,7 @@ const TESTS = {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${BASE}/board/${placeOf(state.watches.find(({ slug }) => slug === 't3'))}`);
     await until(page, ({ on }) => on === 'true', 'a favorite from the account');
-    for (const end = Date.now() + 5000; Date.now() < end && !writes(state).includes('/seen'); ) await wait(50);
+    for (const end = Date.now() + 5000; Date.now() < end && !writes(state).endsWith('t3/seen'); ) await wait(50);
     expect(writes(state).endsWith('t3/seen'), `the api is told it was opened: ${writes(state)}`);
   },
   async starNeverJumps(browser) {
@@ -302,9 +302,17 @@ const TESTS = {
         };
         requestAnimationFrame(watch);
       });
+      let late = 0;
+      await context.route(/geist-mono.*\.woff2/, async (route) => {
+        late += 1;
+        await wait(1200);
+        await route.continue().catch(() => undefined);
+      });
       const page = await visit(context, '/board/random/t2');
       await until(page, ({ star, pictures }) => star && pictures, 'the star');
+      await page.waitForFunction(() => [...document.fonts].some((font) => font.family.includes('Geist Mono') && font.status === 'loaded'));
       await wait(400);
+      expect(late > 0, `${width}: the font of the counts was not held back`);
       const places = await page.evaluate(() => [...new Set(window.__stars)]);
       expect(places.length === 1 && places[0].endsWith('true'), `${width}: the star was at ${places.join(' | ')}`);
       await context.close();

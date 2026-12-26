@@ -171,12 +171,11 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
     if let Some(no) = media::refused(&access) {
         return Err(no);
     }
-    let row: Option<(String, i32, Option<Uuid>, bool)> =
-        sqlx::query_as("SELECT a.mime, a.bytes, a.created_by, a.posted_kind IS NOT DISTINCT FROM 'group' FROM chat_audio a WHERE a.id = $1 AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = a.id)").bind(id).fetch_optional(&s.db).await?;
-    let Some((mime, len, by, in_group)) = row else {
+    let row: Option<(String, i32, bool)> =
+        sqlx::query_as("SELECT a.mime, a.bytes, a.posted_kind IS NOT DISTINCT FROM 'group' FROM chat_audio a WHERE a.id = $1 AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = a.id)").bind(id).fetch_optional(&s.db).await?;
+    let Some((mime, len, in_group)) = row else {
         return Err(media::missing(&s.db, Kind::Audio, id).await);
     };
-    let uploader = viewer.is_some() && by == viewer;
     let len = len.max(0) as u64;
     let key = key_of(id, &mime);
     let mut out = HeaderMap::new();
@@ -186,8 +185,6 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
         &mut out,
         media::CacheFacts {
             access_public: access == media::Access::Public,
-            uploader,
-            site_admin,
             in_group,
             extra_query: raw.is_some(),
             canonical_path: media::is_canonical_path(Kind::Audio, id, uri.path()),

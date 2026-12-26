@@ -143,8 +143,9 @@ found threads. each card has the name of its board, also under the chip of a boa
 - a thread of a board that was taken down, a board or thread the login hides, and a deleted thread are in neither. hidden
   words are checked in the page, as for the results.
 - the page keeps the last 10 opened threads and the last `posted` answer under `threads:mine:<account id or guest>`
-  (`frontend/src/infra/my-threads.ts`). leaving an account drops its list, another login drops every other one, and a visitor
-  who logs in keeps what they opened.
+  (`frontend/src/infra/my-threads.ts`). every account's list goes when it is sure that nobody is signed in
+  (`onNobody` in `auth-atoms.ts`: a log out here or in another tab, a session that ended, also when the page opens later), another login
+  drops every other one, and a visitor who logs in keeps what they opened. an api that does not answer drops nothing.
 - the kept rows show at once. an answer within 300 ms, before a touch, may still put a posted thread in its place; a later one
   leaves the rows on screen in their order and adds the new ones below, and it waits while a finger is on the list. the next
   opening sorts all.

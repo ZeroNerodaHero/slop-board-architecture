@@ -317,8 +317,6 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
         &mut out,
         media::CacheFacts {
             access_public: access == media::Access::Public,
-            uploader,
-            site_admin,
             nsfw,
             graphic,
             shown,
