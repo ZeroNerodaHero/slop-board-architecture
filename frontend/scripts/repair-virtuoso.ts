@@ -52,14 +52,15 @@ const REPAIRS = [
   ['    isScrolling: h,\n', '    isScrolling: h,\n    glides: glide,\n'],
   [
     'function xn(t) {',
-    `let fingers = 0, cutWaits = !1, wasAt = 0, rises = !1, wheeled = -1000;
+    `let fingers = 0, cutWaits = !1, wasAt = 0, rises = !1, wheeled = !1;
 function nearsCut(at, waits) {
   const rose = at < wasAt;
   return wasAt = at, rose && cutWaits && fingers === 0 && at - waits < 3000;
 }
 if (typeof window < "u" && window.addEventListener) {
   for (const type of ["touchstart", "touchend", "touchcancel"]) window.addEventListener(type, (e) => fingers = e.touches.length, { capture: !0, passive: !0 });
-  window.addEventListener("wheel", (e) => wheeled = e.deltaY < 0 ? performance.now() : -1000, { capture: !0, passive: !0 });
+  window.addEventListener("wheel", (e) => wheeled = e.deltaY < 0, { capture: !0, passive: !0 });
+  for (const type of ["pointerdown", "touchstart"]) window.addEventListener(type, () => wheeled = !1, { capture: !0, passive: !0 });
 }
 function firmly(el, by) {
   const { overflowY } = el.style;
@@ -84,7 +85,7 @@ function calm(t, held = () => !1) {
 function hold(el, items, lift, size) {
   if (el === null || cr() && navigator.maxTouchPoints) return;
   if (el.style.translate) el.style.translate = "";
-  if (!rises || performance.now() - wheeled > 1000 || el.children.length !== items.length) return;
+  if (!rises || !wheeled || el.children.length !== items.length) return;
   const box = el.closest("[data-virtuoso-scroller]"), high = box.clientHeight, edge = box.scrollTop - lift + high;
   if (box.scrollHeight - box.scrollTop < high * 2) return;
   let off = 0;
