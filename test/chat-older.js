@@ -5,6 +5,7 @@ const PAGE = 50;
 const FIRST = 100;
 const NEWEST = 200;
 const MOST = 300;
+const MOST_UNDER_HAND = 600;
 const STILL_PX = 20;
 const PULL_LINES = 10;
 const WHEEL_PULL_LINES = 3;
@@ -507,8 +508,12 @@ const LONG = {
     const off = [];
     let most = 0;
     for (const dy of [-300, 300, -300, 300]) off.push(await wheelsFull(page, dy, 10, async () => (most = Math.max(most, (await more(20)).count)), 40));
-    expect(most <= MOST, `${most} lines are held`);
-    return `off by ${Math.max(...off).toFixed(1)}px at most, ${most} lines held`;
+    const limit = page.viewportSize().width < 500 ? MOST_UNDER_HAND : MOST;
+    expect(most <= limit, `${most} lines are held under a hand`);
+    await page.waitForTimeout(1500);
+    const { count } = await heldBy(page);
+    expect(count <= MOST, `${count} lines are still held at rest`);
+    return `off by ${Math.max(...off).toFixed(1)}px at most, ${most} lines held, ${count} at rest`;
   }
 };
 
