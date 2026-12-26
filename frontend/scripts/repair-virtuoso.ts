@@ -64,6 +64,10 @@ function firmly(el, by) {
   el.style.overflowY = "hidden", el.scrollTop += by, void el.offsetHeight, el.style.overflowY = overflowY;
   el.dispatchEvent(Object.assign(new Event("scroll"), { suppressFlushSync: !0 }));
 }
+function lifted(el, by) {
+  el.querySelector("[data-testid=virtuoso-item-list]").style.marginTop = "0px", el.scrollTop += by;
+  el.dispatchEvent(Object.assign(new Event("scroll"), { suppressFlushSync: !0 }));
+}
 function calm(t, held = () => !1) {
   return (e) => {
     let since = 0, left = 0, frame = 0;
@@ -92,8 +96,11 @@ function xn(t) {`
     'dt(pt(i, !1), t, b),\n        M(([S, w, L]) => !S && !L && w !== 0),',
     'dt(pt(i, !1), t, b, V(r)),\n        M(([S, w, L, W]) => (!S || !/iP(ad|od|hone)/i.test(navigator.userAgent) && Math.min(W, W - w) < 300 || nearsCut(W, w)) && !L && w !== 0),'
   ],
-  ['      S > 0 ? (N(n, { behavior: "auto", top: -S }), N(t, 0))', '      S > 0 ? (N(n, { behavior: "auto", top: -S, firm: cutWaits }), N(t, 0))'],
-  ['      }), i.current.scrollBy(h);', '      }), h.firm ? firmly(i.current, h.top) : i.current.scrollBy(h);'],
+  [
+    'S > 0 ? (N(n, { behavior: "auto", top: -S }), N(t, 0)) : (N(t, 0), N(n, { behavior: "auto", top: -S }));',
+    'S > 0 ? (N(n, { behavior: "auto", top: -S, firm: cutWaits }), N(t, 0)) : (N(n, { behavior: "auto", top: -S, lifts: et(t) < 0 }), N(t, 0));'
+  ],
+  ['      }), i.current.scrollBy(h);', '      }), h.firm ? firmly(i.current, h.top) : h.lifts ? lifted(i.current, h.top) : i.current.scrollBy(h);'],
   ['        Mt(1)\n      ),\n      x\n', `        Mt(1)
       ),
       () => {
