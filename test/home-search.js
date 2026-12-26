@@ -14,7 +14,8 @@ const LONG = 'averyveryverylongboardslugthatis';
 const board = (slug, i = 0) => ({ slug, title: slug, hue: 120 + i * 90, slots: 100, threads: 30, posts: 50, images: 0, archived: 3, category: 'main' });
 const boards = ['tech', LONG].map(board);
 const post = (i) => ({ id: i + 1, text: `post ${i} with a few words`, at: NOW - 9e6 + i * 60000, op: i === 0, images: [], audio: null, file: null, reply: null });
-const thread = (i) => ({ board: i % 2 ? LONG : 'tech', hue: 120 + (i % 2) * 90, slug: i ? `t${i}` : 'one', subject: i % 2 ? 'an apple title that goes on and on until it does not fit on any phone' : 'apple pie', archived: i === 2, at: NOW - i * 9e7, line: i === 3 ? 'words before the apple in the text' : null });
+const thread = (i) => ({ board: i % 2 ? LONG : 'tech', hue: 120 + (i % 2) * 90, slug: i ? `t${i}` : 'one', subject: i % 2 ? 'an apple title that goes on and on until it does not fit on any phone' : 'apple pie', archived: i === 2, at: NOW - i * 9e7, line: i === 3 ? 'words before the apple in the text' : null, text: 'words before the apple in the text', thumb: i % 2 ? null : `/api/chat-images/${i}`, video: i === 4, no: i + 1 });
+const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const kind = (items, more = false) => ({ items, more });
 const none = { boards: kind([]), threads: kind([]), replies: kind([]), groups: kind([]), people: kind([]) };
 const everything = {
@@ -125,13 +126,16 @@ const seen = (page) =>
       reach: ['#home-search-open', '#home-search-close'].filter(reach).join(' '),
       words: field?.value.replace('\u200b', ''),
       chip: document.querySelector('#home-search-chip')?.textContent,
-      names: [...document.querySelectorAll('[data-found=threads] li a')].filter((row) => /^\/\w+\//.test(row.textContent)).length,
+      names: [...document.querySelectorAll('[data-found=threads] [data-line]')].filter((line) => /^\/\w+\//.test(line.textContent)).length,
+      cards: [...document.querySelectorAll('[data-card]')].map((card) => card.dataset.card).join(' '),
+      boxes: [...document.querySelectorAll('[data-card]')].map((card) => Math.round(card.getBoundingClientRect().height)).join(' '),
       on: document.activeElement?.id,
       top: list?.scrollTop,
-      kinds: [...document.querySelectorAll('[data-found]')].map((part) => part.querySelector('h2').textContent).join(' '),
+      kinds: [...document.querySelectorAll('[data-found]')].map((part) => part.dataset.found).join(' '),
+      heads: [...document.querySelectorAll('[data-found] h2')].map((head) => head.textContent).join(' '),
       marks: document.querySelectorAll('#search-results mark').length,
       rows: [...document.querySelectorAll('#search-results li a')].map((row) => row.getAttribute('href')),
-      high: [...new Set([...document.querySelectorAll('#search-results li a')].map((row) => row.getBoundingClientRect().height))],
+      high: [...new Set([...document.querySelectorAll('#search-results li a:not([data-card])')].map((row) => row.getBoundingClientRect().height))],
       text: list?.textContent,
       wide: Math.max(document.documentElement.scrollWidth - innerWidth, list ? list.scrollWidth - list.clientWidth : 0),
       path: location.pathname + location.hash,
@@ -153,7 +157,7 @@ const start = async (page, words) => {
   await until(page, (now) => now.on === 'home-search', 'the field has no focus');
   if (words) await page.keyboard.insertText(words);
 };
-const ALL = 'boards2 threads5+ groups3 people5+';
+const ALL = 'threads boards groups people';
 const results = (now) => now.words === 'apple' && now.kinds === ALL;
 const plain = (now) => !now.field && now.on === 'home-search-open' && now.path === '/';
 const shot = async (page, name) => {
@@ -281,7 +285,7 @@ const TESTS = {
           await page.keyboard.type('apple');
           const full = await until(page, results, 'the results');
           await shot(page, `${width}-${scheme}-results`);
-          expect(full.high.join() === '44' && full.wide <= 0 && full.marks >= 15, `rows ${full.high}, ${full.wide} too wide, ${full.marks} marks`);
+          expect(full.high.join() === '44' && full.wide <= 0 && full.marks >= 15 && full.heads === 'boards groups people' && full.cards === 'wide half half mini mini', `${full.heads}, ${full.cards}, rows ${full.high}, ${full.wide} too wide, ${full.marks} marks`);
           expect(full.text.includes('archive') && full.text.includes('before the apple') && !full.text.includes('says'), 'the archive mark or the plain line');
           await page.locator(FIELD).fill('zzz');
           await until(page, (at) => at.text === 'nothing found', 'nothing found');
@@ -429,7 +433,7 @@ const TESTS = {
     await start(page);
     const now = await yours(page, 'own1 t4 t2 t1 own3', 'the list');
     expect(page.server.yoursAsked[0].join() === 'tech/t4,tech/t2,tech/t1', `asked ${page.server.yoursAsked}`);
-    expect(now.kinds === 'your threads5' && now.wide <= 0, `the heading is ${now.kinds}`);
+    expect(now.kinds === 'yours' && now.heads === '' && now.cards === 'wide half half mini mini' && now.wide <= 0, `the list is ${now.kinds} ${now.heads} ${now.cards}`);
     await shot(page, 'yours');
     const looks = (selector) =>
       page.locator(selector).first().evaluate((row) => [row, ...row.children].map((el) => [el.tagName, el.className, getComputedStyle(el).font, row === el ? row.getBoundingClientRect().height : 0].join()).join('|'));
@@ -449,7 +453,7 @@ const TESTS = {
     const { yours: before } = await until(page, (now) => now.yours.split(' ').length === 20, 'the list');
     await page.evaluate(() => (document.querySelector('[data-search-yours]').scrollTop = 176));
     await wait(200);
-    await page.locator('[data-search-yours] a[href$="/t5"]').tap();
+    await page.locator('[data-search-yours] a[href$="/t2"]').tap();
     await page.locator('#p1').waitFor();
     await wait(300);
     await page.evaluate(() => history.back());
@@ -460,7 +464,7 @@ const TESTS = {
     await page.evaluate(() => history.back());
     await until(page, plain, 'one back closes the search');
     await start(page);
-    await until(page, (at) => at.yours.startsWith('t5 t0 '), 'the opened thread is first the next time');
+    await until(page, (at) => at.yours.startsWith('t2 t0 '), 'the opened thread is first the next time');
   },
   'a late answer never moves the rows on screen, and waits for a finger': async (open) => {
     let letGo;
@@ -591,17 +595,48 @@ const TESTS = {
     await wait(100);
     expect((await seen(page)).chip === undefined, 'the chip came before the space');
     await page.keyboard.type(' apple');
-    const now = await until(page, (at) => at.chip === '/tech/' && at.words === 'apple' && at.kinds === 'threads2', 'the threads of the board');
+    const now = await until(page, (at) => at.chip === '/tech/' && at.words === 'apple' && at.kinds === 'threads' && at.rows.length === 2, 'the threads of the board');
     expect(now.names === 0 && now.on === 'home-search' && page.asked.at(-1) === '/tech/ apple', `${now.names} rows with the name, asked ${page.asked}`);
     await page.locator('#search-results a[href="/board/tech/one"]').tap();
     await page.locator('#p1').waitFor();
     await page.evaluate(() => history.back());
-    await until(page, (at) => at.chip === '/tech/' && at.words === 'apple' && at.kinds === 'threads2', 'the chip and the words again');
+    await until(page, (at) => at.chip === '/tech/' && at.words === 'apple' && at.kinds === 'threads' && at.rows.length === 2, 'the chip and the words again');
     await page.locator('#home-search-chip-drop').tap();
     await until(page, results, 'the results of the whole site');
     await closed(page);
     await start(page);
     expect((await seen(page)).chip === undefined, 'the chip came back on the home page');
+  },
+  'the pictures come late, or never, and no card moves': async (open) => {
+    let letGo;
+    const held = new Promise((done) => (letGo = done));
+    const page = await open('ann', { found: () => everything });
+    await page.route('**/api/chat-images/**', async (route) => {
+      await held;
+      return route.request().url().includes('/2') ? route.fulfill({ status: 404, body: '' }) : route.fulfill({ contentType: 'image/png', body: PICTURE });
+    });
+    await visit(page);
+    await start(page, 'apple');
+    const before = await until(page, results, 'the results');
+    const drawn = () => page.evaluate(() => [...document.querySelectorAll('[data-card] img')].filter((img) => img.naturalWidth > 0).length);
+    expect((await drawn()) === 0, 'a picture is there too early');
+    letGo();
+    await page.evaluate(() => (document.querySelector('[data-search-found]').scrollTop = 300));
+    for (const end = Date.now() + 8000; (await drawn()) < 2 && Date.now() < end; ) await wait(60);
+    await page.locator('[data-card][href$="/t2"] [data-quote]').waitFor();
+    const after = await seen(page);
+    expect((await drawn()) === 2 && after.boxes === before.boxes, `${before.boxes} became ${after.boxes}`);
+    expect((await page.locator('[data-card] [data-play-mark]').count()) === 1, 'the play mark');
+  },
+  'one, two and three threads fill the width': async (open) => {
+    for (const [count, cards] of [[1, 'lone'], [2, 'wide wide'], [3, 'wide half half'], [4, 'wide half half wide'], [6, 'wide half half mini mini wide']]) {
+      const page = await open('ann', { found: () => ({ ...none, threads: kind(many(count, thread)) }) });
+      await visit(page);
+      await start(page, 'apple');
+      const now = await until(page, (at) => at.rows.length === count, `${count} threads`);
+      expect(now.cards === cards, `${count} threads are ${now.cards}`);
+      await page.context().close();
+    }
   },
   'every row leads to its page': async (open) => {
     const page = await open(null);
@@ -641,7 +676,7 @@ const TESTS = {
     const page = await open('ann', { found: () => ({ ...none, threads: kind([rotten, thread(1)]), replies: kind([{ ...thread(0), id: 30, line: 'an apple' }]) }) });
     await visit(page);
     await start(page, 'apple');
-    await until(page, (now) => now.kinds === 'threads1', 'the hidden word');
+    await until(page, (now) => now.kinds === 'threads' && now.rows.length === 1, 'the hidden word');
   },
   'a hidden word in the first text keeps a thread out, found by its title or its text': async (open) => {
     const texts = { t1: 'a **rotten** core', t2: null, t3: 'rotten words, long before the line', t4: 'a good core' };
@@ -649,7 +684,7 @@ const TESTS = {
     const page = await open('ann', { found: () => ({ ...none, threads: kind(threads) }) });
     await visit(page);
     await start(page, 'apple');
-    const { rows } = await until(page, (now) => now.kinds === 'threads2', 'the hidden word');
+    const { rows } = await until(page, (now) => now.kinds === 'threads' && now.rows.length === 2, 'the hidden word');
     expect(rows.join(' ') === `/board/tech/t2 /board/tech/t4`, `the rows are ${rows}`);
   },
 };

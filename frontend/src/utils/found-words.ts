@@ -44,11 +44,11 @@ export function holdsWords(text: string, query: string): boolean {
   return words.length > 0 && words.every((word) => !hitsOf(text, [word]).next().done)
 }
 
-export function foundLine(text: string, query: string): string {
+export function foundLine(text: string, query: string, lead = LINE_LEAD): string {
   const letters = [...text]
   const first = hitsOf(text, wordsOf(query)).next()
   const at = first.done ? 0 : Array.from(text.slice(0, first.value.at)).length
-  let from = Math.max(0, at - LINE_LEAD)
+  let from = Math.max(0, at - lead)
   const gap = from > 0 ? letters.indexOf(' ', from) : -1
   if (gap >= 0 && gap < at) from = gap + 1
   const to = from + LINE_MOST

@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::auth::{counted_ip, Me};
 use crate::boards::{poster_from, private_json};
 use crate::follows::{SEARCH_PER_MINUTE, SEARCH_WINDOW_SECS};
-use crate::site_search::PLACE_COLS;
+use crate::site_search::{Place, PLACE_COLS};
 use crate::{ApiError, AppState};
 
 const THREADS: i64 = 20;
@@ -23,23 +23,18 @@ const STILL_LISTED: &str = "b.archived_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM board_filter_hides h WHERE h.user_id = $1 AND h.thread_id = t.id)";
 
 #[derive(sqlx::FromRow)]
-struct Place {
-    board: String,
-    hue: i16,
-    slug: String,
-    subject: String,
-    archived: bool,
-    excerpt: Option<String>,
+struct Listed {
+    #[sqlx(flatten)]
+    place: Place,
     at: Option<DateTime<Utc>>,
 }
 
-fn shown(rows: Vec<Place>) -> Vec<Value> {
+fn shown(rows: Vec<Listed>) -> Vec<Value> {
     rows.into_iter()
         .map(|row| {
-            json!({
-                "board": row.board, "hue": row.hue, "slug": row.slug, "subject": row.subject, "archived": row.archived,
-                "excerpt": row.excerpt, "at": row.at.map(|at| at.timestamp_millis()),
-            })
+            let mut shown = row.place.shown();
+            shown["at"] = json!(row.at.map(|at| at.timestamp_millis()));
+            shown
         })
         .collect()
 }
@@ -52,6 +47,7 @@ fn posted_sql() -> String {
            FROM (SELECT thread_id, public_id, created_at FROM board_posts WHERE poster_hash = $2 ORDER BY public_id DESC LIMIT $3) mine
            GROUP BY thread_id
          ) own JOIN board_threads t ON t.id = own.thread_id JOIN boards b ON b.id = t.board_id
+         LEFT JOIN board_posts op ON op.thread_id = t.id AND op.is_op
          WHERE {STILL_LISTED}
          ORDER BY own.newest DESC
          LIMIT $4"
@@ -74,6 +70,7 @@ async fn opened(db: &PgPool, me: Option<Uuid>, raw: &str) -> Result<Vec<Value>, 
     let sql = format!(
         "SELECT {PLACE_COLS}, NULL::timestamptz AS at
          FROM unnest($2::text[], $3::text[]) AS r(board, slug) JOIN boards b ON b.slug = r.board JOIN board_threads t ON t.board_id = b.id AND t.slug = r.slug
+         LEFT JOIN board_posts op ON op.thread_id = t.id AND op.is_op
          WHERE {STILL_LISTED}"
     );
     sqlx::query_as(&sql).bind(me).bind(boards).bind(slugs).fetch_all(db).await.map(shown)
@@ -227,6 +224,7 @@ mod tests {
         assert_eq!(slugs(&ann["posted"]), ["one", "two", "old"], "once each, by the newest own post, no removed board and no removed post");
         assert_eq!(ann["posted"][2]["archived"], json!(true));
         assert_eq!((&ann["posted"][0]["excerpt"], &ann["posted"][2]["excerpt"]), (&json!("first words"), &Value::Null));
+        assert_eq!((&ann["posted"][0]["thumb"], &ann["posted"][0]["video"]), (&Value::Null, &json!(false)));
         assert!(ann["posted"][0]["at"].as_i64().unwrap() >= ann["posted"][1]["at"].as_i64().unwrap());
         assert_eq!(slugs(&ben["posted"]), ["two"]);
         assert_eq!(nobody, json!({ "posted": [], "opened": [] }));
