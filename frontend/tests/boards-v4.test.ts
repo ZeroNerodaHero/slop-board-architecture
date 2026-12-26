@@ -106,7 +106,7 @@ test('the board list refetches on focus so a new board shows up', () => {
 })
 
 test('archive pages keep loading while the end is in view', () => {
-  assert.match(board, /useEffect\(loadNext, \[archive\.pages, archive\.more, grow, list\.more, list\.cards\.length, open\]\)/)
+  assert.match(board, /useEffect\(loadNext, \[archive\.pages, archive\.more, grow, list\.more, list\.loaded, list\.cards\.length, open\]\)/)
 })
 
 test('the thread page is the stage pane only', () => {

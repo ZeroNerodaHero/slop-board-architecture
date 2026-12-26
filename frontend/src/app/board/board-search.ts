@@ -127,6 +127,7 @@ export interface BoardCards {
   lines: ReadonlyMap<string, string | null>
   clean: (card: ThreadCard, query: string) => boolean
   waiting: boolean
+  loaded: number
   growing: boolean
   broken: boolean
   failure: unknown
@@ -137,7 +138,7 @@ export interface BoardCards {
 
 const NO_CARDS: ThreadCard[] = []
 const NO_LINES: ReadonlyMap<string, string | null> = new Map()
-export const NOTHING: BoardCards = { all: NO_CARDS, cards: NO_CARDS, words: '', lines: NO_LINES, clean: () => true, waiting: false, growing: false, broken: false, failure: null, retry: () => undefined, more: false, next: () => undefined }
+export const NOTHING: BoardCards = { all: NO_CARDS, cards: NO_CARDS, words: '', lines: NO_LINES, clean: () => true, waiting: false, loaded: 0, growing: false, broken: false, failure: null, retry: () => undefined, more: false, next: () => undefined }
 
 const related = (a: string, b: string) => a.startsWith(b) || b.startsWith(a)
 
@@ -202,12 +203,13 @@ export function useBoardCards({
     lines,
     clean,
     waiting: asks && !server.failure && (!exact || further),
+    loaded: given?.threads.items.length ?? 0,
     growing: archive && asks && !!answer?.threads.more,
     broken,
     failure: asks ? server.failure : null,
     retry: server.retry,
-    more: archive && asks && more && !broken,
-    next
+    more: archive && exact && more && !broken,
+    next: () => queueMicrotask(next)
   }
 }
 

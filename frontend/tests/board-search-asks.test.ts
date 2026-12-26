@@ -8,18 +8,24 @@ const hide = (...words: string[]) => Object.assign(globalThis, { hidden: { words
 await setStage(
   [
     [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ children }) => children'],
-    [/\/BoardPage\.tsx$/, 'export const BoardColumn = ({ children }) => children'],
     [/\/board-drop\.tsx$/, 'export const useBoardDrop = () => ({ over: false, handlers: {}, refusal: null })'],
     [/\/ThreadSidebar\.tsx$/, `export const ThreadSidebar = ({ list }) => shows('list ' + list.cards.map((card) => card.slug).join(' '))`],
     [/\/board\/prefs\.tsx$/, 'export const useFilters = () => ({ filters: globalThis.hidden, ready: true })']
   ],
   '/',
-  /\/app\/board\/stage\.tsx$/
+  /\/app\/board\/(stage|BoardPage)\.tsx$/
 )
+
+let room = 24
+let held = 5
+const list = () => stage.shown.find((one) => one.startsWith('list '))
+const count = () => (list()?.split(' ').filter(Boolean).length ?? 1) - 1
+const { createElement } = document
+document.createElement = ((name: string) => Object.defineProperties(Object.assign(createElement(name), { clientHeight: 0, offsetHeight: 0, offsetTop: 0 }), { scrollHeight: { get: () => (count() < room ? 0 : 10_000) } })) as typeof createElement
 
 const { startEvents } = await import('../src/infra/events.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
-const { setBoardQuery } = await import('../src/app/board/board-search.ts')
+const { archivePlace, setBoardQuery } = await import('../src/app/board/board-search.ts')
 const { BoardStage } = await import('../src/app/board/stage.tsx')
 
 const NOW = 1_800_000_000_000
@@ -33,11 +39,24 @@ const card = (no: number, text: string) => ({
 const hit = (no: number, line: string) => ({ board: 'tech', hue: 1, slug: `t${no}`, subject: `number ${no}`, archived: false, at: no, line, excerpt: 'words', text: 'words', no })
 
 let live: ReturnType<typeof card>[] = []
+let old: ReturnType<typeof card>[] = []
 let lines: (no: number) => string = () => 'the winter'
 
 stage.answer = (path, search) => {
   if (path === '/api/boards') return says(200, { boards: [board], totals: {}, at: 1 })
   if (path === '/api/boards/tech/threads') return says(200, { board, threads: live, next: null })
+  if (path === '/api/boards/tech/archive') {
+    const from = Number([...search.values()].find((one) => one.startsWith('from'))?.slice(4) ?? 0)
+    return says(200, { board, threads: old.slice(from, from + held), next: from + held < old.length ? `from${from + held}` : null })
+  }
+  if (path === '/api/search/all' && search.get('archived')) {
+    const asked = search.get('q')!.split(' ')
+    const before = Number(search.get('cursor') ?? Infinity)
+    typed.push(`${search.get('q')}${before === Infinity ? '' : ' +'}`)
+    const left = old.filter((one) => one.opNum < before && asked.every((word) => one.opText.includes(word)))
+    const items = left.slice(0, PAGE).map((one) => ({ ...hit(one.opNum, one.opText), archived: true, archivedAt: one.opNum }))
+    return says(200, { boards: none, groups: none, people: none, threads: { items, more: left.length > PAGE, next: `${items.at(-1)?.no}` } })
+  }
   if (path === '/api/search/all') {
     const before = Number(search.get('before') ?? Infinity)
     const left = live.filter((one) => one.opNum < before).sort((a, b) => b.opNum - a.opNum)
@@ -47,11 +66,14 @@ stage.answer = (path, search) => {
 }
 
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: NOW })
+const later = setTimeout
+Object.assign(globalThis, { setTimeout: (run: () => void, ms = 0) => later(run, ms), requestAnimationFrame: (draw: () => void) => later(draw, 16), cancelAnimationFrame: clearTimeout })
 startEvents()
 
 const BOARD = '/board/tech'
+const ARCHIVE = '/board/tech/archive'
+const typed: string[] = []
 const searches = () => stage.asks.filter((ask) => ask.path === '/api/search/all').length
-const list = () => stage.shown.find((one) => one.startsWith('list '))
 const visit = async (to: string) => {
   go(to)
   await pass(200)
@@ -70,14 +92,19 @@ async function posted(no: number, text: string) {
 
 beforeEach(async () => {
   hide()
+  room = 24
+  held = 5
+  typed.length = 0
+  old = Array.from({ length: 200 }, (_, i) => card(1000 - i, `the ${i % 3 === 0 ? 'winter' : 'summer'}`))
   lines = () => 'the winter'
   live = Array.from({ length: 150 }, (_, i) => card(i + 1, words(200)))
-  await openPage('/', { '/board/:board': BoardStage })
+  await openPage('/', { '/board/:board': BoardStage, '/board/:board/archive': BoardStage })
   link(true)
 })
 
 afterEach(async () => {
   setBoardQuery('tech', '')
+  setBoardQuery(archivePlace('tech'), '')
   leave()
   link(false)
   await pass(1_000)
@@ -136,4 +163,55 @@ test('a copy kept from an earlier visit never stands in for the list of the boar
   await posted(201, words(100))
   assert.equal(await search('the'), 0)
   assert.doesNotMatch(list() ?? '', /t900/)
+})
+
+async function type(words: string, gap: number) {
+  for (let i = 1; i <= words.length; i++) {
+    setBoardQuery(archivePlace('tech'), words.slice(0, i))
+    await pass(gap)
+  }
+}
+
+test('typing on in the archive loads no more pages for the words before', async () => {
+  await visit(ARCHIVE)
+  await type('the winter', 110)
+  await pass(1_000)
+  const before = typed.filter((one) => /^the( \+)?$/.test(one))
+  assert.ok(before.length <= 2, `${before.length} searches for "the"`)
+  assert.ok(typed.length <= 5, typed.join(', '))
+  assert.equal(typed.at(-1)?.replace(' +', ''), 'the winter')
+})
+
+test('a longer way down the archive still loads more for the words in the box', async () => {
+  await visit(ARCHIVE)
+  await type('the winter', 110)
+  await pass(1_000)
+  assert.ok(count() >= 24 && count() < 67, `${count()} fill the window`)
+  room = 1000
+  setBoardQuery(archivePlace('tech'), 'the')
+  await pass(1_500)
+  assert.equal(count(), 200, 'every thread')
+})
+
+test('words searched before still load more when they are back in the box', async () => {
+  await visit(ARCHIVE)
+  for (const words of ['summer', 'winter']) {
+    setBoardQuery(archivePlace('tech'), words)
+    await pass(1_000)
+  }
+  typed.length = 0
+  room = 1000
+  setBoardQuery(archivePlace('tech'), 'summer')
+  await pass(1_500)
+  assert.equal(count(), 133, 'every summer')
+  assert.ok(typed.every((one) => one === 'summer +'), typed.join(', '))
+})
+
+test('a page with only threads that the archive holds already is followed by the next one', async () => {
+  held = 50
+  await visit(ARCHIVE)
+  room = 1000
+  await type('the', 110)
+  await pass(1_500)
+  assert.equal(count(), 200, typed.join(', '))
 })
