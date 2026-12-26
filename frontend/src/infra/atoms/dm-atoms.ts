@@ -162,6 +162,8 @@ const listSoon = askSoon(() => {
   else void loadDms();
 });
 
+const liveAfter = ({ live }: Load, page: DmLine[]): DmLine[] => live.filter((l) => l.id > (page.at(-1)?.id ?? 0));
+
 function startLoad(name: string, reads: Reads): Load {
   let hear!: Load['hear'];
   let end!: Load['end'];
@@ -576,6 +578,7 @@ function withoutNewest(name: string, thread: Thread): Thread {
   if (gone.length === 0) return thread;
   const read = reads.get(name)?.id ?? 0;
   if (!thread.missed) noteLast(name, gone.at(-1)!);
+  loading.get(name)?.live.push(...gone);
   return { ...thread, lines: thread.lines.slice(0, keep), missed: [...gone.filter((l) => l.id > read).map(({ id, from }) => ({ id, from })), ...(thread.missed ?? [])] };
 }
 
@@ -801,7 +804,7 @@ async function fetchThread(name: string, quiet = false, latest = false): Promise
       const [top, end] = [past[0]?.id ?? 0, past.at(-1)?.id ?? 0];
       const apartNow = !!prev?.missed && fresh.length > 0 && fresh[0]!.id > end;
       const away = !load.latest && past.length > 0 && readsBack(name) && (long || !!prev?.missed);
-      const live = prev?.missed ? load.live.filter((l) => l.id > (lines.at(-1)?.id ?? 0)) : [];
+      const live = late.redo(sinceRenamed(liveAfter(load, lines), me));
       return {
         ...prev,
         lines: away ? merge(past, fresh.filter((l) => known.has(l.id) && l.id >= top && l.id <= end)) : merge(merge(apartNow ? [] : past.filter((l) => l.id >= from), fresh), live),
@@ -905,9 +908,9 @@ export async function loadNewerDm(name: string): Promise<boolean> {
       newerRetryAt.delete(name);
       holdThread(name, (prev) => {
         const joined = reachedNewest(prev, lines);
-        const more = late.redo(sinceRenamed(lines, me));
+        const more = late.redo(sinceRenamed([...lines, ...(joined ? liveAfter(load, lines) : [])], me));
         const missed = prev?.missed?.filter((l) => l.id > (lines.at(-1)?.id ?? 0));
-        return withoutOldest(name, { ...prev, lines: merge(merge(prev?.lines ?? [], more), joined ? load.live : []), missed: joined ? undefined : missed, loaded: prev?.loaded ?? false, start: prev?.start ?? false });
+        return withoutOldest(name, { ...prev, lines: merge(prev?.lines ?? [], more), missed: joined ? undefined : missed, loaded: prev?.loaded ?? false, start: prev?.start ?? false });
       });
       openThread(name);
       return true;
@@ -1336,6 +1339,7 @@ function openHits() {
 }
 
 store.sub(shieldLocksAtom, () => {
+  for (const load of loading.values()) load.live = lockedLines(load.live);
   store.set(dmThreadsAtom, Object.fromEntries(Object.entries(store.get(dmThreadsAtom)).map(([name, t]) => [name, { ...t, lines: lockedLines(t.lines) }])));
   store.set(
     dmsAtom,
@@ -1487,7 +1491,8 @@ function openAround(name: string, id: number): Promise<boolean | null> {
       const prev = store.get(dmThreadsAtom)[name];
       if (!prev) return null;
       const joined = reachedNewest(prev, newer);
-      const lines = merge(late.redo(sinceRenamed([...older, ...newer], me)), joined ? load.live : []);
+      const page = [...older, ...newer];
+      const lines = late.redo(sinceRenamed(merge(page, joined ? liveAfter(load, page) : []), me));
       if (!lines.some((l) => l.id === id)) return false;
       const [read, end] = [reads.get(name)?.id ?? 0, lines.at(-1)!.id];
       const last = newestLine(prev);

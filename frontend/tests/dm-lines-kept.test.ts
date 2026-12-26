@@ -14,6 +14,7 @@ let theirs = (n: number) => n % 2 === 0
 let gate: Promise<void> | null = null
 let onPage: () => void = () => undefined
 let refuses = false
+let newestGate: Promise<void> | null = null
 let deletes: Promise<void> | null = null
 let asked: string[] = []
 let reads: string[] = []
@@ -88,13 +89,15 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   const fails = refuses
   onPage()
   if (before || after !== null) await gate
+  else await newestGate
   if (fails) return Response.json({ error: 'no' }, { status: 503 })
   return Response.json({ name: thread[1], friends: true, lines: lines.map((n) => lineAt(n, thread[1])) })
 }) as typeof fetch
 
 const { store } = await import('../src/infra/store.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { closeAllDms, deleteDm, dmJumpAtom, dmNoticeAtom, dmOpenAtom, dmReadingAtom, dmsAtom, dmsShown, dmThreadsAtom, hideDms, latestDm, loadNewerDm, loadOlderDm, openChats, openDm, openDmLine, pickDm, removeDm, selectDm, showDms } = await import(
+const { shieldLocksAtom } = await import('../src/infra/atoms/shield-state.ts')
+const { append, closeAllDms, deleteDm, dmJumpAtom, dmNoticeAtom, dmOpenAtom, dmReadingAtom, dmsAtom, dmsShown, dmThreadsAtom, hideDms, latestDm, loadNewerDm, loadOlderDm, openChats, openDm, openDmLine, pickDm, removeDm, selectDm, showDms } = await import(
   '../src/infra/atoms/dm-atoms.ts'
 )
 const { startEvents } = await import('../src/infra/events.ts')
@@ -122,6 +125,24 @@ function held() {
     free()
     await settle(20)
   }
+}
+
+function heldNewest() {
+  let free: () => void = () => undefined
+  newestGate = new Promise((done) => (free = done))
+  return async () => {
+    newestGate = null
+    free()
+    await settle(20)
+  }
+}
+
+const looksAt = (seen: number[]) => {
+  const rows = thread().lines.map(({ id }) => {
+    const top = seen.includes(id) ? 1 : id < seen[0]! ? -10 : 100
+    return { dataset: { id: String(id) }, offsetHeight: 1, getBoundingClientRect: () => ({ top, bottom: top + 1, left: 0, right: 1 }) }
+  })
+  return { clientHeight: 10, querySelectorAll: () => rows, getBoundingClientRect: () => ({ top: 0, bottom: 10, left: 0, right: 1 }) } as unknown as HTMLElement
 }
 
 const whole = (lines = ids()) => assert.deepEqual(lines, mail.filter((n) => n >= lines[0]! && n <= lines.at(-1)!), 'no line is missing or there twice')
@@ -191,6 +212,7 @@ beforeEach(async () => {
   mail = range(1, ALL)
   theirs = (n) => n % 2 === 0
   gate = null
+  newestGate = null
   deletes = null
   refuses = false
   onPage = () => undefined
@@ -327,6 +349,134 @@ test('lines that come in as the newest page is on its way join without a hole', 
     mail = range(1, ALL)
     store.set(dmsAtom, [{ ...person('bob'), unread: 0 }])
   }
+})
+
+async function whileNewestIsFetched(refresh: () => void, meanwhile: () => void) {
+  const answer = heldNewest()
+  refresh()
+  await until(() => asked.includes('bob newest'))
+  meanwhile()
+  hideDms()
+  store.set(dmReadingAtom, null)
+  await answer()
+  await until(() => !!thread()?.loaded)
+}
+
+const REFRESH: Record<string, () => void> = {
+  'a press for the newest': () => void latestDm('bob'),
+  'a lost link': () => Socket.live!.close()
+}
+
+for (const [way, refresh] of Object.entries(REFRESH)) {
+  test(`a line that comes in as ${way} fetches the newest page is there after the chat is closed`, async () => {
+    theirs = () => true
+    await readBack(12)
+    asked = []
+    const link = Socket.live
+    await whileNewestIsFetched(refresh, () => arrives(ALL + 1))
+    assert.equal(Socket.live !== link, way === 'a lost link')
+    whole()
+    assert.equal(ids().at(-1), ALL + 1)
+    assert.equal(unread(), way === 'a lost link' ? 1 : 0)
+    arrives(ALL + 2)
+    whole()
+    assert.equal(ids().at(-1), ALL + 2)
+    showDms()
+    assert.equal(unread(), 0)
+    await toTheStart()
+  })
+}
+
+test('a line deleted before the newest page lands does not come back', async () => {
+  for (const leaves of [true, false]) {
+    await readBack(12)
+    asked = []
+    const answer = heldNewest()
+    const going = latestDm('bob')
+    await until(() => asked.includes('bob newest'))
+    for (const n of [ALL + 1, ALL + 2, ALL + 3]) arrives(n)
+    mail = mail.filter((n) => n !== ALL + 2)
+    Socket.live!.hear({ type: 'dm_delete', id: ALL + 2, from: 'bob', to: 'ann' })
+    Socket.live!.hear({ type: 'dm_react', id: ALL + 3, from: 'bob', to: 'ann', emoji: '👍', on: true })
+    if (leaves) hideDms()
+    await answer()
+    await going
+    whole()
+    assert.deepEqual(ids().slice(-2), [ALL + 1, ALL + 3])
+    assert.deepEqual(thread().lines.at(-1)!.reactions?.map((r) => r.emoji), ['👍'])
+    closeAllDms()
+    mail = range(1, ALL)
+    store.set(dmsAtom, [{ ...person('bob'), unread: 0 }])
+  }
+})
+
+test('a line deleted before the last page of newer lines lands does not come back', async () => {
+  await readBack(12)
+  while (ids().at(-1)! < ALL - 50) await loadNewerDm('bob')
+  mail = mail.filter((n) => n !== ALL - 10)
+  Socket.live!.hear({ type: 'dm_delete', id: ALL - 10, from: 'bob', to: 'ann' })
+  const land = held()
+  const going = loadNewerDm('bob')
+  await settle()
+  arrives(ALL + 1)
+  arrives(ALL + 2)
+  mail = mail.filter((n) => n !== ALL + 1)
+  Socket.live!.hear({ type: 'dm_delete', id: ALL + 1, from: 'ann', to: 'bob' })
+  await land()
+  await going
+  assert.equal(thread().missed, undefined)
+  whole()
+  assert.equal(ids().at(-1), ALL + 2)
+})
+
+test('lines the window let go as the newest page was fetched are there after the chat is closed', async () => {
+  const hide = dmsShown(() => looksAt(thread().lines.slice(0, 5).map((l) => l.id)))
+  await readBack(3)
+  for (let n = ALL + 1; n <= ALL + 99; n++) arrives(n)
+  assert.equal(ids().length, MOST - 1)
+  assert.equal(thread().missed, undefined)
+  asked = []
+  await whileNewestIsFetched(REFRESH['a lost link']!, () => {
+    arrives(ALL + 100)
+    assert.equal(thread().missed, undefined)
+    arrives(ALL + 101)
+    assert.ok(thread().missed)
+  })
+  whole()
+  assert.equal(ids().at(-1), ALL + 101)
+  hide()
+  dmsShown()
+})
+
+test('a line of your own locked before the newest page lands stays locked', async () => {
+  await readBack(12)
+  asked = []
+  const answer = heldNewest()
+  const going = latestDm('bob')
+  await until(() => asked.includes('bob newest'))
+  mail.push(ALL + 1)
+  append('bob', { id: ALL + 1, from: 'ann', text: 'a secret', at: ALL + 1, images: [], reply: null, sealed: { mid: 'm' }, lock: 'ok' }, ALL + 1)
+  store.set(shieldLocksAtom, 1)
+  hideDms()
+  await answer()
+  await going
+  const last = thread().lines.at(-1)!
+  assert.deepEqual([last.id, last.text, last.lock], [ALL + 1, '', 'locked'])
+})
+
+test('a line that came for one account as its newest page was fetched never reaches the next', async () => {
+  await readBack(12)
+  asked = []
+  const answer = heldNewest()
+  const going = latestDm('bob')
+  await until(() => asked.includes('bob newest'))
+  arrives(ALL + 1)
+  closeAllDms()
+  store.set(meAtom, 'eve')
+  await answer()
+  await going
+  assert.deepEqual(store.get(dmThreadsAtom), {})
+  store.set(meAtom, 'ann')
 })
 
 test('a page of newer lines that fails is not asked for again at once', async () => {
