@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { drawWhileSeen } from '@/infra/draw-loop';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -38,21 +39,20 @@ export function LevelMeter({ id, label, read, clipping, clipId, clipTip, mark, m
     const el = root.current;
     if (!el) return;
     const segments = Array.from(el.querySelectorAll<HTMLElement>('[data-segment]'));
-    const win = el.ownerDocument.defaultView ?? window;
-    let frame = 0;
     let shown = -1;
     let lit = -1;
     let was = false;
     if (clip) el.dataset.clipping = 'false';
-    const paint = (now: number) => {
+    return drawWhileSeen(el, (now) => {
       const level = reader.current(now);
       const pct = Math.round(level * 100);
-      if (pct !== shown) {
+      const count = Math.round(level * SEGMENTS);
+      const clipped = clipper.current?.(now) === true;
+      const moved = pct !== shown;
+      if (moved) {
         shown = pct;
         el.setAttribute('aria-valuenow', String(pct));
       }
-      const count = Math.round(level * SEGMENTS);
-      const clipped = clipper.current?.(now) === true;
       if (count !== lit || clipped !== was) {
         lit = count;
         segments.forEach((seg, i) => {
@@ -66,10 +66,8 @@ export function LevelMeter({ id, label, read, clipping, clipId, clipTip, mark, m
         el.dataset.clipping = clipped ? 'true' : 'false';
         setHot(clipped);
       }
-      frame = win.requestAnimationFrame(paint);
-    };
-    frame = win.requestAnimationFrame(paint);
-    return () => win.cancelAnimationFrame(frame);
+      return moved;
+    });
   }, [clip]);
   const marked = mark !== undefined && mark > 0;
   const meter = (

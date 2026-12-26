@@ -9,6 +9,7 @@ import { installBarRoom } from '@/infra/bar-room';
 import { installChunkReload } from '@/infra/chunk-reload';
 import { installDesktopLogin } from '@/infra/desktop/login';
 import { startEvents } from '@/infra/events';
+import { restUnseen } from '@/infra/endless';
 import { installDropGuard } from '@/infra/file-drop';
 import { installMobileKeyboard } from '@/infra/keyboard';
 import { installPrefetch, loadFirstPage, warmOverlays } from '@/infra/prefetch';
@@ -48,6 +49,8 @@ startEvents();
 installPrefetch();
 
 installMobileKeyboard();
+
+restUnseen();
 
 installSaveShortcut();
 

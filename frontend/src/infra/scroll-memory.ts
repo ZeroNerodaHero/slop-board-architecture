@@ -12,6 +12,7 @@ const KEEP = 50;
 const TRIES = 60;
 const SETTLE_TRIES = 240;
 const WAIT_TRIES = 1800;
+const WAIT_MS = 30_000;
 const STEADY = 10;
 const STOP = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
 const LANDING = 'data-landing';
@@ -97,8 +98,12 @@ export function landScroll(key: string, find: () => { y: number; final: boolean 
   let tries = to === 'mark' ? SETTLE_TRIES : TRIES;
   let waits = to === 'mark' ? WAIT_TRIES : 0;
   let steady = 0;
+  let marks: MutationObserver | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
     cancelAnimationFrame(chase);
+    marks?.disconnect();
+    clearTimeout(timer);
     for (const name of STOP) window.removeEventListener(name, stop, true);
     quit = () => {};
   };
@@ -113,6 +118,16 @@ export function landScroll(key: string, find: () => { y: number; final: boolean 
       if (to !== 'mark' && there) return stop();
       if (steady >= STEADY) return stop();
       if (--tries <= 0) return stop();
+    } else if (typeof MutationObserver === 'function') {
+      marks = new MutationObserver(() => {
+        if (!find()) return;
+        marks?.disconnect();
+        clearTimeout(timer);
+        chase = requestAnimationFrame(step);
+      });
+      marks.observe(document, { childList: true, subtree: true, attributeFilter: [LANDING] });
+      timer = setTimeout(stop, WAIT_MS);
+      return;
     } else if (--waits <= 0) return stop();
     chase = requestAnimationFrame(step);
   };

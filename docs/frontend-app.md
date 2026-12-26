@@ -157,7 +157,8 @@ other page lands at the top. Back or forward puts an entry where it was left, an
 nothing was saved for it. A channel switch inside a group, a replace or a link with a hash leaves
 the scroll alone. The landing is redone every frame, before paint, until the room itself (not the
 skeleton) has held still for a few frames or the person scrolls, taps or types, so the room never
-jumps when the real group replaces the skeleton.
+jumps when the real group replaces the skeleton. While the page has no landing mark yet, nothing
+runs per frame: a watcher waits for the mark, 30 s at most.
 
 A page whose code still loads already has its address and its place in history, while the old page stays on
 screen (`PageGap` in `router.tsx`). A plain press on a link to that same address does nothing more

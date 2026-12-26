@@ -154,3 +154,41 @@ test('a step to the same entry after the page has landed does not move it again'
   tick();
   assert.equal(page.scrollY, 1400);
 });
+
+test('a page without a mark is waited for without drawing frames, and landed once the mark comes', () => {
+  let tell: () => void = () => undefined;
+  let on = false;
+  const host = globalThis as unknown as Record<string, unknown>;
+  host.document ??= {};
+  host.MutationObserver = class {
+    constructor(run: () => void) {
+      tell = run;
+    }
+    observe() {
+      on = true;
+    }
+    disconnect() {
+      on = false;
+    }
+  };
+  let mark: { y: number; final: boolean } | null = null;
+  try {
+    frames.length = 0;
+    page.scrollY = 900;
+    noteScroll(at('/board/tech', 'marks') as never, 'PUSH');
+    landScroll('marks', () => mark);
+    assert.equal(frames.length, 0);
+    assert.ok(on);
+    tell();
+    assert.equal(frames.length, 0);
+    mark = { y: 120, final: true };
+    tell();
+    assert.ok(!on);
+    assert.equal(frames.length, 1);
+    tick();
+    assert.equal(page.scrollY, 120);
+    assert.equal(frames.length, 0);
+  } finally {
+    Reflect.deleteProperty(host, 'MutationObserver');
+  }
+});

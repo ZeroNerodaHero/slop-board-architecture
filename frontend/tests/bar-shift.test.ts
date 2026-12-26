@@ -173,13 +173,16 @@ test('the width stays held when the scrollbar comes back late', async () => {
 test('a page that changes behind a dialog is followed', async () => {
   const c = await computer();
   await c.dialog(true);
-  c.page.height = 1200;
   c.draw();
+  assert.equal(c.frames.size, 0);
+  c.page.height = 1200;
+  await c.measure();
   assert.equal(c.style.minHeight, '1200px');
   c.page.height = 7000;
-  c.draw();
+  await c.measure();
   assert.equal(c.style.minHeight, '7000px');
-  assert.equal(c.frames.size, 1);
+  c.draw();
+  assert.equal(c.frames.size, 0);
 });
 
 test('the scroll is never written, so no other scroll is undone', async () => {

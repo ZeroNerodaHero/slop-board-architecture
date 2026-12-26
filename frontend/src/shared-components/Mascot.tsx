@@ -1,11 +1,12 @@
 import { useAtomValue } from 'jotai';
-import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useRef } from 'react';
 
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import type { Mascot as MascotKind } from '@/infra/mascot';
 import { isDark } from '@/infra/theme';
 import { colorOf } from '@/shared-components/GeneratedAvatar';
 import { type ArtNode, MOOD_ART, MOOD_BODY } from '@/shared-components/mood-art';
+import { useUnseen } from '@/shared-components/useUnseen';
 import { cn } from '@/utils/cn';
 
 const OUTLINE = '#241631';
@@ -35,21 +36,9 @@ function Art({ nodes }: { nodes: readonly ArtNode[] }) {
   );
 }
 
-function useOffscreen<T extends Element>(on: boolean) {
-  const ref = useRef<T>(null);
-  const [off, setOff] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!on || !el || typeof IntersectionObserver === 'undefined') return;
-    const watch = new IntersectionObserver(([entry]) => setOff(!entry?.isIntersecting));
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, [on]);
-  return [ref, on && off] as const;
-}
-
 export function Mascot({ kind, color, size = 64, still = false, className }: { kind: MascotKind; color: string; size?: number | string; still?: boolean; className?: string }) {
-  const [ref, off] = useOffscreen<SVGSVGElement>(!still);
+  const ref = useRef<SVGSVGElement>(null);
+  const off = useUnseen(ref, !still);
   const art = MOOD_ART[kind];
   return (
     <svg

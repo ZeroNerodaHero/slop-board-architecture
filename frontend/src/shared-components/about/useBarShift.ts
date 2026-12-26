@@ -37,6 +37,7 @@ export function useBarShift() {
     let barred = false;
     let frame = 0;
     let left = 0;
+    let held = false;
     let second = 0;
     let went = Number.NEGATIVE_INFINITY;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -66,13 +67,34 @@ export function useBarShift() {
       const on = locked();
       left = on ? FRAMES_AFTER : left - 1;
       if (on && page) style.minHeight = `${page.getBoundingClientRect().height}px`;
+      frame = 0;
+      if (on !== held) {
+        held = on;
+        if (on) hold();
+        else letGo();
+      }
+      if (on) return;
       if (left > 0) {
         frame = requestAnimationFrame(keepHeight);
         return;
       }
-      frame = 0;
       style.minHeight = '';
       keepWidth();
+    };
+    const soon = () => {
+      if (frame === 0) frame = requestAnimationFrame(keepHeight);
+    };
+    const parts = new MutationObserver(soon);
+    const sizes = new ResizeObserver(() => {
+      if (held && page) style.minHeight = `${page.getBoundingClientRect().height}px`;
+    });
+    const hold = () => {
+      parts.observe(document, { subtree: true, childList: true, attributeFilter: ['open', 'data-drawer-open', 'data-sheet-open'] });
+      if (page) sizes.observe(page);
+    };
+    const letGo = () => {
+      parts.disconnect();
+      sizes.disconnect();
     };
     const onResize = () => {
       free();
@@ -86,7 +108,7 @@ export function useBarShift() {
       });
     };
     const onDialog = () => {
-      if (frame === 0 && (barred || bar > 0) && locked()) keepHeight();
+      if (!held && frame === 0 && (barred || bar > 0) && locked()) keepHeight();
     };
     keepWidth();
     const stop = onWindowWidth(keepWidth);
@@ -95,6 +117,7 @@ export function useBarShift() {
     window.addEventListener('resize', onResize);
     return () => {
       stop();
+      letGo();
       dialogs.disconnect();
       window.removeEventListener('resize', onResize);
       cancelAnimationFrame(frame);

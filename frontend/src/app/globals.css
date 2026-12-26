@@ -875,8 +875,26 @@ body {
   }
 }
 
-.mood[data-off],
-.mood[data-off] * {
+.mood {
+  --mood-play: running;
+}
+.mood * {
+  animation-play-state: var(--mood-play) !important;
+}
+.mood[data-off] {
+  --mood-play: paused;
+}
+
+html:has(dialog:modal, [data-drawer-open], [data-sheet-open]) .mood:not(:is(dialog:modal, [data-drawer-open], [data-sheet-open], [data-sheet]) *) {
+  --mood-play: paused;
+}
+html:has(dialog:modal, [data-drawer-open], [data-sheet-open]) .animate-pulse:not(:is(dialog:modal, [data-drawer-open], [data-sheet-open], [data-sheet]) *) {
+  animation-play-state: paused;
+}
+html:has(dialog:modal, [data-drawer-open], [data-sheet-open]) .motion-safe\:animate-pulse:not(:is(dialog:modal, [data-drawer-open], [data-sheet-open], [data-sheet]) *) {
+  animation-play-state: paused;
+}
+html:has(dialog:modal, [data-drawer-open], [data-sheet-open]) .motion-safe\:animate-spin:not(:is(dialog:modal, [data-drawer-open], [data-sheet-open], [data-sheet]) *) {
   animation-play-state: paused;
 }
 

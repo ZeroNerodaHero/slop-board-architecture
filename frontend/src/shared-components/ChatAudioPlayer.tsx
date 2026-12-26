@@ -1,13 +1,14 @@
 import { RiPauseFill, RiPlayFill } from '@remixicon/react';
-import { type KeyboardEvent, type PointerEvent, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, memo, type PointerEvent, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { audioSrc, barsOf, type ChatAudio, clockOf, markPlayed, PEAK_COUNT, wasPlayed } from '@/infra/chat-audio';
+import { audioSrc, barsOf, type ChatAudio, clockOf, markPlayed, PEAK_COUNT, soundStep, wasPlayed } from '@/infra/chat-audio';
 import { type MediaGone, whyGone } from '@/infra/chat-video';
 import { goneNow, useMediaAccess } from '@/infra/media-access';
 import { claimSound, freeSound, sounding } from '@/infra/one-sound';
 import { useLineInUse } from '@/shared-components/line-in-use';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useUnseen } from '@/shared-components/useUnseen';
 import { cn } from '@/utils/cn';
 
 export const AUDIO_BUTTON =
@@ -31,7 +32,7 @@ const SIZES: Record<StripSize, { strip: string; button: string; icon: number; ta
   bar: { strip: 'h-7 pl-1 pr-2 max-md:h-11', button: 'h-5 w-5 max-md:h-8 max-md:w-8', icon: 12, tall: 16 }
 };
 
-export function WaveBars({ bars, lit, tall, className }: { bars: readonly number[]; lit: number; tall: number; className?: string }) {
+export const WaveBars = memo(function WaveBars({ bars, lit, tall, className }: { bars: readonly number[]; lit: number; tall: number; className?: string }) {
   return (
     <span aria-hidden className={cn('relative flex min-w-0 flex-1 items-center justify-between gap-px overflow-hidden', className)} style={{ height: tall }}>
       {bars.map((v, i) => (
@@ -43,7 +44,7 @@ export function WaveBars({ bars, lit, tall, className }: { bars: readonly number
       ))}
     </span>
   );
-}
+});
 
 export function StripFill({ part, tone = 'blue' }: { part: number; tone?: 'blue' | 'red' }) {
   if (part <= 0) return null;
@@ -99,9 +100,10 @@ export function AudioPlayer({
   const total = learned ?? durationMs;
   const end = Math.max(total, at, 1);
   const part = Math.min(1, at / end);
-  const bars = barsOf(peaks, count);
+  const bars = useMemo(() => barsOf(peaks, count), [peaks, count]);
   const lit = at > 0 ? Math.round(part * bars.length) : 0;
   const look = SIZES[size];
+  const unseen = useUnseen(strip, on);
   useLineInUse(on);
 
   const keeping = useRef(keep);
@@ -165,16 +167,16 @@ export function AudioPlayer({
   }, [src]);
 
   useEffect(() => {
-    if (!on) return;
-    let frame = 0;
+    if (!on || unseen) return;
+    let timer = 0;
     const tick = () => {
       const audio = el.current;
       if (audio && !dragging.current) setAt(Math.round(audio.currentTime * 1000));
-      frame = requestAnimationFrame(tick);
+      timer = window.setTimeout(tick, soundStep(end, (strip.current?.clientWidth ?? 0) * window.devicePixelRatio));
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [on]);
+    tick();
+    return () => window.clearTimeout(timer);
+  }, [on, unseen, end]);
 
   function toggle() {
     const audio = el.current;
