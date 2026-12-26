@@ -724,6 +724,41 @@ test('a text far too long for its place at the end of the page takes no rows fro
   assert.deepEqual(page(2000).map((b) => b.h), page(60).map((b) => b.h));
 });
 
+type Row = { h: number; letters: number; mark?: string; widths?: number[] };
+const pageEnd = (rows: Row[], { free, between = 0, end }: { free: number; between?: number; end?: { h: number; letters: number } }) => {
+  const words = (letters: number) => BREAD.repeat(12).slice(0, letters).trim();
+  const top = 160 - free - between - (end?.h ?? 0) - rows.reduce((sum, { h }) => sum + h, 0);
+  let row = top + 1;
+  const texts = rows.flatMap(({ h, letters, mark, widths = [5, 5, 6] }, i) => {
+    row += h;
+    return rowOf(widths).map((b, j) => ({ ...b, id: `r${i}x${j}`, row: row - h, h, pad: 12, md: mark ? `{${mark}|${words(letters)}}` : words(letters) }));
+  });
+  const last = end ? [{ ...block('end', 1, row + between, 16, end.h), pad: 12, md: words(end.letters) }] : [];
+  return regridded([block('top', 1, 1, 16, top), ...texts, ...last], 16, 8);
+};
+const rowsAt = (list: AboutBlock[]) => [...new Map(list.slice(1).map((b) => [b.row, b.h]))];
+
+test('the texts above leave the last row of a page the rows its own words need', () => {
+  const rows = [{ h: 12, letters: 144 }, { h: 8, letters: 127, mark: 'lg' }, { h: 8, letters: 142, mark: 'xl' }];
+  assert.deepEqual(rowsAt(pageEnd(rows, { free: 8 })), [[63, 6], [69, 4], [73, 4]]);
+});
+
+test('a last block stays at the end of a full page, so windows are left out in small steps', () => {
+  const small = pageEnd([{ h: 6, letters: 192, mark: '2xl' }], { free: 0, between: 1, end: { h: 2, letters: 400 } });
+  assert.deepEqual(rowsAt(small), [[77, 3], [80, 1]]);
+});
+
+test('no text gets more of the left rows than every window asks for', () => {
+  const rows = [{ h: 8, letters: 48, mark: 'lg' }, { h: 10, letters: 99, mark: 'lg' }, { h: 7, letters: 116, mark: 'xl' }, { h: 8, letters: 84 }];
+  assert.deepEqual(rowsAt(pageEnd(rows, { free: 0, between: 8, end: { h: 2, letters: 400 } })), [[60, 4], [64, 6], [70, 6], [76, 4], [80, 1]]);
+});
+
+test('on a page where the last text fits in no window the row above is still split, with no column of one', () => {
+  const rows = [{ h: 8, letters: 158, mark: '2xl' }, { h: 5, letters: 239, mark: 'lg', widths: [2, 3, 3, 3, 5] }];
+  const small = pageEnd(rows, { free: 8, end: { h: 2, letters: 1500 } });
+  assert.deepEqual(small.slice(4, 9).map((b) => [b.row, b.w]), [[74, 2], [74, 3], [74, 3], [77, 3], [77, 5]]);
+});
+
 test('on a long page of the large grid each row still gets the row its words need beside the wider gaps of the normal grid', () => {
   const large = Array.from({ length: 20 }, (_, i) => rowOf([10, 10, 12]).map((b, j) => ({ ...b, id: `l${i}x${j}`, row: 1 + i * 14, h: 14, pad: 12, md: saying(160) }))).flat();
   assert.deepEqual(regridded(large, 32, 16).slice(0, -3).map((b) => b.h), large.slice(3).map(() => 8));
