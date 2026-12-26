@@ -1662,6 +1662,36 @@ for (const phone of [false, true])
       }
     ]);
 
+const SALE = `[summer sale prices]${LINK} here`;
+const SHOP = (words) => `<a href="https://x.example/a">${words}</a>`;
+for (const phone of [false, true])
+  for (const [what, md, at, keys, want, html] of [
+    ['a pick over the break and the first link word', `see our page\n\n${SALE}`, ['page'], [...Array(7).fill('Shift+ArrowRight'), 'Backspace'], `see our page [sale prices]${LINK} here`, `<p>see our page ${SHOP('sale prices')} here</p>`],
+    ['the first link word deleted and the line joined', `see our page\n\n${SALE}`, ['summer', 0], [...Array(6).fill('Shift+ArrowRight'), 'Backspace', 'Backspace'], `see our page [sale prices]${LINK} here`, `<p>see our page ${SHOP('sale prices')} here</p>`],
+    ['a pick of the space before a link and its first word', `we like ${SALE}`, ['we like'], [...Array(7).fill('Shift+ArrowRight'), 'Backspace'], `we like [sale prices]${LINK} here`, `<p>we like ${SHOP('sale prices')} here</p>`],
+    ['a pick of the last link word and the space behind it', `we like ${SALE}`, ['prices', 0], [...Array(7).fill('Shift+ArrowRight'), 'Backspace'], `we like [summer sale]${LINK} here`, `<p>we like ${SHOP('summer sale')} here</p>`],
+    ['a pick of the first link word alone', `we like ${SALE}`, ['summer', 0], [...Array(6).fill('Shift+ArrowRight'), 'Backspace'], `we like [sale prices]${LINK} here`, `<p>we like ${SHOP('sale prices')} here</p>`],
+    [
+      'bold taken off a large word and a link word beside it',
+      `**{lg|summer} [the shop now]${LINK}** end`,
+      ['summer', 0],
+      [...Array(6).fill('Shift+ArrowRight'), 'ControlOrMeta+b', ...Array(5).fill('ArrowRight'), ...Array(5).fill('Shift+ArrowRight'), 'ControlOrMeta+b'],
+      `{lg|summer} **[the]${LINK}** [shop]${LINK} **[now]${LINK}** end`,
+      `<p><span data-size="lg">summer</span> <strong>${SHOP('the')}</strong> ${SHOP('shop')} <strong>${SHOP('now')}</strong> end</p>`
+    ]
+  ])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: ${what} leaves one space at the link`,
+      async (browser, user) => {
+        const page = await edit(browser, user, phone, md, async (box) => {
+          await box.caret(...at);
+          await presses(box.page, ...keys);
+          return want;
+        });
+        expect(page === html, `the page has ${page}`);
+      }
+    ]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
   const todo = CASES.filter(([name], i) => ONLY.test(name) && i % PARTS === PART - 1);
