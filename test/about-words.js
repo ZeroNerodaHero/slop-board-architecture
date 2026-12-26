@@ -521,6 +521,12 @@ for (const [what, md, at, keys, want] of [
         ['shift enter between two marked words and a letter keep the space', `- we [summer]${LINK} *now*`, ['summer'], ['Shift+Enter'], `- we [summer]${LINK} x *now*`],
         ...(ENGINE === 'webkit' ? [['shift enter between two bold words, undo, redo and a letter keep the space', 'we **summer** **now**', ['summer'], ['Shift+Enter', UNDO, REDO], 'we **summer**\nx **now**']] : [])
       ]),
+  ...(ENGINE === 'chromium' && process.platform === 'darwin'
+    ? [
+        ['a line of a link split by enter, taken back a word and broken again shows no address', `[one two]${LINK}`, ['two', 0], ['Shift+Enter', 'Enter', WORD_BACK, 'Shift+Enter'], `[one]${LINK}\n[x]${LINK}[two]${LINK}`],
+        ['a line of another link joined to an empty row of a link keeps both addresses', `[one two]${LINK}\n\n[six](https://x.example/b)`, ['two', 0], ['Shift+Enter', 'Delete', 'Delete', 'Delete', 'Alt+Delete'], `[one]${LINK}\n[x]${LINK}[six](https://x.example/b)`]
+      ]
+    : []),
   ['backspace inside the second line takes one letter', '{lg|one}\n\n**two**', ['two', 1], ['Backspace'], '{lg|one}\n\n**xwo**'],
   ['delete inside the first line takes one letter', '{lg|one}\n\n**two**', ['one', 2], ['Delete'], '{lg|onx}\n\n**two**'],
   ['backspace on a quote after a line', '**one**\n\n> two', ['two', 0], ['Backspace'], '**onex**two'],
