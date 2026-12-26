@@ -97,18 +97,34 @@ for (const fail of ['cut', { status: 503 }] as const)
     assert.equal(unread(), 0)
   })
 
-test('five marks at most, each after a longer wait, and more only on a return to the page', async () => {
+test('a mark is sent ever more slowly while it fails, and lands by itself once the server answers', async () => {
   always = 'cut'
   await open()
   await pass(600_000, 250)
-  assert.deepEqual(times(), [0, 250, 750, 1750, 3750])
+  assert.deepEqual(times().slice(0, 9), [0, 250, 750, 1750, 3750, 7750, 15_750, 31_750, 61_750])
+  assert.ok(puts.length <= 28, `${puts.length} marks in ten minutes`)
+  const lost = puts.length
   always = null
-  win.dispatchEvent(new Event('online'))
+  await pass(30_000, 250)
+  assert.equal(puts.length, lost + 1)
   await pass(60_000, 250)
-  assert.equal(puts.length, 6)
   win.dispatchEvent(new Event('online'))
   await pass(5000, 250)
-  assert.equal(puts.length, 6)
+  assert.equal(puts.length, lost + 1)
+})
+
+test('a return to the page sends a lost mark at once, however long it failed', async () => {
+  always = 'cut'
+  await open()
+  await pass(70_000, 250)
+  const lost = puts.length
+  always = null
+  win.dispatchEvent(new Event('online'))
+  await answered()
+  await pass(50)
+  assert.equal(puts.length, lost + 1)
+  await pass(60_000, 250)
+  assert.equal(puts.length, lost + 1)
 })
 
 test('a refusal with a wait is waited out', async () => {

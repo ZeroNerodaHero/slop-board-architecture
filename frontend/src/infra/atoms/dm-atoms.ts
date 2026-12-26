@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, type DmThread, type DmView, messageOf, type ShieldKey } from '@/infra/api';
-import { askAgain, READ_TRIES } from '@/infra/ask-again';
+import { askAgain } from '@/infra/ask-again';
 import { askSoon } from '@/infra/ask-soon';
 import { accountAtom, loginRefused, meAtom, onOwnRename, onViewerChange, refusedForMs, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldDmsAtom, shieldLocksAtom, shieldStateAtom, shieldStill, unlockSheetAtom, untilShieldStill } from '@/infra/atoms/shield-state';
@@ -218,8 +218,7 @@ const readAgain = askAgain(
     const seen = viewingDm(name) ? store.get(dmThreadsAtom)[name]?.heard : Math.max(readGoing?.id ?? 0, reads.get(name)?.id ?? 0);
     readUpTo(name, seen, readTurns.markNow);
   },
-  () => viewerSure() && drawn(store.get(dmActiveAtom) ?? ''),
-  READ_TRIES
+  () => viewerSure() && drawn(store.get(dmActiveAtom) ?? '')
 );
 const readOnceUncovered = lookAgain(() => {
   const name = store.get(dmActiveAtom);

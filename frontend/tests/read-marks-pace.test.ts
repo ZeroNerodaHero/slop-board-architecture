@@ -425,7 +425,22 @@ for (const count of [1, 3])
     assert.deepEqual(bell(), [])
   })
 
-test('the open channel gets its five tries whatever the channel before it used up', async () => {
+for (const chat of CHATS)
+  test(`${chat.name}: lines read while the api was away for a minute are read on the server too, with nothing else happening`, async () => {
+    await shown(chat)
+    fails = { status: 503 }
+    await chat.line(101)
+    await pass(60_000, 250)
+    const lost = ids(chat.name).length
+    assert.ok(lost <= 9, `${lost} marks in a minute`)
+    fails = null
+    await pass(46_000, 250)
+    assert.deepEqual([ids(chat.name).length, ids(chat.name).at(-1), chat.unread()], [lost + 1, 101, 0])
+    await pass(60_000, 250)
+    assert.equal(ids(chat.name).length, lost + 1)
+  })
+
+test('the open channel is tried from the start whatever the channel before it used up, and the left one is not', async () => {
   await shown(club)
   await memesLine(90)
   down = [GENERAL, MEMES]
@@ -433,8 +448,12 @@ test('the open channel gets its five tries whatever the channel before it used u
   await pass(3000)
   assert.ok(ids(GENERAL).length >= 2)
   await goTo('memes')
-  await pass(90_000, 250)
-  assert.equal(ids(MEMES).length, 5)
+  const left = ids(GENERAL).length
+  await pass(3000)
+  assert.ok(ids(MEMES).length >= 3)
+  await pass(87_000, 250)
+  assert.ok(ids(MEMES).length <= 10, `${ids(MEMES).length} marks`)
+  assert.equal(ids(GENERAL).length, left)
   assert.deepEqual(bell(), [101])
 })
 

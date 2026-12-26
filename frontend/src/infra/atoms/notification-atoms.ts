@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, messageOf, type Notification, type NotifySettings, roomOf, statusOf } from '@/infra/api';
-import { askAgain, READ_TRIES } from '@/infra/ask-again';
+import { askAgain } from '@/infra/ask-again';
 import { askSoon } from '@/infra/ask-soon';
 import { asksChanged, asksChangedSoon, asksStale, asksWait, receivedAsksChangedSoon, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
 import { accountAtom, idOfThisLogin, meAtom, onViewerChange, refusedForMs, sameAccount, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
@@ -340,8 +340,7 @@ const roomAgain = askAgain(
   () => {
     if (roomTried) roomReads.markNow(roomTried.room, roomTried.read);
   },
-  () => viewerSure() && !!roomTried?.lost && roomTried.room === shownRoom(),
-  READ_TRIES
+  () => viewerSure() && !!roomTried?.lost && roomTried.room === shownRoom()
 );
 store.sub(viewerUnsureAtom, () => {
   if (viewerSure()) roomAgain.returned();
