@@ -48,10 +48,3 @@ export function postedParts(at: number, now: number): [string] | [string, string
   const d = new Date(at);
   return [`${d.getMonth() + 1}/${d.getDate()}/${two(d.getFullYear() % 100)}`, `${two(d.getHours())}:${two(d.getMinutes())}`];
 }
-
-const LONG_MONTH = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-
-export function monthOf(iso: string): string {
-  const d = new Date(iso);
-  return `${LONG_MONTH[d.getMonth()]} ${d.getFullYear()}`;
-}

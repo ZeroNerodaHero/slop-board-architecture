@@ -84,7 +84,7 @@ test('the mobile preview draws the phone profile without tabs or socials', () =>
   const sample = read('app/profile/PhoneProfileSample.tsx');
   assert.doesNotMatch(preview, /PHONE_TAB|'socials'/);
   assert.match(preview, /<PhoneBarSample /);
-  assert.match(preview, /<PhoneCardSample /);
+  assert.match(preview, /<PhoneActionsSample \/>/);
   assert.match(preview, /meta: withoutSocials\(doc\.meta\)/);
-  for (const part of ['WORDS', 'NAME', 'BIO', 'CARD', 'ACTION', '<PhonePicture ', '<Facts ']) assert.ok(sample.includes(part), part);
+  for (const part of ['WORDS', 'NAME', 'BIO', 'ACTIONS', 'ACTION', '<PhonePicture ']) assert.ok(sample.includes(part), part);
 });

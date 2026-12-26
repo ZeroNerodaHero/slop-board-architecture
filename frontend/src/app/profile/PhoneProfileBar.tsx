@@ -3,16 +3,15 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { BioReader, useCut } from '@/app/profile/PhoneBio';
-import { BELL, MyPicture, PhonePicture } from '@/app/profile/ProfileHeader';
+import { MyPicture, PhonePicture } from '@/app/profile/ProfileHeader';
 import type { PhoneBack } from '@/infra/back-trail';
 import { Button } from '@/shared-components/Button';
-import { NotificationsBell } from '@/shared-components/NotificationsBell';
 import { useProfileCard } from '@/shared-components/ProfilePopup';
 import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { signPieces } from '@/shared-components/direction-marks';
 
-export const WORDS = 'relative ml-0.5 mr-1.5 flex h-9 min-w-0 flex-1 flex-col justify-center';
+export const WORDS = 'relative ml-0.5 mr-2.5 flex h-9 min-w-0 flex-1 flex-col justify-center';
 export const NAME = 'truncate text-[0.9375rem] font-semibold leading-[1.125rem]';
 export const BIO = 'truncate text-left text-[0.8125rem] leading-[1.125rem] text-textSecondary';
 const SLOT = 'rounded-control empty:bg-backgroundTertiary';
@@ -20,7 +19,7 @@ const SLOT = 'rounded-control empty:bg-backgroundTertiary';
 function Bar({ back, children }: { back: PhoneBack | null; children?: ReactNode }) {
   if (!back) {
     return (
-      <div id="phone-profile-bar" className="flex h-16 min-w-0 items-center pl-3 pr-4 [&_[data-presence]]:border-background">
+      <div id="phone-profile-bar" className="flex h-16 min-w-0 items-center pl-2 pr-3 [&_[data-presence]]:border-background">
         {children}
       </div>
     );
@@ -171,7 +170,6 @@ export function PhoneProfileBar({ name, back, state, known, mine, avatar, pendin
       ) : (
         <PersonLoading name={name} />
       )}
-      {known && <NotificationsBell className={BELL} />}
       {known && mine && state === 'loading' && <Bone className="size-11 shrink-0" />}
       {known && mine && (state === 'page' || state === 'failed') && <EditButton pending={pending} ready={state === 'page'} wasEditing={edited} onEdit={onEdit} />}
     </Bar>

@@ -65,11 +65,11 @@ function usePage(name: string) {
   return { load, retry, published, reread };
 }
 
-function PageBody({ phone, name, mine, editing, page, children }: { phone: boolean; name: string; mine: boolean; editing: boolean; page: AboutPage; children: ReactNode }) {
-  const peek = useProfileCard(name, phone);
-  if (phone && !peek.card && !peek.failed && !peek.gone && !editing) return <PhoneProfileLoading />;
+function PageBody({ phone, tab, name, mine, editing, children }: { phone: boolean; tab: boolean; name: string; mine: boolean; editing: boolean; children: ReactNode }) {
+  const peek = useProfileCard(name, phone && !mine);
+  if (phone && !mine && !peek.card && !peek.failed && !peek.gone) return <PhoneProfileLoading mine={false} tab={tab} />;
   return (
-    <PhoneProfile phone={phone} name={name} mine={mine} editing={editing} peek={peek} joined={page.joined} followers={page.followers}>
+    <PhoneProfile phone={phone} tab={tab} name={name} mine={mine} editing={editing} peek={peek}>
       {children}
     </PhoneProfile>
   );
@@ -209,7 +209,7 @@ function Body({ name, tab = false }: { name: string; tab?: boolean }) {
     >
       <div className="max-md:px-4 max-md:pb-8">
         <div id="profile-page" className={cn('mx-auto flex w-full flex-col gap-4 md:w-4/5', editing && mine && 'overflow-x-clip max-md:-mx-4 max-md:w-auto max-md:px-4')}>
-          {waiting && mobile && <PhoneProfileLoading />}
+          {waiting && mobile && <PhoneProfileLoading mine={me === undefined ? undefined : mine} tab={tab} />}
           {waiting && !mobile && (
             <div aria-busy="true" className="flex flex-col gap-2">
               {[0, 1, 2].map((i) => (
@@ -219,7 +219,7 @@ function Body({ name, tab = false }: { name: string; tab?: boolean }) {
           )}
           {load.kind === 'page' && me !== undefined && (
             <AboutBar key={String(mine)} value={bar}>
-              <PageBody phone={mobile} name={name} mine={mine} editing={editing && mine} page={load.page}>
+              <PageBody phone={mobile} tab={tab} name={name} mine={mine} editing={editing && mine}>
                 <Loaded
                   name={name}
                   page={mine || !mobile ? load.page : withoutSocials(load.page)}

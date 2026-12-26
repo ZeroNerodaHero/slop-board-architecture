@@ -19,7 +19,7 @@ two people are friends when each follows the other, so one follow works like a r
 - **nobody logged in** keeps `follow`, `following` and `unfollow` (the phone profile: `add friend`, `following`, `unfollow`): that follow stays in the browser and tells no one.
 - **the bell** (`addedYouWords`): `sent you a friend request`, or `accepted your friend request` when your own follow is the older one. `added you as a friend` while the list is not loaded, and when both follows are under 5 s apart: accepting a request from a thread writes both at once.
 - **the lists.** the sidebar has `friends` and `groups`. there is no `following` list anywhere: a name you follow that does not follow back is a friend request you sent. a login finds those under `requests sent` with `cancel` on each, newest first (`sentRequestsAtom`): on a computer a tab of the friends window (`manage friends`, `#friend-tab-outgoing`, `#friend-sent-<name>`, `#friend-sent-<name>-cancel`), on a phone in the chat sheet under `friend requests`, with the same ids. requests sent to a post are in the same list. somebody who accepts moves to `friends` by itself.
-- the bell's switch for a new follow is `friend requests`. a real count keeps its word: `N followers` on the phone profile and in the about page's profile block.
+- the bell's switch for a new follow is `friend requests`. a real count keeps its word: `N followers` in the about page's profile block.
 
 ## built
 

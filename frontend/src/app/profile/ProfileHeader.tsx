@@ -26,7 +26,7 @@ const PICTURE =
   'relative flex size-8 shrink-0 rounded-avatar transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100 [@media(hover:hover)]:[&:hover>:first-child]:outline [@media(hover:hover)]:[&:hover>:first-child]:outline-1 [@media(hover:hover)]:[&:hover>:first-child]:outline-secondaryStroke';
 const PHONE_PICTURE =
   'flex size-11 shrink-0 items-center justify-center rounded-avatar focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
-export const BELL = cn(GHOST, '[&>span]:right-[3px] [&>span]:top-[3px] [&>svg]:size-[18px]');
+const BELL = cn(GHOST, '[&>span]:right-[3px] [&>span]:top-[3px] [&>svg]:size-[18px]');
 const CHOICE_WORD: Record<PresenceChoice, string> = { online: 'online', dnd: 'do not disturb', invisible: 'appear offline' };
 
 export function PhonePicture({ name, version, presence, labelled = false }: { name: string; version: number | null; presence?: Presence; labelled?: boolean }) {
