@@ -685,8 +685,7 @@
       "how": [
         "It is one line of text, like 29i / 50r / 20m ago.",
         "A new or a deleted reply changes it without a reload.",
-        "Rest the mouse on the time to read the full date.",
-        "On a narrow window it goes away, so the subject keeps its room."
+        "Rest the mouse on the time to read the full date."
       ],
       "also": [
         "image count",

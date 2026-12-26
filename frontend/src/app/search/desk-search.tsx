@@ -100,7 +100,7 @@ export function BoardField({ board, place }: { board: Chip | null; place: string
 }
 
 export function DeskPage({ children }: { children: ReactNode }) {
-  const { place, open } = useDeskSearch(null)
+  const { place, open } = useDeskSearch()
   const [title, setTitle] = useState<string | null>(null)
   const under = useRef<number | null>(null)
   const covered = title !== null

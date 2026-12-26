@@ -283,7 +283,7 @@ const TESTS = {
     await page.setViewportSize({ width: 900, height: 800 });
     await page.goto(`${BASE}/board/random/t2`);
     const narrow = await until(page, ({ star, pictures }) => star && pictures, 'a narrow window');
-    expect(!narrow.counts && narrow.star.right < narrow.pictures.left && narrow.pictures.left - narrow.star.right < 16, `without the counts: ${JSON.stringify([narrow.star, narrow.counts, narrow.pictures])}`);
+    expect(narrow.star.right < narrow.counts.left && narrow.counts.right < narrow.pictures.left && narrow.pictures.right < narrow.bell.left, `star, counts, pictures, bell in a narrow window: ${JSON.stringify([narrow.star, narrow.counts, narrow.pictures])}`);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${BASE}/board/${placeOf(state.watches.find(({ slug }) => slug === 't3'))}`);
     await until(page, ({ on }) => on === 'true', 'a favorite from the account');
