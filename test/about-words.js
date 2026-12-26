@@ -234,6 +234,30 @@ CASES.push([
   }
 ]);
 
+const AGAIN = [
+  [false, 'alpha words\n\nbeta words\n\ngamma words', 3, 'Backspace', 8],
+  [false, 'alpha words\n\nbeta words\n\ngamma words', 1, 'Delete', 20],
+  [true, '- alpha\n- {lg|beta}\n- gamma', 1, 'Backspace', 20]
+];
+for (const [phone, md, enters, key, rounds] of ENGINE === 'chromium' ? AGAIN : [])
+  CASES.push([
+    `${phone ? 'phone' : 'desktop'}: enter and ${key.toLowerCase()}, ${enters} each, ${rounds} times at the start of the second line of ${JSON.stringify(md)}`,
+    async (browser, user) => {
+      await edit(browser, user, phone, md, async ({ page, caret, seen }) => {
+        await caret('beta', 0);
+        for (let round = 1; round <= rounds; round += 1) {
+          for (let n = 0; n < enters; n += 1) await page.keyboard.press('Enter');
+          if (key === 'Delete') await page.keyboard.press('ArrowUp');
+          for (let n = 0; n < enters; n += 1) await page.keyboard.press(key);
+          const now = await page.locator(INK).innerText();
+          expect(now === seen, `round ${round} leaves ${JSON.stringify(now)}`);
+        }
+        await page.keyboard.type('x');
+        return md.replace('beta', 'xbeta');
+      });
+    }
+  ]);
+
 const SAME = [(w) => `{lg|${w}}`, (w) => `{lg|{lg|${w}}}`, (w) => `{2xl|{sm|{lg|${w}}}}`, (w) => `{lg|**${w}**}`, (w) => `{lg|[${w}]${LINK}}`];
 const PAIRS = [...SAME.map((mark) => [mark, mark]), [(w) => `{lg|${w}}`, (w) => `{sm|${w}}`], [(w) => w, (w) => `{xl|**${w}**}`]];
 const WORD_BACK = `${process.platform === 'darwin' ? 'Alt' : 'Control'}+Backspace`;

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
-import { composedLine, drawnLine, joinedLine, pickedLine } from '@/infra/about-lines';
+import { composedLine, drawnLine, joinedLine, keepSplit, pickedLine, type Split } from '@/infra/about-lines';
 import { mendMarks } from '@/infra/about-mend';
 import { fitInsert } from '@/infra/composer-text';
 import { cn } from '@/utils/cn';
@@ -177,8 +177,6 @@ function cutCommit(root: HTMLElement, text: string) {
   document.execCommand('insertText', false, cut);
 }
 
-type Split = { first: string; second: string; whole: string; after: number };
-
 const wordsOf = (...lines: HTMLElement[]) =>
   lines
     .map((line) => line.textContent ?? '')
@@ -279,7 +277,8 @@ function joinLines(root: HTMLElement, splits: Split[], picks: Pick[], back: bool
   const html = drawnLine(known?.whole ?? joinedLine(first.innerHTML, second.innerHTML));
   const moved = wordsOf(first) ? [] : splits.filter((s) => s.second === second.innerHTML);
   const joined = writeLine(root, picks, at, first, second, html, known?.after ?? spotsAfter(second));
-  if (joined) splits.push(...moved.map((s) => ({ ...s, second: joined.innerHTML })));
+  const now = joined?.innerHTML;
+  if (now !== undefined) for (const s of moved) keepSplit(splits, { ...s, second: now });
   return true;
 }
 
@@ -674,7 +673,7 @@ export function RichText({
           else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
           if (native.inputType === 'insertLineBreak') caretPastBreak(e.currentTarget);
           const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
-          if (made) splits.current.push(made);
+          if (made) keepSplit(splits.current, made);
           const back = native.inputType === 'historyUndo';
           if (!native.inputType.startsWith('history')) picks.current.splice(0, Infinity, ...picks.current.filter((p) => !p.undone));
           if (native.inputType === 'insertParagraph') splitAgain(e.currentTarget, picks.current, good.current);
