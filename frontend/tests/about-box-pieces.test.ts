@@ -144,6 +144,30 @@ test('a break made at the end of a link or a mark puts the caret before the spac
   }
 });
 
+test('redo of a break at the end of a link or a mark puts the caret before the space behind it', () => {
+  for (const [md, behind] of [
+    ['we [summer](https://x.example/a) now', '\u00a0now'],
+    ['> we **summer** now', '\u00a0now'],
+    ['{lg|we [summer](https://x.example/a) now}', '\u00a0now'],
+    ['we **summer** **now**', '\u00a0']
+  ] as const) {
+    open(md);
+    pick([0, 'we summer'.length]);
+    press('insertLineBreak');
+    const broken = text();
+    for (let i = 0; i < 3; i++) {
+      undo([0, 'we summer'.length]);
+      assert.equal(text(), md);
+      redo();
+      const at = window.getSelection()!;
+      assert.equal(at.anchorNode?.nodeName, '#text', html());
+      assert.equal(at.anchorNode?.textContent, behind);
+      assert.equal(at.anchorOffset, 0);
+      assert.equal(text(), broken);
+    }
+  }
+});
+
 test('undo right after a split leaves no picked break behind', () => {
   open('onetwo');
   pick([0, 3]);

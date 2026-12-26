@@ -502,8 +502,9 @@ const host = new FakeElement('div');
 page.body.append(host);
 let root = createRoot(host as unknown as Element);
 let shown = { md: '', editable: true };
-let past: { was: string; now: string }[] = [];
-let ahead: { was: string; now: string }[] = [];
+type Step = { was: string; now: string; path: number[] };
+let past: Step[] = [];
+let ahead: Step[] = [];
 let after: Spot[] = [[0, 0]];
 
 export const box = () => host.children[0] as FakeElement;
@@ -579,7 +580,7 @@ const input = (inputType: string, data: string | null = null) => fire('input', {
 function edit(change: () => void) {
   const was = html();
   change();
-  past.push({ was, now: html() });
+  past.push({ was, now: html(), path: [...pathOf(selection.range!.from[0]), selection.range!.from[1]] });
   ahead = [];
 }
 
@@ -651,7 +652,8 @@ function step(back: boolean) {
   if (!one) return;
   (back ? ahead : past).push(one);
   box().innerHTML = back ? one.was : one.now;
-  pick(after[0]!, after[1]);
+  if (after.length) pick(after[0]!, after[1]);
+  else selection.collapse(one.path.slice(0, -1).reduce<FakeNode>((node, i) => node.childNodes[i]!, page.body), one.path.at(-1)!);
   input(back ? 'historyUndo' : 'historyRedo');
 }
 

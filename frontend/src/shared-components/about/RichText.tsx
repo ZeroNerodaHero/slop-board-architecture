@@ -20,6 +20,7 @@ import {
   breakBefore,
   breakOver,
   caretPastBreak,
+  caretPastRedo,
   GAP,
   gapAt,
   keepLook,
@@ -677,6 +678,7 @@ export function RichText({
             return;
           }
           if (back && !stepped) dropPick(e.currentTarget, splits.current);
+          if (native.inputType === 'historyRedo' && !stepped) caretPastRedo(e.currentTarget, good.current);
           const pick = picks.current.at(-1);
           if (pick && native.inputType === 'insertText' && pick.tip === good.current && pick.was !== pick.joined) pick.tip = e.currentTarget.innerHTML;
           emit(true, native.inputType === 'historyUndo');
