@@ -3,6 +3,7 @@ const BASE = (process.env.BASE_URL || 'https://127.0.0.1').replace(/\/$/, '');
 const ENGINE = process.env.ENGINE || 'chromium';
 const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 4);
+const [PART, PARTS] = (process.env.PART || '1/1').split('/').map(Number);
 const INK = '#about-modal-ink-b0-md';
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -1546,7 +1547,7 @@ for (const [what, md, at, keys, want, html] of [
 
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
-  const todo = CASES.filter(([name]) => ONLY.test(name));
+  const todo = CASES.filter(([name], i) => ONLY.test(name) && i % PARTS === PART - 1);
   let failed = 0;
   const lane = async (_, i) => {
     const user = await join(browser, i);
