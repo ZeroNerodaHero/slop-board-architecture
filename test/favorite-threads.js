@@ -470,6 +470,40 @@ const TESTS = {
     const after = await until(page, ({ on }) => on === 'false', 'the keyboard takes it off');
     expect(after.focus === 'thread-star' && after.ring, `the focus stays: ${after.focus} ${after.ring}`);
   },
+  async picturesRingForKeyboard(browser, engine) {
+    const page = await visit(await start(browser, world(), { scale: SHOTS ? 2 : 1 }), '/board/random/t2');
+    await until(page, ({ pictures }) => pictures, 'the pictures button');
+    const viewer = page.locator('#chat-picture-view');
+    const button = () =>
+      page.evaluate(() => {
+        const el = document.querySelector('#thread-pictures');
+        return { on: document.activeElement === el, ring: getComputedStyle(el).outlineStyle !== 'none' };
+      });
+    for (const close of [() => page.locator('#chat-picture-close').click(), () => page.keyboard.press('Escape')]) {
+      await page.locator('#thread-pictures').click();
+      await viewer.waitFor();
+      await close();
+      await viewer.waitFor({ state: 'detached' });
+      await page.mouse.move(1000, 500);
+      await page.keyboard.press('Shift');
+      await wait(200);
+      await shoot(page, `${engine}-pictures-ring`);
+      const pressed = await button();
+      expect(!pressed.on && !pressed.ring, `after the mouse: focus ${pressed.on}, ring ${pressed.ring}`);
+    }
+    await page.locator('#thread-star').focus();
+    for (const key of ['Enter', 'Space']) {
+      if (key === 'Enter') await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+      const reached = await button();
+      expect(reached.on && reached.ring, `before ${key}: focus ${reached.on}, ring ${reached.ring}`);
+      await page.keyboard.press(key);
+      await viewer.waitFor();
+      await page.keyboard.press('Escape');
+      await viewer.waitFor({ state: 'detached' });
+      const back = await button();
+      expect(back.on && back.ring, `closed after ${key}: focus ${back.on}, ring ${back.ring}`);
+    }
+  },
   async headerHolds(browser) {
     let open;
     const held = new Promise((done) => (open = done));
