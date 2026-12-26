@@ -157,7 +157,15 @@ class Sizes {
   disconnect = () => void sizes.delete(this)
 }
 
-const page: Record<string, unknown> = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null, defaultView: globalThis }
+const seen = new Set<() => void>()
+const page: Record<string, unknown> = {
+  nodeType: 9,
+  nodeName: '#document',
+  addEventListener: (type: string, run: () => void) => void (type === 'visibilitychange' && seen.add(run)),
+  removeEventListener: (_: string, run: () => void) => void seen.delete(run),
+  activeElement: null,
+  defaultView: globalThis
+}
 page.createElement = (name: string) => new FakeElement(name)
 page.createElementNS = (_: string, name: string) => new FakeElement(name)
 page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
@@ -210,7 +218,11 @@ Object.assign(globalThis, {
   }
 })
 let older: Promise<unknown[]> = Promise.resolve([])
-globalThis.fetch = (async () => Response.json({ lines: await older })) as typeof fetch
+let history: ((url: URL) => Promise<Response>) | null = null
+globalThis.fetch = (async (input: string | URL | Request) => {
+  const url = new URL(String(input), 'http://localhost')
+  return history && url.pathname.startsWith('/chat/') ? history(url) : Response.json({ lines: await older })
+}) as typeof fetch
 
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { Provider } = await import('jotai')
@@ -623,5 +635,140 @@ test('a hand that comes as a glide ends short keeps the chat', () => {
     assert.equal(gap(), left, name)
     act(() => room.resume(false))
     draw()
+  }
+})
+
+let far = -400
+const OUTAGE = 10_000
+const between = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, n) => line(from + n))
+const lastShown = () => log().querySelectorAll('[data-id]').at(-1)!.attributes['data-id']
+const realNow = Date.now
+let later = 0
+let newerAsked = 0
+let down = false
+let newerGate: Promise<void> | null = null
+
+const pass = async (ms: number) => {
+  for (let at = 0; at < ms; at += 100) {
+    later += 100
+    clock += 84
+    act(() => mock.timers.tick(100))
+    draw(1)
+    for (let i = 0; i < 3; i += 1) await new Promise((done) => setImmediate(done))
+  }
+}
+const look = (visibilityState: 'visible' | 'hidden') => {
+  Object.assign(document, { visibilityState })
+  act(() => [...seen].forEach((run) => run()))
+}
+const link = (phase: 'open' | 'closed') => act(() => store.set(room.phaseAtom, phase))
+
+async function readingBack(before: () => void, run: () => Promise<void>) {
+  Date.now = () => realNow() + later
+  newerAsked = 0
+  down = true
+  history = async (url) => {
+    const id = Number(url.searchParams.get('id')?.split('-')[0] ?? NaN) - 1000
+    if (url.pathname.includes('/around/')) return Response.json({ lines: between(far - 60, far + 59) })
+    if (!url.pathname.endsWith('/after')) return Response.json({ lines: between(COUNT - 50, COUNT - 1).slice(url.searchParams.has('id') ? 50 : 0) })
+    newerAsked += 1
+    const fails = down
+    await newerGate
+    return fails ? Response.json({ error: 'no' }, { status: 503 }) : Response.json({ lines: between(id + 1, id + 50) })
+  }
+  link('open')
+  try {
+    before()
+    await room.openLine(line(far).id)
+    await pass(2500)
+    assert.equal(newerAsked, 1, 'newer lines are asked for')
+    await run()
+  } finally {
+    down = false
+    newerGate = null
+    look('visible')
+    link('open')
+    act(() => room.resume(false))
+    await pass(4000)
+    history = null
+    Date.now = realNow
+    act(() => store.set(room.phaseAtom, 'connecting'))
+  }
+}
+const readsOn = async (what: string, ms = 1000) => {
+  await pass(ms)
+  assert.equal(lastShown(), line(far + 109).id, what)
+}
+
+test('newer lines that fail are asked for every few seconds while someone looks', () =>
+  readingBack(nothing, async () => {
+    await pass(OUTAGE)
+    assert.ok(newerAsked >= 3, `asked ${newerAsked} times`)
+    down = false
+    await readsOn('once the server is back', 3300)
+  }))
+
+test('a hidden tab asks once for newer lines that fail, and reads on when it is shown', () =>
+  readingBack(
+    () => look('hidden'),
+    async () => {
+      await pass(OUTAGE)
+      assert.equal(newerAsked, 1)
+      down = false
+      look('visible')
+      await readsOn('once it is shown')
+    }
+  ))
+
+test('a tab hidden after newer lines failed stops asking', () =>
+  readingBack(nothing, async () => {
+    look('hidden')
+    await pass(OUTAGE)
+    assert.equal(newerAsked, 1)
+    look('visible')
+    await pass(200)
+    assert.equal(newerAsked, 2)
+    down = false
+    await readsOn('shown while the server was still down', 3300)
+  }))
+
+test('a tab without a connection asks once for newer lines that fail, and reads on when it is back', () =>
+  readingBack(
+    () => link('closed'),
+    async () => {
+      await pass(OUTAGE)
+      assert.equal(newerAsked, 1)
+      down = false
+      look('hidden')
+      link('open')
+      await pass(OUTAGE)
+      assert.equal(newerAsked, 1, 'connected but hidden')
+      look('visible')
+      await readsOn('connected and shown')
+    }
+  ))
+
+test('newer lines still owed or on their way never reach the next account', async () => {
+  for (const onItsWay of [false, true]) {
+    let go = nothing as () => void
+    await readingBack(
+      () => {
+        look('hidden')
+        if (onItsWay) newerGate = new Promise((done) => (go = done))
+        down = !onItsWay
+      },
+      async () => {
+        act(() => store.set(meAtom, 'eve'))
+        await pass(200)
+        down = false
+        look('visible')
+        go()
+        await pass(4000)
+        assert.equal(newerAsked, 1)
+        assert.notEqual(lastShown(), line(far + 109).id)
+        act(() => store.set(meAtom, 'bob'))
+        far -= 400
+      }
+    )
   }
 })

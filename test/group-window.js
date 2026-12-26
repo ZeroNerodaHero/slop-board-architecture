@@ -57,17 +57,18 @@ function lineOf(n, channel = 'general', media = false) {
   return line;
 }
 
-async function open(browser, { count = 1200, phone = false, media = false, delay = 30 } = {}) {
+async function open(browser, { count = 1200, phone = false, media = false, delay = 30, view = null, first = FIRST } = {}) {
   const said = Object.fromEntries(CHANNELS.map((name) => [name, Array.from({ length: name === 'general' ? count : 400 }, (_, i) => i + 1)]));
-  const net = { asked: [], gate: null, sockets: [], said };
+  const net = { asked: [], gate: null, refuses: false, cut: false, sockets: [], said };
   const host = new URL(BASE).host;
-  const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' } : { viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+  const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' } : { viewport: view ?? { width: 1280, height: 800 }, serviceWorkers: 'block' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
     localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name: 'dark' }));
   });
   await context.routeWebSocket(/.*/, (ws) => {
+    if (net.cut) return void ws.close({ code: 1001 });
     net.sockets.push(ws);
     ws.onMessage((raw) => {
       const frame = JSON.parse(String(raw));
@@ -81,7 +82,7 @@ async function open(browser, { count = 1200, phone = false, media = false, delay
     if (path === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
     if (path.includes('/rt/ticket')) return { ticket: 'a'.repeat(32), ttl: 30 };
     if (path === `/api/groups/${NAME}`) return ROOM;
-    if (path === `/api/groups/${NAME}/messages`) return Object.fromEntries(CHANNELS.map((name) => [name, lines(name, said[name].slice(-FIRST))]));
+    if (path === `/api/groups/${NAME}/messages`) return Object.fromEntries(CHANNELS.map((name) => [name, lines(name, said[name].slice(-first))]));
     if (['/api/dms', '/api/groups', '/api/following'].includes(path)) return [];
     if (path === '/api/notifications') return { settings: { follow: true, dm: true, chat: true, mention: true }, items: [] };
     if (path === '/api/oauth/providers') return { providers: [] };
@@ -106,6 +107,7 @@ async function open(browser, { count = 1200, phone = false, media = false, delay
     const ids = act === 'around' ? all.filter((n) => n > at - 26 && n < at + 25) : act === 'after' ? all.filter((n) => n > at).slice(0, PAGE) : all.filter((n) => !id || n < at).slice(-PAGE);
     await wait(delay);
     if (id) await net.gate;
+    if (id && net.refuses) return json({ error: 'no' }, 503);
     return json({ lines: lines(channel, ids) });
   });
   const page = await context.newPage();
@@ -131,7 +133,7 @@ async function open(browser, { count = 1200, phone = false, media = false, delay
       const box = el.getBoundingClientRect();
       const rows = [...el.querySelectorAll('[data-id]')].map((r) => ({ id: r.dataset.id, top: r.getBoundingClientRect().top - box.top, bottom: r.getBoundingClientRect().bottom - box.top }));
       const button = document.querySelector('#chat-latest');
-      return { rows: rows.length, seen: rows.filter((r) => r.bottom > 0 && r.top < box.height), gap: el.scrollHeight - el.scrollTop - el.clientHeight, high: el.clientHeight, fresh: Number(button?.dataset.count ?? 0), paused: button?.dataset.paused === 'true' };
+      return { tall: el.scrollHeight, rows: rows.length, seen: rows.filter((r) => r.bottom > 0 && r.top < box.height), gap: el.scrollHeight - el.scrollTop - el.clientHeight, high: el.clientHeight, fresh: Number(button?.dataset.count ?? 0), paused: button?.dataset.paused === 'true' };
     }, LIST).then((now) => now && { ...now, seen: now.seen.map((row) => ({ ...row, id: numberOf(row.id) })) });
   at.go = (path) => page.evaluate(async (path) => (await import('/src/router.tsx')).router.navigate(path), path);
   at.open = async (channel = 'general') => {
@@ -146,6 +148,12 @@ async function open(browser, { count = 1200, phone = false, media = false, delay
     await until(async () => (await at.look()).gap <= 1, async () => `the newest line is on screen, ${(await at.look()).gap}px to go`);
     await wait(300);
   };
+  at.show = (state) =>
+    page.evaluate((state) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => state === 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
   at.leave = async () => {
     await at.go('/news');
     await page.waitForFunction(() => !document.querySelector('#chat-lines'));
@@ -483,7 +491,75 @@ const CASES = {
     await at.page.evaluate(() => window.heard.pause());
     await until(async () => (await sound()).hosts === 0, 'the host goes once it is quiet');
     expect(!(await sound()).there, 'the quiet sound is let go');
-  }, { media: true }]
+  }, { media: true }],
+  'a hidden tab asks once for newer lines while the server is down, and reads on when it is shown': async (at) => {
+    await at.open();
+    await readUp(at, 701);
+    await at.show('hidden');
+    at.net.refuses = true;
+    at.net.cut = true;
+    for (const ws of at.net.sockets) await ws.close({ code: 1001 }).catch(() => undefined);
+    const newer = () => at.net.asked.filter((ask) => ask.includes('after')).length;
+    const before = newer();
+    const box = await at.page.locator('#chat-lines').boundingBox();
+    await at.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let i = 0; i < 8; i++) {
+      await at.page.mouse.wheel(0, 1500);
+      await wait(200);
+    }
+    await until(() => newer() > before, 'newer lines are asked for near the edge');
+    const asked = newer();
+    await wait(10000);
+    expect(newer() - asked <= 1, `hidden and down for 10 s: asked ${newer() - asked} more times`);
+    const newest = (await at.store()).ids.at(-1);
+    at.net.refuses = false;
+    at.net.cut = false;
+    await at.show('visible');
+    await until(async () => (await at.store()).ids.at(-1) > newest, 'newer lines come in once it is shown', 40000);
+    await holds(at, MOST, 'after the outage');
+  }
+};
+
+const fills = async (at, what) => {
+  await until(async () => {
+    const { ids } = await at.store();
+    const { tall, high } = await at.look();
+    return ids[0] === 1 || ids.length >= KEPT || tall > high;
+  }, async () => `${what}: the list can scroll, ${JSON.stringify({ ...(await at.look()), seen: undefined })}, ${(await at.store()).ids.length} held`, 5000);
+  await wait(600);
+  expect((await at.look()).gap <= 1, `${what}: the newest line is on screen`);
+  await holds(at, KEPT, what);
+};
+const TALL = {
+  'a very tall window fills up with older lines': [async (at) => {
+    await at.open();
+    await fills(at, 'opened');
+    await at.open('side');
+    await fills(at, 'the next channel');
+    await at.open();
+    await fills(at, 'opened again');
+  }, { view: { width: 1600, height: 3800 } }],
+  'a window made very tall fills up with older lines': [async (at) => {
+    await at.open();
+    await at.page.setViewportSize({ width: 1600, height: 3800 });
+    await fills(at, 'made taller');
+  }, { first: 73 }],
+  'a very tall window asks once when older lines fail, and again when it is opened again': [async (at) => {
+    at.net.refuses = true;
+    await at.open();
+    await wait(4000);
+    expect(at.net.asked.length === 1, `asked for ${at.net.asked}`);
+    at.net.refuses = false;
+    await at.open('side');
+    await at.open();
+    await fills(at, 'opened again');
+  }, { view: { width: 1600, height: 3800 } }],
+  'a very tall window stops at the first line': [async (at) => {
+    await at.open();
+    await until(async () => (await at.store()).ids.length === 120, async () => `all 120 lines, ${(await at.store()).ids.length} held`, 5000);
+    await wait(800);
+    expect(at.net.asked.length === 1, `asked for ${at.net.asked}`);
+  }, { view: { width: 1600, height: 3800 }, count: 120 }]
 };
 
 const PLACES = {};
@@ -542,7 +618,7 @@ async function main() {
     const browser = await { chromium, webkit }[engine].launch({});
     jobs.push(
       (async () => {
-        const left = [...Object.entries(CASES).map(([name, one]) => (Array.isArray(one) ? [name, one[1], one[0]] : [name, {}, one])), ...Object.entries(PLACES).map(([name, [phone, run]]) => [name, { phone }, run])].filter(([name]) => name.includes(process.env.ONLY || ''));
+        const left = [...Object.entries({ ...CASES, ...TALL }).map(([name, one]) => (Array.isArray(one) ? [name, one[1], one[0]] : [name, {}, one])), ...Object.entries(PLACES).map(([name, [phone, run]]) => [name, { phone }, run])].filter(([name]) => name.includes(process.env.ONLY || ''));
         const lane = async () => {
           for (let next = left.shift(); next; next = left.shift()) {
             const [name, options, run] = next;
