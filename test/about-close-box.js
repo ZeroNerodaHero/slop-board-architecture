@@ -22,7 +22,7 @@ const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
 
-async function open(browser, phone, count = COUNT) {
+async function open(browser, phone, count = COUNT, friends = 200) {
   const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 850 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
@@ -54,7 +54,8 @@ async function open(browser, phone, count = COUNT) {
     }
     if (p === `/api/users/${NAME}/about-blocks` || p === `/api/users/${NAME}/about-blocks/draft`) return json(doc);
     if (p === '/api/notifications') return json({ settings: {}, items: [] });
-    if (['/api/following', '/api/groups', '/api/dms'].includes(p)) return json([]);
+    if (p === '/api/following') return json([], friends);
+    if (['/api/groups', '/api/dms'].includes(p)) return json([]);
     return json(null, req.method() === 'GET' ? 404 : 403);
   });
   const page = await context.newPage();
@@ -195,6 +196,34 @@ async function overFirst(page, { modal, open }, opener, over, spot, loose = fals
   await gone(page, modal);
 }
 
+async function drawerFirst(browser, phone, { modal, open: opens }) {
+  const { context, page } = await open(browser, phone, 5, 503);
+  try {
+    const { width, height } = page.viewportSize();
+    if (phone) {
+      await page.setViewportSize({ width: height, height: width });
+      await page.locator('#about-more').waitFor({ state: 'detached' });
+    }
+    await opens(page);
+    await page.keyboard.press('Tab');
+    await page.locator('#you').focus();
+    await page.locator('#user-panel[data-open=true]').waitFor();
+    await page.setViewportSize(phone ? { width, height } : { width: 700, height });
+    await page.locator('[data-drawer-open]').waitFor();
+    await page.locator('#user-drawer #friends-retry').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement === document.body);
+    expect(await page.locator(modal).isVisible(), 'the window closed before the key');
+    await page.keyboard.press('Escape');
+    await gone(page, '[data-drawer-open]');
+    expect(await page.locator(modal).isVisible(), 'one escape closed the drawer and the window');
+    await page.keyboard.press('Escape');
+    await gone(page, modal);
+  } finally {
+    await context.close();
+  }
+}
+
 (async () => {
   const browser = await playwright[ENGINE].launch();
   let failed = 0;
@@ -237,7 +266,8 @@ async function overFirst(page, { modal, open }, opener, over, spot, loose = fals
       ['escape after a press beside the colors closes them, then the box', () => overFirst(light.page, OPENED.box, COLOR, PICKER, [PICKER, 0.5, 3], true)],
       ['escape after a press on a color closes the colors, then the box', () => overFirst(light.page, OPENED.box, COLOR, PICKER, [`${PICKER} [data-preset]`, 0.5, 0.5])],
       ['escape after a press in the save menu closes the menu, then the preview', () => overFirst(light.page, OPENED.preview, '#about-preview-save-preset', MENU, [MENU, 0.5, 3])],
-      ['escape on the question over the preview closes the question, then the preview', () => overFirst(light.page, OPENED.preview, '#about-preview-save-preset', '#about-preview-replace-preset', ['#about-preview-replace-preset', 0.5, 0.5], false, '#about-preview-save-preset-1')]
+      ['escape on the question over the preview closes the question, then the preview', () => overFirst(light.page, OPENED.preview, '#about-preview-save-preset', '#about-preview-replace-preset', ['#about-preview-replace-preset', 0.5, 0.5], false, '#about-preview-save-preset-1')],
+      ...Object.entries(OPENED).map(([what, how]) => [`escape with the account drawer over the ${what} closes the drawer, then the ${what}`, () => drawerFirst(browser, phone, how)])
     ];
     for (const [what, run] of keys) {
       const name = `${ENGINE} ${phone ? 'phone' : 'desktop'}: ${what}`;
