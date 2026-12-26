@@ -24,7 +24,7 @@ export function BoardPosts({ slug, thread, onRefused }: { slug: string; thread: 
             <li key={p.id} className={ROW}>
               <code className="font-code text-textSecondary">&gt;&gt;{p.id}</code>
               <Chip tone="red">removed</Chip>
-              <span className="text-textSecondary">by {p.removedBy ?? 'unknown'}</span>
+              <span className="text-textSecondary [overflow-wrap:anywhere]">by {p.removedBy ?? 'unknown'}</span>
               <When at={p.removedAt} />
             </li>
           ) : (
@@ -32,7 +32,7 @@ export function BoardPosts({ slug, thread, onRefused }: { slug: string; thread: 
               <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <code className="font-code text-textSecondary">&gt;&gt;{p.id}</code>
                 <span className="font-semibold">{p.anon ?? 'anon'}</span>
-                {p.author && <span className="text-textSecondary">{p.author}</span>}
+                {p.author && <span className="text-textSecondary [overflow-wrap:anywhere]">{p.author}</span>}
                 <When at={p.at} />
                 {p.audio && <Chip>audio</Chip>}
                 {p.file && <Chip>{p.file}</Chip>}

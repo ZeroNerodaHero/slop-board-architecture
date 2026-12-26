@@ -35,14 +35,23 @@ test('the posts page draws every post through the bound', () => {
 test('an ordinary post is drawn as before', async () => {
   const { PostText } = await import(new URL('../src/PostText.tsx', import.meta.url).href);
   for (const text of ['hello', 'hello there my friend, '.repeat(80), 'שלום hello עולם 2024, '.repeat(80), 'می\u200cخواهم کتاب\u200cها را بخوانم '.repeat(60)])
-    assert.equal(renderToStaticMarkup(createElement(PostText, { text })), `<p class="whitespace-pre-wrap break-words">${text}</p>`);
+    assert.equal(renderToStaticMarkup(createElement(PostText, { text })), `<p class="max-w-full whitespace-pre-wrap break-words">${text}</p>`);
 });
 
 test('a heavy post waits until it is near the screen, with every letter kept', async () => {
   const { PostText } = await import(new URL('../src/PostText.tsx', import.meta.url).href);
   for (const text of [every('a\u0e31', 200, ' Ж '), every('ب\u00a0', 200, '字'), every('א1', 200, '\u2003'), 'aא'.repeat(1_000), 'a\u0301'.repeat(1_000)]) {
     const html = renderToStaticMarkup(createElement(PostText, { text }));
-    assert.ok(html.startsWith('<p class="whitespace-pre-wrap break-words [content-visibility:auto]'), text.slice(0, 4));
+    assert.ok(html.startsWith('<p class="max-w-full whitespace-pre-wrap break-words [content-visibility:auto]'), text.slice(0, 4));
     assert.equal(html.replace(/<[^>]*>/g, ''), text);
   }
+});
+
+test('a long word breaks inside its row', () => {
+  assert.match(source('PostText.tsx'), /'max-w-full whitespace-pre-wrap break-words'/);
+  assert.match(source('BoardPosts.tsx'), /\[overflow-wrap:anywhere\][^>]*>by \{p\.removedBy/);
+  assert.match(source('BoardPosts.tsx'), /\[overflow-wrap:anywhere\][^>]*>\{p\.author\}/);
+  assert.match(source('BoardViews.tsx'), /\[overflow-wrap:anywhere\][^>]*>\{b\.user\}/);
+  assert.match(source('UserPage.tsx'), /break-words[^>]*>\{u\.bio\}/);
+  assert.match(source('UserPage.tsx'), /\[overflow-wrap:anywhere\][^>]*>\{o\.display_name \?\? 'no name'\}/);
 });

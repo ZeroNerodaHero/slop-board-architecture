@@ -11,7 +11,7 @@ export function PostText({ text }: { text: string }) {
   const signs = useMemo(() => signsIn(text), [text]);
   const drawn = useMemo(() => (bound ? drawnWhole(text) : undefined), [bound, text]);
   return (
-    <p ref={drawn} className={cn('whitespace-pre-wrap break-words', bound?.className)} style={bound?.style}>
+    <p ref={drawn} className={cn('max-w-full whitespace-pre-wrap break-words', bound?.className)} style={bound?.style}>
       {markedPieces(bound?.text ?? text, signs)}
     </p>
   );
