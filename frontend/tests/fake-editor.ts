@@ -552,7 +552,7 @@ export function pick(from: Spot, to = from) {
 
 export const picked = () => [spotOf(selection.range!.from), spotOf(selection.range!.to)];
 
-function fire(type: string, about: object): boolean {
+export function fire(type: string, about: object): boolean {
   let stopped = false;
   let prevented = false;
   const e = {

@@ -635,6 +635,81 @@ if (ENGINE === 'chromium')
         }
       ]);
 
+const LOOKED = [
+  ['summer sale at [**our shop**](https://x.example/a) now', 'a strong'],
+  ['summer sale at [*our shop*](https://x.example/a) now', 'a em'],
+  ['summer sale at [~~our shop~~](https://x.example/a) now', 'a s'],
+  ['summer sale at [***our shop***](https://x.example/a) now', 'a strong em,a em strong'],
+  ['summer sale at [{lg|**our shop**}](https://x.example/a) now', 'a [data-size] strong'],
+  ['summer sale at {lg|[**our shop**](https://x.example/a)} now', '[data-size] a strong'],
+  ['summer sale at [**our** shop](https://x.example/a) now', 'a strong'],
+  ['summer sale at **[*our shop*](https://x.example/a)** now', 'strong a em,a strong em,a em strong'],
+  ['**summer** sale at [*our shop*](https://x.example/a) now', 'a em'],
+  ['- summer sale at [**our shop**](https://x.example/a) now', 'li a strong', '\n- '],
+  ['> summer sale at [**our shop**](https://x.example/a) now', 'blockquote a strong', '\n\n> '],
+  ['# summer sale at [*our shop*](https://x.example/a) now', 'a em', '\n\n# ']
+];
+for (const phone of ENGINE === 'chromium' ? [false, true] : [])
+  for (const [md, look, next = '\n\n'] of LOOKED)
+    for (const keys of phone ? [['Shift+Enter', 'Enter']] : [['Shift+Enter', 'Enter'], ['Shift+Enter', 'Shift+Enter', 'Enter']])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: ${keys.join(', ')} before the link keep the look in it in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          const [first, rest] = md.split(/ (?=(?:\*\*|\{lg\|)?\[)/);
+          const page = await edit(browser, user, phone, md, async ({ page, caret }) => {
+            const now = () => page.locator(INK).evaluate((el, what) => [el.innerText.trimEnd(), [...el.querySelectorAll(what)].some((mark) => /^our( shop)?$/.test(mark.textContent)), el.querySelectorAll('a[href]').length], look);
+            await caret('our', 0);
+            const steps = [await now()];
+            for (const key of keys) {
+              await page.keyboard.press(key);
+              steps.push(await now());
+              expect(steps.at(-1)[1], `the look is gone after ${key}`);
+              expect(steps.at(-1)[2] === 1, `${steps.at(-1)[2]} links after ${key}`);
+            }
+            for (const [key, at] of [[UNDO, -2], [REDO, -1]]) {
+              await page.keyboard.press(key);
+              expect(JSON.stringify(await now()) === JSON.stringify(steps.at(at)), `${key} shows ${JSON.stringify(await now())}`);
+            }
+            return `${first}${next}${rest}`;
+          });
+          expect(/<a [^>]*>(?:<[^>]*>)*<(?:strong|em|s)>|<(?:strong|em|s)>(?:<[^>]*>)*<a /.test(page), `the page has ${page}`);
+        }
+      ]);
+
+if (ENGINE === 'chromium')
+  CASES.push([
+    'a link made bold by hand keeps it after shift and enter and enter before it',
+    async (browser, user) => {
+      const page = await edit(browser, user, false, 'summer sale at [our shop](https://x.example/a) now', async ({ page, caret }) => {
+        await caret('our', 0);
+        for (let i = 0; i < 8; i += 1) await page.keyboard.press('Shift+ArrowRight');
+        await page.keyboard.press('ControlOrMeta+b');
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('Shift+Enter');
+        await page.keyboard.press('Enter');
+        return 'summer sale at\n\n[**our shop**](https://x.example/a) now';
+      });
+      expect(page.includes('<strong>our shop</strong></a>'), `the page has ${page}`);
+    }
+  ]);
+
+for (const [md, want] of [
+  ['summer sale at [**our shop**](https://x.example/a) now', /^summer sale at\s+(\*\*)?\[(\*\*)?our shop(\*\*)?\]\(https:\/\/x\.example\/a\)(\*\*)? now$/],
+  ['- summer sale at [*our shop*](https://x.example/a) now', /^- summer sale at\s+(- )?\*?\[\*?our shop\*?\]\(https:\/\/x\.example\/a\)\*? now$/]
+])
+  CASES.push([
+    `shift enter, enter, backspace before the link keep its address in ${JSON.stringify(md)}`,
+    async (browser, user) => {
+      const page = await edit(browser, user, false, md, async ({ page, caret }) => {
+        const saved = page.waitForResponse((res) => res.request().method() === 'PUT' && want.test(res.request().postDataJSON()?.blocks?.[0]?.md ?? ''));
+        await caret('our', 0);
+        await pressAll(page, ['Shift+Enter', 'Enter', 'Backspace']);
+        return (await saved).request().postDataJSON().blocks[0].md;
+      });
+      expect(/<a href="https:\/\/x\.example\/a"/.test(page) && /<(strong|em)>/.test(page), `the page has ${page}`);
+    }
+  ]);
+
 const BREAKS = [
   ['one two\n\n**six ten**', 'one two\n\n**xsix ten**'],
   ['one two\n\n*six ten*', 'one two\n\n*xsix ten*'],

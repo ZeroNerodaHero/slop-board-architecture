@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { box, open } from './fake-editor.ts';
+import { box, fire, open, pick, press, text } from './fake-editor.ts';
 
-const { keepLook } = await import('../src/shared-components/about/text-room.ts');
+const { keepLook, markedLink } = await import('../src/shared-components/about/text-room.ts');
 
 const texts = (node: Node): Node[] => (node.nodeName === '#text' ? [node] : [...node.childNodes].flatMap(texts));
 
@@ -66,4 +66,72 @@ test('a break before the word makes the next one a step of its own', () => {
   assert.equal(resets('green', ['bold'], 0, 0, '<p>day<br><b>green</b></p>'), 1);
   assert.equal(resets('green', ['italic'], 0, 0, '<p>day<br>green</p>'), 0);
   assert.equal(resets('green', ['bold'], 0, 0, '<p>day<br></p><p><b>green</b></p>'), 0);
+});
+
+const LINK = 'https://x.example/a';
+
+function linkBefore(drawn: string, word: string, offset = 0): boolean {
+  open('green');
+  box().innerHTML = drawn;
+  const root = box() as unknown as HTMLElement;
+  const at = texts(root).find((node) => node.textContent === word)!;
+  window.getSelection()!.collapse(at, offset);
+  return markedLink(root) !== null;
+}
+
+for (const [what, drawn, word, found, offset = 0] of [
+  ['a bold link after a break', `<p>day <br><a href="${LINK}"><strong>green</strong></a></p>`, 'green', true],
+  ['an italic link after two breaks', `<p>day<br><br><a href="${LINK}"><em>green</em></a></p>`, 'green', true],
+  ['a struck link at a first break in a list', `<ul><li><br><a href="${LINK}"><s>green</s></a></li></ul>`, 'green', true],
+  ['a link with one bold word first', `<p>day<br><a href="${LINK}"><strong>green</strong> tea</a></p>`, 'green', true],
+  ['a bold link with no break before it', `<p>day <a href="${LINK}"><strong>green</strong></a></p>`, 'green', false],
+  ['a bold link with words after the break', `<p>day<br>and <a href="${LINK}"><strong>green</strong></a></p>`, 'green', false],
+  ['the middle of a bold link', `<p>day<br><a href="${LINK}"><strong>green</strong></a></p>`, 'green', false, 2],
+  ['a second word of a link', `<p>day<br><a href="${LINK}">green<strong>tea</strong></a></p>`, 'tea', false],
+  ['a plain link', `<p>day<br><a href="${LINK}">green</a></p>`, 'green', false],
+  ['a link inside bold', `<p>day<br><strong><a href="${LINK}">green</a></strong></p>`, 'green', false],
+  ['a bold word', '<p>day<br><strong>green</strong></p>', 'green', false]
+] as const)
+  test(`${what} ${found ? 'needs' : 'does not need'} its address taken off for enter`, () => assert.equal(linkBefore(drawn, word, offset), found));
+
+test('enter before a bold link runs without its address and gives it back before the save', () => {
+  open(`day [**green**](${LINK}) now`);
+  pick([0, 4]);
+  press('insertLineBreak');
+  const link = box().querySelector('a')!;
+  window.getSelection()!.collapse(texts(link as unknown as Node)[0]!, 0);
+  const { execCommand } = document;
+  const seen: (string | null)[] = [];
+  document.execCommand = (...how) => {
+    seen.push(link.getAttribute('href'));
+    return execCommand.apply(document, how);
+  };
+  try {
+    press('insertParagraph');
+  } finally {
+    document.execCommand = execCommand;
+  }
+  assert.deepEqual(seen, [null]);
+  assert.equal(box().heard.filter(({ type, capture }) => type === 'input' && capture).length, 0);
+  assert.match(text(), /^day\n\n\[\*\*green\*\*\]\(https:\/\/x\.example\/a\) now$/);
+});
+
+test('backspace right after that enter keeps the address, also when the engine asks twice', () => {
+  open(`day [**green**](${LINK}) now`);
+  pick([0, 4]);
+  press('insertLineBreak');
+  window.getSelection()!.collapse(texts(box().querySelector('a')! as unknown as Node)[0]!, 0);
+  const { execCommand } = document;
+  document.execCommand = (...how) => {
+    document.execCommand = execCommand;
+    fire('beforeinput', { inputType: how[0], data: null, getTargetRanges: () => [window.getSelection()!.getRangeAt(0).cloneRange()] });
+    return execCommand.apply(document, how);
+  };
+  try {
+    press('insertParagraph');
+  } finally {
+    document.execCommand = execCommand;
+  }
+  press('deleteContentBackward');
+  assert.equal(text(), `day\n[**green**](${LINK}) now`);
 });

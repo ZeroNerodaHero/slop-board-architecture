@@ -21,6 +21,7 @@ import {
   breakOver,
   caretPastBreak,
   caretPastRedo,
+  enterAtLink,
   GAP,
   gapAt,
   keepLook,
@@ -28,6 +29,7 @@ import {
   lineAt,
   lineSpot,
   linesOf,
+  markedLink,
   nodeAt,
   type Picked,
   pickOver,
@@ -38,7 +40,7 @@ import {
 } from './text-room';
 import { nameSizes, pastedSizes, refillSizes } from './typed-size.ts';
 
-export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
+export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_a:not([href])]:text-inherit [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
 
 export const EMPTY_HINT = 'data-[empty]:before:pointer-events-none data-[empty]:before:opacity-50 data-[empty]:before:content-[attr(data-placeholder)]';
 
@@ -638,6 +640,12 @@ export function RichText({
       }
       const cut = fitText(el, spot, data);
       if (over && cut && e.inputType === 'insertParagraph' && whole(() => keepBreak(el, picks.current, over))) return e.preventDefault();
+      const link = over && cut && e.inputType === 'insertParagraph' ? markedLink(el) : null;
+      if (link) {
+        e.preventDefault();
+        whole(() => enterAtLink(el, link));
+        return;
+      }
       if (over && e.inputType === 'insertText' && cut && !cut.includes('\n') && whole(() => joinPicked(el, picks.current, over, cut))) {
         e.preventDefault();
         if (KIT_KEYS[kit].includes(cut) && markTyped(el)) emit();
