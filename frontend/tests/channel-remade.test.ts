@@ -381,3 +381,32 @@ test('a channel already listed when its event comes stays as it is', async () =>
   await cut(() => undefined)
   assert.deepEqual(texts(), ['old one', 'old two', 'old three'])
 })
+
+test('a visit to a channel ends when it is left, deleted or made again, and goes on when it is renamed or gets a line', async () => {
+  const visit = () => store.get(chat().visitAtom)
+  const visits = [visit()]
+  const ends = (what: string) => {
+    assert.ok(!visits.includes(visit()), what)
+    visits.push(visit())
+  }
+  const goesOn = (what: string) => assert.equal(visit(), visits.at(-1), what)
+  await say('memes', 'new one')
+  goesOn('a new line')
+  await deleted('general')
+  goesOn('another channel is deleted')
+  channels.find((one) => one.name === 'memes')!.name = 'jokes'
+  await tell({ what: 'channel_renamed', channel: 'memes', name: 'jokes' })
+  assert.equal(store.get(chat().channelAtom), 'jokes')
+  goesOn('it is renamed')
+  add('side', 'hi')
+  chat().showChannel('side')
+  ends('another channel is opened')
+  chat().showChannel('jokes')
+  ends('it is opened again')
+  chat().showChannel('jokes')
+  goesOn('it is already open')
+  await deleted('jokes')
+  ends('it is deleted')
+  await remade('jokes')
+  ends('it is made again')
+})

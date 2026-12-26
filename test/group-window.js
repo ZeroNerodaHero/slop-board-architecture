@@ -543,6 +543,64 @@ const CASES = {
     await until(async () => (await sound()).hosts === 0, 'the host goes once it is quiet');
     expect(!(await sound()).there, 'the quiet sound is let go');
   }, { media: true }],
+  'a playing voice message ends when its channel is left': [async (at) => {
+    const { page } = at;
+    const id = idOf(1176);
+    const row = `#chat-lines [data-id="${id}"]`;
+    const sound = () =>
+      page.evaluate((row) => ({
+        there: window.heard.isConnected,
+        hosted: !!window.heard.closest('[data-put-away]'),
+        hosts: document.querySelectorAll('[data-put-away]').length,
+        lit: document.querySelectorAll('[data-playing]').length,
+        sounds: document.querySelector(row)?.querySelectorAll('audio').length ?? 0,
+        button: document.querySelector(`${row} [data-chat-audio] button`)?.getAttribute('aria-label') ?? null
+      }), row);
+    const shown = () =>
+      until(async () => {
+        if (await page.evaluate((row) => !!document.querySelector(`${row} audio`), row)) return true;
+        await page.evaluate((list) => (document.querySelector(list).scrollTop -= 200), LIST);
+        return false;
+      }, 'the voice is drawn');
+    const empties = (channel) => page.evaluate(async ([name, channel]) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).emptyChannel(channel), [NAME, channel]);
+    const ways = {
+      'another channel': () => at.open('side'),
+      'another channel and straight back': async () => {
+        await at.go(`/groups/${NAME}/side`);
+        await page.waitForFunction(() => document.querySelector('#channel').textContent === '#side', null, { polling: 'raf' });
+        await at.go(`/groups/${NAME}`);
+      },
+      'another page': () => at.leave(),
+      'the channel was emptied': () => empties('general')
+    };
+    for (const [way, leave] of Object.entries(ways)) {
+      for (const away of [false, true]) {
+        const when = `${way}, ${away ? 'scrolled away' : 'on screen'}`;
+        await at.open();
+        await shown();
+        await page.evaluate((row) => {
+          window.heard = document.querySelector(`${row} audio`);
+          document.querySelector(`${row} [data-chat-audio] button`).click();
+        }, row);
+        await until(async () => (await sound()).lit === 1, `${when}: the voice plays`);
+        if (away) {
+          await at.scroll(0);
+          await until(async () => (await sound()).hosted, `${when}: the voice is put away`);
+        }
+        await leave();
+        await until(async () => {
+          const now = await sound();
+          return !now.there && now.hosts === 0 && now.lit === 0;
+        }, async () => `${when}: the voice ends, ${JSON.stringify(await sound())}`, 5000);
+        if (way === 'the channel was emptied') await at.leave();
+        await at.open();
+        await shown();
+        const back = await sound();
+        expect(!back.there && back.hosts === 0 && back.lit === 0 && back.sounds === 1 && back.button === 'play voice message', `${when}, back again: ${JSON.stringify(back)}`);
+        await at.leave();
+      }
+    }
+  }, { media: true }],
   'a hidden tab asks once for newer lines while the server is down, and reads on when it is shown': async (at) => {
     await at.open();
     await readUp(at, 701);

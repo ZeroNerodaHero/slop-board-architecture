@@ -1600,7 +1600,7 @@
       "how": [
         "Up to 2 minutes and 2 mb.",
         "You can cancel, or listen back before you send it.",
-        "The player shows the sound as bars, and marks ones you have not played. It keeps playing while you read other messages in the chat.",
+        "The player shows the sound as bars, and marks ones you have not played. It keeps playing while you read other messages in the chat, and stops when you open another one.",
         "Your browser asks to use the microphone first."
       ],
       "also": [

@@ -389,12 +389,16 @@ function LineQuote({ room, shape, channel, reply, color, onJump }: { room: ChatR
   return <ReplyQuote shape={shape} quote={quote} color={color} onJump={onJump} />;
 }
 
-function LineVoice({ line, audio }: { line: ChatLine; audio: ChatAudio }) {
+function LineVoice({ line, audio, room }: { line: ChatLine; audio: ChatAudio; room: ChatRoom }) {
   const keeper = useContext(KeepVoices);
-  const keep = useMemo(
-    () => (keeper && !line.pending ? { take: keeper.take, leave: (sound: HTMLAudioElement) => keeper.leave(line, sound) } : undefined),
-    [keeper, line]
-  );
+  const [visit] = useState(() => store.get(room.visitAtom));
+  const keep = useMemo(() => {
+    if (!keeper || line.pending) return undefined;
+    const leave = (sound: HTMLAudioElement) => {
+      if (store.get(room.visitAtom) === visit) keeper.leave(line, sound);
+    };
+    return { take: keeper.take, leave };
+  }, [keeper, line, room, visit]);
   return <ChatAudioPlayer audio={audio} keep={keep} />;
 }
 
@@ -474,7 +478,7 @@ const ChatRow = memo(function ChatRow({
           <>
             {line.audio && (
               <SealedMedia media={line.sealedMedia} ids={[line.audio.id]}>
-                <LineVoice line={line} audio={line.audio} />
+                <LineVoice line={line} audio={line.audio} room={room} />
               </SealedMedia>
             )}
             <ChatEmbeds text={line.text} card={line.sealed ? null : line.embed} />
@@ -1533,7 +1537,8 @@ export function ChatPanel({
   const showAttachError = setAttachError;
   const shown = useAtomValue(room.channelAtom);
   const shield = useAtomValue(shieldStateAtom);
-  const { keeper, host: keptVoice } = useKeptVoice(`${room.key} ${shown} ${me ?? ''}`, (line) => {
+  const visit = useAtomValue(room.visitAtom);
+  const { keeper, host: keptVoice } = useKeptVoice(`${room.key} ${visit} ${shown} ${me ?? ''}`, (line) => {
     if (deleted.has(lineKey(shown, line.id)) || (line.sealed && shield !== 'ready')) return false;
     const now = lines.find((one) => one.id === line.id);
     if (now) return !!now.audio && (!now.sealed || now.lock === 'ok');

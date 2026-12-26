@@ -364,6 +364,7 @@ export class ChatRoom {
   private readonly heldBackAtom: PrimitiveAtom<ReadonlySet<string>> = atom<ReadonlySet<string>>(new Set<string>());
   readonly awaitingAnswerAtom: Atom<boolean> = atom((get) => get(this.heldBackAtom).size > 0);
   readonly channelAtom: PrimitiveAtom<string> = atom('');
+  readonly visitAtom = atom(0);
   readonly replyAtom: PrimitiveAtom<ChatLine | null> = atom<ChatLine | null>(null);
   readonly deletedAtom: PrimitiveAtom<ReadonlySet<string>> = atom<ReadonlySet<string>>(new Set<string>());
   private readonly deleting = new Set<string>();
@@ -2002,6 +2003,7 @@ export class ChatRoom {
     if (left) this.leaveLines();
     this.channel = next;
     store.set(this.channelAtom, next);
+    this.newVisit();
     store.set(this.replyAtom, null);
     store.set(this.flashAtom, null);
     this.leaveNotice();
@@ -2018,6 +2020,10 @@ export class ChatRoom {
     this.takeIn();
     this.refill();
     if (this.doubts.has(next)) this.startDoubts();
+  }
+
+  private newVisit() {
+    store.set(this.visitAtom, store.get(this.visitAtom) + 1);
   }
 
   private leaveLines() {
@@ -2165,6 +2171,7 @@ export class ChatRoom {
     else this.uids.delete(name);
     this.sealNext.delete(name);
     if (name === this.channel) {
+      this.newVisit();
       this.resetHistory();
       this.hideResults();
       this.scrollPlan = 'bottom';
