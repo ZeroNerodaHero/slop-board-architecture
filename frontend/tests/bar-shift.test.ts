@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import { act, createElement, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { useBarShift, useSteadyWidth } from '../src/shared-components/about/useBarShift.ts';
+await import('./alias.ts');
+const { useBarShift, useSteadyWidth } = await import('../src/shared-components/about/useBarShift.ts');
 
 type Watch = { run: () => void; on: boolean; at?: unknown };
 

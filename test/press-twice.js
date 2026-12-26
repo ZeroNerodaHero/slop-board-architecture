@@ -9,6 +9,7 @@ const OTHER = '/board/random/two';
 const NOTE = '/news/note';
 const LONG = '/news/long';
 const NEWS = '/news';
+const BACK = '#phone-back';
 const CODE = /\/(stage|NewsPage)[-.][^/]*(js|tsx)$/;
 const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 2, posts: 4, images: 0, archived: 0, postMax: 2000, category: 'talk' };
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -17,7 +18,7 @@ const same = (now, want, what) => {
 };
 const cardOf = (slug, i) => ({ slug, board: 'random', subject: `thread ${slug}`, opNum: i + 1, createdAt: NOW, bumpedAt: NOW - i, replies: 1, images: 0, views: 3, sticky: false, sunk: false, closed: false, excerpt: 'words', thumb: null, opText: 'words', opName: null, last: [], at: NOW });
 const postOf = (id) => ({ id, text: `line ${id}`, at: NOW + id, op: id === 1, images: [], audio: null, file: null, reply: null });
-const noteOf = (slug) => ({ id: slug, slug, title: `a ${slug}`, body: ['see [there](https://example.com/)', `[this post](/news/${slug})`, `[a thread](${THREAD})`, ...Array.from({ length: slug === 'long' ? 60 : 1 }, (_, i) => `line ${i}`)].join('\n\n'), publishedAt: NOW });
+const noteOf = (slug) => ({ id: slug, slug, title: `a ${slug}`, body: ['see [there](https://example.com/)', `[the news](${NEWS})`, `[this post](/news/${slug})`, `[a thread](${THREAD})`, ...Array.from({ length: slug === 'long' ? 60 : 1 }, (_, i) => `line ${i}`)].join('\n\n'), publishedAt: NOW });
 const cards = ['one', 'two'].map(cardOf);
 
 function answer(path) {
@@ -62,14 +63,14 @@ async function open(browser, engine, wide, from) {
   await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
   await page.locator(`#page a[href="${THREAD}"]`).first().waitFor();
   if (from !== '/') await page.goto(`${BASE}${from}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
-  const first = `#page a[href="${from === '/' ? THREAD : NEWS}"]`;
+  const first = `#page a[href="${from === '/' ? THREAD : NEWS}"]:not(${BACK})`;
   await page.locator(first).first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await wait(500);
   const start = await page.evaluate(() => history.length);
   const at = { context, page, net };
   at.press = async (href, how = {}) => {
-    const link = page.locator(`#page a[href="${href}"]:visible`).first();
+    const link = page.locator(href === BACK ? BACK : `#page a[href="${href}"]:not(${BACK}):visible`).first();
     if (how.key) await link.press(how.key);
     else if (wide) await link.click(how);
     else {
@@ -172,6 +173,23 @@ const CASES = {
       }, NOTE);
       await wait(500);
       same(await spot(at), start, 'back on the shown page');
+    }
+  },
+  'the back arrow and the shown page tapped while the page behind loads': {
+    from: NOTE,
+    run: async (at) => {
+      for (const round of [1, 2]) {
+        await at.press(BACK);
+        same([await at.now(), await at.kept()], [[NEWS, 0], true], `back ${round}, on its way`);
+        await at.press(NOTE);
+        same([await at.now(), await at.kept()], [[NOTE, 0], true], `back ${round}, the shown page again`);
+      }
+      at.net.arrive();
+      await wait(500);
+      same([await at.now(), await at.kept()], [[NOTE, 0], true], 'after the page behind arrived');
+      await at.press(BACK);
+      await at.page.locator('#news-post').waitFor({ state: 'detached' });
+      same(await at.now(), [NEWS, 0], 'the back arrow pressed again');
     }
   },
   'the shown page keeps its scroll place': {
