@@ -2269,6 +2269,11 @@ export class ChatRoom {
     this.doubts.delete(from);
     this.doubts.delete(to);
     if (doubts) this.doubts.set(to, doubts);
+    const next = this.sealNext.get(from);
+    this.sealNext.delete(from);
+    if (next === undefined) this.sealNext.delete(to);
+    else this.sealNext.set(to, next);
+    for (const name of [from, to]) this.seal?.renew(name);
     const filed = this.filed.get(from);
     this.filed.delete(from);
     if (filed === undefined) this.filed.delete(to);
