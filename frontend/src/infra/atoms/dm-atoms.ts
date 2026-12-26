@@ -1530,7 +1530,7 @@ function sendRead(name: string, read: Read): Promise<void> {
       readTurns.hold(name, refusedForMs(err));
       const newest = reads.get(name) === read;
       if (newest) reads.delete(name);
-      if (newest && !onScreen(name)) newAgain(name);
+      if (newest && (!onScreen(name) || readGoing !== read)) newAgain(name);
       if (readGoing !== read) return;
       if (newest && onScreen(name) && readAgain.missed(err)) readLost = name;
       else stopReadAgain();
