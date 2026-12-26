@@ -91,8 +91,9 @@ export function markEdit(out: Marked, was: string, now: string, words: string, e
 
 export function typedSince(now: string, words: string): string {
   if (!stillHolds(now, words)) return now;
-  const [has, said] = [now.trim(), words.trim()];
-  return has.startsWith(said) ? has.slice(said.length).trimStart() : has.slice(0, -said.length).trimEnd();
+  const said = words.trim();
+  const from = now.trimStart();
+  return from.startsWith(said) ? from.slice(said.length).trimStart() : from.trimEnd().slice(0, -said.length);
 }
 
 function followed(name: string, turn: number, log: readonly Move[]): string {

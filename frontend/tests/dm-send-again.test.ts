@@ -450,6 +450,26 @@ test('while a direct message is on its way, undo and redo bring back what each t
   }
 })
 
+for (const [what, sent, edits, more, whole] of [
+  ['after the sent words', 'hello there', [['hello theregood ', 11, 11]], 'morning', 'good morning'],
+  ['on a new line after the sent words', 'hello there', [['hello there\ngood\n', 11, 11]], 'morning', 'good\nmorning'],
+  ['in front of the sent words', 'hello there', [['good hello there', 0, 0]], 'morning', 'good morning'],
+  ['after a sent letter that the next word begins with', 'a', [['apple ', 1, 1]], 'pie', 'pple pie'],
+  ['over a sent letter that the new word begins with', 'a', [['apple ', 0, 1]], 'pie', 'apple pie'],
+  ['after the sent letter was taken out', 'a', [['', 0, 1], ['a', 0, 0], ['apple ', 1, 1]], 'pie', 'apple pie']
+] as const) {
+  test(`a space typed ${what} is still there when a direct message lands`, async () => {
+    const answer = await out(sent)
+    for (const [text, start, end] of edits) type(text, { start, end })
+    await answer(false)
+    type(box().value + more)
+    await press()
+    assert.deepEqual(bodies.map((one) => one.text), [sent, whole])
+    assert.equal(box().value, '')
+    await tidy()
+  })
+}
+
 test('a direct message whose replaced words are undone stays in the box once when it fails', async () => {
   const answer = await out('ok')
   const more = type('ok hi', { start: 2, end: 2 })
