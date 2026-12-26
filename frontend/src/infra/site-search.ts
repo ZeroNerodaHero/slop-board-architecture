@@ -82,13 +82,20 @@ const keyOf = ({ words, board, archived }: Asked) => [KEY, board, words, ...(arc
 
 dropOnSignChange({ queryKey: [KEY] });
 
-function markFound<K extends 'people' | 'groups'>(kind: K, name: string, change: Partial<SiteFound[K]['items'][number]>) {
-  const mark = (page: SiteAnswer): SiteAnswer => ({ ...page, [kind]: { ...page[kind], items: page[kind].items.map((one) => (one.name === name ? { ...one, ...change } : one)) } });
+const changed = <T extends { name: string }>(found: FoundKind<T>, name: string, change: (one: T) => Partial<T>): FoundKind<T> => ({
+  ...found,
+  items: found.items.map((one) => (one.name === name ? { ...one, ...change(one) } : one))
+});
+
+function markFound(mark: (page: SiteAnswer) => SiteAnswer) {
   queryClient.setQueriesData<InfiniteData<SiteAnswer>>({ queryKey: [KEY] }, (old) => old && { ...old, pages: old.pages.map(mark) });
 }
 
-export const markFoundPerson = (name: string, following: boolean) => markFound('people', name, { following });
-export const markFoundGroup = (name: string, mine: boolean) => markFound('groups', name, { mine });
+const joinedOnce = (one: FoundGroup) => (one.mine || typeof one.members !== 'number' ? {} : { members: one.members + 1 });
+
+export const markFoundPerson = (name: string, following: boolean) => markFound((page) => ({ ...page, people: changed(page.people, name, () => ({ following })) }));
+export const markFoundGroup = (name: string, mine: boolean) =>
+  markFound((page) => ({ ...page, groups: changed(page.groups, name, (one) => ({ mine, ...(mine && joinedOnce(one)) })) }));
 
 async function ask({ words, board, archived }: Asked, from: string | null, signal: AbortSignal): Promise<SiteAnswer> {
   const cut = new AbortController();
