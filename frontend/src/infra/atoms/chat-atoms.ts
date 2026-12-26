@@ -2110,8 +2110,10 @@ export class ChatRoom {
       this.files(name, fresh, order);
       if (fresh.length > 0) this.unheld.delete(name);
       if (name !== this.channel) this.tails.set(name, this.merge(name, near, shown, this.channel ? LEFT_LINES : NEWEST_PAGE));
-      else if (this.pinned) this.comeAway(shown);
-      else if (apart && !this.following) {
+      else if (this.pinned) {
+        if (asked) this.wearFresh(name, fresh, asked.late);
+        this.comeAway(shown);
+      } else if (apart && !this.following) {
         this.pin(shown);
         store.set(
           this.linesAtom,

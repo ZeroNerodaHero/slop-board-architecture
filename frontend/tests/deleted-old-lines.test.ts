@@ -1069,3 +1069,72 @@ test('the panel is told to keep its place for a reaction that takes or frees roo
   assert.equal(told(), start + 6)
   assert.deepEqual(wornBy(150), {})
 })
+
+const readsNearTheEnd = async () => {
+  await enter()
+  await link()
+  chat().setFollowing(false)
+  await chat().openLine('100-0')
+  await chat().openLine('240-0')
+  assert.equal(store.get(chat().pinnedAtom), true)
+  assert.deepEqual(shown(), ids(200, 280))
+  asks = []
+}
+const skips = () => hear({ type: 'gap', topic: `chat:${server}/general`, missed: 3 })
+const seenOn = (id: number) => [wornBy(id), cardOn(id)]
+
+for (const at of [280, 230, 200])
+  test(`reactions and previews the server skipped on line ${at} of 300 show for a reader who holds up to line 280`, async () => {
+    lines = many(1, 300)
+    await readsNearTheEnd()
+    lines = [...withCard(at, 'new', give(at, { up: ['bob'] })), { id: 301 }]
+    skips()
+    await pass(60_000)
+    assert.equal(shown().at(-1), 280)
+    assert.deepEqual(seenOn(at), [{ up: ['bob'] }, 'new'])
+  })
+
+test('reactions and previews that come and go while skipped ones are asked for stay as they were heard', async () => {
+  lines = withCard(280, 'old', give(280, { up: ['bob', 'cy'], fire: ['dan'] }, many(1, 300)))
+  await readsNearTheEnd()
+  lines = withCard(280, 'old', give(280, { up: ['bob', 'cy', 'eve'], fire: ['dan'] }))
+  hold = true
+  skips()
+  await pass(5_000)
+  hearReact(280, 'up', 'bob', false)
+  hearReact(280, 'fire', 'dan', false)
+  hearReact(280, 'wave', 'cy', true)
+  hearCard(280, null)
+  hold = false
+  lineAsks().at(-1)!.answer()
+  await settle()
+  assert.deepEqual(seenOn(280), [{ up: ['cy', 'eve'], wave: ['cy'] }, null])
+})
+
+for (const [what, first, next] of [['switching accounts', 'ann', 'cat'], ['signing out', 'ann', null], ['signing in', null, 'dan']] as const)
+  for (const fails of [false, true])
+    test(`${what} while skipped reactions are asked for, and the ask ${fails ? 'fails' : 'answers'}: the next viewer sees only their own`, async () => {
+      who = first
+      store.set(meAtom, first)
+      lines = many(1, 300)
+      await readsNearTheEnd()
+      lines = withCard(280, 'theirs', give(280, { up: ['bob', ...(first ? [first] : [])] }))
+      hold = true
+      skips()
+      await pass(5_000)
+      const old = lineAsks().at(-1)!
+      leaveRoom()
+      who = next
+      store.set(meAtom, next)
+      lines = withCard(280, 'mine', give(280, { fire: ['bob', ...(next ? [next] : [])] }, many(1, 300)))
+      hold = false
+      await enter()
+      await link()
+      if (fails) old.fail()
+      else old.answer()
+      await pass(40_000)
+      chat().setFollowing(false)
+      await chat().openLine('280-0')
+      assert.deepEqual(seenOn(280), [{ fire: ['bob', ...(next ? [next] : [])] }, 'mine'])
+      assert.equal(lineAt(280)?.reactions?.[0]?.me, next ? true : undefined)
+    })
