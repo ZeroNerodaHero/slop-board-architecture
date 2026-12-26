@@ -436,6 +436,9 @@ const selection = {
   selectAllChildren(node: FakeNode) {
     this.setBaseAndExtent(node, 0, node, node.size);
   },
+  collapseToStart() {
+    this.range!.collapse(true);
+  },
   collapseToEnd() {
     this.range!.collapse();
   },

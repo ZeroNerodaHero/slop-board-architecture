@@ -1646,6 +1646,51 @@ if (ENGINE === 'chromium') {
               return end(words);
             }))
         ]);
+  for (const [what, md, from, count, want] of [
+    ['one space', 'one two', 'one', 1, 'oneWtwo'],
+    ['one letter', 'one two', 'one t', 1, 'one tWo'],
+    ['a word', 'one two six', 'one ', 3, 'one W six'],
+    ['a word in a sized line', '{lg|one two six}', 'one ', 3, '{lg|one W six}'],
+    ['a word in a bold line', bold('one two six'), 'one ', 3, bold('one W six')],
+    ['a word in a list line', '- one two six\n- end', 'one ', 3, '- one W six\n- end'],
+    ['a bold word', `one ${bold('two')} six`, 'one ', 3, `one ${bold('W')} six`],
+    ['a word and the space before it', 'one two six', 'one', 4, 'oneW six'],
+    ['a caret inside a word', 'one two six', 'one t', 0, 'one tWwo six'],
+    ['a caret at a word', '- one two six\n- end', 'one ', 0, '- one Wtwo six\n- end']
+  ])
+    for (const steps of [JAPANESE, ['x'], ['n', 'に'], GIVEN_UP])
+      for (const undos of steps === JAPANESE ? [1, 2] : [1])
+        CASES.push([
+          `a letter after ${undos} undo of ${steps.at(-1) || 'given up words'} composed over ${what} in ${JSON.stringify(md)} takes only what was picked`,
+          async (browser, user) =>
+            void (await edit(browser, user, false, md, async (box) => {
+              await pickRight(from, count)(box);
+              const [was, picked] = [await wordsIn(box.page), await selected(box.page)];
+              await composeBreak(box, steps);
+              await presses(box.page, UNDO, ...(undos > 1 ? [REDO, UNDO] : []));
+              expect((await wordsIn(box.page)) === was, `the undo leaves ${await wordsIn(box.page)}`);
+              expect((await selected(box.page)) === picked, `the undo picks ${JSON.stringify(await selected(box.page))}`);
+              await box.page.keyboard.type('W');
+              return want;
+            }))
+        ]);
+  for (const [keys, want] of [
+    [['Enter'], 'one twWo six'],
+    [['x'], 'one twWo six'],
+    [['ArrowLeft', 'Enter'], 'one tWwo six']
+  ])
+    CASES.push([
+      `a letter after the undo of ${keys.join(', ')} and a word composed inside a line takes nothing`,
+      async (browser, user) =>
+        void (await edit(browser, user, false, 'one two six', async ({ page, caret }) => {
+          await caret('one tw');
+          await presses(page, ...keys);
+          await composeBreak({ page }, JAPANESE);
+          for (let i = 0; i < 3 && plain(await wordsIn(page)) !== '<p>one two six</p>'; i += 1) await page.keyboard.press(UNDO);
+          await page.keyboard.type('W');
+          return want;
+        }))
+    ]);
   CASES.push([
     'an accent made with the option key over a picked break joins the lines',
     async (browser, user) => void (await edit(browser, user, false, lines('one two', 'six ten'), async (box) => (await onlyBreak(box), await composeBreak(box, ['´'], 'é'), 'one twoésix ten')))

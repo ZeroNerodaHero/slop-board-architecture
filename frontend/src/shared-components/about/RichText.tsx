@@ -247,7 +247,7 @@ function dropPick(root: HTMLElement, splits: readonly Split[], taken: readonly T
   if (splits.some((s) => s.first === first.innerHTML && s.second === second.innerHTML)) placeCaret(second, 0);
 }
 
-type Pick = { was: string; joined: string; tip: string; split: string; composed?: boolean; undone?: boolean; from: [number, number]; to: [number, number]; at: [number, number] };
+type Pick = { was: string; joined: string; tip: string; split: string; composed?: boolean; inLine?: boolean; undone?: boolean; from: [number, number]; to: [number, number]; at: [number, number] };
 
 const DELETES = /^delete(Content|Word|SoftLine|HardLine)(Back|For)ward$|^deleteByCut$/;
 
@@ -402,10 +402,10 @@ function joinComposed(root: HTMLElement, picks: Pick[], { was, from, to, left, p
   return true;
 }
 
-const keepsPickedBreak = () => /Chrom/i.test(navigator.userAgent);
+const inChromium = () => /Chrom/i.test(navigator.userAgent);
 
 function cutBreak(root: HTMLElement, picks: Pick[]): Pick | null {
-  const at = keepsPickedBreak() ? spotIn(root)?.cloneRange() : null;
+  const at = inChromium() ? spotIn(root)?.cloneRange() : null;
   if (!at || at.collapsed) return null;
   const first = lineAt(root, at.startContainer);
   const last = lineAt(root, at.endContainer);
@@ -414,6 +414,24 @@ function cutBreak(root: HTMLElement, picks: Pick[]): Pick | null {
   if (first === last || (first && last && !atEdge(first, at, false) && !atEdge(last, end, true))) return null;
   if (!joinPicked(root, picks, at, '')) writeOver(root, picks, at, at, '', () => undefined, [], 'delete');
   return picks.at(-1) ?? null;
+}
+
+const IN_LINE_MAX = 300;
+
+function spotInLine(root: HTMLElement): Omit<Pick, 'joined' | 'tip' | 'at'> | null {
+  const at = spotIn(root);
+  const line = at && lineAt(root, at.startContainer);
+  if (!line || line !== lineAt(root, at.endContainer) || (at.collapsed ? atEdge(line, at, false) : pickOver(root, at))) return null;
+  return { was: seenHtml(root.innerHTML), split: '', inLine: true, from: spotOf(root, at.startContainer, at.startOffset), to: spotOf(root, at.endContainer, at.endOffset) };
+}
+
+function noteInLine(root: HTMLElement, picks: Pick[], spot: ReturnType<typeof spotInLine>) {
+  const caret = spotIn(root);
+  if (!spot || !caret) return;
+  const now = seenHtml(root.innerHTML);
+  picks.push({ ...spot, joined: now, tip: now, at: spotOf(root, caret.startContainer, caret.startOffset) });
+  const old = picks.filter((p) => p.inLine);
+  if (old[IN_LINE_MAX] && old[0]) picks.splice(picks.indexOf(old[0]), 1);
 }
 
 function splitAgain(root: HTMLElement, picks: Pick[], old: string) {
@@ -447,6 +465,7 @@ function stepPick(root: HTMLElement, picks: readonly Pick[], old: string, back: 
   if (!pick) {
     const typed = picks.findLast((p) => !p.undone && p.tip === before && p.joined !== now && (p.was !== now || p.split === now));
     if (typed) typed.tip = now;
+    if (back && typed?.inLine && typed.joined === before) window.getSelection()?.collapseToStart();
     return null;
   }
   pick.undone = back && now === pick.was;
@@ -523,6 +542,7 @@ export function RichText({
   const joining = useRef(false);
   const held = useRef<Held | null>(null);
   const cut = useRef<Pick | null>(null);
+  const inLine = useRef<ReturnType<typeof spotInLine>>(null);
   const first = useRef('');
   const composed = useRef<Composed[]>([]);
   const halves = useRef<string[]>([]);
@@ -649,6 +669,7 @@ export function RichText({
     composing.current = false;
     held.current = null;
     cut.current = null;
+    inLine.current = null;
     half.current = null;
     composed.current = [];
     halves.current = [];
@@ -805,6 +826,7 @@ export function RichText({
           composing.current = true;
           first.current = '';
           held.current = heldPick(el);
+          inLine.current = cut.current ? null : spotInLine(el);
         }}
         onCompositionEnd={(e) => {
           const el = e.currentTarget;
@@ -821,6 +843,8 @@ export function RichText({
           const caret = spotIn(el);
           if (cut.current && caret) Object.assign(cut.current, { split: cut.current.tip, composed: true, at: spotOf(el, caret.startContainer, caret.startOffset) });
           cut.current = null;
+          noteInLine(el, picks.current, inLine.current);
+          inLine.current = null;
           const { current: letter } = first;
           if (letter && letter !== e.data && e.data && !composed.current.some((c) => c.first === letter && c.words === e.data)) composed.current.push({ first: letter, words: e.data });
           emit(true);
