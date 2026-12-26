@@ -206,6 +206,7 @@ const TESTS = {
         await page.keyboard.type('/tech/ apple');
         await until(page, (at) => at.chip === '/tech/' && at.words === 'apple' && at.rows.length === APPLES, 'a typed chip');
         await page.evaluate(() => document.querySelector('#desk-search').setSelectionRange(0, 0));
+        await page.waitForFunction(() => document.querySelector('#desk-search').selectionStart === 1);
         await page.keyboard.press('Backspace');
         await until(page, (at) => at.chip === null && at.words === 'apple' && at.rows.length === 4, 'backspace');
       }
