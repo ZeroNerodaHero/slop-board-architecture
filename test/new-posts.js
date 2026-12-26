@@ -13,9 +13,9 @@ const check = (name, ok, info = '') => {
   if (!ok) failed += 1;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${info}`);
 };
-async function open(browser, count, width = 1440) {
+async function open(browser, count, width = 1440, height = 900) {
   const host = new URL(BASE).host;
-  const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => delete window.SharedWorker);
   const sockets = [];
   await context.routeWebSocket(/.*/, (ws) => {
@@ -31,6 +31,7 @@ async function open(browser, count, width = 1440) {
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const p = new URL(route.request().url()).pathname;
+    page.asked.push(p);
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => {});
     if (p === '/api/feed') {
       await asked;
@@ -44,6 +45,7 @@ async function open(browser, count, width = 1440) {
     return json(null, 404);
   });
   const page = await context.newPage();
+  page.asked = [];
   page.setDefaultTimeout(20000);
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#home-feed li');
@@ -206,12 +208,98 @@ async function noBar(browser, engine, width) {
   check(`${engine}: tab brings later rows into view at ${width}px`, tabbed.id === HELD - 12 && tabbed.shown && (await place()) > 0, JSON.stringify(tabbed));
   await context.close();
 }
+const LINE = `its made for people who like it and it is pretty cool ${'and more words follow '.repeat(12)}`;
+async function preview(browser, engine, width, height, side) {
+  const at = `${engine} at ${width}x${height}`;
+  const { context, page, answer, live } = await open(browser, 12, width, height);
+  answer();
+  await landed(page, 12);
+  live(13, { kind: 'thread', subject: 'I love it', text: `${LINE.slice(0, 200)} https://a.example/some/long/address` });
+  live(14, { subject: 'a talk', text: 'my own words', reply: { postId: 1, text: 'what was said before' } });
+  live(15, { subject: 'only a picture', text: '' });
+  await landed(page, 15);
+  await page.waitForTimeout(400);
+  const before = page.asked.length;
+  const shown = () =>
+    page.evaluate(() => {
+      const tips = [...document.querySelectorAll('[role=tooltip]')].filter((tip) => getComputedStyle(tip).visibility === 'visible');
+      return { words: tips.map((tip) => (tip.querySelector('[data-preview]') ? [...tip.querySelectorAll('[data-preview] > *')].map((part) => part.textContent).filter(Boolean) : tip.textContent)), box: tips[0]?.getBoundingClientRect().toJSON(), title: document.querySelector('#new-title').textContent };
+    });
+  const when = async (good) => {
+    let now;
+    for (let i = 0; i < 100; i++) {
+      now = await shown();
+      if (good(now)) return now;
+      await page.waitForTimeout(40);
+    }
+    return { ...now, late: true };
+  };
+  const row = (id) => page.locator(`#home-feed a[href$="#p${id}"]`).boundingBox();
+  const over = async (id, right = 200) => {
+    const box = await row(id);
+    await page.mouse.move(box.x + right, box.y + box.height / 2);
+    return box;
+  };
+  const list = await page.locator('#home-feed').boundingBox();
+  let box = await over(13);
+  const long = await when(({ words }) => words.length === 1);
+  check(`${at}: the card has the subject and the start of the text`, !long.late && long.words[0][0] === 'I love it' && long.words[0][1].startsWith('its made for people') && long.words[0].length === 2, JSON.stringify(long.words));
+  const beside = long.box && long.box.left >= list.x + list.width - 0.5 && Math.abs(long.box.top - box.y) < 1;
+  const apart = long.box && (long.box.top >= box.y + box.height - 0.5 || long.box.bottom <= box.y + 0.5);
+  check(`${at}: the card is ${side} the row`, !!long.box && (side === 'beside' ? beside : apart) && long.box.left >= 0 && long.box.right <= width && long.box.top >= 0 && long.box.bottom <= height, JSON.stringify([long.box, box, list]));
+  check(`${at}: the list is held`, long.title === 'paused', long.title);
+  await over(14);
+  const reply = await when(({ words }) => words.length === 1 && words[0][0] === 'a talk');
+  check(`${at}: a reply has its quote`, !reply.late && reply.words[0].join('|') === 'a talk|> what was said before|my own words', JSON.stringify(reply.words));
+  await over(15);
+  const bare = await when(({ words }) => words.length === 1 && words[0][0] === 'only a picture');
+  check(`${at}: a post without words has the subject only`, !bare.late && bare.words[0].length === 1, JSON.stringify(bare.words));
+  const most = [];
+  for (const id of [15, 14, 13, 12, 11, 10, 9]) {
+    await over(id);
+    const now = await when(({ words }) => words.length === 1 && words[0].at(-1).startsWith(id > 12 ? '' : `post ${id}`));
+    most.push(now.late ? 'late' : now.words.length);
+  }
+  check(`${at}: one card from row to row`, most.every((count) => count === 1), most.join());
+  box = await row(12);
+  await page.mouse.move(box.x + box.width - 14, box.y + box.height / 2);
+  const age = await when(({ words }) => words.length === 1 && typeof words[0] === 'string');
+  check(`${at}: the age has its own bubble alone`, !age.late && /\d/.test(age.words[0]), JSON.stringify(age.words));
+  await over(12);
+  const back = await when(({ words }) => words.length === 1 && Array.isArray(words[0]));
+  check(`${at}: the card is back beside the age`, !back.late, JSON.stringify(back.words));
+  const cut = await page.evaluate(
+    ([x, y]) => {
+      const inside = [];
+      for (let el = document.elementFromPoint(x, y); el && el.id !== 'home-feed'; el = el.parentElement) inside.push(getComputedStyle(el).textOverflow);
+      const cells = [...document.querySelectorAll('#home-feed li a')].flatMap((row) => [...row.children]);
+      return { inside, cut: cells.filter((cell) => cell.scrollWidth > cell.clientWidth).length, look: getComputedStyle(cells[2]).textOverflow, titles: document.querySelectorAll('#home-feed [title]').length };
+    },
+    [box.x + 90, box.y + box.height / 2]
+  );
+  check(`${at}: the mouse never meets a cut text`, cut.inside.every((one) => one === 'clip') && cut.cut > 0 && cut.look === 'ellipsis' && cut.titles === 0, JSON.stringify(cut));
+  const asked = page.asked.slice(before).filter((p) => !/^\/api\/(groups\/trending|anon-requests)$/.test(p));
+  check(`${at}: a hover asks for nothing`, asked.length === 0, asked.join());
+  await page.mouse.wheel(0, 96);
+  const gone = await when(({ words }) => !JSON.stringify(words).includes('post 12'));
+  check(`${at}: the card goes with its row`, !gone.late, JSON.stringify(gone.words));
+  await page.mouse.move(2, 2);
+  const left = await when(({ words }) => words.length === 0);
+  check(`${at}: no card with the mouse away`, !left.late && left.title === 'new posts', JSON.stringify(left));
+  await page.keyboard.press('Shift');
+  await page.locator('#home-feed a[href$="#p11"]').focus();
+  const focused = await when(({ words }) => words.length === 1);
+  check(`${at}: keyboard focus shows it`, !focused.late && focused.words[0].at(-1) === 'post 11', JSON.stringify(focused.words));
+  await page.keyboard.press('Escape');
+  check(`${at}: escape closes it`, !(await when(({ words }) => words.length === 0)).late);
+  await context.close();
+}
 (async () => {
   await Promise.all(
     [chromium, webkit].map(async (type) => {
       const browser = await type.launch(type.name() === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
       try {
-        await Promise.all([full(browser, type.name()), few(browser, type.name()), mixed(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280)]);
+        await Promise.all([full(browser, type.name()), few(browser, type.name()), mixed(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280), preview(browser, type.name(), 1440, 900, 'beside'), preview(browser, type.name(), 800, 640, 'over or under')]);
       } catch (e) {
         check(`${type.name()}: ran to the end`, false, e.message);
       }

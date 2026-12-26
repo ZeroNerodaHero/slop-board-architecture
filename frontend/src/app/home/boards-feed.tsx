@@ -24,6 +24,7 @@ import { Button } from '@/shared-components/Button'
 import { ClosedText } from '@/shared-components/ClosedText'
 import { RowText } from '@/shared-components/RowText'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
+import { ThreadPreviewCard } from '@/shared-components/ThreadPreviewCard'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
@@ -41,6 +42,8 @@ const EMPTY_ROW = 'h-6 shrink-0 odd:bg-backgroundSecondary/45 max-md:h-8'
 const ROW_LINK =
   'grid h-full items-center rounded-card outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue'
 const CELL = 'truncate px-1.5 max-md:px-[5px]'
+const CUT = `${CELL} pointer-events-none`
+const TEXT_MOST = 280
 const AGE = 'text-right text-textTertiary'
 const NEW_COLS = 'grid-cols-[4.5rem_minmax(0,2fr)_minmax(0,3fr)_1.75rem_4.375rem] max-md:grid-cols-[4.25rem_minmax(0,2fr)_minmax(0,3fr)_1.625rem_4.125rem]'
 const NEWS_COLS = 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_4.375rem] max-md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)_4.125rem]'
@@ -77,6 +80,40 @@ function quoteOf(post: FeedPost): string | null {
   return quoted && quoted !== post.subject.replace(/\s+/g, ' ').trim() ? quoted : null
 }
 
+function NewRow({ post, eager }: { post: FeedPost; eager: boolean }) {
+  const [onAge, setOnAge] = useState(false)
+  const quote = quoteOf(post)
+  const lead = postLead(post)
+  return (
+    <ThreadPreviewCard title={post.subject} text={post.text} most={TEXT_MOST} quote={quote} place="beside" off={onAge}>
+      <Link to={`/board/${post.board}/${post.slug}#p${post.postId}`} className={cn(ROW_LINK, NEW_COLS)}>
+        <span className={cn(CUT, 'font-semibold text-primaryBlue')}>/{post.board}/</span>
+        <span className={cn(CUT, post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{signPieces(post.subject)}</span>
+        <span className={cn(CUT, 'text-textSecondary')}>
+          {quote && <span className="text-textTertiary [unicode-bidi:isolate]"><ClosedText text={`> ${quote} `} /></span>}
+          <span className={quote ? '[unicode-bidi:isolate]' : undefined}>
+            <RowText text={plainSnippet(post.text, 280)} />
+          </span>
+        </span>
+        <span className="flex items-center justify-center">
+          {(lead.thumb || lead.video) && (
+            <span className="relative h-4 w-[22px] overflow-hidden border border-secondaryStroke bg-background">
+              <LeadThumb src={lead.thumb} video={lead.video} side={160} mark={null} eager={eager} home />
+            </span>
+          )}
+        </span>
+        <span className={cn(CELL, AGE)}>
+          <span onPointerEnter={() => setOnAge(true)} onPointerLeave={() => setOnAge(false)}>
+            <Tooltip content={new Date(post.at).toLocaleString()} alone>
+              <Ago short at={post.at} />
+            </Tooltip>
+          </span>
+        </span>
+      </Link>
+    </ThreadPreviewCard>
+  )
+}
+
 function NewPosts() {
   const { filters, ready } = useEarlyFilters()
   const posts = useFeedPosts(ready)
@@ -108,6 +145,7 @@ function NewPosts() {
   return (
     <div
       ref={box}
+      data-tip-clip=""
       id="home-feed"
       className={cn(NEW_BOX, HIDE_BARS)}
       onScrollEnd={(e) => {
@@ -131,36 +169,11 @@ function NewPosts() {
         <span className={cn(CELL, 'text-right')}>age</span>
       </div>
       <ul className="flex flex-col">
-        {shown.map((post, at) => {
-          const quote = quoteOf(post)
-          const lead = postLead(post)
-          return (
-            <li key={post.postId} className={cn(ROW, arrived.has(post.postId) && 'motion-safe:animate-feed-in')}>
-              <Link to={`/board/${post.board}/${post.slug}#p${post.postId}`} className={cn(ROW_LINK, NEW_COLS)}>
-                <span className={cn(CELL, 'font-semibold text-primaryBlue')}>/{post.board}/</span>
-                <span className={cn(CELL, post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{signPieces(post.subject)}</span>
-                <span className={cn(CELL, 'text-textSecondary')}>
-                  {quote && <span className="text-textTertiary [unicode-bidi:isolate]"><ClosedText text={`> ${quote} `} /></span>}
-                  <span className={quote ? '[unicode-bidi:isolate]' : undefined}>
-                    <RowText text={plainSnippet(post.text, 280)} />
-                  </span>
-                </span>
-                <span className="flex items-center justify-center">
-                  {(lead.thumb || lead.video) && (
-                    <span className="relative h-4 w-[22px] overflow-hidden border border-secondaryStroke bg-background">
-                      <LeadThumb src={lead.thumb} video={lead.video} side={160} mark={null} eager={at < ROWS} home />
-                    </span>
-                  )}
-                </span>
-                <span className={cn(CELL, AGE)}>
-                  <Tooltip content={new Date(post.at).toLocaleString()}>
-                    <Ago short at={post.at} />
-                  </Tooltip>
-                </span>
-              </Link>
-            </li>
-          )
-        })}
+        {shown.map((post, at) => (
+          <li key={post.postId} className={cn(ROW, arrived.has(post.postId) && 'motion-safe:animate-feed-in')}>
+            <NewRow post={post} eager={at < ROWS} />
+          </li>
+        ))}
         {SLOTS.slice(shown.length).map((slot) => (
           <li key={`slot-${slot}`} aria-hidden className={EMPTY_ROW} />
         ))}

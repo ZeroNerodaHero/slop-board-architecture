@@ -979,6 +979,18 @@ native `title` goes: two tooltips for one button is one too many. For the name o
 icon-only button on the page (the sidebar's chat and ×); over a video, VideoControls'
 ControlTip is the one that reads on the picture.
 
+`sides` lists the sides to try in order instead, lined up with the start of the children: the first one with room is
+taken. Inside an element with `data-tip-clip` such a tooltip is hidden while its children are scrolled out of it.
+`alone` is for tooltips that lie close together: showing one hides the last one, and Escape hides it wherever the
+focus is.
+
+## `frontend/src/shared-components/ThreadPreviewCard.tsx`
+
+`export function ThreadPreviewCard`: The preview of a thread or a post on hover and keyboard focus, on `Tooltip`: the title, a quoted line in grey
+if there is one (two lines at most), and the start of the text (`OpText`, five lines at most). `most` is the number of characters the text was
+cut at by whoever gave it. `place` is `below` (under the children, else right or left of them) or `beside` (right of them, else over or under).
+The words are drawn as text, take no clicks, and are only made while the card is shown. Without any words there is no card, nor while `off`.
+
 ## `frontend/src/shared-components/Turnstile.tsx`
 
 `export const turnstileConfigAtom`: What the api said, `undefined` until it answered. A blip reads as off.

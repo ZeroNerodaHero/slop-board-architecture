@@ -230,6 +230,55 @@ const TESTS = {
     await page.mouse.up();
     await until(page, ({ picked }) => picked === 'home-favorites-title', 'the switch under the tooltip');
   },
+  async preview(browser, engine) {
+    const words = `the first words ${'and then some more of them '.repeat(12)}`.slice(0, 300);
+    const state = world({ kept: opened(3), watches: many(14, (i) => ({ ...thread(20 + i, i === 1 ? { subject: '', excerpt: null, archived: true, text: 'no title here' } : { text: words }), at: NOW - i * 60000, unread: 0 })) });
+    const page = await visit(await start(browser, state, { tab: 'favorites', shape: 'bubble' }));
+    const now = await until(page, ({ tiles }) => tiles.length === 14, 'the favorites');
+    await wait(500);
+    const before = state.asked.length;
+    const tips = () => page.evaluate(() => [...document.querySelectorAll('[role=tooltip]')].filter((tip) => getComputedStyle(tip).visibility === 'visible').map((tip) => ({ words: tip.textContent, box: tip.getBoundingClientRect().toJSON() })));
+    const one = async (good, what) => {
+      let seen;
+      for (const end = Date.now() + 6000; Date.now() < end; await wait(40)) {
+        seen = await tips();
+        if (good(seen)) return seen[0];
+      }
+      throw new Error(`${what}: ${JSON.stringify(seen)}`);
+    };
+    const apart = (a, b) => a.left >= b.right - 0.5 || a.right <= b.left + 0.5 || a.top >= b.bottom - 0.5 || a.bottom <= b.top + 0.5;
+    for (const i of [0, 1, 4, 5, 9]) {
+      const { box } = now.tiles[i];
+      await page.mouse.move(box.left + 10, box.bottom - 8);
+      const text = i === 1 ? 'no title here' : `${state.watches[i].subject}${words.trim()}`;
+      const card = await one((seen) => seen.length === 1 && seen[0].words === text, `the card of favorite ${i}`);
+      expect([box, now.recent, now.favorites].every((other) => apart(card.box, other)), `card ${i} covers its tile or a tab: ${JSON.stringify([card.box, box])}`);
+      if (i === 0) await shoot(page, `${engine}-home-favorites-preview`);
+    }
+    const { star } = now.tiles[9];
+    await page.mouse.move((star.left + star.right) / 2, (star.top + star.bottom) / 2);
+    await one((seen) => seen.length === 1 && seen[0].words === 'unfavorite', 'only the word of the star');
+    const asked = state.asked.slice(before).filter((ask) => !/ \/api\/(groups\/trending|anon-requests)$/.test(ask));
+    expect(asked.length === 0, `a hover asked for ${asked}`);
+    await page.mouse.move(now.tiles[0].box.left + 10, now.tiles[0].box.bottom - 8);
+    await one((seen) => seen.length === 1 && seen[0].words.startsWith(state.watches[0].subject), 'the first card again');
+    await page.mouse.wheel(0, 400);
+    await one((seen) => seen.every(({ words }) => !words.startsWith(state.watches[0].subject)), 'the card of a tile that scrolled away');
+    await page.mouse.move(1000, 6);
+    await page.locator('#home-recent-title').click();
+    await until(page, ({ tiles }) => tiles.length === 3, 'recent');
+    await page.locator('#home-threads [data-star]').nth(1).click();
+    await page.locator('#home-favorites-title').click();
+    await until(page, ({ tiles }) => tiles.length === 15, 'one more favorite');
+    await page.mouse.move(now.tiles[0].box.left + 10, now.tiles[0].box.bottom - 8);
+    await one((seen) => seen.length === 1 && seen[0].words === `${state.kept[1].subject}${state.kept[1].text}`, 'the card of a thread starred just now');
+    state.on = (p) => (p.startsWith('/api/me/') ? 'offline' : undefined);
+    await page.mouse.move(1000, 6);
+    await page.reload();
+    await until(page, ({ tiles }) => tiles.length === 15, 'the favorites when their list cannot be read');
+    await page.mouse.move(now.tiles[0].box.left + 10, now.tiles[0].box.bottom - 8);
+    await one((seen) => seen.length === 1 && seen[0].words === `${state.kept[1].subject}${state.kept[1].text}`, 'the card when the list cannot be read');
+  },
   async starOnTiles(browser, engine) {
     const state = world({ kept: opened(8) });
     const page = await visit(await start(browser, state));

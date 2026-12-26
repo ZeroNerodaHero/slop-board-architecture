@@ -62,7 +62,7 @@ export function TileStar({ thread, on, plain, low, onPress }: TileStarProps) {
   const lit = on && !plain
   const Icon = lit ? RiStarFill : RiStarLine
   return (
-    <Tooltip content={starName(on)} hideOnPress>
+    <Tooltip content={starName(on)} hideOnPress alone>
       <button
         type="button"
         data-star=""

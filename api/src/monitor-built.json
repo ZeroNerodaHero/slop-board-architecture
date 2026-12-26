@@ -177,7 +177,7 @@
       "how": [
         "The newest is first, in two rows of five. Places without a thread are empty tiles, and in a low window the tiles are lower.",
         "Each picture has the name of its board. A thread without a picture shows the start of its text.",
-        "Rest the mouse on one to read its subject, press it to open the thread. When you come back, the pictures are there at once.",
+        "Rest the mouse on one to read its title and the start of its first comment, press it to open the thread. When you come back, the pictures are there at once.",
         "It is the same list as in the search. Only you see it, and hidden boards and hidden words stay out."
       ],
       "also": [
@@ -199,7 +199,7 @@
       "pr": 2162,
       "how": [
         "Press the star to keep a thread, press it again to let it go. You need to be signed in, and you can keep 100.",
-        "\"favorites\" on the home page shows them in place of the recent threads, the last starred first. A number says how many posts are new. The star to take one off shows under the mouse.",
+        "\"favorites\" on the home page shows them in place of the recent threads, the last starred first. A number says how many posts are new. The mouse on one shows its title and the start of its first comment. The star to take one off shows under the mouse.",
         "On a phone the last 4 are above the recent threads when you open a search.",
         "They are the same on every device, and only you see them."
       ],
@@ -266,7 +266,7 @@
       "pr": 914,
       "how": [
         "Eight rows show at once, and you scroll inside the list for older ones, with no scroll bar.",
-        "Each row has the board, subject, text, a tiny picture and the age.",
+        "Each row has the board, subject, text, a tiny picture and the age. Rest the mouse on one to read more of the post beside the list.",
         "Press a row to go to that post in its thread. Posts with words you hide are left out.",
         "When you come back to the page or reload it, the last list is there at once and the new posts slide in."
       ],

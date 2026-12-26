@@ -533,8 +533,8 @@ function stripUrls(text: string): string {
   return text.replace(URLS, '').replace(/[ \t]{2,}/g, ' ').trim()
 }
 
-export function opLines(text: string): string[] {
-  return stripUrls(plainSnippet(text, 140))
+export function opLines(text: string, most = 140): string[] {
+  return stripUrls(plainSnippet(text, most))
     .split(/\n+/)
     .map((line) => line.replace(/\s+/g, ' ').trim())
     .filter(Boolean)

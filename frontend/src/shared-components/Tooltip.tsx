@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { shouldIgnore } from '@/infra/save-shortcut';
 import { CARD_SIDE_ATTR, placeCard } from '@/shared-components/group-card';
 import { cn } from '@/utils/cn';
 
@@ -16,6 +17,7 @@ const TIP_SKIP_MS = 300;
 const CARD_LINGER_MS = 250;
 const warm = { until: 0 };
 const typed = { last: false };
+const lone: { hide: (() => void) | null } = { hide: null };
 
 if (typeof document !== 'undefined') {
   document.addEventListener(
@@ -42,6 +44,8 @@ interface TooltipProps {
   hideOnPress?: boolean;
   open?: boolean;
   beside?: boolean;
+  sides?: TooltipAt[];
+  alone?: boolean;
   children: ReactNode;
 }
 
@@ -68,7 +72,7 @@ function hostOf(wrapper: HTMLElement): HTMLElement {
   return wrapper.closest<HTMLElement>('dialog:modal, [popover]:popover-open') ?? document.body;
 }
 
-export function Tooltip({ content, at: asked, id, className, hideOnPress = false, open = false, beside = false, children }: TooltipProps) {
+export function Tooltip({ content, at: asked, id, className, hideOnPress = false, open = false, beside = false, sides, alone = false, children }: TooltipProps) {
   const at = asked ?? 'top';
   const wrapper = useRef<HTMLSpanElement | null>(null);
   const tip = useRef<HTMLSpanElement | null>(null);
@@ -124,6 +128,25 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
     };
   }, [shown]);
 
+  useLayoutEffect(() => {
+    if (!shown || !alone) return;
+    const hide = () => {
+      hold();
+      setHover(false);
+      setFocus(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !shouldIgnore(e)) hide();
+    };
+    lone.hide?.();
+    lone.hide = hide;
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      if (lone.hide === hide) lone.hide = null;
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [shown, alone]);
+
   useEffect(() => {
     press.current = pressed;
     if (pressed === 'idle') return;
@@ -174,8 +197,8 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
         return;
       }
       const w = el.offsetWidth;
-      const midX = (box.left + box.right - w) / 2;
-      const midY = (box.top + box.bottom - h) / 2;
+      const midX = sides ? box.left : (box.left + box.right - w) / 2;
+      const midY = sides ? box.top : (box.top + box.bottom - h) / 2;
       const spot = (side: TooltipAt): [number, number] =>
         side === 'top'
           ? [midX, box.top - GAP - h]
@@ -188,7 +211,10 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
         const [x, y] = spot(side);
         return side === 'top' || side === 'bottom' ? y >= EDGE && y + h <= vh - EDGE : x >= EDGE && x + w <= vw - EDGE;
       };
-      const [x, y] = spot(room(at) || !room(OPPOSITE[at]) ? at : OPPOSITE[at]);
+      const tried = sides ?? [at, OPPOSITE[at]];
+      const [x, y] = spot(tried.find(room) ?? tried[0] ?? at);
+      const clip = sides ? wrapper.current?.closest('[data-tip-clip]')?.getBoundingClientRect() : null;
+      el.style.visibility = clip && (box.bottom <= clip.top + 1 || box.top >= clip.bottom - 1) ? 'hidden' : '';
       el.style.left = `${Math.max(EDGE, Math.min(x, vw - w - EDGE))}px`;
       el.style.top = `${Math.max(EDGE, Math.min(y, vh - h - EDGE))}px`;
     };
@@ -202,7 +228,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
     };
-  }, [shown, at, asked, host, beside]);
+  }, [shown, at, asked, host, beside, sides]);
 
   return (
     <>

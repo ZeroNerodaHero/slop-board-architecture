@@ -4,6 +4,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
+const { opLines } = await import('../src/app/board/post-format.ts')
 const { quoteLines, RECENT_GAP, recentCols, tileRem } = await import('../src/app/home/recent-rows.ts')
 
 test('five in a row, fewer only where five are too narrow to read', () => {
@@ -33,4 +34,26 @@ test('recent stands between the boards and the groups, on the computer home only
   const read = (path: string) => readFileSync(new URL(`../src/app/home/${path}`, import.meta.url), 'utf8')
   assert.match(read('HomePage.tsx'), /<BoardCats \/>\s*<\/Part>\s*<Recent \/>\s*<div ref=\{box\}/)
   assert.doesNotMatch(read('PhoneHome.tsx'), /home\/recent/)
+})
+
+test('the preview is one card for recent, favorites and new posts, with words that are already there', () => {
+  const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')
+  const card = read('shared-components/ThreadPreviewCard.tsx')
+  assert.match(card, /<OpText text=\{text\} most=\{most\} \/>/)
+  assert.doesNotMatch(card, /request|useQuery|fetch|InnerHTML/)
+  for (const path of ['app/home/recent.tsx', 'app/home/boards-feed.tsx']) {
+    assert.equal(read(path).match(/<ThreadPreviewCard /g)?.length, 1, path)
+    assert.doesNotMatch(read(path), /OpText|opLines/, path)
+  }
+  assert.equal(read('infra/my-threads.ts').match(/KEPT_TEXT = 300/g)?.length, 1)
+})
+
+test('the card reads all of the words the browser keeps, and knows where they were cut', () => {
+  const kept = `>a green line\n${'word '.repeat(60)}`.slice(0, 300)
+  assert.equal(opLines(kept, 300)[0], '>a green line')
+  assert.equal(opLines(kept, 300).join('\n').length, kept.trim().length)
+  const whole = `${'word '.repeat(40)}and [this](https://a.example`
+  assert.match(opLines(whole, 300)[0] ?? '', /\[this\]\($/)
+  assert.match(opLines(whole)[0] ?? '', / and this$/)
+  assert.deepEqual(opLines('https://a.example/only-a-link', 300), [])
 })

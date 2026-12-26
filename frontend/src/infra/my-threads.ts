@@ -40,7 +40,7 @@ const PREFIX = 'threads:mine:'
 const GUEST = 'guest'
 const MOST = 10
 const EXCERPT = 140
-const TEXT = 300
+export const KEPT_TEXT = 300
 const QUERY = 'my-threads'
 const NONE: Kept = { opened: [], posted: [] }
 
@@ -153,7 +153,7 @@ onNobody(() => {
 type First = { text: string; thumb: string | null; video: boolean; no: number }
 export type Opened = Pick<MyThread, 'board' | 'hue' | 'slug' | 'subject' | 'archived'> & { first: First | null }
 
-export const startOf = (text: string, most = TEXT) =>
+export const startOf = (text: string, most = KEPT_TEXT) =>
   Array.from(text.slice(0, 2 * most))
     .slice(0, most)
     .join('')
@@ -169,7 +169,7 @@ export function keepOpened(thread: Opened) {
   const excerpt = archived ? null : startOf(text ?? '', EXCERPT)
   write(key, {
     ...kept,
-    opened: newestFirst([{ board, hue, slug, subject, archived, excerpt, text: startOf(text ?? '', TEXT), thumb, video, no, replies, images, lastPostAt, at: Date.now() }, ...kept.opened]).slice(
+    opened: newestFirst([{ board, hue, slug, subject, archived, excerpt, text: startOf(text ?? '', KEPT_TEXT), thumb, video, no, replies, images, lastPostAt, at: Date.now() }, ...kept.opened]).slice(
       0,
       MOST
     )
