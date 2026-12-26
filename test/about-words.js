@@ -1604,6 +1604,47 @@ for (const [key, mark] of MARK_KEYS)
       }
     ]);
 
+const sizesOf = (root) =>
+  root.evaluate((el) => {
+    const seen = [];
+    const base = parseFloat(getComputedStyle(el).fontSize);
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      const size = (parseFloat(getComputedStyle(t.parentElement).fontSize) / base).toFixed(2);
+      for (const c of t.data) if (/[a-z]/i.test(c)) seen.push(c + size);
+    }
+    return seen.join(' ');
+  });
+const WORD_ON = WORD_BACK.replace('Backspace', 'Delete');
+for (const [md, want] of [
+  ['{lg|nop}\n\n{xl|abcd}', '{lg|nop}{xl|cd}'],
+  ['nop\n\n{xs|abcd}', 'nop{xs|cd}'],
+  ['- {lg|nop}\n- {2xl|abcd}', '- {lg|nop}{2xl|cd}'],
+  ...(ENGINE === 'webkit' ? [['{lg|nop}\n\n{2xl|{sm|abcd}}', '{lg|nop}{sm|cd}']] : [])
+])
+  for (const keys of [[WORD_BACK], [WORD_ON], ...(process.platform === 'darwin' ? [[LINE_BACK]] : []), [WORD_BACK, UNDO, REDO], [WORD_BACK, UNDO]])
+    CASES.push([
+      `${keys.join(', ')} over a pick into a sized line of ${JSON.stringify(md)} keeps the size of the rest`,
+      async (browser, user) => {
+        let shown = '';
+        await edit(browser, user, false, md, async ({ page, caret }) => {
+          await caret('nop');
+          for (let i = 0; i < 3; i += 1) await page.keyboard.press('Shift+ArrowRight');
+          await presses(page, ...keys);
+          shown = await sizesOf(page.locator(INK));
+          return keys.at(-1) === UNDO ? md : want;
+        });
+        const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', ignoreHTTPSErrors: true });
+        const page = await context.newPage();
+        await page.goto(`${BASE}/about-me/${user.name}`, { waitUntil: 'domcontentloaded' });
+        const words = page.locator(`#about-${user.name}-b0 .about-md`);
+        await words.waitFor();
+        const live = await sizesOf(words);
+        await context.close();
+        expect(live === shown, `the editor shows ${shown}, the page ${live}`);
+      }
+    ]);
+
 const SEE = [(w) => `{lg|${w}}`, (w) => `{sm|${w}}`, (w) => `{2xl|{sm|${w}}}`, (w) => `{lg|{lg|${w}}}`];
 const thrice = (key) => [key, key, key];
 const RETYPED = [

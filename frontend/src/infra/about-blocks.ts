@@ -929,14 +929,15 @@ export const STYLE_SIZES: Record<string, TextSize> = { '0.75em': 'xs', '0.875em'
 const STYLE_SIZE = /(?:^|;)\s*font-size\s*:\s*([^;]*[^;\s])/i;
 
 function inStyle(el: HEl, attrs: string, open: readonly HEl[]): HEl {
-  const style = el.size || STYLED_TAGS.has(el.tag) ? /(?:^|\s)style="([^"]*)"/i.exec(attrs)?.[1] : null;
+  const written = /(?:^|\s)style="([^"]*)"/i.exec(attrs)?.[1] ?? '';
+  const style = el.size || STYLED_TAGS.has(el.tag) ? written : '';
   const above = open[open.length - 1]?.worn ?? [];
-  const own = STYLED.filter(([, , on]) => style && on.test(style));
+  const own = STYLED.filter(([, , on]) => on.test(style));
   el.worn = [...above, ...own.map(([tag]) => tag)];
   const lit = ([tag, tags]: (typeof STYLED)[number]) => above.includes(tag) || open.some((n) => tags.has(n.tag));
   const inside = (tags: ReadonlySet<string>) => open.some((n) => n.head < 0 && tags.has(n.tag));
   const again = STYLED.some((look) => look[1].has(el.tag) && (above.includes(look[0]) || inside(look[1]) || (own.includes(look) && lit(look))));
-  const size = el.size ? undefined : STYLE_SIZES[STYLE_SIZE.exec(style ?? '')?.[1] ?? ''];
+  const size = el.size ? undefined : STYLE_SIZES[STYLE_SIZE.exec(el.tag === 'span' ? written : style)?.[1] ?? ''];
   const kid = again ? { ...el, tag: 'span' } : el;
   return own.reduce<HEl>(
     (inner, look) => (lit(look) || look[1].has(el.tag) ? inner : { tag: look[0], href: '', size: null, head: -1, kids: [inner] }),
