@@ -7,16 +7,20 @@ import { PhoneProfile, PhoneProfileLoading, ProfileEmpty } from '@/app/profile/P
 import { PhoneProfileBar } from '@/app/profile/PhoneProfileBar';
 import { ProfileHeader } from '@/app/profile/ProfileHeader';
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
-import { deskHold, type DeskHold } from '@/infra/about-desk';
-import { api, isMissingPage } from '@/infra/api';
+import { deskHold, type DeskHold, heldDesk, heldWaits, openDesk } from '@/infra/about-desk';
+import { dropPage, heldPage, readPage } from '@/infra/about-held';
+import { isMissingPage } from '@/infra/api';
 import { askUntilAnswered } from '@/infra/ask-until-answered';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { usePhoneBack } from '@/infra/back-trail';
+import { type Spot } from '@/infra/block-spot';
 import { useIsMobile } from '@/infra/mobile';
 import { cleanName, isValidName } from '@/infra/names';
+import { savesData, whenIdle } from '@/infra/spare-time';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { About } from '@/shared-components/About';
 import { AboutBar } from '@/shared-components/about/AboutBar';
+import { EditorPart } from '@/shared-components/about/editor-part';
 import { useBarShift } from '@/shared-components/about/useBarShift';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
@@ -26,21 +30,29 @@ import { profilePath } from '@/shared-components/ProfileLink';
 import { WindowKeeper } from '@/shared-components/WindowKeeper';
 import { cn } from '@/utils/cn';
 
+type Stuck = { why: string; retry: () => void; close: () => void };
 type Load = { kind: 'loading' } | { kind: 'page'; page: AboutPage } | { kind: 'gone' } | { kind: 'failed' };
 
-const shownOf = (page: AboutPage) => JSON.stringify({ ...page, changed: undefined, cut: undefined, version: undefined, owner: undefined });
-
 function usePage(name: string) {
-  const [load, setLoad] = useState<Load>(isValidName(name) ? { kind: 'loading' } : { kind: 'gone' });
+  const [load, setLoad] = useState<Load>(() => {
+    if (!isValidName(name)) return { kind: 'gone' };
+    const page = heldPage(name);
+    return page ? { kind: 'page', page } : { kind: 'loading' };
+  });
+  const show = useCallback((page: AboutPage) => setLoad((was) => (was.kind === 'page' && was.page === page ? was : { kind: 'page', page })), []);
   const [tries, setTries] = useState(0);
   useEffect(() => {
     if (!isValidName(name)) return;
     return askUntilAnswered(
-      (options) => api.aboutBlocks(name, options),
-      (page) => setLoad({ kind: 'page', page }),
-      (err) => setLoad(isMissingPage(err) ? { kind: 'gone' } : { kind: 'failed' })
+      (options) => readPage(name, options),
+      show,
+      (err) => {
+        const missing = isMissingPage(err);
+        if (missing) dropPage(name);
+        setLoad((was) => (missing ? { kind: 'gone' } : was.kind === 'page' ? was : { kind: 'failed' }));
+      }
     );
-  }, [name, tries]);
+  }, [name, tries, show]);
   const retry = () => {
     setLoad({ kind: 'loading' });
     setTries((n) => n + 1);
@@ -48,20 +60,19 @@ function usePage(name: string) {
   const rereads = useRef(0);
   const published = (page: AboutPage) => {
     rereads.current += 1;
-    setLoad({ kind: 'page', page });
+    show(page);
   };
   const reread = useCallback(() => {
     const nth = ++rereads.current;
-    api
-      .aboutBlocks(name)
+    readPage(name)
       .then((page) => {
-        if (rereads.current === nth) setLoad((was) => (was.kind === 'page' && shownOf(was.page) === shownOf(page) ? was : { kind: 'page', page }));
+        if (rereads.current === nth) show(page);
       })
       .catch(() => undefined);
     return () => {
       rereads.current += 1;
     };
-  }, [name]);
+  }, [name, show]);
   return { load, retry, published, reread };
 }
 
@@ -82,7 +93,8 @@ function Loaded({
   setEditing,
   setPending,
   onPage,
-  held
+  held,
+  stuck
 }: {
   name: string;
   page: AboutPage;
@@ -92,6 +104,7 @@ function Loaded({
   setPending: (on: boolean) => void;
   onPage: (page: AboutPage) => void;
   held: DeskHold;
+  stuck: Stuck | null;
 }) {
   const mobile = useIsMobile();
   if (!mine && shownBlocks(page.blocks, page.socials.links.length).length === 0) return mobile ? <ProfileEmpty /> : <Nothing name={name} avatar={page.avatar} />;
@@ -100,13 +113,14 @@ function Loaded({
       name={name}
       start={page}
       edit={mine}
-      editing={mine && editing}
+      editing={editing}
       onEditing={setEditing}
       onPending={setPending}
       onPage={onPage}
       id={`profile-${name}`}
       hideSocials={mobile && !mine}
       held={held}
+      stuck={stuck}
     />
   );
 }
@@ -115,9 +129,61 @@ function InTab({ children }: { children: ReactNode }) {
   return children;
 }
 
-const wantsEditor = (state: unknown) => (state as { edit?: boolean } | null)?.edit === true;
+function useEditor(name: string, mine: boolean, asked: boolean) {
+  const [held] = useState(deskHold);
+  const openNow = () => {
+    const desk = EditorPart.here() ? heldDesk(name) : null;
+    held.set(desk);
+    return desk !== null;
+  };
+  const [stage, setStage] = useState<'shut' | 'opening' | 'open'>(() => (!asked ? 'shut' : mine && openNow() ? 'open' : 'opening'));
+  const [failed, setFailed] = useState<string | null>(null);
+  const leave = () => {
+    setFailed(null);
+    setStage('shut');
+  };
+  const opening = stage === 'opening' && mine && failed === null;
+  useEffect(() => {
+    if (!opening) return;
+    let live = true;
+    Promise.all([openDesk(name, () => live), EditorPart.load()]).then(
+      ([desk]) => {
+        if (!live) return;
+        held.set(desk);
+        setStage('open');
+      },
+      (err: unknown) => {
+        if (live) setFailed(err instanceof Error && err.message ? err.message : 'could not open the editor');
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, [opening, name, held]);
+  return {
+    held,
+    editing: stage === 'open' && mine,
+    opening,
+    stuck: failed !== null && mine ? { why: failed, retry: () => setFailed(null), close: leave } : null,
+    edit: () => {
+      setFailed(null);
+      if (stage === 'shut') setStage(openNow() ? 'open' : 'opening');
+    },
+    leave
+  };
+}
 
-function Body({ name, tab = false, onDraft }: { name: string; tab?: boolean; onDraft?: (waits: boolean) => void }) {
+function useEditorAhead(on: boolean) {
+  useEffect(() => {
+    if (!on || EditorPart.here() || savesData()) return;
+    return whenIdle(() => void EditorPart.load().catch(() => undefined));
+  }, [on]);
+}
+
+type Asked = { edit?: boolean; spot?: Spot | null } | null;
+const wantsEditor = (state: unknown) => (state as Asked)?.edit === true;
+
+function Body({ name, tab = false, seen = true, onDraft }: { name: string; tab?: boolean; seen?: boolean; onDraft?: (waits: boolean) => void }) {
   const { load, retry, published, reread } = usePage(name);
   useBarShift();
   const me = useAtomValue(meAtom);
@@ -126,17 +192,18 @@ function Body({ name, tab = false, onDraft }: { name: string; tab?: boolean; onD
   const back = usePhoneBack();
   const navigate = useNavigate();
   const { state: asked } = useLocation();
-  const [editing, setEditing] = useState(!tab && wantsEditor(asked));
-  const [pending, setPending] = useState(false);
-  const [held] = useState(deskHold);
+  const [from] = useState(() => (asked as Asked)?.spot ?? null);
+  const { held, editing: ready, opening, stuck, edit, leave } = useEditor(name, mine, !tab && wantsEditor(asked));
+  const editing = ready && load.kind === 'page';
+  const setEditing = (on: boolean) => {
+    if (!on) leave();
+  };
+  const [pending, setPending] = useState(() => heldWaits(name) === true);
+  useEditorAhead(mine && seen && load.kind === 'page');
   useEffect(() => {
     if (!tab && wantsEditor(asked)) void navigate(profilePath(name), { replace: true, state: null, preventScrollReset: true });
   }, [tab, asked, name, navigate]);
-  const edit = () => {
-    held.set(null);
-    setEditing(true);
-  };
-  const inEditor = editing && mine;
+  const inEditor = editing;
   const wasInEditor = useRef(false);
   useEffect(() => {
     const left = wasInEditor.current && !inEditor;
@@ -150,7 +217,7 @@ function Body({ name, tab = false, onDraft }: { name: string; tab?: boolean; onD
   const [wasMine, setWasMine] = useState(mine);
   if (wasMine !== mine) {
     setWasMine(mine);
-    if (!mine) setEditing(false);
+    if (!mine) leave();
   }
   const waiting = load.kind === 'loading' || (load.kind === 'page' && me === undefined);
   useTabTitle(tab ? null : load.kind === 'gone' ? 'no such user' : name);
@@ -169,7 +236,8 @@ function Body({ name, tab = false, onDraft }: { name: string; tab?: boolean; onD
           mine={mine}
           avatar={load.kind === 'page' ? load.page.avatar : null}
           pending={pending}
-          editing={editing && mine}
+          editing={editing}
+          opening={opening}
           onEdit={edit}
           startRef={setStart}
           endRef={setEnd}
@@ -182,7 +250,8 @@ function Body({ name, tab = false, onDraft }: { name: string; tab?: boolean; onD
           mine={me === undefined ? undefined : mine}
           state={load.kind}
           pageAvatar={load.kind === 'page' ? load.page.avatar : null}
-          editing={editing && mine}
+          editing={editing}
+          opening={opening}
           pending={pending}
           onEdit={edit}
           startRef={setStart}
@@ -192,7 +261,7 @@ function Body({ name, tab = false, onDraft }: { name: string; tab?: boolean; onD
       }
     >
       <div className="max-md:px-4 max-md:pb-8">
-        <div id="profile-page" className={cn('mx-auto flex w-full flex-col gap-4 md:w-4/5', editing && mine && 'overflow-x-clip max-md:-mx-4 max-md:w-auto max-md:px-4')}>
+        <div id="profile-page" className={cn('mx-auto flex w-full flex-col gap-4 md:w-4/5', editing && 'overflow-x-clip max-md:-mx-4 max-md:w-auto max-md:px-4')}>
           {waiting && mobile && <PhoneProfileLoading known={me !== undefined} />}
           {waiting && !mobile && (
             <div aria-busy="true" className="flex flex-col gap-2">
@@ -203,16 +272,17 @@ function Body({ name, tab = false, onDraft }: { name: string; tab?: boolean; onD
           )}
           {load.kind === 'page' && me !== undefined && (
             <AboutBar key={String(mine)} value={bar}>
-              <PhoneProfile phone={mobile} editing={editing && mine}>
+              <PhoneProfile phone={mobile} editing={editing}>
                 <Loaded
                   name={name}
                   page={mine || !mobile ? load.page : withoutSocials(load.page)}
                   mine={mine}
-                  editing={editing && mine}
+                  editing={editing}
                   setEditing={setEditing}
                   setPending={onDraft ?? setPending}
                   onPage={published}
                   held={held}
+                  stuck={stuck}
                 />
               </PhoneProfile>
             </AboutBar>
@@ -228,7 +298,7 @@ function Body({ name, tab = false, onDraft }: { name: string; tab?: boolean; onD
           )}
         </div>
       </div>
-      <KeepPlace editing={editing && mine} />
+      <KeepPlace name={name} editing={editing} from={from} />
     </Frame>
   );
 }
@@ -243,6 +313,6 @@ export function ProfilePage() {
   );
 }
 
-export function ProfileTab({ name, onDraft }: { name: string; onDraft: (waits: boolean) => void }) {
-  return <Body key={name} name={name} tab onDraft={onDraft} />;
+export function ProfileTab({ name, seen, onDraft }: { name: string; seen: boolean; onDraft: (waits: boolean) => void }) {
+  return <Body key={name} name={name} tab seen={seen} onDraft={onDraft} />;
 }

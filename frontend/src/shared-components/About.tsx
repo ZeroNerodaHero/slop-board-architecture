@@ -1,9 +1,9 @@
 import { useAtom, useAtomValue } from 'jotai';
-import { type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
-import { type AboutDesk, type DeskHold, draftWaits, openDesk, unsentAtom } from '@/infra/about-desk';
-import { api } from '@/infra/api';
+import { type AboutDesk, type DeskHold, draftWaits, heldWaits, newerDesk, unsentAtom } from '@/infra/about-desk';
+import { heldPage, holdPublished, readPage } from '@/infra/about-held';
 import { askUntilAnswered } from '@/infra/ask-until-answered';
 import { notePage } from '@/infra/atoms/profile-popup-atoms';
 import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
@@ -11,13 +11,9 @@ import { worthAsking } from '@/infra/first-load';
 import { Button } from '@/shared-components/Button';
 import { useAboutBar } from '@/shared-components/about/AboutBar';
 import { type AboutDocValue, useAboutDoc } from '@/shared-components/about/AboutDoc';
+import { EditorPart } from '@/shared-components/about/editor-part';
 import { PageView } from '@/shared-components/about/PageView';
-import { lazyPart } from '@/shared-components/lazy-part';
 import { TextNotice } from '@/shared-components/NoticeDialog';
-
-const loadEditor = () => import('@/shared-components/about/AboutEditor');
-
-const AboutEditor = lazyPart(() => loadEditor().then((m) => ({ default: m.AboutEditor })));
 
 interface AboutProps {
   name: string;
@@ -30,6 +26,7 @@ interface AboutProps {
   onPage?: (page: AboutPage) => void;
   hideSocials?: boolean;
   held?: DeskHold;
+  stuck?: { why: string; retry: () => void; close: () => void } | null;
   loading?: ReactNode;
   empty?: (words: string) => ReactNode;
 }
@@ -71,9 +68,9 @@ function AboutDraft({ name, id, doc, empty }: { name: string; id?: string; doc: 
   );
 }
 
-function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start, onPage, hideSocials = false, held, loading = null, empty }: AboutProps) {
+function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start, onPage, hideSocials = false, held, stuck, loading = null, empty }: AboutProps) {
   const box = id ?? `about-${name}`;
-  const [read, setPage] = useState<AboutPage | null>(null);
+  const [read, setPage] = useState<AboutPage | null>(() => (start ? null : heldPage(name)));
   const loaded = start ?? read;
   const fresh = useAtomValue(savedSocialsAtom)[name];
   const page = useMemo(() => {
@@ -87,9 +84,10 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
   const [draft, setDraft] = useState<AboutDesk | null>(() => (editing ? (held?.get() ?? null) : null));
+  const [swaps, setSwaps] = useState(0);
   if (!editing && draft) setDraft(null);
-  const [draftError, setDraftError] = useState('');
-  const [draftTries, setDraftTries] = useState(0);
+  const opened = editing && !draft ? (held?.get() ?? null) : null;
+  if (opened) setDraft(opened);
   const bar = useAboutBar();
 
   const seeded = useRef(start !== undefined);
@@ -99,15 +97,20 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
       return;
     }
     return askUntilAnswered(
-      (options) => api.aboutBlocks(name, options),
+      (options) => readPage(name, options),
       (p) => {
         setFailed(false);
         setPage(p);
       },
-      () => setFailed(true),
+      () => setFailed(!heldPage(name)),
       worthAsking
     );
   }, [name, tries]);
+
+  useLayoutEffect(() => {
+    const waits = edit && !editing ? heldWaits(name) : null;
+    if (waits !== null) onPending?.(waits);
+  }, [edit, editing, name, onPending]);
 
   useEffect(() => {
     if (!edit || editing) return;
@@ -123,23 +126,26 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
   }, [edit, editing, name, onPending]);
 
   useEffect(() => {
-    if (!editing || held?.get()) return;
-    loadEditor().catch(() => undefined);
+    if (!editing || !draft?.openedOn) return;
     let live = true;
-    openDesk(name, () => live)
-      .then((d) => {
-        if (!live) return;
-        held?.set(d);
-        setDraftError('');
-        setDraft(d);
-      })
-      .catch((err: unknown) => {
-        if (live) setDraftError(err instanceof Error && err.message ? err.message : 'could not open the editor');
-      });
+    const leave = askUntilAnswered(
+      () => newerDesk(draft, () => live && !draft.touched()),
+      (next) => {
+        if (draft.touched()) return;
+        draft.openedOn = null;
+        if (!next) return;
+        held?.set(next);
+        setDraft(next);
+        setSwaps((n) => n + 1);
+      },
+      () => undefined,
+      worthAsking
+    );
     return () => {
       live = false;
+      leave();
     };
-  }, [editing, name, draftTries, held]);
+  }, [editing, draft, held]);
 
   if (failed) {
     return (
@@ -159,24 +165,17 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
     );
   }
 
-  if (editing && draftError) {
+  if (stuck) {
     return (
       <section id={box} aria-label={`edit about ${name}`}>
         <div id="about-editor-error" className="flex flex-wrap items-center gap-2 rounded-card border border-primaryStroke p-3">
           <span role="alert" className="min-w-0 flex-1 truncate text-sm text-textSecondary">
-            {draftError}
+            {stuck.why}
           </span>
-          <Button
-            id="about-editor-retry"
-            size="sm"
-            onClick={() => {
-              setDraftError('');
-              setDraftTries((n) => n + 1);
-            }}
-          >
+          <Button id="about-editor-retry" size="sm" onClick={stuck.retry}>
             retry
           </Button>
-          <Button id="about-editor-close" size="sm" onClick={() => onEditing?.(false)}>
+          <Button id="about-editor-close" size="sm" onClick={stuck.close}>
             close
           </Button>
         </div>
@@ -192,7 +191,8 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
     return (
       <Suspense fallback={<EditorLoading box={box} name={name} bar={!!bar} />}>
         <section id={box} aria-label={`edit about ${name}`}>
-          <AboutEditor
+          <EditorPart
+            key={swaps}
             name={name}
             desk={draft}
             meta={page}
@@ -201,7 +201,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
               onPending?.(left);
               onEditing?.(false);
               if (live) {
-                const next = { ...live, changed: undefined };
+                const next = holdPublished(name, live);
                 setPage(next);
                 onPage?.(next);
               }

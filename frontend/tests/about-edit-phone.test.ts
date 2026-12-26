@@ -5,7 +5,7 @@ import { test } from 'node:test';
 const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
 
 test('the phone editor clips past the page padding, not at the grid edge', () => {
-  assert.match(read('app/profile/ProfilePage.tsx'), /editing && mine && 'overflow-x-clip max-md:-mx-4 max-md:w-auto max-md:px-4'/);
+  assert.match(read('app/profile/ProfilePage.tsx'), /editing && 'overflow-x-clip max-md:-mx-4 max-md:w-auto max-md:px-4'/);
 });
 
 test('phone resize corners reach a 44px touch area', () => {

@@ -9,9 +9,12 @@ import { PhoneBulletin } from '@/app/home/phone-bulletin'
 import { PhoneGroups, usePhoneGroups } from '@/app/home/phone-groups'
 import { PhoneProfileTab } from '@/app/home/phone-profile-tab'
 import { PhoneHomeFound, PhoneHomeSearch, usePhoneSearch } from '@/app/search/phone-search'
+import { askDraft, heldDraft } from '@/infra/about-held'
 import { meAtom } from '@/infra/atoms/auth-atoms'
+import { spotUnder } from '@/infra/block-spot'
 import { PHONE_SHELL } from '@/infra/mobile'
 import { isValidName } from '@/infra/names'
+import { EditorPart } from '@/shared-components/about/editor-part'
 import { EditAboutIcon } from '@/shared-components/EditAboutIcon'
 import { BAR_BUTTON } from '@/shared-components/PhoneBar'
 import { PhoneSearchButton } from '@/shared-components/PhoneSearch'
@@ -23,6 +26,7 @@ import { HIDE_BARS } from '@/utils/hide-bars'
 
 const SETTLE_MS = 140
 const WORD_PAD = 5
+const EDITOR_WAIT_MS = 4000
 const SEARCH = { place: '', field: 'home-search', opener: 'home-search-open' }
 const PENCIL = 'home-profile-edit'
 const PROFILE = HOME_VIEWS.indexOf('profile')
@@ -157,6 +161,30 @@ function Swap({ shown, children }: { shown: boolean; children: ReactNode }) {
   )
 }
 
+function useEditorPress(name: string | null, covered: boolean, go: () => void) {
+  const [opening, setOpening] = useState(false)
+  const press = useRef(0)
+  useEffect(
+    () => () => {
+      press.current += 1
+      setOpening(false)
+    },
+    [name, covered]
+  )
+  const edit = () => {
+    if (!name || opening || window.location.pathname !== '/') return
+    if (EditorPart.here() && heldDraft(name)) return go()
+    const mine = ++press.current
+    setOpening(true)
+    void Promise.race([Promise.allSettled([EditorPart.load(), heldDraft(name) ?? askDraft(name)]), new Promise((done) => setTimeout(done, EDITOR_WAIT_MS))]).then(() => {
+      if (mine !== press.current) return
+      setOpening(false)
+      go()
+    })
+  }
+  return { opening, edit }
+}
+
 export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string; onGroupSearch: (text: string) => void }) {
   const pages = useRef<HTMLDivElement>(null)
   const tabs = useRef<HTMLDivElement>(null)
@@ -186,11 +214,12 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
   const turn = useSearchTurn(main, search.on)
   const covered = turn.on && !turn.turning
 
-  const edit = () => {
-    if (!mine || window.location.pathname !== '/') return
+  const { opening, edit } = useEditorPress(pencil ? mine : null, search.on, () => {
     settleNow.current()
-    void navigate(profilePath(mine), { state: { edit: true } })
-  }
+    const tab = document.getElementById(`home-page-${PROFILE}`)
+    const spot = mine && tab && tab.scrollTop > 0 ? spotUnder(mine, tab.getBoundingClientRect().top) : null
+    if (mine) void navigate(profilePath(mine), { state: { edit: true, ...(spot && { spot }) } })
+  })
 
   const onKey = (e: KeyboardEvent) => {
     if (RING_KEYS.includes(e.key)) ring(true)
@@ -250,6 +279,7 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
               <EditAboutIcon
                 id={PENCIL}
                 pending={draftOf !== null && draftOf === mine}
+                opening={opening}
                 className={cn(BAR_BUTTON, turn.turning && 'opacity-0')}
                 dotClassName="-right-[4px] -top-[4px] border-background bubble:-right-[2px] bubble:-top-[2px]"
                 onClick={edit}
@@ -275,7 +305,7 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
               <PhoneGroups {...groups} text={groupSearch} onText={onGroupSearch} />
             </Page>
             <Page at={PROFILE} name="profile" restore={restore} className="flex min-h-full flex-col px-0 [&_.overflow-x-auto]:overscroll-x-contain">
-              <PhoneProfileTab near={near} onDraft={onDraft} />
+              <PhoneProfileTab near={near} seen={at === PROFILE} onDraft={onDraft} />
             </Page>
           </div>
           {(turn.on || turn.turning) && <PhoneHomeFound {...search} />}

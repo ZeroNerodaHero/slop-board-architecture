@@ -2,6 +2,7 @@ import { atom } from 'jotai';
 
 import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/infra/about-blocks';
 import { dayNow, hear, isAfter, type Order, orderNow, orderOf, rightNow, serverTime, type Span, type When, type Written } from '@/infra/about-clock';
+import { askDraft, dropDraft, heldDraft, holdDraft } from '@/infra/about-held';
 import { pushed, stepped } from '@/infra/about-presets';
 import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lastMarks, lyingBeside, type MadeOn, marksOf, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteUnsure, type Pressed, readKept, savedAfter, savedPast, type Seen, sentBefore, sentFrom, type Source, stampOf, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn, TIMED_OUT } from '@/infra/api';
@@ -25,6 +26,7 @@ type Tries = { name: string; id: string | null; nth: number; key: string; n: num
 type Other = Written & { version: string };
 type Reset = { version: string | null; blocks: AboutBlock[] };
 type Doubt = { stamp: string; over: string[]; print: string };
+type DraftRead = { draft: AboutPage; written: Written | null };
 type Typed = When & { typed?: Span | null };
 type Edited = Typed & { nth: number };
 
@@ -132,10 +134,8 @@ export const draftMoved = (err: unknown): boolean => movedTo(err) !== null;
 
 const unanswered = (err: unknown): boolean => !(err instanceof ApiError) || err.status >= 500;
 
-async function readDraft(name: string, timeoutMs?: number): Promise<{ draft: AboutPage; written: Written | null }> {
-  const asked = rightNow();
-  const draft = await api.aboutDraft(name, timeoutMs);
-  hear(asked, draft.now);
+async function readDraft(name: string, timeoutMs?: number): Promise<DraftRead> {
+  const { asked, draft } = await askDraft(name, timeoutMs);
   return { draft, written: typeof draft.age === 'number' ? writtenAt(asked, draft.age, draft.now) : null };
 }
 
@@ -209,6 +209,7 @@ export class AboutDesk {
   private asking = false;
   private refused = false;
   barred: Error | null = null;
+  openedOn: AboutPage | null = null;
   private went = false;
   private placing: Edited | null = null;
   private reset: Reset | null = null;
@@ -503,6 +504,7 @@ export class AboutDesk {
 
   edit(blocks: AboutBlock[], cols: number, now: boolean, live?: { draft: AboutPage; version: string; changed: boolean; at: Edited; own: Record<string, number>; beside: string[] }): void {
     if (!this.watch) return;
+    dropDraft(this.name);
     if (live) this.believe();
     if (live) this.stamps = { ...this.stamps, ...live.own };
     if (live && !live.version) this.prints = [...this.prints, PRINT + printOf(live.draft)].slice(-PRINTS_MAX);
@@ -567,6 +569,7 @@ export class AboutDesk {
 
   private turn(screen: Snap, goes = false, ahead = false, typed = Math.max(this.edited.nth, this.noted)): DraftTurn {
     const { mark } = this;
+    dropDraft(this.name);
     if (mark.n === 0) {
       Object.assign(mark, { name: this.name, id: this.id });
       earlier.push(mark);
@@ -815,6 +818,7 @@ export class AboutDesk {
     this.bare = !page.version;
     this.opened = PRINT + printOf(page);
     this.prints = [this.opened, ...(later > 0 ? this.prints.slice(-later) : [])];
+    if (later === 0 && !this.dirty && page.version === stamp) holdDraft(this.name, page);
     if (this.bare && !this.base.startsWith(PRINT)) return;
     this.base = versionOf(page);
     this.sent = later > 0 ? this.sent.slice(-later) : [];
@@ -1049,6 +1053,10 @@ export class AboutDesk {
     return this.own() && this.sending && !this.stored;
   }
 
+  touched(): boolean {
+    return this.typings > 0 || this.past.length > 0 || this.finishing || this.pressing || this.dirty || this.sending || this.unsaved || uploading(this.name);
+  }
+
   owes(): boolean {
     return this.own() && !this.asks && (this.sending || this.unsaved);
   }
@@ -1165,14 +1173,37 @@ export function deskHold(): DeskHold {
 
 const lineDone = (name: string) => Promise.race([lines.get(name), new Promise((done) => setTimeout(done, LINE_WAIT_MS))]);
 
+const uploading = (name: string) => [...carried.values()].some((run) => run.desk.name === name);
+
+export function heldWaits(name: string): boolean | null {
+  const draft = heldDraft(name);
+  return draft && (Boolean(draft.changed) || newest.get(name)?.waits() === true);
+}
+
 export async function draftWaits(name: string): Promise<boolean> {
   if (lines.has(name)) await lineDone(name);
   const { changed } = (await readDraft(name)).draft;
   return Boolean(changed) || newest.get(name)?.waits() === true;
 }
 
-export function openDesk(name: string, wanted?: () => boolean): Promise<AboutDesk> {
-  const read = readDesk(name, wanted);
+export function heldDesk(name: string): AboutDesk | null {
+  const draft = viewerSure() ? heldDraft(name) : null;
+  const last = newest.get(name);
+  if (!draft?.owner || lines.has(name) || opening.has(name) || uploading(name) || last?.waits() || last?.loose() || keptOf(draft.owner, name).length > 0) return null;
+  const desk = new AboutDesk(name, draft);
+  desk.openedOn = draft;
+  return desk;
+}
+
+export async function newerDesk(desk: AboutDesk, wanted: () => boolean): Promise<AboutDesk | null> {
+  const read = await readDraft(desk.name);
+  const { version, changed } = read.draft;
+  const same = version === desk.openedOn?.version && Boolean(changed) === Boolean(desk.openedOn?.changed);
+  return same || !wanted() || desk.touched() ? null : openDesk(desk.name, wanted, read);
+}
+
+export function openDesk(name: string, wanted?: () => boolean, answer?: DraftRead): Promise<AboutDesk> {
+  const read = readDesk(name, wanted, answer);
   const over = () => {
     if (opening.get(name) === ended) opening.delete(name);
   };
@@ -1185,7 +1216,7 @@ const madeOf = (copies: KeptCopy[]) => JSON.stringify(copies.map((edit) => ({ ..
 
 const seenAs = ({ by, nth, mark }: KeptCopy): Seen => ({ by, nth, mark });
 
-async function readDesk(name: string, wanted: () => boolean = () => true): Promise<AboutDesk> {
+async function readDesk(name: string, wanted: () => boolean = () => true, answer?: DraftRead): Promise<AboutDesk> {
   const check = () => {
     if (!wanted()) throw new Error('left');
   };
@@ -1197,7 +1228,7 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const before = id === null ? [] : keptOf(id, name);
   const running = lines.has(name);
   const loose = newest.get(name)?.loose() === true;
-  const { draft, written } = await readDraft(name);
+  const { draft, written } = answer ?? (await readDraft(name));
   check();
   if (id !== null && draft.owner && draft.owner !== id) {
     await Promise.race([refreshMeInfo(), new Promise((done) => setTimeout(done, ID_WAIT_MS))]);
@@ -1233,7 +1264,7 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   dropCopies(kept.filter((edit) => edit !== ours && edit !== offered && !aside.includes(edit) && (!ours || edit.base.startsWith(PRINT))));
   if (id !== null && offered && !ours) keepLost(id, offered);
   const others = (shown?: KeptCopy) => (shown && !shown.dated ? aside : kept.slice(shown ? kept.indexOf(shown) + 1 : 0)).map(seenAs);
-  const uploads = [...carried.values()].some((run) => run.desk.name === name);
+  const uploads = uploading(name);
   const later = same?.past && !uploads ? aside.find((edit) => edit.mark) : undefined;
   const last = ours || same ? later : aside[0];
   const isOlder = (edit: KeptCopy) => (ours?.past && edit.mark ? ours.past.includes(edit.mark) : found.get(edit) !== 'unsure');

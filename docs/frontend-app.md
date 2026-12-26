@@ -155,7 +155,8 @@ page lands with its room (`[data-landing]`: the skeleton's grid, then `#group-ro
 window, just under the title row, with the banner, picture, name and about a scroll up away; every
 other page lands at the top. Back or forward puts an entry where it was left, and lands fresh when
 nothing was saved for it. A channel switch inside a group, a replace or a link with a hash leaves
-the scroll alone. The landing is redone every frame, before paint, until the room itself (not the
+the scroll alone. So does the pencil of the home's profile tab when the tab is scrolled: it hands over the block
+under the bar and its place (`infra/block-spot.ts`), and `KeepPlace` puts it there in the editor. The landing is redone every frame, before paint, until the room itself (not the
 skeleton) has held still for a few frames or the person scrolls, taps or types, so the room never
 jumps when the real group replaces the skeleton. While the page has no landing mark yet, nothing
 runs per frame: a watcher waits for the mark, 30 s at most.

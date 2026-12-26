@@ -46,14 +46,14 @@ function SignIn() {
   )
 }
 
-export function PhoneProfileTab({ near, onDraft }: { near: boolean; onDraft: (waits: boolean) => void }) {
+export function PhoneProfileTab({ near, seen, onDraft }: { near: boolean; seen: boolean; onDraft: (waits: boolean) => void }) {
   const me = useAtomValue(meAtom)
   if (me === null) return <SignIn />
   if (!me || !near) return <ProfileBones />
   if (!isValidName(me)) return <PickName />
   return (
     <PartGate fallback={<ProfileBones />}>
-      <ProfileTab name={me} onDraft={onDraft} />
+      <ProfileTab name={me} seen={seen} onDraft={onDraft} />
     </PartGate>
   )
 }

@@ -20,6 +20,7 @@ await setStage(
 
 const { startEvents } = await import('../src/infra/events.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { forgetHeld } = await import('../src/infra/about-held.ts')
 const { forgetFollowing, peeksAtom } = await import('../src/infra/atoms/follow-atoms.ts')
 const { closeProfilePopup, openProfilePopup } = await import('../src/infra/atoms/profile-popup-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
@@ -57,6 +58,7 @@ startEvents()
 link(true)
 
 beforeEach(async () => {
+  forgetHeld()
   failing = () => null
   who = 'ann'
   stage.phone = false

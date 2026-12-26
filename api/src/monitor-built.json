@@ -3249,7 +3249,8 @@
       "how": [
         "You can have up to 60 blocks, and blocks can not overlap.",
         "Visitors only see what you published.",
-        "Only you can edit your page, and you need to be logged in."
+        "Only you can edit your page, and you need to be logged in.",
+        "The editor opens in place of the page and closes back to it without loading again."
       ],
       "also": [
         "about me",

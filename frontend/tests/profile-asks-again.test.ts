@@ -138,6 +138,7 @@ const { createRoot } = await import('react-dom/client')
 const { MemoryRouter, Route, Routes, useNavigate } = await import('react-router-dom')
 const { startEvents } = await import('../src/infra/events.ts')
 const { meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { forgetHeld } = await import('../src/infra/about-held.ts')
 const { forgetFollowing, peeksAtom } = await import('../src/infra/atoms/follow-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
 const { ProfilePage } = await import('../src/app/profile/ProfilePage.tsx')
@@ -210,6 +211,7 @@ beforeEach(() => {
   store.set(viewerUnsureAtom, false)
   store.set(meAtom, 'ann')
   forgetFollowing()
+  forgetHeld()
   asks = []
   cardAsks = []
   reports.length = 0

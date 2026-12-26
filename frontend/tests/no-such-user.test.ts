@@ -49,7 +49,8 @@ test('the no such user page is short and links home', () => {
 
 test('a missing profile shows no such user, never the empty shell', () => {
   const profile = read('app/profile/ProfilePage.tsx')
-  assert.ok(profile.includes("isMissingPage(err) ? { kind: 'gone' }"))
+  assert.ok(profile.includes('const missing = isMissingPage(err)'))
+  assert.ok(profile.includes("missing ? { kind: 'gone' }"))
   assert.ok(profile.includes("load.kind === 'gone' && <NoSuchUser"))
   assert.ok(!profile.includes("load.kind === 'none'"))
   const about = read('app/about-me/AboutMePage.tsx')

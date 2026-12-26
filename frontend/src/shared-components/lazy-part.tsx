@@ -67,7 +67,7 @@ export function PartGate({ fallback = null, children }: { fallback?: ReactNode; 
 
 type Loaded<T> = T & { load: () => Promise<unknown> };
 
-export function lazyPart<T extends AnyComponent>(load: Load<T>, close?: 'quiet' | ((props: ComponentProps<T>) => void)): Loaded<T> {
+export function lazyPart<T extends AnyComponent>(load: Load<T>, close?: 'quiet' | ((props: ComponentProps<T>) => void)): Loaded<T> & { here: () => boolean } {
   const waitingOf = (mine: number) =>
     function Waiting(props: ComponentProps<T>) {
       const on = useContext(InUse);
@@ -96,7 +96,7 @@ export function lazyPart<T extends AnyComponent>(load: Load<T>, close?: 'quiet' 
   function LazyPart(props: ComponentProps<T>) {
     return createElement(useSyncExternalStore(part.subscribe, part.body), props);
   }
-  return Object.assign(LazyPart as unknown as T, { load: part.load });
+  return Object.assign(LazyPart as unknown as T, { load: part.load, here: part.here });
 }
 
 export function lazyPage<T extends AnyComponent>(load: Load<T>): Loaded<T> {
