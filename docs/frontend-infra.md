@@ -240,8 +240,8 @@ history); this tab mirrors it. Without a worker the ring here is the one. See do
 
 ## `atoms/notification-atoms.ts`
 
-The login's inbox (docs/notifications.md): the last 30 things that happened to them, as the
-api keeps them. Someone followed them, a friend wrote, someone wrote in a channel of a group
+The login's inbox (docs/notifications.md): the last 30 things that happened to them, unread
+ones before read ones, as the api keeps them. Someone followed them, a friend wrote, someone wrote in a channel of a group
 they are in. The list comes from `GET /api/notifications` once
 the login is known; new rows arrive on the events socket (to every device of the login, so a
 phone and a laptop hold the same list); opening the bell's list reads everything on it, here
