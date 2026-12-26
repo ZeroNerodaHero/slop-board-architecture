@@ -320,6 +320,19 @@ for (const [what, md, act] of [
     }
   ],
   [
+    'a break picked by hand before a line of another kind and deleted',
+    '- one\n\ntwo',
+    async (box) => {
+      await box.caret('one');
+      const picked = () => box.page.evaluate(() => !getSelection().isCollapsed);
+      for (const key of ['Shift+ArrowRight', 'Backspace']) await box.page.keyboard.press(key);
+      expect(!(await picked()), 'the break is not deleted');
+      await box.page.keyboard.press(UNDO);
+      if (process.platform === 'darwin') expect(await picked(), 'the break is not picked again');
+      return '- one\n\ntwo';
+    }
+  ],
+  [
     'typing after a join is undone and redone goes in at the join',
     PICKED,
     async (box) => {
@@ -455,6 +468,18 @@ const LEFT = ['ArrowLeft', 'ArrowLeft', 'ArrowLeft'];
 for (const [what, md, at, keys, want] of [
   ['backspace, undo and a letter keep both lines', TWO, ['two', 0], ['Backspace', UNDO], '{lg|one}\n\n{lg|xtwo}'],
   ['delete, undo and a letter keep both lines', TWO, ['one'], ['Delete', UNDO], '{lg|onex}\n\n{lg|two}'],
+  ...[
+    ['a list line and a plain line', '- one\n\ntwo', '- one\n\nxtwo', '- onex\n\ntwo'],
+    ['a plain line and a quote', 'one\n\n> two', 'one\n\n> xtwo', 'onex\n\n> two'],
+    ['two rows of one line', 'one\ntwo', 'one\nxtwo', 'onex\ntwo']
+  ].flatMap(([lines, md, second, first]) => [
+    [`backspace, undo and a letter keep ${lines} apart`, md, ['two', 0], ['Backspace', UNDO], second],
+    [`backspace, undo, redo, undo and a letter keep ${lines} apart`, md, ['two', 0], ['Backspace', UNDO, REDO, UNDO], second],
+    [`delete, undo and a letter keep ${lines} apart`, md, ['one'], ['Delete', UNDO], first]
+  ]),
+  ...(ENGINE === 'chromium'
+    ? ['one\n\ntwo', '1. one\n\ntwo', '**one**\n\ntwo\n\nsix'].map((md) => ['a line emptied, taken back and undone gets the next letter', md, ['two'], [...LEFT.map(() => 'Shift+ArrowLeft'), 'Backspace', 'Backspace', UNDO], md.replace('two', 'x')])
+    : []),
   ['delete, undo, redo and a letter go in at the join', TWO, ['one'], ['Delete', UNDO, REDO], '{lg|onextwo}'],
   ['two joins, two undos and two redos keep every letter', `${TWO}\n\n{lg|six}`, ['six', 0], ['Backspace', ...LEFT, 'Backspace', UNDO, UNDO, REDO, REDO], '{lg|onextwosix}'],
   ['two enters, two backspaces, undo and redo', '{lg|one} **two**', ['one'], ['Enter', 'Enter', 'Backspace', 'Backspace', UNDO, REDO], '{lg|onex} **two**'],
@@ -1182,6 +1207,16 @@ if (ENGINE === 'chromium')
         for (const key of ['Enter', 'Enter', 'Backspace']) await page.keyboard.press(key);
         await (await compose(page)).send('Input.insertText', { text: '日本' });
         return '{lg|one}\n\n**日本two**';
+      }
+    ],
+    [
+      'composing in a line that was emptied, taken back and undone',
+      '1. one\n\ntwo',
+      async ({ page, caret }) => {
+        await caret('two');
+        for (const key of [...LEFT.map(() => 'Shift+ArrowLeft'), 'Backspace', 'Backspace', UNDO]) await page.keyboard.press(key);
+        await (await compose(page)).send('Input.insertText', { text: '日本' });
+        return '1. one\n\n日本';
       }
     ],
     [

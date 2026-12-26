@@ -31,6 +31,7 @@ import {
   linesOf,
   markedLink,
   nodeAt,
+  onlyBreak,
   type Picked,
   pickOver,
   placeCaret,
@@ -201,11 +202,30 @@ function splitAt(root: HTMLElement): (() => Split | null) | null {
   };
 }
 
-function dropPick(root: HTMLElement, splits: readonly Split[]) {
+type Taken = { was: string; at: [number, number] };
+
+function noteBreak(root: HTMLElement, taken: Taken[], over: Over) {
   const at = spotIn(root);
-  const first = at && !at.collapsed ? lineAt(root, at.startContainer) : null;
+  if (!at?.collapsed || !onlyBreak(root, over)) return;
+  const was = seenHtml(root.innerHTML);
+  const known = taken.findIndex((t) => t.was === was);
+  if (known >= 0) taken.splice(known, 1);
+  taken.push({ was, at: spotOf(root, at.startContainer, at.startOffset) });
+}
+
+function dropPick(root: HTMLElement, splits: readonly Split[], taken: readonly Taken[]) {
+  const at = spotIn(root);
+  if (!at || at.collapsed) return;
+  const now = taken.length > 0 && onlyBreak(root, at) ? seenHtml(root.innerHTML) : null;
+  const caret = taken.find((t) => t.was === now)?.at;
+  const line = caret && linesOf(root)[caret[0]];
+  if (line) {
+    placeCaret(line, caret[1]);
+    return;
+  }
+  const first = lineAt(root, at.startContainer);
   const second = first?.nextElementSibling;
-  if (!at || !first || !(second instanceof HTMLElement) || lineAt(root, at.endContainer) !== second) return;
+  if (!first || !(second instanceof HTMLElement) || lineAt(root, at.endContainer) !== second) return;
   if (splits.some((s) => s.first === first.innerHTML && s.second === second.innerHTML)) placeCaret(second, 0);
 }
 
@@ -468,6 +488,7 @@ export function RichText({
   const splits = useRef<Split[]>([]);
   const split = useRef<ReturnType<typeof splitAt>>(null);
   const picks = useRef<Pick[]>([]);
+  const taken = useRef<Taken[]>([]);
   const joining = useRef(false);
   const held = useRef<Held | null>(null);
   const first = useRef('');
@@ -621,6 +642,7 @@ export function RichText({
         return e.preventDefault();
       const over = e.cancelable && !composing.current ? (bare ?? range) : undefined;
       if (over && DELETES.test(e.inputType) && whole(() => joinPicked(el, picks.current, over, '') || joinSpaced(el, picks.current, over))) return e.preventDefault();
+      if (over && DELETES.test(e.inputType)) noteBreak(el, taken.current, over);
       if (!e.inputType.startsWith('insert') || !e.cancelable) return;
       if (composing.current && e.inputType === 'insertFromComposition') return;
       const breaks = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak';
@@ -733,7 +755,7 @@ export function RichText({
             requestAnimationFrame(finishStep);
             return;
           }
-          if (back && !stepped) dropPick(e.currentTarget, splits.current);
+          if (back && !stepped) dropPick(e.currentTarget, splits.current, taken.current);
           if (native.inputType === 'historyRedo' && !stepped) caretPastRedo(e.currentTarget, good.current);
           if (native.inputType === 'insertText') followTip(picks.current, good.current, e.currentTarget);
           if (native.inputType === 'insertCompositionText' && composing.current) first.current ||= native.data ?? '';
