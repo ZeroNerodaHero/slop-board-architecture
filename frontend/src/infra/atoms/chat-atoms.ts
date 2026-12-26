@@ -1,6 +1,6 @@
 import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
-import { api, type GroupBadge, type GroupLines, linesInTime, messageOf, type PinnedLine, textInPieces } from '@/infra/api';
+import { api, type GroupBadge, type GroupLines, linesInTime, messageOf, type PinnedLine, statusOf, textInPieces } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
 import { accountAtom, idOfThisLogin, mayRecover, meAtom, openAuthDialog, signOutIfGone, untilViewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
@@ -104,6 +104,7 @@ export { MAX_CHAT_IMAGES };
 const FAILED_SHOWN_MS = 6000;
 const HELD_BACK_MS = 500;
 const JOIN_FIRST = 'join the group first';
+const NO_SUCH_LINE = 'no such line';
 const UNANSWERED = new Set(['no answer', 'chat is down']);
 const RETRY_SEND_MS = 5000;
 const OLDER_PAGE = 50;
@@ -367,7 +368,7 @@ export class ChatRoom {
   readonly visitAtom = atom(0);
   readonly replyAtom: PrimitiveAtom<ChatLine | null> = atom<ChatLine | null>(null);
   readonly deletedAtom: PrimitiveAtom<ReadonlySet<string>> = atom<ReadonlySet<string>>(new Set<string>());
-  private readonly deleting = new Set<string>();
+  private readonly deleting = new Map<string, string>();
   readonly flashAtom: PrimitiveAtom<string | null> = atom<string | null>(null);
   readonly droppedAtom: PrimitiveAtom<number> = atom(0);
   readonly late = new LateChanges<ChatLine>();
@@ -778,25 +779,45 @@ export class ChatRoom {
     const channel = line.channel ?? this.channel;
     const lines = store.get(this.linesAtom);
     const at = lines.findIndex((l) => l.id === line.id);
+    const cut = this.pinned;
     const results = store.get(this.resultsAtom);
     const hit = results?.findIndex((l) => l.id === line.id) ?? -1;
     this.takeOff(line.id, channel);
     this.markDeleted(channel, [line.id]);
-    this.deleting.add(line.id);
+    this.deleting.set(line.id, channel);
     api.deleteGroupMessage(this.server, channel, line.id).catch((err: unknown) => {
-      if (this.deleting.delete(line.id)) this.unmarkDeleted(line.id);
+      const place = this.deleting.get(line.id);
+      if (place === undefined) return;
+      if (statusOf(err) === 404 && messageOf(err) === NO_SUCH_LINE) return this.removeLine(line.id, place);
+      this.deleting.delete(line.id);
+      this.unmarkDeleted(line.id);
       if (!same()) return;
-      const now = store.get(this.linesAtom);
-      if (at >= 0 && !now.some((l) => l.id === line.id)) {
-        const newer = now.findIndex((l) => lineOrder(line, l) < 0);
-        const to = newer < 0 ? now.length : newer;
-        const outside = newer < 0 ? this.pinned : newer === 0 && at > 0;
-        if (!outside) store.set(this.linesAtom, [...now.slice(0, to), this.openNow(line), ...now.slice(to)]);
-      }
+      if (at >= 0) this.putBack(place, line, lines.slice(at + 1), cut);
       const found = store.get(this.resultsAtom);
       if (found && hit >= 0 && !found.some((l) => l.id === line.id)) store.set(this.resultsAtom, [...found.slice(0, hit), this.openNow(line), ...found.slice(hit)]);
       this.showNotice(`could not delete it: ${messageOf(err)}`);
     });
+  }
+
+  private putBack(channel: string, line: ChatLine, after: ChatLine[], cut: boolean) {
+    const here = channel === this.channel;
+    const now = here ? store.get(this.linesAtom) : this.tails.get(channel);
+    if (!now || this.unheld.has(channel) || now.some((l) => l.id === line.id)) return;
+    const newer = now.findIndex((l) => lineOrder(line, l) < 0);
+    if (newer < 0 && here && this.pinned) return;
+    if (newer === 0) {
+      const deleted = store.get(this.deletedAtom);
+      const next = after.find((l) => !deleted.has(lineKey(channel, l.id)));
+      if (next ? next.id !== now[0]!.id : cut || now.length >= LEFT_LINES) {
+        if (here) this.noMoreOlder = false;
+        return;
+      }
+    }
+    const to = newer < 0 ? now.length : newer;
+    const back = this.openNow(line.channel === undefined ? line : { ...line, channel });
+    const next = [...now.slice(0, to), back, ...now.slice(to)];
+    if (here) store.set(this.linesAtom, next);
+    else this.tails.set(channel, this.trim(channel, next, LEFT_LINES));
   }
 
   removeLine(id: string, channel: string | null = null) {
@@ -2201,6 +2222,7 @@ export class ChatRoom {
     if (tail) this.tails.set(to, renamed(tail));
     const moved = (key: string) => (key.startsWith(lineKey(from, '')) ? lineKey(to, key.slice(from.length + 1)) : key);
     store.set(this.deletedAtom, new Set([...store.get(this.deletedAtom)].map(moved)));
+    for (const [id, place] of this.deleting) if (place === from) this.deleting.set(id, to);
     this.unheld.delete(to);
     if (this.unheld.delete(from)) this.unheld.add(to);
     store.set(this.linesAtom, renamed(store.get(this.linesAtom)));
@@ -2543,7 +2565,7 @@ export class ChatRoom {
   }
 
   private async askNewest(channel: string): Promise<boolean> {
-    const { life } = this;
+    const { life, checks } = this;
     const same = this.accountStays();
     const wanted = () => same() && this.life === life && (channel === this.channel ? this.goesDown || (!this.pinned && this.unheld.has(channel)) : this.unheld.has(channel));
     const late = this.late.open();
@@ -2552,7 +2574,7 @@ export class ChatRoom {
     try {
       const { lines, plain, next } = await this.newestPage(channel);
       if (!wanted()) return false;
-      if (this.filedAfter(channel, order)) return await this.askNewest(channel);
+      if (this.filedAfter(channel, order) || this.checks !== checks) return await this.askNewest(channel);
       const page = late.redo(mergeLines(lines, heard.lines), channel);
       if (this.seal) this.sealNext.set(channel, next);
       this.unheld.delete(channel);
