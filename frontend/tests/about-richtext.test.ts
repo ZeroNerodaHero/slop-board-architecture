@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { htmlToMarkdown, levelSize, markdownToHtml, sameSize, SIZE_BASE, SIZE_LEVELS, SIZE_WORDS, sizeLevel, textSize } from '../src/infra/about-blocks.ts';
+import { boldHeadsHtml, htmlToMarkdown, levelSize, markdownToHtml, sameSize, SIZE_BASE, SIZE_LEVELS, SIZE_WORDS, sizeLevel, textSize } from '../src/infra/about-blocks.ts';
 
 test('sized, italic and struck text survives the editor html', () => {
   const samples = ['{lg|big} and {xs|tiny}', '**{2xl|loud}** *it* ~~gone~~', '{xl|**bold** *it* ~~gone~~}', 'one {sm|two}\n{lg|three}', '{lg|a \\} b}'];
@@ -51,6 +51,28 @@ test('a look the browser wrote as a style on a sized word or a link is kept', ()
 test('a look that is there as a tag and as a style is written once', () => {
   assert.equal(htmlToMarkdown('<p>a <strong style="font-weight: bold;">b</strong></p>'), 'a **b**');
   assert.equal(htmlToMarkdown('<p>a <strong><span data-size="sm" style="font-weight: bold;">b</span></strong></p>'), 'a **{sm|b}**');
+});
+
+test('a mark made inside the same mark is saved as one stretch', () => {
+  const saves = (html: string, md: string, page: string) => {
+    assert.equal(htmlToMarkdown(html), md);
+    assert.equal(markdownToHtml(md), page);
+  };
+  saves('<p><strong>summer sale <b>now</b>\u200b</strong></p>', '**summer sale now**', '<p><strong>summer sale now</strong></p>');
+  saves('<p><strong>summer <b>big</b>\u200b sale</strong></p>', '**summer big sale**', '<p><strong>summer big sale</strong></p>');
+  saves('<p><em>summer <i>big</i>\u200b sale</em></p>', '*summer big sale*', '<p><em>summer big sale</em></p>');
+  saves('<p><s>summer <s>big</s>\u200b sale</s></p>', '~~summer big sale~~', '<p><s>summer big sale</s></p>');
+  saves('<p><em><i>now</i>\u200b</em></p>', '*now*', '<p><em>now</em></p>');
+  saves('<p><strong>summer <em>big <b>red</b></em> sale</strong></p>', '**summer *big red* sale**', '<p><strong>summer <em>big red</em> sale</strong></p>');
+  saves('<p><strong><span data-size="lg">summer <b>big</b></span> sale</strong></p>', '**{lg|summer big} sale**', '<p><strong><span data-size="lg">summer big</span> sale</strong></p>');
+});
+
+test('another mark inside a mark, and a bold word in a heading, are saved as they were', () => {
+  assert.equal(htmlToMarkdown('<p><strong>summer <i>big</i> sale</strong></p>'), '**summer *big* sale**');
+  assert.equal(htmlToMarkdown('<p><em>summer <b>big</b> sale</em></p>'), '*summer **big** sale*');
+  assert.equal(htmlToMarkdown('<p><strong>summer</strong> <b>sale</b></p>'), '**summer** **sale**');
+  assert.equal(htmlToMarkdown(boldHeadsHtml('# My **best** friends')), '# My **best** friends');
+  assert.equal(htmlToMarkdown('<p><strong data-head="1">My <strong>best <b>old</b></strong> friends <b>now</b></strong></p>'), '# My **best old** friends **now**');
 });
 
 test('a style that is no look, or stands on pasted words, changes nothing', () => {
