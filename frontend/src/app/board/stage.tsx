@@ -5,7 +5,7 @@ import { Navigate, useLocation, useMatch, useParams } from 'react-router-dom'
 import { BoardColumn } from '@/app/board/BoardPage'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { NewThreadDialog } from '@/app/board/compose'
-import { useArchive, useBoardEvents, useListedBoard, useThreadPosts, useThreads } from '@/app/board/data'
+import { useArchive, useBoardEvents, useListedBoard, useListOnReturn, useThreadPosts, useThreads } from '@/app/board/data'
 import { resumeWaiting } from '@/app/board/drafts'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { plainSnippet } from '@/app/board/post-format'
@@ -52,6 +52,7 @@ export function BoardStage() {
   const shots = threadMedia(posts.thread?.posts ?? [])
   const pictures = shots.length > 0 && <PicturesButton phone={mobile} onOpen={() => setGallery({ place, start: firstInView(shots) })} />
   useBoardEvents(slug, thread)
+  useListOnReturn(slug, !open && !archive)
   useForgetThreadSearch(place)
   const board = listed.board ?? posts.board ?? archived.board
   const listReady = ready && (archive ? archived.settled : active.settled)

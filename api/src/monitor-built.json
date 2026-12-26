@@ -451,7 +451,7 @@
       "how": [
         "The top has the name, the thread and post counts, and a picture taken from one of its threads.",
         "Pinned threads come first, then the ones with the newest replies.",
-        "New threads and replies show up without a reload.",
+        "New threads and replies show up without a reload, and the list is read again when you come back to the page.",
         "If it fails to load it offers \"try again\"."
       ],
       "also": [

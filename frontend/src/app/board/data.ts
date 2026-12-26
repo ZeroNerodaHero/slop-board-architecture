@@ -249,6 +249,12 @@ export function useThreads(board: string) {
   }
 }
 
+export function useListOnReturn(board: string, shown: boolean) {
+  useEffect(() => {
+    if (shown && slotsOf(board) !== undefined && filled(board)) readAgain(listMark(board), boardKeys.threads(board))
+  }, [board, shown])
+}
+
 const NO_CARDS: ThreadCard[] = []
 const NO_BOARDS: readonly Board[] = []
 
