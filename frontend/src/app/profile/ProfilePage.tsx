@@ -66,7 +66,7 @@ function usePage(name: string) {
 }
 
 function PageBody({ phone, tab, name, mine, editing, children }: { phone: boolean; tab: boolean; name: string; mine: boolean; editing: boolean; children: ReactNode }) {
-  const peek = useProfileCard(name, phone && !mine);
+  const peek = useProfileCard(name, phone);
   if (phone && !mine && !peek.card && !peek.failed && !peek.gone) return <PhoneProfileLoading mine={false} tab={tab} />;
   return (
     <PhoneProfile phone={phone} tab={tab} name={name} mine={mine} editing={editing} peek={peek}>
