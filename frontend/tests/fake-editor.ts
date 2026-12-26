@@ -333,6 +333,11 @@ class FakeRange {
     this.to = [node, offset];
     if (moved) this.from = this.to;
   }
+  selectNode(node: FakeNode) {
+    this.setStart(node.parentNode!, node.spot);
+    this.setEnd(node.parentNode!, node.spot + 1);
+  }
+
   setStartAfter(node: FakeNode) {
     this.setStart(node.parentNode!, node.spot + 1);
   }
@@ -674,8 +679,13 @@ function command(name: string, value: string) {
   return true;
 }
 
-export function press(inputType: string, data: string | null = null): boolean {
-  const own = fire('beforeinput', { inputType, data, getTargetRanges: () => [selection.range!.cloneRange()] });
+export function press(inputType: string, data: string | null = null, over?: [Spot, Spot]): boolean {
+  const target = selection.range!.cloneRange();
+  if (over) {
+    target.setStart(...pointAt(over[0]));
+    target.setEnd(...pointAt(over[1]));
+  }
+  const own = fire('beforeinput', { inputType, data, getTargetRanges: () => [target] });
   if (own && inputType.startsWith('insert')) command(inputType, data ?? '');
   show(text());
   return own;
