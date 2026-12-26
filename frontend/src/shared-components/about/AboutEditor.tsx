@@ -1972,7 +1972,7 @@ export function AboutEditor({
           )}
         </div>
       )}
-      {!preview && !sheetSays && dock}
+      {!preview && !sheetSays && !asking && !wiping && !presetError && dock}
       {modalNode}
       {sheet && (
         <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>

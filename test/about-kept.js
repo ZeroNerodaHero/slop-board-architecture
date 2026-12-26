@@ -822,6 +822,13 @@ const landsInPreview = async ({ api, open, phone }) => {
   await closed(page);
   same([api.published, api.live], [['start mine'], 'start mine'], 'published and public after the next press');
 };
+const clearOfBar = async (page, clip) => {
+  const drawn = await page.screenshot({ clip });
+  const bar = await page.addStyleTag({ content: '#about-block-dock { visibility: hidden !important; }' });
+  const free = await page.screenshot({ clip });
+  await bar.evaluate((el) => el.remove());
+  return drawn.equals(free);
+};
 const turnedAfterRefusal = async ({ api, open, phone }) => {
   const page = await open();
   await type(page, ' mine');
@@ -837,11 +844,7 @@ const turnedAfterRefusal = async ({ api, open, phone }) => {
     same([/not published down/.test(await sheet()), !small && (await bar()) === 'not published: down'], [small, !small], `the sheet and the bar ${when}`);
     if (small) {
       const ok = await page.locator('#about-status-notice button', { hasText: 'ok' }).boundingBox();
-      const drawn = await page.screenshot({ clip: ok });
-      const bar = await page.addStyleTag({ content: '#about-block-dock { visibility: hidden !important; }' });
-      const free = await page.screenshot({ clip: ok });
-      await bar.evaluate((el) => el.remove());
-      same(drawn.equals(free), true, `ok is not under the block's bar ${when}`);
+      same(await clearOfBar(page, ok), true, `ok is not under the block's bar ${when}`);
     }
   };
   const turn = (small) => page.setViewportSize(small ? { width: 390, height: 844 } : { width: 844, height: 390 });
@@ -861,6 +864,48 @@ const turnedAfterRefusal = async ({ api, open, phone }) => {
   await turn(false);
   await wait(600);
   same([await bar(), await sheet()], ['', ''], 'the words after ok');
+};
+const turnedUnderSheet = ({ press, sheet, buttons }) => async ({ api, open }) => {
+  const page = await open();
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !history.state?.mobileSheet);
+  const onTop = (at) =>
+    page.evaluate((what) => {
+      const el = document.querySelector(what);
+      if (!el) return null;
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return [0.2, 0.5, 0.8].map((down) => el.contains(document.elementFromPoint(x + width / 2, y + height * down)));
+    }, at);
+  const whole = [true, true, true];
+  const dockThere = async (when) => {
+    await until(async () => (await page.locator('#about-block-dock').count()) === 1, `the bar of the block ${when}`);
+    same(await onTop('#about-delete'), whole, `delete in the bar of the block can be pressed ${when}`);
+  };
+  const pressable = async (when) => {
+    for (const button of buttons) {
+      same(await onTop(button), whole, `${button} can be pressed ${when}`);
+      same(await clearOfBar(page, await page.locator(button).boundingBox()), true, `${button} is not under the block's bar ${when}`);
+    }
+  };
+  await dockThere('before the sheet');
+  for (const at of press) await page.locator(at).click();
+  await page.locator(buttons[0]).waitFor();
+  await wait(400);
+  await pressable('before a turn');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await until(async () => (await page.locator('#about-more').count()) === 0 && (await page.locator('#about-block-dock').count()) === 0, 'the wide layout');
+  await wait(400);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#about-more').waitFor();
+  await wait(600);
+  await pressable('back on the phone');
+  same(await page.locator('#about-block-dock').count(), 0, 'bars of the block drawn over the sheet back on the phone');
+  await page.locator(buttons[0]).click();
+  await page.locator(sheet).waitFor({ state: 'detached' });
+  await dockThere('after the sheet');
 };
 const typingGoesOn = failedPress(async ({ api, page, cut, says, shut }) => {
   await type(page, ' and');
@@ -1193,6 +1238,9 @@ const CASES = {
   'a failed press on publish whose save lands while words are typed opens no sheet': typingGoesOn,
   'a failed press in the preview whose save lands by itself says not published there': landsInPreview,
   'the reason of a refused publish stays when the screen is turned, until ok': turnedAfterRefusal,
+  'the discard sheet is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-more', '#about-discard'], sheet: '#about-discard-confirm', buttons: ['#about-discard-confirm-no', '#about-discard-confirm-yes'] }), { views: ['phone'] }),
+  'the remove all sheet is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-remove-all'], sheet: '#about-remove-all-confirm', buttons: ['#about-remove-all-confirm-no', '#about-remove-all-confirm-yes'] }), { views: ['phone'] }),
+  'the notice of a preset that is not saved is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-save-preset', '#about-save-preset-2'], sheet: '#about-preset-error', buttons: ['#about-preset-error-ok'] }), { views: ['phone'] }),
   'a tap as soon as publish is back after a failed press publishes': Object.assign(nextTap(1), { views: ['phone'] }),
   'a tap on retry right after a failed press publishes': Object.assign(nextTap(1, { onRetry: true }), { views: ['phone'] }),
   'two fast taps on retry right after a failed press publish once': Object.assign(nextTap(2, { onRetry: true }), { views: ['phone'] }),
