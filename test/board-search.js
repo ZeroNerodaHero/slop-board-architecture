@@ -318,6 +318,7 @@ const TESTS = {
       await page.keyboard.press(key);
       await until(page, (at) => at.on === (on ? `/board/tech/${on}` : 'desk-search'), `${key} to ${on}`);
     }
+    await until(page, (at) => at.rows.length === 100, 'all the apples');
     for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowDown');
     await until(page, (at) => at.on === `/board/tech/${APPLES[96].slug}`, 'the last row');
     await page.keyboard.press('Escape');

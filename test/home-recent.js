@@ -259,7 +259,11 @@ const TESTS = {
     await wait(500);
     await still(broken, 'an api that fails');
     await broken.context().close();
-    const late = await open(browser, { kept, before: frames, on: slow('/api/me', 700) });
+    let login;
+    const held = new Promise((done) => (login = done));
+    const late = await open(browser, { kept, before: frames, on: (p) => (p === '/api/me' ? held : undefined) });
+    await late.waitForFunction(() => window.__frames.some(([, tiles, bones]) => tiles === 0 && bones === 10), undefined, { timeout: 8000 }).catch(() => undefined);
+    login();
     await until(late, ({ tiles }) => tiles.length === 6, 'the tiles after a late login');
     expect((await still(late, 'a late login')).some(([, tiles, bones]) => tiles === 0 && bones === 10), 'the room was kept before the login was known');
   },

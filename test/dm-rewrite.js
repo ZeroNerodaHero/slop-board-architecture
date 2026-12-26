@@ -125,7 +125,7 @@ const CASES = {
   'pasted straight on': { edit: (page) => paste(page, 'okay see you'), box: 'okokay see you', left: 'okay see you' },
   'the sent word composed on': { edit: (page) => compose(page, 'okay see you', { replacementStart: 0, replacementEnd: 2 }), left: 'ay see you', only: 'chromium' },
   'only later words replaced': { edit: (page) => page.keyboard.type(' see yu').then(() => select(page, 7, 9)).then(() => insert(page, 'you')), box: 'ok see you', left: 'see you' },
-  'words put in front': { edit: (page) => select(page, 0, 0).then(() => insert(page, 'so ')), box: 'so ok', left: 'so' },
+  'words put in front': { edit: (page) => select(page, 0, 0).then(() => insert(page, 'so ')), box: 'so ok', left: 'so ' },
   'replaced and undone': { edit: (page) => select(page, 0, 2).then(() => paste(page, 'okay see you')).then(() => page.keyboard.press('ControlOrMeta+z')), box: 'ok', left: '' },
   'replaced, undone and redone': { edit: (page) => all(page, 'okay see you').then(() => undo(page)).then(() => redo(page)), left: 'okay see you' },
   'typed on, replaced and undone': { edit: (page) => page.keyboard.type(' hi').then(() => all(page, 'okay')).then(() => undo(page)), box: 'ok hi', left: 'hi' },
@@ -149,7 +149,7 @@ const CASES = {
     left: 'ok'
   },
   'a mention picked for the sent letters': { say: 'hello @an', button: true, edit: pick, box: 'hello @ann ', left: 'hello @ann ' },
-  'a mention picked after the sent words': { edit: (page) => page.keyboard.type(' @an').then(() => pick(page)), box: 'ok @ann ', left: '@ann' },
+  'a mention picked after the sent words': { edit: (page) => page.keyboard.type(' @an').then(() => pick(page)), box: 'ok @ann ', left: '@ann ' },
   'a mention picked, undone and redone': { say: 'hello @an', button: true, edit: (page) => pick(page).then(() => undo(page)).then(() => redo(page)), box: 'hello @ann ', left: 'hello @ann ' },
   'replaced, then the send fails': { edit: (page) => select(page, 0, 2).then(() => insert(page, 'okay see you')), left: 'okay see you', status: 503, back: 'ok' }
 };
