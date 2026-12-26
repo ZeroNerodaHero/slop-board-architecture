@@ -5,7 +5,9 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { bigTiles, COUNT_CH, countRoom, fit, floor, grouped, keptTiles, label, PHONE, PHONE_GAP, PHONE_TILE_GAP, slugSize, TAP, wide } = await import('../src/app/home/treemap.ts')
+const { bigTiles, COUNT_CH, fit, floor, grouped, keptTiles, label, NAME_WHOLE, PHONE, PHONE_GAP, PHONE_HEIGHT, PHONE_ROOMY, PHONE_TILE_GAP, slugSize, TAP, wide } = await import('../src/app/home/treemap.ts')
+
+const { compactCount } = await import('../src/utils/count.ts')
 
 const board = (slug: string, threads: number) => ({ slug, title: slug, hue: 0, slots: 0, threads, posts: 0, images: 0, archived: 0 })
 
@@ -168,7 +170,7 @@ const picked = [['random', 'misc', 42], ['pol', 'misc', 11], ['meta', 'misc', 2]
   ([slug, category, threads]) => ({ ...board(String(slug), Number(threads)), category: String(category) })
 )
 
-test('a busier board in a category has the bigger phone tile, and a quieter one never reads bigger', () => {
+test('a busier board in a category has the bigger phone tile, and only boards with threads show a picture', () => {
   for (const boards of [today, picked]) {
     for (let w = 300; w <= 747; w += 3) {
       const laid = fit(grouped(boards), w + PHONE_GAP, PHONE)
@@ -176,9 +178,8 @@ test('a busier board in a category has the bigger phone tile, and a quieter one 
       for (const group of laid.groups) {
         for (const a of group.boards) for (const b of group.boards) if (a.item.threads > b.item.threads) assert.ok(a.w * a.h > b.w * b.h, `${a.item.slug} and ${b.item.slug} at ${w}px`)
       }
-      for (const a of boards) for (const b of boards) if (big.has(a.slug) && !big.has(b.slug)) assert.ok(a.threads >= b.threads, `${a.slug} and ${b.slug} at ${w}px`)
       assert.ok(big.has(boards === today ? 'random' : 'tech'), `${w}px`)
-      for (const one of boards) if (!one.threads || one.slug === 'meta') assert.ok(!big.has(one.slug), `${one.slug} at ${w}px`)
+      for (const one of boards) if (!one.threads) assert.ok(!big.has(one.slug), `${one.slug} at ${w}px`)
     }
   }
 })
@@ -201,10 +202,10 @@ function phoneFaults(boards: typeof today, screen: number, text = 100): string[]
     if (threads && threads === most && !big.has(slug)) faults.push(`${slug} has no big number ${told()}`)
     if (box.w < PHONE.wide(box.item) || box.h < PHONE.tap) faults.push(`${slug} is cramped ${told()}`)
     const w = box.w - PHONE_TILE_GAP
-    if ((slug.length + 2) * COUNT_CH * slugSize(w, slug) > w - 16) faults.push(`${slug} is cut ${told()}`)
-    if (countRoom(w, box.h - PHONE_TILE_GAP, box.item) < 20) faults.push(`${slug} has no room for its number ${told()}`)
+    if ((slug.length + 2) * COUNT_CH * slugSize(w, slug) > w - (slugSize(w, slug) === 10 ? 7 : 15)) faults.push(`${slug} is cut ${told()}`)
+    if (compactCount(threads).length * COUNT_CH * (big.has(slug) ? 20 : 16) > w - 16) faults.push(`${slug} has no room for its number ${told()}`)
   }
-  for (const group of groups) if (group.w - 18 < group.name.length * COUNT_CH * 10) faults.push(`${group.name} is cut ${told()}`)
+  for (const group of groups) if (group.w - 17 < (boards.length > PHONE_ROOMY ? Math.min(group.name.length, NAME_WHOLE) : group.name.length) * COUNT_CH * 10) faults.push(`${group.name} is cut ${told()}`)
   return faults
 }
 
@@ -249,22 +250,30 @@ test('no name is cut at any width or larger text', () => {
 
 test('the phone tiles keep the side space the layout counts on at every text size', () => {
   const page = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
-  assert.match(page, /bottom-\[7px\] left-\[8px\] right-\[6px\]/)
+  assert.match(page, /size === 10 \? 'left-\[4px\] right-px' : 'left-\[7px\] right-\[6px\]'/)
   assert.match(page, /px-\[2px\] pb-\[2px\]/)
-  assert.match(page, /shrink-0 truncate px-\[4px\]/)
+  assert.match(page, /shrink-0 truncate pl-\[5px\] pr-\[2px\]/)
 })
 
-test('the phone map shows every category name in full', () => {
+test('the phone map shows every category name of nine boards in full', () => {
   for (const boards of [today, picked]) {
     for (let w = 300; w <= 410; w++) {
-      for (const group of fit(grouped(boards), w + PHONE_GAP, PHONE).groups) assert.ok(group.w - 18 >= group.name.length * COUNT_CH * 10, `${group.name} at ${w}px`)
+      for (const group of fit(grouped(boards), w + PHONE_GAP, PHONE).groups) assert.ok(group.w - 17 >= group.name.length * COUNT_CH * 10, `${group.name} at ${w}px`)
     }
   }
 })
 
+test('nine boards take the map the pick drew, and twenty make it grow', () => {
+  const nine = count({ tech: 5, random: 6, ai: 2 })
+  assert.equal(fit(grouped(nine), 370 + PHONE_GAP, PHONE).h, PHONE_HEIGHT + PHONE_GAP)
+  const more = Array.from({ length: 11 }, (_, at) => ({ ...board(`more${at}`, at % 4), category: kinds[at % 5]! }))
+  assert.ok(fit(grouped([...nine, ...more]), 370 + PHONE_GAP, PHONE).h > PHONE_HEIGHT + PHONE_GAP)
+})
+
 test('a long address is written smaller on a narrow phone tile', () => {
   assert.equal(slugSize(200, 'random'), 13)
-  assert.equal(slugSize(80, 'random-x'), 11)
+  assert.equal(slugSize(86, 'random-x'), 11)
+  assert.equal(slugSize(70, 'random-x'), 10)
 })
 
 test('the desktop map draws the same rectangles as before the phone frame changed', () => {

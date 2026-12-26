@@ -126,6 +126,7 @@ export interface FeedPost {
   kind: 'thread' | 'reply'
   text: string
   images: PostImage[]
+  audio?: PostAudio | null
   file?: PostFile | null
   fileAt?: number | null
   reply: ReplyPreview | null

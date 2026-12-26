@@ -153,8 +153,8 @@
       "how": [
         "Boards sit together by category, and a board with no category goes under \"other\".",
         "Each block shows the thread count and the board name in the color of that board.",
-        "Press a block to open the board.",
-        "It fits any screen width."
+        "Press a block to open the board, on any screen width.",
+        "On a phone, a busy board also shows a picture, its newest thread and the age of its last post. A board with no threads shows only its name."
       ],
       "also": [
         "tree map",
@@ -170,7 +170,7 @@
       "group": "home",
       "name": "site stats table",
       "what": "Lists the totals for posts, boards, threads, images and archived threads.",
-      "where": "home page, under the boards treemap; on a phone, the boards tab",
+      "where": "home page on a computer, under the boards treemap",
       "link": "https://nodentity.xyz/",
       "date": "2026-12-19",
       "pr": 1132,
@@ -249,6 +249,28 @@
         "feed",
         "live feed",
         "newest comments"
+      ]
+    },
+    {
+      "id": "phone-new-posts",
+      "group": "home",
+      "name": "new posts on the phone boards tab",
+      "what": "Lists the 6 newest posts from every board, under the board blocks.",
+      "where": "home page on a phone, the boards tab, \"new\"",
+      "link": "https://nodentity.xyz/?view=boards",
+      "date": "2026-12-25",
+      "pr": 2081,
+      "how": [
+        "Each row is in the color of its board, with the text, the board, the post number and the age.",
+        "A new thread shows its picture and a reply shows an arrow.",
+        "Press a row to go to that post in its thread.",
+        "Posts with words you hide are left out."
+      ],
+      "also": [
+        "latest posts",
+        "recent posts",
+        "phone feed",
+        "newest replies"
       ]
     },
     {
@@ -6959,6 +6981,13 @@
     }
   ],
   "removed": [
+    {
+      "id": "phone-site-stats",
+      "name": "site totals on the phone boards tab",
+      "what": "Five rows that counted posts, boards, threads, images and archived threads. The newest posts are there now, and a computer still shows the totals.",
+      "date": "2026-12-25",
+      "pr": 2081
+    },
     {
       "id": "phone-search-replies",
       "name": "replies in the phone search",

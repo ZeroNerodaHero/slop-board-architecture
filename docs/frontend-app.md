@@ -437,25 +437,28 @@ a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by s
   the board tightens from 4px to 1.8px before that. Those cards set `text-rendering: geometricPrecision` on
   the header, so Chromium on Linux does not round the letter widths and picks the same gap as a phone. The age always shows whole; one that gets longer pushes the writer to the left and never
   changes a card's height. `FrontBones` uses the same paddings and heights as the cards.
-- The boards page (`phone-boards.tsx`) is the desktop treemap: `fit` in `treemap.ts` with the `PHONE` frame, which keeps
-  every tile at least 44px and grows the map when it has to. `DESK`, the default frame, is what the desktop column draws.
-  A tile's faint picture is the newest one among that board's thread cards, already loaded for the bulletin; a board with
-  none is plain. A thread with a hidden word gives neither the picture nor the words, and until the hidden words are known
-  no thread does. A tile is a link: one tap opens the board. The site stats under the map take the rest of the screen, their
-  rows sharing the height evenly; on a short screen a row keeps its 30px and the page scrolls.
-  A busier board weighs more, and `bigTiles` gives the big number and the title to boards with at least a fifth of the
-  busiest one's threads. On the phone a board is never drawn smaller than one with half its threads or fewer, and the
-  busiest boards always have room for the big number. When the first layout breaks that, `ranked` evens the drawn areas out
-  to the weights and grows the map until it holds; full-width rows are the last resort. The frame also keeps a tile wide enough for its category's name. The
-  space inside a tile is fixed in px, as the layout counts it, so names stay whole at every text size; a small number
-  grows with the text only as far as `countRoom` allows. `StillImage` draws one frame of the
+- The boards page (`phone-boards.tsx`) is the desktop treemap: `fit` in `treemap.ts` with the `PHONE` frame, which halves
+  the boxes by weight (`halved`), keeps every tile at least 44px and grows the map when it has to. `DESK`, the default frame, is what the desktop column draws.
+  A tile with threads and room (`bigTiles`: 90px tall, 84px wide) shows the newest picture among that board's thread cards, already
+  loaded for the bulletin, with the age of the board's last post and its thread count over it; without a picture it is a block of the
+  board's hue. A smaller tile with threads shows its count and newest thread, and a board with no threads shows only its slug. A thread with a hidden word gives neither the picture nor the words, and until the hidden words are known
+  no thread does. A tile is a link: one tap opens the board. Under the map, `phone-boards-feed.tsx` lists the 6 newest posts from
+  `GET /api/feed` (`useFeedLoad` in `feed-hold.ts`), each row 50px tall and tinted with its board's hue; a row opens its post in the
+  thread and never says who wrote it. Hidden words are left out. The loading, failed and no-boards states have the shape of the loaded
+  page: the map's last height is kept in `home:boards-map`, and the six row slots are always there. Every colour of a tile or a row
+  comes from `boardHue` in `board-hue.ts`, which has a dark and a light value for each.
+  A busier board weighs more. On the phone a board is never drawn smaller than one with half its threads or fewer, and the
+  busiest boards have room for the picture. When the first layout breaks that, `ranked` evens the drawn areas out
+  to the weights and grows the map until it holds; full-width rows are the last resort. The frame also keeps a group wide enough for its name; past 16 boards only for its first 13 letters. The
+  space inside a tile is fixed in px, as the layout counts it, so names stay whole at every text size; a narrow
+  tile writes its slug smaller (`slugSize`). `StillImage` draws one frame of the
   tile's picture, so an animated one does not move there.
   New thread counts change the numbers but not the places: `keptTiles` holds the counts the map was laid out with until a
   board is added or removed or the page is opened again. A picture that fails gives way to the next newest of that board
   (the eight newest are tried), then the tile is plain. Each tile keeps its own tries (`picture-tries.ts`): failed pictures are
   asked for again at 0, 2, 6 and 15 seconds after the browser is online again or the tab is back in view
   (`picture-moments.ts`), then not until the next such moment. A try goes on top of what is drawn, so a drawn picture never goes
-  away for one that fails. The tile and site pictures are asked for once the page starts to come into view (`page-shown.ts`).
+  away for one that fails. The tile and feed pictures are asked for once the page starts to come into view (`page-shown.ts`).
   Every other lead picture (`LeadThumb` and `RowThumb`: the catalog, the board list, the thread lists, the board index, the phone board, both bulletins, new posts) is asked for
   again at the same moments after it fails, never oftener (`lost-picture.ts`). One that loaded is left alone, and a video keeps its
   film tile under the new try until the picture is there. `RowThumb` keeps its failed picture in place between tries.
