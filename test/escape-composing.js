@@ -47,6 +47,7 @@ const ANSWERS = {
 };
 
 async function open(browser, path) {
+  const said = [];
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
@@ -54,7 +55,8 @@ async function open(browser, path) {
   });
   await context.routeWebSocket(/.*/, (socket) => {
     socket.onMessage((raw) => {
-      const { type, rev, topics = [] } = JSON.parse(raw);
+      const { type, rev, topics = [], text } = JSON.parse(raw);
+      if (type === 'say') said.push(text);
       if (type === 'hello') socket.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
       if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics }));
     });
@@ -68,7 +70,7 @@ async function open(browser, path) {
   const page = await context.newPage();
   page.setDefaultTimeout(30000);
   await page.goto(`${BASE}${path}`, { waitUntil: 'load' });
-  return { context, page };
+  return { context, page, said };
 }
 
 const has = (selector) => (page) => page.evaluate((s) => !!document.querySelector(s), selector);
@@ -169,24 +171,49 @@ async function run(page, [, ready, there], how) {
   expect(!(await there(page)), 'still there after a plain escape');
 }
 
-async function composedAsItLands(page, ending) {
-  const said = [];
+const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const PLACES = {
+  'private message': {
+    path: '/profile/ann',
+    text: '#friend-chat-text',
+    log: '#friend-chat-log',
+    async ready(page, said, held) {
+      await page.route('**/api/dm/ann', async (route) => {
+        if (route.request().method() !== 'POST') return route.fallback();
+        const { text } = route.request().postDataJSON();
+        said.push(text);
+        if (said.length === 1) await held;
+        return route.fulfill({ status: 201, json: { id: 200 + said.length, from: 'billy', to: 'ann', text, at: NOW, images: [], reply: null } });
+      });
+      await friend(page);
+    }
+  },
+  'group message with a picture': {
+    path: '/groups/slop',
+    text: '#chat-text',
+    log: '#chat-lines',
+    async ready(page, said, held) {
+      await page.route('**/api/chat-images*', async (route) => {
+        await held;
+        return route.fulfill({ status: 201, json: { id: '00000000-0000-4000-8000-000000000001', width: 1, height: 1 } });
+      });
+      await page.locator('#chat-lines [data-id]').first().waitFor({ state: 'attached' });
+      await page.setInputFiles('#chat-picture-file', { name: 'a.png', mimeType: 'image/png', buffer: PICTURE });
+      await page.locator('#chat-picture-panel').waitFor();
+      await page.locator('#chat-text').focus();
+    }
+  }
+};
+
+async function composedAsItLands(page, said, { text, log, ready }, ending) {
   let land;
-  const held = new Promise((done) => (land = done));
-  await page.route('**/api/dm/ann', async (route) => {
-    if (route.request().method() !== 'POST') return route.fallback();
-    const { text } = route.request().postDataJSON();
-    said.push(text);
-    if (said.length === 1) await held;
-    return route.fulfill({ status: 201, json: { id: 200 + said.length, from: 'billy', to: 'ann', text, at: NOW, images: [], reply: null } });
-  });
-  const box = () => page.evaluate(() => document.querySelector('#friend-chat-text').innerText.trim());
-  const shown = (text) => page.waitForFunction((t) => document.querySelector('#friend-chat-log').innerText.includes(t), text);
-  await friend(page);
+  await ready(page, said, new Promise((done) => (land = done)));
+  const box = () => page.evaluate((s) => document.querySelector(s).innerText.trim(), text);
+  const shown = (words) => page.waitForFunction(([s, w]) => document.querySelector(s).innerText.includes(w), [log, words]);
   await page.keyboard.type('hello');
   await page.keyboard.press('Enter');
   const cdp = await page.context().newCDPSession(page);
-  const compose = (text) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  const compose = (words) => cdp.send('Input.imeSetComposition', { text: words, selectionStart: words.length, selectionEnd: words.length });
   await compose(WORD);
   land();
   await shown('hello');
@@ -201,7 +228,8 @@ async function composedAsItLands(page, ending) {
   expect((await box()) === '', `left in the box: ${await box()}`);
 }
 
-const LANDINGS = { 'words composed on while a message lands': '日本語', 'words composed before a message lands': WORD };
+const ENDINGS = { 'composed on while a': '日本語', 'composed before a': WORD };
+const LANDINGS = Object.entries(ENDINGS).flatMap(([when, ending]) => Object.entries(PLACES).map(([what, place]) => ({ name: `words ${when} ${what} lands`, one: [place.path], how: 'composing', place, ending })));
 
 (async () => {
   let failed = 0;
@@ -209,14 +237,14 @@ const LANDINGS = { 'words composed on while a message lands': '日本語', 'word
     const browser = await playwright[engine].launch();
     const jobs = Object.entries(CASES)
       .flatMap(([name, one]) => Object.keys(KEYS).map((how) => ({ name: `${engine}, ${how}: ${name}`, one, how })))
-      .concat(Object.entries(LANDINGS).map(([name, ending]) => ({ name: `${engine}, composing: ${name}`, one: ['/profile/ann'], how: 'composing', ending })))
+      .concat(LANDINGS.map((job) => ({ ...job, name: `${engine}, composing: ${job.name}` })))
       .filter(({ name, how }) => ONLY.test(name) && (how !== 'composing' || engine === 'chromium'));
     await Promise.all(
       many(LANES, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
-          const { context, page } = await open(browser, job.one[0]);
+          const { context, page, said } = await open(browser, job.one[0]);
           try {
-            await (job.ending ? composedAsItLands(page, job.ending) : run(page, job.one, job.how));
+            await (job.place ? composedAsItLands(page, said, job.place, job.ending) : run(page, job.one, job.how));
             console.log(`PASS  ${job.name}`);
           } catch (e) {
             failed += 1;

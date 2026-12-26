@@ -1520,10 +1520,10 @@ export function ChatPanel({
     seen.observe(dock);
     return () => seen.disconnect();
   }, [awaiting]);
-  const emotes = useEmoteComplete({ value: draft, onChange: (next, edit) => room.setDraft(next, edit), input: textRef, id: 'chat-emotes', group: name });
+  const emotes = useEmoteComplete({ value: draft, onChange: (next, edit) => room.setDraft(next, { ...edit, was: draft }), input: textRef, id: 'chat-emotes', group: name });
   const mentions = useMentionComplete({
     value: draft,
-    onChange: (next, edit) => room.setDraft(next, edit),
+    onChange: (next, edit) => room.setDraft(next, { ...edit, was: draft }),
     input: textRef,
     id: 'chat-mentions',
     emotes,

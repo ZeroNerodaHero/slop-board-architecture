@@ -392,6 +392,7 @@ export class ChatRoom {
   private since = 0;
   private sealedOut = new Set<InFlight>();
   private pressed: Pressed | null = null;
+  private stillShown: (Marked & { text: string })[] = [];
   private carried: Pressed[] = [];
   private parked: Parked[] = [];
   private resters = new Set<() => void>();
@@ -643,8 +644,17 @@ export class ChatRoom {
     if (rooms.get(this.key) === this && this.carried.length === 0) rooms.delete(this.key);
   }
 
+  private withoutLifted(typed: string, edit?: Edit): string {
+    const was = edit?.was ?? store.get(this.draftAtom);
+    if (was === store.get(this.draftAtom)) this.stillShown = [];
+    return this.stillShown.reduce((text, out) => {
+      markEdit(out, was, text, out.text, edit);
+      return out.replaced ? text : typedSince(text, out.text);
+    }, typed);
+  }
+
   setDraft(raw: string, edit?: Edit) {
-    const text = [...raw].slice(0, MAX_CHAT_CHARS + 50).join('');
+    const text = [...this.withoutLifted(raw, edit)].slice(0, MAX_CHAT_CHARS + 50).join('');
     const was = store.get(this.draftAtom);
     if (text !== was) {
       letGo(this.key);
@@ -1054,8 +1064,9 @@ export class ChatRoom {
     this.back = null;
     this.attach.lift(this.attach.pick(out.keys));
     if (store.get(this.replyAtom)?.id === out.reply?.id) store.set(this.replyAtom, null);
-    const now = store.get(this.draftAtom);
-    store.set(this.draftAtom, out.replaced ? now : typedSince(now, out.text));
+    if (out.replaced) return;
+    this.stillShown = [...this.stillShown, { text: out.text, replaced: false, marks: out.marks }];
+    store.set(this.draftAtom, typedSince(store.get(this.draftAtom), out.text));
   }
 
   private carry(out: Pressed) {
