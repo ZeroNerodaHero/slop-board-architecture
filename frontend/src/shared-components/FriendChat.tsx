@@ -107,6 +107,7 @@ import { beforeTurn, COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } f
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
+import { eventsPhaseAtom } from '@/infra/events';
 import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, markEdit, type Marked, nameNow, nextTurn, placeNow, takeFailed, typedSince, type Way } from '@/infra/failed-lines';
 import { holdsKey, keepKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
@@ -1060,6 +1061,8 @@ export function FriendChat() {
   const inPage = useRef<DmLine[] | undefined>(undefined);
   const rests = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reads = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const owed = useRef(false);
+  const linked = useAtomValue(eventsPhaseAtom) === 'open';
   const freed = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spot = useRef<Spot | null>(null);
   const landed = useRef<number | null>(null);
@@ -1425,6 +1428,12 @@ export function FriendChat() {
   }, [held, beyond]);
 
   useEffect(fillUp, [held, shape]);
+
+  useEffect(() => {
+    readOwed();
+    document.addEventListener('visibilitychange', readOwed);
+    return () => document.removeEventListener('visibilitychange', readOwed);
+  }, [linked]);
 
   useLayoutEffect(() => {
     const el = log.current;
@@ -1818,12 +1827,28 @@ export function FriendChat() {
     if (el.scrollTop - roomIn(el) < OLDER_PX && !now.start) void loadOlderDm(active);
     else if (now.missed && el.scrollHeight - el.scrollTop - el.clientHeight < NEWER_PX)
       void loadNewerDm(active).then((came) => {
-        if (came || reads.current) return;
-        reads.current = setTimeout(() => {
-          reads.current = null;
-          readOn();
-        }, NEWER_AGAIN_MS);
+        if (!came) readLater();
       });
+  }
+
+  function asleep() {
+    return document.visibilityState === 'hidden' || store.get(eventsPhaseAtom) !== 'open';
+  }
+
+  function readLater() {
+    owed.current = asleep();
+    if (owed.current || reads.current) return;
+    reads.current = setTimeout(() => {
+      reads.current = null;
+      owed.current = asleep();
+      if (!owed.current) readOn();
+    }, NEWER_AGAIN_MS);
+  }
+
+  function readOwed() {
+    if (!owed.current || asleep()) return;
+    owed.current = false;
+    readOn();
   }
 
   function fillUp() {

@@ -50,7 +50,7 @@ function lineOf(n, peer, media) {
 
 async function open(browser, { count = 1200, phone = false, media = false, unread = 0, delay = 30, view = null, box = null } = {}) {
   const mail = Object.fromEntries(PEERS.map((peer) => [peer, Array.from({ length: peer === 'bob' ? count : 400 }, (_, i) => i + 1)]));
-  const net = { asked: [], gate: null, refuses: false, sockets: [], mail };
+  const net = { asked: [], gate: null, refuses: false, cut: false, sockets: [], mail };
   const host = new URL(BASE).host;
   const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' } : { viewport: view ?? { width: 1280, height: 800 }, serviceWorkers: 'block' });
   await context.addInitScript(() => {
@@ -60,6 +60,7 @@ async function open(browser, { count = 1200, phone = false, media = false, unrea
   });
   if (box) await context.addInitScript((dm) => localStorage.setItem('settings.chatLayout.v1', JSON.stringify({ dm })), box);
   await context.routeWebSocket(/.*/, (ws) => {
+    if (net.cut) return void ws.close({ code: 1001 });
     net.sockets.push(ws);
     ws.onMessage((raw) => {
       const frame = JSON.parse(String(raw));
@@ -133,6 +134,12 @@ async function open(browser, { count = 1200, phone = false, media = false, unrea
     await page.waitForFunction((peer) => document.querySelector('#friend-chat')?.dataset.with === peer && document.querySelectorAll('#friend-chat-log [data-id]').length > 0, peer);
     await wait(200);
   };
+  at.show = (state) =>
+    page.evaluate((state) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => state === 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
   at.leave = () => page.evaluate(async () => (await import('/src/infra/atoms/dm-atoms.ts')).hideDms());
   at.scroll = (to) =>
     page.evaluate((to) => {
@@ -396,6 +403,26 @@ const CASES = {
       await wait(800);
       expect(at.net.asked.length === asks, `${count} lines: asked for ${at.net.asked}`);
     }
+    return at;
+  },
+  'a hidden tab asks once for newer lines while the server is down, and reads on when it is shown': async (browser) => {
+    const at = await open(browser);
+    await at.open();
+    const { ids } = await readUp(at, 701).then(() => at.store());
+    await at.show('hidden');
+    at.net.refuses = true;
+    at.net.cut = true;
+    for (const ws of at.net.sockets) await ws.close({ code: 1001 }).catch(() => undefined);
+    const asked = at.net.asked.length;
+    await at.nearEnd();
+    await wait(10000);
+    const down = at.net.asked.slice(asked).filter((ask) => ask.includes('after'));
+    expect(down.length === 1, `hidden and down for 10 s: asked for ${at.net.asked.slice(asked)}`);
+    at.net.refuses = false;
+    at.net.cut = false;
+    await at.show('visible');
+    await until(async () => (await at.store()).ids.at(-1) > ids.at(-1), 'newer lines come in once it is shown', 40000);
+    await holds(at, MOST, 'after the outage');
     return at;
   },
   'a voice message keeps playing when its line is let go': async (browser) => {
