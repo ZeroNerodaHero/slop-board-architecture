@@ -9,11 +9,11 @@ const friend = read('shared-components/FriendChat.tsx');
 test('a dm thread that fails to load is marked failed, and a new load clears it', () => {
   assert.ok(atoms.includes('failed?: boolean;'));
   const fetch = atoms.slice(atoms.indexOf('async function fetchThread'), atoms.indexOf('export async function loadOlderDm'));
-  assert.ok(fetch.includes('if (store.get(dmThreadsAtom)[name]?.failed) patchThread(name, { failed: false });'), 'a new load clears failed only when set');
+  assert.ok(fetch.includes('if (!again && store.get(dmThreadsAtom)[name]?.failed) patchThread(name, { failed: false });'), 'a new load clears failed only when set');
   const fail = fetch.slice(fetch.indexOf('} catch (err) {'));
   assert.ok(fail.includes('lines: prev?.lines ?? []'), 'keeps the lines it had');
   assert.ok(fail.includes('failed: true'), 'marks the thread failed');
-  assert.ok(fail.includes('if (failed?.loaded || (failed?.lines.length && failed.drawn)) showDmNotice('), 'a failed thread that never loaded skips the notice');
+  assert.ok(fail.includes('if ((!load.again || load.latest) && (failed?.loaded || (failed?.lines.length && failed.drawn))) showDmNotice('), 'a failed thread that never loaded skips the notice');
 });
 
 test('a failed dm thread offers a retry instead of a skeleton forever', () => {
