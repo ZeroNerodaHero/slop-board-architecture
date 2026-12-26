@@ -375,9 +375,9 @@ function splitAgain(root: HTMLElement, picks: Pick[], old: string) {
   picks.push({ was: before, joined: now, tip: now, split: '', from: join, to: join, at });
 }
 
-function followTip(picks: readonly Pick[], old: string, html: string) {
+function followTip(picks: readonly Pick[], old: string, root: HTMLElement) {
   const pick = picks.at(-1);
-  if (pick && pick.was !== pick.joined && pick.tip === seenHtml(old)) pick.tip = seenHtml(html);
+  if (pick && pick.was !== pick.joined && pick.tip === seenHtml(old)) pick.tip = seenHtml(root.innerHTML);
 }
 
 function stepPick(root: HTMLElement, picks: readonly Pick[], old: string, back: boolean): 'whole' | 'half' | null {
@@ -709,7 +709,7 @@ export function RichText({
           }
           if (back && !stepped) dropPick(e.currentTarget, splits.current);
           if (native.inputType === 'historyRedo' && !stepped) caretPastRedo(e.currentTarget, good.current);
-          if (native.inputType === 'insertText') followTip(picks.current, good.current, e.currentTarget.innerHTML);
+          if (native.inputType === 'insertText') followTip(picks.current, good.current, e.currentTarget);
           if (native.inputType === 'insertCompositionText' && composing.current) first.current ||= native.data ?? '';
           emit(true, native.inputType === 'historyUndo');
         }}
@@ -729,7 +729,7 @@ export function RichText({
             composing.current = false;
           }
           keepSizes(el);
-          followTip(picks.current, good.current, el.innerHTML);
+          followTip(picks.current, good.current, el);
           const { current: letter } = first;
           if (letter && letter !== e.data && e.data && !composed.current.some((c) => c.first === letter && c.words === e.data)) composed.current.push({ first: letter, words: e.data });
           emit(true);
