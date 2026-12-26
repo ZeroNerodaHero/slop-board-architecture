@@ -61,6 +61,8 @@ let goneIds = new Set<number>();
 
 const newestAtNotice = new Map<string, number>();
 
+const WHOLE_LIST = '/';
+
 const bellSoon = askSoon(askAfresh);
 
 const listAgain = askAgain(
@@ -205,6 +207,7 @@ export function markNotificationsRead() {
       notificationsAtom,
       current.map((n) => (unreadIds.has(n.id) ? { ...n, read: false } : n))
     );
+    bellSoon.unsure(WHOLE_LIST);
   });
 }
 
@@ -414,16 +417,17 @@ function leaveTriedRoom() {
 function giveBack({ room, read }: RoomGoing) {
   if (roomReads.left(room)) return;
   roomGoing.delete(room);
-  unreadAgain(read.ids);
+  if (unreadAgain(read.ids) && room !== shownRoom()) bellSoon.unsure(room);
 }
 
-function unreadAgain(ids: ReadonlySet<number>) {
+function unreadAgain(ids: ReadonlySet<number>): boolean {
   const list = store.get(notificationsAtom);
-  if (!list?.some((n) => ids.has(n.id))) return;
+  if (!list?.some((n) => ids.has(n.id))) return false;
   store.set(
     notificationsAtom,
     list.map((n) => (ids.has(n.id) ? { ...n, read: false } : n))
   );
+  return true;
 }
 
 function leaveOtherRooms() {
