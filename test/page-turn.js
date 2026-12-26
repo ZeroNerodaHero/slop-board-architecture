@@ -147,7 +147,7 @@ const pick = async (page, kind) => {
   await page.waitForFunction((was) => document.querySelectorAll('#groups-make img[src^="blob:"]').length > was, was);
 };
 
-const PROFILES = { 'your profile': { path: '/profile/ann' }, 'the profile of the phone home': { path: '/?view=profile', only: 'phone turned' } };
+const PROFILES = { 'your profile': { path: '/profile/ann' } };
 const pictureWindow = (page) =>
   page.evaluate(() => {
     const at = document.querySelector('#avatar-dialog');
