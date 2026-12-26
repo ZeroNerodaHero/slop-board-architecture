@@ -36,3 +36,24 @@ test('a text with very many large marks gets one line height for each paragraph'
   assert.deepEqual(raised(draw(`${four('sm', MANY)} ${apart(BOXED_MOST)}`)).length, BOXED_MOST);
   assert.deepEqual(raised(draw(`${four('sm', MANY)} ${apart(BOXED_MOST + 1)}\nand sleep`)), [['p', 1.25 ** 4]]);
 });
+
+const inside = (md: string) =>
+  /<span data-size="xl"><span data-size="xl"><span data-size="xl"><span data-size="xl">(.*?)<\/span><\/span><\/span><\/span><\/p>/.exec(draw(md))?.[1];
+
+test('up to the limit each run of words has a box, past it each row of words, bold words and links', () => {
+  assert.equal(inside(four('xl', 'a **b** c')), '<span>a </span><strong class="font-bold text-textPrimary">b</strong><span> c</span>');
+  const rows = inside(four('xl', 'a**b**'.repeat(BOXED_MOST + 1)))!;
+  assert.equal(rows, `<span>${'a<strong class="font-bold text-textPrimary">b</strong>'.repeat(BOXED_MOST + 1)}</span>`);
+  const mixed = inside(four('xl', `${'a**b**'.repeat(BOXED_MOST + 1)}{sm|c}d`))!;
+  assert.ok(mixed.endsWith('</strong></span><span data-size="sm"><span>c</span></span><span>d</span>'), mixed.slice(-120));
+});
+
+test('a text that gets line heights has no boxes', () => {
+  assert.doesNotMatch(draw(four('xl', MANY)), /<span>/);
+});
+
+test('large letters in one line of a list or a quote raise no other line', () => {
+  const apart = `${four('lg', 'a')} `.repeat(BOXED_MOST + 1);
+  const lines = raised(draw(`${four('sm', MANY)}\n- we sleep\n- ${apart}\n- we go\n\n> and go\n\nhome`));
+  assert.deepEqual(lines, [['li', 1.25 ** 4]]);
+});
