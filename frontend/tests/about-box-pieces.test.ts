@@ -349,3 +349,30 @@ test('a letter over a break inside a paragraph is written by the editor and keep
   assert.equal(press('insertText', 'q'), false);
   assert.equal(html(), lines('<strong>onq</strong><strong>en</strong>'));
 });
+
+test('undo of one letter after enter over a break in front of a large line leaves two lines', () => {
+  for (const [from, to] of [
+    [[2, 7], [2, 7]],
+    [[2, 0], [2, 3]]
+  ] as const) {
+    open('summer days\n\n{lg|winter nights}\n\nthe end');
+    const was = html();
+    pick([0, 11], [1, 0]);
+    const words = picked();
+    assert.equal(press('insertParagraph'), false);
+    assert.equal(html(), was);
+    pick([...from], [...to]);
+    press('insertText', 'k');
+    const typed = html();
+    undo([2, 0]);
+    assert.equal(html(), was);
+    undo([0, 0]);
+    assert.equal(html(), was);
+    assert.equal(text(), 'summer days\n\n{lg|winter nights}\n\nthe end');
+    assert.deepEqual(picked(), words);
+    redo([0, 0]);
+    assert.equal(html(), was);
+    redo([0, 0]);
+    assert.equal(html(), typed);
+  }
+});

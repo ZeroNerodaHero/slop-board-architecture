@@ -377,7 +377,10 @@ function stepPick(root: HTMLElement, picks: readonly Pick[], before: string, bac
   const now = root.innerHTML;
   const forth = (p: Pick) => (p.was === before && p.joined === now) || (p.composed && p.split === now && [p.was, p.joined].includes(before));
   const pick = back
-    ? picks.findLast((p) => !p.undone && ((p.was === now && [p.joined, p.tip, p.split].includes(before)) || (p.joined === now && p.split === before)))
+    ? picks.findLast((p) => {
+        const after = [p.tip, p.split].includes(before);
+        return !p.undone && ((p.was === now && (p.joined === before || (after && p.split !== now))) || (p.joined === now && p.split !== '' && after));
+      })
     : (picks.find((p) => p.undone && forth(p)) ?? picks.findLast(forth));
   if (!pick) return null;
   pick.undone = back && now === pick.was;
@@ -674,6 +677,7 @@ export function RichText({
           const stepped = (back || native.inputType === 'historyRedo') && stepPick(e.currentTarget, picks.current, good.current, back);
           if (stepped === 'half') {
             half.current = { html: e.currentTarget.innerHTML, back };
+            if (back) good.current = half.current.html;
             requestAnimationFrame(finishStep);
             return;
           }
