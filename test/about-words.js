@@ -496,6 +496,41 @@ if (ENGINE === 'chromium')
       }
     ]);
 
+if (ENGINE === 'chromium')
+  for (const [md, looks, want, keys = ['Shift+Enter', 'Enter']] of [
+    ['*day* **green**', 'strong', '*day*\n\n**green**'],
+    ['*day* **green**', 'b,strong', '*day*\n\n**green**', ['Shift+Enter', 'Shift+Enter', 'Enter']],
+    ['**day** *green*', 'em', '**day**\n\n*green*'],
+    ['*day* ~~green~~', 's,del,strike', '*day*\n\n~~green~~'],
+    ['*day* ***green***', 'strong em,em strong', '*day*\n\n***green***'],
+    ['*day* {lg|**green**}', '[data-size] strong,strong [data-size]', '*day*\n\n{lg|**green**}'],
+    ['*day* **[green](https://x.example/a)**', 'strong a,a strong', '*day*\n\n**[green](https://x.example/a)**'],
+    ['{lg|day} **green**', 'strong', '{lg|day}\n\n**green**'],
+    ['- *day* **green**', 'li strong', '- *day*\n- **green**'],
+    ['> *day* **green**', 'blockquote strong', '> *day*\n\n> **green**'],
+    ['# **day** *green*', 'em', '# **day**\n\n# *green*']
+  ])
+    CASES.push([
+      `backspace, ${keys.join(', ')} before green keep its look in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        await edit(browser, user, false, md, async ({ page, caret }) => {
+          const lines = async () => page.locator(INK).evaluate((el, look) => [el.innerText.trimEnd(), [...el.querySelectorAll(look)].some((mark) => mark.textContent.trim() === 'green')], looks);
+          await caret('green', 0);
+          const steps = [];
+          for (const key of ['Backspace', ...keys]) {
+            await page.keyboard.press(key);
+            steps.push(await lines());
+            expect(steps.at(-1)[1], `green lost its look after ${key}`);
+          }
+          await page.keyboard.press(UNDO);
+          expect(JSON.stringify(await lines()) === JSON.stringify(steps.at(-2)), `undo shows ${JSON.stringify(await lines())}`);
+          await page.keyboard.press(REDO);
+          expect(JSON.stringify(await lines()) === JSON.stringify(steps.at(-1)), `redo shows ${JSON.stringify(await lines())}`);
+          return want;
+        });
+      }
+    ]);
+
 const BREAKS = [
   ['one two\n\n**six ten**', 'one two\n\n**xsix ten**'],
   ['one two\n\n*six ten*', 'one two\n\n*xsix ten*'],

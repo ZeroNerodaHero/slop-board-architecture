@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { box, open } from './fake-editor.ts';
+
+const { keepLook } = await import('../src/shared-components/about/text-room.ts');
+
+const texts = (node: Node): Node[] => (node.nodeName === '#text' ? [node] : [...node.childNodes].flatMap(texts));
+
+function resets(md: string, on: string[], offset = 0, end = offset): number {
+  open(md);
+  const root = box() as unknown as HTMLElement;
+  const word = texts(root).at(-1)!;
+  const s = window.getSelection()!;
+  s.setBaseAndExtent(word, offset, word, end);
+  const { queryCommandState } = document;
+  const { collapse } = s;
+  let count = 0;
+  document.queryCommandState = (command) => on.includes(command);
+  s.collapse = () => void (count += 1);
+  try {
+    keepLook(root);
+  } finally {
+    document.queryCommandState = queryCommandState;
+    s.collapse = collapse;
+  }
+  return count;
+}
+
+for (const [md, command] of [
+  ['**green**', 'bold'],
+  ['*green*', 'italic'],
+  ['~~green~~', 'strikeThrough'],
+  ['- **green**', 'bold']
+] as const) {
+  test(`the caret is put back before ${md} when the next letter would lose its look`, () => assert.equal(resets(md, []), 1));
+  test(`the caret stays before ${md} when the next letter has its look`, () => assert.equal(resets(md, [command]), 0));
+}
+
+test('one missing look of two is enough', () => assert.equal(resets('***green***', ['bold']), 1));
+test('a plain word leaves the caret alone', () => assert.equal(resets('green', ['italic']), 0));
+test('a caret inside the word is left alone', () => assert.equal(resets('**green**', [], 2), 0));
+test('a picked word is left alone', () => assert.equal(resets('**green**', [], 0, 5), 0));

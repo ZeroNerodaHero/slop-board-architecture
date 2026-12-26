@@ -258,6 +258,14 @@ export function spotIn(root: HTMLElement): Range | null {
   return r && root.contains(r.commonAncestorContainer) ? r : null;
 }
 
+export function keepLook(root: HTMLElement) {
+  const at = spotIn(root);
+  if (!at?.collapsed || at.startOffset !== 0) return;
+  const word = at.startContainer;
+  if (!(word instanceof Text) || !word.length) return;
+  if (ARMED.some(([command, , tags]) => closest(word, tags, root) && !document.queryCommandState(command))) window.getSelection()?.collapse(word, 0);
+}
+
 function placeAt(root: HTMLElement, offset: number): [Node, number] {
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let left = Math.max(0, offset);
