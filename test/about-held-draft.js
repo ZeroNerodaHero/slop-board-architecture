@@ -132,7 +132,55 @@ const both = async (at) => {
   await at.undo();
 };
 
+const ask = async (at, what) => {
+  if (what === 'discard') {
+    await at.press(at.phone ? '#about-more' : '#about-save-preset');
+    await at.press('#about-discard');
+  } else await at.press('#about-remove-all');
+  await at.tab.locator(`#about-${what}-confirm-yes`).waitFor();
+};
+const yesAfter = (what) => async (at) => {
+  at.elsewhere('old words', 'second', 'THEIRS');
+  const go = at.holdRead();
+  await at.edit();
+  await ask(at, what);
+  go();
+  await until(async () => (await at.shows()).includes('THEIRS'), 'the newer draft is on the grid');
+  await wait(400);
+  const yes = at.tab.locator(`#about-${what}-confirm-yes`);
+  const left = await yes.count();
+  if (left) await at.press(`#about-${what}-confirm-yes`);
+  await wait(1500);
+  isSafe(at, 'after the yes');
+  expect(!left, 'the confirm is still open over the newer draft');
+  expect((await at.shows()).includes('THEIRS'), 'the newer draft left the grid');
+  expect(!at.api.log.length, `the editor sent ${at.api.log}`);
+};
+
 const CASES = {
+  'discard asked before a newer draft arrives, yes after': yesAfter('discard'),
+  'remove all asked before a newer draft arrives, yes after': yesAfter('remove-all'),
+  'discard pressed while the read is held, a newer draft elsewhere': async (at) => {
+    at.elsewhere('old words', 'second', 'THEIRS');
+    const go = at.holdRead();
+    await at.edit();
+    await ask(at, 'discard');
+    await at.press('#about-discard-confirm-yes');
+    await wait(500);
+    go();
+    await until(async () => (await at.shows()).includes('THEIRS'), 'the newer draft is on the grid');
+    await at.tab.locator('#about-discard-confirm').waitFor({ state: 'detached' });
+    await wait(1500);
+    isSafe(at, 'after the read');
+    expect(!at.api.log.length, `the editor sent ${at.api.log}`);
+  },
+  'discard with nothing newer elsewhere goes back to the public page': async (at) => {
+    await at.edit();
+    await ask(at, 'discard');
+    await at.press('#about-discard-confirm-yes');
+    await until(() => wordsOf(at.api.draft) === 'public', 'the discard is saved');
+    await at.tab.locator('#about-discard-confirm').waitFor({ state: 'detached' });
+  },
   'typed while the read is held, a newer draft elsewhere': async (at) => {
     at.elsewhere('old words', 'second', 'THEIRS');
     const go = at.holdRead();
