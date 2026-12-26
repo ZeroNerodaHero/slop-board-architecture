@@ -1,0 +1,361 @@
+const playwright = require('./browser');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 3);
+const SHOTS = process.env.SHOTS;
+const NOW = Date.now();
+const LONG = 'a-board-with-a-very-long-name-that-never-fits';
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const many = (n, of) => Array.from({ length: n }, (_, i) => of(i));
+const listed = [['anime', 72, 330, 'culture'], ['games', 48, 265, 'culture'], ['tech', 41, 205, 'interests'], ['auto', 14, 20, 'interests'], ['music', 26, 290, 'interests'], ['cooking', 6, 45, 'interests'], ['soc', 6, 160, 'other'], ['random', 68, 100, 'other'], ['meta', 4, 0, 'other']];
+const boardsOf = (names) => names.map(([slug, threads, hue, category]) => ({ slug, title: slug, hue, slots: 100, threads, posts: threads * 9, images: threads, archived: 1, category, postMax: 2000 }));
+const SUBJECTS = ['a quiet harbour before the storm', 'what are you building this winter', 'rate my desk', 'night trains', 'the best noodles in town', 'old cameras and where to find film', 'cat thread', 'learning to draw every day', 'a very long subject that goes on and on until no tile on any screen could ever hold all of it', 'post your view'];
+const been = (i, more = {}) => {
+  const [board, , hue] = listed[(i * 4) % listed.length];
+  return { board, hue, slug: `t${i}`, subject: SUBJECTS[i % 10], archived: false, excerpt: 'first words of it', text: 'first words of it', thumb: `/api/chat-images/pic${i}`, video: false, no: 100 + i, at: NOW - i * 60000, ...more };
+};
+const WORDS = 'has anybody here kept a garden through a whole winter? i have three pots and no idea what to do with them';
+const mixed = (count) => many(count, (i) => been(i, i === 2 ? { thumb: null, text: WORDS, excerpt: WORDS } : i === 4 ? { video: true } : i === 6 ? { board: LONG, hue: 45 } : {}));
+const scene = (name) => {
+  const seed = [...name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
+  const at = (i, most) => (seed * (i + 3) * 37) % most;
+  const sky = at(1, 360);
+  const light = seed % 3 === 0 ? 92 : seed % 3 === 1 ? 55 : 14;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="${seed % 2 ? 220 : 400}" viewBox="0 0 320 220" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${sky} 60% ${light}%)"/><stop offset="1" stop-color="hsl(${(sky + 50) % 360} 70% ${Math.min(95, light + 20)}%)"/></linearGradient></defs><rect width="320" height="220" fill="url(#s)"/><circle cx="${60 + at(2, 200)}" cy="${40 + at(3, 50)}" r="${18 + at(4, 20)}" fill="hsl(45 90% 75%)"/>${many(6, (i) => `<path d="M${i * 60 - 40} 220 L${i * 60 + 20} ${90 + at(i + 5, 70)} L${i * 60 + 90} 220Z" fill="hsl(${(sky + 120 + i * 9) % 360} 35% ${20 + ((i * 11 + seed) % 45)}%)"/>`).join('')}</svg>`;
+};
+const card = ([slug], i) => ({ slug: `c${i}`, board: slug, subject: SUBJECTS[(i + slug.length) % 10], opNum: i + 1, opName: null, createdAt: NOW - i * 36e5, bumpedAt: NOW - i * 6e5, lastPostAt: NOW - i * 6e5, replies: 4 + i, images: 1, views: 9, sticky: false, sunk: false, archived: false, closed: false, excerpt: WORDS, opText: WORDS, thumb: i % 3 ? `/api/chat-images/${slug}${i}` : null, video: false, last: [] });
+const group = (i) => ({ name: `g${i}`, slug: `g${i}`, title: ['late_night_radio', 'paper_boats', 'tea', 'map_makers', 'quiet_club'][i % 5], tag: 2000 + i, badge: 'club', color: ['#2f6b4f', '#35508f', '#7a3b3b', '#5a4a7a'][i % 4], text_color: null, about: '', icon: null, banner: null, public: true, members: 90 - i, mine: i === 1, created_at: 1765000000, score: 1 });
+
+async function open(browser, { me = 'ann', kept = [], guest = [], width = 1440, height = 900, shape = 'bubble', scheme = 'dark', textSize, seen = { me: 'ann', words: [] }, local, boards = listed, on = () => undefined, before, base = BASE, scale = 1, go = true } = {}) {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, colorScheme: scheme, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(
+    ([looks, lists]) => {
+      delete window.SharedWorker;
+      delete window.RTCPeerConnection;
+      if (sessionStorage.getItem('filled')) return;
+      sessionStorage.setItem('filled', '1');
+      for (const [key, value] of Object.entries({ ...looks, ...lists })) if (value) localStorage.setItem(key, JSON.stringify(value));
+    },
+    [
+      { 'settings.shape': shape, 'settings.theme': scheme === 'dark' ? null : { kind: 'preset', name: scheme }, 'settings.textSize': textSize, 'boards:filters:seen': seen, 'boards:filters': local },
+      { 'threads:mine:id-ann': kept.length && { opened: kept, posted: [] }, 'threads:mine:guest': guest.length && { opened: guest, posted: [] } }
+    ]
+  );
+  if (before) await context.addInitScript(before);
+  await context.routeWebSocket(/.*/, () => {});
+  const host = new URL(base).host;
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  page.asked = [];
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const { pathname: p, search } = new URL(route.request().url());
+    page.asked.push(p + search);
+    const own = await on(p, search, route.request().method());
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+    if (typeof own === 'number') return json({ error: own === 409 ? 'sensitive' : 'none' }, own);
+    if (own) return json(own);
+    if (p.startsWith('/api/chat-images/')) return route.fulfill({ contentType: 'image/svg+xml', body: scene(p) }).catch(() => undefined);
+    if (p === '/api/me') return me ? json({ id: `id-${me}`, name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true }) : json({ error: 'not logged in' }, 401);
+    if (p === '/api/me/threads') return json({ posted: [], opened: decodeURIComponent(new URLSearchParams(search).get('opened')).split(',').flatMap((place) => [...kept, ...guest].filter((one) => `${one.board}/${one.slug}` === place).map((one) => ({ ...one, at: null }))) });
+    if (p === '/api/me/board-filters') return json({ hiddenBoards: [], words: seen.words, hiddenThreads: [] });
+    if (p === '/api/boards') return json({ boards: boardsOf(boards), totals: { threads: 285, posts: 3701, images: 260, archived: 9 }, at: NOW });
+    if (p === '/api/board-threads') return json({ boards: boards.map((one) => ({ slug: one[0], threads: many(5, (i) => card(one, i)), next: null })) });
+    if (p === '/api/groups/trending') return json({ updated_at: 1765000000, groups: many(12, group) });
+    if (p === '/api/news') return json({ posts: many(8, (i) => ({ id: `news-${i}`, slug: `news-${i}`, title: `news ${i}`, body: 'a few words of news', publishedAt: NOW - i * 9e7 })) });
+    if (p === '/api/feed') return json({ posts: many(8, (i) => ({ postId: 500 - i, board: listed[i][0], slug: `c${i}`, subject: SUBJECTS[i], text: WORDS, kind: 'thread', at: NOW - i * 6e4, images: [], reply: null })) });
+    if (p === '/api/notifications') return json({ settings: {}, items: [] });
+    if (p === '/api/config/turnstile') return json({ enabled: false, siteKey: null });
+    if (p === '/api/oauth/providers') return json({ providers: [] });
+    if (['/api/groups', '/api/following', '/api/dms', '/api/people'].includes(p)) return json([]);
+    return json({ error: 'none' }, 404);
+  });
+  if (!go) return page;
+  await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
+  if (width < 768) return page;
+  await page.locator('#home-boards a[href^="/board/"]').first().waitFor();
+  await page.locator('#home-groups-list').waitFor({ state: 'attached' });
+  await page.evaluate(() => document.fonts.ready);
+  return page;
+}
+
+const look = (page) =>
+  page.evaluate(() => {
+    const box = (el) => {
+      const at = el?.getBoundingClientRect();
+      return at ? { left: at.left, top: at.top, right: at.right, bottom: at.bottom, width: at.width, height: at.height } : null;
+    };
+    const list = document.querySelector('#home-recent-list');
+    const groups = document.querySelector('#home-groups');
+    const floor = groups?.parentElement.getBoundingClientRect().bottom;
+    return {
+      title: document.querySelector('#home-recent-title')?.textContent ?? null,
+      titleTop: document.querySelector('#home-recent-title')?.getBoundingClientRect().top,
+      list: box(list),
+      boards: box(document.querySelector('#home-boards')),
+      groups: box(groups),
+      groupRows: [...document.querySelectorAll('#home-groups-list > li')].filter((row) => row.getBoundingClientRect().height > 40 && row.getBoundingClientRect().bottom <= floor + 1).length,
+      stats: !!document.querySelector('#home-stats'),
+      scrolls: document.documentElement.scrollHeight > document.documentElement.clientHeight || document.documentElement.scrollWidth > innerWidth,
+      column: box(document.querySelector('#home-top')?.firstElementChild),
+      rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+      tiles: [...(list?.children ?? [])].map((tile) => {
+        const link = tile.querySelector('a');
+        const tag = tile.querySelector('[data-tag]');
+        return {
+          href: link.getAttribute('href'),
+          label: link.getAttribute('aria-label'),
+          box: box(link),
+          tag: box(tag),
+          tagText: tag.textContent,
+          quote: tile.querySelector('[data-quote]')?.textContent ?? null,
+          quoteBox: box(tile.querySelector('[data-quote]')),
+          sensitive: !!tile.querySelector('[data-sensitive]'),
+          play: !!tile.querySelector('[data-play-mark]'),
+          src: tile.querySelector('img')?.getAttribute('src') ?? null,
+          drawn: (tile.querySelector('img')?.naturalWidth ?? 0) > 0
+        };
+      })
+    };
+  });
+const until = async (page, good, what) => {
+  let now;
+  for (const end = Date.now() + 8000; Date.now() < end; await wait(50)) {
+    now = await look(page);
+    if (good(now)) return now;
+  }
+  throw new Error(`${what}: ${JSON.stringify(now)}`);
+};
+const hrefs = (now) => now.tiles.map(({ href }) => href.split('/').at(-1)).join(' ');
+const shoot = (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
+const frames = () => {
+  window.__frames = [];
+  const watch = () => {
+    const groups = document.querySelector('#home-groups');
+    const tiles = document.querySelectorAll('#home-recent-list > li').length;
+    if (groups && document.querySelector('#home-boards a[href^="/board/"]')) window.__frames.push([Math.round(groups.getBoundingClientRect().top), tiles, document.querySelectorAll('#home-recent-loading > *').length]);
+    requestAnimationFrame(watch);
+  };
+  requestAnimationFrame(watch);
+};
+const still = async (page, what) => {
+  const seen = await page.evaluate(() => window.__frames);
+  const tops = [...new Set(seen.map(([top]) => top))];
+  expect(seen.length > 5 && tops.length === 1, `${what}: the groups moved: ${tops} in ${seen.length} frames`);
+  return seen;
+};
+const within = (box, outer) => box.left >= outer.left - 0.5 && box.right <= outer.right + 0.5 && box.top >= outer.top - 0.5 && box.bottom <= outer.bottom + 0.5;
+
+const TESTS = {
+  async tenInTwoRows(browser, engine) {
+    const kept = mixed(10);
+    const page = await open(browser, { kept, scale: SHOTS ? 2 : 1 });
+    const now = await until(page, ({ tiles }) => tiles.length === 10 && tiles.every(({ src, drawn }) => !src || drawn), 'ten tiles with their pictures');
+    expect(now.title === 'recent' && !now.stats, `the title is ${now.title}, the old table is ${now.stats ? 'there' : 'gone'}`);
+    expect(hrefs(now) === 't0 t1 t2 t3 t4 t5 t6 t7 t8 t9', `newest first: ${hrefs(now)}`);
+    const tops = [...new Set(now.tiles.map(({ box }) => Math.round(box.top)))];
+    expect(tops.length === 2 && now.tiles.filter(({ box }) => Math.round(box.top) === tops[0]).length === 5, `two rows of five: ${tops}`);
+    expect(now.list.height <= 152, `both rows are ${now.list.height} high`);
+    expect(now.list.top >= now.boards.bottom - 0.5 && now.groups.top >= now.list.bottom, 'between the boards and the groups');
+    expect(now.groupRows >= 3, `${now.groupRows} rows of groups`);
+    expect(!now.scrolls, 'the page scrolls');
+    expect(now.tiles.every(({ src }) => !src || src.endsWith('?thumb=160')), `small pictures: ${now.tiles.map(({ src }) => src)}`);
+    expect(now.tiles[2].quote?.startsWith('has anybody') && !now.tiles[2].src, 'a thread without a picture shows its text');
+    expect(now.tiles[4].play && !now.tiles[3].play, 'only a video has the play mark');
+    expect(now.tiles.every(({ box, tag }) => within(tag, box)), 'every tag is inside its tile');
+    expect(now.tiles[2].quoteBox.bottom <= now.tiles[2].tag.top, 'the text ends above the tag');
+    expect(now.tiles[6].tagText === `/${LONG}/` && now.tiles[0].label === `/${kept[0].board}/ ${kept[0].subject}`, `${now.tiles[6].tagText} ${now.tiles[0].label}`);
+    await shoot(page, `${engine}-ten`);
+  },
+  async fewAndNone(browser, engine) {
+    for (const [count, rows] of [[1, 1], [3, 1], [5, 1], [6, 2]]) {
+      const page = await open(browser, { kept: mixed(count) });
+      const now = await until(page, ({ tiles }) => tiles.length === count, `${count} tiles`);
+      expect(new Set(now.tiles.map(({ box }) => Math.round(box.top))).size === rows, `${count} threads in ${rows} rows`);
+      expect(Math.abs(now.list.height - rows * 72 - (rows - 1) * 6) < 1, `${count} threads take ${now.list.height}`);
+      if (count === 3) await shoot(page, `${engine}-three`);
+      await page.context().close();
+    }
+    const page = await open(browser);
+    await wait(300);
+    const now = await look(page);
+    expect(now.title === null && now.list === null && Math.abs(now.groups.top - now.boards.bottom) < 1, `nothing is left of it: ${JSON.stringify(now)}`);
+    await shoot(page, `${engine}-none`);
+  },
+  async everySize(browser, engine) {
+    const sizes = [[880, 790, 100], [1024, 768, 100], [1280, 720, 100], [1280, 800, 125], [1440, 900, 125], [1920, 1080, 100]];
+    for (const [width, height, textSize] of sizes) {
+      const page = await open(browser, { kept: mixed(10), width, height, textSize, shape: textSize === 125 ? 'block' : 'bubble' });
+      const now = await until(page, ({ tiles }) => tiles.length > 0, 'tiles');
+      const at = `${width}x${height} at ${textSize}`;
+      expect(!now.scrolls, `${at}: the page scrolls`);
+      expect(now.tiles.every(({ box, tag }) => box.width >= 60 && within(box, now.column) && within(tag, box)), `${at}: ${JSON.stringify(now.tiles.map(({ box }) => box.width))}`);
+      expect(now.groupRows >= 1, `${at}: no group is whole`);
+      if (height === 720) expect(now.list.height < 100 && now.tiles.length === 5, `${at}: a low window keeps one row: ${now.list.height}`);
+      if (height === 1080) expect(now.tiles.length === 10, `${at}: ${now.tiles.length} tiles`);
+      await shoot(page, `${engine}-${width}x${height}-${textSize}`);
+      await page.context().close();
+    }
+  },
+  async lightAndSharp(browser, engine) {
+    for (const [scheme, shape] of [['light', 'block'], ['light', 'bubble'], ['dark', 'block']]) {
+      const page = await open(browser, { kept: mixed(10), scheme, shape });
+      const now = await until(page, ({ tiles }) => tiles.length === 10 && tiles.every(({ src, drawn }) => !src || drawn), 'tiles');
+      expect(!now.scrolls && now.groupRows >= 3, `${scheme} ${shape}: ${now.groupRows} rows of groups`);
+      await shoot(page, `${engine}-${scheme}-${shape}`);
+      await page.context().close();
+    }
+  },
+  async nothingJumps(browser) {
+    const slow = (part, ms, answer) => async (p) => {
+      if (p !== part) return undefined;
+      await wait(ms);
+      return answer;
+    };
+    const kept = mixed(6);
+    const less = { posted: [], opened: kept.slice(1).map((one) => ({ ...one, at: null })) };
+    const dropped = await open(browser, { kept, before: frames, on: slow('/api/me/threads', 500, less) });
+    await until(dropped, ({ tiles }) => tiles.length === 5, 'the thread that is gone leaves');
+    const seen = await still(dropped, 'a dropped thread');
+    expect(seen[0][1] === 6, `the tiles come with the boards: ${seen[0]}`);
+    await dropped.context().close();
+    const low = await open(browser, { kept: mixed(10), width: 1280, height: 720, before: frames, on: slow('/api/me/threads', 300, { posted: [], opened: mixed(10) }) });
+    await wait(800);
+    await still(low, 'a low window');
+    await low.context().close();
+    const posted = { opened: [], posted: many(9, (i) => been(i)) };
+    const fresh = await open(browser, { before: frames, on: slow('/api/me/threads', 400, posted) });
+    await wait(1000);
+    await still(fresh, 'threads of an account in a new browser');
+    await fresh.reload();
+    await until(fresh, ({ tiles }) => tiles.length === 9, 'they are there the next time');
+    await fresh.context().close();
+    const late = await open(browser, { kept, before: frames, on: slow('/api/me', 700) });
+    await until(late, ({ tiles }) => tiles.length === 6, 'the tiles after a late login');
+    expect((await still(late, 'a late login')).some(([, tiles, bones]) => tiles === 0 && bones === 6), 'the room was kept before the login was known');
+  },
+  async asksAfterTheBoards(browser) {
+    let answer;
+    const held = new Promise((done) => (answer = done));
+    const page = await open(browser, { kept: mixed(3), go: false, on: (p) => (p === '/api/boards' ? held : undefined) });
+    await page.goto(`${BASE}/`);
+    await until(page, ({ tiles }) => tiles.length === 3, 'the tiles are there without any answer');
+    expect(!page.asked.some((p) => p.startsWith('/api/me/threads')), 'it asked before the boards were there');
+    answer();
+    for (const end = Date.now() + 5000; Date.now() < end && !page.asked.some((p) => p.startsWith('/api/me/threads')); ) await wait(50);
+    expect(page.asked.filter((p) => p.startsWith('/api/me/threads')).length === 1, 'it asks once after them');
+  },
+  async hiddenAndOthers(browser) {
+    const kept = [been(0), been(1, { subject: 'a Rotten apple' }), been(2, { text: 'rotten words', excerpt: 'rotten words' }), been(3)];
+    const words = await open(browser, { kept, seen: { me: 'ann', words: ['rotten'] } });
+    expect(hrefs(await until(words, ({ tiles }) => tiles.length > 0, 'tiles')) === 't0 t3', 'hidden words count');
+    await words.context().close();
+    const boards = await open(browser, { kept, on: (p) => (p === '/api/me/board-filters' ? { hiddenBoards: [kept[0].board], words: [], hiddenThreads: [] } : undefined) });
+    await until(boards, (now) => hrefs(now) === 't1 t2 t3', 'a hidden board counts');
+    await boards.context().close();
+    const other = await open(browser, { me: 'bob', kept });
+    await wait(400);
+    expect((await look(other)).title === null, 'another account sees them');
+    await other.context().close();
+    const guest = await open(browser, { me: null, guest: kept, local: { words: ['rotten'] }, seen: { me: null, words: [] } });
+    expect(hrefs(await until(guest, ({ tiles }) => tiles.length > 0, 'tiles')) === 't0 t3', 'a visitor sees their own');
+  },
+  async closedStorage(browser) {
+    const page = await open(browser, {
+      go: false,
+      before: () => {
+        const closed = () => {
+          throw new DOMException('closed', 'SecurityError');
+        };
+        Storage.prototype.getItem = closed;
+        Storage.prototype.setItem = closed;
+      }
+    });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${BASE}/`);
+    await page.locator('#home-groups-list').waitFor({ state: 'attached' });
+    expect((await look(page)).title === null && errors.length === 0, `errors: ${errors}`);
+  },
+  async coveredAndLost(browser, engine) {
+    const kept = [been(0), been(1), been(2, { video: true }), been(3)];
+    const page = await open(browser, { kept, on: (p) => (/pic[02]$/.test(p) ? 409 : p.endsWith('pic1') ? 404 : undefined) });
+    const now = await until(page, ({ tiles }) => tiles[0]?.sensitive && tiles[2]?.sensitive && tiles[1]?.quote && tiles[3]?.drawn, 'covers');
+    expect(!now.tiles[0].drawn && !now.tiles[1].sensitive && !now.tiles[2].play, JSON.stringify(now.tiles));
+    expect(!page.asked.some((p) => p.includes('show=1')), 'it asked for a covered picture');
+    await shoot(page, `${engine}-covered`);
+  },
+  async hoverFocusPress(browser) {
+    const kept = mixed(10);
+    const page = await open(browser, { kept });
+    const link = page.locator('#home-recent-list a').nth(8);
+    await link.waitFor();
+    const edge = () => link.evaluate((el) => getComputedStyle(el).borderColor);
+    const rest = await edge();
+    await link.hover();
+    const tip = page.getByRole('tooltip');
+    await tip.waitFor();
+    const box = await tip.boundingBox();
+    expect((await tip.textContent()) === kept[8].subject && box.x >= 0 && box.width <= 290, `${await tip.textContent()} ${JSON.stringify(box)}`);
+    expect((await edge()) !== rest, 'the border on hover');
+    await page.mouse.move(2, 2);
+    await tip.waitFor({ state: 'detached' });
+    await page.locator('#home-recent-list a').nth(0).focus();
+    await page.keyboard.press('Shift');
+    await page.locator('#home-recent-list a').nth(1).focus();
+    await tip.waitFor();
+    expect((await tip.textContent()) === kept[1].subject, 'the subject on focus');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(`${BASE}/board/${kept[1].board}/t1`);
+  },
+  async steady(browser) {
+    const kept = mixed(10);
+    const page = await open(browser, { kept });
+    await until(page, ({ tiles }) => tiles.length === 10 && tiles.every(({ src, drawn }) => !src || drawn), 'tiles');
+    await wait(300);
+    await page.evaluate(() => {
+      window.__changed = 0;
+      new MutationObserver((seen) => (window.__changed += seen.length)).observe(document.querySelector('#home-recent-list'), { subtree: true, childList: true, attributes: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await wait(1500);
+    expect((await page.evaluate(() => window.__changed)) === 0, 'the tiles were drawn again');
+  },
+  async notOnPhones(browser) {
+    const page = await open(browser, { kept: mixed(10), width: 390, height: 800 });
+    await page.locator('#home-pages').waitFor();
+    await wait(300);
+    expect((await look(page)).title === null, 'the phone home has it');
+  }
+};
+
+(async () => {
+  let failed = 0;
+  for (const engine of ENGINES) {
+    const browser = await playwright[engine].launch();
+    const names = Object.keys(TESTS).filter((name) => ONLY.test(name));
+    await Promise.all(
+      many(LANES, async () => {
+        for (let name; (name = names.shift()); ) {
+          const contexts = [];
+          const own = { ...browser, newContext: async (options) => contexts[contexts.push(await browser.newContext(options)) - 1] };
+          try {
+            await TESTS[name](own, engine);
+            console.log(`PASS  ${engine} ${name}`);
+          } catch (e) {
+            failed += 1;
+            console.log(`FAIL  ${engine} ${name}: ${e.message}`);
+          }
+          await Promise.all(contexts.map((context) => context.close().catch(() => undefined)));
+        }
+      })
+    );
+    await browser.close();
+  }
+  process.exit(failed ? 1 : 0);
+})();

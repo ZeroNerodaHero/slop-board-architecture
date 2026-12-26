@@ -92,7 +92,6 @@ test('list failures show the board error with a retry', () => {
   assert.match(read('app/board/stage.tsx'), /id="threads-failed"/)
   assert.match(read('app/board/index-page.tsx'), /id="boards-failed"/)
   assert.match(read('app/home/bulletin.tsx'), /id="bulletin-failed"/)
-  assert.match(side, /id="stats-failed"/)
 })
 
 test('board queries stay put until a frame or a reopen', () => {
@@ -113,11 +112,7 @@ test('the thread page is the stage pane only', () => {
   assert.match(read('app/board/stage.tsx'), /<ThreadPage spec=\{board\} cards=\{cards\}/)
 })
 
-test('home stats show the api totals with one word labels', () => {
-  assert.match(side, /data\?\.totals\.posts/)
-  for (const label of ['threads', 'images']) assert.match(side, new RegExp(`label: '${label}', value: data\\?\\.totals\\.${label}`))
-  assert.match(side, /label: 'archived', value: data\?\.totals\.archived/)
-  assert.match(side, /label: 'boards', value: data\?\.boards\.length/)
+test('the board map counts its threads in words', () => {
   assert.match(side, /counted\(board\.threads, 'thread', 'threads'\)/)
   assert.doesNotMatch(side, /Ri[A-Z]\w+/)
 })

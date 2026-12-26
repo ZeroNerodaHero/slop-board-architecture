@@ -4,7 +4,7 @@ an anonymous boards forum. post without an account; log in for groups, dms and f
 
 ## pages
 
-- `/` — the boards, the totals and the news
+- `/` — the boards, the threads you were on last, the busiest groups and the news
 - `/board/<board>` — the board's threads, and its archive. a thread is `/board/<board>/<thread>`
 - `/groups` — groups, each a server with channels, roles and voice
 - `/profile/<name>` — a person's page

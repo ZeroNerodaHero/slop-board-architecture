@@ -166,24 +166,26 @@
       ]
     },
     {
-      "id": "site-stats-table",
+      "id": "home-recent-threads",
       "group": "home",
-      "name": "site stats table",
-      "what": "Lists the totals for posts, boards, threads, images and archived threads.",
-      "where": "home page on a computer, under the boards treemap",
+      "name": "recent threads",
+      "what": "Shows the last 10 threads you were on as small pictures.",
+      "where": "home page on a computer, left side, \"recent\", between the boards and the trending groups",
       "link": "https://nodentity.xyz/",
-      "date": "2026-12-19",
-      "pr": 1132,
+      "date": "2026-12-26",
+      "pr": 2153,
       "how": [
-        "The numbers change on their own as people post.",
-        "If they fail to load it says \"stats did not load\"."
+        "The newest is first, in two rows of five. One to five threads take one row, and so does a low window. With none the part is not there.",
+        "Each picture has the name of its board. A thread without a picture shows the start of its text.",
+        "Rest the mouse on one to read its subject, press it to open the thread.",
+        "It is the same list as in the search. Only you see it, and hidden boards and hidden words stay out."
       ],
       "also": [
-        "ledger",
-        "totals",
-        "post count",
-        "site numbers",
-        "counter"
+        "recent pages",
+        "last threads",
+        "your threads",
+        "history",
+        "thumbnails"
       ]
     },
     {
@@ -4127,7 +4129,7 @@
       "how": [
         "One tap opens a board.",
         "The bigger tiles show a picture and words from the newest thread.",
-        "The site totals are under the map."
+        "The newest posts are under the map."
       ],
       "also": [
         "treemap",
@@ -7007,6 +7009,13 @@
   ],
   "removed": [
     {
+      "id": "site-stats-table",
+      "name": "site stats table on the home page",
+      "what": "Five rows under the boards that counted posts, boards, threads, images and archived threads. The threads you were on last are there now.",
+      "date": "2026-12-26",
+      "pr": 2153
+    },
+    {
       "id": "phone-profile-facts",
       "name": "buttons, bell and joined line on the phone profile",
       "what": "\"edit profile\", \"friends\", the bell, the joined day and the friend count. Settings, friends and notifications are on the account page, behind your picture on the home page.",
@@ -7023,7 +7032,7 @@
     {
       "id": "phone-site-stats",
       "name": "site totals on the phone boards tab",
-      "what": "Five rows that counted posts, boards, threads, images and archived threads. The newest posts are there now, and a computer still shows the totals.",
+      "what": "Five rows that counted posts, boards, threads, images and archived threads. The newest posts are there now.",
       "date": "2026-12-25",
       "pr": 2081
     },

@@ -116,9 +116,7 @@ test('the treemap reads only the fields it draws', () => {
   assert.match(side, /data\.boards\.map\(\(\{ slug, hue, threads, category \}\) => \(\{ slug, hue, threads, category \}\)\)/)
 })
 
-test('a board list change refetches past the edge cache, and the home stats read the counted totals', () => {
+test('a board list change refetches past the edge cache', () => {
   const contract = read('contracts/get-boards.ts')
   assert.match(contract, /changed === undefined \? '\/api\/boards' : `\/api\/boards\?changed=\$\{changed\}`/)
-  assert.match(side, /value: data\?\.totals\.posts/)
-  for (const key of ['boards.length', 'totals.threads', 'totals.images', 'totals.archived']) assert.ok(side.includes(`value: data?.${key}`), key)
 })

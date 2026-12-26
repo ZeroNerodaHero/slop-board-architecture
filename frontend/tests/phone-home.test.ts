@@ -76,7 +76,7 @@ test('the phone header has the four words and your picture, no title and no coun
 })
 
 test('the phone bulletin ends at its last story, with no counts and no hint to swipe', () => {
-  assert.doesNotMatch(read('app/home/phone-bulletin.tsx'), /home-stats|totals|edition|swipe/)
+  assert.doesNotMatch(read('app/home/phone-bulletin.tsx'), /totals|edition|swipe/)
   for (const path of ['app/home/PhoneHome.tsx', 'app/home/phone-boards.tsx', 'app/home/phone-groups.tsx', 'app/home/phone-lists.tsx']) assert.doesNotMatch(read(path), /swipe/, path)
 })
 

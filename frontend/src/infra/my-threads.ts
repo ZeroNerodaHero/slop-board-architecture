@@ -122,6 +122,14 @@ export function recentOf({ opened, posted }: Kept, shown: (one: MyThread) => boo
   return [...visits, ...newestFirst(posted).filter((one) => !visited.has(placeOf(one)))].filter(shown).slice(0, MOST)
 }
 
+export function lastKept(shown: (one: MyThread) => boolean): number {
+  let keys: string[] = []
+  try {
+    keys = Object.keys(localStorage).filter((key) => key.startsWith(PREFIX))
+  } catch {}
+  return recentOf(keptAt(keys.find((key) => key !== PREFIX + GUEST) ?? PREFIX + GUEST), shown).length
+}
+
 function takeOver() {
   const key = keyNow()
   if (!key || key === PREFIX + GUEST) return tell()

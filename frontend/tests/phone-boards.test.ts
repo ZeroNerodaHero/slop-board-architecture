@@ -73,7 +73,7 @@ test('a tile is a link that opens its board in one tap, and says so', () => {
 const read = (file: string) => readFileSync(new URL(`../src/app/home/${file}`, import.meta.url), 'utf8')
 
 test('the phone boards page has no counter rows, and a feed of the 6 newest posts under the map', () => {
-  assert.doesNotMatch(read('phone-boards.tsx'), /totalRows|site stats|<dl/)
+  assert.doesNotMatch(read('phone-boards.tsx'), /<dl/)
   assert.match(read('phone-boards.tsx'), /<BoardMap [^>]*\/>\s+<PhoneFeed /)
   assert.match(read('phone-boards-feed.tsx'), /const ROWS = 6\n/)
   assert.match(read('phone-boards-feed.tsx'), /to=\{`\/board\/\$\{post\.board\}\/\$\{post\.slug\}#p\$\{post\.postId\}`\}/)
