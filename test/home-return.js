@@ -43,15 +43,24 @@ const watching = () => {
     return a ? [r, g, b] : null;
   };
   const look = () => ({
-    tiles: [...document.querySelectorAll('#home-recent-list > li')].map((tile) => ({ slug: tile.querySelector('a').getAttribute('href').split('/').at(-1), ink: inked(tile.querySelector('canvas')), covered: !!tile.querySelector('[data-sensitive]') })),
+    tiles: [...document.querySelectorAll('#home-recent-list > li')].filter((tile) => tile.querySelector('a[href^="/board/"]')).map((tile) => ({ slug: tile.querySelector('a[href^="/board/"]').getAttribute('href').split('/').at(-1), ink: inked(tile.querySelector('canvas')), covered: !!tile.querySelector('[data-sensitive]') })),
     bones: document.querySelectorAll('#home-recent-loading').length,
     bulletin: [...document.querySelectorAll('section[data-title="bulletin"] img')].map((img) => ({ src: img.getAttribute('src'), ink: inked(img.parentElement.querySelector('canvas')), whole: img.complete && img.naturalWidth > 0 })),
     feed: [...document.querySelectorAll('#home-feed li img')].slice(0, 8).map((img) => ({ src: img.getAttribute('src'), ink: inked(img.parentElement.querySelector('canvas')), whole: img.complete && img.naturalWidth > 0 }))
   });
   window.__look = look;
   window.__firstFrame = (part) =>
-    new Promise((done) => {
-      const watch = () => (document.querySelector(part) ? done(look()) : requestAnimationFrame(watch));
+    new Promise((done, fail) => {
+      const from = performance.now();
+      const watch = () => {
+        try {
+          if (document.querySelector(part)) return done(look());
+        } catch (e) {
+          return fail(e);
+        }
+        if (performance.now() - from > 10000) return fail(new Error(`no ${part} on ${location.pathname}: ${document.body.innerText.slice(0, 200)}`));
+        requestAnimationFrame(watch);
+      };
       requestAnimationFrame(watch);
     });
 };
@@ -182,12 +191,15 @@ const TESTS = {
     const page = await open(browser);
     await visit(page, 1);
     page.me = null;
+    page.asked.length = 0;
     await page.evaluate(() => {
       const now = `${Date.now()}.other`;
       localStorage.setItem('login-mark', `${now.replace('other', 'before')} ${now}`);
       window.dispatchEvent(new StorageEvent('storage', { key: 'login-mark' }));
     });
-    for (const end = Date.now() + 5000; Date.now() < end && (await page.evaluate(() => 'threads:mine:id-ann' in localStorage)); ) await wait(50);
+    for (const end = Date.now() + 5000; Date.now() < end && !page.asked.includes('/api/me'); ) await wait(50);
+    expect(page.asked.includes('/api/me'), 'the page asks who is there after a log out in another tab');
+    await wait(500);
     const go = hold(page);
     const now = await comeBack(page, 'link', '#home-feed li img');
     expect(now.feed.length > 0 && now.feed.every(({ ink }) => !ink), `kept pictures of the last account: ${JSON.stringify(now.feed)}`);
