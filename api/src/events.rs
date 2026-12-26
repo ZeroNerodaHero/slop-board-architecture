@@ -332,7 +332,12 @@ enum Out {
     #[serde(rename = "notify_removed")]
     NotifyRemoved { name: String, id: i64 },
     #[serde(rename = "notify_back")]
-    NotifyBack { name: String, id: i64 },
+    NotifyBack {
+        name: String,
+        id: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        row: Option<Value>,
+    },
     #[serde(rename = "follows_changed")]
     FollowsChanged {
         to: String,
@@ -1097,8 +1102,15 @@ impl Gateway {
             }
             "notify_removed" => {
                 if let Some(to) = entry.get::<String>("to") {
+                    let back: Vec<crate::notify::Back> = entry.get::<String>("back").and_then(|back| serde_json::from_str(&back).ok()).unwrap_or_default();
+                    let stays: HashSet<i64> = back.iter().flat_map(|b| b.to.values().copied()).collect();
+                    for crate::notify::Back { to, row } in back {
+                        for (login, id) in to {
+                            self.tell(&[&login], Out::NotifyBack { name: login.clone(), id, row: Some(row.clone()) }).await;
+                        }
+                    }
                     for (login, ids) in serde_json::from_str::<HashMap<String, Vec<i64>>>(&to).unwrap_or_default() {
-                        for id in ids {
+                        for id in ids.into_iter().filter(|id| !stays.contains(id)) {
                             self.tell(&[&login], Out::NotifyRemoved { name: login.clone(), id }).await;
                         }
                     }
@@ -1109,7 +1121,7 @@ impl Gateway {
             }
             "notify_back" => {
                 let Some(id): Option<i64> = entry.get("id") else { return };
-                self.tell(&[&name], Out::NotifyBack { name: name.clone(), id }).await;
+                self.tell(&[&name], Out::NotifyBack { name: name.clone(), id, row: None }).await;
             }
             "follows_changed" => {
                 self.tell(&[&name], Out::FollowsChanged { to: name.clone(), to_id: self.registry.account_of(&name), by: entry.get("by") }).await;
@@ -1924,6 +1936,42 @@ pub(crate) mod tests {
             })
             .collect();
         assert_eq!(heard, [vec![(names[0].clone(), 4), (names[0].clone(), 7)], vec![(names[1].clone(), 5)], vec![]]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_row_that_falls_back_is_told_with_its_new_words_and_not_as_gone() {
+        let (_db, g, _stop) = on_one_connection().await;
+        let names = ["a", "b"].map(|who| format!("evb{}-{who}", std::process::id()));
+        let mut open = Vec::new();
+        for name in &names {
+            let (tx, rx) = mpsc::channel(OUT_QUEUE);
+            open.push((g.sit(tx, Arc::new(Notify::new()), Some(name.clone()), None).await, rx));
+        }
+        let row = serde_json::json!({ "kind": "chat", "text": "older" });
+        let to = serde_json::json!({ &names[0]: [4, 7], &names[1]: [5] }).to_string();
+        let back = serde_json::json!([{ "to": { &names[0]: 7 }, "row": row }]).to_string();
+        let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+        for (k, v) in [("type", "notify_removed"), ("name", ""), ("to", to.as_str()), ("back", back.as_str())] {
+            entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+        }
+        g.deliver(entry).await;
+        let heard: Vec<Vec<Value>> = open
+            .iter_mut()
+            .map(|(_, rx)| {
+                std::iter::from_fn(|| rx.try_recv().ok())
+                    .map(|frame| serde_json::from_str::<Value>(&frame).unwrap())
+                    .filter(|frame| frame["type"].as_str().is_some_and(|kind| kind.starts_with("notif")))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            heard,
+            [
+                vec![serde_json::json!({ "type": "notify_back", "name": names[0], "id": 7, "row": row }), serde_json::json!({ "type": "notify_removed", "name": names[0], "id": 4 })],
+                vec![serde_json::json!({ "type": "notify_removed", "name": names[1], "id": 5 })],
+            ]
+        );
     }
 
     #[tokio::test]

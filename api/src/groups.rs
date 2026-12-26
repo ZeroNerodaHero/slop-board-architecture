@@ -2371,7 +2371,64 @@ mod tests {
             told
         }
 
+        async fn said(&self, who: &Account, text: &str, told: &[Uuid]) -> String {
+            static SEQ: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+            let id = format!("{}-{}", presence::now_ms(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+            let notify::Line::Said { channel, .. } = self.line("memes").await else { unreachable!() };
+            crate::history::store(&self.s.db, &self.key().await, &id, (&who.name, Some(who.id)), text, None, (None, None), true, &[], None, &[]).await.unwrap();
+            notify::channel_line(&self.s.db, &self.s.redis, &self.group, "memes", &notify::Line::Said { channel, id: id.clone() }, who.id, text, &[], told).await;
+            id
+        }
+
+        async fn key(&self) -> String {
+            crate::set_aside::key_of(&self.s.db, &notify::room_of(&self.group, "memes")).await.unwrap().unwrap()
+        }
+
+        async fn sealed(&self, who: &Account) -> i64 {
+            let id = sqlx::query_scalar("INSERT INTO sealed_lines (server, channel, from_id, epoch, v, env, mid) VALUES ($1, 'memes', $2, 1, 1, '{}', uuid_send(gen_random_uuid())) RETURNING id")
+                .bind(&self.group)
+                .bind(who.id)
+                .fetch_one(&self.s.db)
+                .await
+                .unwrap();
+            notify::channel_line(&self.s.db, &self.s.redis, &self.group, "memes", &notify::Line::Sealed(id), who.id, "", &[], &[]).await;
+            id
+        }
+
+        async fn takes(&self, id: &str) {
+            let notify::Line::Said { channel, .. } = self.line("memes").await else { unreachable!() };
+            let mut held = crate::set_aside::hold(&self.s.db, channel).await.ok().unwrap().unwrap();
+            notify::deletes_take_turns(&mut held.tx, channel).await.unwrap();
+            crate::chat::remove_line(held, &mut self.s.redis.clone(), id, &[]).await.ok().unwrap();
+        }
+
+        async fn unsays(&self, id: i64) {
+            let at = crate::shield_groups::SealedAt { server: self.group.clone(), channel: "memes".into(), id };
+            crate::shield_groups::unsay(&self.s, &at).await.ok().unwrap();
+        }
+
+        async fn run(&self, sql: &str, who: &Account) {
+            sqlx::query(sql).bind(who.id).bind(&self.group).execute(&self.s.db).await.unwrap();
+        }
+
+        async fn unread(&self, who: &Account) -> Vec<(i64, String, String, Uuid, bool, bool)> {
+            sqlx::query_as(
+                "SELECT n.id, n.kind, n.text, n.actor_id, n.sealed, n.at = COALESCE((SELECT l.at FROM chat_lines l WHERE l.channel = $2 AND l.id = n.line_id), n.at)
+                 FROM notifications n WHERE n.user_id = $1 AND n.read_at IS NULL ORDER BY n.id",
+            )
+            .bind(who.id)
+            .bind(self.key().await)
+            .fetch_all(&self.s.db)
+            .await
+            .unwrap()
+        }
+
+        async fn words(&self, who: &Account) -> Vec<(String, String)> {
+            self.unread(who).await.into_iter().map(|r| (r.1, r.2)).collect()
+        }
+
         async fn end(self) {
+            sqlx::query(concat!("DELETE FROM chat_lines WHERE channel IN (SELECT ", crate::set_aside::key_sql!("c"), " FROM channels c WHERE c.server = $1)")).bind(&self.group).execute(&self.s.db).await.unwrap();
             sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.group).execute(&self.s.db).await.unwrap();
             sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![self.owner.id, self.friend.id, self.gone.id]).execute(&self.s.db).await.unwrap();
         }
@@ -2506,6 +2563,199 @@ mod tests {
         assert_eq!(fresh, rows_of(&[("general", "chat")]));
         assert_eq!(new, rows_of(&[("general", "chat"), ("memes", "chat")]));
         assert_eq!(told, want, "open pages hear which rows are gone");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_row_falls_back_to_the_newest_older_line_that_is_unread() {
+        let it = Inbox::new("ifb").await;
+        it.said(&it.gone, "first", &[]).await;
+        it.said(&it.friend, "my own", &[]).await;
+        let third = it.said(&it.gone, "third", &[]).await;
+        let fourth = it.said(&it.owner, "fourth", &[]).await;
+        let mut ears = crate::events::tests::Ears::of(&[&it.friend.name]).await;
+        let kinds = ["notification", "notify_removed", "notify_back"];
+        ears.heard_all(&kinds).await;
+        let row = it.unread(&it.friend).await;
+        it.takes(&fourth).await;
+        let after = (it.unread(&it.friend).await, ears.heard_all(&kinds).await.remove(0));
+        let owners = it.words(&it.owner).await;
+        it.takes(&third).await;
+        let next = (it.words(&it.friend).await, it.words(&it.owner).await);
+        ears.heard_all(&kinds).await;
+        let first: String = sqlx::query_scalar("SELECT line_id FROM notifications WHERE user_id = $1 AND read_at IS NULL").bind(it.friend.id).fetch_one(&it.s.db).await.unwrap();
+        it.takes(&first).await;
+        let last = (it.words(&it.friend).await, ears.heard_all(&kinds).await.remove(0));
+        let (friend, gone) = (it.friend.clone(), it.gone.id);
+        it.end().await;
+        let id = row[0].0;
+        assert_eq!(row.len(), 1);
+        assert_eq!(after, (vec![(id, "chat".into(), "third".into(), gone, false, true)], vec![("notify_back".to_owned(), id)]), "the same row, with the older line's words, writer and time, without a ring");
+        assert_eq!(owners, [("chat".to_owned(), "third".to_owned())]);
+        assert_eq!(next, (rows_of(&[("chat", "first")]), rows_of(&[("chat", "my own")])), "each member's own line is passed over: {}", friend.name);
+        assert_eq!(last, (vec![], vec![("notify_removed".to_owned(), id)]), "with nothing left the row goes");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_row_falls_back_to_nothing_a_member_has_read_cleared_or_kept_silent() {
+        const MUTE: &str = "INSERT INTO channel_mutes (user_id, server, channel) VALUES ($1, $2, 'memes')";
+        const UNMUTE: &str = "DELETE FROM channel_mutes WHERE user_id = $1 AND server = $2";
+        const OFF: &str = "UPDATE users SET notify = '{\"chat\": false}' WHERE id = $1 AND $2 <> ''";
+        const KEPT: &str = "WITH r AS (INSERT INTO roles (group_name, name, color) SELECT $2, 'crew', '#ffffff' WHERE $1 IS NOT NULL RETURNING id)
+                            INSERT INTO channel_roles (server, channel, role_id) SELECT $2, 'memes', id FROM r";
+        const LEFT: &str = "DELETE FROM memberships WHERE user_id = $1 AND group_name = $2";
+        const READ: &str = "UPDATE notifications SET read_at = now() WHERE user_id = $1 AND $2 <> ''";
+        const CLEARED: &str = "DELETE FROM notifications WHERE user_id = $1 AND $2 <> ''";
+        const OLD: &str = "UPDATE notifications SET since_line = NULL WHERE user_id = $1 AND $2 <> ''";
+        let cases: [(&str, &[&str], &[&str]); 9] = [
+            ("nothing", &[], &[]),
+            ("muted", &[], &[MUTE]),
+            ("switched off", &[], &[OFF]),
+            ("kept to a role", &[], &[KEPT]),
+            ("left", &[], &[LEFT]),
+            ("read", &[READ], &[]),
+            ("cleared", &[CLEARED], &[]),
+            ("a row from before", &[], &[OLD]),
+            ("muted for one line", &[MUTE, "a line", UNMUTE], &[]),
+        ];
+        let mut got = Vec::new();
+        for (n, (name, between, after)) in cases.into_iter().enumerate() {
+            let it = Inbox::new(&format!("ifs{n}")).await;
+            it.said(&it.owner, "older", &[]).await;
+            for step in between {
+                if *step == "a line" {
+                    it.said(&it.owner, "unheard", &[]).await;
+                } else {
+                    it.run(step, &it.friend).await;
+                }
+            }
+            let newest = it.said(&it.owner, "newest", &[]).await;
+            for step in after {
+                it.run(step, &it.friend).await;
+            }
+            it.takes(&newest).await;
+            got.push((name, it.words(&it.friend).await, it.words(&it.gone).await));
+            it.end().await;
+        }
+        let other = |name: &str| if name == "muted for one line" { rows_of(&[("chat", "unheard")]) } else { rows_of(&[("chat", "older")]) };
+        let want: Vec<_> = cases.iter().map(|(name, ..)| (*name, if *name == "nothing" { other(name) } else { vec![] }, if *name == "kept to a role" { vec![] } else { other(name) })).collect();
+        assert_eq!(got, want);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_line_that_named_a_member_never_comes_back_as_a_channel_row() {
+        let mut got = Vec::new();
+        for cleared in [false, true] {
+            let it = Inbox::new(if cleared { "ifn" } else { "ifm" }).await;
+            it.said(&it.owner, "older", &[]).await;
+            let named = it.said(&it.owner, "hey you", &[it.friend.id]).await;
+            let sql = "INSERT INTO notifications (user_id, kind, actor_id, text, channel, line_id) VALUES ($1, 'mention', $1, 'hey you', $2, $3)";
+            sqlx::query(sql).bind(it.friend.id).bind(notify::room_of(&it.group, "memes")).bind(&named).execute(&it.s.db).await.unwrap();
+            if cleared {
+                it.run("DELETE FROM notifications WHERE user_id = $1 AND kind = 'mention' AND $2 <> ''", &it.friend).await;
+            }
+            let newest = it.said(&it.owner, "newest", &[]).await;
+            it.takes(&newest).await;
+            let fell = (it.words(&it.friend).await, it.words(&it.gone).await);
+            it.takes(&named).await;
+            got.push((fell, (it.words(&it.friend).await, it.words(&it.gone).await)));
+            it.end().await;
+        }
+        let (older, hey) = (rows_of(&[("chat", "older")]), rows_of(&[("chat", "hey you")]));
+        let both = rows_of(&[("mention", "hey you"), ("chat", "older")]);
+        assert_eq!(got, [((both, hey.clone()), (older.clone(), older.clone())), ((older.clone(), hey), (older.clone(), older))]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_locked_line_comes_back_without_words() {
+        let it = Inbox::new("ifl").await;
+        it.said(&it.owner, "plain", &[]).await;
+        let first = it.sealed(&it.gone).await;
+        let second = it.sealed(&it.owner).await;
+        let seen = async || it.unread(&it.friend).await.into_iter().map(|r| (r.2, r.3, r.4)).collect::<Vec<_>>();
+        it.unsays(second).await;
+        let locked = seen().await;
+        it.unsays(first).await;
+        let plain = seen().await;
+        let (owner, gone) = (it.owner.id, it.gone.id);
+        it.end().await;
+        assert_eq!(locked, [(String::new(), gone, true)]);
+        assert_eq!(plain, [("plain".to_owned(), owner, false)]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_fall_back_that_can_not_finish_drops_the_row() {
+        let it = Inbox::new("ift").await;
+        it.said(&it.gone, "older", &[]).await;
+        let newest = it.said(&it.owner, "newest", &[]).await;
+        let mut held = it.s.db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(it.gone.id).execute(&mut *held).await.unwrap();
+        let went = tokio::time::timeout(std::time::Duration::from_secs(10), it.takes(&newest)).await.is_ok();
+        held.rollback().await.unwrap();
+        let left = it.words(&it.friend).await;
+        let there: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_lines WHERE id = $1 AND channel = $2").bind(&newest).bind(it.key().await).fetch_one(&it.s.db).await.unwrap();
+        it.end().await;
+        assert_eq!((went, left, there), (true, vec![], 0));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn deletes_lines_and_reads_at_once_leave_one_row_about_a_line_that_is_there() {
+        let it = std::sync::Arc::new(Inbox::new("ifr").await);
+        let mut wrong = Vec::new();
+        let mut kept = 0;
+        for round in 0..24 {
+            let mut lines = Vec::new();
+            for n in 0..4 {
+                lines.push(it.said(&it.owner, &format!("{round} line {n}"), &[]).await);
+            }
+            let upto: i64 = sqlx::query_scalar("SELECT max(id) FROM notifications WHERE user_id = $1").bind(it.friend.id).fetch_one(&it.s.db).await.unwrap();
+            let mut going = Vec::new();
+            for id in [lines[3].clone(), lines[2].clone()] {
+                let it = it.clone();
+                going.push(tokio::spawn(async move { it.takes(&id).await }));
+            }
+            if round % 3 == 1 {
+                let it = it.clone();
+                going.push(tokio::spawn(async move {
+                    it.said(&it.owner, "new", &[]).await;
+                }));
+            }
+            if round % 3 == 2 {
+                let it = it.clone();
+                going.push(tokio::spawn(async move {
+                    notify::channel_read(&it.s.db, it.friend.id, false, &notify::room_of(&it.group, "memes"), Some(upto)).await.unwrap();
+                }));
+            }
+            for one in going {
+                one.await.unwrap();
+            }
+            for who in [&it.friend, &it.gone] {
+                let there: Vec<(String, bool)> = sqlx::query_as(
+                    "SELECT n.text, EXISTS (SELECT 1 FROM chat_lines l WHERE l.channel = $2 AND l.id = n.line_id) FROM notifications n WHERE n.user_id = $1 AND n.read_at IS NULL",
+                )
+                .bind(who.id)
+                .bind(it.key().await)
+                .fetch_all(&it.s.db)
+                .await
+                .unwrap();
+                let read = round % 3 == 2 && who.id == it.friend.id;
+                let text = if round % 3 == 1 { "new".to_owned() } else { format!("{round} line 1") };
+                let want = if read { vec![] } else { vec![(text, true)] };
+                kept += there.len();
+                if there != want {
+                    wrong.push(format!("round {round}, {}: {there:?}, not {want:?}", who.name));
+                }
+            }
+            it.run("DELETE FROM notifications WHERE user_id = $1 OR channel = $2 || '/memes'", &it.friend).await;
+        }
+        std::sync::Arc::into_inner(it).unwrap().end().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert_eq!(kept, 40);
     }
 
     #[tokio::test]

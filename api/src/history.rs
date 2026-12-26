@@ -688,7 +688,7 @@ pub(crate) fn stream_id(raw: &str) -> Result<String, ApiError> {
     Ok(raw.to_owned())
 }
 
-fn at_seq(id: &str) -> Option<(DateTime<Utc>, i64)> {
+pub(crate) fn at_seq(id: &str) -> Option<(DateTime<Utc>, i64)> {
     let mut parts = id.split('-');
     let head = parts.next()?;
     let tail = parts.next()?;

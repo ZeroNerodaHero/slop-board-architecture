@@ -1771,7 +1771,7 @@ pub(crate) async fn was_deleted(r: &Redis, channel: Uuid, id: &str) -> Result<bo
     r.clone().exists(deleted_key(channel, id)).await
 }
 
-pub(crate) async fn remove_line(Held { uid, mut tx, room, key, slot }: Held, r: &mut Redis, id: &str) -> Result<(), crate::ApiError> {
+pub(crate) async fn remove_line(Held { uid, mut tx, room, key, slot }: Held, r: &mut Redis, id: &str, admins: &[Uuid]) -> Result<(), crate::ApiError> {
     let room = room.as_str();
     reactions::lock_line(&mut tx, &format!("{key} {id}")).await?;
     let oldest: StreamRangeReply = r.xrange_count(room_key(room), "-", "+", 1).await?;
@@ -1785,7 +1785,7 @@ pub(crate) async fn remove_line(Held { uid, mut tx, room, key, slot }: Held, r: 
         .xdel(room_key(room), &[id])
         .query_async(r)
         .await?;
-    let gone = crate::notify::drop_line(&mut tx, room, &key, uid, id).await?;
+    let dropped = crate::notify::drop_line(&mut tx, room, &key, uid, id, admins).await?;
     if !crate::slots::is_preview() {
         history::unquote(&mut *tx, &key, id).await?;
         sqlx::query("DELETE FROM chat_lines WHERE channel = $1 AND id = $2").bind(&key).bind(id).execute(&mut *tx).await?;
@@ -1795,7 +1795,7 @@ pub(crate) async fn remove_line(Held { uid, mut tx, room, key, slot }: Held, r: 
     sqlx::query("DELETE FROM chat_embeds WHERE channel = $1 AND line_id = $2").bind(&key).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     drop(slot);
-    crate::notify::tell_gone(r, &gone).await;
+    crate::notify::tell_dropped(r, dropped).await;
     let key = react_key(room);
     let _: (Option<String>, bool) = redis::pipe()
         .atomic()
@@ -4025,7 +4025,7 @@ mod tests {
         let one = say_in(&rig.redis, &room, &[("from", ann_name.as_str()), ("text", "one"), ("v", "1"), ("uid", uid.as_str())]).await;
         let gone = say_in(&rig.redis, &room, &[("from", "bob"), ("text", "deleted"), ("v", "0")]).await;
         let two = say_in(&rig.redis, &room, &[("from", "bob"), ("text", "two"), ("v", "0")]).await;
-        remove_line(held_by_name(&rig.pool, &room).await, &mut rig.redis.clone(), &gone).await.unwrap();
+        remove_line(held_by_name(&rig.pool, &room).await, &mut rig.redis.clone(), &gone, &[]).await.unwrap();
         reactions::set_line(&rig.pool, &room, &one, ann, "🔥", true).await.unwrap();
 
         let (status, cache, answer) = latest_of(&rig, &format!("/chat/{room}/before"), None).await;
@@ -5195,7 +5195,7 @@ mod tests {
         let quote = serde_json::json!({ "id": first, "from": "someone", "text": "marmalade", "verified": true, "images": 0 }).to_string();
         let answer = say_in(&desk.rig.redis, &desk.room("plans"), &[("from", "someone"), ("text", "yes"), ("v", "0"), ("r", &quote)]).await;
         let mut r = desk.rig.redis.clone();
-        remove_line(held_by_name(&desk.rig.pool, &desk.room("plans")).await, &mut r, &first).await.unwrap();
+        remove_line(held_by_name(&desk.rig.pool, &desk.room("plans")).await, &mut r, &first, &[]).await.unwrap();
         let shown = async |channel: &str| latest_of(&desk.rig, &format!("/chat/{}/before", desk.room(channel)), None).await.2["lines"][0]["reply"].clone();
         let gone = serde_json::json!({ "id": first, "gone": true });
         assert_eq!(shown("plans").await, gone);
@@ -5206,7 +5206,7 @@ mod tests {
         let _: i64 = r.xdel(room_key(&ideas), &[&answer]).await.unwrap();
         let _: f64 = r.zincr(gone_key(&ideas), &first, -1000.0 * 2.0 * DELETED_SECS as f64).await.unwrap();
         let next = desk.line_there("ideas", "next", false).await;
-        remove_line(held_by_name(&desk.rig.pool, &ideas).await, &mut r, &next).await.unwrap();
+        remove_line(held_by_name(&desk.rig.pool, &ideas).await, &mut r, &next, &[]).await.unwrap();
         let known: Vec<String> = r.zrange(gone_key(&ideas), 0, -1).await.unwrap();
         assert_eq!(known, [next], "no line that is left can quote the first one");
         desk.close().await;
@@ -6542,7 +6542,7 @@ mod tests {
             assert_eq!(rt_ask(&rig, &room, &old_cookie, a_line("old page")).await["type"], "ack");
         }
         let with_old = kept_in(&rig, &room).await;
-        remove_line(held_by_name(&rig.pool, &room).await, &mut rig.redis.clone(), first["id"].as_str().unwrap()).await.unwrap();
+        remove_line(held_by_name(&rig.pool, &room).await, &mut rig.redis.clone(), first["id"].as_str().unwrap(), &[]).await.unwrap();
         let deleted = rt_ask(&rig, &room, &ann_cookie, line("hello")).await;
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&server).execute(&rig.pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![ann, bob, old]).execute(&rig.pool).await.unwrap();

@@ -21,6 +21,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0017-hidden-channels", include_str!("../migrations/0017-hidden-channels.sql")),
     ("0018-notification-since", include_str!("../migrations/0018-notification-since.sql")),
     ("0019-files-to-let-go", include_str!("../migrations/0019-files-to-let-go.sql")),
+    ("0020-notification-passed", include_str!("../migrations/0020-notification-passed.sql")),
 ];
 
 const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
@@ -33,6 +34,7 @@ const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
     "0015-notification-line",
     "0017-hidden-channels",
     "0018-notification-since",
+    "0020-notification-passed",
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {

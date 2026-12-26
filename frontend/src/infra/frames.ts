@@ -4,6 +4,19 @@ export type Presence = 'offline' | 'online' | 'dnd';
 export type PresenceChoice = 'online' | 'dnd' | 'invisible';
 export type NotificationKind = 'follow' | 'dm' | 'chat' | 'mention' | 'shield' | 'friend_ask';
 
+export interface NotificationWords {
+  kind: NotificationKind;
+  name: string;
+  verified: boolean;
+  avatar: number | null;
+  at: number;
+  text: string;
+  session: number | null;
+  actor?: string;
+  channel?: string;
+  sealed?: boolean;
+}
+
 export function groupTopic(name: string): string {
   return `group:${name}`;
 }
@@ -114,25 +127,10 @@ export type ServerFrame =
   | { type: 'dm_delete'; id: number; from: string; to: string }
   | { type: 'dm_delete_many'; ids: number[]; from: string; to: string }
   | { type: 'dm_read'; name: string; peer: string; peer_id: string; id: number }
-  | {
-      type: 'notification';
-      to?: string;
-      to_id?: string;
-      id: number;
-      kind: NotificationKind;
-      name: string;
-      actor: string;
-      verified: boolean;
-      avatar: number | null;
-      at: number;
-      text: string;
-      session: number | null;
-      channel?: string;
-      sealed?: boolean;
-    }
+  | ({ type: 'notification'; to?: string; to_id?: string; id: number } & NotificationWords)
   | { type: 'notify_read'; name: string; id: number }
   | { type: 'notify_removed'; name: string; id: number }
-  | { type: 'notify_back'; name: string; id: number }
+  | { type: 'notify_back'; name: string; id: number; row?: NotificationWords }
   | { type: 'follows_changed'; to: string; to_id?: string; by?: number }
   | { type: 'asks_changed'; to: string; to_id?: string }
   | { type: 'chat_read'; name: string; channel: string; id?: number }
