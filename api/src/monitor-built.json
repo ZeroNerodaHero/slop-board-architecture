@@ -6982,6 +6982,13 @@
   ],
   "removed": [
     {
+      "id": "phone-profile-facts",
+      "name": "buttons, bell and joined line on the phone profile",
+      "what": "\"edit profile\", \"friends\", the bell, the joined day and the friend count. Settings, friends and notifications are on the account page, behind your picture on the home page.",
+      "date": "2026-12-25",
+      "pr": 2087
+    },
+    {
       "id": "phone-site-stats",
       "name": "site totals on the phone boards tab",
       "what": "Five rows that counted posts, boards, threads, images and archived threads. The newest posts are there now, and a computer still shows the totals.",
