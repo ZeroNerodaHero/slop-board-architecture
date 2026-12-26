@@ -503,6 +503,18 @@ async fn with_saved(s: &ChatState, room: &str, live: Vec<Line>, before: Option<&
     Ok(lines)
 }
 
+fn saved_sql(rooms: usize) -> String {
+    let most = if rooms == 1 { "$5" } else { "asked.most" };
+    format!(
+        "SELECT {LINE_COLUMNS} FROM unnest($1::text[], $2::timestamptz[], $3::bigint[], $4::bigint[]) AS asked(room, at, seq, most)
+         JOIN channels k ON {} CROSS JOIN LATERAL (SELECT c.*, asked.room FROM chat_lines c WHERE c.channel = {} AND (c.at, c.seq) < (asked.at, asked.seq)
+                             ORDER BY c.at DESC, c.seq DESC LIMIT {most}) l
+         {LINE_SPEAKER} ORDER BY l.at, l.seq",
+        named_sql!("k", "asked.room"),
+        key_sql!("k")
+    )
+}
+
 pub(crate) async fn fill_pages(db: &PgPool, pages: &mut [(String, Vec<Line>)], before: Option<&str>, limit: usize) -> Result<(), sqlx::Error> {
     let apart = crate::slots::is_preview();
     let mut asked: (Vec<String>, Vec<DateTime<Utc>>, Vec<i64>, Vec<i64>) = Default::default();
@@ -520,15 +532,12 @@ pub(crate) async fn fill_pages(db: &PgPool, pages: &mut [(String, Vec<Line>)], b
     if asked.0.is_empty() {
         return Ok(());
     }
-    let sql = format!(
-        "SELECT {LINE_COLUMNS} FROM unnest($1::text[], $2::timestamptz[], $3::bigint[], $4::bigint[]) AS asked(room, at, seq, most)
-         JOIN channels k ON {} CROSS JOIN LATERAL (SELECT c.*, asked.room FROM chat_lines c WHERE c.channel = {} AND (c.at, c.seq) < (asked.at, asked.seq)
-                             ORDER BY c.at DESC, c.seq DESC LIMIT asked.most) l
-         {LINE_SPEAKER} ORDER BY l.at, l.seq",
-        named_sql!("k", "asked.room"),
-        key_sql!("k")
-    );
-    let rows: Vec<LineRow> = sqlx::query_as(&sql).bind(&asked.0).bind(&asked.1).bind(&asked.2).bind(&asked.3).fetch_all(db).await?;
+    let sql = saved_sql(asked.0.len());
+    let mut query = sqlx::query_as::<_, LineRow>(&sql).bind(&asked.0).bind(&asked.1).bind(&asked.2).bind(&asked.3);
+    if let [most] = asked.3[..] {
+        query = query.bind(most);
+    }
+    let rows = query.fetch_all(db).await?;
     let mut saved: HashMap<String, Vec<Line>> = HashMap::new();
     for row in rows {
         saved.entry(row.room().to_owned()).or_default().push(line_of(row));
@@ -1011,6 +1020,88 @@ mod tests {
             let plan = query.bind(SEARCH_LIMIT).fetch_all(&mut *tx).await.unwrap().join("\n");
             assert!(plan.contains(index) && !plan.contains("Seq Scan on chat_lines"), "{q}: {plan}");
             assert!(!plan.contains("rows=20000"), "{q} reads the whole channel: {plan}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn older_lines_of_one_channel_read_no_whole_users_table() {
+        use crate::auth::tests::test_db;
+
+        let pool = test_db().await;
+        let run = std::process::id();
+        let room = format!("room9-{run}/talk");
+        crate::set_aside::tests::open_room(&pool, &room).await;
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("INSERT INTO users (name) SELECT 'plan9-' || $1 || '-' || n FROM generate_series(1, 8000) n").bind(run.to_string()).execute(&mut *tx).await.unwrap();
+        sqlx::query(
+            "INSERT INTO chat_lines (channel, id, at, seq, speaker, user_id, text, verified)
+             SELECT $1, n || '-0', to_timestamp(n), 0, u.name, u.id, 'words', true FROM generate_series(1, 20000) n JOIN users u ON u.name = 'plan9-' || $2 || '-' || (n % 8000 + 1)",
+        )
+        .bind(&room)
+        .bind(run.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::raw_sql("ALTER TABLE chat_lines ALTER COLUMN channel SET (n_distinct = 1); ANALYZE chat_lines; ANALYZE users").execute(&mut *tx).await.unwrap();
+        let most = 10_i64;
+        let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN (COSTS OFF) {}", saved_sql(1)))
+            .persistent(false)
+            .bind(vec![room])
+            .bind(vec![DateTime::from_timestamp(15000, 0).unwrap()])
+            .bind(vec![0_i64])
+            .bind(vec![most])
+            .bind(most)
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+        let plan = plan.join("\n");
+        assert!(plan.contains("users_id_idx") && !plan.contains("Seq Scan on users"), "{plan}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_asked_alone_gets_the_lines_the_whole_group_gives_it() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let run = std::process::id();
+        let names = [format!("ann10-{run}"), format!("bob10-{run}")];
+        let ids = [row(&pool, &names[0], Some("h")).await, row(&pool, &names[1], None).await];
+        let mut rooms = Vec::new();
+        for (name, many) in [("empty", 0), ("few", 7), ("some", 40), ("many", 160)] {
+            let room = format!("room10-{run}/{name}");
+            crate::set_aside::tests::open_room(&pool, &room).await;
+            for n in 0..many {
+                let who = rand::random::<usize>() % 3;
+                let speaker = names.get(who).map_or("guest", String::as_str);
+                let id = format!("{}-{n}", 1729000000000 + rand::random::<u64>() % 60);
+                store(&pool, &room, &id, (speaker, ids.get(who).copied()), &format!("{name} {n}"), None, (None, None), who < 2, &[], None, &[]).await.unwrap();
+            }
+            rooms.push(room);
+        }
+        rooms.push(format!("room10-{run}/gone"));
+        for limit in [1, 6, 50, 200] {
+            for before in [None, Some("1729000000030-20")] {
+                let mut whole: Vec<(String, Vec<Line>)> = rooms.iter().map(|room| (room.clone(), Vec::new())).collect();
+                fill_pages(&pool, &mut whole, before, limit).await.unwrap();
+                let first: Vec<(String, Vec<Line>)> = whole.iter().map(|(room, lines)| (room.clone(), lines[rand::random::<usize>() % (lines.len() + 1)..].to_vec())).collect();
+                let mut again = first.clone();
+                fill_pages(&pool, &mut again, before, limit).await.unwrap();
+                assert_eq!(json!(again), json!(whole), "limit {limit} before {before:?}: what redis holds is only filled up");
+                for (page, whole) in first.into_iter().zip(&whole) {
+                    for page in [page, (whole.0.clone(), Vec::new())] {
+                        let mut alone = [page];
+                        fill_pages(&pool, &mut alone, before, limit).await.unwrap();
+                        assert_eq!(json!(alone[0]), json!(whole), "limit {limit} before {before:?}");
+                    }
+                }
+                let sizes: Vec<usize> = whole.iter().map(|(_, lines)| lines.len()).collect();
+                if before.is_none() {
+                    assert_eq!(sizes, [0, limit.min(7), limit.min(40), limit.min(160), 0]);
+                }
+            }
         }
     }
 
