@@ -11,6 +11,7 @@ const SWIPE_REST_MS = 200;
 const STUCK_SWIPES = 8;
 const LEFT = 50;
 const OPENINGS = 4;
+const BLANK_OPENINGS = 5;
 const TURNS = 8;
 const TURN_PX = 100;
 const TURNED_PX = 250;
@@ -161,10 +162,13 @@ async function open(browser, { count = 1200, phone = false, media = false, uneve
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => state === 'hidden' });
       document.dispatchEvent(new Event('visibilitychange'));
     }, state);
-  at.load = async () => {
+  at.reload = async () => {
     await page.goto(`${BASE}/news`, { waitUntil: 'domcontentloaded' });
     await wait(500);
     await page.goto(`${BASE}/groups/${NAME}`, { waitUntil: 'commit' });
+  };
+  at.load = async () => {
+    await at.reload();
     await page.waitForFunction(([list, id]) => {
       const row = document.querySelector(`${list} [data-id="${id}"]`)?.getBoundingClientRect();
       const box = document.querySelector(list)?.getBoundingClientRect();
@@ -663,6 +667,45 @@ CASES['the wheel right after a chat of uneven lines opens goes as far as it is t
   }
   expect(rests.every((gap) => Math.abs(gap - TURNS * TURN_PX) <= TURNED_PX), `${TURNS * TURN_PX}px turned, ${rests.join(', ')}px from the end`);
   at.info = `${rests.join(', ')}px from the end`;
+}, { count: 220, uneven: true }];
+
+CASES['a wheel turned while a chat of uneven lines is still blank counts from the newest line'] = [async (at) => {
+  const { page } = at;
+  const newest = [LIST, idOf(220)];
+  await at.load();
+  const box = await page.locator(LIST).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const rests = [];
+  let early = 0;
+  for (let i = 0; i < BLANK_OPENINGS; i++) {
+    await at.reload();
+    await page.waitForFunction(([list, id]) => {
+      if (!document.querySelector(`${list} [data-id="${id}"]`)) return false;
+      const el = document.querySelector(list);
+      window.early = 0;
+      const drawn = () => {
+        const row = el.querySelector(`[data-id="${id}"]`)?.getBoundingClientRect();
+        const edge = el.getBoundingClientRect();
+        window.shown ||= !!row && row.top >= edge.top && row.bottom <= edge.bottom + 1 && getComputedStyle(el.querySelector('[data-testid=virtuoso-item-list]')).visibility !== 'hidden';
+        if (!window.shown) requestAnimationFrame(drawn);
+      };
+      drawn();
+      window.addEventListener('wheel', () => (window.early += window.shown ? 0 : 1), { capture: true, passive: true });
+      return true;
+    }, newest, { polling: 'raf' });
+    for (let turn = 0; turn < TURNS; turn++) {
+      await page.mouse.wheel(0, -TURN_PX);
+      await wait(20);
+    }
+    await wait(1500);
+    early += await page.evaluate(() => window.early);
+    rests.push(await page.evaluate((list) => {
+      const el = document.querySelector(list);
+      return Math.round(el.scrollHeight - el.scrollTop - el.clientHeight);
+    }, LIST));
+  }
+  expect(rests.every((gap) => Math.abs(gap - TURNS * TURN_PX) <= TURNED_PX), `${TURNS * TURN_PX}px turned, ${rests.join(', ')}px from the end`);
+  at.info = `${rests.join(', ')}px from the end, ${early} turns while blank`;
 }, { count: 220, uneven: true }];
 
 async function main() {
