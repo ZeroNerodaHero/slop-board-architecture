@@ -39,6 +39,7 @@ export interface FoundGroup {
   color: string;
   icon: number | null;
   mine: boolean;
+  members?: number;
   line: string;
 }
 
@@ -48,11 +49,13 @@ export interface FoundPerson {
   verified: boolean;
   oauth_verified: boolean;
   following: boolean;
+  added_you?: boolean;
 }
 
 export interface FoundKind<T> {
   items: T[];
   more: boolean;
+  total?: number;
   next?: string;
 }
 
@@ -78,6 +81,14 @@ type Asked = Pick<SiteAnswer, 'words' | 'board'> & { archived: boolean };
 const keyOf = ({ words, board, archived }: Asked) => [KEY, board, words, ...(archived ? ['archived'] : [])];
 
 dropOnSignChange({ queryKey: [KEY] });
+
+function markFound<K extends 'people' | 'groups'>(kind: K, name: string, change: Partial<SiteFound[K]['items'][number]>) {
+  const mark = (page: SiteAnswer): SiteAnswer => ({ ...page, [kind]: { ...page[kind], items: page[kind].items.map((one) => (one.name === name ? { ...one, ...change } : one)) } });
+  queryClient.setQueriesData<InfiniteData<SiteAnswer>>({ queryKey: [KEY] }, (old) => old && { ...old, pages: old.pages.map(mark) });
+}
+
+export const markFoundPerson = (name: string, following: boolean) => markFound('people', name, { following });
+export const markFoundGroup = (name: string, mine: boolean) => markFound('groups', name, { mine });
 
 async function ask({ words, board, archived }: Asked, from: string | null, signal: AbortSignal): Promise<SiteAnswer> {
   const cut = new AbortController();

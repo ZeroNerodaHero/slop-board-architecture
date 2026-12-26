@@ -8,6 +8,7 @@ import { PRESENCE_RANK } from '@/infra/atoms/presence-atoms';
 import { onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
 import { isValidName } from '@/infra/names';
+import { markFoundPerson } from '@/infra/site-search';
 import { store } from '@/infra/store';
 import { storedAtom } from '@/infra/stored-atom';
 
@@ -234,6 +235,7 @@ function markSearch(name: string, following: boolean) {
   const shown = store.get(searchResultsAtom);
   store.set(searchResultsAtom, { ...shown, hits: mark(shown.hits) });
   for (const [letters, answer] of answers) answers.set(letters, { ...answer, hits: mark(answer.hits) });
+  markFoundPerson(name, following);
 }
 
 function markPeek(name: string, following: boolean) {

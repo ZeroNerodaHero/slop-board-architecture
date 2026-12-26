@@ -269,16 +269,32 @@ fn search_pattern(q: &str) -> String {
     }
 }
 
-type HitRow = (String, bool, Option<i64>, String, bool, String, bool, bool);
+type PersonRow = (String, bool, Option<i64>, String, bool, String, bool, bool);
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct HitRow {
+    pub(crate) name: String,
+    pub(crate) verified: bool,
+    pub(crate) avatar: Option<i64>,
+    pub(crate) bio: String,
+    pub(crate) following: bool,
+    pub(crate) added_you: bool,
+    pub(crate) status: String,
+    pub(crate) oauth_verified: bool,
+    pub(crate) has_page: bool,
+    pub(crate) total: i64,
+}
 
 pub(crate) async fn search_rows(db: impl sqlx::PgExecutor<'_>, q: &str, me: Option<Uuid>, limit: i64) -> Result<Vec<HitRow>, sqlx::Error> {
     sqlx::query_as(concat!(
-        "SELECT u.name, u.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, u.bio,
-                EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followed_id = u.id), u.status, ",
+        "SELECT u.name, u.password_hash IS NOT NULL AS verified, (EXTRACT(EPOCH FROM u.avatar_at))::bigint AS avatar, u.bio,
+                EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.followed_id = u.id) AS following,
+                EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = u.id AND f.followed_id = $2) AS added_you, u.status, ",
         crate::oauth::linked_sql!("u"),
-        ", ",
+        " AS oauth_verified, ",
         crate::about_blocks::has_page_sql!("u"),
-        " FROM (SELECT u.id FROM users u
+        " AS has_page, hit.total
+         FROM (SELECT u.id, count(*) OVER () AS total FROM users u
                WHERE u.name LIKE $4
                ORDER BY u.name = $1 DESC, starts_with(u.name, $1) DESC, (u.password_hash IS NOT NULL) DESC, u.name
                LIMIT $3) hit
@@ -293,7 +309,7 @@ pub(crate) async fn search_rows(db: impl sqlx::PgExecutor<'_>, q: &str, me: Opti
     .await
 }
 
-async fn people_rows(db: &PgPool, me: Option<Uuid>) -> Result<Vec<HitRow>, sqlx::Error> {
+async fn people_rows(db: &PgPool, me: Option<Uuid>) -> Result<Vec<PersonRow>, sqlx::Error> {
     sqlx::query_as(concat!(
         "SELECT u.name, u.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM u.avatar_at))::bigint, u.bio,
                 EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followed_id = u.id), u.status, ",
@@ -318,11 +334,11 @@ async fn search(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Re
     }
     crate::auth::limit(&s, &format!("rl:search:ip:{}", counted_ip(&headers)), SEARCH_WINDOW_SECS, SEARCH_PER_MINUTE, "too many searches. wait a minute").await?;
     let rows = search_rows(&s.db, &q, me.as_ref().map(|a| a.id), SEARCH_LIMIT).await?;
-    let people: Vec<(String, Status)> = rows.iter().map(|r| choice(&r.0, &r.5)).collect();
+    let people: Vec<(String, Status)> = rows.iter().map(|r| choice(&r.name, &r.status)).collect();
     let words = words(&s, &people).await?;
-    let out = rows.into_iter().map(|(name, verified, avatar, bio, following, _, oauth_verified, has_page)| {
-        let word = words.get(&name).copied().unwrap_or(Presence::Offline);
-        json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "bio": bio, "presence": word, "following": following, "has_page": has_page })
+    let out = rows.into_iter().map(|r| {
+        let word = words.get(&r.name).copied().unwrap_or(Presence::Offline);
+        json!({ "name": r.name, "verified": r.verified, "oauth_verified": r.oauth_verified, "avatar": r.avatar, "bio": r.bio, "presence": word, "following": r.following, "has_page": r.has_page })
     });
     Ok(Json(Value::Array(out.collect())))
 }
@@ -372,12 +388,12 @@ mod tests {
         let fan = row(&pool, &format!("nsfan{run}"), Some("h")).await;
         assert!(crate::groups::add_member(&pool, member, &group).await.unwrap().joined);
         let found = search_rows(&pool, &name, Some(fan), SEARCH_LIMIT).await.unwrap();
-        assert!(found.iter().any(|r| r.0 == name), "user search still finds them");
+        assert!(found.iter().any(|r| r.name == name), "user search still finds them");
         let people = people_rows(&pool, Some(fan)).await.unwrap();
         assert!(people.iter().any(|r| r.0 == name), "the people list still lists them");
         sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2)").bind(fan).bind(member).execute(&pool).await.unwrap();
         let followed = search_rows(&pool, &name, Some(fan), SEARCH_LIMIT).await.unwrap();
-        assert!(followed.iter().any(|r| r.0 == name && r.4), "following them still works");
+        assert!(followed.iter().any(|r| r.name == name && r.following), "following them still works");
         assert!(crate::groups::badge_of(&pool, &name).await.unwrap().is_none(), "only the nsfw group's badge stays off their card");
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![member, fan]).execute(&pool).await.unwrap();

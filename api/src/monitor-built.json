@@ -4052,8 +4052,8 @@
       "pr": 1886,
       "how": [
         "Before you type it shows your last 4 favorites and the last 10 threads you opened, with their pictures. Threads you posted in fill free places. Only you see them.",
-        "Results come while you type: up to 20 threads with the picture of their first post, then boards, groups and people.",
-        "Archived threads count too, replies do not. Type a board's name like /tech/ and a space to search only that board.",
+        "Results come while you type: up to 20 threads, archived ones too, with the picture of their first post. People are after the first thread, groups after the third, boards after the fifth, and you swipe them sideways.",
+        "Add a friend, take a request back or accept one under the face. Type a board's name like /tech/ and a space to search only that board.",
         "Private and nsfw groups only show for their members, hidden words stay hidden, and it never looks in private messages or group chats."
       ],
       "also": [

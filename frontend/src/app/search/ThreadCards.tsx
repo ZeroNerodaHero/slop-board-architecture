@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Ago } from '@/app/board/clock'
@@ -14,7 +15,7 @@ import { foundLine } from '@/utils/found-words'
 
 const NARROW_LEAD = 10
 
-export const HEADING = 'flex h-8 items-center border-b border-secondaryStroke px-3 font-code text-[11px] leading-none text-textTertiary'
+const HEADING = 'flex h-8 items-center border-b border-secondaryStroke px-3 font-code text-[11px] leading-none text-textTertiary'
 
 type CardThread = FoundThread & { unread?: number }
 
@@ -122,6 +123,12 @@ function sizeOf(at: number, count: number, growing: boolean, few: boolean): Size
   return at < 3 ? 'half' : 'mini'
 }
 
+export interface Between {
+  key: string
+  after: number
+  node: ReactNode
+}
+
 export function ThreadCards({
   name,
   title,
@@ -130,7 +137,8 @@ export function ThreadCards({
   bare = false,
   growing = false,
   few = false,
-  headed = false
+  headed = false,
+  between = []
 }: {
   name: string
   title: string
@@ -140,6 +148,7 @@ export function ThreadCards({
   growing?: boolean
   few?: boolean
   headed?: boolean
+  between?: Between[]
 }) {
   if (threads.length === 0) return null
   const shown = growing && threads.length % 2 === 0 ? threads.slice(0, -1) : threads
@@ -147,9 +156,16 @@ export function ThreadCards({
     <section aria-label={title} data-found={name}>
       {headed && <h2 className={HEADING}>{title}</h2>}
       <ul className="grid grid-cols-2 pb-1">
-        {shown.map((thread, i) => (
-          <Card key={placeOf(thread)} thread={thread} words={words} bare={bare} size={sizeOf(i, shown.length, growing, few)} right={few ? i % 2 === 1 : i % 2 === 0} />
-        ))}
+        {shown.flatMap((thread, i) => [
+          <Card key={placeOf(thread)} thread={thread} words={words} bare={bare} size={sizeOf(i, shown.length, growing, few)} right={few ? i % 2 === 1 : i % 2 === 0} />,
+          ...between
+            .filter(({ after }) => Math.min(after, shown.length) === i + 1)
+            .map(({ key, node }) => (
+              <li key={key} className="col-span-2 min-w-0">
+                {node}
+              </li>
+            ))
+        ])}
       </ul>
     </section>
   )

@@ -17,6 +17,17 @@ export const FRIEND_WORDS: Record<FriendState, FriendWords> = {
   friends: { word: 'friends', act: 'unfriend', about: (name) => `unfriend ${name}` }
 };
 
+export const SMALL_FRIEND_WORDS: Record<FriendState, string> = {
+  follow: 'add friend',
+  following: 'added',
+  unknown: 'add friend',
+  none: 'add friend',
+  asked: 'accept',
+  added: 'added',
+  sent: 'request sent',
+  friends: 'friend'
+};
+
 interface Pair {
   guest: boolean;
   added: boolean;

@@ -118,7 +118,7 @@ const seen = (page) =>
       caret: document.querySelector('#phone-board-search')?.selectionStart,
       shows: document.querySelector('[data-search-found], [data-search-yours]')?.getClientRects().length > 0,
       kinds: [...document.querySelectorAll('[data-found]')].map((part) => part.dataset.found).join(' '),
-      hits: [...document.querySelectorAll('[data-found=threads] li a')].map((row) => [...row.lastElementChild.children].map((part) => part.textContent).join('|')),
+      hits: [...document.querySelectorAll('[data-found=threads] [data-card]')].map((row) => [...row.lastElementChild.children].map((part) => part.textContent).join('|')),
       yours: document.querySelectorAll('[data-search-yours] li a').length,
       named: [...document.querySelectorAll('[data-search-yours] [data-line]')].filter((line) => /^\/[\w-]+\//.test(line.textContent)).length,
       nothing: document.querySelector('#search-nothing')?.textContent,
@@ -171,7 +171,7 @@ const start = async (page, words) => {
   if (words) await page.keyboard.type(words);
 };
 const apples = (now) => now.words === 'APPLE' && now.chip === '/tech/' && now.hits.length >= 19 && now.hits.every((row) => row.startsWith('Apple'));
-const site = (now) => now.chip === undefined && now.kinds === 'threads boards people';
+const site = (now) => now.chip === undefined && now.kinds === 'threads people boards';
 const back = (page) => page.evaluate(() => history.back());
 const plain = (now, top) => !now.field && !now.shows && now.rows.length === 60 && now.top === top && now.path === '/board/tech';
 

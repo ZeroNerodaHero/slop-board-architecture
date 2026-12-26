@@ -17,12 +17,15 @@ a thread does.
   "boards":  { "items": [{ "slug", "title", "hue" }], "more": false },
   "threads": { "items": [{ "board", "hue", "slug", "subject", "archived", "at", "line", "excerpt", "no", "text", "thumb", "video", "replies", "images", "lastPostAt" }], "more": false },
   "replies": { "items": [], "more": false },
-  "groups":  { "items": [{ "name", "slug", "title", "tag", "color", "icon", "mine", "line" }], "more": false },
-  "people":  { "items": [{ "name", "verified", "oauth_verified", "avatar", "following" }], "more": false }
+  "groups":  { "items": [{ "name", "slug", "title", "tag", "color", "icon", "mine", "members", "line" }], "more": false },
+  "people":  { "items": [{ "name", "verified", "oauth_verified", "avatar", "following", "added_you" }], "more": false }
 }
 ```
 
-- 20 threads and 5 of each other kind at most. `more` says there is at least one more.
+- 20 threads and 5 of each other kind at most. `more` says there is at least one more. for groups and people
+  `total` is there with it and counts all of them, a private group left out.
+- `following` says you added the person, `added_you` that they added you: both are friends, one is a request. signed out both are false.
+- `members` is how many are in the group.
 - `replies` is always empty. it is there for pages from before 2026-12-25, which read it, and nothing looks replies up.
 - `line` is the piece of the text around the first found word, 200 letters at most. a thread found by its title has
   `line: null`.
@@ -90,7 +93,17 @@ use its index or walk back from the newest post. measured on 60,000 threads (29,
 - `useSiteSearch` (`frontend/src/infra/site-search.ts`) asks 200 ms after the last letter. each answer is stored under its
   words, so a late one never replaces a newer one, and the last answer stays on screen until the next is there.
 - the found words are marked by `foundPieces` (`frontend/src/utils/found-words.ts`), with the server's rule for short words.
-- threads come first, then boards, groups and people under a small heading each. a thread is a card (`ThreadCards.tsx`): the
+- people come after the first thread, groups after the third and boards after the fifth, or after the last thread when there are
+  fewer (`between` of `ThreadCards`, `FoundStrips.tsx`). they have no headings: a person is a round face with the friend state under
+  it, a group a tile with its picture framed in its colour, its `#tag` and its members, a board a `/slug/` pill. a check on the
+  picture says you are in the group.
+- each kind is a strip that swipes sideways. its first 16px at the left take no sideways swipe, so the browser's swipe back works.
+  `+3` at the end says how many the answer left out, and leads nowhere.
+- one person or group alone is a box as wide as the page. without any thread several are plain rows.
+- the button under a face is beside the link, not in it: `add friend`, `request sent` (takes it back), `accept`, and `friend` is no
+  button (`SMALL_FRIEND_WORDS`, `useFriendship`). its box stays the same. the stored answers are changed with it (`markFoundPerson`).
+  a group alone has `join`. a visitor gets the log in for both.
+- a thread is a card (`ThreadCards.tsx`): the
   first is as wide as the page, the next two are a pair, the rest are small in two columns. with an even number the last one is
   wide too, and one alone is taller. while a board search has more to load, an even list keeps its last thread back, so a
   card never changes its size when the next ones come.
