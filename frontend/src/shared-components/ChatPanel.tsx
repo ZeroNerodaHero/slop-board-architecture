@@ -1428,6 +1428,7 @@ const ChatLog = memo(function ChatLog({
       key={built}
       ref={vref}
       scrollerRef={scrollerRef}
+      className="[@media(hover:hover)_and_(pointer:fine)_and_(min-height:560px)]:overscroll-y-contain"
       style={{ height: '100%' }}
       data={lines as ChatLine[]}
       firstItemIndex={pre.index}
