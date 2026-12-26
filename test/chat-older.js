@@ -38,7 +38,134 @@ const expect = (cond, what) => {
 };
 const lineOf = (n) => ({ id: `${T0 + n * 20000}-0`, from: `user${(n >> 1) % 5}`, channel: 'general', text: `${WORDS[n % 8]} ${n}`, verified: false, groups: [], avatar: null, at: T0 + n * 20000, images: [] });
 const SMALL = Array.from({ length: 5 }, (_, i) => ({ ...lineOf(9000 + i), channel: 'small' }));
-const numberOf = (id) => (Number(id.split('-')[0]) - T0) / 20000;
+const numberOf = (id) => (id.startsWith('s') ? Number(id.slice(1)) : (Number(id.split('-')[0]) - T0) / 20000);
+
+const ANN = '11111111-1111-4111-8111-111111111111';
+const BEN = '22222222-2222-4222-8222-222222222222';
+const SHIELD = '33333333-3333-4333-8333-333333333333';
+const GENERAL = '44444444-4444-4444-8444-444444444444';
+
+async function seals(context, count) {
+  const page = await context.newPage();
+  await page.goto(`${BASE}/sealing.html`);
+  const made = await page.evaluate(
+    async ([ANN, BEN, SHIELD, GENERAL, count, words]) => {
+      const load = (name) => import(`/src/infra/shield/${name}.ts`);
+      const [{ sealGroup }, { epochWire, wrapWire }, { createEpoch, wrapTo }, { textInner }, { derive, publicOf, toWire }, { newPhrase }, { rawSigner }] = await Promise.all(
+        ['envelope', 'group-check', 'group-keys', 'inner', 'keys', 'phrase', 'primitives'].map(load)
+      );
+      const person = (id) => {
+        const phrase = newPhrase();
+        const keys = derive(phrase, id);
+        const pub = publicOf(keys, id, 1);
+        return { phrase, signer: rawSigner(keys, id), pub, wire: toWire(pub) };
+      };
+      const [ann, ben] = [person(ANN), person(BEN)];
+      const { K, epoch } = await createEpoch(ben.signer, SHIELD, 1, 'create', [ANN, BEN], null);
+      const lines = [];
+      for (let n = 1; n <= count; n++) {
+        const embed = n % 3 ? null : { url: 'https://a.example/', title: 'a page' };
+        const { wire } = await sealGroup(ben.signer, { sid: SHIELD, cid: GENERAL, epoch: 1, K }, textInner(`${words[n % 8]} ${n}`, { embed }));
+        lines.push({ id: `s${n}`, from: 'ben', from_id: BEN, verified: true, groups: [], avatar: null, at: Date.UTC(2026, 11, 7, 9) + n * 20000, reactions: [], channel: 'general', sealed: wire });
+      }
+      return { phrase: ann.phrase, lines, keys: [ann.wire, ben.wire], epoch: epochWire(epoch), wrap: wrapWire(await wrapTo(ben.signer, ann.pub, SHIELD, 1, K)) };
+    },
+    [ANN, BEN, SHIELD, GENERAL, count, WORDS]
+  );
+  await page.close();
+  return made;
+}
+
+async function openSealed(browser, view, mobile, count) {
+  const net = { older: [], gate: null, socket: null };
+  const context = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: 1280, height: 800 } });
+  await context.addInitScript((view) => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+    localStorage.setItem('settings.chatStyle', JSON.stringify(view));
+    localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name: 'dark' }));
+  }, view);
+  const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  await context.route(
+    (url) => url.host !== new URL(BASE).host,
+    (route) => route.fulfill({ status: 404, body: '' })
+  );
+  await context.route(`${BASE}/sealing.html`, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>sealing</title>' }));
+  const { phrase, lines, keys, epoch, wrap } = await seals(context, count);
+  const members = ['ann', 'ben'].map((name, i) => ({ name, id: [ANN, BEN][i], kid: keys[i].kid }));
+  const answers = {
+    '/api/me': { id: ANN, name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true },
+    '/api/rt/ticket': { ticket: 'a'.repeat(32), ttl: 30 },
+    '/api/shield/config': { enabled: { keys: true, dms: true, media: true, groups: true, unfurl: false, passkeys: false, link: false, optin: false }, allowed: true, moderation_keys: [], limits: {}, rp_id: 'local' },
+    '/api/shield/me': { key: keys[0], history: [], logins: 1 },
+    [`/api/groups/${NAME}`]: { ...ROOM, members: 2, mine: true, channels: [{ name: 'general', uid: GENERAL, about: '', home: true, can_delete: false }], shield: { id: SHIELD, epoch: 1, rotate_since: null, keeper: false, keepers: [], pending_count: 0 } },
+    [`/api/groups/${NAME}/messages`]: { general: [] },
+    [`/api/groups/${NAME}/shield`]: { shield_id: SHIELD, epoch: 1, rotate_since: null, epochs: [epoch], my_wraps: [wrap], keepers: [], owners: ['ben'], keeper: false, members, pending: [], awaiting_keys: [] },
+    [`/api/groups/${NAME}/shield/keys`]: keys
+  };
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|avatars?|media|u|events|rt)\//, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname in answers) return json(route, answers[url.pathname]);
+    if (!url.pathname.endsWith('/general/sealed')) return json(route, null, route.request().method() === 'GET' ? 404 : 403);
+    const before = url.searchParams.get('before');
+    const at = before ? lines.findIndex(({ id }) => id === before) : lines.length;
+    const page = url.searchParams.has('after') ? [] : lines.slice(Math.max(0, at - PAGE), at);
+    if (before) {
+      net.older.push(at);
+      await net.gate;
+    }
+    return json(route, { lines: page, next: page.length === PAGE && at > PAGE ? page[0].id : null });
+  });
+  await context.routeWebSocket(/.*/, (ws) => {
+    net.socket = ws;
+    ws.onMessage((raw) => {
+      const said = JSON.parse(String(raw));
+      if (said.type === 'hello') ws.send(JSON.stringify({ type: 'ready', v: 1, beat: 25000 }));
+      if (said.type === 'auth') ws.send(JSON.stringify({ type: 'authed', ok: true, name: 'ann' }));
+      if (said.type === 'sub') ws.send(JSON.stringify({ type: 'subbed', rev: said.rev, topics: said.topics, refused: [], evicted: [] }));
+    });
+  });
+  const page = await context.newPage();
+  page.touch = mobile;
+  await page.exposeFunction('hears', (frame) => net.socket.send(JSON.stringify(frame)));
+  await page.goto(`${BASE}/groups/${NAME}`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#chat-lines', { timeout: 30000, state: 'attached' });
+  if (mobile) {
+    const tab = page.locator('[aria-controls="panel-chat"]');
+    await page.waitForTimeout(800);
+    if (await tab.count()) await tab.first().tap();
+  }
+  await page.waitForSelector('#chat-lines [data-id]', { timeout: 30000 });
+  await page.waitForTimeout(1500);
+  return { context, page, net, phrase };
+}
+
+async function unlocks(page, phrase) {
+  const unlocked = await page.evaluate(async (phrase) => {
+    const { store } = await import('/src/infra/store.ts');
+    const { shieldStateAtom } = await import('/src/infra/atoms/shield-state.ts');
+    const { unlockShield } = await import('/src/infra/atoms/shield-atoms.ts');
+    for (const end = Date.now() + 15000; store.get(shieldStateAtom) !== 'locked' && Date.now() < end; ) await new Promise((done) => setTimeout(done, 25));
+    return unlockShield(phrase);
+  }, phrase);
+  expect(unlocked === 'ok', `the keys did not open: ${unlocked}`);
+  await opened(page);
+}
+
+const opened = async (page) => {
+  const all = await page.evaluate(async (name) => {
+    const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+    const { store } = await import('/src/infra/store.ts');
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    let still = 0;
+    for (const end = Date.now() + 30000; still < 20 && Date.now() < end; await frame()) {
+      const lines = store.get(room.linesAtom);
+      still = lines.length && lines.every(({ lock }) => lock === 'ok') ? still + 1 : 0;
+    }
+    return still === 20;
+  }, NAME);
+  expect(all, 'some encrypted lines stayed shut');
+};
 
 async function open(browser, view, mobile, count, hasty, far) {
   const host = new URL(BASE).host;
@@ -219,7 +346,7 @@ async function lands(page, read, steps, rest = 30) {
       window.landsToo?.();
       const heights = [height()];
       for (const step of steps) {
-        for (const frame of step) room.onWire(frame, 'general');
+        for (const frame of step) frame.type === 'group' ? window.hears(frame) : room.onWire(frame, 'general');
         await frames(rest);
         heights.push(height());
       }
@@ -1358,6 +1485,47 @@ const REACH = {
   }
 };
 
+const SEALED = {
+  'an encrypted link preview hidden above the line being read does not move it': async ({ page, net, phrase }) => {
+    await unlocks(page, phrase);
+    await wheelUntil(page, atLine(page, 150));
+    await comeToRest(page);
+    expect(net.older.length > 0, 'no older page was asked for');
+    await opened(page);
+    const { rows } = await look(page);
+    const at = rows.findIndex(({ top }) => top >= 0);
+    const id = rows.slice(0, at).findLast((row) => numberOf(row.id) % 3 === 0).id;
+    const from = await topOf(page, rows[at].id);
+    const { tops, heights } = await lands(page, rows[at].id, [[{ type: 'group', group: NAME, what: 'sealed_embed', channel: 'general', id, hidden: true }]]);
+    expect(heights[0] - heights[1] > 50, `the line above went from ${heights.join(' to ')}px`);
+    const most = mostMoved(tops, from);
+    expect(most < 4, `the line being read moved ${most}px`);
+    return `${most.toFixed(1)}px, the line above lost ${heights[0] - heights[1]}px`;
+  },
+  'older encrypted lines that open above the line being read do not move it': async ({ page, net, phrase }) => {
+    await unlocks(page, phrase);
+    let open;
+    await page.exposeFunction('landsToo', () => open());
+    let most = 0;
+    for (let turn = 0; turn < 3; turn++) {
+      net.gate = new Promise((done) => (open = done));
+      const asked = net.older.length;
+      expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
+      await comeToRest(page);
+      const first = (await heldBy(page)).first;
+      const { read, at } = await readLine(page);
+      const { tops } = await lands(page, read, [[{ type: 'none', id: read }]], 150);
+      net.gate = null;
+      await opened(page);
+      expect(numberOf((await heldBy(page)).first) < numberOf(first), 'the older page did not arrive');
+      const by = mostMoved(tops, at);
+      most = Math.max(most, by);
+    }
+    expect(most < STILL_PX, `the line being read moved ${most}px`);
+    return `${most.toFixed(1)}px`;
+  }
+};
+
 const FAR = {
   'a jump over texts laid out only near the screen rests in the middle': async ({ page }) => {
     const ends = [];
@@ -1405,7 +1573,8 @@ const FAR = {
     [LATE, 262],
     [LOW, 262],
     [REACH, 262],
-    [FAR, 160, false, true]
+    [FAR, 160, false, true],
+    [SEALED, 260]
   ])
     for (const [name, run] of Object.entries(cases))
       for (const [view, mobile] of [
@@ -1419,7 +1588,7 @@ const FAR = {
         if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW, REACH].includes(cases) && mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
-            const opened = await open(browser, view, mobile, count, hasty, far);
+            const opened = cases === SEALED ? await openSealed(browser, view, mobile, count) : await open(browser, view, mobile, count, hasty, far);
             try {
               return await run(opened);
             } finally {

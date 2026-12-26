@@ -1409,7 +1409,7 @@ const ChatLog = memo(function ChatLog({
 
   useEffect(() => {
     const is = (hand: (el: HTMLElement) => boolean) => () => !!scroller.current && hand(scroller.current);
-    return room.watchList({ handOn: is(handOn), held: is(pressing), glides: is(glidesOn), seen: () => seenRows(scroller.current), touch });
+    return room.watchList({ handOn: is(handOn), held: is(pressing), glides: is(glidesOn), seen: () => seenRows(scroller.current), draws: (id) => !!scroller.current?.querySelector(`[data-id="${CSS.escape(id)}"]`), touch });
   }, [room, touch]);
 
   const channel = useAtomValue(room.channelAtom);
