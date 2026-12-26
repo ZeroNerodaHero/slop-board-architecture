@@ -37,7 +37,14 @@ const ANSWERS = {
   '/api/people': [],
   '/api/shield/config': { enabled: { keys: true, dms: true, media: false, groups: false, unfurl: false, passkeys: false, link: true, optin: true }, allowed: true, rp_id: 'localhost', moderation_keys: [], limits: {} },
   '/api/shield/me': { key: { kid: LINK }, history: [], logins: 2 },
-  [`/api/shield/links/${LINK}`]: { state: 'joined', via: 2 }
+  [`/api/shield/links/${LINK}`]: { state: 'joined', via: 2 },
+  ...Object.fromEntries(
+    ['ann', 'bob'].flatMap((name) => [
+      [`/api/users/${name}`, { name, bio: 'words', verified: true, avatar: null, presence: 'online', followers: 0, joined_at: '2026-01-01T00:00:00Z', badge: null, socials: { links: [] } }],
+      [`/api/users/${name}/avatar/use`, { avatar: null, custom_avatar: null }],
+      [`/api/users/${name}/about-blocks`, { blocks: [], cols: 12, meta: {}, socials: { links: [] }, avatar: null, joined: '2026-01-01T00:00:00Z', followers: 0 }]
+    ])
+  )
 };
 
 async function open(browser, size, path) {
@@ -45,10 +52,21 @@ async function open(browser, size, path) {
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
+    const { createObjectURL, revokeObjectURL } = URL;
+    window.heldUrls = new Set();
+    URL.createObjectURL = (of) => {
+      const url = createObjectURL.call(URL, of);
+      window.heldUrls.add(url);
+      return url;
+    };
+    URL.revokeObjectURL = (url) => {
+      window.heldUrls.delete(url);
+      revokeObjectURL.call(URL, url);
+    };
   });
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
-  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  await context.route((url) => url.host !== host && url.protocol !== 'blob:', (route) => route.fulfill({ status: 404, body: '' }));
   const sent = [];
   const server = { name: 'ann', told: 0 };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
@@ -57,6 +75,8 @@ async function open(browser, size, path) {
     const say = (body, status) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
     if (request.method() !== 'GET') {
       if (p !== '/api/errors') sent.push(`${request.method()} ${p}`);
+      if (p.endsWith('/presence')) return say({ error: 'the server is busy' }, 400);
+      if (p.endsWith('/avatar')) return say({ name: server.name, avatar: 7 }, 200);
       return say(p === '/api/shield/links/join' ? { link_id: LINK } : { ok: true }, 200);
     }
     if (p === '/api/me') {
@@ -126,11 +146,52 @@ const pick = async (page, kind) => {
   await page.locator('#crop').waitFor({ state: 'detached' });
   await page.waitForFunction((was) => document.querySelectorAll('#groups-make img[src^="blob:"]').length > was, was);
 };
+
+const PROFILES = { 'your profile': { path: '/profile/ann' }, 'the profile of the phone home': { path: '/?view=profile', only: 'phone turned' } };
+const pictureWindow = (page) =>
+  page.evaluate(() => {
+    const at = document.querySelector('#avatar-dialog');
+    const picture = at?.querySelector('#avatar-dialog-preview img[src^="blob:"]');
+    return (
+      at && {
+        open: at.matches('dialog:modal'),
+        choice: at.querySelector('#avatar-dialog-preview').dataset.choice,
+        picture: picture ? [picture.src, picture.complete && picture.naturalWidth > 0] : null,
+        saves: !at.querySelector('#avatar-dialog-save').disabled,
+        windows: document.querySelectorAll('#avatar-dialog').length
+      }
+    );
+  });
+const heldUrls = (page) => page.evaluate(() => window.heldUrls.size);
+const openPicture = async (page) => {
+  await page.locator('#profile-picture').click();
+  await page.locator('#profile-change-picture').click();
+  await page.locator('#avatar-dialog').waitFor();
+};
+const startCrop = async (page) => {
+  await page.locator('#avatar-dialog-file').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: PNG });
+  await page.locator('#crop-use:not([disabled])').waitFor();
+};
+const useCrop = async (page) => {
+  await page.locator('#crop-use').click();
+  await page.locator('#crop').waitFor({ state: 'detached' });
+  await wait(300);
+};
+const cropped = async (page, when) => {
+  const now = await pictureWindow(page);
+  same(now && { ...now, picture: now.picture?.[1] }, { open: true, choice: 'yours', picture: true, saves: true, windows: 1 }, `the picture window ${when}`);
+  return now;
+};
+const pictureGone = (page) => page.waitForFunction(() => !document.querySelector('#avatar-dialog'));
+const onProfiles = (cases) =>
+  Object.fromEntries(Object.entries(PROFILES).flatMap(([where, at]) => Object.entries(cases).map(([name, run]) => [`${where}: ${name}`, { ...at, run }])));
+
 const CLOSERS = {
   escape: (page) => page.keyboard.press('Escape'),
   cancel: (page) => page.locator('#groups-make button', { hasText: 'cancel' }).click(),
   back: (page) => page.evaluate(() => history.back())
 };
+const PICTURE_CLOSERS = { ...CLOSERS, cancel: (page) => page.locator('#avatar-dialog-cancel').click() };
 
 const CASES = {
   'create group keeps words, pictures and colours': {
@@ -176,6 +237,110 @@ const CASES = {
           same(await form(page), null, 'a closed form after a turn');
           await openForm(page);
           same((await form(page)).typed, ['', '', ''], 'a form opened again');
+        }
+      }
+    ])
+  ),
+  ...onProfiles({
+    'change picture keeps the picked picture': async ({ page, sent }, sizes) => {
+      const before = await heldUrls(page);
+      await openPicture(page);
+      await startCrop(page);
+      await useCrop(page);
+      const want = await cropped(page, 'before the turn');
+      await thereAndBack(page, sizes, async (when) => same(await pictureWindow(page), want, `the picture window ${when}`));
+      await turn(page, sizes[1]);
+      await page.locator('#avatar-dialog-save').click();
+      await pictureGone(page);
+      same(sent.filter((one) => one.includes('/avatar')), ['PUT /api/users/ann/avatar'], 'pictures sent');
+      same(await heldUrls(page), before, 'object urls still held');
+    },
+    'the crop step lands in the window': async ({ page }, sizes) => {
+      const before = await heldUrls(page);
+      await openPicture(page);
+      await startCrop(page);
+      const cropOver = async (when) => {
+        same(await page.evaluate(() => ['#avatar-dialog', '#crop'].map((id) => document.querySelector(id)?.matches('dialog:modal') ?? null)), [true, true], `both windows ${when}`);
+        same(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('dialog')?.id), 'crop', `the window on top ${when}`);
+      };
+      await cropOver('before the turn');
+      await turn(page, sizes[1]);
+      await cropOver('after one turn');
+      await useCrop(page);
+      const want = await cropped(page, 'after the crop');
+      await turn(page, sizes[0]);
+      same(await pictureWindow(page), want, 'the picture window after two turns');
+      await page.locator('#avatar-dialog-cancel').click();
+      await pictureGone(page);
+      same(await heldUrls(page), before, 'object urls still held');
+    },
+    'phone back leaves the crop step first': async ({ page }, sizes) => {
+      const start = page.url();
+      await openPicture(page);
+      await startCrop(page);
+      await turn(page, sizes[1]);
+      if (sizes[0].width < 768) await turn(page, sizes[0]);
+      await page.evaluate(() => history.back());
+      await page.locator('#crop').waitFor({ state: 'detached' });
+      await wait(300);
+      same((await pictureWindow(page))?.open, true, 'the picture window under the crop step');
+      await page.evaluate(() => history.back());
+      await pictureGone(page);
+      await wait(300);
+      same(page.url(), start, 'the page under the windows');
+    },
+    'the picture window leaves with the account': async (at, sizes) => {
+      const { page } = at;
+      const before = await heldUrls(page);
+      await openPicture(page);
+      await startCrop(page);
+      await useCrop(page);
+      await cropped(page, 'before the turn');
+      await turn(page, sizes[1]);
+      await logInElsewhere(at, 'ann');
+      await cropped(page, 'for the same account');
+      await logInElsewhere(at, 'bob');
+      same(await pictureWindow(page), null, 'the picture window of another account');
+      same(await heldUrls(page), before, 'object urls still held');
+      await turn(page, sizes[0]);
+      same(await pictureWindow(page), null, 'the picture window of another account after a turn');
+    },
+    'a status that was not saved still says so': async ({ page }, sizes) => {
+      await page.locator('#profile-picture').click();
+      await page.locator('#profile-status-dnd').click();
+      await page.locator('#profile-status-error').waitFor();
+      await thereAndBack(page, sizes, async (when) => same(await page.evaluate(() => document.querySelector('#profile-status-error')?.matches('dialog:modal') ?? null), true, `the notice ${when}`));
+      await page.locator('#profile-status-error-ok').click();
+      await page.waitForFunction(() => !document.querySelector('#profile-status-error'));
+    }
+  }),
+  ...Object.fromEntries(
+    Object.keys(CLOSERS).map((way) => [
+      `change picture closes by ${way} after a turn`,
+      {
+        path: '/profile/ann',
+        run: async ({ page }, sizes) => {
+          const phone = sizes.find(({ width }) => width < 768);
+          await openPicture(page);
+          await PICTURE_CLOSERS[way === 'back' && sizes[0] !== phone ? 'escape' : way](page);
+          await pictureGone(page);
+          same(await page.evaluate(() => document.activeElement?.id), 'profile-picture', 'the focus after closing');
+          await wait(300);
+          await openPicture(page);
+          await startCrop(page);
+          await useCrop(page);
+          await turn(page, sizes[1]);
+          if (page.viewportSize().width !== phone.width) await turn(page, phone);
+          await cropped(page, 'before it closes');
+          await PICTURE_CLOSERS[way](page);
+          await pictureGone(page);
+          await wait(300);
+          same(new URL(page.url()).pathname, '/profile/ann', 'the page under the window');
+          await turn(page, sizes[1]);
+          await turn(page, sizes[0]);
+          same(await pictureWindow(page), null, 'a closed window after a turn');
+          await openPicture(page);
+          same((await pictureWindow(page)).picture, null, 'a window opened again');
         }
       }
     ])

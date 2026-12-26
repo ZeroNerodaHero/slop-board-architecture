@@ -3075,7 +3075,7 @@
       "date": "2026-12-06",
       "pr": 558,
       "how": [
-        "The window is called \"picture\" and has \"yours\", \"generated\", \"upload\" and \"save\".",
+        "The window is called \"picture\" and has \"yours\", \"generated\", \"upload\" and \"save\". It stays open when you turn the phone.",
         "Your uploaded picture is kept when you switch to the drawn face.",
         "Every upload goes through the picture check, and a refused one changes nothing.",
         "Pfps are stored at 96 by 96 pixels."

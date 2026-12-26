@@ -1,7 +1,9 @@
 import { RiCheckLine, RiImageLine, RiPencilLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useContext, useEffect, useRef, useState } from 'react';
 
+import { meAtom } from '@/infra/atoms/auth-atoms';
+import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import { textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { myPresenceAtom, type Presence, PRESENCE_CHOICES, PRESENCE_TEXT, PRESENCE_WORD, type PresenceChoice, presenceChoiceAtom, presenceChoiceNoteAtom, setPresenceChoice } from '@/infra/atoms/presence-atoms';
 import { loadMyProfile, myCustomAvatarAtom } from '@/infra/atoms/profile-atoms';
@@ -18,6 +20,7 @@ import { PresenceSquare, presenceStatus } from '@/shared-components/PresenceSqua
 import { type ProfilePeek, useProfileCard } from '@/shared-components/ProfilePopup';
 import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { KeptWindow } from '@/shared-components/WindowKeeper';
 import { signPieces } from '@/shared-components/direction-marks';
 import { cn } from '@/utils/cn';
 
@@ -47,15 +50,21 @@ function PictureFace({ name, version, presence }: { name: string; version: numbe
   );
 }
 
-export function MyPicture({ name, avatar, phone = false }: { name: string; avatar: number | null; phone?: boolean }) {
+function MyAvatarDialog({ name, avatar, onClose }: { name: string; avatar: number | null; onClose: () => void }) {
   const custom = useAtomValue(myCustomAvatarAtom);
+  const card = useAtomValue(peeksAtom)[name]?.card;
+  return <AvatarDialog name={name} version={card ? card.avatar : avatar} custom={custom} onClose={onClose} />;
+}
+
+export function MyPicture({ name, avatar, phone = false }: { name: string; avatar: number | null; phone?: boolean }) {
   const presence = useAtomValue(myPresenceAtom);
   const choice = useAtomValue(presenceChoiceAtom);
-  const [picking, setPicking] = useState(false);
-  const [notice, setNotice] = useState('');
+  const show = useContext(KeptWindow);
   const choose = async (next: PresenceChoice) => {
     await setPresenceChoice(name, next);
-    setNotice(store.get(presenceChoiceNoteAtom));
+    if (store.get(meAtom) !== name) return;
+    const notice = store.get(presenceChoiceNoteAtom);
+    show('notice', notice && <NoticeDialog id="profile-status-error" {...noticeParts(notice)} onClose={() => show('notice', null)} />);
   };
   const items: MenuItem[] = [
     {
@@ -65,7 +74,7 @@ export function MyPicture({ name, avatar, phone = false }: { name: string; avata
       icon: <RiImageLine size={16} aria-hidden />,
       onPick: () => {
         void loadMyProfile();
-        setPicking(true);
+        show('picture', <MyAvatarDialog name={name} avatar={avatar} onClose={() => show('picture', null)} />);
       }
     },
     ...PRESENCE_CHOICES.map((c, i) => {
@@ -85,22 +94,18 @@ export function MyPicture({ name, avatar, phone = false }: { name: string; avata
     })
   ];
   return (
-    <>
-      <MenuButton
-        id="profile-picture"
-        menuId="profile-picture-menu"
-        label={`you · ${PRESENCE_WORD[presence]}, change picture or status`}
-        tipText={`you · ${PRESENCE_WORD[presence]}`}
-        fromLeft
-        items={items}
-        className={phone ? PHONE_PICTURE : PICTURE}
-        menuClassName="min-w-48"
-      >
-        {phone ? <PhonePicture name={name} version={avatar} presence={presence} /> : <PictureFace name={name} version={avatar} presence={presence} />}
-      </MenuButton>
-      {picking && <AvatarDialog name={name} version={avatar} custom={custom} onClose={() => setPicking(false)} />}
-      {notice && <NoticeDialog id="profile-status-error" {...noticeParts(notice)} onClose={() => setNotice('')} />}
-    </>
+    <MenuButton
+      id="profile-picture"
+      menuId="profile-picture-menu"
+      label={`you · ${PRESENCE_WORD[presence]}, change picture or status`}
+      tipText={`you · ${PRESENCE_WORD[presence]}`}
+      fromLeft
+      items={items}
+      className={phone ? PHONE_PICTURE : PICTURE}
+      menuClassName="min-w-48"
+    >
+      {phone ? <PhonePicture name={name} version={avatar} presence={presence} /> : <PictureFace name={name} version={avatar} presence={presence} />}
+    </MenuButton>
   );
 }
 
