@@ -1,0 +1,223 @@
+const { expect, runAll, until, wait, wordsOf } = require('./about-mock');
+
+const go = (tab, path) =>
+  tab.evaluate((to) => {
+    history.pushState(null, '', to);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, path);
+const notice = ({ tab }) => tab.locator('#about-unsent-notice');
+const profile = ({ tab }) => tab.locator('#profile-ann').innerText({ timeout: 5000 });
+const isAway = ({ tab }) => tab.locator('#profile-page').waitFor({ state: 'detached' });
+const leave = async (at) => {
+  await go(at.tab, '/no-such-page');
+  await isAway(at);
+};
+const back = async (at) => {
+  await go(at.tab, '/profile/ann');
+  await at.tab.locator('#about-edit:not([disabled])').waitFor();
+};
+const pressAndLeave = async (at) => {
+  const answer = at.hold('publishes');
+  await at.edit();
+  await at.press('#about-done');
+  await until(() => at.api.sent === 1, 'the publish is sent');
+  await leave(at);
+  return answer;
+};
+const dot = ({ tab }) => tab.locator('#about-edit').evaluate((el) => /draft|not published/i.test(`${el.getAttribute('aria-label')} ${el.title}`));
+const saysWhy = async (at, why) => {
+  await notice(at).waitFor({ timeout: 5000 });
+  const words = (await notice(at).innerText()).split('\n').map((line) => line.trim()).filter(Boolean);
+  expect(words[0] === 'not published' && why.test(words[1]), `the notice says ${words}`);
+};
+const saysNothing = async (at, when) => {
+  await wait(700);
+  expect(!(await notice(at).count()), `${when}: a notice`);
+};
+const oldOnly = async (at) => {
+  expect((await profile(at)).includes('public'), `the profile shows ${await profile(at)}`);
+  expect(wordsOf(at.api.live) === 'public', 'something went public');
+};
+const watchPage = ({ tab }) =>
+  tab.evaluate(() => {
+    window.seenWords = [];
+    window.sameTab = true;
+    const look = () => {
+      const now = document.querySelector('#profile-ann')?.innerText.replace(/\s+/g, ' ').trim() ?? 'nothing';
+      if (window.seenWords.at(-1) !== now) window.seenWords.push(now);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+const seenWords = ({ tab }) => tab.evaluate(() => (window.sameTab ? window.seenWords : ['the page was loaded again']));
+
+const refusedAway = (how, why) => async (at) => {
+  at.api.publish = how;
+  const answer = await pressAndLeave(at);
+  answer();
+  await wait(1000);
+  await back(at);
+  await saysWhy(at, why);
+  await at.shot(at.tab, 'notice');
+  await oldOnly(at);
+  await at.press('#about-unsent-notice-ok');
+  await notice(at).waitFor({ state: 'detached' });
+  await leave(at);
+  await back(at);
+  await saysNothing(at, 'after it was closed');
+};
+
+runAll({
+  'refused while away: the profile says why, once': refusedAway('down', /^down for a moment$/),
+  'no answer while away: the profile says why, once': refusedAway('gone', /./),
+  'refused while away: it stays until it is closed': async (at) => {
+    at.api.publish = 'down';
+    const answer = await pressAndLeave(at);
+    answer();
+    await wait(1000);
+    await back(at);
+    await saysWhy(at, /down for a moment/);
+    if (at.phone) return;
+    await leave(at);
+    await saysNothing(at, 'on another page');
+    await back(at);
+    await saysWhy(at, /down for a moment/);
+    await at.press('#about-unsent-notice-ok');
+    await notice(at).waitFor({ state: 'detached' });
+    await leave(at);
+    await back(at);
+    await saysNothing(at, 'after it was closed');
+  },
+  'phone only: refused while away, the home page is silent and its profile tab says why': async (at) => {
+    at.api.publish = 'down';
+    const answer = await pressAndLeave(at);
+    await go(at.tab, '/');
+    await at.tab.locator('#home-tab-3').waitFor();
+    answer();
+    await wait(1000);
+    await saysNothing(at, 'on the home page');
+    await at.press('#home-tab-2');
+    await saysNothing(at, 'on the tab beside it');
+    await at.press('#home-tab-3');
+    await saysWhy(at, /down for a moment/);
+    await at.press('#about-unsent-notice-ok');
+    await notice(at).waitFor({ state: 'detached' });
+  },
+  'refused while away: the editor says why when it opens first': async (at) => {
+    at.api.publish = 'down';
+    const answer = await pressAndLeave(at);
+    answer();
+    await wait(1000);
+    await at.tab.evaluate(() => {
+      history.pushState({ usr: { edit: true }, key: 'k', idx: 1 }, '', '/profile/ann');
+      dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+    });
+    await at.tab.locator('#about-undo').waitFor();
+    await until(async () => (await at.says()).includes('down for a moment'), 'the reason in the editor');
+    await wait(400);
+    await at.shot(at.tab, 'editor');
+    expect(!(await notice(at).count()), 'the reason is said twice');
+    await leave(at);
+    await back(at);
+    await saysNothing(at, 'after the editor said it');
+  },
+  'refused after coming back: the profile says why': async (at) => {
+    at.api.publish = 'down';
+    const answer = await pressAndLeave(at);
+    await back(at);
+    await saysNothing(at, 'while it is out');
+    expect(!(await dot(at)), 'the pencil says draft while it is out');
+    answer();
+    await saysWhy(at, /down for a moment/);
+    await until(() => dot(at), 'the pencil says draft');
+    await oldOnly(at);
+  },
+  'went through after coming back: the profile shows it with no flash': async (at) => {
+    const answer = await pressAndLeave(at);
+    await back(at);
+    await wait(4600);
+    expect((await profile(at)).includes('public') && !(await notice(at).count()) && !(await dot(at)), 'the page claims something while it is out');
+    await watchPage(at);
+    answer();
+    await until(async () => (await profile(at)).includes('old words'), 'the profile shows the published text');
+    await wait(600);
+    const seen = await seenWords(at);
+    expect(seen.length === 2 && seen[0] === 'public' && seen[1] === 'old words second', `the profile went through ${JSON.stringify(seen)}`);
+    expect(!(await dot(at)), 'the pencil still says draft');
+    await saysNothing(at, 'after it went through');
+  },
+  'went through while away: nothing old shows first': async (at) => {
+    const answer = await pressAndLeave(at);
+    answer();
+    await until(() => wordsOf(at.api.live) === 'old words|second', 'the publish goes through');
+    await wait(500);
+    const read = at.hold('lives');
+    await watchPage(at);
+    await back(at);
+    await wait(500);
+    const seen = (await seenWords(at)).filter((words) => words !== 'nothing');
+    read();
+    expect(seen.join('; ') === 'old words second', `the profile went through ${JSON.stringify(seen)}`);
+    await saysNothing(at, 'after it went through');
+  },
+  'the answer is lost but it went through: the profile shows it': async (at) => {
+    at.api.publish = 'answer lost';
+    const answer = await pressAndLeave(at);
+    await back(at);
+    answer();
+    await until(async () => (await profile(at)).includes('old words'), 'the profile shows the published text');
+    await saysNothing(at, 'after it went through');
+  },
+  'the editor opened while it is out waits, then closes on the published text': async (at) => {
+    const answer = await pressAndLeave(at);
+    await back(at);
+    await at.edit();
+    expect(/publishing/.test(await at.tab.locator('#about-done').evaluate((el) => `${el.textContent} ${el.getAttribute('aria-label')}`)), 'the button does not say publishing');
+    await wait(400);
+    await at.shot(at.tab, 'out');
+    answer();
+    await at.tab.locator('#about-editor').waitFor({ state: 'detached' });
+    await until(async () => (await profile(at)).includes('old words'), 'the profile shows the published text');
+    expect(at.api.sent === 1, 'it was sent again');
+  },
+  'the editor opened while it is out says why when it is refused': async (at) => {
+    at.api.publish = 'down';
+    const answer = await pressAndLeave(at);
+    await back(at);
+    await at.edit();
+    answer();
+    await until(async () => (await at.says()).includes('down for a moment'), 'the reason in the editor');
+    at.api.publish = null;
+    if (at.phone) await at.press('#about-status-notice-ok');
+    await wait(1200);
+    await at.press('#about-done');
+    await until(() => wordsOf(at.api.live) === 'old words|second', 'the next press publishes');
+    await at.tab.locator('#about-editor').waitFor({ state: 'detached' });
+    await saysNothing(at, 'after it was published');
+  },
+  'another account on the same browser is told nothing': async (at) => {
+    at.api.publish = 'down';
+    const answer = await pressAndLeave(at);
+    answer();
+    await wait(800);
+    const as = async (who, path) => {
+      at.api.who = who;
+      await at.tab.evaluate(() => {
+        localStorage.setItem('login-mark', `${Date.now()}.x 0`);
+        dispatchEvent(new StorageEvent('storage', { key: 'login-mark', newValue: localStorage.getItem('login-mark') }));
+      });
+      await wait(1200);
+      await go(at.tab, path);
+      await at.tab.locator('#profile-page').waitFor();
+    };
+    const { who } = at.api;
+    await as({ id: '00000000-0000-0000-0000-000000000002', name: 'bob' }, '/profile/ann');
+    expect(!(await at.tab.locator('#about-edit').count()), 'the login did not change');
+    await saysNothing(at, 'bob on the page of ann');
+    await leave(at);
+    await as({ id: '00000000-0000-0000-0000-000000000003', name: 'ann' }, '/profile/ann');
+    await saysNothing(at, 'another ann');
+    await leave(at);
+    at.api.who = who;
+  }
+});

@@ -40,7 +40,9 @@ let version: string;
 let at: number;
 let reads: 'ok' | 'down' | (() => void)[];
 let saves: 'ok' | 'down' | (() => void)[];
-let publishes: 'ok' | 'down';
+let publishes: 'ok' | 'down' | (() => void)[];
+let onPublish: 'ok' | 'down' | 'answer lost';
+let who: { id: string | null; name: string | null };
 let calls: string[];
 let made = 0;
 
@@ -58,13 +60,13 @@ const elsewhere = (...ids: string[]) => {
 
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
-  if (url === '/api/me') return says({ id: 'id-ann', name: 'ann' });
+  if (url === '/api/me') return says(who);
   if (!url.includes('/about-blocks')) return says({});
   const what = url.endsWith('/publish') ? 'publish' : url.endsWith('/draft') ? 'read' : method === 'PUT' ? 'save' : 'live';
   if (what === 'live') return says(pageOf(live));
   const wait = what === 'read' ? reads : what === 'save' ? saves : publishes;
   if (Array.isArray(wait)) await new Promise<void>((go) => wait.push(go));
-  if (wait === 'down') {
+  if (wait === 'down' || (what === 'publish' && onPublish === 'down')) {
     calls.push(`${what} down`);
     return down();
   }
@@ -81,6 +83,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
     draft = null;
   }
   mark(stamp!);
+  if (what === 'publish' && onPublish === 'answer lost') throw new TypeError('Failed to fetch');
   return draftSays();
 }) as typeof fetch;
 
@@ -102,10 +105,14 @@ async function visit() {
   const desks = (await src('about-desk.ts')) as Desks;
   const { finish } = (await src('about-finish.ts')) as typeof import('../src/infra/about-finish.ts');
   const { api } = (await src('api.ts')) as typeof import('../src/infra/api.ts');
-  await ((await src('atoms/auth-atoms.ts')) as typeof import('../src/infra/atoms/auth-atoms.ts')).loadMe();
+  const auth = (await src('atoms/auth-atoms.ts')) as typeof import('../src/infra/atoms/auth-atoms.ts');
+  const held = (await src('about-held.ts')) as typeof import('../src/infra/about-held.ts');
+  const { store } = (await src('store.ts')) as typeof import('../src/infra/store.ts');
+  await auth.loadMe();
+  const unsent = () => store.get(desks.unsentAtom);
   const show = (desk: Desk) => {
     const said: string[] = [];
-    const close = desk.open({ changed: () => undefined, saved: () => undefined, place: () => undefined, stopped: (why) => void said.push(why), replaced: () => void said.push(desk.tells ? 'newer, yours kept' : 'newer') });
+    const close = desk.open({ changed: () => undefined, saved: () => undefined, place: () => undefined, stopped: (why) => void said.push(why), replaced: () => void said.push(desk.tells ? 'newer, yours kept' : 'newer'), landed: () => void said.push('landed'), closed: (page) => void said.push(`closed on ${idsOf(page)}`) });
     const set = (...ids: string[]) => {
       desk.remember(true);
       desk.edit(doc(...ids).blocks, 16, true);
@@ -121,7 +128,8 @@ async function visit() {
         publish: () => desk.goLive((screen, turn) => api.publishAbout('ann', screen.blocks, screen.cols, undefined, turn)),
         live: null
       });
-      if (!out.close) desk.stop(out.status);
+      if (out.close) desk.close(out.live, desk.waits());
+      else desk.stop(out.status);
       return out.close;
     };
     return { desk, close, set, publish, said, shows: () => idsOf({ blocks: desk.latest.current, cols: 16 }) };
@@ -135,7 +143,7 @@ async function visit() {
     assert.ok(desk, 'the editor opens at once');
     return show(desk);
   };
-  return { desks, hold, press, open: async () => show(await desks.openDesk('ann')) };
+  return { desks, auth, held, unsent, show, hold, press, open: async () => show(await desks.openDesk('ann')) };
 }
 
 const shut: (() => void)[] = [];
@@ -163,6 +171,8 @@ beforeEach(() => {
   reads = 'ok';
   saves = 'ok';
   publishes = 'ok';
+  onPublish = 'ok';
+  who = { id: 'id-ann', name: 'ann' };
   calls = [];
 });
 afterEach(async () => {
@@ -256,7 +266,7 @@ test('a publish goes through by itself when the draft is the same', async () => 
   await release(reads);
   await checked;
   assert.equal(await pressed, true);
-  assert.deepEqual([idsOf(live), e.said], ['a,old', []]);
+  assert.deepEqual([idsOf(live), e.said], ['a,old', ['closed on a,old']]);
 });
 
 test('typing goes on as ever when the draft is the same', async () => {
@@ -366,4 +376,162 @@ test('discard on the held draft does not drop a newer one', async () => {
   const e = tab.press();
   assert.equal(e.desk.givesWayTo(await e.desk.readLive(true)), true);
   assert.deepEqual([e.shows(), idsOf(draft), e.desk.tells], ['a,theirs', 'a,theirs', false]);
+});
+
+async function leftWhilePublishing(...words: string[]) {
+  const tab = await visit();
+  const e = await tab.open();
+  if (words.length > 0) e.set(...words);
+  await settle(5);
+  publishes = [];
+  const pressed = e.publish();
+  await settle();
+  assert.equal((publishes as unknown[]).length, 1, 'the publish is out');
+  e.close();
+  await settle();
+  const answer = async () => {
+    const list = publishes;
+    publishes = 'ok';
+    await release(list as typeof reads);
+    return pressed;
+  };
+  return { tab, e, answer };
+}
+
+test('refused after the page was left: the reason waits for this account and is given to the next editor', async () => {
+  const { tab, answer } = await leftWhilePublishing('a', 'mine');
+  onPublish = 'down';
+  assert.equal(tab.unsent(), null);
+  assert.equal(await answer(), false);
+  const { name, why, owner } = tab.unsent()!;
+  assert.deepEqual([name, why, owner, idsOf(live)], ['ann', 'not published: down for a moment', 'id-ann', 'a']);
+  assert.deepEqual([tab.desks.isUnsentOf(tab.unsent(), 'id-ann'), tab.desks.isUnsentOf(tab.unsent(), 'id-bob'), tab.desks.isUnsentOf(tab.unsent(), null)], [true, false, false]);
+  const next = await tab.open();
+  assert.equal(next.desk.unsent(), 'not published: down for a moment');
+  next.desk.forgetUnsent();
+  assert.deepEqual([tab.unsent(), next.desk.unsent()], [null, '']);
+  next.close();
+});
+
+test('the reason of a save that failed after the page was left is said too', async () => {
+  const tab = await visit();
+  const e = await tab.open();
+  e.set('a', 'mine');
+  await settle(5);
+  saves = [];
+  e.set('a', 'mine', 'more');
+  const pressed = e.publish();
+  await settle();
+  e.close();
+  await settle();
+  const list = saves;
+  saves = 'down';
+  elsewhere('a', 'theirs');
+  await release(list);
+  assert.equal(await pressed, false);
+  assert.deepEqual([tab.unsent()?.why, idsOf(live)], ['not published: the draft changed since', 'a']);
+});
+
+test('the next publish takes the reason away', async () => {
+  const { tab, answer } = await leftWhilePublishing('a', 'mine');
+  onPublish = 'down';
+  await answer();
+  onPublish = 'ok';
+  const next = await tab.open();
+  assert.notEqual(tab.unsent(), null);
+  assert.equal(await next.publish(), true);
+  assert.deepEqual([tab.unsent(), idsOf(live)], [null, 'a,mine']);
+  next.close();
+});
+
+test('another account on the same browser never gets the reason, and its publish does not take it away', async () => {
+  const { tab, answer } = await leftWhilePublishing('a', 'mine');
+  onPublish = 'down';
+  await answer();
+  onPublish = 'ok';
+  who = { id: 'id-other', name: 'ann' };
+  await tab.auth.askWhoAfresh();
+  const other = new tab.desks.AboutDesk('ann', { ...pageOf(doc('a', 'x')), changed: true, version: 'v-1', owner: 'id-other' } as AboutPage);
+  assert.equal(other.unsent(), '');
+  other.forgetUnsent();
+  assert.equal(tab.unsent()?.owner, 'id-ann');
+});
+
+test('went through after the page was left: the held page is new and whoever shows it hears', async () => {
+  const { tab, answer } = await leftWhilePublishing('a', 'mine');
+  tab.held.holdLive('ann', pageOf(doc('a')));
+  const heard: (string | null)[] = [];
+  const unhear = tab.held.onLive('ann', (page) => heard.push(idsOf(page)));
+  assert.equal(await answer(), true);
+  unhear();
+  assert.deepEqual([heard, idsOf(tab.held.heldPage('ann')), tab.unsent(), tab.desks.heldWaits('ann')], [['a,mine'], 'a,mine', null, false]);
+  tab.held.holdLive('ann', pageOf(doc('a')));
+  assert.equal(heard.length, 1);
+});
+
+test('the answer is lost but it went through: that is found out after the page was left', async () => {
+  const { tab, answer } = await leftWhilePublishing('a', 'mine');
+  onPublish = 'answer lost';
+  assert.equal(await answer(), true);
+  assert.deepEqual([idsOf(tab.held.heldPage('ann')), tab.unsent()], ['a,mine', null]);
+});
+
+test('nobody could say at first: the reason goes once the publish turns out to be live', async (t) => {
+  t.mock.method(Math, 'random', () => 0);
+  const { tab, answer } = await leftWhilePublishing('a', 'mine');
+  onPublish = 'answer lost';
+  reads = 'down';
+  assert.equal(await answer(), false);
+  assert.equal(tab.unsent()?.why, 'not published: Failed to fetch');
+  reads = 'ok';
+  for (let i = 0; i < 80 && tab.unsent(); i++) await settle(100);
+  assert.deepEqual([tab.unsent(), idsOf(tab.held.heldPage('ann'))], [null, 'a,mine']);
+});
+
+test('while it is out nothing is claimed, and the editor opens on the same publish', async () => {
+  const { tab, e, answer } = await leftWhilePublishing('a', 'mine');
+  assert.equal(tab.desks.heldWaits('ann'), false);
+  let waits: boolean | null = null;
+  const asked = tab.desks.draftWaits('ann').then((so) => (waits = so));
+  await settle(20);
+  assert.deepEqual([waits, tab.unsent()], [null, null]);
+  assert.equal(tab.desks.heldDesk('ann'), e.desk);
+  const back = tab.show(e.desk);
+  assert.equal(e.desk.finishing, true);
+  assert.equal(tab.desks.heldDesk('ann') === e.desk, false);
+  assert.equal(await answer(), true);
+  await asked;
+  assert.deepEqual([back.said, waits, e.desk.finishing, idsOf(live)], [['closed on a,mine'], false, false, 'a,mine']);
+  back.close();
+  await settle();
+  assert.notEqual(tab.desks.heldDesk('ann'), e.desk);
+});
+
+test('refused in the editor that was opened on it: the reason is said there and nowhere else', async () => {
+  const { tab, e, answer } = await leftWhilePublishing('a', 'mine');
+  onPublish = 'down';
+  const back = tab.show(tab.desks.heldDesk('ann')!);
+  assert.equal(await answer(), false);
+  assert.deepEqual([back.said, tab.unsent(), e.desk.finishing], [['not published: down for a moment'], null, false]);
+  back.close();
+});
+
+test('an older publish that ends after a newer one says and shows nothing', async () => {
+  for (const ends of ['refused', 'live'] as const) {
+    live = doc('a');
+    draft = doc('a', 'old');
+    disk.clear();
+    onPublish = 'ok';
+    const { tab, e, answer } = await leftWhilePublishing('a', 'mine');
+    const newer = new tab.desks.AboutDesk('ann', { ...pageOf(doc('a', 'mine')), changed: true, version, owner: 'id-ann' } as AboutPage);
+    const shown = tab.show(newer);
+    newer.finish(true);
+    newer.close(pageOf(doc('a', 'new')), false);
+    tab.held.holdLive('ann', pageOf(doc('a', 'new')));
+    if (ends === 'refused') onPublish = 'down';
+    assert.equal(await answer(), ends === 'live');
+    assert.deepEqual([tab.unsent(), idsOf(tab.held.heldPage('ann')), e.desk.finishing], [null, 'a,new', false]);
+    shown.close();
+    await settle();
+  }
 });

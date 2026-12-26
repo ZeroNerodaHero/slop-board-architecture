@@ -183,7 +183,7 @@ const { MemoryRouter, Route, Routes } = await import('react-router-dom');
 const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
 const { store } = await import('../src/infra/store.ts');
 const { AboutDesk, heldDesk, SAVE_WAIT_MS } = await import('../src/infra/about-desk.ts');
-const { forgetHeld, heldDraft, heldPage, holdPublished, OTHERS_MAX, readPage } = await import('../src/infra/about-held.ts');
+const { forgetHeld, heldDraft, heldPage, holdLive, OTHERS_MAX, readPage } = await import('../src/infra/about-held.ts');
 const { ProfilePage } = await import('../src/app/profile/ProfilePage.tsx');
 await import('../src/shared-components/about/AboutEditor.tsx');
 
@@ -444,7 +444,7 @@ test('a page asked for before a publish does not cover the published one', async
   const held = hold();
   const asked = readPage('ann');
   await settle();
-  holdPublished('ann', { ...pageOf(doc('new')), changed: false, version: 'v9' } as never);
+  holdLive('ann', { ...pageOf(doc('new')), changed: false, version: 'v9' } as never);
   await release(held);
   assert.deepEqual((await asked).blocks.map((b) => b.id), ['new']);
   assert.deepEqual([heldPage('ann')?.blocks.length, heldPage('ann')?.version], [1, undefined]);

@@ -2,7 +2,8 @@ import { atom } from 'jotai';
 
 import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/infra/about-blocks';
 import { dayNow, hear, isAfter, type Order, orderNow, orderOf, rightNow, serverTime, type Span, type When, type Written } from '@/infra/about-clock';
-import { askDraft, dropDraft, heldDraft, holdDraft } from '@/infra/about-held';
+import { refusedFor } from '@/infra/about-finish';
+import { askDraft, dropDraft, heldDraft, holdDraft, holdLive } from '@/infra/about-held';
 import { pushed, stepped } from '@/infra/about-presets';
 import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lastMarks, lyingBeside, type MadeOn, marksOf, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteUnsure, type Pressed, readKept, savedAfter, savedPast, type Seen, sentBefore, sentFrom, type Source, stampOf, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn, TIMED_OUT } from '@/infra/api';
@@ -13,11 +14,13 @@ import { lastLogin } from '@/infra/login-mark';
 import { isWriterChanged } from '@/infra/page-account';
 import { store } from '@/infra/store';
 
-export const unsentAtom = atom<{ name: string; why: string } | null>(null);
+export type Unsent = { name: string; why: string; owner?: string; nth?: number };
+export const unsentAtom = atom<Unsent | null>(null);
 
 export type Snap = { blocks: AboutBlock[]; cols: number };
 export type FilePart = Pick<AboutBlock, 'file' | 'video'>;
-export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void; stopped: (why: string) => void; landed?: (page: AboutPage) => void; letGo?: (typed: boolean) => void; replaced?: () => void };
+export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void; stopped: (why: string) => void; landed?: (page: AboutPage) => void; letGo?: (typed: boolean) => void; replaced?: () => void; unfinished?: (press: Unfinished) => void; closed?: (live: AboutPage | null, left: boolean) => void };
+export type Unfinished = { login: string; moved: boolean };
 export type Carry = <T>(send: (seen: () => void) => Promise<T>) => Promise<T>;
 type Carried = { from: Edited; desk: AboutDesk; id: string; was: number | undefined; seen: number; failed: boolean; dropped: boolean; ended: boolean; part: FilePart | null; quit: () => void; done: Promise<void> };
 type OnPress = Snap & { nth: number; runs: Carried[]; saved: boolean; over: boolean };
@@ -55,10 +58,13 @@ let keptAlive = 0;
 const lines = new Map<string, Promise<boolean>>();
 const newest = new Map<string, AboutDesk>();
 const opening = new Map<string, Promise<void>>();
+const out = new Map<string, AboutDesk>();
+const lastLive = new Map<string, number>();
 const carried = new Map<string, Carried>();
 const earlier: Tries[] = [];
 let desks = 0;
 let given = 0;
+let presses = 0;
 
 const blank = (v: unknown) => v === undefined || v === null || v === '' || v === 0 || v === false || (Array.isArray(v) && v.length === 0);
 
@@ -164,6 +170,19 @@ const movedOn = () => new Overtaken(CHANGED_SINCE);
 
 class GaveWay extends Error {}
 
+const lastPress = new Map<string, number>();
+const newestPress = (name: string) => lastPress.get(name) ?? 0;
+
+const noAnswer = () => new Error('no answer');
+
+const reasonOf = (err: unknown): unknown => {
+  if (!(err instanceof Error)) return null;
+  if (TIMED_OUT.includes(err.name)) return noAnswer();
+  return err instanceof Overtaken && ['left', 'newer'].includes(err.message) ? movedOn() : err;
+};
+
+export const isUnsentOf = (unsent: Unsent | null, id: string | null): boolean => id !== null && unsent?.owner === id;
+
 export class AboutDesk {
   readonly name: string;
   pcols: number | undefined;
@@ -224,6 +243,12 @@ export class AboutDesk {
   private reading: Promise<DraftRead> | null = null;
   private pressedIn = 0;
   private went = false;
+  private goes = false;
+  private left = false;
+  private nthPress = 0;
+  private failure: unknown = null;
+  private pressOver: Promise<void> = Promise.resolve();
+  private endPress: () => void = () => undefined;
   private placing: Edited | null = null;
   private reset: Reset | null = null;
   private onPress: OnPress | null = null;
@@ -233,7 +258,7 @@ export class AboutDesk {
   private doubt: Doubt | null = null;
   private readonly looks: AskAgain = askAgain(
     () => void this.look(),
-    () => this.doubt !== null && this.watch !== null && this.own(),
+    () => this.doubt !== null && (this.watch !== null || this.left) && this.own(),
     LOOK_TRIES
   );
   private readonly again: AskAgain = askAgain(
@@ -535,17 +560,88 @@ export class AboutDesk {
     this.believe();
     this.onPress = goes ? { ...this.now(), nth: this.edited.nth, runs: this.carrying(), saved: false, over: false } : null;
     this.went = false;
-    store.set(unsentAtom, null);
+    this.failure = null;
+    this.endPress();
+    this.goes = goes;
+    this.nthPress = ++presses;
+    if (goes) {
+      lastPress.set(this.name, this.nthPress);
+      out.set(this.name, this);
+      this.pressOver = new Promise((done) => (this.endPress = done));
+    }
+    this.forgetUnsent();
     this.tell();
   }
 
-  stop(why: string): void {
+  private pressEnds(): void {
     this.finishing = false;
+    if (out.get(this.name) === this) out.delete(this.name);
+    this.endPress();
+  }
+
+  stop(why: string, press?: Unfinished): void {
+    this.pressEnds();
     this.letGo();
-    if (!this.went && (this.refused || !this.mine())) store.set(unsentAtom, { name: this.name, why });
+    if (this.goes && this.left) this.keepUnsent(why);
+    else if (!this.went && (this.refused || !this.mine())) store.set(unsentAtom, { name: this.name, why });
     this.tell();
     this.watch?.stopped(why);
     this.giveWay();
+    if (press) this.watch?.unfinished?.(press);
+  }
+
+  close(live: AboutPage | null, waits: boolean): void {
+    this.pressEnds();
+    if (this.watch) {
+      if (this.goes) lastLive.set(this.name, this.nthPress);
+      this.watch.closed?.(live, waits);
+    } else if (live && this.goes) this.isLive(live);
+    else if (live) holdLive(this.name, live);
+  }
+
+  private isLive(page: AboutPage): void {
+    if (this.nthPress < (lastLive.get(this.name) ?? 0)) return;
+    lastLive.set(this.name, this.nthPress);
+    const unsent = store.get(unsentAtom);
+    if (unsent?.nth !== undefined && unsent.name === this.name && unsent.nth <= this.nthPress) store.set(unsentAtom, null);
+    holdLive(this.name, page);
+    const now = newest.get(this.name);
+    if (now !== this) now?.hearsLive(page, this.nthPress);
+  }
+
+  private hearsLive(page: AboutPage, nth: number): void {
+    if (!this.watch || this.finishing || this.nthPress > nth || !this.own()) return;
+    if (page.version && !this.dirty && !this.sending && !this.unsaved && printOf(page) === printOf(this.now())) this.changed = Boolean(page.changed);
+    this.watch.landed?.(page);
+    this.tell();
+  }
+
+  private keepUnsent(why: string): void {
+    const owner = this.id ?? this.owner;
+    if (owner === null || newestPress(this.name) > this.nthPress) return;
+    store.set(unsentAtom, { name: this.name, why: refusedFor(why, reasonOf(this.failure)), owner, nth: this.nthPress });
+  }
+
+  unsent(): string {
+    const unsent = store.get(unsentAtom);
+    return this.changed && isUnsentOf(unsent, this.id) ? unsent!.why : '';
+  }
+
+  forgetUnsent(): void {
+    const unsent = store.get(unsentAtom);
+    if (unsent && (unsent.owner === undefined || isUnsentOf(unsent, this.id))) store.set(unsentAtom, null);
+  }
+
+  isOut(): boolean {
+    return this.goes && this.finishing && this.own();
+  }
+
+  isOutAlone(): boolean {
+    return this.isOut() && this.left && !this.watch && viewerSure() && newest.get(this.name) === this;
+  }
+
+  whenPressEnds(): Promise<void> {
+    return this.pressOver;
   }
 
   private believe(): void {
@@ -581,6 +677,7 @@ export class AboutDesk {
       this.heard(page, doubt.stamp);
       this.changed = Boolean(page.changed);
     }
+    this.isLive(page);
     this.watch?.landed?.(page);
     this.tell();
   }
@@ -898,6 +995,7 @@ export class AboutDesk {
         return true;
       } catch (err) {
         if (err instanceof GaveWay) return false;
+        this.failure = err;
         this.unsaved = true;
         this.careful = true;
         this.curable = !(err instanceof Overtaken) && mayRecover(err);
@@ -1048,7 +1146,7 @@ export class AboutDesk {
       return page;
     } catch (err) {
       this.pressing = false;
-      if (lost && this.watch) {
+      if (lost && (this.watch || this.left)) {
         this.doubt = lost;
         this.looks.missed(null);
       }
@@ -1059,7 +1157,7 @@ export class AboutDesk {
         this.keep(false);
         this.tell();
       }
-      throw err instanceof Error && TIMED_OUT.includes(err.name) ? new Error('no answer') : err;
+      throw err instanceof Error && TIMED_OUT.includes(err.name) ? noAnswer() : err;
     }
   }
 
@@ -1260,6 +1358,7 @@ export class AboutDesk {
 
   open(watch: DeskWatch): () => void {
     this.watch = watch;
+    this.left = false;
     newest.set(this.name, this);
     this.out = loggedOut();
     if (this.dirty && this.timer === null) this.wait(SAVE_WAIT_MS);
@@ -1275,6 +1374,7 @@ export class AboutDesk {
       unhear();
       if (this.watch !== watch) return;
       this.watch = null;
+      this.left = this.mine();
       queueMicrotask(() => {
         if (this.watch) return;
         this.again.stop();
@@ -1310,18 +1410,29 @@ const lineDone = (name: string) => Promise.race([lines.get(name), new Promise((d
 
 const uploading = (name: string) => [...carried.values()].some((run) => run.desk.name === name);
 
+const isOut = (name: string) => out.get(name)?.isOut() === true;
+
 export function heldWaits(name: string): boolean | null {
+  if (isOut(name)) return false;
   const draft = heldDraft(name);
   return draft && (Boolean(draft.changed) || newest.get(name)?.waits() === true);
 }
 
 export async function draftWaits(name: string): Promise<boolean> {
+  while (isOut(name)) await out.get(name)!.whenPressEnds();
   if (lines.has(name)) await lineDone(name);
   const { changed } = (await readDraft(name)).draft;
   return Boolean(changed) || newest.get(name)?.waits() === true;
 }
 
+const outAlone = (name: string): AboutDesk | null => {
+  const desk = out.get(name);
+  return desk?.isOutAlone() ? desk : null;
+};
+
 export function heldDesk(name: string): AboutDesk | null {
+  const pressed = outAlone(name);
+  if (pressed) return pressed;
   const draft = viewerSure() ? heldDraft(name) : null;
   const last = newest.get(name);
   if (!draft?.owner || lines.has(name) || opening.has(name) || uploading(name) || last?.waits() || last?.loose() || keptOf(draft.owner, name).length > 0) return null;
@@ -1331,6 +1442,8 @@ export function heldDesk(name: string): AboutDesk | null {
 }
 
 export function openDesk(name: string, wanted?: () => boolean): Promise<AboutDesk> {
+  const pressed = wanted ? outAlone(name) : null;
+  if (pressed) return Promise.resolve(pressed);
   const read = readDesk(name, wanted);
   const over = () => {
     if (opening.get(name) === ended) opening.delete(name);
