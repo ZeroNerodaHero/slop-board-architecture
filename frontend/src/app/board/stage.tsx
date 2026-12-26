@@ -12,11 +12,13 @@ import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { threadCounts } from '@/app/board/last-post'
 import { PhoneBoard, PhoneBoardBar, PhoneBoardBones } from '@/app/board/phone-board'
+import { openedThread } from '@/app/board/lead'
 import { PhoneThreadBar } from '@/app/board/phone-thread'
 import { threadMedia } from '@/app/board/post-media'
 import { BoardSkeleton, PHONE_STAGE, PhoneThreadBones, STAGE } from '@/app/board/skeleton'
 import { firstInView, PicturesButton, ThreadGallery } from '@/app/board/thread-gallery'
 import { ThreadCounts } from '@/app/board/thread-counts'
+import { ThreadStar } from '@/app/board/star-button'
 import { useForgetThreadSearch } from '@/app/board/thread-search'
 import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
@@ -25,6 +27,7 @@ import { arrange, useViewPrefs } from '@/app/board/view-prefs'
 import { DeskArea, DeskSearch } from '@/app/search/desk-search'
 import { PhoneBoardUnder } from '@/app/search/phone-search'
 import { allows } from '@/contracts/board-filters'
+import { starredOf } from '@/infra/favorites'
 import { useIsMobile } from '@/infra/mobile'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { RAIL_BUTTON } from '@/shared-components/FriendsSkeleton'
@@ -58,6 +61,11 @@ export function BoardStage() {
   if (gallery && gallery.place !== place) setGallery(null)
   const shots = threadMedia(posts.thread?.posts ?? [])
   const pictures = shots.length > 0 && <PicturesButton phone={mobile} onOpen={() => setGallery({ place, start: firstInView(shots) })} />
+  const starred = posts.thread && posts.board && starredOf(openedThread(posts.board, thread, posts.thread))
+  const star = starred && <ThreadStar key={place} phone={mobile} thread={starred} newest={posts.thread?.posts.at(-1)?.id} />
+  const [headed, setHeaded] = useState({ place: '', pictured: false })
+  if (starred && headed.place !== place) setHeaded({ place, pictured: shots.length > 0 })
+  const late = !!starred && !headed.pictured
   useBoardEvents(slug, thread)
   useListOnReturn(slug, !open && !archive)
   useForgetThreadSearch(place)
@@ -124,7 +132,7 @@ export function BoardStage() {
       <PageFrame
         fit
         titleId={titleId}
-        phoneBar={open ? <PhoneThreadBar board={board} place={place}>{pictures}</PhoneThreadBar> : <PhoneBoardBar key={searchPlace} place={searchPlace} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
+        phoneBar={open ? <PhoneThreadBar board={board} place={place}>{late && pictures}{star}{!late && pictures}</PhoneThreadBar> : <PhoneBoardBar key={searchPlace} place={searchPlace} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
       >
         <div className={PHONE_STAGE}>
           {open && board ? (
@@ -184,8 +192,10 @@ export function BoardStage() {
   const picturesPlace = !posts.thread && !!listedCard && (listedCard.images > 0 || listedCard.video) && <span aria-hidden className={RAIL_BUTTON} />
   const aside = open && (
     <div className="flex items-center gap-3">
+      {late && pictures}
+      {star}
       <ThreadCounts counts={threadCounts(posts.thread, listedCard, posts.fresh)} />
-      {pictures || picturesPlace}
+      {!late && (pictures || picturesPlace)}
     </div>
   )
   const total = listFailure ? null : (archive ? archived.cards : active.cards).length

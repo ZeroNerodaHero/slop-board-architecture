@@ -22,7 +22,7 @@ import { SiteNews } from '@/app/home/boards-feed';
 import { Bulletin } from '@/app/home/bulletin';
 import { useHeldFeed } from '@/app/home/feed-hold';
 import { PhoneHome } from '@/app/home/PhoneHome';
-import { RecentTiles } from '@/app/home/recent';
+import { ThreadTabs, ThreadTiles } from '@/app/home/recent';
 import { BoardCats } from '@/app/home/side';
 
 
@@ -34,6 +34,8 @@ const TITLE_ARROW =
 function Part({
   id,
   title,
+  named,
+  wide,
   line,
   heading,
   to,
@@ -46,6 +48,8 @@ function Part({
 }: {
   id: string;
   title: string;
+  named?: string;
+  wide?: boolean;
   line: string;
   heading: ReactNode;
   to?: string;
@@ -57,8 +61,8 @@ function Part({
   children: ReactNode;
 }) {
   return (
-    <section id={id} aria-labelledby={`${id}-title`} data-title={title} className={className}>
-      <h2 className="sticky top-0 z-30 flex h-12 w-fit bubble:h-14 bubble:pt-2 items-center gap-2 max-md:static">
+    <section id={id} aria-label={named} aria-labelledby={named ? undefined : `${id}-title`} data-title={title} className={className}>
+      <h2 className={cn('sticky top-0 z-30 flex h-12 w-fit bubble:h-14 bubble:pt-2 items-center gap-2 max-md:static', wide && 'w-full')}>
         {titleControl ? (
           titleControl
         ) : to && label ? (
@@ -238,8 +242,8 @@ function Groups({ rows: fit, tight }: { rows: number; tight: boolean }) {
 
 function Recent() {
   return (
-    <Part id="home-recent" title="recent" line={OFFLINE_LINE} heading="recent" className="shrink-0" bodyClassName="pb-3">
-      <RecentTiles />
+    <Part id="home-recent" title="recent" named="your threads" wide line={OFFLINE_LINE} heading={null} titleControl={<ThreadTabs />} className="shrink-0" bodyClassName="pb-3">
+      <ThreadTiles />
     </Part>
   );
 }

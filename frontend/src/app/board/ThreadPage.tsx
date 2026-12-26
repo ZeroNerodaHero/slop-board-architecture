@@ -8,7 +8,7 @@ import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts, useThreadView 
 import { BoardError, failureOf } from '@/app/board/failure'
 import { PostAttachments } from '@/app/board/attach-row'
 import { HumanCheck, useHumanTokens } from '@/app/board/human'
-import { postLead } from '@/app/board/lead'
+import { openedThread } from '@/app/board/lead'
 import { plainSnippet } from '@/app/board/post-format'
 import { postMedia } from '@/app/board/post-media'
 import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
@@ -267,8 +267,7 @@ export function ThreadPage({
   const { thread: found, missing, failure, retry, more, rest, loadMore, loadToEnd } = useThreadPosts(board, slug)
   const mine = useMine(board, slug)
   useThreadView(board, slug)
-  const first = found?.posts[0]?.op ? found.posts[0] : null
-  const opened = found && { board, slug, hue: spec.hue, subject: found.subject, archived: found.archived, first: first && { text: first.text, no: first.id, ...postLead(first) } }
+  const opened = found && openedThread(spec, slug, found)
   useKeepOpened(opened, missing ? { board, slug } : null)
   const asked = askedPosts(useAsks().data, board, slug)
   const closed = !!found && (found.closed || found.archived)

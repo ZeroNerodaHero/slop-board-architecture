@@ -1,13 +1,14 @@
-import { type ReactNode, useCallback } from 'react'
+import { type ReactNode, useCallback, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
 import { boardColor } from '@/app/board/data'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { Marked } from '@/app/search/Marked'
-import { textOf, ThreadCards } from '@/app/search/ThreadCards'
+import { HEADING, textOf, ThreadCards } from '@/app/search/ThreadCards'
 import { allows, type BoardFilters } from '@/contracts/board-filters'
 import { groupWords } from '@/infra/api'
+import { type Favorite, useFavorites } from '@/infra/favorites'
 import { groupPath } from '@/infra/group-slugs'
 import { type MyThread, useMyThreads } from '@/infra/my-threads'
 import type { FoundKind, FoundThread, SiteAnswer } from '@/infra/site-search'
@@ -34,7 +35,7 @@ function Kind<T>({ name, kind, children }: { name: string; kind: FoundKind<T>; c
   if (kind.items.length === 0) return null
   return (
     <section aria-labelledby={`found-${name}`} data-found={name}>
-      <h2 id={`found-${name}`} className="flex h-8 items-center border-b border-secondaryStroke px-3 font-code text-[11px] leading-none text-textTertiary">
+      <h2 id={`found-${name}`} className={HEADING}>
         {name}
       </h2>
       <ul>{kind.items.map(children)}</ul>
@@ -46,19 +47,37 @@ export const allowed = (post: FoundThread, filters: BoardFilters) => allows(filt
 
 export const allowedThread = (one: MyThread, words: string[]) => allowed({ ...one, line: null }, { words })
 
-export function useRecentThreads(on = true, board?: string): MyThread[] {
+function useShownThread(board?: string) {
   const {
     filters: { words },
     hiddenBoards
   } = useFilters()
-  const shown = useCallback((one: MyThread) => (board === undefined || one.board === board) && !hiddenBoards?.includes(one.board) && allowedThread(one, words), [board, words, hiddenBoards])
-  return useMyThreads(shown, on)
+  return useCallback((one: MyThread) => (board === undefined || one.board === board) && !hiddenBoards?.includes(one.board) && allowedThread(one, words), [board, words, hiddenBoards])
 }
 
-export function YourThreads({ threads }: { threads: MyThread[] }) {
+export function useRecentThreads(on = true, board?: string): MyThread[] {
+  return useMyThreads(useShownThread(board), on)
+}
+
+export function useFavoriteThreads(options?: Parameters<typeof useFavorites>[0]) {
+  const { ready } = useFilters()
+  const shown = useShownThread()
+  const { threads, known, ...favorites } = useFavorites(options)
+  return { ...favorites, known: known && ready, threads: useMemo(() => threads.filter(shown), [threads, shown]) }
+}
+
+const unmarked = <T extends MyThread>(threads: T[]) => threads.map((one) => ({ ...one, line: null }))
+
+export function YourThreads({ threads, favorites }: { threads: MyThread[]; favorites: Favorite[] }) {
   const { ready } = useFilters()
   if (!ready) return null
-  return <ThreadCards name="yours" title="your threads" threads={threads.map((one) => ({ ...one, line: null }))} />
+  const headed = favorites.length > 0
+  return (
+    <>
+      <ThreadCards name="favorites" title="favorites" threads={unmarked(favorites)} few headed />
+      <ThreadCards name="yours" title={headed ? 'recent' : 'your threads'} threads={unmarked(threads)} headed={headed} />
+    </>
+  )
 }
 
 export function SearchResults({ found }: { found: SiteAnswer }) {

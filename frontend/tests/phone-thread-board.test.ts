@@ -42,7 +42,7 @@ test('on a phone only the board bar has new thread', () => {
   assert.doesNotMatch(read('app/board/phone-thread.tsx'), /new thread|NewThreadDialog/)
   const stage = read('app/board/stage.tsx')
   assert.equal(stage.match(/<NewThreadDialog/g)?.length, 1)
-  assert.match(stage, /phoneBar=\{open \? <PhoneThreadBar board=\{board\} place=\{place\}>\{pictures\}<\/PhoneThreadBar> : <PhoneBoardBar /)
+  assert.match(stage, /phoneBar=\{open \? <PhoneThreadBar board=\{board\} place=\{place\}>\{late && pictures\}\{star\}\{!late && pictures\}<\/PhoneThreadBar> : <PhoneBoardBar /)
 })
 
 test('a phone board and its threads share one header row: back and the board name are one control', () => {

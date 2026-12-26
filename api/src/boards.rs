@@ -2126,28 +2126,7 @@ async fn require_account(me: Option<Account>) -> Result<Account, ApiError> {
 
 async fn watches(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError> {
     let me = require_account(me).await?;
-    #[allow(clippy::type_complexity)]
-    let rows: Vec<(String, String, String, i64, i64, i64, DateTime<Utc>, bool, bool, bool, Option<Uuid>, bool)> = sqlx::query_as(
-        "SELECT b.slug, t.slug, t.subject,
-                (SELECT count(*) FROM board_posts p WHERE p.thread_id = t.id AND p.public_id > w.seen_public_id),
-                t.last_public_id, w.seen_public_id, t.bumped_at, t.archived_at IS NOT NULL, t.locked_at IS NOT NULL, t.sunk, t.thumb_image_id,
-                EXISTS (SELECT 1 FROM board_posts op JOIN board_post_files f ON f.post_id = op.id WHERE op.thread_id = t.id AND op.is_op AND f.kind = 'video' AND (t.thumb_image_id IS NULL OR f.poster = t.thumb_image_id))
-         FROM board_watches w
-         JOIN board_threads t ON t.id = w.thread_id
-         JOIN boards b ON b.id = t.board_id
-         WHERE w.user_id = $1
-         ORDER BY t.bumped_at DESC
-         LIMIT 100",
-    )
-    .bind(me.id)
-    .fetch_all(&s.db)
-    .await?;
-    let watches: Vec<Value> = rows.into_iter().map(|row| json!({
-        "board": row.0, "slug": row.1, "subject": row.2, "unread": row.3, "lastPostId": row.4, "seenPostId": row.5,
-        "bumpedAt": ms(row.6), "archived": row.7, "closed": row.7 || row.8, "sunk": row.9,
-        "thumb": row.10.map(|id| format!("/api/chat-images/{id}")), "video": row.11,
-    })).collect();
-    Ok(private_json(StatusCode::OK, json!({ "watches": watches }), None))
+    Ok(private_json(StatusCode::OK, crate::my_threads::watched(&s.db, me.id).await?, None))
 }
 
 #[derive(Deserialize, Default)]
@@ -2163,7 +2142,7 @@ async fn watch_put(State(s): State<AppState>, Path((board, slug)): Path<(String,
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM board_watches WHERE user_id = $1").bind(me.id).fetch_one(&s.db).await?;
     let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM board_watches WHERE user_id = $1 AND thread_id = $2)").bind(me.id).bind(found.id).fetch_one(&s.db).await?;
     if count >= WATCH_CAP && !exists {
-        return Err(coded(StatusCode::CONFLICT, "too many watched threads", "watch_limit"));
+        return Err(coded(StatusCode::CONFLICT, "100 favorites at most", "watch_limit"));
     }
     let seen = body.and_then(|b| b.seen_post_id.or(b.post_id));
     sqlx::query(
@@ -2190,8 +2169,15 @@ async fn watch_seen(State(s): State<AppState>, Path((board, slug)): Path<(String
     let me = require_account(me).await?;
     let Json(body) = body?;
     let found = find_thread(&s, &board, &slug).await?;
-    let seen = body.post_id.or(body.seen_post_id).unwrap_or(0);
-    sqlx::query("UPDATE board_watches SET seen_public_id = GREATEST(seen_public_id, $3) WHERE user_id = $1 AND thread_id = $2").bind(me.id).bind(found.id).bind(seen).execute(&s.db).await?;
+    sqlx::query(
+        "UPDATE board_watches SET seen_public_id = GREATEST(seen_public_id, $3, (SELECT max(public_id) FROM board_posts WHERE $3 IS NULL AND thread_id = $2))
+         WHERE user_id = $1 AND thread_id = $2",
+    )
+    .bind(me.id)
+    .bind(found.id)
+    .bind(body.post_id.or(body.seen_post_id))
+    .execute(&s.db)
+    .await?;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -5395,6 +5381,153 @@ mod tests {
         let posters: Vec<Uuid> = [poster, both_poster].into_iter().flatten().collect();
         drop_boards(&db, &[board]).await;
         sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(&posters).execute(&db).await.unwrap();
+    }
+
+    struct Starred {
+        s: AppState,
+        slug: String,
+        board: Uuid,
+        thread: Uuid,
+        me: Account,
+    }
+
+    impl Starred {
+        async fn new(run: &str, slots: i32) -> Starred {
+            let s = admin_state().await;
+            let slug = format!("{run}{}", std::process::id());
+            let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, $2, 10, 100, 84) RETURNING id").bind(&slug).bind(slots).fetch_one(&s.db).await.unwrap();
+            let thread = card_thread(&s.db, board, "kept", false, false, 900.0).await;
+            let name = format!("{run}u{}", std::process::id());
+            let me = Account { id: crate::auth::tests::row(&s.db, &name, Some("h")).await, name };
+            let at = Starred { s, slug, board, thread, me };
+            assert_eq!(at.star("kept").await.unwrap().status(), StatusCode::NO_CONTENT);
+            at
+        }
+
+        fn place(&self, thread: &str) -> Path<(String, String)> {
+            Path((self.slug.clone(), thread.to_owned()))
+        }
+
+        fn who(&self) -> Me {
+            Me(Some(self.me.clone()))
+        }
+
+        async fn star(&self, thread: &str) -> Result<Response, ApiError> {
+            watch_put(State(self.s.clone()), self.place(thread), self.who(), None).await
+        }
+
+        async fn list(&self) -> Value {
+            body_of(watches(State(self.s.clone()), self.who()).await.unwrap()).await
+        }
+
+        async fn post(&self, thread: Uuid) -> i64 {
+            sqlx::query_scalar("INSERT INTO board_posts (thread_id, poster_hash, anon, body) VALUES ($1, '\x01', 'a1', 'a reply') RETURNING public_id").bind(thread).fetch_one(&self.s.db).await.unwrap()
+        }
+
+        async fn clear(self) {
+            sqlx::query("DELETE FROM board_watches WHERE user_id = $1").bind(self.me.id).execute(&self.s.db).await.unwrap();
+            sqlx::query("DELETE FROM board_post_removals WHERE thread_id = $1").bind(self.thread).execute(&self.s.db).await.unwrap();
+            drop_boards(&self.s.db, &[self.board]).await;
+            sqlx::query("DELETE FROM users WHERE id = $1").bind(self.me.id).execute(&self.s.db).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_favorite_is_put_seen_and_taken_away() {
+        let at = Starred::new("fav", 10).await;
+        let first = at.list().await;
+        assert_eq!(at.star("kept").await.unwrap().status(), StatusCode::NO_CONTENT);
+        let again = at.list().await;
+        at.post(at.thread).await;
+        let middle = at.post(at.thread).await;
+        at.post(at.thread).await;
+        let mut unread = vec![at.list().await["watches"][0]["unread"].clone()];
+        for body in [SeenBody { post_id: Some(middle), seen_post_id: None }, SeenBody { post_id: Some(1), seen_post_id: None }, SeenBody::default()] {
+            watch_seen(State(at.s.clone()), at.place("kept"), at.who(), Ok(Json(body))).await.unwrap();
+            unread.push(at.list().await["watches"][0]["unread"].clone());
+        }
+        watch_delete(State(at.s.clone()), at.place("kept"), at.who()).await.unwrap();
+        watch_delete(State(at.s.clone()), at.place("kept"), at.who()).await.unwrap();
+        let gone = at.list().await;
+        let stranger = watch_put(State(at.s.clone()), at.place("kept"), Me(None), None).await.unwrap_err().into_response().status();
+        at.clear().await;
+        assert_eq!(first["watches"][0]["slug"], json!("kept"));
+        assert_eq!(first, again, "a second star keeps its place in the list");
+        assert_eq!(unread, [json!(3), json!(1), json!(1), json!(0)], "seen only moves on, and with no post named it is the newest");
+        assert_eq!(gone["watches"], json!([]));
+        assert_eq!(stranger, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_favorites_stop_at_the_cap() {
+        let at = Starred::new("cap", 1000).await;
+        sqlx::query(
+            "WITH made AS (INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) SELECT $1, 'more' || n, 'more', '\x01', 10, true FROM generate_series(1, $3) n RETURNING id)
+             INSERT INTO board_watches (user_id, thread_id) SELECT $2, id FROM made",
+        )
+        .bind(at.board)
+        .bind(at.me.id)
+        .bind(WATCH_CAP as i32 - 1)
+        .execute(&at.s.db)
+        .await
+        .unwrap();
+        card_thread(&at.s.db, at.board, "one-too-many", false, false, 1.0).await;
+        let kept = at.star("kept").await.unwrap().status();
+        let refused = at.star("one-too-many").await.unwrap_err().into_response();
+        let status = refused.status();
+        let said: Value = serde_json::from_slice(&axum::body::to_bytes(refused.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let count = at.list().await["watches"].as_array().unwrap().len();
+        watch_delete(State(at.s.clone()), at.place("more1"), at.who()).await.unwrap();
+        let fits = at.star("one-too-many").await.unwrap().status();
+        at.clear().await;
+        assert_eq!((kept, status, fits), (StatusCode::NO_CONTENT, StatusCode::CONFLICT, StatusCode::NO_CONTENT));
+        assert_eq!((said["error"].clone(), said["code"].clone()), (json!(format!("{WATCH_CAP} favorites at most")), json!("watch_limit")));
+        assert_eq!(count as i64, WATCH_CAP);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_favorite_thread_is_closed_and_brought_back() {
+        let at = Starred::new("fcl", 10).await;
+        admin_thread_close(State(at.s.clone()), ops(), at.place("kept")).await.unwrap();
+        let closed = at.list().await;
+        admin_thread_restore(State(at.s.clone()), ops(), at.place("kept")).await.unwrap();
+        let back = at.list().await;
+        admin_board_archive(State(at.s.clone()), ops(), Path(at.slug.clone())).await.unwrap();
+        let off = at.list().await;
+        let place = format!("{}/kept", at.slug);
+        at.clear().await;
+        assert_eq!((&closed["watches"][0]["slug"], &closed["watches"][0]["archived"]), (&json!("kept"), &json!(true)));
+        assert_eq!(back["watches"][0]["archived"], json!(false));
+        assert_eq!(off, json!({ "watches": [], "away": [place] }));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_full_board_archives_a_favorite_thread() {
+        let at = Starred::new("fpr", 1).await;
+        card_thread(&at.s.db, at.board, "newer", false, false, 1.0).await;
+        let mut tx = at.s.db.begin().await.unwrap();
+        let gone = prune(&mut tx, at.board).await.unwrap();
+        tx.commit().await.unwrap();
+        let list = at.list().await;
+        at.clear().await;
+        assert_eq!(gone, [("kept".to_owned(), false, false)]);
+        assert_eq!((&list["watches"][0]["slug"], &list["watches"][0]["archived"]), (&json!("kept"), &json!(true)));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_removed_post_leaves_the_count_of_a_favorite() {
+        let at = Starred::new("frm", 10).await;
+        let (post, _) = (at.post(at.thread).await, at.post(at.thread).await);
+        let before = at.list().await["watches"][0]["unread"].clone();
+        delete_post(State(at.s.clone()), ops(), Path((at.slug.clone(), "kept".into(), post))).await.unwrap();
+        let after = at.list().await["watches"][0]["unread"].clone();
+        at.clear().await;
+        assert_eq!((before, after), (json!(2), json!(1)));
     }
 
     #[tokio::test]

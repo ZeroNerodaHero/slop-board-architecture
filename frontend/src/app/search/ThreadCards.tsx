@@ -8,11 +8,16 @@ import { BoardPicture, usePictureRound } from '@/app/home/board-picture'
 import { CARD_MARK, Marked } from '@/app/search/Marked'
 import { placeOf } from '@/infra/my-threads'
 import type { FoundThread } from '@/infra/site-search'
+import { unreadText } from '@/infra/unread'
 import { cn } from '@/utils/cn'
 import { foundLine } from '@/utils/found-words'
 
 const TEXT = 300
 const NARROW_LEAD = 10
+
+export const HEADING = 'flex h-8 items-center border-b border-secondaryStroke px-3 font-code text-[11px] leading-none text-textTertiary'
+
+type CardThread = FoundThread & { unread?: number }
 
 type Size = 'lone' | 'wide' | 'half' | 'mini'
 
@@ -39,9 +44,9 @@ export function textOf({ line, text }: FoundThread): string {
         .trim()
 }
 
-function Card({ thread, words, bare, size, right }: { thread: FoundThread; words: string; bare: boolean; size: Size; right: boolean }) {
+function Card({ thread, words, bare, size, right }: { thread: CardThread; words: string; bare: boolean; size: Size; right: boolean }) {
   const round = usePictureRound()
-  const { board, hue, subject, archived, thumb = null, video = false, no } = thread
+  const { board, hue, subject, archived, thumb = null, video = false, no, unread = 0 } = thread
   const small = size === 'half' || size === 'mini'
   const text = textOf(thread)
   const line = small && typeof thread.line === 'string' ? foundLine(text, words, NARROW_LEAD) : text
@@ -110,6 +115,7 @@ function Card({ thread, words, bare, size, right }: { thread: FoundThread; words
             )}
           >
             <Ago short at={thread.at} />
+            {unread > 0 && <span data-unread={unread} className="font-semibold text-primaryBlue">{`${unreadText(unread)} new`}</span>}
             {archived && <span className="rounded-bubble-join border border-secondaryStroke px-[5px] leading-[15px]">archive</span>}
           </span>
         </span>
@@ -118,7 +124,8 @@ function Card({ thread, words, bare, size, right }: { thread: FoundThread; words
   )
 }
 
-function sizeOf(at: number, count: number, growing: boolean): Size {
+function sizeOf(at: number, count: number, growing: boolean, few: boolean): Size {
+  if (few) return at === count - 1 && count % 2 === 1 ? 'wide' : 'mini'
   if (count === 1 && !growing) return 'lone'
   if (at === 0 || (at === count - 1 && count % 2 === 0)) return 'wide'
   return at < 3 ? 'half' : 'mini'
@@ -130,22 +137,27 @@ export function ThreadCards({
   threads,
   words = '',
   bare = false,
-  growing = false
+  growing = false,
+  few = false,
+  headed = false
 }: {
   name: string
   title: string
-  threads: FoundThread[]
+  threads: CardThread[]
   words?: string
   bare?: boolean
   growing?: boolean
+  few?: boolean
+  headed?: boolean
 }) {
   if (threads.length === 0) return null
   const shown = growing && threads.length % 2 === 0 ? threads.slice(0, -1) : threads
   return (
     <section aria-label={title} data-found={name}>
+      {headed && <h2 className={HEADING}>{title}</h2>}
       <ul className="grid grid-cols-2 pb-1">
         {shown.map((thread, i) => (
-          <Card key={placeOf(thread)} thread={thread} words={words} bare={bare} size={sizeOf(i, shown.length, growing)} right={i % 2 === 0} />
+          <Card key={placeOf(thread)} thread={thread} words={words} bare={bare} size={sizeOf(i, shown.length, growing, few)} right={few ? i % 2 === 1 : i % 2 === 0} />
         ))}
       </ul>
     </section>
