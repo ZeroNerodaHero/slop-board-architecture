@@ -76,6 +76,7 @@
     { "script": "thread-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "press-twice", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
     { "script": "page-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 70 },
+    { "script": "phone-boards-scroll", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "phone-home-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 50 },
     { "script": "phone-password", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
     { "script": "profile-bio-font", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium", "webkit"], "seconds": 15 },

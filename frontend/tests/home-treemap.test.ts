@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { bigTiles, COUNT_CH, fit, floor, grouped, keptTiles, label, NAME_WHOLE, PHONE, PHONE_GAP, PHONE_HEIGHT, PHONE_ROOMY, PHONE_TILE_GAP, slugSize, TAP, wide } = await import('../src/app/home/treemap.ts')
+const { bigTiles, COUNT_CH, fit, fitUnder, floor, grouped, keptTiles, label, NAME_WHOLE, PHONE, PHONE_GAP, PHONE_HEIGHT, PHONE_ROOMY, PHONE_TILE_GAP, slugSize, TAP, wide } = await import('../src/app/home/treemap.ts')
 
 const { compactCount } = await import('../src/utils/count.ts')
 
@@ -292,4 +292,26 @@ test('new thread counts keep every tile in place, a changed set of boards does n
   assert.equal(keptTiles(held, fewer), fewer)
   const swapped = [...fewer, board('new', 1)]
   assert.equal(keptTiles(held, swapped), swapped)
+})
+
+test('the phone map goes lower when the screen has less room, with every tile a tap big and a picture left', () => {
+  const nine = count({ tech: 5, random: 7, ai: 2 })
+  for (const w of [300, 340, 355, 370, 410]) {
+    for (let room = 290; room <= 560; room += 9) {
+      const laid = fitUnder(grouped(nine), w + PHONE_GAP, room + PHONE_GAP)
+      const told = `${w}px wide with ${room}px`
+      assert.ok(laid && laid.h <= room + PHONE_GAP, told)
+      const boxes = laid.groups.flatMap((group) => group.boards)
+      assert.equal(boxes.length, nine.length, told)
+      assert.ok(bigTiles(laid.groups).has('random'), told)
+      for (const box of boxes) assert.ok(box.w >= PHONE.wide(box.item) && box.h >= PHONE.tap, `${box.item.slug} ${told}`)
+      for (const group of laid.groups) assert.ok(group.w - 17 >= group.name.length * COUNT_CH * 10 && group.y + group.h <= laid.h + 0.5, `${group.name} ${told}`)
+    }
+  }
+})
+
+test('a phone map with room enough is the one drawn before, and one with far too little is none', () => {
+  const nine = count({ tech: 5, random: 7, ai: 2 })
+  assert.deepEqual(fitUnder(grouped(nine), 370 + PHONE_GAP, 621 + PHONE_GAP), fit(grouped(nine), 370 + PHONE_GAP, PHONE))
+  assert.equal(fitUnder(grouped(nine), 548 + PHONE_GAP, 97 + PHONE_GAP), null)
 })

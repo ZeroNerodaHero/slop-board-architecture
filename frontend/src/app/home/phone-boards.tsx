@@ -8,9 +8,10 @@ import { boardHue } from '@/app/home/board-hue'
 import { allowedCards, type Latest, latestOf } from '@/app/home/board-latest'
 import { BoardPicture, usePictureRound } from '@/app/home/board-picture'
 import { useShownOnce } from '@/app/home/page-shown'
+import { keepRest, type Rest, restOf, type Room, useRoom } from '@/app/home/boards-room'
 import { FeedBones, FeedOutline, PhoneFeed } from '@/app/home/phone-boards-feed'
-import { place, tiles, useWidth } from '@/app/home/side'
-import { bigTiles, fit, grouped, keptTiles, type Listed, PHONE, PHONE_GAP, PHONE_HEIGHT, PHONE_TILE_GAP, type Rect, slugSize, type Tile, W } from '@/app/home/treemap'
+import { place, tiles } from '@/app/home/side'
+import { bigTiles, fit, fitUnder, grouped, keptTiles, PHONE, PHONE_GAP, PHONE_TILE_GAP, type Placed, type Rect, slugSize, type Tile } from '@/app/home/treemap'
 import type { GetBoardsResponse } from '@/contracts/get-boards'
 import type { Board } from '@/contracts/model'
 import { Button } from '@/shared-components/Button'
@@ -24,24 +25,7 @@ const TILE =
   'group absolute block overflow-hidden rounded-card border border-transparent bg-[color:var(--board-fill)] text-left font-code outline-none hover:border-[color:var(--board-ink)] focus-visible:border-[color:var(--board-ink)] active:border-[color:var(--board-ink)]'
 const VEIL = 'absolute inset-0 bg-[linear-gradient(to_bottom,var(--board-veil)_38px,transparent_76px)]'
 const SUBJECT_ROOM = 66
-const HEIGHT_KEY = 'home:boards-map'
-
-function keptHeight(): number {
-  try {
-    const kept = Number(localStorage.getItem(HEIGHT_KEY))
-    return kept >= PHONE_HEIGHT && kept < 10_000 ? kept : PHONE_HEIGHT
-  } catch {
-    return PHONE_HEIGHT
-  }
-}
-
-function keepHeight(height: number) {
-  try {
-    localStorage.setItem(HEIGHT_KEY, String(height))
-  } catch {
-    return
-  }
-}
+const STANDS = 'shrink-0 touch-pan-x touch-pinch-zoom'
 
 function shrunk<T>(box: Rect<T>, by: number): CSSProperties {
   return place({ ...box, w: box.w - by, h: box.h - by })
@@ -91,22 +75,19 @@ function BoardTile({ box, big, board, latest, near, round }: { box: Rect<Tile>; 
 }
 
 type MapProps = {
-  groups: Listed[]
+  placed: Placed[]
+  rest: Rest
   boards: Map<string, Board>
   latest: Map<string, Latest | null>
   near: boolean
   round: number
 }
 
-function BoardMap({ groups, boards, latest, near, round }: MapProps) {
-  const map = useRef<HTMLDivElement>(null)
-  const width = useWidth(map) || W
-  const laid = useMemo(() => fit(groups, width + PHONE_GAP, PHONE), [groups, width])
-  const big = useMemo(() => bigTiles(laid.groups), [laid])
-  useEffect(() => keepHeight(laid.h - PHONE_GAP), [laid])
+function BoardMap({ placed, rest, boards, latest, near, round }: MapProps) {
+  const big = useMemo(() => bigTiles(placed), [placed])
   return (
-    <div ref={map} id="home-boards-map" className="relative w-full overflow-hidden" style={{ height: laid.h - PHONE_GAP }}>
-      {laid.groups.map((group) => (
+    <div id="home-boards-map" className={cn('relative w-full overflow-hidden', rest.stands && STANDS)} style={{ height: rest.height }}>
+      {placed.map((group) => (
         <section
           key={group.name}
           aria-label={group.name}
@@ -135,20 +116,31 @@ function BoardMap({ groups, boards, latest, near, round }: MapProps) {
   )
 }
 
-function MapSlot({ id, height, children }: { id: string; height: number; children: ReactNode }) {
+function MapSlot({ id, rest, children }: { id: string; rest: Rest; children: ReactNode }) {
   return (
     <div
       id={id}
       aria-live="polite"
-      className="flex flex-col items-center justify-center gap-3 rounded-card border border-primaryStroke bg-backgroundSecondary text-center text-sm text-textSecondary"
-      style={{ height }}
+      className={cn('flex flex-col items-center justify-center gap-3 rounded-card border border-primaryStroke bg-backgroundSecondary text-center text-sm text-textSecondary', rest.stands && STANDS)}
+      style={{ height: rest.height }}
     >
       {children}
     </div>
   )
 }
 
-function Loaded({ data, near }: { data: GetBoardsResponse; near: boolean }) {
+type Laid = { rest: Rest; placed: Placed[] }
+
+function laidIn(boards: Tile[], { width, room }: Room): Laid {
+  const groups = grouped(boards)
+  const under = fitUnder(groups, width + PHONE_GAP, room + PHONE_GAP)
+  const laid = under ?? fit(groups, width + PHONE_GAP, PHONE)
+  return { rest: { height: laid.h - PHONE_GAP, stands: !!under }, placed: laid.groups }
+}
+
+type PageProps = { size: Room; near: boolean; restore: boolean }
+
+function Loaded({ data, size, near, restore }: PageProps & { data: GetBoardsResponse }) {
   const { boards } = data
   const { lists } = useEveryBoardThreads(boards)
   const { filters, ready } = useFilters()
@@ -157,61 +149,75 @@ function Loaded({ data, near }: { data: GetBoardsResponse; near: boolean }) {
   const [held, setHeld] = useState(() => tiles(data))
   const kept = keptTiles(held, tiles(data))
   if (kept !== held) setHeld(kept)
-  const groups = useMemo(() => grouped(kept), [kept])
+  const { rest, placed } = useMemo(() => laidIn(kept, size), [kept, size])
   const bySlug = useMemo(() => new Map(boards.map((board) => [board.slug, board])), [boards])
   const hues = useMemo(() => new Map(boards.map((board) => [board.slug, board.hue])), [boards])
-  if (!boards.length) {
+  const some = boards.length > 0
+  useEffect(() => {
+    if (some) keepRest(size, rest)
+  }, [some, size, rest])
+  if (!some) {
+    const bare = restOf(size)
     return (
-      <>
-        <MapSlot id="home-boards-none" height={PHONE_HEIGHT}>
+      <Column stands={bare.stands}>
+        <MapSlot id="home-boards-none" rest={bare}>
           <img src="/icon-512.png" alt="" width={64} height={64} className="h-[64px] w-[64px] [image-rendering:pixelated]" />
           <p>no boards yet</p>
         </MapSlot>
-        <FeedOutline />
-      </>
+        <FeedOutline stands={bare.stands} />
+      </Column>
     )
   }
   return (
-    <>
-      <BoardMap groups={groups} boards={bySlug} latest={latest} near={near} round={round} />
-      <PhoneFeed hues={hues} near={near} />
-    </>
+    <Column stands={rest.stands}>
+      <BoardMap placed={placed} rest={rest} boards={bySlug} latest={latest} near={near} round={round} />
+      <PhoneFeed hues={hues} near={near} stands={rest.stands} restore={restore} />
+    </Column>
   )
 }
 
-function Body({ near }: { near: boolean }) {
+function Column({ stands, children }: { stands: boolean; children: ReactNode }) {
+  return <div className={cn('flex flex-col pt-[10px]', stands ? 'absolute inset-0 px-2.5' : 'flex-1')}>{children}</div>
+}
+
+function Body(props: PageProps) {
   const { data, failure, retry } = useBoards()
-  const [height] = useState(keptHeight)
-  if (data) return <Loaded data={data} near={near} />
+  const rest = useMemo(() => restOf(props.size), [props.size])
+  if (data) return <Loaded data={data} {...props} />
   if (failure) {
     return (
-      <>
-        <MapSlot id="home-boards-failed" height={height}>
+      <Column stands={rest.stands}>
+        <MapSlot id="home-boards-failed" rest={rest}>
           <p>boards did not load</p>
           <Button size="sm" variant="primary" onClick={() => void retry()}>
             try again
           </Button>
         </MapSlot>
-        <FeedOutline />
-      </>
+        <FeedOutline stands={rest.stands} />
+      </Column>
     )
   }
   return (
-    <>
-      <Skeleton id="home-boards-loading" style={{ height }}>
+    <Column stands={rest.stands}>
+      <Skeleton id="home-boards-loading" className={cn(rest.stands && STANDS)} style={{ height: rest.height }}>
         <Bone className="h-full w-full rounded-card" />
       </Skeleton>
-      <FeedBones />
-    </>
+      <FeedBones stands={rest.stands} />
+    </Column>
   )
 }
 
-export function PhoneBoards() {
+export function PhoneBoards({ restore }: { restore: boolean }) {
   const box = useRef<HTMLDivElement>(null)
+  const ruler = useRef<HTMLDivElement>(null)
   const near = useShownOnce(box)
+  const size = useRoom(ruler)
   return (
-    <div ref={box} className="flex flex-1 flex-col pt-[10px]">
-      <Body near={near} />
+    <div ref={box} className="flex flex-1 flex-col">
+      <div ref={ruler} aria-hidden className="h-0">
+        <span className="pointer-events-none invisible fixed left-0 top-0 h-[calc(100svh-var(--banner-h,0px))] w-0" />
+      </div>
+      {size && <Body size={size} near={near} restore={restore} />}
     </div>
   )
 }

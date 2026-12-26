@@ -48,7 +48,7 @@ interface Arrivals {
   landed: Set<number>
 }
 
-function useArrivals(ids: number[]): Set<number> {
+export function useArrivals(ids: number[]): Set<number> {
   const key = ids.join(',')
   const [seen, setSeen] = useState<Arrivals>({ key: '', known: null, landed: new Set() })
   if (seen.key !== key) {
