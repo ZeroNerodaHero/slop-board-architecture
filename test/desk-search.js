@@ -216,7 +216,7 @@ const TESTS = {
     await type(page, '/random/ apple');
     await until(page, (at) => at.chip === '/random/' && at.words === 'apple' && at.rows.length === 19, 'the chip');
   },
-  'nothing typed: your threads, of the board while there is a chip, and no empty box for a visitor': async (open) => {
+  'nothing typed: your threads of all boards, also with a chip, each with its board, and no empty box for a visitor': async (open) => {
     const page = await open();
     await visit(page, PAGES.boards);
     await page.locator(FIELD).click();
@@ -224,7 +224,7 @@ const TESTS = {
     await shoot(page, 'your-threads');
     await visit(page);
     await page.locator(FIELD).click();
-    await until(page, (at) => at.rows.join() === '/board/tech/t6', 'the thread of this board');
+    await until(page, (at) => at.chip === '/tech/' && at.rows.length === 2 && at.text.includes('/random/') && at.text.includes('/tech/'), 'both with the chip');
     await page.locator('#desk-search-chip-drop').click();
     await until(page, (at) => at.rows.length === 2 && at.chip === null, 'both without the chip');
     await page.keyboard.press('Escape');

@@ -3913,7 +3913,7 @@
       "how": [
         "It looks through all threads of the board, also archived ones, with the whole first post. It shows their pictures and loads more as you scroll.",
         "The board's name sits in the box: press its x, or backspace before the first letter, to search every board.",
-        "On a computer the results open under the box. Escape clears the words, then closes it.",
+        "On a computer the results open under the box, and before you type it lists your threads of every board.",
         "It does not look in replies."
       ],
       "also": [

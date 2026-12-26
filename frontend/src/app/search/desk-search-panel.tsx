@@ -86,7 +86,7 @@ export function DeskSearchPanel({
       {searching ? (
         <Found place={place} words={words} board={board} threadsOnly waiting={<Waiting />} className={LIST} />
       ) : (
-        <Yours key={board} place={place} on board={board} className={LIST} />
+        <Yours place={place} on className={LIST} />
       )}
     </div>,
     document.body

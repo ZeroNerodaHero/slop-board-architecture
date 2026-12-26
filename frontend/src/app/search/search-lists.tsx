@@ -126,7 +126,7 @@ function useYours(place: string, box: RefObject<HTMLElement | null>, on: boolean
   return rows
 }
 
-export function Yours({ place, on, board = null, className = LIST }: { place: string; on: boolean; board?: string | null; className?: string }) {
+export function Yours({ place, on, className = LIST }: { place: string; on: boolean; className?: string }) {
   const box = useRef<HTMLDivElement>(null)
   const rows = useYours(place, box, on)
   useLayoutEffect(() => {
@@ -144,7 +144,7 @@ export function Yours({ place, on, board = null, className = LIST }: { place: st
       }}
       className={className}
     >
-      <YourThreads threads={board === null ? rows : rows.filter((one) => one.board === board)} />
+      <YourThreads threads={rows} />
     </div>
   )
 }

@@ -140,8 +140,8 @@ shrinks to 176px before the title is cut. a thread's pictures button is left of 
 - the panel (`desk-search-panel.tsx`) is loaded when somebody first focuses the field. it is a window of the shared stack
   (`site-search`), 440px wide, its right edge on the field's, and ends 8px above the foot of the window or the keyboard.
 - it shows threads only. the boards, groups and people of the same answer are left out.
-- a click, a letter or arrow down opens it, tab alone does not. with nothing typed it has "your threads", and only those of the
-  chip's board while there is a chip. with none of them there is no box.
+- a click, a letter or arrow down opens it, tab alone does not. with nothing typed it has "your threads" of all boards, also
+  while there is a chip, and each says its board. with none of them there is no box.
 - escape clears the words, then closes. a click or the focus somewhere else closes it and keeps the words. closed without
   words, the field has the page's board as its chip again.
 - the arrows and tab go through the rows, and tab after the last one goes on behind the field.
