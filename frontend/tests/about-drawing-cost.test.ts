@@ -552,3 +552,45 @@ test('a cheap drawing that still takes too long ends in an ellipsis', () => {
   assert.equal(items.count('LI'), 250);
   assert.ok(items.textContent.endsWith(ELLIPSIS));
 });
+
+const SEPARATOR = '\u180e';
+const spaced = (unit: string, times: number, end = ' ') => fill(unit.repeat(times) + end);
+
+test('signs that no font of the letters has count in every script, whatever the pair', () => {
+  const full: Record<string, string> = {
+    'a separator after hindi letters': spaced(`क${SEPARATOR}`, 200),
+    "a separator after n'ko letters": spaced(`ߒ${SEPARATOR}ߞ${SEPARATOR}ߏ${SEPARATOR}`, 60),
+    'a separator after cherokee letters': spaced(`Ꮳ${SEPARATOR}Ꮃ${SEPARATOR}`, 90),
+    'a separator after kannada letters': spaced(`ಕ${SEPARATOR}`, 200),
+    'a joiner after adlam letters': spaced('𞤀\u200d𞤣\u200d', 60),
+    'long rows of mongolian letters': spaced('ᠮᠣᠩᠭᠣᠯ', 333),
+    'notes between arabic letters': spaced('♪ب', 200, '\n'),
+    'stars between arabic letters': spaced('★ب', 200),
+    'bullets between syriac letters': spaced('ܐ•', 200),
+    'tags between russian letters': spaced('Ж\u{e0061}', 200)
+  };
+  for (const [name, words] of Object.entries(full)) {
+    const ms = cost(words, DESK.wide);
+    assert.ok(ms > BLOCK_MOST, `${name} ${Math.round(ms)}`);
+    assert.equal(dear(words, DESK), true, name);
+  }
+  assert.ok(cost(spaced('ሀ•', 200), DESK.wide) < BLOCK_MOST / 2);
+});
+
+test('ordinary words with the same signs are drawn as they are', () => {
+  const words: Record<string, string> = {
+    'mongolian with its separator': `ᠴᠠᠭ${SEPARATOR}ᠠ ᠠᠴᠠ ᠪᠠᠢᠨ${SEPARATOR}ᠠ ᠬᠡᠯᠡ `,
+    'mongolian prose': 'ᠮᠣᠩᠭᠣᠯ ᠬᠡᠯᠡ ᠪᠢᠴᠢᠭ ᠦᠨ ᠲᠡᠦᠬᠡ᠃ ',
+    'hindi prose': SENTENCES.hindi!,
+    'hindi names with dots': 'ए.पी.जे. अब्दुल कलाम, डॉ. बी.आर. आंबेडकर ',
+    'hindi city list': '★ मुंबई ★ दिल्ली ★ पुणे ',
+    'arabic with notes': '★مرحبا★ يا صديقي ♪ اغنية ♪ ',
+    'adlam prose': '𞤀𞤣𞤤𞤢𞤥 𞤆𞤵𞤤𞤢𞤪 𞤫 𞤨𞤵𞤤𞤢𞤪𞤢𞤲 ',
+    'a flag of tags': '🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} go '
+  };
+  for (const [name, line] of Object.entries(words)) {
+    assert.equal(dear(fill(line), DESK), false, name);
+    assert.equal(dear(fill(line), QUARTER), false, name);
+    assert.ok(cost(fill(line), DESK.wide) < 100, `${name} ${Math.round(cost(fill(line), DESK.wide))}`);
+  }
+});
