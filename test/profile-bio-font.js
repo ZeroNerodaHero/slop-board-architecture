@@ -1,7 +1,7 @@
 const playwright = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
-const FITS = '1111 1111 1111 1111 1111 1111 1111 1111 1111 1111 1111 1111';
+const FITS = Array(8).fill('1111').join(' ');
 const LONG = `${FITS} ${FITS}`;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
