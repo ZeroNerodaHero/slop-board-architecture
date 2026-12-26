@@ -1728,8 +1728,9 @@ function unreadHolds(name: string, id: number): boolean {
   if (!dm || dm.unread === 0) return false;
   const theirs = theirsAfter(name, 0);
   if (theirs.some((l) => l.id === id)) return theirs.slice(-dm.unread).some((l) => l.id === id);
-  if (dm.last?.id === id) return dm.last.from === name;
-  if (id > (reads.get(name)?.id ?? 0) && dm.unread > theirsAfter(name, id).length && !knowsAfter(name, id - 1)) listSoon.unsure(name);
+  if (id <= (reads.get(name)?.id ?? 0) || dm.unread <= theirsAfter(name, id).length) return false;
+  if (dm.last?.id === id && knowsAfter(name, id)) return dm.last.from === name;
+  if (!knowsAfter(name, id - 1)) listSoon.unsure(name);
   return false;
 }
 

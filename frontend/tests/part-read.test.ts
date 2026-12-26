@@ -451,6 +451,71 @@ test('a new line the page never heard is deleted: the number follows', async () 
   assert.equal(number(), 7)
 })
 
+const unsayMany = (gone: number[], from = 'bob', me = 'ann') => {
+  inboxOf(me).lines = inboxOf(me).lines.filter((l) => !gone.includes(l.id))
+  frame({ type: 'dm_delete_many', from, to: me, ids: gone })
+}
+
+for (const [how, drop] of [['alone', unsay], ['with others', (id: number) => unsayMany([old[2]!, id])]] as const) {
+  test(`the last line of the list, read long ago, is deleted ${how}: the newer line still counts`, async () => {
+    inboxOf('ann').read.set('bob', old.at(-1)!)
+    await become(null)
+    await become('ann')
+    assert.equal(number(), 0)
+    say()
+    drop(old.at(-1)!)
+    assert.deepEqual([number(), bell()], [1, ['bob']])
+    await pass(QUIET_MS)
+    assert.deepEqual([number(), unreadOn('ann', 'bob'), bell(), asked()], [1, 1, ['bob'], [0, 0]])
+  })
+
+  test(`the last line of the list, read on another device, is deleted ${how}: the newer line still counts`, async () => {
+    readTo(old.at(-1)!)
+    say()
+    drop(old.at(-1)!)
+    assert.deepEqual([number(), bell()], [1, ['bob']])
+    await pass(QUIET_MS)
+    assert.deepEqual([number(), unreadOn('ann', 'bob'), bell(), asked()], [1, 1, ['bob'], [0, 0]])
+  })
+
+  test(`the last line of the list, read long ago, is deleted ${how} after more new lines than a closed chat holds: all of them count`, async () => {
+    inboxOf('ann').read.set('bob', old.at(-1)!)
+    await become(null)
+    await become('ann')
+    many(() => say())
+    drop(old.at(-1)!)
+    assert.equal(number(), 60)
+    await pass(QUIET_MS)
+    assert.deepEqual([number(), unreadOn('ann', 'bob'), asked()[0]], [60, 60, 1])
+  })
+}
+
+test('a read elsewhere that the page can not count yet, then the last line of the list is deleted: the number never falls too low', async () => {
+  const lines = many(() => say())
+  readTo(lines[4]!)
+  unsay(old.at(-1)!)
+  assert.equal(number(), 64)
+  await pass(QUIET_MS)
+  assert.deepEqual([number(), unreadOn('ann', 'bob'), asked()[0]], [55, 55, 1])
+})
+
+for (const newer of [0, 1])
+  for (const [how, drop] of [['alone', unsay], ['with others', (id: number) => unsayMany([id])]] as const)
+    test(`the last line of the list, not read, is deleted ${how} with ${newer} newer: the number falls by one at once`, async () => {
+      if (newer) say()
+      drop(old.at(-1)!)
+      assert.equal(number(), 3 + newer)
+      await pass(QUIET_MS)
+      assert.deepEqual([number(), unreadOn('ann', 'bob'), bell()], [3 + newer, 3 + newer, ['bob']])
+    })
+
+test('the last line of the list, not read, is deleted after more new lines than a closed chat holds: the number follows', async () => {
+  many(() => say())
+  unsay(old.at(-1)!)
+  await pass(QUIET_MS)
+  assert.deepEqual([number(), unreadOn('ann', 'bob')], [63, 63])
+})
+
 test('a line the open chat never heard does not make the list go round, and no number stays on it', async () => {
   leave = dmsShown()
   openDmWith('bob')
