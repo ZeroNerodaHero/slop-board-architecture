@@ -97,7 +97,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
 const { store } = await import('../src/infra/store.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { shieldLocksAtom } = await import('../src/infra/atoms/shield-state.ts')
-const { append, closeAllDms, deleteDm, dmJumpAtom, dmNoticeAtom, dmOpenAtom, dmReadingAtom, dmsAtom, dmsShown, dmThreadsAtom, hideDms, latestDm, loadNewerDm, loadOlderDm, openChats, openDm, openDmLine, pickDm, removeDm, selectDm, showDms } = await import(
+const { append, closeAllDms, deleteDm, dmJumpAtom, dmNoticeAtom, dmOpenAtom, dmReadingAtom, dmsAtom, dmsShown, dmThreadsAtom, hideDms, latestDm, loadNewerDm, loadOlderDm, openChats, openDm, openDmLine, pickDm, removeDm, selectDm, settleDm, showDms } = await import(
   '../src/infra/atoms/dm-atoms.ts'
 )
 const { startEvents } = await import('../src/infra/events.ts')
@@ -502,6 +502,71 @@ test('a dropped page that lands beside the next one leaves no hole', async () =>
   assert.deepEqual([await first, await second], [false, true])
   assert.deepEqual(ids(), range(ALL - KEPT - 49, ALL))
   await toTheStart()
+})
+
+const unsaid = (n: number) => {
+  mail = mail.filter((one) => one !== n)
+  Socket.live!.hear({ type: 'dm_delete', id: n, from: theirs(n) ? 'bob' : 'ann', to: theirs(n) ? 'ann' : 'bob' })
+}
+
+const CUTS: Record<string, () => void> = {
+  'going to the end': () => {
+    store.set(dmReadingAtom, null)
+    settleDm('bob')
+  },
+  'lines coming in at the end': () => {
+    store.set(dmReadingAtom, null)
+    for (let n = ALL + 13; n <= ALL + 40; n++) arrives(n)
+  },
+  'the oldest line deleted and then going to the end': () => {
+    unsaid(ids()[0]!)
+    store.set(dmReadingAtom, null)
+    settleDm('bob')
+  }
+}
+
+for (const [way, cut] of Object.entries(CUTS)) {
+  test(`older lines that land after ${way} let the oldest lines go leave no hole`, async () => {
+    await readBack(3)
+    for (let n = ALL + 1; n <= ALL + 12; n++) arrives(n)
+    assert.equal(ids().length, HOLDS + 12)
+    const land = held()
+    const older = loadOlderDm('bob')
+    cut()
+    assert.equal(ids().length, HOLDS)
+    await land()
+    whole()
+    assert.equal(ids().at(-1), mail.at(-1))
+    assert.equal(await older, null)
+    await toTheStart()
+  })
+}
+
+test('older lines still land when the oldest line held is deleted meanwhile', async () => {
+  await readBack(3)
+  const land = held()
+  const older = loadOlderDm('bob')
+  unsaid(ids()[0]!)
+  unsaid(ids()[0]!)
+  await land()
+  assert.equal(await older, true)
+  whole()
+  assert.equal(ids()[0], ALL - 249)
+  await toTheStart()
+})
+
+test('newer lines still land when the newest line held is deleted and more come in meanwhile', async () => {
+  await readBack(12)
+  const land = held()
+  const newer = loadNewerDm('bob')
+  unsaid(ids().at(-1)!)
+  unsaid(ids().at(-1)!)
+  for (let n = ALL + 1; n <= ALL + 120; n++) arrives(n)
+  settleDm('bob')
+  await land()
+  assert.equal(await newer, true)
+  whole()
+  await toTheEnd()
 })
 
 test('a page that fails after its chat was left says nothing', async () => {

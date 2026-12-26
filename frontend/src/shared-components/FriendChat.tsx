@@ -1824,7 +1824,10 @@ export function FriendChat() {
     const active = store.get(dmActiveAtom);
     const now = active ? store.get(dmThreadsAtom)[active] : undefined;
     if (!el || !active || !now?.loaded || shownThread.current !== active) return;
-    if (el.scrollTop - roomIn(el) < OLDER_PX && !now.start) void loadOlderDm(active);
+    if (el.scrollTop - roomIn(el) < OLDER_PX && !now.start)
+      void loadOlderDm(active).then((fits) => {
+        if (fits === null) readOn();
+      });
     else if (now.missed && el.scrollHeight - el.scrollTop - el.clientHeight < NEWER_PX)
       void loadNewerDm(active).then((came) => {
         if (!came) readLater();
