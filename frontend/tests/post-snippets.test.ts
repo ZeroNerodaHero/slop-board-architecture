@@ -64,7 +64,7 @@ test('a cut snippet drops a mark or link the cut left unfinished at its end', ()
 
 test('the word filter reads the text without marks', () => {
   for (const [path, pattern] of [
-    ['app/board/stage.tsx', /allows\(filters, `\$\{card\.subject\} \$\{plainSnippet\(card\.excerpt, 140\)\}`\)/],
+    ['app/board/board-search.ts', /allows\(filters, `\$\{card\.subject\} \$\{plainSnippet\(card\.excerpt, 140\)\}`\)/],
     ['app/home/boards-feed.tsx', /allows\(filters, `\$\{post\.subject\} \$\{plainSnippet\(post\.text, 280\)\}/]
   ] as const)
     assert.match(read(path), pattern, path)

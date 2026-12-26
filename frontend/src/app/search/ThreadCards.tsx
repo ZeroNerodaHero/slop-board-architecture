@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom'
 import { Ago } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
-import { flatPost, plainSnippet } from '@/app/board/post-format'
 import { BoardPicture, usePictureRound } from '@/app/home/board-picture'
+import { textOf } from '@/app/search/found-text'
 import { CARD_MARK, Marked } from '@/app/search/Marked'
 import { placeOf } from '@/infra/my-threads'
 import type { FoundThread } from '@/infra/site-search'
@@ -12,7 +12,6 @@ import { unreadText } from '@/infra/unread'
 import { cn } from '@/utils/cn'
 import { foundLine } from '@/utils/found-words'
 
-const TEXT = 300
 const NARROW_LEAD = 10
 
 export const HEADING = 'flex h-8 items-center border-b border-secondaryStroke px-3 font-code text-[11px] leading-none text-textTertiary'
@@ -34,14 +33,6 @@ const SUBJECT: Record<Size, string> = {
   wide: 'line-clamp-2 text-[15px] leading-5',
   half: 'line-clamp-2 h-[38px] text-sm leading-[19px]',
   mini: 'line-clamp-2 h-[38px] text-sm leading-[19px]'
-}
-
-export function textOf({ line, text }: FoundThread): string {
-  return typeof line === 'string'
-    ? flatPost(line)
-    : plainSnippet(text ?? '', TEXT)
-        .replace(/\s+/g, ' ')
-        .trim()
 }
 
 function Card({ thread, words, bare, size, right }: { thread: CardThread; words: string; bare: boolean; size: Size; right: boolean }) {
