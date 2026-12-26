@@ -2,6 +2,7 @@ import { type KeyboardEvent, type ReactNode, type RefObject, useLayoutEffect, us
 import { createPortal } from 'react-dom';
 
 import { shouldIgnore } from '@/infra/save-shortcut';
+import { focusIsLoose } from '@/shared-components/useLooseEscape';
 import { cn } from '@/utils/cn';
 
 import { popAt } from './pop-place';
@@ -67,7 +68,14 @@ export function ColorPop({
       if (panel.current?.contains(e.target) || keep.current?.contains(e.target)) return;
       close.current(false);
     };
+    const escape = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e) || !focusIsLoose()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      close.current(true);
+    };
     document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape);
     return () => {
       grew.disconnect();
       window.removeEventListener('scroll', follow, true);
@@ -75,6 +83,7 @@ export function ColorPop({
       window.visualViewport?.removeEventListener('resize', follow);
       window.visualViewport?.removeEventListener('scroll', follow);
       document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape);
     };
   }, [anchorId, keep, align]);
 
