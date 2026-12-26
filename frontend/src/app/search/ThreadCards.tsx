@@ -5,7 +5,7 @@ import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { flatPost, plainSnippet } from '@/app/board/post-format'
 import { BoardPicture, usePictureRound } from '@/app/home/board-picture'
-import { Marked } from '@/app/search/Marked'
+import { CARD_MARK, Marked } from '@/app/search/Marked'
 import { placeOf } from '@/infra/my-threads'
 import type { FoundThread } from '@/infra/site-search'
 import { cn } from '@/utils/cn'
@@ -13,7 +13,6 @@ import { foundLine } from '@/utils/found-words'
 
 const TEXT = 300
 const NARROW_LEAD = 10
-const MARK = 'rounded-bubble-join px-0.5 -mx-0.5'
 
 type Size = 'lone' | 'wide' | 'half' | 'mini'
 
@@ -49,7 +48,7 @@ function Card({ thread, words, bare, size, right }: { thread: FoundThread; words
   const pictured = thumb !== null || video
   const quote = (
     <span data-quote="" className={cn('absolute inset-0 overflow-hidden bg-backgroundSecondary text-textSecondary', QUOTE[size])}>
-      <Marked text={text || subject} words={words} mark={MARK} className={cn('[overflow-wrap:anywhere]', QUOTE_LINES[size])} />
+      <Marked text={text || subject} words={words} mark={CARD_MARK} className={cn('[overflow-wrap:anywhere]', QUOTE_LINES[size])} />
     </span>
   )
   return (
@@ -84,7 +83,7 @@ function Card({ thread, words, bare, size, right }: { thread: FoundThread; words
         <span className={cn('grid gap-x-2.5 pt-2', small ? 'grid-cols-[minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_auto]')}>
           {subject ? (
             <span className={cn('min-w-0', archived ? 'text-textSecondary' : 'text-textPrimary')}>
-              <Marked text={subject} words={words} mark={MARK} className={cn('font-bold [overflow-wrap:anywhere]', SUBJECT[size])} />
+              <Marked text={subject} words={words} mark={CARD_MARK} className={cn('font-bold [overflow-wrap:anywhere]', SUBJECT[size])} />
             </span>
           ) : (
             <span className={cn(SUBJECT[size], 'font-code text-[13px] font-medium leading-5 text-textSecondary')}>{no ? `no.${no}` : ''}</span>
@@ -102,7 +101,7 @@ function Card({ thread, words, bare, size, right }: { thread: FoundThread; words
                 /{board}/
               </span>
             )}
-            {pictured && <Marked text={line} words={words} mark={MARK} />}
+            {pictured && <Marked text={line} words={words} mark={CARD_MARK} />}
           </span>
           <span
             className={cn(

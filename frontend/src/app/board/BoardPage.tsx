@@ -10,6 +10,7 @@ import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { ThreadRow } from '@/app/board/thread-row'
 import { arrange, useViewPrefs } from '@/app/board/view-prefs'
+import { DeskArea, DeskTitle } from '@/app/search/desk-search'
 import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { useFileDrop } from '@/shared-components/FileDrop'
@@ -37,6 +38,7 @@ export function BoardColumn({
   board,
   archivedPage,
   open,
+  under = false,
   tuck = false,
   tools,
   onCompose,
@@ -45,6 +47,7 @@ export function BoardColumn({
   board: Board
   archivedPage: boolean
   open: boolean
+  under?: boolean
   tuck?: boolean
   tools?: ReactNode
   onCompose: (file: File | null) => void
@@ -79,20 +82,24 @@ export function BoardColumn({
   const scroller = useRef<HTMLDivElement>(null)
   const toolbar = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
+  const [title, setTitle] = useState<string | null>(null)
+  const covered = !open && title !== null
   const parked = useRef<Record<string, number>>({})
   const placed = useRef<string | null>(null)
   const prev = useRef({ slug, open })
   useLayoutEffect(() => {
-    if (open) {
+    if (open || covered) {
       prev.current = { slug, open: true }
       if (inner.current) inner.current.style.minHeight = ''
-      if (scroller.current) scroller.current.scrollTop = 0
+      if (open && scroller.current) scroller.current.scrollTop = 0
       return
     }
     const box = scroller.current
     const bar = toolbar.current
     const body = inner.current
     if (!box || !bar || !body) return
+    const returning = prev.current.slug === slug && prev.current.open
+    if (returning) box.scrollTop = 0
     const need = bar.offsetTop + box.clientHeight
     const top = box.scrollTop
     body.style.minHeight = ''
@@ -101,7 +108,6 @@ export function BoardColumn({
     box.scrollTop = top
     if (short) box.dataset.short = ''
     else delete box.dataset.short
-    const returning = prev.current.slug === slug && prev.current.open
     prev.current = { slug, open: false }
     if (placed.current !== slug || returning) {
       const saved = parked.current[slug]
@@ -109,10 +115,10 @@ export function BoardColumn({
       parked.current[slug] = box.scrollTop
       placed.current = slug
     }
-  }, [slug, open, shown.length, view])
+  }, [slug, open, covered, shown.length, view])
   const loadNext = () => {
     const box = scroller.current
-    if (open || !box || !archivedPage || !archive.more || box.scrollHeight - box.scrollTop - box.clientHeight >= MORE_PX) return
+    if (open || covered || !box || !archivedPage || !archive.more || box.scrollHeight - box.scrollTop - box.clientHeight >= MORE_PX) return
     void archive.next()
   }
   useEffect(loadNext, [archive.pages, archive.more])
@@ -121,28 +127,33 @@ export function BoardColumn({
 
   return (
     <div
-      className={cn('relative flex h-full min-h-0 min-w-0 flex-col', open ? 'shrink-0 max-lg:hidden' : 'flex-1', tuck && 'max-md:hidden')}
+      inert={under}
+      className={cn('relative flex h-full min-h-0 min-w-0 flex-col', under && 'isolate', open ? 'shrink-0 max-lg:hidden' : 'flex-1', tuck && 'max-md:hidden')}
       {...(!open ? drop.handlers : undefined)}
     >
       <div
         ref={scroller}
+        data-desk-scroll=""
         onScroll={() => {
           const box = scroller.current
-          if (open || !box) return
+          if (open || covered || !box) return
           parked.current[slug] = box.scrollTop
           loadNext()
         }}
-        className={cn('min-h-0 flex-1', open ? 'flex flex-col overflow-hidden' : 'overflow-y-auto overscroll-contain data-[short]:[scrollbar-width:none] data-[short]:[&::-webkit-scrollbar]:hidden')}
+        className={cn('min-h-0 flex-1', open ? 'flex flex-col overflow-hidden' : covered ? 'overflow-y-scroll' : 'overflow-y-auto', !open && 'overscroll-contain data-[short]:[scrollbar-width:none] data-[short]:[&::-webkit-scrollbar]:hidden')}
       >
       <div ref={inner} className={cn(open && 'flex min-h-0 flex-1 flex-col')}>
       {!open && <BoardHead board={board} archived={archivedPage} />}
       {!open && (
         <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center justify-end gap-2 bg-background pb-2">
-          {tools}
+          {covered ? <DeskTitle title={title} /> : tools}
           <NewThreadButton dropping={drop.over} onClick={() => onCompose(null)} className={cn('w-[34px] max-md:w-11', ROW_HEIGHT)} />
         </div>
       )}
+      <div className={covered ? 'hidden' : 'contents'}>
       {listView ? <BoardList cards={shown} color={color} total={threads.failure ? null : threads.cards.length} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}
+      </div>
+      {!open && <DeskArea page={board} covered={covered} rest={() => parked.current[slug]} onTitle={setTitle} />}
       </div>
       </div>
       {refused && <BoardError id="board-drop-refused" words={refused} onClose={() => setRefused(null)} />}

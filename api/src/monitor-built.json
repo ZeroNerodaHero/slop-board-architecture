@@ -3915,8 +3915,8 @@
       "pr": 914,
       "how": [
         "It looks through all threads of the board, also archived ones, with the whole first post. It shows their pictures and loads more as you scroll.",
-        "The board's name sits in the box: press its x, or backspace before the first letter, to search every board.",
-        "Before you type it shows the last 10 threads you were on, from all boards. On a computer they open under the box.",
+        "On a computer it only looks on the board you are on. On a phone, press the x on the board's name to search every board.",
+        "Before you type it shows the last 10 threads you were on: on a phone from all boards, on a computer from this board. On a computer they take the place of the board's threads until you close the search.",
         "It does not look in replies."
       ],
       "also": [
@@ -3981,8 +3981,8 @@
       "how": [
         "Before you type it lists the last 10 threads you opened, newest first. Threads you posted in fill free places. Only you see that list.",
         "Results come while you type, up to 20 threads. With no board, this box does not load a further page.",
-        "Type a board's name like /tech/ and a space to search only that board.",
-        "Archived threads count too, replies do not, and hidden words stay hidden."
+        "The results take the place of the list of boards. Escape or the x brings it back, and back from a thread shows the results again.",
+        "Type a board's name like /tech/ and a space to search only that board. Archived threads count too, replies do not, and hidden words stay hidden."
       ],
       "also": [
         "search every board",

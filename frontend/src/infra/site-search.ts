@@ -25,6 +25,9 @@ export interface FoundThread {
   thumb?: string | null;
   video?: boolean;
   no?: number | null;
+  replies?: number;
+  images?: number;
+  lastPostAt?: number | null;
 }
 
 export interface FoundGroup {
@@ -122,6 +125,7 @@ export function useSiteSearch(typed: string, board: string | null) {
     retry: () => void query.refetch(),
     more: query.hasNextPage && !query.isFetching && !query.isPlaceholderData,
     broken: query.isFetchNextPageError,
+    earlier: query.isPlaceholderData,
     next: () => void query.fetchNextPage()
   };
 }

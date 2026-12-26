@@ -44,7 +44,7 @@ test('the view menu sits by new thread in the window stack', () => {
   assert.match(menu, /<Tooltip content=\{open \? null : 'view options'\}>/)
   assert.match(menu, /const on = filters\.words\.length > 0 \|\| prefs\.sort !== 'bump'/)
   assert.match(stage, /tools=\{open \? undefined : <ViewMenu /)
-  assert.match(page, /\{tools\}\n\s*<NewThreadButton /)
+  assert.match(page, /\{covered \? <DeskTitle title=\{title\} \/> : tools\}\n\s*<NewThreadButton /)
   assert.doesNotMatch(frame, /titleNext/)
 })
 

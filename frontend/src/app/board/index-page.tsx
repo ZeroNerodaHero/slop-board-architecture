@@ -6,7 +6,7 @@ import { boardColor, useBoards, useEveryBoardThreads, useFeedFrames } from '@/ap
 import { BoardError, failureOf } from '@/app/board/failure'
 import { RowThumb } from '@/app/board/lead-thumb'
 import { boardHue } from '@/app/home/board-hue'
-import { DeskSearch } from '@/app/search/desk-search'
+import { DeskPage, DeskSearch } from '@/app/search/desk-search'
 import type { ThreadCard } from '@/contracts/model'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { PageFrame } from '@/shared-components/PageFrame'
@@ -192,6 +192,7 @@ export function BoardIndex() {
   })
   return (
     <PageFrame wide shell phoneYou title="boards" titleId="board-index-title" search={<DeskSearch page={null} />}>
+      <DeskPage>
       <div className="overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary/40">
         <div className={cn('hidden h-7 border-b border-primaryStroke px-3 font-code text-[11px] tabular-nums text-textTertiary md:grid', COLS)}>
           <span />
@@ -248,6 +249,7 @@ export function BoardIndex() {
         </ul>
         )}
       </div>
+      </DeskPage>
       {failure && (
         <BoardError
           id="boards-failed"
