@@ -44,7 +44,7 @@ import {
 import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 
-import { boardKeys, takePost } from '@/app/board/data'
+import { boardKeys, takeOwn, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, DOC_ACCEPT, fileSize, PICTURE_ACCEPT, refusalOf, VIDEO_ACCEPT } from '@/app/board/files'
 import { Ago } from '@/app/board/clock'
@@ -1404,6 +1404,7 @@ export function NewThreadDialog({
     onSend: async (body, key) => {
       const same = sameAccount()
       const made = await openThread(board, { subject: subject.trim(), ...body }, key)
+      if (made.post) takeOwn(board, made.thread.slug, made.thread.subject, made.post)
       void queryClient.invalidateQueries({ queryKey: boardKeys.threads(board) })
       void queryClient.invalidateQueries({ queryKey: boardKeys.boards })
       if (!dialogRef.current?.open) return null
@@ -2134,6 +2135,7 @@ export function ReplyComposer({
         const same = sameAccount()
         const made = await postReply(board, slug, { ...body, replyTo: reply?.id }, key)
         takePost(board, slug, made.post)
+        takeOwn(board, slug, title, made.post, made)
         void queryClient.invalidateQueries({ queryKey: boardKeys.mine(board, slug) })
         return here.current && same() ? { reload: onSent(made.post.id) } : null
       }}

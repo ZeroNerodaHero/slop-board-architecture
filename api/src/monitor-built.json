@@ -242,8 +242,8 @@
       "how": [
         "Eight rows show at once, and you scroll inside the list for older ones, with no scroll bar.",
         "Each row has the board, subject, text, a tiny picture and the age.",
-        "Press a row to go to that post in its thread.",
-        "Posts with words you hide are left out."
+        "Press a row to go to that post in its thread. Posts with words you hide are left out.",
+        "When you come back to the page, your own new posts are there at once and the list is read again."
       ],
       "also": [
         "latest posts",
@@ -265,8 +265,8 @@
       "how": [
         "Each row is in the color of its board, with the text, the board, the post number and the age.",
         "A new thread shows its picture and a reply shows an arrow.",
-        "Press a row to go to that post in its thread.",
-        "Posts with words you hide are left out."
+        "Press a row to go to that post in its thread. Posts with words you hide are left out.",
+        "When you come back to the page, your own new posts are there at once and the list is read again."
       ],
       "also": [
         "latest posts",

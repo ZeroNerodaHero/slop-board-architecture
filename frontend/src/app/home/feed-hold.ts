@@ -20,6 +20,10 @@ function held(): boolean {
   return hover
 }
 
+function newestOf(posts: readonly FeedPost[]): number {
+  return Math.max(0, ...posts.map((post) => post.postId))
+}
+
 function prepend(posts: FeedPost[]) {
   queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => prependFeed(data, posts, FEED_MAX))
 }
@@ -45,9 +49,12 @@ export function useFeedHeld(): boolean {
 
 async function readFeed(): Promise<GetFeedResponse> {
   const read = ++reads
-  const data = await loadFeed(Math.max(0, ...queued.map((post) => post.postId)))
-  if (read === reads && data !== queryClient.getQueryData(boardKeys.feed)) queued = []
-  return data
+  const data = await loadFeed(newestOf(queued))
+  const shown = queryClient.getQueryData<GetFeedResponse>(boardKeys.feed)
+  if (read !== reads || data === shown) return data
+  const top = hover && shown?.posts.length ? newestOf(shown.posts) : Infinity
+  queued = data.posts.filter((post) => post.postId > top)
+  return queued.length > 0 ? { ...data, posts: data.posts.filter((post) => post.postId <= top) } : data
 }
 
 const feedQuery = { queryKey: boardKeys.feed, meta: COMES_BACK, queryFn: readFeed, ...FRAMED }

@@ -3,6 +3,8 @@ import { request } from '@/infra/api'
 
 export interface PostReplyResponse {
   post: Post
+  closed: boolean
+  sunk: boolean
 }
 
 export function postReply(board: string, slug: string, body: WriteBody, key: string): Promise<PostReplyResponse> {
