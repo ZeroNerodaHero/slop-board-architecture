@@ -1726,6 +1726,7 @@ export function AboutEditor({
   const off = !unsaved && !publishing && finger.held;
   const told = (status !== NOT_SAVED && status) || refusal || status;
   const wordOnly = compact && refusal === NOT_PUBLISHED;
+  const sheetSays = !compact || told === NOT_SAVED || (told === refusal && wordOnly) ? '' : told;
   const unpublished = told !== '' && told === refusal;
   const sayNow = unsaved && !unpublished ? NOT_SAVED : told || (cut ? TOO_LONG : changed ? 'draft' : '');
   const retryButton = unsaved && (
@@ -1971,7 +1972,7 @@ export function AboutEditor({
           )}
         </div>
       )}
-      {!preview && dock}
+      {!preview && !sheetSays && dock}
       {modalNode}
       {sheet && (
         <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>
@@ -2027,7 +2028,7 @@ export function AboutEditor({
       {compact && told !== NOT_SAVED && (
         <TextNotice
           id="about-status-notice"
-          text={told === refusal && wordOnly ? '' : told}
+          text={sheetSays}
           onClose={() => {
             if (!window.matchMedia(MOBILE_QUERY).matches) return;
             setStatus('');

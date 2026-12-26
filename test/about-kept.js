@@ -835,6 +835,16 @@ const turnedAfterRefusal = async ({ api, open, phone }) => {
     await until(async () => (small ? /not published down/.test(await sheet()) : (await bar()) === 'not published: down' && !(await sheet())), `the reason ${when}`);
     await wait(400);
     same([/not published down/.test(await sheet()), !small && (await bar()) === 'not published: down'], [small, !small], `the sheet and the bar ${when}`);
+    if (small)
+      same(
+        await page.evaluate(() => {
+          const ok = [...document.querySelectorAll('#about-status-notice button')].find((el) => el.innerText === 'ok');
+          const { x, y, width, height } = ok.getBoundingClientRect();
+          return [0.2, 0.5, 0.8].map((down) => ok.contains(document.elementFromPoint(x + width / 2, y + height * down)));
+        }),
+        [true, true, true],
+        `ok can be pressed ${when}`
+      );
   };
   const turn = (small) => page.setViewportSize(small ? { width: 390, height: 844 } : { width: 844, height: 390 });
   api.refuses = true;
