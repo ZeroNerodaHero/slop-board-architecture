@@ -160,6 +160,24 @@ const placeOf = (page, id, n = 0) =>
     const bottom = Math.min(at.bottom, box.bottom);
     return { scroll: el.scrollTop, shown: bottom - top, tall: at.height, x: at.left + at.width / 2, y: (top + bottom) / 2, on: document.activeElement === tile };
   });
+async function tabIntoFrame(page, id, key) {
+  await page.route('http://frame.test/', (route) => route.fulfill({ contentType: 'text/html', body: '<button>in the frame</button>' }));
+  await page.locator(`#p${id}-media`).evaluate((row) => {
+    const frame = document.createElement('iframe');
+    frame.src = 'http://frame.test/';
+    row.after(frame);
+  });
+  const inside = page.frameLocator('iframe[src="http://frame.test/"]').locator('button');
+  await inside.waitFor();
+  await page.evaluate(() => {
+    window.ups = 0;
+    window.addEventListener('keyup', () => (window.ups += 1), true);
+  });
+  await page.locator(TILE_AT(id, 9)).focus();
+  await page.keyboard.press(key, { delay: 300 });
+  expect(await inside.evaluate((el) => document.hasFocus() && document.activeElement === el), 'the frame does not have the keyboard');
+  expect((await page.evaluate(() => window.ups)) === 0, 'the page saw the key released');
+}
 async function viewed(page, open) {
   await open();
   await page.locator('#chat-picture-count').waitFor();
@@ -321,6 +339,35 @@ const TESTS = {
         expect(near(after.scroll, half.scroll, 1), `${what}, then scrolled: escape moved the page ${after.scroll - half.scroll} px`);
       }
   },
+  ...Object.fromEntries(
+    ['a press of the mouse on a half hidden picture', 'a picture closed with the mouse', 'a half hidden picture gets the focus back'].map((then) => [
+      `tab into a frame of another site, released there, then ${then}: the page stays where it was`,
+      async (start, engine) => {
+        const page = await start();
+        const id = idOf('ten mixed');
+        await tabIntoFrame(page, id, engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+        await halfOut(page, id, 'top');
+        const was = await placeOf(page, id);
+        expect(near(was.shown, was.tall / 2, 2), `${was.shown} of ${was.tall} px shown`);
+        if (then.includes('back')) await page.locator(TILE_AT(id, 0)).evaluate((tile) => tile.focus({ preventScroll: true }));
+        else {
+          await page.mouse.move(was.x, was.y);
+          await page.mouse.down();
+        }
+        await wait(100);
+        if (then.includes('closed')) {
+          await page.mouse.up();
+          await page.locator('#chat-picture-count').waitFor();
+          await wait(300);
+          await page.locator('#chat-picture-close').click();
+          await page.locator('#chat-picture-count').waitFor({ state: 'detached' });
+          await wait(400);
+        }
+        const now = await placeOf(page, id);
+        expect(near(now.scroll, was.scroll, 1), `the page moved ${now.scroll - was.scroll} px`);
+      }
+    ])
+  ),
   'a reply being written changes no row': async (start) => {
     const page = await start({ width: 1024 });
     const was = await heights(page);
