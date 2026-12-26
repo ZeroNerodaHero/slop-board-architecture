@@ -1,5 +1,5 @@
 import { turnReader } from './directions.ts';
-import { CHAIN_LEAST, chainReader, CHEAP_MOST, FONT, heavyRuns, INLINE, JOINED_WIDER, KEYCAP, letterOf, lineBreaks, LINES, onlyReaches, plainWeight, type Room, setsApart, SLIM, strange, swapMs, TURN_MS, type Weight } from './drawing-cost.ts';
+import { accentedRuns, CHAIN_LEAST, chainReader, CHEAP_MOST, FONT, heavyRuns, INLINE, isAccent, JOINED_WIDER, KEYCAP, letterOf, lineBreaks, LINES, onlyReaches, plainWeight, type Room, setsApart, SLIM, strange, swapMs, TURN_MS, type Weight } from './drawing-cost.ts';
 
 const LINKS = '[\\u094d\\u09cd\\u0a4d\\u0acd\\u0b4d\\u0bcd\\u0c4d\\u0ccd\\u0d4d\\u0dca\\u1039\\u17d2\\u1a60\\u1b44\\ua9c0]';
 const MARKS = '(?:[\\p{M}\\p{EMod}\\u0e33\\u0eb3\\u1160-\\u11ff\\uff9e\\uff9f\\u{e0020}-\\u{e007f}]|\\u200d[^]?){0,12}';
@@ -35,6 +35,7 @@ function letterMs(cluster: string, wide: number, deep: number): number {
 function cutter(weight: Weight, room: Room) {
   const { wide, share, parts, pieces: piecesMost, rare } = room;
   const heavy = heavyRuns(weight, room);
+  const accented = accentedRuns(weight);
   const most = onlyReaches(weight, room) ? Infinity : CHEAP_MOST * share;
   const pieceLetters = Math.max(4, Math.min(40, Math.round(wide / 20)));
   const seen = new Set<string>();
@@ -100,7 +101,8 @@ function cutter(weight: Weight, room: Room) {
         ms += turns * TURN_MS;
         const base = letterOf(letters[0] ?? '');
         const { face: next, gap, space } = base;
-        const strangers = KEYCAP.test(cluster) ? 0 : letters.filter((c) => strange(c, letterOf(c), base)).length;
+        const parted = letters.map(startsRun)[0];
+        const strangers = KEYCAP.test(cluster) ? 0 : letters.filter((c) => strange(c, letterOf(c), base) && (accented.has(run) || !isAccent(letterOf(c), base))).length;
         ms += letters.filter((c) => letterOf(c).fontless).length * FONTLESS_MS;
         ms += strangers * STRANGER_MS + (base.mark ? letters.length * STACK_MS : 0);
         if (next > 0) {
@@ -108,7 +110,6 @@ function cutter(weight: Weight, room: Room) {
           face = next;
         }
         if (spent()) return { pieces: [...pieces, piece + ELLIPSIS], full: true, firm };
-        const parted = letters.map(startsRun)[0];
         const long = parted && (chain.letters() >= CHAIN_LEAST || apart >= APART_LEAST || turned >= TURNS_LEAST);
         if (parted) since = 0;
         const dot = gap && !space;

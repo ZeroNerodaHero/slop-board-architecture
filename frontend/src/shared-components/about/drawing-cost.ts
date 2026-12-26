@@ -87,6 +87,7 @@ const JOINT_NS = 5_000;
 const JOINT_LEAST = 3;
 const MONGOLIAN_NS = 26;
 const ROWED_NS = 10;
+const ACCENT_LEAST = 3;
 const STRANGER_MS = 0.06;
 const FONTLESS_TIMES = 4;
 const STACK_NS = 90;
@@ -154,6 +155,7 @@ interface Run {
   from: number;
   reach: number;
   strangers: number;
+  accents: number;
   broad: number;
   joints: number;
   parted: number;
@@ -214,6 +216,12 @@ export function strange(c: string, letter: Letter, base: Letter): boolean {
   if (letter.varies) return !(c === '\ufe0f' && base.dressed);
   if (letter.home === 0) return base.face !== LATIN_FACE;
   return letter.home !== base.home;
+}
+const CYRILLIC: readonly number[] = [0x8, 0x9, 0xa];
+const CYRILLIC_MARKS: readonly number[] = [0x5b, 0x14c, 0x14d];
+export function isAccent(letter: Letter, base: Letter): boolean {
+  if (!letter.mark || letter.varies || letter.fontless || base.kind !== 'plain') return false;
+  return letter.home === 0 || ((CYRILLIC.includes(letter.home) || CYRILLIC_MARKS.includes(letter.home)) && CYRILLIC.includes(base.home));
 }
 const family = (home: number): number => (home === 0xd ? 0xc : home);
 export const looseMark = (c: string, letter: Letter, home: number, before: string, marks: readonly string[]): boolean =>
@@ -346,7 +354,7 @@ export function lineBreaks(): (next: Letter) => boolean {
   };
 }
 
-const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, burmese: 0, turns: 0, from: 0, reach: 0, strangers: 0, broad: 0, joints: 0, parted: 0, rowed: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
+const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, burmese: 0, turns: 0, from: 0, reach: 0, strangers: 0, accents: 0, broad: 0, joints: 0, parted: 0, rowed: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
 const matters = (run: Run) => run.letters > (run.kind === 'plain' ? 8 : 1) || run.boxes > 2;
 
 export function weigh(html: string): Weight {
@@ -472,9 +480,11 @@ export function weigh(html: string): Weight {
         if (strange(c, letter, base) && !KEYCAP.test(before + c)) {
           const times = letter.fontless ? FONTLESS_TIMES : 1;
           run.strangers += times;
-          if (letter.home > 0 || letter.varies) strangers += times;
-          if (letter.home > 0) run.broad += STRANGER_WIDE * size;
-          else if (base.kind === 'joined') run.broad += size;
+          const accent = isAccent(letter, base);
+          if (accent) run.accents += 1;
+          if (!accent && (letter.home > 0 || letter.varies)) strangers += times;
+          if (!accent && letter.home > 0) run.broad += STRANGER_WIDE * size;
+          else if (letter.home === 0 && base.kind === 'joined') run.broad += size;
         }
       } else {
         stack = [];
@@ -504,14 +514,14 @@ export function weigh(html: string): Weight {
   return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, strangers, late: lateSigns(words), face: signsIn(words), rare };
 }
 
-function runMs({ letters, ems, boxes, bare, burmese, turns, strangers, broad, joints, parted, rowed, stacked, hops, signs, kind }: Run, wide: number): number {
+function runMs({ letters, ems, boxes, bare, burmese, turns, strangers, accents, broad, joints, parted, rowed, stacked, hops, signs, kind }: Run, wide: number): number {
   const lines = Math.min(letters, (ems * FONT) / wide);
   const drawn = kind === 'joined' ? Math.min(letters, lines * JOINED_WIDER) : lines;
   const loose = stacked > STACK_LEAST ? 3 * stacked : 0;
   const marks = STACK_NS * Math.min(letters, loose) * letters + (kind === 'other' && lines <= 1 ? letters ** 2 * 5 : 0);
   const glued = joints > JOINT_LEAST;
   const spread = ems + broad + (glued ? parted : 0);
-  const foreign = (spread * FONT) / wide > 1 ? ((STRANGER_NS * strangers + (glued ? JOINT_NS * joints : 0)) * letters) / Math.max(1, lines) : 0;
+  const foreign = (spread * FONT) / wide > 1 ? ((STRANGER_NS * (accents > ACCENT_LEAST ? strangers : strangers - accents) + (glued ? JOINT_NS * joints : 0)) * letters) / Math.max(1, lines) : 0;
   if (lines <= 1) return (marks + foreign) / 1e6;
   const fits = letters / lines;
   const blink = LINE_NS[kind] * drawn + (LETTER_NS[kind] + Math.max(BARE_NS * bare, BURMESE_NS * burmese) / letters) * letters * drawn;
@@ -519,6 +529,8 @@ function runMs({ letters, ems, boxes, bare, burmese, turns, strangers, broad, jo
   const webkit = rowed * letters * fits ** 2 + (kind === 'joined' || kind === 'lao' ? 2 * letters * fits ** 2 : kind === 'other' ? 100 * letters * fits : 0);
   return (Math.max(blink, webkit + hopped + TURN_NS * turns * letters * lines + foreign) + marks + SIGN_NS * signs ** 2 * lines + BOX_NS * boxes * lines) / 1e6;
 }
+
+export const accentedRuns = ({ runs }: Weight): ReadonlySet<number> => new Set(runs.filter(({ accents }) => accents > ACCENT_LEAST).map(({ nth }) => nth));
 
 const linesOf = ({ letters, ems }: Run, wide: number): number => Math.min(letters, (ems * FONT) / wide);
 
