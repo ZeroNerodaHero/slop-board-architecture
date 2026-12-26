@@ -24,7 +24,7 @@ export function BansView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
       <List id="bans" rows={bans.rows} error={bans.error} busy={bans.busy} onRetry={bans.refresh} empty="nobody is banned">
         {bans.rows?.map((b) => (
           <li key={b.id} className={ROW}>
-            {b.user ? <span className="font-semibold">{b.user}</span> : <code className="font-code text-textSecondary">{banned(b)}</code>}
+            {b.user ? <span className="font-semibold [overflow-wrap:anywhere]">{b.user}</span> : <code className="font-code text-textSecondary">{banned(b)}</code>}
             {b.reason && (
               <Tooltip content={b.reason}>
                 <span tabIndex={0} className="min-w-0 max-w-full truncate">

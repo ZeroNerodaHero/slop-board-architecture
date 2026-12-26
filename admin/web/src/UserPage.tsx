@@ -130,7 +130,7 @@ function Detail({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean; on
             </code>
             <CopyId id={u.id} />
           </span>
-          {u.bio && <p className="text-sm text-textPrimary">{u.bio}</p>}
+          {u.bio && <p className="break-words text-sm text-textPrimary">{u.bio}</p>}
         </div>
         <dl className="grid shrink-0 grid-cols-2 gap-x-6 gap-y-2 md:w-72">
           <Field label="joined">{day(u.created_at)}</Field>
@@ -156,7 +156,7 @@ function Detail({ d, canEdit, onChanged }: { d: UserDetail; canEdit: boolean; on
               {d.oauth.map((o) => (
                 <li key={`${o.provider}-${o.linked_at}`} className="flex flex-wrap items-center gap-2 text-sm">
                   <Method name={o.provider} />
-                  <span className="text-textPrimary">{o.display_name ?? 'no name'}</span>
+                  <span className="text-textPrimary [overflow-wrap:anywhere]">{o.display_name ?? 'no name'}</span>
                   {o.email && <span className="truncate text-textSecondary">{o.email}</span>}
                   <span className="ml-auto text-xs text-textTertiary">{day(o.linked_at)}</span>
                 </li>
