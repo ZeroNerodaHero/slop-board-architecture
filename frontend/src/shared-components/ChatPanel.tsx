@@ -651,6 +651,11 @@ function offCentre(el: HTMLElement, id: string): number {
   return (at.top + at.bottom - box.top - box.bottom) / 2;
 }
 
+function scrolledPast(el: HTMLElement): boolean {
+  const last = [...el.querySelectorAll('[data-id]')].at(-1);
+  return !!last && last.getBoundingClientRect().bottom <= el.getBoundingClientRect().top;
+}
+
 const ChatLog = memo(function ChatLog({
   room,
   lines,
@@ -687,6 +692,7 @@ const ChatLog = memo(function ChatLog({
   });
   const away = useAtomValue(room.pinnedAtom);
   const isAway = useCallback(() => store.get(room.pinnedAtom), [room]);
+  const [built, setBuilt] = useState(0);
   const following = useRef(!back && !away);
   const shown = useRef(lines);
   const wide = useRef(0);
@@ -704,6 +710,7 @@ const ChatLog = memo(function ChatLog({
   const cameDown = useRef(false);
   const kept = useRef<Place | null>(null);
   const lastTop = useRef(0);
+  const justJoined = useRef(false);
   const snapFrame = useRef(0);
   const restTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const glideFrame = useRef(0);
@@ -752,7 +759,9 @@ const ChatLog = memo(function ChatLog({
     if (restTimer.current) clearTimeout(restTimer.current);
     restTimer.current = setTimeout(() => {
       const el = scroller.current;
-      if (el && following.current && !gliding.current && !userScrolling(el) && el.scrollHeight - el.scrollTop - el.clientHeight > 1) toBottom();
+      if (!el || !following.current || gliding.current || userScrolling(el)) return;
+      if (scrolledPast(el)) setBuilt((times) => times + 1);
+      else if (el.scrollHeight - el.scrollTop - el.clientHeight > 1) toBottom();
     }, REST_MS);
   }, [toBottom]);
 
@@ -1011,6 +1020,12 @@ const ChatLog = memo(function ChatLog({
     room.setFollowing(true);
   }, [room, stopGlide, endGlide, isAway, loadNewer]);
 
+  const rests = useCallback(() => {
+    const el = scroller.current;
+    if (!el || following.current || landing.current || aim.current || isAway() || heldAway(el)) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX) reachEnd();
+  }, [isAway, reachEnd]);
+
   const land = useCallback(
     (id: string) => {
       stopLanding();
@@ -1102,9 +1117,10 @@ const ChatLog = memo(function ChatLog({
       }
       if (el.scrollTop < OLDER_PX) loadOlder();
       loadNewer();
+      if (justJoined.current) rests();
       noteSpot();
     },
-    [room, loadOlder, loadNewer, noteSpot, dropListAim]
+    [room, loadOlder, loadNewer, rests, noteSpot, dropListAim]
   );
 
   useLayoutEffect(() => {
@@ -1228,18 +1244,23 @@ const ChatLog = memo(function ChatLog({
   useEffect(() => {
     const joined = wasAway.current && !away;
     wasAway.current = away;
+    if (away || joined) justJoined.current = joined;
     if (!away && !joined) return;
     const frame = requestAnimationFrame(() => {
-      const el = scroller.current;
       if (away) loadNewer();
-      else if (el && !following.current && !landing.current && !aim.current && el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX && !heldAway(el)) reachEnd();
+      else rests();
     });
     return () => cancelAnimationFrame(frame);
-  }, [away, lines, loadNewer, reachEnd]);
+  }, [away, lines, loadNewer, rests]);
 
   useEffect(() => stopLanding, [room, stopLanding]);
 
   useEffect(() => room.watchList({ handOn: () => !!scroller.current && handOn(scroller.current), seen: () => seenRows(scroller.current), touch }), [room, touch]);
+
+  const channel = useAtomValue(room.channelAtom);
+  useLayoutEffect(() => {
+    if (scroller.current) forgetScroll(scroller.current);
+  }, [channel]);
 
   useEffect(() => {
     const plan = room.takeScrollPlan();
@@ -1303,16 +1324,18 @@ const ChatLog = memo(function ChatLog({
 
   return (
     <Virtuoso
+      key={built}
       ref={vref}
       scrollerRef={scrollerRef}
       style={{ height: '100%' }}
       data={lines as ChatLine[]}
       firstItemIndex={pre.index}
-      initialTopMostItemIndex={back ? { index: back.index, align: 'start' } : { index: Math.max(0, lines.length - 1), align: 'end' }}
+      initialTopMostItemIndex={back && built === 0 ? { index: back.index, align: 'start' } : { index: Math.max(0, lines.length - 1), align: 'end' }}
       followOutput={false}
       atBottomThreshold={FOLLOW_PX}
       atBottomStateChange={(atBottom) => {
         cameDown.current = atBottom;
+        justJoined.current = false;
         if (!atBottom) repin();
         else if (!landing.current && !heldAway(scroller.current)) reachEnd();
       }}

@@ -305,6 +305,18 @@ test('at the newest line the lines wait for a hand, up to three hundred', async 
   leave()
 })
 
+test('the lines that waited for a hand go once it rests, also when nothing new comes', async () => {
+  const room = enter(850)
+  let hand = true
+  const leave = room.watchList({ handOn: () => hand, touch: false, seen: () => null })
+  for (let i = 0; i < 200; i++) hear(room, far(i))
+  assert.equal(count(room), 250)
+  hand = false
+  await rest(300)
+  assert.equal(count(room), 200)
+  leave()
+})
+
 test('under a finger no line above is cut, and it is once the finger is off', async () => {
   const room = enter(850)
   await up(room, 10)
