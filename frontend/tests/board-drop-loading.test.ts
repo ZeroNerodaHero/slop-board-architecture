@@ -11,7 +11,7 @@ await setStage(
     [/\/BoardPage\.tsx$/, 'export const BoardColumn = ({ children }) => children'],
     [
       /\/board-drop\.tsx$/,
-      `import { createElement, useState } from 'react'; const Refusal = () => shows('refused'); export const useBoardDrop = (onFile) => { const [refused, setRefused] = useState(false); Object.assign(globalThis.stage, { refuse: () => setRefused(true) }); return { over: false, handlers: { onDrop: onFile }, refusal: refused && createElement(Refusal) } }`
+      `import { createElement, useState } from 'react'; const Refusal = () => shows('refused'); export const useBoardDrop = (_, onFile) => { const [refused, setRefused] = useState(false); Object.assign(globalThis.stage, { refuse: () => setRefused(true) }); return { over: false, handlers: { onDrop: onFile }, refusal: refused && createElement(Refusal) } }`
     ],
     [/\/board\/compose\.tsx$/, `export const NewThreadDialog = ({ initialFile }) => shows('box ' + initialFile?.name)`],
     [/\/ThreadSidebar\.tsx$/, `export const ThreadSidebar = () => shows('list')`],
