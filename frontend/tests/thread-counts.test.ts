@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { afterEach, test } from 'node:test'
 
 const { setStage } = await import('./fake-page.ts')
 await setStage([], '/')
@@ -7,6 +7,8 @@ await setStage([], '/')
 const { createElement } = await import('react')
 const { renderToString } = await import('react-dom/server')
 const { appendPosts, countUnloaded, dropPost, keepHeld, unpostThread, withoutPosts } = await import('../src/app/board/patch.ts')
+const { boardKeys, removedFrame, takePost } = await import('../src/app/board/data.ts')
+const { queryClient } = await import('../src/infra/query-client.ts')
 const { threadCounts } = await import('../src/app/board/last-post.ts')
 const { ThreadCounts } = await import('../src/app/board/thread-counts.tsx' as string)
 const { agoLine, agoSpoken } = await import('../src/utils/since.ts')
@@ -15,6 +17,8 @@ type ThreadPages = NonNullable<Parameters<typeof appendPosts>[0]>
 type Page = ThreadPages['pages'][number]
 type Post = Page['thread']['posts'][number]
 type Card = NonNullable<Parameters<typeof threadCounts>[1]>
+
+afterEach(() => queryClient.clear())
 
 const BOARD = { slug: 'tech', title: 'tech', hue: 142, slots: 150, threads: 2, posts: 10, images: 4, archived: 1 }
 const MINUTE = 60e3
@@ -74,6 +78,35 @@ test('a long thread counts posts below what is loaded', () => {
   const whole = pages(page([post(1), post(2)], 1, 0))
   assert.equal(unpostThread(whole, { frame, images: 2 }), whole)
   assert.equal(countUnloaded(whole, post(3)), whole)
+})
+
+test('a reply that came before the page is counted once, and not when the page has it', () => {
+  const key = boardKeys.thread('tech', 'long')
+  const stored = () => queryClient.getQueryData<ThreadPages>(key)
+  const store = (replies: number, images: number, lastPostAt: number) => queryClient.setQueryData<ThreadPages>(key, pages(page([post(1), post(2)], replies, images, { hasMoreAfter: true, lastPostAt })))
+  takePost('tech', 'long', post(301, 2))
+  assert.equal(stored(), undefined)
+  store(300, 20, 3000)
+  takePost('tech', 'long', post(302))
+  assert.deepEqual(shown(stored()), [302, 22, 3020])
+  takePost('tech', 'long', post(301, 2))
+  assert.deepEqual(shown(stored()), [302, 22, 3020])
+  store(300, 20, 3000)
+  takePost('tech', 'long', post(302))
+  assert.deepEqual(shown(stored()), [302, 22, 3020])
+  store(302, 22, 3020)
+  takePost('tech', 'long', post(302))
+  assert.deepEqual(shown(stored()), [302, 22, 3020])
+  assert.deepEqual(stored()!.pages[0]!.thread.posts.map((item) => item.id), [1, 2])
+  queryClient.setQueryData<ThreadPages>(key, pages(page([post(1), post(2)], 302, 22, { hasMoreAfter: true, lastPostAt: 3020 }), page([post(300), post(301, 2), post(302)], 302, 22)))
+  takePost('tech', 'long', post(303, 1))
+  assert.deepEqual(shown(stored()).slice(0, 2), [303, 23])
+  store(302, 22, 3020)
+  takePost('tech', 'long', post(304))
+  assert.deepEqual(shown(stored()), [303, 22, 3040])
+  removedFrame({ type: 'board_post_removed', board: 'tech', slug: 'long', postId: 304, images: 0, last: [{ no: 302, name: null, at: 3020, text: '', thumb: null }] })
+  takePost('tech', 'long', post(302))
+  assert.deepEqual(shown(stored()), [302, 22, 3020])
 })
 
 test('the header takes the thread, and the card while the thread is behind', () => {
