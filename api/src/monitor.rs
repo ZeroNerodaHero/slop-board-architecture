@@ -3564,6 +3564,10 @@ async fn stats_check(app: &App) -> (String, String, bool) {
             last = done;
         }
     }
+    if last.again().is_some() && last.from != build {
+        last = last.closed();
+        app.slots.write_stats_run(last.clone());
+    }
     let ended = match last.status.as_str() {
         "rolled back" | "rollback failed" | "failed" | "cut off" if last.from == build => Some(format!("{} {} ({})", last.status, last.version, last.error)),
         "held" if last.from == build => Some(format!("held {} ({}), needs a hand deploy", last.version, last.error)),
@@ -3574,7 +3578,7 @@ async fn stats_check(app: &App) -> (String, String, bool) {
         let why = app.versions.lock().await.error.clone();
         return (if why.is_empty() { "no version tags yet".into() } else { format!("no version tags ({why})") }, String::new(), false);
     };
-    let again = last.due(&build, &latest, Utc::now());
+    let again = last.due(&build, &latest);
     let want = match crate::stats_follow::pick(&build, &latest, &last) {
         Ok(want) => want,
         Err(_) if again => latest.clone(),
@@ -3600,8 +3604,14 @@ async fn stats_check(app: &App) -> (String, String, bool) {
     let kept: Vec<&str> = [("github", app.github.sign_in_file().1)].into_iter().filter(|(_, there)| *there).map(|(n, _)| n).collect();
     if again {
         let Some(seen) = app.slots.runner_stats().await else { return (format!("{want} waits for the runner{agents}"), want, false) };
+        if seen.status == "started" {
+            if last.same(&seen) {
+                app.slots.write_stats_run(Run { at: seen.at.clone(), ..last.start(&want, &build) });
+            }
+            return (format!("runner busy, {want} waits{agents}"), want, false);
+        }
         if !last.is_of(&seen) {
-            app.slots.write_stats_run(Run { not_pulled: false, ..last });
+            app.slots.write_stats_run(last.closed());
             return (format!("failed {want}, waits for a newer tag{agents}"), want, false);
         }
     }
@@ -5733,6 +5743,49 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             let _ = std::fs::remove_dir_all(&root);
         }
+    }
+
+    #[tokio::test]
+    async fn a_stats_version_put_on_and_taken_off_by_hand_is_not_put_back() {
+        let (app, _, dir) = stats_env("hand", vec![file("api/src/monitor.rs", "modified")]).await;
+        let (root, runner) = stats_runner("hand", STATS_PULL_REFUSED, 3).await;
+        let app = stats_again(&app, &dir, &runner);
+        stats_ends(&app).await;
+        let kept = std::fs::read(dir.join("slot-state.json")).unwrap();
+        let (mut other, _, unused) = stats_env("hand-v901", vec![]).await;
+        Arc::get_mut(&mut other.cfg).unwrap().version = "v901".into();
+        let by_hand = stats_again(&other, &dir, &runner);
+        let _ = std::fs::remove_dir_all(&unused);
+        stats_tick(&by_hand).await;
+        assert!(stats_alerts(&app), "the alert is not held for a try that never comes");
+        stats_older(&dir, 60);
+        stats_tick(&app).await;
+        assert_eq!(swaps(&root), 1);
+        std::fs::write(dir.join("slot-state.json"), kept).unwrap();
+        stats_older(&dir, 3700);
+        stats_tick(&app).await;
+        assert_eq!(swaps(&root), 1, "a try that is an hour late is not made");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_stats_try_whose_answer_was_lost_is_followed_to_its_end() {
+        let (app, _, dir) = stats_env("lost", vec![file("api/src/monitor.rs", "modified")]).await;
+        let (root, runner) = stats_runner("lost", STATS_PULL_REFUSED, 3).await;
+        let app = stats_again(&app, &dir, &runner);
+        stats_ends(&app).await;
+        stats_older(&dir, 60);
+        crate::script_run::write_script(&root.join("scripts").join("stats-follow.sh"), "#!/bin/sh\necho \"$1\" >> ran\n[ $1 = rollback ] && exit 0\n/bin/sleep 1\nexit 1\n");
+        let sent = reqwest::Client::new().post(format!("{runner}/stats")).bearer_auth("runner-token-0123456789abcdef0123").json(&json!({ "version": "v901", "from": "v900", "sign_ins": [] })).send().await.unwrap();
+        assert_eq!(sent.status(), 202);
+        stats_tick(&app).await;
+        assert_eq!(app.slots.stats_run().status, "started", "{}", app.slots.stats_status());
+        assert!(!stats_alerts(&app));
+        stats_ends(&app).await;
+        assert_eq!((swaps(&root), app.slots.stats_run().status.as_str()), (2, "rolled back"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

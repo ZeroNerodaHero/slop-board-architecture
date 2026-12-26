@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::live_follow::vnum;
 use crate::script_run;
-use crate::slot_ctl::{deploy_lock, pull_due, Runner, BUSY};
+use crate::slot_ctl::{deploy_lock, pull_due, pull_now, Runner, BUSY};
 
 pub(crate) const HEALTH_URL: &str = "http://127.0.0.1:3002/health";
 pub(crate) const SWAP_WAIT: Duration = Duration::from_secs(60);
@@ -120,8 +120,12 @@ impl Run {
         pull_due(&self.at, self.pulls).filter(|_| self.refused())
     }
 
-    pub(crate) fn due(&self, build: &str, latest: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
-        self.from == build && self.version == latest && self.again().is_some_and(|due| due <= now)
+    pub(crate) fn due(&self, build: &str, latest: &str) -> bool {
+        self.from == build && self.version == latest && pull_now(self.again())
+    }
+
+    pub(crate) fn closed(self) -> Run {
+        Run { not_pulled: false, pulls: 0, since: String::new(), ..self }
     }
 
     pub(crate) fn start(&self, version: &str, build: &str) -> Run {
@@ -134,7 +138,11 @@ impl Run {
     }
 
     pub(crate) fn is_of(&self, runner: &Run) -> bool {
-        runner.version.is_empty() || (runner.refused() && runner.version == self.version && runner.from == self.from)
+        runner.version.is_empty() || (runner.refused() && self.same(runner))
+    }
+
+    pub(crate) fn same(&self, runner: &Run) -> bool {
+        runner.version == self.version && runner.from == self.from
     }
 
     fn refused(&self) -> bool {
@@ -143,7 +151,7 @@ impl Run {
 
     fn ended(&self, runner: &Run) -> Run {
         if !runner.refused() {
-            return Run { not_pulled: false, pulls: 0, since: String::new(), ..runner.clone() };
+            return runner.clone().closed();
         }
         let since = if self.since.is_empty() { &runner.at } else { &self.since };
         Run { pulls: self.pulls + 1, since: since.clone(), ..runner.clone() }

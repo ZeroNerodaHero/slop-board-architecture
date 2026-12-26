@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use crate::live_follow::vnum;
 use crate::script_run;
-use crate::slot_ctl::{deploy_lock, pull_due, pull_quiet, DeployLock, Runner, BUSY, FOLLOWER};
+use crate::slot_ctl::{deploy_lock, pull_due, pull_now, DeployLock, Runner, BUSY, FOLLOWER};
 
 pub(crate) const NAME: &str = "slots-runner";
 pub(crate) const NEXT: &str = "slots-runner-next";
@@ -25,6 +25,7 @@ const LOCK_WAIT: Duration = Duration::from_secs(15);
 const STEP: Duration = Duration::from_secs(60);
 const STOPPING: Duration = Duration::from_secs(15);
 const STEPS_BEFORE_THE_OLD_ONE_IS_GONE: u32 = 4;
+const CUT_OFF_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 const RUNNER_FILES: [&str; 18] = [
     "api/src/main.rs",
     "api/src/slot_ctl.rs",
@@ -195,9 +196,7 @@ impl Follow {
             out["last"]["error"] = json!(last.error);
             if let Some(due) = last.again().filter(|_| last.from == self.own) {
                 out["last"]["again"] = json!(due.to_rfc3339());
-                if pull_quiet(&last.since, chrono::Utc::now()) {
-                    out["last"]["retry_at"] = json!(due.to_rfc3339());
-                }
+                out["last"]["since"] = json!(last.since);
             }
         }
         out
@@ -235,10 +234,16 @@ impl Follow {
             .and_then(|()| last.undone().map_or(Ok(()), |(bad, how)| differs(bad, format!("{bad} {how}"))))
     }
 
+    pub(crate) fn close_tries(&self, root: &Path) {
+        let last = read_last(root);
+        if last.again().is_some() && last.from != self.own {
+            write_last(root, &last.settled());
+        }
+    }
+
     fn try_again(&self, root: &Path, version: &str) -> bool {
         let last = read_last(root);
-        let due = last.again().is_some_and(|due| due <= chrono::Utc::now());
-        if !due || last.version != version || last.from != self.own {
+        if !pull_now(last.again()) || last.version != version || last.from != self.own {
             return false;
         }
         let as_new = Last { version: String::new(), ..last.clone() };
@@ -488,9 +493,21 @@ pub(crate) async fn replace(runner: Arc<Runner>, version: String, held: tokio::s
     drop(held);
 }
 
+fn cut_off(runner: &Runner) -> bool {
+    let last = read_last(&runner.root);
+    let old = chrono::DateTime::parse_from_rfc3339(&last.at).is_ok_and(|at| chrono::Utc::now() - at.to_utc() > CUT_OFF_AFTER);
+    let left = last.action == "started" && last.pulls > 0 && last.from == runner.follow.own && old;
+    left && runner.busy.try_lock().is_ok() && matches!(deploy_lock(&runner.root), Ok(Some(_)))
+}
+
 pub(crate) async fn last(State(runner): State<Arc<Runner>>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     runner.signed_in(&headers)?;
-    Ok(Json(runner.follow.view(&runner.root, true)))
+    let mut seen = runner.follow.view(&runner.root, true);
+    if cut_off(&runner) {
+        seen["last"]["action"] = json!("failed");
+        seen["last"]["error"] = json!("the runner stopped in the middle of the pull");
+    }
+    Ok(Json(seen))
 }
 
 #[derive(Deserialize)]
@@ -512,13 +529,23 @@ pub(crate) async fn again(State(runner): State<Arc<Runner>>, headers: HeaderMap,
             return Err(refuse(StatusCode::SERVICE_UNAVAILABLE, "runner refused"));
         }
     };
-    let (follow, root, version) = (runner.follow.clone(), runner.root.clone(), ask.version.clone());
-    let goes = tokio::task::spawn_blocking(move || follow.try_again(&root, &version)).await.unwrap_or(false);
-    if !goes {
+    let next = json!({ "ok": true, "runner_follows": ask.version });
+    let (says, said) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (follow, root, version) = (runner.follow.clone(), runner.root.clone(), ask.version.clone());
+        let goes = tokio::task::spawn_blocking(move || follow.try_again(&root, &version)).await.unwrap_or(false);
+        if goes {
+            let _ = says.send(true);
+            replace(runner, ask.version, held, lock).await;
+        } else {
+            drop(lock);
+            drop(held);
+            let _ = says.send(false);
+        }
+    });
+    if !said.await.unwrap_or(false) {
         return Err(refuse(StatusCode::CONFLICT, "nothing to try again"));
     }
-    let next = json!({ "ok": true, "runner_follows": ask.version });
-    tokio::spawn(replace(runner.clone(), ask.version, held, lock));
     Ok((StatusCode::ACCEPTED, Json(next)))
 }
 
@@ -1047,6 +1074,105 @@ mod tests {
         assert_eq!(post(TOKEN, "v906").await, 409, "that runner was rolled back before");
         assert_eq!(read_last(&root).pulls, 0, "and it is not asked for again");
         assert_eq!(pulls(&root), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn tells(seen: &Value) -> bool {
+        seen["on"] == true && seen["last"]["action"] == "failed" && !seen["last"]["retry_at"].is_string()
+    }
+
+    #[tokio::test]
+    async fn a_try_that_was_cut_off_makes_the_alert_and_is_not_made_again() {
+        let root = dir("again-cut");
+        tagged(&root);
+        docker_whose_pull(&root, "exit 1");
+        let (runner, base) = serving(&root).await;
+        deployed(&runner, "v906").await;
+        older(&root, 60);
+        assert!(runner.follow.try_again(&root, "v906"), "the runner stops right after this");
+        let seen = stats_looks(&root, &runner, &base).await;
+        assert_eq!(seen["last"]["action"], "started");
+        older(&root, 601);
+        let held = runner.busy.clone().try_lock_owned().unwrap();
+        assert_eq!(stats(&root, &base).runner_follow_status().await["last"]["action"], "started", "a long pull is not cut off");
+        drop(held);
+        let (after, base) = serving(&root).await;
+        after.follow.close_tries(&root);
+        let seen = stats_looks(&root, &after, &base).await;
+        assert!(tells(&seen), "{seen}");
+        older(&root, 3600);
+        assert!(tells(&stats_looks(&root, &after, &base).await));
+        assert_eq!(pulls(&root), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_runner_put_on_and_taken_off_by_hand_is_not_put_back() {
+        let root = dir("again-hand");
+        tagged(&root);
+        docker_whose_pull(&root, "exit 1");
+        let (runner, base) = serving(&root).await;
+        deployed(&runner, "v906").await;
+        let kept = read_last(&root);
+        runner.follow.close_tries(&root);
+        assert_eq!(read_last(&root).pulls, 1, "a restart of the same runner keeps the count");
+        Follow { own: "v906".into(), ..follow(root.join("docker")) }.close_tries(&root);
+        older(&root, 60);
+        assert!(tells(&stats_looks(&root, &runner, &base).await));
+        write_last(&root, &kept);
+        older(&root, 3700);
+        assert!(tells(&stats_looks(&root, &runner, &base).await));
+        assert_eq!(pulls(&root), 1, "nor an hour late");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_runner_that_is_gone_after_a_refused_pull_still_makes_the_alert() {
+        let root = dir("again-gone");
+        let up = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let at = |secs: i64| (chrono::Utc::now() - chrono::TimeDelta::seconds(secs)).to_rfc3339();
+        let since = Arc::new(Mutex::new(at(120)));
+        let (u, s, due) = (up.clone(), since.clone(), at(60));
+        let app = Router::new().route("/follow", get(move || {
+            let last = json!({ "action": "failed", "version": "v906", "from": "v903", "at": due, "error": "x", "again": due, "since": *s.lock().unwrap() });
+            let code = if u.load(std::sync::atomic::Ordering::SeqCst) { StatusCode::OK } else { StatusCode::BAD_GATEWAY };
+            async move { (code, Json(json!({ "on": true, "status": "x", "version": "v903", "last": last }))) }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let c = stats(&root, &base);
+        let seen = c.runner_follow_status().await;
+        assert!(seen["last"]["retry_at"].is_string() && !tells(&seen), "{seen}");
+        up.store(false, std::sync::atomic::Ordering::SeqCst);
+        crate::slot_ctl::runner_again(&c, &seen).await;
+        assert!(!c.runner_swapping(), "a refused ask holds nothing");
+        c.forget_when_for_test(26 * 60);
+        let seen = c.runner_follow_status().await;
+        assert!(tells(&seen), "{seen}");
+        *since.lock().unwrap() = String::new();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_stats_swap_that_is_not_read_yet_goes_before_a_new_try_of_the_runner() {
+        let root = dir("again-stats");
+        tagged(&root);
+        docker_whose_pull(&root, "exit 1");
+        let (runner, base) = serving(&root).await;
+        deployed(&runner, "v906").await;
+        older(&root, 60);
+        std::fs::create_dir_all(root.join("stats")).unwrap();
+        let c = stats(&root, &base);
+        c.set_stats_on(true);
+        c.write_stats_run(crate::stats_follow::Run::new("v906", "v903", "started", ""));
+        let seen = c.runner_follow_status().await;
+        crate::slot_ctl::runner_again(&c, &seen).await;
+        assert!(!c.runner_swapping());
+        assert_eq!(pulls(&root), 1);
+        c.write_stats_run(crate::stats_follow::Run::new("v906", "v903", "failed", "x"));
+        crate::slot_ctl::runner_again(&c, &seen).await;
+        assert!(c.runner_swapping());
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -26,10 +26,16 @@ pub(crate) const FOLLOWER: &str = "beta";
 const FOLLOW_BACKOFF: i64 = 6 * 3600;
 const PULL_AGAIN: [i64; 4] = [60, 120, 300, 600];
 const PULL_QUIET: chrono::TimeDelta = chrono::TimeDelta::minutes(25);
+const PULL_LATEST: chrono::TimeDelta = chrono::TimeDelta::hours(1);
 
 pub(crate) fn pull_due(at: &str, pulls: u32) -> Option<chrono::DateTime<chrono::Utc>> {
     let secs = PULL_AGAIN.get(pulls.checked_sub(1)? as usize)?;
     Some(time_of(at)? + chrono::TimeDelta::seconds(*secs))
+}
+
+pub(crate) fn pull_now(due: Option<chrono::DateTime<chrono::Utc>>) -> bool {
+    let now = chrono::Utc::now();
+    due.is_some_and(|due| due <= now && now < due + PULL_LATEST)
 }
 
 pub(crate) fn pull_quiet(since: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
@@ -1154,6 +1160,12 @@ impl Ctl {
                 kept
             }
         };
+        let mut seen = seen;
+        if let Some(last) = seen["last"].as_object_mut() {
+            let quiet = last.get("since").and_then(Value::as_str).is_some_and(|since| pull_quiet(since, chrono::Utc::now()));
+            let again = last.get("again").cloned().filter(|_| quiet);
+            last.insert("retry_at".into(), json!(again));
+        }
         self.follow.lock().unwrap_or_else(|e| e.into_inner()).runner_seen = Some((Instant::now(), seen.clone()));
         seen
     }
@@ -1661,19 +1673,17 @@ pub(crate) async fn ask_stats(ctl: &Arc<Ctl>, version: &str, from: &str, sign_in
 
 pub(crate) async fn runner_again(ctl: &Arc<Ctl>, seen: &Value) {
     let last = &seen["last"];
-    let due = last["again"].as_str().and_then(time_of).is_some_and(|due| due <= chrono::Utc::now());
+    let due = pull_now(last["again"].as_str().and_then(time_of));
     let Some(version) = last["version"].as_str().filter(|_| due && seen["on"] == true && last["action"] == "failed") else { return };
     if !ctl.runner_ready() || !ctl.deploys_idle() {
         return;
     }
     let Ok(_turn) = ctl.runs.clone().try_lock_owned() else { return };
-    if ctl.running().is_some() || !ctl.live_checked() || ctl.runner_swapping() {
+    let swapping_stats = ctl.stats_on() && ctl.stats_run().status == "started";
+    if ctl.running().is_some() || !ctl.live_checked() || ctl.runner_swapping() || swapping_stats {
         return;
     }
-    let mark = |until: Option<Instant>| {
-        ctl.marks.lock().unwrap_or_else(|e| e.into_inner()).runner_swap = until;
-        ctl.follow.lock().unwrap_or_else(|e| e.into_inner()).runner_seen = None;
-    };
+    let mark = |until: Option<Instant>| ctl.marks.lock().unwrap_or_else(|e| e.into_inner()).runner_swap = until;
     mark(Some(Instant::now() + RUNNER_SWAP_WAIT));
     let url = format!("{}/follow", ctl.runner_url.trim_end_matches('/'));
     match ctl.http.post(url).bearer_auth(&ctl.runner_token).json(&json!({ "version": version })).timeout(Duration::from_secs(30)).send().await {
@@ -1692,6 +1702,16 @@ pub(crate) async fn runner_again(ctl: &Arc<Ctl>, seen: &Value) {
 
 #[cfg(test)]
 impl Ctl {
+    pub(crate) fn forget_when_for_test(&self, secs: i64) {
+        let mut follow = self.follow.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, seen)) = follow.runner_seen.as_mut() {
+            *at = Instant::now().checked_sub(RUNNER_SEEN_FOR).unwrap_or(*at);
+            if let Some(since) = seen["last"]["since"].as_str().and_then(time_of) {
+                seen["last"]["since"] = json!((since - chrono::TimeDelta::seconds(secs)).to_rfc3339());
+            }
+        }
+    }
+
     pub(crate) async fn hold_runs_for_test(&self) -> tokio::sync::OwnedMutexGuard<()> {
         self.runs.clone().lock_owned().await
     }
@@ -1782,6 +1802,7 @@ pub(crate) async fn serve_runner() -> anyhow::Result<()> {
         (true, true) => log::warn!("the runner does not follow main: SLOTS_RUNNER_ENV_FILE is not set"),
         (true, false) => log::info!("runner follows main: a beta deploy or promote of a newer tag that changes the runner replaces {} from {}", crate::runner_follow::NAME, follow.own),
     }
+    follow.close_tries(&root);
     let app = runner_app(token, root, health, crate::stats_follow::SWAP_WAIT, crate::stats_follow::HEALTH_EVERY, follow, None);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     log::info!("slots runner on {addr}");
