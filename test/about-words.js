@@ -446,12 +446,9 @@ for (const [what, md, at, keys, want] of [
         ['shift enter after a word, undo, redo and a letter keep the space', 'we **summer** now', ['summer'], ['Shift+Enter', UNDO, REDO], 'we **summer**\nx now'],
         ['shift enter after a word, undo, redo and a letter keep the space', `we [summer]${LINK} now`, ['summer'], ['Shift+Enter', UNDO, REDO], `we [summer]${LINK}\nx now`],
         ['shift enter after a word, undo and redo twice and a letter keep the space', '> we **summer** now', ['summer'], ['Shift+Enter', UNDO, REDO, UNDO, REDO], '> we **summer**\n> x now'],
-        ...(ENGINE === 'webkit'
-          ? [
-              ['shift enter between two bold words and a letter keep the space', 'we **summer** **now**', ['summer'], ['Shift+Enter'], 'we **summer**\nx **now**'],
-              ['shift enter between two bold words, undo, redo and a letter keep the space', 'we **summer** **now**', ['summer'], ['Shift+Enter', UNDO, REDO], 'we **summer**\nx **now**']
-            ]
-          : [])
+        ['shift enter between two marked words and a letter keep the space', 'we **summer** **now**', ['summer'], ['Shift+Enter'], 'we **summer**\nx **now**'],
+        ['shift enter between two marked words and a letter keep the space', `- we [summer]${LINK} *now*`, ['summer'], ['Shift+Enter'], `- we [summer]${LINK} x *now*`],
+        ...(ENGINE === 'webkit' ? [['shift enter between two bold words, undo, redo and a letter keep the space', 'we **summer** **now**', ['summer'], ['Shift+Enter', UNDO, REDO], 'we **summer**\nx **now**']] : [])
       ]),
   ['backspace inside the second line takes one letter', '{lg|one}\n\n**two**', ['two', 1], ['Backspace'], '{lg|one}\n\n**xwo**'],
   ['delete inside the first line takes one letter', '{lg|one}\n\n**two**', ['one', 2], ['Delete'], '{lg|onx}\n\n**two**'],

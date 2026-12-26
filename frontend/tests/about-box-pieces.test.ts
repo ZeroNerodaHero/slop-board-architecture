@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { box, compose, html, joinSteps, open, pick, picked, press, redo, resize, show, text, undo } from './fake-editor.ts';
+import { box, compose, engine, html, joinSteps, open, pick, picked, press, redo, resize, show, text, undo } from './fake-editor.ts';
 
 const { mendMarks } = await import('../src/infra/about-mend.ts');
 const { MD_MAX } = await import('../src/infra/about-blocks.ts');
@@ -126,23 +126,26 @@ test('a break deleted beside a space leaves the space', () => {
   }
 });
 
-test('a break made at the end of a link or a mark puts the caret before the space behind it', () => {
-  for (const [md, behind] of [
-    ['we [summer](https://x.example/a) now', '\u00a0now'],
-    ['{lg|we [summer](https://x.example/a) now}', '\u00a0now'],
-    ['we **summer** now', '\u00a0now'],
-    ['we **summer** **now**', '\u00a0'],
-    ['we [summer](https://x.example/a) **now**', '\u00a0']
-  ] as const) {
-    open(md);
-    pick([0, 'we summer'.length]);
-    press('insertLineBreak');
-    const at = window.getSelection()!;
-    assert.equal(at.anchorNode?.nodeName, '#text', html());
-    assert.equal(at.anchorNode?.textContent, behind);
-    assert.equal(at.anchorOffset, 0);
-  }
-});
+for (const chrome of [false, true])
+  test(`a break made at the end of a link or a mark puts the caret before the space behind it in ${chrome ? 'chrome' : 'safari'}`, (t) => {
+    engine.chrome = chrome;
+    t.after(() => (engine.chrome = false));
+    for (const [md, behind] of [
+      ['we [summer](https://x.example/a) now', '\u00a0now'],
+      ['{lg|we [summer](https://x.example/a) now}', '\u00a0now'],
+      ['we **summer** now', '\u00a0now'],
+      ['we **summer** **now**', '\u00a0'],
+      ['we [summer](https://x.example/a) **now**', '\u00a0']
+    ] as const) {
+      open(md);
+      pick([0, 'we summer'.length]);
+      press('insertLineBreak');
+      const at = window.getSelection()!;
+      assert.equal(at.anchorNode?.nodeName, '#text', html());
+      assert.equal(at.anchorNode?.textContent, behind);
+      assert.equal(at.anchorOffset, 0);
+    }
+  });
 
 test('redo of a break at the end of a link or a mark puts the caret before the space behind it', () => {
   for (const [md, behind] of [
@@ -166,6 +169,16 @@ test('redo of a break at the end of a link or a mark puts the caret before the s
       assert.equal(text(), broken);
     }
   }
+});
+
+test('redo of a break that leaves the caret behind the words of the new line keeps it there', () => {
+  open('we **summer** now');
+  pick([0, 'we summer'.length]);
+  press('insertLineBreak');
+  undo([0, 'we summer'.length]);
+  const end: [number, number] = [0, 'we summer now'.length];
+  redo(end);
+  assert.deepEqual(picked(), [end, end]);
 });
 
 test('undo right after a split leaves no picked break behind', () => {
