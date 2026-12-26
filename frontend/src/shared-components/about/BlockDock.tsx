@@ -7,12 +7,24 @@ import { cn } from '@/utils/cn';
 
 import { TOOL } from './tool';
 
+const SHEETS = '[data-drawer-open], [data-sheet-open]';
+
 export function BlockDock({ b, onDuplicate, onRemove }: { b: AboutBlock; onDuplicate: () => void; onRemove: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el && !el.matches(':popover-open')) el.showPopover();
-  });
+    if (!el) return;
+    const look = () => {
+      const up = el.matches(':popover-open');
+      if (document.querySelector(SHEETS)) {
+        if (up) el.hidePopover();
+      } else if (!up && !document.querySelector('dialog:modal')) el.showPopover();
+    };
+    look();
+    const watcher = new MutationObserver(look);
+    watcher.observe(document, { subtree: true, childList: true, attributeFilter: ['open', 'data-drawer-open', 'data-sheet-open'] });
+    return () => watcher.disconnect();
+  }, []);
   return (
     <div
       ref={ref}
@@ -20,7 +32,7 @@ export function BlockDock({ b, onDuplicate, onRemove }: { b: AboutBlock; onDupli
       popover="manual"
       role="toolbar"
       aria-label="block"
-      className="fixed inset-x-0 bottom-0 top-auto m-0 flex w-full max-w-none items-center gap-1 border-0 border-t border-primaryStroke bg-backgroundSecondary px-2 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1 text-textPrimary"
+      className="[&:not(:popover-open)]:hidden fixed inset-x-0 bottom-0 top-auto m-0 flex w-full max-w-none items-center gap-1 border-0 border-t border-primaryStroke bg-backgroundSecondary px-2 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1 text-textPrimary"
     >
       <span className="min-w-0 flex-1 truncate px-1 text-xs text-textSecondary">{blockWord(b)}</span>
       <Tooltip content="duplicate">

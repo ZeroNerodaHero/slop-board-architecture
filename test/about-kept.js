@@ -865,7 +865,26 @@ const turnedAfterRefusal = async ({ api, open, phone }) => {
   await wait(600);
   same([await bar(), await sheet()], ['', ''], 'the words after ok');
 };
-const turnedUnderSheet = ({ press, sheet, buttons }) => async ({ api, open }) => {
+const cropOpens = async (page) => {
+  const picture = await page.evaluate(() => Object.assign(document.createElement('canvas'), { width: 600, height: 400 }).toDataURL('image/png').split(',')[1]);
+  const { x, y, width, height } = await page.locator('#about-canvas').boundingBox();
+  await page.mouse.click(x + width * 0.3, y + height * 0.7);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#about-pick-image').click()]);
+  await chooser.setFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from(picture, 'base64') });
+  await page.locator('#crop-use:not([disabled])').waitFor();
+};
+const cropSwapped = async (page) => {
+  const picture = await page.evaluate(() => Object.assign(document.createElement('canvas'), { width: 400, height: 600 }).toDataURL('image/png').split(',')[1]);
+  await page.locator('#crop').evaluate((el) => el.setAttribute('data-first', ''));
+  await page.locator('#crop-file').setInputFiles({ name: 'b.png', mimeType: 'image/png', buffer: Buffer.from(picture, 'base64') });
+  await page.locator('#crop:not([data-first]) #crop-use:not([disabled])').waitFor();
+};
+const settingsOver = async (page) => {
+  await page.locator('#notifications-panel button[aria-label*=settings]').click();
+  await page.locator('#user-modal').waitFor();
+};
+const WIDE = { width: 844, height: 390 };
+const turnedUnderSheet = ({ press, sheet, buttons, sideways = '', side = WIDE, then, later = buttons, leave = (page) => page.locator(buttons[0]).click() }) => async ({ api, open }) => {
   const page = await open();
   await type(page, ' mine');
   await until(() => api.md === 'start mine', 'the words saved');
@@ -884,28 +903,61 @@ const turnedUnderSheet = ({ press, sheet, buttons }) => async ({ api, open }) =>
     await until(async () => (await page.locator('#about-block-dock').count()) === 1, `the bar of the block ${when}`);
     same(await onTop('#about-delete'), whole, `delete in the bar of the block can be pressed ${when}`);
   };
-  const pressable = async (when) => {
-    for (const button of buttons) {
+  const pressable = async (when, all = buttons) => {
+    for (const button of all) {
       same(await onTop(button), whole, `${button} can be pressed ${when}`);
       same(await clearOfBar(page, await page.locator(button).boundingBox()), true, `${button} is not under the block's bar ${when}`);
     }
   };
+  const turnWide = async () => {
+    await page.setViewportSize(side);
+    await until(async () => (side !== WIDE || (await page.locator('#about-more').count()) === 0) && (await page.locator('#about-block-dock').count()) === 0, 'the wide layout');
+    await wait(400);
+  };
+  const opens = async () => {
+    if (typeof press === 'function') await press(page);
+    else for (const at of press) await page.locator(at).click();
+  };
   await dockThere('before the sheet');
-  for (const at of press) await page.locator(at).click();
-  await page.locator(buttons[0]).waitFor();
-  await wait(400);
-  await pressable('before a turn');
-  await page.setViewportSize({ width: 844, height: 390 });
-  await until(async () => (await page.locator('#about-more').count()) === 0 && (await page.locator('#about-block-dock').count()) === 0, 'the wide layout');
-  await wait(400);
+  if (sideways) await turnWide();
+  await opens();
+  if (sideways) {
+    await page.locator(sideways).waitFor();
+    await wait(400);
+  } else {
+    await page.locator(buttons[0]).waitFor();
+    await wait(400);
+    await pressable('before a turn');
+    await turnWide();
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#about-more').waitFor();
   await wait(600);
   await pressable('back on the phone');
-  same(await page.locator('#about-block-dock').count(), 0, 'bars of the block drawn over the sheet back on the phone');
-  await page.locator(buttons[0]).click();
+  same(await page.locator('#about-block-dock:popover-open').count(), 0, 'bars of the block drawn over the sheet back on the phone');
+  if (then) {
+    await then(page);
+    await wait(400);
+    await pressable('after the next step', later);
+  }
+  await leave(page);
   await page.locator(sheet).waitFor({ state: 'detached' });
   await dockThere('after the sheet');
+};
+const turnedTwice = async ({ open }) => {
+  const page = await open();
+  await page.locator('#about-block-dock:popover-open').waitFor();
+  await cropOpens(page);
+  for (const [width, height] of [[780, 360], [390, 844], [780, 360], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await wait(700);
+    for (const button of ['#crop-cancel', '#crop-use']) {
+      await page.locator(button).scrollIntoViewIfNeeded();
+      same(await clearOfBar(page, await page.locator(button).boundingBox()), true, `${button} is not under the block's bar at ${width}`);
+    }
+  }
+  await page.locator('#crop-cancel').click();
+  await page.locator('#about-block-dock:popover-open').waitFor();
 };
 const REFUSALS = {
   'a server error': [500, 'down'],
@@ -1355,6 +1407,15 @@ const CASES = {
   'the discard sheet is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-more', '#about-discard'], sheet: '#about-discard-confirm', buttons: ['#about-discard-confirm-no', '#about-discard-confirm-yes'] }), { views: ['phone'] }),
   'the remove all sheet is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-remove-all'], sheet: '#about-remove-all-confirm', buttons: ['#about-remove-all-confirm-no', '#about-remove-all-confirm-yes'] }), { views: ['phone'] }),
   'the notice of a preset that is not saved is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#about-save-preset', '#about-save-preset-2'], sheet: '#about-preset-error', buttons: ['#about-preset-error-ok'] }), { views: ['phone'] }),
+  'the crop window is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: cropOpens, sheet: '#crop', buttons: ['#crop-cancel', '#crop-use'] }), { views: ['phone'] }),
+  'the crop window with another picture is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: cropOpens, sheet: '#crop', buttons: ['#crop-cancel', '#crop-use'], then: cropSwapped, leave: (page) => page.locator('#crop-use').click() }), { views: ['phone'] }),
+  'the crop window is over the bar of the block after a turn of a small phone': Object.assign(turnedUnderSheet({ press: cropOpens, sheet: '#crop', buttons: ['#crop-cancel', '#crop-use'], side: { width: 667, height: 375 } }), { views: ['phone'] }),
+  'the crop window is over the bar of the block on a phone that keeps the bar sideways': Object.assign(turnedTwice, { views: ['phone'] }),
+  'the picture window opened sideways is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#profile-picture', '#profile-picture-menu [role=menuitem] >> nth=0'], sheet: '#avatar-dialog', buttons: ['#avatar-dialog'], sideways: '#avatar-dialog', leave: (page) => page.keyboard.press('Escape') }), { views: ['phone'] }),
+  'the notifications opened sideways are over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#notifications'], sheet: '#notifications-panel', buttons: ['#notifications-panel'], sideways: '#notifications-panel', leave: (page) => page.locator('#notifications-panel button[aria-label=close]').click() }), { views: ['phone'] }),
+  'the account drawer opened sideways is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: (page) => page.locator('#user-panel').hover(), sheet: '#user-drawer[data-drawer-open]', buttons: ['#settings', '#logout'], sideways: '#user-panel[data-open=true]', leave: (page) => page.keyboard.press('Escape') }), { views: ['phone'] }),
+  'the settings opened from the notifications after a turn are over the bar of the block': Object.assign(turnedUnderSheet({ press: ['#notifications'], sheet: '#user-modal', buttons: ['#notifications-panel'], sideways: '#notifications-panel', then: settingsOver, later: ['#user-modal'], leave: (page) => page.keyboard.press('Escape') }), { views: ['phone'] }),
+  'the friends window opened sideways is over the bar of the block after a turn': Object.assign(turnedUnderSheet({ press: ['#friends-manage'], sheet: '#friend-chat', buttons: ['#friend-chat'], sideways: '#friend-manager', leave: (page) => page.keyboard.press('Escape') }), { views: ['phone'] }),
   'a tap as soon as publish is back after a failed press publishes': Object.assign(nextTap(1), { views: ['phone'] }),
   'a tap on retry right after a failed press publishes': Object.assign(nextTap(1, { onRetry: true }), { views: ['phone'] }),
   'two fast taps on retry right after a failed press publish once': Object.assign(nextTap(2, { onRetry: true }), { views: ['phone'] }),
