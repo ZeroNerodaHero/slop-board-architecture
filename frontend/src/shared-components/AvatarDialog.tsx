@@ -94,7 +94,7 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
 
   async function pick(file: File) {
     const blob = await cropAvatar(file);
-    if (!blob) return;
+    if (!blob || !here.current) return;
     up.clear();
     setFresh({ blob, url: URL.createObjectURL(blob) });
     setChoice('yours');

@@ -70,7 +70,7 @@ import { lastLogin } from '@/infra/login-mark';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { onFontArrives } from '@/infra/font-arrivals';
 import { isHeic } from '@/infra/heic';
-import { cropPicture } from '@/infra/atoms/crop-atoms';
+import { cropPicture, cropWanted } from '@/infra/atoms/crop-atoms';
 import { shapeAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
 import { UPLOAD_FAILED, uploadBusy, useUploads } from '@/infra/upload';
@@ -721,10 +721,12 @@ export function AboutEditor({
       pickPicture(id);
       return;
     }
+    const wanted = cropWanted();
     try {
       const res = await fetch(fileSrc(name, b.file));
       if (!res.ok) throw new Error(String(res.status));
       const blob = await res.blob();
+      if (!wanted()) return;
       await cropAndPlace(id, new File([blob], 'picture', { type: blob.type }));
     } catch {
       pickPicture(id);

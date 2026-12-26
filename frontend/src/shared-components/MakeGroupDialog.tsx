@@ -85,7 +85,7 @@ export function MakeGroupDialog({ onClose, onLateError, initialName = '' }: { on
 
   async function pick(file: File, kind: 'icon' | 'banner') {
     const blob = await cropPicture(file, kind === 'icon' ? GROUP_ICON : GROUP_BANNER);
-    if (!blob) return;
+    if (!blob || !here.current) return;
     const picked = { blob, url: URL.createObjectURL(blob) };
     saved.current[kind] = false;
     if (kind === 'icon') {
