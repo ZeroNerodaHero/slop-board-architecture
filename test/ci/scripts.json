@@ -39,6 +39,7 @@
     { "script": "dm-window", "on": "dev", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "draft-upload", "on": "dev", "engines": ["chromium"], "seconds": 15 },
     { "script": "escape-composing", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
+    { "script": "group-window", "on": "dev", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "home-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
     { "script": "home-groups", "on": "build", "engines": ["both"], "seconds": 15 },
     { "script": "kept-files", "on": "build", "engines": ["chromium"], "seconds": 15 },
