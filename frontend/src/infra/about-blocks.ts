@@ -925,6 +925,8 @@ const STYLED: readonly [string, ReadonlySet<string>, RegExp][] = [
   ['s', new Set(['s', 'strike', 'del']), /(?:^|;)\s*text-decoration(?:-line)?\s*:[^;]*line-through/i]
 ];
 const STYLED_TAGS = new Set(['a', 'u', ...STYLED.flatMap(([, tags]) => [...tags])]);
+export const STYLE_SIZES: Record<string, TextSize> = { '0.75em': 'xs', '0.875em': 'sm', 'min(1.25em, 8rem)': 'lg', 'min(1.5em, 8rem)': 'xl', 'min(2em, 8rem)': '2xl' };
+const STYLE_SIZE = /(?:^|;)\s*font-size\s*:\s*([^;]*[^;\s])/i;
 
 function inStyle(el: HEl, attrs: string, open: readonly HEl[]): HEl {
   const style = el.size || STYLED_TAGS.has(el.tag) ? /(?:^|\s)style="([^"]*)"/i.exec(attrs)?.[1] : null;
@@ -934,9 +936,11 @@ function inStyle(el: HEl, attrs: string, open: readonly HEl[]): HEl {
   const lit = ([tag, tags]: (typeof STYLED)[number]) => above.includes(tag) || open.some((n) => tags.has(n.tag));
   const inside = (tags: ReadonlySet<string>) => open.some((n) => n.head < 0 && tags.has(n.tag));
   const again = STYLED.some((look) => look[1].has(el.tag) && (above.includes(look[0]) || inside(look[1]) || (own.includes(look) && lit(look))));
+  const size = el.size ? undefined : STYLE_SIZES[STYLE_SIZE.exec(style ?? '')?.[1] ?? ''];
+  const kid = again ? { ...el, tag: 'span' } : el;
   return own.reduce<HEl>(
-    (kid, look) => (lit(look) || look[1].has(el.tag) ? kid : { tag: look[0], href: '', size: null, head: -1, kids: [kid] }),
-    again ? { ...el, tag: 'span' } : el
+    (inner, look) => (lit(look) || look[1].has(el.tag) ? inner : { tag: look[0], href: '', size: null, head: -1, kids: [inner] }),
+    size ? { tag: 'span', href: '', size, head: -1, kids: [kid] } : kid
   );
 }
 
