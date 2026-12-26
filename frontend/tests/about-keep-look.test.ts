@@ -7,13 +7,14 @@ const { keepLook } = await import('../src/shared-components/about/text-room.ts')
 
 const texts = (node: Node): Node[] => (node.nodeName === '#text' ? [node] : [...node.childNodes].flatMap(texts));
 
-function resets(md: string, on: string[], offset = 0, end = offset, drawn = ''): number {
+function resets(md: string, on: string[], offset = 0, end = offset, drawn = '', beside = false): number {
   open(md);
   if (drawn) box().innerHTML = drawn;
   const root = box() as unknown as HTMLElement;
   const word = texts(root).at(-1)!;
   const s = window.getSelection()!;
   s.setBaseAndExtent(word, offset, word, end);
+  if (beside) s.collapse(root.childNodes[0]!, 2);
   const { queryCommandState } = document;
   const { collapse } = s;
   let count = 0;
@@ -53,3 +54,11 @@ for (const [style, command] of [
     assert.equal(resets('green', [], 0, 0, drawn), 1);
     assert.equal(resets('green', [command], 0, 0, drawn), 0);
   });
+
+test('a caret beside a marked link after two breaks is put into the link', () => {
+  const drawn = '<p><br><br><a href="https://x.example/a" style="font-weight: bold;">green</a></p>';
+  assert.equal(resets('green', [], 0, 0, drawn, true), 1);
+  assert.equal(resets('green', ['bold'], 0, 0, drawn, true), 0);
+});
+
+test('a caret beside a break is left alone', () => assert.equal(resets('green', [], 0, 0, '<p><br><a href="https://x.example/a"><b>green</b></a><br><br></p>', true), 0));

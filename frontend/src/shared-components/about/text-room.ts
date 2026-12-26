@@ -259,10 +259,11 @@ export function spotIn(root: HTMLElement): Range | null {
 }
 
 export function keepLook(root: HTMLElement) {
-  const at = spotIn(root);
-  if (!at?.collapsed || at.startOffset !== 0) return;
+  const at = spotIn(root)?.cloneRange();
+  if (!at?.collapsed) return;
+  toText(at);
   const word = at.startContainer;
-  if (!(word instanceof Text) || !word.length) return;
+  if (!(word instanceof Text) || !word.length || at.startOffset !== 0) return;
   if (ARMED.some(([command, , tags, style]) => closest(word, `${tags},[style*="${style}"]`, root) && !document.queryCommandState(command))) window.getSelection()?.collapse(word, 0);
 }
 
