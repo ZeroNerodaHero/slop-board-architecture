@@ -30,4 +30,6 @@ export function stripTiles(at: number, count: number, loop: boolean, by: Turn): 
     .filter(({ index }) => index >= 0 && index < count);
 }
 
+export const turnShown = (spot: StripSpot, rested: StripSpot | null): Turn => (spot === rested ? 0 : spot.by);
+
 export const isBeside = ({ offset }: StripTile, count: number, loop: boolean) => offset === 1 || (offset === -1 && !(loop && count === 2));
