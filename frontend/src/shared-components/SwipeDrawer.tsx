@@ -14,7 +14,7 @@ const LOCK_PX = 10;
 const SNAP = 0.4;
 const FLICK = 0.5;
 const DIM = 0.6;
-const STRIP = 'max(16px, 5vw)';
+const STRIP = 'max(32px, 12vw)';
 const SLIDE_MS = 200;
 const SLIDE = `duration-200 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 
@@ -181,7 +181,7 @@ export function SwipeDrawer({ side, open, covered = false, stacked = false, stri
         inert={!shown || covered}
         className={cn(
           'absolute inset-y-0 flex flex-col bg-background pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-base text-textPrimary outline-none',
-          strip ? 'w-[calc(100%-max(16px,5vw))]' : 'w-[90%]',
+          strip ? 'w-[calc(100%-max(32px,12vw))]' : 'w-[90%]',
           side === 'left'
             ? 'left-0 border-r border-primaryStroke pl-[env(safe-area-inset-left)]'
             : 'right-0 border-l border-primaryStroke pr-[env(safe-area-inset-right)]',
@@ -190,7 +190,7 @@ export function SwipeDrawer({ side, open, covered = false, stacked = false, stri
         )}
         style={{ transform: strip ? `translateX(calc(${offset}% + ${offset / 100} * ${STRIP}))` : `translateX(${offset}%)` }}
       >
-        {strip && <div aria-hidden data-drawer-strip="" className={cn('pointer-events-none absolute inset-y-0 w-[max(16px,5vw)] backdrop-blur-[3px]', side === 'left' ? 'left-[calc(100%+1px)]' : 'right-[calc(100%+1px)]')} />}
+        {strip && <div aria-hidden data-drawer-strip="" className={cn('pointer-events-none absolute inset-y-0 w-[max(32px,12vw)] backdrop-blur-[3px]', side === 'left' ? 'left-[calc(100%+1px)]' : 'right-[calc(100%+1px)]')} />}
         {children(shown)}
       </div>
     </div>,

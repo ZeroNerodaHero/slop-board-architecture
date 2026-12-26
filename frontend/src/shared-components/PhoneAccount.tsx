@@ -60,7 +60,7 @@ function Tallies() {
     openOverAccount(openDmList);
   };
   return (
-    <div className={cn('grid grid-cols-3 border-b border-primaryStroke', FIND_HIDES)}>
+    <div className={cn('grid grid-cols-[100fr_82fr_87fr] border-b border-primaryStroke', FIND_HIDES)}>
       <Tally id="friends-manage" count={waiting} word={waiting === 1 ? 'friend request' : 'friend requests'} lit onClick={requests} />
       <Tally id="dms-open" count={unread} word={unread === 1 ? 'unread dm' : 'unread dms'} lit onClick={dms} />
       <Tally
@@ -458,7 +458,7 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
         </div>
       </div>
       {!me && <GuestRequests />}
-      <div id="user-drawer-tools" className={cn('grid shrink-0 border-t border-primaryStroke', me ? 'grid-cols-3' : 'grid-cols-1', FIND_HIDES)}>
+      <div id="user-drawer-tools" className={cn('grid shrink-0 border-t border-primaryStroke', me ? 'grid-cols-[112fr_87fr_81fr]' : 'grid-cols-1', FIND_HIDES)}>
         {me && (
           <Tool
             id="drawer-notifications"
