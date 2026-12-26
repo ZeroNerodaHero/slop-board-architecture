@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { html, open, pick, picked, press, redo, rewrite, type Spot, takeOut, text, undo } from './fake-editor.ts';
+import { beyond, engine, html, open, pick, picked, press, redo, rewrite, type Spot, takeOut, text, undo } from './fake-editor.ts';
 
 const { keepSplit } = await import('../src/infra/about-lines.ts');
 
@@ -172,3 +172,25 @@ test('the undo of a deleted word leaves the word picked', () => {
     [1, 3]
   ]);
 });
+
+for (const md of ['two six', 'one\n\ntwo six', '- one\n- **two six**'])
+  for (const [what, past, left] of [
+    ['a caret', [1, 1], [7, 7]],
+    ['one end of a caret', [1, 0], [7, 7]],
+    ['the end of a pick', [0, 1], [4, 7]],
+    ['the end of a pick made backwards', [1, 0], [7, 4]]
+  ] as const)
+    test(`an undo and a redo that leave ${what} past the last letter put it behind that letter in ${JSON.stringify(md)}`, (t) => {
+      open(md);
+      const line = md.startsWith('two') ? 0 : 1;
+      const want = left.map((letters) => [line, letters]) as [Spot, Spot];
+      pick([line, 7]);
+      press('insertText', 'q');
+      t.after(() => (engine.past = [0, 0]));
+      engine.past = [...past];
+      undo(...want);
+      assert.deepEqual(beyond(), [0, 0]);
+      assert.deepEqual(picked(), want);
+      redo(...want.map(([at, letters]) => [at, letters === 7 ? 8 : letters] as Spot));
+      assert.deepEqual(beyond(), [0, 0]);
+    });

@@ -5,6 +5,7 @@ import { shouldIgnore } from '@/infra/save-shortcut';
 import { cn } from '@/utils/cn';
 
 import { EMPTY_HINT } from './RichText';
+import { keepInText } from './text-room';
 
 export function InlineText({
   id,
@@ -48,6 +49,7 @@ export function InlineText({
         data-placeholder={placeholder}
         data-empty={editable && !value ? '' : undefined}
         onInput={(e) => {
+          if ((e.nativeEvent as Partial<InputEvent>).inputType?.startsWith('history')) keepInText();
           const el = e.currentTarget;
           const raw = el.textContent ?? '';
           const v = lines ? capLines(raw, max) : capText(raw, max);

@@ -28,7 +28,8 @@ const pressAll = async (page, keys) => {
   for (const key of keys) await page.keyboard.press(key);
 };
 
-async function edit(browser, { name, state }, phone, md, act) {
+async function edit(browser, { name, state }, phone, md, act, field = 'md') {
+  const ink = `#about-modal-ink-b0-${field}`;
   const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce', ignoreHTTPSErrors: true, storageState: state });
   context.setDefaultTimeout(30000);
   const refused = new Set();
@@ -39,7 +40,7 @@ async function edit(browser, { name, state }, phone, md, act) {
       expect(res.ok(), `${method} ${url}: ${res.status()}`);
       return res.json();
     };
-    await call('PUT', about, { blocks: [block(md)], cols: 16 });
+    await call('PUT', about, { blocks: [field === 'md' ? block(md) : { ...block(''), kind: 'heading', title: 'one', [field]: md }], cols: 16 });
     const page = await context.newPage();
     page.on('response', (res) => {
       if (res.status() === 429) refused.add(new URL(res.url()).pathname);
@@ -48,7 +49,7 @@ async function edit(browser, { name, state }, phone, md, act) {
     await page.locator('#about-edit').click();
     await page.locator('#about-canvas [data-block="b0"] > [role=button]').focus();
     await page.keyboard.press('Enter');
-    await page.locator(INK).waitFor();
+    await page.locator(ink).waitFor();
     const caret = (word, from) =>
       page.evaluate(
         ([where, text, at]) => {
@@ -61,23 +62,23 @@ async function edit(browser, { name, state }, phone, md, act) {
           }
           throw new Error(`no ${text}`);
         },
-        [INK, word, from]
+        [ink, word, from]
       );
-    const seen = await page.locator(INK).innerText();
+    const seen = await page.locator(ink).innerText();
     const saves = [];
     page.on('response', (res) => {
-      if (res.url() === about && res.request().method() === 'PUT' && res.ok()) saves.push(res.request().postDataJSON().blocks[0].md);
+      if (res.url() === about && res.request().method() === 'PUT' && res.ok()) saves.push(res.request().postDataJSON().blocks[0][field]);
     });
     const want = await act({ page, caret, seen });
     await page.locator('#about-modal-close').click();
     const end = Date.now() + 15000;
-    const saved = async () => (await call('GET', `${about}/draft`)).blocks[0].md;
+    const saved = async () => (await call('GET', `${about}/draft`)).blocks[0][field];
     while (want !== md && !saves.includes(want) && Date.now() < end) await page.waitForTimeout(100);
     if (want === md) await page.waitForTimeout(1500);
     const draft = await saved();
     expect(draft === want, `saved ${JSON.stringify(draft)}, not ${JSON.stringify(want)}`);
     await call('POST', `${about}/publish`);
-    return (await call('GET', about)).blocks[0].html;
+    return (await call('GET', about)).blocks[0][field === 'md' ? 'html' : field];
   } catch (err) {
     if (refused.size > 0) err.message = `the server said too many requests for ${[...refused].join(' ')}: ${err.message}`;
     throw err;
@@ -1914,6 +1915,67 @@ for (const phone of [false, true])
         expect(page === html, `the page has ${page}`);
       }
     ]);
+
+const UNDONE = ENGINE === 'chromium' ? [UNDO, 'ArrowRight'] : [UNDO];
+const FIXED = ['Backspace', 'q', 'Space', 'Backspace', ...UNDONE];
+const shownIn = (page, field) =>
+  page.locator(`#about-modal-ink-b0-${field}`).evaluate((el) => {
+    const rows = [...el.querySelectorAll('p,li,blockquote')].map((row) => row.textContent);
+    return (rows.length ? rows : [el.textContent]).map((row) => row.replace(/\u200b/g, '').replace(/\u00a0/g, ' '));
+  });
+const pasteInto = (page, field, words) =>
+  page.locator(`#about-modal-ink-b0-${field}`).evaluate((el, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', text);
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, words);
+const AFTER_UNDO = [
+  ['a letter', (page) => page.keyboard.type('x'), (row) => [`${row}x`]],
+  ['a pasted word', (page, field) => pasteInto(page, field, 'xy'), (row) => [`${row}xy`]],
+  ['enter and a letter', (page) => presses(page, 'Enter', 'x'), (row) => [row, 'x']],
+  ['backspace', (page) => presses(page, 'Backspace'), (row) => [row.slice(0, -1)]],
+  ['a letter over a pick made backwards', (page) => presses(page, 'Shift+ArrowLeft', 'Shift+ArrowLeft', 'x'), (row) => [`${row.slice(0, -2)}x`]],
+  ['redo, undo and a letter', (page) => presses(page, REDO, ...UNDONE).then(() => page.keyboard.type('x')), (row) => [`${row}x`]]
+];
+const PLAIN = (rows) => rows.join('\n\n');
+for (const [field, md, last, write] of [
+  ['md', 'one\n\ntwo six', 'six', PLAIN],
+  ['md', 'two six', 'six', PLAIN],
+  ['md', 'one\n\n**two six**', 'six', ([one, ...rows]) => [one, ...rows.map((row) => `**${row}**`)].join('\n\n')],
+  ['md', '{xl|one}\n\n{lg|two six}', 'six', ([one, ...rows]) => [`{xl|${one}}`, ...rows.map((row) => `{lg|${row}}`)].join('\n\n')],
+  ['md', '- one\n- two six', 'six', (rows) => rows.map((row) => `- ${row}`).join('\n')],
+  ['md', '> two six', 'six', (rows) => rows.map((row) => `> ${row}`).join('\n\n')],
+  ['title', 'two six', 'six', PLAIN],
+  ['sub', 'two six', 'six', PLAIN]
+])
+  for (const [what, act, then] of AFTER_UNDO) {
+    if (field !== 'md' && what.startsWith('enter')) continue;
+    CASES.push([
+      `a letter fixed at the end of a line, undo and ${what} keep the line in ${field} ${JSON.stringify(md)}`,
+      async (browser, user) =>
+        void (await edit(
+          browser,
+          user,
+          false,
+          md,
+          async ({ page, caret }) => {
+            const errors = [];
+            page.on('pageerror', (err) => errors.push(err.message));
+            await caret(last);
+            await presses(page, ...FIXED);
+            const was = await shownIn(page, field);
+            expect(was.at(-1).startsWith('two si'), `the undo leaves ${JSON.stringify(was)}`);
+            await act(page, field);
+            const now = await shownIn(page, field);
+            const want = [...was.slice(0, -1), ...then(was.at(-1))];
+            expect(`${now}` === `${want}`, `the box shows ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
+            expect(errors.length === 0, `the page throws ${errors[0]}`);
+            return write(now.map((row) => row.trimEnd()));
+          },
+          field
+        ))
+    ]);
+  }
 
 const SALE = `[summer sale prices]${LINK} here`;
 const SHOP = (words) => `<a href="https://x.example/a">${words}</a>`;
