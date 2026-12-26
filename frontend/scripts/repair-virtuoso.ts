@@ -32,7 +32,7 @@ const REPAIRS = [
     '(c, C) => et(m) ? { direction: c.direction, prevScrollTop: C } : { direction: C < c.prevScrollTop ? de : re, prevScrollTop: C },',
     `(c, C) => {
           const by = C - c.prevScrollTop - away - own, mine = Math.abs(by) < 1.01, creeps = cutWaits && by !== 0 && !away && !own;
-          onlyCut = away !== 0 && own === 0 && mine, away = own = 0, seat = C, mine && !creeps || N(glide, !0);
+          C === c.prevScrollTop && away === 0 && own === 0 || (onlyCut = away !== 0 && own === 0 && mine), away = own = 0, seat = C, mine && !creeps || N(glide, !0);
           return { direction: onlyCut ? et(g) : et(m) || mine ? c.direction : by < 0 ? de : re, prevScrollTop: C };
         },`
   ],
@@ -62,14 +62,17 @@ if (typeof window < "u" && window.addEventListener) {
   window.addEventListener("wheel", (e) => wheeled = e.deltaY < 0, { capture: !0, passive: !0 });
   for (const type of ["pointerdown", "touchstart"]) window.addEventListener(type, () => wheeled = !1, { capture: !0, passive: !0 });
 }
+function told(el) {
+  el.dispatchEvent(Object.assign(new Event("scroll"), { suppressFlushSync: !0 }));
+}
 function firmly(el, by) {
   const { overflowY } = el.style;
   el.style.overflowY = "hidden", el.scrollTop += by, void el.offsetHeight, el.style.overflowY = overflowY;
-  el.dispatchEvent(Object.assign(new Event("scroll"), { suppressFlushSync: !0 }));
+  told(el);
 }
 function lifted(el, by) {
   el.querySelector("[data-testid=virtuoso-item-list]").style.marginTop = "0px", el.scrollTop += by;
-  el.dispatchEvent(Object.assign(new Event("scroll"), { suppressFlushSync: !0 }));
+  told(el);
 }
 function calm(t, held = () => !1) {
   return (e) => {
@@ -115,7 +118,7 @@ function xn(t) {`
     'S > 0 ? (N(n, { behavior: "auto", top: -S }), N(t, 0)) : (N(t, 0), N(n, { behavior: "auto", top: -S }));',
     'S > 0 ? (N(n, { behavior: "auto", top: -S, firm: cutWaits }), N(t, 0)) : (N(n, { behavior: "auto", top: -S, lifts: et(t) < 0 }), N(t, 0));'
   ],
-  ['      }), i.current.scrollBy(h);', '      });\n      const from = i.current.scrollTop;\n      h.firm ? firmly(i.current, h.top) : h.lifts ? lifted(i.current, h.top) : i.current.scrollBy(h), i.current.corrected = (i.current.corrected ?? 0) + i.current.scrollTop - from;'],
+  ['      }), i.current.scrollBy(h);', '      });\n      const from = i.current.scrollTop;\n      h.firm ? firmly(i.current, h.top) : h.lifts ? lifted(i.current, h.top) : i.current.scrollBy(h), i.current.corrected = (i.current.corrected ?? 0) + i.current.scrollTop - from, h.cut && told(i.current);'],
   ['        Mt(1)\n      ),\n      x\n', `        Mt(1)
       ),
       () => {
