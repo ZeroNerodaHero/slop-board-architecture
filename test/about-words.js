@@ -480,6 +480,17 @@ for (const [what, md, at, keys, want] of [
   ...(ENGINE === 'chromium'
     ? ['one\n\ntwo', '1. one\n\ntwo', '**one**\n\ntwo\n\nsix'].map((md) => ['a line emptied, taken back and undone gets the next letter', md, ['two'], [...LEFT.map(() => 'Shift+ArrowLeft'), 'Backspace', 'Backspace', UNDO], md.replace('two', 'x')])
     : []),
+  ...(ENGINE === 'chromium' && process.platform === 'darwin'
+    ? [
+        ...['Backspace', 'Alt+Backspace', 'Meta+Backspace'].flatMap((key) =>
+          ['one\n\n', '**one**\n\n', '- one\n\n'].map((line) => [`a link line emptied, taken back with ${key} and undone gets the next letter`, `${line}[two]${LINK}`, ['two'], [...LEFT.map(() => 'Shift+ArrowLeft'), 'Backspace', key, UNDO], `${line}x`])
+        ),
+        ...['Delete', 'Alt+Delete'].flatMap((key) =>
+          ['two', '**two**', '> two'].map((line) => [`a link line emptied, taken back with ${key} and undone gets the next letter`, `[one]${LINK}\n\n${line}`, ['one'], [...LEFT.map(() => 'Shift+ArrowLeft'), 'Backspace', key, UNDO], `x\n\n${line}`])
+        ),
+        ['a link line emptied between two lines, taken back and undone gets the next letter', `one\n\n[two]${LINK}\n\nsix`, ['two'], [...LEFT.map(() => 'Shift+ArrowLeft'), 'Backspace', 'Backspace', UNDO], 'one\n\nx\n\nsix']
+      ]
+    : []),
   ['delete, undo, redo and a letter go in at the join', TWO, ['one'], ['Delete', UNDO, REDO], '{lg|onextwo}'],
   ['two joins, two undos and two redos keep every letter', `${TWO}\n\n{lg|six}`, ['six', 0], ['Backspace', ...LEFT, 'Backspace', UNDO, UNDO, REDO, REDO], '{lg|onextwosix}'],
   ['two enters, two backspaces, undo and redo', '{lg|one} **two**', ['one'], ['Enter', 'Enter', 'Backspace', 'Backspace', UNDO, REDO], '{lg|onex} **two**'],

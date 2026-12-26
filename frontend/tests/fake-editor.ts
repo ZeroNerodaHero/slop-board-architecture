@@ -533,6 +533,7 @@ export function open(md: string) {
 const linesOf = () => box().querySelectorAll('p,li,blockquote');
 
 function pointAt([line, letters]: Spot): Point {
+  if (line < 0) return [box(), letters];
   const at = linesOf()[line]!;
   let left = letters;
   for (const node of at.all) {
@@ -544,6 +545,7 @@ function pointAt([line, letters]: Spot): Point {
 }
 
 function spotOf([node, offset]: Point): Spot {
+  if (node === box()) return [-1, offset];
   const line = linesOf().findIndex((one) => one.contains(node));
   const part = new FakeRange();
   part.from = [linesOf()[line] ?? box(), 0];
