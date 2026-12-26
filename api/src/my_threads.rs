@@ -267,6 +267,11 @@ mod tests {
     async fn own_posts_are_read_from_their_index() {
         let db = test_db().await;
         let mut tx = db.begin().await.unwrap();
+        let slug = crate::boards::fresh_id().simple().to_string();
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max) VALUES ($1, $1, 200, 100, 300, 2000) RETURNING id").bind(&slug).fetch_one(&mut *tx).await.unwrap();
+        let thread: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) VALUES ($1, 'plan', 'plan', '\\x02', 300, true) RETURNING id").bind(board).fetch_one(&mut *tx).await.unwrap();
+        sqlx::query("INSERT INTO board_posts (thread_id, poster_hash, anon, body) SELECT $1, decode(md5(n::text), 'hex'), n::text, 'of someone else' FROM generate_series(1, 300) n").bind(thread).execute(&mut *tx).await.unwrap();
+        sqlx::query("ANALYZE board_posts").execute(&mut *tx).await.unwrap();
         sqlx::query("SET LOCAL enable_seqscan = off").execute(&mut *tx).await.unwrap();
         let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {}", posted_sql())).persistent(false).bind(Uuid::nil()).bind(vec![1_u8]).bind(POSTS_READ).bind(THREADS).fetch_all(&mut *tx).await.unwrap();
         tx.rollback().await.unwrap();
