@@ -170,7 +170,7 @@ async function open(browser, engine, { desktop = false, sideways = false, narrow
   await page.locator('#about-edit:not([disabled])').click();
   await page.locator('#about-canvas [data-block]').first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  await wait(200);
+  await wait(700);
   return at;
 }
 

@@ -1,7 +1,7 @@
 import { DOUBLE_MS } from './press-guard.ts';
 
 export const SWAP_MS = 600;
-export const NEAR_PX = 100;
+export const NEAR_PX = 64;
 
 export type Spot = { x: number; y: number } | null;
 type Press = { spot: Spot; at: number; clicked: boolean };

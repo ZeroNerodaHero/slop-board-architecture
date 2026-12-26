@@ -3,6 +3,7 @@ const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, ''
 const UID = '00000000-0000-0000-0000-000000000001';
 const SAVE_MS = 300;
 const CLEAR_MS = 1000;
+const SWAP_MS = 700;
 const PUBLISHED = 'save,publish';
 const LANES = Number(process.env.LANES || 6);
 const ENGINE = process.env.ENGINE || 'chromium';
@@ -69,6 +70,7 @@ async function open(browser, { shape, width, touch, phone, bare }) {
   await page.goto(`${BASE}/profile/billy`, { waitUntil: 'domcontentloaded' });
   await page.locator('#about-edit').click();
   await page.locator('#about-undo').waitFor();
+  await wait(SWAP_MS);
   return { context, page, api };
 }
 
@@ -343,6 +345,7 @@ async function doubleEdit(browser, view) {
     await wait(400);
     expect(await page.locator('#about-undo').count(), 'the editor closed');
     expect(!api.sent.length, `sent ${api.sent}`);
+    await wait(SWAP_MS);
     await page.mouse.click(x, y);
     await wait(400);
     expect(!(await page.locator('#about-undo').count()), 'a new press on publish did nothing');

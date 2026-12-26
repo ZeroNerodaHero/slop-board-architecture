@@ -527,8 +527,11 @@ const CASES = {
       });
       for (let i = 0; i < 8; i += 1) {
         await at.page.evaluate(() => window.opened.push(new WeakRef(document.querySelector('#about-canvas'))));
+        await wait(700);
         await at.page.locator('#about-done').click();
-        await at.page.locator('#about-edit:not([disabled])').click();
+        await at.page.locator('#about-edit:not([disabled])').waitFor();
+        await wait(700);
+        await at.page.locator('#about-edit').click();
         await at.page.locator('#about-canvas [data-block]').first().waitFor();
       }
       const kept = async () => {
