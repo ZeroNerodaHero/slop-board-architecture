@@ -147,7 +147,8 @@ const pick = async (page, kind) => {
   await page.waitForFunction((was) => document.querySelectorAll('#groups-make img[src^="blob:"]').length > was, was);
 };
 
-const PROFILES = { 'your profile': { path: '/profile/ann' }, 'the profile of the phone home': { path: '/?view=profile', only: 'phone turned' } };
+// The phone home profile has no picture menu since the bar left; its pencil is the editor.
+const PROFILES = { 'your profile': { path: '/profile/ann' } };
 const pictureWindow = (page) =>
   page.evaluate(() => {
     const at = document.querySelector('#avatar-dialog');
