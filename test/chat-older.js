@@ -1109,6 +1109,53 @@ const SHORT = {
   }
 };
 
+const pageTop = (page) => page.evaluate(() => Math.round(window.scrollY));
+
+const LATE = {
+  'wheels up while an older page is late leave the page alone': async ({ page, net }) => {
+    const from = await pageTop(page);
+    expect(from > 100, `the page opened at ${from}px, so it has no way to slide`);
+    let open;
+    net.gate = new Promise((done) => (open = done));
+    expect(await wheelUntil(page, async () => (await look(page)).top <= 0), 'the list never came to its top');
+    for (let i = 0; i < 10; i++) {
+      await wheel(page, -240);
+      await page.waitForTimeout(40);
+    }
+    await page.waitForTimeout(500);
+    const to = await pageTop(page);
+    open();
+    expect(to === from, `the page slid from ${from} to ${to}px`);
+    expect(await wheelUntil(page, atLine(page, 0)), `stopped at line ${await firstSeen(page)} after ${net.older.length} older pages`);
+    expect((await pageTop(page)) === from, `the page slid from ${from} to ${await pageTop(page)}px on the way up`);
+    return `at ${from}px`;
+  }
+};
+
+const LOW = {
+  'a wheel at the end of the chat brings the writing box into a low window': async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForTimeout(500);
+    const box = () => page.evaluate(() => Math.round(document.querySelector('#chat [data-dock]').getBoundingClientRect().bottom - window.innerHeight));
+    await page.evaluate(() => {
+      const list = document.querySelector('#chat-lines');
+      window.scrollTo({ top: window.scrollY + list.getBoundingClientRect().top - 120, behavior: 'instant' });
+    });
+    await page.waitForTimeout(500);
+    const from = await box();
+    expect(from > 0, `the writing box is on screen already, ${from}px`);
+    await page.mouse.move(420, 260);
+    for (let i = 0; i < 12; i++) {
+      await page.mouse.wheel(0, 120);
+      await page.waitForTimeout(50);
+    }
+    await page.waitForTimeout(500);
+    const to = await box();
+    expect(to <= 0, `the writing box is ${to}px below the screen edge`);
+    return `${from}px below, then ${to}px`;
+  }
+};
+
 const FAR = {
   'a jump over texts laid out only near the screen rests in the middle': async ({ page }) => {
     const ends = [];
@@ -1153,6 +1200,8 @@ const FAR = {
     [HELD, 262],
     [FROZEN, 262],
     [SHORT_QUOTES, 5],
+    [LATE, 262],
+    [LOW, 262],
     [FAR, 160, false, true]
   ])
     for (const [name, run] of Object.entries(cases))
@@ -1164,7 +1213,7 @@ const FAR = {
         ...(cases === SLOW_DRAG || cases === HELD ? [['log', true]] : [])
       ]) {
         const title = `${view} ${mobile ? 'phone' : 'desktop'}: ${name}`;
-        if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
+        if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW].includes(cases) && mobile) || (cases === LOW && !process.env.WEBKIT) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
             const opened = await open(browser, view, mobile, count, hasty, far);
