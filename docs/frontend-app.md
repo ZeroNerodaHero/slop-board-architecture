@@ -538,7 +538,7 @@ or below it (`firstInView`), else the first of the thread. A press on a picture 
 - `stage.tsx` holds it, beside the page and not in it, so a turned phone keeps the picture that is open.
 - A step is a place in the thread, not a picture id, so the same picture in two posts counts twice. It does not go round
   at the ends.
-- Within five of the last loaded one it asks for the next page of posts, until the thread is whole. Until then the count
+- Within twelve of the last loaded one it asks for the next page of posts, until the thread is whole. Until then the count
   ends in `+`. A press on next at the last loaded one is kept and goes on when the page lands. A page that fails is
   asked for again by next at the last one, and only that failure shows a window.
 - A picture that arrives live joins at the end. When the post of the open one is removed the next one takes its place, and the
@@ -551,9 +551,19 @@ again. Both keep the event from the page, a touch that starts at the screen's ed
 two fingers or a zoomed page they do nothing. The viewer loads only the next and the previous one ahead, a video's
 poster and not the video.
 
-`shared-components/MediaStrip.tsx` is what loads them: its three small pictures (previous, open, next) are the files of the
-big ones, so a step asks for nothing twice. `infra/media-strip.ts` says which places are filled and which way a step moves
-them. A tile keeps its place number, not its picture, so the same picture can leave on one side and come in on the other.
+`shared-components/MediaStrip.tsx` is the row at the bottom: an arrow at each end and between them as many small pictures as
+fit, an odd number, 21 at most. `infra/media-strip.ts` does the counting:
+
+- `stripRow` shares the room: narrow tiles for the others and a big one for the open picture, wider tiles when there are few.
+- `stripWindow` says which ones are seen. A list with ends starts at its first; the ring walks to the middle, stays there while
+  the pictures move, and walks on to the last. A list that goes round keeps the ring in the middle and shows none twice.
+- A tile keeps its place number, not its picture, so every tile slides from where it stood. One more tile on each side is there
+  unseen; the ones that left go when the slide is over.
+- While a mouse is on the row it takes no more places, so an arrow does not move away under it when more pictures load.
+- A board asks for the 160 px version of each tile (`thumbs`), after the open picture has loaded or after a second. Chats
+  have no small versions, so there the row draws only what is loaded already and a plain tile for the rest.
+
+The next posts are asked for when 12 pictures or fewer are left, so the ring does not reach the end before they come.
 
 ## `frontend/src/app/board/phone-board.tsx` and `phone-thread.tsx`
 

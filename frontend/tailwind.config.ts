@@ -86,7 +86,7 @@ export default {
           from: { opacity: '0', transform: 'translateY(4px)' }
         },
         'strip-in': {
-          from: { opacity: '0', transform: 'translateX(calc(var(--from) * (var(--tile) + 4px))) scale(0.786)' }
+          from: { opacity: '0', transform: 'translateX(var(--from))' }
         },
         'strip-wait': {
           from: { opacity: '0' }

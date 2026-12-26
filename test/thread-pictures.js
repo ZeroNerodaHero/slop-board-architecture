@@ -19,6 +19,7 @@ const page1 = many(40, (i) => post(i + 1, { 1: [1], 6: [2, 3], 20: [5], 30: [6, 
 const page2 = many(30, (i) => post(i + 41, { 45: [8], 60: [9, 10], 70: [11] }[i + 41]));
 const THREADS = {
   many: (after) => (after ? { posts: page2, hasMoreAfter: false } : { posts: page1, hasMoreAfter: true }),
+  fifty: () => ({ posts: many(10, (i) => post(i + 1, many(5, (j) => i * 5 + j + 1))), hasMoreAfter: false }),
   one: () => ({ posts: many(5, (i) => post(i + 1, i === 1 ? [1] : [])), hasMoreAfter: false }),
   none: () => ({ posts: many(5, (i) => post(i + 1)), hasMoreAfter: false })
 };
@@ -80,7 +81,7 @@ async function open(browser, { width = 390, me = 'ann', settings = {}, state = {
     const url = new URL(route.request().url());
     const picture = url.pathname.match(/^\/api\/chat-images\/(pic\d+)$/)?.[1];
     if (picture) {
-      (state.asked ??= []).push(picture);
+      (state.asked ??= []).push(`${picture}${url.search}`);
       return route.fulfill({ status: 200, contentType: 'image/svg+xml', headers: { 'cache-control': 'public, max-age=600' }, body: drawing(picture) }).catch(() => undefined);
     }
     const body = answer(url, me, state);
@@ -201,7 +202,7 @@ const scrollTo = async (page, id) => {
 const CLOSES = {
   escape: (page) => page.keyboard.press('Escape'),
   'the x': (page) => page.locator('#chat-picture-close').click(),
-  'a press beside': (page) => page.mouse.click(20, page.viewportSize().height - 12)
+  'a press beside': (page) => page.mouse.click(20, 75)
 };
 
 const TESTS = {
@@ -251,10 +252,10 @@ const TESTS = {
     const state = {};
     const page = await open({ width: 1280, state });
     await visit(page);
-    await start(page, '1 / 7+');
+    await start(page, '1 /');
     expect((await page.locator('#chat-picture-prev').getAttribute('aria-disabled')) === 'true', 'previous is on at the first');
     await page.keyboard.press('ArrowLeft');
-    await steady(page, '1 / 7+');
+    await steady(page, '1 /');
     const order = [];
     for (let i = 1; i <= 11; i += 1) {
       const now = await until(page, (one) => one.count?.startsWith(`${i} /`) && (one.video || one.picture), `not at ${i}`);
@@ -265,66 +266,84 @@ const TESTS = {
     await steady(page, '11 / 11');
   },
   ...Object.fromEntries(
-    [390, 1280].map((width) => [
-      `${width} wide: the strip shows the previous, the open and the next one, and a press on a side steps`,
+    [[390, 760, 9], [844, 390, 21], [1280, 800, 21]].map(([width, height, places]) => [
+      `${width} wide: the row holds ${places} of 50, the ring walks to the middle and to the end, and a press opens that one`,
       async (open) => {
         const page = await open({ width });
-        await visit(page);
-        await start(page, '1 / 7+');
-        const strip = () =>
+        await page.setViewportSize({ width, height });
+        await visit(page, 'fifty');
+        await start(page, '1 / 50');
+        const row = () =>
           page.evaluate(() => {
             const box = (el) => el?.getBoundingClientRect();
-            const all = [...document.querySelectorAll('[data-strip-tile]')].filter((el) => Math.abs(Number(el.dataset.stripTile)) < 2);
-            const middle = box(all.find((el) => el.dataset.stripTile === '0'));
-            const big = box(document.querySelector('[data-media-picture], [data-media-controls]'));
+            const all = [...document.querySelectorAll('[data-strip-seen]')];
+            const ring = box(document.querySelector('[data-strip-ring]'));
+            const ends = ['prev', 'next'].map((end) => box(document.querySelector(`#chat-picture-${end}`)));
+            const big = box(document.querySelector('[data-media-picture]'));
+            const tiles = all.map((el) => box(el.firstElementChild));
             return {
-              tiles: all.map((el) => `${el.dataset.stripTile}:${el.querySelector('img')?.getAttribute('src').split('/').pop()}`).join(' '),
-              plays: all.filter((el) => el.querySelector('[data-strip-play]')).length,
-              middle: middle && (middle.left + middle.right) / 2,
-              over: middle ? big?.bottom - middle.top : null,
-              small: [...document.querySelectorAll('[data-strip-go]')].some((el) => box(el).width < 44 || box(el).height < 44),
-              named: [...document.querySelectorAll('#chat-picture-view [aria-label="previous"], #chat-picture-view [aria-label="next"]')].length,
-              hidden: !!document.querySelector('[data-media-strip][aria-hidden="true"]')
+              ids: all.map((el) => Number(el.querySelector('img')?.getAttribute('src').match(/pic(\d+)\?thumb=160$/)?.[1])),
+              open: all.findIndex((el) => el.dataset.stripTile === '0'),
+              ring: (ring.left + ring.right) / 2,
+              on: all.some((el, i) => el.dataset.stripTile === '0' && Math.abs(tiles[i].left - ring.left) < 1 && Math.abs(tiles[i].width - ring.width) < 1),
+              under: big ? big.bottom - Math.min(ring.top, ends[0].top) : null,
+              press: Math.min(...ends.flatMap((end) => [end.width, end.height])),
+              inside: ends[0].left >= 0 && ends[1].right <= innerWidth && ends[0].right < tiles[0].left && ends[1].left > tiles.at(-1).right,
+              apart: Math.min(...tiles.slice(1).map((tile, i) => tile.left - tiles[i].right)),
+              named: document.querySelectorAll('#chat-picture-view [aria-label="previous"], #chat-picture-view [aria-label="next"]').length,
+              hidden: all.every((el) => el.closest('[aria-hidden="true"]') && el.tabIndex === -1)
             };
           });
-        const shows = async (tiles) => {
+        const shows = async (first, at) => {
+          const want = many(places, (i) => first + i).join();
           let now;
-          for (const end = Date.now() + 5000; Date.now() < end; await wait(50)) if ((now = await strip()).tiles === tiles && now.over < 0) break;
-          expect(now.tiles === tiles, `the strip shows ${now.tiles}, not ${tiles}`);
-          expect(Math.abs(now.middle - width / 2) < 1, `the middle one is at ${now.middle}`);
-          expect(now.over < 0, `the big one lies ${now.over} px under the strip`);
-          expect(!now.small && now.named === 2 && now.hidden, `press or names: ${JSON.stringify(now)}`);
-          return now;
+          for (const end = Date.now() + 5000; Date.now() < end; await wait(50)) if ((now = await row()).ids.join() === want && now.on && now.under < 0) break;
+          expect(now.ids.join() === want, `the row shows ${now.ids}, not ${want}`);
+          expect(now.ids[now.open] === at && now.on, `the ring is on ${now.ids[now.open]}, not ${at}`);
+          expect(now.under < 0, `the big one lies ${now.under} px under the row`);
+          expect(now.press >= 44 && now.inside && now.apart >= 2, `arrows or tiles: ${JSON.stringify(now)}`);
+          expect(now.named === 2 && now.hidden, `names: ${JSON.stringify(now)}`);
+          return now.ring;
         };
-        await shows('0:pic1 1:pic2');
-        expect((await page.locator('[data-strip-go="-1"]').count()) === 0, 'a press before the first');
-        await page.locator('[data-strip-go="1"]').click();
-        await at(page, '2 /');
-        await shows('-1:pic1 0:pic2 1:pic3');
-        await page.locator('[data-strip-go="1"]').click();
-        expect((await shows('-1:pic2 0:pic3 1:pic4')).plays === 1, 'no play mark on the video');
-        await page.locator('[data-strip-go="1"]').click();
-        await page.locator('[data-media-controls]').waitFor();
-        await shows('-1:pic3 0:pic4 1:pic5');
-        await page.locator('[data-strip-go="-1"]').click();
-        await at(page, '3 /');
-        const { left, width: wide, top } = await page.locator('[data-media-strip]').evaluate((el) => el.getBoundingClientRect().toJSON());
-        await page.mouse.click(left + wide / 2, top + 20);
-        await steady(page, '3 /');
-        await shoot(page, `strip-${width}`);
+        const middle = (places + 1) / 2;
+        await shows(1, 1);
+        expect((await page.locator('#chat-picture-prev').getAttribute('aria-disabled')) === 'true', 'previous is on at the first');
+        for (let i = 1; i < middle; i += 1) await page.locator('#chat-picture-next').click();
+        const still = await shows(1, middle);
+        expect(Math.abs(still - width / 2) < 1, `the ring rests at ${still}`);
+        await page.keyboard.press('ArrowRight');
+        expect((await shows(2, middle + 1)) === still, 'the ring left the middle');
+        await page.locator('[data-strip-tile="3"]').click();
+        expect((await shows(5, middle + 4)) === still, 'the ring left the middle after a press');
+        await page.locator('[data-strip-tile="0"]').click();
+        await steady(page, `${middle + 4} / 50`);
+        await shoot(page, `row-${width}`);
+        for (let i = middle + 4; i < 50; i += 1) await page.keyboard.press('ArrowRight');
+        await at(page, '50 / 50');
+        await shows(51 - places, 50);
+        expect((await page.locator('#chat-picture-next').getAttribute('aria-disabled')) === 'true', 'next is on at the last');
+        await page.locator('#chat-picture-next').click({ force: true });
+        await steady(page, '50 / 50');
       }
     ])
   ),
-  'only the next and the previous one are loaded ahead': async (open) => {
+  'the row asks for small versions only, of those on screen and one more, after the open one': async (open) => {
     const state = {};
-    const page = await open({ width: 1280, state });
-    await visit(page);
+    const page = await open({ state });
+    await visit(page, 'many');
     await scrollTo(page, '#p1');
     await wait(400);
     state.asked = [];
-    await start(page, '1 / 7+');
+    await page.goto(`${BASE}/board/tech/fifty`);
+    await page.locator('#thread-pictures').waitFor();
     await wait(400);
-    expect(state.asked.every((id) => ['pic1', 'pic2'].includes(id)), `asked ahead: ${state.asked}`);
+    state.asked = [];
+    await start(page, '1 / 50');
+    await wait(600);
+    const small = state.asked.filter((id) => id.endsWith('?thumb=160'));
+    expect(small.length === new Set(small).size && small.length === 10, `small ones: ${small}`);
+    expect(small.every((id) => Number(id.match(/\d+/)[0]) <= 10), `too far away: ${small}`);
+    expect(state.asked.filter((id) => !id.includes('?')).every((id) => ['pic1', 'pic2'].includes(id)), `whole ones: ${state.asked}`);
   },
   'it opens at the picture on screen, else the next one below': async (open) => {
     const page = await open();
@@ -372,23 +391,23 @@ const TESTS = {
   'a swipe is one step and keeps to the viewer, at the edge of the screen too': async (open) => {
     const page = await open();
     await visit(page);
-    await start(page, '1 / 7+');
+    await start(page, '1 /');
     expect((await swipe(page, 300, 120)).slice(2).every(Boolean), 'the page got the swipe');
-    await at(page, '2 / 7+');
-    await steady(page, '2 / 7+');
+    await at(page, '2 /');
+    await steady(page, '2 /');
     expect((await swipe(page, 4, 200, 700)).every(Boolean), 'the page got the edge swipe');
-    await at(page, '1 / 7+');
+    await at(page, '1 /');
     await swipe(page, 4, 200, 700);
-    await steady(page, '1 / 7+');
+    await steady(page, '1 /');
     const now = await seen(page);
     expect(now.open && !now.sheet && now.path === '/board/tech/many', 'the swipe went to the page');
   },
   'a flick of the wheel is one step': async (open) => {
     const page = await open({ width: 1280 });
     await visit(page);
-    await start(page, '1 / 7+');
+    await start(page, '1 /');
     expect(await flick(page, 1), 'the page got the wheel');
-    await steady(page, '2 / 7+');
+    await steady(page, '2 /');
     await flick(page, 1, 'deltaX');
     await steady(page, '3 /');
     await flick(page, -1);
@@ -420,7 +439,7 @@ const TESTS = {
     await page.goto(`${BASE}/board/tech`);
     await page.locator('#phone-board-list a[href$="/many"]').click();
     await page.locator(BUTTON).waitFor();
-    await start(page, '1 / 7+');
+    await start(page, '1 /');
     await page.evaluate(() => history.back());
     const now = await until(page, (one) => !one.open, 'still open');
     expect(now.path === '/board/tech/many' && now.on === 'thread-pictures', `at ${now.path}, focus on ${now.on}`);
@@ -438,9 +457,9 @@ const TESTS = {
     await page.keyboard.press('Escape');
     await until(page, (now) => !now.open, 'still open');
     await scrollTo(page, '#p1');
-    await start(page, '1 / 7+');
+    await start(page, '1 /');
     await page.keyboard.press('ArrowRight');
-    await at(page, '2 / 7+');
+    await at(page, '2 /');
     await page.setViewportSize({ width: 844, height: 390 });
     await wait(300);
     const now = await seen(page);
