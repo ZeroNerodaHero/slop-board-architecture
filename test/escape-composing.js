@@ -92,7 +92,7 @@ async function answer(page, log, bar) {
   await page.locator(bar).waitFor();
 }
 
-const typed = (selector) => (page) => page.evaluate((s) => !!document.querySelector(s)?.value, selector);
+const typed = (selector) => (page) => page.evaluate((s) => !!document.querySelector(s)?.value.replace('\u200b', ''), selector);
 const fill = (selector) => async (page) => {
   await page.locator(selector).waitFor();
   await wait(500);
