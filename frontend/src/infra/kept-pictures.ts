@@ -25,6 +25,7 @@ const kept = new Map<string, Kept>()
 const taking = new Map<string, object>()
 const gone = new Map<string, Gone>()
 let lane: Promise<unknown> = Promise.resolve()
+let accounts = 0
 
 const pictureOf = (src: string) => src.split('?')[0] ?? src
 
@@ -119,12 +120,15 @@ export function warmPicture(src: string): () => void {
   const timer = setTimeout(async () => {
     await idle()
     if (left || isKept(src)) return
+    const account = accounts
     const img = new Image()
     img.decoding = 'async'
     img.fetchPriority = 'low'
     img.src = src
     await img.decode().then(
-      () => keepPicture(src, img, 'home'),
+      () => {
+        if (account === accounts) keepPicture(src, img, 'home')
+      },
       () => undefined
     )
   }, WARM_AFTER_MS)
@@ -155,6 +159,7 @@ export function whyPictureGone(src: string): string | null {
 }
 
 export function forgetEveryPicture() {
+  accounts += 1
   for (const src of kept.keys()) drop(src)
   taking.clear()
   gone.clear()

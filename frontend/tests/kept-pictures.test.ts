@@ -4,6 +4,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test'
 const HOUR = 60 * 60_000
 let closed = 0
 let slow: Promise<void> | null = null
+let loading: Promise<void> | null = null
 const real = setTimeout
 const settle = () => new Promise((done) => real(done, 20))
 
@@ -37,6 +38,7 @@ Object.assign(globalThis, {
     async decode() {
       asked.push(this.src)
       this.currentSrc = this.src
+      if (loading) await loading
       if (this.src.includes('covered')) throw new Error('409')
     }
   }
@@ -57,6 +59,7 @@ afterEach(() => {
   forgetEveryPicture()
   mock.timers.reset()
   slow = null
+  loading = null
   asked.length = 0
 })
 
@@ -135,6 +138,19 @@ test('nothing is left for the next account', async () => {
   go()
   await settle()
   assert.deepEqual([isKept(small(1)), isKept(small(2)), whyPictureGone(small(3))], [false, false, null])
+})
+
+test('a picture still on its way when the account leaves is not kept', async () => {
+  let go = () => {}
+  loading = new Promise((done) => (go = done))
+  warmPicture(small(1))
+  mock.timers.tick(1000)
+  await settle()
+  assert.deepEqual(asked, [small(1)])
+  forgetEveryPicture()
+  go()
+  await settle()
+  assert.equal(isKept(small(1)), false)
 })
 
 test('a picture picked on this device is never kept', async () => {
