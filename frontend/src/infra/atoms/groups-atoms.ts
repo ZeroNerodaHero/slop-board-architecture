@@ -8,7 +8,7 @@ import { mayRecover, meAtom, onAccountLeft, onViewerChange, sameAccount, untilVi
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
-import { roomAtom } from '@/infra/atoms/room-atoms';
+import { hearOwedRoom, roomAtom } from '@/infra/atoms/room-atoms';
 import { onEvents } from '@/infra/events';
 import { keepStay, stillRead } from '@/infra/first-load';
 import { marksNow, pressMark, withFavorite, withOwnMarks } from '@/infra/own-marks';
@@ -405,6 +405,7 @@ export function loadGroups(quiet = false, retry = false): Promise<void> {
 
 function showServers(found: Explore, at: number) {
   serversAt = at;
+  hearOwedRoom([...found.yours, ...found.discover]);
   fetchedRank = new Map(found.yours.map((server, rank) => [server.name, rank]));
   store.set(myServersAtom, favoritesFirst(found.yours));
   store.set(

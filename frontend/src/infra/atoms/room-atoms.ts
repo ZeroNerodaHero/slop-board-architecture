@@ -2,12 +2,13 @@ import { learnSlugs } from '@/infra/group-slugs';
 import { atom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 
-import { api, type Channel, type GroupLines, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf, type Told } from '@/infra/api';
+import { api, type Channel, type GroupLines, type GroupRole, type GroupRoom, isVoice, messageOf, type Server, statusOf, type Told } from '@/infra/api';
 import { askAgain, SLOW_MS } from '@/infra/ask-again';
-import { accountAtom, mayRecover, meAtom, onOwnRename, sameAccount, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { accountAtom, mayRecover, meAtom, onOwnRename, sameAccount, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import { type AskedAt, type ChatLine, findServerChat, linesAskedNow, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
 import { renameCallChannel } from '@/infra/atoms/voice-pip-atoms';
+import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { eventsPhaseAtom, holdPresence, onEvents, releasePresence, unwatchPresence, watchPresence } from '@/infra/events';
 import { type GroupChange, groupTopic } from '@/infra/frames';
 import type { Late } from '@/infra/late-changes';
@@ -34,11 +35,17 @@ import { listenTopic, rtFill } from '@/infra/rt/client';
 import type { ServerWaits } from '@/infra/send-waits';
 import { store } from '@/infra/store';
 import { ensureContrast, fromHex, hex, isHex } from '@/infra/theme';
+import { whileHidden } from '@/infra/while-hidden';
 
 export const roomAtom = atom<GroupRoom | null>(null);
 export const roomNameAtom = atom((get) => get(roomAtom)?.name);
 export const roomErrorAtom = atom('');
 export const roomGoneAtom = atom(false);
+export const roomOwedAtom = atom((get) => {
+  const room = get(roomAtom);
+  const chat = room && findServerChat(room.name);
+  return !!chat && get(chat.owedAtom).size > 0;
+});
 export const channelRenamedAtom = atom<{ from: string; to: string } | null>(null);
 
 export interface RoleColors {
@@ -94,7 +101,10 @@ const early: EarlyChannel[] = [];
 
 export function enterRoom(server: string): void {
   if (open === server) return;
-  if (open) unwatchPresence(groupTopic(open));
+  if (open) {
+    unwatchPresence(groupTopic(open));
+    oweNothing();
+  }
   open = server;
   attempt++;
   unheard = null;
@@ -144,9 +154,46 @@ function dropTold(): void {
   stopAsking = null;
 }
 
+let owedFrom = 0;
+const later = whileHidden(() => void catchUp());
+
+function inCallHere(): boolean {
+  const { phase, server } = store.get(voiceCallAtom);
+  return (phase === 'joining' || phase === 'connected') && server === open;
+}
+
+function putOff(): boolean {
+  if (inCallHere() || !later.putOff()) return false;
+  owedFrom = roomAsk;
+  findServerChat(open)?.owe('room');
+  return true;
+}
+
+function oweNothing(): void {
+  later.drop();
+  findServerChat(open)?.settle('room');
+}
+
+async function catchUp(): Promise<void> {
+  const mine = attempt;
+  const account = store.get(accountAtom);
+  await untilViewerSure();
+  if (mine === attempt && account === store.get(accountAtom) && store.get(meAtom) !== undefined) void loadRoom();
+}
+
+export function hearOwedRoom(servers: Server[]): void {
+  const room = store.get(roomAtom);
+  if (!room?.muted || !store.get(roomOwedAtom)) return;
+  const now = servers.find((server) => server.name === room.name);
+  if (!now?.muted) return;
+  const { muted, title = room.title } = now;
+  if (title === room.title && muted.length === room.muted.length && muted.every((channel) => room.muted?.includes(channel))) return;
+  store.set(roomAtom, { ...room, muted, title });
+}
+
 function askMissed(): void {
   dropTold();
-  if (!unheard || linkOpens !== unheard.shutAt + 1) return void loadRoom();
+  if (!unheard || linkOpens !== unheard.shutAt + 1) return void (putOff() || loadRoom());
   const { told } = unheard;
   const topic = groupTopic(open);
   const end = (all: boolean) => {
@@ -181,6 +228,7 @@ onPrefetch('group', (server) => {
 export function leaveRoom(): void {
   if (!open) return;
   unwatchPresence(groupTopic(open));
+  oweNothing();
   open = '';
   attempt++;
   unheard = null;
@@ -447,7 +495,8 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
     const roster = Math.min(MAX_PAGE, Math.max(pageFor(MEMBER_ROW_PX), shown));
     const { got, askedAt, shutAt } = await (takePrefetched<RoomAnswer>(roomKey(server, roster))?.answer ?? askRoom(server, roster, missed, seen));
     if (stale()) return;
-    if ((missed || load.slow) && (login !== lastLogin() || !viewerSure())) return void (load.slow || roomAgain.missed(null));
+    const owed = !!findServerChat(server) && store.get(serverChat(server).owedAtom).has('room');
+    if ((missed || load.slow || owed) && (login !== lastLogin() || !viewerSure())) return void (load.slow || roomAgain.missed(null));
     const before = store.get(roomAtom);
     if (load.crossed) return load.slow ? undefined : loadRoom(before ? [] : load.heard.filter((change) => change.what === 'access' || joinsMe(change)));
     roomLanded = ask;
@@ -481,6 +530,7 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
       catchUpLines(room, load.heard);
       if (missed) linesAfterMiss(room);
     }
+    if (ask > owedFrom) oweNothing();
     if (before ? asks.has('roster') : asks.size > 0) void loadRoom();
     else if (linkReturned) askMissed();
   } catch (err) {
@@ -488,6 +538,7 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
     if (statusOf(err) === 404) roomLanded = ask;
     store.set(roomErrorAtom, statusOf(err) === 404 ? 'no such group' : messageOf(err));
     if (store.get(roomAtom) && saysGone(err)) store.set(roomGoneAtom, true);
+    if (!mayRecover(err) && ask > owedFrom) oweNothing();
     if (store.get(roomAtom) && mayRecover(err) && ask > refreshMissed.ask) refreshMissed = { ask, err };
     if (othersRun()) return;
     if (!roomAgain.missed(err) && !newerMissed()) roomAgain.stop();

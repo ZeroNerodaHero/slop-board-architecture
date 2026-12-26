@@ -1349,6 +1349,7 @@ export function ChatPanel({
   const room = serverChat(name);
   const lines = useAtomValue(room.visibleLinesAtom);
   const waiting = useAtomValue(room.waitingAtom);
+  const covered = useAtomValue(room.coveredAtom);
   const shape = useAtomValue(chatStyleAtom);
   const phase = useAtomValue(room.phaseAtom);
   const draft = useAtomValue(room.draftAtom);
@@ -1519,7 +1520,7 @@ export function ChatPanel({
         <span className="flex min-w-0 items-center gap-3">{headerEnd}</span>
       </header>
 
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className={cn('relative flex min-h-0 flex-1 flex-col', covered && 'invisible')}>
         <div className={cn('relative flex min-h-0 flex-1 flex-col', results && 'invisible')}>
           <div
             id="chat-lines"
