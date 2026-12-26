@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import { drawKept, isKept, keepPicture } from '@/infra/kept-pictures'
+import { drawKept, forgetPicture, isKept, keepPicture } from '@/infra/kept-pictures'
 
 const LONGEST = 640
 
@@ -32,7 +32,10 @@ export function StillImage({ src, eager, home, onLoad, onError }: { src: string;
           keepPicture(src, e.currentTarget, home ? 'home' : 'board')
           onLoad()
         }}
-        onError={onError}
+        onError={() => {
+          forgetPicture(src)
+          onError()
+        }}
         className="invisible h-full w-full object-cover"
       />
       <canvas ref={canvas} data-still="" aria-hidden className="absolute inset-0 h-full w-full object-cover" />

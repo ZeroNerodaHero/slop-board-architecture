@@ -2,7 +2,6 @@ import { RiFilmLine, RiPlayFill } from '@remixicon/react'
 
 import { useLostPicture } from '@/app/board/lost-picture'
 import { StillImage } from '@/app/board/still-image'
-import { forgetPicture } from '@/infra/kept-pictures'
 import { type ThumbSide, thumbSrc } from '@/infra/thumb'
 import { KeptImage } from '@/shared-components/KeptImage'
 import { cn } from '@/utils/cn'
@@ -26,11 +25,7 @@ export function PlayMark({ mark }: { mark: LeadMark }) {
 
 export function RowThumb({ src, className }: { src: string; className?: string }) {
   const { asks, lost, drawn } = useLostPicture(src, true)
-  const refused = () => {
-    lost()
-    forgetPicture(src)
-  }
-  return <KeptImage key={asks} src={thumbSrc(src, 160)} onLoad={drawn} onError={refused} className={className} />
+  return <KeptImage key={asks} src={thumbSrc(src, 160)} onLoad={drawn} onError={lost} className={className} />
 }
 
 export function LeadThumb({
@@ -61,9 +56,7 @@ export function LeadThumb({
   if (!shown && !video) return null
   const lost = () => {
     picture.lost()
-    if (!shown) return
-    forgetPicture(shown)
-    onBroken?.(shown)
+    if (shown) onBroken?.(shown)
   }
   const drawn = () => {
     picture.drawn()

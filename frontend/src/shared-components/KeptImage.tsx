@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import { drawKept, isKept, keepPicture } from '@/infra/kept-pictures'
+import { drawKept, forgetPicture, isKept, keepPicture } from '@/infra/kept-pictures'
 import { cn } from '@/utils/cn'
 
 export function KeptImage({
@@ -44,6 +44,7 @@ export function KeptImage({
           onLoad?.()
         }}
         onError={() => {
+          forgetPicture(src)
           uncover()
           onError?.()
         }}

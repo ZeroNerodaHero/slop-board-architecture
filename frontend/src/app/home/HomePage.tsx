@@ -1,6 +1,7 @@
 import { RiArrowRightSLine, RiCompass3Line, RiUserLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { Link } from 'react-router-dom';
 
 import { fitRows, rowHeight, TIGHT_BELOW } from '@/app/home/fit-rows';
@@ -263,7 +264,7 @@ function WideHome() {
       setGroupRows(fitRows(el.clientHeight - (el.querySelector('h2')?.offsetHeight ?? 0), narrow));
     };
     measure();
-    const watch = new ResizeObserver(measure);
+    const watch = new ResizeObserver(() => flushSync(measure));
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
