@@ -26,10 +26,10 @@ const draw = (given: { strip?: boolean; open?: boolean }) => {
   return renderToStaticMarkup(createElement(SwipeDrawer, props));
 };
 
-test('a drawer with a strip leaves 5% of the page, at least 16px, blurred and not dimmed', () => {
+test('a drawer with a strip leaves 12% of the page, at least 32px, blurred and not dimmed', () => {
   const html = draw({ strip: true });
-  assert.match(html, /w-\[calc\(100%-max\(16px,5vw\)\)\]/);
-  assert.match(html, /<div aria-hidden="true" data-drawer-strip="" class="pointer-events-none [^"]*w-\[max\(16px,5vw\)\] backdrop-blur-\[3px\] right-\[calc\(100%\+1px\)\]"/);
+  assert.match(html, /w-\[calc\(100%-max\(32px,12vw\)\)\]/);
+  assert.match(html, /<div aria-hidden="true" data-drawer-strip="" class="pointer-events-none [^"]*w-\[max\(32px,12vw\)\] backdrop-blur-\[3px\] right-\[calc\(100%\+1px\)\]"/);
   assert.match(html, /background-color:rgb\(0 0 0 \/ 0\)/);
 });
 
@@ -41,7 +41,7 @@ test('the drawer itself is not see-through', () => {
 });
 
 test('a closed drawer with a strip is off the screen with its strip', () => {
-  assert.match(draw({ strip: true, open: false }), /transform:translateX\(calc\(100% \+ 1 \* max\(16px, 5vw\)\)\)/);
+  assert.match(draw({ strip: true, open: false }), /transform:translateX\(calc\(100% \+ 1 \* max\(32px, 12vw\)\)\)/);
 });
 
 test('a drawer without a strip looks as it always did', () => {

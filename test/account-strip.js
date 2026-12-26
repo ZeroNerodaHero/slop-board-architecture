@@ -17,10 +17,11 @@ const SIZES = [
   [740, 360]
 ];
 const ROOM = [
-  { width: 320, height: 568, text: 100, counts: 9, bar: 4.3 },
-  { width: 360, height: 740, text: 100, counts: 15, bar: 6.5 },
-  { width: 320, height: 568, text: 125, counts: 7, bar: 3.5 },
-  { width: 360, height: 740, text: 125, counts: 2.5, bar: 5.5 }
+  { width: 320, height: 568, text: 100, counts: 11, bar: 9 },
+  { width: 360, height: 740, text: 100, counts: 15, bar: 11.5 },
+  { width: 320, height: 568, text: 125, counts: 9, bar: 8 },
+  { width: 360, height: 740, text: 125, counts: 6, bar: 10.5 },
+  { width: 390, height: 844, text: 125, counts: 8, bar: 14 }
 ];
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
@@ -192,7 +193,7 @@ const CASES = {
       await page.setViewportSize({ width, height });
       await page.waitForFunction(([w, h]) => innerWidth === w && document.querySelector('#user-drawer').getBoundingClientRect().height === h, [width, height]);
       const now = await seen(page);
-      const want = Math.max(16, width * 0.05);
+      const want = Math.max(32, width * 0.12);
       expect(now.open && !now.close, `an x is in the sheet at ${width}`);
       expect(Math.abs(now.left - want) < 0.6 && Math.abs(now.right) < 0.6, `the sheet starts at ${now.left}, not at ${want}, at ${width}`);
       expect(Math.abs(now.strip.left) < 1.1 && Math.abs(now.strip.width - want) < 0.6 && now.strip.height === height, `the strip is ${JSON.stringify(now.strip)} at ${width}`);
@@ -306,11 +307,11 @@ const CASES = {
     await show(page);
     const before = await seen(page);
     expect(before.inert, 'the page under the sheet can still be reached');
-    for (const y of [30, 200, 420, 640, 820]) {
-      await page.touchscreen.tap(8, y);
+    for (const [x, y] of [[2, 30], [8, 200], [24, 420], [38, 640], [45, 820], [45, 30], [38, 200]]) {
+      await page.touchscreen.tap(x, y);
       await closed(page);
       const now = await seen(page);
-      expect(now.pressed === before.pressed, `the tap at ${y} also pressed the page`);
+      expect(now.pressed === before.pressed, `the tap at ${x}, ${y} also pressed the page`);
       expect(now.place === before.place && now.scroll === before.scroll && !now.inert, `the page changed: ${JSON.stringify(now)}`);
       await show(page);
       before.pressed = (await seen(page)).pressed;
@@ -379,7 +380,7 @@ const CASES = {
     const neverDrawn = (f, next) => f.time >= SLIDE_MS - 2 && f.time < SLIDE_MS && Math.abs(next?.left - rest) < 0.6;
     const frames = read.filter((f, i) => !neverDrawn(f, read[i + 1]));
     expect(read.length - frames.length <= 1, 'more than the last frame of the slide was left out');
-    expect(Math.abs(rest - 19.5) < 0.6, `the sheet rests at ${rest}`);
+    expect(Math.abs(rest - 46.8) < 0.6, `the sheet rests at ${rest}`);
     expect(frames.every((f) => f.left >= rest - 0.6), 'the sheet covered the strip on its way');
     expect(frames.every((f, i) => !i || f.left <= frames[i - 1].left + 0.6), 'the sheet went back on its way');
     expect(frames.every((f) => f.gap < 1.6 && /blur/.test(f.blur)), 'the blur is not beside the sheet all the way');
