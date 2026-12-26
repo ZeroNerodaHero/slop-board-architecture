@@ -54,8 +54,9 @@ const inOrder = (room: Room, from: number, to: number) => assert.deepEqual(shown
 const rest = (ms = 130) => new Promise((done) => setTimeout(done, ms))
 const fit = (room: Room) => (room as unknown as { fit: () => void }).fit()
 let most = 0
+const noHand = { handOn: () => false, held: () => false, glides: () => false, touch: false }
 const reads = (room: Room, from: () => number, to = from, more: object = {}) =>
-  room.watchList({ handOn: () => false, touch: false, ...more, seen: () => ({ first: all[from()]!.id, last: all[to()]!.id }) })
+  room.watchList({ ...noHand, ...more, seen: () => ({ first: all[from()]!.id, last: all[to()]!.id }) })
 const up = async (room: Room, pages: number) => {
   room.setFollowing(false)
   const leave = reads(room, () => shown(room)[0]!, () => shown(room)[0]! + 20)
@@ -282,7 +283,7 @@ test('lines are cut at the old end for someone reading near the newest ones', ()
   const room = enter(700)
   room.setFollowing(false)
   const ids = () => store.get(room.linesAtom).map((one) => one.id)
-  const leave = room.watchList({ handOn: () => false, touch: false, seen: () => ({ first: ids().at(-30)!, last: ids().at(-2)! }) })
+  const leave = room.watchList({ ...noHand, seen: () => ({ first: ids().at(-30)!, last: ids().at(-2)! }) })
   for (let i = 0; i < 1000; i++) hear(room, far(i))
   assert.ok(count(room) <= 300)
   assert.equal(ids().at(-1), far(999).id)
@@ -296,7 +297,7 @@ test('lines are cut at the old end for someone reading near the newest ones', ()
 test('at the newest line the lines wait for a hand, up to three hundred', async () => {
   const room = enter(850)
   let hand = true
-  const leave = room.watchList({ handOn: () => hand, touch: true, seen: () => null })
+  const leave = room.watchList({ ...noHand, handOn: () => hand, touch: true, seen: () => null })
   for (let i = 0; i < 600; i++) hear(room, far(i))
   assert.equal(count(room), 300)
   hand = false
@@ -332,6 +333,84 @@ test('under a finger no line above is cut, and it is once the finger is off', as
   await rest()
   assert.equal(count(room), 200)
   leave()
+})
+
+const phone = (hand: () => boolean, held: () => boolean = () => false) => ({ ...noHand, handOn: hand, held, touch: true })
+const swipesDown = async (room: Room, pages: number) => {
+  let held = 0
+  for (let i = 0; i < pages && away(room); i++) {
+    const last = shown(room).at(-1)!
+    await room.loadNewer()
+    held = Math.max(held, count(room))
+    fit(room)
+    assert.ok(shown(room).at(-1)! > last, `stopped at line ${last}`)
+    inOrder(room, shown(room)[0]!, shown(room).at(-1)! + 1)
+  }
+  return held
+}
+
+test('swiping down a phone without a pause goes on to the newest line', async (t) => {
+  const room = enter(850)
+  await up(room, 17)
+  assert.equal(shown(room)[0], 0)
+  let hand = true
+  t.after(reads(room, () => shown(room).at(-1)! - 20, () => shown(room).at(-1)!, phone(() => hand)))
+  const held = await swipesDown(room, 30)
+  assert.equal(away(room), false)
+  assert.equal(shown(room).at(-1), 899)
+  assert.ok(held > 300 && held <= 600, `${held} lines`)
+  hand = false
+  await rest()
+  assert.equal(count(room), 200)
+})
+
+test('a list that still moves on its own keeps the lines above it', async (t) => {
+  const room = enter(850)
+  await up(room, 17)
+  let [hand, glides] = [true, true]
+  t.after(reads(room, () => shown(room).at(-1)! - 20, () => shown(room).at(-1)!, { ...phone(() => hand), glides: () => glides }))
+  await swipesDown(room, 4)
+  const held = count(room)
+  assert.ok(held > 300)
+  hand = false
+  await rest()
+  assert.equal(count(room), held)
+  glides = false
+  await rest()
+  assert.equal(count(room), 200)
+})
+
+test('a finger that stays down keeps every line above it, up to six hundred', async (t) => {
+  const room = enter(850)
+  await up(room, 17)
+  let down = true
+  t.after(reads(room, () => shown(room).at(-1)! - 20, () => shown(room).at(-1)!, phone(() => true, () => down)))
+  const top = shown(room)[0]
+  for (let i = 0; i < 30; i++) await room.loadNewer()
+  await rest()
+  assert.equal(shown(room)[0], top)
+  assert.equal(count(room), 600)
+  assert.equal(away(room), true)
+  down = false
+  await rest()
+  assert.equal(count(room), 200)
+  assert.equal(await room.loadNewer(), true)
+})
+
+test('swiping back up after swiping down goes on without a pause', async (t) => {
+  const room = enter(850)
+  await up(room, 12)
+  let at = () => [shown(room).at(-1)! - 20, shown(room).at(-1)!]
+  t.after(reads(room, () => at()[0]!, () => at()[1]!, phone(() => true)))
+  await swipesDown(room, 4)
+  assert.ok(count(room) > 250)
+  at = () => [shown(room)[0]!, shown(room)[0]! + 20]
+  for (let first = shown(room)[0]!; first > 0; first = shown(room)[0]!) {
+    await room.loadOlder()
+    assert.ok(shown(room)[0]! < first, `stopped at line ${first}`)
+    assert.ok(count(room) <= 300, `${count(room)} lines`)
+    fit(room)
+  }
 })
 
 test('a channel left at its newest line keeps fifty lines and shows them at once', async () => {
@@ -426,7 +505,7 @@ const sealedInOrder = (room: Room, from: number, to: number) => assert.deepEqual
 const readUp = async (room: Room, pages: number) => {
   room.setFollowing(false)
   const ids = () => store.get(room.linesAtom)
-  const leave = room.watchList({ handOn: () => false, touch: false, seen: () => ({ first: ids()[0]!.id, last: ids()[20]!.id }) })
+  const leave = room.watchList({ ...noHand, seen: () => ({ first: ids()[0]!.id, last: ids()[20]!.id }) })
   for (let i = 0; i < pages; i++) {
     await room.loadOlder()
     fit(room)
@@ -435,7 +514,7 @@ const readUp = async (room: Room, pages: number) => {
 }
 const readDown = async (room: Room, pages: number) => {
   const ids = () => store.get(room.linesAtom)
-  const leave = room.watchList({ handOn: () => false, touch: false, seen: () => ({ first: ids().at(-20)!.id, last: ids().at(-1)!.id }) })
+  const leave = room.watchList({ ...noHand, seen: () => ({ first: ids().at(-20)!.id, last: ids().at(-1)!.id }) })
   for (let i = 0; i < pages; i++) {
     await room.loadNewer()
     fit(room)

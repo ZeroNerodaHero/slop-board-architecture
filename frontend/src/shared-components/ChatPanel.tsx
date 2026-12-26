@@ -77,7 +77,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { backTo, type LineSpot, lineSpotIn, type Place, placeIn, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
-import { forgetScroll, handOn, keepFocus, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
+import { forgetScroll, glidesOn, handOn, keepFocus, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf } from '@/infra/rt/wire';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
@@ -1255,7 +1255,10 @@ const ChatLog = memo(function ChatLog({
 
   useEffect(() => stopLanding, [room, stopLanding]);
 
-  useEffect(() => room.watchList({ handOn: () => !!scroller.current && handOn(scroller.current), seen: () => seenRows(scroller.current), touch }), [room, touch]);
+  useEffect(() => {
+    const is = (hand: (el: HTMLElement) => boolean) => () => !!scroller.current && hand(scroller.current);
+    return room.watchList({ handOn: is(handOn), held: is(pressing), glides: is(glidesOn), seen: () => seenRows(scroller.current), touch });
+  }, [room, touch]);
 
   const channel = useAtomValue(room.channelAtom);
   useLayoutEffect(() => {
