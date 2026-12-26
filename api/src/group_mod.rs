@@ -2158,16 +2158,19 @@ async fn removable(s: &AppState, who: &crate::auth::Account, group: &str, channe
     let (group, channel) = groups::channel_names(group, channel)?;
     let group = server(&s.db, &group).await?;
     let admin = s.admins.iter().any(|a| a.id == who.id);
-    if !groups::may_see_text(&s.db, &group, &channel, Some(who.id), admin).await? {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
-    }
+    let no_channel = || ApiError::new(StatusCode::NOT_FOUND, crate::rt::NO_SUCH_CHANNEL);
+    let uid = groups::text_channel_seen(&s.db, &group, &channel, Some(who.id), admin).await?.ok_or_else(no_channel)?;
     let id = crate::history::stream_id(id)?;
-    let uid: Option<uuid::Uuid> = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(&channel).fetch_optional(&s.db).await?;
-    let Some(uid) = uid else { return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel")) };
-    let room = format!("{group}/{channel}");
+    let mut room = format!("{group}/{channel}");
     let mut r = s.redis.clone();
-    let Some(line) = crate::history::line_at(&s.db, &mut r, &room, &id).await? else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, crate::chat::NO_SUCH_LINE));
+    let line = match crate::history::line_at(&s.db, &mut r, &room, &id).await? {
+        Some(line) => line,
+        None => {
+            let mut held = crate::set_aside::hold(&s.db, uid).await?.ok_or_else(no_channel)?;
+            room.clone_from(&held.room);
+            let line = crate::history::line_at(&mut *held.tx, &mut r, &room, &id).await?;
+            line.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, crate::chat::NO_SUCH_LINE))?
+        }
     };
     if crate::slots::is_preview() && !crate::chat::in_stream(&mut r, &room, &id).await? {
         return Err(ApiError::new(StatusCode::CONFLICT, "only the live site can change this"));
@@ -2183,9 +2186,7 @@ async fn removable(s: &AppState, who: &crate::auth::Account, group: &str, channe
         return Err(no_power());
     }
     paced(s, who.id).await?;
-    let Some(held) = crate::set_aside::hold_to(to, &s.db, uid).await? else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
-    };
+    let held = crate::set_aside::hold_to(to, &s.db, uid).await?.ok_or_else(no_channel)?;
     let channel = held.room.split_once('/').map_or(channel, |(_, name)| name.to_owned());
     Ok(Removable { group, channel, held, id, line })
 }

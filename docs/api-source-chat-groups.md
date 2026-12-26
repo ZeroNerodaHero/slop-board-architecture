@@ -1086,7 +1086,9 @@ postgres with its reactions (chat.rs `remove_line`), and off the channel's pins.
 may delete it; anyone else's takes the kick power (an owner, a site admin), and an owner's
 line an owner. Every room open hears it on the chat socket (`delete`, with the channel) and
 drops it. 204. 401, 404 `no such channel` (or one the caller does not see), 400 `bad id`,
-404 `no such line`, 403.
+404 `no such line`, 403. The channel is looked up by name once and followed by its `uid`
+from there, so a delete that meets a rename still deletes the line. `no such line` is said only when
+the channel is there without the line; a channel deleted in that moment is `no such channel`.
 
 `async fn put_icon`: `PUT /api/groups/:group/icon`: a jpeg, from an owner. The new version goes out as `icon`.
 

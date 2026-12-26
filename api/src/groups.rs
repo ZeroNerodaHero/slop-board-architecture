@@ -1182,12 +1182,12 @@ pub(crate) fn shield_sql(user: &str, admin: &str) -> String {
 }
 
 pub(crate) async fn may_see_text(db: &PgPool, server: &str, channel: &str, user: Option<Uuid>, admin: bool) -> Result<bool, sqlx::Error> {
-    let sql = format!(
-        "SELECT EXISTS (SELECT 1 FROM channels c WHERE c.server = $1 AND c.name = $4 AND c.kind = 'text' AND {} AND {})",
-        sees_sql("$2", "$3"),
-        shield_sql("$2", "$3")
-    );
-    sqlx::query_scalar(&sql).bind(server).bind(user).bind(admin).bind(channel).fetch_one(db).await
+    Ok(text_channel_seen(db, server, channel, user, admin).await?.is_some())
+}
+
+pub(crate) async fn text_channel_seen(db: &PgPool, server: &str, channel: &str, user: Option<Uuid>, admin: bool) -> Result<Option<Uuid>, sqlx::Error> {
+    let sql = format!("SELECT c.uid FROM channels c WHERE c.server = $1 AND c.name = $4 AND c.kind = 'text' AND {} AND {}", sees_sql("$2", "$3"), shield_sql("$2", "$3"));
+    sqlx::query_scalar(&sql).bind(server).bind(user).bind(admin).bind(channel).fetch_optional(db).await
 }
 
 #[derive(Serialize)]
@@ -2402,7 +2402,8 @@ mod tests {
         }
 
         async fn unsays(&self, id: i64) {
-            let at = crate::shield_groups::SealedAt { server: self.group.clone(), channel: "memes".into(), id };
+            let notify::Line::Said { channel: uid, .. } = self.line("memes").await else { unreachable!() };
+            let at = crate::shield_groups::SealedAt { server: self.group.clone(), channel: "memes".into(), uid, id };
             crate::shield_groups::unsay(&self.s, &at).await.ok().unwrap();
         }
 
@@ -2755,7 +2756,7 @@ mod tests {
         let few = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
         let s = AppState { db: few.clone(), ..it.s.clone() };
         let unsays = |id: i64| {
-            let (s, at) = (s.clone(), crate::shield_groups::SealedAt { server: it.group.clone(), channel: "memes".into(), id });
+            let (s, at) = (s.clone(), crate::shield_groups::SealedAt { server: it.group.clone(), channel: "memes".into(), uid: channel, id });
             tokio::spawn(async move { crate::shield_groups::unsay(&s, &at).await.map_err(|e| e.message().to_owned()) })
         };
         let mut held = it.s.db.begin().await.unwrap();
@@ -2774,6 +2775,166 @@ mod tests {
         assert_eq!((waits, begun, meanwhile), (true, true, (true, true)), "another begin, while one delete is in its fall back and one waits");
         assert_eq!(ends, [Ok(()), Ok(())]);
         assert_eq!(left, [(gone, true)]);
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Meanwhile {
+        Renamed,
+        NameTaken,
+        Deleted,
+    }
+
+    impl Inbox {
+        async fn asks_to_delete(&self, s: &AppState, id: &str) -> Result<StatusCode, (StatusCode, String)> {
+            let place = Path((self.group.clone(), "memes".into(), id.to_owned()));
+            crate::group_mod::delete_message(State(s.clone()), place, self.me()).await.map_err(|e| (e.status(), e.message().to_owned()))
+        }
+
+        async fn changes(&self, tx: &mut sqlx::PgConnection, what: Meanwhile) {
+            let channel = "WHERE server = $1 AND name = 'memes'";
+            let change = match what {
+                Meanwhile::Deleted => format!("DELETE FROM channels {channel}"),
+                Meanwhile::Renamed | Meanwhile::NameTaken => format!("UPDATE channels SET name = 'jokes', {RENAME_KEEPS_KEY} {channel}"),
+            };
+            sqlx::query(&change).bind(&self.group).execute(&mut *tx).await.unwrap();
+            if matches!(what, Meanwhile::NameTaken) {
+                sqlx::query("INSERT INTO channels (server, name, lines_key) VALUES ($1, 'memes', gen_random_uuid()::text)").bind(&self.group).execute(&mut *tx).await.unwrap();
+            }
+        }
+
+        async fn deletes_while(&self, id: &str, table: &str, what: Meanwhile) -> Result<StatusCode, (StatusCode, String)> {
+            use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+            let asker: PgConnectOptions = std::env::var("TEST_DATABASE_URL").unwrap().parse().unwrap();
+            let db = PgPoolOptions::new().max_connections(2).connect_with(asker.application_name(&self.group)).await.unwrap();
+            let s = AppState { db, ..self.s.clone() };
+            let mut held = self.s.db.begin().await.unwrap();
+            sqlx::query(&format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")).execute(&mut *held).await.unwrap();
+            let change = async {
+                self.until_blocked().await;
+                self.changes(&mut held, what).await;
+                held.commit().await.unwrap();
+            };
+            tokio::join!(self.asks_to_delete(&s, id), change).0
+        }
+
+        async fn until_blocked(&self) {
+            for _ in 0..1000 {
+                let blocked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND cardinality(pg_blocking_pids(pid)) > 0)")
+                    .bind(&self.group)
+                    .fetch_one(&self.s.db)
+                    .await
+                    .unwrap();
+                if blocked {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            panic!("the delete never looked for its line");
+        }
+
+        async fn has_line(&self, id: &str) -> bool {
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chat_lines WHERE id = $1) OR EXISTS (SELECT 1 FROM sealed_lines WHERE 's' || id = $1 AND server = $2)")
+                .bind(id)
+                .bind(&self.group)
+                .fetch_one(&self.s.db)
+                .await
+                .unwrap()
+        }
+    }
+
+    fn gone_as(what: &str) -> Result<StatusCode, (StatusCode, String)> {
+        Err((StatusCode::NOT_FOUND, what.to_owned()))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_delete_finds_its_line_when_the_channel_is_renamed_or_deleted_meanwhile() {
+        let mut wrong = Vec::new();
+        for (n, what) in [Meanwhile::Renamed, Meanwhile::NameTaken, Meanwhile::Deleted].into_iter().enumerate() {
+            for sealed in [false, true] {
+                let it = Inbox::new(&format!("idr{n}{}", u8::from(sealed))).await;
+                let (id, table) = if sealed { (format!("s{}", it.sealed(&it.owner).await), "sealed_lines") } else { (it.said(&it.owner, "words", &[]).await, "chat_lines") };
+                let first = it.deletes_while(&id, table, what).await;
+                let there = it.has_line(&id).await;
+                let channel_gone = matches!(what, Meanwhile::Deleted);
+                let want = if channel_gone { gone_as("no such channel") } else { Ok(StatusCode::NO_CONTENT) };
+                let kept = channel_gone && !sealed;
+                if first != want || there != kept {
+                    wrong.push(format!("{what:?}, sealed {sealed}: {first:?}, still there {there}"));
+                }
+                sqlx::query("DELETE FROM chat_lines WHERE id = $1").bind(&id).execute(&it.s.db).await.unwrap();
+                it.end().await;
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_delete_waits_for_a_rename_that_has_moved_a_line_not_saved_yet() {
+        let mut seen = Vec::new();
+        for goes_through in [true, false] {
+            let it = Inbox::new(if goes_through { "idm" } else { "idn" }).await;
+            let notify::Line::Said { channel, .. } = it.line("memes").await else { unreachable!() };
+            let (old, new) = (notify::room_of(&it.group, "memes"), notify::room_of(&it.group, "jokes"));
+            let fields = [("from", it.owner.name.clone()), ("text", "words".into()), ("v", "1".into()), ("uid", it.owner.id.to_string())];
+            let id: String = redis::AsyncCommands::xadd(&mut it.s.redis.clone(), crate::chat::room_key(&old), "*", &fields).await.unwrap();
+            let mut held = it.s.db.begin().await.unwrap();
+            it.changes(&mut held, Meanwhile::Renamed).await;
+            move_stream(&it.s.redis, &old, &new).await.ok().unwrap();
+            let rename = async {
+                turned_away_or_two_seconds(channel).await;
+                if goes_through {
+                    held.commit().await.unwrap();
+                } else {
+                    move_stream_back(&it.s.redis, &new, &old).await;
+                    held.rollback().await.unwrap();
+                }
+            };
+            let answer = tokio::join!(it.asks_to_delete(&it.s, &id), rename).0;
+            let room = if goes_through { &new } else { &old };
+            let left: i64 = redis::AsyncCommands::xlen(&mut it.s.redis.clone(), crate::chat::room_key(room)).await.unwrap();
+            it.end().await;
+            seen.push((answer, left));
+        }
+        assert_eq!(seen, [(Ok(StatusCode::NO_CONTENT), 0), (Ok(StatusCode::NO_CONTENT), 0)]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_sealed_delete_follows_its_channel_after_it_was_allowed() {
+        let mut seen = Vec::new();
+        for (n, what) in [Meanwhile::Renamed, Meanwhile::NameTaken, Meanwhile::Deleted].into_iter().enumerate() {
+            let it = Inbox::new(&format!("ids{n}")).await;
+            let id = it.sealed(&it.owner).await;
+            let (at, _) = crate::shield_groups::may_touch_sealed(&it.s, &it.owner, &it.group, "memes", id).await.ok().unwrap();
+            it.changes(&mut it.s.db.acquire().await.unwrap(), what).await;
+            let answer = crate::shield_groups::unsay(&it.s, &at).await.map_err(|e| (e.status(), e.message().to_owned()));
+            seen.push((answer, it.has_line(&format!("s{id}")).await));
+            it.end().await;
+        }
+        let no_channel = Err((StatusCode::NOT_FOUND, "no such channel".to_owned()));
+        assert_eq!(seen, [(Ok(()), false), (Ok(()), false), (no_channel, false)]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_line_already_deleted_is_no_such_line_and_a_stranger_hears_of_no_channel() {
+        let it = Inbox::new("ida").await;
+        let ids = [it.said(&it.owner, "words", &[]).await, format!("s{}", it.sealed(&it.owner).await)];
+        sqlx::query("UPDATE groups SET public = false WHERE name = $1").bind(&it.group).execute(&it.s.db).await.unwrap();
+        it.run("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2", &it.gone).await;
+        let ask = async |who: &Account, id: &str| {
+            let place = Path((it.group.clone(), "memes".into(), id.to_owned()));
+            crate::group_mod::delete_message(State(it.s.clone()), place, Me(Some(who.clone()))).await.map_err(|e| (e.status(), e.message().to_owned()))
+        };
+        let mut seen = Vec::new();
+        for id in &ids {
+            seen.push([ask(&it.gone, id).await, ask(&it.owner, id).await, ask(&it.owner, id).await, ask(&it.gone, id).await]);
+        }
+        it.end().await;
+        let want = [gone_as("no such channel"), Ok(StatusCode::NO_CONTENT), gone_as("no such line"), gone_as("no such channel")];
+        assert_eq!(seen, [want.clone(), want]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

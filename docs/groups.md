@@ -55,7 +55,7 @@ moderating a member (group_mod.rs, the page's `GroupMod.tsx`): never yourself, a
 | ------ | ----- | ---- |
 | GET    | `/api/groups/:group/members/:name` | one member as the roster has them (`name, owner, avatar, joined, roles, timeout`), the roster's rule. 404 `they are not in the group` |
 | GET    | `/api/groups/:group/members/:name/messages?before=&limit=` | `{ lines, next }`: that account's lines in the text channels the caller sees, newest first, each with its `channel` and its `reply` quote. kept rows and the redis tail together. `limit` 1..=50, `next` the cursor (`<id>.<channel>`), null at the end. the kick or ban power. 400 `bad cursor` |
-| DELETE | `/api/groups/:group/channels/:channel/messages/:id` | 204: the line out of redis and postgres with its reactions, and off the pins (an `unpin` fact). its author may; anyone else's takes the kick power, an owner's line an owner. every room open drops it on the chat socket's `delete {channel, id}` |
+| DELETE | `/api/groups/:group/channels/:channel/messages/:id` | 204: the line out of redis and postgres with its reactions, and off the pins (an `unpin` fact). its author may; anyone else's takes the kick power, an owner's line an owner. every room open drops it on the chat socket's `delete {channel, id}`. a rename in the middle does not lose the line: 404 `no such line` means it is gone, 404 `no such channel` that the channel is |
 | POST   | `/api/groups/:group/timeout` | now also takes `reason` (kept on `timeouts.reason`), and drops them out of voice until it ends (voice.md) |
 
 chat (`chat.md`): every `history` and `message` line carries `groups`, an array, empty for most lines.
