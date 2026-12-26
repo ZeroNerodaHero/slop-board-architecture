@@ -204,7 +204,9 @@ export function BoardStage() {
           />
         )}
         {listErrorBox}
-      </>
+        {board && drop.refusal}
+      </>,
+      board ? drop.handlers : undefined
     )
   }
   const listLoading = !listReady

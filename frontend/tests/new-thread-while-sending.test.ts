@@ -152,7 +152,7 @@ const until = async (done: () => boolean) => {
   await wait(30)
 }
 
-const board = { shown: false, path: '', show: nothing as (open: boolean) => void }
+const board = { shown: false, path: '', show: nothing as (open: boolean) => void, seed: nothing as (file: File | null) => void }
 let leave: () => void = nothing
 let uploads = 0
 let asked = 0
@@ -237,11 +237,12 @@ const listed = () => {
 
 function Board() {
   const [open, setOpen] = useState(true)
+  const [initialFile, setFile] = useState<File | null>(null)
   const path = useLocation().pathname
   useLayoutEffect(() => {
-    Object.assign(board, { shown: open, path, show: (next: boolean) => flushSync(() => setOpen(next)) })
+    Object.assign(board, { shown: open, path, show: (next: boolean) => flushSync(() => setOpen(next)), seed: (next: File | null) => flushSync(() => setFile(next)) })
   })
-  return open ? createElement(NewThreadDialog, { board: 'tech', boardTitle: 'tech', postMax: 2000, initialFile: null, onClose: () => setOpen(false) }) : null
+  return open ? createElement(NewThreadDialog, { board: 'tech', boardTitle: 'tech', postMax: 2000, initialFile, onClose: () => setOpen(false) }) : null
 }
 
 function open() {
@@ -1829,4 +1830,22 @@ test('an anonymous thread of a visitor goes out after a login that was ended aga
   flushSync(() => store.set(meAtom, null))
   go()
   await goesOut()
+})
+
+test('each new file dropped on the page while the box is open is added once', async () => {
+  const [one, two] = ['one.png', 'two.png'].map((name) => new File(['x'], name, { type: 'image/png' }))
+  type('thread-subject', 'hello')
+  board.seed(one!)
+  await until(() => row().length === 1)
+  const [first] = row()
+  board.seed(two!)
+  await until(() => row().length === 2)
+  assert.equal(row()[0], first, 'the first file stays')
+  board.seed(null)
+  await wait(50)
+  board.seed(two!)
+  type('thread-text', 'first')
+  await wait(50)
+  assert.equal(row().length, 2)
+  assert.equal(live('thread-subject').value, 'hello')
 })
