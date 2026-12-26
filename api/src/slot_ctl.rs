@@ -933,6 +933,9 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                     if let Some(changed) = &changed {
                         disk.left_out_checked(&left_out, changed);
                     }
+                    if slot == FOLLOWER {
+                        disk.follow.since.clear();
+                    }
                     disk.current.insert(slot, Current { version, by: who, at: chrono::Utc::now().to_rfc3339(), services, came_from: before.map(|c| c.version).unwrap_or_default(), ..Current::default() });
                 });
             } else {
@@ -3736,6 +3739,32 @@ mod tests {
         assert!(matches!(follow_main(&c, "v1801").await, Followed::NotPulled(..)));
         assert!(!alerts(&c), "a version that landed starts the count anew");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_landing_by_hand_ends_the_count_of_refused_pulls() {
+        let (dir, root, runner) = on_v1713("pull-by-hand", PULL_REFUSED, 1).await;
+        let c = follower(dir.clone(), &runner);
+        let by_hand = |version: &str| {
+            let plan = Plan { op: "slot", slot: "beta".into(), version: version.into(), services: vec!["frontend".into(), "backend".into()] };
+            let (c, mark) = (c.clone(), c.mark_now());
+            async move {
+                let turn = c.runs.clone().lock_owned().await;
+                run_and_save(c, turn, plan, "gh:x".into(), "1.2.3.4".into(), false, mark, Extra::default()).await.is_ok()
+            }
+        };
+        assert!(matches!(follow_main(&c, "v1714").await, Followed::NotPulled(..)));
+        saying(&root, "up", 0);
+        assert!(by_hand("v1714").await);
+        saying(&root, "unhealthy", 1);
+        assert!(!by_hand("v1712").await);
+        older(&dir, 3 * 3600);
+        saying(&root, &PULL_REFUSED.replace("v1714", "v1715"), 1);
+        assert!(matches!(follow_main(&c, "v1715").await, Followed::NotPulled(..)));
+        assert!(!alerts(&c));
+        for gone in [dir, root] {
+            let _ = std::fs::remove_dir_all(&gone);
+        }
     }
 
     #[tokio::test]
