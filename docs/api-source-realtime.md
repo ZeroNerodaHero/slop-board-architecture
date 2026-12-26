@@ -410,7 +410,10 @@ gone by then.
 When the unread row goes, `older_dm` writes the one of the newest older line that is still unread, from `since_line` on.
 
 `async fn drop_line`, `async fn drop_sealed_line`: The `chat` and `mention` rows about a channel line go inside the transaction that
-deletes the line, after `fall_back` had its try. Ask `deletes_take_turns` first, before anything else in that transaction is locked.
+deletes the line, after `fall_back` had its try. `deletes_take_turns` comes first, before anything else
+in that transaction is locked: set_aside.rs `hold_to` and `begin_to_delete` ask it.
+
+`async fn deletes_take_turns`: One try at the channel's lock that only deletes take. False when another delete has it: roll back and try again.
 
 `async fn fall_back`: Every unread `chat` row about the line becomes the one of the newest line its member has not read, in place and
 in one statement. It runs in a savepoint with its own time limit; when it fails the rows are dropped.

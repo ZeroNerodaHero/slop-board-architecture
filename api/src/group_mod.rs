@@ -17,6 +17,7 @@ use crate::chat::clean_text;
 use crate::groups;
 use crate::mod_pages;
 use crate::s3;
+use crate::set_aside::To;
 use crate::{ApiError, ApiResult, AppState};
 
 pub(crate) const APPEARANCE: i32 = 1;
@@ -2153,7 +2154,7 @@ struct Removable {
     line: crate::chat::Line,
 }
 
-async fn removable(s: &AppState, who: &crate::auth::Account, group: &str, channel: &str, id: &str) -> Result<Removable, ApiError> {
+async fn removable(s: &AppState, who: &crate::auth::Account, group: &str, channel: &str, id: &str, to: To) -> Result<Removable, ApiError> {
     let (group, channel) = groups::channel_names(group, channel)?;
     let group = server(&s.db, &group).await?;
     let admin = s.admins.iter().any(|a| a.id == who.id);
@@ -2182,7 +2183,7 @@ async fn removable(s: &AppState, who: &crate::auth::Account, group: &str, channe
         return Err(no_power());
     }
     paced(s, who.id).await?;
-    let Some(held) = crate::set_aside::hold(&s.db, uid).await? else {
+    let Some(held) = crate::set_aside::hold_to(to, &s.db, uid).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     };
     let channel = held.room.split_once('/').map_or(channel, |(_, name)| name.to_owned());
@@ -2212,13 +2213,13 @@ async fn hide_embed(State(s): State<AppState>, Path((group, channel, id)): Path<
         log::info!("{}: hid the embed on sealed line {id} in #{} of {}", who.name, at.channel, at.server);
         return Ok(StatusCode::NO_CONTENT);
     }
-    let Removable { group, channel, held, id, line } = removable(&s, &who, &group, &channel, &id).await?;
+    let Removable { group, channel, held, id, line } = removable(&s, &who, &group, &channel, &id, To::Write).await?;
     crate::unfurl::hide_line(held, &mut s.redis.clone(), &group, &id).await?;
     log::info!("{}: hid the embed on {}'s line {id} in #{channel} of {group}", who.name, line.from);
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn delete_message(State(s): State<AppState>, Path((group, channel, id)): Path<(String, String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
+pub(crate) async fn delete_message(State(s): State<AppState>, Path((group, channel, id)): Path<(String, String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(login)?;
     groups::even_if_hung_up(delete_line(s, who, group, channel, id)).await
 }
@@ -2230,9 +2231,8 @@ async fn delete_line(s: AppState, who: crate::auth::Account, group: String, chan
         log::info!("{}: deleted sealed line {id} in #{} of {}", who.name, at.channel, at.server);
         return Ok(StatusCode::NO_CONTENT);
     }
-    let Removable { group, channel, mut held, id, line } = removable(&s, &who, &group, &channel, &id).await?;
+    let Removable { group, channel, mut held, id, line } = removable(&s, &who, &group, &channel, &id, To::Delete).await?;
     let mut r = s.redis.clone();
-    crate::notify::deletes_take_turns(&mut held.tx, held.uid).await?;
     let unpinned = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3")
         .bind(&group)
         .bind(&channel)

@@ -740,9 +740,8 @@ async fn lock_line_rows(tx: &mut PgConnection, channel: Uuid, id: &str) -> Resul
     Ok(())
 }
 
-pub(crate) async fn deletes_take_turns(tx: &mut PgConnection, channel: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))").bind(DELETES_LOCK).bind(channel.to_string()).execute(tx).await?;
-    Ok(())
+pub(crate) async fn deletes_take_turns(tx: &mut PgConnection, channel: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1, hashtext($2))").bind(DELETES_LOCK).bind(channel.to_string()).fetch_one(tx).await
 }
 
 fn hears_chat_sql(server: &str, channel: &str, admins: &str) -> String {

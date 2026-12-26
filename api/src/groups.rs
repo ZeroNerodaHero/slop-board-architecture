@@ -2397,8 +2397,7 @@ mod tests {
 
         async fn takes(&self, id: &str) {
             let notify::Line::Said { channel, .. } = self.line("memes").await else { unreachable!() };
-            let mut held = crate::set_aside::hold(&self.s.db, channel).await.ok().unwrap().unwrap();
-            notify::deletes_take_turns(&mut held.tx, channel).await.unwrap();
+            let held = crate::set_aside::hold_to(crate::set_aside::To::Delete, &self.s.db, channel).await.ok().unwrap().unwrap();
             crate::chat::remove_line(held, &mut self.s.redis.clone(), id, &[]).await.ok().unwrap();
         }
 
@@ -2700,6 +2699,81 @@ mod tests {
         let there: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_lines WHERE id = $1 AND channel = $2").bind(&newest).bind(it.key().await).fetch_one(&it.s.db).await.unwrap();
         it.end().await;
         assert_eq!((went, left, there), (true, vec![], 0));
+    }
+
+    async fn turned_away_or_two_seconds(channel: Uuid) -> bool {
+        for _ in 0..400 {
+            if crate::set_aside::testing::turned_away(channel) > 0 {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        false
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_delete_waiting_on_another_leaves_the_chat_hold_free() {
+        const TRIES: usize = 4;
+        let mut seen = Vec::new();
+        for n in 0..TRIES {
+            let it = Inbox::new(&format!("ifh{n}")).await;
+            let oldest = it.said(&it.owner, "oldest", &[]).await;
+            it.said(&it.gone, "older", &[]).await;
+            let newest = it.said(&it.owner, "newest", &[]).await;
+            let notify::Line::Said { channel, .. } = it.line("memes").await else { unreachable!() };
+            let notify::Line::Said { channel: other, .. } = it.line("general").await else { unreachable!() };
+            let deletes = |id: String| tokio::spawn(crate::group_mod::delete_message(State(it.s.clone()), Path((it.group.clone(), "memes".into(), id)), it.me()));
+            let mut held = it.s.db.begin().await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM users WHERE id = $1 FOR UPDATE").bind(it.gone.id).fetch_one(&mut *held).await.unwrap();
+            let first = deletes(newest);
+            crate::auth::tests::until_waiting_on(&it.s.db, pid).await;
+            let second = deletes(oldest);
+            let waits = turned_away_or_two_seconds(channel).await;
+            let post = tokio::time::timeout(std::time::Duration::from_secs(1), crate::set_aside::hold(&it.s.db, other)).await.is_ok_and(|held| held.is_ok_and(|held| held.is_some()));
+            let meanwhile = (!first.is_finished(), !second.is_finished());
+            held.rollback().await.unwrap();
+            let ends = [first.await.unwrap(), second.await.unwrap()].map(|end| end.map_err(|e| e.message().to_owned()));
+            let left = it.words(&it.friend).await;
+            it.end().await;
+            seen.push((waits, post, meanwhile, ends, left));
+            if seen[n] == (true, true, (true, true), [Ok(StatusCode::NO_CONTENT), Ok(StatusCode::NO_CONTENT)], rows_of(&[("chat", "older")])) {
+                return;
+            }
+        }
+        panic!("no post in another channel while one delete is in its fall back and one waits, in {TRIES} tries: {seen:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_sealed_delete_waiting_on_another_leaves_the_last_connection_free() {
+        let it = Inbox::new("ifc").await;
+        let oldest = it.sealed(&it.owner).await;
+        it.sealed(&it.gone).await;
+        let newest = it.sealed(&it.owner).await;
+        let notify::Line::Said { channel, .. } = it.line("memes").await else { unreachable!() };
+        let few = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let s = AppState { db: few.clone(), ..it.s.clone() };
+        let unsays = |id: i64| {
+            let (s, at) = (s.clone(), crate::shield_groups::SealedAt { server: it.group.clone(), channel: "memes".into(), id });
+            tokio::spawn(async move { crate::shield_groups::unsay(&s, &at).await.map_err(|e| e.message().to_owned()) })
+        };
+        let mut held = it.s.db.begin().await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM users WHERE id = $1 FOR UPDATE").bind(it.gone.id).fetch_one(&mut *held).await.unwrap();
+        let first = unsays(newest);
+        crate::auth::tests::until_waiting_on(&it.s.db, pid).await;
+        let second = unsays(oldest);
+        let waits = turned_away_or_two_seconds(channel).await;
+        let begun = tokio::time::timeout(std::time::Duration::from_secs(1), few.begin()).await.is_ok_and(|tx| tx.is_ok());
+        let meanwhile = (!first.is_finished(), !second.is_finished());
+        held.rollback().await.unwrap();
+        let ends = [first.await.unwrap(), second.await.unwrap()];
+        let left = it.unread(&it.friend).await.into_iter().map(|r| (r.3, r.4)).collect::<Vec<_>>();
+        let gone = it.gone.id;
+        it.end().await;
+        assert_eq!((waits, begun, meanwhile), (true, true, (true, true)), "another begin, while one delete is in its fall back and one waits");
+        assert_eq!(ends, [Ok(()), Ok(())]);
+        assert_eq!(left, [(gone, true)]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -6404,12 +6404,12 @@ mod tests {
                 deleted
             };
             let let_go = async {
-                let (pinning, _) = slow.until_waited_for("the pin does not wait").await;
+                slow.until_waited_for("the pin does not wait").await;
                 waits.send(()).unwrap();
-                match (pin_first, sealed) {
-                    (true, true) => slow.until_behind(pinning, "the delete does not wait for the pin").await,
-                    (true, false) => until_turned_away(uid).await,
-                    (false, _) => deleted_first.await.unwrap(),
+                if pin_first {
+                    until_turned_away(uid).await;
+                } else {
+                    deleted_first.await.unwrap();
                 }
                 slow.let_go().await;
             };

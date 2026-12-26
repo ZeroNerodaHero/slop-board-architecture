@@ -90,6 +90,13 @@ async fn look(tx: &mut PgConnection, uid: Uuid) -> Result<Look, sqlx::Error> {
     })
 }
 
+async fn look_to_delete(tx: &mut PgConnection, uid: Uuid) -> Result<Look, sqlx::Error> {
+    Ok(match look(tx, uid).await? {
+        Look::Held(..) if !crate::notify::deletes_take_turns(tx, uid).await? => Look::Taken,
+        found => found,
+    })
+}
+
 struct Pause(Duration);
 
 impl Pause {
@@ -119,6 +126,32 @@ pub(crate) async fn begin_in(db: &PgPool, room: &str, uid: Uuid) -> Result<Begun
     }
 }
 
+pub(crate) async fn begin_to_delete(db: &PgPool, uid: Uuid) -> Result<Option<(Transaction<'static, Postgres>, String)>, ApiError> {
+    let until = Instant::now() + HOLD_WAIT;
+    let mut pause = Pause(FIRST_PAUSE);
+    loop {
+        let Ok(tx) = timeout_at(until, db.begin()).await else { return Err(busy()) };
+        let mut tx = tx?;
+        match look_to_delete(&mut tx, uid).await? {
+            Look::Held(room, _) => return Ok(Some((tx, room))),
+            Look::Gone => return Ok(None),
+            Look::Taken => tx.rollback().await?,
+        }
+        #[cfg(test)]
+        testing::turn_away(uid);
+        wait_until(until, &mut pause).await?;
+    }
+}
+
+async fn wait_until(until: Instant, pause: &mut Pause) -> Result<(), ApiError> {
+    let next = Instant::now() + pause.next();
+    if next >= until {
+        return Err(busy());
+    }
+    tokio::time::sleep_until(next).await;
+    Ok(())
+}
+
 pub(crate) struct Held {
     pub(crate) uid: Uuid,
     pub(crate) tx: Transaction<'static, Postgres>,
@@ -127,13 +160,28 @@ pub(crate) struct Held {
     pub(crate) slot: SemaphorePermit<'static>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum To {
+    Write,
+    Delete,
+}
+
 pub(crate) async fn hold(db: &PgPool, uid: Uuid) -> Result<Option<Held>, ApiError> {
+    hold_to(To::Write, db, uid).await
+}
+
+pub(crate) async fn hold_to(to: To, db: &PgPool, uid: Uuid) -> Result<Option<Held>, ApiError> {
     let until = Instant::now() + HOLD_WAIT;
     let mut pause = Pause(FIRST_PAUSE);
     loop {
         let Ok(Ok(slot)) = timeout_at(until, SLOTS.acquire()).await else { return Err(busy()) };
-        let mut tx = db.begin().await?;
-        match look(&mut tx, uid).await? {
+        let Ok(tx) = timeout_at(until, db.begin()).await else { return Err(busy()) };
+        let mut tx = tx?;
+        let found = match to {
+            To::Write => look(&mut tx, uid).await?,
+            To::Delete => look_to_delete(&mut tx, uid).await?,
+        };
+        match found {
             Look::Held(room, key) => return Ok(Some(Held { uid, tx, room, key, slot })),
             Look::Gone => return Ok(None),
             Look::Taken => tx.rollback().await?,
@@ -141,11 +189,7 @@ pub(crate) async fn hold(db: &PgPool, uid: Uuid) -> Result<Option<Held>, ApiErro
         #[cfg(test)]
         testing::turn_away(uid);
         drop(slot);
-        let next = Instant::now() + pause.next();
-        if next >= until {
-            return Err(busy());
-        }
-        tokio::time::sleep_until(next).await;
+        wait_until(until, &mut pause).await?;
     }
 }
 
