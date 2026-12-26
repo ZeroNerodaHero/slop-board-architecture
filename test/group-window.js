@@ -10,6 +10,10 @@ const UNDER_HAND = 600;
 const SWIPE_REST_MS = 200;
 const STUCK_SWIPES = 8;
 const LEFT = 50;
+const OPENINGS = 4;
+const TURNS = 8;
+const TURN_PX = 100;
+const TURNED_PX = 250;
 const STILL_PX = 1;
 const OLDER_STILL_PX = 20;
 const LIST = '#chat-lines [data-virtuoso-scroller]';
@@ -50,14 +54,16 @@ async function until(ready, what, ms = 15000) {
 const idOf = (n) => `${T0 + n * 60000}-0`;
 const numberOf = (id) => (Number(id.split('-')[0]) - T0) / 60000;
 
-function lineOf(n, channel = 'general', media = false) {
-  const line = { id: idOf(n), from: n % 5 < 2 ? 'ann' : `user${(n >> 1) % 5}`, channel, text: `${WORDS[n % 8]} ${n}`, verified: true, groups: [], avatar: null, at: T0 + n * 60000, images: [] };
+function lineOf(n, channel = 'general', media = false, uneven = false) {
+  const from = uneven ? (Math.floor(n / 3) % 2 ? 'user1' : 'ann') : n % 5 < 2 ? 'ann' : `user${(n >> 1) % 5}`;
+  const text = uneven ? `line ${n}${' long words that wrap onto more lines'.repeat((n * 7) % 9)}` : `${WORDS[n % 8]} ${n}`;
+  const line = { id: idOf(n), from, channel, text, verified: true, groups: [], avatar: null, at: T0 + n * 60000, images: [] };
   if (media && n % 10 === 0) return { ...line, images: [`${channel}${n}`], sizes: { [`${channel}${n}`]: [320, 240] } };
   if (media && n % 25 === 1) return { ...line, text: '', audio: { id: `${channel}${n}`, duration_ms: 60000 } };
   return line;
 }
 
-async function open(browser, { count = 1200, phone = false, media = false, delay = 30, view = null, first = FIRST } = {}) {
+async function open(browser, { count = 1200, phone = false, media = false, uneven = false, delay = 30, view = null, first = FIRST } = {}) {
   const said = Object.fromEntries(CHANNELS.map((name) => [name, Array.from({ length: name === 'general' ? count : 400 }, (_, i) => i + 1)]));
   const net = { asked: [], gate: null, refuses: false, cut: false, sockets: [], said };
   const host = new URL(BASE).host;
@@ -77,7 +83,7 @@ async function open(browser, { count = 1200, phone = false, media = false, delay
     });
   });
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const lines = (channel, ids) => ids.map((n) => lineOf(n, channel, media));
+  const lines = (channel, ids) => ids.map((n) => lineOf(n, channel, media, uneven));
   const answer = (path) => {
     if (path === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
     if (path.includes('/rt/ticket')) return { ticket: 'a'.repeat(32), ttl: 30 };
@@ -116,7 +122,7 @@ async function open(browser, { count = 1200, phone = false, media = false, delay
   at.arrives = (n = 1, channel = 'general') => {
     for (let i = 0; i < n; i++) {
       said[channel].push(said[channel].at(-1) + 1);
-      net.sockets.at(-1).send(JSON.stringify({ type: 'message', topic: `chat:${NAME}/${channel}`, ...lineOf(said[channel].at(-1), channel, media) }));
+      net.sockets.at(-1).send(JSON.stringify({ type: 'message', topic: `chat:${NAME}/${channel}`, ...lineOf(said[channel].at(-1), channel, media, uneven) }));
     }
   };
   at.store = () =>
@@ -154,6 +160,17 @@ async function open(browser, { count = 1200, phone = false, media = false, delay
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => state === 'hidden' });
       document.dispatchEvent(new Event('visibilitychange'));
     }, state);
+  at.load = async () => {
+    await page.goto(`${BASE}/news`, { waitUntil: 'domcontentloaded' });
+    await wait(500);
+    await page.goto(`${BASE}/groups/${NAME}`, { waitUntil: 'commit' });
+    await page.waitForFunction(([list, id]) => {
+      const row = document.querySelector(`${list} [data-id="${id}"]`)?.getBoundingClientRect();
+      const box = document.querySelector(list)?.getBoundingClientRect();
+      window.drawn = row && row.top >= box.top && row.bottom <= box.bottom + 1 ? (window.drawn ?? 0) + 1 : 0;
+      return window.drawn >= 3;
+    }, [LIST, idOf(count)], { polling: 'raf' });
+  };
   at.leave = async () => {
     await at.go('/news');
     await page.waitForFunction(() => !document.querySelector('#chat-lines'));
@@ -611,6 +628,25 @@ PLACES['swiping without a pause goes on, down to the newest line and up to the f
   await swipeOn(at, false, ({ ids }) => ids[0] === 1);
   at.info = `${most} lines at most`;
 }];
+
+CASES['the wheel right after a chat of uneven lines opens goes as far as it is turned'] = [async (at) => {
+  const rests = [];
+  for (let i = 0; i < OPENINGS; i++) {
+    await at.load();
+    const box = await at.page.locator(LIST).boundingBox();
+    await at.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let turn = 0; turn < TURNS; turn++) {
+      await at.page.mouse.wheel(0, -TURN_PX);
+      await wait(40);
+    }
+    await wait(1500);
+    const { gap, seen } = await at.look();
+    expect(seen.length > 0, `opening ${i + 1}: no line is on screen`);
+    rests.push(Math.round(gap));
+  }
+  expect(rests.every((gap) => Math.abs(gap - TURNS * TURN_PX) <= TURNED_PX), `${TURNS * TURN_PX}px turned, ${rests.join(', ')}px from the end`);
+  at.info = `${rests.join(', ')}px from the end`;
+}, { count: 220, uneven: true }];
 
 async function main() {
   const jobs = [];
