@@ -431,7 +431,7 @@ function useDraft({
   useEffect(() => () => leaveRef.current(), [])
   const recorder = useVoiceRecorder((words) => fail(words))
   const voiceTaken = useRef(false)
-  const seeded = useRef(false)
+  const seeded = useRef<File | null>(null)
   const here = useRef(true)
   const left = MAX_CHAT_CHARS - chars(trimBlankLines(text))
 
@@ -539,8 +539,8 @@ function useDraft({
   )
 
   useEffect(() => {
-    if (seeded.current || !seed) return
-    seeded.current = true
+    if (!seed || seeded.current === seed) return
+    seeded.current = seed
     addFiles([seed])
   }, [seed, addFiles])
 
