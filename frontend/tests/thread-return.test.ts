@@ -27,6 +27,7 @@ function removedLive(slug: string, postId: number) {
 
 const PAGE = 200
 const server = new Map<string, number[]>()
+const numbers = new Map<string, { replies: number; images: number; lastPostAt: number }>()
 const asked: string[] = []
 let edge: ((path: string) => number[] | undefined) | null = null
 let broken = false
@@ -39,7 +40,7 @@ function answer(path: string): Response {
   const slug = url.pathname.split('/').at(-1)!
   const after = Number(url.searchParams.get('after'))
   const left = (edge?.(path) ?? server.get(slug) ?? []).filter((id) => id > after)
-  const thread = { subject: slug, archived: false, closed: false, posts: left.slice(0, PAGE).map(post), hasMoreAfter: left.length > PAGE }
+  const thread = { subject: slug, archived: false, closed: false, posts: left.slice(0, PAGE).map(post), hasMoreAfter: left.length > PAGE, ...numbers.get(slug) }
   return new Response(JSON.stringify({ board: { slug: 'tech', title: 'tech' }, thread }))
 }
 
@@ -89,6 +90,7 @@ afterEach(async () => {
   edge = null
   broken = false
   onItsWay = null
+  numbers.clear()
   await open(null)
   queryClient.clear()
 })
@@ -225,4 +227,28 @@ test('a reload to the end that hangs gives way to the next one', async () => {
   const path = '/api/boards/tech/threads/a?after='
   assert.deepEqual(asked, [`${path}5200`, `${path}5200`, `${path}5400`])
   assert.deepEqual(shown, long)
+})
+
+test('a reply to a long thread stays counted when it beats the first answer, and after a return', async () => {
+  const long = Array.from({ length: 250 }, (_, i) => 7001 + i)
+  const count = () => [view.thread?.replies, view.thread?.lastPostAt]
+  server.set('count', long).set('b', [10])
+  numbers.set('count', { replies: 249, images: 0, lastPostAt: 7250 })
+  let land = () => {}
+  onItsWay = new Promise((done) => (land = done))
+  const first = open('count')
+  while (asked.length === 0) await new Promise((done) => setTimeout(done, 1))
+  takePost('tech', 'count', post(7251))
+  land()
+  await first
+  assert.deepEqual(count(), [250, 7251])
+  await open('b')
+  await open('count')
+  assert.equal(asked.length, 1)
+  assert.deepEqual(count(), [250, 7251])
+  await open('b')
+  numbers.set('count', { replies: 250, images: 0, lastPostAt: 7251 })
+  await open('count')
+  assert.deepEqual(count(), [250, 7251])
+  assert.deepEqual(shown, long.slice(0, PAGE))
 })

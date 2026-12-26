@@ -326,17 +326,24 @@ function aheadKey(board: string, slug: string): string {
 
 function placeAhead(board: string, slug: string) {
   const key = aheadKey(board, slug)
+  const queryKey = boardKeys.thread(board, slug)
   const held = ahead.get(key)
-  if (!held || !tailOpen(queryClient.getQueryData<ThreadPages>(boardKeys.thread(board, slug)))) return
-  ahead.delete(key)
-  queryClient.setQueryData<ThreadPages>(boardKeys.thread(board, slug), (data) => appendPosts(data, held))
+  const data = queryClient.getQueryData<ThreadPages>(queryKey)
+  if (!held || !data) return
+  if (tailOpen(data)) {
+    ahead.delete(key)
+    queryClient.setQueryData<ThreadPages>(queryKey, appendPosts(data, held))
+    return
+  }
+  const oldestFirst = held.filter((post) => !removedIds.has(post.id)).sort((a, b) => a.at - b.at)
+  const counted = oldestFirst.reduce<ThreadPages | undefined>(countUnloaded, data)
+  if (counted !== data) queryClient.setQueryData<ThreadPages>(queryKey, counted)
 }
 
 export function takePost(board: string, slug: string, post: Post) {
   const key = aheadKey(board, slug)
   arrivals.set(post.id, ++frames)
   ahead.set(key, [...(ahead.get(key) ?? []), post])
-  queryClient.setQueryData<ThreadPages>(boardKeys.thread(board, slug), (data) => countUnloaded(data, post))
   placeAhead(board, slug)
 }
 
