@@ -1,5 +1,5 @@
 import { RiReplyFill } from '@remixicon/react'
-import type { ReactNode } from 'react'
+import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Ago } from '@/app/board/clock'
@@ -8,7 +8,11 @@ import { LeadThumb } from '@/app/board/lead-thumb'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { boardHue } from '@/app/home/board-hue'
+import { useArrivals } from '@/app/home/boards-feed'
+import { FEED_ROW, wholeRows } from '@/app/home/boards-room'
 import { useFeedLoad } from '@/app/home/feed-hold'
+import { stillPosts } from '@/app/home/feed-still'
+import { useKeptTop } from '@/app/home/kept-top'
 import { allows } from '@/contracts/board-filters'
 import type { FeedPost } from '@/contracts/model'
 import { Button } from '@/shared-components/Button'
@@ -16,17 +20,22 @@ import { signPieces } from '@/shared-components/direction-marks'
 import { RowText } from '@/shared-components/RowText'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { cn } from '@/utils/cn'
+import { HIDE_BARS } from '@/utils/hide-bars'
 
 const ROWS = 6
-const SLOTS = Array.from({ length: ROWS }, (_, at) => at)
+const AWAY = 1
 const ROW =
   'flex h-[50px] items-center gap-[9px] rounded-card border border-transparent bg-[color:var(--board-row)] pl-[6px] pr-[9px] text-textPrimary outline-none hover:border-[color:var(--board-ink)] focus-visible:border-[color:var(--board-ink)] active:border-[color:var(--board-ink)]'
 const THUMB = 'relative grid h-[36px] w-[36px] shrink-0 place-items-center overflow-hidden rounded-[calc(var(--r-card)*2/3)]'
 
-function FeedShell({ children }: { children: ReactNode }) {
+const FLOOR = 'pb-[max(10px,env(safe-area-inset-bottom))]'
+const STILL = 'touch-pan-x touch-pinch-zoom'
+const BOX = cn('min-h-0 flex-1 overflow-x-hidden rounded-t-card', HIDE_BARS)
+
+function FeedShell({ stands, children }: { stands: boolean; children: ReactNode }) {
   return (
-    <section aria-labelledby="home-boards-new" className="relative">
-      <h2 id="home-boards-new" className="flex h-[32px] items-center pl-[7px] pt-[10px] font-code text-[10px] font-normal text-textTertiary">
+    <section aria-labelledby="home-boards-new" className={cn('relative', stands && 'flex min-h-0 flex-1 flex-col')}>
+      <h2 id="home-boards-new" className={cn('flex h-[32px] items-center pl-[7px] pt-[10px] font-code text-[10px] font-normal text-textTertiary', stands && `shrink-0 ${STILL}`)}>
         new
       </h2>
       {children}
@@ -34,12 +43,34 @@ function FeedShell({ children }: { children: ReactNode }) {
   )
 }
 
-function Rows({ children }: { children: ReactNode }) {
-  return <ul className="flex flex-col gap-[2px]">{children}</ul>
+function useWhole(box: RefObject<HTMLElement | null>): number {
+  const [whole, setWhole] = useState(ROWS)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const measure = () => setWhole(wholeRows(el.clientHeight, parseFloat(getComputedStyle(el.firstElementChild ?? el).paddingBottom) || 0))
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [box])
+  return whole
 }
 
-function EmptySlots({ from = 0 }: { from?: number }) {
-  return SLOTS.slice(from).map((slot) => <li key={`slot-${slot}`} aria-hidden className="h-[50px] rounded-card border border-primaryStroke" />)
+function EmptySlots({ from = 0, to }: { from?: number; to: number }) {
+  return Array.from({ length: Math.max(0, to - from) }, (_, at) => <li key={`slot-${from + at}`} aria-hidden style={{ height: FEED_ROW }} className="shrink-0 rounded-card border border-primaryStroke" />)
+}
+
+function Slots({ stands }: { stands: boolean }) {
+  const box = useRef<HTMLDivElement>(null)
+  const whole = useWhole(box)
+  return (
+    <div ref={box} className={cn(stands && cn(BOX, STILL, 'overflow-y-hidden'))}>
+      <ul className={cn('flex flex-col gap-[2px]', stands && FLOOR)}>
+        <EmptySlots to={stands ? whole : ROWS} />
+      </ul>
+    </div>
+  )
 }
 
 function bareWords(post: FeedPost): string {
@@ -48,13 +79,13 @@ function bareWords(post: FeedPost): string {
   return post.audio ? 'voice message' : `no.${post.postId}`
 }
 
-function FeedRow({ post, hue, near }: { post: FeedPost; hue: number; near: boolean }) {
+function FeedRow({ post, hue, near, slides = false }: { post: FeedPost; hue: number; near: boolean; slides?: boolean }) {
   const thread = post.kind === 'thread'
   const lead = postLead(post)
   const text = plainSnippet(post.text, 280).replace(/\s+/g, ' ').trim()
   const subject = post.subject.trim()
   return (
-    <li>
+    <li className={cn('shrink-0 rounded-card', slides && 'motion-safe:animate-feed-in')}>
       <Link
         to={`/board/${post.board}/${post.slug}#p${post.postId}`}
         data-post={post.postId}
@@ -85,38 +116,95 @@ function FeedRow({ post, hue, near }: { post: FeedPost; hue: number; near: boole
   )
 }
 
-export function FeedBones() {
+export function FeedBones({ stands }: { stands: boolean }) {
+  const box = useRef<HTMLDivElement>(null)
+  const whole = useWhole(box)
   return (
-    <FeedShell>
-      <Skeleton className="flex flex-col gap-[2px]">
-        {SLOTS.map((slot) => (
-          <Bone key={slot} className="h-[50px] rounded-card" />
+    <FeedShell stands={stands}>
+      <div ref={box} className={cn(stands && cn(BOX, STILL, 'overflow-y-hidden'))}>
+        <Skeleton className="flex flex-col gap-[2px]">
+          {Array.from({ length: stands ? whole + 2 : ROWS }, (_, at) => (
+            <Bone key={at} className="h-[50px] shrink-0 rounded-card" />
+          ))}
+        </Skeleton>
+      </div>
+    </FeedShell>
+  )
+}
+
+export function FeedOutline({ stands }: { stands: boolean }) {
+  return (
+    <FeedShell stands={stands}>
+      <Slots stands={stands} />
+    </FeedShell>
+  )
+}
+
+type ListProps = { posts: readonly FeedPost[]; hues: ReadonlyMap<string, number>; near: boolean }
+
+function useAllowed(posts: readonly FeedPost[]): FeedPost[] {
+  const { filters } = useFilters()
+  return posts.filter((post) => allows(filters, `${post.subject} ${plainSnippet(post.text, 280)}`))
+}
+
+function FlowList({ posts, hues, near }: ListProps) {
+  const shown = useAllowed(posts).slice(0, ROWS)
+  return (
+    <ul className="flex flex-col gap-[2px]">
+      {shown.map((post) => (
+        <FeedRow key={post.postId} post={post} hue={hues.get(post.board) ?? 0} near={near} />
+      ))}
+      <EmptySlots from={shown.length} to={ROWS} />
+    </ul>
+  )
+}
+
+function StandingList({ posts, hues, near, restore }: ListProps & { restore: boolean }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [back] = useState(restore)
+  const [held, setHeld] = useState<readonly FeedPost[] | null>(null)
+  const shown = useAllowed(held ? stillPosts(held, posts) : posts)
+  const arrived = useArrivals(shown.map((post) => post.postId))
+  const whole = useWhole(box)
+  useKeptTop(box, 'boards-new', back)
+  return (
+    <div
+      ref={box}
+      id="home-boards-new-list"
+      onScroll={(e) => {
+        const away = e.currentTarget.scrollTop > AWAY
+        if (away !== !!held) setHeld(away ? posts : null)
+      }}
+      className={cn(BOX, 'overflow-y-auto overscroll-y-contain', shown.length <= whole && STILL)}
+    >
+      <ul className={cn('flex flex-col gap-[2px]', FLOOR)}>
+        {shown.map((post) => (
+          <FeedRow key={post.postId} post={post} hue={hues.get(post.board) ?? 0} near={near} slides={arrived.has(post.postId)} />
         ))}
-      </Skeleton>
-    </FeedShell>
+        <EmptySlots from={shown.length} to={whole} />
+      </ul>
+    </div>
   )
 }
 
-export function FeedOutline() {
-  return (
-    <FeedShell>
-      <Rows>
-        <EmptySlots />
-      </Rows>
-    </FeedShell>
-  )
-}
-
-export function PhoneFeed({ hues, near }: { hues: ReadonlyMap<string, number>; near: boolean }) {
+export function PhoneFeed({ hues, near, stands, restore }: { hues: ReadonlyMap<string, number>; near: boolean; stands: boolean; restore: boolean }) {
   const { posts, failed, retry } = useFeedLoad()
-  const { filters, ready } = useFilters()
+  const { ready } = useFilters()
+  const lists = stands && !failed && !!posts && ready
+  const [past, setPast] = useState({ lists: false, listed: false })
+  if (past.lists !== lists) setPast({ lists, listed: past.listed || past.lists })
   if (failed) {
     return (
-      <FeedShell>
-        <Rows>
-          <EmptySlots />
-        </Rows>
-        <div id="home-boards-new-failed" aria-live="polite" className="absolute inset-x-0 bottom-0 top-[32px] flex flex-col items-center justify-center gap-3 rounded-card border border-primaryStroke bg-backgroundSecondary text-sm text-textSecondary">
+      <FeedShell stands={stands}>
+        <Slots stands={stands} />
+        <div
+          id="home-boards-new-failed"
+          aria-live="polite"
+          className={cn(
+            'absolute inset-x-0 top-[32px] flex flex-col items-center justify-center gap-3 rounded-card border border-primaryStroke bg-backgroundSecondary text-sm text-textSecondary',
+            stands ? `bottom-[max(10px,env(safe-area-inset-bottom))] ${STILL}` : 'bottom-0'
+          )}
+        >
           <p>posts did not load</p>
           <Button size="sm" variant="primary" onClick={retry}>
             try again
@@ -125,16 +213,10 @@ export function PhoneFeed({ hues, near }: { hues: ReadonlyMap<string, number>; n
       </FeedShell>
     )
   }
-  if (!posts || !ready) return <FeedBones />
-  const shown = posts.filter((post) => allows(filters, `${post.subject} ${plainSnippet(post.text, 280)}`)).slice(0, ROWS)
+  if (!posts || !ready) return <FeedBones stands={stands} />
   return (
-    <FeedShell>
-      <Rows>
-        {shown.map((post) => (
-          <FeedRow key={post.postId} post={post} hue={hues.get(post.board) ?? 0} near={near} />
-        ))}
-        <EmptySlots from={shown.length} />
-      </Rows>
+    <FeedShell stands={stands}>
+      {stands ? <StandingList posts={posts} hues={hues} near={near} restore={restore || past.listed} /> : <FlowList posts={posts} hues={hues} near={near} />}
     </FeedShell>
   )
 }

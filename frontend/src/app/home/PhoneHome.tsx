@@ -269,7 +269,7 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
               <PhoneBulletin />
             </Page>
             <Page at={1} name="boards" restore={restore} className="flex min-h-full flex-col pb-[max(10px,env(safe-area-inset-bottom))]">
-              <PhoneBoards />
+              <PhoneBoards restore={restore} />
             </Page>
             <Page at={2} name="groups" restore={restore}>
               <PhoneGroups {...groups} text={groupSearch} onText={onGroupSearch} />

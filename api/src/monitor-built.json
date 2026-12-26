@@ -257,15 +257,15 @@
       "id": "phone-new-posts",
       "group": "home",
       "name": "new posts on the phone boards tab",
-      "what": "Lists the 6 newest posts from every board, under the board blocks.",
+      "what": "Lists the newest posts from every board, under the board blocks. Only this list scrolls, the boards stand still.",
       "where": "home page on a phone, the boards tab, \"new\"",
       "link": "https://nodentity.xyz/?view=boards",
       "date": "2026-12-25",
       "pr": 2081,
       "how": [
-        "Each row is in the color of its board, with the text, the board, the post number and the age.",
-        "A new thread shows its picture and a reply shows an arrow.",
+        "Each row is in the color of its board. A new thread shows its picture and a reply shows an arrow.",
         "Press a row to go to that post in its thread. Posts with words you hide are left out.",
+        "A new post slides in at the top. While you read further down it waits until you are back at the top. On a very small phone, or one turned on its side, the whole tab can scroll.",
         "When you come back to the page, your own new posts are there at once and the list is read again."
       ],
       "also": [

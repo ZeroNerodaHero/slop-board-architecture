@@ -99,7 +99,7 @@ type Cut = <T>(items: T[], value: (item: T) => number, w: number, h: number, gap
 
 const squared: Cut = (items, value, w, h) => squarify(items, value, 0, 0, w, h)
 
-const halved: Cut = <T>(items: T[], value: (item: T) => number, w: number, h: number, gap: number) => {
+const halvedBy = (lean: number): Cut => <T>(items: T[], value: (item: T) => number, w: number, h: number, gap: number) => {
   const nodes = items.map((item) => ({ item, v: value(item) })).sort((p, q) => q.v - p.v)
   const out: Rect<T>[] = []
   const lay = (row: typeof nodes, x: number, y: number, rw: number, rh: number) => {
@@ -117,7 +117,7 @@ const halved: Cut = <T>(items: T[], value: (item: T) => number, w: number, h: nu
       at = i + 1
       first = before
     }
-    const across = rw >= rh
+    const across = rw * lean >= rh
     const cut = Math.round(((across ? rw : rh) - gap * 2) * (first / total)) + gap
     lay(row.slice(0, at), x, y, across ? cut : rw, across ? rh : cut)
     lay(row.slice(at), across ? x + cut : x, across ? y : y + cut, across ? rw - cut : rw, across ? rh : rh - cut)
@@ -125,6 +125,8 @@ const halved: Cut = <T>(items: T[], value: (item: T) => number, w: number, h: nu
   lay(nodes, 0, 0, w, h)
   return out
 }
+
+const halved = halvedBy(1)
 
 export function wide(board: Tile): number {
   const slug = `/${board.slug}/`.length * COUNT_CH * 11 + 12
@@ -391,4 +393,56 @@ function firstFit(groups: Listed[], w: number, frame: Frame): { h: number; group
     if (second) return { h, groups: second }
   }
   return { h: lowest, groups: lay(groups, w, lowest, weighs[0]!, frame) }
+}
+
+const LOWER_PULLS = [...PULLS, 0]
+const LIFTS = [1.3, 1.6, 2, 2.5, 3, 3.6, 4.5, 6]
+const LIFTED = [1, 2, 3]
+const RIMS = [0, 0.35, 0.8, 1.5, 2.5]
+const LOWER_CUTS = [halved, halvedBy(0.6), halvedBy(1.6)]
+const LOWER_STEP = 8
+const LOWER_TRIES = 5
+const LOWEST = 120
+
+function lowerWeighs(boards: readonly Tile[]): ((board: Tile) => number)[] {
+  const most = mostOf(boards)
+  const live = boards.filter((board) => board.threads > 0).sort((a, b) => b.threads - a.threads)
+  const lifted = LIFTED.map((count) => new Set(live.filter((board, at) => at < count || board.threads === most).map((board) => board.slug)))
+  return [
+    ...LOWER_PULLS.map((pull) => (board: Tile) => 1 + pull * Math.sqrt(board.threads / most)),
+    ...lifted.flatMap((slugs) => LIFTS.map((lift) => (board: Tile) => (slugs.has(board.slug) ? lift : 1)))
+  ]
+}
+
+function lowerFaults(placed: Placed[]): number {
+  const boxes = placed.flatMap((group) => group.boards).filter((box) => box.item.threads > 0)
+  const most = mostOf(boxes.map((box) => box.item))
+  const plain = boxes.filter((box) => !roomy(box))
+  if (boxes.length > 0 && plain.length === boxes.length) return Infinity
+  const loudest = plain.some((box) => box.item.threads === most) ? 10_000 : 0
+  return loudest + (ranks(placed) ? 0 : 1_000) + plain.filter((box) => busy(box.item, most)).length * 30 + plain.length
+}
+
+export function fitUnder(groups: Listed[], w: number, room: number): { h: number; groups: Placed[] } | null {
+  const laid = fit(groups, w, PHONE)
+  if (laid.h <= room) return laid
+  const weighs = lowerWeighs(groups.flatMap((group) => group.boards))
+  let best: { h: number; groups: Placed[] } | null = null
+  let least = Infinity
+  for (let at = 0; at < LOWER_TRIES * LOWER_CUTS.length && least >= 1_000; at++) {
+    const h = Math.floor(room) - Math.floor(at / LOWER_CUTS.length) * LOWER_STEP
+    if (h < LOWEST) break
+    const cut = LOWER_CUTS[at % LOWER_CUTS.length]!
+    for (const rim of RIMS) {
+      for (const weigh of weighs) {
+        const placed = lay(groups, w, h, weigh, { ...PHONE, cut, rim })
+        if (!whole(placed, groups) || !fits(placed, w, PHONE)) continue
+        const faults = lowerFaults(placed)
+        if (faults >= least) continue
+        least = faults
+        best = { h, groups: placed }
+      }
+    }
+  }
+  return best
 }
