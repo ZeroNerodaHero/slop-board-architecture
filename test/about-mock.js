@@ -114,7 +114,7 @@ async function open(browser, engine, phone, shot) {
   const undo = async () => {
     await notice.waitFor();
     expect((await notice.textContent()).includes('undo brings yours back'), 'the notice does not name undo');
-    if (SHOTS) await wait(400).then(() => shot(tab, 'notice'));
+    await shot(tab, 'notice');
     await press('#about-newer-draft-ok');
     await notice.waitFor({ state: 'detached' });
     if (await tab.locator('#about-block-modal').count()) await press('#about-modal-close');
@@ -134,6 +134,7 @@ async function run(cases, browser, engine, name, phone) {
   const shot = async (tab, what) => {
     if (!SHOTS) return;
     mkdirSync(SHOTS, { recursive: true });
+    await wait(700);
     await tab.screenshot({ path: `${SHOTS}/${engine}-${phone ? 'phone' : 'computer'}-${name.replace(/\W+/g, '-')}-${what}.png` }).catch(() => undefined);
   };
   const at = Object.assign(await open(browser, engine, phone, shot), { shot });
@@ -151,7 +152,7 @@ async function runAll(cases) {
   let ran = 0;
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
-    const jobs = Object.keys(cases).flatMap((name) => [true, false].map((phone) => [name, phone])).filter(([name, phone]) => ONLY.test(`${engine} ${phone ? 'phone' : 'computer'}: ${name}`));
+    const jobs = Object.keys(cases).flatMap((name) => (name.startsWith('phone only') ? [true] : [true, false]).map((phone) => [name, phone])).filter(([name, phone]) => ONLY.test(`${engine} ${phone ? 'phone' : 'computer'}: ${name}`));
     await Promise.all(Array.from({ length: LANES }, async () => {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
         const what = `${engine} ${job[1] ? 'phone' : 'computer'}: ${job[0]}`;

@@ -88,15 +88,14 @@ runAll({
     await back(at);
     await saysNothing(at, 'after it was closed');
   },
-  'refused while away: the home page is silent, its profile tab says why': async (at) => {
+  'phone only: refused while away, the home page is silent and its profile tab says why': async (at) => {
     at.api.publish = 'down';
     const answer = await pressAndLeave(at);
     await go(at.tab, '/');
-    if (at.phone) await at.tab.locator('#home-tab-3').waitFor();
+    await at.tab.locator('#home-tab-3').waitFor();
     answer();
     await wait(1000);
     await saysNothing(at, 'on the home page');
-    if (!at.phone) return;
     await at.press('#home-tab-2');
     await saysNothing(at, 'on the tab beside it');
     await at.press('#home-tab-3');
