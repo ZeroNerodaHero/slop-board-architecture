@@ -1028,7 +1028,10 @@ const AWAY = {
     const had = (await look(page)).height;
     await tell(page, [{ jump: lineOf(790).id, frames: 8 }]);
     const watch = watchPull(page, 2000);
-    await page.mouse.wheel(0, -900);
+    for (let left = 900; left > 0; left -= 120) {
+      await page.mouse.wheel(0, -Math.min(left, 120));
+      await page.waitForTimeout(16);
+    }
     await page.waitForTimeout(50);
     open();
     const pull = await watch;
