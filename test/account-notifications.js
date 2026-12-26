@@ -1759,6 +1759,29 @@ const CASES = {
     await page.locator('#friend-chat-tab-pal1').hover();
     await page.locator('#friend-chat-peek-pal1').waitFor();
   },
+  'escape on a tab closes the chats at once while a chat that did not load leaves out its friend card': async (start) => {
+    const live = { id: 4, from: 'pal1', to: 'ann', text: 'line 4', at: NOW };
+    const { page, net } = await start('/news', [], undefined, false, {
+      '/api/dms': ['pal2', 'pal1', 'fo3'].map((name, i) => ({ id: name, ...person(name), last: { ...lines[0], from: name, at: NOW - i * 60000 }, unread: 0 })),
+      '/api/dm/pal1': { name: 'pal1', friends: true, lines: [...lines, live] }
+    }, { wide: true });
+    await page.locator('#friend-pal2').hover();
+    await page.locator('#friend-chat-pal2').click();
+    await page.locator('#friend-chat-tab-fo3').hover();
+    await page.locator('#friend-chat-peek-fo3').waitFor();
+    await page.route('**/api/dm/pal1', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' }));
+    await page.locator('#friend-chat-tab-pal1').click();
+    await page.locator('#friend-chat-peek-pal1').waitFor();
+    tell(net, { type: 'dm', ...live });
+    await page.locator('#friend-chat-older-failed').waitFor();
+    await page.locator('#friend-chat-tab-pal2').hover();
+    await page.locator('#friend-chat-tab-pal1').hover();
+    await wait(800);
+    await page.locator('#friend-chat-tab-pal1').focus();
+    same(await page.locator('#friend-chat-peek-pal1').count(), 0, 'the friend cards open');
+    await page.keyboard.press('Escape');
+    await page.locator('#friend-chat').waitFor({ state: 'detached', timeout: 3000 });
+  },
   'a message that comes while its chat is on its way counts under the bell': async (start) => {
     const { page, files, net, box } = await withUnread(start);
     const bell = () => page.evaluate(() => document.querySelector('#notifications-new span').textContent);
