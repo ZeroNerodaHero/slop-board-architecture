@@ -460,6 +460,19 @@ favorite threads in their place (see below).
 - A tile takes the 160px picture (`?thumb=160`) and holds an animated one still. A picture the api answers with 409 (marked
   sensitive) gets the black `sensitive` cover, one that does not load gets the start of the text, like a thread without one.
 - Tiles, tags and words are sized in rem, so they follow the text size setting.
+- Hover or keyboard focus shows `ThreadPreviewCard`: the title and the first 5 lines of the opening comment. The words are the `text` that is
+  kept with the thread (300 characters), so a hover asks the api for nothing, and the next answer of the api replaces them. The card is under the
+  tile, or beside it in a low window, never over the tile or the two tabs. A thread without a title shows the comment only, one without words the
+  title only, and one with neither has no card. Links are left out, as in the other short previews.
+
+## New posts on the computer home
+
+`NewPosts` in `src/app/home/boards-feed.tsx`. Hover or keyboard focus on a row shows the same `ThreadPreviewCard` with the subject, the quoted line
+of a reply and the start of the post, all from the row's own data. It is right of the list, level with the row, or over or under the row where there
+is no room. On the age the card gives way to the small bubble with the date.
+
+Safari shows a bubble of its own on text that is cut with an ellipsis when the mouse meets that text. The cut cells of a row, and the words and the
+tag of a recent tile, therefore take no pointer events: the mouse meets the link around them.
 
 ## Favorite threads
 

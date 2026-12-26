@@ -23,9 +23,9 @@ import { counted } from '@/utils/count'
 
 export { greenLine, opLines }
 
-export function OpText({ text, draw }: { text: string; draw?: (line: string, signs: Signs) => ReactNode }) {
+export function OpText({ text, most, draw }: { text: string; most?: number; draw?: (line: string, signs: Signs) => ReactNode }) {
   const bound = useMemo(() => previewBound(text), [text])
-  const lines = opLines(bound.text).slice(0, 6)
+  const lines = opLines(bound.text, most).slice(0, 6)
   if (lines.length === 0) return null
   return (
     <>

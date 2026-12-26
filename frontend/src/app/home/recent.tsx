@@ -18,14 +18,13 @@ import { meAtom } from '@/infra/atoms/auth-atoms'
 import { whyGone } from '@/infra/chat-video'
 import { whyPictureGone } from '@/infra/kept-pictures'
 import { useLastWho } from '@/infra/last-who'
-import { type MyThread, placeOf, useThreadsAsked } from '@/infra/my-threads'
+import { KEPT_TEXT, type MyThread, placeOf, useThreadsAsked } from '@/infra/my-threads'
 import { storedAtom } from '@/infra/stored-atom'
 import { unreadLabel } from '@/infra/unread'
 import { Button } from '@/shared-components/Button'
-import { signPieces } from '@/shared-components/direction-marks'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Bone } from '@/shared-components/Skeleton'
-import { Tooltip } from '@/shared-components/Tooltip'
+import { ThreadPreviewCard } from '@/shared-components/ThreadPreviewCard'
 import { UnreadBadge } from '@/shared-components/UnreadBadge'
 import { cn } from '@/utils/cn'
 import { HIDE_BARS } from '@/utils/hide-bars'
@@ -34,7 +33,7 @@ import { roveTabs } from '@/utils/tabs'
 const TILE =
   'relative block h-full overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary outline-none hover:border-primaryBlue focus-visible:border-primaryBlue'
 const TAG =
-  'absolute left-1 max-w-[calc(100%-0.5rem)] truncate rounded-control bg-[var(--board-fill)] px-1 font-code text-[0.625rem] font-semibold leading-4 text-[var(--board-ink)] bubble:px-1.5'
+  'pointer-events-none absolute left-1 max-w-[calc(100%-0.5rem)] truncate rounded-control bg-[var(--board-fill)] px-1 font-code text-[0.625rem] font-semibold leading-4 text-[var(--board-ink)] bubble:px-1.5'
 
 const QUOTE = ['', 'line-clamp-1', 'line-clamp-2', 'line-clamp-3']
 const LOW_MARK = '[&_[data-play-mark]]:top-[calc((100%-1.125rem)/2)]'
@@ -93,13 +92,13 @@ function ThreadTile({ thread, round, tile, starred, kept, unread = 0, onStar }: 
   const low = tile < TILE_REM
   const name = subject || (no ? `no.${no}` : '')
   const words = (
-    <span data-quote="" className={cn('absolute left-1.5 text-[0.6875rem] leading-[0.875rem] text-textSecondary', low ? 'top-0.5' : 'top-1', starred && !kept ? 'right-8' : 'right-1.5')}>
+    <span data-quote="" className={cn('pointer-events-none absolute left-1.5 text-[0.6875rem] leading-[0.875rem] text-textSecondary', low ? 'top-0.5' : 'top-1', starred && !kept ? 'right-8' : 'right-1.5')}>
       <Marked text={textOf({ ...thread, line: null }) || name} words="" className={cn('[overflow-wrap:anywhere]', QUOTE[quoteLines(tile)])} />
     </span>
   )
   return (
     <li className="group/tile relative min-w-0 snap-start">
-      <Tooltip content={name && signPieces(name)} className="max-w-72 whitespace-normal [overflow-wrap:anywhere]">
+      <ThreadPreviewCard title={subject} text={thread.text ?? ''} most={KEPT_TEXT} place="below">
         <Link to={`/board/${placeOf(thread)}`} aria-label={`/${board}/ ${name}${unread > 0 ? `, ${unreadLabel(unread)}` : ''}`} className={TILE} style={boardHue(hue)}>
           <span className={cn('absolute inset-0', archived && 'opacity-55', low && LOW_MARK)}>
             {thumb !== null ? (
@@ -115,7 +114,7 @@ function ThreadTile({ thread, round, tile, starred, kept, unread = 0, onStar }: 
           </span>
           <UnreadBadge count={unread} className={cn('right-1 top-auto', low ? 'bottom-0.5' : 'bottom-1')} />
         </Link>
-      </Tooltip>
+      </ThreadPreviewCard>
       <TileStar thread={thread} on={starred} plain={kept} low={low} onPress={onStar} />
     </li>
   )
@@ -205,7 +204,7 @@ export function ThreadTiles() {
   const failed = kept && favorites.failed
   return (
     <div ref={box} id="home-threads" role="tabpanel" aria-labelledby={`home-${tab}-title`} className="relative">
-      <div key={tab} className={cn('overflow-x-hidden', rows > RECENT_ROWS ? cn('snap-y snap-mandatory overflow-y-auto', HIDE_BARS) : 'overflow-y-hidden')} style={{ height }}>
+      <div key={tab} data-tip-clip="" className={cn('overflow-x-hidden', rows > RECENT_ROWS ? cn('snap-y snap-mandatory overflow-y-auto', HIDE_BARS) : 'overflow-y-hidden')} style={{ height }}>
         {shown ? (
           <ul ref={list} id={`home-${tab}-list`} aria-label={`${tab} threads`} aria-hidden={shown.length === 0 || undefined} className="grid" style={grid}>
             {shown.map((thread, at) => (

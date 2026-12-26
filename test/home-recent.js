@@ -156,6 +156,38 @@ const still = async (page, what) => {
 };
 const within = (box, outer) => box.left >= outer.left - 0.5 && box.right <= outer.right + 0.5 && box.top >= outer.top - 0.5 && box.bottom <= outer.bottom + 0.5;
 
+const OWN_TIME = /^\/api\/(groups\/trending|anon-requests)/;
+const COMMENT = `>be me\nthis is the start of a long comment ${'with many words in it '.repeat(20)}`.slice(0, 300);
+const cardOf = (page) =>
+  page.evaluate(() => {
+    const box = (el) => {
+      const at = el?.getBoundingClientRect();
+      return at ? { left: at.left, top: at.top, right: at.right, bottom: at.bottom } : null;
+    };
+    const tips = [...document.querySelectorAll('[role=tooltip]')].filter((tip) => getComputedStyle(tip).visibility === 'visible');
+    const lines = tips[0]?.querySelector('[data-preview] > .line-clamp-5');
+    return {
+      count: tips.length,
+      box: box(tips[0]),
+      words: tips[0]?.innerText ?? null,
+      parts: [...(tips[0]?.querySelectorAll('[data-preview] > *') ?? [])].map((part) => part.textContent),
+      green: [...(tips[0]?.querySelectorAll('.text-increase') ?? [])].map((part) => part.textContent),
+      cut: !!lines && lines.scrollHeight > lines.clientHeight + 2,
+      rows: lines ? Math.round(lines.clientHeight / parseFloat(getComputedStyle(lines).lineHeight)) : 0,
+      html: tips[0]?.querySelectorAll('img, a, button, script').length ?? 0,
+      window: { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
+    };
+  });
+const cardWhen = async (page, good, what) => {
+  let now;
+  for (const end = Date.now() + 6000; Date.now() < end; await wait(40)) {
+    now = await cardOf(page);
+    if (good(now)) return now;
+  }
+  throw new Error(`${what}: ${JSON.stringify(now)}`);
+};
+const apart = (a, b) => a.left >= b.right - 0.5 || a.right <= b.left + 0.5 || a.top >= b.bottom - 0.5 || a.bottom <= b.top + 0.5;
+
 const TESTS = {
   async tenInTwoRows(browser, engine) {
     const kept = mixed(10);
@@ -329,7 +361,7 @@ const TESTS = {
     const tip = page.getByRole('tooltip');
     await tip.waitFor();
     const box = await tip.boundingBox();
-    expect((await tip.textContent()) === kept[8].subject && box.x >= 0 && box.width <= 290, `${await tip.textContent()} ${JSON.stringify(box)}`);
+    expect((await tip.textContent()) === `${kept[8].subject}${kept[8].text}` && box.x >= 0 && box.width <= 290, `${await tip.textContent()} ${JSON.stringify(box)}`);
     expect((await edge()) !== rest, 'the border on hover');
     await page.mouse.move(2, 2);
     await tip.waitFor({ state: 'detached' });
@@ -337,9 +369,76 @@ const TESTS = {
     await page.keyboard.press('Shift');
     await page.locator('#home-recent-list a').nth(1).focus();
     await tip.waitFor();
-    expect((await tip.textContent()) === kept[1].subject, 'the subject on focus');
+    expect((await tip.textContent()).startsWith(kept[1].subject), 'the subject on focus');
+    await page.keyboard.press('Escape');
+    await tip.waitFor({ state: 'detached' });
+    expect(page.url() === `${BASE}/`, 'escape only closes the card');
     await page.keyboard.press('Enter');
     await page.waitForURL(`${BASE}/board/${kept[1].board}/t1`);
+  },
+  async preview(browser, engine) {
+    const odd = { 0: { text: COMMENT, excerpt: COMMENT.slice(0, 140) }, 1: { subject: '', text: 'only a comment', excerpt: null, archived: true }, 2: { text: '', excerpt: '' }, 3: { subject: '', text: '' }, 6: { text: '<img src=x onerror=alert(1)> **bold** https://a.example/x' } };
+    const kept = many(10, (i) => been(i, odd[i]));
+    for (const [width, height, textSize, shape] of [[1440, 900, 100, 'bubble'], [1280, 620, 125, 'block'], [800, 560, 100, 'soft']]) {
+      const at = `${width}x${height}`;
+      const page = await open(browser, { kept, width, height, textSize, shape, on: (p) => (p === '/api/me/watches' ? { watches: [], away: [] } : undefined) });
+      const { tiles } = await until(page, ({ tiles }) => tiles.length >= 6 && tiles.every(({ src, drawn }) => !src || drawn), 'tiles');
+      const tabs = await page.evaluate(() => ['recent', 'favorites'].map((tab) => document.querySelector(`#home-${tab}-title`).getBoundingClientRect().toJSON()));
+      await wait(500);
+      const before = page.asked.length;
+      for (const [i, { box }] of tiles.entries()) {
+        await page.mouse.move(width * 0.7, 6);
+        await cardWhen(page, ({ count }) => count === 0, `${at}: no card with the mouse away`);
+        await page.mouse.move((box.left + box.right) / 2, box.top + box.height * 0.6);
+        if (i === 3) {
+          await wait(700);
+          expect((await cardOf(page)).count === 0, `${at}: a card without a word`);
+          continue;
+        }
+        const words = kept[i].subject || kept[i].text;
+        const card = await cardWhen(page, ({ count, words: seen }) => count === 1 && seen.startsWith(words), `${at}: the card of tile ${i}`);
+        expect(within(card.box, card.window), `${at}: card ${i} leaves the window: ${JSON.stringify(card.box)}`);
+        expect([box, ...tabs].every((other) => apart(card.box, other)), `${at}: card ${i} covers its tile or a tab: ${JSON.stringify([card.box, box, tabs])}`);
+        if (i === 0) {
+          expect(card.parts[0] === kept[0].subject && card.parts[1].startsWith('>be methis is the start') && card.green.join() === '>be me', `${at}: ${JSON.stringify(card)}`);
+          expect(card.cut && card.rows === 5, `${at}: five lines and cut: ${card.rows}`);
+          await shoot(page, `${engine}-preview-${at}`);
+        }
+        if (i === 1) expect(card.parts.join('|') === 'only a comment', `${at}: only the comment: ${card.parts}`);
+        if (i === 2) expect(card.words === kept[2].subject, `${at}: only the title: ${card.words}`);
+        if (i === 6) expect(card.html === 0 && card.parts[1] === '<img src=x onerror=alert(1)> bold', `${at}: plain words: ${card.parts}`);
+      }
+      const { box: first } = tiles[0];
+      const { box: next } = tiles[1];
+      const star = await page.locator('#home-recent-list [data-star]').nth(1).boundingBox();
+      await page.mouse.move(first.left + 20, first.bottom - 10);
+      await cardWhen(page, ({ count, words }) => count === 1 && words.startsWith(kept[0].subject), `${at}: the first card`);
+      await page.mouse.move(next.left + 20, next.bottom - 10);
+      const passed = await cardWhen(page, ({ count, words }) => count === 1 && words === 'only a comment', `${at}: on to the next tile`);
+      expect(passed.count === 1, `${at}: ${passed.count} cards`);
+      await page.mouse.move(star.x + star.width / 2, star.y + star.height / 2);
+      await cardWhen(page, ({ count, words }) => count === 1 && words === 'favorite', `${at}: only the word of the star`);
+      await page.mouse.move(next.left + 20, next.bottom - 10);
+      await cardWhen(page, ({ count, words }) => count === 1 && words === 'only a comment', `${at}: back on the tile`);
+      await page.keyboard.press('Escape');
+      await cardWhen(page, ({ count }) => count === 0, `${at}: escape closes the card under the mouse`);
+      const asked = page.asked.slice(before).filter((p) => !OWN_TIME.test(p));
+      expect(asked.length === 0, `${at}: a hover asked for ${asked}`);
+      await page.context().close();
+    }
+  },
+  async previewFollowsTheServer(browser) {
+    const kept = [been(0, { text: 'words that were removed' }), been(1)];
+    let answer;
+    const held = new Promise((done) => (answer = done));
+    const page = await open(browser, { kept, on: (p) => (p === '/api/me/threads' ? held : undefined) });
+    await page.locator('#home-recent-list a').first().hover();
+    await cardWhen(page, ({ words }) => words?.includes('words that were removed'), 'the kept words before any answer');
+    answer({ posted: [{ ...been(2, { text: 'I only wrote in this one' }), at: NOW - 9e6 }], opened: kept.map((one, i) => ({ ...one, at: null, text: i ? one.text : null })) });
+    await cardWhen(page, ({ words }) => words === kept[0].subject, 'the removed words go');
+    expect(!(await page.evaluate(() => localStorage.getItem('threads:mine:id-ann'))).includes('removed'), 'the browser still keeps them');
+    await page.locator('#home-recent-list a').nth(2).hover();
+    await cardWhen(page, ({ words }) => words?.includes('I only wrote in this one'), 'a thread that was only posted in');
   },
   async steady(browser) {
     const kept = mixed(10);
