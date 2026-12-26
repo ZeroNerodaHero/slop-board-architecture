@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { html, open, pick, picked, press, redo, text, undo } from './fake-editor.ts';
+import { html, open, pick, picked, press, redo, takeOut, text, undo } from './fake-editor.ts';
 
 const { keepSplit } = await import('../src/infra/about-lines.ts');
 
@@ -65,4 +65,49 @@ test('the same split is kept once, in the place of the newest', () => {
   assert.deepEqual(splits, [split('six'), split('one')]);
   keepSplit(splits, split('one', 3));
   assert.deepEqual(splits, [split('six'), split('one'), split('one', 3)]);
+});
+
+const BREAK: [[number, number], [number, number]] = [
+  [0, 3],
+  [1, 0]
+];
+
+for (const md of ['- one\n\ntwo', 'one\n\n> two', '1. one\n\n**two**'])
+  for (const [what, inputType, from] of [
+    ['backspace', 'deleteContentBackward', BREAK[1]],
+    ['delete', 'deleteContentForward', BREAK[0]]
+  ] as const)
+    test(`the undo of a ${what} the browser made at a line's edge puts the caret back in ${JSON.stringify(md)}`, () => {
+      open(md);
+      const was = html();
+      for (let round = 1; round <= 3; round += 1) {
+        pick([...from]);
+        assert.equal(takeOut(inputType, ...BREAK), true, `round ${round}`);
+        assert.notEqual(html(), was, `round ${round}`);
+        undo(...BREAK);
+        assert.equal(html(), was, `round ${round}`);
+        assert.deepEqual(picked(), [from, from], `round ${round}`);
+      }
+      redo([0, 3]);
+      undo(...BREAK);
+      assert.deepEqual(picked(), [from, from]);
+    });
+
+test('a break picked by hand and deleted by the browser is picked again by its undo', () => {
+  open('- one\n\ntwo');
+  pick(...BREAK);
+  assert.equal(takeOut('deleteContentBackward', ...BREAK), true);
+  undo(...BREAK);
+  assert.deepEqual(picked(), BREAK);
+});
+
+test('the undo of a deleted word leaves the word picked', () => {
+  open('- one\n\ntwo');
+  pick([1, 3]);
+  assert.equal(takeOut('deleteWordBackward', [1, 0], [1, 3]), true);
+  undo([1, 0], [1, 3]);
+  assert.deepEqual(picked(), [
+    [1, 0],
+    [1, 3]
+  ]);
 });

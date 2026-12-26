@@ -691,6 +691,19 @@ export function press(inputType: string, data: string | null = null, over?: [Spo
   return own;
 }
 
+export function takeOut(inputType: string, from: Spot, to: Spot) {
+  const own = press(inputType, null, [from, to]);
+  if (!own) return false;
+  edit(() => {
+    pick(from, to);
+    clear();
+    pick(from);
+  });
+  input(inputType);
+  show(text());
+  return true;
+}
+
 export function rewrite(change: (html: string) => string) {
   box().innerHTML = change(html());
   past = past.map((step) => ({ ...step, was: change(step.was), now: change(step.now) }));

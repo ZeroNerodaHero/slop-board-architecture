@@ -148,6 +148,14 @@ function overBreak(line: HTMLElement, spot: Spot): boolean {
   return over.commonAncestorContainer === line && over.cloneContents().querySelector('br') !== null;
 }
 
+export function onlyBreak(root: HTMLElement, spot: Spot): boolean {
+  const over = document.createRange();
+  over.setStart(spot.startContainer, spot.startOffset);
+  over.setEnd(spot.endContainer, spot.endOffset);
+  if (/[^ \n\u200b]/.test(over.toString())) return false;
+  return lineAt(root, spot.startContainer) !== lineAt(root, spot.endContainer) || over.cloneContents().querySelector('br') !== null;
+}
+
 const boxed = (part: Node) => inside(document.createElement('div'), part) as HTMLElement;
 
 export function pickOver(root: HTMLElement, spot: Spot): Picked | null {
