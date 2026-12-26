@@ -1,8 +1,8 @@
 import { RiPlayFill } from '@remixicon/react';
-import { type CSSProperties, useState } from 'react';
+import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react';
 
 import { type MediaItem, mediaKey } from '@/infra/media-gallery';
-import { isBeside, stripSpot, stripTiles, type Turn } from '@/infra/media-strip';
+import { isBeside, stripSpot, type StripSpot, stripTiles, type Turn, turnShown } from '@/infra/media-strip';
 import { cn } from '@/utils/cn';
 
 export type TileLook = 'picture' | 'sensitive' | 'gone';
@@ -100,14 +100,31 @@ export function MediaStrip({ items, at, loop, turn, count, lookOf, srcOf, onLoad
   const [was, setWas] = useState(() => ({ at, key, place: 0, by: 0 as Turn }));
   const spot = stripSpot(was, at, key, items.length, loop, turn);
   if (spot !== was) setWas(spot);
-  const tiles = stripTiles(at, items.length, loop, spot.by);
+  const row = useRef<HTMLDivElement | null>(null);
+  const [rested, setRested] = useState<StripSpot | null>(null);
+  useLayoutEffect(() => {
+    if (spot.by === 0) return;
+    const slides = [...(row.current?.children ?? [])].flatMap((tile) => tile.getAnimations());
+    if (slides.length === 0) {
+      setRested(spot);
+      return;
+    }
+    let left = false;
+    void Promise.allSettled(slides.map((slide) => slide.finished)).then(() => {
+      if (!left) setRested(spot);
+    });
+    return () => {
+      left = true;
+    };
+  }, [spot]);
+  const tiles = stripTiles(at, items.length, loop, turnShown(spot, rested));
   return (
     <div
       aria-hidden
       data-media-strip=""
       className={cn('absolute bottom-0 left-1/2 h-[var(--strip)] w-[calc(2*var(--tile)+52px)] -translate-x-1/2 select-none pt-1.5 [@media(max-height:500px)]:pt-1', HOVER)}
     >
-      <div className="relative h-[var(--tile)]">
+      <div ref={row} className="relative h-[var(--tile)]">
         {tiles.map(({ offset, index }) => {
           const item = items[index]!;
           const src = srcOf(item);
