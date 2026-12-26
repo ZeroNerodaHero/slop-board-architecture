@@ -6885,7 +6885,8 @@
       "pr": 777,
       "how": [
         "Errors and \"saved\" go in a window or in a spot kept free for them.",
-        "Questions open a window."
+        "Questions open a window.",
+        "The page behind stands still when a window opens or closes."
       ],
       "also": [
         "layout shift",

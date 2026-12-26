@@ -5,6 +5,7 @@ import { RouterProvider } from 'react-router-dom';
 import { askOnReturn, loadMe } from '@/infra/atoms/auth-atoms';
 import { followLogin } from '@/infra/atoms/profile-atoms';
 import { applyStoredShape, applyStoredTextSize, applyStoredTheme } from '@/infra/atoms/settings-atoms';
+import { installBarRoom } from '@/infra/bar-room';
 import { installChunkReload } from '@/infra/chunk-reload';
 import { installDesktopLogin } from '@/infra/desktop/login';
 import { startEvents } from '@/infra/events';
@@ -27,6 +28,8 @@ if (!root) throw new Error('index.html has no #root');
 applyStoredTheme();
 applyStoredTextSize();
 applyStoredShape();
+
+installBarRoom();
 
 installReporting();
 
