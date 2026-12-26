@@ -25,7 +25,7 @@ const LOCK_WAIT: Duration = Duration::from_secs(15);
 const STEP: Duration = Duration::from_secs(60);
 const STOPPING: Duration = Duration::from_secs(15);
 const STEPS_BEFORE_THE_OLD_ONE_IS_GONE: u32 = 4;
-const CUT_OFF_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
+pub(crate) const CUT_OFF_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 const RUNNER_FILES: [&str; 18] = [
     "api/src/main.rs",
     "api/src/slot_ctl.rs",
@@ -181,7 +181,10 @@ impl Follow {
     }
 
     pub(crate) fn view(&self, root: &Path, with_error: bool) -> Value {
-        let last = read_last(root);
+        let mut last = read_last(root);
+        if last.action == "failed" && last.version == self.own {
+            last = Last { action: "ok".into(), error: String::new(), ..last.settled() };
+        }
         let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if status.is_empty() {
             status = if self.on { format!("running {}", self.own) } else { "off".into() };
@@ -1169,6 +1172,68 @@ mod tests {
         c.forget_when_for_test(26 * 60);
         let seen = c.runner_follow_status().await;
         assert!(tells(&seen), "gone in the middle of a new try: {seen}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_swap_to_a_newer_tag_long_after_a_refused_pull_makes_no_alert_while_it_goes_on() {
+        let root = dir("again-swap");
+        let up = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (u, r) = (up.clone(), root.clone());
+        let app = Router::new().route("/follow", get(move || {
+            let code = if u.load(std::sync::atomic::Ordering::SeqCst) { StatusCode::OK } else { StatusCode::BAD_GATEWAY };
+            let seen = follow(PathBuf::from("docker")).view(&r, true);
+            async move { (code, Json(seen)) }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let hours_ago = (chrono::Utc::now() - chrono::TimeDelta::hours(3)).to_rfc3339();
+        let refused = Last { pulls: 5, since: hours_ago.clone(), ..Last::new("failed", "v906", "v903", "x") };
+        write_last(&root, &refused.start("v907", "v903"));
+        assert_eq!(read_last(&root).since, hours_ago);
+        let c = stats(&root, &base);
+        assert!(!tells(&c.runner_follow_status().await));
+        up.store(false, std::sync::atomic::Ordering::SeqCst);
+        for secs in [0, 300, 290] {
+            c.forget_when_for_test(secs);
+            let seen = c.runner_follow_status().await;
+            assert_eq!((seen["status"].as_str(), seen["last"]["action"].as_str()), (Some("the runner did not answer"), Some("started")), "{seen}");
+            assert!(!tells(&seen), "the swap still goes on: {seen}");
+        }
+        c.forget_when_for_test(11);
+        let seen = c.runner_follow_status().await;
+        assert!(tells(&seen), "gone for 10 minutes: {seen}");
+        write_last(&root, &Last::new("ok", "v907", "v903", ""));
+        up.store(true, std::sync::atomic::Ordering::SeqCst);
+        c.forget_when_for_test(0);
+        let seen = c.runner_follow_status().await;
+        assert_eq!(seen["last"]["action"], "ok");
+        assert!(!tells(&seen), "{seen}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_failed_version_that_a_person_put_on_does_not_say_failed_while_it_runs() {
+        let root = dir("again-runs");
+        tagged(&root);
+        docker_whose_pull(&root, "exit 1");
+        let (runner, _) = serving(&root).await;
+        deployed(&runner, "v906").await;
+        let (by_hand, base) = serving_with(&root, Follow { own: "v906".into(), ..follow(root.join("docker")) }).await;
+        by_hand.follow.close_tries(&root);
+        let seen = stats(&root, &base).runner_follow_status().await;
+        assert_eq!((seen["last"]["action"].as_str(), seen["last"]["error"].as_str()), (Some("ok"), Some("")), "{seen}");
+        assert!(!tells(&seen), "{seen}");
+        let open: Value = reqwest::get(&base).await.unwrap().json().await.unwrap();
+        assert_eq!(open["follows_main"]["last"]["action"], "ok", "{open}");
+        assert_eq!(read_last(&root).action, "failed", "the record keeps it");
+        let (back, base) = serving(&root).await;
+        assert_eq!(stats(&root, &base).runner_follow_status().await["last"]["action"], "failed");
+        deployed(&back, "v906").await;
+        older(&root, 60);
+        stats_looks(&root, &back, &base).await;
+        assert_eq!(pulls(&root), 1, "taken off by hand, it is not put back");
         let _ = std::fs::remove_dir_all(&root);
     }
 

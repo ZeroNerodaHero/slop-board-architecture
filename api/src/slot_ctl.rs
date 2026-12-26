@@ -1157,8 +1157,9 @@ impl Ctl {
             None => {
                 let mut kept = cached.map(|(_, v)| v).unwrap_or_else(|| json!({ "on": null, "version": "", "last": {} }));
                 kept["status"] = json!("the runner did not answer");
+                let gone = kept["at"].as_str().and_then(time_of).is_none_or(|at| chrono::Utc::now() - at > crate::runner_follow::CUT_OFF_AFTER);
                 let last = &mut kept["last"];
-                if last["action"] == "started" && last["since"].as_str().is_some_and(|since| !pull_quiet(since, chrono::Utc::now())) {
+                if gone && last["action"] == "started" && last["since"].as_str().is_some_and(|since| !pull_quiet(since, chrono::Utc::now())) {
                     last["action"] = json!("failed");
                     last["error"] = json!("the runner did not answer");
                 }
@@ -1711,8 +1712,12 @@ impl Ctl {
         let mut follow = self.follow.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((at, seen)) = follow.runner_seen.as_mut() {
             *at = Instant::now().checked_sub(RUNNER_SEEN_FOR).unwrap_or(*at);
-            if let Some(since) = seen["last"]["since"].as_str().and_then(time_of) {
-                seen["last"]["since"] = json!((since - chrono::TimeDelta::seconds(secs)).to_rfc3339());
+            let earlier = |t: &Value| t.as_str().and_then(time_of).map(|t| json!((t - chrono::TimeDelta::seconds(secs)).to_rfc3339()));
+            if let Some(answered) = earlier(&seen["at"]) {
+                seen["at"] = answered;
+            }
+            if let Some(since) = earlier(&seen["last"]["since"]) {
+                seen["last"]["since"] = since;
             }
         }
     }
