@@ -124,6 +124,7 @@ test('italic words that meet italic words are saved as one stretch', () => {
   assert.equal(line('<em>one</em>\u200b<em></em><span><em>ten</em></span> on'), '*oneten* on');
   assert.equal(line('<strong>x</strong><em>one</em><em>ten</em><em>six</em>'), '**x***onetensix*');
   assert.equal(line('<em><s>one</s></em><em><s>ten</s></em>'), '*~~one~~~~ten~~*');
+  assert.equal(line('<em>one</em><em><em>ten</em></em>'), '*oneten*');
   assert.equal(line('<em>one</em><em> ten</em>'), '*one* *ten*');
   assert.equal(htmlToMarkdown('<ul><li><em>one</em><em>ten</em></li></ul>'), '- *oneten*');
   assert.equal(htmlToMarkdown('<h2><em>one</em><em>ten</em></h2>'), '## *oneten*');
@@ -144,7 +145,6 @@ test('marks that meet and look right are saved as before', () => {
   assert.equal(line(`${LINK}one</a>${LINK}ten</a>`), '[one](https://x.example/a)[ten](https://x.example/a)');
   assert.equal(line('<span data-size="lg">one</span><span data-size="lg">ten</span>'), '{lg|one}{lg|ten}');
   assert.equal(line('<em>one</em>*<em>ten</em>'), '*one***ten*');
-  assert.equal(line('<em>one</em><em><em>ten</em></em>'), '*one***ten**');
 });
 
 test('a typed star is a plain sign wherever it would be read as a mark', () => {

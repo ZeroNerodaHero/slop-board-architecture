@@ -932,7 +932,8 @@ function inStyle(el: HEl, attrs: string, open: readonly HEl[]): HEl {
   const own = STYLED.filter(([, , on]) => style && on.test(style));
   el.worn = [...above, ...own.map(([tag]) => tag)];
   const lit = ([tag, tags]: (typeof STYLED)[number]) => above.includes(tag) || open.some((n) => tags.has(n.tag));
-  const again = STYLED.some((look) => look[1].has(el.tag) && (above.includes(look[0]) || (own.includes(look) && lit(look))));
+  const inside = (tags: ReadonlySet<string>) => open.some((n) => n.head < 0 && tags.has(n.tag));
+  const again = STYLED.some((look) => look[1].has(el.tag) && (above.includes(look[0]) || inside(look[1]) || (own.includes(look) && lit(look))));
   return own.reduce<HEl>(
     (kid, look) => (lit(look) || look[1].has(el.tag) ? kid : { tag: look[0], href: '', size: null, head: -1, kids: [kid] }),
     again ? { ...el, tag: 'span' } : el

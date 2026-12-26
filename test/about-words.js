@@ -1635,6 +1635,33 @@ for (const [what, md, at, keys, want, html] of [
     }
   ]);
 
+for (const phone of [false, true])
+  for (const [md, at, keys, want, html] of [
+    ['**summer sale**', 'sale', ' **now**', '**summer sale now**', '<p><strong>summer sale now</strong></p>'],
+    ['**summer sale**', 'summer', ' **big**', '**summer big sale**', '<p><strong>summer big sale</strong></p>'],
+    ['*summer sale*', 'sale', ' *now*', '*summer sale now*', '<p><em>summer sale now</em></p>'],
+    ['*summer sale*', 'summer', ' *big*', '*summer big sale*', '<p><em>summer big sale</em></p>'],
+    ['~~summer sale~~', 'sale', ' ~~now~~', '~~summer sale now~~', '<p><s>summer sale now</s></p>'],
+    ['~~summer sale~~', 'summer', ' ~~big~~', '~~summer big sale~~', '<p><s>summer big sale</s></p>'],
+    ['# summer sale', 'sale', ' **now**', '**summer sale now**', '<p><strong>summer sale now</strong></p>'],
+    ['# summer sale', 'summer', ' **big**', '**summer big sale**', '<p><strong>summer big sale</strong></p>'],
+    ['# My **best** friends', 'best', ' **old**', '# My **best old** friends', '<h2>My <strong>best old</strong> friends</h2>'],
+    ['{lg|**summer sale**}', 'summer', ' **big** red', '{lg|**summer big red sale**}', '<p><span data-size="lg"><strong>summer big red sale</strong></span></p>'],
+    ['**summer sale**', 'summer', ' *big*', '**summer *big* sale**', '<p><strong>summer <em>big</em> sale</strong></p>'],
+    ['*summer sale*', 'summer', ' **big**', '*summer **big** sale*', '<p><em>summer <strong>big</strong> sale</em></p>']
+  ])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: ${keys} typed after ${at} in ${md} shows no signs`,
+      async (browser, user) => {
+        const page = await edit(browser, user, phone, md, async (box) => {
+          await box.caret(at);
+          await box.page.keyboard.type(keys);
+          return want;
+        });
+        expect(page === html, `the page has ${page}`);
+      }
+    ]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
   const todo = CASES.filter(([name], i) => ONLY.test(name) && i % PARTS === PART - 1);
