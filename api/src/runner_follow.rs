@@ -196,6 +196,8 @@ impl Follow {
             out["last"]["error"] = json!(last.error);
             if let Some(due) = last.again().filter(|_| last.from == self.own) {
                 out["last"]["again"] = json!(due.to_rfc3339());
+            }
+            if !last.since.is_empty() {
                 out["last"]["since"] = json!(last.since);
             }
         }
@@ -496,7 +498,7 @@ pub(crate) async fn replace(runner: Arc<Runner>, version: String, held: tokio::s
 fn cut_off(runner: &Runner) -> bool {
     let last = read_last(&runner.root);
     let old = chrono::DateTime::parse_from_rfc3339(&last.at).is_ok_and(|at| chrono::Utc::now() - at.to_utc() > CUT_OFF_AFTER);
-    let left = last.action == "started" && last.pulls > 0 && last.from == runner.follow.own && old;
+    let left = last.action == "started" && !last.since.is_empty() && last.from == runner.follow.own && old;
     left && runner.busy.try_lock().is_ok() && matches!(deploy_lock(&runner.root), Ok(Some(_)))
 }
 
@@ -1103,6 +1105,13 @@ mod tests {
         older(&root, 3600);
         assert!(tells(&stats_looks(&root, &after, &base).await));
         assert_eq!(pulls(&root), 1);
+        let first = Last { action: "failed".into(), version: "v905".into(), pulls: 1, ..read_last(&root) };
+        for (before, alert) in [(first, true), (Last::default(), false)] {
+            write_last(&root, &before.start("v906", "v903"));
+            older(&root, 601);
+            let seen = stats_looks(&root, &after, &base).await;
+            assert_eq!(tells(&seen), alert, "a newer tag cut off tells what was held back, a first one is as before: {seen}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1131,10 +1140,10 @@ mod tests {
         let root = dir("again-gone");
         let up = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let at = |secs: i64| (chrono::Utc::now() - chrono::TimeDelta::seconds(secs)).to_rfc3339();
-        let since = Arc::new(Mutex::new(at(120)));
-        let (u, s, due) = (up.clone(), since.clone(), at(60));
+        let action = Arc::new(Mutex::new("failed"));
+        let (u, a, due, since) = (up.clone(), action.clone(), at(60), at(120));
         let app = Router::new().route("/follow", get(move || {
-            let last = json!({ "action": "failed", "version": "v906", "from": "v903", "at": due, "error": "x", "again": due, "since": *s.lock().unwrap() });
+            let last = json!({ "action": *a.lock().unwrap(), "version": "v906", "from": "v903", "at": due, "error": "x", "again": due, "since": since });
             let code = if u.load(std::sync::atomic::Ordering::SeqCst) { StatusCode::OK } else { StatusCode::BAD_GATEWAY };
             async move { (code, Json(json!({ "on": true, "status": "x", "version": "v903", "last": last }))) }
         }));
@@ -1150,7 +1159,16 @@ mod tests {
         c.forget_when_for_test(26 * 60);
         let seen = c.runner_follow_status().await;
         assert!(tells(&seen), "{seen}");
-        *since.lock().unwrap() = String::new();
+        up.store(true, std::sync::atomic::Ordering::SeqCst);
+        *action.lock().unwrap() = "started";
+        let c = stats(&root, &base);
+        assert_eq!(c.runner_follow_status().await["last"]["action"], "started");
+        up.store(false, std::sync::atomic::Ordering::SeqCst);
+        c.forget_when_for_test(0);
+        assert_eq!(c.runner_follow_status().await["last"]["action"], "started", "it may just be replacing itself");
+        c.forget_when_for_test(26 * 60);
+        let seen = c.runner_follow_status().await;
+        assert!(tells(&seen), "gone in the middle of a new try: {seen}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

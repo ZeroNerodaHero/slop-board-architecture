@@ -3565,7 +3565,7 @@ async fn stats_check(app: &App) -> (String, String, bool) {
         }
     }
     if last.again().is_some() && last.from != build {
-        last = last.closed();
+        last = if last.version == build { Run { status: "ok".into(), error: String::new(), ..last.closed() } } else { last.closed() };
         app.slots.write_stats_run(last.clone());
     }
     let ended = match last.status.as_str() {
@@ -5754,13 +5754,16 @@ mod tests {
         let kept = std::fs::read(dir.join("slot-state.json")).unwrap();
         let (mut other, _, unused) = stats_env("hand-v901", vec![]).await;
         Arc::get_mut(&mut other.cfg).unwrap().version = "v901".into();
-        let by_hand = stats_again(&other, &dir, &runner);
         let _ = std::fs::remove_dir_all(&unused);
-        stats_tick(&by_hand).await;
-        assert!(stats_alerts(&app), "the alert is not held for a try that never comes");
+        stats_tick(&stats_again(&other, &dir, &runner)).await;
+        assert_eq!((app.slots.stats_run().status.as_str(), stats_alerts(&app)), ("ok", false), "it runs, so there is nothing to tell");
         stats_older(&dir, 60);
         stats_tick(&app).await;
         assert_eq!(swaps(&root), 1);
+        std::fs::write(dir.join("slot-state.json"), &kept).unwrap();
+        Arc::get_mut(&mut other.cfg).unwrap().version = "v899".into();
+        stats_tick(&stats_again(&other, &dir, &runner)).await;
+        assert!(stats_alerts(&app), "the alert is not held for a try that never comes");
         std::fs::write(dir.join("slot-state.json"), kept).unwrap();
         stats_older(&dir, 3700);
         stats_tick(&app).await;

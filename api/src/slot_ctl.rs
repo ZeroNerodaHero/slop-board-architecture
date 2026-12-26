@@ -1157,6 +1157,11 @@ impl Ctl {
             None => {
                 let mut kept = cached.map(|(_, v)| v).unwrap_or_else(|| json!({ "on": null, "version": "", "last": {} }));
                 kept["status"] = json!("the runner did not answer");
+                let last = &mut kept["last"];
+                if last["action"] == "started" && last["since"].as_str().is_some_and(|since| !pull_quiet(since, chrono::Utc::now())) {
+                    last["action"] = json!("failed");
+                    last["error"] = json!("the runner did not answer");
+                }
                 kept
             }
         };
