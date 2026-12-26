@@ -1225,6 +1225,22 @@ if (ENGINE === 'chromium')
         return '1. one\n\n日本';
       }
     ],
+    ...[
+      ['**', '**efgh**', '{xl|**gh**}'],
+      ['***', '***efgh***', '{xl|***gh***}']
+    ].flatMap(([sign, second, rest]) =>
+      ['', ', undone and done again'].map((again) => [
+        `composing from one big ${sign} line into the next keeps the rest big${again}`,
+        `- {xl|**abcd**}\n{xl|${second}}\nijk`,
+        async ({ page, caret }) => {
+          await caret('abcd', 2);
+          for (let i = 0; i < 5; i += 1) await page.keyboard.press('Shift+ArrowRight');
+          await (await compose(page)).send('Input.insertText', { text: '日本' });
+          if (again) await pressAll(page, [UNDO, REDO, UNDO, REDO]);
+          return `- {xl|**ab日本**}${rest}\n\nijk`;
+        }
+      ])
+    ),
     [
       'backspace while composing at the start of a line joins nothing',
       TWO,
@@ -1422,7 +1438,7 @@ if (ENGINE === 'chromium')
         await composeOver(box, 7);
         const line = (await box.page.locator(`${INK} > :first-child`).innerText()).trim();
         expect(line === 'one t日本ten', `the line is ${JSON.stringify(line)}`);
-        return `{lg|**[one t]${LINK}日本**}[ten](https://x.example/b)\n\n${rest}`;
+        return `{lg|**[one t]${LINK}日本**}{sm|[ten](https://x.example/b)}\n\n${rest}`;
       });
     }
   ]);

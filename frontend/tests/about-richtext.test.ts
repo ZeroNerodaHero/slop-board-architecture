@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { boldHeadsHtml, htmlToMarkdown, levelSize, markdownToHtml, sameSize, SIZE_BASE, SIZE_LEVELS, SIZE_WORDS, sizeLevel, textSize } from '../src/infra/about-blocks.ts';
+import { boldHeadsHtml, htmlToMarkdown, levelSize, markdownToHtml, sameSize, SIZE_BASE, SIZE_LEVELS, SIZE_WORDS, sizeLevel, STYLE_SIZES, TEXT_SIZES, textSize } from '../src/infra/about-blocks.ts';
 
 test('sized, italic and struck text survives the editor html', () => {
   const samples = ['{lg|big} and {xs|tiny}', '**{2xl|loud}** *it* ~~gone~~', '{xl|**bold** *it* ~~gone~~}', 'one {sm|two}\n{lg|three}', '{lg|a \\} b}'];
@@ -46,6 +47,23 @@ test('a look the browser wrote as a style on a sized word or a link is kept', ()
   assert.equal(htmlToMarkdown(`<p>${sm('font-weight: bold; font-style: italic;')}${xs}</p>`), '***{sm|c}***{xs|de}');
   assert.equal(htmlToMarkdown('<p><a href="https://x.example/a" style="font-weight: bold;">c</a>d</p>'), '**[c](https://x.example/a)**d');
   assert.equal(htmlToMarkdown('<p><em style="font-weight: bold;">c</em>d</p>'), '***c***d');
+});
+
+test('a size the browser wrote as a style on a mark or a link is kept', () => {
+  const classes = readFileSync(new URL('../src/shared-components/about/HtmlView.tsx', import.meta.url), 'utf8');
+  assert.deepEqual(Object.values(STYLE_SIZES), [...TEXT_SIZES]);
+  for (const [style, size] of Object.entries(STYLE_SIZES)) {
+    assert.ok(classes.includes(`[data-size="${size}"]]:text-[length:${style.replaceAll(' ', '')}]`), style);
+    for (const [tag, mark] of [
+      ['strong', '**'],
+      ['em', '*'],
+      ['s', '~~']
+    ])
+      assert.equal(htmlToMarkdown(`<p><${tag} style="font-size: ${style};">c</${tag}>d</p>`), `{${size}|${mark}c${mark}}d`);
+    assert.equal(htmlToMarkdown(`<p><a href="https://x.example/a" style="font-size: ${style};">c</a>d</p>`), `{${size}|[c](https://x.example/a)}d`);
+  }
+  assert.equal(htmlToMarkdown('<p><strong style="font-size: min(1.5em, 8rem); font-style: italic;">c</strong>d</p>'), '*{xl|**c**}*d');
+  for (const style of ['0.875rem', '21px', 'inherit']) assert.equal(htmlToMarkdown(`<p><strong style="font-size: ${style};">c</strong>d</p>`), '**c**d');
 });
 
 test('a look that is there as a tag and as a style is written once', () => {
