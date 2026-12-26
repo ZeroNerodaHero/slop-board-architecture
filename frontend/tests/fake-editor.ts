@@ -227,8 +227,8 @@ class FakeElement extends FakeNode {
   }
   matches(what: string): boolean {
     return what.split(',').some((one) => {
-      const [, name = '', key] = /^\*?([a-z0-9]*)(?:\[([a-z-]+)\])?$/.exec(one.trim()) ?? assertKnown(one);
-      return (!name || name.toUpperCase() === this.nodeName) && (!key || this.names.has(key));
+      const [, name = '', key, part = ''] = /^\*?([a-z0-9]*)(?:\[([a-z-]+)(?:\*="([^"]+)")?\])?$/.exec(one.trim()) ?? assertKnown(one);
+      return (!name || name.toUpperCase() === this.nodeName) && (!key || (this.names.has(key) && String(this.names.get(key)).includes(part)));
     });
   }
   closest(what: string): FakeElement | null {

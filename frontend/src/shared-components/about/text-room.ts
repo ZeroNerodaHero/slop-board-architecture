@@ -1,9 +1,9 @@
 export const GAP = 'gap';
 const LINES = 'p,div,li,h2,h3,blockquote';
-const ARMED: readonly [string, string, string][] = [
-  ['bold', 'b', 'b,strong'],
-  ['italic', 'i', 'i,em'],
-  ['strikeThrough', 's', 's,strike,del']
+const ARMED: readonly [string, string, string, string][] = [
+  ['bold', 'b', 'b,strong', 'font-weight: bold'],
+  ['italic', 'i', 'i,em', 'font-style: italic'],
+  ['strikeThrough', 's', 's,strike,del', 'line-through']
 ];
 
 type Spot = Pick<Range, 'startContainer' | 'startOffset' | 'endContainer' | 'endOffset'>;
@@ -256,6 +256,18 @@ export function spotIn(root: HTMLElement): Range | null {
   const s = window.getSelection();
   const r = s && s.rangeCount > 0 ? s.getRangeAt(0) : null;
   return r && root.contains(r.commonAncestorContainer) ? r : null;
+}
+
+export function keepLook(root: HTMLElement) {
+  const at = spotIn(root)?.cloneRange();
+  if (!at?.collapsed) return;
+  toText(at);
+  const word = at.startContainer;
+  if (!(word instanceof Text) || !word.length || at.startOffset !== 0) return;
+  const looks = ARMED.filter(([, , tags, style]) => closest(word, `${tags},[style*="${style}"]`, root));
+  const line = lineAt(root, word);
+  const broken = line !== null && partOf(line, at, true).querySelector('br') !== null;
+  if (looks.some(([command]) => broken || !document.queryCommandState(command))) window.getSelection()?.collapse(word, 0);
 }
 
 function placeAt(root: HTMLElement, offset: number): [Node, number] {
