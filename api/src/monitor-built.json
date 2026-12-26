@@ -4312,19 +4312,18 @@
     {
       "id": "phone-profile",
       "group": "phone",
-      "name": "phone profile card",
-      "what": "Shows a person's joined day, friends and buttons above their page.",
+      "name": "phone profile",
+      "what": "Shows a person's picture, name and status, with their page right under it.",
       "where": "open a profile on a phone",
       "date": "2026-12-22",
       "pr": 1199,
       "how": [
-        "On your own page the buttons are \"edit profile\" and \"friends\".",
+        "On your own page the pencil edits your about page.",
         "On someone else's you can add them, and message them once you are friends.",
         "A long bio is cut short, and a tap opens all of it."
       ],
       "also": [
         "mobile profile",
-        "joined date",
         "full bio",
         "read more"
       ]
@@ -6982,6 +6981,13 @@
     }
   ],
   "removed": [
+    {
+      "id": "phone-profile-facts",
+      "name": "buttons, bell and joined line on the phone profile",
+      "what": "\"edit profile\", \"friends\", the bell, the joined day and the friend count. Settings, friends and notifications are on the account page, behind your picture on the home page.",
+      "date": "2026-12-25",
+      "pr": 2087
+    },
     {
       "id": "phone-site-stats",
       "name": "site totals on the phone boards tab",

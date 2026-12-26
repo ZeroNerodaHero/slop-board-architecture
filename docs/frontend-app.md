@@ -119,9 +119,6 @@ The commit the pages were built from. Filled in by vite `define` (see vite.confi
 `export function ago`: How long ago something was, in words: "just now", "12 min ago", "3 hr ago", "2 days ago".
 The units and the rounding of `since`, and the same `now`.
 
-`export function monthOf`: The month something happened, in the viewer's time zone: "october 2026". No clock: a month
-does not age the way `ago` does.
-
 ## `frontend/src/utils/tabs.ts`
 
 `export function roveTabs`: The keys of a `role="tablist"` whose tabs are buttons that open on a click: arrows move the

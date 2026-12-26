@@ -2,9 +2,8 @@ import { useAtomValue } from 'jotai';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { openChats, openDm } from '@/infra/atoms/dm-atoms';
+import { openDm } from '@/infra/atoms/dm-atoms';
 import { follow, followingAtom, followingFailedAtom, loadFollowing, unfollow } from '@/infra/atoms/follow-atoms';
-import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { FRIEND_WORDS, friendState } from '@/infra/friend-words';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -12,41 +11,40 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import type { ProfilePeek } from '@/shared-components/ProfilePopup';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { cn } from '@/utils/cn';
-import { monthOf } from '@/utils/since';
 
-export const CARD = 'flex flex-col gap-3 border-b border-primaryStroke px-4 py-3.5';
+export const ACTIONS = 'flex gap-2 px-3 pt-3';
 export const ACTION = 'h-11 min-w-0 flex-1 px-2 text-[13px]';
 
-export const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const shortMonth = (iso: string) => monthOf(iso).replace(/^(\w{3})\w*/, '$1');
-
-export function Facts({ id, since, count }: { id?: string; since?: string | null; count?: string | null }) {
-  return (
-    <p id={id} className="h-4 truncate font-code text-xs text-textTertiary">
-      {[since && `joined ${shortMonth(since)}`, count].filter(Boolean).join(' · ')}
-    </p>
-  );
-}
+const room = (tab: boolean) => (tab ? 'px-3 pb-3 pt-0.5' : 'p-3');
 
 export function ProfileEmpty() {
   return <p className="px-5 py-10 text-center font-code text-xs text-textTertiary">nothing here yet</p>;
 }
 
-export function PhoneProfileLoading() {
+function ActionBones() {
+  return (
+    <>
+      <Bone className="h-11 flex-1" />
+      <Bone className="h-11 flex-1" />
+    </>
+  );
+}
+
+export function PhoneProfileLoading({ mine, tab = false }: { mine: boolean | undefined; tab?: boolean }) {
   return (
     <Skeleton id="profile-loading" label="loading profile" className="-mx-4">
-      <div className={CARD}>
-        <Bone className="h-4 w-40" />
-        <div className="flex gap-2">
-          <Bone className="h-11 flex-1" />
-          <Bone className="h-11 flex-1" />
+      {mine === false && (
+        <div className={ACTIONS}>
+          <ActionBones />
         </div>
-      </div>
-      <div className="flex flex-col gap-3 p-3">
-        <Bone className="h-24 rounded-card" />
-        <Bone className="h-32 rounded-card" />
-        <Bone className="h-32 rounded-card" />
-      </div>
+      )}
+      {mine !== undefined && (
+        <div className={cn('flex flex-col gap-3', room(tab))}>
+          <Bone className="h-24 rounded-card" />
+          <Bone className="h-32 rounded-card" />
+          <Bone className="h-32 rounded-card" />
+        </div>
+      )}
     </Skeleton>
   );
 }
@@ -97,69 +95,49 @@ function FriendButton({ name, addedYou }: { name: string; addedYou?: boolean }) 
 
 interface PhoneProfileProps {
   phone?: boolean;
+  tab?: boolean;
   name: string;
   mine: boolean;
   editing: boolean;
   peek: ProfilePeek;
-  joined?: string | null;
-  followers?: number;
   children: ReactNode;
 }
 
-export function PhoneProfile({ phone = true, name, mine, editing, peek, joined, followers, children }: PhoneProfileProps) {
+export function PhoneProfile({ phone = true, tab = false, name, mine, editing, peek, children }: PhoneProfileProps) {
   const following = useAtomValue(followingAtom);
   const unknown = useAtomValue(meAtom) !== null && following === undefined;
   const { card, presence } = peek;
-  const friends = (following ?? []).filter((f) => f.mutual);
-  const friend = friends.find((f) => f.name === name);
-  const since = card?.joined_at ?? joined;
-  const fans = card?.followers ?? followers;
-  const count = mine ? following && counted(friends.length, 'friend') : typeof fans === 'number' ? counted(fans, 'follower') : null;
+  const friend = following?.find((f) => f.mutual && f.name === name);
 
   useEffect(() => {
-    if (phone && store.get(followingFailedAtom)) void loadFollowing();
-  }, [phone]);
+    if (phone && !mine && store.get(followingFailedAtom)) void loadFollowing();
+  }, [phone, mine]);
 
   return (
     <div className={phone ? cn(!editing && '-mx-4') : 'contents'}>
-      {phone && !editing && (
-        <div id="profile-card" className={CARD}>
-          <Facts id="profile-facts" since={since} count={count} />
-          <div aria-busy={!mine && unknown ? true : undefined} className="flex gap-2">
-            {mine ? (
-              <>
-                <Button id="profile-edit" size="sm" onClick={() => openUserModal('profile')} className={ACTION}>
-                  edit profile
-                </Button>
-                <Button id="profile-friends" size="sm" onClick={openChats} className={ACTION}>
-                  friends
-                </Button>
-              </>
-            ) : unknown ? (
-              <>
-                <Bone className="h-11 flex-1" />
-                <Bone className="h-11 flex-1" />
-              </>
-            ) : (
-              <>
-                <FriendButton name={name} addedYou={card?.follows_you} />
-                <Button
-                  id="profile-message"
-                  size="sm"
-                  disabled={!friend}
-                  onClick={() =>
-                    friend && openDm({ id: '', name, avatar: friend.avatar, verified: friend.verified, bio: friend.bio, presence: presence ?? friend.presence })
-                  }
-                  className={ACTION}
-                >
-                  message
-                </Button>
-              </>
-            )}
-          </div>
+      {phone && !mine && (
+        <div id="profile-actions" aria-busy={unknown ? true : undefined} className={ACTIONS}>
+          {unknown ? (
+            <ActionBones />
+          ) : (
+            <>
+              <FriendButton name={name} addedYou={card?.follows_you} />
+              <Button
+                id="profile-message"
+                size="sm"
+                disabled={!friend}
+                onClick={() =>
+                  friend && openDm({ id: '', name, avatar: friend.avatar, verified: friend.verified, bio: friend.bio, presence: presence ?? friend.presence })
+                }
+                className={ACTION}
+              >
+                message
+              </Button>
+            </>
+          )}
         </div>
       )}
-      <div className={!phone ? 'contents' : editing ? 'pt-[calc(0.6875rem+4px)]' : 'p-3'}>{children}</div>
+      <div className={!phone ? 'contents' : editing ? 'pt-[calc(0.6875rem+4px)]' : room(tab)}>{children}</div>
     </div>
   );
 }
