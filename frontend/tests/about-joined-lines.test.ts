@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { htmlToMarkdown } from '../src/infra/about-blocks.ts';
-import { composedLine, drawnLine, joinedLine, pickedLine } from '../src/infra/about-lines.ts';
+import { composedLine, drawnLine, joinedLine, pickedLine, seenHtml } from '../src/infra/about-lines.ts';
 import { inline } from '../src/infra/markdown.ts';
 
 type Case = { engine: string; md: string; first: string; second: string; left: string };
@@ -220,4 +220,16 @@ test('a letter over a break inside a paragraph keeps the marks the lines share',
   assert.equal(pickedLine('<strong>one</strong>', '<strong>ten</strong>', '', true), null);
   assert.equal(pickedLine('<strong></strong>', '<strong>ten</strong>', 'q', true), null);
   assert.equal(pickedLine('<strong>one</strong>', '<strong>ten</strong>', 'q'), null);
+});
+
+test('a left over font size and a bare span do not count as a difference', () => {
+  for (const [html, seen] of [
+    ['<p>a</p>', '<p>a</p>'],
+    ['<p><span style="font-size: 0.875rem;">a</span></p>', '<p>a</p>'],
+    ['<p><span>a<span data-size="lg">b<span>c</span></span></span></p>', '<p>a<span data-size="lg">bc</span></p>'],
+    ['<p><b style="font-size: 14px; font-weight: 400;">a</b></p>', '<p><b style="font-weight: 400;">a</b></p>'],
+    ['<p><a href="https://x.example/a" style="font-weight: bold; font-size: 14px;">a</a></p>', '<p><a href="https://x.example/a" style="font-weight: bold;">a</a></p>'],
+    ['<p><span data-size="lg" style="font-size: 14px;">a</span></p>', '<p><span data-size="lg">a</span></p>']
+  ] as const)
+    assert.equal(seenHtml(html), seen);
 });

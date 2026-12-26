@@ -603,6 +603,38 @@ if (ENGINE === 'chromium')
       }
     ]);
 
+if (ENGINE === 'chromium')
+  for (const [second, key, left] of [
+    ['summer days', 'Backspace', '{lg|wet road}ummer days'],
+    ['summer days', 'Enter', '{lg|wet road}\n\nummer days'],
+    ['**summer** days', 'Backspace', '{lg|wet road}**ummer** days']
+  ])
+    for (const [where, back] of [
+      ['at the end', 2],
+      ['there', 1]
+    ])
+      CASES.push([
+        `undo after ${key} over two lines, enter over a break and one letter ${where} keeps two lines before ${second}`,
+        async (browser, user) => {
+          await edit(browser, user, false, `house\n\n{lg|wet roads}\n\n${second}\n\nthe end`, async ({ page, caret }) => {
+            const lines = () => page.locator(INK).evaluate((el) => [...el.children].map((line) => line.textContent).join('|'));
+            await caret('wet road');
+            await pressAll(page, ['Shift+ArrowRight', 'Shift+ArrowRight', 'Shift+ArrowRight', key]);
+            const was = await lines();
+            await caret('house');
+            await pressAll(page, ['Shift+ArrowRight', 'Enter']);
+            if (back === 2) await caret('the end');
+            await page.keyboard.type('k');
+            for (let i = 0; i < back; i += 1) {
+              await page.keyboard.press(UNDO);
+              await page.waitForTimeout(100);
+              expect((await lines()) === was, `undo ${i + 1} shows ${await lines()}`);
+            }
+            return `house\n\n${left}\n\nthe end`;
+          });
+        }
+      ]);
+
 const BREAKS = [
   ['one two\n\n**six ten**', 'one two\n\n**xsix ten**'],
   ['one two\n\n*six ten*', 'one two\n\n*xsix ten*'],
