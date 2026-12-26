@@ -1,10 +1,11 @@
 # search of the whole site
 
 one box that finds boards, threads, groups and people, or only the threads of one board. phones have it, on the home and on a
-board (`frontend/src/app/search/phone-search.tsx`), and a computer has it left of the bell on `/board`, a board, its archive and
-its threads (`frontend/src/app/search/desk-search.tsx`). both share the state (`search-state.ts`), the field
+board (`frontend/src/app/search/phone-search.tsx`), and a computer has it left of the bell on `/board`
+(`frontend/src/app/search/desk-search.tsx`). both share the state (`search-state.ts`), the field
 (`search-field.tsx`) and what is asked (`search-lists.tsx`, `infra/site-search.ts`). a phone draws `SearchResults.tsx`, a computer
-`desk-results.tsx`. it never finds replies: the search inside
+`desk-results.tsx`. on a computer a board, its archive and the thread list beside a thread search in place, in the list the page
+already has (`frontend/src/app/board/board-search.ts`, see "a board on a computer"). it never finds replies: the search inside
 a thread does.
 
 ## the route
@@ -41,6 +42,7 @@ a thread does.
 archived, that have every word in the title or in the first post, newest first.
 
 - 20 at most. `before=<no of the last one>` gives the next ones.
+- `archived=true` leaves the open threads out. `archivedAt` says when a thread was archived, and is null for an open one.
 - a board that is not there, was taken down or is hidden by the login (`board_filter_boards`) gives the same empty answer as
   words that are nowhere, so the answer does not tell which it is.
 - the letters, the words, the time limit and the 180 a minute are the same, and both searches count together.
@@ -101,7 +103,7 @@ the field can hold one board as a chip (`chip` of `SearchBox`), and then only th
 
 - on a phone a board page and its archive open the search with their board in it. the phone home and `/board` open it empty, and a board's name between
   slashes and a space (`/tech/ `) becomes the chip (`namedBoard`), there and on a phone board. on a computer the board of a board page is not a chip that can go:
-  see "on a computer".
+  see "a board on a computer".
 - the x takes it out, and so does backspace before the first letter. the words stay, the field keeps the focus, and the same words
   are asked for the whole site at once. closing and opening brings the board's chip back.
 - with a chip the field holds an invisible letter (`GUARD`) before the words, because a phone keyboard may send no key for a
@@ -148,46 +150,60 @@ found threads. each card has the name of its board, also under the chip of a boa
 - with favorites (`frontend-app.md`, "favorite threads"), the 4 last starred stand above them as two rows of small cards, under
   "favorites" and "recent". hidden words and boards count there too, and a late answer never pushes the rows on screen down.
 
-## on a computer
+## all boards on a computer
 
-`DeskSearch` is the `search` of `PageFrame` on `/board`, a board, its archive and its threads: 300px wide, and under 1200px it
-shrinks to 176px before the title is cut, on a board and its archive to 212px, so a long name and the word search still fit. the
-filter button and the + of a board, and a thread's pictures button, are left of it, so it never moves.
+`DeskSearch` is the `search` of `PageFrame` on `/board`: 300px wide, and under 1200px it shrinks to 176px before the title is cut.
 
-- while the search is on, the results take the place of the board's threads. nothing hangs over the page. the header, the banner
-  above the threads and the filter button and + in the header stay where they are. a short title (`recent threads`, `12 threads`,
-  `20+ threads`) is the first line over the results.
-- the results (`desk-results.tsx`) are loaded when somebody first focuses the field. they are the board's own cards (`CatalogTile`)
-  in the board's own grid (`CATALOG_GRID`), also for somebody who reads the board as a list. a card has its board's name on
-  `/board` when the results can be from several boards, `archive` for an archived thread, and the found line in place of the first words.
+- while the search is on, the results (`DeskPage`, `desk-results.tsx`) take the place of the list of boards, under a short title
+  (`recent threads`, `12 threads`, `20+ threads`). nothing hangs over the page and the header stays where it is.
+- the results are loaded when somebody first focuses the field. they are a board's own cards (`CatalogTile`) in a board's own grid
+  (`CATALOG_GRID`). a card has its board's name when the results can be from several boards, `archive` for an archived thread, and
+  the found line in place of the first words.
 - they show threads only. the boards, groups and people of the same answer are left out.
-- a click, a letter or arrow down opens it, tab alone does not. with nothing typed `/board` has "your threads" of all boards,
-  also while there is a chip, and a board has only the ones of that board. with none of them the page keeps its own threads.
-- on a board, its archive and its threads the search never leaves that board. its name stands in the field as a plain label without
-  an x (`SearchChip` without `onDrop`), and a typed `/other/` or backspace at the start are words like any others. on `/board` a typed
-  `/tech/` still makes a chip that can be taken away.
+- a click, a letter or arrow down opens it, tab alone does not. with nothing typed it has "your threads" of all boards, also while
+  there is a chip. with none the page stays.
+- a typed `/tech/` makes a chip that can be taken away.
 - the first answer leaves what is on the screen until it is there, and a later one the answer before it.
 - escape clears the words, then closes. the x in the field closes at once. with nothing typed a click outside the field and the cards
-  closes too, with words it does not. it is a click and not a press down, so a tap never lands on the thread that comes back under it.
-- arrow down goes from the field to the first card, the arrows go through the grid, and up from the first row is the field again. tab
-  follows the page: the x of a chip on `/board`, the x of the field, the bell, the cards. on a board the filter button and the + come before the field. the number of threads is told (`role="status"`).
-- each entry of the browser's history keeps its own search (`desk:<key>` in `searchesAtom`, the last 20). a thread opened from the
-  results starts with an empty field, and back shows the same results at the same place.
+  closes too, with words it does not. it is a click and not a press down, so a tap never lands on what comes back under it.
+- arrow down goes from the field to the first card, the arrows go through the grid, and up from the first row is the field again
+  (`search-keys.ts`). the number of threads is told (`role="status"`).
+- each entry of the browser's history keeps its own search (`desk:<key>` in `searchesAtom`, the last 20), so back from a thread shows
+  the same results at the same place.
+- the list's scroll place is kept with the search of the history entry (`under` in `keptAt`), so closing puts the list back also
+  after a result and back. while the field has the focus on `/board`, the page has no `scroll-padding-top`: with it the browser
+  takes the caret in the sticky header for hidden and scrolls the list a bit for every letter.
 
-where the results lie:
+## a board on a computer
 
-- a board and its archive (`BoardColumn`): in the board's own scroller, below the banner. the threads are
-  hidden, not removed, and their scroll place is put back when it closes. the scrollbar stays or stays away as it was, so nothing
-  moves sideways.
-- a thread, and a board that is still loading (`DeskArea` with `over`): over the list and the thread, which stay as they are under it (`inert`),
-  with their scroll, a half written reply and what is playing.
-- `/board` (`DeskPage`): in the page, in place of the list of boards. the list's scroll place is kept with the search of
-  the history entry (`under` in `keptAt`), so closing puts the list back also after a result and back.
-  while the field has the focus there, the page has no `scroll-padding-top`: with it the browser takes the caret in the
-  sticky header for hidden and scrolls the list a bit for every letter.
+a board and its archive have the same field at the same place (`BoardField`), with the board's name as a plain label. under 1200px
+it shrinks to 212px, so a long name and the search still fit. the filter button and the + are left of it. a press on it does nothing
+but put the cursor there. words take the threads that do not match out of the list. the order, the view, the cards and everything
+else on the page stay.
 
-- the old wide box of a board, which only filtered the loaded threads, is gone. the thread list beside a thread still filters
-  that way (`BoardSearch`, `useBoardQuery`), and its words go when the thread is left.
+- the words are kept per board and per archive (`useBoardQuery`), so an opened thread and back shows the same words, the same
+  threads and the same place. leaving the board or the account forgets them.
+- `useBoardCards` narrows the list in memory with every letter. every word has to be in the title or anywhere in the first post,
+  whatever its length, so one more letter only takes threads away. found words are marked. when the word is not in the
+  start of the text that a card shows, the card shows the line with the word (`lineOf`).
+- the list of a board has the whole first post of each thread (`opText`), so nothing is asked and `no threads found` shows at once. only a
+  thread that came in live is cut (280 letters, `FEED_CHARS`) until the list is read again. while there is one, the server is
+  asked too, and `no threads found` waits for it.
+- the archive is loaded in pages. a search in it narrows the loaded ones at once and asks for the others with `archived=true`, 20
+  at a time as the end comes near. they are put in at their place by `archivedAt`. one letter alone only looks at the loaded ones.
+- 100 threads are drawn, and 100 more as the end comes near (`useDrawnCards`). a search counts from 100 again.
+- the threads of the board that were drawn stay in the page while a search hides them (`hidden`), so clearing the words draws no picture again.
+- every letter filters the whole list at once, and the first paint has all the cards that fit in the window (`usePainted`). cards below that had to be built, and the marks on them, follow in the next frame. clearing the words is one step, so the scroll place is right at once.
+  the scroll place from before the search comes back with them.
+- with words the list starts under the banner, or stays where it is when the banner is in sight. the scrollbar stays or stays away as it was, so
+  nothing moves sideways.
+- escape or the x clears the words. the arrows go through the found cards as above.
+
+the header of an open thread has no search. the thread list beside it has one in its top row (`SideSearch`): the search button is left of
+the hidden words button, and pressed it becomes a field from the left edge up to that button, which does not move. it holds the
+words of the board, so a thread opened from a search has the list as it was on the board. the open thread always stays in the list.
+escape clears, then closes. the x closes. an empty field closes with a press elsewhere. in a window under 1024px the list is a
+sheet with its own field (`BoardSearchBox`), with the same words.
 
 ## the bar
 

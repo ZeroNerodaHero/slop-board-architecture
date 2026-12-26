@@ -476,7 +476,7 @@
       "how": [
         "The top has the name, the thread and post counts, and a picture taken from one of its threads.",
         "Pinned threads come first, then the ones with the newest replies.",
-        "New threads and replies show up without a reload, and the list is read again when you come back to the page.",
+        "New threads and replies show up without a reload, and the list is read again when you come back to the page. On a computer it draws 100 threads at a time as you scroll.",
         "If it fails to load it offers \"try again\"."
       ],
       "also": [
@@ -663,7 +663,7 @@
       "how": [
         "Drag its edge to make it 200 to 480 pixels wide; the width is remembered.",
         "Wider sidebars show picture cards, then two or three columns.",
-        "Rest the mouse on a card to read more of its text.",
+        "Rest the mouse on a card to read more of its text. The search button above the list turns into a field that makes the list shorter as you type.",
         "On a narrower window the thread subject is a button that opens the same list."
       ],
       "also": [
@@ -685,8 +685,7 @@
       "how": [
         "It is one line of text, like 29i / 50r / 20m ago.",
         "A new or a deleted reply changes it without a reload.",
-        "Rest the mouse on the time to read the full date.",
-        "On a narrow window it goes away, so the subject keeps its room."
+        "Rest the mouse on the time to read the full date."
       ],
       "also": [
         "image count",
@@ -3957,14 +3956,14 @@
       "group": "search",
       "name": "search threads on a board",
       "what": "Finds threads on the board you have open as you type.",
-      "where": "any board, its archive or a thread, the search box next to the bell; on a phone, the round search button on a board",
+      "where": "any board or its archive, the search box next to the bell; next to an open thread, the search button above the thread list; on a phone, the round search button on a board",
       "date": "2026-12-17",
       "pr": 914,
       "how": [
-        "It looks through all threads of the board, also archived ones, with the whole first post. It shows their pictures and loads more as you scroll.",
-        "On a computer it only looks on the board you are on. On a phone, press the x on the board's name to search every board.",
-        "Before you type it shows the last 10 threads you were on: on a phone from all boards, on a computer from this board. On a computer they take the place of the board's threads until you close the search.",
-        "It does not look in replies."
+        "On a computer the board's own list gets shorter with every letter. The order and the cards stay, and clearing the words brings every thread back where you were.",
+        "It looks at titles and whole first posts, not at replies. On a computer the archive has its own search. On a phone archived threads are in the results too.",
+        "The words stay while you open a thread and come back. They are gone when you leave the board.",
+        "On a phone it shows the last 10 threads you were on before you type. Press the x on the board's name to search every board."
       ],
       "also": [
         "find thread",
@@ -4021,7 +4020,7 @@
       "group": "search",
       "name": "search all boards on a computer",
       "what": "Finds threads on every board in one box.",
-      "where": "the boards page on a computer, the search box next to the bell; on a board, take the board's name out of the box",
+      "where": "the boards page on a computer, the search box next to the bell",
       "link": "https://nodentity.xyz/board",
       "date": "2026-12-25",
       "pr": 2099,

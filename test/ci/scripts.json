@@ -41,6 +41,7 @@
     { "script": "dm-sheet-drag", "on": "build", "engines": ["chromium", "webkit"], "seconds": 50 },
     { "script": "dm-window", "on": "dev", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "draft-upload", "on": "dev", "engines": ["chromium"], "seconds": 15 },
+    { "script": "board-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": 90 },
     { "script": "desk-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "escape-composing", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "favorite-threads", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },

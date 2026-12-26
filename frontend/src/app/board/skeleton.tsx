@@ -1,11 +1,8 @@
 import type { ReactNode } from 'react'
 
 import { SideBones, storedListWidth } from '@/app/board/ThreadSidebar'
-import { DeskArea } from '@/app/search/desk-search'
-import type { Board } from '@/contracts/model'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
-import { cn } from '@/utils/cn'
 
 export const STAGE = 'flex h-full min-h-0 items-stretch gap-6 overflow-clip max-md:block max-md:h-[calc(var(--vvh,100dvh)-var(--banner-h,0px)-var(--title-row,3.5rem)-1rem)]'
 
@@ -107,7 +104,6 @@ export function BoardSkeleton({
   open,
   archive,
   mobile,
-  board,
   aside,
   search,
   searchMin
@@ -117,14 +113,13 @@ export function BoardSkeleton({
   open: boolean
   archive: boolean
   mobile: boolean
-  board: Board | null
   aside?: ReactNode
-  search: ReactNode
+  search?: ReactNode
   searchMin?: string
 }) {
   return (
     <PageFrame wide shell fit boardHead titleId={titleId} title={title ?? <TitleBone />} aside={aside} search={search} searchMin={searchMin}>
-      <div className={cn(STAGE, 'relative')}>
+      <div className={STAGE}>
         {open ? (
           <>
             {!mobile && (
@@ -148,7 +143,6 @@ export function BoardSkeleton({
             {!archive && listView() ? <RowBones /> : <TileBones />}
           </Skeleton>
         )}
-        {board && !mobile && <DeskArea over page={board} />}
       </div>
     </PageFrame>
   )

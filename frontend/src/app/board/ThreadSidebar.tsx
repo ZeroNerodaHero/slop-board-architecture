@@ -1,16 +1,20 @@
 import { RiChat3Line, RiCloseLine, RiEyeLine, RiImageLine } from '@remixicon/react'
-import { type MouseEvent, type PointerEvent, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { memo, type MouseEvent, type PointerEvent, type ReactNode, type RefObject, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { BoardHead, BoardSearch, BoardSearchBox, CatalogGrid, NoThreads, OpText, opLines } from '@/app/board/catalog'
+import { type BoardCards, type DrawnCard, useDrawnCards } from '@/app/board/board-search'
+import { BoardHead, BoardSearchBox, CatalogGrid, NoThreads, OpText, opLines } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { HideWordsButton } from '@/app/board/prefs'
+import { SideSearch } from '@/app/board/side-search'
+import { FoundText } from '@/app/search/Marked'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { ICON_BUTTON } from '@/shared-components/Collapsible'
 import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
+import { signsIn } from '@/shared-components/about/sign-font'
 import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { signPieces } from '@/shared-components/direction-marks'
@@ -65,7 +69,7 @@ function layoutOf(manual: ListVariant | null, band: Band): { variant: ListVarian
   return { variant: 'f', cols: band === 'f3' ? 3 : 2 }
 }
 
-function CardStats({ card, now }: { card: ThreadCard; now: number }) {
+const CardStats = memo(function CardStats({ card, now }: { card: ThreadCard; now: number }) {
   const when = shortAgo(card.bumpedAt, now)
   const pill = useRef<HTMLSpanElement>(null)
   const [width, setWidth] = useState(0)
@@ -75,7 +79,7 @@ function CardStats({ card, now }: { card: ThreadCard; now: number }) {
   useLayoutEffect(() => {
     const el = pill.current?.parentElement
     if (!el) return
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth))
+    const ro = new ResizeObserver(() => el.clientWidth > 0 && setWidth(el.clientWidth))
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
@@ -119,7 +123,7 @@ function CardStats({ card, now }: { card: ThreadCard; now: number }) {
       )}
     </span>
   )
-}
+})
 
 function shortAgo(at: number, now: number): string {
   const mins = Math.max(0, Math.floor((now - at) / 60000))
@@ -130,13 +134,13 @@ function shortAgo(at: number, now: number): string {
   return `${Math.floor(hours / 24)}d`
 }
 
-function RowTitle({ text, className, plain }: { text: string; className: string; plain?: boolean }) {
+function RowTitle({ text, words, className, plain }: { text: string; words: string; className: string; plain?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null)
   const [cut, setCut] = useState(false)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const measure = () => setCut(el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
+    const measure = () => el.clientWidth > 0 && setCut(el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
@@ -144,23 +148,23 @@ function RowTitle({ text, className, plain }: { text: string; className: string;
   }, [text, className])
   const node = (
     <span ref={ref} className={className}>
-      {signPieces(text)}
+      {words ? <FoundText text={text} signs={signsIn(text)} words={words} anywhere /> : signPieces(text)}
     </span>
   )
   if (plain || !cut) return node
   return <Tooltip content={text}>{node}</Tooltip>
 }
 
-function ThreadRow({
+const ThreadRow = memo(function ThreadRow({
   board,
   card,
   active,
   variant,
   now,
+  words,
   onPick
-}: {
+}: DrawnCard & {
   board: string
-  card: ThreadCard
   active: boolean
   variant: ListVariant
   now: number
@@ -175,7 +179,7 @@ function ThreadRow({
     </span>
   )
   const lines = opLines(card.excerpt)
-  const title = (className: string) => <RowTitle text={card.subject} className={className} plain={lines.length > 0} />
+  const title = (className: string) => <RowTitle text={card.subject} words={words} className={className} plain={lines.length > 0} />
   const link = (className: string, body: ReactNode) => {
     const node = (
       <Link
@@ -202,127 +206,104 @@ function ThreadRow({
     )
   }
   if (variant === 'e') {
-    return (
-      <li>
-        {link(
-          cn(
-            'flex min-w-0 flex-col overflow-hidden rounded-card border outline-none focus-visible:border-primaryBlue',
-            active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
-          ),
-          <>
-            {(card.thumb || card.video) && (
-              <span className="relative block aspect-[8/5] w-full overflow-hidden bg-background">
-                <LeadThumb src={card.thumb} video={card.video} side={320} />
-                <CardStats card={card} now={now} />
-              </span>
-            )}
-            <span className="flex items-start px-1.5 py-1">
-              {title('min-w-0 w-full line-clamp-2 text-sm font-normal leading-4 text-textPrimary')}
-            </span>
-          </>
+    return link(
+      cn(
+        'flex min-w-0 flex-col overflow-hidden rounded-card border outline-none focus-visible:border-primaryBlue',
+        active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
+      ),
+      <>
+        {(card.thumb || card.video) && (
+          <span className="relative block aspect-[8/5] w-full overflow-hidden bg-background">
+            <LeadThumb src={card.thumb} video={card.video} side={320} />
+            <CardStats card={card} now={now} />
+          </span>
         )}
-      </li>
+        <span className="flex items-start px-1.5 py-1">
+          {title('min-w-0 w-full line-clamp-2 text-sm font-normal leading-4 text-textPrimary')}
+        </span>
+      </>
     )
   }
   if (variant === 'f') {
-    return (
-      <li>
-        {link(
-          cn(
-            'flex min-w-0 flex-col gap-1 rounded-card border p-0.5 outline-none focus-visible:border-primaryBlue',
-            active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
-          ),
-          <>
-            {card.thumb || card.video ? (
-              <span className="relative block aspect-square w-full overflow-hidden rounded-card bg-background">
-                <LeadThumb src={card.thumb} video={card.video} side={320} />
-                <CardStats card={card} now={now} />
-              </span>
-            ) : (
-              <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-card bg-backgroundTertiary p-1 text-center text-xs leading-4 text-textSecondary">
-                <span className="line-clamp-4">{signPieces(card.subject)}</span>
-                <CardStats card={card} now={now} />
-              </span>
-            )}
-            <span className="flex items-start px-0.5">
-              {title('min-w-0 w-full line-clamp-2 text-xs font-normal leading-4 text-textPrimary')}
-            </span>
-          </>
+    return link(
+      cn(
+        'flex min-w-0 flex-col gap-1 rounded-card border p-0.5 outline-none focus-visible:border-primaryBlue',
+        active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
+      ),
+      <>
+        {card.thumb || card.video ? (
+          <span className="relative block aspect-square w-full overflow-hidden rounded-card bg-background">
+            <LeadThumb src={card.thumb} video={card.video} side={320} />
+            <CardStats card={card} now={now} />
+          </span>
+        ) : (
+          <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-card bg-backgroundTertiary p-1 text-center text-xs leading-4 text-textSecondary">
+            <span className="line-clamp-4">{words ? <FoundText text={card.subject} signs={signsIn(card.subject)} words={words} anywhere /> : signPieces(card.subject)}</span>
+            <CardStats card={card} now={now} />
+          </span>
         )}
-      </li>
+        <span className="flex items-start px-0.5">
+          {title('min-w-0 w-full line-clamp-2 text-xs font-normal leading-4 text-textPrimary')}
+        </span>
+      </>
     )
   }
   if (variant === 'b') {
-    return (
-      <li>
-        {link(
-          cn(
-            'flex h-6 min-w-0 items-center gap-1.5 rounded-control border px-1 outline-none focus-visible:border-primaryBlue',
-            active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
-          ),
-          <>
-            <span className="relative h-5 w-5 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background">
-              <LeadThumb src={card.thumb} video={card.video} side={160} mark={null} />
-            </span>
-            {title('min-w-0 flex-1 truncate text-xs font-normal text-textPrimary')}
-            {card.replies > 0 && count}
-          </>
-        )}
-      </li>
+    return link(
+      cn(
+        'flex h-6 min-w-0 items-center gap-1.5 rounded-control border px-1 outline-none focus-visible:border-primaryBlue',
+        active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
+      ),
+      <>
+        <span className="relative h-5 w-5 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background">
+          <LeadThumb src={card.thumb} video={card.video} side={160} mark={null} />
+        </span>
+        {title('min-w-0 flex-1 truncate text-xs font-normal text-textPrimary')}
+        {card.replies > 0 && count}
+      </>
     )
   }
   if (variant === 'c') {
-    return (
-      <li>
-        {link(
-          cn(
-            'flex min-w-0 flex-col gap-0.5 rounded-control border-l-2 px-1.5 py-1 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
-            active ? 'border-l-primaryBlue' : 'border-l-transparent hover:bg-backgroundTertiary'
-          ),
-          <>
-            {title('line-clamp-2 text-sm font-normal leading-4 text-textPrimary')}
-            <span className="text-xs tabular-nums text-textTertiary">{`${card.replies} · ${shortAgo(card.bumpedAt, now)}`}</span>
-          </>
-        )}
-      </li>
+    return link(
+      cn(
+        'flex min-w-0 flex-col gap-0.5 rounded-control border-l-2 px-1.5 py-1 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
+        active ? 'border-l-primaryBlue' : 'border-l-transparent hover:bg-backgroundTertiary'
+      ),
+      <>
+        {title('line-clamp-2 text-sm font-normal leading-4 text-textPrimary')}
+        <span className="text-xs tabular-nums text-textTertiary">{`${card.replies} · ${shortAgo(card.bumpedAt, now)}`}</span>
+      </>
     )
   }
   if (variant === 'd') {
-    return (
-      <li className="border-b border-primaryStroke last:border-b-0">
-        {link(
-          cn(
-            'flex min-w-0 items-baseline gap-1 rounded-control px-1 py-1 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
-            active ? 'text-primaryBlue' : 'text-textPrimary'
-          ),
-          <>
-            <span className="shrink-0 font-code text-xs text-textTertiary">{`no.${card.opNum}`}</span>
-            {title('min-w-0 flex-1 truncate text-sm font-normal')}
-            <span className="shrink-0 text-xs tabular-nums text-textTertiary">{`(${card.replies})`}</span>
-          </>
-        )}
-      </li>
+    return link(
+      cn(
+        'flex min-w-0 items-baseline gap-1 rounded-control px-1 py-1 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
+        active ? 'text-primaryBlue' : 'text-textPrimary'
+      ),
+      <>
+        <span className="shrink-0 font-code text-xs text-textTertiary">{`no.${card.opNum}`}</span>
+        {title('min-w-0 flex-1 truncate text-sm font-normal')}
+        <span className="shrink-0 text-xs tabular-nums text-textTertiary">{`(${card.replies})`}</span>
+      </>
     )
   }
-  return (
-    <li>
-      {link(
-        cn(
-          'flex min-w-0 items-start gap-2 rounded-control border px-1.5 py-1 outline-none focus-visible:border-primaryBlue',
-          active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
-        ),
-        <>
-          {title('min-w-0 flex-1 line-clamp-2 text-sm font-normal leading-4 text-textPrimary')}
-          {count}
-        </>
-      )}
-    </li>
+  return link(
+    cn(
+      'flex min-w-0 items-start gap-2 rounded-control border px-1.5 py-1 outline-none focus-visible:border-primaryBlue',
+      active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
+    ),
+    <>
+      {title('min-w-0 flex-1 line-clamp-2 text-sm font-normal leading-4 text-textPrimary')}
+      {count}
+    </>
   )
-}
+}, (was, now) => now.hidden || (was.card === now.card && was.active === now.active && was.variant === now.variant && was.now === now.now && was.words === now.words))
 
 function ThreadSidebarList({
   board,
-  active,
+  list,
+  drawn,
   total,
   currentSlug,
   variant,
@@ -330,7 +311,8 @@ function ThreadSidebarList({
   onPick
 }: {
   board: string
-  active: ThreadCard[]
+  list: BoardCards
+  drawn: DrawnCard[]
   total: number | null
   currentSlug: string
   variant: ListVariant
@@ -338,9 +320,9 @@ function ThreadSidebarList({
   onPick?: () => void
 }) {
   const now = useNow()
-  if (active.length === 0) return <NoThreads id="thread-list-empty" total={total} className="py-8 text-xs" />
   return (
     <div className="flex flex-col gap-2">
+      {list.cards.length === 0 && <NoThreads id="thread-list-empty" total={total} search={list} className="py-8 text-xs" />}
       <ul
         className={cn(
           variant === 'f' && (cols === 3 ? 'grid grid-cols-3 gap-1.5' : 'grid grid-cols-2 gap-1.5'),
@@ -350,12 +332,27 @@ function ThreadSidebarList({
           (variant === 'a' || variant === 'c') && 'gap-0.5'
         )}
       >
-        {active.map((card) => (
-          <ThreadRow key={card.slug} board={board} card={card} active={card.slug === currentSlug} variant={variant} now={now} onPick={onPick} />
+        {drawn.map(({ card, hidden, words }) => (
+          <li key={card.slug} hidden={hidden} className={variant === 'd' ? 'border-b border-primaryStroke last:border-b-0' : undefined}>
+            <ThreadRow board={board} card={card} hidden={hidden} active={card.slug === currentSlug} variant={variant} now={now} words={words} onPick={onPick} />
+          </li>
         ))}
       </ul>
     </div>
   )
+}
+
+const MORE_PX = 600
+const ROW_LEAST = 36
+
+function nearEnd(nav: HTMLElement | null, grow: (() => void) | null) {
+  if (nav && grow && nav.clientHeight > 0 && nav.scrollHeight - nav.scrollTop - nav.clientHeight < MORE_PX) grow()
+}
+
+function useSideCards(list: BoardCards, board: string, currentSlug: string, navRef: RefObject<HTMLElement | null>) {
+  const { drawn, grow } = useDrawnCards(list, board, board, Math.ceil(window.innerHeight / ROW_LEAST), currentSlug)
+  useLayoutEffect(() => nearEnd(navRef.current, grow), [grow])
+  return { drawn, near: () => nearEnd(navRef.current, grow) }
 }
 
 export function SideBones() {
@@ -453,14 +450,16 @@ function Head({ board, count, color }: { board: string; count: number | string; 
 
 export function ThreadSidebar({
   board,
-  active,
+  list,
+  shown = [],
   total,
   currentSlug,
   catalog = false,
   loading = false
 }: {
   board: Board
-  active: ThreadCard[]
+  list: BoardCards
+  shown?: DrawnCard[]
   total: number | null
   currentSlug: string
   catalog?: boolean
@@ -477,6 +476,10 @@ export function ThreadSidebar({
   const prevSlug = useRef(currentSlug)
   const anchor = useRef<number | null>(null)
   const lock = useRef(false)
+  const words = useRef(list.words)
+  const top = useRef(0)
+  const rest = useRef<{ slug: string; top: number } | null>(null)
+  const { drawn, near } = useSideCards(list, board.slug, catalog ? '' : currentSlug, navRef)
   const drag = useRef<{ id: number; now: number; stop: () => void } | null>(null)
   const manual = useManualVariant()
   const [band] = useMeasuredBand(asideRef, width)
@@ -518,7 +521,7 @@ export function ThreadSidebar({
     }
     held.current = holdKey
     threadHeld.current = currentSlug
-  }, [holdKey, currentSlug, active.length])
+  }, [holdKey, currentSlug, list.cards.length])
   useLayoutEffect(() => {
     const nav = navRef.current
     const opened = !catalog && wasCatalog.current
@@ -566,7 +569,22 @@ export function ThreadSidebar({
     }
     return () => ro?.disconnect()
   }, [catalog, currentSlug, laid.variant, laid.cols])
+  useLayoutEffect(() => {
+    const was = words.current
+    words.current = list.words
+    const nav = navRef.current
+    if (catalog || !nav || nav.clientHeight < 1 || was === list.words) return
+    if (!was) rest.current = { slug: currentSlug, top: top.current }
+    const floor = sideFloor(nav)
+    const row = nav.querySelector('[aria-current="page"]')
+    const middle = row instanceof HTMLElement ? nav.scrollTop + row.getBoundingClientRect().top - nav.getBoundingClientRect().top - (nav.clientHeight - row.offsetHeight) / 2 : floor
+    nav.scrollTop = list.words ? Math.min(floor, top.current) : rest.current?.slug === currentSlug ? rest.current.top : Math.max(floor, middle)
+    top.current = nav.scrollTop
+    if (row) anchor.current = row.getBoundingClientRect().top - nav.getBoundingClientRect().top
+  }, [catalog, currentSlug, list.words])
   const onNavScroll = () => {
+    top.current = navRef.current?.scrollTop ?? 0
+    near()
     if (lock.current) return
     const nav = navRef.current
     const row = nav?.querySelector('[aria-current="page"]')
@@ -615,7 +633,7 @@ export function ThreadSidebar({
     >
       {catalog ? (
         <div className="p-1">
-          <CatalogGrid id="board-catalog" cards={active} color={color} total={total} />
+          <CatalogGrid id="board-catalog" list={list} drawn={shown} color={color} total={total} />
         </div>
       ) : (
       <nav
@@ -633,17 +651,22 @@ export function ThreadSidebar({
             </div>
             <div data-list-start>
               <div className="sticky top-0 z-30 flex items-center gap-1 bg-backgroundSecondary px-2 pb-3 pt-1">
-                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-textTertiary" style={{ color }}>
-                  /{board.slug}/ {loading ? '' : active.length}
-                </span>
+                <SideSearch
+                  key={board.slug}
+                  place={board.slug}
+                  title={
+                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-textTertiary" style={{ color }}>
+                      /{board.slug}/ {loading ? '' : list.cards.length}
+                    </span>
+                  }
+                />
                 <HideWordsButton id="board-side-filter" />
-                <BoardSearch board={board.slug} id="side-bar" />
               </div>
               <div className="px-1 pb-1">
                 {loading ? (
                   <SideBones />
                 ) : (
-                  <ThreadSidebarList board={board.slug} active={active} total={total} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
+                  <ThreadSidebarList board={board.slug} list={list} drawn={drawn} total={total} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
                 )}
               </div>
             </div>
@@ -727,14 +750,14 @@ export function ThreadSidebar({
 
 export function ThreadListSheet({
   board,
-  active,
+  list,
   total,
   currentSlug,
   loading = false,
   onClose
 }: {
   board: Board
-  active: ThreadCard[]
+  list: BoardCards
   total: number | null
   loading?: boolean
   currentSlug: string
@@ -744,6 +767,7 @@ export function ThreadListSheet({
   const navRef = useRef<HTMLElement | null>(null)
   const pressedBackdrop = useRef(false)
   const manual = useManualVariant()
+  const { drawn, near } = useSideCards(list, board.slug, currentSlug, navRef)
   const [band, measureBand] = useMeasuredBand(dialogRef, storedListWidth())
   const laid = layoutOf(manual, band)
 
@@ -774,7 +798,7 @@ export function ThreadListSheet({
     const box = row.getBoundingClientRect()
     const delta = box.top - paneTop - (nav.clientHeight - box.height) / 2
     nav.scrollTop = Math.max(floor, Math.min(Math.max(floor, nav.scrollHeight - nav.clientHeight), nav.scrollTop + delta))
-  }, [currentSlug, active.length, loading])
+  }, [currentSlug, list.cards.length, loading])
 
   useSheetBack(onClose)
 
@@ -806,12 +830,12 @@ export function ThreadListSheet({
         <h2 id="thread-list-sheet-title" className="sr-only">
           /{board.slug}/
         </h2>
-        <Head board={board.slug} count={loading ? '' : active.length} />
+        <Head board={board.slug} count={loading ? '' : list.cards.length} />
         <button id="thread-list-sheet-close" type="button" aria-label="close" onClick={close} className={cn(ICON_BUTTON, SHEET_CLOSE, 'shrink-0')}>
           <RiCloseLine size={14} aria-hidden />
         </button>
       </div>
-      <nav ref={navRef} aria-label="threads" className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <nav ref={navRef} aria-label="threads" onScroll={near} className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div data-side-body>
           <BoardHead board={board} spin={false} />
           <div data-list-start>
@@ -821,7 +845,7 @@ export function ThreadListSheet({
             {loading ? (
               <SideBones />
             ) : (
-              <ThreadSidebarList board={board.slug} active={active} total={total} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} onPick={close} />
+              <ThreadSidebarList board={board.slug} list={list} drawn={drawn} total={total} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} onPick={close} />
             )}
           </div>
         </div>

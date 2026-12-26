@@ -1,10 +1,11 @@
 import { RiArrowDownSLine } from '@remixicon/react'
-import { type ReactNode, useState } from 'react'
+import { memo, type ReactNode, useCallback, useMemo, useState } from 'react'
 import { Navigate, useLocation, useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
 import { useBoardDrop } from '@/app/board/board-drop'
-import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
+import { archivePlace, useBoardCards, useBoardQuery, useDrawnCards, useForgetBoardSearch } from '@/app/board/board-search'
+import { BoardTitle } from '@/app/board/catalog'
 import { NewThreadDialog } from '@/app/board/compose'
 import { useArchive, useBoardEvents, useListedBoard, useListOnReturn, useThreadPosts, useThreads } from '@/app/board/data'
 import { resumeWaiting } from '@/app/board/drafts'
@@ -25,10 +26,11 @@ import { useForgetThreadSearch } from '@/app/board/thread-search'
 import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { ViewMenu } from '@/app/board/view-menu'
-import { arrange, useViewPrefs } from '@/app/board/view-prefs'
-import { DeskArea, DeskSearch } from '@/app/search/desk-search'
+import { useViewPrefs } from '@/app/board/view-prefs'
+import { BoardField } from '@/app/search/desk-search'
 import { PhoneBoardUnder } from '@/app/search/phone-search'
 import { allows } from '@/contracts/board-filters'
+import type { ThreadCard } from '@/contracts/model'
 import { starredOf } from '@/infra/favorites'
 import { useIsMobile } from '@/infra/mobile'
 import { useTabTitle } from '@/infra/use-tab-title'
@@ -37,6 +39,8 @@ import { RAIL_BUTTON } from '@/shared-components/FriendsSkeleton'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
+
+const Thread = memo(ThreadPage)
 
 const SEARCH_MIN = 'min-w-[212px]'
 
@@ -48,21 +52,25 @@ export function BoardStage() {
   const mobile = useIsMobile()
   const location = useLocation()
   const [listOpen, setListOpen] = useState(false)
-  const [found, setFound] = useState<string | null>(null)
-  const covered = found !== null
   const [composing, setComposing] = useState<{ board: string; file: File | null } | null>(null)
   const drop = useBoardDrop((file) => setComposing({ board: slug, file }))
   const listed = useListedBoard(slug)
   const { filters, ready } = useFilters()
   const prefs = useViewPrefs()
-  const query = useBoardQuery(slug)
   const active = useThreads(slug)
   const archived = useArchive(slug, archive)
   const posts = useThreadPosts(slug, thread)
   const listedCard = [...active.cards, ...archived.cards].find((card) => card.slug === thread)
   const subject = posts.thread?.subject ?? listedCard?.subject
   const place = `${slug}/${thread}`
-  const searchPlace = archive ? `${slug}/archive` : slug
+  const searchPlace = archive ? archivePlace(slug) : slug
+  const query = useBoardQuery(searchPlace)
+  useForgetBoardSearch(slug)
+  const source = archive ? archived.cards : active.cards
+  const allowed = useCallback((card: ThreadCard) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`), [filters])
+  const allowedCards = useMemo(() => (mobile || !ready ? [] : source.filter((card) => card.slug === thread || allowed(card))), [mobile, ready, source, thread, allowed])
+  const list = useBoardCards({ board: slug, archive, unloaded: archived.unloaded, query: mobile ? '' : query, cards: allowedCards, prefs, keep: thread, allowed })
+  const { drawn, grow } = useDrawnCards(list, slug, searchPlace, prefs.view === 'list' && !archive ? Math.ceil(window.innerHeight / 90) : Math.ceil(window.innerHeight / 200) * 6)
   const [gallery, setGallery] = useState<{ place: string; start: number } | null>(null)
   if (gallery && gallery.place !== place) setGallery(null)
   const shots = threadMedia(posts.thread?.posts ?? [])
@@ -145,7 +153,7 @@ export function BoardStage() {
         <div className={PHONE_STAGE}>
           {open && board ? (
             <div key="thread" className="contents">
-              <ThreadPage phone spec={board} cards={[]} total={null} loading={false} listOpen={false} onList={setListOpen} />
+              <Thread phone spec={board} total={null} loading={false} listOpen={false} onList={setListOpen} />
             </div>
           ) : open ? (
             <PhoneThreadBones />
@@ -172,9 +180,9 @@ export function BoardStage() {
       </PageFrame>
     )
   }
-  const search = (
+  const search = open ? undefined : (
     <div inert={!board} className="flex min-w-0 flex-1">
-      <DeskSearch page={board} />
+      <BoardField board={board} place={searchPlace} />
     </div>
   )
   const searchMin = open ? undefined : SEARCH_MIN
@@ -191,7 +199,7 @@ export function BoardStage() {
   if (!board || (!open && !listReady)) {
     return withComposer(
       <>
-        <BoardSkeleton title={title} titleId={titleId} open={open} archive={archive} mobile={mobile} board={board} aside={open ? undefined : tools(0, null)} search={search} searchMin={searchMin} />
+        <BoardSkeleton title={title} titleId={titleId} open={open} archive={archive} mobile={mobile} aside={open ? undefined : tools(0, null)} search={search} searchMin={searchMin} />
         {failure && (
           <BoardError
             id="board-failed"
@@ -219,13 +227,7 @@ export function BoardStage() {
       {!late && (pictures || picturesPlace)}
     </div>
   )
-  const total = listFailure ? null : (archive ? archived.cards : active.cards).length
-  const cards = arrange(
-    (ready ? (archive ? archived.cards : active.cards) : []).filter(
-      (card) => (card.slug === thread || allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`)) && (!open || threadMatches(query, card, thread))
-    ),
-    prefs
-  )
+  const total = listFailure ? null : source.length
   return withComposer(
     <PageFrame
       wide
@@ -234,15 +236,26 @@ export function BoardStage() {
       boardHead
       titleId={titleId}
       title={title}
-      aside={aside || tools(cards.length, total)}
+      aside={aside || tools(list.cards.length, archive && list.words ? null : total)}
       search={search}
       searchMin={searchMin}
     >
-      <div className={cn(STAGE, covered && 'relative')}>
-        <BoardColumn board={board} archivedPage={archive} open={open && !mobile} under={covered} tuck={open && mobile}>
+      <div className={STAGE}>
+        <BoardColumn
+          board={board}
+          place={searchPlace}
+          list={list}
+          drawn={drawn}
+          grow={grow}
+          total={total}
+          archivedPage={archive}
+          open={open && !mobile}
+          tuck={open && mobile}
+        >
           <ThreadSidebar
             board={board}
-            active={cards}
+            list={list}
+            shown={drawn}
             total={total}
             currentSlug={thread}
             catalog={!open || mobile}
@@ -250,11 +263,10 @@ export function BoardStage() {
           />
         </BoardColumn>
         {open && (
-          <div key="thread" inert={covered} className={cn('flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full', covered && 'isolate')}>
-            <ThreadPage spec={board} cards={cards} total={total} loading={listLoading} listOpen={listOpen} onList={setListOpen} />
+          <div key="thread" className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
+            <Thread spec={board} list={listOpen ? list : undefined} total={total} loading={listLoading} listOpen={listOpen} onList={setListOpen} />
           </div>
         )}
-        {open && <DeskArea key="results" over page={board} onTitle={setFound} />}
       </div>
       {listErrorBox}
       {drop.refusal}

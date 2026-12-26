@@ -226,6 +226,7 @@ struct OnBoardHit {
     #[sqlx(flatten)]
     thread: ThreadHit,
     titled: bool,
+    archived_at: Option<DateTime<Utc>>,
 }
 
 async fn open_board(tx: &mut PgConnection, slug: &str, me: Option<Uuid>) -> Result<Option<Uuid>, sqlx::Error> {
@@ -239,18 +240,19 @@ async fn open_board(tx: &mut PgConnection, slug: &str, me: Option<Uuid>) -> Resu
     .await
 }
 
-fn on_board_sql(asked: &Asked) -> String {
+fn on_board_sql(asked: &Asked, archived: bool) -> String {
     let (board, before) = (asked.words.len() + 3, asked.words.len() + 4);
     let titled = asked.held_in("t.subject", 3);
+    let only = if archived { "AND t.archived_at IS NOT NULL" } else { "" };
     let newest = |held: &str| {
         format!(
             "(SELECT p.public_id FROM board_threads t JOIN board_posts p ON p.thread_id = t.id AND p.is_op
-              WHERE t.board_id = ${board} AND p.public_id < ${before} AND {held}
+              WHERE t.board_id = ${board} AND p.public_id < ${before} {only} AND {held}
               ORDER BY p.public_id DESC LIMIT $2)"
         )
     };
     format!(
-        "SELECT {PLACE_COLS}, t.created_at AS at, op.body, {titled} AS titled
+        "SELECT {PLACE_COLS}, t.created_at AS at, op.body, {titled} AS titled, t.archived_at
          FROM ({} UNION {}) hit JOIN board_posts op ON op.public_id = hit.public_id JOIN board_threads t ON t.id = op.thread_id JOIN boards b ON b.id = t.board_id
          WHERE $1::text IS NOT NULL
          ORDER BY op.public_id DESC
@@ -260,10 +262,14 @@ fn on_board_sql(asked: &Asked) -> String {
     )
 }
 
-async fn on_board(tx: &mut PgConnection, asked: &Asked, board: Uuid, before: i64) -> Result<Value, sqlx::Error> {
-    let sql = on_board_sql(asked);
+async fn on_board(tx: &mut PgConnection, asked: &Asked, board: Uuid, before: i64, archived: bool) -> Result<Value, sqlx::Error> {
+    let sql = on_board_sql(asked, archived);
     let rows = ask!(OnBoardHit, &sql, asked, EACH_THREADS + 1).bind(board).bind(before).fetch_all(tx).await?;
-    Ok(page(rows, EACH_THREADS, |row| row.thread.shown(asked, row.titled)))
+    Ok(page(rows, EACH_THREADS, |row| {
+        let mut shown = row.thread.shown(asked, row.titled);
+        shown["archivedAt"] = json!(row.archived_at.map(|at| at.timestamp_millis()));
+        shown
+    }))
 }
 
 #[derive(sqlx::FromRow)]
@@ -335,13 +341,13 @@ async fn find(db: &PgPool, raw: &str, me: Option<Uuid>) -> Result<Value, sqlx::E
     Ok(found)
 }
 
-async fn find_on(db: &PgPool, raw: &str, me: Option<Uuid>, board: &str, before: Option<i64>) -> Result<Value, sqlx::Error> {
+async fn find_on(db: &PgPool, raw: &str, me: Option<Uuid>, board: &str, before: Option<i64>, archived: bool) -> Result<Value, sqlx::Error> {
     let mut found = nothing();
     let Some(asked) = asked(raw) else { return Ok(found) };
     let left = LONGEST.as_millis();
     let mut tx = db.begin_with(format!("BEGIN; SET LOCAL statement_timeout = {left}")).await?;
     if let Some(board) = open_board(&mut tx, board, me).await? {
-        found["threads"] = on_board(&mut tx, &asked, board, before.unwrap_or(i64::MAX)).await?;
+        found["threads"] = on_board(&mut tx, &asked, board, before.unwrap_or(i64::MAX), archived).await?;
     }
     tx.commit().await?;
     Ok(found)
@@ -353,6 +359,8 @@ struct SearchQuery {
     q: String,
     board: Option<String>,
     before: Option<i64>,
+    #[serde(default)]
+    archived: bool,
 }
 
 async fn search(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Result<Query<SearchQuery>, QueryRejection>) -> Result<Response, ApiError> {
@@ -363,7 +371,7 @@ async fn search(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Re
     crate::auth::limit(&s, &format!("rl:search-all:ip:{}", counted_ip(&headers)), SEARCH_WINDOW_SECS, SEARCH_PER_MINUTE, "too many searches. wait a minute").await?;
     let me = me.map(|a| a.id);
     let found = match &q.board {
-        Some(board) => find_on(&s.db, &q.q, me, board, q.before).await,
+        Some(board) => find_on(&s.db, &q.q, me, board, q.before, q.archived).await,
         None => find(&s.db, &q.q, me).await,
     };
     let found = found.map_err(|e| {
@@ -504,7 +512,11 @@ mod tests {
         }
 
         async fn find_on(&self, raw: &str, me: Option<Uuid>, end: &str, before: Option<i64>) -> Value {
-            find_on(&self.db, raw, me, &format!("{}{end}", self.mark), before).await.unwrap()
+            find_on(&self.db, raw, me, &format!("{}{end}", self.mark), before, false).await.unwrap()
+        }
+
+        async fn find_archived(&self, raw: &str, before: Option<i64>) -> Value {
+            find_on(&self.db, raw, None, &format!("{}on", self.mark), before, true).await.unwrap()
         }
 
         async fn clear(&self) {
@@ -726,6 +738,32 @@ mod tests {
         for (what, answer) in [("a reply", reply), ("a removed board", removed), ("an unknown board", unknown), ("a broken name", broken), ("one letter", short), ("a hidden board", hidden)] {
             assert_eq!(answer, nothing(), "{what}");
         }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_archive_search_finds_only_archived_threads_and_says_when() {
+        let at = Shelf::new().await;
+        let mark = at.mark.clone();
+        let mut old = Vec::new();
+        for n in 0..23 {
+            let (subject, body) = if n % 2 == 0 { (format!("{mark} title"), "words".to_owned()) } else { ("nothing".to_owned(), format!("text {mark}")) };
+            old.insert(0, at.thread(at.shelf, &subject, &body, true).await);
+        }
+        for n in 0..25 {
+            at.thread(at.shelf, &format!("{mark} open {n}"), &mark, false).await;
+        }
+        let when: DateTime<Utc> = sqlx::query_scalar("UPDATE board_threads SET archived_at = now() - interval '3 days' WHERE id = $1 RETURNING archived_at").bind(old[0].0).fetch_one(&at.db).await.unwrap();
+        let first = at.find_archived(&mark, None).await;
+        let last = first["threads"]["items"].as_array().unwrap().last().unwrap()["no"].as_i64();
+        let rest = at.find_archived(&mark, last).await;
+        let mixed = at.find_on(&mark, None, "on", None).await;
+        at.clear().await;
+        let slugs: Vec<String> = old.into_iter().map(|(_, slug)| slug).collect();
+        assert_eq!([all(&first, "threads", "slug"), all(&rest, "threads", "slug")].concat(), slugs);
+        assert_eq!((&first["threads"]["more"], &rest["threads"]["more"]), (&json!(true), &json!(false)));
+        assert_eq!(first["threads"]["items"][0]["archivedAt"], json!(when.timestamp_millis()));
+        assert_eq!(mixed["threads"]["items"][0]["archivedAt"], Value::Null, "an open thread");
     }
 
     #[tokio::test]
