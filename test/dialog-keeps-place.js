@@ -120,7 +120,7 @@ const adds = async (at) => {
 };
 
 const CASES = {
-  'the end of an edit keeps the place': [{ width: 1280, height: 800, blocks: 36, name: 'billy' }, async (at) => {
+  'the end of an edit keeps the place': [{ width: 1300, height: 800, blocks: 36, name: 'billy' }, async (at) => {
     await at.edit();
     await at.scroll(600);
     await at.press('#about-done');
@@ -129,7 +129,7 @@ const CASES = {
     expect((await at.top()) === 600, `the page is at ${await at.top()}, not 600`);
     return 'still at 600';
   }],
-  'dialogs closed at once keep the place': [{ width: 1280, height: 800, blocks: 50, name: 'billy' }, async (at) => {
+  'dialogs closed at once keep the place': [{ width: 1300, height: 800, blocks: 50, name: 'billy' }, async (at) => {
     await at.edit();
     await at.scroll(600);
     const was = await at.place();
@@ -144,12 +144,12 @@ const CASES = {
   'a new block at 785 wide is scrolled to': [{ width: 785, height: 900, blocks: 14, name: 'billy' }, adds]
 };
 for (const y of [600, 2000, 6000]) {
-  CASES[`editing at ${y}, 8 dialogs keep the place`] = [{ width: 1280, height: 800, blocks: 50, name: 'billy' }, async (at) => {
+  CASES[`editing at ${y}, 8 dialogs keep the place`] = [{ width: 1300, height: 800, blocks: 50, name: 'billy' }, async (at) => {
     await at.edit();
     await at.scroll(y);
     return stays(at, '#about-settings', { rounds: 8, hold: 1500 });
   }];
-  CASES[`reading at ${y}, a dialog keeps the place`] = [{ width: 1280, height: 800, blocks: 50, name: 'bob' }, async (at) => {
+  CASES[`reading at ${y}, a dialog keeps the place`] = [{ width: 1300, height: 800, blocks: 50, name: 'bob' }, async (at) => {
     await at.scroll(y);
     return stays(at, '#profile-picture', { rounds: 3, hold: 500 });
   }];

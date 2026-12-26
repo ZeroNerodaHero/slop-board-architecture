@@ -34,6 +34,7 @@ export function useBarShift() {
     const { style } = document.body;
     const page = document.getElementById('root');
     let bar = 0;
+    let barred = false;
     let frame = 0;
     let left = 0;
     let second = 0;
@@ -53,6 +54,7 @@ export function useBarShift() {
     };
     const keepWidth = () => {
       const now = window.innerWidth - root.clientWidth;
+      if (!locked()) barred = getComputedStyle(root).overflowY === 'scroll';
       if (!locked() && (now > 0 || frame === 0)) {
         if (now === 0 && bar > 0) went = performance.now();
         if (now > 0 && bar === 0 && performance.now() - went < FLIP_MS) stay();
@@ -84,7 +86,7 @@ export function useBarShift() {
       });
     };
     const onDialog = () => {
-      if (frame === 0 && bar > 0 && locked()) keepHeight();
+      if (frame === 0 && (barred || bar > 0) && locked()) keepHeight();
     };
     keepWidth();
     const stop = onWindowWidth(keepWidth);

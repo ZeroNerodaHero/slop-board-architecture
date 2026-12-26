@@ -113,12 +113,18 @@ async function computer(local = false) {
     heard.forEach((run) => run());
   };
   const glimpse = async () => {
+    const was = overflowY;
     overflowY = 'hidden';
     await tellAll(opens);
-    overflowY = 'scroll';
+    overflowY = was;
     await tellAll(opens);
   };
-  return { win, root, beside, page, style: body.style, lines, frames, scrolls, seen, measure, draw, dialog, closeSameWidth, flip, resize, glimpse, tree, heard, watches: () => [...watches, ...opens] };
+  const phone = async () => {
+    overflowY = 'auto';
+    root.clientWidth = win.innerWidth;
+    await measure();
+  };
+  return { win, root, beside, page, style: body.style, lines, frames, scrolls, seen, measure, draw, dialog, closeSameWidth, flip, resize, glimpse, phone, tree, heard, watches: () => [...watches, ...opens] };
 }
 
 test('the page is held at its width with the scrollbar, dialog or not', async () => {
@@ -201,10 +207,22 @@ test('a resized window lets the page out, with a dialog open too', async () => {
   assert.equal(c.style.maxWidth, '894px');
 });
 
-test('a scrollbar that takes no room holds nothing', async () => {
+test('a scrollbar that takes no room on a computer still holds the height', async () => {
   const c = await computer();
   c.root.clientWidth = c.win.innerWidth;
   await c.measure();
+  c.draw();
+  await c.glimpse();
+  assert.equal(c.style.maxWidth, '');
+  assert.equal(c.style.minHeight, '5000px');
+  for (let i = 0; i < 3; i += 1) c.draw();
+  assert.equal(c.style.minHeight, '');
+  assert.equal(c.frames.size, 0);
+});
+
+test('a phone holds nothing', async () => {
+  const c = await computer();
+  await c.phone();
   c.draw();
   await c.glimpse();
   assert.equal(c.style.maxWidth, '');
