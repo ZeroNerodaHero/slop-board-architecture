@@ -81,6 +81,7 @@ pub(crate) async fn sweep(s: AppState) {
             Ok(swept) => log::info!("{}", line(swept)),
             Err(e) => log::warn!("chat media sweep: {e}"),
         }
+        crate::let_go::sweep(&s).await;
     }
 }
 

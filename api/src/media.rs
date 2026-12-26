@@ -94,7 +94,11 @@ impl Kind {
         }
     }
 
-    fn word(self) -> &'static str {
+    pub(crate) fn of_word(word: &str) -> Option<Kind> {
+        [Kind::Image, Kind::Video, Kind::Audio, Kind::File].into_iter().find(|kind| kind.word() == word)
+    }
+
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Kind::Image => "image",
             Kind::Video => "video",
