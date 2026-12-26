@@ -21,7 +21,10 @@ export interface FoundThread {
   at: number;
   line: string | null;
   excerpt?: string | null;
-  no?: number;
+  text?: string | null;
+  thumb?: string | null;
+  video?: boolean;
+  no?: number | null;
 }
 
 export interface FoundGroup {
@@ -105,7 +108,7 @@ export function useSiteSearch(typed: string, board: string | null) {
     queryKey: keyOf(asked),
     queryFn: ({ pageParam, signal }) => ask(asked, pageParam, signal),
     initialPageParam: null as number | null,
-    getNextPageParam: ({ board: only, threads }) => (only !== null && threads.more ? threads.items.at(-1)?.no : undefined),
+    getNextPageParam: ({ board: only, threads }) => (only !== null && threads.more ? (threads.items.at(-1)?.no ?? undefined) : undefined),
     select: joined,
     enabled: asked.words !== '',
     placeholderData: keepPreviousData,

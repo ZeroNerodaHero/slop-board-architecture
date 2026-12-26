@@ -17,7 +17,7 @@ const card = (board, i) => ({
 });
 const post = (i) => ({ id: i + 1, text: `post ${i} with a few words`, at: NOW - 9e6 + i * 60000, op: i === 0, images: [], audio: null, file: null, reply: null });
 const kind = (items, more = false) => ({ items, more });
-const hit = (board, i, more) => ({ board, hue: 120, slug: i ? `t${i}` : 'one', subject: `Apple ${i}`, archived: i % 4 === 3, at: NOW - i * 60000, line: null, excerpt: null, no: 1000 - i, ...more });
+const hit = (board, i, more) => ({ board, hue: 120, slug: i ? `t${i}` : 'one', subject: `Apple ${i}`, archived: i % 4 === 3, at: NOW - i * 60000, line: null, excerpt: null, text: 'the first words', thumb: null, video: false, no: 1000 - i, ...more });
 const nothing = { boards: kind([]), threads: kind([]), replies: kind([]), groups: kind([]), people: kind([]) };
 const everywhere = { ...nothing, boards: kind([{ slug: 'apples', title: 'all about apples', hue: 10 }]), threads: kind(many(5, (i) => hit(i % 2 ? 'random' : 'tech', i)), true), replies: kind([hit('tech', 7, { id: 9, line: 'an apple reply' })]), people: kind([{ name: 'apple1', verified: true, oauth_verified: false, avatar: null, following: false }]) };
 const APPLES = 45;
@@ -117,8 +117,9 @@ const seen = (page) =>
       inside: box('#phone-board-search-chip > span'),
       caret: document.querySelector('#phone-board-search')?.selectionStart,
       shows: document.querySelector('[data-search-found], [data-search-yours]')?.getClientRects().length > 0,
-      kinds: [...document.querySelectorAll('[data-found]')].map((part) => part.querySelector('h2').textContent).join(' '),
-      hits: [...document.querySelectorAll('[data-found=threads] li a')].map((row) => row.textContent),
+      kinds: [...document.querySelectorAll('[data-found]')].map((part) => part.dataset.found).join(' '),
+      hits: [...document.querySelectorAll('[data-found=threads] li a')].map((row) => [...row.lastElementChild.children].map((part) => part.textContent).join('|')),
+      yours: document.querySelectorAll('[data-search-yours] li a').length,
       nothing: document.querySelector('#search-nothing')?.textContent,
       place: document.querySelector('[data-search-found], [data-search-yours]')?.scrollTop,
       on: document.activeElement?.id,
@@ -158,8 +159,8 @@ const start = async (page, words) => {
   await until(page, (now) => now.on === 'phone-board-search', 'the field has no focus');
   if (words) await page.keyboard.type(words);
 };
-const apples = (now) => now.words === 'APPLE' && now.chip === '/tech/' && now.hits.length >= 20 && now.hits.every((row) => row.startsWith('Apple'));
-const site = (now) => now.chip === undefined && now.kinds === 'boards1 threads5+ people1';
+const apples = (now) => now.words === 'APPLE' && now.chip === '/tech/' && now.hits.length >= 19 && now.hits.every((row) => row.startsWith('Apple'));
+const site = (now) => now.chip === undefined && now.kinds === 'threads boards people';
 const back = (page) => page.evaluate(() => history.back());
 const plain = (now, top) => !now.field && !now.shows && now.rows.length === 60 && now.top === top && now.path === '/board/tech';
 
@@ -333,7 +334,7 @@ const TESTS = {
     await visit(page, '/board/tech/archive');
     await start(page, 'pear');
     const now = await until(page, (at) => at.hits.length === 1, 'the archived thread');
-    expect(now.chip === '/tech/' && /^peararchive/.test(now.hits[0]), `the row is ${now.hits}`);
+    expect(now.chip === '/tech/' && /^pear\|.*archive$/.test(now.hits[0]), `the row is ${now.hits}`);
     expect(page.asked.every((search) => search.includes('board=tech')), `asked ${page.asked}`);
   },
   'with the chip only threads of the board are found, without its name, and more on scrolling': async (open) => {
@@ -344,8 +345,8 @@ const TESTS = {
     expect(before.chip === '/tech/' && !before.shows && before.rows.length === 60, 'the list of the board is gone before a letter');
     await page.keyboard.type('APPLE');
     const first = await until(page, apples, 'the results');
-    expect(first.kinds === 'threads20+' && !first.hits.some((row) => row.includes('/tech/')) && first.wide <= 0, `${first.kinds} ${first.hits[0]}`);
-    for (const want of [40, 45]) {
+    expect(first.kinds === 'threads' && first.hits.length === 19 && !first.hits.some((row) => row.includes('/tech/')) && first.wide <= 0, `${first.kinds} ${first.hits[0]}`);
+    for (const want of [39, 45]) {
       await scrollFound(page, 1e6);
       await until(page, (now) => now.hits.length === want, `${want} rows`);
     }
@@ -371,7 +372,7 @@ const TESTS = {
     expect(page.asked.length === asked, 'it asks on and on by itself');
     down = false;
     await page.locator('#search-more').tap();
-    await until(page, (now) => now.hits.length === 40, 'the next rows');
+    await until(page, (now) => now.hits.length === 39, 'the next rows');
   },
   'the x of the chip widens the search to the whole site and the keyboard stays': async (open) => {
     const page = await open('ann');
@@ -384,14 +385,14 @@ const TESTS = {
     });
     await page.locator(`${FIELD}-chip-drop`).tap();
     const now = await until(page, (at) => site(at) && at.words === 'APPLE' && at.on === 'phone-board-search', 'the whole site');
-    expect(now.hits.every((row) => /^\/(tech|random)\//.test(row)) && (await page.evaluate(() => window.left)) === 0, `the rows are ${now.hits}`);
+    expect(now.hits.every((row) => /\|\/(tech|random)\/\|/.test(row)) && (await page.evaluate(() => window.left)) === 0, `the rows are ${now.hits}`);
     await page.locator('#search-results a[href="/board/random/t1"]').tap();
     await page.waitForFunction(() => location.pathname === '/board/random/t1');
     await wait(200);
     await back(page);
     await until(page, (at) => site(at) && at.words === 'APPLE', 'the whole site again after back');
     await page.locator(`${FIELD}-clear`).tap();
-    await until(page, (at) => at.kinds === 'your threads1', 'your threads');
+    await until(page, (at) => at.kinds === 'yours' && at.yours === 1, 'your threads');
     await page.locator('#board-search-close').tap();
     await until(page, (at) => plain(at, 0), 'closed');
     await page.waitForFunction(() => !history.state?.mobileSheet);
@@ -414,7 +415,7 @@ const TESTS = {
     await page.waitForFunction(() => !history.state?.mobileSheet);
     await start(page);
     await page.keyboard.press('Backspace');
-    await until(page, (at) => at.chip === undefined && at.words === '' && at.kinds === 'your threads1' && at.on === 'phone-board-search', 'an empty field');
+    await until(page, (at) => at.chip === undefined && at.words === '' && at.kinds === 'yours' && at.yours === 1 && at.on === 'phone-board-search', 'an empty field');
   },
   'all words picked and deleted, or typed over, keep the chip': async (open) => {
     const page = await open('ann');
@@ -470,7 +471,7 @@ const TESTS = {
     });
     await visit(page);
     await start(page, 'APPLE');
-    const now = await until(page, (at) => at.hits.length === 20 || at.hits.length === 25, 'the next page');
+    const now = await until(page, (at) => at.hits.length === 19 || at.hits.length === 25, 'the next page');
     expect(now.hits.every((row) => Number(/^Apple (\d\d)/.exec(row)?.[1]) >= 20), `hidden rows ${now.hits}`);
   }
 };

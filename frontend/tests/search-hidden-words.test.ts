@@ -33,3 +33,8 @@ test('only words a reader sees count, as on the board', () => {
 test('a thread without its first text is judged by its title and its line', () => {
   assert.deepEqual(shown([thread('archived', { archived: true, excerpt: null }), thread('older', {}), thread('titled', { subject: 'rotten apple', excerpt: null }), thread('lined', { line: 'a rotten apple' })]), ['archived', 'older'])
 })
+
+test('the words a card shows count too, also of an archived thread', () => {
+  const far = `${'some words '.repeat(20)}rotten`
+  assert.deepEqual(shown([thread('late', { text: far, excerpt: 'some words' }), thread('archived', { archived: true, excerpt: null, text: 'rotten' }), thread('good', { text: 'fine' })]), ['good'])
+})

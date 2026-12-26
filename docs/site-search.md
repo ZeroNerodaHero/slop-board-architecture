@@ -12,20 +12,22 @@ thread does.
 ```json
 {
   "boards":  { "items": [{ "slug", "title", "hue" }], "more": false },
-  "threads": { "items": [{ "board", "hue", "slug", "subject", "archived", "at", "line", "excerpt" }], "more": false },
+  "threads": { "items": [{ "board", "hue", "slug", "subject", "archived", "at", "line", "excerpt", "no", "text", "thumb", "video" }], "more": false },
   "replies": { "items": [], "more": false },
   "groups":  { "items": [{ "name", "slug", "title", "tag", "color", "icon", "mine", "line" }], "more": false },
   "people":  { "items": [{ "name", "verified", "oauth_verified", "avatar", "following" }], "more": false }
 }
 ```
 
-- 5 of each kind at most. `more` says there is at least one more.
+- 20 threads and 5 of each other kind at most. `more` says there is at least one more.
 - `replies` is always empty. it is there for pages from before 2026-12-25, which read it, and nothing looks replies up.
 - `line` is the piece of the text around the first found word, 200 letters at most. a thread found by its title has
   `line: null`.
 - `excerpt` is the start of the thread's first post that the board's list has too, 140 letters at most.
   it is never shown: the page checks it for hidden words. an archived thread has `excerpt: null`, because the archive
   checks the title only.
+- `text` is the first 300 letters of the first post, `thumb` its picture and `video` whether that is the still of a video, as on
+  the board's list. `no` is the number of the first post.
 - 64 letters and 6 words at most, the rest is cut. without one word of two letters the answer is empty.
 - never cached, because your own groups are in it.
 - 180 searches a minute per ip (429), and 1.5 seconds for all the queries of one search (503 `search took too long`).
@@ -35,7 +37,7 @@ thread does.
 `GET /api/search/all?q=&board=tech&before=` gives the same answer with only `threads` in it: the threads of that board, open and
 archived, that have every word in the title or in the first post, newest first.
 
-- 20 at most, and each has `no`, the number of its first post. `before=<no of the last one>` gives the next ones.
+- 20 at most. `before=<no of the last one>` gives the next ones.
 - a board that is not there, was taken down or is hidden by the login (`board_filter_boards`) gives the same empty answer as
   words that are nowhere, so the answer does not tell which it is.
 - the letters, the words, the time limit and the 180 a minute are the same, and both searches count together.
@@ -80,6 +82,13 @@ use its index or walk back from the newest post. measured on 60,000 threads (29,
 - `useSiteSearch` (`frontend/src/infra/site-search.ts`) asks 200 ms after the last letter. each answer is stored under its
   words, so a late one never replaces a newer one, and the last answer stays on screen until the next is there.
 - the found words are marked by `foundPieces` (`frontend/src/utils/found-words.ts`), with the server's rule for short words.
+- threads come first, then boards, groups and people under a small heading each. a thread is a card (`ThreadCards.tsx`): the
+  first is as wide as the page, the next two are a pair, the rest are small in two columns. with an even number the last one is
+  wide too, and one alone is taller. while a board search has more to load, an even list keeps its last thread back, so a
+  card never changes its size when the next ones come.
+- every picture has its box before it loads. without a picture, or when it does not load, the box shows the text of the first
+  post. the text on a card is checked for hidden words too.
+- a card says where the word is: in the title, or in the line of the text, which starts closer to the word on a small card.
 - answers are dropped when the account changes, and the phone home's search starts empty for each account
   (`onAccountLeft`). a new name for the same account and a visitor who logs in keep the words.
 
@@ -96,19 +105,19 @@ the field can hold one board as a chip (`chip` of `SearchBox`), and then only th
   words.
 - a chip is only drawn for a board of the board list that the login does not hide. without one the whole site is searched.
 - with a chip and nothing typed the board's own list stays under the bar. without one it is "your threads".
-- a row has no board name while there is a chip. the next 20 threads come near the end of the list. when they do not load, a
+- a card has no board name while there is a chip. the next 20 threads come near the end of the list. when they do not load, a
   button in the same row asks again.
 - each page keeps its own search (`searchesAtom`, by place: the home, a board, an archive) while a thread is open, with the
   chip, the words, the loaded rows and the scroll place.
 
 ## your threads
 
-with nothing to search yet and no chip, the open search lists the threads this person was in, under "your threads",
-as the same rows as found threads.
+with nothing to search yet and no chip, the open search shows the threads this person was in, as the same cards as
+found threads.
 
 - `GET /api/me/threads?opened=tech/one,random/two` (`api/src/my_threads.rs`) answers
-  `{ "posted": [thread], "opened": [thread] }`, a thread being `board`, `hue`, `slug`, `subject`, `archived`, `excerpt` and
-  `at`. it is `private, no-store`, 180 a minute per ip.
+  `{ "posted": [thread], "opened": [thread] }`, a thread being `board`, `hue`, `slug`, `subject`, `archived`, `excerpt`,
+  `no`, `text`, `thumb`, `video` and `at`. it is `private, no-store`, 180 a minute per ip.
 - `posted` is for the login only: 20 threads at most, by its newest own post, found in its newest 1000 posts. it asks by
   `poster_hash`, which `board_posts_poster_idx` has, so there is no index on `author_id`. signed out it is empty, and no
   other answer says who posted.

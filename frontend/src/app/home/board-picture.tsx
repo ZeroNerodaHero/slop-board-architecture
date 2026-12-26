@@ -12,7 +12,7 @@ export function usePictureRound(): number {
   return round
 }
 
-type Look = { side: ThumbSide; mark: LeadMark | null; still: boolean; video?: boolean }
+type Look = { side?: ThumbSide; mark: LeadMark | null; still: boolean; video?: boolean; className?: string }
 
 type LayerProps = Look & { src: string; round: number; over: boolean; onLost: (src: string, since: number) => void; onDrawn: (src: string) => void }
 

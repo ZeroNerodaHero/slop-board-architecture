@@ -3911,7 +3911,7 @@
       "pr": 914,
       "how": [
         "On a computer it looks in the subject and about the first 140 characters of the first post, and Escape clears the box.",
-        "On a phone it looks through all threads of the board, also archived ones, with the whole first post, and loads more as you scroll.",
+        "On a phone it looks through all threads of the board, also archived ones, with the whole first post. It shows their pictures and loads more as you scroll.",
         "On a phone the board's name sits in the box: press its x, or backspace before the first letter, to search the whole site.",
         "It does not look in replies."
       ],
@@ -3974,8 +3974,8 @@
       "date": "2026-12-25",
       "pr": 1886,
       "how": [
-        "Before you type it lists the threads you opened or posted in, newest first, and only you see that list.",
-        "Results come while you type, up to 5 of each kind, and a + after the number means there are more.",
+        "Before you type it shows the threads you opened or posted in, newest first, with their pictures. Only you see them.",
+        "Results come while you type: up to 20 threads with the picture of their first post, then boards, groups and people.",
         "Archived threads count too, replies do not. Type a board's name like /tech/ and a space to search only that board.",
         "Private and nsfw groups only show for their members, hidden words stay hidden, and it never looks in private messages or group chats."
       ],

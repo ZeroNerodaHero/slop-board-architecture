@@ -14,6 +14,10 @@ export interface MyThread {
   subject: string
   archived: boolean
   excerpt: string | null
+  text?: string | null
+  thumb?: string | null
+  video?: boolean
+  no?: number | null
   at: number
 }
 
@@ -31,6 +35,7 @@ const PREFIX = 'threads:mine:'
 const GUEST = 'guest'
 const MOST = 20
 const EXCERPT = 140
+const TEXT = 300
 const QUERY = 'my-threads'
 const NONE: Kept = { opened: [], posted: [] }
 
@@ -130,15 +135,28 @@ onAccountLeft(() => {
   tell()
 })
 
-type Opened = Omit<MyThread, 'at' | 'excerpt'> & { text: string }
+type First = { text: string; thumb: string | null; video: boolean; no: number }
+type Opened = Pick<MyThread, 'board' | 'hue' | 'slug' | 'subject' | 'archived'> & { first: First | null }
+
+const startOf = (text: string, most: number) =>
+  Array.from(text.slice(0, 2 * most))
+    .slice(0, most)
+    .join('')
 
 export function keepOpened(thread: Opened) {
   const key = keyNow()
   if (!key) return
-  const { text, board, hue, slug, subject, archived } = thread
-  const excerpt = archived ? null : Array.from(text.slice(0, 2 * EXCERPT)).slice(0, EXCERPT).join('')
+  const { first, board, hue, slug, subject, archived } = thread
   const kept = keptAt(key)
-  write(key, { ...kept, opened: newestFirst([{ board, hue, slug, subject, archived, excerpt, at: Date.now() }, ...kept.opened]).slice(0, MOST) })
+  const { text, thumb, video, no } = first ?? threadsOf(kept).find((one) => placeOf(one) === placeOf(thread)) ?? {}
+  const excerpt = archived ? null : startOf(text ?? '', EXCERPT)
+  write(key, {
+    ...kept,
+    opened: newestFirst([{ board, hue, slug, subject, archived, excerpt, text: startOf(text ?? '', TEXT), thumb, video, no, at: Date.now() }, ...kept.opened]).slice(
+      0,
+      MOST
+    )
+  })
 }
 
 export function dropOpened(place: Pick<MyThread, 'board' | 'slug'>) {

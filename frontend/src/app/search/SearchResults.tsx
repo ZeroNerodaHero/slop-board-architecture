@@ -1,15 +1,15 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
-import { Ago } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
-import { flatPost, plainSnippet } from '@/app/board/post-format'
+import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { Marked } from '@/app/search/Marked'
+import { textOf, ThreadCards } from '@/app/search/ThreadCards'
 import { allows, type BoardFilters } from '@/contracts/board-filters'
 import { groupWords } from '@/infra/api'
 import { groupPath } from '@/infra/group-slugs'
-import { type MyThread, placeOf } from '@/infra/my-threads'
+import type { MyThread } from '@/infra/my-threads'
 import type { FoundKind, FoundThread, SiteAnswer } from '@/infra/site-search'
 import { Face } from '@/shared-components/Face'
 import { GroupMark } from '@/shared-components/GroupMark'
@@ -30,52 +30,34 @@ function Row({ to, children }: { to: string; children: ReactNode }) {
   )
 }
 
-function Kind<T>({ name, title = name, kind, children }: { name: string; title?: string; kind: FoundKind<T>; children: (item: T) => ReactNode }) {
+function Kind<T>({ name, kind, children }: { name: string; kind: FoundKind<T>; children: (item: T) => ReactNode }) {
   if (kind.items.length === 0) return null
   return (
     <section aria-labelledby={`found-${name}`} data-found={name}>
-      <h2 id={`found-${name}`} className="flex h-8 items-end justify-between border-b border-secondaryStroke px-3 pb-1.5 font-code text-[11px] leading-none text-textTertiary">
-        {title}
-        <span className="tabular-nums">
-          {kind.items.length}
-          {kind.more && '+'}
-        </span>
+      <h2 id={`found-${name}`} className="flex h-8 items-center border-b border-secondaryStroke px-3 font-code text-[11px] leading-none text-textTertiary">
+        {name}
       </h2>
       <ul>{kind.items.map(children)}</ul>
     </section>
   )
 }
 
-function Slug({ slug, hue }: { slug: string; hue: number }) {
-  return (
-    <span className="max-w-[38%] shrink-0 truncate font-code text-xs font-semibold" style={{ color: boardColor(hue) }}>
-      /{slug}/
-    </span>
-  )
-}
-
-function Post({ post, words, line, bare = false }: { post: FoundThread; words: string; line: string; bare?: boolean }) {
-  return (
-    <Row to={`/board/${placeOf(post)}`}>
-      {!bare && <Slug slug={post.board} hue={post.hue} />}
-      <Marked text={line} words={words} className="min-w-0 flex-1 truncate" />
-      {post.archived && <span className={SMALL}>archive</span>}
-      <Ago short at={post.at} className={SMALL} />
-    </Row>
-  )
-}
-
-function allowed<T extends FoundThread>(kind: FoundKind<T>, filters: BoardFilters): FoundKind<T> {
-  return { ...kind, items: kind.items.filter((post) => allows(filters, `${post.subject} ${post.line ?? ''} ${plainSnippet(post.excerpt ?? '', 140)}`)) }
+function allowed(threads: FoundThread[], filters: BoardFilters): FoundThread[] {
+  return threads.filter((post) => allows(filters, `${post.subject} ${textOf(post)} ${plainSnippet(post.excerpt ?? '', 140)}`))
 }
 
 export function YourThreads({ threads }: { threads: MyThread[] }) {
   const { filters, ready } = useFilters()
   if (!ready) return null
   return (
-    <Kind name="yours" title="your threads" kind={allowed({ items: threads.map((one) => ({ ...one, line: null })), more: false }, filters)}>
-      {(thread) => <Post key={placeOf(thread)} post={thread} words="" line={thread.subject} />}
-    </Kind>
+    <ThreadCards
+      name="yours"
+      title="your threads"
+      threads={allowed(
+        threads.map((one) => ({ ...one, line: null })),
+        filters
+      )}
+    />
   )
 }
 
@@ -83,9 +65,10 @@ export function SearchResults({ found }: { found: SiteAnswer }) {
   const { filters, ready } = useFilters()
   if (!ready) return null
   const { words, board: only, boards, groups, people } = found
-  const threads = allowed(found.threads, filters)
-  if ([boards, threads, groups, people].every((kind) => kind.items.length === 0)) {
-    if (only !== null && threads.more) return null
+  const threads = allowed(found.threads.items, filters)
+  const growing = only !== null && found.threads.more
+  if (threads.length === 0 && [boards, groups, people].every((kind) => kind.items.length === 0)) {
+    if (growing) return null
     return (
       <p id="search-nothing" role="status" className="flex h-40 items-center justify-center text-sm text-textTertiary">
         nothing found
@@ -94,18 +77,16 @@ export function SearchResults({ found }: { found: SiteAnswer }) {
   }
   return (
     <div id="search-results">
+      <ThreadCards name="threads" title="threads" threads={threads} words={words} bare={only !== null} growing={growing} />
       <Kind name="boards" kind={boards}>
         {(board) => (
           <Row key={board.slug} to={`/board/${board.slug}`}>
-            <span className="max-w-[60%] shrink-0 truncate font-code font-semibold" style={{ color: boardColor(board.hue) }}>
+            <span className="max-w-[60%] shrink-0 truncate font-code text-xs font-semibold" style={{ color: boardColor(board.hue) }}>
               /<Marked text={board.slug} words={words.replaceAll('/', ' ')} />/
             </span>
-            {board.title.toLowerCase() !== board.slug && <Marked text={board.title} words={words} className="min-w-0 flex-1 truncate text-textSecondary" />}
+            <Marked text={board.title} words={words} className="min-w-0 flex-1 truncate text-[13px] text-textTertiary" />
           </Row>
         )}
-      </Kind>
-      <Kind name="threads" kind={threads}>
-        {(thread) => <Post key={placeOf(thread)} post={thread} words={words} line={thread.line === null ? thread.subject : flatPost(thread.line) || thread.subject} bare={only !== null} />}
       </Kind>
       <Kind name="groups" kind={groups}>
         {(group) => {
@@ -125,7 +106,7 @@ export function SearchResults({ found }: { found: SiteAnswer }) {
           <li key={person.name} className="border-b border-primaryStroke">
             <ProfileLink person={person} className={ROW}>
               <Face name={person.name} version={person.avatar} className="h-7 w-7" />
-              <Marked text={person.name} words={words} className="min-w-0 truncate font-semibold" />
+              <Marked text={person.name} words={words} className="min-w-0 truncate" />
               {person.oauth_verified && <OAuthMark size={14} />}
             </ProfileLink>
           </li>

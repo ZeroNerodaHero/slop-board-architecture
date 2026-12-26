@@ -20,7 +20,7 @@ use crate::follows::{clean_query, search_rows, SEARCH_PER_MINUTE, SEARCH_WINDOW_
 use crate::{ApiError, AppState};
 
 const EACH: i64 = 5;
-const EACH_ON_BOARD: i64 = 20;
+const EACH_THREADS: i64 = 20;
 const LETTERS_FROM: usize = 2;
 const LETTERS_MOST: usize = 64;
 const WORDS_MOST: usize = 6;
@@ -143,52 +143,73 @@ async fn boards(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Err
 }
 
 #[derive(sqlx::FromRow)]
-struct ThreadHit {
+pub(crate) struct Place {
     board: String,
     hue: i16,
     slug: String,
     subject: String,
     archived: bool,
-    at: DateTime<Utc>,
-    body: String,
     excerpt: Option<String>,
+    no: Option<i64>,
+    text: Option<String>,
+    thumb_image_id: Option<Uuid>,
+    lead_video: bool,
 }
 
-impl ThreadHit {
-    fn shown(&self, asked: &Asked, titled: bool) -> Value {
+impl Place {
+    pub(crate) fn shown(&self) -> Value {
         json!({
             "board": self.board, "hue": self.hue, "slug": self.slug, "subject": self.subject, "archived": self.archived,
-            "at": self.at.timestamp_millis(), "line": if titled { None } else { Some(asked.line(&self.body)) },
-            "excerpt": self.excerpt,
+            "excerpt": self.excerpt, "no": self.no, "text": self.text,
+            "thumb": self.thumb_image_id.map(|id| format!("/api/chat-images/{id}")), "video": self.lead_video,
         })
     }
 }
 
-pub(crate) const PLACE_COLS: &str = "b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, CASE WHEN t.archived_at IS NULL THEN t.op_excerpt END AS excerpt";
+pub(crate) const PLACE_COLS: &str = "b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, CASE WHEN t.archived_at IS NULL THEN t.op_excerpt END AS excerpt,
+    op.public_id AS no, left(op.body, 300) AS text, t.thumb_image_id,
+    EXISTS (SELECT 1 FROM board_post_files f WHERE f.post_id = op.id AND f.kind = 'video' AND (t.thumb_image_id IS NULL OR f.poster = t.thumb_image_id)) AS lead_video";
+
+#[derive(sqlx::FromRow)]
+struct ThreadHit {
+    #[sqlx(flatten)]
+    place: Place,
+    at: DateTime<Utc>,
+    body: String,
+}
+
+impl ThreadHit {
+    fn shown(&self, asked: &Asked, titled: bool) -> Value {
+        let mut shown = self.place.shown();
+        shown["at"] = json!(self.at.timestamp_millis());
+        shown["line"] = json!((!titled).then(|| asked.line(&self.body)));
+        shown
+    }
+}
 
 async fn threads(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Error> {
     let titled = asked.held_in("t.subject", 3);
     let sql = format!(
-        "SELECT {PLACE_COLS}, t.created_at AS at, p.body
-         FROM board_threads t JOIN boards b ON b.id = t.board_id JOIN board_posts p ON p.thread_id = t.id AND p.is_op
+        "SELECT {PLACE_COLS}, t.created_at AS at, op.body
+         FROM board_threads t JOIN boards b ON b.id = t.board_id JOIN board_posts op ON op.thread_id = t.id AND op.is_op
          WHERE b.archived_at IS NULL AND {titled}
          ORDER BY (t.subject ILIKE $1) DESC, t.created_at DESC, t.id DESC
          LIMIT $2"
     );
-    let mut rows: Vec<(ThreadHit, bool)> = ask!(ThreadHit, &sql, asked, EACH + 1).fetch_all(&mut *tx).await?.into_iter().map(|row| (row, true)).collect();
-    let left = EACH + 1 - rows.len() as i64;
+    let mut rows: Vec<(ThreadHit, bool)> = ask!(ThreadHit, &sql, asked, EACH_THREADS + 1).fetch_all(&mut *tx).await?.into_iter().map(|row| (row, true)).collect();
+    let left = EACH_THREADS + 1 - rows.len() as i64;
     if left > 0 {
         let sql = format!(
-            "SELECT {PLACE_COLS}, t.created_at AS at, p.body
-             FROM board_posts p JOIN board_threads t ON t.id = p.thread_id JOIN boards b ON b.id = t.board_id
-             WHERE p.is_op AND b.archived_at IS NULL AND {} AND NOT {titled} AND $1::text IS NOT NULL
-             ORDER BY p.public_id DESC
+            "SELECT {PLACE_COLS}, t.created_at AS at, op.body
+             FROM board_posts op JOIN board_threads t ON t.id = op.thread_id JOIN boards b ON b.id = t.board_id
+             WHERE op.is_op AND b.archived_at IS NULL AND {} AND NOT {titled} AND $1::text IS NOT NULL
+             ORDER BY op.public_id DESC
              LIMIT $2",
-            asked.held_in("p.body", 3)
+            asked.held_in("op.body", 3)
         );
         rows.extend(ask!(ThreadHit, &sql, asked, left).fetch_all(tx).await?.into_iter().map(|row| (row, false)));
     }
-    Ok(page(rows, EACH, |(row, titled)| row.shown(asked, titled)))
+    Ok(page(rows, EACH_THREADS, |(row, titled)| row.shown(asked, titled)))
 }
 
 #[derive(sqlx::FromRow)]
@@ -196,7 +217,6 @@ struct OnBoardHit {
     #[sqlx(flatten)]
     thread: ThreadHit,
     titled: bool,
-    no: i64,
 }
 
 async fn open_board(tx: &mut PgConnection, slug: &str, me: Option<Uuid>) -> Result<Option<Uuid>, sqlx::Error> {
@@ -221,10 +241,10 @@ fn on_board_sql(asked: &Asked) -> String {
         )
     };
     format!(
-        "SELECT {PLACE_COLS}, t.created_at AS at, p.body, {titled} AS titled, p.public_id AS no
-         FROM ({} UNION {}) hit JOIN board_posts p ON p.public_id = hit.public_id JOIN board_threads t ON t.id = p.thread_id JOIN boards b ON b.id = t.board_id
+        "SELECT {PLACE_COLS}, t.created_at AS at, op.body, {titled} AS titled
+         FROM ({} UNION {}) hit JOIN board_posts op ON op.public_id = hit.public_id JOIN board_threads t ON t.id = op.thread_id JOIN boards b ON b.id = t.board_id
          WHERE $1::text IS NOT NULL
-         ORDER BY p.public_id DESC
+         ORDER BY op.public_id DESC
          LIMIT $2",
         newest(&titled),
         newest(&asked.held_in("p.body", 3))
@@ -233,12 +253,8 @@ fn on_board_sql(asked: &Asked) -> String {
 
 async fn on_board(tx: &mut PgConnection, asked: &Asked, board: Uuid, before: i64) -> Result<Value, sqlx::Error> {
     let sql = on_board_sql(asked);
-    let rows = ask!(OnBoardHit, &sql, asked, EACH_ON_BOARD + 1).bind(board).bind(before).fetch_all(tx).await?;
-    Ok(page(rows, EACH_ON_BOARD, |row| {
-        let mut shown = row.thread.shown(asked, row.titled);
-        shown["no"] = json!(row.no);
-        shown
-    }))
+    let rows = ask!(OnBoardHit, &sql, asked, EACH_THREADS + 1).bind(board).bind(before).fetch_all(tx).await?;
+    Ok(page(rows, EACH_THREADS, |row| row.thread.shown(asked, row.titled)))
 }
 
 #[derive(sqlx::FromRow)]
@@ -410,20 +426,20 @@ mod tests {
         assert_eq!(find.line(&"\u{130}".repeat(300)).chars().count(), LINE_MOST + 1);
     }
 
-    struct Place {
+    struct Shelf {
         db: PgPool,
         mark: String,
         shelf: Uuid,
         gone: Uuid,
     }
 
-    impl Place {
-        async fn new() -> Place {
+    impl Shelf {
+        async fn new() -> Shelf {
             let db = test_db().await;
             let mark = format!("q{}", &crate::boards::fresh_id().simple().to_string()[..10]);
             let shelf = board(&db, &format!("{mark}on"), false).await;
             let gone = board(&db, &format!("{mark}off"), true).await;
-            Place { db, mark, shelf, gone }
+            Shelf { db, mark, shelf, gone }
         }
 
         async fn thread(&self, board: Uuid, subject: &str, body: &str, archived: bool) -> (Uuid, String) {
@@ -516,7 +532,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn only_listed_things_are_found() {
-        let at = Place::new().await;
+        let at = Shelf::new().await;
         let mark = at.mark.clone();
         let (open, slug) = at.thread(at.shelf, &format!("{mark} open"), "first words", false).await;
         let (_, old) = at.thread(at.shelf, "plain title", &format!("text with {mark} in it"), true).await;
@@ -561,7 +577,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn a_thread_comes_with_the_words_its_board_checks() {
-        let at = Place::new().await;
+        let at = Shelf::new().await;
         let mark = at.mark.clone();
         let far = format!("rotten {}{mark}", "some words ".repeat(40));
         at.thread(at.shelf, "found by its text", &far, false).await;
@@ -577,8 +593,45 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn a_thread_comes_with_the_picture_and_the_start_of_its_first_post() {
+        let at = Shelf::new().await;
+        let mark = at.mark.clone();
+        let (still, _) = at.thread(at.shelf, &format!("{mark} picture"), &"long ".repeat(100), true).await;
+        let (film, _) = at.thread(at.shelf, &format!("{mark} video"), "a clip", false).await;
+        let (_, _) = at.thread(at.shelf, "no picture", &format!("only {mark} words"), false).await;
+        for thread in [still, film] {
+            sqlx::query("UPDATE board_threads SET thumb_image_id = (SELECT image_id FROM board_posts WHERE thread_id = $1 AND is_op) WHERE id = $1").bind(thread).execute(&at.db).await.unwrap();
+        }
+        let video: Uuid = sqlx::query_scalar("INSERT INTO chat_videos (id, mime, bytes, duration_ms, intended_kind) VALUES (gen_random_uuid(), 'video/mp4', 10, 1000, 'board') RETURNING id").fetch_one(&at.db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO board_post_files (kind, mime, name, bytes, video_id, poster, post_id, posted_at)
+             SELECT 'video', 'video/mp4', 'clip.mp4', 10, $2, image_id, id, now() FROM board_posts WHERE thread_id = $1 AND is_op",
+        )
+        .bind(film)
+        .bind(video)
+        .execute(&at.db)
+        .await
+        .unwrap();
+        let picture = |thread: Uuid| sqlx::query_scalar::<_, String>("SELECT '/api/chat-images/' || image_id FROM board_posts WHERE thread_id = $1 AND is_op").bind(thread).fetch_one(&at.db);
+        let (still, film) = (picture(still).await.unwrap(), picture(film).await.unwrap());
+        let found = [at.find(&mark, None).await, at.find_on(&mark, None, "on", None).await];
+        sqlx::query("DELETE FROM board_post_files WHERE post_id IN (SELECT p.id FROM board_posts p JOIN board_threads t ON t.id = p.thread_id WHERE t.board_id = $1)").bind(at.shelf).execute(&at.db).await.unwrap();
+        sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(video).execute(&at.db).await.unwrap();
+        at.clear().await;
+        for found in found {
+            let of = |subject: &str| found["threads"]["items"].as_array().unwrap().iter().find(|t| t["subject"].as_str().unwrap().ends_with(subject)).unwrap().clone();
+            let (a, b, c) = (of(" picture"), of(" video"), of("no picture"));
+            assert_eq!((&a["thumb"], &a["video"], a["text"].as_str().unwrap().len()), (&json!(still), &json!(false), 300));
+            assert_eq!((&b["thumb"], &b["video"], &b["text"]), (&json!(film), &json!(true), &json!("a clip")));
+            assert_eq!((&c["thumb"], &c["video"], &c["text"]), (&Value::Null, &json!(false), &json!(format!("only {mark} words"))));
+            assert!([a, b, c].iter().all(|t| t["no"].is_i64()));
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn the_best_and_newest_come_first_and_each_kind_says_if_there_is_more() {
-        let at = Place::new().await;
+        let at = Shelf::new().await;
         let mark = at.mark.clone();
         let mut slugs = Vec::new();
         for (subject, body) in [("nothing", format!("old {mark}")), ("nothing", format!("new {mark}"))] {
@@ -589,15 +642,18 @@ mod tests {
         slugs.insert(0, at.thread(at.shelf, &format!("{mark} starts, new"), "", false).await.1);
         let five = at.find(&mark, None).await;
         at.thread(at.shelf, "nothing", &format!("newest 100%_{mark} number 3"), false).await;
-        let six = at.find(&mark, None).await;
+        for _ in 0..15 {
+            at.thread(at.shelf, "nothing", &format!("one of many {mark}"), false).await;
+        }
+        let many = at.find(&mark, None).await;
         let exact = at.find(&format!("100%_{mark}"), None).await;
         let wild = at.find(&format!("1%{mark}"), None).await;
         let both = at.find(&format!("number {mark} 3"), None).await;
         let short = at.find(&mark[..2], None).await;
         at.clear().await;
         assert_eq!(all(&five, "threads", "slug"), slugs);
-        assert_eq!((&five["threads"]["more"], &six["threads"]["more"]), (&json!(false), &json!(true)));
-        assert_eq!(six["threads"]["items"].as_array().unwrap().len(), 5);
+        assert_eq!((&five["threads"]["more"], &many["threads"]["more"]), (&json!(false), &json!(true)));
+        assert_eq!(many["threads"]["items"].as_array().unwrap().len(), 20);
         assert_eq!(exact["threads"]["items"].as_array().unwrap().len(), 1);
         assert_eq!(wild, nothing(), "a percent sign is a letter");
         assert_eq!(all(&both, "threads", "line"), [format!("newest 100%_{mark} number 3")], "every word has to be there");
@@ -607,7 +663,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn a_board_search_finds_only_the_threads_of_that_board() {
-        let at = Place::new().await;
+        let at = Shelf::new().await;
         let mark = at.mark.clone();
         let next = board(&at.db, &format!("{mark}next"), false).await;
         let (open, titled) = at.thread(at.shelf, &format!("a title with {mark}"), &format!("and a text with {mark}"), false).await;
@@ -649,7 +705,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn a_board_search_goes_on_where_it_stopped() {
-        let at = Place::new().await;
+        let at = Shelf::new().await;
         let mark = at.mark.clone();
         let mut slugs = Vec::new();
         for n in 0..45 {
