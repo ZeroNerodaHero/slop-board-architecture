@@ -1,0 +1,369 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { afterEach, beforeEach, test } from 'node:test';
+
+import type { AboutBlock, AboutPage } from '../src/infra/about-blocks.ts';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    const found = next(specifier, context);
+    const tab = context.parentURL?.match(/\?tab=\w+$/)?.[0];
+    return tab && found.url.includes('/frontend/src/') && !found.url.includes('?') ? { ...found, url: found.url + tab } : found;
+  }
+});
+await import('./alias.ts');
+
+type Doc = { cols: number; blocks: AboutBlock[] };
+type Turn = { stamp?: string; over?: string[] };
+type Desks = typeof import('../src/infra/about-desk.ts');
+type Desk = InstanceType<Desks['AboutDesk']>;
+
+const disk = new Map<string, string>();
+const localStorage = {
+  get length() {
+    return disk.size;
+  },
+  key: (i: number) => [...disk.keys()][i] ?? null,
+  getItem: (key: string) => disk.get(key) ?? null,
+  setItem: (key: string, value: string) => void disk.set(key, value),
+  removeItem: (key: string) => void disk.delete(key)
+};
+const block = (id: string, row: number): AboutBlock =>
+  ({ id, kind: 'text', col: 1, row, w: 4, h: 2, phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 1, href: '', title: '', sub: '', md: id, file: 0, bg: 0 }) as unknown as AboutBlock;
+const doc = (...ids: string[]): Doc => ({ cols: 16, blocks: ids.map((id, i) => block(id, 1 + i * 2)) });
+const idsOf = (d: Doc | null) => d?.blocks.map((b) => b.id).join() ?? null;
+const pageOf = (d: Doc): AboutPage => ({ ...d, avatar: null, socials: { links: [] } }) as unknown as AboutPage;
+
+let live: Doc;
+let draft: Doc | null;
+let version: string;
+let at: number;
+let reads: 'ok' | 'down' | (() => void)[];
+let saves: 'ok' | 'down' | (() => void)[];
+let publishes: 'ok' | 'down';
+let calls: string[];
+let made = 0;
+
+const says = (body: unknown, status = 200) => Response.json(body, { status });
+const down = () => says({ error: 'down for a moment' }, 503);
+const mark = (stamp: string) => {
+  version = stamp;
+  at = Date.now();
+};
+const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null, version, owner: 'id-ann', age: Date.now() - at, now: Date.now() });
+const elsewhere = (...ids: string[]) => {
+  draft = doc(...ids);
+  mark(`elsewhere-${++made}`);
+};
+
+globalThis.fetch = (async (url: string, init?: RequestInit) => {
+  const method = init?.method ?? 'GET';
+  if (url === '/api/me') return says({ id: 'id-ann', name: 'ann' });
+  if (!url.includes('/about-blocks')) return says({});
+  const what = url.endsWith('/publish') ? 'publish' : url.endsWith('/draft') ? 'read' : method === 'PUT' ? 'save' : 'live';
+  if (what === 'live') return says(pageOf(live));
+  const wait = what === 'read' ? reads : what === 'save' ? saves : publishes;
+  if (Array.isArray(wait)) await new Promise<void>((go) => wait.push(go));
+  if (wait === 'down') {
+    calls.push(`${what} down`);
+    return down();
+  }
+  if (what === 'read') return draftSays();
+  const { cols, blocks, stamp, over } = JSON.parse(String(init?.body)) as Doc & Turn;
+  if (over && !over.includes(version) && stamp !== version) {
+    calls.push(`${what} refused`);
+    return says({ error: 'the draft changed since', code: 'draft_moved', version, age: Date.now() - at, now: Date.now() }, 409);
+  }
+  calls.push(`${what} ${blocks.map((b) => b.id).join()}`);
+  if (what === 'save') draft = { cols, blocks };
+  else {
+    live = { cols, blocks };
+    draft = null;
+  }
+  mark(stamp!);
+  return draftSays();
+}) as typeof fetch;
+
+const settle = async (ms = 0) => {
+  if (ms) await new Promise((done) => setTimeout(done, ms));
+  for (let i = 0; i < 30; i++) await new Promise((done) => setImmediate(done));
+};
+const release = async (list: typeof reads) => {
+  assert.ok(Array.isArray(list));
+  while (list.length) list.shift()!();
+  await settle();
+};
+
+let tabs = 0;
+async function visit() {
+  Object.assign(globalThis, { window: new EventTarget(), document: Object.assign(new EventTarget(), { visibilityState: 'visible' }), localStorage, location: new URL('http://localhost/'), __BUILD__: 'test' });
+  const tag = `held${tabs++}`;
+  const src = (file: string) => import(new URL(`../src/infra/${file}?tab=${tag}`, import.meta.url).href);
+  const desks = (await src('about-desk.ts')) as Desks;
+  const { finish } = (await src('about-finish.ts')) as typeof import('../src/infra/about-finish.ts');
+  const { api } = (await src('api.ts')) as typeof import('../src/infra/api.ts');
+  await ((await src('atoms/auth-atoms.ts')) as typeof import('../src/infra/atoms/auth-atoms.ts')).loadMe();
+  const show = (desk: Desk) => {
+    const said: string[] = [];
+    const close = desk.open({ changed: () => undefined, saved: () => undefined, place: () => undefined, stopped: (why) => void said.push(why), replaced: () => void said.push(desk.tells ? 'newer, yours kept' : 'newer') });
+    const set = (...ids: string[]) => {
+      desk.remember(true);
+      desk.edit(doc(...ids).blocks, 16, true);
+    };
+    const publish = async () => {
+      desk.finish(true);
+      const out = await finish({
+        meant: 'publish',
+        flush: async (asked) => {
+          if (!(await desk.flush(asked))) throw new Error('not saved');
+        },
+        changed: () => desk.changed,
+        publish: () => desk.goLive((screen, turn) => api.publishAbout('ann', screen.blocks, screen.cols, undefined, turn)),
+        live: null
+      });
+      if (!out.close) desk.stop(out.status);
+      return out.close;
+    };
+    return { desk, close, set, publish, said, shows: () => idsOf({ blocks: desk.latest.current, cols: 16 }) };
+  };
+  const hold = async () => {
+    await desks.openDesk('ann');
+    calls = [];
+  };
+  const press = () => {
+    const desk = desks.heldDesk('ann');
+    assert.ok(desk, 'the editor opens at once');
+    return show(desk);
+  };
+  return { desks, hold, press, open: async () => show(await desks.openDesk('ann')) };
+}
+
+const shut: (() => void)[] = [];
+const opened = async () => {
+  const tab = await visit();
+  await tab.hold();
+  const press = () => {
+    const e = tab.press();
+    shut.push(e.close);
+    return e;
+  };
+  return { ...tab, press };
+};
+const undoTo = (e: { desk: Desk; shows: () => string | null }) => {
+  const next = e.desk.step('undo');
+  assert.ok(next, 'there is a step back');
+  e.desk.edit(next.blocks, next.cols, true);
+};
+
+beforeEach(() => {
+  disk.clear();
+  live = doc('a');
+  draft = doc('a', 'old');
+  mark(`start-${++made}`);
+  reads = 'ok';
+  saves = 'ok';
+  publishes = 'ok';
+  calls = [];
+});
+afterEach(async () => {
+  shut.splice(0).forEach((close) => close());
+  await settle();
+});
+
+for (const read of ['late', 'down'] as const)
+  test(`words typed on the held draft never go over a newer one, the read is ${read}`, async () => {
+    const tab = await opened();
+    elsewhere('a', 'theirs');
+    reads = read === 'late' ? [] : 'down';
+    const e = tab.press();
+    const checked = e.desk.check().catch(() => undefined);
+    e.set('a', 'mine');
+    await settle(5);
+    assert.deepEqual([idsOf(draft), e.shows(), calls.filter((call) => call.startsWith('save'))], ['a,theirs', 'a,mine', ['save refused']]);
+    if (read === 'late') await release(reads);
+    else {
+      assert.equal(e.desk.unsaved, true);
+      reads = 'ok';
+      assert.equal(await e.desk.flush(), false);
+    }
+    await checked;
+    assert.deepEqual([idsOf(draft), e.shows(), e.said, e.desk.unsaved, e.desk.sending, e.desk.changed], ['a,theirs', 'a,theirs', ['newer, yours kept'], false, false, true]);
+    undoTo(e);
+    await settle(5);
+    assert.deepEqual([idsOf(draft), e.shows(), idsOf({ blocks: e.desk.future[0]!.blocks, cols: 16 })], ['a,mine', 'a,mine', 'a,theirs']);
+  });
+
+for (const read of ['late', 'down'] as const)
+  test(`publish on the held draft makes nothing public over a newer one, the read is ${read}`, async () => {
+    const tab = await opened();
+    elsewhere('a', 'theirs');
+    reads = read === 'late' ? [] : 'down';
+    const e = tab.press();
+    const pressed = e.publish();
+    await settle();
+    if (read === 'late') await release(reads);
+    assert.equal(await pressed, false);
+    assert.deepEqual([idsOf(live), idsOf(draft)], ['a', 'a,theirs']);
+    if (read === 'down') {
+      assert.deepEqual([e.said, e.desk.unsaved], [['not saved'], true]);
+      reads = 'ok';
+      assert.equal(await e.publish(), false);
+    }
+    assert.deepEqual([e.shows(), idsOf(live), idsOf(draft), e.desk.past.length, e.desk.tells], ['a,theirs', 'a', 'a,theirs', 0, false]);
+    assert.ok(e.said.includes('newer'));
+    assert.equal(await e.publish(), true);
+    assert.equal(idsOf(live), 'a,theirs');
+  });
+
+test('publish with words typed before it keeps both and makes neither public', async () => {
+  const tab = await opened();
+  elsewhere('a', 'theirs');
+  reads = [];
+  const e = tab.press();
+  e.set('a', 'mine');
+  const pressed = e.publish();
+  await settle();
+  await release(reads);
+  assert.equal(await pressed, false);
+  assert.deepEqual([idsOf(live), idsOf(draft), e.shows(), e.desk.tells], ['a', 'a,theirs', 'a,theirs', true]);
+  undoTo(e);
+  assert.equal(e.shows(), 'a,mine');
+});
+
+test('a publish pressed while an older save waits for the read does not take the newer draft public', async () => {
+  const tab = await opened();
+  elsewhere('a', 'theirs');
+  reads = [];
+  const e = tab.press();
+  e.set('a', 'mine');
+  await settle(5);
+  e.desk.remember(true);
+  const pressed = e.publish();
+  await settle();
+  await release(reads);
+  assert.equal(await pressed, false);
+  await settle(20);
+  assert.deepEqual([idsOf(live), idsOf(draft), e.shows()], ['a', 'a,theirs', 'a,theirs']);
+});
+
+test('a publish goes through by itself when the draft is the same', async () => {
+  const tab = await opened();
+  reads = [];
+  const e = tab.press();
+  const checked = e.desk.check();
+  const pressed = e.publish();
+  await settle();
+  await release(reads);
+  await checked;
+  assert.equal(await pressed, true);
+  assert.deepEqual([idsOf(live), e.said], ['a,old', []]);
+});
+
+test('typing goes on as ever when the draft is the same', async () => {
+  const tab = await opened();
+  reads = [];
+  const e = tab.press();
+  const checked = e.desk.check();
+  e.set('a', 'old', 'mine');
+  await settle(5);
+  await release(reads);
+  await checked;
+  assert.deepEqual([idsOf(draft), e.shows(), e.said, e.desk.past.length], ['a,old,mine', 'a,old,mine', [], 1]);
+});
+
+test('the save of this page is no newer draft: the reason of a refused publish stays', async () => {
+  const tab = await opened();
+  reads = [];
+  publishes = 'down';
+  const e = tab.press();
+  const checked = e.desk.check();
+  assert.equal(await e.publish(), false);
+  await release(reads);
+  await checked;
+  assert.deepEqual([e.said, e.shows()], [['not published: down for a moment'], 'a,old']);
+});
+
+test('nothing touched: the newer draft takes its place in the open editor', async () => {
+  const tab = await opened();
+  elsewhere('a', 'theirs');
+  const e = tab.press();
+  assert.equal(e.shows(), 'a,old');
+  await e.desk.check();
+  assert.deepEqual([e.shows(), e.said, e.desk.past.length, calls], ['a,theirs', ['newer'], 0, []]);
+  e.set('a', 'theirs', 'more');
+  await settle(5);
+  assert.equal(idsOf(draft), 'a,theirs,more');
+});
+
+test('the newer draft waits while somebody still types', async () => {
+  const tab = await opened();
+  elsewhere('a', 'theirs');
+  const e = tab.press();
+  e.desk.remember(true);
+  e.desk.edit(doc('a', 'mi').blocks, 16, false);
+  await e.desk.check();
+  assert.equal(e.shows(), 'a,mi');
+  e.desk.edit(doc('a', 'mine').blocks, 16, true);
+  await settle(5);
+  assert.deepEqual([e.shows(), idsOf(draft), e.desk.tells], ['a,theirs', 'a,theirs', true]);
+});
+
+for (const next of ['this page', 'another visit'])
+  test(`left before the read answers: ${next} shows the newer draft and undo has the words`, async () => {
+    const tab = await opened();
+    elsewhere('a', 'theirs');
+    reads = [];
+    const e = tab.press();
+    e.set('a', 'mine');
+    e.close();
+    await settle(5);
+    await release(reads);
+    assert.equal(idsOf(draft), 'a,theirs');
+    reads = 'ok';
+    const again = await (next === 'this page' ? tab : await visit()).open();
+    assert.deepEqual([again.shows(), again.desk.tells, idsOf(draft)], ['a,theirs', true, 'a,theirs']);
+    again.close();
+    await settle();
+    const third = await (await visit()).open();
+    assert.deepEqual([third.shows(), third.desk.tells, third.desk.past.length], ['a,theirs', false, 1]);
+    undoTo(third);
+    await settle(5);
+    assert.deepEqual([third.shows(), idsOf(draft)], ['a,mine', 'a,mine']);
+    third.close();
+    await settle();
+    assert.equal((await (await visit()).open()).desk.past.length, 0);
+  });
+
+test('closed before the save is heard, nothing changed elsewhere: the next visit saves the words', async () => {
+  const tab = await opened();
+  saves = [];
+  const e = tab.press();
+  e.set('a', 'old', 'mine');
+  await settle(5);
+  saves = 'ok';
+  const again = await (await visit()).open();
+  await settle(5);
+  assert.deepEqual([again.shows(), again.desk.tells, idsOf(draft)], ['a,old,mine', false, 'a,old,mine']);
+  again.close();
+});
+
+test('what another tab of this browser saved is not passed over either', async () => {
+  const tab = await opened();
+  const other = await (await visit()).open();
+  other.set('a', 'theirs');
+  await settle(5);
+  other.close();
+  await settle();
+  const e = tab.press();
+  e.set('a', 'mine');
+  await settle(5);
+  assert.deepEqual([idsOf(draft), e.shows(), e.desk.tells], ['a,theirs', 'a,theirs', true]);
+});
+
+test('discard on the held draft does not drop a newer one', async () => {
+  const tab = await opened();
+  elsewhere('a', 'theirs');
+  const e = tab.press();
+  assert.equal(e.desk.givesWayTo(await e.desk.readLive(true)), true);
+  assert.deepEqual([e.shows(), idsOf(draft), e.desk.tells], ['a,theirs', 'a,theirs', false]);
+});
