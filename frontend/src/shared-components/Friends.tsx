@@ -30,6 +30,7 @@ import { useIsMobile } from '@/infra/mobile';
 import { useAsks } from '@/infra/use-asks';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { Button } from '@/shared-components/Button';
+import { ChatMark } from '@/shared-components/ChatMark';
 import { Face } from '@/shared-components/Face';
 import { FollowButton } from '@/shared-components/FollowButton';
 import { FACE_COLUMN_W, FollowingSkeleton, INSET, MIN_GAP, RAIL_FACE, TOP_EXTRA_PX } from '@/shared-components/FriendsSkeleton';
@@ -239,18 +240,21 @@ function Unfollow({ id, person: { name, mutual } }: { id: string; person: Follow
   );
 }
 
-function Chat({ id, person }: { id: string; person: Person }) {
-  const unread = useAtomValue(dmsAtom).find((d) => d.name === person.name)?.unread ?? 0;
+function Chat({ id, person, phone = false }: { id: string; person: Person; phone?: boolean }) {
+  const dm = useAtomValue(dmsAtom).find((d) => d.name === person.name);
+  const unread = dm?.unread ?? 0;
+  const shielded = phone && !!dm?.shieldOn;
+  const act = phone ? `message ${person.name}${shielded ? ', shielded' : ''}` : `chat with ${person.name}`;
   return (
     <Tooltip content={unread > 0 ? `chat, ${unread} new` : 'chat'}>
       <button
         id={id}
         type="button"
-        aria-label={unread > 0 ? `chat with ${person.name}, ${unread} new` : `chat with ${person.name}`}
+        aria-label={unread > 0 ? `${act}, ${unread} new` : act}
         onClick={() => openDm({ id: '', name: person.name, avatar: person.avatar, verified: person.verified, bio: person.bio, presence: person.presence })}
         className={cn(ICON_BUTTON, ROW_ICON_REACH, 'relative hover:text-textPrimary max-md:ml-[7px]')}
       >
-        <RiChat3Line aria-hidden size={16} />
+        {phone ? <ChatMark shielded={shielded} /> : <RiChat3Line aria-hidden size={16} />}
         {unread > 0 && (
           <span
             aria-hidden
@@ -594,7 +598,7 @@ function groupHits(mine: Server[], others: Server[], query: string): Server[] {
   );
 }
 
-export function Results({ side, open, onPick, gap, className }: ListProps & { gap: number; className?: string }) {
+export function Results({ side, open, onPick, gap, phone = false, className }: ListProps & { gap: number; phone?: boolean; className?: string }) {
   const query = useAtomValue(searchQueryAtom);
   const { hits, settled, failed } = useAtomValue(searchResultsAtom);
   const following = useAtomValue(followingAtom);
@@ -625,7 +629,7 @@ export function Results({ side, open, onPick, gap, className }: ListProps & { ga
         const f = known.get(h.name);
         return (
           <Row key={`person ${h.name}`} id={`result-${h.name}`} person={h} side={side} open={open} onPick={onPick}>
-            {f?.mutual && <Chat id={`result-chat-${h.name}`} person={h} />}
+            {f?.mutual && <Chat id={`result-chat-${h.name}`} person={h} phone={phone} />}
             {f ? <Unfollow id={`result-unfollow-${h.name}`} person={f} /> : <FollowButton id={`result-follow-${h.name}`} name={h.name} small />}
           </Row>
         );

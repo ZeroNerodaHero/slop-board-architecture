@@ -950,7 +950,7 @@ const CASES = {
       same([box.puts, box.read], [1, 3], `marked read, ${way}`);
       await back(page);
       await shows(page, 'account', 'closed');
-      same(await unread(page), ['0', 'dm'], `the unread numbers, ${way}`);
+      same(await unread(page), ['0', ''], `the unread numbers, ${way}`);
     }
   },
   ...Object.fromEntries(
@@ -1132,7 +1132,7 @@ const CASES = {
     same([box.puts, (await unread(page))[1]], [1, '1 new'], 'the marks and the unread number behind the hits');
     await page.locator('#friend-chat-results-close').tap();
     await wait(900);
-    same([box.puts, box.read, (await unread(page))[1]], [2, 4, 'dm'], 'the marks, the line read and the number once they are closed');
+    same([box.puts, box.read, (await unread(page))[1]], [2, 4, ''], 'the marks, the line read and the number once they are closed');
   },
   ...Object.fromEntries(
     ['slow', 'failing'].map((line) => [
@@ -1461,12 +1461,12 @@ const CASES = {
     same([lost, box.puts, box.read], [1, 2, 3], 'the marks lost and sent, and the line read');
     await back(page);
     await shows(page, 'account', 'closed');
-    same(await unread(page), ['0', 'dm'], 'the unread numbers');
+    same(await unread(page), ['0', ''], 'the unread numbers');
     await page.reload();
     await page.locator('#user-drawer-open').waitFor();
     await wait(800);
     if (!(await page.evaluate(() => !!document.querySelector('[data-drawer-open]')))) await account(page);
-    same(await unread(page), ['0', 'dm'], 'the unread numbers after a reload');
+    same(await unread(page), ['0', ''], 'the unread numbers after a reload');
   },
   ...Object.fromEntries(
     BOTH_SIZES.flatMap(([size, wide]) =>

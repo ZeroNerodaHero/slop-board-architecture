@@ -4213,11 +4213,12 @@
       "pr": 1432,
       "how": [
         "Your pfp is in the same place on home, boards, threads, news, groups and people.",
-        "It shows friend requests, unread messages and notifications at the top, then a search box and your lists.",
-        "The bottom has notifications, settings and log out.",
-        "Swipe it right, or press the blurred strip beside it, to close it."
+        "The top row has friend requests, unread messages, notifications and your shield, which is green when it is on.",
+        "Each friend has a chat bubble, with a small green shield when your chat is shielded.",
+        "The bottom has notifications, settings and log out. Swipe right, or press the blurred strip, to close it."
       ],
       "also": [
+        "shield status",
         "sidebar drawer",
         "side menu",
         "account sheet",

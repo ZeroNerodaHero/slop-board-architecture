@@ -25,6 +25,7 @@
     { "script": "about-upload", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40, "env": { "HELD": "4000", "LANES": "4" } },
     { "script": "account-fold", "on": "build", "engines": ["chromium", "webkit"], "seconds": 90 },
     { "script": "account-notifications", "on": "build", "engines": ["chromium", "webkit"], "seconds": 230 },
+    { "script": "account-shield", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": 40 },
     { "script": "account-strip", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": 30 },
     { "script": "attach-panel", "on": "build", "engines": ["chromium", "webkit"], "seconds": 90 },
     { "script": "attach-rows", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },

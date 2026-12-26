@@ -31,6 +31,17 @@ export const shieldLinkOnAtom = atom((get) => {
 });
 export const shieldUnlockOnAtom = atom((get) => get(shieldPasskeysOnAtom) || get(shieldLinkOnAtom));
 
+export type ShieldMark = 'none' | 'unknown' | 'off' | 'locked' | 'on';
+
+export const shieldMarkAtom = atom((get): ShieldMark => {
+  const config = get(shieldConfigAtom);
+  const state = get(shieldStateAtom);
+  if (config && (!config.enabled.keys || !config.allowed)) return 'none';
+  if (state === 'unsupported') return 'off';
+  if (state === 'hidden' || !get(shieldMeAtom)) return 'unknown';
+  return state === 'ready' ? 'on' : state;
+});
+
 export const shieldPasskeysAtom = atom<ShieldPasskey[] | null>(null);
 export const unlockSheetAtom = atom(false);
 export const logoutToastAtom = atom('');

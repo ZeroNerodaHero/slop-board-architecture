@@ -1,4 +1,4 @@
-import { RiArrowLeftSLine, RiArrowRightSLine, RiLogoutBoxRLine, RiNotification3Line, RiSettings3Line } from '@remixicon/react';
+import { RiArrowLeftSLine, RiArrowRightSLine, RiLogoutBoxRLine, RiNotification3Line, RiSettings3Line, RiShieldFill, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -13,6 +13,7 @@ import { followingAtom, friendsOpenAtom, searchQueryAtom, setSearchQuery } from 
 import { myServersAtom } from '@/infra/atoms/groups-atoms';
 import { openNotificationsOver, unreadNotificationsAtom } from '@/infra/atoms/notification-atoms';
 import { sidebarFoldsAtom } from '@/infra/atoms/settings-atoms';
+import { type ShieldMark, shieldMarkAtom } from '@/infra/atoms/shield-state';
 import { dmUnreadAtom } from '@/infra/atoms/unread-atoms';
 import { openUserModal, openUserModalOver } from '@/infra/atoms/user-modal-atoms';
 import { BLUR_GRACE_MS } from '@/infra/keyboard';
@@ -36,12 +37,47 @@ const YOU_ROW = cn(CELL, 'flex w-full items-center gap-3.5 px-3.5 py-4 text-left
 const FIND_HIDES = 'group-data-[finding]/account:hidden';
 const DIVIDED = 'min-w-0 border-l border-primaryStroke first:border-l-0';
 
-function Tally({ id, count, word, lit = false, onClick }: { id: string; count: number; word: string; lit?: boolean; onClick: () => void }) {
+const TALLY = cn(CELL, 'flex h-12 min-h-[44px] w-full flex-col justify-center gap-1 px-[8px] text-left min-[360px]:px-[14px]');
+const TALLY_TOP = 'h-[min(1rem,5vw)] text-[length:min(1rem,5vw)]';
+const TALLY_WORD = 'whitespace-nowrap text-[length:min(0.75rem,3.75vw)] leading-4 text-textSecondary';
+
+function Tally({ id, count, word, full, lit = false, onClick }: { id: string; count: number; word: string; full: string; lit?: boolean; onClick: () => void }) {
+  const shown = compactCount(count);
   return (
     <div className={DIVIDED}>
-      <button id={id} type="button" aria-haspopup="dialog" onClick={onClick} className={cn(CELL, 'flex h-16 w-full flex-col justify-center gap-1 px-2 text-left min-[360px]:px-3.5')}>
-        <span className={cn('font-code text-lg font-medium leading-none', lit && count > 0 && 'text-primaryBlue')}>{compactCount(count)}</span>
-        <span className="whitespace-nowrap text-[length:min(0.75rem,3.75vw)] leading-4 text-textSecondary">{word}</span>
+      <button id={id} type="button" aria-haspopup="dialog" aria-label={`${shown} ${full}`} onClick={onClick} className={TALLY}>
+        <span className={cn('font-code font-medium leading-none', TALLY_TOP, lit && count > 0 && 'text-primaryBlue')}>{shown}</span>
+        <span className={TALLY_WORD}>{word}</span>
+      </button>
+    </div>
+  );
+}
+
+const SHIELD_WORDS: Record<Exclude<ShieldMark, 'none'>, { word: string; full: string }> = {
+  unknown: { word: '', full: 'shield' },
+  off: { word: 'shield', full: 'shield off' },
+  locked: { word: 'locked', full: 'shield locked' },
+  on: { word: 'shielded', full: 'shielded' }
+};
+
+function ShieldTally({ mark }: { mark: Exclude<ShieldMark, 'none'> }) {
+  const { word, full } = SHIELD_WORDS[mark];
+  const Icon = mark === 'on' ? RiShieldFill : RiShieldLine;
+  return (
+    <div className={DIVIDED}>
+      <button
+        id="account-shield"
+        type="button"
+        aria-haspopup="dialog"
+        aria-label={full}
+        data-shield={mark}
+        onClick={() => openOverAccount(() => openUserModalOver('account-shield', 'security'))}
+        className={TALLY}
+      >
+        <span className={cn('flex items-center', TALLY_TOP, mark === 'on' ? 'text-increase' : 'text-textSecondary')}>
+          {mark !== 'unknown' && <Icon aria-hidden size="1.125em" className="-ml-px shrink-0 translate-y-[2px]" />}
+        </span>
+        <span className={cn('h-4', TALLY_WORD)}>{word}</span>
       </button>
     </div>
   );
@@ -51,6 +87,7 @@ function Tallies() {
   const waiting = incomingAsks(useAsks().data).length;
   const unread = [...useAtomValue(dmUnreadAtom).values()].reduce((sum, n) => sum + n, 0);
   const news = useAtomValue(unreadNotificationsAtom);
+  const mark = useAtomValue(shieldMarkAtom);
   const requests = () => {
     asksChanged();
     openOverAccount(openChats);
@@ -60,15 +97,17 @@ function Tallies() {
     openOverAccount(openDmList);
   };
   return (
-    <div className={cn('grid grid-cols-[100fr_84fr_86fr] border-b border-primaryStroke', FIND_HIDES)}>
-      <Tally id="friends-manage" count={waiting} word={waiting === 1 ? 'friend request' : 'friend requests'} lit onClick={requests} />
-      <Tally id="dms-open" count={unread} word={unread === 1 ? 'unread dm' : 'unread dms'} lit onClick={dms} />
+    <div className={cn('grid border-b border-primaryStroke', mark === 'none' ? 'grid-cols-[78fr_66fr_92fr]' : 'grid-cols-[71fr_60fr_90fr_70fr]', FIND_HIDES)}>
+      <Tally id="friends-manage" count={waiting} word={waiting === 1 ? 'request' : 'requests'} full={waiting === 1 ? 'friend request' : 'friend requests'} lit onClick={requests} />
+      <Tally id="dms-open" count={unread} word={unread === 1 ? 'dm' : 'dms'} full={unread === 1 ? 'unread dm' : 'unread dms'} lit onClick={dms} />
       <Tally
         id="notifications-new"
         count={news}
         word={news === 1 ? 'notification' : 'notifications'}
+        full={news === 1 ? 'notification' : 'notifications'}
         onClick={() => openOverAccount(() => openNotificationsOver('notifications-new'))}
       />
+      {mark !== 'none' && <ShieldTally mark={mark} />}
     </div>
   );
 }

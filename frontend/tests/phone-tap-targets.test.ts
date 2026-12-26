@@ -23,7 +23,7 @@ test('the home crumb reaches 44px on phones', () => {
 test('account page sign up, log in, rows and tools reach 44px on phones', () => {
   assert.equal(account.match(/<Button id="(?:signup-link|account-login)" [^\n]* className="h-11 w-full/g)?.length, 2);
   assert.match(account, /'flex h-14 w-full items-center justify-center/);
-  assert.match(account, /'flex h-16 w-full flex-col/);
+  assert.match(account, /'flex h-12 min-h-\[44px\] w-full flex-col/);
   assert.match(top, /className="relative h-7 w-\[46px\] [^"]*after:-bottom-\[17px\] after:-top-\[12px\]/);
   assert.match(top, /h-14 w-full items-center justify-center/);
   assert.match(panel, /const YOU =\n\s+"relative [^"]*max-md:after:-inset-\[2px\]/);
