@@ -481,10 +481,21 @@ const NESTED = [4, 5, 8, 16, 32].flatMap((n) => [
   `one ${nest(Array(n - 1).fill('lg'), `two **{xl|three}** four`)} five\n**${nest(Array(n).fill('lg'), 'six')}**`
 ]).concat(PIECES);
 
-async function linesApart(browser, phone, textSize, place) {
-  const { context, page } = await open(browser, phone, textSize, NESTED.map((md, i) => ({ ...block(md, i), col: 1, row: 1 + 7 * i, w: 16, h: 7 })));
+const TITLE = 'the river sleeps and we go home again with bread and milk in the morning ';
+const TITLES = [
+  `# {2xl|${TITLE.repeat(3).trim()}}`,
+  `# {lg|${TITLE.repeat(5).trim()}}`,
+  `### {xl|${TITLE.repeat(5).trim()}}`,
+  `# ${nest(['2xl', '2xl'], TITLE.repeat(2).trim())}`,
+  `### ${nest(['2xl', 'sm', '2xl'], TITLE.repeat(2).trim())}`,
+  `# ${nest(Array(4).fill('xl'), TITLE.repeat(2).trim())}`,
+  `# we say **{2xl|${TITLE.repeat(2).trim()}}** and [{xl|${TITLE.trim()}}](https://x.example)`
+];
+
+async function linesApart(browser, phone, textSize, place, texts) {
+  const { context, page } = await open(browser, phone, textSize, texts.map((md, i) => ({ ...block(md, i), col: 1, row: 1 + 7 * i, w: 16, h: 7 })));
   try {
-    const root = await PLACES[place](page, block('', NESTED.length - 1).id);
+    const root = await PLACES[place](page, block('', texts.length - 1).id);
     await page.evaluate(() => document.fonts.ready);
     const seen = await page.evaluate((where) => {
       const pen = document.createElement('canvas').getContext('2d');
@@ -509,8 +520,8 @@ async function linesApart(browser, phone, textSize, place) {
         return { lines: lines.length, over: Math.max(0, ...lines.slice(1).map((line, i) => lines[i].bottom - line.top)) };
       });
     }, root);
-    expect(seen.length === NESTED.length, `${seen.length} nested texts drawn`);
-    seen.forEach((t, i) => expect(t.lines > 1 && t.over <= 1, `nested text ${i} has ${t.lines} lines, one lies ${Math.round(t.over)}px over the next`));
+    expect(seen.length === texts.length, `${seen.length} texts drawn`);
+    seen.forEach((t, i) => expect(t.lines > 1 && t.over <= 1, `text ${i} has ${t.lines} lines, one lies ${Math.round(t.over)}px over the next`));
   } finally {
     await context.close();
   }
@@ -548,16 +559,17 @@ async function linesApart(browser, phone, textSize, place) {
         }
   for (const phone of [true, false])
     for (const textSize of [100, 125])
-      for (const place of Object.keys(PLACES)) {
-        const name = `${ENGINE} ${phone ? 'phone' : 'desktop'} text ${textSize} ${place}: lines of nested sizes stay apart`;
-        try {
-          await linesApart(browser, phone, textSize, place);
-          console.log(`ok   ${name}`);
-        } catch (err) {
-          failed += 1;
-          console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+      for (const place of Object.keys(PLACES))
+        for (const [what, texts] of [['nested sizes', NESTED], ['headings in larger sizes', TITLES]]) {
+          const name = `${ENGINE} ${phone ? 'phone' : 'desktop'} text ${textSize} ${place}: lines of ${what} stay apart`;
+          try {
+            await linesApart(browser, phone, textSize, place, texts);
+            console.log(`ok   ${name}`);
+          } catch (err) {
+            failed += 1;
+            console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+          }
         }
-      }
   for (const phone of [true, false]) {
     const name = `${ENGINE} ${phone ? 'phone' : 'desktop'}: enter inside deep marks starts a line`;
     try {
