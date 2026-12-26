@@ -37,6 +37,7 @@ export interface KeptEdit {
   past?: string[];
   pressed?: Pressed;
   unsure?: boolean;
+  unread?: boolean;
   mark?: string;
 }
 
@@ -315,12 +316,12 @@ function editIn(key: string): KeptCopy | null {
   const mark = !isMs(raw.at) || newForm ? undefined : hashed(JSON.stringify([raw.by, raw.at, raw.cols, raw.blocks]));
   const pressed = isRaw(raw.pressed) && isMs(raw.pressed.at) ? { at: raw.pressed.at, nth: nthOf(raw.pressed), typed: spanOf(raw.pressed.typed) } : undefined;
   const past = words(raw.past) ? raw.past : undefined;
-  return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), dated: Number.isSafeInteger(raw.nth) || isTime(raw.at), numbered: Number.isSafeInteger(raw.nth), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, nth: nthOf(raw, at), blocks, cols: raw.cols, reset: raw.reset === true, unsure: raw.unsure === true, ...made };
+  return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), dated: Number.isSafeInteger(raw.nth) || isTime(raw.at), numbered: Number.isSafeInteger(raw.nth), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, nth: nthOf(raw, at), blocks, cols: raw.cols, reset: raw.reset === true, unsure: raw.unsure === true, unread: raw.unread === true, ...made };
 }
 
 export function keptOf(id: string, name: string): KeptCopy[] {
   const rank = (key: string) => [`${OLDER_PREFIX}${id}:${name}`, `${OLDER_PREFIX}${id}:`, keyOf(id)].indexOf(key);
-  const known = (edit: KeptCopy) => (edit.key === keyOf(id) && edit.dated ? { ...edit, own: sentBefore(id, edit.nth, dayNow(edit.at, edit.typed), edit.own) } : edit);
+  const known = (edit: KeptCopy) => (edit.key === keyOf(id) && edit.dated && !edit.unread ? { ...edit, own: sentBefore(id, edit.nth, dayNow(edit.at, edit.typed), edit.own) } : edit);
   try {
     const all = keptKeys().filter((key) => isOf(key, id));
     return all

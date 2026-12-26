@@ -13,6 +13,7 @@
     { "script": "about-block-fonts", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": 30 },
     { "script": "about-close-box", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
     { "script": "about-drawn-boxes", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": 95 },
+    { "script": "about-held-draft", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
     { "script": "about-kept", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45, "env": { "LANES": "4" } },
     { "script": "about-preview-back", "on": "build", "engines": ["chromium", "webkit"], "seconds": 50 },
     { "script": "about-retry", "on": "build", "engines": ["chromium", "webkit"], "seconds": 265, "variant": "block", "env": { "SHAPES": "block", "LANES": "4", "ONLY": "^(?!.*save words)" } },

@@ -2,7 +2,7 @@ import { useAtom, useAtomValue } from 'jotai';
 import { type ReactNode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
-import { type AboutDesk, type DeskHold, draftWaits, heldWaits, newerDesk, unsentAtom } from '@/infra/about-desk';
+import { type AboutDesk, type DeskHold, draftWaits, heldWaits, unsentAtom } from '@/infra/about-desk';
 import { heldPage, holdPublished, readPage } from '@/infra/about-held';
 import { askUntilAnswered } from '@/infra/ask-until-answered';
 import { notePage } from '@/infra/atoms/profile-popup-atoms';
@@ -84,7 +84,6 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
   const [draft, setDraft] = useState<AboutDesk | null>(() => (editing ? (held?.get() ?? null) : null));
-  const [swaps, setSwaps] = useState(0);
   if (!editing && draft) setDraft(null);
   const opened = editing && !draft ? (held?.get() ?? null) : null;
   if (opened) setDraft(opened);
@@ -126,26 +125,14 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
   }, [edit, editing, name, onPending]);
 
   useEffect(() => {
-    if (!editing || !draft?.openedOn) return;
-    let live = true;
-    const leave = askUntilAnswered(
-      () => newerDesk(draft, () => live && !draft.touched()),
-      (next) => {
-        if (draft.touched()) return;
-        draft.openedOn = null;
-        if (!next) return;
-        held?.set(next);
-        setDraft(next);
-        setSwaps((n) => n + 1);
-      },
+    if (!editing || !draft?.unread) return;
+    return askUntilAnswered(
+      () => draft.check(),
+      () => undefined,
       () => undefined,
       worthAsking
     );
-    return () => {
-      live = false;
-      leave();
-    };
-  }, [editing, draft, held]);
+  }, [editing, draft]);
 
   if (failed) {
     return (
@@ -192,7 +179,6 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
       <Suspense fallback={<EditorLoading box={box} name={name} bar={!!bar} />}>
         <section id={box} aria-label={`edit about ${name}`}>
           <EditorPart
-            key={swaps}
             name={name}
             desk={draft}
             meta={page}

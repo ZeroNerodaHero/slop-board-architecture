@@ -3470,8 +3470,8 @@
       "pr": 1474,
       "how": [
         "Every change is saved as a draft, and a copy is kept on your device so a reload does not lose it.",
-        "A dot on \"edit about\" means the draft is not published.",
-        "A failed save shows \"retry\".",
+        "A dot on \"edit about\" means the draft is not published. A failed save shows \"retry\".",
+        "If another device saved a newer draft, the editor shows that one, and undo brings yours back.",
         "\"discard draft\" goes back to the page that is live."
       ],
       "also": [

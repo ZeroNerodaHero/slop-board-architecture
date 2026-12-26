@@ -55,7 +55,7 @@ import {
   wireBlock,
   without
 } from '@/infra/about-blocks';
-import { type AboutDesk, type DeskWatch, draftMoved } from '@/infra/about-desk';
+import { type AboutDesk, CHANGED_SINCE, type DeskWatch, draftMoved } from '@/infra/about-desk';
 import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
 import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, notPublished, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
@@ -83,6 +83,7 @@ import { AboutSettings } from './AboutSettings';
 import { BlockActions } from './BlockActions';
 import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
+import { caretToEnd } from './text-room';
 import { PHONE_SEG_TOOL, SEG_TOOL, TOOL } from './tool';
 import { useSteadyWidth } from './useBarShift';
 import { TYPING, useFocusAcross } from './useFocusAcross';
@@ -110,6 +111,8 @@ const TOUCH_CELL = 28;
 const COALESCE_MS = 1000;
 const EDGE = 64;
 const CELL = '[data-block] > [role=button]';
+const NEWER = 'newer draft saved elsewhere';
+const NEWER_KEPT = 'undo brings yours back';
 const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -182,6 +185,8 @@ export function AboutEditor({
   const differed = useRef(desk.changed);
   const wish = useRef<{ desk: AboutDesk; login: string } | null>(null);
   const [unread, setUnread] = useState('');
+  const [newer, setNewer] = useState(() => (desk.tells ? `${NEWER}: ${NEWER_KEPT}` : ''));
+  const typing = useRef<HTMLElement | null>(null);
   const [wiping, setWiping] = useState(false);
   const [resizing, setResizing] = useState(false);
   const [steps, setSteps] = useState({ back: desk.past.length, ahead: desk.future.length });
@@ -207,6 +212,8 @@ export function AboutEditor({
   const reveal = useRef<string | null>(null);
   const saveNow = useRef(false);
   const placed = useRef<DeskWatch['place'] | null>(null);
+  const leaves = useRef<(typed: boolean) => void>(() => undefined);
+  const replaced = useRef<() => void>(() => undefined);
   const pictureFor = useRef<string | null>(null);
   const pictureInput = useRef<HTMLInputElement | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
@@ -338,7 +345,9 @@ export function AboutEditor({
         landed: (page) => {
           published.current = page;
           setRefusal('');
-        }
+        },
+        letGo: (typed) => leaves.current(typed),
+        replaced: () => replaced.current()
       }),
     [desk, keepNotice, freePress]
   );
@@ -379,6 +388,32 @@ export function AboutEditor({
     apply(next.blocks, next.cols);
     keepSel(next.blocks);
   };
+  useLayoutEffect(() => {
+    leaves.current = (typed) => {
+      letGo();
+      const at = document.activeElement;
+      typing.current = at instanceof HTMLElement && at.isContentEditable && at.closest('#about-block-modal') ? at : null;
+      if (typed) typing.current?.blur();
+    };
+    replaced.current = () => {
+      mine.current.clear();
+      lastKey.current = null;
+      keepSel(latest.current);
+      setStatus((s) => (s === NOT_SAVED ? '' : s));
+      if (desk.tells) setNewer(`${NEWER}: ${NEWER_KEPT}`);
+      if (wish.current === null) return;
+      wish.current = null;
+      setRefusal(desk.tells ? NOT_PUBLISHED : notPublished(new Error(CHANGED_SINCE)));
+      if (keepNotice) freePress();
+    };
+  });
+  useLayoutEffect(() => {
+    const el = typing.current;
+    typing.current = null;
+    if (!el?.isConnected) return;
+    el.focus({ preventScroll: true });
+    caretToEnd(el);
+  }, [saved]);
   const undo = () => step('undo');
   const redo = () => step('redo');
   const history = useRef({ undo, redo });
@@ -512,6 +547,10 @@ export function AboutEditor({
       setUnread(NOT_LOADED);
       return false;
     }
+    if (desk.givesWayTo(now)) {
+      setNewer((text) => text || NEWER);
+      return true;
+    }
     letGo();
     dropUploads();
     mine.current.clear();
@@ -604,6 +643,7 @@ export function AboutEditor({
     if (desk.finishing || (unsaved && !again)) return;
     const goes = meant === 'publish' && desk.changed;
     const login = lastLogin();
+    const { turns } = desk;
     wish.current = null;
     setRefusal('');
     if (again) setStatus('');
@@ -636,6 +676,10 @@ export function AboutEditor({
     });
     if (out.close) {
       onClose(out.live, out.draft === true || desk.waits());
+      return;
+    }
+    if (desk.turns !== turns) {
+      desk.stop(!goes ? '' : desk.tells ? NOT_PUBLISHED : notPublished(new Error(CHANGED_SINCE)));
       return;
     }
     const status = goes && desk.barred ? notPublished(desk.barred) : out.status;
@@ -1966,7 +2010,7 @@ export function AboutEditor({
           )}
         </div>
       )}
-      {!preview && !sheetSays && !asking && !wiping && !presetError && dock}
+      {!preview && !sheetSays && !asking && !wiping && !presetError && !newer && dock}
       {modalNode}
       {asking && (
         <ConfirmDialog
@@ -2005,6 +2049,16 @@ export function AboutEditor({
             if (!window.matchMedia(MOBILE_QUERY).matches) return;
             setStatus('');
             setRefusal('');
+          }}
+        />
+      )}
+      {newer && (
+        <TextNotice
+          id="about-newer-draft"
+          text={newer}
+          onClose={() => {
+            desk.told();
+            setNewer('');
           }}
         />
       )}
