@@ -77,6 +77,7 @@ export interface Edit {
   took: Span | null;
   left?: object;
   back?: object | null;
+  was?: string;
 }
 
 export interface Marked {

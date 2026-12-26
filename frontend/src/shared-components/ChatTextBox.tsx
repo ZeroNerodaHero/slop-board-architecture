@@ -186,6 +186,7 @@ export function ChatTextBox({
   const history = useRef<ComposerHistory>(emptyHistory());
   const state = useRef<object>({});
   const [tip, setTip] = useState<Tip | null>(null);
+  const [composed, setComposed] = useState(0);
   const tipWait = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointing = useRef(false);
   const disabledNow = useRef(disabled);
@@ -218,12 +219,12 @@ export function ChatTextBox({
     if (el.ownerDocument.activeElement === el) selectComposer(el, start, end);
   };
 
-  const emit = (took: Span | null, back: object | null = null) => {
+  const emit = (was: string, took: Span | null, back: object | null = null) => {
     const el = box.current as ComposerElement | null;
     if (!el) return;
     const left = state.current;
     state.current = back ?? {};
-    live.current.onChange({ target: el, currentTarget: el, took, left, back });
+    live.current.onChange({ target: el, currentTarget: el, was, took, left, back });
   };
 
   const commit = (text: string, pieces: ComposerPiece[]) => {
@@ -238,7 +239,7 @@ export function ChatTextBox({
     const pieces = parseComposer(snap.value, live.current.ids);
     paint(snap.value, pieces);
     place(snapOffset(pieces, snap.start), snapOffset(pieces, snap.end));
-    if (snap.value !== before.value) emit(took);
+    if (snap.value !== before.value) emit(before.value, took);
     fit();
   };
 
@@ -277,7 +278,7 @@ export function ChatTextBox({
       commit(text, pieces);
       sel.current = at;
     }
-    if (text !== before) emit(took);
+    if (text !== before) emit(before, took);
     fit();
   };
 
@@ -291,7 +292,7 @@ export function ChatTextBox({
     const pieces = parseComposer(snap.snap.value, live.current.ids);
     paint(snap.snap.value, pieces);
     place(snapOffset(pieces, snap.snap.start), snapOffset(pieces, snap.snap.end));
-    emit(null, snap.snap.state);
+    emit(text, null, snap.snap.state);
     fit();
   };
 
@@ -359,7 +360,7 @@ export function ChatTextBox({
     sel.current = { start: snapOffset(pieces, Math.min(want.start, value.length)), end: snapOffset(pieces, Math.min(want.end, value.length)) };
     if (focused) selectComposer(el, sel.current.start, sel.current.end);
     fit();
-  }, [value, idsKey]);
+  }, [value, idsKey, composed]);
 
   useEffect(() => {
     const el = box.current;
@@ -431,12 +432,13 @@ export function ChatTextBox({
       taking.current = null;
       if ((e as InputEvent).isComposing || composing.current) {
         const text = readComposer(el).text;
-        if (text === current()) return;
+        const was = current();
+        if (text === was) return;
         shown.current = text;
         el.toggleAttribute('data-empty', text === '');
         const at = composerSelection(el);
         if (at) sel.current = at;
-        emit(took);
+        emit(was, took);
         fit();
         return;
       }
@@ -448,7 +450,10 @@ export function ChatTextBox({
     };
     const end = () => {
       composing.current = false;
-      setTimeout(sync, 0);
+      setTimeout(() => {
+        sync();
+        setComposed((n) => n + 1);
+      }, 0);
     };
     const tap = (e: MouseEvent) => {
       const inside = e.target instanceof Node && el.contains(e.target);
