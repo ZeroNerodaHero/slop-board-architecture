@@ -505,6 +505,8 @@ if (ENGINE === 'chromium')
     ['*day* ***green***', 'strong em,em strong', '*day*\n\n***green***'],
     ['*day* {lg|**green**}', '[data-size] strong,strong [data-size]', '*day*\n\n{lg|**green**}'],
     ['*day* **[green](https://x.example/a)**', 'strong a,a strong', '*day*\n\n**[green](https://x.example/a)**'],
+    ['*day* **[green](https://x.example/a)**', 'a[style*="bold"],b a,a b,strong a,a strong', '*day*\n\n**[green](https://x.example/a)**', ['Shift+Enter', 'Shift+Enter', 'Enter']],
+    ['*day* ***green***', 'i[style*="bold"],b i,i b,strong em,em strong', '*day*\n\n***green***', ['Shift+Enter', 'Shift+Enter', 'Enter']],
     ['{lg|day} **green**', 'strong', '{lg|day}\n\n**green**'],
     ['- *day* **green**', 'li strong', '- *day*\n- **green**'],
     ['> *day* **green**', 'blockquote strong', '> *day*\n\n> **green**'],

@@ -1,9 +1,9 @@
 export const GAP = 'gap';
 const LINES = 'p,div,li,h2,h3,blockquote';
-const ARMED: readonly [string, string, string][] = [
-  ['bold', 'b', 'b,strong'],
-  ['italic', 'i', 'i,em'],
-  ['strikeThrough', 's', 's,strike,del']
+const ARMED: readonly [string, string, string, string][] = [
+  ['bold', 'b', 'b,strong', 'font-weight: bold'],
+  ['italic', 'i', 'i,em', 'font-style: italic'],
+  ['strikeThrough', 's', 's,strike,del', 'line-through']
 ];
 
 type Spot = Pick<Range, 'startContainer' | 'startOffset' | 'endContainer' | 'endOffset'>;
@@ -263,7 +263,7 @@ export function keepLook(root: HTMLElement) {
   if (!at?.collapsed || at.startOffset !== 0) return;
   const word = at.startContainer;
   if (!(word instanceof Text) || !word.length) return;
-  if (ARMED.some(([command, , tags]) => closest(word, tags, root) && !document.queryCommandState(command))) window.getSelection()?.collapse(word, 0);
+  if (ARMED.some(([command, , tags, style]) => closest(word, `${tags},[style*="${style}"]`, root) && !document.queryCommandState(command))) window.getSelection()?.collapse(word, 0);
 }
 
 function placeAt(root: HTMLElement, offset: number): [Node, number] {

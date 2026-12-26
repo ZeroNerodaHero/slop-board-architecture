@@ -7,8 +7,9 @@ const { keepLook } = await import('../src/shared-components/about/text-room.ts')
 
 const texts = (node: Node): Node[] => (node.nodeName === '#text' ? [node] : [...node.childNodes].flatMap(texts));
 
-function resets(md: string, on: string[], offset = 0, end = offset): number {
+function resets(md: string, on: string[], offset = 0, end = offset, drawn = ''): number {
   open(md);
+  if (drawn) box().innerHTML = drawn;
   const root = box() as unknown as HTMLElement;
   const word = texts(root).at(-1)!;
   const s = window.getSelection()!;
@@ -41,3 +42,14 @@ test('one missing look of two is enough', () => assert.equal(resets('***green***
 test('a plain word leaves the caret alone', () => assert.equal(resets('green', ['italic']), 0));
 test('a caret inside the word is left alone', () => assert.equal(resets('**green**', [], 2), 0));
 test('a picked word is left alone', () => assert.equal(resets('**green**', [], 0, 5), 0));
+
+for (const [style, command] of [
+  ['font-weight: bold;', 'bold'],
+  ['font-style: italic;', 'italic'],
+  ['text-decoration: line-through;', 'strikeThrough']
+] as const)
+  test(`a link with ${style} counts as marked`, () => {
+    const drawn = `<p><a href="https://x.example/a" style="${style}">green</a></p>`;
+    assert.equal(resets('green', [], 0, 0, drawn), 1);
+    assert.equal(resets('green', [command], 0, 0, drawn), 0);
+  });
