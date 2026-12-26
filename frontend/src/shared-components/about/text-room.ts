@@ -103,7 +103,7 @@ export function caretPastRedo(root: HTMLElement, before: string) {
   if (line && lineSpot(line, at) > 0 && root.querySelectorAll('br').length >= before.split('<br').length) caretPastBreak(root);
 }
 
-export function breakBefore(root: HTMLElement): Spot | null {
+function breakBefore(root: HTMLElement): Spot | null {
   const at = spotIn(root);
   const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
   if (!at || !line || !atEdge(line, at, true)) return null;
@@ -112,6 +112,19 @@ export function breakBefore(root: HTMLElement): Spot | null {
   if (!above) return null;
   const [startContainer, startOffset] = nodeAt(above, lineSpot(above));
   return { startContainer, startOffset, endContainer: at.endContainer, endOffset: at.endOffset };
+}
+
+export function lineBack(root: HTMLElement, target: Spot): Spot | null {
+  if (target.startContainer !== target.endContainer || target.startOffset !== target.endOffset) return target;
+  const at = spotIn(root);
+  const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
+  const br = at && line && [...line.querySelectorAll('br')].filter((one) => at.comparePoint(one, 0) < 0).at(-1);
+  if (!at || !br) return breakBefore(root);
+  const over = document.createRange();
+  over.selectNode(br);
+  const { startContainer, startOffset, endContainer, endOffset } = over;
+  over.setEnd(at.startContainer, at.startOffset);
+  return /[^ \n\u200b]/.test(over.toString()) ? null : { startContainer, startOffset, endContainer, endOffset };
 }
 
 export type Picked = { first: HTMLElement; last: HTMLElement; before: HTMLElement; after: HTMLElement; soft: boolean };
@@ -157,6 +170,17 @@ function rowsOf(part: HTMLElement, sign = '\n'): string {
   return part.textContent ?? '';
 }
 
+function firmStart(part: HTMLElement): HTMLElement {
+  const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const text = walk.currentNode as Text;
+    if (!text.length) continue;
+    text.data = text.data.replace(/^ /, '\u00a0');
+    break;
+  }
+  return part;
+}
+
 export function spacedBreak(root: HTMLElement, spot: Spot): { line: HTMLElement; copy: HTMLElement; after: number } | null {
   const line = lineAt(root, spot.startContainer);
   if (!line || line !== lineAt(root, spot.endContainer)) return null;
@@ -172,10 +196,12 @@ export function spacedBreak(root: HTMLElement, spot: Spot): { line: HTMLElement;
   const before = boxed(partOf(line, over, true));
   const after = boxed(partOf(line, over, false));
   const spots = lineSpot(after);
-  if (!/[^ \n](?: \n\n|\n\n )[^ \n]/.test(`${rowsOf(before)}\n${rowsOf(after)}`)) return null;
+  const rows = `${rowsOf(before)}\n${rowsOf(after)}`;
+  const first = /^ \n\n[^ \n]/.test(rows);
+  if (!first && !/[^ \n](?: \n\n|\n\n )[^ \n]/.test(rows)) return null;
   const copy = line.cloneNode(true) as HTMLElement;
   copy.querySelectorAll('br')[breaks.indexOf(br)]?.remove();
-  return { line, copy, after: spots };
+  return first ? { line, copy: firmStart(copy), after: spots + 1 } : { line, copy, after: spots };
 }
 
 export type Broken = { first: HTMLElement; last: HTMLElement; before: HTMLElement; after: HTMLElement; rest: HTMLElement | null; end: Range };
@@ -184,14 +210,7 @@ function kept(end: Range, cut: boolean): HTMLElement {
   const part = boxed(end.cloneContents());
   if (!cut) return part;
   for (const el of [...part.querySelectorAll('*')].reverse()) if (el.nodeName !== 'BR' && !el.textContent && !el.querySelector('br')) el.remove();
-  const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
-  while (walk.nextNode()) {
-    const text = walk.currentNode as Text;
-    if (!text.length) continue;
-    text.data = text.data.replace(/^ /, '\u00a0');
-    break;
-  }
-  return part;
+  return firmStart(part);
 }
 
 export function breakOver(root: HTMLElement, spot: Spot): Broken | null {
