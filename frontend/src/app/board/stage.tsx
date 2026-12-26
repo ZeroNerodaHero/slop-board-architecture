@@ -20,13 +20,14 @@ import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { ViewMenu } from '@/app/board/view-menu'
 import { arrange, useViewPrefs } from '@/app/board/view-prefs'
-import { DeskSearch } from '@/app/search/desk-search'
+import { DeskOver, DeskSearch } from '@/app/search/desk-search'
 import { PhoneBoardUnder } from '@/app/search/phone-search'
 import { allows } from '@/contracts/board-filters'
 import { useIsMobile } from '@/infra/mobile'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { signPieces } from '@/shared-components/direction-marks'
+import { cn } from '@/utils/cn'
 
 export function BoardStage() {
   const { board: slug = '', slug: threadSlug = '' } = useParams()
@@ -36,6 +37,7 @@ export function BoardStage() {
   const mobile = useIsMobile()
   const location = useLocation()
   const [listOpen, setListOpen] = useState(false)
+  const [covered, setCovered] = useState(false)
   const [composing, setComposing] = useState<{ board: string; file: File | null } | null>(null)
   const listed = useListedBoard(slug)
   const { filters, ready } = useFilters()
@@ -157,7 +159,7 @@ export function BoardStage() {
   if (!board || (!open && !listReady)) {
     return withComposer(
       <>
-        <BoardSkeleton title={title} titleId={titleId} open={open} archive={archive} mobile={mobile} search={search} />
+        <BoardSkeleton title={title} titleId={titleId} open={open} archive={archive} mobile={mobile} board={board} search={search} />
         {failure && (
           <BoardError
             id="board-failed"
@@ -192,11 +194,12 @@ export function BoardStage() {
       aside={pictures || undefined}
       search={search}
     >
-      <div className={STAGE}>
+      <div className={cn(STAGE, covered && 'relative')}>
         <BoardColumn
           board={board}
           archivedPage={archive}
           open={open && !mobile}
+          under={covered}
           tuck={open && mobile}
           onCompose={(file) => setComposing({ board: slug, file })}
           tools={open ? undefined : <ViewMenu archived={archive} shown={cards.length} total={total} />}
@@ -211,10 +214,11 @@ export function BoardStage() {
           />
         </BoardColumn>
         {open && (
-          <div key="thread" className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
+          <div key="thread" inert={covered} className={cn('flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full', covered && 'isolate')}>
             <ThreadPage spec={board} cards={cards} total={total} loading={listLoading} listOpen={listOpen} onList={setListOpen} />
           </div>
         )}
+        {open && <DeskOver key="results" page={board} onCover={setCovered} />}
       </div>
       {listErrorBox}
     </PageFrame>

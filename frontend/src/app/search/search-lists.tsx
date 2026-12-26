@@ -1,34 +1,38 @@
-import { type MouseEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { failureOf } from '@/app/board/failure'
 import { Failed } from '@/app/home/phone-lists'
-import { keptAt } from '@/app/search/search-state'
+import { keptAt, keptOwnList } from '@/app/search/search-state'
 import { SearchResults, useRecentThreads, YourThreads } from '@/app/search/SearchResults'
 import { type MyThread, placeOf } from '@/infra/my-threads'
-import { type SiteAnswer, useSiteSearch } from '@/infra/site-search'
+import { useSiteSearch } from '@/infra/site-search'
 import { Button } from '@/shared-components/Button'
 import { Bone } from '@/shared-components/Skeleton'
 import { cn } from '@/utils/cn'
 import { HIDE_BARS } from '@/utils/hide-bars'
 
-export const JOIN_MS = 300
+const JOIN_MS = 300
 const MORE_PX = 200
 
 const LIST = cn('h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[env(safe-area-inset-bottom)]', HIDE_BARS)
 
 export const isLink = (e: MouseEvent) => (e.target as Element).closest('a') !== null
 
-const NONE = { items: [], more: false }
-
-const threadsOf = (found: SiteAnswer): SiteAnswer => ({ ...found, boards: NONE, groups: NONE, people: NONE })
-
-interface Look {
-  className?: string
-  waiting?: ReactNode
-  threadsOnly?: boolean
+export function MoreRow({ broken, next }: { broken: boolean; next: () => void }) {
+  return (
+    <div className="flex h-14 items-center px-3">
+      {broken ? (
+        <Button id="search-more" size="sm" onClick={next}>
+          try again
+        </Button>
+      ) : (
+        <Bone className="h-3 w-24" />
+      )}
+    </div>
+  )
 }
 
-export function Found({ place, words, board, className = LIST, waiting, threadsOnly = false }: { place: string; words: string; board: string | null } & Look) {
+export function Found({ place, words, board }: { place: string; words: string; board: string | null }) {
   const { found, failure, retry, more, broken, next } = useSiteSearch(words, board)
   const box = useRef<HTMLDivElement>(null)
   const shown = found && `${found.board ?? ''} ${found.words}`
@@ -52,20 +56,10 @@ export function Found({ place, words, board, className = LIST, waiting, threadsO
         keptAt(place).top = e.currentTarget.scrollTop
         loadNext()
       }}
-      className={className}
+      className={LIST}
     >
-      {failure ? <Failed id="search-failed" words={failureOf(failure) ?? 'search did not load'} retry={retry} /> : found ? <SearchResults found={threadsOnly ? threadsOf(found) : found} /> : waiting}
-      {found?.threads.more && found.board !== null && (
-        <div className="flex h-14 items-center px-3">
-          {broken ? (
-            <Button id="search-more" size="sm" onClick={next}>
-              try again
-            </Button>
-          ) : (
-            <Bone className="h-3 w-24" />
-          )}
-        </div>
-      )}
+      {failure ? <Failed id="search-failed" words={failureOf(failure) ?? 'search did not load'} retry={retry} /> : found ? <SearchResults found={found} /> : null}
+      {found?.threads.more && found.board !== null && <MoreRow broken={broken} next={next} />}
     </div>
   )
 }
@@ -80,7 +74,7 @@ function joined(shown: MyThread[], known: MyThread[]): MyThread[] {
   return [...still, ...known.filter((one) => !places.has(placeOf(one)))]
 }
 
-function useYours(place: string, box: RefObject<HTMLElement | null>, on: boolean): MyThread[] {
+export function useYours(place: string, box: RefObject<HTMLElement | null>, on: boolean): MyThread[] {
   const known = useRecentThreads()
   const [rows, setRows] = useState(() => keptAt(place).yours ?? known)
   const [since] = useState(() => (keptAt(place).yours ? -JOIN_MS : performance.now()))
@@ -126,7 +120,22 @@ function useYours(place: string, box: RefObject<HTMLElement | null>, on: boolean
   return rows
 }
 
-export function Yours({ place, on, className = LIST }: { place: string; on: boolean; className?: string }) {
+export function useOwnList(place: string, resting: boolean): boolean {
+  const none = useRecentThreads(resting).length === 0
+  const [stays, setStays] = useState(() => keptOwnList(place))
+  if (stays && !resting) setStays(false)
+  useEffect(() => {
+    if (!resting || !none) return
+    const timer = window.setTimeout(() => setStays(true), JOIN_MS)
+    return () => window.clearTimeout(timer)
+  }, [resting, none])
+  useEffect(() => {
+    if (resting) keptAt(place).ownList = stays
+  }, [place, resting, stays])
+  return resting && (none || stays)
+}
+
+export function Yours({ place, on }: { place: string; on: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   const rows = useYours(place, box, on)
   useLayoutEffect(() => {
@@ -142,7 +151,7 @@ export function Yours({ place, on, className = LIST }: { place: string; on: bool
       onClick={(e) => {
         if (isLink(e)) keptAt(place).left = true
       }}
-      className={className}
+      className={LIST}
     >
       <YourThreads threads={rows} />
     </div>

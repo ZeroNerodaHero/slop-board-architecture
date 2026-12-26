@@ -71,7 +71,7 @@ test('the board stage draws its frame while it loads', () => {
   assert.match(stage, /loading=\{listLoading\}/)
   assert.match(stage, /\(ready \? \(archive \? archived\.cards : active\.cards\) : \[\]\)/)
   assert.match(skeleton, /<PageFrame wide shell fit boardHead /)
-  assert.match(stage, /<div className=\{STAGE\}>/)
+  assert.match(stage, /<div className=\{cn\(STAGE, covered && 'relative'\)\}>/)
 })
 
 test('the phone board stage shrinks to the space above the keyboard', () => {

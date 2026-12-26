@@ -42,7 +42,7 @@ function Kind<T>({ name, kind, children }: { name: string; kind: FoundKind<T>; c
   )
 }
 
-const allowed = (post: FoundThread, filters: BoardFilters) => allows(filters, `${post.subject} ${textOf(post)} ${plainSnippet(post.excerpt ?? '', 140)}`)
+export const allowed = (post: FoundThread, filters: BoardFilters) => allows(filters, `${post.subject} ${textOf(post)} ${plainSnippet(post.excerpt ?? '', 140)}`)
 
 export const allowedThread = (one: MyThread, words: string[]) => allowed({ ...one, line: null }, { words })
 

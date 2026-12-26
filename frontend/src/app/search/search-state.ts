@@ -13,7 +13,6 @@ export interface Search {
   words: string
   board: string | null
   opening: number
-  at?: string
 }
 
 export const CLOSED: Search = { on: false, words: '', board: null, opening: 0 }

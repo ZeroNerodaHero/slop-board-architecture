@@ -18,6 +18,7 @@ await setStage(
     [/\/ThreadSidebar\.tsx$/, `export const ThreadSidebar = ({ active, catalog, loading }) => shows(loading ? 'loading' : (catalog ? 'list ' : 'side ') + active.map((card) => card.slug).join(' '))`],
     [/\/board\/catalog\.tsx$/, `export const NoThreads = () => shows('list '); export const threadMatches = () => true; export const useBoardQuery = () => ''; export const OpText = ({ text }) => shows('row ' + text)`],
     [/\/search\/phone-search\.tsx$/, 'export const PhoneBoardUnder = ({ children }) => children; export const PhoneSearchField = () => null; export const usePhoneSearch = () => ({ on: false })'],
+    [/\/search\/desk-search\.tsx$/, 'export const DeskSearch = () => null; export const DeskOver = () => null; export const DeskPage = ({ children }) => children'],
     [/\/board\/prefs\.tsx$/, 'const filters = { words: [] }; export const useFilters = () => ({ filters, ready: true })'],
     [/\/board\/quotes\.tsx$/, `export const backlinkCounts = () => new Map(); export const PostText = ({ text }) => shows('post ' + text)`],
     [/\/board\/clock\.tsx?$/, 'export const useNow = () => 0'],

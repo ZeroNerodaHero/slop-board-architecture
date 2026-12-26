@@ -45,9 +45,10 @@ function Chip({ id, chip, onDrop }: { id: string; chip: SearchChip; onDrop: () =
   )
 }
 
-export function SearchBox({ id, label, value, onChange, chip, maxLength, className }: { id: string; label: string; value: string; onChange: (value: string) => void; chip?: SearchChip; maxLength?: number; className?: string }) {
+export function SearchBox({ id, label, value, onChange, onClose, chip, maxLength, className }: { id: string; label: string; value: string; onChange: (value: string) => void; onClose?: () => void; chip?: SearchChip; maxLength?: number; className?: string }) {
   const field = useRef<HTMLInputElement>(null)
   const guard = chip ? GUARD : ''
+  const clear = onClose ? 'close search' : 'clear'
   const onType = (e: ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value
     const words = chip ? next.replaceAll(GUARD, '') : next
@@ -104,14 +105,15 @@ export function SearchBox({ id, label, value, onChange, chip, maxLength, classNa
           search
         </span>
       )}
-      {value && (
-        <Tooltip content="clear">
+      {(value || onClose) && (
+        <Tooltip content={clear}>
           <button
             id={`${id}-clear`}
             type="button"
-            aria-label="clear"
+            aria-label={clear}
             onClick={() => {
-              onChange('')
+              if (onClose) onClose()
+              else onChange('')
               field.current?.focus()
             }}
             className="absolute inset-y-0 right-0 flex w-8 items-center justify-center rounded-control border border-transparent text-textTertiary outline-none hover:text-textPrimary focus-visible:border-primaryBlue max-md:w-11"

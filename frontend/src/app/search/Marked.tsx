@@ -1,21 +1,28 @@
 import { markedPieces } from '@/shared-components/direction-marks'
+import type { Signs } from '@/shared-components/about/sign-font'
 import { cardBound } from '@/shared-components/text-bound'
 import { cn } from '@/utils/cn'
 import { foundPieces } from '@/utils/found-words'
 
-export function Marked({ text, words, className, mark = 'rounded-control' }: { text: string; words: string; className?: string; mark?: string }) {
+export const CARD_MARK = 'rounded-bubble-join px-0.5 -mx-0.5'
+
+export function FoundText({ text, signs, words, mark = 'rounded-control' }: { text: string; signs: Signs; words: string; mark?: string }) {
+  return foundPieces(text, words).map((piece, i) =>
+    piece.found ? (
+      <mark key={i} className={cn('bg-primaryBlue/25 text-inherit', mark)}>
+        {markedPieces(piece.text, signs)}
+      </mark>
+    ) : (
+      <span key={i}>{markedPieces(piece.text, signs)}</span>
+    )
+  )
+}
+
+export function Marked({ text, words, className, mark }: { text: string; words: string; className?: string; mark?: string }) {
   const bound = cardBound(text)
   return (
     <span className={cn(className, bound.className)}>
-      {foundPieces(bound.text, words).map((piece, i) =>
-        piece.found ? (
-          <mark key={i} className={cn('bg-primaryBlue/25 text-inherit', mark)}>
-            {markedPieces(piece.text, bound.signs)}
-          </mark>
-        ) : (
-          <span key={i}>{markedPieces(piece.text, bound.signs)}</span>
-        )
-      )}
+      <FoundText text={bound.text} signs={bound.signs} words={words} mark={mark} />
     </span>
   )
 }

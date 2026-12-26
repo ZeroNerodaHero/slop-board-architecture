@@ -18,6 +18,9 @@ export interface MyThread {
   thumb?: string | null
   video?: boolean
   no?: number | null
+  replies?: number
+  images?: number
+  lastPostAt?: number | null
   at: number
 }
 
@@ -162,11 +165,13 @@ export function keepOpened(thread: Opened) {
   if (!key) return
   const { first, board, hue, slug, subject, archived } = thread
   const kept = keptAt(key)
-  const { text, thumb, video, no } = first ?? [...kept.opened, ...kept.posted].find((one) => placeOf(one) === placeOf(thread)) ?? {}
+  const before = [...kept.opened, ...kept.posted].find((one) => placeOf(one) === placeOf(thread))
+  const { text, thumb, video, no } = first ?? before ?? {}
+  const { replies, images, lastPostAt } = before ?? {}
   const excerpt = archived ? null : startOf(text ?? '', EXCERPT)
   write(key, {
     ...kept,
-    opened: newestFirst([{ board, hue, slug, subject, archived, excerpt, text: startOf(text ?? '', TEXT), thumb, video, no, at: Date.now() }, ...kept.opened]).slice(
+    opened: newestFirst([{ board, hue, slug, subject, archived, excerpt, text: startOf(text ?? '', TEXT), thumb, video, no, replies, images, lastPostAt, at: Date.now() }, ...kept.opened]).slice(
       0,
       MOST
     )

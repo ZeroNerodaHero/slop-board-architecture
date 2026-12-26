@@ -3,7 +3,8 @@
 one box that finds boards, threads, groups and people, or only the threads of one board. phones have it, on the home and on a
 board (`frontend/src/app/search/phone-search.tsx`), and a computer has it left of the bell on `/board`, a board, its archive and
 its threads (`frontend/src/app/search/desk-search.tsx`). both share the state (`search-state.ts`), the field
-(`search-field.tsx`), the lists (`search-lists.tsx`) and the rows (`SearchResults.tsx`). it never finds replies: the search inside
+(`search-field.tsx`) and what is asked (`search-lists.tsx`, `infra/site-search.ts`). a phone draws `SearchResults.tsx`, a computer
+`desk-results.tsx`. it never finds replies: the search inside
 a thread does.
 
 ## the route
@@ -13,7 +14,7 @@ a thread does.
 ```json
 {
   "boards":  { "items": [{ "slug", "title", "hue" }], "more": false },
-  "threads": { "items": [{ "board", "hue", "slug", "subject", "archived", "at", "line", "excerpt", "no", "text", "thumb", "video" }], "more": false },
+  "threads": { "items": [{ "board", "hue", "slug", "subject", "archived", "at", "line", "excerpt", "no", "text", "thumb", "video", "replies", "images", "lastPostAt" }], "more": false },
   "replies": { "items": [], "more": false },
   "groups":  { "items": [{ "name", "slug", "title", "tag", "color", "icon", "mine", "line" }], "more": false },
   "people":  { "items": [{ "name", "verified", "oauth_verified", "avatar", "following" }], "more": false }
@@ -29,6 +30,7 @@ a thread does.
   checks the title only.
 - `text` is the first 300 letters of the first post, `thumb` its picture and `video` whether that is the still of a video, as on
   the board's list. `no` is the number of the first post.
+- `replies`, `images` and `lastPostAt` are the numbers on the thread's card on its board.
 - 64 letters and 6 words at most, the rest is cut. without one word of two letters the answer is empty.
 - never cached, because your own groups are in it.
 - 180 searches a minute per ip (429), and 1.5 seconds for all the queries of one search (503 `search took too long`).
@@ -127,7 +129,7 @@ found threads. each card has the name of its board, also under the chip of a boa
 
 - `GET /api/me/threads?opened=tech/one,random/two` (`api/src/my_threads.rs`) answers
   `{ "posted": [thread], "opened": [thread] }`, a thread being `board`, `hue`, `slug`, `subject`, `archived`, `excerpt`,
-  `no`, `text`, `thumb`, `video` and `at`. it is `private, no-store`, 180 a minute per ip.
+  `no`, `text`, `thumb`, `video`, `replies`, `images`, `lastPostAt` and `at`. it is `private, no-store`, 180 a minute per ip.
 - `posted` is for the login only: 20 threads at most, by its newest own post, found in its newest 1000 posts. it asks by
   `poster_hash`, which `board_posts_poster_idx` has, so there is no index on `author_id`. signed out it is empty, and no
   other answer says who posted.
@@ -148,16 +150,32 @@ found threads. each card has the name of its board, also under the chip of a boa
 `DeskSearch` is the `search` of `PageFrame` on `/board`, a board, its archive and its threads: 300px wide, and under 1200px it
 shrinks to 176px before the title is cut. a thread's pictures button is left of it, so it never moves when the pictures load.
 
-- the panel (`desk-search-panel.tsx`) is loaded when somebody first focuses the field. it is a window of the shared stack
-  (`site-search`), 440px wide, its right edge on the field's, and ends 8px above the foot of the window or the keyboard.
-- it shows threads only. the boards, groups and people of the same answer are left out.
+- while the search is on, the results take the place of the board's threads. nothing hangs over the page. the header, the banner
+  above the threads and the + stay where they are, and the sort button makes room for a short title (`recent threads`, `12 threads`,
+  `20+ threads`).
+- the results (`desk-results.tsx`) are loaded when somebody first focuses the field. they are the board's own cards (`CatalogTile`)
+  in the board's own grid (`CATALOG_GRID`), also for somebody who reads the board as a list. a card has its board's name when the
+  results can be from several boards, `archive` for an archived thread, and the found line in place of the first words.
+- they show threads only. the boards, groups and people of the same answer are left out.
 - a click, a letter or arrow down opens it, tab alone does not. with nothing typed it has "your threads" of all boards, also
-  while there is a chip, and each says its board. with none of them there is no box.
-- escape clears the words, then closes. a click or the focus somewhere else closes it and keeps the words. closed without
-  words, the field has the page's board as its chip again.
-- the arrows and tab go through the rows, and tab after the last one goes on behind the field.
-- a board, its archive and its threads share one search, so the words stay from one thread to the next. another board or page
-  starts empty, except on the way back from a result: then the words are still there, and a click shows the rows where they were.
+  while there is a chip. with none of them the page keeps its own threads.
+- the first answer leaves what is on the screen until it is there, and a later one the answer before it.
+- escape clears the words, then closes. the x in the field closes at once. with nothing typed a click outside the field and the cards
+  closes too, with words it does not. it is a click and not a press down, so a tap never lands on the thread that comes back under it.
+- arrow down goes from the field to the first card, the arrows go through the grid, and up from the first row is the field again. tab
+  follows the page: the chip, the x, the bell, the +, the cards. the number of threads is told (`role="status"`).
+- each entry of the browser's history keeps its own search (`desk:<key>` in `searchesAtom`, the last 20). a thread opened from the
+  results starts with an empty field, and back shows the same results at the same place.
+
+where the results lie:
+
+- a board and its archive (`BoardColumn`): in the board's own scroller, below the banner and the row with the +. the threads are
+  hidden, not removed, and their scroll place is put back when it closes. the scrollbar stays or stays away as it was, so nothing
+  moves sideways.
+- a thread, and a board that is still loading (`DeskOver`): over the list and the thread, which stay as they are under it (`inert`),
+  with their scroll, a half written reply and what is playing.
+- `/board` (`DeskPage`): in the page, in place of the list of boards.
+
 - the old wide box of a board, which only filtered the loaded threads, is gone. the thread list beside a thread still filters
   that way (`BoardSearch`, `useBoardQuery`), and its words go when the thread is left.
 
