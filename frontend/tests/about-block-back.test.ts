@@ -232,8 +232,11 @@ test('escape stays with what lies over an open block, or has the focus', async (
   page.activeElement = nodeOf('input');
   await escape();
   page.activeElement = page.body;
-  page.querySelector = (what: string) => (what.includes('dialog:modal') ? nodeOf('dialog') : null);
-  await escape();
+  for (const over of ['dialog:modal', '[data-drawer-open]', '[data-sheet-open]', '[data-emote-sheet]']) {
+    page.querySelector = (what: string) => (what.split(', ').includes(over) ? nodeOf('div') : null);
+    await escape();
+    assert.equal(closed, 0, over);
+  }
   page.querySelector = () => null;
   inner.open = true;
   await escape();

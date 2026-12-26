@@ -4,7 +4,7 @@ import { shouldIgnore } from '@/infra/save-shortcut';
 import { type StackId, stackOrder } from '@/infra/window-stack';
 
 const HELD = { capture: true };
-const OVER = 'dialog:modal, [data-emote-sheet]';
+const OVER = 'dialog:modal, [data-drawer-open], [data-sheet-open], [data-emote-sheet]';
 
 export const focusIsLoose = (): boolean => !document.activeElement || document.activeElement === document.body;
 
