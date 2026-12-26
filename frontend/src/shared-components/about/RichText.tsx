@@ -382,7 +382,11 @@ function stepPick(root: HTMLElement, picks: readonly Pick[], before: string, bac
         return !p.undone && ((p.was === now && (p.joined === before || (after && p.split !== now))) || (p.joined === now && p.split !== '' && after));
       })
     : (picks.find((p) => p.undone && forth(p)) ?? picks.findLast(forth));
-  if (!pick) return null;
+  if (!pick) {
+    const typed = picks.findLast((p) => !p.undone && p.tip === before && p.joined !== now && (p.was !== now || p.split === now));
+    if (typed) typed.tip = now;
+    return null;
+  }
   pick.undone = back && now === pick.was;
   if (back && now === pick.was) pickSpots(root, pick.from, pick.to);
   else if (pick.split && pick.split !== now) return 'half';
