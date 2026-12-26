@@ -49,6 +49,12 @@ const watching = () => {
     feed: [...document.querySelectorAll('#home-feed li img')].slice(0, 8).map((img) => ({ src: img.getAttribute('src'), ink: inked(img.parentElement.querySelector('canvas')), whole: img.complete && img.naturalWidth > 0 }))
   });
   window.__look = look;
+  window.__keptDrawn = 0;
+  const draw = CanvasRenderingContext2D.prototype.drawImage;
+  CanvasRenderingContext2D.prototype.drawImage = function (from, ...rest) {
+    if (from instanceof ImageBitmap) window.__keptDrawn += 1;
+    return draw.call(this, from, ...rest);
+  };
   window.__firstFrame = (part) =>
     new Promise((done, fail) => {
       const from = performance.now();
@@ -201,8 +207,10 @@ const TESTS = {
     expect(page.asked.includes('/api/me'), 'the page asks who is there after a log out in another tab');
     await wait(500);
     const go = hold(page);
+    await page.evaluate(() => (window.__keptDrawn = 0));
     const now = await comeBack(page, 'link', '#home-feed li img');
-    expect(now.feed.length > 0 && now.feed.every(({ ink }) => !ink), `kept pictures of the last account: ${JSON.stringify(now.feed)}`);
+    const drawn = await page.evaluate(() => window.__keptDrawn);
+    expect(now.feed.length > 0 && drawn === 0, `${drawn} kept pictures of the last account are drawn`);
     expect(now.tiles.length === 0, `its threads: ${JSON.stringify(now.tiles)}`);
     go();
   }
