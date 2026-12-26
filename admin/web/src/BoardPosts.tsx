@@ -4,6 +4,7 @@ import { listPosts } from './api';
 import { byId, List, More, ROW, Thumb, usePaged, When } from './board-kit';
 import { BanForm } from './BoardForms';
 import { cn } from './cn';
+import { PostText } from './PostText';
 import { Button, Chip } from './ui';
 
 export function BoardPosts({ slug, thread, onRefused }: { slug: string; thread: string; onRefused: () => void }) {
@@ -39,7 +40,7 @@ export function BoardPosts({ slug, thread, onRefused }: { slug: string; thread: 
                   ban
                 </Button>
               </span>
-              {p.text && <p className="whitespace-pre-wrap break-words">{p.text}</p>}
+              {p.text && <PostText text={p.text} />}
               {p.images.length > 0 && (
                 <span className="flex flex-wrap gap-2">
                   {p.images.map((id) => (
