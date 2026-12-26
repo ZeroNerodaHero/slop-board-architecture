@@ -1659,6 +1659,66 @@ const CASES = {
     await wait(500);
     same(reads, ['club/general'], 'the channels marked read once it is on the screen');
   },
+  'a group line of another kind or writer that lands below the screen of a computer stays unread until it shows': async (start) => {
+    const own = withGroups();
+    own['/api/groups/club/messages'].general = Array.from({ length: 40 }, (_, i) => word(NOW - (60 - i) * 60000, 'general', `words ${i} in club`));
+    const { page, net } = await start('/groups/club', [], undefined, false, own, { wide: true });
+    const reads = readsOf(page, NEW_LINE);
+    const newest = () => page.evaluate(() => [...document.querySelectorAll('#chat-lines [data-id]')].at(-1).getBoundingClientRect().top - innerHeight);
+    const quoted = { id: `${NOW - 60 * 60000}-0`, from: 'pal1', text: 'words 0 in club' };
+    const kinds = {
+      'another writer': { from: 'fo3' },
+      'the same writer': { from: 'fo3' },
+      'a reply': { from: 'fo3', reply: quoted },
+      'a picture': { from: 'pal1', images: ['00000000-0000-0000-0000-00000000aaaa'], text: '' },
+      'a link with a preview': { from: 'fo3', embed: { url: 'https://example.com/a', title: 'a page', description: 'some words' } },
+      'the first line after a long break': { from: 'fo3', late: 86400000 }
+    };
+    await page.getByText('words 39 in club').first().waitFor();
+    await page.evaluate(() => {
+      const send = EventTarget.prototype.dispatchEvent;
+      let held = null;
+      EventTarget.prototype.dispatchEvent = function (event) {
+        if (event.type !== 'message' || !String(event.data).includes('"notification"')) return send.call(this, event);
+        held = () => send.call(this, event);
+        return true;
+      };
+      const rows = () => [...document.querySelectorAll('#chat-lines [data-id]')].map((row) => Number.parseInt(row.dataset.id));
+      let newest = rows().at(-1);
+      new MutationObserver(() => {
+        const now = rows().at(-1) ?? 0;
+        if (now <= newest) return;
+        newest = now;
+        held?.();
+        held = null;
+      }).observe(document.querySelector('#chat-lines'), { subtree: true, childList: true });
+    });
+    let id = NEW_LINE;
+    let at = NOW;
+    for (const [width, height] of [[1280, 850], [1440, 900], [1920, 1080]]) {
+      await page.setViewportSize({ width, height });
+      await wait(1500);
+      await page.mouse.move(640, 60);
+      await page.mouse.wheel(0, -3000);
+      await wait(700);
+      for (const [what, { late = 1000, ...more }] of Object.entries(kinds)) {
+        expect((await newest()) >= 0, `at ${width} the newest line before ${what} is on the screen`);
+        at += late;
+        const line = { ...word(at, 'general', `line ${at}`), ...more };
+        id += 1;
+        tell(net, { type: 'notification', to: 'ann', ...news(id, 'chat', line.from, { text: line.text, channel: 'club/general' }) });
+        tell(net, { type: 'message', topic: 'chat:club/general', ...line });
+        await page.locator(`#chat-lines [data-id="${line.id}"]`).waitFor({ state: 'attached' });
+        await wait(500);
+        same(reads, [], `the channels marked read at ${width} after ${what}`);
+      }
+      await page.mouse.wheel(0, 3000);
+      await wait(1200);
+      same(reads, ['club/general'], `the channels marked read at ${width} once the lines show`);
+      await wait(2200);
+      reads.length = 0;
+    }
+  },
   'a friend card leaves the row and its button free when a chat picked by its tab does not load': async (start) => {
     const live = { id: 4, from: 'pal1', to: 'ann', text: 'line 4', at: NOW };
     const { page, net } = await start('/news', [], undefined, false, {

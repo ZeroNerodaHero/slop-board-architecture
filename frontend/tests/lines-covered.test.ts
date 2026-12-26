@@ -162,7 +162,19 @@ test('a newest line below the page is not on the screen, one that shows is', () 
   const lines = (top: number) => element({ at: box(0, 60, 390, 1200), rows: [box(8, 100, 200, 140), box(8, top, 200, top + 40)] })
   assert.equal(covered(lines(844)), true)
   assert.equal(covered(lines(820)), false)
-  assert.equal(covered(lines(1200)), false)
+})
+
+test('a newest line not placed yet, still under the end of its box, counts where it will come to rest', () => {
+  const lines = (bottom: number, tall: number, below = 0) => element({ at: box(0, 60, 390, bottom), rows: [box(8, 100, 200, 140), box(8, bottom + below, 200, bottom + below + tall)] })
+  assert.equal(covered(lines(1200, 40)), true)
+  assert.equal(covered(lines(1200, 40, 300)), true)
+  assert.equal(covered(lines(1200, 356)), true)
+  assert.equal(covered(lines(1200, 400)), false)
+  assert.equal(covered(lines(844, 40)), false)
+  assert.equal(covered(lines(760, 40)), false)
+  assert.equal(covered(lines(760, 40, 300)), false)
+  assert.equal(covered(lines(760, 40), [element({ at: box(0, 700, 390, 844), modal: true })]), true)
+  assert.equal(covered(lines(760, 40), [element({ at: box(0, 730, 390, 844), modal: true })]), false)
 })
 
 test('a newest line above the page changes nothing', () => {
