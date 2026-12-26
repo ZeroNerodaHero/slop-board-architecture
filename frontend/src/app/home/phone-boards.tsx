@@ -72,7 +72,7 @@ function BoardTile({ box, big, board, latest, near, round }: { box: Rect<Tile>; 
         )}
         {pictured && latest && <Ago brief at={latest.at} className="absolute left-[7px] top-[6px] text-[10px] leading-[12px] text-textPrimary/85" />}
         {live && (
-          <span aria-hidden className={cn('absolute right-[7px] top-[4px] text-right font-semibold leading-[22px] text-textPrimary', pictured ? 'text-[20px]' : 'text-[16px]')}>
+          <span aria-hidden className={cn('absolute right-[7px] top-[4px] text-right font-semibold text-textPrimary', pictured ? 'text-[20px] leading-[22px]' : 'text-[16px] leading-[22px]')}>
             {compactCount(board.threads)}
             {pictured && <span className="block text-[9.5px] font-normal leading-[10px] opacity-80">{board.threads === 1 ? 'thread' : 'threads'}</span>}
           </span>
