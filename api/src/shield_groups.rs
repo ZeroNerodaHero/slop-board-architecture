@@ -1819,6 +1819,7 @@ async fn react_sealed(State(s): State<AppState>, Path((group, channel, id)): Pat
 pub(crate) struct SealedAt {
     pub(crate) server: String,
     pub(crate) channel: String,
+    pub(crate) uid: Uuid,
     pub(crate) id: i64,
 }
 
@@ -1826,21 +1827,28 @@ pub(crate) async fn may_touch_sealed(s: &AppState, who: &Account, group: &str, c
     let (server, channel) = groups::channel_names(group, channel)?;
     let server = crate::group_mod::server(&s.db, &server).await?;
     let admin = s.admins.iter().any(|a| a.id == who.id);
-    if !groups::may_see_text(&s.db, &server, &channel, Some(who.id), admin).await? {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
+    let no_channel = || ApiError::new(StatusCode::NOT_FOUND, crate::rt::NO_SUCH_CHANNEL);
+    let uid = groups::text_channel_seen(&s.db, &server, &channel, Some(who.id), admin).await?.ok_or_else(no_channel)?;
+    let (channel, there, author): (String, bool, Option<Uuid>) = sqlx::query_as(
+        "SELECT c.name, l.id IS NOT NULL, l.from_id FROM channels c
+         LEFT JOIN sealed_lines l ON l.id = $1 AND l.server = c.server AND l.channel = c.name
+         WHERE c.uid = $2",
+    )
+    .bind(id)
+    .bind(uid)
+    .fetch_optional(&s.db)
+    .await?
+    .ok_or_else(no_channel)?;
+    if !there {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, crate::chat::NO_SUCH_LINE));
     }
-    let author: Option<Option<Uuid>> = sqlx::query_scalar("SELECT from_id FROM sealed_lines WHERE id = $1 AND server = $2 AND channel = $3").bind(id).bind(&server).bind(&channel).fetch_optional(&s.db).await?;
-    let Some(author) = author else { return Err(ApiError::new(StatusCode::NOT_FOUND, crate::chat::NO_SUCH_LINE)) };
-    Ok((SealedAt { server, channel, id }, author))
+    Ok((SealedAt { server, channel, uid, id }, author))
 }
 
 pub(crate) async fn unsay(s: &AppState, at: &SealedAt) -> Result<(), ApiError> {
-    let uid: Option<Uuid> = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&at.server).bind(&at.channel).fetch_optional(&s.db).await?;
-    let begun = match uid {
-        Some(uid) => crate::set_aside::begin_to_delete(&s.db, uid).await?,
-        None => None,
+    let Some((mut tx, room)) = crate::set_aside::begin_to_delete(&s.db, at.uid).await? else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, crate::rt::NO_SUCH_CHANNEL));
     };
-    let Some((mut tx, room)) = begun else { return Err(ApiError::new(StatusCode::NOT_FOUND, crate::chat::NO_SUCH_LINE)) };
     let channel = room.split_once('/').map_or(at.channel.as_str(), |(_, name)| name);
     let blobs: Option<Vec<Uuid>> = sqlx::query_scalar(
         "WITH gone AS (DELETE FROM sealed_lines WHERE id = $1 AND server = $2 AND channel = $3 RETURNING id),
@@ -2723,7 +2731,7 @@ mod tests {
                 assert_eq!(sent.map(|r| r.status()).map_err(|e| e.status()), Ok(StatusCode::CREATED));
                 seen.push(rows().await.unwrap());
                 let id: i64 = sqlx::query_scalar("SELECT max(id) FROM sealed_lines WHERE server = $1").bind(&r.group).fetch_one(&r.pool).await.unwrap();
-                unsay(&s, &SealedAt { server: r.group.clone(), channel: "talk".into(), id }).await.unwrap();
+                unsay(&s, &SealedAt { server: r.group.clone(), channel: "talk".into(), uid: cid, id }).await.unwrap();
                 seen.push(rows().await.unwrap());
             }
             r.drop().await;
@@ -2761,7 +2769,7 @@ mod tests {
                     files.push(file);
                 }
                 bucket.set_down(down);
-                unsay(&s, &SealedAt { server: r.group.clone(), channel: "talk".into(), id }).await.unwrap();
+                unsay(&s, &SealedAt { server: r.group.clone(), channel: "talk".into(), uid: cid, id }).await.unwrap();
                 bucket.set_down(false);
                 let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM shield_blobs WHERE id = ANY($1)").bind(&files).fetch_one(&r.pool).await.unwrap();
                 let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM shield_blobs_gone WHERE id = ANY($1)").bind(&files).fetch_one(&r.pool).await.unwrap();
