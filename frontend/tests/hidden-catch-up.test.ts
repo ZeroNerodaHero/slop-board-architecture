@@ -46,6 +46,9 @@ let muted: string[] = []
 let title = 'old title'
 let bell: ReturnType<typeof mention>[] = []
 let broken: number | null = null
+let isPublic = true
+let offline = false
+let kicked = false
 
 interface Ask { method: string; path: string; who: string | null; answer: () => Promise<void> }
 let asks: Ask[] = []
@@ -55,10 +58,10 @@ const bodyOf = (path: string): unknown => {
   const list = Object.keys(channels).map((name) => ({ name, uid: `u-${name}`, about: '', home: name === 'general', kind: 'text' }))
   if (path === '/api/me') return { name: who, id: who && `id-${who}` }
   if (path === '/api/notifications') return { items: bell, settings: {} }
-  if (path === '/api/explore') return { yours: [{ name: server, badge: 'clb', color: '#f2cc60', about: '', members: 2, mine: true, title, channels: list, muted }], discover: [] }
+  if (path === '/api/explore') return { yours: [{ name: server, badge: 'clb', color: '#f2cc60', about: '', members: 2, mine: true, title, public: isPublic, channels: list, muted }].filter(() => !kicked), discover: [] }
   if (path === `/api/groups/${server}`)
     return {
-      name: server, badge: 'clb', color: '#f2cc60', about: `for ${who}`, members: 2, mine: true, owner: false, icon: null, banner: null, member_order: 'name', title,
+      name: server, badge: 'clb', color: '#f2cc60', about: `for ${who}`, members: 2, mine: true, public: isPublic, owner: false, icon: null, banner: null, member_order: 'name', title,
       perms: PERMS, roles: [], channels: list, roster: [], roster_next: null, holders: {}, pins: {}, muted
     }
   if (path.endsWith('/messages')) return channels
@@ -67,6 +70,10 @@ const bodyOf = (path: string): unknown => {
 
 globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
   const { pathname: path } = new URL(String(input), 'http://local')
+  if (offline) {
+    asks.push({ method: init?.method ?? 'GET', path, who, answer: async () => {} })
+    return Promise.reject(new TypeError('Failed to fetch'))
+  }
   const down = broken !== null && path.startsWith(`/api/groups/${server}`)
   const said = down ? new Response(JSON.stringify({ error: 'down' }), { status: broken! }) : new Response(JSON.stringify(bodyOf(path)))
   return new Promise<Response>((done) => {
@@ -79,11 +86,12 @@ globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
 const { startEvents } = await import('../src/infra/events.ts')
 const { enterRoom, leaveRoom, roomAtom, roomOwedAtom } = await import('../src/infra/atoms/room-atoms.ts')
 const { chatShown, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
-const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { voiceCallAtom } = await import('../src/infra/atoms/voice-state.ts')
 const { loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { loadMyServers } = await import('../src/infra/atoms/groups-atoms.ts')
 const { groupUnreadAtom } = await import('../src/infra/atoms/unread-atoms.ts')
+const { followLogin } = await import('../src/infra/atoms/profile-atoms.ts')
 const { tellLogin } = await import('../src/infra/login-mark.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -132,6 +140,15 @@ const blink = async () => {
   counts()
   await pass(4_000)
 }
+const lose = async () => {
+  offline = true
+  await link(false)
+}
+const regain = async () => {
+  offline = false
+  await link(true)
+  await pass(60_000)
+}
 const become = async (name: string | null) => {
   who = name
   store.set(meAtom, name)
@@ -154,6 +171,9 @@ beforeEach(async () => {
   title = 'old title'
   bell = []
   broken = null
+  isPublic = true
+  offline = false
+  kicked = false
   holds = null
   store.set(meAtom, 'ann')
   await link(true)
@@ -168,6 +188,8 @@ beforeEach(async () => {
   asks = []
 })
 afterEach(async () => {
+  offline = false
+  store.set(viewerUnsureAtom, false)
   hideChat()
   leaveRoom()
   store.set(voiceCallAtom, { ...store.get(voiceCallAtom), phase: 'idle', server: '' })
@@ -358,3 +380,107 @@ test('with a call open in the group, the hidden tab keeps the group fresh', asyn
   assert.equal(roomAsks().length, 1)
   assert.equal(lineAsks().length, 0)
 })
+
+const readable = (lines: string[]) => assert.deepEqual([covered(), texts()], [false, lines])
+
+test('lines on screen stay readable when the network is lost before the catching up is answered', async () => {
+  await see('hidden')
+  for (let i = 0; i < 3; i++) await drop()
+  holds = /groups/
+  await see('visible')
+  readable(['line 1', 'line 2'])
+  await lose()
+  readable(['line 1', 'line 2'])
+  await pass(60_000)
+  readable(['line 1', 'line 2'])
+  holds = null
+  channels.general!.push(lineOf(4))
+  await regain()
+  readable(['line 1', 'line 2', 'line 4'])
+  assert.equal(store.get(roomOwedAtom), false)
+})
+
+test('lines on screen stay readable when the tab is shown without a network', async () => {
+  await see('hidden')
+  await drop()
+  await lose()
+  asks = []
+  const seen: boolean[] = []
+  const off = store.sub(chat().coveredAtom, () => seen.push(covered()))
+  await see('visible')
+  await pass(60_000)
+  readable(['line 1', 'line 2'])
+  asks = []
+  await regain()
+  off()
+  assert.deepEqual(seen, [])
+  assert.deepEqual([roomAsks().length, lineAsks().length], [1, 1])
+})
+
+test('a channel the server said is closed stays out of sight without a network', async () => {
+  chat().showChannel('side')
+  await see('hidden')
+  await drop(() => delete channels.side)
+  await lose()
+  await see('visible')
+  await pass(60_000)
+  assert.equal(covered(), true)
+  chat().showChannel('general')
+  readable(['line 1', 'line 2'])
+})
+
+test('a private group the account was put out of stays out of sight without a network', async () => {
+  isPublic = false
+  await drop()
+  await see('hidden')
+  await drop(() => {
+    kicked = true
+    channels = {}
+  })
+  await lose()
+  await see('visible')
+  assert.equal(covered(), true)
+})
+
+test('a group the server refuses stays out of sight without a network', async () => {
+  await see('hidden')
+  await drop()
+  await link(false)
+  port.onmessage?.({ data: { kind: 'phase', phase: 'open' } })
+  hear({ type: 'subbed', rev: ++rev, topics: [], refused: topics.filter((topic) => topic.startsWith('chat:')).map((topic) => ({ topic, error: 'not a server' })), evicted: [] })
+  await settle()
+  await lose()
+  await see('visible')
+  assert.equal(covered(), true)
+})
+
+test('a sign in in another tab without a network hides the lines of the first account until it is known who it is', async () => {
+  followLogin()
+  await see('hidden')
+  await drop()
+  await lose()
+  await see('visible')
+  readable(['line 1', 'line 2'])
+  kept.set('login-mark', `${Date.now()}.other 0`)
+  heard.dispatchEvent(new Event('storage'))
+  await pass(60_000)
+  assert.equal(covered(), true)
+  offline = false
+  await pass(60_000)
+  assert.equal(store.get(viewerUnsureAtom), false)
+  readable(['line 1', 'line 2'])
+})
+
+for (const next of ['bob', null, undefined])
+  test(`without a network, nothing of the first account stays when the account becomes ${next === undefined ? 'unknown' : (next ?? 'nobody')}`, async () => {
+    await see('hidden')
+    await drop()
+    await lose()
+    await see('visible')
+    who = next ?? null
+    store.set(meAtom, next)
+    leaveRoom()
+    if (next !== undefined) enterRoom(server)
+    await pass(60_000)
+    assert.equal(store.get(roomAtom), null)
+  })

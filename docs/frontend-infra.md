@@ -343,9 +343,12 @@ the bell and the unread numbers come from it, and new lines still arrive over th
 list also carries the room's mutes and its name, which are put on the room meanwhile (`hearOwedRoom`). The first
 connection of a visit, a fact that asks for the room and a room you are in a call in are not put off.
 While something is put off (`owedAtom` in `chat-atoms.ts`, `roomOwedAtom`) no notification is marked
-read, and the lines of a channel are out of sight on return until the answers are in, unless the server
-sent that channel's `count` since the connection came back, which it does only for a channel this
-login may read. A count the worker repeats to a tab from memory is marked `kept` and proves nothing. An answer
+read. The lines on screen stay readable meanwhile, also without a network; only word from the server puts a
+channel's lines out of sight (`coveredAtom`) before the answers are in: a groups list that no longer has the
+channel (`onlyOpen`), or a refused group. That holds when the connection is lost again. Right after a return on an
+open connection a channel is also out of sight until the server has sent its `count`, which it does only for a
+channel this login may read; a count the worker repeats to a tab from memory is marked `kept` and proves nothing.
+After a sign in in another tab the lines are out of sight until it is known whose it is. An answer
 that crosses a sign in or out is asked for again.
 
 ## `atoms/settings-atoms.ts`
