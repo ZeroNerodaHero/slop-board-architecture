@@ -178,3 +178,42 @@ test('a word composed from a line start into a list is left to the browser', () 
   compose('Q', left, [0, 1]);
   assert.equal(html(), left);
 });
+
+test('enter over a break and letters keeps the look of what is left of the line', () => {
+  for (const [md, to, left] of [
+    ['one two\n\n**six ten**', [1, 4], lines('one two', '<strong>ten</strong>')],
+    ['one two\n\n*six ten*', [1, 4], lines('one two', '<em>ten</em>')],
+    ['one two\n\nsea\n\n**six ten**', [2, 4], lines('one two', '<strong>ten</strong>')],
+    ['one two\n**six ten**', [0, 11], lines('one two', '<strong>ten</strong>')],
+    ['one two\n\n**six ten**', [1, 3], lines('one two', '<strong>&nbsp;ten</strong>')],
+    ['one two\n\nsix *ten*', [1, 4], lines('one two', '<em>ten</em>')]
+  ] as const) {
+    open(md);
+    const was = html();
+    pick([0, 7], [...to]);
+    const words = picked();
+    assert.equal(press('insertParagraph'), false, md);
+    assert.equal(html(), left, md);
+    assert.deepEqual(picked(), [
+      [1, 0],
+      [1, 0]
+    ]);
+    undo([0, 0]);
+    assert.equal(html(), was);
+    assert.deepEqual(picked(), words);
+    redo([0, 0]);
+    assert.equal(html(), left);
+  }
+});
+
+test('enter over a break and words with no look behind them is left to the browser', () => {
+  for (const [md, to] of [
+    ['one two\n\n**six ten**', [1, 7]],
+    ['one two\n**six ten**', [0, 14]],
+    ['one two\n\n**six** ten', [1, 3]]
+  ] as const) {
+    open(md);
+    pick([0, 7], [...to]);
+    assert.equal(press('insertParagraph'), true, md);
+  }
+});

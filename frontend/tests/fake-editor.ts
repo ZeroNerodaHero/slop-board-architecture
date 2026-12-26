@@ -227,7 +227,7 @@ class FakeElement extends FakeNode {
   }
   matches(what: string): boolean {
     return what.split(',').some((one) => {
-      const [, name = '', key] = /^([a-z0-9]*)(?:\[([a-z-]+)\])?$/.exec(one.trim()) ?? assertKnown(one);
+      const [, name = '', key] = /^\*?([a-z0-9]*)(?:\[([a-z-]+)\])?$/.exec(one.trim()) ?? assertKnown(one);
       return (!name || name.toUpperCase() === this.nodeName) && (!key || this.names.has(key));
     });
   }
@@ -591,11 +591,32 @@ function clear() {
   if (!first || !last || first === last) return at;
   first.append(...last.childNodes);
   for (const line of lines.slice(lines.indexOf(first) + 1, lines.indexOf(last) + 1)) line.remove();
+  for (const list of box().querySelectorAll('ul,ol')) if (!list.children.length) list.remove();
   return at;
+}
+
+function putLines(part: FakeFragment) {
+  const at = clear();
+  const line = linesOf().find((one) => one.contains(at.startContainer))!;
+  const blocks = part.children.flatMap((one) => (one.matches('ul,ol') && line.matches('li') ? one.children : [one]));
+  const last = blocks.at(-1)!;
+  const rest = new FakeRange();
+  rest.from = at.from;
+  rest.to = [line, line.size];
+  const tail = line.cloneNode() as FakeElement;
+  tail.append(rest.cloneContents());
+  rest.deleteContents();
+  line.after(...blocks, ...(tail.textContent ? [tail] : []));
+  if (!line.textContent) line.remove();
+  selection.collapse(last, last.size);
 }
 
 function put(words: string) {
   const part = parsed(words);
+  if (part.children.some((one) => one.matches('p,blockquote,ul,ol'))) {
+    putLines(part);
+    return;
+  }
   const last = part.lastChild;
   clear().insertNode(part);
   if (last) selection.collapse(last instanceof FakeText ? last : last.parentNode!, last instanceof FakeText ? last.length : last.spot + 1);
