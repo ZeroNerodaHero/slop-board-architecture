@@ -31,7 +31,9 @@ function onScreen(el: HTMLElement): { -readonly [side in keyof Box]: number } | 
 function newestRow(lines: HTMLElement): Box | null {
   const row = [...lines.querySelectorAll('[data-id]')].at(-1)?.getBoundingClientRect();
   const { top, bottom } = lines.getBoundingClientRect();
-  return row && row.bottom > top && row.top < bottom ? row : null;
+  if (!row || row.bottom <= top) return null;
+  const up = row.top < bottom ? 0 : row.bottom - bottom;
+  return { left: row.left, top: row.top - up, right: row.right, bottom: row.bottom - up };
 }
 
 const hidden = (el: Element) => getComputedStyle(el).visibility !== 'visible';
