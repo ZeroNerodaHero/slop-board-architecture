@@ -27,8 +27,8 @@ function useDeskSearch(page: Chip | null) {
   const { key } = useLocation()
   const place = page ? `desk:${page.slug}` : 'desk'
   const kept = useAtomValue(searchesAtom)[place]
-  const chipOf = useChips(page)
   const open = !!kept?.on && kept.at === key
+  const chipOf = useChips(page, page !== null || open)
   const now = kept && (open || kept.words !== '') ? kept : { ...CLOSED, board: page?.slug ?? null }
   const change = (next: Partial<Search>) => put(place, { ...now, ...next, at: key })
   useEffect(() => {

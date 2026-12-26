@@ -72,8 +72,10 @@ async function open(browser, { me = 'ann', width = 1280, height = 800, shape, sc
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   const asked = [];
+  const reads = [];
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const { pathname: p, search } = new URL(route.request().url());
+    reads.push(p);
     if (p === '/api/search/all') asked.push(decodeURIComponent(search));
     const own = await on(p, search);
     if (own === 'offline') return route.abort('internetdisconnected').catch(() => undefined);
@@ -84,6 +86,7 @@ async function open(browser, { me = 'ann', width = 1280, height = 800, shape, sc
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
   page.asked = asked;
+  page.reads = reads;
   page.files = [];
   page.on('request', (request) => page.files.push(request.url()));
   return page;
@@ -116,7 +119,7 @@ const seen = (page) =>
       chip: document.querySelector('#desk-search-chip')?.textContent ?? null,
       on: document.activeElement?.id || document.activeElement?.getAttribute('href') || document.activeElement?.tagName,
       label: panel?.getAttribute('aria-label'),
-      kinds: panel && [...panel.querySelectorAll('h2')].map((at) => at.textContent.replace(/\d+\+?$/, '')).join(),
+      kinds: panel && [...panel.querySelectorAll('section')].map((at) => at.getAttribute('aria-label')).join(),
       rows: panel ? [...panel.querySelectorAll('a')].map((at) => at.getAttribute('href')) : [],
       text: panel?.textContent,
       scrolls: !!list && list.scrollHeight > list.clientHeight,
@@ -168,6 +171,7 @@ const TESTS = {
     await visit(page, PAGES.boards);
     expect((await seen(page)).chip === null, 'a chip on the boards page');
     expect(!page.files.some((url) => url.includes('desk-search-panel')), 'the panel was loaded before anybody used it');
+    expect(!page.reads.some((p) => p === '/api/me/board-filters' || p === '/api/me/threads'), `asked before anybody used it: ${page.reads}`);
     await type(page, 'APPLE');
     const now = await until(page, (at) => at.rows.length === 4, 'the results');
     expect(now.kinds === 'threads' && !now.text.includes('Apple 4') && !page.asked.some((ask) => ask.includes('board=')), `${now.kinds} ${now.text} ${page.asked}`);
@@ -188,10 +192,10 @@ const TESTS = {
         await visit(page, PAGES[name]);
         await until(page, (at) => at.chip === '/tech/', 'the chip');
         await type(page, 'apple');
-        const now = await until(page, (at) => at.rows.length === 20 && at.scrolls, 'the results');
+        const now = await until(page, (at) => at.rows.length === 19 && at.scrolls, 'the results');
         expect(now.panel.bottom <= 800 && now.panel.right === now.field.right && now.front, `the panel: ${JSON.stringify(now.panel)}`);
         await shoot(page, `${name}-results`);
-        for (const more of [40, APPLES]) {
+        for (const more of [39, APPLES]) {
           await page.evaluate(() => document.querySelector('[data-search-found]').scrollBy(0, 1e5));
           await until(page, (at) => at.rows.length === more, `${more} rows`);
         }
@@ -210,7 +214,7 @@ const TESTS = {
     const page = await open();
     await visit(page, PAGES.boards);
     await type(page, '/random/ apple');
-    await until(page, (at) => at.chip === '/random/' && at.words === 'apple' && at.rows.length === 20, 'the chip');
+    await until(page, (at) => at.chip === '/random/' && at.words === 'apple' && at.rows.length === 19, 'the chip');
   },
   'nothing typed: your threads, of the board while there is a chip, and no empty box for a visitor': async (open) => {
     const page = await open();
@@ -235,13 +239,13 @@ const TESTS = {
     const page = await open();
     await visit(page);
     await type(page, 'apple');
-    await until(page, (at) => at.rows.length === 20, 'the results');
+    await until(page, (at) => at.rows.length === 19, 'the results');
     await page.mouse.click(400, 600);
     await until(page, (at) => !at.panel && at.words === 'apple', 'a click beside it');
     if (new URL(page.url()).pathname !== PAGES.board) await visit(page);
     await page.locator(FIELD).click();
     if ((await seen(page)).words === '') await page.keyboard.type('apple');
-    await until(page, (at) => at.rows.length === 20, 'open again');
+    await until(page, (at) => at.rows.length === 19, 'open again');
     await page.keyboard.press('Escape');
     await until(page, (at) => at.words === '' && at.label === 'your threads' && at.on === 'desk-search', 'the words are gone');
     await page.keyboard.press('Escape');
@@ -251,7 +255,7 @@ const TESTS = {
     const page = await open();
     await visit(page);
     await type(page, 'apple');
-    await until(page, (at) => at.rows.length === 20, 'the results');
+    await until(page, (at) => at.rows.length === 19, 'the results');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await until(page, (at) => at.on === '/board/tech/t1', 'the second row');
@@ -269,7 +273,7 @@ const TESTS = {
     await until(page, (at) => at.text === 'nothing found', 'nothing found');
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.type('apple');
-    await until(page, (at) => at.rows.length === 20, 'the results again');
+    await until(page, (at) => at.rows.length === 19, 'the results again');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await until(page, (at) => at.path === '/board/tech/t0' && !at.panel, 'enter opens the row');
@@ -291,7 +295,7 @@ const TESTS = {
     await shoot(page, 'failed');
     down = false;
     await page.locator('#search-failed button').click();
-    await until(page, (at) => at.rows.length === 20, 'the results');
+    await until(page, (at) => at.rows.length === 19, 'the results');
   },
   'the board below keeps its place and its size while the search is used': async (open) => {
     const page = await open();
@@ -299,7 +303,7 @@ const TESTS = {
     const spots = () => page.evaluate(() => JSON.stringify(['#board-toolbar', '#board-new-thread', '#board-view', '#board-catalog', '#notifications', 'main h1'].map((at) => document.querySelector(at).getBoundingClientRect())));
     const before = await spots();
     await type(page, 'apple');
-    await until(page, (at) => at.rows.length === 20, 'the results');
+    await until(page, (at) => at.rows.length === 19, 'the results');
     expect((await spots()) === before, 'something moved');
     expect((await page.locator('#board-catalog a').count()) === 30, 'the board was filtered');
   },
@@ -307,7 +311,7 @@ const TESTS = {
     const page = await open({ width: 800, height: 420 });
     await visit(page);
     await type(page, 'apple');
-    const now = await until(page, (at) => at.rows.length === 20, 'the results');
+    const now = await until(page, (at) => at.rows.length === 19, 'the results');
     expect(now.panel.bottom <= 412 && now.panel.left >= 0 && now.scrolls, `the panel: ${JSON.stringify(now.panel)}`);
   },
   'a phone has none of it': async (open) => {

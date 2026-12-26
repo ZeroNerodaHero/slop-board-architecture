@@ -3973,7 +3973,7 @@
       "where": "the boards page on a computer, the search box next to the bell; on a board, take the board's name out of the box",
       "link": "https://nodentity.xyz/board",
       "date": "2026-12-25",
-      "pr": 2086,
+      "pr": 2094,
       "how": [
         "Before you type it lists the threads you opened or posted in, newest first, and only you see that list.",
         "Results come while you type, up to 5, and a + after the number means there are more.",

@@ -50,9 +50,9 @@ onAccountLeft(() => {
 
 export type Chip = Pick<Board, 'slug' | 'hue'>
 
-export function useChips(page: Chip | null) {
+export function useChips(page: Chip | null, asks = true) {
   const { data } = useBoards()
-  const { hiddenBoards = [] } = useFilters()
+  const { hiddenBoards = [] } = useFilters(asks)
   const listed = data?.boards ?? (page ? [page] : [])
   return (slug: string | null): Chip | null => (slug !== null && !hiddenBoards.includes(slug) && listed.find((board) => board.slug === slug)) || null
 }
