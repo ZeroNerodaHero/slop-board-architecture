@@ -237,16 +237,30 @@ const frames = (page, press, ms) =>
         return [left, top, right, bottom].join();
       };
       const rest = at(document.querySelector('#phone-you'));
-      document.querySelector(selector).click();
       const out = [];
-      for (const start = performance.now(); performance.now() - start < long; ) {
-        await new Promise(requestAnimationFrame);
+      const note = () => {
         const ring = document.querySelector('[data-search-ring]');
         const cut = ring && getComputedStyle(ring).clipPath.match(/inset\(([^)]*?) round/)?.[1].split(' ').map(parseFloat);
         const box = ring?.getBoundingClientRect();
         const field = document.querySelector('#home-search');
         out.push({ left: box ? box.left + (cut[3] ?? cut[1] ?? cut[0]) : null, right: box ? box.right - (cut[1] ?? cut[0]) : null, fieldAt: field && at(field), you: at(document.querySelector('#phone-you')) === rest, on: document.activeElement?.id, shown: getComputedStyle(button).visibility });
+      };
+      const starts = new MutationObserver(() => {
+        const moves = document.querySelector('[data-search-ring]') ? document.getAnimations().filter((move) => move.effect.target.closest('[data-search-ring], [data-search-field], [data-search-fill]')) : [];
+        if (moves.length === 0) return;
+        starts.disconnect();
+        for (const part of [0, 0.1, 0.25, 0.5]) {
+          for (const move of moves) move.currentTime = move.effect.getComputedTiming().duration * part;
+          note();
+        }
+      });
+      starts.observe(document.body, { childList: true, subtree: true });
+      document.querySelector(selector).click();
+      for (const start = performance.now(); performance.now() - start < long; ) {
+        await new Promise(requestAnimationFrame);
+        note();
       }
+      starts.disconnect();
       return out;
     },
     [press, ms]

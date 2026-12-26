@@ -17,7 +17,7 @@ import { PhoneBoard, PhoneBoardBar, PhoneBoardBones } from '@/app/board/phone-bo
 import { openedThread } from '@/app/board/lead'
 import { PhoneThreadBar } from '@/app/board/phone-thread'
 import { threadMedia } from '@/app/board/post-media'
-import { BoardSkeleton, PHONE_STAGE, PhoneThreadBones, STAGE } from '@/app/board/skeleton'
+import { BoardBones, PHONE_STAGE, PhoneThreadBones, STAGE, TitleBone } from '@/app/board/skeleton'
 import { firstInView, PicturesButton, ThreadGallery } from '@/app/board/thread-gallery'
 import { ThreadCounts } from '@/app/board/thread-counts'
 import { ThreadStar } from '@/app/board/star-button'
@@ -194,8 +194,20 @@ export function BoardStage() {
   )
   if (!board || (!open && !listReady)) {
     return withComposer(
-      <>
-        <BoardSkeleton title={title} titleId={titleId} open={open} archive={archive} mobile={mobile} aside={open ? undefined : tools(0, null)} search={search} searchMin={searchMin} />
+      <PageFrame
+        wide
+        shell
+        fit
+        boardHead
+        titleId={titleId}
+        title={title ?? <TitleBone />}
+        aside={open ? undefined : tools(0, null)}
+        search={search}
+        searchMin={searchMin}
+      >
+        <div className={STAGE}>
+          <BoardBones open={open} archive={archive} />
+        </div>
         {failure && (
           <BoardError
             id="board-failed"
@@ -209,7 +221,7 @@ export function BoardStage() {
         )}
         {listErrorBox}
         {board && drop.refusal}
-      </>,
+      </PageFrame>,
       board ? drop.handlers : undefined
     )
   }

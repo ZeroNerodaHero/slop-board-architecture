@@ -7,7 +7,7 @@ await setStage(
   [
     [/\/ConfirmDialog\.tsx$/, `import { useLayoutEffect, useRef } from 'react'; export const ConfirmDialog = ({ id, onYes, onNo }) => { const open = useRef(true); useLayoutEffect(() => () => { if (open.current) onNo() }, []); globalThis.stage.press = () => { open.current = false; onYes() }; return shows(id) }`],
     [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ title, aside, phoneBar, children }) => [title, aside, phoneBar, children]'],
-    [/\/board\/skeleton\.tsx$/, `export const PhoneThreadBones = () => shows('loading'); export const ThreadBones = () => shows('loading'); export const BoardSkeleton = () => shows('loading')`],
+    [/\/board\/skeleton\.tsx$/, `export const PhoneThreadBones = () => shows('loading'); export const ThreadBones = () => shows('loading'); export const TitleBone = () => null; export const BoardBones = () => shows('loading')`],
     [/\/Skeleton\.tsx$/, `export const Skeleton = () => shows('loading')`],
     [
       /\/board\/compose\.tsx$/,

@@ -12,7 +12,7 @@ await setStage(
     [/\/board-drop\.tsx$/, 'export const useBoardDrop = () => ({ over: false, handlers: {}, refusal: null })'],
     [/\/ThreadSidebar\.tsx$/, `${LIST} export const ThreadSidebar = ({ list }) => shows(listed(list.cards))`],
     [/\/phone-board\.tsx$/, `${LIST} export const PhoneBoard = ({ cards }) => shows(listed(cards))`],
-    [/\/board\/skeleton\.tsx$/, `export const BoardSkeleton = () => shows('loading')`],
+    [/\/board\/skeleton\.tsx$/, `export const TitleBone = () => null; export const BoardBones = () => shows('loading')`],
     [/\/board\/catalog\.tsx$/, 'export {}'],
     [/\/board\/failure\.tsx$/, `export const failureOf = () => 'failed'; export const BoardError = ({ id }) => shows(id)`],
     [/\/search\/phone-search\.tsx$/, 'export const PhoneBoardUnder = ({ children }) => children'],
