@@ -95,6 +95,37 @@ export function squarify<T>(items: T[], value: (item: T) => number, x: number, y
   return out
 }
 
+type Cut = <T>(items: T[], value: (item: T) => number, w: number, h: number, gap: number) => Rect<T>[]
+
+const squared: Cut = (items, value, w, h) => squarify(items, value, 0, 0, w, h)
+
+const halved: Cut = <T>(items: T[], value: (item: T) => number, w: number, h: number, gap: number) => {
+  const nodes = items.map((item) => ({ item, v: value(item) })).sort((p, q) => q.v - p.v)
+  const out: Rect<T>[] = []
+  const lay = (row: typeof nodes, x: number, y: number, rw: number, rh: number) => {
+    if (row.length < 2) {
+      for (const { item } of row) out.push({ item, x, y, w: rw, h: rh })
+      return
+    }
+    const total = row.reduce((sum, node) => sum + node.v, 0)
+    let before = 0
+    let at = 1
+    let first = row[0]!.v
+    for (let i = 0; i < row.length - 1; i++) {
+      before += row[i]!.v
+      if (i && Math.abs(before - total / 2) >= Math.abs(first - total / 2)) continue
+      at = i + 1
+      first = before
+    }
+    const across = rw >= rh
+    const cut = Math.round(((across ? rw : rh) - gap * 2) * (first / total)) + gap
+    lay(row.slice(0, at), x, y, across ? cut : rw, across ? rh : cut)
+    lay(row.slice(at), across ? x + cut : x, across ? y : y + cut, across ? rw - cut : rw, across ? rh : rh - cut)
+  }
+  lay(nodes, 0, 0, w, h)
+  return out
+}
+
 export function wide(board: Tile): number {
   const slug = `/${board.slug}/`.length * COUNT_CH * 11 + 12
   const threads = counted(board.threads, 'thread', 'threads').length * COUNT_CH * 10 + 12
@@ -149,9 +180,11 @@ export type Frame = {
   tap: number
   tallest: number
   keepAll: boolean
-  floor: (w: number) => number
+  floor: (w: number, count: number) => number
+  cut: Cut
+  rim: number
   wide: (board: Tile) => number
-  named: (name: string, w: number) => number
+  named: (name: string, w: number, count: number) => number
   weighs: (groups: Listed[]) => ((board: Tile) => number)[]
   prefers: (placed: Placed[]) => boolean
   ranked: boolean
@@ -164,6 +197,8 @@ const DESK: Frame = {
   tallest: TALLEST,
   keepAll: false,
   floor,
+  cut: squared,
+  rim: 0,
   wide,
   named: () => 0,
   weighs: () => Array.from({ length: (MOST - LEAST) / STEP + 1 }, (_, at) => (board) => weight(board.threads, LEAST + at * STEP)),
@@ -173,20 +208,24 @@ const DESK: Frame = {
 
 export const PHONE_GAP = 4
 export const PHONE_TILE_GAP = 2
-export const PHONE_HEIGHT = 402
+export const PHONE_HEIGHT = 428
+export const PHONE_ROOMY = 16
+const PHONE_MORE = 26
 
 export const PHONE: Frame = {
   label: 16,
   edge: 8,
-  tap: 50 + PHONE_TILE_GAP,
+  tap: TAP + PHONE_TILE_GAP,
   tallest: 12,
   keepAll: true,
-  floor: () => PHONE_HEIGHT + PHONE_GAP,
-  wide: (board) => Math.max(TAP, (board.slug.length + 2) * COUNT_CH * 11 + 16, compactCount(board.threads).length * COUNT_CH * 20 + 18) + PHONE_TILE_GAP,
-  named: (name, w) => Math.min(w, name.length * COUNT_CH * 10 + 19),
+  floor: (_, count) => PHONE_HEIGHT + Math.max(0, count - PHONE_ROOMY) * PHONE_MORE + PHONE_GAP,
+  cut: halved,
+  rim: 0.35,
+  wide: (board) => Math.max(TAP, slugWidth(board.slug, 10) + TIGHT, compactCount(board.threads).length * COUNT_CH * 16 + 18) + PHONE_TILE_GAP,
+  named: (name, w, count) => Math.min(w, nameRoom(count > PHONE_ROOMY ? name.slice(0, NAME_WHOLE) : name)),
   weighs: (groups) => {
     const most = mostOf(groups.flatMap((group) => group.boards))
-    return PULLS.map((pull) => (board) => 1 + pull * Math.sqrt(board.threads / most))
+    return [Math.min(PULLS[0]!, 1.25 * Math.sqrt(most)), ...PULLS].map((pull) => (board) => 1 + pull * Math.sqrt(board.threads / most))
   },
   prefers: (placed) => {
     const boxes = placed.flatMap((group) => group.boards)
@@ -196,11 +235,17 @@ export const PHONE: Frame = {
   ranked: true
 }
 
+const TIGHT = 8
+export const NAME_WHOLE = 13
 const PULLS = [4, 3, 2.5, 2.1, 1.8, 1.5, 1.25, 1, 0.8, 0.6, 0.4, 0.2, 0.05]
 const EVEN_PULLS = [3, 1.8, 1, 0.5, 0.2]
 const BUSY = 1 / 5
 const ROUNDS = 6
 const ROW = 90 + PHONE_TILE_GAP
+
+function nameRoom(name: string): number {
+  return name.length * COUNT_CH * 10 + 19
+}
 
 function mostOf(boards: readonly Tile[]): number {
   return Math.max(1, ...boards.map((board) => board.threads))
@@ -229,37 +274,37 @@ function ranks(placed: Placed[]): boolean {
 }
 
 function roomy(box: Rect<Tile>): boolean {
-  const count = compactCount(box.item.threads).length * COUNT_CH * 30 + 18
-  return box.h - PHONE_TILE_GAP >= 90 && box.w - PHONE_TILE_GAP >= Math.max(88, count)
+  const count = compactCount(box.item.threads).length * COUNT_CH * 20 + 44
+  return box.h - PHONE_TILE_GAP >= 90 && box.w - PHONE_TILE_GAP >= Math.max(84, count)
 }
 
 export function bigTiles(placed: Placed[]): Set<string> {
-  const boxes = placed.flatMap((group) => group.boards)
-  const most = mostOf(boxes.map((box) => box.item))
-  const loud = boxes.filter((box) => busy(box.item, most))
-  const cramped = Math.max(0, ...loud.filter((box) => !roomy(box)).map((box) => box.item.threads))
-  return new Set(loud.filter((box) => roomy(box) && box.item.threads >= cramped).map((box) => box.item.slug))
+  return new Set(placed.flatMap((group) => group.boards.filter((box) => box.item.threads > 0 && roomy(box)).map((box) => box.item.slug)))
 }
 
-export function slugSize(w: number, slug: string): number {
-  return (slug.length + 2) * COUNT_CH * 13 + 16 <= w ? 13 : 11
+function slugWidth(slug: string, size: number): number {
+  return (slug.length + 2) * COUNT_CH * size
 }
 
-export function countRoom(w: number, h: number, { slug, threads }: Tile): number {
-  return Math.min((w - 16) / (compactCount(threads).length * COUNT_CH), h - 15 - slugSize(w, slug) * 1.1)
+export type SlugSize = 13 | 11 | 10
+
+export function slugSize(w: number, slug: string): SlugSize {
+  if (w >= 72 && slugWidth(slug, 13) + 15 <= w) return 13
+  return w >= 62 && slugWidth(slug, 11) + 15 <= w ? 11 : 10
 }
 
 function lay(groups: Listed[], w: number, h: number, weigh: (board: Tile) => number, frame: Frame): Placed[] {
-  const sized = groups.map((group) => ({ ...group, v: group.boards.reduce((sum, board) => sum + weigh(board), 0) }))
-  return squarify(sized, (group) => group.v, 0, 0, w, h).map(({ item, ...rect }) => ({
+  const sized = groups.map((group) => ({ ...group, v: group.boards.reduce((sum, board) => sum + weigh(board), frame.rim) }))
+  return frame.cut(sized, (group) => group.v, w, h, PHONE_GAP).map(({ item, ...rect }) => ({
     ...rect,
     name: item.name,
-    boards: squarify(item.boards, weigh, 0, 0, rect.w - frame.edge, rect.h - frame.edge - frame.label)
+    boards: frame.cut(item.boards, weigh, rect.w - frame.edge, rect.h - frame.edge - frame.label, PHONE_TILE_GAP)
   }))
 }
 
 function fits(placed: Placed[], w: number, frame: Frame): boolean {
-  return placed.every((group) => group.w >= frame.named(group.name, w) && group.boards.every((box) => box.h >= frame.tap && box.w >= frame.wide(box.item)))
+  const count = countOf(placed)
+  return placed.every((group) => group.w >= frame.named(group.name, w, count) && group.boards.every((box) => box.h >= frame.tap && box.w >= frame.wide(box.item)))
 }
 
 function whole(placed: Placed[], groups: Listed[]): boolean {
@@ -273,10 +318,10 @@ function evened(groups: Listed[], w: number, h: number, weigh: (board: Tile) => 
   const tile = new Map(share)
   const outer = new Map(groups.map((group) => [group.name, wanted(group.boards)]))
   for (let round = 0; round < ROUNDS; round++) {
-    const placed = squarify(groups, (group) => outer.get(group.name)!, 0, 0, w, h).map(({ item, ...rect }) => ({
+    const placed = frame.cut(groups, (group) => outer.get(group.name)!, w, h, PHONE_GAP).map(({ item, ...rect }) => ({
       ...rect,
       name: item.name,
-      boards: squarify(item.boards, (board) => tile.get(board.slug)!, 0, 0, rect.w - frame.edge, rect.h - frame.edge - frame.label)
+      boards: frame.cut(item.boards, (board) => tile.get(board.slug)!, rect.w - frame.edge, rect.h - frame.edge - frame.label, PHONE_TILE_GAP)
     }))
     if (!whole(placed, groups)) return null
     if (take(placed)) return placed
@@ -303,11 +348,15 @@ function stacked(groups: Listed[], w: number, frame: Frame): { h: number; groups
   return { h: y, groups: placed }
 }
 
+function countOf(groups: readonly { boards: readonly unknown[] }[]): number {
+  return groups.reduce((sum, group) => sum + group.boards.length, 0)
+}
+
 function ranked(groups: Listed[], w: number, frame: Frame): { h: number; groups: Placed[] } {
   const last = stacked(groups, w, frame)
   const most = mostOf(groups.flatMap((group) => group.boards))
   const good = (placed: Placed[]) => fits(placed, w, frame) && ranks(placed)
-  for (let h = frame.floor(w); h < last.h; h += STEP * 3) {
+  for (let h = frame.floor(w, countOf(groups)); h < last.h; h += STEP * 3) {
     let second: Placed[] | null = null
     for (const pull of EVEN_PULLS) {
       const placed = evened(groups, w, h, (board) => 1 + pull * Math.sqrt(board.threads / most), frame, good)
@@ -328,8 +377,8 @@ export function fit(groups: Listed[], w: number, frame: Frame = DESK): { h: numb
 
 function firstFit(groups: Listed[], w: number, frame: Frame): { h: number; groups: Placed[] } {
   const weighs = frame.weighs(groups)
-  const lowest = frame.floor(w)
-  const count = groups.reduce((sum, group) => sum + group.boards.length, 0)
+  const count = countOf(groups)
+  const lowest = frame.floor(w, count)
   const lost = (tried: Placed[]) => frame.keepAll && tried.reduce((sum, group) => sum + group.boards.length, 0) < count
   for (let h = lowest; h <= w * frame.tallest; h += STEP) {
     let second: Placed[] | null = null

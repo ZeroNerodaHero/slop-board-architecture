@@ -66,16 +66,32 @@ test('a tile is a link that opens its board in one tap, and says so', () => {
   const src = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
   assert.equal(src.match(/<Link\b/g)?.length, 1)
   assert.match(src, /<Tooltip content=\{`open \/\$\{board\.slug\}\/`\}>\s+<Link\s+to=\{`\/board\/\$\{board\.slug\}`\}/)
-  assert.match(src, /aria-label=\{`open \/\$\{board\.slug\}\/, /)
-  assert.doesNotMatch(src, /aria-pressed|onClick|latest in|<h2/)
+  assert.match(src, /aria-label=\{`open \/\$\{board\.slug\}\/\$\{live \? /)
+  assert.doesNotMatch(src.slice(src.indexOf('function BoardTile'), src.indexOf('type MapProps')), /aria-pressed|onClick/)
 })
 
-test('the site stats fill the rest of the screen and never get shorter than their rows', () => {
-  const read = (file: string) => readFileSync(new URL(`../src/app/home/${file}`, import.meta.url), 'utf8')
-  assert.match(read('PhoneHome.tsx'), /name="boards" restore=\{restore\} className="flex min-h-full flex-col /)
-  assert.match(read('phone-boards.tsx'), /<div ref=\{box\} className="flex flex-1 flex-col pt-2\.5">/)
-  assert.match(read('phone-boards.tsx'), /<dl aria-label="site stats" className="flex min-w-0 flex-1 flex-col self-stretch">/)
-  assert.match(read('phone-boards.tsx'), /'flex min-h-\[30px\] flex-1 items-center justify-between'/)
+const read = (file: string) => readFileSync(new URL(`../src/app/home/${file}`, import.meta.url), 'utf8')
+
+test('the phone boards page has no counter rows, and a feed of the 6 newest posts under the map', () => {
+  assert.doesNotMatch(read('phone-boards.tsx'), /totalRows|site stats|<dl/)
+  assert.match(read('phone-boards.tsx'), /<BoardMap [^>]*\/>\s+<PhoneFeed /)
+  assert.match(read('phone-boards-feed.tsx'), /const ROWS = 6\n/)
+  assert.match(read('phone-boards-feed.tsx'), /to=\{`\/board\/\$\{post\.board\}\/\$\{post\.slug\}#p\$\{post\.postId\}`\}/)
+})
+
+test('a feed row never tells who wrote the post', () => {
+  assert.doesNotMatch(read('phone-boards-feed.tsx'), /author|Avatar|BuryMark|Face/)
+})
+
+test('an empty board shows its slug and nothing else', () => {
+  const src = read('phone-boards.tsx')
+  assert.doesNotMatch(src, /empty|dashed/)
+  assert.match(src, /const live = board\.threads > 0/)
+  assert.match(src, /\{live && \(\s+<span aria-hidden className=\{cn\('absolute right-/)
+})
+
+test('a tile age is the last post on the board, not the newest thread', () => {
+  assert.equal(latestOf([card(1, 10, { lastPostAt: 90 }), card(2, 20, { lastPostAt: 20 })])?.at, 90)
 })
 
 test('the picture behind a count stands still', () => {
@@ -234,7 +250,6 @@ test('the boards pictures wait until the page is near', () => {
   const src = readFileSync(new URL('../src/app/home/phone-boards.tsx', import.meta.url), 'utf8')
   const picture = readFileSync(new URL('../src/app/home/board-picture.tsx', import.meta.url), 'utf8')
   assert.match(src, /\{near && !!latest\?\.images\.length && \(/)
-  assert.match(src, /\{near && <img /)
   assert.match(picture, /\{near &&\s+shown\.layers\.map/)
   assert.match(src, /const near = useShownOnce\(box\)/)
 })

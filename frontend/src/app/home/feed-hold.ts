@@ -5,6 +5,7 @@ import { boardKeys, COMES_BACK, FEED_MAX, FRAMED, loadFeed, useFeedEvents } from
 import { prependFeed } from '@/app/board/patch'
 import type { GetFeedResponse } from '@/contracts/get-feed'
 import type { FeedPost } from '@/contracts/model'
+import { useFirstLoad } from '@/infra/first-load'
 import { queryClient } from '@/infra/query-client'
 
 const NO_POSTS: FeedPost[] = []
@@ -49,8 +50,16 @@ async function readFeed(): Promise<GetFeedResponse> {
   return data
 }
 
+const feedQuery = { queryKey: boardKeys.feed, meta: COMES_BACK, queryFn: readFeed, ...FRAMED }
+
 export function useFeedPosts(): FeedPost[] {
-  return useQuery({ queryKey: boardKeys.feed, meta: COMES_BACK, queryFn: readFeed, ...FRAMED }).data?.posts ?? NO_POSTS
+  return useQuery(feedQuery).data?.posts ?? NO_POSTS
+}
+
+export function useFeedLoad() {
+  const query = useQuery(feedQuery)
+  const { failure, retry } = useFirstLoad(boardKeys.feed, query.refetch)
+  return { posts: query.data?.posts, failed: !query.data && (!!failure || (query.isError && !query.isFetching)), retry: () => void retry() }
 }
 
 export function useHeldFeed() {
