@@ -81,7 +81,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { backTo, type LineSpot, lineSpotIn, type Place, placeIn, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
-import { forgetScroll, glidesOn, handOn, keepFocus, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
+import { forgetScroll, glidesOn, handOn, keepFocus, noteScrollUp, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf, compareIds } from '@/infra/rt/wire';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
@@ -553,6 +553,7 @@ const OLDER_PX = 900;
 const NEWER_PX = 1500;
 const NEWER_AGAIN_MS = 3100;
 const AIM_MS = 1300;
+const OVERWRITES_TURNS = /WebKit/i.test(navigator.userAgent) && !/Chrom|Android/i.test(navigator.userAgent);
 const STALL_MS = 100;
 const CUT_FRAMES = 6;
 const CALM_FRAMES = 6;
@@ -667,6 +668,17 @@ function offCentre(el: HTMLElement, id: string): number {
 function scrolledPast(el: HTMLElement): boolean {
   const last = [...el.querySelectorAll('[data-id]')].at(-1);
   return !!last && last.getBoundingClientRect().bottom <= el.getBoundingClientRect().top;
+}
+
+function rowsDrawn(el: HTMLElement): 'none' | 'some' | 'end' {
+  if (el.querySelector<HTMLElement>(ROWS)?.style.visibility === 'hidden') return 'none';
+  const box = el.getBoundingClientRect();
+  const seen = [...el.querySelectorAll('[data-id]')].map((row) => {
+    const at = row.getBoundingClientRect();
+    return at.top < box.bottom && at.bottom > box.top;
+  });
+  if (!seen.includes(true)) return 'none';
+  return seen.at(-1) && el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX ? 'end' : 'some';
 }
 
 const ChatLog = memo(function ChatLog({
@@ -997,6 +1009,52 @@ const ChatLog = memo(function ChatLog({
           noteSpot();
         });
       };
+      const opens = performance.now();
+      const fromEnd = () => el.scrollHeight - el.scrollTop - el.clientHeight;
+      let turned = 0;
+      let turnedAt = 0;
+      let told = 0;
+      let rested = 0;
+      let paid = false;
+      let partly = 0;
+      let opening = 0;
+      const saveTurn = (e: WheelEvent) => {
+        if (e.ctrlKey || e.deltaMode) return;
+        if (!paid) e.stopImmediatePropagation();
+        turned = Math.max(0, turned - e.deltaY);
+        turnedAt = performance.now();
+      };
+      const stopSaving = () => el.removeEventListener('wheel', saveTurn, { capture: true });
+      const watchTurn = () => {
+        told = turned;
+        rested = fromEnd();
+        opening = requestAnimationFrame(topUp);
+      };
+      const topUp = () => {
+        const rose = turned - told;
+        const due = Math.min(rose, rose - fromEnd() + rested);
+        if (performance.now() - turnedAt > STALL_MS || (rose !== 0 && due <= rose / 2)) return stopSaving();
+        if (due > 0) el.scrollTop -= due;
+        watchTurn();
+      };
+      const open = () => {
+        const drawn = rowsDrawn(el);
+        if (drawn === 'some') partly += 1;
+        if (!following.current || landing.current || aim.current) return stopSaving();
+        if (drawn !== 'end' && partly < CALM_FRAMES && performance.now() - opens < AIM_MS) {
+          opening = requestAnimationFrame(open);
+          return;
+        }
+        if (!turned) return stopSaving();
+        paid = true;
+        noteScrollUp(el);
+        el.scrollTop = el.scrollHeight - el.clientHeight - turned;
+        watchTurn();
+      };
+      if (following.current && OVERWRITES_TURNS) {
+        el.addEventListener('wheel', saveTurn, { capture: true, passive: true });
+        opening = requestAnimationFrame(open);
+      }
       el.addEventListener('wheel', grab, { passive: true });
       el.addEventListener('wheel', turnBack, { passive: true });
       el.addEventListener('wheel', unstall, { passive: true });
@@ -1013,6 +1071,8 @@ const ChatLog = memo(function ChatLog({
         for (const type of HANDS) el.removeEventListener(type, letGo);
         for (const type of TYPING) window.removeEventListener(type, letGo, true);
         cancelAnimationFrame(holdFrame);
+        cancelAnimationFrame(opening);
+        el.removeEventListener('wheel', saveTurn, { capture: true });
         el.removeEventListener('wheel', grab);
         el.removeEventListener('wheel', turnBack);
         el.removeEventListener('wheel', unstall);

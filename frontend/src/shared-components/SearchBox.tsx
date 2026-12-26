@@ -8,12 +8,12 @@ import { cn } from '@/utils/cn'
 export interface SearchChip {
   name: string
   color: string
-  onDrop: () => void
+  onDrop?: () => void
 }
 
 const GUARD = '\u200b'
 
-function Chip({ id, chip, onDrop }: { id: string; chip: SearchChip; onDrop: () => void }) {
+function Chip({ id, chip, onDrop }: { id: string; chip: SearchChip; onDrop?: () => void }) {
   const box = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const el = box.current
@@ -26,33 +26,37 @@ function Chip({ id, chip, onDrop }: { id: string; chip: SearchChip; onDrop: () =
   }, [])
   return (
     <span ref={box} id={`${id}-chip`} data-search-words="" className="pointer-events-none absolute inset-y-0 left-8 flex max-w-[45%] items-center">
-      <span className="flex h-7 min-w-0 md:h-[22px] items-center rounded-control border border-secondaryStroke bg-backgroundTertiary pl-2 font-code text-xs font-semibold" style={{ color: chip.color }}>
+      <span className={cn('flex h-7 min-w-0 md:h-[22px] items-center rounded-control border border-secondaryStroke bg-backgroundTertiary pl-2 font-code text-xs font-semibold', !onDrop && 'pr-2')} style={{ color: chip.color }}>
         <span className="min-w-0 truncate">{chip.name}</span>
-        <Tooltip content="remove">
-          <button
-            id={`${id}-chip-drop`}
-            type="button"
-            aria-label={`remove ${chip.name}`}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={onDrop}
-            className="pointer-events-auto relative flex h-full w-6 shrink-0 items-center justify-center rounded-control text-textTertiary outline-none after:absolute max-md:after:-inset-y-[9px] after:-inset-y-1 after:-left-1 after:-right-1.5 after:content-[''] hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-          >
-            <RiCloseLine aria-hidden size={14} />
-          </button>
-        </Tooltip>
+        {onDrop && (
+          <Tooltip content="remove">
+            <button
+              id={`${id}-chip-drop`}
+              type="button"
+              aria-label={`remove ${chip.name}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onDrop}
+              className="pointer-events-auto relative flex h-full w-6 shrink-0 items-center justify-center rounded-control text-textTertiary outline-none after:absolute max-md:after:-inset-y-[9px] after:-inset-y-1 after:-left-1 after:-right-1.5 after:content-[''] hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+            >
+              <RiCloseLine aria-hidden size={14} />
+            </button>
+          </Tooltip>
+        )}
       </span>
     </span>
   )
 }
 
-export function SearchBox({ id, label, value, onChange, chip, maxLength, className }: { id: string; label: string; value: string; onChange: (value: string) => void; chip?: SearchChip; maxLength?: number; className?: string }) {
+export function SearchBox({ id, label, value, onChange, onClose, chip, maxLength, className }: { id: string; label: string; value: string; onChange: (value: string) => void; onClose?: () => void; chip?: SearchChip; maxLength?: number; className?: string }) {
   const field = useRef<HTMLInputElement>(null)
-  const guard = chip ? GUARD : ''
+  const drop = chip?.onDrop
+  const guard = drop ? GUARD : ''
+  const clear = onClose ? 'close search' : 'clear'
   const onType = (e: ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value
-    const words = chip ? next.replaceAll(GUARD, '') : next
+    const words = drop ? next.replaceAll(GUARD, '') : next
     const put = (e.nativeEvent as InputEvent).inputType?.startsWith('insert')
-    if (chip && !next.startsWith(GUARD) && words === value && !put) chip.onDrop()
+    if (drop && !next.startsWith(GUARD) && words === value && !put) drop()
     else onChange(words)
   }
   useEffect(() => {
@@ -93,25 +97,29 @@ export function SearchBox({ id, label, value, onChange, chip, maxLength, classNa
           key={chip.name}
           id={id}
           chip={chip}
-          onDrop={() => {
-            chip.onDrop()
-            field.current?.focus()
-          }}
+          onDrop={
+            drop &&
+            (() => {
+              drop()
+              field.current?.focus()
+            })
+          }
         />
       )}
-      {chip && !value && (
+      {drop && !value && (
         <span aria-hidden data-search-words="" className="pointer-events-none absolute inset-y-0 left-[calc(2.375rem+var(--chip,0px))] flex items-center text-sm text-textTertiary max-md:text-base">
           search
         </span>
       )}
-      {value && (
-        <Tooltip content="clear">
+      {(value || onClose) && (
+        <Tooltip content={clear}>
           <button
             id={`${id}-clear`}
             type="button"
-            aria-label="clear"
+            aria-label={clear}
             onClick={() => {
-              onChange('')
+              if (onClose) onClose()
+              else onChange('')
               field.current?.focus()
             }}
             className="absolute inset-y-0 right-0 flex w-8 items-center justify-center rounded-control border border-transparent text-textTertiary outline-none hover:text-textPrimary focus-visible:border-primaryBlue max-md:w-11"

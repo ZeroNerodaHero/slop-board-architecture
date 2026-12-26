@@ -32,7 +32,7 @@ test('the board row is view and new thread, one height, with no search', () => {
   const shared = read('shared-components/SearchBox.tsx')
   assert.match(shared, /'relative min-w-0 flex-1', className/)
   assert.match(shared, /placeholder="search"/)
-  assert.match(page, /\{tools\}\n\s*<NewThreadButton dropping=\{drop\.over\} /)
+  assert.match(page, /\{covered \? <DeskTitle title=\{title\} \/> : tools\}\n\s*<NewThreadButton dropping=\{drop\.over\} /)
   assert.doesNotMatch(page, /SearchBox|threadMatches/)
   assert.match(page, /'w-\[34px\] max-md:w-11', ROW_HEIGHT/)
   assert.match(viewMenu, /'h-\[34px\] max-md:h-11 max-md:w-11'/)

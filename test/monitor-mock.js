@@ -740,28 +740,21 @@ async function interceptSubmits(page) {
 
 const subs = (page) => page.evaluate(() => window.__subs.slice());
 
-async function goRects(page) {
-  const out = {};
-  for (const [slot, dlg, go] of [['alpha', 'slot-deploy', 'slot-deploy-go'], ['main', 'slot-promote', 'slot-promote-go']]) {
-    out[slot === 'main' ? 'promote' : 'deploy'] = await page.evaluate(([s, d, g]) => {
-      const box = document.querySelector(`.scard[data-slot="${s}"]`);
-      box.click();
-      const row = [...document.querySelectorAll('.spick-row')].find((r) => !r.disabled);
-      row.click();
-      const r = document.getElementById(g).getBoundingClientRect();
-      document.getElementById(d).close();
-      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-    }, [slot, dlg, go]);
-  }
+async function goRect(page) {
+  const out = await page.evaluate(() => {
+    document.querySelector('.scard[data-slot="main"]').click();
+    [...document.querySelectorAll('.spick-row')].find((r) => !r.disabled).click();
+    const r = document.getElementById('slot-promote-go').getBoundingClientRect();
+    document.getElementById('slot-promote').close();
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+  });
   await frames(page, 2);
   return out;
 }
 
-async function rowUnderSend(page, slots = ['main', 'alpha', 'beta', 'charlie']) {
-  const rects = await goRects(page);
-  for (const slot of slots) {
-    const kind = slot === 'main' ? 'promote' : 'deploy';
-    const g = rects[kind];
+async function rowUnderSend(page) {
+  const g = await goRect(page);
+  for (const slot of ['main']) {
     await page.tap(`.scard[data-slot="${slot}"]`);
     await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
     await frames(page, 2);
@@ -776,7 +769,7 @@ async function rowUnderSend(page, slots = ['main', 'alpha', 'beta', 'charlie']) 
       }
       return null;
     }, g);
-    if (hit) return { ...hit, slot, kind, dlg: `slot-${kind}`, go: `slot-${kind}-go`, rect: g };
+    if (hit) return { ...hit, slot, kind: 'promote', dlg: 'slot-promote', go: 'slot-promote-go', rect: g };
     await page.keyboard.press('Escape');
     await frames(page, 2);
   }
@@ -799,6 +792,7 @@ async function tapRow(page, hit) {
 }
 
 async function deployFlowStaysOnTheFake(browser) {
+  const deploys = () => FAKE.posts.filter((p) => p.test === 'deployFlowStaysOnTheFake' && p.path === '/api/monitor/slots/deploy');
   const { context, page, errors } = await open(browser, '#tab=deploys');
   try {
     await page.waitForSelector('.scard[data-slot="alpha"]', { timeout: 20000 });
@@ -814,50 +808,85 @@ async function deployFlowStaysOnTheFake(browser) {
     const quick = await page.evaluate(() => {
       const row = [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === 'v824');
       if (!row) return 'no v824 row';
-      row.click();
-      const d = document.getElementById('slot-deploy');
-      if (!d.open) return 'the dialog did not open';
-      window.__opened = performance.now();
-      document.getElementById('slot-deploy-go').click();
+      if (row.querySelector('.spick-btn').textContent !== 'deploy to alpha') return `the row says ${row.querySelector('.spick-btn').textContent}`;
       return 'ok';
     });
     expect(quick === 'ok', quick);
-    await page.waitForTimeout(300);
-    expect(!FAKE.posts.some((p) => p.path === '/api/monitor/slots/deploy'), 'a confirm click in the same task as the pick posted');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.getElementById('slot-deploy').open, null, { timeout: 5000 });
+    const same = await page.evaluate(() => {
+      document.querySelector('.scard[data-slot="alpha"]').click();
+      [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === 'v824').click();
+      return !!document.querySelector('.spick:popover-open');
+    });
+    await page.waitForTimeout(300);
+    expect(same && !deploys().length, 'a row press in the same task as the opening one posted');
+    await page.keyboard.press('Escape');
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
   } finally {
     await context.close();
   }
-  const phone = await phoneDeploys(browser, 375, 548);
-  try {
-    const { page, errors } = phone;
-    const hit = await rowUnderSend(page, ['alpha', 'beta', 'charlie']);
-    expect(hit, '375x548: no picker row lies under the deploy button');
-    const first = await tapRow(page, hit);
-    expect(first.open && first.under === hit.go, `375x548 ${hit.slot}: the row tap did not open the sheet with deploy under the finger`);
-    for (const ms of [600, 1200]) {
-      await since(page, first.t0, ms);
-      await page.touchscreen.tap(hit.x, hit.y);
+  for (const [width, height] of PHONES) {
+    const { context, page, errors } = await phoneDeploys(browser, width, height);
+    try {
+      const at = await page.evaluate(() => {
+        for (const slot of ['alpha', 'beta', 'charlie']) {
+          const box = document.querySelector(`.scard[data-slot="${slot}"]`);
+          const b = box.getBoundingClientRect();
+          box.click();
+          const list = document.querySelector('.spick:popover-open .spick-list').getBoundingClientRect();
+          const rows = [...document.querySelectorAll('.spick-row')].filter((x) => !x.disabled).map((x) => x.getBoundingClientRect());
+          document.querySelector(`.scard[data-slot="${slot}"]`).click();
+          for (let y = b.bottom - 4; y > b.top + 4; y -= 4) {
+            const x = b.left + b.width / 2;
+            if (y < innerHeight - 4 && y > list.top + 2 && y < list.bottom - 2 && rows.some((q) => y > q.top + 2 && y < q.bottom - 2 && x > q.left && x < q.right)) return { slot, x, y };
+          }
+        }
+        return null;
+      });
+      if (!at) continue;
+      const tag = `${width}x${height} ${at.slot}`;
+      await frames(page, 2);
+      await page.touchscreen.tap(at.x, at.y);
+      const t0 = await page.evaluate(() => performance.now());
+      expect(await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return !!(e && e.closest('.spick-row')); }, [at.x, at.y]), `${tag}: no version row came under the finger`);
+      for (const ms of [0, 600, 1200]) {
+        await since(page, t0, ms);
+        await page.touchscreen.tap(at.x, at.y);
+        await page.waitForTimeout(200);
+        expect(!deploys().length && await page.evaluate(() => !!document.querySelector('.spick:popover-open')), `${tag}: a repeat tap at ${ms} ms deployed`);
+      }
+      await since(page, t0, 1700);
+      const cdp = await context.newCDPSession(page);
+      const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+      for (const [dx, dy] of [[60, 0], [-60, 0], [0, -40], [0, 40]]) {
+        await touch('touchStart', at.x, at.y);
+        for (let i = 1; i <= 5; i += 1) await touch('touchMove', at.x + (dx * i) / 5, at.y + (dy * i) / 5);
+        await touch('touchEnd');
+        await page.waitForTimeout(300);
+        expect(!deploys().length && await page.evaluate(() => !!document.querySelector('.spick:popover-open')), `${tag}: a finger that slid ${dx},${dy} deployed`);
+      }
+      await page.waitForTimeout(700);
+      const go = await page.evaluate(() => {
+        const list = document.querySelector('.spick:popover-open .spick-list').getBoundingClientRect();
+        const row = [...document.querySelectorAll('.spick-row')].find((x) => { const q = x.getBoundingClientRect(); return !x.disabled && q.top >= list.top - 1 && q.bottom <= Math.min(list.bottom, innerHeight) + 1; });
+        const q = row.getBoundingClientRect();
+        return { x: q.left + q.width / 2, y: q.top + q.height / 2, version: row.querySelector('.spick-rel').textContent };
+      });
+      const posted = FAKE.after('/api/monitor/slots/deploy', 1, 10000);
+      await page.touchscreen.tap(go.x, go.y);
+      await page.touchscreen.tap(go.x, go.y);
+      const state = await page.evaluate((s) => [!!document.querySelector('.spick, dialog[open]'), document.activeElement.dataset.slot || '', document.querySelector(`.scard[data-slot="${s}"] .spill`).textContent], at.slot);
+      expect(!state[0] && state[1] === at.slot && ['checking', 'deploying'].includes(state[2]), `${tag}: right after the tap ${state.join()}`);
+      await posted;
       await page.waitForTimeout(300);
-      const open = await page.evaluate(() => document.getElementById('slot-deploy').open);
-      expect(!FAKE.posts.some((p) => p.path === '/api/monitor/slots/deploy') && open, `375x548 ${hit.slot}: a repeat tap on the same spot at ${ms} ms posted`);
+      expect(deploys().length === 1 && deploys()[0].keys.join(',') === 'slot,version', `${tag}: ${deploys().length} deploy posts, with ${deploys().map((p) => p.keys.join(',')).join(' and ')}`);
+      expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+      return `the picker offers only listed versions and survives 3 polls; ${tag}: repeat taps where the box was post nothing at 0, 600 and 1200 ms, a sliding finger posts nothing in four directions, a double tap on ${go.version} posts once and leaves focus on the box`;
+    } finally {
+      await context.close();
     }
-    const posted = FAKE.after('/api/monitor/slots/deploy', 1, 10000);
-    const dx = hit.x - 40 > hit.rect.left + 4 ? -40 : 40;
-    await page.touchscreen.tap(hit.x + dx, hit.y);
-    await posted;
-    await page.waitForFunction(() => !document.getElementById('slot-deploy').open, null, { timeout: 10000 });
-    const n = FAKE.posts.filter((p) => p.path === '/api/monitor/slots/deploy').length;
-    expect(n === 1, `${n} deploy posts`);
-    const p = FAKE.posts.find((x) => x.path === '/api/monitor/slots/deploy');
-    expect(p.keys.join(',') === 'slot,version', `the deploy post carried ${p.keys.join(',')}`);
-    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return `the picker offers only listed versions and survives 3 polls; a same-task confirm posts nothing; at 375x548 a repeat tap where the ${hit.slot} row was posts nothing at 600 and 1200 ms; a tap 40 px away posts once, slot and version, to the fake`;
-  } finally {
-    await phone.context.close();
   }
+  throw new Error('no slot box lies under a version row on any phone');
 }
 
 async function betaSaysItFollowsMain(browser) {
@@ -1203,14 +1232,14 @@ async function deployDrawerWithTheRest(browser) {
     await frames(page, 2);
     s = await deployPanel(page);
     expect(s.on && s.name === 'v698' && await page.evaluate(() => document.querySelector('table.dps tr.pick.open').dataset.key === 'm698'), 'the panel did not stay open from the timeline to the deploys view');
-    await page.click('.scard[data-slot="alpha"]');
+    await page.click('.scard[data-slot="main"]');
     await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
     const above = (id) => page.evaluate((i) => { const d = document.getElementById(i); const r = d.getBoundingClientRect(); const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return d.open && d.contains(t); }, id);
     await page.evaluate(() => [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === 'v824').click());
-    await page.waitForFunction(() => document.getElementById('slot-deploy').open, null, { timeout: 5000 });
-    expect(await above('slot-deploy'), 'the confirm is not above the panel');
+    await page.waitForFunction(() => document.getElementById('slot-promote').open, null, { timeout: 5000 });
+    expect(await above('slot-promote'), 'the confirm is not above the panel');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.getElementById('slot-deploy').open, null, { timeout: 5000 });
+    await page.waitForFunction(() => !document.getElementById('slot-promote').open, null, { timeout: 5000 });
     s = await deployPanel(page);
     expect(s.on && s.name === 'v698', `closing the confirm closed the panel: ${JSON.stringify(s).slice(0, 200)}`);
     await page.evaluate(() => { document.getElementById('note-text').textContent = 'saved'; document.getElementById('note').showModal(); });
@@ -1580,8 +1609,8 @@ async function buttonsAreBoxed(browser) {
   expect(!bad.length, bad.slice(0, 10).join(' | '));
   const { context, page } = await open(browser, '#tab=deploys');
   try {
-    await page.waitForSelector('#slot-deploy-go', { state: 'attached', timeout: 20000 });
-    const go = await page.evaluate(() => ['slot-deploy-go', 'slot-promote-go'].map((id) => { const d = document.getElementById(id).closest('dialog'); d.showModal(); const cs = getComputedStyle(document.getElementById(id)); const r = [cs.color, cs.minWidth]; d.close(); return r; }));
+    await page.waitForSelector('#slot-promote-go', { state: 'attached', timeout: 20000 });
+    const go = await page.evaluate(() => ['slot-promote-go'].map((id) => { const d = document.getElementById(id).closest('dialog'); d.showModal(); const cs = getComputedStyle(document.getElementById(id)); const r = [cs.color, cs.minWidth]; d.close(); return r; }));
     expect(go.every(([c, w]) => c === 'rgb(154, 163, 178)' && w === '84px'), `the confirms read ${JSON.stringify(go)}`);
   } finally {
     await context.close();
@@ -1961,7 +1990,6 @@ const TOUCH_STATES = [
   ['endpoints menu', '#tab=endpoints', '.tbar .fbtn', async (p) => { await p.click('.tbar .fbtn'); }],
   ['calls', '#tab=calls', 'table.eps tr.ep', null],
   ['deploys picker', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.click('.scard[data-slot="alpha"]'); await p.waitForSelector('.spick:popover-open'); }],
-  ['deploy confirm', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('slot-deploy-title').textContent = 'deploy v695 to alpha'; document.getElementById('slot-deploy').showModal(); }); }],
   ['promote confirm', '#tab=deploys', '.scard[data-slot="alpha"]', async (p) => { await p.evaluate(() => { document.getElementById('slot-promote-title').textContent = 'promote v695'; document.getElementById('slot-promote').showModal(); }); }],
   ['builds choice', '#tab=deploys&sub=builds', '#dp-builds .bdep:not(:disabled)', async (p) => { await p.waitForTimeout(600); const tap = () => p.evaluate(() => document.querySelector('#dp-builds tr[data-build="bbbbbbb"] .bdep').click()); await tap(); await p.waitForSelector('.bchoice:popover-open'); }, 'github', (d) => ({ ...d, log: { ...d.log, deploys: d.log.deploys.slice(0, 2), count: 2 } })],
   ['builds table', '#tab=deploys&sub=builds', '#dp-builds .bdep', null],
@@ -2035,7 +2063,7 @@ async function touchTargetsKeepApart(browser) {
               if (hit && hit !== e && !e.contains(hit) && !hit.contains(e) && rects.some((o) => o.e === hit)) { out.push(`${label(hit)} takes a tap inside ${label(e)}`); break; }
             }
           }
-          for (const id of ['slot-deploy-go', 'slot-promote-go']) {
+          for (const id of ['slot-promote-go']) {
             const g = document.getElementById(id);
             if (!g || !visible(g)) continue;
             const r = g.getBoundingClientRect();
@@ -2264,7 +2292,7 @@ async function dialogsOpenOnSafeButton(browser) {
         await page.evaluate((v) => [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === v).click(), version);
       };
       const focus = () => page.evaluate(() => (document.activeElement ? document.activeElement.id : ''));
-      for (const [slot, dlg, safe] of [['alpha', 'slot-deploy', 'slot-deploy-cancel'], ['main', 'slot-promote', 'slot-promote-no']]) {
+      for (const [slot, dlg, safe] of [['main', 'slot-promote', 'slot-promote-no']]) {
         await pick(slot, 'v824');
         await page.waitForSelector(`#${dlg}[open]`, { timeout: 5000 });
         const first = await focus();
@@ -2280,13 +2308,13 @@ async function dialogsOpenOnSafeButton(browser) {
         expect(first === safe && later === safe, `${width}: ${dlg} opened with focus on #${first}, then #${later}, not #${safe}`);
         expect(closed, `${width}: Enter right after ${dlg} opened did not just close it`);
       }
-      await pick('alpha', 'v824');
-      await page.waitForSelector('#slot-deploy[open]', { timeout: 5000 });
+      await page.click('.scard[data-slot="alpha"]');
+      await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
       await page.waitForTimeout(650);
       FAKE.setSlot('alpha', 'v824');
-      await page.click('#slot-deploy-go');
+      await page.evaluate(() => [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === 'v824').click());
       await page.waitForFunction(() => document.querySelector('#says .say b') && document.querySelector('#says .say b').textContent === 'alpha is already on v824', null, { timeout: 10000 });
-      const under = await page.evaluate(() => [document.getElementById('slot-deploy').open, document.getElementById('note').open, document.activeElement.dataset.slot || '']);
+      const under = await page.evaluate(() => [!!document.querySelector('dialog[open], .spick'), document.getElementById('note').open, document.activeElement.dataset.slot || '']);
       expect(under.join() === 'false,false,alpha', `${width}: a refused deploy left ${under.join()}, want no dialog and focus on alpha`);
       await page.click('.scard[data-slot="charlie"]');
       await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
@@ -2298,6 +2326,7 @@ async function dialogsOpenOnSafeButton(browser) {
       });
       FAKE.setSlot('charlie', 'v824');
       await polls(page, '/api/monitor/slots', 1, 40000);
+      await page.waitForTimeout(600);
       await page.evaluate(() => { const row = document.querySelectorAll('.spick-row')[window.__row]; row.disabled = false; row.click(); });
       await page.waitForSelector('#note[open]', { timeout: 10000 });
       const said = await page.textContent('#note-text');
@@ -2307,10 +2336,13 @@ async function dialogsOpenOnSafeButton(browser) {
       expect(nfirst === 'note-ok' && nlater === 'note-ok', `${width}: the note "${said}" opened with focus on #${nfirst}, then #${nlater}`);
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => !document.getElementById('note').open, null, { timeout: 5000 });
+      await frames(page, 2);
+      const back = await page.evaluate(() => document.activeElement.dataset.slot || '');
+      expect(back === 'charlie', `${width}: after the note focus is on ${back || 'nothing'}`);
       const posts = FAKE.posts.slice(sentBefore).filter((p) => /\/slots\/(deploy|promote)$/.test(p.path)).length;
       expect(!posts, `${width}: ${posts} deploy or promote posts`);
       expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-      out.push(`${width}: deploy on cancel, promote on cancel, note "${said}" on ok, Enter sends nothing`);
+      out.push(`${width}: promote on cancel, note "${said}" on ok, Enter sends nothing`);
     } finally {
       await context.close();
     }
@@ -2520,15 +2552,15 @@ async function noteOverConfirmHolds(browser) {
     try {
       await interceptSubmits(page);
       const tag = `${width}x${height}`;
-      await page.tap('.scard[data-slot="alpha"]');
+      await page.tap('.scard[data-slot="main"]');
       await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
       await page.evaluate(() => [...document.querySelectorAll('.spick:popover-open .spick-row')].find((r) => !r.disabled).click());
-      await page.waitForSelector('#slot-deploy[open]', { timeout: 5000 });
+      await page.waitForSelector('#slot-promote[open]', { timeout: 5000 });
       await page.waitForTimeout(600);
       const at = await page.evaluate(() => {
         document.getElementById('note-text').textContent = 'saved';
         document.getElementById('note').showModal();
-        const g = document.getElementById('slot-deploy-go').getBoundingClientRect();
+        const g = document.getElementById('slot-promote-go').getBoundingClientRect();
         const o = document.getElementById('note-ok').getBoundingClientRect();
         const x = g.left + g.width / 2;
         const y = (Math.max(g.top, o.top) + Math.min(g.bottom, o.bottom)) / 2;
@@ -2540,15 +2572,15 @@ async function noteOverConfirmHolds(browser) {
       const t0 = await page.evaluate(() => performance.now());
       const state = await page.evaluate(([x, y]) => {
         const e = document.elementFromPoint(x, y);
-        return { note: document.getElementById('note').open, open: document.getElementById('slot-deploy').open, under: e && e.closest('button') ? e.closest('button').id : '' };
+        return { note: document.getElementById('note').open, open: document.getElementById('slot-promote').open, under: e && e.closest('button') ? e.closest('button').id : '' };
       }, [at.x, at.y]);
-      expect(!state.note && state.open && state.under === 'slot-deploy-go', `${tag}: ok did not close the note onto send (${JSON.stringify(state)})`);
+      expect(!state.note && state.open && state.under === 'slot-promote-go', `${tag}: ok did not close the note onto send (${JSON.stringify(state)})`);
       for (const ms of [600, 1200]) {
         await since(page, t0, ms);
         await page.touchscreen.tap(at.x, at.y);
         await frames(page, 2);
         const s = await subs(page);
-        expect(!s.length, `${tag}: a repeat tap where ok was sent the deploy at ${ms} ms`);
+        expect(!s.length, `${tag}: a repeat tap where ok was sent the promote at ${ms} ms`);
       }
       const dx = at.x - 40 > at.g.left + 4 ? -40 : 40;
       await page.touchscreen.tap(at.x + dx, at.y);
@@ -2586,8 +2618,9 @@ async function choicePage(browser, setup, opts) {
 }
 const onlyGets = (asked) => asked.filter((r) => !r.startsWith('GET '));
 
-async function deployChoiceOpensTheConfirm(browser) {
-  const { context, page, errors } = await choicePage(browser, { me: 'github' });
+async function deployChoiceDeploysAtOnce(browser) {
+  const { context, page, errors } = await choicePage(browser, { me: 'github', clock: 'live', baseNow: true });
+  const run = fakeRuns({ hold: 1500 });
   const asked = [];
   page.on('request', (r) => asked.push(`${r.method()} ${new URL(r.url()).pathname}`));
   try {
@@ -2602,36 +2635,30 @@ async function deployChoiceOpensTheConfirm(browser) {
     expect(es.find((e) => e.focus) && es.find((e) => e.focus).slot === 'beta', `focus is on ${(es.find((e) => e.focus) || {}).slot || 'nothing'}`);
     const quick = await page.evaluate(() => {
       document.querySelector('.bchoice .fitem[data-slot="beta"]').click();
-      return !!document.querySelector('dialog[open]');
+      return !document.querySelector('.bchoice') || !!document.querySelector('dialog[open]');
     });
-    expect(!quick, 'a press in the first 500 ms opened a confirm');
+    expect(!quick && !run.posts.length, 'a press in the first 500 ms did something');
     await page.waitForTimeout(550);
     const same = await page.evaluate(() => {
       document.querySelector('.bchoice .fitem[data-slot="beta"]').click();
-      const d = document.getElementById('slot-deploy');
-      const out = [d.open, document.getElementById('slot-deploy-title').textContent, !!document.querySelector('.bchoice'), document.getElementById('slot-promote').open];
-      document.getElementById('slot-deploy-go').click();
-      return out;
+      return [!!document.querySelector('dialog[open], .bchoice'), document.activeElement.dataset.slot || '', document.querySelector('.scard[data-slot="beta"] .spill').textContent];
     });
-    expect(same[0] && same[1] === 'deploy v699 to beta' && !same[2] && !same[3], `beta opened ${JSON.stringify(same)}`);
-    await page.waitForTimeout(300);
-    expect(!FAKE.posts.some((p) => p.test === 'deployChoiceOpensTheConfirm'), 'a same-task confirm click posted');
-    await page.click('#slot-deploy-cancel');
-    await page.waitForFunction(() => !document.getElementById('slot-deploy').open, null, { timeout: 5000 });
     await frames(page);
     const back = await page.evaluate(() => (document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.slot : ''));
-    expect(back === 'beta', `after cancel focus is on ${back || 'nothing'}`);
+    expect(!same[0] && same[2] === 'checking' && back === 'beta', `beta did ${JSON.stringify(same)}, focus on ${back || 'nothing'}`);
+    await saysNow(page, 'beta is on v699');
+    expect(JSON.stringify(run.posts) === JSON.stringify([['deploy', 'beta', 'v699', undefined]]), `posted ${JSON.stringify(run.posts)}`);
     await choiceOpen(page, 'bbbbbbb');
     await page.waitForTimeout(550);
     await page.click('.bchoice .fitem[data-slot="main"]');
     await page.waitForSelector('#slot-promote[open]', { timeout: 5000 });
-    const pr = await page.evaluate(() => [document.getElementById('slot-promote-title').textContent, document.getElementById('slot-promote-voice').checked, document.getElementById('slot-deploy').open, !!document.querySelector('.bchoice')]);
-    expect(pr[0] === 'promote v699' && !pr[1] && !pr[2] && !pr[3], `main opened ${JSON.stringify(pr)}`);
+    const pr = await page.evaluate(() => [document.getElementById('slot-promote-title').textContent, document.getElementById('slot-promote-voice').checked, !!document.querySelector('.bchoice')]);
+    expect(pr[0] === 'promote v699' && !pr[1] && !pr[2], `main opened ${JSON.stringify(pr)}`);
     await page.click('#slot-promote-no');
     await page.waitForFunction(() => !document.getElementById('slot-promote').open, null, { timeout: 5000 });
-    expect(!onlyGets(asked).length, `the page sent ${onlyGets(asked).join(', ')}`);
+    expect(onlyGets(asked).join() === 'POST /api/monitor/slots/deploy', `the page sent ${onlyGets(asked).join(', ')}`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return 'a row names itself and opens alpha, beta, charlie, then main; a press inside 500 ms does nothing; beta opens deploy v699 to beta; main opens promote v699 with voice unticked; nothing posted';
+    return 'a row names itself and opens alpha, beta, charlie, then main; a press inside 500 ms does nothing; beta deploys v699 at once, once, with focus on its box; main opens promote v699 with voice unticked';
   } finally {
     await context.close();
   }
@@ -2694,9 +2721,9 @@ async function deployChoiceDisabledStates(browser) {
   expect(es[1].word === 'deploying' && es[1].off, `beta running reads ${choiceText(es)}`);
   for (const [k, word] of [['timed_out', 'timed out'], ['lost_track', 'lost track'], ['failed', 'failed']]) {
     es = await slotsAs(on({ version: '', [k]: true }), 'aaaaaaa');
-    expect(es[1].word === word && !es[1].off && es[1].shown === 'unknown → v700', `beta ${k} reads ${choiceText(es)} showing ${es[1].shown}`);
+    expect(es[1].word === 'deploy' && !es[1].off && es[1].shown === `${word} → v700`, `beta ${k} reads ${choiceText(es)} showing ${es[1].shown}`);
   }
-  out.push('a slot on the hash is current, a running slot is deploying, failed states stay pressable');
+  out.push('a slot on the hash is current, a running slot is deploying, failed states stay pressable and say deploy');
   FAKE.reset({ me: 'github' });
   FAKE.setSlots((s) => ({ ...s, slots: [] }));
   o = await open(browser, '#tab=deploys&sub=builds');
@@ -2725,7 +2752,8 @@ async function deployChoiceDisabledStates(browser) {
 }
 
 async function deployChoiceKeyboard(browser) {
-  const { context, page, errors } = await choicePage(browser, { me: 'github' });
+  const { context, page, errors } = await choicePage(browser, { me: 'github', clock: 'live', baseNow: true });
+  const run = fakeRuns({ hold: 300 });
   try {
     const focused = () => page.evaluate(() => { const a = document.activeElement; return a ? (a.dataset.slot || (a.classList.contains('bchoice') ? 'menu' : a.classList.contains('bdep') ? `btn ${a.closest('.bdepw').dataset.build}` : a.tagName.toLowerCase())) : ''; });
     await page.waitForTimeout(600);
@@ -2735,7 +2763,7 @@ async function deployChoiceKeyboard(browser) {
     expect((await focused()) === 'alpha', `focus opens on ${await focused()}`);
     await page.keyboard.press('Enter');
     await frames(page);
-    expect(!(await page.$('dialog[open]')), 'Enter inside 500 ms opened a confirm');
+    expect(!run.posts.length && !!(await page.$('.bchoice')), 'Enter inside 500 ms did something');
     for (const k of ['ArrowDown', 'ArrowDown', 'ArrowDown']) await page.keyboard.press(k);
     expect((await focused()) === 'charlie', `three downs land on ${await focused()}, want charlie (main is current on aaaaaaa)`);
     await page.keyboard.press('ArrowUp');
@@ -2746,12 +2774,14 @@ async function deployChoiceKeyboard(browser) {
     await page.keyboard.press('End');
     expect((await focused()) === 'charlie', `End lands on ${await focused()}`);
     await page.waitForTimeout(550);
-    await page.keyboard.press('Enter');
-    await page.waitForSelector('#slot-deploy[open]', { timeout: 5000 });
-    const title = await page.textContent('#slot-deploy-title');
-    expect(title === 'deploy v700 to charlie', `Enter on charlie opened ${title}`);
-    await page.click('#slot-deploy-cancel');
-    await page.waitForFunction(() => !document.getElementById('slot-deploy').open, null, { timeout: 5000 });
+    for (let n = 0; n < 5; n += 1) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await frames(page);
+    expect((await focused()) === 'charlie' && !(await page.$('.spick, .bchoice, dialog[open]')), `after a held Enter focus is on ${await focused()}`);
+    await saysNow(page, 'charlie is on v700');
+    expect(JSON.stringify(run.posts) === JSON.stringify([['deploy', 'charlie', 'v700', undefined]]), `a held Enter posted ${JSON.stringify(run.posts)}`);
+    FAKE.setSlots(null);
+    await polls(page, '/api/monitor/slots', 1, 40000);
     await page.waitForTimeout(600);
     await page.focus(rowBtn('aaaaaaa'));
     await page.keyboard.down('Enter');
@@ -2811,7 +2841,7 @@ async function deployChoiceKeyboard(browser) {
     await choiceOpen(page, 'bbbbbbb');
     expect((await focused()) === 'menu', `with no slot pressable focus is on ${await focused()}`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return 'Enter opens on the first slot, arrows skip and do not wrap, Enter inside 500 ms does nothing, Enter on charlie opens its confirm, a held Enter opens the choice once, Escape and Tab close back to the button, outside clicks, other rows and slot boxes close it, a row button under an open picker only closes the picker, main never takes focus';
+    return 'Enter opens on the first slot, arrows skip and do not wrap, Enter inside 500 ms does nothing, a held Enter on charlie deploys once and leaves focus on its box, a held Enter opens the choice once, Escape and Tab close back to the button, outside clicks, other rows and slot boxes close it, a row button under an open picker only closes the picker, main never takes focus';
   } finally {
     await context.close();
   }
@@ -2910,7 +2940,8 @@ async function deployChoiceHoldsStill(browser) {
 async function deployChoicePhone(browser) {
   const out = [];
   const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
-  let o = await choicePage(browser, { me: 'github' }, phone);
+  let o = await choicePage(browser, { me: 'github', clock: 'live', baseNow: true }, phone);
+  const run = fakeRuns({ hold: 300 });
   try {
     const { page } = o;
     const m = await page.evaluate(() => {
@@ -2962,10 +2993,10 @@ async function deployChoicePhone(browser) {
     await page.waitForTimeout(550);
     const beta = await page.$eval('.bchoice .fitem[data-slot="beta"]', (b) => { const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
     await page.touchscreen.tap(beta[0], beta[1]);
-    await page.waitForSelector('#slot-deploy[open]', { timeout: 5000 });
-    expect((await page.textContent('#slot-deploy-title')) === 'deploy v699 to beta', `the confirm reads ${await page.textContent('#slot-deploy-title')}`);
-    await page.click('#slot-deploy-cancel');
-    out.push('a tap after 550 ms opens the right confirm');
+    await page.touchscreen.tap(beta[0], beta[1]);
+    await saysNow(page, 'beta is on v699');
+    expect(JSON.stringify(run.posts) === JSON.stringify([['deploy', 'beta', 'v699', undefined]]), `a double tap posted ${JSON.stringify(run.posts)}`);
+    out.push('a double tap after 550 ms deploys the right version once');
   } finally {
     await o.context.close();
   }
@@ -2983,30 +3014,30 @@ async function deployChoicePhone(browser) {
   } finally {
     await o.context.close();
   }
-  expect(!FAKE.posts.some((p) => p.test === 'deployChoicePhone'), 'the phone test posted');
+  expect(FAKE.posts.filter((p) => p.test === 'deployChoicePhone').length === 1, 'the phone test posted more than once');
   return out.join(', ');
 }
 
 async function deployChoiceDataMoves(browser) {
-  const { context, page, errors } = await choicePage(browser, { me: 'github' });
+  const { context, page, errors } = await choicePage(browser, { me: 'github', clock: 'live', baseNow: true });
+  const run = fakeRuns({ hold: 300 });
   try {
     await choiceOpen(page, 'bbbbbbb');
     await page.waitForTimeout(550);
-    FAKE.setSlots((s) => ({ ...s, slots: s.slots.map((x) => (x.slot === 'beta' ? { ...x, version: '', running: true, asked: 'v690' } : x)) }));
+    run.start('beta', 'v690');
     await polls(page, '/api/monitor/slots', 1, 40000);
     const quick = await page.evaluate(() => {
       document.querySelector('.bchoice .fitem[data-slot="charlie"]').click();
-      return !!document.querySelector('dialog[open]');
+      return !document.querySelector('.bchoice');
     });
-    expect(!quick, 'a press right after an in-place patch opened a confirm');
+    expect(!quick, 'a press right after an in-place patch did something');
     await page.waitForTimeout(550);
     await page.click('.bchoice .fitem[data-slot="charlie"]');
-    await page.waitForSelector('#slot-deploy[open]', { timeout: 5000 });
-    expect((await page.textContent('#slot-deploy-title')) === 'deploy v699 to charlie', 'charlie opened the wrong confirm');
-    await page.click('#slot-deploy-cancel');
-    await page.waitForFunction(() => !document.getElementById('slot-deploy').open, null, { timeout: 5000 });
-    FAKE.setSlots(null);
-    await polls(page, '/api/monitor/slots', 1, 40000);
+    await saysNow(page, 'charlie waits for beta / keep this page open');
+    expect(!run.posts.length, 'charlie was sent while beta ran');
+    run.end();
+    await saysNow(page, 'charlie is on v699');
+    expect(JSON.stringify(run.posts) === JSON.stringify([['deploy', 'charlie', 'v699', undefined]]), `charlie posted ${JSON.stringify(run.posts)}`);
     await choiceOpen(page, 'ccccccc');
     FAKE.setDeploys((d0) => { const d = tagged()(d0); return { ...d, machines: d.machines.map((m) => ({ ...m, pages: m.pages ? { ...m.pages, releases: m.pages.releases.filter((r) => r.build !== 'ccccccc') } : null })) }; });
     await polls(page, '/api/monitor/deploys', 1, 40000);
@@ -3014,8 +3045,7 @@ async function deployChoiceDataMoves(browser) {
     const gone = await page.evaluate(() => [!!document.querySelector('.bchoice'), !!document.querySelector('#dp-builds tr[data-build="ccccccc"]'), !!document.querySelector('dialog[open]')]);
     expect(!gone[0] && !gone[1] && !gone[2], `after its build left the choice is ${JSON.stringify(gone)}`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    expect(!FAKE.posts.some((p) => p.test === 'deployChoiceDataMoves'), 'the test posted');
-    return 'a patch arms the choice again, a press after it opens the right confirm, a build that leaves closes its choice';
+    return 'a patch arms the choice again, a press after it waits its turn and sends the right version once, a build that leaves closes its choice';
   } finally {
     await context.close();
   }
@@ -3199,7 +3229,7 @@ async function deployChoiceRefusesAround(browser) {
       document.getElementById('note-text').textContent = 'test';
       document.getElementById('note').showModal();
       document.querySelector('.bchoice .fitem[data-slot="beta"]').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-      const out = { underDialog: document.getElementById('slot-deploy').open };
+      const out = { underDialog: !document.querySelector('.bchoice') || document.querySelector('.scard[data-slot="beta"] .spill').textContent === 'checking' };
       document.getElementById('note').close();
       return out;
     }));
@@ -3729,23 +3759,28 @@ const cardSays = (page, slot, word, ms = 15000) => page.waitForFunction(([s, w])
 const saysText = (page) => page.evaluate(() => [...document.querySelectorAll('#says .say')].map((b) => [...b.querySelectorAll('b, span')].map((x) => x.textContent).join(' / ')));
 const saysNow = (page, text, ms = 20000) => page.waitForFunction((t) => [...document.querySelectorAll('#says .say')].some((b) => [...b.querySelectorAll('b, span')].map((x) => x.textContent).join(' / ') === t), text, { timeout: ms }).catch(async () => { throw new Error(`no note "${text}", there is "${(await saysText(page)).join('" and "')}"`); });
 
+const shot = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
+
 async function askRun(page, slot, version) {
-  const dlg = slot === 'main' ? 'slot-promote' : 'slot-deploy';
   await page.click(`.scard[data-slot="${slot}"]`);
   await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+  if (slot !== 'main') {
+    await page.waitForTimeout(650);
+    return;
+  }
   await page.evaluate((v) => [...document.querySelectorAll('.spick-row')].find((r) => r.querySelector('.spick-rel').textContent === v).click(), version);
-  await page.waitForSelector(`#${dlg}[open]`, { timeout: 5000 });
+  await page.waitForSelector('#slot-promote[open]', { timeout: 5000 });
   await page.waitForTimeout(650);
-  return dlg;
 }
 
-async function pressRun(page, slot, version) {
-  const dlg = await askRun(page, slot, version);
-  await page.click(`#${dlg}-go`);
-  return page.evaluate(([d, s]) => ({ open: document.getElementById(d).open, word: document.querySelector(`.scard[data-slot="${s}"] .spill`).textContent }), [dlg, slot]);
-}
+const rowOf = (version) => `.spick-row:has(.spick-rel:text-is("${version}"))`;
 
-const shot = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
+async function pressRun(page, slot, version, name = '') {
+  await askRun(page, slot, version);
+  if (name) await shot(page, name);
+  await page.click(rowOf(version));
+  return page.evaluate((s) => ({ open: !!document.querySelector('dialog[open], .spick'), word: document.querySelector(`.scard[data-slot="${s}"] .spill`).textContent, focus: document.activeElement.dataset.slot || '' }), slot);
+}
 
 async function deployRunsBehind(browser) {
   const out = [];
@@ -3758,8 +3793,8 @@ async function deployRunsBehind(browser) {
       await polls(page, '/api/monitor/slots', 1);
       const before = await card(page, 'alpha');
       FAKE.delay('/api/monitor/slots', 900);
-      const pressed = await pressRun(page, 'alpha', 'v824');
-      expect(!pressed.open && pressed.word === 'checking', `${width}: right after the press ${JSON.stringify(pressed)}`);
+      const pressed = await pressRun(page, 'alpha', 'v824', `picker-${width}`);
+      expect(!pressed.open && pressed.word === 'checking' && pressed.focus === 'alpha', `${width}: right after the press ${JSON.stringify(pressed)}`);
       const checking = await card(page, 'alpha');
       expect(checking.rel === before.rel && checking.line === 'v824 is next' && checking.h === before.h, `${width}: while checking ${JSON.stringify(checking)}, before ${JSON.stringify(before)}`);
       await shot(page, `checking-${width}`);
@@ -3779,7 +3814,7 @@ async function deployRunsBehind(browser) {
       await page.keyboard.press('Escape');
       await page.waitForFunction(() => !document.querySelector('.drawer.on'), null, { timeout: 5000 });
       const second = await pressRun(page, 'charlie', 'v823');
-      expect(!second.open, `${width}: the second dialog stayed`);
+      expect(!second.open, `${width}: something stayed open after the second press`);
       await saysNow(page, 'charlie waits for alpha / keep this page open');
       expect((await card(page, 'charlie')).word === 'waiting' && run.posts.length === 1, `${width}: charlie ${JSON.stringify(await card(page, 'charlie'))} with ${run.posts.length} posts`);
       await shot(page, `waiting-${width}`);
@@ -3798,7 +3833,7 @@ async function deployRunsBehind(browser) {
       expect(JSON.stringify(run.posts) === JSON.stringify([['deploy', 'alpha', 'v824', undefined], ['deploy', 'charlie', 'v823', undefined]]), `${width}: posted ${JSON.stringify(run.posts)}`);
       await page.waitForFunction(() => !document.querySelector('#says .say'), null, { timeout: 15000 });
       expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-      out.push(`${width}: the dialog shuts at the press, alpha checks then deploys, the list, a row and a second slot work meanwhile, the second waits its turn, both end in a note that leaves`);
+      out.push(`${width}: one press deploys, alpha checks then deploys, the list, a row and a second slot work meanwhile, the second waits its turn, both end in a note that leaves`);
     } finally {
       await context.close();
     }
@@ -4007,7 +4042,7 @@ async function deployPressGuards(browser) {
     await page.waitForSelector('.scard[data-slot="alpha"]', { timeout: 20000 });
     await polls(page, '/api/monitor/slots', 1);
     await askRun(page, 'alpha', 'v824');
-    const at = await page.evaluate(() => { const r = document.getElementById('slot-deploy-go').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    const at = await page.evaluate(() => { const r = [...document.querySelectorAll('.spick-row')].find((x) => x.querySelector('.spick-rel').textContent === 'v824').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
     const hash = await page.evaluate(() => location.hash);
     await page.mouse.dblclick(at.x, at.y);
     await page.waitForTimeout(200);
@@ -4017,36 +4052,60 @@ async function deployPressGuards(browser) {
     await saysNow(page, 'alpha is on v824');
     expect(run.posts.length === 1, `a double click posted ${run.posts.length}`);
     await askRun(page, 'charlie', 'v823');
-    await page.focus('#slot-deploy-go');
+    await page.focus(rowOf('v823'));
     await page.keyboard.down('Enter');
     for (let i = 0; i < 4; i += 1) await page.keyboard.down('Enter');
     await page.keyboard.up('Enter');
-    expect(!(await page.evaluate(() => document.querySelector('.spick, dialog[open]'))), 'a held Enter opened something behind');
+    const held = await page.evaluate(() => [!!document.querySelector('.spick, dialog[open]'), document.activeElement.dataset.slot || '']);
+    expect(!held[0] && held[1] === 'charlie', `a held Enter left ${held.join()}`);
     await saysNow(page, 'charlie is on v823');
     expect(run.posts.length === 2, `a held Enter posted ${run.posts.length - 1}`);
     await askRun(page, 'beta', 'v824');
     await page.route('**/api/monitor/slots', (route) => route.fulfill({ status: 500, json: { error: 'down' } }));
-    await page.click('#slot-deploy-go');
+    await page.click(rowOf('v824'));
     await saysNow(page, 'v824 did not reach beta / could not check beta, try again');
     expect((await card(page, 'beta')).tag === 'v824 failed' && run.posts.length === 2, `an unchecked slot was sent: ${JSON.stringify(run.posts)}`);
+    await page.unroute('**/api/monitor/slots');
+    await polls(page, '/api/monitor/slots', 1, 40000);
+    const box = await page.evaluate(() => { const q = document.querySelector('.scard[data-slot="beta"]').getBoundingClientRect(); return { x: q.left + q.width / 2, y: q.bottom - 6 }; });
+    await page.mouse.dblclick(box.x, box.y);
+    await page.waitForTimeout(700);
+    expect(run.posts.length === 2, 'a double click on the box deployed');
+    if (await page.$('.spick')) await page.keyboard.press('Escape');
+    await askRun(page, 'beta');
+    await page.evaluate(() => {
+      const list = document.querySelector('.spick-list');
+      new MutationObserver((_, seen) => {
+        if (list.querySelector('.spick-rel').textContent !== 'v826') return;
+        seen.disconnect();
+        list.querySelector('.spick-row:not(:disabled)').click();
+        window.__kept = !!document.querySelector('.spick:popover-open');
+      }).observe(list, { childList: true });
+    });
+    FAKE.newTag();
+    await page.waitForFunction(() => window.__kept !== undefined, null, { timeout: 80000 });
+    const kept = await page.evaluate(() => window.__kept);
+    await page.waitForTimeout(300);
+    expect(kept && run.posts.length === 2, 'a press right after the list moved deployed');
+    await page.keyboard.press('Escape');
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return 'a double click and a held Enter send once and touch nothing behind, and a slot that can not be checked is never sent';
+    return 'a double click and a held Enter send once and touch nothing behind, a slot that can not be checked is never sent, a double click on a box deploys nothing, a press right after the list moved deploys nothing';
   } finally {
     await context.close();
   }
 }
 
-const FROZEN = { slotInfo: '11ab16fb29b3093a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '40d5af084d38ae2d', slotStrip: '8ef28dd071bf791c', pickRows: 'd918c033e062d095', placePicker: '58a437348a8092c0', openPicker: 'dbc9eb9bbc89a9b5', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: '2c3dded3dd04bfa0', loadDeploys: 'd54a0574cb8c3e14', note: '1a0f60a846f7fe62', openSlotDeploy: '631b4ef1e8dd5aaa', openPromote: '8183030c1679e63c', sendJson: 'e74b0d95d2644c67' };
+const FROZEN = { slotInfo: '11ab16fb29b3093a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '40d5af084d38ae2d', slotStrip: '8ef28dd071bf791c', pickRows: 'c8617ddeecc61d53', placePicker: '58a437348a8092c0', openPicker: 'dcc28c03727b0c2b', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: 'bd1466996b46a260', loadDeploys: 'd54a0574cb8c3e14', note: '988e143a855c4563', pressVersion: 'dfc25bd8aa77c6b4', deployTo: 'eb3f7b34532d0d03', openPromote: '8183030c1679e63c', sendJson: 'e74b0d95d2644c67' };
 
 async function oneWayToSend() {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'api', 'src', 'monitor.html'), 'utf8');
   const n = (s) => src.split(s).length - 1;
-  const want = [["sendJson('/api/monitor/slots/deploy'", 1], ["sendJson('/api/monitor/slots/promote'", 1], ['openSlotDeploy(', 2], ['openPromote(', 2], ['startRun(', 3], ['send()', 1], ['redeploy:', 0], ["redeploy'", 0], ['redeploy"', 0], ['pickVersion(', 3], ["pickVersion('main'", 0]];
+  const want = [["sendJson('/api/monitor/slots/deploy'", 1], ["sendJson('/api/monitor/slots/promote'", 1], ['deployTo(', 2], ['openPromote(', 2], ['startRun(', 3], ['send()', 1], ['redeploy:', 0], ["redeploy'", 0], ['redeploy"', 0], ['pickVersion(', 3], ["pickVersion('main'", 0]];
   const bad = want.filter(([s, k]) => n(s) !== k).map(([s, k]) => `${s} ${n(s)} times, want ${k}`);
   const words = src.split("main's version unknown, may redeploy it").join('');
   if (/redeploy/i.test(words)) bad.push('redeploy appears outside the confirm wording');
   const page = src.slice(src.indexOf('const PREVIEW_SLOTS'), src.indexOf('function deployCell('));
-  for (const k of ['openSlotDeploy(', 'openPromote(', 'startRun(', 'sendJson(', 'fetch(', 'showModal(', 'requestSubmit', '.submit(', 'dispatchEvent', 'armedAt', 'dp.busy[slot] =', 'dp.busy =', 'dp.picker =', 'closePicker(', 'openPicker(', 'togglePicker(']) if (page.includes(k)) bad.push(`the choice code calls ${k}`);
+  for (const k of ['deployTo(', 'openPromote(', 'startRun(', 'sendJson(', 'fetch(', 'showModal(', 'requestSubmit', '.submit(', 'dispatchEvent', 'armedAt', 'dp.busy[slot] =', 'dp.busy =', 'dp.picker =', 'closePicker(', 'openPicker(', 'togglePicker(']) if (page.includes(k)) bad.push(`the choice code calls ${k}`);
   for (const [name, h] of Object.entries(FROZEN)) {
     const m = new RegExp(`\\n  (async )?function ${name}\\(`).exec(src);
     const body = m ? src.slice(m.index + 1, src.indexOf('\n  }\n', m.index) + 4) : '';
@@ -4496,12 +4555,12 @@ const NEW = [
   { name: 'deployDrawerHoldsStill', fn: deployDrawerHoldsStill },
   { name: 'deployDrawerWithTheRest', fn: deployDrawerWithTheRest },
   { name: 'deployDrawerPhone', fn: deployDrawerPhone },
-  { name: 'deployChoiceOpensTheConfirm', fn: deployChoiceOpensTheConfirm },
+  { name: 'deployChoiceDeploysAtOnce', fn: deployChoiceDeploysAtOnce, writes: ['/api/monitor/slots/deploy'] },
   { name: 'deployChoiceDisabledStates', fn: deployChoiceDisabledStates },
-  { name: 'deployChoiceKeyboard', fn: deployChoiceKeyboard },
+  { name: 'deployChoiceKeyboard', fn: deployChoiceKeyboard, writes: ['/api/monitor/slots/deploy'] },
   { name: 'deployChoiceHoldsStill', fn: deployChoiceHoldsStill },
-  { name: 'deployChoicePhone', fn: deployChoicePhone },
-  { name: 'deployChoiceDataMoves', fn: deployChoiceDataMoves },
+  { name: 'deployChoicePhone', fn: deployChoicePhone, writes: ['/api/monitor/slots/deploy'] },
+  { name: 'deployChoiceDataMoves', fn: deployChoiceDataMoves, writes: ['/api/monitor/slots/deploy'] },
   { name: 'deployChoiceAbove', fn: deployChoiceAbove },
   { name: 'deployChoiceCarriedVersion', fn: deployChoiceCarriedVersion },
   { name: 'deployChoiceSendableOnly', fn: deployChoiceSendableOnly },

@@ -103,7 +103,7 @@ class FakeElement {
   setAttribute = (name: string, value: unknown) => void (this.attributes[name] = String(value))
   removeAttribute = (name: string) => void delete this.attributes[name]
   addEventListener = (type: string, run: (e: unknown) => void) => void (this.heard[type] ??= []).push(run)
-  removeEventListener = nothing
+  removeEventListener = (type: string, run: (e: unknown) => void) => void (this.heard[type] = this.heard[type]?.filter((one) => one !== run) ?? [])
   focus = nothing
   closest = () => null
   matches = () => false
@@ -217,6 +217,7 @@ Object.assign(globalThis, {
     visibilityState: 'visible'
   }
 })
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15', maxTouchPoints: 0 } })
 let older: Promise<unknown[]> = Promise.resolve([])
 let history: ((url: URL) => Promise<Response>) | null = null
 globalThis.fetch = (async (input: string | URL | Request) => {
@@ -569,6 +570,92 @@ test('a jump ends when the channel or the group changes', () => {
     act(() => room.resume(false))
     draw()
   }
+})
+
+const openBlank = (atEnd = true) => {
+  act(() => root.render(null))
+  if (atEnd) room.keepSpot(null)
+  show('cats')
+  const el = log()
+  const list = el.children[0]!.style as Record<string, unknown>
+  list.visibility = 'hidden'
+  const turn = (deltaY: number, more = {}) => {
+    let kept = false
+    const e = { deltaY, deltaMode: 0, ...more, stopImmediatePropagation: () => (kept = true) }
+    act(() => el.heard.wheel?.forEach((run) => kept || run(e)))
+    return kept
+  }
+  return { el, turn, uncover: () => void (list.visibility = '') }
+}
+
+test('a wheel turned while a chat is still blank counts from the newest line once it is drawn', () => {
+  const { turn, uncover } = openBlank()
+  assert.equal(turn(30), true)
+  assert.equal(turn(-100), true)
+  draw(4)
+  assert.equal(gap(), 0)
+  assert.equal(turn(-140), true)
+  assert.equal(turn(40), true)
+  uncover()
+  draw(1)
+  assert.equal(gap(), 200)
+  scrolled()
+  draw(60)
+  act(() => mock.timers.tick(1000))
+  assert.equal(gap(), 200)
+  act(() => room.resume(false))
+  draw()
+})
+
+test('the rest of a turn begun while a chat was blank counts too, until the browser scrolls by itself', () => {
+  const { el, turn, uncover } = openBlank()
+  turn(-100)
+  uncover()
+  draw(1)
+  scrolled()
+  assert.equal(turn(-20), false)
+  draw(1)
+  assert.equal(gap(), 120)
+  scrolled()
+  turn(-20)
+  el.scrollTop -= 20
+  draw(1)
+  assert.equal(gap(), 140)
+  scrolled()
+  turn(-20)
+  draw(1)
+  assert.equal(gap(), 140)
+  act(() => room.resume(false))
+  draw()
+})
+
+test('a wheel is not held once a chat is drawn, nor in a chat that opens at an older line', () => {
+  readAt(410)
+  const older = openBlank(false)
+  assert.equal(older.turn(-100), false)
+  older.uncover()
+  draw()
+  const drawn = openBlank()
+  drawn.uncover()
+  draw(1)
+  assert.equal(drawn.turn(-100), false)
+  assert.equal(gap(), 0)
+  const zoomed = openBlank()
+  assert.equal(zoomed.turn(-100, { ctrlKey: true }), false)
+  zoomed.uncover()
+  draw()
+  assert.equal(gap(), 0)
+  const partly = openBlank()
+  partly.uncover()
+  partly.el.scrollTop = 0
+  act(() => partly.turn(-100))
+  for (let i = 0; i < 6; i += 1) {
+    partly.el.scrollTop = 0
+    draw(1)
+  }
+  assert.equal(gap(), 100)
+  act(() => room.resume(false))
+  draw()
 })
 
 const glideShortBy = (px: number) => {

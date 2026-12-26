@@ -154,6 +154,9 @@ pub(crate) struct Place {
     text: Option<String>,
     thumb_image_id: Option<Uuid>,
     lead_video: bool,
+    reply_count: i32,
+    image_count: i32,
+    last_post_at: Option<DateTime<Utc>>,
 }
 
 impl Place {
@@ -162,13 +165,15 @@ impl Place {
             "board": self.board, "hue": self.hue, "slug": self.slug, "subject": self.subject, "archived": self.archived,
             "excerpt": self.excerpt, "no": self.no, "text": self.text,
             "thumb": self.thumb_image_id.map(|id| format!("/api/chat-images/{id}")), "video": self.lead_video,
+            "replies": self.reply_count, "images": self.image_count, "lastPostAt": self.last_post_at.map(|at| at.timestamp_millis()),
         })
     }
 }
 
 pub(crate) const PLACE_COLS: &str = "b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, CASE WHEN t.archived_at IS NULL THEN t.op_excerpt END AS excerpt,
     op.public_id AS no, left(op.body, 300) AS text, t.thumb_image_id,
-    EXISTS (SELECT 1 FROM board_post_files f WHERE f.post_id = op.id AND f.kind = 'video' AND (t.thumb_image_id IS NULL OR f.poster = t.thumb_image_id)) AS lead_video";
+    EXISTS (SELECT 1 FROM board_post_files f WHERE f.post_id = op.id AND f.kind = 'video' AND (t.thumb_image_id IS NULL OR f.poster = t.thumb_image_id)) AS lead_video, t.reply_count, t.image_count,
+    (SELECT p.created_at FROM board_posts p WHERE p.thread_id = t.id ORDER BY p.public_id DESC LIMIT 1) AS last_post_at";
 
 #[derive(sqlx::FromRow)]
 struct ThreadHit {
@@ -625,6 +630,23 @@ mod tests {
             assert_eq!((&b["thumb"], &b["video"], &b["text"]), (&json!(film), &json!(true), &json!("a clip")));
             assert_eq!((&c["thumb"], &c["video"], &c["text"]), (&Value::Null, &json!(false), &json!(format!("only {mark} words"))));
             assert!([a, b, c].iter().all(|t| t["no"].is_i64()));
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_thread_comes_with_the_counts_of_its_board_card() {
+        let at = Shelf::new().await;
+        let mark = at.mark.clone();
+        let (thread, _) = at.thread(at.shelf, &format!("{mark} counted"), "words", false).await;
+        at.post(thread, "the last reply", None).await;
+        sqlx::query("UPDATE board_threads SET reply_count = 7, image_count = 3 WHERE id = $1").bind(thread).execute(&at.db).await.unwrap();
+        let last: DateTime<Utc> = sqlx::query_scalar("UPDATE board_posts SET created_at = created_at + interval '1 hour' WHERE thread_id = $1 AND NOT is_op RETURNING created_at").bind(thread).fetch_one(&at.db).await.unwrap();
+        let found = [at.find(&mark, None).await, at.find_on(&mark, None, "on", None).await];
+        at.clear().await;
+        for found in found {
+            let one = &found["threads"]["items"][0];
+            assert_eq!((&one["replies"], &one["images"], &one["lastPostAt"]), (&json!(7), &json!(3), &json!(last.timestamp_millis())));
         }
     }
 

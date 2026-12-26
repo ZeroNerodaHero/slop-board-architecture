@@ -225,6 +225,7 @@ mod tests {
         assert_eq!(ann["posted"][2]["archived"], json!(true));
         assert_eq!((&ann["posted"][0]["excerpt"], &ann["posted"][2]["excerpt"]), (&json!("first words"), &Value::Null));
         assert_eq!((&ann["posted"][0]["thumb"], &ann["posted"][0]["video"]), (&Value::Null, &json!(false)));
+        assert!([&ann["posted"][0]["replies"], &ann["posted"][0]["images"], &ann["posted"][0]["lastPostAt"]].iter().all(|n| n.is_i64()));
         assert!(ann["posted"][0]["at"].as_i64().unwrap() >= ann["posted"][1]["at"].as_i64().unwrap());
         assert_eq!(slugs(&ben["posted"]), ["two"]);
         assert_eq!(nobody, json!({ "posted": [], "opened": [] }));

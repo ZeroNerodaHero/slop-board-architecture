@@ -12,6 +12,7 @@ import { onAccountLeft } from '@/infra/atoms/auth-atoms'
 import { TOP_VIEW } from '@/infra/page-snap'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import type { Board, ThreadCard } from '@/contracts/model'
+import type { Signs } from '@/shared-components/about/sign-font'
 import { buttonClassName } from '@/shared-components/Button'
 import { markedPieces, signPieces } from '@/shared-components/direction-marks'
 import { SearchBox } from '@/shared-components/SearchBox'
@@ -35,7 +36,7 @@ export function opLines(text: string): string[] {
     .filter(Boolean)
 }
 
-export function OpText({ text }: { text: string }) {
+export function OpText({ text, draw }: { text: string; draw?: (line: string, signs: Signs) => ReactNode }) {
   const bound = useMemo(() => previewBound(text), [text])
   const lines = opLines(bound.text).slice(0, 6)
   if (lines.length === 0) return null
@@ -43,7 +44,7 @@ export function OpText({ text }: { text: string }) {
     <>
       {lines.map((line, i) => (
         <span key={i} className={cn('block', greenLine(line) && 'text-increase', bound.className)}>
-          {markedPieces(line, bound.signs)}
+          {draw ? draw(line, bound.signs) : markedPieces(line, bound.signs)}
         </span>
       ))}
     </>
@@ -95,10 +96,12 @@ export function NoThreads({ id, total, className }: { id: string; total: number 
   )
 }
 
+export const CATALOG_GRID = 'grid grid-cols-2 gap-x-1 gap-y-3 min-[420px]:grid-cols-3 lg:grid-cols-6'
+
 export function CatalogGrid({ id, cards, color, total }: { id: string; cards: ThreadCard[]; color: string; total: number | null }) {
   if (cards.length === 0) return <NoThreads id={`${id}-empty`} total={total} />
   return (
-    <ul id={id} className="grid grid-cols-2 gap-x-1 gap-y-3 min-[420px]:grid-cols-3 lg:grid-cols-6">
+    <ul id={id} className={CATALOG_GRID}>
       {cards.map((card) => (
         <li key={card.slug} className="min-w-0">
           <CatalogTile card={card} color={color} />
@@ -108,32 +111,44 @@ export function CatalogGrid({ id, cards, color, total }: { id: string; cards: Th
   )
 }
 
-function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
+interface FoundTile {
+  counted: boolean
+  tag: ReactNode
+  subject: ReactNode
+  text: ReactNode
+}
+
+export function CatalogTile({ card, color, found }: { card: ThreadCard; color: string; found?: FoundTile }) {
   const lines = opLines(card.excerpt)
   return (
     <Link
       to={`/board/${card.board}/${card.slug}`}
       preventScrollReset
-      className="group block rounded-card text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+      className="group block scroll-mt-[var(--page-top,5rem)] rounded-card text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
     >
       <span className="relative mb-1 flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
         <LeadThumb src={card.thumb} video={card.video} side={320} className="group-hover:brightness-110" />
       </span>
-      <span className="flex items-center gap-2 font-code text-xs tabular-nums text-textTertiary">
-        <Tooltip content="replies">
-          <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex shrink-0 items-center gap-0.5">
-            <RiChat3Line aria-hidden size={12} />
-            {card.replies}
-          </span>
-        </Tooltip>
-        <Tooltip content="images">
-          <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex shrink-0 items-center gap-0.5">
-            <RiImageLine aria-hidden size={12} />
-            {card.images}
-          </span>
-        </Tooltip>
-        <LastPost card={card} className="pr-1" />
+      <span className="flex min-h-4 items-center gap-2 font-code text-xs tabular-nums text-textTertiary">
+        {(!found || found.counted) && (
+          <>
+            <Tooltip content="replies">
+              <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex shrink-0 items-center gap-0.5">
+                <RiChat3Line aria-hidden size={12} />
+                {card.replies}
+              </span>
+            </Tooltip>
+            <Tooltip content="images">
+              <span role="img" aria-label={counted(card.images, 'image', 'images')} className="inline-flex shrink-0 items-center gap-0.5">
+                <RiImageLine aria-hidden size={12} />
+                {card.images}
+              </span>
+            </Tooltip>
+            <LastPost card={card} className="pr-1" />
+          </>
+        )}
       </span>
+      {found?.tag}
       <span className="mt-0.5 flex items-start gap-1 text-sm font-semibold leading-snug" style={{ color }}>
         {card.sticky && (
           <Tooltip content="pinned">
@@ -142,13 +157,9 @@ function CatalogTile({ card, color }: { card: ThreadCard; color: string }) {
             </span>
           </Tooltip>
         )}
-        <span className="min-w-0 [overflow-wrap:anywhere]">{signPieces(card.subject)}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{found ? found.subject : signPieces(card.subject)}</span>
       </span>
-      {lines.length > 0 && (
-        <span className="mt-0.5 block max-h-[4.8em] overflow-hidden text-xs leading-[1.2] text-textPrimary">
-          <OpText text={card.excerpt} />
-        </span>
-      )}
+      {(found?.text || lines.length > 0) && <span className="mt-0.5 block max-h-[4.8em] overflow-hidden text-xs leading-[1.2] text-textPrimary">{found?.text ?? <OpText text={card.excerpt} />}</span>}
     </Link>
   )
 }

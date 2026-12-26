@@ -42,14 +42,16 @@ function Kind<T>({ name, kind, children }: { name: string; kind: FoundKind<T>; c
   )
 }
 
-const allowed = (post: FoundThread, filters: BoardFilters) => allows(filters, `${post.subject} ${textOf(post)} ${plainSnippet(post.excerpt ?? '', 140)}`)
+export const allowed = (post: FoundThread, filters: BoardFilters) => allows(filters, `${post.subject} ${textOf(post)} ${plainSnippet(post.excerpt ?? '', 140)}`)
 
-export function useRecentThreads(on = true): MyThread[] {
+export const allowedThread = (one: MyThread, words: string[]) => allowed({ ...one, line: null }, { words })
+
+export function useRecentThreads(on = true, board?: string): MyThread[] {
   const {
     filters: { words },
     hiddenBoards
   } = useFilters()
-  const shown = useCallback((one: MyThread) => !hiddenBoards?.includes(one.board) && allowed({ ...one, line: null }, { words }), [words, hiddenBoards])
+  const shown = useCallback((one: MyThread) => (board === undefined || one.board === board) && !hiddenBoards?.includes(one.board) && allowedThread(one, words), [board, words, hiddenBoards])
   return useMyThreads(shown, on)
 }
 
