@@ -8,6 +8,7 @@ const NOW = Date.now();
 const LONG = 'a-board-with-a-very-long-name-that-never-fits';
 const APPLES = 45;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const tab = (page, back = '') => page.keyboard.press(`${process.platform === 'darwin' && page.context().browser().browserType().name() === 'webkit' ? 'Alt+' : ''}${back}Tab`);
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
@@ -264,11 +265,11 @@ const TESTS = {
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('ArrowUp');
     await until(page, (at) => at.on === 'desk-search', 'the field');
-    for (const _ of 'xxx') await page.keyboard.press('Tab');
+    for (const _ of 'xxx') await tab(page);
     await until(page, (at) => at.on === '/board/tech/t0', 'tab reaches the rows');
-    await page.keyboard.press('Shift+Tab');
+    await tab(page, 'Shift+');
     await until(page, (at) => at.on === 'desk-search-clear', 'and goes back');
-    await page.keyboard.press('Tab');
+    await tab(page);
     await page.keyboard.press('Escape');
     await until(page, (at) => at.words === '' && at.on === 'desk-search', 'escape in a row');
     await page.keyboard.type('nowhere');
@@ -285,7 +286,7 @@ const TESTS = {
     await visit(page, PAGES.boards);
     await page.locator(FIELD).click();
     await until(page, (at) => at.rows.length === 2, 'your threads');
-    for (const _ of 'xxx') await page.keyboard.press('Tab');
+    for (const _ of 'xxx') await tab(page);
     await until(page, (at) => at.on === 'notifications' && !at.panel, 'the bell');
   },
   'no connection says so, and try again asks again': async (open) => {
