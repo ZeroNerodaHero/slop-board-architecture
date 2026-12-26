@@ -10,6 +10,7 @@ import type { Shot } from '@/app/board/picked-video';
 import type { Post, PostFile } from '@/contracts/model';
 import { pictureSrc } from '@/infra/chat-video';
 import { pictureKey, videoKey } from '@/infra/media-gallery';
+import { tabHeld } from '@/infra/tab-key';
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { MediaBox } from '@/shared-components/MediaBox';
 import { useOpenMedia } from '@/shared-components/media-context';
@@ -43,7 +44,7 @@ function videoRatio(file: PostFile): number {
 }
 
 function showWhole({ target, currentTarget }: FocusEvent<HTMLElement>) {
-  if (currentTarget.contains(target) && target.matches(':focus-visible')) target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (tabHeld() && currentTarget.contains(target)) target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 export function AttachRow({ id, size = 'post', children }: { id?: string; size?: 'post' | 'preview'; children: ReactNode }) {
