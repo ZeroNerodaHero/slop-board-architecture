@@ -16,7 +16,7 @@ test('five in a row, fewer only where five are too narrow to read', () => {
 })
 
 test('a low window makes the tiles lower, so that two groups still fit, and never gives up a row', () => {
-  const need = (tile: number, group: number) => 2 * tile + RECENT_GAP + 56 + 2 * group + 6
+  const need = (tile: number, group: number) => 2 * tile + RECENT_GAP + 56 + 2 * group + 6 + 2
   assert.equal(tileRem(need(72, 56), 56, 16, 400), 4.5)
   assert.equal(tileRem(5000, 56, 16, 400), 4.5)
   assert.equal(tileRem(need(50, 56), 56, 16, 400) * 16, 50)

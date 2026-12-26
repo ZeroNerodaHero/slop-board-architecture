@@ -10,6 +10,7 @@ const MOST_COLS = 5
 const LEAST_COLS = 3
 const LEAST_W = 62
 const LEAST_GROUPS = 2
+const ROUNDING = 2
 
 export function recentCols(width: number): number {
   return Math.min(MOST_COLS, Math.max(LEAST_COLS, Math.floor((width + RECENT_GAP) / (LEAST_W + RECENT_GAP))))
@@ -17,7 +18,7 @@ export function recentCols(width: number): number {
 
 export function tileRem(free: number, title: number, rem: number, width: number): number {
   const groups = title + LEAST_GROUPS * (rowHeight(width < TIGHT_BELOW) + ROW_GAP) - ROW_GAP
-  const room = Math.floor((free - groups - RECENT_GAP * (RECENT_ROWS - 1)) / RECENT_ROWS)
+  const room = Math.floor((free - groups - ROUNDING - RECENT_GAP * (RECENT_ROWS - 1)) / RECENT_ROWS)
   return Math.min(TILE_REM, Math.max(LEAST_TILE_REM, room / rem))
 }
 
