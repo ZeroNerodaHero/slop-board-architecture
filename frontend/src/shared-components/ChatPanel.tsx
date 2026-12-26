@@ -1539,7 +1539,7 @@ export function ChatPanel({
   const shown = useAtomValue(room.channelAtom);
   const shield = useAtomValue(shieldStateAtom);
   const visit = useAtomValue(room.visitAtom);
-  const { keeper, host: keptVoice } = useKeptVoice(`${room.key} ${visit} ${shown} ${me ?? ''}`, (line) => {
+  const { keeper, host: keptVoice } = useKeptVoice(`${room.key} ${visit} ${me ?? ''}`, (line) => {
     if (deleted.has(lineKey(shown, line.id)) || (line.sealed && shield !== 'ready')) return false;
     const now = lines.find((one) => one.id === line.id);
     if (now) return !!now.audio && (!now.sealed || now.lock === 'ok');
