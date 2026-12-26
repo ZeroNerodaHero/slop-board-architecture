@@ -94,6 +94,20 @@ async function run(browser, shape, phone, nth) {
           return { near: label.top - bar.bottom <= 2, open: over.filter((e) => e?.closest('#about-editor')).length };
         });
         expect(strip.near && strip.open === 0, `scrolled ${y}: the page shows beside the notice at ${strip.open} places`);
+        if (y === 0) continue;
+        const { top, words } = await tab.evaluate(() => {
+          const r = document.querySelector('#about-too-long').getBoundingClientRect();
+          const crosses = (e) => e.getBoundingClientRect().top < r.top && e.getBoundingClientRect().bottom > r.bottom;
+          const texts = [...document.querySelectorAll('#about-canvas [data-block]')].filter((e) => crosses(e) && crosses(e.querySelector('.about-md')));
+          return { top: r.top, words: texts.length };
+        });
+        expect(words > 0, `scrolled ${y}: no words are under the notice`);
+        const shot = async (opacity) => {
+          await tab.locator('#about-canvas').evaluate((e, o) => (e.style.opacity = o), opacity);
+          return tab.screenshot({ clip: { x: 0, y: Math.ceil(top), width: 370, height: 10 }, animations: 'disabled' });
+        };
+        const bare = await shot('0');
+        expect(bare.equals(await shot('')), `scrolled ${y}: the words of the page show through the notice`);
       }
       const step = (what) => tab.locator(`#about-${what}`).evaluate((e) => e.click());
       await step('undo');
