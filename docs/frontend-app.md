@@ -593,17 +593,27 @@ in place of the usual phone header. Both use `shared-components/PhoneBar.tsx`, o
 board's name are one link, with a rule in the board's colour under the row.
 
 - Back: `usePhoneBack` (`infra/back-trail.ts`) steps back through history to the page the thread or board was opened
-  from. After a reload or a shared link a board goes to `/?view=boards` and a thread to its board. A thread always
+  from. After a reload or a shared link a board goes to `/?view=boards` and a thread to its board. A thread
   goes to its own board, since that is the name on the control: opened from the board or its archive it steps back, so
-  the list keeps its place. Opened from anywhere else, the board takes the thread's place in history and keeps its
+  the list keeps its place. Opened inside a group it steps back to that channel, also after a reload. Opened from
+  anywhere else, the board takes the thread's place in history and keeps its
   trail, so back on the board goes to where the thread was opened from. After a reload a thread opened from its board
   or archive still steps back, so the board is not in history twice. Any other reloaded thread, and one from a shared
   link, gives its place to the board, whose back then goes to the boards list and never to the thread. The phone's own
   back is plain history: it goes to where the thread was opened from, before and after the control is used. A thread
   opened from another keeps that one's way out and counts the steps back to it, two when it was opened from a sheet:
   the sheet's own history entry stays below the new page (`openedOnSheet` in `infra/sheet-back.ts`).
-- `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row and a fresh visit starts
-  at the top. It always sorts by bump and ignores the desktop's sort; hidden words still apply.
+- Every other phone page with an arrow uses `usePhoneBack` too (`pageTrailFor`): a group, `/groups`, `/news`, a news
+  post, `/people`, `/board` and the rest. It is a real step back, also after a reload. Channels and groups opened from a
+  group count their steps, so the arrow leads to the page before the first group. A news post does the same with the
+  posts beside it and leads to `/news`. With no kept page a group gives its place to `/?view=groups`, a news post to
+  `/news`, a profile and the rest go to `/`. Signing out marks every trail as left (`leaveTrails`), and the arrow
+  then uses those same places. The group search of the phone home and of `/groups` stays for a step back
+  (`infra/kept-words.ts`). On a computer only threads use the trails (`useBackTarget`).
+- `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row, also after a reload, and a
+  fresh visit starts at the top. It always sorts by bump and ignores the desktop's sort; hidden words still apply.
+- A phone thread keeps its scroll the same way (`thread-tops`, `infra/kept-tops.ts`): a step back or a reload lands where
+  it was left, and loads more posts first when it has to. A new visit starts at the top or at the post in the address.
 - `PhoneBar` ends with `PhoneYou`, the picture of the home header. A long board name is cut before it reaches the buttons.
   The arrow, the name and the + sit on the picture's centre line, 25.5px from the top of the row.
 - `PhoneBoardBar` adds the only new-thread button on a phone, a + left of the search button. The archive has none, and has the small word `archive` behind the name.

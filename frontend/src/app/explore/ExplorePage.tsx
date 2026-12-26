@@ -27,6 +27,8 @@ import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { groupPath } from '@/infra/group-slugs';
+import { useKeptWords } from '@/infra/kept-words';
+import { useIsMobile } from '@/infra/mobile';
 import { samePage } from '@/infra/same-page';
 import { olderThanOrRegrouped } from '@/infra/tab-return';
 import { signPieces } from '@/shared-components/direction-marks';
@@ -46,11 +48,11 @@ export function ExplorePage() {
   useTabTitle('groups');
   const query = useQuery({ queryKey: ['explore'], queryFn: loadExplore, enabled: viewerSure, refetchOnWindowFocus: olderThanOrRegrouped(10_000) });
   const me = useAtomValue(meAtom);
-  const [text, setText] = useState('');
+  const [text, setText] = useKeptWords('groups', useIsMobile());
   const [making, setMaking] = useState<string | null>(null);
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() => text.trim().toLowerCase());
   const [sort, setSort] = useState<GroupSort>('members');
-  const [people, setPeople] = useState<SearchHit[] | null>([]);
+  const [people, setPeople] = useState<SearchHit[] | null>(q ? null : []);
   const joinError = useAtomValue(joinErrorAtom);
   const setJoinError = useSetAtom(joinErrorAtom);
   const here = useWindowUp();
@@ -65,7 +67,7 @@ export function ExplorePage() {
   const clearSearch = useCallback(() => {
     setText('');
     setQ('');
-  }, []);
+  }, [setText]);
 
   const [searched, setSearched] = useState(q);
   if (searched !== q) {

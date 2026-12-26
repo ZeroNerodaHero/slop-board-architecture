@@ -41,6 +41,7 @@ const { createBrowserRouter, RouterProvider } = await import('react-router-dom')
 
 let boots = 0;
 async function open() {
+  on.unload();
   Object.assign(globalThis, { window: Object.assign(on.window, { document: page, HTMLIFrameElement: class {} }) });
   const boot = `?boot=${++boots}`;
   const sheets = (await import(`../src/infra/sheet-back.ts${boot}`)) as typeof import('../src/infra/sheet-back.ts');
@@ -83,6 +84,11 @@ async function open() {
       await settle();
     },
     label: () => arrows.phone.label,
+    signOut: async () => {
+      trails.leaveTrails();
+      await router.navigate('.', { replace: true });
+      await settle();
+    },
     arrow: async (which: 'phone' | 'wide' = 'phone') => {
       const { to, replace, onClick } = arrows[which];
       let stopped = false;
@@ -172,7 +178,7 @@ test('after a reload a thread opened from a sheet over another still steps back 
 });
 
 test('after a reload a thread opened from anywhere else gives its place to its board, which never leads back to it', async () => {
-  for (const from of ['/groups/club', '/profile/ann', '/board/soc', '/board/soc/three']) {
+  for (const from of ['/people', '/profile/ann', '/board/soc', '/board/soc/three']) {
     await visit('/news', from, '/board/tech/one');
     leave();
     const { arrow, back } = await open();
@@ -196,4 +202,125 @@ test('a thread opened straight from its link gives its place to its board, also 
     assert.equal(await shown.back(), '/board/tech');
     leave();
   }
+});
+
+const STARTS = ['/?view=groups', '/?view=boards', '/', '/board/tech', '/board/tech/one', '/board/tech/archive', '/profile/ann', '/groups', '/news', '/news/hello', '/people'];
+
+test('the arrow of a group opens the page the group was opened from, whatever was switched inside it, also after a reload', async () => {
+  for (const from of STARTS)
+    for (const inside of [[], ['/groups/club/side', '/groups/club'], ['/groups/other', '/groups/other/side?voice=lounge']])
+      for (const reloaded of [false, true]) {
+        let shown = await visit('/link', from, '/groups/club', ...inside);
+        if (reloaded) {
+          leave();
+          shown = await open();
+        }
+        assert.equal(await shown.arrow(), from, `${from} ${inside} ${reloaded}`);
+        assert.equal(await shown.back(), '/link');
+        leave();
+      }
+});
+
+test('sheets a group was opened from are stepped over', async () => {
+  for (const reloaded of [false, true]) {
+    let shown = await visit('/link', '/board/tech/one');
+    await shown.fromSheet('/groups/club');
+    await shown.fromSheet('/groups/other');
+    await shown.go('/groups/other/side');
+    await shown.fromSheet('/groups/club');
+    if (reloaded) {
+      leave();
+      shown = await open();
+    }
+    assert.equal(await shown.arrow(), '/board/tech/one');
+    assert.equal(await shown.back(), '/link');
+    leave();
+  }
+});
+
+test('the arrow and the back of the phone agree on one page and one group', async () => {
+  for (const from of STARTS) {
+    const { arrow } = await visit('/link', from, '/groups/club');
+    const by = await arrow();
+    leave();
+    const { back } = await visit('/link', from, '/groups/club');
+    assert.equal(await back(), by);
+    leave();
+  }
+});
+
+test('a profile or a thread opened in a group goes back to its channel, then to the page before the group', async () => {
+  for (const inner of ['/profile/ann', '/board/tech/one', '/news', '/people'])
+    for (const reloaded of [false, true]) {
+      let shown = await visit('/link', '/board/soc', '/groups/club', '/groups/club/side', inner);
+      if (reloaded) {
+        leave();
+        shown = await open();
+      }
+      assert.equal(shown.label(), 'group');
+      assert.equal(await shown.arrow(), '/groups/club/side', inner);
+      assert.equal(await shown.arrow(), '/board/soc', inner);
+      leave();
+    }
+});
+
+test('a group that takes the place of its other address keeps the page before it', async () => {
+  const { go, arrow } = await visit('/link', '/board/tech', '/groups/old');
+  await go('/groups/new', true);
+  assert.equal(await arrow(), '/board/tech');
+});
+
+test('a group opened straight from its link gives its place to the groups page of the home', async () => {
+  for (const reloaded of [false, true]) {
+    on = tab([null]);
+    on.history.replaceState(null, '', '/groups/club');
+    let shown = await open();
+    if (reloaded) {
+      leave();
+      shown = await open();
+    }
+    assert.equal(shown.label(), 'groups');
+    assert.equal(await shown.arrow(), '/?view=groups');
+    assert.equal(on.list.length, 1);
+    leave();
+  }
+});
+
+test('after signing out the arrow opens no page of the account that left', async () => {
+  for (const inside of [[], ['/groups/club/side']])
+    for (const reloaded of [false, true]) {
+      let shown = await visit('/link', '/profile/ann', '/groups/club', ...inside);
+      await shown.signOut();
+      if (reloaded) {
+        leave();
+        shown = await open();
+      }
+      assert.equal(await shown.arrow(), '/?view=groups');
+      await shown.go('/groups/other');
+      assert.equal(await shown.arrow(), '/?view=groups');
+      leave();
+    }
+});
+
+test('a channel opened after signing out does not bring the old page back', async () => {
+  const { signOut, go, arrow } = await visit('/link', '/profile/ann', '/groups/club');
+  await signOut();
+  await go('/groups/club/side');
+  assert.equal(await arrow(), '/?view=groups');
+});
+
+test('a news post and the news list never lead to each other in a circle', async () => {
+  const { arrow, label } = await visit('/link', '/board/tech', '/news/hello', '/news/older');
+  const seen: string[] = [];
+  for (let i = 0; i < 2; i++) seen.push(`${label()} ${await arrow()}`);
+  assert.deepEqual(seen, ['news /news', '/tech/ /board/tech']);
+  leave();
+  const listed = await visit('/link', '/news', '/news/hello', '/news/older');
+  assert.equal(await listed.arrow(), '/news');
+  assert.equal(await listed.back(), '/link');
+});
+
+test('the arrow of a wide window still knows only where threads came from', async () => {
+  const { arrow } = await visit('/board/tech', '/groups/club');
+  assert.equal(await arrow('wide'), '/');
 });

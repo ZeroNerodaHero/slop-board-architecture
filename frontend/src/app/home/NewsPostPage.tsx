@@ -10,6 +10,7 @@ import { LOG, NEWS_BUTTON, NEWS_PAGE, NewsAgo, NewsBones, NewsEntry, NewsRail, N
 import { getNewsPost, getSiteNews, type GetSiteNewsResponse, type SiteNewsPost } from '@/contracts/get-site-news'
 import { ApiError } from '@/infra/api'
 import { NoAnswer } from '@/infra/ask-beside'
+import { backWords, usePhoneBack } from '@/infra/back-trail'
 import { loadOptions, comesBack, useFirstLoad } from '@/infra/first-load'
 import { useTabTitle } from '@/infra/use-tab-title'
 import { Button, buttonClassName } from '@/shared-components/Button'
@@ -23,10 +24,11 @@ const BAR_ICON =
   'flex size-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary focus-visible:border-primaryBlue focus-visible:outline-none'
 
 function PhoneNewsBar() {
+  const back = usePhoneBack()
   return (
     <div className="flex h-14 items-center gap-1 pl-4">
       <Tooltip content="back">
-        <Link id="phone-back" to="/news" aria-label="back to news" className={`-ml-2.5 ${BAR_ICON}`}>
+        <Link id="phone-back" to={back.to} replace={back.replace} onClick={back.onClick} aria-label={backWords(back.label)} className={`-ml-2.5 ${BAR_ICON}`}>
           <RiArrowLeftLine aria-hidden size={22} />
         </Link>
       </Tooltip>

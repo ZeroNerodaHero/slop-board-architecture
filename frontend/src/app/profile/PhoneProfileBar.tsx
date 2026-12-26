@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { BioReader, useCut } from '@/app/profile/PhoneBio';
 import { ActionsRoom, PhoneProfileActions } from '@/app/profile/PhoneProfileActions';
 import { MyPicture, PhonePicture } from '@/app/profile/ProfileHeader';
-import type { PhoneBack } from '@/infra/back-trail';
+import { backWords, type PhoneBack } from '@/infra/back-trail';
 import { EditAboutIcon } from '@/shared-components/EditAboutIcon';
 import { useProfileCard } from '@/shared-components/ProfilePopup';
 import { Bone } from '@/shared-components/Skeleton';
@@ -28,7 +28,7 @@ function Bar({ back, children }: { back: PhoneBack; children?: ReactNode }) {
           id="phone-back"
           to={back.to}
           onClick={back.onClick}
-          aria-label={`back to ${back.label === 'back' ? 'last page' : back.label}`}
+          aria-label={backWords(back.label)}
           className="flex size-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none"
         >
           <RiArrowLeftLine aria-hidden size={18} />

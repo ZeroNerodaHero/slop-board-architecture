@@ -14,6 +14,6 @@ test('a link to a post past the first page loads on until the post is there', ()
 test('the jump happens once per thread and link', () => {
   assert.match(thread, /const key = `\$\{board\}\/\$\{slug\}#\$\{id\}`/)
   assert.match(thread, /if \(!found \|\| sought\.current === key\) return\n\s+if \(!id\) \{\s+sought\.current = key/)
-  assert.match(thread, /const \{ hash \} = useLocation\(\)/)
+  assert.match(thread, /const \{ hash, key \} = useLocation\(\)/)
   assert.ok(thread.indexOf('const sought = useRef') > thread.indexOf('const loadOn = '))
 })

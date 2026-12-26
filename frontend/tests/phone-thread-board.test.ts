@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { boardOfPage, boardTrailFor, leadsToBoard, phoneBackLabel } from '../src/infra/back-trail.ts'
+import { boardOfPage, boardTrailFor, leadsToBoard, phoneBackLabel, phoneParent } from '../src/infra/back-trail.ts'
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 const at = (pathname: string, key: string) => ({ pathname, search: '', hash: '', state: null, key })
@@ -82,7 +82,7 @@ test('a board that takes the place of a thread never goes back to that thread or
   assert.equal(boardTrailFor(at('/board/tech/hi', 'a'), at('/board/tech', 'b'), 'REPLACE', none), null)
   assert.equal(boardTrailFor(at('/board/tech/hi', 'a'), at('/board/tech', 'b'), 'REPLACE', () => ({ origin: '/board/tech', depth: 1 })), null)
   assert.deepEqual(boardTrailFor(at('/board/tech', 'a'), at('/board/tech', 'b'), 'REPLACE', () => ({ origin: '/board/tech/archive', depth: 1 })), { origin: '/board/tech/archive', depth: 1 })
-  assert.match(read('infra/back-trail.ts'), /replace: thread !== null \|\| archive/)
+  for (const path of ['/board/tech/hi', '/board/tech/archive']) assert.deepEqual(phoneParent(path), { to: '/board/tech', label: '/tech/', replace: true })
 })
 
 test('an anonymous post on a phone never draws a face', () => {
