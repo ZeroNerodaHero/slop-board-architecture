@@ -10,6 +10,7 @@ const words = (md) => ({
   font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md, file: 0, bg: 0
 });
 const frame = { ...words(''), id: 'pppppppppp2', kind: 'image', row: 5 };
+const FILL = Array.from({ length: 59 }, (_, i) => ({ ...words(`small ${i}`), id: `ffffffff${String(i).padStart(3, '0')}`, col: 1 + (i % 4) * 4, row: 15 + Math.floor(i / 4) * 2, w: 4, h: 2 }));
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (got, want, what) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
@@ -27,7 +28,7 @@ function server() {
   api.now = () => Date.now() + api.shift;
   api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
-    blocks: [words(api.md), ...(api.picture ? [frame] : [])], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
+    blocks: [words(api.md), ...(api.picture ? [frame] : []), ...(api.full ? FILL : [])], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
     changed: api.md !== api.live, ...(api.bare ? {} : { version: api.version, owner: ID, age: api.now() - api.at, now: api.now() })
   });
   api.answer = async (route) => {
@@ -1067,6 +1068,28 @@ const refusedOver = (sheet) => async (at) => {
   await okay(page);
   same([await told(page), sheet ? await page.locator(sheet[1]).count() : 1], [{ sheet: '', strip: '', bar: 'draft' }, 1], 'after ok');
 };
+const fullPage = failedPress(async ({ api, page, cut }) => {
+  await cut(false);
+  await until(async () => (await told(page)).strip === 'not published', 'the strip');
+  const block = await page.locator('#about-editor [data-block]').first().boundingBox();
+  const add = async () => {
+    await wait(300);
+    await page.touchscreen.tap(block.x + 60, block.y + block.height + 60);
+    await until(async () => (await told(page)).sheet === '60 blocks at most ok', 'the notice of a full page');
+    await wait(700);
+  };
+  for (const leave of ['ok', 'outside']) {
+    await add();
+    await LEAVES[leave](page);
+    await page.locator('#about-status-notice').waitFor({ state: 'detached' });
+    await wait(500);
+    same(await told(page), { sheet: '', strip: 'not published', bar: 'not published' }, `after ${leave} on the notice of a full page`);
+  }
+  same([api.published, api.live], [[], 'start'], 'public');
+  await page.locator('#about-done').tap();
+  await page.locator('#about-undo').waitFor({ state: 'detached' });
+  same(api.live, 'start mine', 'public after the next press');
+});
 const middleOf = async (page, at) => {
   const box = await page.locator(at).boundingBox();
   return [box.x + box.width / 2, box.y + box.height / 2];
@@ -1489,6 +1512,7 @@ const CASES = {
   'a refusal that waits for the open block stands in the bar while the screen is turned': Object.assign(waitsWhileTurned, { views: ['phone'] }),
   'a refusal that waits for the open block is dropped when the page turns out to be public': Object.assign(landsBehindBlock, { views: ['phone'] }),
   ...Object.fromEntries(Object.entries(UNREAD).map(([what, run]) => [`the reason sheet stands after ${what}`, Object.assign(run, { views: ['phone'] })])),
+  'the notice of a full page leaves not published in the strip': Object.assign((at) => fullPage(Object.assign(at, { api: Object.assign(at.api, { full: true }) })), { views: ['phone'] }),
   'an ok right after the block is closed closes the reason sheet': Object.assign(quickOk, { views: ['phone'] }),
   'a publish refused with a picked block opens its sheet at once': Object.assign(refusedOver(null), { views: ['phone'] }),
   'a publish refused over the size sheet opens its sheet at once': Object.assign(refusedOver(['#about-settings', '#about-settings-dialog']), { views: ['phone'] }),

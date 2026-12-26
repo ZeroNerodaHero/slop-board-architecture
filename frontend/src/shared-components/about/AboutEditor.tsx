@@ -2061,7 +2061,7 @@ export function AboutEditor({
           onClose={() => {
             if (!window.matchMedia(MOBILE_QUERY).matches) return;
             setStatus('');
-            setRefusal('');
+            if (told === refusal) setRefusal('');
           }}
         />
       )}
