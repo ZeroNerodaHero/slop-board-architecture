@@ -20,8 +20,11 @@ const { tellLogin } = await import('../src/infra/login-mark.ts')
 const { store } = await import('../src/infra/store.ts')
 
 let box: [string, (text: string) => void] = ['', () => undefined]
+const show = (now: typeof box) => {
+  box = now
+}
 const List = ({ on = true }: { on?: boolean }) => {
-  box = useKeptWords('list', on)
+  show(useKeptWords('list', on))
   return null
 }
 
