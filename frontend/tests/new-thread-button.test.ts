@@ -8,7 +8,7 @@ test('the board + is one shared button named new thread that says drop file unde
   const button = read('new-thread-button.tsx')
   assert.match(button, /<Tooltip content=\{dropping \? 'drop file' : 'new thread'\} open=\{dropping\} hideOnPress>/)
   assert.match(button, /id="board-new-thread"\s+variant="primary"\s+size="sm"\s+aria-label="new thread"/)
-  for (const page of ['BoardPage.tsx', 'phone-board.tsx']) {
+  for (const page of ['stage.tsx', 'phone-board.tsx']) {
     assert.equal(read(page).match(/<NewThreadButton/g)?.length, 1)
     assert.doesNotMatch(read(page), /board-new-thread/)
   }

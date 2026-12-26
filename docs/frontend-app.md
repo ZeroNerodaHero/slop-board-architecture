@@ -243,7 +243,7 @@ keeps the upload id and a hash of the file (`sent`). When the same file is added
 were not touched, `redo.ts` gives it its old place back, so the send uses the first id and key.
 
 `export function NewThreadDialog`: the new thread box, opened from a board's + (`new-thread-button.tsx`, shared by
-the desktop toolbar and the phone bar) or a file dropped on the board. A native `<dialog>` (a bottom sheet on phones). From 1024px it is
+the desktop header and the phone bar) or a file dropped on the board (`board-drop.tsx`: on a computer the whole page, also the header). A native `<dialog>` (a bottom sheet on phones). From 1024px it is
 880px wide and split in two: subject, post, the media tray with its four buttons (add image, add
 file, record voice, clear media) and post as on the left; a live op card on the right
 (`thread-preview.tsx`). Under 1024px it is one column with no preview, 520px wide or the phone
@@ -292,7 +292,7 @@ scrolls inside the field and the preview card and the footer stays put.
 
 Drop and paste work on the whole box (header, both panes, footer), not on the backdrop: a drop
 there goes to the board page, as before. The box keeps its drags to itself (`overFiles` in
-`new-thread.ts` and the stopped dragenter and dragleave): the board column behind it would
+`new-thread.ts` and the stopped dragenter and dragleave): the board page behind it would
 otherwise refuse a pdf or a txt and keep its own `drop image` state on. The voice tile shows once
 recording starts, not while the mic prompt is up; clear media still cancels a prompt. Enter makes a new line in the post field. Post as is
 `anon` / `account`; signed out, account is dimmed with `sign in first` and anon is pressed, whatever

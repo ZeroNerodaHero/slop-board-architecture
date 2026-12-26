@@ -1,19 +1,14 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { BoardHead, NoThreads, ROW_HEIGHT } from '@/app/board/catalog'
+import { BoardHead, NoThreads } from '@/app/board/catalog'
 import { boardColor, useArchive, useThreads } from '@/app/board/data'
-import { BoardError } from '@/app/board/failure'
-import { boardKind, refusalOf } from '@/app/board/files'
-import { imageLoads } from '@/app/board/image'
-import { NewThreadButton } from '@/app/board/new-thread-button'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { ThreadRow } from '@/app/board/thread-row'
 import { arrange, useViewPrefs } from '@/app/board/view-prefs'
-import { DeskArea, DeskTitle } from '@/app/search/desk-search'
+import { DeskArea } from '@/app/search/desk-search'
 import { allows } from '@/contracts/board-filters'
 import type { Board, ThreadCard } from '@/contracts/model'
-import { useFileDrop } from '@/shared-components/FileDrop'
 import { MediaView } from '@/shared-components/MediaView'
 import { cn } from '@/utils/cn'
 
@@ -40,8 +35,6 @@ export function BoardColumn({
   open,
   under = false,
   tuck = false,
-  tools,
-  onCompose,
   children
 }: {
   board: Board
@@ -49,38 +42,20 @@ export function BoardColumn({
   open: boolean
   under?: boolean
   tuck?: boolean
-  tools?: ReactNode
-  onCompose: (file: File | null) => void
   children: ReactNode
 }) {
   const slug = board.slug
   const { filters } = useFilters()
-  const [refused, setRefused] = useState<string | null>(null)
   const prefs = useViewPrefs()
   const view = prefs.view
   const threads = useThreads(slug)
   const archive = useArchive(slug, archivedPage)
 
-  const drop = useFileDrop((files) => {
-    const first = files.find((file) => boardKind(file))
-    const kind = first && boardKind(first)
-    if (!first || !kind) {
-      setRefused("can't post this file")
-      return
-    }
-    const reason = async () =>
-      (await refusalOf(first, kind)) ?? (kind === 'image' && !(await imageLoads(first).then(() => true, () => false)) ? "picture won't open" : null)
-    void reason().then((why) => {
-      setRefused(why)
-      if (!why) onCompose(first)
-    })
-  }, 'all')
-
   const active = threads.cards.filter((card) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`))
   const archived = archive.cards.filter((card) => allows(filters, card.subject))
   const shown = arrange(archivedPage ? archived : active, prefs)
   const scroller = useRef<HTMLDivElement>(null)
-  const toolbar = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const [title, setTitle] = useState<string | null>(null)
   const covered = !open && title !== null
@@ -95,12 +70,12 @@ export function BoardColumn({
       return
     }
     const box = scroller.current
-    const bar = toolbar.current
+    const first = list.current
     const body = inner.current
-    if (!box || !bar || !body) return
+    if (!box || !first || !body) return
     const returning = prev.current.slug === slug && prev.current.open
     if (returning) box.scrollTop = 0
-    const need = bar.offsetTop + box.clientHeight
+    const need = first.offsetTop + box.clientHeight
     const top = box.scrollTop
     body.style.minHeight = ''
     const short = body.offsetHeight < need
@@ -111,7 +86,7 @@ export function BoardColumn({
     prev.current = { slug, open: false }
     if (placed.current !== slug || returning) {
       const saved = parked.current[slug]
-      box.scrollTop = returning && saved != null ? saved : bar.offsetTop
+      box.scrollTop = returning && saved != null ? saved : first.offsetTop
       parked.current[slug] = box.scrollTop
       placed.current = slug
     }
@@ -129,7 +104,6 @@ export function BoardColumn({
     <div
       inert={under}
       className={cn('relative flex h-full min-h-0 min-w-0 flex-col', under && 'isolate', open ? 'shrink-0 max-lg:hidden' : 'flex-1', tuck && 'max-md:hidden')}
-      {...(!open ? drop.handlers : undefined)}
     >
       <div
         ref={scroller}
@@ -144,19 +118,12 @@ export function BoardColumn({
       >
       <div ref={inner} className={cn(open && 'flex min-h-0 flex-1 flex-col')}>
       {!open && <BoardHead board={board} archived={archivedPage} />}
-      {!open && (
-        <div ref={toolbar} id="board-toolbar" className="sticky top-0 z-30 flex items-center justify-end gap-2 bg-background pb-2">
-          {covered ? <DeskTitle title={title} /> : tools}
-          <NewThreadButton dropping={drop.over} onClick={() => onCompose(null)} className={cn('w-[34px] max-md:w-11', ROW_HEIGHT)} />
-        </div>
-      )}
-      <div className={covered ? 'hidden' : 'contents'}>
+      <div ref={list} id="board-threads" className={open ? 'contents' : covered ? 'hidden' : undefined}>
       {listView ? <BoardList cards={shown} color={color} total={threads.failure ? null : threads.cards.length} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}
       </div>
       {!open && <DeskArea page={board} covered={covered} rest={() => parked.current[slug]} onTitle={setTitle} />}
       </div>
       </div>
-      {refused && <BoardError id="board-drop-refused" words={refused} onClose={() => setRefused(null)} />}
     </div>
   )
 }

@@ -3,11 +3,13 @@ import { type ReactNode, useState } from 'react'
 import { Navigate, useLocation, useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
+import { useBoardDrop } from '@/app/board/board-drop'
 import { BoardTitle, threadMatches, useBoardQuery } from '@/app/board/catalog'
 import { NewThreadDialog } from '@/app/board/compose'
 import { useArchive, useBoardEvents, useListedBoard, useListOnReturn, useThreadPosts, useThreads } from '@/app/board/data'
 import { resumeWaiting } from '@/app/board/drafts'
 import { BoardError, failureOf } from '@/app/board/failure'
+import { NewThreadButton } from '@/app/board/new-thread-button'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { threadCounts } from '@/app/board/last-post'
@@ -30,10 +32,13 @@ import { allows } from '@/contracts/board-filters'
 import { starredOf } from '@/infra/favorites'
 import { useIsMobile } from '@/infra/mobile'
 import { useTabTitle } from '@/infra/use-tab-title'
+import type { FileDropHandlers } from '@/shared-components/FileDrop'
 import { RAIL_BUTTON } from '@/shared-components/FriendsSkeleton'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
+
+const SEARCH_MIN = 'min-w-[212px]'
 
 export function BoardStage() {
   const { board: slug = '', slug: threadSlug = '' } = useParams()
@@ -46,6 +51,7 @@ export function BoardStage() {
   const [found, setFound] = useState<string | null>(null)
   const covered = found !== null
   const [composing, setComposing] = useState<{ board: string; file: File | null } | null>(null)
+  const drop = useBoardDrop((file) => setComposing({ board: slug, file }))
   const listed = useListedBoard(slug)
   const { filters, ready } = useFilters()
   const prefs = useViewPrefs()
@@ -116,9 +122,11 @@ export function BoardStage() {
       onClose={() => void (archive ? archived : active).retry()}
     />
   )
-  const withComposer = (page: ReactNode) => (
+  const withComposer = (page: ReactNode, drops?: FileDropHandlers) => (
     <>
-      {page}
+      <div className="contents" {...drops}>
+        {page}
+      </div>
       {gallery?.place === place && (
         <ThreadGallery key={place} shots={shots} start={gallery.start} rest={!!posts.thread?.hasMoreAfter} more={posts.more} loadMore={posts.loadMore} onClose={() => setGallery(null)} />
       )}
@@ -169,10 +177,21 @@ export function BoardStage() {
       <DeskSearch page={board} />
     </div>
   )
+  const searchMin = open ? undefined : SEARCH_MIN
+  const tools = (shown: number, total: number | null) => (
+    <div id="board-tools" className="flex gap-2">
+      <div inert={!listReady} className="flex">
+        <ViewMenu archived={archive} shown={shown} total={total} />
+      </div>
+      <div inert={!board} className="flex">
+        <NewThreadButton dropping={drop.over} onClick={() => setComposing({ board: slug, file: null })} className={cn(RAIL_BUTTON, 'max-md:h-11 max-md:w-11')} />
+      </div>
+    </div>
+  )
   if (!board || (!open && !listReady)) {
     return withComposer(
       <>
-        <BoardSkeleton title={title} titleId={titleId} open={open} archive={archive} mobile={mobile} board={board} search={search} />
+        <BoardSkeleton title={title} titleId={titleId} open={open} archive={archive} mobile={mobile} board={board} aside={open ? undefined : tools(0, null)} search={search} searchMin={searchMin} />
         {failure && (
           <BoardError
             id="board-failed"
@@ -213,19 +232,12 @@ export function BoardStage() {
       boardHead
       titleId={titleId}
       title={title}
-      aside={aside || undefined}
+      aside={aside || tools(cards.length, total)}
       search={search}
+      searchMin={searchMin}
     >
       <div className={cn(STAGE, covered && 'relative')}>
-        <BoardColumn
-          board={board}
-          archivedPage={archive}
-          open={open && !mobile}
-          under={covered}
-          tuck={open && mobile}
-          onCompose={(file) => setComposing({ board: slug, file })}
-          tools={open ? undefined : <ViewMenu archived={archive} shown={cards.length} total={total} />}
-        >
+        <BoardColumn board={board} archivedPage={archive} open={open && !mobile} under={covered} tuck={open && mobile}>
           <ThreadSidebar
             board={board}
             active={cards}
@@ -243,6 +255,8 @@ export function BoardStage() {
         {open && <DeskArea key="results" over page={board} onTitle={setFound} />}
       </div>
       {listErrorBox}
-    </PageFrame>
+      {drop.refusal}
+    </PageFrame>,
+    open ? undefined : drop.handlers
   )
 }

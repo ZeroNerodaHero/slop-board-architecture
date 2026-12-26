@@ -106,6 +106,7 @@ async function open(browser, { me = 'ann', width = 1280, height = 800, shape, sc
 }
 
 const FIELD = '#desk-search';
+const TITLE = 42;
 const PAGES = { boards: '/board', board: '/board/tech', archive: '/board/tech/archive', thread: '/board/tech/t0' };
 const READY = { [PAGES.boards]: 'main li a', [PAGES.board]: '#board-catalog a', [PAGES.archive]: '#board-catalog a' };
 const visit = async (page, path = PAGES.board) => {
@@ -179,7 +180,7 @@ const TESTS = {
           const now = await until(page, (at) => at.field && at.bell, 'no field');
           expect(now.field.top === now.bell.top && now.field.height === now.bell.height, `${path}: ${JSON.stringify([now.field, now.bell])}`);
           expect(now.bell.left - now.field.right === 8, `${path}: ${now.bell.left - now.field.right}px to the bell`);
-          expect(now.title <= now.field.left && !now.wide && !now.shows, `${path}: the title ends at ${now.title}, the field starts at ${now.field.left}`);
+          expect(now.title <= (now.sort ?? now.field).left && !now.wide && !now.shows, `${path}: the title ends at ${now.title}, the field starts at ${now.field.left}`);
           if (width >= 1280) expect(now.field.width >= 280 && now.field.width <= 320, `${path}: ${now.field.width}px wide`);
           spots.push(now.field.right);
           await shoot(page, `rest-${width}-${path.split('/').slice(2).join('-').slice(0, 20) || 'boards'}`);
@@ -190,18 +191,18 @@ const TESTS = {
   ),
   ...Object.fromEntries(
     [768, 1024, 1280, 1600].map((width) => [
-      `${width} wide: the cards lie where the threads of the board lay, and nothing else moves`,
+      `${width} wide: the cards lie one line under where the threads of the board lay, and nothing in the header moves`,
       async (open) => {
         const page = await open({ width });
         await visit(page);
-        const spots = () => page.evaluate(() => JSON.stringify(['#board-toolbar', '#board-new-thread', '#notifications', '#desk-search-box', 'main h1'].map((at) => document.querySelector(at).getBoundingClientRect())));
+        const spots = () => page.evaluate(() => JSON.stringify(['#board-view', '#board-new-thread', '#notifications', '#desk-search-box', 'main h1'].map((at) => document.querySelector(at).getBoundingClientRect())));
         const first = () => page.evaluate(() => (({ left, top, width }, picture) => ({ left, top, width, picture }))(document.querySelector('#board-catalog a').getBoundingClientRect(), document.querySelector('#board-catalog a').firstElementChild.getBoundingClientRect().height));
         const was = await spots();
         const card = await first();
         await page.locator(FIELD).click();
         const now = await until(page, (at) => at.rows.length === 1 && at.head === 'recent threads', 'your threads');
-        expect(JSON.stringify(now.card) === JSON.stringify(card), `a card is at ${JSON.stringify(now.card)}, the board's at ${JSON.stringify(card)}`);
-        expect((await spots()) === was && !now.sort && now.own === 0 && !now.wide, `something moved or stayed: ${JSON.stringify(now)}`);
+        expect(JSON.stringify(now.card) === JSON.stringify({ ...card, top: card.top + TITLE }), `a card is at ${JSON.stringify(now.card)}, the board's at ${JSON.stringify(card)}`);
+        expect((await spots()) === was && now.own === 0 && !now.wide, `something moved or stayed: ${JSON.stringify(now)}`);
         await shoot(page, `recent-${width}`);
         await page.keyboard.type('apple');
         await until(page, (at) => full(at) && at.head === `${at.rows.length}+ threads`, 'the results');
@@ -325,9 +326,9 @@ const TESTS = {
       await page.keyboard.press(key);
       await until(page, (at) => at.on === on, `${key} to ${on}`);
     }
-    for (const on of ['desk-search-clear', 'notifications', 'board-new-thread', '/board/tech/t0']) {
+    for (const on of ['desk-search-clear', 'notifications', '/board/tech/t0']) {
       await tab(page);
-      if (on === 'board-new-thread' && (await seen(page)).on !== on) await tab(page);
+      if (on === '/board/tech/t0' && (await seen(page)).on !== on) await tab(page);
       await until(page, (at) => at.on === on, `tab to ${on}`);
     }
     await page.keyboard.press('Escape');
@@ -361,8 +362,8 @@ const TESTS = {
   'a result and back: the same results at the same place, and closing brings the board to its own place': async (open) => {
     const page = await open({ height: 500 });
     await visit(page);
-    const scroller = () => page.evaluate(() => document.querySelector('#board-toolbar').closest('[data-desk-scroll]').scrollTop);
-    await page.evaluate(() => document.querySelector('#board-toolbar').closest('[data-desk-scroll]').scrollBy(0, 300));
+    const scroller = () => page.evaluate(() => document.querySelector('[data-desk-scroll]').scrollTop);
+    await page.evaluate(() => document.querySelector('[data-desk-scroll]').scrollBy(0, 300));
     await wait(200);
     const place = await scroller();
     await type(page, 'apple');
@@ -383,15 +384,16 @@ const TESTS = {
   'the banner stays when it was in sight, and scrolls away with the cards': async (open) => {
     const page = await open();
     await visit(page);
-    await page.evaluate(() => (document.querySelector('#board-toolbar').closest('[data-desk-scroll]').scrollTop = 40));
+    await page.evaluate(() => (document.querySelector('[data-desk-scroll]').scrollTop = 40));
     await wait(200);
     const before = await seen(page);
     await type(page, 'apple');
     const now = await until(page, (at) => full(at), 'the results');
-    expect(now.top === 40 && JSON.stringify(now.plus) === JSON.stringify(before.plus), `the + is at ${now.plus.top}, it was at ${before.plus.top}`);
+    expect(now.top === 40, `the results are at ${now.top}`);
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
-    await until(page, (at) => !at.shows && at.plus.top === before.plus.top, 'the board');
+    await until(page, (at) => !at.shows && at.own === before.own, 'the board');
+    expect((await page.evaluate(() => document.querySelector('[data-desk-scroll]').scrollTop)) === 40, 'the board is at another place');
   },
   'a thread lives on under the results: its place and its reply': async (open) => {
     const page = await open();

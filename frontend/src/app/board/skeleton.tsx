@@ -31,15 +31,6 @@ function TitleBone() {
   )
 }
 
-function ToolbarBones() {
-  return (
-    <div id="board-skeleton-toolbar" className="flex items-center justify-end gap-2 bg-background pb-2">
-      <Bone className="h-[34px] w-[34px] shrink-0 rounded-control" />
-      <Bone className="h-[34px] w-[34px] shrink-0 rounded-control" />
-    </div>
-  )
-}
-
 function TileBones() {
   return (
     <div className="p-1">
@@ -117,7 +108,9 @@ export function BoardSkeleton({
   archive,
   mobile,
   board,
-  search
+  aside,
+  search,
+  searchMin
 }: {
   title?: ReactNode
   titleId: string
@@ -125,10 +118,12 @@ export function BoardSkeleton({
   archive: boolean
   mobile: boolean
   board: Board | null
+  aside?: ReactNode
   search: ReactNode
+  searchMin?: string
 }) {
   return (
-    <PageFrame wide shell fit boardHead titleId={titleId} title={title ?? <TitleBone />} search={search}>
+    <PageFrame wide shell fit boardHead titleId={titleId} title={title ?? <TitleBone />} aside={aside} search={search} searchMin={searchMin}>
       <div className={cn(STAGE, 'relative')}>
         {open ? (
           <>
@@ -150,7 +145,6 @@ export function BoardSkeleton({
           </>
         ) : (
           <Skeleton className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <ToolbarBones />
             {!archive && listView() ? <RowBones /> : <TileBones />}
           </Skeleton>
         )}
