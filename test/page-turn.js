@@ -147,7 +147,6 @@ const pick = async (page, kind) => {
   await page.waitForFunction((was) => document.querySelectorAll('#groups-make img[src^="blob:"]').length > was, was);
 };
 
-// The phone home profile has no picture menu since the bar left; its pencil is the editor.
 const PROFILES = { 'your profile': { path: '/profile/ann' } };
 const pictureWindow = (page) =>
   page.evaluate(() => {
