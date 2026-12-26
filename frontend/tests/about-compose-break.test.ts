@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
-import { box, composeHere, happen, html, open, pick, picked, press, redo, text, undo, type Spot } from './fake-editor.ts';
+import { box, composeHere, happen, html, joinSteps, open, pick, picked, press, redo, text, undo, type Spot } from './fake-editor.ts';
 
 const browser = (userAgent: string) => Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent } });
 const CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36';
@@ -97,5 +97,92 @@ test('safari: the browser takes the picked break out itself', () => {
     happen('compositionstart', { data: '' });
     assert.equal(html(), was);
     assert.deepEqual(picked(), [from, to]);
+  }
+});
+
+const IN_LINE: [name: string, md: string, from: Spot, to: Spot, left: string, steps?: string[]][] = [
+  ['one space', 'one two', [0, 3], [0, 4], 'one日本two'],
+  ['one letter', 'one two', [0, 0], [0, 1], '日本ne two'],
+  ['a whole line', 'one two\n\nend', [0, 0], [0, 7], '日本\n\nend'],
+  ['a word in a list line', '- one two', [0, 4], [0, 7], '- one 日本'],
+  ['a word in a sized line', '{lg|one two}', [0, 4], [0, 7], '{lg|one 日本}'],
+  ['a word that is given up', 'one two six', [0, 4], [0, 7], 'one six', ['n', '']]
+];
+
+const BROWSERS: [string, string][] = [
+  ['chromium', CHROME],
+  ['safari', SAFARI]
+];
+
+for (const [name, md, from, to, left, steps, agent, inside] of IN_LINE.flatMap(([a, b, c, d, e, f = JAPANESE]) => BROWSERS.map(([g, h]) => [a, b, c, d, e, f, h, g] as const)))
+  test(`${inside}: undo of a word composed over ${name} picks what was picked before`, () => {
+    browser(agent);
+    open(md);
+    const was = html();
+    pick(from, to);
+    composeHere(...steps);
+    const now = html();
+    assert.equal(text(), left);
+    for (let time = 0; time < 2; time += 1) {
+      undo(from, [from[0], from[1] + 2]);
+      assert.equal(html(), was);
+      assert.deepEqual(picked(), [from, to]);
+      redo([0, 0]);
+      assert.equal(html(), now);
+      const caret: Spot = [from[0], from[1] + steps.at(-1)!.length];
+      assert.deepEqual(picked(), [caret, caret]);
+    }
+  });
+
+test('chromium: a letter typed after the composed word goes back first, then the word with its pick', () => {
+  open('one two');
+  pick([0, 3], [0, 4]);
+  composeHere(...JAPANESE);
+  press('insertText', 's');
+  undo([0, 5]);
+  assert.deepEqual(picked(), [[0, 5], [0, 5]]);
+  undo([0, 3], [0, 5]);
+  assert.equal(text(), 'one two');
+  assert.deepEqual(picked(), [[0, 3], [0, 4]]);
+});
+
+for (const [what, steps, inside, agent] of [
+  ['a word composed', JAPANESE, ...BROWSERS[0]!],
+  ['a word composed', JAPANESE, ...BROWSERS[1]!],
+  ['a word given up', ['n', ''], ...BROWSERS[0]!],
+  ['a word given up', ['n', ''], ...BROWSERS[1]!]
+] as const)
+  test(`${inside}: undo of ${what} at a caret inside a line puts the caret back`, () => {
+    browser(agent);
+    open('one two');
+    pick([0, 3]);
+    composeHere(...steps);
+    undo([0, 3], [0, 5]);
+    assert.equal(text(), 'one two');
+    assert.deepEqual(picked(), [[0, 3], [0, 3]]);
+  });
+
+test('chromium: an undo that takes enter back with the word composed after it picks no letters', () => {
+  open('one two');
+  pick([0, 4]);
+  press('insertParagraph');
+  pick([1, 0]);
+  composeHere(...JAPANESE);
+  assert.equal(text(), 'one\n\n日本two');
+  joinSteps();
+  undo([0, 4], [0, 6]);
+  assert.equal(text(), 'one two');
+  assert.deepEqual(picked(), [[0, 4], [0, 4]]);
+});
+
+test('a caret the undo gives back is left alone after composing at the end of a line', () => {
+  for (const [, agent] of BROWSERS) {
+    browser(agent);
+    open('one two');
+    pick([0, 7]);
+    composeHere(...JAPANESE);
+    undo([0, 1], [0, 2]);
+    assert.equal(text(), 'one two');
+    assert.deepEqual(picked(), [[0, 1], [0, 2]]);
   }
 });
