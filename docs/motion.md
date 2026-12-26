@@ -10,6 +10,7 @@ What moves on the site, what it costs, and the rules that keep it cheap. `fronte
 - Nothing runs without an end unless it tells something: a wait, a recording, a download, a mood face. Such a movement stops when nobody sees it and goes on when somebody does.
 - A loop that draws (a level, a sound's place) draws only when its picture changes and stops out of sight. No `requestAnimationFrame` loop waits for something: a `MutationObserver` or a `ResizeObserver` does.
 - No `will-change` that stays on. Two exceptions: the about block in the hand, and the 6 px bar under the phone home's tabs, whose ends are drawn differently without its own layer.
+- No blur on something that slides or scrolls, or on what lies over it: a blur of the page behind (`backdrop-blur`) is made again for every picture the screen shows while either of the two moves. A plain colour does the same work once. The blurs that are left stand in `BLURS` with their reasons.
 - Under reduced motion nothing slides, grows or pulses.
 
 ## how an endless movement rests
@@ -31,5 +32,15 @@ What moves on the site, what it costs, and the rules that keep it cheap. `fronte
 | the previews under the picture viewer | the one you go to grows; each stands alone |
 | the rings around an upload and in the update window | one small drawing, only while something is on its way |
 | the dots of the password steps | three dots of 6 px, once per step |
+
+## where a blur is left, and why
+
+| what | why |
+| --- | --- |
+| the page behind log in, a profile, settings and the update window | the window stands still and the page under it rests |
+| the small pills over a picture or a video's still, and on the big card of the groups page | a few small boxes that go along with their picture. The controls of a playing video stand under it, not on it |
+| a picture that is covered until you press it | the picture itself is blurred, once, and then moved along |
+
+The strip beside the phone's account page was the page blurred by 3 px, and the blur was made again on every frame of the slide. It is plain dark now.
 
 Looked at and kept: the dim behind a window changes its background colour, not its opacity, because Safari takes the tint of its bars from it (`tests/scrim-tint.test.ts`). The performance overlay counts frames, so it has to run per frame; it is off unless switched on. Dragging near an edge scrolls per frame until the release.

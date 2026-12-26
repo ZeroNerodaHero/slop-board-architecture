@@ -61,13 +61,11 @@ export function ScrollFades({ target, off = false, bottom = true }: { target: Re
     <>
       <div
         aria-hidden
-        data-scroll-fade="top"
         className={cn(FADE, edges.atTop && 'opacity-0')}
         style={{ top: edges.top, backgroundImage: `linear-gradient(to bottom, ${SOLID}, ${CLEAR})` }}
       />
       <div
         aria-hidden
-        data-scroll-fade="bottom"
         className={cn(FADE, (edges.atBottom || !bottom) && 'opacity-0')}
         style={{ top: edges.bottom - FADE_PX, backgroundImage: `linear-gradient(to top, ${SOLID}, ${CLEAR})` }}
       />

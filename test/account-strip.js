@@ -5,6 +5,7 @@ const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 3);
 const TIMES = Number(process.env.TIMES || 20);
 const SLIDE_MS = 200;
+const DARK = 'rgb(10, 11, 14)';
 const BEFORE = '/before';
 const NOW = Date.now();
 const SIZES = [
@@ -97,6 +98,7 @@ const seen = (page) =>
       left: at.left,
       right: innerWidth - at.right,
       strip: { left: beside.left, width: beside.width, height: beside.height },
+      back: look.backgroundColor,
       blur: look.backdropFilter || look.webkitBackdropFilter,
       close: !!drawer.querySelector('#user-drawer-close, [aria-label="close"]'),
       inert: document.querySelector('#page').inert,
@@ -127,7 +129,7 @@ async function part(page, where) {
     const sheet = document.querySelector('#user-drawer').getBoundingClientRect();
     const head = document.querySelector('#user-drawer-back').parentElement.getBoundingClientRect();
     const left = Math.ceil(sheet.left) + 1;
-    if (where === 'strip') return { x: 0, y: 0, width: Math.floor(sheet.left) - 1, height: innerHeight };
+    if (where === 'strip') return { x: 0, y: 0, width: Math.floor(sheet.left) - 1, height: innerHeight - 2 };
     if (where === 'sheet') return { x: left, y: 0, width: Math.floor(sheet.right) - left - 2, height: innerHeight - 2 };
     return { x: Math.floor(sheet.right) - 58, y: Math.ceil(head.top) + 1, width: 56, height: Math.floor(head.height) - 5 };
   }, where);
@@ -186,7 +188,7 @@ const WAYS = {
 };
 
 const CASES = {
-  'the sheet has no x and leaves a blurred strip of the page': async (start) => {
+  'the sheet has no x and leaves a dark strip beside it': async (start) => {
     const { page } = await start('/');
     await show(page);
     for (const [width, height] of SIZES) {
@@ -196,8 +198,8 @@ const CASES = {
       const want = Math.max(32, width * 0.12);
       expect(now.open && !now.close, `an x is in the sheet at ${width}`);
       expect(Math.abs(now.left - want) < 0.6 && Math.abs(now.right) < 0.6, `the sheet starts at ${now.left}, not at ${want}, at ${width}`);
-      expect(Math.abs(now.strip.left) < 1.1 && Math.abs(now.strip.width - want) < 0.6 && now.strip.height === height, `the strip is ${JSON.stringify(now.strip)} at ${width}`);
-      expect(/blur\(3px\)/.test(now.blur), `the strip is not blurred: ${now.blur}`);
+      expect(Math.abs(now.strip.left) < 1.1 && Math.abs(now.strip.width - want - 1) < 0.6 && now.strip.height === height, `the strip is ${JSON.stringify(now.strip)} at ${width}`);
+      expect(now.back === DARK && now.blur === 'none', `the strip is ${now.back} with the filter ${now.blur}`);
       const cut = await page.evaluate(() =>
         [...document.querySelectorAll('#friends-manage, #dms-open, #notifications-new, #user-drawer-tools button')]
           .filter((b) => {
@@ -281,7 +283,7 @@ const CASES = {
       expect((await settles(drawn, (n) => n === 1)) === 1, `something is drawn in the top right at ${width}`);
     }
   },
-  'nothing of the page shows through the sheet': async (start) => {
+  'nothing of the page shows through the sheet or the strip': async (start) => {
     const { page } = await start('/');
     await show(page);
     let sheet = null;
@@ -297,8 +299,14 @@ const CASES = {
       for (const el of [document.documentElement, document.body, under]) el.style.background = '#f0f';
       for (const el of under.children) el.style.visibility = 'hidden';
     });
-    const strips = await settles(() => part(page, 'strip'), (now) => !strip.equals(now));
-    expect(!strip.equals(strips), 'the page beside the sheet did not change');
+    const cover = (shown) => page.evaluate((shown) => (document.querySelector('[data-drawer-strip]').style.visibility = shown), shown);
+    await cover('hidden');
+    const bare = await settles(() => part(page, 'strip'), (now) => !strip.equals(now));
+    expect(!strip.equals(bare), 'the page beside the sheet did not change');
+    await cover('');
+    const strips = await settles(() => part(page, 'strip'), (now) => strip.equals(now));
+    expect(strip.equals(strips), 'the page shows through the strip');
+    expect((await colours(page, strips)) === 1, 'the strip is not one plain colour');
     const after = await settles(() => part(page, 'sheet'), (now) => sheet.equals(now));
     expect(sheet.equals(after), 'the page shows through the sheet');
   },
@@ -372,7 +380,7 @@ const CASES = {
         const look = strip ? getComputedStyle(strip) : {};
         let strength = 1;
         for (let el = strip; el; el = el.parentElement) strength *= Number(getComputedStyle(el).opacity);
-        out.push({ time, strength, left: at.left, gap, blur: look.backdropFilter || look.webkitBackdropFilter, moved: now.left !== still.left || now.top !== still.top || now.width !== still.width });
+        out.push({ time, strength, left: at.left, gap, back: look.backgroundColor, moved: now.left !== still.left || now.top !== still.top || now.width !== still.width });
       }
       return out;
     });
@@ -383,8 +391,8 @@ const CASES = {
     expect(Math.abs(rest - 46.8) < 0.6, `the sheet rests at ${rest}`);
     expect(frames.every((f) => f.left >= rest - 0.6), 'the sheet covered the strip on its way');
     expect(frames.every((f, i) => !i || f.left <= frames[i - 1].left + 0.6), 'the sheet went back on its way');
-    expect(frames.every((f) => f.gap < 1.6 && /blur/.test(f.blur)), 'the blur is not beside the sheet all the way');
-    expect(frames.every((f) => f.strength === 1 && f.blur === frames.at(-1).blur), 'the blur grows after the sheet');
+    expect(frames.every((f) => f.gap < 1.6 && f.back === DARK), 'the dark strip is not beside the sheet all the way');
+    expect(frames.every((f) => f.strength === 1), 'the strip grows after the sheet');
     expect(frames.every((f) => !f.moved), 'the page under the sheet moved');
   },
   'the group drawer is as it was': async (start) => {

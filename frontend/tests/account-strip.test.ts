@@ -26,10 +26,10 @@ const draw = (given: { strip?: boolean; open?: boolean }) => {
   return renderToStaticMarkup(createElement(SwipeDrawer, props));
 };
 
-test('a drawer with a strip leaves 12% of the page, at least 32px, blurred and not dimmed', () => {
+test('a drawer with a strip leaves 12% of the page, at least 32px, plain dark, and dims nothing', () => {
   const html = draw({ strip: true });
   assert.match(html, /w-\[calc\(100%-max\(32px,12vw\)\)\]/);
-  assert.match(html, /<div aria-hidden="true" data-drawer-strip="" class="pointer-events-none [^"]*w-\[max\(32px,12vw\)\] backdrop-blur-\[3px\] right-\[calc\(100%\+1px\)\]"/);
+  assert.match(html, /<div aria-hidden="true" data-drawer-strip="" class="pointer-events-none [^"]*w-\[calc\(max\(32px,12vw\)\+1px\)\] border-primaryStroke bg-\[#0a0b0e\] right-full border-r"/);
   assert.match(html, /background-color:rgb\(0 0 0 \/ 0\)/);
 });
 
