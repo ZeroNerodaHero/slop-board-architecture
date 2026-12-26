@@ -52,6 +52,7 @@ export function PostText({
 }) {
   const [hover, setHover] = useState<{ id: number; top: number; left: number } | null>(null)
   const [sheet, setSheet] = useState<number | null>(null)
+  const drawn = useMemo(() => drawnWhole(text), [text])
   const bound = useMemo(() => textBound(text), [text])
   const paras = useMemo(() => parsePost(bound?.text ?? text, location.origin), [bound, text])
   const signs = useMemo(() => signsIn(text), [text])
@@ -69,7 +70,7 @@ export function PostText({
   return (
     <>
       {bound ? (
-        <div ref={drawnWhole} className={cn('flex flex-col gap-[0.5lh]', bound.className)} style={bound.style}>
+        <div ref={drawn} className={cn('flex flex-col gap-[0.5lh]', bound.className)} style={bound.style}>
           {words}
         </div>
       ) : (

@@ -11,6 +11,7 @@ const SPACELESS = /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanm
 const STACKS = /(?:\p{L}\u1039){30}/gu;
 
 const LAZY = '[content-visibility:auto]';
+export const WAITING = '[class*="content-visibility:auto"]';
 const UNCLIPPED = '[overflow-clip-margin:4rem]';
 const ANYWHERE = '[line-break:anywhere]';
 
@@ -52,15 +53,31 @@ const switches = (text: string): boolean => mixes(text) && plainWeight(text).run
 
 const waits = (text: string): boolean => (WEBKIT ? (text.match(GLUE)?.length ?? 0) > GLUE_MOST : lateSigns(text) > SIGNS_MOST);
 
-export function drawnWhole(el: HTMLElement | null): void {
-  el?.addEventListener('contentvisibilityautostatechange', (e) => {
-    const shown = e.target === el && !(e as ContentVisibilityAutoStateChangeEvent).skipped;
-    if (shown && el.classList.contains(UNCLIPPED)) el.style.contentVisibility = 'visible';
-  });
+const HEIGHTS_MOST = 300;
+const heights = new Map<string, string>();
+
+function keepHeight(raw: string, height: string): void {
+  heights.delete(raw);
+  heights.set(raw, height);
+  if (heights.size > HEIGHTS_MOST) heights.delete(heights.keys().next().value!);
 }
 
+export const drawnWhole = (raw: string) => (el: HTMLElement | null) => {
+  if (!el) return;
+  const seen = (e: Event) => {
+    if (e.target !== el || (e as ContentVisibilityAutoStateChangeEvent).skipped) return;
+    if (el.classList.contains(UNCLIPPED)) el.style.contentVisibility = 'visible';
+    const { height } = getComputedStyle(el);
+    if (parseFloat(height) > 0) keepHeight(raw, height);
+  };
+  el.addEventListener('contentvisibilityautostatechange', seen);
+  return () => el.removeEventListener('contentvisibilityautostatechange', seen);
+};
+
 export function textBound(raw: string): TextBound | null {
-  return boundOf(raw, waits(raw));
+  const bound = boundOf(raw, waits(raw));
+  const height = heights.get(raw);
+  return bound && height ? { ...bound, style: { containIntrinsicSize: `100vw auto ${height}` } } : bound;
 }
 
 function boundOf(raw: string, late = false): TextBound | null {

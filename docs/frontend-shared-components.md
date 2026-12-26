@@ -487,6 +487,8 @@ board posts, direct messages and group channels. Five things:
   with more than 100 tibetan dots or signs that forbid a line break (`GLUE`). Only posts and chat lines wait for that; rows and
   previews keep their layout. What waits is clipped at its edge and stands on
   a whole pixel, so such a text stops waiting as soon as it is drawn (`drawnWhole`).
+- `drawnWhole` also keeps the height a waiting text was drawn at (the last 300 texts), and the same text built again waits at that
+  height instead of the guess, so a row that comes back into the chat's list does not move it again.
 - 30 burmese letters stacked on one another (no word stacks more than a few) are followed by a zero width space.
   Chromium takes 300 ms to lay out 2 000 of them without a place to break, 2 ms with.
 

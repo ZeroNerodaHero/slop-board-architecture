@@ -20,7 +20,7 @@ import type { Author, Board, Post, ThreadCard } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
 import { meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
-import { type RowSpot, rowSpotIn, showRowSpot } from '@/infra/keep-place'
+import { holdPlace, type RowSpot, rowSpotIn, showRowSpot } from '@/infra/keep-place'
 import { forgetScroll, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
 import { mediaKey, stepIn } from '@/infra/media-gallery'
@@ -34,6 +34,7 @@ import { ACTIONS_HIDDEN, ACTIONS_SHOWN, useLongPress } from '@/shared-components
 import { OpenMediaContext } from '@/shared-components/media-context'
 import { MediaView } from '@/shared-components/MediaView'
 import { OAuthMark } from '@/shared-components/OAuthMark'
+import { WAITING } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { PersonCard } from '@/shared-components/PersonCard'
 import { usePeek } from '@/shared-components/peek'
@@ -317,6 +318,15 @@ export function ThreadPage({
     settled.current = -1
     spot.current = rowSpotIn(el, posts.current)
   }
+  const letGo = useRef<(() => void) | null>(null)
+  const hold = useCallback((put: () => void) => {
+    letGo.current?.()
+    letGo.current = null
+    if (scroller.current && posts.current?.querySelector(WAITING)) letGo.current = holdPlace(scroller.current, posts.current, put)
+    else put()
+  }, [])
+  const landOn = useCallback((id: string) => hold(() => document.getElementById(id)?.scrollIntoView({ block: 'center' })), [hold])
+  useEffect(() => () => letGo.current?.(), [])
   const backToSpot = useCallback(() => {
     const el = scroller.current
     if (!el || !posts.current) return
@@ -327,9 +337,14 @@ export function ThreadPage({
       return
     }
     if (!turned) return
-    showRowSpot(el, posts.current, spot.current)
-    held.current = settled.current = el.scrollTop
-  }, [])
+    const place = spot.current
+    hold(() => {
+      if (!posts.current) return
+      showRowSpot(el, posts.current, place)
+      spot.current = place
+      held.current = settled.current = el.scrollTop
+    })
+  }, [hold])
   const pin = useRef<Pin | null>(null)
   const aim = useRef<number | null>(null)
   const typing = useRef(false)
@@ -371,7 +386,10 @@ export function ThreadPage({
     return at.top < box.top - 1 || at.bottom > box.bottom + 1
   }
   const follow = useCallback(() => {
-    if (holdPin()) return
+    if (holdPin()) {
+      letGo.current?.()
+      return
+    }
     const el = scroller.current
     const post = sentPost()
     if (!el || !post || away.current) return
@@ -379,7 +397,9 @@ export function ThreadPage({
       sent.current = null
       return
     }
+    const was = el.scrollTop
     post.scrollIntoView({ block: 'nearest' })
+    if (el.scrollTop !== was) letGo.current?.()
     followed.current = sent.current
     held.current = el.scrollTop
   }, [holdPin])
@@ -460,10 +480,11 @@ export function ThreadPage({
   const jump = useCallback((id: number) => {
     pin.current = null
     setLit(id)
-    document.getElementById(`p${id}`)?.scrollIntoView({ block: 'center' })
-  }, [])
+    landOn(`p${id}`)
+  }, [landOn])
 
   useLayoutEffect(() => {
+    letGo.current?.()
     baseDock.current = Infinity
     toEnd.current = Infinity
     sent.current = null
@@ -607,7 +628,7 @@ export function ThreadPage({
     if (target) {
       sought.current = key
       pin.current = null
-      target.scrollIntoView({ block: 'center' })
+      landOn(id)
       return
     }
     const want = /^p\d+$/.test(id) ? Number(id.slice(1)) : 0
