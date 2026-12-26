@@ -95,7 +95,7 @@ async function open(browser, engine, { width, height, desktop, first = HOME }) {
     await wait(300);
   };
   at.change = async () => {
-    await page.locator('#about-canvas [data-block]').first().focus();
+    await page.locator('#about-canvas [data-block] > [role=button]').first().focus();
     await page.keyboard.press('Delete');
     await wait(1100);
   };
