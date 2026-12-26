@@ -164,6 +164,31 @@ test('each place counts once, a new place after the time is in parts at once, an
   assert.equal(first!.box.textContent, row(texts + 1))
 })
 
+const KINDS = { accents: [0x1f54a, 0x301, 0x1f385], joiners: [0x1f54a, 0x1f385, 0x2764, 0x1f54a, 0x2764, 0x200d, 0x20] }
+for (const [name, codes] of Object.entries(KINDS))
+  for (const pieces of [signPieces, markedPieces])
+    test(`a row of signs with ${name} counts once for each place too (${pieces.name})`, () => {
+      const text = `${texts} ${String.fromCodePoint(...codes).repeat(60)}`
+      const said = () => createElement(Said, { text, pieces: (words) => pieces(words) })
+      const first = place()
+      first.draw(said())
+      const nodes = everyNode(first.box)
+      for (let turn = 1; turn <= REDRAWS; turn += 1) {
+        now += 20
+        first.draw(said())
+        assert.equal(inParts(first.box), false, `drawn again ${turn} times`)
+      }
+      assert.deepEqual(everyNode(first.box), nodes)
+      now += 5_000
+      const copies = Array.from({ length: 9 }, () => place())
+      for (const { draw } of copies) draw(said())
+      const looks = copies.map(({ box }) => inParts(box))
+      assert.deepEqual([looks[0], looks.at(-1)], [false, true])
+      for (const { draw } of [first, ...copies]) draw(said())
+      assert.deepEqual([first, ...copies].map(({ box }) => inParts(box)), [false, ...looks])
+      for (const { box } of copies) assert.equal(box.textContent, text)
+    })
+
 test('a text that leaves the page and comes back is counted again', () => {
   const looks = Array.from({ length: 9 }, () => {
     const at = place()
