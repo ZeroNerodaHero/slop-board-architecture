@@ -149,6 +149,7 @@ let live = doc('old');
 let draft: Doc | null = null;
 let saves: (() => void)[] | null = null;
 let publishes: ((works: boolean) => void)[] = [];
+let refusedWith = 500;
 let reads: { what: string; go: (works: boolean) => void }[] | null = null;
 const says = (body: unknown, status = 200) => Response.json(body, { status });
 const pageOf = (d: Doc) => ({ ...d, avatar: null, joined: null, followers: 1, socials: { layout: 'row', size: 'medium', links: [] } });
@@ -160,7 +161,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (pathname.endsWith('/presets')) return says({ slots: [null, null, null] });
   if (pathname.endsWith('/publish')) {
     const sent = JSON.parse(String(init?.body)) as Doc;
-    if (!(await new Promise<boolean>((answer) => publishes.push(answer)))) return says({ error: 'down' }, 500);
+    if (!(await new Promise<boolean>((answer) => publishes.push(answer)))) return says({ error: 'down' }, refusedWith);
     live = sent;
     draft = null;
     return says({ ...pageOf(live), changed: false });
@@ -248,6 +249,7 @@ beforeEach(() => {
   live = doc('old');
   draft = null;
   publishes = [];
+  refusedWith = 500;
   saves = null;
   reads = null;
   disk.clear();
@@ -260,6 +262,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanups.splice(0).forEach((run) => run());
+  refusedWith = 400;
   publishes.splice(0).forEach((done) => done(false));
   saves?.forEach((go) => go());
   saves = null;
