@@ -1,7 +1,7 @@
-import { createElement, type ReactNode } from 'react'
+import { cloneElement, createElement, type ReactNode } from 'react'
 
 import type { Signs } from '../../shared-components/about/sign-font.ts'
-import { markedPieces } from '../../shared-components/direction-marks.ts'
+import { markedPieces, type Pieces } from '../../shared-components/direction-marks.ts'
 
 export type Inline =
   | { kind: 'text'; text: string }
@@ -556,14 +556,16 @@ export function quoteIds(text: string): number[] {
   return ids
 }
 
+const keyed = (pieces: Pieces, key: string) => (typeof pieces === 'string' || Array.isArray(pieces) ? pieces : cloneElement(pieces, { key }))
+
 export function renderInline(parts: Inline[], with_: FormatParts, key = ''): ReactNode[] {
   return parts.map((part, i) => {
     const k = `${key}${i}`
     switch (part.kind) {
       case 'text':
-        return markedPieces(part.text, with_.signs)
+        return keyed(markedPieces(part.text, with_.signs), k)
       case 'bare':
-        return with_.bare ? with_.bare(part.text, k) : markedPieces(part.text, with_.signs)
+        return with_.bare ? with_.bare(part.text, k) : keyed(markedPieces(part.text, with_.signs), k)
       case 'quote':
         return with_.quote ? with_.quote(part.id, k) : part.text
       case 'link':

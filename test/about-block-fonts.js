@@ -4,7 +4,7 @@ const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const LANES = Number(process.env.LANES || 2);
 const CHANNEL = process.env.CHANNEL;
 const FONTS = { geist: /^"?Geist Variable/, mono: /^ui-monospace/, serif: /^ui-serif/, display: /^"?Geist Variable/ };
-const UNITS = [[0x1f54a, 0x1f385], [0x1f1e6, 0x7d5], [0x1f336, 0x20], [0x1f34b, 0x1f3ff], [0x1f54a, 0x2197], [0x1f54a, 0x2665]].map((codes) => String.fromCodePoint(...codes));
+const UNITS = [[0x1f54a, 0x1f385], [0x1f1e6, 0x7d5], [0x1f336, 0x20], [0x1f34b, 0x1f3ff], [0x1f54a, 0x2197], [0x1f54a, 0x2665], [0x1f54a, 0x1f385, 0x2764], [0x1f54a, 0x2764], [0x1f54a, 0x1f385, 0x2197]].map((codes) => String.fromCodePoint(...codes));
 const WORDS = 'Ordinary words 123, français, русский, 日本語 ';
 const GRID = 'div:has(> div > [data-kind])';
 const expect = (cond, what) => {
@@ -109,7 +109,7 @@ async function same(page, root, what, least) {
   const named = await unnamed(page);
   const after = { fonts: await fontsOf(page, root), shot: await shoot() };
   if (least) expect(named >= least, `${what}: only ${named} texts name the font of their signs`);
-  const wrong = before.fonts.map(([text, font], i) => [text, font.replace(/"?Signs"?, /, ''), after.fonts[i][1]]).filter(([, now, own]) => now !== own);
+  const wrong = before.fonts.map(([text, font], i) => [text, font.replace(/"?(Wide )?Signs"?, /, ''), after.fonts[i][1]]).filter(([, now, own]) => now !== own);
   expect(!wrong.length, `${what}: ${wrong.length} of ${before.fonts.length} texts have another font: ${wrong.slice(0, 2).map((one) => one.join(' | ')).join('; ')}`);
   const apart = await page.evaluate(
     async (shots) => {

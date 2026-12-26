@@ -348,7 +348,7 @@ async function oddWaits(browser, phone) {
   }
 }
 
-const EMOJI = [[0x1f54a, 0x1f385], [0x1f1e6, 0x7d5], [0x1f3fb], [0x65b, 0x3000], [0x1f34b, 0x1f3ff]].map((codes) => String.fromCodePoint(...codes));
+const EMOJI = [[0x1f54a, 0x1f385], [0x1f1e6, 0x7d5], [0x1f3fb], [0x65b, 0x3000], [0x1f34b, 0x1f3ff], [0x1f54a, 0x1f385, 0x2764], [0x1f54a, 0x1f385, 0x2600]].map((codes) => String.fromCodePoint(...codes));
 const BESIDE_PLAIN = 2000;
 const PLAIN = 'ordinary words';
 const HEAVY = {

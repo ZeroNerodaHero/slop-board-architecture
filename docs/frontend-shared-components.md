@@ -523,15 +523,24 @@ The font of the signs in a text. A plain sign is one whose font the browser pick
 sign, or a part of an emoji on its own. Hearts, tones on hands, whole flags, families and keycaps in colour are not, so a text with any
 number of them is drawn as ever.
 
-`export function signsIn`: What a text needs. `as ever` up to `SIGNS_MOST` plain signs. `named`: the whole text is drawn with `SIGN_FACE`, the
-font it stands in, whichever that is, with `Signs` behind it (`--signed`, which every `font-…` class sets beside its font, `infra/signed-fonts.ts`), a name (`@font-face` in `globals.css`, and in the admin's `index.css`) for the
-emoji font of the computer, for coloured emoji only. The system's own font comes first, so a sign it draws itself stays that one, and a
-computer without that font draws the text as it did. No sign is put in a box of its own, so no word moves. `named in sans`: the text has an arrow, a heart or
-another such sign that Geist or the system's font draws itself and the other fonts do not, so only a text in `font-sans` is named
-(`--signed-sans`). `late`: naming would change a
-pixel or not help, so the text is drawn as ever: a heart or a sun without its colour sign, or a tone that is not right
-after another sign, unless the text has no other plain sign and it is the first,
-or letters whose font the browser picks by what stands beside them: rare scripts, and korean with east asian punctuation. In Safari only marks on a wide space count, and only for the about pages.
+`export function signsIn`: What a text needs. `as ever` up to `SIGNS_MOST` plain signs. Over it, a text that a name leaves the same to the pixel is
+drawn whole with one of `FACES`: the font it stands in, whichever that is, with a name behind it (`@font-face` in `globals.css`, and in the admin's
+`index.css`) for the emoji font of the computer. Every `font-…` class sets these lists beside its font (`infra/signed-fonts.ts`). The font itself and the
+system's come first, so a sign they draw stays that one, and a computer without the emoji font draws the text as it did. No sign is put in
+a box of its own, so no word moves.
+
+- `named` (`Signs`, `--signed`): coloured emoji only.
+- `wide` (`Wide Signs`, `--wide`): hearts, suns, arrows and the like too. The browser colours such a sign, though it has no colour sign, when it stands
+  behind a plain sign with nothing between that starts anew: a new line, a coloured emoji, a hand, a flag, another alphabet. `hues` reads
+  which of them are coloured. All are: `wide`. None is: `named`.
+- `named in sans` and `wide in sans` (`--signed-sans`, `--wide-sans`): the arrows and others that Geist or the system's font draws itself would come out
+  two ways in the other fonts, so only a text in `font-sans` is named.
+- `late`: no name keeps every pixel, so the text is drawn as ever. Hearts of both kinds in one text, hearts in a text with letters or marks that `hues`
+  does not know (`KNOWN`), a tone that is not right after another sign (unless the text has no other plain sign and it is the first), and
+  letters whose font the browser picks by what stands beside them: rare ones (`RARE`), a mark without a letter of its own alphabet before it, and korean with
+  east asian punctuation.
+
+In Safari only marks on a wide space count, and only for the about pages.
 
 `export function lateSigns`: How many signs stay slow, for `textBound` and the about pages, which let such a text wait until it is near.
 

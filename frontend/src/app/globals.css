@@ -8,7 +8,13 @@
 @font-face {
   font-family: Signs;
   src: local('Apple Color Emoji'), local('AppleColorEmoji');
-  unicode-range: U+200D, U+FE0F, U+1F000-1F201, U+1F203-1F236, U+1F238-1FAFF, U+E0020-E007F;
+  unicode-range: U+200D, U+FE0F, U+1F000-1F16F, U+1F172-1F17D, U+1F180-1F201, U+1F203-1F236, U+1F238-1FAFF, U+E0020-E007F;
+}
+
+@font-face {
+  font-family: Wide Signs;
+  src: local('Apple Color Emoji'), local('AppleColorEmoji');
+  unicode-range: U+200D, U+2139, U+2194-2199, U+21A9-21AA, U+231A-23FF, U+24C2, U+25AA-25AB, U+25B6, U+25C0, U+25FB-25FE, U+2600-2638, U+263B-27BF, U+2934-2935, U+2B05-2B07, U+3297, U+3299, U+FE0F, U+1F000-1F201, U+1F203-1F236, U+1F238-1FAFF, U+E0020-E007F;
 }
 
 :root {
