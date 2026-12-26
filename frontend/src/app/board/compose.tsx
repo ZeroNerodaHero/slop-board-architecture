@@ -100,7 +100,7 @@ import { Tooltip } from '@/shared-components/Tooltip'
 import { useVoiceRecorder, type RecordedClip, type VoiceRecorder } from '@/shared-components/useVoiceRecorder'
 import { useEscapeHold } from '@/shared-components/window-hold'
 import { WaveBars } from '@/shared-components/ChatAudioPlayer'
-import { barsOf, clockOf } from '@/infra/chat-audio'
+import { barsOf, clockOf, soundStep } from '@/infra/chat-audio'
 import { moveKeyed } from '@/infra/media-row'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import { HUMAN_GONE, HumanCheck, useHumanTokens } from '@/app/board/human'
@@ -1880,14 +1880,14 @@ function VoiceChip({ clip, children }: { clip: RecordedClip; children: ReactNode
 
   useEffect(() => {
     if (!on) return
-    let frame = 0
+    let timer = 0
     const tick = () => {
       setAt(Math.round((el.current?.currentTime ?? 0) * 1000))
-      frame = requestAnimationFrame(tick)
+      timer = window.setTimeout(tick, soundStep(clip.durationMs, bars.length))
     }
-    frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
-  }, [on])
+    tick()
+    return () => window.clearTimeout(timer)
+  }, [on, clip.durationMs, bars.length])
 
   const toggle = () => {
     const audio = el.current

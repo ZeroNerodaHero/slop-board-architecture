@@ -53,6 +53,7 @@ import {
 import { hideVoicePip, pipCallKey, showVoicePip, voicePipHiddenAtom } from '@/infra/atoms/voice-pip-atoms';
 import { ackVoiceFail, type VoiceCall, voiceCallAtom } from '@/infra/atoms/voice-state';
 import { voiceLocalVideoAtom, voicePicturesAtom } from '@/infra/atoms/voice-video';
+import { drawWhileSeen } from '@/infra/draw-loop';
 import { useIsMobile } from '@/infra/mobile';
 import { failUnseen, micMetering, serverMutedIn } from '@/infra/voice-call';
 import { voiceAvatar } from '@/infra/voice-facts';
@@ -127,14 +128,16 @@ export function VoicePanel({
   useEffect(() => {
     const el = micButton.current;
     if (!metering || !el) return;
-    let frame = 0;
-    const paint = (now: number) => {
-      el.style.setProperty('--lvl', readVoiceMicLevel(now).toFixed(3));
-      frame = requestAnimationFrame(paint);
-    };
-    frame = requestAnimationFrame(paint);
+    let shown = '0';
+    const stop = drawWhileSeen(el, (now) => {
+      const level = readVoiceMicLevel(now).toFixed(2);
+      if (level === shown) return false;
+      shown = level;
+      el.style.setProperty('--lvl', level);
+      return true;
+    });
     return () => {
-      cancelAnimationFrame(frame);
+      stop();
       el.style.setProperty('--lvl', '0');
     };
   }, [metering]);

@@ -57,6 +57,10 @@ export function peaksFrom(levels: readonly number[], count = PEAK_COUNT): number
   return out.map((v) => Math.round(Math.min(1, v / loudest) * 100) / 100);
 }
 
+export function soundStep(lengthMs: number, steps: number): number {
+  return Math.min(100, Math.max(16, lengthMs / Math.max(1, steps)));
+}
+
 export function barsOf(peaks: readonly number[] | undefined, count = PEAK_COUNT): number[] {
   if (!peaks || peaks.length === 0) return Array.from({ length: count }, () => FLAT_PEAK);
   return Array.from({ length: count }, (_, i) => peaks[Math.min(peaks.length - 1, Math.floor((i * peaks.length) / count))] ?? FLAT_PEAK);
