@@ -750,22 +750,22 @@
   .setopt:disabled { opacity: .5; cursor: not-allowed; }
   @media (max-width: 980px) { .setcards { grid-template-columns: repeat(2, 1fr); } }
   @media (max-width: 720px) { .views { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; } .setv { grid-template-columns: 1fr; } .setnav { display: none; } .setkeys, .setcards { grid-template-columns: 1fr; } }
-  #slot-deploy, #slot-promote { width: min(24rem, calc(100vw - 2rem)); background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; box-sizing: border-box; }
-  #slot-deploy::backdrop, #slot-promote::backdrop { background: rgb(15 17 21 / .7); }
-  #slot-deploy .title, #slot-promote .title { margin: 0 36px 14px 0; padding-left: 8px; border-left: 2px solid var(--blue); font-weight: 600; line-height: 1.2; }
-  #slot-deploy form, #slot-promote form { display: flex; flex-direction: column; gap: 10px; }
+  #slot-promote { width: min(24rem, calc(100vw - 2rem)); background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); padding: 16px; box-sizing: border-box; }
+  #slot-promote::backdrop { background: rgb(15 17 21 / .7); }
+  #slot-promote .title { margin: 0 36px 14px 0; padding-left: 8px; border-left: 2px solid var(--blue); font-weight: 600; line-height: 1.2; }
+  #slot-promote form { display: flex; flex-direction: column; gap: 10px; }
   #slot-promote input:focus { outline: none; border-color: var(--blue); }
-  #slot-deploy .save, #slot-promote .save { min-width: 84px; }
-  #slot-deploy .foot, #slot-promote .foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-  #slot-deploy .x, #slot-promote .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; }
-  #slot-deploy .x svg, #slot-promote .x svg { display: block; width: 12px; height: 12px; stroke: currentColor; stroke-width: 2; }
-  #slot-deploy label, #slot-promote label { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; }
+  #slot-promote .save { min-width: 84px; }
+  #slot-promote .foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+  #slot-promote .x { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; }
+  #slot-promote .x svg { display: block; width: 12px; height: 12px; stroke: currentColor; stroke-width: 2; }
+  #slot-promote label { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; }
   @media (max-width: 767px) {
-    #slot-deploy, #slot-promote { margin: auto 0 0; width: 100%; max-width: 100%; border-width: 1px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
-    #slot-deploy .title, #slot-promote .title { margin: 6px 52px 18px 0; }
-    #slot-deploy .foot, #slot-promote .foot { margin-top: 12px; }
-    #slot-deploy .foot button, #slot-promote .foot button { flex: 1; min-height: 44px; }
-    #slot-deploy .x, #slot-promote .x { width: 44px; height: 44px; }
+    #slot-promote { margin: auto 0 0; width: 100%; max-width: 100%; border-width: 1px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+    #slot-promote .title { margin: 6px 52px 18px 0; }
+    #slot-promote .foot { margin-top: 12px; }
+    #slot-promote .foot button { flex: 1; min-height: 44px; }
+    #slot-promote .x { width: 44px; height: 44px; }
     #slot-promote label { min-height: 44px; }
   }
   #slot-promote label input { margin: 0; }
@@ -951,7 +951,6 @@
   <dialog id="gh-denied" aria-labelledby="gh-denied-text"><button id="gh-denied-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="gh-denied-text">that github account can't edit</p><div><button id="gh-denied-ok" type="button" class="btn">ok</button></div></dialog>
   <dialog id="note" aria-labelledby="note-text"><button id="note-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="note-text"></p><div class="foot"><button id="note-ok" type="button" class="btn">ok</button></div></dialog>
   <dialog id="ask" aria-labelledby="ask-text"><button id="ask-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="ask-text"></p><div class="foot"><button id="ask-no" type="button" class="btn">cancel</button><button id="ask-yes" type="button" class="btn bad"></button></div></dialog>
-  <dialog id="slot-deploy" aria-labelledby="slot-deploy-title"><button id="slot-deploy-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-deploy-title" class="title">deploy</p><form id="slot-deploy-form"><div class="foot"><button type="button" id="slot-deploy-cancel" class="btn">cancel</button><button type="submit" id="slot-deploy-go" class="btn save">deploy</button></div></form></dialog>
   <dialog id="slot-promote" aria-labelledby="slot-promote-title"><button id="slot-promote-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-promote-title" class="title">promote</p><form id="slot-promote-form"><p id="slot-promote-unknown" class="maybe">main's version unknown, may redeploy it</p><label><input id="slot-promote-voice" type="checkbox"> include voice</label><div class="foot"><button type="button" id="slot-promote-no" class="btn">cancel</button><button type="submit" id="slot-promote-go" class="btn save">promote</button></div></form></dialog>
   <main id="main" role="tabpanel"></main>
   <div id="says" role="status" aria-live="polite"></div>
@@ -1175,7 +1174,7 @@
   const mc = { data: null, error: null, at: 0 };
   const am = { data: null, error: null, at: 0, built: null };
   const MACHINES_EVERY = 5000;
-  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, open: '', picker: '', slots: null, pick: '', go: '', busy: {}, failed: {}, promote: '', choice: '', held: false, sub: 'deploys', drawer: null, grip: null, dsig: '', order: [], shown: null, rows: [] };
+  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false, open: '', picker: '', slots: null, busy: {}, failed: {}, promote: '', choice: '', held: false, sub: 'deploys', drawer: null, grip: null, dsig: '', order: [], shown: null, rows: [] };
   const DEPLOYS_SHOWN = 100;
   const bt = { data: null, error: '', at: 0, q: '', open: new Set(), days: new Set(), inner: new Set(), last: '', goto: '', shell: null, drawn: '', index: null };
   const BUILT_EVERY = 300000;
@@ -1457,7 +1456,7 @@
     const grow = new Map();
     for (const b of btns) {
       const r = box(b);
-      if (!r || b.closest('dialog, svg') || b.id === 'slot-deploy-go' || b.id === 'slot-promote-go') { clear(b); continue; }
+      if (!r || b.closest('dialog, svg') || b.id === 'slot-promote-go') { clear(b); continue; }
       const ex = Math.max(0, (HIT - r.width) / 2), ey = Math.max(0, (HIT - r.height) / 2);
       if (!ex && !ey) { clear(b); continue; }
       const c = clipOf(b);
@@ -6703,8 +6702,9 @@
     return rows.map((d) => {
       const cur = !!s.version && (d.release === s.version || (!!s.dep && d.release === s.dep.release));
       const going = !!work && asked === d.release;
-      const word = s.slot === 'main' ? 'promote' : 'deploy';
-      const row = button(`spick-row${cur ? ' cur' : ''}`, null, () => pickVersion(s.slot, d.release));
+      const word = s.slot === 'main' ? 'promote' : `deploy to ${s.slot}`;
+      const row = button(`spick-row${cur ? ' cur' : ''}`, null, (e) => pressVersion(e, s.slot, d.release));
+      row.addEventListener('keydown', (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); });
       row.disabled = cur || !!work;
       const mid = el('span', 'spick-mid');
       mid.append(el('span', 'spick-subj', d.subject || '—'), el('span', 'spick-sub mono', [d.commit.slice(0, 7), d.pr ? `#${d.pr}` : '', d.at ? roughAgo(d.at, now) : ''].filter(Boolean).join(' · ')));
@@ -6754,11 +6754,14 @@
       fill();
       listBox.scrollTop = 0;
     });
+    const drawnRows = () => [...listBox.querySelectorAll('.spick-row')].map((x) => `${x.querySelector('.spick-rel').textContent} ${x.disabled}`).join();
     pop.refresh = () => {
       const top = listBox.scrollTop;
+      const drawn = drawnRows();
       const was = document.activeElement && listBox.contains(document.activeElement) ? document.activeElement : null;
       const had = was && was.querySelector('.spick-rel') ? was.querySelector('.spick-rel').textContent : null;
       fill();
+      if (drawnRows() !== drawn) hold();
       listBox.scrollTop = top;
       if (was) {
         const row = had && [...listBox.querySelectorAll('.spick-row')].find((r) => !r.disabled && r.querySelector('.spick-rel').textContent === had);
@@ -6773,6 +6776,7 @@
     pop.rowsSig = JSON.stringify([data.version, data.deploys.length, versionsSig(data), slotRows(data, slotInfo()).find((r) => r.slot === slot), dp.busy[slot] || '']);
     pop.showPopover();
     placePicker(box, pop);
+    arm();
     input.focus();
   }
 
@@ -6798,14 +6802,19 @@
     if (was !== slot) openPicker(slot);
   }
 
+  function pressVersion(e, slot, version) {
+    if (dp.picker !== slot || (slot !== 'main' && (!armed(e) || slid(e)))) return;
+    pickVersion(slot, version);
+  }
+
   function pickVersion(slot, version) {
     closePicker(true);
     if (runsAlready(slot, version)) {
-      note(`${slot} is already on ${version}`);
+      note(`${slot} is already on ${version}`, slot);
       return;
     }
     if (slot === 'main') openPromote(version);
-    else openSlotDeploy(version, slot);
+    else deployTo(slot, version);
   }
 
   document.addEventListener('click', (e) => {
@@ -6825,7 +6834,9 @@
   });
   window.addEventListener('resize', () => {
     const box = dp.picker && document.querySelector(`.scard[data-slot="${dp.picker}"]`);
-    if (box && pickEl) placePicker(box, pickEl);
+    if (!box || !pickEl) return;
+    placePicker(box, pickEl);
+    hold();
   });
 
   const BUILD_HEX = /^[0-9a-f]{7,40}$/;
@@ -6869,7 +6880,7 @@
       if (!version) return { ...e, word: why };
       const on = !!s.version && !!s.commit && (s.commit.startsWith(build) || build.startsWith(s.commit));
       if (runsAlready(slot, version) || on) return { ...e, shown: now, word: 'current', g: 'up' };
-      if (['lost track', 'timed out', 'failed'].includes(w.word)) return { ...e, word: w.word, g: w.g, ok: true };
+      if (['lost track', 'timed out', 'failed'].includes(w.word)) return { ...e, shown: `${w.word} → ${version}`, word: 'deploy', g: 'go', ok: true };
       return { ...e, word: 'deploy', g: 'go', ok: true };
     }), mainEntry(build, version, why, main, info, runs)];
   }
@@ -7025,7 +7036,7 @@
   const heldBuild = (build) => !!dp.data && dp.data.machines.some((m) => m.pages && m.pages.releases.some((r) => r.build === build));
 
   function pressChoice(e, b) {
-    if (e.detail > 1 || performance.now() - choiceAt < 500) return;
+    if (e.detail > 1 || performance.now() - choiceAt < 500 || nearOpen(e) || slid(e)) return;
     if (document.querySelector('dialog[open]')) return;
     const build = dp.choice;
     if (!build || !choiceEl || !dp.data) return;
@@ -7120,6 +7131,7 @@
     tr.classList.add('bopen');
     btn.setAttribute('aria-expanded', 'true');
     choiceAt = performance.now();
+    arm();
     const open = choiceItems().filter((b) => b.dataset.slot !== 'main' && !b.disabled);
     const first = side === 'below' ? open[0] : open[open.length - 1];
     (first || menu).focus({ preventScroll: true });
@@ -8663,7 +8675,9 @@
     $me.replaceChildren(who);
   }
 
-  function note(text) {
+  let noteSlot = '';
+  function note(text, slot = '') {
+    noteSlot = slot;
     document.getElementById('note-text').textContent = text;
     if (!$note.open) $note.showModal();
     document.getElementById('note-ok').focus();
@@ -8704,7 +8718,10 @@
   }, SAY_STEP);
 
   for (const id of ['note-x', 'note-ok']) document.getElementById(id).addEventListener('click', () => $note.close());
-  $note.addEventListener('close', () => arm());
+  $note.addEventListener('close', () => {
+    arm();
+    if (noteSlot) focusSlot(noteSlot);
+  });
 
   const $ask = document.getElementById('ask');
   const $askYes = document.getElementById('ask-yes');
@@ -8729,9 +8746,7 @@
   $ask.addEventListener('cancel', (e) => { if ($askYes.disabled) e.preventDefault(); });
   for (const id of ['ask-x', 'ask-no']) document.getElementById(id).addEventListener('click', () => { if (!$askYes.disabled) $ask.close(); });
 
-  const $slotDeploy = document.getElementById('slot-deploy');
   const $slotPromote = document.getElementById('slot-promote');
-  const $slotGo = document.getElementById('slot-deploy-go');
   const $promoteGo = document.getElementById('slot-promote-go');
   function focusSlot(slot) {
     const box = document.querySelector(`.scard[data-slot="${slot}"]`);
@@ -8741,13 +8756,19 @@
   let openedAt = 0;
   let openPress = null;
   let lastPress = null;
-  document.addEventListener('pointerdown', (e) => { lastPress = { x: e.clientX, y: e.clientY }; }, true);
+  document.addEventListener('pointerdown', (e) => { lastPress = { x: e.clientX, y: e.clientY, on: e.target, slid: false }; }, true);
+  document.addEventListener('pointermove', (e) => { if (lastPress && e.pointerType !== 'mouse' && Math.hypot(e.clientX - lastPress.x, e.clientY - lastPress.y) > 10) lastPress.slid = true; }, true);
+  document.addEventListener('scroll', (e) => { if (lastPress && e.target.contains(lastPress.on)) lastPress.slid = true; }, true);
   document.addEventListener('keydown', () => { lastPress = null; }, true);
   function arm() {
     openedAt = performance.now();
     armedAt = openedAt + 500;
     openPress = lastPress;
   }
+  function hold() {
+    armedAt = performance.now() + 500;
+  }
+  const slid = (e) => !!(e.detail && lastPress && lastPress.slid);
   const CHECK_MS = 4000;
   async function freshSlots() {
     const before = dp.slotsRead || 0;
@@ -8758,7 +8779,7 @@
   }
   const nearOpen = (e) => !!(e && e.detail && openPress) && performance.now() - openedAt < 1500 && Math.hypot(e.clientX - openPress.x, e.clientY - openPress.y) <= 32;
   const armed = (e) => performance.now() >= armedAt && !(e && e.detail > 1) && !nearOpen(e);
-  for (const b of [$slotGo, $promoteGo]) b.addEventListener('click', (e) => { if (!armed(e)) e.preventDefault(); });
+  $promoteGo.addEventListener('click', (e) => { if (!armed(e)) e.preventDefault(); });
   document.querySelector('#slot-promote label').addEventListener('click', (e) => { if (performance.now() < armedAt) e.preventDefault(); });
   let sentAt = -Infinity;
   let sentPress = null;
@@ -8769,21 +8790,14 @@
   }, true);
   function atWork(slot) {
     if (!dp.busy[slot] && !(dp.data && workWord(slotRows(dp.data, slotInfo()).find((r) => r.slot === slot)))) return false;
-    note(`${slot} already has a deploy going`);
+    note(`${slot} already has a deploy going`, slot);
     return true;
   }
-  function openSlotDeploy(version, slot) {
+  function deployTo(slot, version) {
+    markSent();
+    focusSlot(slot);
     if (atWork(slot)) return;
-    if (runsAlready(slot, version)) {
-      note(`${slot} is already on ${version}`);
-      return;
-    }
-    dp.pick = version;
-    dp.go = slot;
-    document.getElementById('slot-deploy-title').textContent = `deploy ${version} to ${slot}`;
-    arm();
-    $slotDeploy.showModal();
-    document.getElementById('slot-deploy-cancel').focus();
+    startRun(slot, version, () => sendJson('/api/monitor/slots/deploy', { slot, version }));
   }
   function openPromote(version) {
     if (atWork('main')) return;
@@ -8796,9 +8810,7 @@
     $slotPromote.showModal();
     document.getElementById('slot-promote-no').focus();
   }
-  $slotDeploy.addEventListener('close', () => focusSlot(dp.go));
   $slotPromote.addEventListener('close', () => focusSlot('main'));
-  for (const id of ['slot-deploy-x', 'slot-deploy-cancel']) document.getElementById(id).addEventListener('click', () => $slotDeploy.close());
   for (const id of ['slot-promote-x', 'slot-promote-no']) document.getElementById(id).addEventListener('click', () => $slotPromote.close());
 
   const TURN_MS = 3000;
@@ -8936,25 +8948,17 @@
     }
   }
 
-  function shut(d) {
+  function markSent() {
     sentAt = performance.now();
     sentPress = lastPress;
-    d.close();
   }
-  document.getElementById('slot-deploy-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    if (!$slotDeploy.open || !armed()) return;
-    const version = dp.pick;
-    const slot = dp.go;
-    shut($slotDeploy);
-    startRun(slot, version, () => sendJson('/api/monitor/slots/deploy', { slot, version }));
-  });
   document.getElementById('slot-promote-form').addEventListener('submit', (e) => {
     e.preventDefault();
     if (!$slotPromote.open || !armed()) return;
     const version = dp.promote;
     const voice = document.getElementById('slot-promote-voice').checked;
-    shut($slotPromote);
+    markSent();
+    $slotPromote.close();
     startRun('main', version, () => sendJson('/api/monitor/slots/promote', { version, voice }));
   });
 
