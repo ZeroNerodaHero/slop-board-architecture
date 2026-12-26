@@ -1572,6 +1572,11 @@ for (const [md, [from, start, to, end], text, want] of [
   ['> {lg|one two}\n\n> {lg|six ten}', ['two', 1, 'six', 2], 'a\nb', '> {lg|one ta}\n\n> {lg|bx ten}'],
   ['**one two**\n**six ten**', ['two', 1, 'six', 2], 'a\nb', '**one ta**\n\n**bx ten**'],
   ['one two\n\n{lg|**six ten**}', ['two', 1, 'six', 2], 'a\nb', 'one ta\n\n**{lg|bx ten}**'],
+  ['one two\n\n{lg|**six ten**}\n\nend', ['two', 3, 'six', 0], 'a\nb\nc', 'one twoa\n\n**{lg|b}**\n\n**{lg|csix ten}**\n\nend'],
+  ['one two\n\n{lg|**six ten**}\n\nend', ['two', 1, 'six', 2], 'a\nb\nc', 'one ta\n\n**{lg|b}**\n\n**{lg|cx ten}**\n\nend'],
+  ['one two\n\n{lg|**six ten**}\n\nend', ['two', 3, 'six', 0], 'a\nb\nc\nd', 'one twoa\n\n**{lg|b}**\n\n**{lg|c}**\n\n**{lg|dsix ten}**\n\nend'],
+  ['one two\n\n{xl|*six ten*}\n\nend', ['two', 3, 'six', 0], 'a\nb\nc', 'one twoa\n\n*{xl|b}*\n\n*{xl|csix ten}*\n\nend'],
+  ['one two\n\n{lg|~~six ten~~}\n\nend', ['two', 3, 'six', 0], 'a\nb\nc', 'one twoa\n\n~~{lg|b}~~\n\n~~{lg|csix ten}~~\n\nend'],
   ['one two\n\n{lg|**six ten**}', ['two', 1, 'six', 2], 'pp', ENGINE === 'chromium' ? 'one tpp**{lg|x ten}**' : 'one tpp{lg|**x ten**}']
 ])
   for (const [how, keys] of [

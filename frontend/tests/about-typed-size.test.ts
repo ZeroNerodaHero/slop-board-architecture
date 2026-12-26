@@ -3,8 +3,10 @@ import './alias.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { pageOf } from './fake-editor.ts';
+
 const { SIZES } = await import('../src/shared-components/about/drawing-cost.ts');
-const { sizesBetween } = await import('../src/shared-components/about/typed-size.ts');
+const { pastedSizes, sizesBetween } = await import('../src/shared-components/about/typed-size.ts');
 
 const pixels = (from: number, sizes: readonly string[]) => sizes.reduce((px, size) => ((SIZES[size] ?? 1) > 1 ? Math.min(px * (SIZES[size] ?? 1), 128) : px * (SIZES[size] ?? 1)), from);
 
@@ -32,4 +34,25 @@ test('the same pixels or pixels of no size name nothing', () => {
   assert.deepEqual(sizesBetween(14, 14, 128), []);
   assert.equal(sizesBetween(14, 15, 128), null);
   assert.equal(sizesBetween(14, 300, 128), null);
+});
+
+test('the size mark of a paste is out while the paste is undone, and the same one comes back', () => {
+  const root = pageOf('<p>one</p><p><strong><span data-size="lg">two</span></strong></p>');
+  const [line, strong, span] = root.querySelectorAll('p,strong,span').slice(1);
+  const style = { fontSize: '', removeProperty: () => (style.fontSize = '') };
+  Object.assign(strong!, { style });
+  const box = root as unknown as HTMLElement;
+  const pastes = pastedSizes();
+  assert.equal(pastes.takeOff(box), false);
+  pastes.note(box, [{ el: strong, px: '17.5px', spans: [span] } as never]);
+  assert.equal(pastes.takeOff(box), true);
+  assert.equal(root.innerHTML, '<p>one</p><p><strong>two</strong></p>');
+  assert.equal(style.fontSize, '17.5px');
+  strong!.remove();
+  assert.equal(pastes.putOn(box), false);
+  line!.append(strong!);
+  assert.equal(pastes.putOn(box), true);
+  assert.equal(root.innerHTML, '<p>one</p><p><strong><span data-size="lg">two</span></strong></p>');
+  assert.equal(root.querySelector('span'), span);
+  assert.equal(style.fontSize, '');
 });
