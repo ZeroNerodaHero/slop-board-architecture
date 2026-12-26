@@ -558,6 +558,39 @@ test('a locked line that was opened stays opened', async () => {
   assert.equal(line(ALL - 119)?.text, `open ${ALL - 119}`)
 })
 
+for (const locked of [false, true])
+  for (const [away, live] of [[400, 3], [320, 1]] as const)
+    test(`${away} ${locked ? 'locked ' : ''}lines while the link was down, ${live} heard before the chat loads again: the way down misses none`, async () => {
+      const seen: [number, number] = [ALL - 125, ALL - 115]
+      if (locked) sealed = new Set(range(ALL - 200, ALL + away + live))
+      await opened(3, seen)
+      const open = (id: number) => `open ${id}`
+      if (locked) store.set(dmThreadsAtom, { bob: { ...thread(), lines: thread().lines.map((l) => ({ ...l, text: open(l.id), lock: 'ok' as const })) } })
+      const newest = ALL + away + live
+      refuses = (what) => what === 'newest'
+      await linkLost(() => mail.push(...range(ALL + 1, ALL + away)))
+      for (const id of range(ALL + away + 1, newest)) {
+        mail.push(id)
+        Socket.live!.hear({ type: 'dm', ...lineAt(id) })
+      }
+      await rest()
+      assert.equal(ids().at(-1), newest)
+      refuses = () => false
+      await until(() => thread().loaded, 'the chat loads again')
+      whole()
+      for (const id of range(...seen)) assert.equal(line(id)?.text, locked ? open(id) : `line ${id}`)
+      assert.deepEqual(thread().missed!.map((l) => l.id), range(ALL + 1, newest))
+      assert.equal(store.get(dmsAtom)[0]!.last?.id, newest)
+      await toTheEnd()
+      assert.equal(ids().at(-1), newest)
+      if (locked) assert.ok(thread().lines.every((l) => l.sealed))
+      store.set(dmReadingAtom, null)
+      hideDms()
+      openDm(person('bob'))
+      await pass(500)
+      assert.deepEqual(ids(), range(newest - 49, newest))
+    })
+
 test('one press goes from far back to the newest lines after a lost connection', async () => {
   await opened(12, [ALL - 640, ALL - 630])
   const land = held()

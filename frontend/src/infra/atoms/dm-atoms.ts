@@ -863,15 +863,19 @@ async function fetchThread(name: string, quiet = false, latest = false, again = 
       const past = (prev?.lines ?? []).filter((l) => !only || l.id >= doubt);
       const known = new Set(heldIn(prev).map((l) => l.id));
       const since = lastHeard(prev) ?? prev?.lines.at(-1)?.id ?? Infinity;
-      const came = [...there].filter(([id]) => id > since && !known.has(id)).map(([id, from]) => ({ id, from }));
+      const came = [...there].filter(([id]) => id > since && !known.has(id)).map(([id, from]) => ({ id, from })).sort((x, y) => x.id - y.id);
       const [top, end] = [past[0]?.id ?? 0, past.at(-1)?.id ?? 0];
       const apartNow = !!prev?.missed && fresh.length > 0 && fresh[0]!.id > end;
       const away = !load.latest && past.length > 0 && readsBack(name) && (long || !!prev?.missed);
       const live = late.redo(sinceRenamed(liveAfter(load, lines), me));
+      const gap = came.find(({ id }) => id > top)?.id ?? Infinity;
+      const kept = past.filter((l) => l.id < gap);
+      const below = past.filter((l) => l.id > gap);
+      if (away && below.length > 0) noteNewest(name, below.at(-1)!);
       return {
         ...prev,
-        lines: away ? merge(past, fresh.filter((l) => known.has(l.id) && l.id >= top && l.id <= end)) : merge(merge(apartNow ? [] : past.filter((l) => l.id >= from), fresh), live),
-        missed: away ? [...(prev?.missed ?? []), ...came].sort((x, y) => x.id - y.id) : undefined,
+        lines: away ? merge(kept, fresh.filter((l) => known.has(l.id) && l.id >= top && l.id <= end && l.id < gap)) : merge(merge(apartNow ? [] : past.filter((l) => l.id >= from), fresh), live),
+        missed: away ? [...(prev?.missed ?? []), ...came, ...below.map(({ id, from }) => ({ id, from }))].sort((x, y) => x.id - y.id) : undefined,
         came: (prev?.came ?? 0) + came.length,
         loaded: !early,
         drawn: true,
