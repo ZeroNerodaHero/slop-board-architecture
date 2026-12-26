@@ -216,7 +216,7 @@ export function UserPanel() {
     if (leaving.current !== null) window.clearTimeout(leaving.current);
     leaving.current = window.setTimeout(() => {
       leaving.current = null;
-      store.set(friendsOpenAtom, false);
+      if (!window.matchMedia(MOBILE_QUERY).matches) store.set(friendsOpenAtom, false);
     }, LEAVE_GRACE_MS);
   }
   function closeFriends() {
