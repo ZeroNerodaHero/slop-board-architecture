@@ -463,16 +463,17 @@ const withGroups = () => {
     '/api/groups/den/emotes': { emotes: [], max: 50, manage: true }
   };
 };
-const readsOf = (page) => {
+const readsOf = (page, from = 0) => {
   const reads = [];
   page.on('request', (request) => {
     const at = new URL(request.url()).pathname.match(/^\/api\/groups\/(\w+)\/channels\/(\w+)\/read$/);
-    if (at && request.method() === 'PUT') reads.push(`${at[1]}/${at[2]}`);
+    if (at && request.method() === 'PUT' && request.postDataJSON().id >= from) reads.push(`${at[1]}/${at[2]}`);
   });
   return reads;
 };
+const NEW_LINE = 20;
 const newLine = async (page, net) => {
-  tell(net, { type: 'notification', to: 'ann', ...news(20, 'chat', 'pal1', { text: 'more words', channel: 'club/general' }) });
+  tell(net, { type: 'notification', to: 'ann', ...news(NEW_LINE, 'chat', 'pal1', { text: 'more words', channel: 'club/general' }) });
   await wait(500);
 };
 async function readsNothing(page, net, reads) {
@@ -495,6 +496,26 @@ const drawer = async (page) => {
   await page.locator('#group-drawer-open').tap();
   await page.locator('#group-drawer #group-manage-open').waitFor();
 };
+const LONG = 30;
+const LINK = ' https://example.org/words';
+const longChat = (line) => Array.from({ length: LONG }, (_, i) => line(i));
+async function overNewest(page, list) {
+  const at = await page.evaluate((sel) => {
+    const { top } = document.querySelector(sel).getBoundingClientRect();
+    const { left, top: y, height } = [...document.querySelectorAll(`${sel} [data-id] a[data-site], ${sel} [data-id] a[target=_blank]`)].map((a) => a.getBoundingClientRect()).find((a) => a.top > top + 60);
+    return [left + 20, y + height / 2];
+  }, list);
+  await page.touchscreen.tap(...at);
+  await page.locator('#leave-site[open]').waitFor();
+  await wait(500);
+  const now = await page.evaluate((sel) => {
+    const rows = [...document.querySelectorAll(`${sel} [data-id]`)].map((row) => row.getBoundingClientRect());
+    const sheet = document.querySelector('#leave-site').getBoundingClientRect().top;
+    const { top } = document.querySelector(sel).getBoundingClientRect();
+    return { newest: rows.at(-1).top >= sheet, older: rows.some((row) => row.top >= top && row.bottom < sheet) };
+  }, list);
+  same(now, { newest: true, older: true }, 'the newest line under the sheet, older ones above it');
+}
 const COVERS = {
   nothing: { seen: true, cover: async () => undefined, uncover: async () => undefined },
   'search results': { cover: async (page) => (await drawer(page), search(page)), uncover: noHits },
@@ -1033,6 +1054,65 @@ const CASES = {
       }
     ])
   ),
+  ...Object.fromEntries(
+    [[844, 390], [932, 430]].flatMap(([width, height]) =>
+      Object.entries({
+        'scrolled to': (page) => page.getByText('words in club').first().evaluate((row) => row.scrollIntoView({ block: 'center' })),
+        'on the screen after turning back': (page) => page.setViewportSize({ width: 390, height: 844 })
+      }).map(([way, show]) => [
+        `a group line that comes below the screen of a phone turned to ${width}x${height} stays unread, and is read once when it is ${way}`,
+        async (start) => {
+          const { page, net } = await start('/groups/club', [], undefined, false, withGroups());
+          await page.getByText('words in club').first().waitFor();
+          await wait(500);
+          await page.setViewportSize({ width, height });
+          await wait(600);
+          const top = () => page.evaluate(() => document.querySelector('#chat-lines').getBoundingClientRect().top - innerHeight);
+          expect((await top()) >= 0, `the chat starts ${-(await top())} px above the end of the screen`);
+          const reads = readsOf(page, NEW_LINE);
+          await readsNothing(page, net, reads);
+          await wait(1700);
+          same(reads, [], 'the channels marked read below the screen');
+          await show(page);
+          await wait(2500);
+          same(reads, ['club/general'], 'the channels marked read once the line shows');
+        }
+      ])
+    )
+  ),
+  'a group line that comes under the sheet of a link stays unread until it is closed, and is then read once': async (start) => {
+    const own = withGroups();
+    own['/api/groups/club/messages'].general = longChat((i) => word(NOW - (LONG - i) * 60000, 'general', `line ${i}${LINK}`));
+    const { page, net } = await start('/groups/club', [], undefined, false, own);
+    await page.getByText(`line ${LONG - 1} `).first().waitFor();
+    await wait(800);
+    const reads = readsOf(page, NEW_LINE);
+    await overNewest(page, '#chat-lines');
+    await readsNothing(page, net, reads);
+    await wait(1700);
+    same(reads, [], 'the channels marked read under the sheet');
+    await gone('#leave-site')(page);
+    await wait(2500);
+    same(reads, ['club/general'], 'the channels marked read once the sheet is closed');
+  },
+  'a message that comes under the sheet of a link stays unread until it is closed, and is then read once': async (start) => {
+    const said = longChat((i) => ({ id: i + 1, from: 'pal1', to: 'ann', text: `line ${i}${LINK}`, at: NOW - (LONG - i) * 60000 }));
+    const { page, net, files, box } = await withUnread(start, { read: 1, puts: 0, lines: said });
+    cutOff(files);
+    await page.locator('#friend-pal1').tap();
+    await page.locator('#friend-chat').getByText(`line ${LONG - 1} `).first().waitFor();
+    await wait(800);
+    same([box.puts, box.read], [1, LONG], 'marked read once it opened');
+    await overNewest(page, '#friend-chat-log');
+    const live = { id: LONG + 1, from: 'pal1', to: 'ann', text: 'one more', at: NOW };
+    box.lines = [...said, live];
+    tell(net, { type: 'dm', ...live });
+    await wait(1200);
+    same(box.puts, 1, 'the marks under the sheet');
+    await gone('#leave-site')(page);
+    await wait(1200);
+    same([box.puts, box.read], [2, LONG + 1], 'the marks once the sheet is closed');
+  },
   'a message that comes behind the search hits of its chat stays unread until they are closed': async (start) => {
     const { page, context, net, files, box } = await withUnread(start);
     cutOff(files);

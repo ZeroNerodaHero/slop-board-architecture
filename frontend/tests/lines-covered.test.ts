@@ -74,7 +74,16 @@ const ALL = box(0, 0, 390, 844)
 test('lines nothing lies over, and lines not drawn, are not covered', () => {
   assert.equal(covered(element({ at: PHONE })), false)
   assert.equal(covered(null, [element({ at: ALL })]), false)
-  assert.equal(covered(element({ at: box(0, 900, 390, 1600) }), [element({ at: ALL })]), false)
+  assert.equal(covered(element({ at: box(0, 0, 0, 0) }), [element({ at: ALL })]), false)
+  assert.equal(covered(element({ at: box(0, 900, 0, 900) }), [element({ at: ALL })]), false)
+})
+
+test('lines wholly below the page are not on the screen, lines wholly above it change nothing', () => {
+  assert.equal(covered(element({ at: box(0, 900, 390, 1600) })), true)
+  assert.equal(covered(element({ at: box(0, 844, 390, 1600) })), true)
+  assert.equal(covered(element({ at: box(0, 900, 390, 1600), rows: [box(8, 1000, 200, 1040)] })), true)
+  assert.equal(covered(element({ at: box(0, 820, 390, 1600) })), false)
+  assert.equal(covered(element({ at: box(0, -700, 390, 0) })), false)
 })
 
 test('lines hidden behind search results are covered', () => {
@@ -117,6 +126,29 @@ test('a cover that ends in the empty room under the last line covers the lines',
   assert.equal(covered(element({ at: PHONE, rows }), upTo(740)), false)
   assert.equal(covered(element({ at: PHONE }), upTo(746)), false)
   assert.equal(covered(element({ at: PHONE, rows }), [element({ at: box(0, 650, 390, 844) })]), false)
+})
+
+test('a window that blocks the page covers the lines once the whole last line is under it', () => {
+  const rows = [box(8, 600, 382, 640), box(8, 700, 382, 745)]
+  const lines = element({ at: PHONE, rows })
+  const sheet = (at: ReturnType<typeof box>, modal = true) => [element({ at, modal })]
+  assert.equal(covered(lines, sheet(box(0, 650, 390, 844))), true)
+  assert.equal(covered(lines, sheet(box(0, 650, 390, 844), false)), false)
+  assert.equal(covered(lines, sheet(box(0, 720, 390, 844))), false)
+  assert.equal(covered(lines, sheet(box(0, 60, 390, 500))), false)
+  assert.equal(covered(lines, sheet(box(0, 60, 390, 660))), false)
+  assert.equal(covered(lines, sheet(box(30, 650, 390, 844))), false)
+  assert.equal(covered(lines, sheet(box(0, 650, 360, 844))), false)
+  assert.equal(covered(element({ at: PHONE }), sheet(box(0, 650, 390, 844))), false)
+  assert.equal(covered(element({ at: PHONE, rows, z: '51' }), [element({ at: box(0, 650, 390, 844), modal: true, visibility: 'hidden' })]), false)
+})
+
+test('only the part of the last line inside its box has to be under the window', () => {
+  const lines = (top: number) => element({ at: PHONE, rows: [box(8, top, 382, top + 80)] })
+  const sheet = [element({ at: box(0, 650, 390, 758), modal: true }), element({ at: box(0, 700, 390, 844), modal: true })]
+  assert.equal(covered(lines(720), sheet), true)
+  assert.equal(covered(lines(690), sheet.slice(1)), false)
+  assert.equal(covered(lines(800), sheet), false)
 })
 
 test('a last line scrolled out of its box changes nothing', () => {
