@@ -1398,8 +1398,9 @@ export function markRead(name: string) {
 }
 
 function readUpTo(name: string, id: number | undefined, mark = readTurns.mark) {
-  if (!find(name) || !id) return;
-  setUnread(name, theirsAfter(name, id).length);
+  const dm = find(name);
+  if (!dm || !id) return;
+  setUnread(name, Math.min(dm.unread, theirsAfter(name, id).length));
   const read = { id, asks: Infinity };
   reads.set(name, read);
   mark(name, read);

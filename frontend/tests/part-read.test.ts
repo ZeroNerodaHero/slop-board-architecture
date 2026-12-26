@@ -7,7 +7,7 @@ await setStage([], '/', /nothing\.tsx$/)
 
 const { startEvents } = await import('../src/infra/events.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { closeAllDms, dmsAtom, dmsShown, dmThreadsAtom, hideDms, loadDms, loadThread, openDmWith } = await import('../src/infra/atoms/dm-atoms.ts')
+const { closeAllDms, dmResultsAtom, dmsAtom, dmsShown, dmThreadsAtom, hideDms, loadDms, loadThread, openDmWith } = await import('../src/infra/atoms/dm-atoms.ts')
 const { forgetNotifications, loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -28,6 +28,8 @@ interface Inbox {
 
 let who: string | null = null
 let failing = false
+let readsFail = false
+let leave: () => void = () => undefined
 let ids = 0
 let inboxes = new Map<string, Inbox>()
 const inboxOf = (name: string) => {
@@ -42,6 +44,7 @@ const between = (me: string, peer: string) => inboxOf(me).lines.filter((l) => l.
 stage.answer = (path) => {
   if (failing) return down()
   const me = who
+  if (path.endsWith('/read')) return readsFail ? down() : says(200, {})
   if (path === DMS) {
     const peers = me ? [...new Set(inboxOf(me).lines.map((l) => (l.from === me ? l.to : l.from)))] : []
     return says(200, peers.map((name) => ({ id: `id-${name}`, name, avatar: null, verified: true, bio: '', presence: 'online', last: drawn(between(me!, name).at(-1)!), unread: unreadOn(me!, name) })))
@@ -98,7 +101,7 @@ await pass(50)
 
 let old: number[] = []
 beforeEach(async () => {
-  failing = false
+  failing = readsFail = false
   inboxes = new Map()
   stage.line = null
   stage.holds = /^\/api\/(dms|notifications)$/
@@ -107,7 +110,11 @@ beforeEach(async () => {
   assert.deepEqual([number(), bell()], [4, ['bob']])
 })
 afterEach(async () => {
-  failing = false
+  failing = readsFail = false
+  store.set(dmResultsAtom, null)
+  hideDms()
+  leave()
+  leave = () => undefined
   await become(null)
   await pass(QUIET_MS)
 })
@@ -335,6 +342,27 @@ for (const next of ['cat', null])
       await become('ann')
       assert.equal(number(), 1)
     })
+
+for (const further of [true, false])
+  test(`a mark sent again after the link was away ${further ? 'and another device read further ' : ''}counts what the server counts`, async () => {
+    leave = dmsShown()
+    readsFail = true
+    openDmWith('bob')
+    await pass(100)
+    store.set(dmResultsAtom, { name: 'bob', query: 'words', lines: [] })
+    link(false)
+    const missed = [save(), save(), save()].map((one) => one.line.id)
+    inboxOf('ann').read.set('bob', further ? missed[1]! : old[3]!)
+    link(true)
+    await pass(50)
+    readsFail = false
+    stage.asks.length = 0
+    await pass(QUIET_MS)
+    assert.equal(stage.asks.filter((one) => one.path === '/api/dm/bob/read').length, 1)
+    assert.equal(number(), further ? 1 : 3)
+    await pass(60_000)
+    assert.equal(number(), further ? 1 : 3)
+  })
 
 test('a refresh that fails keeps the old number, and a later one puts it right', async () => {
   failing = true
