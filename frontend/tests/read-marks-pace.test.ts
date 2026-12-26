@@ -46,6 +46,7 @@ let bellMarks = 0
 let inboxGate: Promise<void> | null = null
 let inboxFails: Fails | null = null
 const noticeOf = ({ id, channel, read }: Notice) => ({ id, kind: 'chat', name: 'bob', actor: 'u-bob', verified: true, avatar: null, at: id, read, text: 'hi', session: null, channel })
+const cutBy = (signal?: AbortSignal | null) => (signal ? new Promise<never>((_, cut) => signal.addEventListener('abort', () => cut(signal.reason as Error))) : new Promise<never>(nothing))
 const saveRead = (channel: string, upTo: number) => void (saved = saved.map((n) => (n.channel === channel && n.id <= upTo ? { ...n, read: true } : n)))
 
 globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
@@ -57,7 +58,7 @@ globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
     puts.push({ chat: chat[1] ?? `${chat[2]}/${chat[3]}`, id, by, at: Date.now() - began, keepalive: init.keepalive === true })
     order.push(`read ${id}`)
     const fail = down.includes(puts.at(-1)!.chat) ? { status: 503 } : fails
-    await putGate
+    await Promise.race([putGate, cutBy(init.signal)])
     if (fail === 'cut') throw new TypeError('Failed to fetch')
     if (!fail && chat[2]) saveRead(`${chat[2]}/${chat[3]}`, id)
     return fail ? Response.json(fail.body ?? { error: 'no' }, { status: fail.status }) : new Response(null, { status: 204 })
@@ -760,3 +761,101 @@ test('a list that fails after a lost mark changes nothing for the next account',
   await pass(60_000, 250)
   assert.deepEqual([store.get(notificationsAtom), inboxAsks], [[], []])
 })
+
+for (const chat of CHATS) {
+  test(`${chat.name}: a mark that never gets an answer is sent again, and once when that one lands`, async () => {
+    await shown(chat)
+    gate()
+    await chat.line(101)
+    await pass(29_000, 250)
+    assert.deepEqual(ids(chat.name), [101])
+    putGate = null
+    await pass(3000)
+    assert.deepEqual([ids(chat.name), chat.unread()], [[101, 101], 0])
+    assert.ok(puts.every((put) => put.keepalive))
+    await pass(120_000, 250)
+    win.dispatchEvent(new Event('online'))
+    await pass(5000)
+    assert.deepEqual(ids(chat.name), [101, 101])
+  })
+
+  test(`${chat.name}: a slow answer is waited for, and nothing is sent twice`, async () => {
+    await shown(chat)
+    for (const id of [101, 102, 103]) {
+      const come = gate()
+      await chat.line(id)
+      await pass(25_000, 250)
+      come()
+      await pass(1000)
+    }
+    await pass(60_000, 250)
+    assert.deepEqual([ids(chat.name), chat.unread()], [[101, 102, 103], 0])
+  })
+
+  test(`${chat.name}: marks with no answer for ten minutes go out about once a minute, and one lands on a return to the page`, async () => {
+    await shown(chat)
+    gate()
+    await chat.line(101)
+    await pass(600_000, 250)
+    const lost = ids(chat.name).length
+    assert.ok(lost >= 9 && lost <= 16, `${lost} marks in ten minutes`)
+    while (ids(chat.name).length === lost) await pass(250, 250)
+    await pass(30_250, 250)
+    putGate = null
+    win.dispatchEvent(new Event('online'))
+    await pass(2500)
+    assert.equal(ids(chat.name).length, lost + 2)
+    await pass(90_000, 250)
+    assert.deepEqual([ids(chat.name).length, chat.unread()], [lost + 2, 0])
+  })
+
+  test(`${chat.name}: a mark with no answer that reaches the server after its next try changes nothing, and an unseen line stays new`, async () => {
+    await shown(chat)
+    gate()
+    await chat.line(101)
+    await pass(1000)
+    putGate = null
+    await chat.line(102)
+    await pass(35_000, 250)
+    assert.equal(ids(chat.name).at(-1), 102)
+    covers = [element]
+    await chat.line(103)
+    await pass(2500)
+    const sent = ids(chat.name).length
+    await chat.elsewhere(102)
+    await chat.elsewhere(101)
+    assert.equal(chat.unread(), 1)
+    await pass(1000)
+    assert.deepEqual([chat.unread(), ids(chat.name).length], [1, sent])
+  })
+
+  test(`${chat.name}: a chat left with a mark that never gets an answer is new again, and nothing more is sent for it`, async () => {
+    await shown(chat)
+    gate()
+    await chat.line(101)
+    chat.close()
+    listed = { bob: 1 }
+    await pass(29_000, 250)
+    assert.equal(chat.unread(), 0)
+    putGate = null
+    await pass(60_000, 250)
+    assert.deepEqual([ids(chat.name), chat.unread()], [[101], 1])
+  })
+
+  for (const next of ['bea', null])
+    test(`${chat.name}: a mark with no answer ends unheard once ${next ? 'another account signs in' : 'the account signs out'}`, async () => {
+      await shown(chat)
+      gate()
+      await chat.line(101)
+      await pass(5000)
+      await signIn(next)
+      putGate = null
+      if (next) await chat.show()
+      const [sent, asked] = [puts.length, inboxAsks.length]
+      const [dms, rows] = [store.get(dmsAtom), store.get(notificationsAtom)]
+      await pass(90_000, 250)
+      assert.deepEqual(puts.slice(sent), [])
+      assert.ok(puts.every((put) => put.by === 'ann' || put.id !== 101))
+      assert.deepEqual([inboxAsks.length, store.get(dmsAtom), store.get(notificationsAtom)], [asked, dms, rows])
+    })
+}
