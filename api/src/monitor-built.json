@@ -3976,7 +3976,7 @@
       "pr": 2099,
       "how": [
         "Before you type it lists the threads you opened or posted in, newest first, and only you see that list.",
-        "Results come while you type, up to 5, and a + after the number means there are more.",
+        "Results come while you type, up to 20 threads. With no board, this box does not load a further page.",
         "Type a board's name like /tech/ and a space to search only that board.",
         "Archived threads count too, replies do not, and hidden words stay hidden."
       ],
