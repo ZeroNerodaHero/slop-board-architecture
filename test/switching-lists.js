@@ -150,7 +150,7 @@ const openChat = async (page) => {
   await page.evaluate(() => document.querySelector('#friends-manage').click());
   await page.locator('#friend-row-fo3-chat').click();
 };
-const home = { n: 2000, path: '/', few: 3, more: ['unbroken', 'sentences'], go: async () => undefined };
+const home = { n: 2000, reply: 280, path: '/', few: 3, more: ['unbroken', 'sentences'], go: async () => undefined };
 const club = { n: 1490, path: '/groups/club' };
 const PLACES = {
   thread: { ...thread, copy: true },
@@ -326,7 +326,7 @@ const CASES = Object.fromEntries(
     place,
     async (browser) => {
       const seen = {};
-      const { n, shown = n, copy, inline, more = [] } = PLACES[place];
+      const { n, shown = n, reply = shown, copy, inline, more = [] } = PLACES[place];
       const kinds = process.env.KINDS ? process.env.KINDS.split(',') : ['plain', 'letters', 'arabic', 'marks', 'signs', 'emoji', 'near', 'under', 'commas', 'words', ...more, 'lists', 'leak', 'real'];
       for (const kind of kinds) {
         const { context, page, rows, gap } = await show(browser, place, kind);
@@ -341,7 +341,7 @@ const CASES = Object.fromEntries(
           if (inline) expect(waiting === 0, `${waiting} rows people write are not drawn behind the name`);
         }
         if (kind === 'lists') {
-          const { lines, wrong } = await ordered(page, rows, LISTS.map((text) => text.slice(0, shown)));
+          const { lines, wrong } = await ordered(page, rows, LISTS.flatMap((text) => [text.slice(0, shown), text.slice(0, reply)]));
           seen['lines compared'] = lines;
           expect(lines > 0, 'no line of a list was found');
           expect(wrong.length === 0, `${wrong.length} of ${lines} lines of lists are not where an unprotected text has them: ${wrong.slice(0, 3).join('; ')}`);
