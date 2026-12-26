@@ -745,7 +745,7 @@ for (const compact of [false, true]) {
   });
 }
 
-const LOST = 'not published: Failed to fetch';
+const LOST = 'not published: could not reach the server';
 const next = async (what: string) => {
   await until(() => asks.some((ask) => ask.what === what), `a look at the ${what}`);
   const ask = asks.find((one) => one.what === what)!;

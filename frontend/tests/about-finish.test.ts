@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { AboutPage } from "../src/infra/about-blocks.ts";
-import { finish, finishWord, NOT_SAVED } from "../src/infra/about-finish.ts";
+import { finish, finishWord, NOT_SAVED, notPublished, refusedFor } from "../src/infra/about-finish.ts";
 
 const page = (n: number) => ({ blocks: [], n }) as unknown as AboutPage;
 
@@ -222,4 +222,24 @@ test("a retry of a failed publish saves first, waits for the uploads, and publis
     live: null,
   });
   assert.deepEqual(down, { close: false, status: NOT_SAVED });
+});
+
+for (const text of ["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."])
+  test(`a dropped connection is told in plain words, not as "${text}"`, async () => {
+    const lost = new TypeError(text);
+    const words = "not published: could not reach the server";
+    const out = await finish({
+      flush: async () => {},
+      changed: () => true,
+      publish: () => Promise.reject(lost),
+      live: null,
+    });
+    assert.deepEqual(out, { close: false, status: words });
+    assert.equal(refusedFor("", lost), words);
+    assert.equal(lost.message, text);
+  });
+
+test("a reason that is no dropped connection is told as it is", () => {
+  for (const err of [new Error("no answer"), new Error("Load failed"), new TypeError("x is not a function")])
+    assert.equal(notPublished(err), `not published: ${err.message}`);
 });
