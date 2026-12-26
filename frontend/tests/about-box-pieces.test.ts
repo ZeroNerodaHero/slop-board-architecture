@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { compose, html, open, pick, picked, press, redo, resize, show, text, undo } from './fake-editor.ts';
+import { box, compose, html, open, pick, picked, press, redo, resize, show, text, undo } from './fake-editor.ts';
 
 const { mendMarks } = await import('../src/infra/about-mend.ts');
 const { MD_MAX } = await import('../src/infra/about-blocks.ts');
@@ -216,4 +216,76 @@ test('enter over a break and words with no look behind them is left to the brows
     pick([0, 7], [...to]);
     assert.equal(press('insertParagraph'), true, md);
   }
+});
+
+const caretAt = (line: number) => [
+  [line, 0],
+  [line, 0]
+];
+
+test('enter over a picked break keeps the look of the second line', () => {
+  for (const [md, left] of [
+    ['one two\n\n**six ten**', lines('one two', '<strong>six ten</strong>')],
+    ['**one two**\n\n*six* ten', lines('<strong>one two</strong>', '<em>six</em> ten')],
+    ['one two\n\n> **six ten**\n> sun', `${lines('one two', '<strong>six ten</strong>')}<blockquote>sun</blockquote>`]
+  ] as const) {
+    open(md);
+    pick([0, 7], [1, 0]);
+    assert.equal(press('insertParagraph'), false, md);
+    assert.equal(html(), left, md);
+    assert.deepEqual(picked(), caretAt(1), md);
+  }
+});
+
+test('enter over a picked break behind a list line or a quote leaves that line alone', () => {
+  for (const [md, left] of [
+    ['- one two\n\n**six ten**', '<ul><li>one two</li><li><strong>six ten</strong></li></ul>'],
+    ['> one two\n\n**six ten**', '<blockquote>one two</blockquote><blockquote><strong>six ten</strong></blockquote>']
+  ] as const) {
+    open(md);
+    const first = box().querySelector('li,blockquote');
+    pick([0, 7], [1, 0]);
+    assert.equal(press('insertParagraph'), false, md);
+    assert.equal(html(), left, md);
+    assert.equal(box().querySelector('li,blockquote'), first, md);
+    assert.deepEqual(picked(), caretAt(1), md);
+  }
+});
+
+test('enter is left to the browser when it loses no look', () => {
+  for (const [md, from, to] of [
+    ['one two\n\nsix **ten**', [0, 7], [1, 0]],
+    ['one two\n\n**six ten**', [0, 4], [1, 0]],
+    ['one two\n**six ten**', [0, 4], [0, 10]]
+  ] as const) {
+    open(md);
+    pick([...from], [...to]);
+    assert.equal(press('insertParagraph'), true, `${md} ${from}`);
+  }
+});
+
+test('cmd and backspace at a line start joins the lines and keeps their looks', () => {
+  for (const [md, left] of [
+    ['one two\n\n**six ten**', lines('one two<strong>six ten</strong>')],
+    ['{lg|one two}\n\n{lg|six ten}', lines(lg('one twosix ten'))]
+  ] as const) {
+    open(md);
+    pick([1, 0]);
+    assert.equal(press('deleteSoftLineBackward'), false, md);
+    assert.equal(html(), left, md);
+    assert.deepEqual(picked(), [
+      [0, 7],
+      [0, 7]
+    ]);
+    pick([0, 3]);
+    assert.equal(press('deleteSoftLineBackward'), true, md);
+    pick([0, 0]);
+    assert.equal(press('deleteSoftLineBackward'), true, md);
+  }
+});
+
+test('cmd and backspace inside a line is left to the browser', () => {
+  open('{lg|one two}\n\n{lg|six ten}');
+  pick([1, 3]);
+  assert.equal(press('deleteSoftLineBackward'), true);
 });
