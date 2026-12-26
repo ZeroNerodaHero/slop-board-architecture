@@ -811,21 +811,42 @@ const ChatLog = memo(function ChatLog({
 
   const newerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const again = useRef<() => void>(() => undefined);
+  const owed = useRef(false);
+  const linked = useAtomValue(room.phaseAtom) === 'open';
+  const asleep = useCallback(() => document.visibilityState === 'hidden' || store.get(room.phaseAtom) !== 'open', [room]);
+  const readLater = useCallback(() => {
+    owed.current = asleep();
+    if (owed.current) return;
+    newerTimer.current = setTimeout(() => {
+      owed.current = asleep();
+      if (!owed.current) again.current();
+    }, NEWER_AGAIN_MS);
+  }, [asleep]);
   const loadNewer = useCallback(() => {
     const el = scroller.current;
     if (newerTimer.current) clearTimeout(newerTimer.current);
     newerTimer.current = null;
     if (!el || !isAway() || aim.current || landing.current || el.scrollHeight - el.scrollTop - el.clientHeight > NEWER_PX) return;
     void room.loadNewer().then((came) => {
-      if (!came && isAway() && scroller.current === el) newerTimer.current = setTimeout(() => again.current(), NEWER_AGAIN_MS);
+      if (!came && isAway() && scroller.current === el) readLater();
     });
-  }, [room, isAway]);
+  }, [room, isAway, readLater]);
   useEffect(() => {
     again.current = loadNewer;
     return () => {
       if (newerTimer.current) clearTimeout(newerTimer.current);
     };
   }, [loadNewer]);
+  useEffect(() => {
+    const readOwed = () => {
+      if (!owed.current || asleep()) return;
+      owed.current = false;
+      again.current();
+    };
+    readOwed();
+    document.addEventListener('visibilitychange', readOwed);
+    return () => document.removeEventListener('visibilitychange', readOwed);
+  }, [linked, asleep]);
 
   const stopLanding = useCallback(() => {
     cancelAnimationFrame(landing.current);
