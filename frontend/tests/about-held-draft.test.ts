@@ -482,7 +482,7 @@ test('nobody could say at first: the reason goes once the publish turns out to b
   onPublish = 'answer lost';
   reads = 'down';
   assert.equal(await answer(), false);
-  assert.equal(tab.unsent()?.why, 'not published: Failed to fetch');
+  assert.equal(tab.unsent()?.why, 'not published: could not reach the server');
   reads = 'ok';
   for (let i = 0; i < 80 && tab.unsent(); i++) await settle(100);
   assert.deepEqual([tab.unsent(), idsOf(tab.held.heldPage('ann'))], [null, 'a,mine']);
