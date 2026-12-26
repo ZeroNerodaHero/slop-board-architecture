@@ -22,8 +22,7 @@ import { SiteNews } from '@/app/home/boards-feed';
 import { Bulletin } from '@/app/home/bulletin';
 import { useHeldFeed } from '@/app/home/feed-hold';
 import { PhoneHome } from '@/app/home/PhoneHome';
-import { GROUPS_TITLE } from '@/app/home/recent-rows';
-import { RecentTiles, useRecentTiles } from '@/app/home/recent';
+import { RecentTiles } from '@/app/home/recent';
 import { BoardCats } from '@/app/home/side';
 
 
@@ -238,11 +237,9 @@ function Groups({ rows: fit, tight }: { rows: number; tight: boolean }) {
 }
 
 function Recent() {
-  const recent = useRecentTiles();
-  if (!recent) return null;
   return (
     <Part id="home-recent" title="recent" line={OFFLINE_LINE} heading="recent" className="shrink-0" bodyClassName="pb-3">
-      <RecentTiles {...recent} />
+      <RecentTiles />
     </Part>
   );
 }
@@ -265,7 +262,7 @@ function WideHome() {
     const measure = () => {
       const narrow = el.clientWidth < TIGHT_BELOW;
       setTight(narrow);
-      setGroupRows(fitRows(el.clientHeight - GROUPS_TITLE, narrow));
+      setGroupRows(fitRows(el.clientHeight - (el.querySelector('h2')?.offsetHeight ?? 0), narrow));
     };
     measure();
     const watch = new ResizeObserver(measure);

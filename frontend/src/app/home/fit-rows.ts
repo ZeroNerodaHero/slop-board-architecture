@@ -1,6 +1,6 @@
 const ROW_H = 56;
 const ROW_H_TIGHT = 44;
-const ROW_GAP = 6;
+export const ROW_GAP = 6;
 
 export const TIGHT_BELOW = 320;
 
