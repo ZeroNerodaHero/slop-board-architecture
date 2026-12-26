@@ -1132,6 +1132,56 @@ test('a space typed last while a message uploads is still there when it is sent'
   leave()
 })
 
+const sentWhileTyping = async (room: Room, text: string, typed: string) => {
+  const upload = await speak(room)
+  const going = say(room, text)
+  room.setDraft(typed, { took: { start: text.length, end: text.length }, was: text })
+  upload.finish(`v-${text}`)
+  await going
+}
+const key = (room: Room, was: string, now: string, start = was.length, end = start) => room.setDraft(now, { took: { start, end }, was })
+
+test('a letter typed before the box is drawn again does not bring the sent words back', async () => {
+  const { room, leave } = await enter()
+  await sentWhileTyping(room, 'hello', 'hello goo')
+  assert.equal(store.get(room.draftAtom), 'goo')
+  key(room, 'hello goo', 'hello good')
+  key(room, 'hello good', 'hello good ')
+  assert.equal(store.get(room.draftAtom), 'good ')
+  key(room, 'good ', 'good day')
+  await room.send()
+  assert.deepEqual(heard().map((one) => one.text), ['hello', 'good day'])
+  assert.equal(store.get(room.draftAtom), '')
+  leave()
+})
+
+test('words composed over many keys while the box still shows the sent ones stay alone', async () => {
+  const { room, leave } = await enter()
+  await sentWhileTyping(room, 'hello', 'hello')
+  for (const [was, now] of [['hello', 'helloに'], ['helloに', 'helloにほ'], ['helloにほ', 'hello日本']]) key(room, was!, now!, 5)
+  assert.equal(store.get(room.draftAtom), '日本')
+  await room.send()
+  assert.deepEqual(heard().map((one) => one.text), ['hello', '日本'])
+  leave()
+})
+
+test('words written over the sent ones before the box is drawn again stay whole', async () => {
+  const { room, leave } = await enter()
+  await sentWhileTyping(room, 'ok', 'ok')
+  key(room, 'ok', 'okay see you', 0, 2)
+  assert.equal(store.get(room.draftAtom), 'okay see you')
+  leave()
+})
+
+test('the sent words typed again by hand stay once the box is drawn', async () => {
+  const { room, leave } = await enter()
+  await sentWhileTyping(room, 'hello', 'hello good')
+  key(room, 'hello good', 'hello goods')
+  key(room, 'goods', 'hello goods', 0)
+  assert.equal(store.get(room.draftAtom), 'hello goods')
+  leave()
+})
+
 test('a message held up by three quick lines elsewhere still goes out', async () => {
   const { room, leave } = await enter()
   const upload = await speak(room)
