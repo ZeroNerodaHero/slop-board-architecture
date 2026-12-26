@@ -37,6 +37,7 @@ const { boardKeys, takeOwn, useBoardEvents, useEveryBoardThreads, useFeedFrames,
 const { setFeedHover, useFeedPosts, useHeldFeed } = await import('../src/app/home/feed-hold.ts')
 const { freshRound } = await import('../src/app/board/lists.ts')
 const { newLink } = await import('../src/app/board/newest.ts')
+const { isKept, keepPicture } = await import('../src/infra/kept-pictures.ts')
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { createElement, useEffect } = await import('react')
 const { createRoot } = await import('react-dom/client')
@@ -243,6 +244,19 @@ test('a post removed while a thread was open is gone on return, and stays gone',
   await go(Home)
   assert.ok(looks.every((ids) => ids.join() === [base + 2, base + 1].join()), JSON.stringify(looks))
   assert.deepEqual(lists, { tech: ['fan:0'], art: ['ink:0'] })
+})
+
+test('the kept picture of a removed post goes at once, the others stay', async () => {
+  const src = (id: number) => `/api/chat-images/${id}`
+  const small = (id: number) => `${src(id)}?thumb=160`
+  const img = { currentSrc: '', naturalWidth: 160, naturalHeight: 160, clientWidth: 80, clientHeight: 80 } as HTMLImageElement
+  Object.assign(globalThis, { devicePixelRatio: 1, createImageBitmap: async () => ({ width: 160, height: 160, close: () => undefined }) })
+  queryClient.setQueryData<{ posts: { postId: number }[] }>(boardKeys.feed, (now) => now && { posts: now.posts.map((item) => ({ ...item, images: [{ id: `${item.postId}`, src: src(item.postId) }] })) })
+  const ids = [base + 2, base + 3]
+  for (const id of ids) keepPicture(small(id), img, 'home')
+  await until(() => ids.every((id) => isKept(small(id))))
+  hear(removed('tech', 'fan', base + 3))
+  assert.deepEqual(ids.map((id) => isKept(small(id))), [true, false])
 })
 
 for (const [name, view] of [['a page that does not listen', Elsewhere], ['a thread', Thread], ['the boards page', BoardIndex]] as const)

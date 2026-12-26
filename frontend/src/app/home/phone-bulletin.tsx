@@ -60,7 +60,7 @@ function Picture({ item, className, eager = false, small = false }: { item: Bull
   if (!item.image && !item.video) return null
   return (
     <span className={cn('relative block shrink-0 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary', className)}>
-      <LeadThumb src={item.image} video={item.video} eager={eager} mark={small ? 'sm' : 'md'} />
+      <LeadThumb src={item.image} video={item.video} eager={eager} home mark={small ? 'sm' : 'md'} />
     </span>
   )
 }

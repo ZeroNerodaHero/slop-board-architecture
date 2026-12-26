@@ -18,6 +18,7 @@ import { meAtom, viewerIs } from '@/infra/atoms/auth-atoms'
 import { eventsPhaseAtom, holdTopic, onEvents } from '@/infra/events'
 import { loadOptions, askNow, comesBack, heldFailure, useFirstLoad, useHeldFailures } from '@/infra/first-load'
 import type { ServerFrame } from '@/infra/frames'
+import { forgetPicture } from '@/infra/kept-pictures'
 import { dropOnSignChange } from '@/infra/private-read'
 import { queryClient } from '@/infra/query-client'
 import { listenTopic, onRtFrame, rtFresh } from '@/infra/rt/client'
@@ -505,11 +506,13 @@ function feedFrame(frame: ServerFrame, put = toFeed) {
 }
 
 function picturesOf(frame: BoardPostRemoved): number {
-  if (frame.images !== undefined) return frame.images
   const post =
     findPost(queryClient.getQueryData<ThreadPages>(boardKeys.thread(frame.board, frame.slug)), frame.postId) ??
     queryClient.getQueryData<GetFeedResponse>(boardKeys.feed)?.posts.find((item) => item.postId === frame.postId)
-  return post?.images.length ?? 0
+  const cards = queryClient.getQueryData<ThreadCard[]>(boardKeys.threads(frame.board)) ?? []
+  const shown = cards.flatMap((card) => [card.opNum === frame.postId ? card.thumb : null, ...(card.last ?? []).map((item) => (item.no === frame.postId ? item.thumb : null))])
+  for (const src of [...(post ? post.images.map((image) => image.src) : []), post?.file?.poster, ...shown]) if (src) forgetPicture(src)
+  return frame.images ?? post?.images.length ?? 0
 }
 
 export function removedFrame(frame: ServerFrame): number | null {

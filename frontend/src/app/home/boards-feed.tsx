@@ -128,7 +128,7 @@ function NewPosts() {
         <span className={cn(CELL, 'text-right')}>age</span>
       </div>
       <ul className="flex flex-col">
-        {shown.map((post) => {
+        {shown.map((post, at) => {
           const quote = quoteOf(post)
           const lead = postLead(post)
           return (
@@ -145,7 +145,7 @@ function NewPosts() {
                 <span className="flex items-center justify-center">
                   {(lead.thumb || lead.video) && (
                     <span className="relative h-4 w-[22px] overflow-hidden border border-secondaryStroke bg-background">
-                      <LeadThumb src={lead.thumb} video={lead.video} side={160} mark={null} />
+                      <LeadThumb src={lead.thumb} video={lead.video} side={160} mark={null} eager={at < ROWS} home />
                     </span>
                   )}
                 </span>

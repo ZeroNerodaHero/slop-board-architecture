@@ -15,8 +15,8 @@ export type Layer = { src: string; key: string }
 const TRIES = 8
 const NONE: ReadonlySet<string> = new Set()
 
-export function firstTries(round: number): Tries {
-  return { round, broken: NONE, drawn: null, loading: [], spent: false, stopped: false, redone: new Map() }
+export function firstTries(round: number, spent = false): Tries {
+  return { round, broken: NONE, drawn: null, loading: [], spent, stopped: false, redone: new Map() }
 }
 
 export function pictureLayers(tries: Tries, srcs: readonly string[]): { layers: Layer[]; spare: boolean } {

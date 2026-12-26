@@ -67,9 +67,10 @@ function BodyText({ body, breaks, signs, lineH, className }: { body: CardBody; b
 }
 
 function Pic({ src, className, style, lead = false, video = false }: { src: string; className?: string; style?: CSSProperties; lead?: boolean; video?: boolean }) {
+  const phone = useIsMobile()
   return (
     <span className={cn('relative block shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary', className)} style={style}>
-      <LeadThumb src={src} video={video} eager={lead} />
+      <LeadThumb src={src} video={video} eager={lead || !phone} home />
     </span>
   )
 }

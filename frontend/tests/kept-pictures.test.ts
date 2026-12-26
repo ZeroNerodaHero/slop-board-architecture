@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, mock, test } from 'node:test'
+
+const HOUR = 60 * 60_000
+let closed = 0
+let slow: Promise<void> | null = null
+let loading: Promise<void> | null = null
+const real = setTimeout
+const settle = () => new Promise((done) => real(done, 20))
+
+class Picture {
+  width: number
+  height: number
+  constructor(width: number, height: number) {
+    this.width = width
+    this.height = height
+  }
+  close() {
+    closed += 1
+  }
+}
+
+const asked: string[] = []
+Object.assign(globalThis, {
+  window: Object.assign(globalThis, { requestIdleCallback: (run: () => void) => queueMicrotask(run) }),
+  devicePixelRatio: 1,
+  createImageBitmap: async (_: unknown, { resizeWidth, resizeHeight }: { resizeWidth: number; resizeHeight: number }) => {
+    if (slow) await slow
+    return new Picture(resizeWidth, resizeHeight)
+  },
+  Image: class {
+    src = ''
+    currentSrc = ''
+    naturalWidth = 160
+    naturalHeight = 160
+    clientWidth = 0
+    clientHeight = 0
+    async decode() {
+      asked.push(this.src)
+      this.currentSrc = this.src
+      if (loading) await loading
+      if (this.src.includes('covered')) throw new Error('409')
+    }
+  }
+})
+
+const { drawKept, forgetEveryPicture, forgetPicture, isKept, keepPicture, keptSize, pictureGone, warmPicture, whyPictureGone } = await import('../src/infra/kept-pictures.ts')
+
+const img = (width = 160, height = 160) => ({ currentSrc: 'here', naturalWidth: width, naturalHeight: height, clientWidth: 600, clientHeight: 400 }) as HTMLImageElement
+const small = (n: number | string) => `/api/chat-images/${n}?thumb=160`
+const canvas = () => {
+  const drawn: unknown[] = []
+  return { drawn, width: 0, height: 0, getContext: () => ({ drawImage: (picture: unknown) => drawn.push(picture) }) }
+}
+
+beforeEach(() => mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000_000 }))
+
+afterEach(() => {
+  forgetEveryPicture()
+  mock.timers.reset()
+  slow = null
+  loading = null
+  asked.length = 0
+})
+
+test('a picture that was drawn once is drawn again at once, in its own size', async () => {
+  keepPicture(small(1), img(213, 160), 'home')
+  await settle()
+  const box = canvas()
+  assert.equal(drawKept(small(1), box as unknown as HTMLCanvasElement), true)
+  assert.deepEqual([box.width, box.height, box.drawn.length], [213, 160, 1])
+  assert.equal(drawKept(small(2), canvas() as unknown as HTMLCanvasElement), false)
+})
+
+test('it goes after an hour, also when it was shown again in between', async () => {
+  keepPicture(small(1), img(), 'home')
+  await settle()
+  mock.timers.setTime(1_000_000 + HOUR - 1000)
+  keepPicture(small(1), img(), 'home')
+  drawKept(small(1), canvas() as unknown as HTMLCanvasElement)
+  await settle()
+  assert.equal(isKept(small(1)), true)
+  mock.timers.setTime(1_000_000 + HOUR + 1000)
+  assert.equal(isKept(small(1)), false)
+})
+
+test('60 at most on the home, the one unseen for longest goes first, and other pages push none of them out', async () => {
+  for (let n = 0; n < 60; n++) keepPicture(small(n), img(40, 40), 'home')
+  await settle()
+  drawKept(small(0), canvas() as unknown as HTMLCanvasElement)
+  keepPicture(small('new'), img(40, 40), 'home')
+  for (let n = 0; n < 90; n++) keepPicture(`/api/chat-images/b${n}?thumb=320`, img(40, 40), 'board')
+  await settle()
+  assert.deepEqual([small(0), small(1), small(2), small('new')].map(isKept), [true, false, true, true])
+  assert.equal(Array.from({ length: 90 }, (_, n) => isKept(`/api/chat-images/b${n}?thumb=320`)).filter(Boolean).length, 40)
+})
+
+test('a big picture is kept small, and all of them stay under 5 mb', async () => {
+  const size = keptSize(4000, 3000, { width: 600, height: 400 })
+  assert.ok(size.width * size.height * 4 <= 200 * 1024 && Math.abs(size.width / size.height - 4 / 3) < 0.02, JSON.stringify(size))
+  assert.deepEqual(keptSize(213, 160, { width: 20, height: 20 }), { width: 213, height: 160 })
+  assert.deepEqual(keptSize(1000, 500, { width: 0, height: 0 }).height > 0, true)
+  for (let n = 0; n < 60; n++) keepPicture(small(n), img(4000, 3000), 'home')
+  await settle()
+  const left = Array.from({ length: 60 }, (_, n) => isKept(small(n))).filter(Boolean).length
+  assert.ok(left >= 25 && left * size.width * size.height * 4 <= 5 * 1024 * 1024, `${left}`)
+})
+
+test('a refused picture goes in every size, also while it is being kept', async () => {
+  let go = () => {}
+  keepPicture(small(1), img(), 'home')
+  keepPicture('/api/chat-images/1', img(), 'home')
+  keepPicture(small(10), img(), 'home')
+  await settle()
+  forgetPicture(small(1))
+  assert.deepEqual([small(1), '/api/chat-images/1', small(10)].map(isKept), [false, false, true])
+  slow = new Promise((done) => (go = done))
+  keepPicture(small(1), img(), 'home')
+  await settle()
+  pictureGone('/api/chat-images/1', 'sensitive')
+  const before = closed
+  go()
+  await settle()
+  assert.deepEqual([isKept(small(1)), closed, whyPictureGone(small(1))], [false, before + 1, 'sensitive'])
+  keepPicture(small(1), img(), 'home')
+  assert.equal(whyPictureGone(small(1)), null)
+})
+
+test('nothing is left for the next account', async () => {
+  let go = () => {}
+  keepPicture(small(1), img(), 'home')
+  pictureGone(small(3), 'sensitive')
+  await settle()
+  slow = new Promise((done) => (go = done))
+  keepPicture(small(2), img(), 'home')
+  await settle()
+  forgetEveryPicture()
+  go()
+  await settle()
+  assert.deepEqual([isKept(small(1)), isKept(small(2)), whyPictureGone(small(3))], [false, false, null])
+})
+
+test('a picture still on its way when the account leaves is not kept', async () => {
+  let go = () => {}
+  loading = new Promise((done) => (go = done))
+  warmPicture(small(1))
+  mock.timers.tick(1000)
+  await settle()
+  assert.deepEqual(asked, [small(1)])
+  forgetEveryPicture()
+  go()
+  await settle()
+  assert.equal(isKept(small(1)), false)
+})
+
+test('a picture picked on this device is never kept', async () => {
+  keepPicture('blob:http://local/1', img(), 'board')
+  await settle()
+  assert.equal(isKept('blob:http://local/1'), false)
+})
+
+test('the small picture of an open thread is asked once, after a moment, and not after leaving', async () => {
+  warmPicture(small(1))
+  const leave = warmPicture(small(2))
+  await settle()
+  assert.deepEqual(asked, [])
+  leave()
+  mock.timers.tick(1000)
+  await settle()
+  assert.deepEqual([asked, isKept(small(1))], [[small(1)], true])
+  warmPicture(small(1))
+  warmPicture(small('covered'))
+  mock.timers.tick(1000)
+  await settle()
+  assert.deepEqual([asked, isKept(small('covered'))], [[small(1), small('covered')], false])
+})

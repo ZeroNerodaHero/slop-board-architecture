@@ -177,7 +177,7 @@
       "how": [
         "The newest is first, in two rows of five. Places without a thread are empty tiles, and in a low window the tiles are lower.",
         "Each picture has the name of its board. A thread without a picture shows the start of its text.",
-        "Rest the mouse on one to read its subject, press it to open the thread.",
+        "Rest the mouse on one to read its subject, press it to open the thread. When you come back, the pictures are there at once.",
         "It is the same list as in the search. Only you see it, and hidden boards and hidden words stay out."
       ],
       "also": [
