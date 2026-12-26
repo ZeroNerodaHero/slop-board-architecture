@@ -6,7 +6,14 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 registerHooks({
-  resolve: (specifier, context, next) => next(/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context),
+  resolve(specifier, context, next) {
+    if (!/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) || !context.parentURL?.includes('/src/')) return next(specifier, context);
+    try {
+      return next(`${specifier}.ts`, context);
+    } catch {
+      return next(`${specifier}.tsx`, context);
+    }
+  },
   load(url, context, next) {
     if (!url.endsWith('.tsx')) return next(url, context);
     const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext };

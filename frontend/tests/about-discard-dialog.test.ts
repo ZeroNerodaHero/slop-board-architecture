@@ -261,6 +261,7 @@ const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
 const { tellLogin } = await import('../src/infra/login-mark.ts');
 const { store } = await import('../src/infra/store.ts');
 const { AboutDesk } = await import('../src/infra/about-desk.ts');
+const { dropPage, heldPage } = await import('../src/infra/about-held.ts');
 const { AboutEditor } = await import('../src/shared-components/about/AboutEditor.tsx');
 const { AboutBar } = await import('../src/shared-components/about/AboutBar.tsx');
 
@@ -317,6 +318,7 @@ beforeEach(() => {
   page.activeElement = null;
   store.set(meAtom, 'ann');
   store.set(myIdAtom, 'id-ann');
+  dropPage('ann');
 });
 afterEach(async () => {
   const answerAll = async () => {
@@ -326,6 +328,7 @@ afterEach(async () => {
   await answerAll();
   quit();
   await settle();
+  desk?.finish();
   while (asks.length) await answerAll();
 });
 after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref());
@@ -1058,7 +1061,7 @@ test('a discard ends the questions about a publish without an answer', async () 
   await asksNoMore('after a discard');
 });
 
-test('leaving the editor ends the questions about a publish without an answer', async () => {
+test('leaving the editor keeps looking for a publish without an answer until it is known', async () => {
   barred(false, false);
   await retyped('pressed');
   const look = await unheard();
@@ -1068,9 +1071,14 @@ test('leaving the editor ends the questions about a publish without an answer', 
   quit = nothing;
   await until(() => saves.at(-1) === 'last words' && !desk.unsaved && !desk.sending, 'the last words saved');
   await settle();
-  assert.deepEqual(asks.map((ask) => ask.what), [], 'the save on the way out asks');
+  assert.deepEqual(asks.map((ask) => ask.what), ['draft'], 'the save on the way out asks once');
   await look.lose();
-  await asksNoMore('after leaving');
+  await (await next('draft')).lose();
+  assert.equal(heldPage('ann'), null);
+  await (await next('draft')).answer({ ...doc('last words'), changed: true, version: lastSave });
+  await (await next('page')).answer(doc('pressed'));
+  assert.equal(heldPage('ann')?.blocks[0]?.md, 'pressed');
+  await asksNoMore('once it is known');
 });
 
 test('a later save asks at once about a publish without an answer', async () => {
