@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
-import { type Notification, roomOf } from '@/infra/api';
+import { messageOf, type Notification, roomOf } from '@/infra/api';
 import { openFriendManager } from '@/infra/atoms/ask-atoms';
 import { incomingAsks } from '@/contracts/ask';
 import { acceptRequest, declineRequest } from '@/infra/friend-asks';
@@ -260,7 +260,7 @@ function FriendAskRow({ n, fresh, now, className, onPick }: { n: Notification; f
     setBusy(true);
     setFailed('');
     run(n.text)
-      .catch((err: unknown) => setFailed(err instanceof Error ? err.message : 'could not reach the server'))
+      .catch((err: unknown) => setFailed(err instanceof Error ? messageOf(err) : 'could not reach the server'))
       .finally(() => setBusy(false));
   };
   if (!open) return null;

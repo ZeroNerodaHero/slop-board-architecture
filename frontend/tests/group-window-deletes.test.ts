@@ -259,7 +259,7 @@ test('a message whose delete and answer were both lost comes back, and the secon
   await deletes[0]!('lost')
   assert.equal(held().includes(1890), true)
   assert.equal(isGone(1890), false)
-  assert.match(notice()!, /could not delete it/)
+  assert.match(notice()!, /not deleted/)
   loses(1890)
   await deletes[1]!('done')
   assert.equal(held().includes(1890), false)
@@ -271,7 +271,7 @@ test('a refused delete brings the message back in its place and says so', async 
   say('general')
   await deletes[0]!('refused')
   assert.equal(isGone(1890), false)
-  assert.match(notice()!, /could not delete it/)
+  assert.match(notice()!, /not deleted/)
   atTheEnd()
 })
 

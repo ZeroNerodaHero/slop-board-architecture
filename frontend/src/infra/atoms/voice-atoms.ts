@@ -4,7 +4,7 @@ import rnnoiseWasmUrl from '@sapphi-red/web-noise-suppressor/rnnoise.wasm?url';
 import rnnoiseSimdWasmUrl from '@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url';
 import rnnoiseWorkletUrl from '@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url';
 
-import { api, type GroupRoom, messageOf, statusOf } from '@/infra/api';
+import { api, type GroupRoom, statusOf } from '@/infra/api';
 import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
 import { trackSocket } from '@/infra/debug/sockets';
 import { socketUrl } from '@/infra/frames';
@@ -275,12 +275,13 @@ async function tryJoin(server: string, channel: string): Promise<void> {
       break;
     } catch (err) {
       if (mine !== attempt) return;
-      if (statusOf(err) === 409 && messageOf(err).includes('already in voice') && Date.now() - putDownAt < MOVE_MS) {
+      const said = err instanceof Error ? err.message : String(err);
+      if (statusOf(err) === 409 && said.includes('already in voice') && Date.now() - putDownAt < MOVE_MS) {
         await new Promise((done) => setTimeout(done, MOVE_ASK_MS));
         if (mine !== attempt) return;
         continue;
       }
-      return fail(mine, messageOf(err), statusOf(err));
+      return fail(mine, said, statusOf(err));
     }
   }
   if (mine !== attempt) return;

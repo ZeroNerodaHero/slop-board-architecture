@@ -1,4 +1,5 @@
 import type { AboutPage } from "./about-blocks.ts";
+import { readable } from "./unreached.ts";
 
 export type FinishWord = "publish" | "done";
 
@@ -7,8 +8,6 @@ export const NOT_PUBLISHED = "not published";
 export const TOO_LONG = "too long";
 export const TOO_LONG_WHY = "visitors see part of it";
 export const NOT_LOADED = "could not load this page";
-const UNREACHED = "could not reach the server";
-const DROPPED = /^(failed to fetch|load failed|networkerror|network error|the network connection was lost|the internet connection appears to be offline)/i;
 
 export type Finished =
   { close: true; live: AboutPage | null; draft?: true } | { close: false; status: string };
@@ -27,13 +26,8 @@ export function finishWord(changed: boolean): FinishWord {
   return changed ? "publish" : "done";
 }
 
-function reasonFor(err: unknown): string {
-  if (!(err instanceof Error) || !err.message) return "could not publish";
-  return err instanceof TypeError && DROPPED.test(err.message) ? UNREACHED : err.message;
-}
-
 export function notPublished(err: unknown): string {
-  return `${NOT_PUBLISHED}: ${reasonFor(err)}`;
+  return `${NOT_PUBLISHED}: ${err instanceof Error && err.message ? readable(err) : "could not publish"}`;
 }
 
 export function refusedFor(status: string, reason: unknown): string {
