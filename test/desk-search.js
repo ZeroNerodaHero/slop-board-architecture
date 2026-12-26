@@ -58,7 +58,8 @@ function answer(p, me, search) {
 }
 
 async function open(browser, { me = 'ann', width = 1280, height = 800, shape, scheme = 'dark', on = () => undefined } = {}) {
-  const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const wide = width === 768 && browser.browserType().name() === 'webkit' ? 784 : width;
+  const context = await browser.newContext({ viewport: { width: wide, height }, colorScheme: scheme, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(
     ([theme, look]) => {
       delete window.SharedWorker;

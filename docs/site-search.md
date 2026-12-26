@@ -134,7 +134,7 @@ found threads.
 
 ## on a computer
 
-`DeskSearch` is the `search` of `PageFrame` on `/board`, a board, its archive and its threads: 300px wide, and under 1280px it
+`DeskSearch` is the `search` of `PageFrame` on `/board`, a board, its archive and its threads: 300px wide, and under 1200px it
 shrinks to 176px before the title is cut. a thread's pictures button is left of it, so it never moves when the pictures load.
 
 - the panel (`desk-search-panel.tsx`) is loaded when somebody first focuses the field. it is a window of the shared stack

@@ -48,12 +48,12 @@ export function DeskSearchPanel({
     let kb: Keyboard | null = null
     const put = () => {
       const { right, bottom } = field.getBoundingClientRect()
-      const { clientWidth, clientHeight } = document.documentElement
-      const foot = kb?.keyboard ? kb.top + kb.height : clientHeight
+      const foot = kb?.keyboard ? kb.top + kb.height : document.documentElement.clientHeight
+      const width = Math.min(WIDTH, right - EDGE)
       const top = bottom + GAP
       el.style.top = `${top}px`
-      el.style.right = `${clientWidth - right}px`
-      el.style.width = `${Math.min(WIDTH, right - EDGE)}px`
+      el.style.left = `${right - width}px`
+      el.style.width = `${width}px`
       el.style.maxHeight = `${Math.max(0, foot - top - EDGE)}px`
     }
     put()
