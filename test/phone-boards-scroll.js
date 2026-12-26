@@ -284,6 +284,7 @@ for (const [name, size, count, feed] of [['nine boards', [390, 844], 9, FEED], [
     const page = await open(browser, { size, count, feed, scale: SHOTS ? 2 : 1, visited: count > 9, hold: new Promise((done) => (go = done)) });
     if (!page.holds) {
       page.holds = true;
+      await page.addInitScript(() => Object.keys(localStorage).filter((key) => key.startsWith('last:')).forEach((key) => localStorage.removeItem(key)));
       await page.reload();
     }
     await page.locator('#home-boards-loading').waitFor();
