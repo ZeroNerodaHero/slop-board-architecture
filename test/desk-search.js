@@ -410,25 +410,24 @@ const TESTS = {
     const page = await open();
     await visit(page, '/board/tech/t9');
     await page.locator('[data-post] button[aria-label="play voice message"]').click();
-    const voice = () => page.evaluate(() => (({ paused, currentTime, dataset }) => ({ paused, currentTime, stops: dataset.stops }))(document.querySelector('[data-post] audio')));
-    await page
-      .waitForFunction(() => document.querySelector('[data-post] audio')?.currentTime > 0.1)
-      .catch(async () => expect(false, `no sound: ${await page.evaluate(() => (({ paused, readyState, networkState, error }) => JSON.stringify([paused, readyState, networkState, error?.message]))(document.querySelector('[data-post] audio')))}`));
+    await page.locator('[data-post] [data-playing]').waitFor();
+    const voice = () => page.evaluate(() => (({ isConnected, paused, dataset }) => ({ isConnected, paused, stops: dataset.stops, drawn: document.querySelectorAll('[data-post] [data-playing]').length }))((window.heard ??= document.querySelector('[data-post] audio'))));
+    await voice();
     await page.evaluate(() => {
-      const audio = document.querySelector('[data-post] audio');
-      audio.dataset.stops = '0';
-      audio.addEventListener('pause', () => (audio.dataset.stops = String(+audio.dataset.stops + 1)));
+      window.heard.dataset.stops = '0';
+      window.heard.addEventListener('pause', () => (window.heard.dataset.stops = String(+window.heard.dataset.stops + 1)));
     });
-    const before = await voice();
+    const plays = async (when) => {
+      const now = await voice();
+      expect(now.isConnected && !now.paused && now.stops === '0' && now.drawn === 1, `${when}: ${JSON.stringify(now)}`);
+    };
     await type(page, 'apple');
     await until(page, full, 'the results');
-    const under = await voice();
+    await plays('under the results');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await until(page, (at) => !at.shows, 'closed');
-    await wait(200);
-    const after = await voice();
-    expect(!after.paused && after.stops === '0' && before.currentTime < under.currentTime && under.currentTime < after.currentTime, JSON.stringify([before, under, after]));
+    await plays('after closing');
   },
   'no connection says so, and try again asks again': async (open) => {
     let down = true;

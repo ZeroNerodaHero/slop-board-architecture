@@ -6,6 +6,7 @@ import { failureOf } from '@/app/board/failure'
 import { useFilters } from '@/app/board/prefs'
 import { Failed } from '@/app/home/phone-lists'
 import { MoreRow, useOwnList, useYours } from '@/app/search/search-lists'
+import { DeskTitle } from '@/app/search/desk-search'
 import { forget, keptAt, searchesAtom } from '@/app/search/search-state'
 import { CARD_MARK, FoundText, Marked } from '@/app/search/Marked'
 import { allowed } from '@/app/search/SearchResults'
@@ -15,6 +16,7 @@ import { type FoundThread, useSiteSearch } from '@/infra/site-search'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import { store } from '@/infra/store'
 import { stackOrder } from '@/infra/window-stack'
+import { cn } from '@/utils/cn'
 import { counted } from '@/utils/count'
 import { enoughToSearch } from '@/utils/found-words'
 
@@ -125,8 +127,9 @@ export function DeskResults({
   place,
   words,
   board,
-  covered,
-  top,
+  covered: hidden,
+  over = false,
+  rest,
   onTitle,
   onType,
   onClose
@@ -136,8 +139,9 @@ export function DeskResults({
   words: string
   board: string | null
   covered: boolean
-  top?: (fresh: boolean) => number
-  onTitle: (title: string | null) => void
+  over?: boolean
+  rest?: () => number | undefined
+  onTitle?: (title: string | null) => void
   onType: (next: string) => void
   onClose: () => void
 }) {
@@ -161,9 +165,10 @@ export function DeskResults({
   const shown = failed ? FAILED : answer ? name : recent ? YOURS : null
   const count = `${threads.length}${answer?.threads.more ? '+' : ''}`
   const title = shown === null ? null : recent ? 'recent threads' : threads.length === 0 ? '' : count === '1' ? '1 thread' : `${count} threads`
+  const covered = over ? title !== null : hidden
 
-  useLayoutEffect(() => onTitle(title), [title, onTitle])
-  useLayoutEffect(() => () => onTitle(null), [onTitle])
+  useLayoutEffect(() => onTitle?.(title), [title, onTitle])
+  useLayoutEffect(() => () => onTitle?.(null), [onTitle])
   useEffect(() => {
     const places = Object.keys(store.get(searchesAtom)).filter((one) => one.startsWith('desk:'))
     places.slice(0, -KEPT).forEach(forget)
@@ -177,9 +182,10 @@ export function DeskResults({
     if (!covered) return
     const el = scrollerOf(list)
     const kept = keptAt(place)
-    list.style.minHeight = top ? `${el.clientHeight}px` : ''
-    el.scrollTop = kept.found === shown ? kept.top : (top?.(fresh.current) ?? 0)
-    if (top) list.style.minHeight = `${el.clientHeight - Math.max(0, list.getBoundingClientRect().top - el.getBoundingClientRect().top)}px`
+    list.style.minHeight = rest ? `${el.clientHeight}px` : ''
+    const start = rest ? list.offsetTop - (document.getElementById('board-toolbar')?.offsetHeight ?? 0) : 0
+    el.scrollTop = kept.found === shown ? kept.top : Math.min(start, (rest && fresh.current ? rest() : el.scrollTop) ?? start)
+    if (rest) list.style.minHeight = `${el.clientHeight - Math.max(0, list.getBoundingClientRect().top - el.getBoundingClientRect().top)}px`
     kept.found = shown
     kept.top = el.scrollTop
     fresh.current = false
@@ -206,7 +212,7 @@ export function DeskResults({
     return () => from.removeEventListener('scroll', scrolled)
   }, [place, covered])
 
-  return (
+  const area = (
     <section ref={box} id={RESULTS} aria-label={recent ? 'recent threads' : 'search results'} aria-busy={searching && !answer && !failed} className="relative">
       <Told words={failed || shown === null ? '' : nothing ? 'nothing found' : recent ? counted(threads.length, 'recent thread', 'recent threads') : (title ?? '')} />
       {failed ? (
@@ -234,5 +240,22 @@ export function DeskResults({
       )}
       {growing && <MoreRow broken={broken} next={next} />}
     </section>
+  )
+  if (rest) return area
+  const titled = (
+    <>
+      {title !== null && (
+        <div className="mb-2 flex h-[34px] items-center">
+          <DeskTitle title={title} />
+        </div>
+      )}
+      {area}
+    </>
+  )
+  if (!over) return titled
+  return (
+    <div data-desk-scroll="" className={cn('absolute inset-0 overflow-y-auto overscroll-contain bg-background', !covered && 'hidden')}>
+      {titled}
+    </div>
   )
 }

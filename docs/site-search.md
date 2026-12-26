@@ -172,7 +172,7 @@ where the results lie:
 - a board and its archive (`BoardColumn`): in the board's own scroller, below the banner and the row with the +. the threads are
   hidden, not removed, and their scroll place is put back when it closes. the scrollbar stays or stays away as it was, so nothing
   moves sideways.
-- a thread, and a board that is still loading (`DeskOver`): over the list and the thread, which stay as they are under it (`inert`),
+- a thread, and a board that is still loading (`DeskArea` with `over`): over the list and the thread, which stay as they are under it (`inert`),
   with their scroll, a half written reply and what is playing.
 - `/board` (`DeskPage`): in the page, in place of the list of boards.
 

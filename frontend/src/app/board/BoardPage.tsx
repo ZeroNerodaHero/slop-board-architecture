@@ -82,7 +82,6 @@ export function BoardColumn({
   const scroller = useRef<HTMLDivElement>(null)
   const toolbar = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
-  const results = useRef<HTMLDivElement>(null)
   const [title, setTitle] = useState<string | null>(null)
   const covered = !open && title !== null
   const parked = useRef<Record<string, number>>({})
@@ -117,10 +116,6 @@ export function BoardColumn({
       placed.current = slug
     }
   }, [slug, open, covered, shown.length, view])
-  const topOfResults = (fresh: boolean) => {
-    const start = (results.current?.offsetTop ?? 0) - (toolbar.current?.offsetHeight ?? 0)
-    return Math.min(start, (fresh ? parked.current[slug] : scroller.current?.scrollTop) ?? start)
-  }
   const loadNext = () => {
     const box = scroller.current
     if (open || covered || !box || !archivedPage || !archive.more || box.scrollHeight - box.scrollTop - box.clientHeight >= MORE_PX) return
@@ -158,7 +153,7 @@ export function BoardColumn({
       <div className={covered ? 'hidden' : 'contents'}>
       {listView ? <BoardList cards={shown} color={color} total={threads.failure ? null : threads.cards.length} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}
       </div>
-      <div ref={results}>{!open && <DeskArea page={board} covered={covered} top={topOfResults} onTitle={setTitle} />}</div>
+      {!open && <DeskArea page={board} covered={covered} rest={() => parked.current[slug]} onTitle={setTitle} />}
       </div>
       </div>
       {refused && <BoardError id="board-drop-refused" words={refused} onClose={() => setRefused(null)} />}

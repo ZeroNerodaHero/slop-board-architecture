@@ -7,7 +7,6 @@ import { type Chip, CLOSED, forget, put, type Search, searchesAtom, typed, useCh
 import { useIsMobile } from '@/infra/mobile'
 import { shouldIgnore } from '@/infra/save-shortcut'
 import { lazyPart, PartGate } from '@/shared-components/lazy-part'
-import { cn } from '@/utils/cn'
 
 const FIELD = 'desk-search'
 
@@ -69,12 +68,12 @@ export function DeskSearch({ page }: { page: Chip | null }) {
 
 type Told = (title: string | null) => void
 
-export function DeskArea({ page, covered, top, onTitle }: { page: Chip | null; covered: boolean; top?: (fresh: boolean) => number; onTitle: Told }) {
+export function DeskArea({ page, covered = false, over, rest, onTitle }: { page: Chip | null; covered?: boolean; over?: boolean; rest?: () => number | undefined; onTitle?: Told }) {
   const { place, open, words, chip, close, type } = useDeskSearch(page)
   return (
     open && (
       <PartGate>
-        <Results key={place} field={FIELD} place={place} words={words} board={chip?.slug ?? null} covered={covered} top={top} onTitle={onTitle} onType={type} onClose={close} />
+        <Results key={place} field={FIELD} place={place} words={words} board={chip?.slug ?? null} covered={covered} over={over} rest={rest} onTitle={onTitle} onType={type} onClose={close} />
       </PartGate>
     )
   )
@@ -82,30 +81,6 @@ export function DeskArea({ page, covered, top, onTitle }: { page: Chip | null; c
 
 export function DeskTitle({ title }: { title: string }) {
   return <h2 className="mr-auto min-w-0 truncate pl-1 text-sm font-semibold text-textSecondary">{title}</h2>
-}
-
-const TitleRow = ({ title }: { title: string }) => (
-  <div className="mb-2 flex h-[34px] items-center">
-    <DeskTitle title={title} />
-  </div>
-)
-
-export function DeskOver({ page, onCover }: { page: Chip | null; onCover?: (covered: boolean) => void }) {
-  const [title, setTitle] = useState<string | null>(null)
-  const covered = title !== null
-  const onTitle = useCallback(
-    (next: string | null) => {
-      setTitle(next)
-      onCover?.(next !== null)
-    },
-    [onCover]
-  )
-  return (
-    <div data-desk-scroll="" className={cn('absolute inset-0 overflow-y-auto overscroll-contain bg-background', !covered && 'hidden')}>
-      <TitleRow title={title ?? ''} />
-      <DeskArea page={page} covered={covered} onTitle={onTitle} />
-    </div>
-  )
 }
 
 export function DeskPage({ children }: { children: ReactNode }) {
@@ -124,7 +99,6 @@ export function DeskPage({ children }: { children: ReactNode }) {
   return (
     <>
       <div className={covered ? 'hidden' : 'contents'}>{children}</div>
-      {covered && <TitleRow title={title} />}
       <DeskArea page={null} covered={covered} onTitle={onTitle} />
     </>
   )

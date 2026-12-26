@@ -20,7 +20,7 @@ import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { ViewMenu } from '@/app/board/view-menu'
 import { arrange, useViewPrefs } from '@/app/board/view-prefs'
-import { DeskOver, DeskSearch } from '@/app/search/desk-search'
+import { DeskArea, DeskSearch } from '@/app/search/desk-search'
 import { PhoneBoardUnder } from '@/app/search/phone-search'
 import { allows } from '@/contracts/board-filters'
 import { useIsMobile } from '@/infra/mobile'
@@ -37,7 +37,8 @@ export function BoardStage() {
   const mobile = useIsMobile()
   const location = useLocation()
   const [listOpen, setListOpen] = useState(false)
-  const [covered, setCovered] = useState(false)
+  const [found, setFound] = useState<string | null>(null)
+  const covered = found !== null
   const [composing, setComposing] = useState<{ board: string; file: File | null } | null>(null)
   const listed = useListedBoard(slug)
   const { filters, ready } = useFilters()
@@ -218,7 +219,7 @@ export function BoardStage() {
             <ThreadPage spec={board} cards={cards} total={total} loading={listLoading} listOpen={listOpen} onList={setListOpen} />
           </div>
         )}
-        {open && <DeskOver key="results" page={board} onCover={setCovered} />}
+        {open && <DeskArea key="results" over page={board} onTitle={setFound} />}
       </div>
       {listErrorBox}
     </PageFrame>

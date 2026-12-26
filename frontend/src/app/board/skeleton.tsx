@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 import { SideBones, storedListWidth } from '@/app/board/ThreadSidebar'
-import { DeskOver } from '@/app/search/desk-search'
+import { DeskArea } from '@/app/search/desk-search'
 import type { Board } from '@/contracts/model'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
@@ -154,7 +154,7 @@ export function BoardSkeleton({
             {!archive && listView() ? <RowBones /> : <TileBones />}
           </Skeleton>
         )}
-        {board && !mobile && <DeskOver page={board} />}
+        {board && !mobile && <DeskArea over page={board} />}
       </div>
     </PageFrame>
   )
