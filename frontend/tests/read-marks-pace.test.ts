@@ -39,13 +39,13 @@ let putGate: Promise<void> | null = null
 let whoFails = false
 let down: string[] = []
 let listed: Record<string, number> = {}
-interface Notice { id: number; channel: string; read: boolean }
+interface Notice { id: number; channel: string; read: boolean; from?: string }
 let saved: Notice[] = []
 let inboxAsks: string[] = []
 let bellMarks = 0
 let inboxGate: Promise<void> | null = null
 let inboxFails: Fails | null = null
-const noticeOf = ({ id, channel, read }: Notice) => ({ id, kind: 'chat', name: 'bob', actor: 'u-bob', verified: true, avatar: null, at: id, read, text: 'hi', session: null, channel })
+const noticeOf = ({ id, channel, read, from = 'bob' }: Notice) => ({ id, kind: channel === from ? 'dm' : 'chat', name: from, actor: `u-${from}`, verified: true, avatar: null, at: id, read, text: 'hi', session: null, channel: channel === from ? null : channel })
 const cutBy = (signal?: AbortSignal | null) => (signal ? new Promise<never>((_, cut) => signal.addEventListener('abort', () => cut(signal.reason as Error))) : new Promise<never>(nothing))
 const saveRead = (channel: string, upTo: number) => void (saved = saved.map((n) => (n.channel === channel && n.id <= upTo ? { ...n, read: true } : n)))
 
@@ -60,7 +60,7 @@ globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
     const fail = down.includes(puts.at(-1)!.chat) ? { status: 503 } : fails
     await Promise.race([putGate, cutBy(init.signal)])
     if (fail === 'cut') throw new TypeError('Failed to fetch')
-    if (!fail && chat[2]) saveRead(`${chat[2]}/${chat[3]}`, id)
+    if (!fail) saveRead(chat[1] ?? `${chat[2]}/${chat[3]}`, id)
     return fail ? Response.json(fail.body ?? { error: 'no' }, { status: fail.status }) : new Response(null, { status: 204 })
   }
   if (path === '/api/notifications/read') {
@@ -859,3 +859,133 @@ for (const chat of CHATS) {
       assert.deepEqual([inboxAsks.length, store.get(dmsAtom), store.get(notificationsAtom)], [asked, dms, rows])
     })
 }
+
+const privateLine = async (id: number, from = 'bob') => {
+  const row = { id, channel: from, read: false, from }
+  saved = [row, ...saved.filter((n) => n.read || n.channel !== from)]
+  await hear({ type: 'notification', ...noticeOf(row), read: undefined })
+  await hear({ type: 'dm', ...said(id, from) })
+}
+
+for (const [what, onItsWay, leaveBob] of [
+  ['closed with its mark on its way', true, hideDms],
+  ['closed with its mark waiting for its next try', false, hideDms],
+  ['left for another chat with its mark on its way', true, () => selectDm('cat')],
+  ['left for another chat with its mark waiting for its next try', false, () => selectDm('cat')]
+] as const)
+  test(`a private chat ${what} is new in the bell too when the mark is lost, and the bell asks once`, async () => {
+    await shown(bob)
+    await privateLine(90, 'cat')
+    down = ['bob', 'cat']
+    listed = { bob: 1, cat: 1 }
+    const come = onItsWay ? gate() : nothing
+    await privateLine(101)
+    leaveBob()
+    down = ['bob']
+    come()
+    await pass(5000)
+    assert.equal(bob.unread(), 1)
+    assert.ok(bell().includes(101), `the bell has ${JSON.stringify(bell())}`)
+    await pass(60_000, 250)
+    assert.deepEqual(inboxAsks, ['ann'])
+  })
+
+test('a private chat with a mark that never gets an answer is new in the bell once it was left', async () => {
+  await shown(bob)
+  gate()
+  listed = { bob: 1 }
+  await privateLine(101)
+  hideDms()
+  await pass(60_000, 250)
+  assert.deepEqual([bob.unread(), bell(), inboxAsks], [1, [101], ['ann']])
+})
+
+test('a lost mark of a private chat is right in the bell when another device read a part of it meanwhile', async () => {
+  await shown(bob)
+  down = ['bob']
+  listed = { bob: 1 }
+  await privateLine(101)
+  await pass(100)
+  await privateLine(102)
+  await pass(2500)
+  hideDms()
+  await bob.elsewhere(101)
+  await pass(5000)
+  assert.deepEqual([bell(), inboxAsks], [[102], ['ann']])
+})
+
+test('a lost mark of a private chat leaves the bell read when another device read all of it meanwhile', async () => {
+  await shown(bob)
+  down = ['bob']
+  await privateLine(101)
+  saveRead('bob', 101)
+  await bob.elsewhere(101)
+  hideDms()
+  await pass(5000)
+  assert.deepEqual(bell(), [])
+})
+
+test('marks of private chats that land never ask for the bell list', async () => {
+  await shown(bob)
+  for (let id = 101; id <= 120; id++) {
+    await privateLine(id)
+    await pass(700)
+  }
+  selectDm('cat')
+  await settle()
+  await privateLine(121, 'cat')
+  hideDms()
+  await pass(60_000, 250)
+  assert.ok(puts.length > 5)
+  assert.deepEqual([bell(), inboxAsks], [[], []])
+})
+
+test('a private mark lost for a moment and sent again while the chat is open never asks for the bell list', async () => {
+  await shown(bob)
+  down = ['bob']
+  await privateLine(101)
+  await pass(3000)
+  down = []
+  await pass(60_000, 250)
+  assert.deepEqual([bob.unread(), bell(), inboxAsks], [0, [], []])
+})
+
+test('with everything down a left private chat asks for the bell list ever more slowly, and is right once it answers', async () => {
+  await shown(bob)
+  ;[fails, inboxFails] = ['cut', 'cut']
+  listed = { bob: 1 }
+  await privateLine(101)
+  await pass(1000)
+  hideDms()
+  await pass(10 * 60_000, 250)
+  assert.ok(inboxAsks.length > 1 && inboxAsks.length <= 30, `${inboxAsks.length} asks in ten minutes`)
+  ;[fails, inboxFails] = [null, null]
+  await pass(60_000, 250)
+  assert.deepEqual(bell(), [101])
+  const all = inboxAsks.length
+  await pass(60_000, 250)
+  assert.equal(inboxAsks.length, all)
+})
+
+for (const next of ['bea', null])
+  for (const [what, wait] of [['before the bell list is asked for', 500], ['while the bell list is on its way', 3000]] as const)
+    for (const listFails of [false, true])
+      test(`a private mark was lost: ${next ? 'another account' : 'nobody'} signed in ${what}${listFails ? ', which fails,' : ''} never sees the rows of the last one`, async () => {
+        await shown(bob)
+        down = ['bob']
+        await privateLine(101)
+        await pass(1000)
+        let come = nothing as () => void
+        inboxGate = new Promise((done) => (come = done))
+        inboxFails = listFails ? 'cut' : null
+        hideDms()
+        await pass(wait)
+        assert.equal(inboxAsks.length, wait > 2500 ? 1 : 0)
+        ;[inboxGate, inboxFails] = [null, null]
+        await signIn(next)
+        come()
+        await pass(40_000, 250)
+        assert.deepEqual(store.get(notificationsAtom), [])
+        await signIn('ann')
+        assert.deepEqual(bell(), [101])
+      })
