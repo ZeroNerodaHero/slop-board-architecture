@@ -1591,23 +1591,30 @@ mod tests {
             snap.rows.into_iter().find(|r| r.kind == "session" && r.name == name && r.dir == dir)
         };
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let (opened, is_open) = tokio::sync::oneshot::channel::<()>();
+        let before = Instant::now();
         let task = tokio::spawn(session("ws", name, async move {
             sent(100);
             sent(20);
             heard(&Some(Ok(Message::Text("hello".into()))));
             heard(&Some(Ok(Message::Ping(Default::default()))));
+            opened.send(()).unwrap();
             let _ = rx.await;
         }));
+        is_open.await.unwrap();
+        let since = Instant::now();
         tokio::time::sleep(Duration::from_millis(20)).await;
         let open = row("in").unwrap();
         assert_eq!((open.open, open.n, open.msgs, open.bytes), (1, 0, 1, 5));
         let out = row("out").unwrap();
         assert_eq!((out.msgs, out.bytes, out.open), (2, 120, 0));
+        let held = micros(since.elapsed());
         tx.send(()).unwrap();
         task.await.unwrap();
+        let whole = micros(before.elapsed());
         let closed = row("in").unwrap();
         assert_eq!((closed.open, closed.n, closed.err), (0, 1, 0));
-        assert!(closed.sum_us >= 15_000, "the session lasted {}us", closed.sum_us);
+        assert!((held..=whole).contains(&closed.sum_us), "the session lasted {}us, the test saw it open for {held}us of {whole}us", closed.sum_us);
         sent(7);
         assert_eq!(row("out").unwrap().bytes, 120, "a send outside a session counts nowhere");
     }
