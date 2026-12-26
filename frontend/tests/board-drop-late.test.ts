@@ -9,7 +9,7 @@ await setStage(
   [
     [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ children }) => children'],
     [/\/BoardPage\.tsx$/, 'export const BoardColumn = ({ children }) => children'],
-    [/\/board\/files\.ts$/, `export const boardKind = () => 'text'; export const refusalOf = () => new Promise((done) => void (globalThis.stage.checked = done))`],
+    [/\/board\/files\.ts$/, `export const boardKind = (file) => (file.name.endsWith('.zip') ? null : 'text'); export const refusalOf = () => new Promise((done) => void (globalThis.stage.checked = done))`],
     [/\/board\/failure\.tsx$/, `export const failureOf = () => null; export const BoardError = ({ words }) => shows('refused: ' + words)`],
     [/\/board\/compose\.tsx$/, `export const NewThreadDialog = ({ board, initialFile }) => shows('box ' + board + ' ' + initialFile?.name)`],
     [/\/ThreadSidebar\.tsx$/, `export const ThreadSidebar = ({ board }) => shows('list ' + board.slug)`],
@@ -35,16 +35,16 @@ Object.assign(document, {
     return node
   }
 })
-const drop = async () => {
+const drop = async (name = 'late.txt') => {
   const all = made.map((node) => node[Object.keys(node).find((key) => key.startsWith('__reactProps$')) ?? ''] as Props | undefined)
   const take = all.findLast((props) => props?.className === 'contents')?.onDrop
   assert.ok(take)
-  const files = [new File(['x'], 'late.txt')]
+  const files = [new File(['x'], name)]
   flushSync(() => take({ defaultPrevented: false, preventDefault: () => undefined, dataTransfer: { types: ['Files'], files } }))
   await settle()
 }
-const checked = async (refusal: string | null) => {
-  play.checked(refusal)
+const checked = async (refusal: string | null, check = play.checked) => {
+  check(refusal)
   await settle()
   await pass(100)
 }
@@ -112,4 +112,55 @@ test('a refused file says so on the page it was dropped on', async () => {
   await drop()
   await checked('file too big. 25 mb at most')
   assert.deepEqual(shown(), ['list tech', 'refused: file too big. 25 mb at most'])
+})
+
+for (const first of [null, 'too big'])
+  for (const second of [null, 'too long'])
+    for (const late of [true, false])
+      test(`of two drops the newer counts: the first ${first ?? 'fine'}, the second ${second ?? 'fine'}, the ${late ? 'first' : 'second'} check ends last`, async () => {
+        const end = [second ? `refused: ${second}` : 'box tech b.txt', 'list tech'].sort()
+        await drop('a.txt')
+        const a = play.checked
+        await drop('b.txt')
+        const b = play.checked
+        await (late ? checked(second, b) : checked(first, a))
+        assert.deepEqual(shown(), late ? end : ['list tech'])
+        await (late ? checked(first, a) : checked(second, b))
+        assert.deepEqual(shown(), end)
+      })
+
+for (const refusal of [null, 'file too big. 25 mb at most'])
+  test(`a file that can not be posted, dropped while an earlier one is checked, still says so when that one is ${refusal ? 'refused' : 'fine'}`, async () => {
+    await drop('a.txt')
+    await drop('b.zip')
+    assert.deepEqual(shown(), ['list tech', "refused: can't post this file"])
+    await checked(refusal)
+    assert.deepEqual(shown(), ['list tech', "refused: can't post this file"])
+  })
+
+for (const [what, to, there] of [
+  ['another board', '/board/art', ['list art']],
+  ['a thread', '/board/tech/t', ['list tech', 'thread']],
+  ['the archive', '/board/tech/archive', ['list tech']]
+] as const)
+  test(`a refusal on screen is gone once you go to ${what}, and stays gone when you come back`, async () => {
+    await drop()
+    await checked('file too big. 25 mb at most')
+    assert.deepEqual(shown(), ['list tech', 'refused: file too big. 25 mb at most'])
+    go(to)
+    await pass(300)
+    assert.deepEqual(shown(), there)
+    go('/board/tech')
+    await pass(300)
+    assert.deepEqual(shown(), ['list tech'])
+  })
+
+test('a file dropped after an earlier one opened the box still comes in', async () => {
+  await drop('a.txt')
+  await checked(null)
+  assert.deepEqual(shown(), ['box tech a.txt', 'list tech'])
+  await drop('b.txt')
+  assert.deepEqual(shown(), ['box tech a.txt', 'list tech'])
+  await checked(null)
+  assert.deepEqual(shown(), ['box tech b.txt', 'list tech'])
 })

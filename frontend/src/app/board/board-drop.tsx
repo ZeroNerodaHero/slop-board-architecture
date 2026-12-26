@@ -7,9 +7,16 @@ import { type FileDropHandlers, useFileDrop } from '@/shared-components/FileDrop
 
 export function useBoardDrop(page: string, onFile: (file: File) => void): { over: boolean; handlers: FileDropHandlers; refusal: ReactNode } {
   const [refused, setRefused] = useState<string | null>(null)
-  const visit = useRef(0)
-  useLayoutEffect(() => () => void (visit.current += 1), [page])
+  const newest = useRef(0)
+  useLayoutEffect(
+    () => () => {
+      newest.current += 1
+      setRefused(null)
+    },
+    [page]
+  )
   const { over, handlers } = useFileDrop((files) => {
+    const dropped = (newest.current += 1)
     const first = files.find((file) => boardKind(file))
     const kind = first && boardKind(first)
     if (!first || !kind) {
@@ -18,9 +25,8 @@ export function useBoardDrop(page: string, onFile: (file: File) => void): { over
     }
     const reason = async () =>
       (await refusalOf(first, kind)) ?? (kind === 'image' && !(await imageLoads(first).then(() => true, () => false)) ? "picture won't open" : null)
-    const dropped = visit.current
     void reason().then((why) => {
-      if (visit.current !== dropped) return
+      if (newest.current !== dropped) return
       setRefused(why)
       if (!why) onFile(first)
     })
