@@ -307,7 +307,7 @@ const CHECKS = {
     everyPart((await first(page)).look, ['recent']);
     await wait(HELD_MS * 2 + 800);
     expect((await page.evaluate(() => window.__rotten)) === 0, 'a hidden word or board was on the screen');
-    expect(boards.length > 0 && !(await saysOf(page)).includes('rotten'), 'the hidden word shows');
+    expect(boards.length > 0 && !(await page.evaluate(() => document.querySelector('#home-feed, #home-pages').textContent)).includes('rotten'), 'the hidden word shows');
   },
   'after a log out nothing of the account is left, also in another tab': async (one, page) => {
     const kept = () => page.evaluate(() => localStorage.getItem('last:who'));
