@@ -6550,7 +6550,7 @@
       "how": [
         "It runs on the edge machine.",
         "If the new one does not come up, the old one is put back.",
-        "If only its download failed it is tried again after 1, 2, 5 and 10 minutes."
+        "If only its download failed or took over 2 minutes, it is tried again after 1, 2, 5 and 10 minutes."
       ],
       "also": [
         "runner",

@@ -1106,7 +1106,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunErr
     Ok(())
 }
 
-const RUNNER_SWAP_WAIT: Duration = Duration::from_secs(150);
+pub(crate) const RUNNER_SWAP_WAIT: Duration = Duration::from_secs(150);
 const RUNNER_SEEN_FOR: Duration = Duration::from_secs(15);
 const RUNNER_SWAP_EVERY: Duration = Duration::from_millis(500);
 
