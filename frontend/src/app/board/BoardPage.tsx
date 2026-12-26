@@ -111,23 +111,19 @@ export function BoardColumn({
     const known = placed.current === slug
     const spot = (spots.current[place] ??= {})
     const stays = known && !returning && !typed
-    if (!stays) {
-      box.scrollTop = 0
-      start.current = top.offsetTop
-    }
-    const need = start.current + box.clientHeight
-    const at = box.scrollTop
-    body.style.minHeight = ''
-    const short = body.offsetHeight < need
-    if (short) body.style.minHeight = `${need}px`
-    box.scrollTop = at
+    const height = top.offsetHeight
+    if (!stays) start.current = top.offsetTop
+    const least = `${start.current + box.clientHeight}px`
+    const short = height < box.clientHeight
+    if (body.style.minHeight !== least) body.style.minHeight = least
     if (!words) restShort.current = { place, short }
-    if (restShort.current?.place === place ? restShort.current.short : short) box.dataset.short = ''
-    else delete box.dataset.short
+    const bare = restShort.current?.place === place ? restShort.current.short : short
+    if (bare !== 'short' in box.dataset) box.toggleAttribute('data-short', bare)
     if (stays) return
     const from = known && !returning ? Math.min(start.current, seen.current) : start.current
     const kept = words ? (spot.found?.words === words ? spot.found.top : undefined) : spot.rest
-    box.scrollTop = (known ? kept : undefined) ?? from
+    const to = (known ? kept : undefined) ?? from
+    if (box.scrollTop !== to) box.scrollTop = to
     placed.current = slug
     keep()
   }, [slug, place, open, words, list.cards.length, view])

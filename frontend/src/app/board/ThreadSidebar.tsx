@@ -69,7 +69,7 @@ function layoutOf(manual: ListVariant | null, band: Band): { variant: ListVarian
   return { variant: 'f', cols: band === 'f3' ? 3 : 2 }
 }
 
-function CardStats({ card, now }: { card: ThreadCard; now: number }) {
+const CardStats = memo(function CardStats({ card, now }: { card: ThreadCard; now: number }) {
   const when = shortAgo(card.bumpedAt, now)
   const pill = useRef<HTMLSpanElement>(null)
   const [width, setWidth] = useState(0)
@@ -123,7 +123,7 @@ function CardStats({ card, now }: { card: ThreadCard; now: number }) {
       )}
     </span>
   )
-}
+})
 
 function shortAgo(at: number, now: number): string {
   const mins = Math.max(0, Math.floor((now - at) / 60000))
