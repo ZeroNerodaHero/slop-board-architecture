@@ -2,9 +2,10 @@ import { useAtom, useAtomValue } from 'jotai';
 import { type ReactNode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
-import { type AboutDesk, type DeskHold, draftWaits, heldWaits, unsentAtom } from '@/infra/about-desk';
-import { heldPage, holdPublished, readPage } from '@/infra/about-held';
+import { type AboutDesk, type DeskHold, draftWaits, heldWaits, isUnsentOf, unsentAtom } from '@/infra/about-desk';
+import { heldPage, holdLive, onLive, readPage } from '@/infra/about-held';
 import { askUntilAnswered } from '@/infra/ask-until-answered';
+import { idOfThisLogin, myIdAtom } from '@/infra/atoms/auth-atoms';
 import { notePage } from '@/infra/atoms/profile-popup-atoms';
 import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { worthAsking } from '@/infra/first-load';
@@ -26,6 +27,7 @@ interface AboutProps {
   onPage?: (page: AboutPage) => void;
   hideSocials?: boolean;
   held?: DeskHold;
+  seen?: boolean;
   stuck?: { why: string; retry: () => void; close: () => void } | null;
   loading?: ReactNode;
   empty?: (words: string) => ReactNode;
@@ -37,14 +39,26 @@ export function About(props: AboutProps) {
   return (
     <>
       <AboutLive {...props} />
-      {!props.editing && <Unsent name={props.name} />}
+      {!props.editing && <Unsent name={props.name} own={props.edit === true && props.seen !== false} />}
     </>
   );
 }
 
-function Unsent({ name }: { name: string }) {
+function Unsent({ name, own }: { name: string; own: boolean }) {
   const [unsent, setUnsent] = useAtom(unsentAtom);
-  return <TextNotice id="about-unsent-notice" text={unsent?.name === name ? unsent.why : ''} onClose={() => setUnsent(null)} />;
+  const id = useAtomValue(myIdAtom);
+  const shows = unsent?.owner === undefined ? unsent?.name === name : own && isUnsentOf(unsent, id) && id === idOfThisLogin();
+  const left = useRef(false);
+  useLayoutEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
+  const close = () => {
+    if (!left.current || unsent?.owner === undefined) setUnsent(null);
+  };
+  return <TextNotice id="about-unsent-notice" text={shows ? unsent!.why : ''} onClose={close} />;
 }
 
 function AboutDraft({ name, id, doc, empty }: { name: string; id?: string; doc: AboutDocValue; empty?: AboutProps['empty'] }) {
@@ -106,6 +120,15 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
     );
   }, [name, tries]);
 
+  useEffect(
+    () =>
+      onLive(name, (p) => {
+        setFailed(false);
+        setPage(p);
+      }),
+    [name]
+  );
+
   useLayoutEffect(() => {
     const waits = edit && !editing ? heldWaits(name) : null;
     if (waits !== null) onPending?.(waits);
@@ -113,14 +136,25 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
 
   useEffect(() => {
     if (!edit || editing) return;
-    let live = true;
-    draftWaits(name)
-      .then((waits) => {
-        if (live) onPending?.(waits);
-      })
-      .catch(() => undefined);
+    let asked = 0;
+    const ask = () => {
+      const nth = ++asked;
+      draftWaits(name)
+        .then((waits) => {
+          if (asked === nth) onPending?.(waits);
+        })
+        .catch(() => undefined);
+    };
+    ask();
+    const unhear = onLive(name, () => {
+      const waits = heldWaits(name);
+      if (waits === null) return ask();
+      asked += 1;
+      onPending?.(waits);
+    });
     return () => {
-      live = false;
+      asked += 1;
+      unhear();
     };
   }, [edit, editing, name, onPending]);
 
@@ -187,7 +221,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
               onPending?.(left);
               onEditing?.(false);
               if (live) {
-                const next = holdPublished(name, live);
+                const next = holdLive(name, live);
                 setPage(next);
                 onPage?.(next);
               }

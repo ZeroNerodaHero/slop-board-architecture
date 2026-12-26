@@ -2,6 +2,7 @@
   "shards": { "pages": 8, "monitor": 2, "mac": 1, "stack": 3, "shield": 1 },
   "lanes": { "monitor": 3 },
   "helpers": {
+    "about-mock": "the page and the api of about-held-draft and about-left-press",
     "copy-check": "part of dms",
     "monitor-fake": "the server monitor-mock starts",
     "monitor-page": "its checks run inside monitor-mock"
@@ -15,6 +16,7 @@
     { "script": "about-drawn-boxes", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": 95 },
     { "script": "about-held-draft", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
     { "script": "about-kept", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45, "env": { "LANES": "4" } },
+    { "script": "about-left-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": 75, "env": { "LANES": "4" } },
     { "script": "about-preview-back", "on": "build", "engines": ["chromium", "webkit"], "seconds": 50 },
     { "script": "about-retry", "on": "build", "engines": ["chromium", "webkit"], "seconds": 265, "variant": "block", "env": { "SHAPES": "block", "LANES": "4", "ONLY": "^(?!.*save words)" } },
     { "script": "about-retry", "on": "build", "engines": ["chromium", "webkit"], "seconds": 265, "variant": "soft", "env": { "SHAPES": "soft", "LANES": "4", "ONLY": "^(?!.*save words)" } },

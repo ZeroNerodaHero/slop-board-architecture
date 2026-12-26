@@ -8,7 +8,7 @@ import { PhoneProfileBar } from '@/app/profile/PhoneProfileBar';
 import { ProfileHeader } from '@/app/profile/ProfileHeader';
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import { deskHold, type DeskHold, heldDesk, heldWaits, openDesk } from '@/infra/about-desk';
-import { dropPage, heldPage, readPage } from '@/infra/about-held';
+import { dropPage, heldPage, onLive, readPage } from '@/infra/about-held';
 import { isMissingPage } from '@/infra/api';
 import { askUntilAnswered } from '@/infra/ask-until-answered';
 import { meAtom } from '@/infra/atoms/auth-atoms';
@@ -58,10 +58,14 @@ function usePage(name: string) {
     setTries((n) => n + 1);
   };
   const rereads = useRef(0);
-  const published = (page: AboutPage) => {
-    rereads.current += 1;
-    show(page);
-  };
+  const published = useCallback(
+    (page: AboutPage) => {
+      rereads.current += 1;
+      show(page);
+    },
+    [show]
+  );
+  useEffect(() => onLive(name, published), [name, published]);
   const reread = useCallback(() => {
     const nth = ++rereads.current;
     readPage(name)
@@ -94,7 +98,8 @@ function Loaded({
   setPending,
   onPage,
   held,
-  stuck
+  stuck,
+  seen
 }: {
   name: string;
   page: AboutPage;
@@ -105,6 +110,7 @@ function Loaded({
   onPage: (page: AboutPage) => void;
   held: DeskHold;
   stuck: Stuck | null;
+  seen: boolean;
 }) {
   const mobile = useIsMobile();
   if (!mine && shownBlocks(page.blocks, page.socials.links.length).length === 0) return mobile ? <ProfileEmpty /> : <Nothing name={name} avatar={page.avatar} />;
@@ -121,6 +127,7 @@ function Loaded({
       hideSocials={mobile && !mine}
       held={held}
       stuck={stuck}
+      seen={seen}
     />
   );
 }
@@ -283,6 +290,7 @@ function Body({ name, tab = false, seen = true, onDraft }: { name: string; tab?:
                   onPage={published}
                   held={held}
                   stuck={stuck}
+                  seen={seen}
                 />
               </PhoneProfile>
             </AboutBar>

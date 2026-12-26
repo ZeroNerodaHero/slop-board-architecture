@@ -55,7 +55,7 @@ import {
   wireBlock,
   without
 } from '@/infra/about-blocks';
-import { type AboutDesk, CHANGED_SINCE, type DeskWatch, draftMoved } from '@/infra/about-desk';
+import { type AboutDesk, CHANGED_SINCE, type DeskWatch, draftMoved, type Unfinished } from '@/infra/about-desk';
 import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
 import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, notPublished, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
@@ -172,7 +172,7 @@ export function AboutEditor({
   const [publishing, setPublishing] = useState(desk.finishing);
   const [finishes, setFinishes] = useState(false);
   const [status, setStatus] = useState('');
-  const [refusal, setRefusal] = useState('');
+  const [refusal, setRefusal] = useState(() => desk.unsent());
   const uploads = useUploads();
   const cellUpload = (id: string) => [uploads.states[`${id}:file`], uploads.states[`${id}:bg`]].find(uploadBusy) ?? null;
   const [unsaved, setUnsaved] = useState(desk.unsaved);
@@ -213,6 +213,8 @@ export function AboutEditor({
   const placed = useRef<DeskWatch['place'] | null>(null);
   const leaves = useRef<(typed: boolean) => void>(() => undefined);
   const replaced = useRef<() => void>(() => undefined);
+  const unfinished = useRef<(press: Unfinished) => void>(() => undefined);
+  const closed = useRef(onClose);
   const pictureFor = useRef<string | null>(null);
   const pictureInput = useRef<HTMLInputElement | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
@@ -346,11 +348,14 @@ export function AboutEditor({
           setRefusal('');
         },
         letGo: (typed) => leaves.current(typed),
-        replaced: () => replaced.current()
+        replaced: () => replaced.current(),
+        unfinished: (press) => unfinished.current(press),
+        closed: (live, left) => closed.current(live, left)
       }),
     [desk, keepNotice, freePress]
   );
   useLayoutEffect(() => failedPress(unsaved), [failedPress, unsaved]);
+  useEffect(() => desk.forgetUnsent(), [desk]);
 
   const apply = (next: AboutBlock[], nextCols = latestCols.current) => {
     const now = saveNow.current;
@@ -388,6 +393,17 @@ export function AboutEditor({
     keepSel(next.blocks);
   };
   useLayoutEffect(() => {
+    closed.current = onClose;
+    unfinished.current = ({ login, moved }) => {
+      if (desk.unsaved || desk.sending) {
+        wish.current = { desk, login };
+        if (keepNotice) finger.countNext();
+      } else if (!moved) {
+        setStatus('');
+        setRefusal(NOT_PUBLISHED);
+        if (keepNotice) freePress();
+      }
+    };
     leaves.current = (typed) => {
       letGo();
       const at = document.activeElement;
@@ -678,7 +694,7 @@ export function AboutEditor({
       live: published.current
     });
     if (out.close) {
-      onClose(out.live, out.draft === true || desk.waits());
+      desk.close(out.live, out.draft === true || desk.waits());
       return;
     }
     if (desk.turns !== turns) {
@@ -686,16 +702,7 @@ export function AboutEditor({
       return;
     }
     const status = goes && desk.barred ? notPublished(desk.barred) : out.status;
-    desk.stop(status);
-    if (!goes || (status !== NOT_SAVED && !moved)) return;
-    if (desk.unsaved || desk.sending) {
-      wish.current = { desk, login };
-      if (keepNotice) finger.countNext();
-    } else if (!moved) {
-      setStatus('');
-      setRefusal(NOT_PUBLISHED);
-      if (keepNotice) freePress();
-    }
+    desk.stop(status, goes && (status === NOT_SAVED || moved) ? { login, moved } : undefined);
   };
   const carryFile = (kind: FileKind, id: string, file: File) =>
     desk.carry(id, async (carry, dropped) => {

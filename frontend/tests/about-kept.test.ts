@@ -2209,7 +2209,7 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
   const { draftMoved } = (await import(new URL(`../src/infra/about-desk.ts?tab=k${tabs - 1}`, import.meta.url).href)) as typeof import('../src/infra/about-desk.ts');
   const text = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutEditor.tsx'), 'utf8');
   const part = (name: string) => text.match(new RegExp(`  const ${name} = async \\([^)]*\\) => \\{\\n[\\s\\S]*?\\n {2}\\};`))?.[0] ?? '';
-  const seen = { closed: null as AboutPage | null, draft: false, status: '' };
+  const seen = { closed: null as AboutPage | null, draft: false, status: '', wish: false };
   const world = {
     desk,
     finish,
@@ -2232,17 +2232,22 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     NOT_PUBLISHED,
     notPublished,
     setFinishes: () => undefined,
-    onClose: (page: AboutPage | null, left: boolean) => Object.assign(seen, { closed: page, draft: left })
+    onClose: () => assert.fail('only the desk closes the editor')
   };
-  const stop = desk.stop.bind(desk);
-  desk.stop = (why) => {
+  const { stop, close } = desk;
+  desk.stop = (why, press) => {
     seen.status = why;
-    stop(why);
+    seen.wish = press !== undefined && (desk.unsaved || desk.sending);
+    stop.call(desk, why, press);
+  };
+  desk.close = (page, left) => {
+    Object.assign(seen, { closed: page, draft: left });
+    close.call(desk, page, left);
   };
   const press = new Function(...Object.keys(world), `${part('flush')}\n${part('done').replace('(meant: FinishWord, again = false)', '(meant, again = false)')}\nreturn done(desk.changed ? 'publish' : 'done', ${again});`);
   await press(...Object.values(world));
   await settle();
-  return Object.assign(seen, { wish: world.wish.current !== null });
+  return seen;
 }
 
 test('publish puts live what is on the screen, not a draft saved elsewhere', async () => {

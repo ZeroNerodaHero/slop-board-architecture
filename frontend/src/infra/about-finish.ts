@@ -29,6 +29,11 @@ export function notPublished(err: unknown): string {
   return `${NOT_PUBLISHED}: ${err instanceof Error && err.message ? err.message : "could not publish"}`;
 }
 
+export function refusedFor(status: string, reason: unknown): string {
+  if (status.startsWith(NOT_PUBLISHED)) return status;
+  return reason instanceof Error && reason.message ? notPublished(reason) : NOT_PUBLISHED;
+}
+
 export async function finish(steps: FinishSteps): Promise<Finished> {
   const asked = steps.meant !== "done" && steps.changed();
   let landed = false;

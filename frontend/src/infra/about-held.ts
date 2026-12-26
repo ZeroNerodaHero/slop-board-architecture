@@ -11,6 +11,7 @@ export const OTHERS_MAX = 20;
 
 const cache = queryClient.getQueryCache();
 const turns = new Map<string, number>();
+const onScreen = new Map<string, Set<(page: AboutPage) => void>>();
 
 for (const kind of [PAGE, DRAFT]) queryClient.setQueryDefaults([kind], { gcTime: Number.POSITIVE_INFINITY });
 
@@ -42,9 +43,20 @@ function holdPage(name: string, page: AboutPage): AboutPage {
   return held;
 }
 
-export function holdPublished(name: string, page: AboutPage): AboutPage {
+export function holdLive(name: string, page: AboutPage): AboutPage {
   nextTurn(`${PAGE} ${name}`);
-  return holdPage(name, page);
+  const held = holdPage(name, page);
+  for (const show of onScreen.get(name) ?? []) show(held);
+  return held;
+}
+
+export function onLive(name: string, show: (page: AboutPage) => void): () => void {
+  const all = onScreen.get(name) ?? new Set();
+  onScreen.set(name, all.add(show));
+  return () => {
+    all.delete(show);
+    if (all.size === 0 && onScreen.get(name) === all) onScreen.delete(name);
+  };
 }
 
 export function dropPage(name: string) {
