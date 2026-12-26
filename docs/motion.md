@@ -18,6 +18,7 @@ What moves on the site, what it costs, and the rules that keep it cheap. `fronte
 - The mood faces (`Mascot.tsx`) rest by the same rule with `data-off`, since each is made of up to ten small animations.
 - Under a window, a drawer or a sheet everything endless on the page behind rests (`globals.css`, the rules on `html:has(dialog:modal, …)`). What is inside the window goes on.
 - The browser stops all of them itself in a hidden tab.
+- An endless animation of `transform` or `opacity` runs beside the page's own work. But React listens for `animationiteration` on every root and portal, and while anybody listens the browser wakes the page at the end of every loop: 40 times a second for five mood faces. Nothing here uses that event, so `infra/loop-ends.ts` drops the listener before React starts. An `onAnimationIteration` would never be called.
 - `infra/draw-loop.ts` is for what a script draws: `drawWhileSeen(el, draw)`. `draw` says whether the picture changed. After 15 draws without a change it looks 16 times a second instead of 30, and out of sight it stops.
 
 ## what stays laid out, and why

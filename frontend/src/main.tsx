@@ -13,6 +13,7 @@ import { restUnseen } from '@/infra/endless';
 import { installDropGuard } from '@/infra/file-drop';
 import { forgetEveryPicture } from '@/infra/kept-pictures';
 import { installMobileKeyboard } from '@/infra/keyboard';
+import { dropLoopEnds } from '@/infra/loop-ends';
 import { installPrefetch, loadFirstPage, warmOverlays } from '@/infra/prefetch';
 import { queryClient } from '@/infra/query-client';
 import { installReporting, report } from '@/infra/report';
@@ -53,6 +54,7 @@ installPrefetch();
 
 installMobileKeyboard();
 
+dropLoopEnds();
 restUnseen();
 
 installSaveShortcut();
