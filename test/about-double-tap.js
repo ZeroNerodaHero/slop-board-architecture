@@ -82,7 +82,12 @@ async function open(browser, engine, shape, waiting) {
     const { x, y, width: w, height: h } = await page.locator(selector).boundingBox();
     return [x + w / 2, y + h / 2];
   };
-  at.press = (spot, clickCount = 1) => (TOUCH.includes(shape) ? page.touchscreen.tap(...spot) : page.mouse.click(...spot, { clickCount }));
+  at.press = async (spot, clickCount = 1) => {
+    if (TOUCH.includes(shape)) return page.touchscreen.tap(...spot);
+    await page.mouse.move(...spot);
+    await page.mouse.down({ clickCount });
+    await page.mouse.up({ clickCount });
+  };
   at.twice = async (selector, gap) => {
     const spot = await at.spot(selector);
     const start = Date.now();
