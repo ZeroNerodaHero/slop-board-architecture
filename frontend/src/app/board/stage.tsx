@@ -50,7 +50,7 @@ export function BoardStage() {
   const location = useLocation()
   const [listOpen, setListOpen] = useState(false)
   const [composing, setComposing] = useState<{ board: string; file: File | null } | null>(null)
-  const drop = useBoardDrop((file) => setComposing({ board: slug, file }))
+  const drop = useBoardDrop(`${slug}/${threadSlug}/${archive}`, (file) => setComposing({ board: slug, file }))
   const listed = useListedBoard(slug)
   const { filters, ready } = useFilters()
   const prefs = useViewPrefs()
