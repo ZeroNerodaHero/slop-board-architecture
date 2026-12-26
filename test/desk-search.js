@@ -159,12 +159,16 @@ const until = async (page, good, what) => {
 };
 const full = (at) => at.rows.length >= 20;
 const toEnd = async (page) => {
-  for (const end = Date.now() + 8000; Date.now() < end && (await seen(page)).rows.length < APPLES; await wait(100)) await page.evaluate(() => document.querySelector('#desk-results').closest('[data-desk-scroll]').scrollBy(0, 1e5));
+  for (const end = Date.now() + 8000; Date.now() < end && (await seen(page)).rows.length < APPLES; await wait(100)) await page.evaluate(() => (document.querySelector('#desk-results').closest('[data-desk-scroll]') ?? document.documentElement).scrollBy(0, 1e5));
   await until(page, (at) => at.rows.length === APPLES, 'all rows');
 };
 const type = async (page, words) => {
   await page.locator(FIELD).click();
   await page.keyboard.type(words);
+};
+const press = async (page, selector) => {
+  const { x, y, width, height } = await page.locator(selector).boundingBox();
+  await page.mouse.click(x + width / 2, y + height / 2);
 };
 const shoot = (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
 
@@ -381,6 +385,41 @@ const TESTS = {
     await until(page, (at) => !at.shows && at.own > 0, 'the board');
     expect((await scroller()) === place, `the board is at ${await scroller()}, not ${place}`);
   },
+  ...Object.fromEntries(
+    [false, true].map((leaves) => [
+      `the boards page: closing brings the list to its own place${leaves ? ', also after a result and back' : ''}`,
+      async (open) => {
+        const all = many(30, (i) => ({ ...boards[0], slug: `b${i}`, title: `b${i}` }));
+        const list = { boards: [...boards, ...all], totals: { threads: 60, posts: 50, images: 0, archived: 6 }, at: NOW };
+        const page = await open({ height: 500, on: (p) => (p === '/api/boards' ? list : /^\/api\/boards\/b\d+\/threads$/.test(p) ? { board: all[0], threads: [], next: null } : undefined) });
+        await visit(page, PAGES.boards);
+        await until(page, (at) => at.own === list.boards.length, 'all boards');
+        await page.evaluate(() => window.scrollTo(0, 700));
+        await wait(200);
+        const place = (await seen(page)).top;
+        expect(place === 700, `the list is at ${place}`);
+        await press(page, FIELD);
+        await page.keyboard.type('/tech/ apple');
+        await until(page, (at) => at.chip === '/tech/' && full(at) && at.own === 0, 'the results');
+        await toEnd(page);
+        await page.evaluate(() => window.scrollTo(0, 1100));
+        await wait(200);
+        const there = (await seen(page)).top;
+        expect(there !== place, 'the results are at the place of the list');
+        if (leaves) {
+          await page.locator('#desk-results a[href$="/t13"]').evaluate((at) => at.click());
+          await until(page, (at) => at.path === '/board/tech/t13' && !at.shows && at.words === '', 'the thread');
+          await page.goBack();
+          await until(page, (at) => at.path === PAGES.boards && at.rows.length === APPLES && at.words === 'apple' && at.top === there, `the results at ${there} again`);
+        }
+        await press(page, '#desk-search-clear');
+        const now = await until(page, (at) => !at.shows && at.own === list.boards.length, 'the boards');
+        expect(now.top === place, `the list is at ${now.top}, not ${place}`);
+        await wait(300);
+        expect((await seen(page)).top === place, 'the list moved after closing');
+      }
+    ])
+  ),
   'the banner stays when it was in sight, and scrolls away with the cards': async (open) => {
     const page = await open();
     await visit(page);

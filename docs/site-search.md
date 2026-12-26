@@ -181,7 +181,10 @@ where the results lie:
   moves sideways.
 - a thread, and a board that is still loading (`DeskArea` with `over`): over the list and the thread, which stay as they are under it (`inert`),
   with their scroll, a half written reply and what is playing.
-- `/board` (`DeskPage`): in the page, in place of the list of boards.
+- `/board` (`DeskPage`): in the page, in place of the list of boards. the list's scroll place is kept with the search of
+  the history entry (`under` in `keptAt`), so closing puts the list back also after a result and back.
+  while the field has the focus there, the page has no `scroll-padding-top`: with it the browser takes the caret in the
+  sticky header for hidden and scrolls the list a bit for every letter.
 
 - the old wide box of a board, which only filtered the loaded threads, is gone. the thread list beside a thread still filters
   that way (`BoardSearch`, `useBoardQuery`), and its words go when the thread is left.
