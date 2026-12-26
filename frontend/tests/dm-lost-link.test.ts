@@ -1,0 +1,479 @@
+import assert from 'node:assert/strict'
+import { after, beforeEach, mock, test } from 'node:test'
+
+await import('./alias.ts')
+
+type Frame = Record<string, unknown>
+
+const ALL = 1120
+let mail: number[] = []
+let worn = new Map<number, string>()
+let sealed = new Set<number>()
+let asked: string[] = []
+let refuses: (page: string) => boolean = () => false
+let gate: Promise<void> | null = null
+let up = true
+
+class Socket {
+  static live: Socket | null = null
+  readyState = 0
+  onopen: (() => void) | null = null
+  onmessage: ((e: { data: string }) => void) | null = null
+  onclose: ((e: { code: number }) => void) | null = null
+  onerror: (() => void) | null = null
+  constructor() {
+    Socket.live = this
+    setTimeout(() => {
+      if (!up) return this.close()
+      this.readyState = 1
+      this.onopen?.()
+    }, 1)
+    setInterval(() => this.readyState === 1 && this.hear({ type: 'beat' }), 10_000)
+  }
+  hear(frame: Frame) {
+    this.onmessage?.({ data: JSON.stringify(frame) })
+  }
+  send(raw: string) {
+    const frame = JSON.parse(raw) as Frame
+    if (frame.type === 'hello') this.hear({ type: 'ready', v: 1, beat: 25_000 })
+    if (frame.type === 'sub') this.hear({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] })
+  }
+  close() {
+    if (this.readyState === 3) return
+    this.readyState = 3
+    this.onclose?.({ code: 1006 })
+  }
+}
+
+const page = Object.assign(new EventTarget(), {
+  visibilityState: 'visible',
+  documentElement: { classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined }, style: { setProperty: () => undefined }, dataset: {} }
+})
+Object.assign(globalThis, {
+  __BUILD__: 'test',
+  WebSocket: Socket,
+  window: Object.assign(new EventTarget(), {
+    location: new URL('http://localhost/'),
+    matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })
+  }),
+  location: new URL('http://localhost/'),
+  document: page
+})
+
+const theirs = (n: number) => n % 2 === 0
+const lineAt = (n: number, peer = 'bob') => ({ id: n, from: theirs(n) ? peer : 'ann', to: theirs(n) ? 'ann' : peer, text: sealed.has(n) ? '' : `line ${n}`, at: n * 1000, images: [], reply: null, reactions: [] as unknown[], ...(sealed.has(n) ? { sealed: { v: 1 } } : {}) })
+const facesOf = (n: number) => (worn.has(n) ? [{ emoji: worn.get(n), count: 1, mine: false, who: ['bob'] }] : [])
+
+globalThis.fetch = (async (input: string | URL | Request) => {
+  const url = new URL(String(input), 'http://localhost')
+  const path = decodeURIComponent(url.pathname)
+  if (path.includes('/rt/ticket')) return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
+  if (path === '/api/me') return Response.json({ name: store.get(meAtom) })
+  if (path.endsWith('/read') || path.endsWith('/delete')) return new Response(null, { status: 204 })
+  const thread = /^\/api\/dm\/(\w+)(\/after)?$/.exec(path)
+  if (!thread) return Response.json([])
+  const before = url.searchParams.get('before')
+  const from = thread[2] ? Number(url.searchParams.get('id')) : null
+  const what = from === null ? (before ?? 'newest') : `after ${from}`
+  asked.push(what)
+  const lines = (from === null ? mail.filter((n) => n < Number(before ?? Infinity)).slice(-50) : mail.filter((n) => n > from).slice(0, 50)).map((n) => ({ ...lineAt(n, thread[1]), reactions: facesOf(n) }))
+  const fails = refuses(what)
+  if (what !== 'newest') await gate
+  if (fails) return Response.json({ error: 'no' }, { status: 503 })
+  return Response.json({ name: thread[1], friends: true, lines })
+}) as typeof fetch
+
+const immediate = setImmediate
+mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_700_000_000_000 })
+
+const { store } = await import('../src/infra/store.ts')
+const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { closeAllDms, deleteDm, dmNoticeAtom, dmReadingAtom, dmsAtom, dmsShown, dmThreadsAtom, hideDms, latestDm, loadNewerDm, loadOlderDm, openDm } = await import('../src/infra/atoms/dm-atoms.ts')
+const { eventsPhaseAtom, onEvents, startEvents } = await import('../src/infra/events.ts')
+
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+const rest = async () => {
+  for (let i = 0; i < 12; i++) await new Promise((done) => immediate(done))
+}
+const pass = async (ms: number) => {
+  for (let left = ms; left > 0; left -= 50) {
+    mock.timers.tick(Math.min(50, left))
+    await rest()
+  }
+}
+const until = async (ok: () => boolean, what: string) => {
+  for (let i = 0; i < 400 && !ok(); i++) await pass(50)
+  assert.ok(ok(), what)
+}
+const person = (name: string) => ({ id: name, name, avatar: null, verified: true, bio: '', presence: 'online' as const })
+const thread = () => store.get(dmThreadsAtom).bob!
+const ids = () => thread().lines.map((l) => l.id)
+const line = (id: number) => thread().lines.find((l) => l.id === id)
+const face = (id: number) => line(id)?.reactions?.[0]?.emoji
+const whole = () => assert.deepEqual(ids(), mail.filter((n) => n >= ids()[0]! && n <= ids().at(-1)!), 'no line is missing, there twice, or there after its deletion')
+const pages = () => asked.filter((one) => one !== 'newest')
+const linkOpen = () => store.get(eventsPhaseAtom) === 'open'
+let opens = 0
+onEvents((event) => {
+  if (event.type === 'link' && event.phase === 'open') opens++
+})
+
+let view: [number, number] | null = null
+const looking = () => {
+  if (!view) return null
+  const [first, last] = view
+  const rows = thread().lines.map(({ id }) => {
+    const top = id < first ? -10 : id > last ? 100 : 1
+    return { dataset: { id: String(id) }, offsetHeight: 1, getBoundingClientRect: () => ({ top, bottom: top + 1, left: 0, right: 1 }) }
+  })
+  return { clientHeight: 10, querySelectorAll: () => rows, getBoundingClientRect: () => ({ top: 0, bottom: 10, left: 0, right: 1 }) } as unknown as HTMLElement
+}
+
+function held() {
+  let free: () => void = () => undefined
+  gate = new Promise((done) => (free = done))
+  return async () => {
+    gate = null
+    free()
+    await rest()
+  }
+}
+
+const gone = (id: number) => (mail = mail.filter((n) => n !== id))
+
+async function linkDown() {
+  up = false
+  Socket.live!.close()
+  await pass(300)
+}
+
+async function linkUp() {
+  up = true
+  const was = opens
+  await until(() => opens > was && linkOpen(), 'the link comes back')
+  await rest()
+}
+
+async function linkLost(meanwhile: () => void = () => undefined) {
+  await linkDown()
+  meanwhile()
+  await linkUp()
+}
+
+async function opened(more: number, seen: [number, number]) {
+  openDm(person('bob'))
+  await until(() => !!thread()?.loaded, 'the chat opens')
+  store.set(dmReadingAtom, 'bob')
+  view = seen
+  for (let i = 0; i < more; i++) assert.ok(await loadOlderDm('bob'))
+  asked = []
+}
+
+async function toTheEnd() {
+  for (let i = 0; i < 40 && thread().missed; i++) {
+    view = [ids().at(-6)!, ids().at(-1)!]
+    assert.ok(await loadNewerDm('bob'))
+    whole()
+  }
+  assert.equal(ids().at(-1), mail.at(-1))
+}
+
+async function atTheEnd() {
+  await opened(3, [ALL - 200, ALL - 190])
+  assert.equal(ids().length, 200)
+  store.set(dmReadingAtom, null)
+  view = [ALL - 9, ALL]
+}
+
+startEvents()
+store.set(meAtom, 'ann')
+await until(linkOpen, 'the link opens')
+await pass(200)
+
+beforeEach(async () => {
+  closeAllDms()
+  store.set(meAtom, 'ann')
+  store.set(dmReadingAtom, null)
+  page.visibilityState = 'visible'
+  view = null
+  mail = range(1, ALL)
+  worn = new Map()
+  sealed = new Set()
+  gate = null
+  refuses = () => false
+  up = true
+  dmsShown(looking)
+  store.set(dmsAtom, [{ ...person('bob'), unread: 0 }])
+  await until(linkOpen, 'the link is open')
+  await pass(20_000)
+  asked = []
+})
+
+after(() => setImmediate(() => process.exit()))
+
+test('at the end: a reaction and a deletion on old lines while the link was down are not shown wrong', async () => {
+  await atTheEnd()
+  await linkLost(() => {
+    worn.set(ALL - 99, '🔥')
+    gone(ALL - 120)
+  })
+  assert.ok(!line(ALL - 120), 'the deleted message is gone')
+  assert.equal(face(ALL - 99), '🔥')
+  assert.deepEqual([ids()[0], ids().at(-1), ids().length], [ALL - 199, ALL, 199], 'nothing else is let go')
+  whole()
+  assert.deepEqual(asked, ['newest', ...[49, 99, 150].map((n) => String(ALL - n))])
+})
+
+test('reading back: the reaction is there and the deleted message is gone, the lines on screen stay', async () => {
+  const seen: [number, number] = [ALL - 125, ALL - 115]
+  await opened(3, seen)
+  await linkLost(() => {
+    worn.set(ALL - 119, '🔥')
+    worn.set(ALL - 180, '🔥')
+    gone(ALL - 120)
+    gone(ALL - 60)
+  })
+  assert.ok(!line(ALL - 120))
+  assert.equal(face(ALL - 119), '🔥')
+  assert.ok(!line(ALL - 60) && (!line(ALL - 180) || face(ALL - 180) === '🔥'), 'no line off the screen stays wrong either')
+  for (const n of range(...seen)) if (n !== ALL - 120) assert.ok(line(n), `${n} stays`)
+  whole()
+  assert.deepEqual(asked, ['newest', ...[49, 100, 151].map((n) => String(ALL - n))])
+  assert.deepEqual([ids()[0], thread().missed], [ALL - 199, undefined], 'nothing else is let go, so nothing moves')
+  await toTheEnd()
+  whole()
+  assert.equal(ids().at(-1), ALL)
+})
+
+test('a chat read back by one page asks for that page only', async () => {
+  await opened(1, [ALL - 55, ALL - 45])
+  await linkLost(() => {
+    worn.set(ALL - 54, '🔥')
+    gone(ALL - 53)
+  })
+  assert.deepEqual(asked, ['newest', String(ALL - 49)])
+  assert.equal(face(ALL - 54), '🔥')
+  assert.deepEqual([ids()[0], ids().at(-1), thread().missed], [ALL - 99, ALL, undefined])
+  whole()
+})
+
+test('far back: the lines on screen are put right and the way down misses no line', async () => {
+  await opened(12, [ALL - 640, ALL - 630])
+  assert.ok(thread().missed)
+  await linkLost(() => {
+    worn.set(ALL - 633, '🔥')
+    gone(ALL - 634)
+    mail.push(ALL + 1, ALL + 2)
+  })
+  assert.equal(face(ALL - 633), '🔥')
+  assert.ok(!line(ALL - 634))
+  assert.ok(pages().length <= 6, `${pages().length} pages`)
+  assert.equal(new Set(pages()).size, pages().length, 'no page twice')
+  assert.deepEqual(thread().missed!.map((l) => l.id), [ALL + 1, ALL + 2])
+  whole()
+  await toTheEnd()
+  whole()
+  assert.equal(ids().at(-1), ALL + 2)
+})
+
+test('a chat that holds the newest page only asks for nothing more', async () => {
+  await opened(0, [ALL - 9, ALL])
+  store.set(dmReadingAtom, null)
+  await linkLost()
+  await pass(30_000)
+  assert.deepEqual(asked, ['newest'])
+  assert.deepEqual(ids(), range(ALL - 49, ALL))
+})
+
+test('a link that comes and goes does not ask for the same pages over and over', async () => {
+  await opened(3, [ALL - 125, ALL - 115])
+  const start = Date.now()
+  refuses = (what) => what !== 'newest' && pages().length % 3 > 0
+  for (let i = 0; i < 24; i++) {
+    await linkLost()
+    await pass(300)
+  }
+  refuses = () => false
+  const rounds = Math.ceil((Date.now() - start) / 10_000)
+  assert.ok(pages().length <= rounds * 3, `${pages().length} pages in ${rounds} rounds`)
+  worn.set(ALL - 119, '🔥')
+  await linkLost()
+  await pass(10_000)
+  assert.equal(face(ALL - 119), '🔥', 'the last loss is caught up with')
+  const before = pages().length
+  await pass(60_000)
+  assert.equal(pages().length, before, 'and then it is quiet')
+})
+
+test('a link lost again while a page is on its way asks for no more pages from before', async () => {
+  await opened(3, [ALL - 125, ALL - 115])
+  const land = held()
+  await linkLost()
+  assert.equal(pages().length, 1)
+  await linkLost(() => gone(ALL - 120))
+  await land()
+  assert.equal(pages().length, 1)
+  await pass(10_000)
+  assert.equal(pages().length, 4)
+  assert.ok(!line(ALL - 120))
+  whole()
+})
+
+test('a hidden tab asks for the lines it holds once, when it is shown', async () => {
+  await atTheEnd()
+  page.visibilityState = 'hidden'
+  for (let i = 0; i < 4; i++) {
+    await linkLost(() => worn.set(ALL - 119, '🔥'))
+    await pass(15_000)
+  }
+  assert.deepEqual(pages(), [])
+  page.visibilityState = 'visible'
+  page.dispatchEvent(new Event('visibilitychange'))
+  await rest()
+  assert.equal(pages().length, 3)
+  assert.equal(face(ALL - 119), '🔥')
+  page.dispatchEvent(new Event('visibilitychange'))
+  await pass(30_000)
+  assert.equal(pages().length, 3)
+})
+
+test('while the server is away the lines stay readable, and are put right once it is back', async () => {
+  await opened(3, [ALL - 125, ALL - 115])
+  const was = ids()
+  refuses = (what) => what !== 'newest'
+  await linkLost(() => {
+    worn.set(ALL - 119, '🔥')
+    gone(ALL - 120)
+  })
+  await pass(20_000)
+  assert.deepEqual(ids(), was)
+  assert.equal(store.get(dmNoticeAtom), null)
+  assert.ok(pages().length <= 6, `${pages().length} pages asked in 20 s`)
+  refuses = () => false
+  await pass(60_000)
+  assert.equal(face(ALL - 119), '🔥')
+  assert.ok(!line(ALL - 120))
+  whole()
+})
+
+test('a page that fails halfway is asked for again, the ones before it are not', async () => {
+  await opened(3, [ALL - 125, ALL - 115])
+  refuses = (what) => what === String(ALL - 99) && pages().length === 2
+  await linkLost(() => gone(ALL - 120))
+  assert.ok(line(ALL - 120))
+  await pass(20_000)
+  assert.ok(!line(ALL - 120))
+  assert.deepEqual(pages(), [49, 99, 99, 150].map((n) => String(ALL - n)))
+})
+
+test('at the end the lines stay readable while the server is away, and nothing is asked while the link is down', async () => {
+  await atTheEnd()
+  const was = ids()
+  refuses = (what) => what !== 'newest'
+  await linkLost(() => gone(ALL - 120))
+  assert.deepEqual(ids(), was)
+  const before = pages().length
+  await linkDown()
+  await pass(60_000)
+  assert.equal(pages().length, before)
+  assert.deepEqual(ids(), was)
+  refuses = () => false
+  await linkUp()
+  await pass(10_000)
+  assert.ok(!line(ALL - 120))
+  whole()
+})
+
+test('a line deleted here while its page is on its way does not come back', async () => {
+  await atTheEnd()
+  const land = held()
+  await linkLost()
+  void deleteDm('bob', line(ALL - 55)!)
+  await rest()
+  assert.ok(!line(ALL - 55))
+  await land()
+  assert.ok(!line(ALL - 55))
+  assert.equal(ids()[0], ALL - 199)
+})
+
+test('a chat left before its old lines were checked keeps only the sure ones', async () => {
+  await atTheEnd()
+  refuses = (what) => what !== 'newest'
+  await linkLost(() => gone(ALL - 30))
+  hideDms()
+  assert.deepEqual(ids(), mail.slice(-50))
+  asked = []
+  await pass(60_000)
+  assert.deepEqual(asked, [])
+})
+
+test('scrolling on while the pages are on their way leaves the new place right and in place', async () => {
+  await opened(4, [ALL - 125, ALL - 115])
+  const land = held()
+  await linkLost(() => {
+    gone(ALL - 120)
+    gone(ALL - 230)
+  })
+  view = [ALL - 235, ALL - 225]
+  await land()
+  assert.ok(!line(ALL - 120) && !line(ALL - 230))
+  for (const n of range(ALL - 235, ALL - 225)) if (n !== ALL - 230) assert.ok(line(n), `${n} stays`)
+  whole()
+})
+
+test('changes and new lines heard while the pages are on their way are kept', async () => {
+  await opened(3, [ALL - 125, ALL - 115])
+  const land = held()
+  await linkLost()
+  const live = Socket.live!
+  live.hear({ type: 'dm_delete', id: ALL - 118, from: 'bob', to: 'ann' })
+  live.hear({ type: 'dm_react', id: ALL - 119, from: 'bob', to: 'ann', who: 'bob', emoji: '👍', on: true })
+  mail.push(ALL + 1)
+  live.hear({ type: 'dm', from_id: 'ann', ...lineAt(ALL + 1) })
+  gone(ALL - 118)
+  await land()
+  assert.ok(!line(ALL - 118))
+  assert.equal(face(ALL - 119), '👍')
+  await toTheEnd()
+  assert.equal(ids().at(-1), ALL + 1)
+  whole()
+})
+
+test('a locked line that was opened stays opened', async () => {
+  sealed = new Set(range(ALL - 130, ALL - 110))
+  await opened(3, [ALL - 125, ALL - 115])
+  store.set(dmThreadsAtom, { bob: { ...thread(), lines: thread().lines.map((l) => (l.sealed ? { ...l, text: `open ${l.id}`, lock: 'ok' as const } : l)) } })
+  await linkLost(() => worn.set(ALL - 119, '🔥'))
+  assert.equal(face(ALL - 119), '🔥')
+  assert.equal(line(ALL - 119)?.text, `open ${ALL - 119}`)
+})
+
+test('one press goes from far back to the newest lines after a lost connection', async () => {
+  await opened(12, [ALL - 640, ALL - 630])
+  const land = held()
+  await linkLost(() => gone(ALL - 634))
+  asked = []
+  const press = latestDm('bob')
+  await rest()
+  assert.equal(await press, true)
+  await land()
+  assert.deepEqual(asked, ['newest'])
+  assert.deepEqual(ids(), range(ALL - 49, ALL))
+})
+
+for (const fails of [false, true])
+  test(`pages on their way for one account never reach the next${fails ? ', nor does their failing' : ''}`, async () => {
+    await opened(3, [ALL - 125, ALL - 115])
+    const land = held()
+    refuses = (what) => fails && what !== 'newest'
+    await linkLost(() => gone(ALL - 120))
+    assert.equal(pages().length, 1)
+    closeAllDms()
+    store.set(accountAtom, store.get(accountAtom) + 1)
+    store.set(meAtom, 'eve')
+    await land()
+    await pass(60_000)
+    assert.deepEqual(store.get(dmThreadsAtom), {})
+    assert.equal(pages().length, 1)
+    assert.equal(store.get(dmNoticeAtom), null)
+  })

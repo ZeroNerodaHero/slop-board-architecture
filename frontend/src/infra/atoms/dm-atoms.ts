@@ -33,6 +33,7 @@ import { type FailedLine, failedLinesAtom, firstName, moveFailed, nextTurn, take
 import { holdsKey, letGo, NO_DRAFT_KEPT_MS, type SendKey, sendKey } from '@/infra/send-key';
 import { onePerKey } from '@/infra/one-per-key';
 import { store } from '@/infra/store';
+import { whileHidden } from '@/infra/while-hidden';
 import { applyReaction, type Reaction, reacted, reactionsOf, redoReaction } from '@/shared-components/reaction-list';
 
 export interface Dm {
@@ -64,6 +65,7 @@ export interface Thread {
   start: boolean;
   heard?: number;
   seam?: number;
+  doubt?: number;
   shield?: DmShield;
   keys?: DmKeys;
   keysChanged?: boolean;
@@ -76,6 +78,7 @@ export interface Thread {
 
 const PAGE = 50;
 const NEWER_RETRY_MS = 3000;
+const CHECK_GAP_MS = 10_000;
 const NOTICE_MS = FLASH_MS;
 const PROMPT_MS = 8000;
 const LEARN_MS = 20_000;
@@ -124,7 +127,7 @@ let asks = 0;
 let restoredFor: string | null = null;
 
 type Heard = 'state' | 'failed' | 'past';
-type Reads = 'newest' | 'older' | 'newer';
+type Reads = 'newest' | 'older' | 'newer' | 'again';
 
 interface Load {
   heard: Promise<Heard>;
@@ -356,6 +359,7 @@ export function closeAllDms() {
   store.set(dmJumpAtom, null);
   loading.clear();
   newerRetryAt.clear();
+  stopChecks();
   reads.clear();
   listSoon.stop();
   askedAhead.clear();
@@ -594,7 +598,18 @@ function withoutOldest(name: string, thread: Thread): Thread {
   return cut > 0 ? { ...thread, lines: thread.lines.slice(cut), start: false } : thread;
 }
 
-function fitted(name: string, thread: Thread): Thread {
+const doubtful = (thread: Thread | undefined): boolean => thread?.doubt !== undefined && (thread.lines[0]?.id ?? Infinity) < thread.doubt;
+
+function withoutDoubted(name: string, thread: Thread): Thread {
+  const { doubt } = thread;
+  if (doubt === undefined) return thread;
+  if (!doubtful(thread)) return { ...thread, doubt: undefined };
+  const lines = thread.lines.filter((l) => l.id >= doubt);
+  return name === showing || lines.length === 0 ? thread : { ...thread, lines, start: false, doubt: undefined };
+}
+
+function fitted(name: string, held: Thread): Thread {
+  const thread = withoutDoubted(name, held);
   if (thread.missed) return thread;
   if (name !== showing) return newestLines(thread, LEFT_LINES);
   if (store.get(dmReadingAtom) !== name) return newestLines(thread, WINDOW_LINES);
@@ -638,7 +653,7 @@ function leaveThread(name: string) {
   if (load && load.reads !== 'newest') loading.delete(name);
   const thread = store.get(dmThreadsAtom)[name];
   if (!thread?.missed) return settleDm(name);
-  setThread(name, () => ({ ...thread, lines: [], missed: undefined, loaded: false, start: false, drawn: false, seam: undefined }));
+  setThread(name, () => ({ ...thread, lines: [], missed: undefined, loaded: false, start: false, drawn: false, seam: undefined, doubt: undefined }));
   if (find(name) && store.get(meAtom)) void loadThread(name);
 }
 
@@ -806,7 +821,9 @@ async function fetchThread(name: string, quiet = false, latest = false): Promise
     const from = apart() ? lines[0]!.id : 0;
     const fresh = late.redo(sinceRenamed(lines, me));
     holdThread(name, (prev) => {
-      const past = prev?.lines ?? [];
+      const doubt = early ? prev?.doubt : start && !long ? undefined : prev?.seam === undefined ? prev?.doubt : lines[0]?.id;
+      const only = load.latest && doubt !== undefined;
+      const past = (prev?.lines ?? []).filter((l) => !only || l.id >= doubt);
       const known = new Set(heldIn(prev).map((l) => l.id));
       const since = lastHeard(prev) ?? prev?.lines.at(-1)?.id ?? Infinity;
       const came = [...there].filter(([id]) => id > since && !known.has(id)).map(([id, from]) => ({ id, from }));
@@ -821,10 +838,11 @@ async function fetchThread(name: string, quiet = false, latest = false): Promise
         came: (prev?.came ?? 0) + came.length,
         loaded: !early,
         drawn: true,
-        start: away ? !!prev?.start : prev?.missed && !apartNow ? prev.start || start : start,
+        start: away ? !!prev?.start : prev?.missed && !apartNow && !only ? prev.start || start : start,
         failed: false,
         heard: Math.max(prev?.heard ?? 0, lines.at(-1)?.id ?? 0),
         seam: early ? prev?.seam : undefined,
+        doubt,
         ...stateOf(prev)
       };
     });
@@ -860,9 +878,10 @@ function doneLoading(name: string, link: number, load: Load) {
   if (loading.get(name) !== load) return;
   loading.delete(name);
   if (link !== links && store.get(dmActiveAtom) === name) void loadThread(name);
+  else if (load.reads !== 'again') checkHeld();
 }
 
-async function readPage<T>(name: string, reads: 'older' | 'newer', ask: (landed: () => boolean, me: string | null | undefined, late: ReturnType<typeof lateDms.open>, load: Load) => Promise<T>, failed: (err: unknown) => T): Promise<T> {
+async function readPage<T>(name: string, reads: Exclude<Reads, 'newest'>, ask: (landed: () => boolean, me: string | null | undefined, late: ReturnType<typeof lateDms.open>, load: Load) => Promise<T>, failed: (err: unknown) => T): Promise<T> {
   const me = store.get(meAtom);
   const account = store.get(accountAtom);
   const link = links;
@@ -872,7 +891,7 @@ async function readPage<T>(name: string, reads: 'older' | 'newer', ask: (landed:
   try {
     return await ask(landed, me, late, load);
   } catch (err) {
-    if (landed()) showDmNotice(`could not load ${reads} lines: ${messageOf(err)}`);
+    if (landed() && reads !== 'again') showDmNotice(`could not load ${reads} lines: ${messageOf(err)}`);
     return failed(err);
   } finally {
     late.close();
@@ -930,6 +949,72 @@ export async function loadNewerDm(name: string): Promise<boolean> {
       return false;
     }
   );
+}
+
+let checked: { name: string; at: number } | null = null;
+let checkTimer: ReturnType<typeof setTimeout> | null = null;
+const checkShown = whileHidden(checkHeld);
+const checkAgain = askAgain(checkHeld, eventsSteady);
+
+function stopChecks() {
+  checked = null;
+  if (checkTimer) clearTimeout(checkTimer);
+  checkTimer = null;
+  checkShown.drop();
+  checkAgain.stop();
+}
+
+function checkHeld() {
+  const wait = checked && checked.name === showing ? checked.at + CHECK_GAP_MS - Date.now() : 0;
+  if (wait <= 0) checkHeldNow();
+  else if (showing && doubtful(store.get(dmThreadsAtom)[showing])) checkTimer ??= setTimeout(checkHeldNow, wait);
+}
+
+function checkHeldNow() {
+  if (checkTimer) clearTimeout(checkTimer);
+  checkTimer = null;
+  const name = showing;
+  if (!name || !doubtful(store.get(dmThreadsAtom)[name])) return checkAgain.stop();
+  if (!store.get(dmThreadsAtom)[name]!.loaded || loading.has(name) || !eventsSteady() || checkShown.putOff()) return;
+  checked = { name, at: Date.now() };
+  void askHeld(name);
+}
+
+async function askHeld(name: string) {
+  checkAgain.asking();
+  let miss: unknown;
+  let here = () => true;
+  const sure = await readPage<boolean | null>(
+    name,
+    'again',
+    async (landed, me, late) => {
+      here = landed;
+      while (doubtful(store.get(dmThreadsAtom)[name]) && store.get(dmThreadsAtom)[name]!.loaded && eventsSteady()) {
+        const { lines: held, doubt = 0 } = store.get(dmThreadsAtom)[name]!;
+        const top = held[0]!.id;
+        const before = Math.min(doubt, held.at(-1)!.id + 1);
+        const page = (await api.dmThread(name, before)).lines.map(lineOf);
+        if (!landed()) return null;
+        const low = page.length < PAGE ? 0 : page[0]!.id;
+        const there = new Set(page.map((l) => l.id));
+        const now = store.get(dmThreadsAtom)[name];
+        if (!doubtful(now)) return true;
+        const gone = new Set(held.map((l) => l.id));
+        for (const { id } of now!.lines) gone.delete(id);
+        const fresh = late.redo(sinceRenamed(page, me)).filter((l) => l.id >= top && !gone.has(l.id));
+        holdThread(name, (prev) => ({ ...prev!, lines: merge(prev!.lines, fresh), doubt: low <= top ? undefined : low }));
+        for (const { id } of held) if (id >= low && id < before && !there.has(id)) hearGone(name, id);
+        openThread(name);
+      }
+      return true;
+    },
+    (err) => {
+      miss = err;
+      return here() ? false : null;
+    }
+  );
+  if (sure === null || (!sure && checkAgain.missed(miss))) return;
+  checkAgain.stop();
 }
 
 export function append(name: string, line: DmLine, heard = 0) {
@@ -1509,7 +1594,7 @@ function openAround(name: string, id: number): Promise<boolean | null> {
       const last = newestLine(prev);
       if (!joined && last) noteLast(name, last);
       const missed = heldIn(prev).filter((l) => l.id > end && l.id > read);
-      setThread(name, () => ({ ...prev, lines, start: older.length < PAGE, missed: joined ? undefined : missed.map((l) => ({ id: l.id, from: l.from })) }));
+      setThread(name, () => ({ ...prev, lines, start: older.length < PAGE, doubt: undefined, missed: joined ? undefined : missed.map((l) => ({ id: l.id, from: l.from })) }));
       openThread(name);
       return true;
     },
@@ -1759,7 +1844,7 @@ function retarget(fromId: string, peer: string) {
     const away = !!there && (!!there.missed || !!moved.missed);
     const loaded = !away && (whole(there) || whole(moved));
     next[peer] = there
-      ? { ...moved, ...there, lines: away ? [] : merge(there.lines, moved.lines), missed: undefined, loaded, seam: loaded || away ? undefined : (there.seam ?? moved.seam), start: !away && there.start && moved.start, drawn: !away && (there.drawn || moved.drawn) }
+      ? { ...moved, ...there, lines: away ? [] : merge(there.lines, moved.lines), missed: undefined, loaded, seam: loaded || away ? undefined : (there.seam ?? moved.seam), doubt: away ? undefined : Math.max(there.doubt ?? 0, moved.doubt ?? 0) || undefined, start: !away && there.start && moved.start, drawn: !away && (there.drawn || moved.drawn) }
       : moved;
     store.set(dmThreadsAtom, next);
   }
