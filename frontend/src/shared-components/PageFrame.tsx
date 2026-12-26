@@ -161,7 +161,7 @@ function ShellRow({
 }) {
   if (search) {
     return (
-      <header ref={headerRef} className={cn(SHELL_ROW, className)}>
+      <header ref={headerRef} className={cn(SHELL_ROW, '[container-type:inline-size]', className)}>
         {start}
         {end && <div className="-mr-2 ml-auto flex shrink-0">{end}</div>}
         <div className={cn('-mr-2 flex w-[300px] min-w-44 shrink-[999] min-[1200px]:min-w-[280px]', !end && 'ml-auto')}>{search}</div>

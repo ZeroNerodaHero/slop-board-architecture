@@ -10,11 +10,13 @@ import { resumeWaiting } from '@/app/board/drafts'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
+import { threadCounts } from '@/app/board/last-post'
 import { PhoneBoard, PhoneBoardBar, PhoneBoardBones } from '@/app/board/phone-board'
 import { PhoneThreadBar } from '@/app/board/phone-thread'
 import { threadMedia } from '@/app/board/post-media'
 import { BoardSkeleton, PHONE_STAGE, PhoneThreadBones, STAGE } from '@/app/board/skeleton'
 import { firstInView, PicturesButton, ThreadGallery } from '@/app/board/thread-gallery'
+import { ThreadCounts } from '@/app/board/thread-counts'
 import { useForgetThreadSearch } from '@/app/board/thread-search'
 import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
@@ -25,6 +27,7 @@ import { PhoneBoardUnder } from '@/app/search/phone-search'
 import { allows } from '@/contracts/board-filters'
 import { useIsMobile } from '@/infra/mobile'
 import { useTabTitle } from '@/infra/use-tab-title'
+import { RAIL_BUTTON } from '@/shared-components/FriendsSkeleton'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
@@ -47,7 +50,8 @@ export function BoardStage() {
   const active = useThreads(slug)
   const archived = useArchive(slug, archive)
   const posts = useThreadPosts(slug, thread)
-  const subject = posts.thread?.subject
+  const listedCard = [...active.cards, ...archived.cards].find((card) => card.slug === thread)
+  const subject = posts.thread?.subject ?? listedCard?.subject
   const place = `${slug}/${thread}`
   const searchPlace = archive ? `${slug}/archive` : slug
   const [gallery, setGallery] = useState<{ place: string; start: number } | null>(null)
@@ -177,6 +181,13 @@ export function BoardStage() {
     )
   }
   const listLoading = !listReady
+  const picturesPlace = !posts.thread && !!listedCard && (listedCard.images > 0 || listedCard.video) && <span aria-hidden className={RAIL_BUTTON} />
+  const aside = open && (
+    <div className="flex items-center gap-3">
+      <ThreadCounts counts={threadCounts(posts.thread, listedCard, posts.fresh)} />
+      {pictures || picturesPlace}
+    </div>
+  )
   const total = listFailure ? null : (archive ? archived.cards : active.cards).length
   const cards = arrange(
     (ready ? (archive ? archived.cards : active.cards) : []).filter(
@@ -192,7 +203,7 @@ export function BoardStage() {
       boardHead
       titleId={titleId}
       title={title}
-      aside={pictures || undefined}
+      aside={aside || undefined}
       search={search}
     >
       <div className={cn(STAGE, covered && 'relative')}>

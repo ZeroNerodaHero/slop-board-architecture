@@ -757,6 +757,7 @@ struct FoundThread {
     subject: String,
     bumped: DateTime<Utc>,
     created: DateTime<Utc>,
+    last_post: DateTime<Utc>,
     replies: i32,
     images: i32,
     views: i32,
@@ -770,8 +771,9 @@ struct FoundThread {
 }
 
 async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThread, ApiError> {
-    let thread = sqlx::query_as::<_, (Uuid, String, String, DateTime<Utc>, DateTime<Utc>, i32, i32, bool, bool, bool, bool, i32, bool, i32)>(
-        "SELECT t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.reply_count, t.image_count, t.archived_at IS NOT NULL, t.locked_at IS NOT NULL, t.sunk, t.sticky, b.post_max, b.archived_at IS NOT NULL, t.view_count
+    let thread = sqlx::query_as::<_, (Uuid, String, String, DateTime<Utc>, DateTime<Utc>, i32, i32, bool, bool, bool, bool, i32, bool, i32, DateTime<Utc>)>(
+        "SELECT t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.reply_count, t.image_count, t.archived_at IS NOT NULL, t.locked_at IS NOT NULL, t.sunk, t.sticky, b.post_max, b.archived_at IS NOT NULL, t.view_count,
+                COALESCE((SELECT p.created_at FROM board_posts p WHERE p.thread_id = t.id ORDER BY p.public_id DESC LIMIT 1), t.created_at)
          FROM board_threads t JOIN boards b ON b.id = t.board_id
          WHERE b.slug = $1 AND t.slug = $2",
     )
@@ -788,6 +790,7 @@ async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThrea
         subject: row.2,
         bumped: row.3,
         created: row.4,
+        last_post: row.14,
         replies: row.5,
         images: row.6,
         views: row.13,
@@ -804,7 +807,7 @@ async fn find_thread(s: &AppState, board: &str, slug: &str) -> Result<FoundThrea
 fn thread_json(found: &FoundThread, from: Option<&Vec<Value>>, into: Option<&Vec<Value>>, posts: &[Value], has_before: bool, has_after: bool) -> Value {
     let op = posts.iter().find(|p| p.get("op").and_then(|v| v.as_bool()) == Some(true)).cloned().unwrap_or(Value::Null);
     json!({
-        "id": found.id, "slug": found.slug, "subject": found.subject, "bumpedAt": ms(found.bumped), "createdAt": ms(found.created),
+        "id": found.id, "slug": found.slug, "subject": found.subject, "bumpedAt": ms(found.bumped), "createdAt": ms(found.created), "lastPostAt": ms(found.last_post),
         "archived": found.archived, "closed": found.archived || found.locked || found.board_archived, "sunk": found.sunk, "sticky": found.sticky,
         "replies": found.replies, "images": found.images, "views": found.views,
         "continuesFrom": from.and_then(|v| v.first()).cloned(),
@@ -4554,6 +4557,8 @@ mod tests {
         let page = body_of(thread_page(State(s.clone()), Path((slug.clone(), thread.clone())), Query(ListQuery { cursor: None, limit: None, after: None, before: None, board: None })).await.unwrap()).await;
         assert_eq!(page["thread"]["archived"], false);
         assert_eq!(page["thread"]["closed"], true);
+        let posted: DateTime<Utc> = sqlx::query_scalar("SELECT created_at FROM board_posts WHERE public_id = $1").bind(post).fetch_one(&db).await.unwrap();
+        assert_eq!(page["thread"]["lastPostAt"], json!(ms(posted)));
 
         let me = crate::auth::Account { id: who, name: name.clone() };
         let refused = reply(State(s.clone()), HeaderMap::new(), Path((slug.clone(), thread.clone())), Me(Some(me.clone())), words("late")).await.unwrap_err();
