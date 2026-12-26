@@ -3267,11 +3267,11 @@
       "group": "profile",
       "name": "add a block",
       "what": "Puts a new text, media or socials block on your about page.",
-      "where": "about editor, press an empty square, or \"add\" on a phone",
+      "where": "about editor, press an empty square",
       "date": "2026-12-09",
       "pr": 661,
       "how": [
-        "Press an empty square to pick the kind, or drag over squares to choose the size first.",
+        "Press an empty square to pick the kind, or drag over squares to choose the size first. On a phone, hold for a moment before you drag.",
         "There are three kinds: text, media (a picture or a video) and socials.",
         "At 60 blocks no more can be added."
       ],
@@ -7082,6 +7082,13 @@
     }
   ],
   "removed": [
+    {
+      "id": "about-add-button",
+      "name": "add button in the about editor on a phone",
+      "what": "The wide button above the grid. Tap a dot, or hold and drag over dots, to add a block.",
+      "date": "2026-12-26",
+      "pr": 2182
+    },
     {
       "id": "phone-home-profile-row",
       "name": "your pfp, name and status on the phone home's profile tab",

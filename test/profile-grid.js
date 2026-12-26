@@ -154,14 +154,8 @@ const cells = (page) =>
       const handles = await page.locator('#about-editor [data-block]').count();
       expect(handles >= 5, `editor blocks ${handles}`);
       await shot(page, `profile-grid-${label}-edit`);
-      const add = page.locator('#about-add');
-      if (label === '390') expect((await add.count()) === 1, 'no add button on a phone');
-      if (await add.count()) {
-        await add.first().click();
-      } else {
-        await page.locator('#about-cell-cursor').focus();
-        await page.keyboard.press('Enter');
-      }
+      await page.locator('#about-cell-cursor').focus();
+      await page.keyboard.press('Enter');
       {
         await page.waitForTimeout(300);
         const picks = await page.locator('[id^="about-pick-"]').evaluateAll((els) => els.map((e) => e.id));

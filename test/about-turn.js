@@ -81,6 +81,11 @@ async function open(browser, engine, { desktop = false, sideways = false, narrow
   const at = { page, api, context, desktop, errors: [], turned: false };
   page.on('pageerror', (e) => e.message.includes('access control checks') || at.errors.push(e.message));
   at.hit = (sel) => (desktop ? page.locator(sel).click() : page.locator(sel).tap());
+  at.empty = async () => {
+    const r = await page.locator('#about-canvas').boundingBox();
+    const [x, y] = [r.x + r.width * 0.8, r.y + r.width * 0.1];
+    await (desktop ? page.mouse.click(x, y) : page.touchscreen.tap(x, y));
+  };
   at.outside = () => (desktop ? page.mouse.click(5, 5) : page.touchscreen.tap(5, 5));
   at.turn = async () => {
     at.turned = !at.turned;
@@ -258,7 +263,7 @@ const back = (path, { phone, wide, turns = 1, hand = false, way = 'Escape' }) =>
     await at.turn();
     await at.settled();
   }
-  if (await page.locator(OVER).count()) await (way === 'Escape' ? page.keyboard.press('Escape') : way === 'outside' ? at.outside() : press(way));
+  if (await page.locator(OVER).count()) await (way === 'Escape' ? page.keyboard.press('Escape') : press(way));
   await page.waitForFunction((over) => !document.querySelector(over), OVER);
   const want = (await page.locator('#about-more').count()) ? phone : wide;
   let last;
@@ -429,8 +434,7 @@ const BACK = {
 };
 const BACK_PHONE = {
   'preview from the more menu': [['#about-more', '#about-preview'], { phone: 'about-more', wide: 'a block', way: '#about-preview-close' }],
-  'the more menu': [['#about-more'], { phone: 'about-more', wide: 'a block' }],
-  'the add sheet': [['#about-add'], { phone: 'about-add', wide: 'a block', way: 'outside' }]
+  'the more menu': [['#about-more'], { phone: 'about-more', wide: 'a block' }]
 };
 const BACK_WIDE = { preview: [['#about-preview'], { phone: 'a block', wide: 'about-preview', way: '#about-preview-close' }] };
 const focusCases = () =>
@@ -446,25 +450,6 @@ const focusCases = () =>
       })
     )
   );
-const room = async (at) => {
-  const { page } = at;
-  if (at.desktop) await at.turn();
-  await at.hit('#about-add');
-  await page.locator('#about-pick-text').waitFor();
-  const gaps = () =>
-    page.evaluate(() => {
-      const box = document.querySelector('#about-add-sheet').getBoundingClientRect();
-      const button = document.querySelector('#about-pick-text').getBoundingClientRect();
-      return [button.top - box.top, box.bottom - button.bottom, button.left - box.left].map(Math.round);
-    });
-  if (!at.desktop) {
-    await at.turn();
-    await at.settled();
-  }
-  const [above, below, side] = await gaps();
-  expect(above === side && below === side, `the add box has ${above} px above its buttons, ${below} below and ${side} beside`);
-};
-
 const HISTORY = () => ({ path: location.pathname, sheet: !!history.state?.mobileSheet, steps: history.length });
 const goBack = (at) => at.page.evaluate(() => history.back());
 const shut = async (at) => {
@@ -697,8 +682,8 @@ const CASES = {
   'letters: right after an add': {
     phoneOnly: true,
     run: async (at) => {
-      await at.hit('#about-add');
-      await at.hit('#about-add-sheet #about-pick-text');
+      await at.empty();
+      await at.hit('#about-cell-picker #about-pick-text');
       await until(async () => (await at.page.locator('#about-canvas [data-block]').count()) === 3, 'the block is added');
       const id = await at.page.evaluate(() => [...document.querySelectorAll('#about-canvas [data-block]')].at(-1).dataset.block);
       await at.opened(id);
@@ -828,21 +813,18 @@ const CASES = {
       await at.usable();
     }
   },
-  'open: the add sheet': {
+  'open: the picker of an empty dot': {
     phoneOnly: true,
     run: async (at) => {
-      await at.hit('#about-add');
-      await at.page.locator('#about-add-sheet').waitFor();
+      await at.empty();
+      await at.page.locator('#about-cell-picker').waitFor();
       await at.turn();
       await at.settled();
-      await at.hit('#about-add-sheet #about-pick-text');
-      await until(() => at.api.draft?.blocks.length === 3, 'one block is added');
-      await gone(at, '#about-add-sheet');
+      await gone(at, '#about-cell-picker');
+      expect(at.api.draft === null, 'the turn added a block');
       await at.usable();
     }
   },
-  'open: the add box has even room when turned': { phoneOnly: true, run: room },
-  'open: the add box has even room in a narrow window': { desktop: true, narrow: 775, run: room },
   'open: crop': {
     run: async (at) => {
       await choose(at);
@@ -907,18 +889,6 @@ const CASES = {
   'focus: blocks rebuilt after the bar, nothing has it': { desktop: true, narrow: 450, run: heldBack((page) => page.evaluate(() => document.activeElement.blur()), 'nothing') },
   'focus: a window made narrow slowly': { desktop: true, run: slowDrag([700, 450]) },
   'focus: a window made wide slowly': { desktop: true, run: slowDrag([450, 650, 1280]) },
-  'focus: the add sheet closed after a slow drag': {
-    desktop: true,
-    run: async (at) => {
-      await sized(at, 450);
-      await at.hit('#about-add');
-      await at.page.locator('#about-add-sheet').waitFor();
-      await sized(at, 650);
-      await at.page.keyboard.press('Escape');
-      await at.page.locator('#about-add-sheet').waitFor({ state: 'detached' });
-      await onBlock(at, 'after the sheet');
-    }
-  },
   ...focusCases(),
   ...sameCases(),
   'same: the third block, a window made narrow and wide fast': { desktop: true, blocks: COLUMN, run: backAndForth },

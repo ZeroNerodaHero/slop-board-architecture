@@ -113,7 +113,7 @@ test('the trash clears the selection and delete keys remove the focused block', 
   assert.match(ed, /const trash = \(id: string\) => \{\s*letGo\(\);\s*touch\(\(list\) => without\(list, id\)\);\s*setSel\(null\);\s*focusTo\.current = '';/);
   assert.match(ed, /<BlockActions[\s\S]*?onRemove=\{\(\) => trash\(actBlock\.id\)\}/);
   assert.match(ed, /<BlockDock b=\{selBlock\}[\s\S]*?onRemove=\{\(\) => trash\(selBlock\.id\)\}/);
-  assert.match(ed, /e\.key === 'Delete' \|\| e\.key === 'Backspace'\) && !e\.altKey && !e\.ctrlKey && !e\.metaKey && !e\.shiftKey && !modal && !sheet && !pick\)/);
+  assert.match(ed, /e\.key === 'Delete' \|\| e\.key === 'Backspace'\) && !e\.altKey && !e\.ctrlKey && !e\.metaKey && !e\.shiftKey && !modal && !pick\)/);
   const acts = src('shared-components/about/BlockActions.tsx');
   assert.match(acts, /<Tooltip content="delete"[\s\S]*?id="about-delete"[^>]*aria-label="delete"/);
   assert.match(acts, /border-primaryBlue/);

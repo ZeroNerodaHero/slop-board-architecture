@@ -103,10 +103,18 @@ const stays = async (at, selector, { rounds, hold }) => {
 
 const adds = async (at) => {
   await at.edit();
-  expect((await at.top()) === 0, 'the page does not start at its top');
   const ids = () => at.tab.evaluate(() => [...new Set([...document.querySelectorAll('#about-canvas [data-block]')].map((e) => e.dataset.block))]);
   const was = await ids();
-  await at.press('#about-add');
+  await at.tab.keyboard.press('Escape');
+  const [x, y] = await at.tab.evaluate(() => {
+    const grid = document.querySelector('#about-canvas');
+    const last = [...grid.querySelectorAll('[data-block]')].at(-1);
+    const step = last.getBoundingClientRect().height / 4;
+    window.scrollBy({ top: last.getBoundingClientRect().bottom + step * 1.5 - window.innerHeight, behavior: 'instant' });
+    return [grid.getBoundingClientRect().left + step * 1.5, last.getBoundingClientRect().bottom + step / 2];
+  });
+  await wait(250);
+  await at.tab.mouse.click(x, y);
   await at.press('#about-pick-text');
   await wait(1200);
   const added = (await ids()).filter((id) => !was.includes(id));
