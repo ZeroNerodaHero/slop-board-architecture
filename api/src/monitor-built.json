@@ -6055,7 +6055,7 @@
       "pr": 938,
       "how": [
         "You can filter the list by number or title.",
-        "It always asks first, then the window closes and the deploy runs in the background.",
+        "One press deploys to alpha, beta or charlie in the background; only the live site asks first.",
         "The box shows how far it is, and a short note says when it is done or why it failed.",
         "Putting it live has a tick box to include voice, and only someone signed in with github can deploy."
       ],
