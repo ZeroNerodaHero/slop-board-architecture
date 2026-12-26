@@ -86,7 +86,7 @@
       "pr": 914,
       "how": [
         "Each card shows the subject, the first words, a picture if there is one, and the reply and view counts.",
-        "The arrangement is picked at random when the site loads and stays the same when you come back to the page. Only a thread that is gone or new changes a card.",
+        "The arrangement is picked at random when the site loads and stays the same when you come back to the page. Only a thread that is gone or new changes a card. Threads and replies with words you hide are left out.",
         "Press a card to open its thread.",
         "If the boards did not load it says so and offers \"try again\"."
       ],

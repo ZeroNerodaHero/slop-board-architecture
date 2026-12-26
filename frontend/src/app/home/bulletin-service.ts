@@ -1,5 +1,6 @@
 import { postLead } from '@/app/board/lead'
 import { greenLine, plainSnippet } from '@/app/board/post-format'
+import { allows, type BoardFilters } from '@/contracts/board-filters'
 import type { FeedPost, ThreadCard } from '@/contracts/model'
 import type { Signs } from '@/shared-components/about/sign-font'
 import { cardBound } from '@/shared-components/text-bound'
@@ -132,7 +133,7 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
       return { id: post.postId, ...replyWords(opLines(post.text, 280)), image: thumb, video }
     })
   return {
-    id: `${card.board}/${card.slug}`,
+    id: idOf(card),
     board: card.board,
     color,
     slug: card.slug,
@@ -154,15 +155,36 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
   }
 }
 
-export function classifiedThreads(boards: { color: string; cards: ThreadCard[] }[], feed: FeedPost[]): BulletinItem[] {
+const idOf = ({ board, slug }: Pick<ThreadCard, 'board' | 'slug'>) => `${board}/${slug}`
+
+export const NONE_HIDDEN: ReadonlySet<string> = new Set()
+
+export function hiddenThreads(cards: ThreadCard[], filters: BoardFilters): ReadonlySet<string> {
+  if (filters.words.length === 0) return NONE_HIDDEN
+  const out = cards.filter((card) => {
+    const text = card.opText ?? card.excerpt
+    return !allows(filters, `${card.subject} ${plainSnippet(text, text.length + 1)}`)
+  })
+  return out.length > 0 ? new Set(out.map(idOf)) : NONE_HIDDEN
+}
+
+export function allowedPosts(feed: FeedPost[], filters: BoardFilters): FeedPost[] {
+  return filters.words.length === 0 ? feed : feed.filter((post) => allows(filters, plainSnippet(post.text, 280)))
+}
+
+export function itemAllowed({ subject, lines, tail }: BulletinItem, filters: BoardFilters): boolean {
+  return filters.words.length === 0 || allows(filters, [subject, ...lines, ...tail.map((reply) => reply.text)].join(' '))
+}
+
+export function classifiedThreads(boards: { color: string; cards: ThreadCard[] }[], feed: FeedPost[], hidden = NONE_HIDDEN): BulletinItem[] {
   const replies = new Map<string, FeedPost[]>()
   for (const post of feed) {
     if (post.kind !== 'reply') continue
-    const key = `${post.board}/${post.slug}`
+    const key = idOf(post)
     replies.set(key, [...(replies.get(key) ?? []), post])
   }
   return boards
-    .flatMap(({ color, cards }) => cards.map((card) => buildItem(card, replies.get(`${card.board}/${card.slug}`) ?? [], color)))
+    .flatMap(({ color, cards }) => cards.filter((card) => !hidden.has(idOf(card))).map((card) => buildItem(card, replies.get(idOf(card)) ?? [], color)))
     .sort((a, b) => b.replies - a.replies || a.slug.localeCompare(b.slug))
 }
 
@@ -466,11 +488,12 @@ interface Settling {
   pool: readonly BulletinItem[]
   gone: (item: BulletinItem) => boolean
   since: number
+  back?: ReadonlySet<string>
   most: number | null
   grows: boolean
 }
 
-export function settleHeld(held: BulletinItem[], { shown, pool, gone, since, most, grows }: Settling): BulletinItem[] {
+export function settleHeld(held: BulletinItem[], { shown, pool, gone, since, back = NONE_HIDDEN, most, grows }: Settling): BulletinItem[] {
   const next = held.slice()
   const place = new Map(held.map((item, at) => [item.id, at]))
   const onTiles = new Set(shown)
@@ -498,7 +521,7 @@ export function settleHeld(held: BulletinItem[], { shown, pool, gone, since, mos
     else left.add(at)
   }
   const ranks = (item: BulletinItem) => (most === null ? pool.filter((one) => one.size === item.size).indexOf(item) < RANKED[item.size] : pool.indexOf(item) < most)
-  const news = pool.filter((item) => item.at > since && !place.has(item.id) && ranks(item)).sort((a, b) => b.at - a.at)
+  const news = pool.filter((item) => (item.at > since || (grows && back.has(item.id))) && !place.has(item.id) && ranks(item)).sort((a, b) => b.at - a.at)
   if (grows) next.push(...news)
   else {
     const replies = new Map(pool.map((item) => [item.id, item.replies]))

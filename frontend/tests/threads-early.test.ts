@@ -1,12 +1,25 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import { afterEach, beforeEach, mock, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
+import ts from 'typescript'
+
+registerHooks({
+  load(url, context, next) {
+    if (!url.endsWith('.tsx')) return next(url, context)
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext }
+    return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true }
+  }
+})
 await import('./alias.ts')
 
 const page = Object.assign(new EventTarget(), { nodeType: 9, nodeName: '#document', activeElement: null, visibilityState: 'visible' })
 const box = Object.assign(new EventTarget(), { nodeType: 1, nodeName: 'DIV', tagName: 'DIV', namespaceURI: 'http://www.w3.org/1999/xhtml', ownerDocument: page, textContent: '' })
 Object.assign(globalThis, { window: globalThis, document: page, HTMLIFrameElement: class {}, __BUILD__: 'b1', location: new URL('http://local/') })
+const saved = new Map<string, string>()
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value), removeItem: (key: string) => void saved.delete(key) } })
 Object.assign(globalThis, { addEventListener: () => undefined, removeEventListener: () => undefined })
 
 type Said = { kind: string; topics?: string[] }
@@ -34,10 +47,15 @@ const { queryClient } = await import('../src/infra/query-client.ts')
 const { startEvents } = await import('../src/infra/events.ts')
 const { boardKeys, useBoards, useEveryBoardThreads, useFeedFrames, useThreads } = await import('../src/app/board/data.ts')
 const { useBulletinSource } = await import('../src/app/home/bulletin-window.ts')
+const { writeLocalFilters } = await import('../src/contracts/board-filters.ts')
+const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { store } = await import('../src/infra/store.ts')
 const { useHeldFeed } = await import('../src/app/home/feed-hold.ts')
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { createElement, Fragment, useEffect } = await import('react')
 const { createRoot } = await import('react-dom/client')
+
+queryClient.setDefaultOptions({ queries: { ...queryClient.getDefaultOptions().queries, gcTime: Infinity } })
 
 type Thread = { board: string; slug: string; ids: number[]; closed: boolean }
 
@@ -145,6 +163,7 @@ mock.timers.reset()
 let ids = 0
 
 beforeEach(() => {
+  store.set(meAtom, null)
   ids += 100
   boards = ['tech', 'art']
   threads = [
@@ -165,6 +184,7 @@ afterEach(async () => {
   asked = []
   shown = {}
   show = ''
+  writeLocalFilters({ words: [] })
 })
 
 for (const [name, Page] of [['home', Home], ['the board index', Index]] as const) {
@@ -328,6 +348,32 @@ for (const [name, Page] of [['home', Home], ['the board index', Index]] as const
     assert.deepEqual(asked, [BOARDS, ALL])
   })
 }
+
+test('the bulletin shows nothing before the hidden words are known, and never a hidden thread', async () => {
+  store.set(meAtom, undefined)
+  writeLocalFilters({ words: ['b'] })
+  draw(Home)
+  await until(() => asked.includes(ALL) && queryClient.isFetching() === 0)
+  await sleep(40)
+  assert.equal(show, 'outline')
+  assert.deepEqual(shown, {})
+  store.set(meAtom, null)
+  await settle()
+  assert.deepEqual(shown, { 'tech/a': 1 })
+})
+
+test('a word added while the home is open hides its thread without another ask', async () => {
+  draw(Home)
+  await settle()
+  const asks = asked.length
+  writeLocalFilters({ words: ['b'] })
+  await sleep(40)
+  assert.deepEqual(shown, { 'tech/a': 1 })
+  writeLocalFilters({ words: [] })
+  await sleep(40)
+  assert.deepEqual(shown, { 'tech/a': 1, 'art/b': 0 })
+  assert.equal(asked.length, asks)
+})
 
 test('going from home to the index before the board list lands shows what is true by then', async () => {
   const listed = gate(BOARDS)

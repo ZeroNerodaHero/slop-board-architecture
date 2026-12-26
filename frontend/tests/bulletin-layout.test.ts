@@ -6,7 +6,7 @@ import { test } from 'node:test'
 await import('./alias.ts')
 
 const { answered } = await import('../src/app/board/data.ts')
-const { bodyOf, bulletinFrame, bulletinView, classifiedThreads, composeBulletin, gallery, holdPool, liveLayout, posterHeight, replyFit, replyNumber, settleHeld } = await import('../src/app/home/bulletin-service.ts')
+const { allowedPosts, bodyOf, bulletinFrame, bulletinView, classifiedThreads, composeBulletin, gallery, hiddenThreads, holdPool, itemAllowed, liveLayout, NONE_HIDDEN, posterHeight, replyFit, replyNumber, settleHeld } = await import('../src/app/home/bulletin-service.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -131,6 +131,46 @@ test('at most three new threads come in at once, and a list with room takes them
   assert.deepEqual(next.slice(0, 16).filter((item) => item.board === 'art').map((item) => item.slug).sort(), ['new-3', 'new-4', 'new-5'])
   const few = busy.slice(0, 5)
   assert.equal(settleHeld(few, { ...bare, shown: few.map((item) => item.id), pool: [...news, ...few], since: 1000, most: 16, grows: true }).length, 11)
+})
+
+test('a hidden word in the title or anywhere in the text hides the thread, without marks and links', () => {
+  const words = { words: ['rotten'] }
+  const cards = [
+    card('tech', 'fine', 1, 'nothing here'),
+    { ...card('tech', 'title', 1, 'nothing here'), subject: 'A ROTTEN day' },
+    { ...card('tech', 'deep', 1, 'short'), opText: `${text(80)} rotten` },
+    { ...card('tech', 'label', 1, 'short'), opText: 'see [rotten fruit](https://example.com/a)' },
+    { ...card('tech', 'link', 1, 'short'), opText: 'see [this](https://example.com/rotten)' }
+  ]
+  const hidden = hiddenThreads(cards, words)
+  assert.deepEqual([...hidden].sort(), ['tech/deep', 'tech/label', 'tech/title'])
+  assert.deepEqual(classifiedThreads([{ color: 'a', cards }], [], hidden).map((item) => item.slug).sort(), ['fine', 'link'])
+  assert.equal(hiddenThreads(cards, { words: [] }), NONE_HIDDEN)
+  assert.equal(hiddenThreads(cards, { words: ['absent'] }), NONE_HIDDEN)
+})
+
+test('a hidden word in a reply takes only that line away', () => {
+  const feed = [replyPost(1, 'a rotten line'), replyPost(2, 'a good line')]
+  const cards = [card('tech', 'desk', 2, 'own words')]
+  const kept = allowedPosts(feed, { words: ['rotten'] })
+  assert.deepEqual(classifiedThreads([{ color: 'a', cards }], kept)[0]!.tail.map((reply) => reply.id), [2])
+  assert.equal(allowedPosts(feed, { words: [] }), feed)
+})
+
+test('a card kept from before is checked by its title, text and reply lines', () => {
+  const [item] = classifiedThreads([{ color: 'a', cards: [card('tech', 'desk', 2, 'own words')] }], [replyPost(1, 'last line')])
+  for (const word of ['desk', 'own', 'last']) assert.equal(itemAllowed(item!, { words: [word] }), false, word)
+  assert.equal(itemAllowed(item!, { words: ['other'] }), true)
+  assert.equal(itemAllowed(item!, { words: [] }), true)
+})
+
+test('a thread hidden by a word comes back to a wall with room once the word is gone', () => {
+  const few = busy.slice(0, 5)
+  const held = few.slice(1)
+  const settle = { ...bare, shown: held.map((item) => item.id), pool: few, grows: true }
+  assert.equal(settleHeld(held, settle), held)
+  assert.deepEqual(settleHeld(held, { ...settle, back: new Set([few[0]!.id]) }).map((item) => item.id).sort(), few.map((item) => item.id).sort())
+  assert.equal(settleHeld(held, { ...settle, back: new Set([few[0]!.id]), grows: false }), held)
 })
 
 const base = { held: null, pool: [], listed: true, settled: false, waited: false, failed: false }
@@ -260,7 +300,7 @@ test('the slow board timer stops once the layout is held', () => {
   const pool = classifiedThreads([{ color: 'a', cards: boardOf('tech', 6) }], [])
   const held = bulletinView({ ...base, pool, settled: true }).held
   assert.equal(bulletinView({ ...base, held, pool, settled: true }).waiting, false)
-  assert.match(read('app/home/bulletin-window.ts'), /useWaited\(SETTLE_MS, !!boards && !failed && \(held === null \|\| held\.length === 0\), round\)/)
+  assert.match(read('app/home/bulletin-window.ts'), /useWaited\(SETTLE_MS, !!boards && !!words && !failed && \(held === null \|\| held\.length === 0\), round\)/)
   assert.match(read('app/home/bulletin-window.ts'), /if \(!start\) return/)
   assert.match(read('app/home/bulletin-window.ts'), /show === 'tiles' && box\.width > 0/)
 })
