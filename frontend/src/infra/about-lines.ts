@@ -112,3 +112,17 @@ export function composedLine(before: string, after: string, typed: string): stri
   }
   return joinedLine(head, /(?:^|[ \n])$/.test(textOf(head)) ? after.replace(/^((?:<[^>]*>)*) /, '$1&nbsp;') : after);
 }
+
+export function seenHtml(html: string): string {
+  if (!/ style=|<span>/.test(html)) return html;
+  const open: boolean[] = [];
+  return html
+    .replace(/ style="([^"]*)"/g, (_, css: string) => {
+      const kept = css.replace(/(^|;)\s*font-size:[^;]*/g, '').replace(/^[;\s]+|[;\s]+$/g, '');
+      return kept ? ` style="${kept};"` : '';
+    })
+    .replace(/<span\b[^>]*>|<\/span>/g, (tag) => {
+      if (tag !== '</span>') open.push(tag === '<span>');
+      return tag === '<span>' || (tag === '</span>' && open.pop()) ? '' : tag;
+    });
+}

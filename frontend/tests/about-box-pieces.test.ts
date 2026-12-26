@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { box, compose, engine, html, joinSteps, open, pick, picked, press, redo, resize, show, text, undo } from './fake-editor.ts';
+import { box, compose, engine, html, joinSteps, open, pick, picked, press, redo, resize, rewrite, show, text, undo } from './fake-editor.ts';
 
 const { mendMarks } = await import('../src/infra/about-mend.ts');
 const { MD_MAX } = await import('../src/infra/about-blocks.ts');
@@ -10,6 +10,7 @@ const lg = (words: string) => `<span data-size="lg">${words}</span>`;
 const lines = (...words: string[]) => words.map((line) => `<p>${line}</p>`).join('');
 const link = (words: string) => lg(`<a href="https://x.example/a">${words}</a>`);
 const LG = 3;
+const linesOf = () => box().querySelectorAll('p').map((line) => line.textContent);
 
 test('the open box draws a mark an old save broke over two lines whole again', () => {
   open('{lg|net\ntea}');
@@ -411,4 +412,18 @@ test('undo of a word typed after enter over a break takes the enter back with it
   redo([1, 2]);
   redo([1, 3]);
   assert.equal(html(), typed);
+});
+
+test('undo of an enter over a break holds when a left over size is cleaned up after it', () => {
+  open('house\n\n{lg|wet road}ummer days\n\nthe end');
+  rewrite((all) => all.replace('ummer days', '<span style="font-size: 0.875rem;">ummer days</span>'));
+  pick([0, 5], [1, 0]);
+  press('insertParagraph');
+  pick([2, 7]);
+  press('insertText', 'k');
+  rewrite((all) => all.replace(' style="font-size: 0.875rem;"', ''));
+  undo([2, 7]);
+  undo([0, 5]);
+  assert.equal(linesOf().join('|'), 'house|wet roadummer days|the end');
+  assert.equal(text(), 'house\n\n{lg|wet road}ummer days\n\nthe end');
 });

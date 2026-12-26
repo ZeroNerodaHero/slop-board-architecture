@@ -681,6 +681,11 @@ export function press(inputType: string, data: string | null = null): boolean {
   return own;
 }
 
+export function rewrite(change: (html: string) => string) {
+  box().innerHTML = change(html());
+  past = past.map((step) => ({ ...step, was: change(step.was), now: change(step.now) }));
+}
+
 export function joinSteps() {
   const [first, last] = past.splice(-2);
   if (first && last) past.push({ ...last, was: first.was });
