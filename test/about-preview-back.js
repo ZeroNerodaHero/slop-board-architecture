@@ -236,7 +236,7 @@ const CASES = {
     let gap = Infinity;
     for (let i = 0; i < 6 && gap >= 1000; i += 1) {
       if (i) {
-        if (!(await at.editing())) await at.edit();
+        await at.edit();
         at.api.fail = true;
         await at.change();
         await shown(at, '#about-retry-save');
@@ -252,6 +252,7 @@ const CASES = {
       gap = await at.page.evaluate((n) => window.presses.at(-2) - window.presses[n], from);
       await wait(500);
       expect(gap >= 1000 || !at.api.sent.includes('publish'), `${Math.round(gap)} ms after the retry sent ${at.api.sent}`);
+      if (gap >= 1000) await at.page.locator('#about-edit:not([disabled])').waitFor();
     }
     expect(gap < 1000, 'the computer is too slow to press inside a second');
   },
