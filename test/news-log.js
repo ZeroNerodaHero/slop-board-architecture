@@ -143,7 +143,12 @@ async function run(engine, type) {
           check(`${at}: the rail jumps to ${id}`, new URL(page.url()).pathname === '/news' && spot.seen && (spot.end || spot.gap === 32) && spot.on === `/news/${id}`, JSON.stringify(spot));
         }
         await page.mouse.move(500, 400);
-        await page.mouse.wheel(0, -20_000);
+        let top = await page.evaluate(() => scrollY);
+        for (const end = Date.now() + 10_000; top > 0 && Date.now() < end; top = await page.evaluate(() => scrollY)) {
+          await page.mouse.wheel(0, -20_000);
+          await page.waitForTimeout(200);
+        }
+        check(`${at}: the wheel goes to the top`, top === 0, `at ${top}`);
         await page.waitForFunction(() => document.querySelector('#news-rail [aria-current]').getAttribute('href') === '/news/new-profile-header');
         check(`${at}: the rail follows the page`, true);
       }
