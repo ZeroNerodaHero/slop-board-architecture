@@ -530,6 +530,10 @@ again. Both keep the event from the page, a touch that starts at the screen's ed
 two fingers or a zoomed page they do nothing. The viewer loads only the next and the previous one ahead, a video's
 poster and not the video.
 
+`shared-components/MediaStrip.tsx` is what loads them: its three small pictures (previous, open, next) are the files of the
+big ones, so a step asks for nothing twice. `infra/media-strip.ts` says which places are filled and which way a step moves
+them. A tile keeps its place number, not its picture, so the same picture can leave on one side and come in on the other.
+
 ## `frontend/src/app/board/phone-board.tsx` and `phone-thread.tsx`
 
 Under 768px a board and a thread are pages of their own, drawn by `stage.tsx` inside `PageFrame`'s `phoneBar`

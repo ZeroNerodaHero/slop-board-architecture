@@ -205,7 +205,7 @@ const TESTS = {
     await net.loads('one');
     await page.keyboard.press('ArrowRight');
     const told = await net.stops('one', 'the step to a picture');
-    await page.locator(`${VIEW} img:not(.hidden)`).waitFor();
+    await page.locator(`${VIEW} [data-media-picture]`).waitFor();
     await page.keyboard.press('ArrowLeft');
     await plays(page, 'one');
     return told;

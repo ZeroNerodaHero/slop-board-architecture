@@ -118,7 +118,7 @@ const seen = (page) =>
     };
     return {
       count: document.querySelector('#chat-picture-count')?.textContent ?? null,
-      picture: document.querySelector('#chat-picture-view img:not(.hidden)')?.getAttribute('src')?.split('/').pop() ?? null,
+      picture: document.querySelector('#chat-picture-view [data-media-picture]')?.getAttribute('src')?.split('/').pop() ?? null,
       video: !!document.querySelector('#chat-video-view'),
       open: !!document.querySelector('#chat-picture-view'),
       sheet: !!document.querySelector('[data-drawer-open]'),
@@ -201,7 +201,7 @@ const scrollTo = async (page, id) => {
 const CLOSES = {
   escape: (page) => page.keyboard.press('Escape'),
   'the x': (page) => page.locator('#chat-picture-close').click(),
-  'a press beside': (page) => page.mouse.click(page.viewportSize().width / 2, page.viewportSize().height - 12)
+  'a press beside': (page) => page.mouse.click(20, page.viewportSize().height - 12)
 };
 
 const TESTS = {
@@ -264,6 +264,57 @@ const TESTS = {
     expect(order.join() === 'pic1,pic2,pic3,clip,pic5,pic6,pic7,pic8,pic9,pic10,pic11', `order: ${order}`);
     await steady(page, '11 / 11');
   },
+  ...Object.fromEntries(
+    [390, 1280].map((width) => [
+      `${width} wide: the strip shows the previous, the open and the next one, and a press on a side steps`,
+      async (open) => {
+        const page = await open({ width });
+        await visit(page);
+        await start(page, '1 / 7+');
+        const strip = () =>
+          page.evaluate(() => {
+            const box = (el) => el?.getBoundingClientRect();
+            const all = [...document.querySelectorAll('[data-strip-tile]')].filter((el) => Math.abs(Number(el.dataset.stripTile)) < 2);
+            const middle = box(all.find((el) => el.dataset.stripTile === '0'));
+            const big = box(document.querySelector('[data-media-picture], [data-media-controls]'));
+            return {
+              tiles: all.map((el) => `${el.dataset.stripTile}:${el.querySelector('img')?.getAttribute('src').split('/').pop()}`).join(' '),
+              plays: all.filter((el) => el.querySelector('[data-strip-play]')).length,
+              middle: middle && (middle.left + middle.right) / 2,
+              over: middle ? big?.bottom - middle.top : null,
+              small: [...document.querySelectorAll('[data-strip-go]')].some((el) => box(el).width < 44 || box(el).height < 44),
+              named: [...document.querySelectorAll('#chat-picture-view [aria-label="previous"], #chat-picture-view [aria-label="next"]')].length,
+              hidden: !!document.querySelector('[data-media-strip][aria-hidden="true"]')
+            };
+          });
+        const shows = async (tiles) => {
+          let now;
+          for (const end = Date.now() + 5000; Date.now() < end; await wait(50)) if ((now = await strip()).tiles === tiles && now.over < 0) break;
+          expect(now.tiles === tiles, `the strip shows ${now.tiles}, not ${tiles}`);
+          expect(Math.abs(now.middle - width / 2) < 1, `the middle one is at ${now.middle}`);
+          expect(now.over < 0, `the big one lies ${now.over} px under the strip`);
+          expect(!now.small && now.named === 2 && now.hidden, `press or names: ${JSON.stringify(now)}`);
+          return now;
+        };
+        await shows('0:pic1 1:pic2');
+        expect((await page.locator('[data-strip-go="-1"]').count()) === 0, 'a press before the first');
+        await page.locator('[data-strip-go="1"]').click();
+        await at(page, '2 /');
+        await shows('-1:pic1 0:pic2 1:pic3');
+        await page.locator('[data-strip-go="1"]').click();
+        expect((await shows('-1:pic2 0:pic3 1:pic4')).plays === 1, 'no play mark on the video');
+        await page.locator('[data-strip-go="1"]').click();
+        await page.locator('[data-media-controls]').waitFor();
+        await shows('-1:pic3 0:pic4 1:pic5');
+        await page.locator('[data-strip-go="-1"]').click();
+        await at(page, '3 /');
+        const { left, width: wide, top } = await page.locator('[data-media-strip]').evaluate((el) => el.getBoundingClientRect().toJSON());
+        await page.mouse.click(left + wide / 2, top + 20);
+        await steady(page, '3 /');
+        await shoot(page, `strip-${width}`);
+      }
+    ])
+  ),
   'only the next and the previous one are loaded ahead': async (open) => {
     const state = {};
     const page = await open({ width: 1280, state });
