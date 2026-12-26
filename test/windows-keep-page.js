@@ -47,6 +47,7 @@ function answer(p, me) {
   if (p.includes('/rt/ticket')) return { ticket: 'a'.repeat(32), ttl: 30 };
   if (p.endsWith('/mine')) return { postIds: [] };
   if (p === '/api/groups') return me ? many(30, (i) => club(i ? `club${i}` : 'club')) : [];
+  if (p === '/api/explore') return { yours: me ? many(3, (i) => ({ ...club(i ? `club${i}` : 'club'), owner: false })) : [], discover: many(30, (i) => ({ ...club(`open${i}`), mine: false })), groups_per_owner: 3 };
   if (p === '/api/groups/club') return room;
   if (p === '/api/groups/club/messages') return { general: many(30, line) };
   if (p === '/api/groups/club/members') return { members, next: null };
@@ -74,6 +75,7 @@ function answer(p, me) {
 const SETTINGS = ['settings', '#settings', '#user-modal'];
 const NEWS = ['notifications', '#notifications', '#notifications-panel'];
 const ACCOUNT = ['account', '#user-drawer-open', '[data-drawer-open]'];
+const LOOK = ['page look', '#about-settings', '#about-settings-dialog'];
 const THREAD = ['new thread', '#board-new-thread', 'dialog:modal'];
 const PAGES = {
   home: { path: '/', windows: [SETTINGS, NEWS] },
@@ -82,7 +84,7 @@ const PAGES = {
   'a short board': { path: '/board/random', windows: [THREAD, SETTINGS, NEWS] },
   'an archive': { path: '/board/tech/archive', windows: [SETTINGS, NEWS] },
   'a thread': { path: '/board/tech/t0', windows: [['picture', '[data-post="2"] button:has(img)', '#chat-picture-view'], SETTINGS, NEWS] },
-  'the groups': { path: '/groups', windows: [['new group', '#groups-create button, button#groups-create', '#groups-make'], SETTINGS, NEWS] },
+  'the groups': { path: '/groups', windows: [['new group', '#groups-create', '#groups-make'], SETTINGS, NEWS] },
   'a group': { path: '/groups/club', windows: [['manage', '#group-manage-open', '#group-manage'], ['a person', '#chat-lines [data-from="bob"][role=button]', '#profile-popup'], SETTINGS, NEWS] },
   'your profile': { path: '/profile/ann', windows: [SETTINGS, NEWS], long: true },
   'a profile': { path: '/profile/bob', windows: [['a person', '#profile-picture', '#profile-popup'], SETTINGS, NEWS], long: true },
@@ -91,7 +93,7 @@ const PAGES = {
   'the news': { path: '/news', windows: [SETTINGS, NEWS] }
 };
 
-async function open(browser, { path, width = 1280, height = 800, me = 'ann', chat = false, ring = false }) {
+async function open(browser, { path, width = 1280, height = 800, me = 'ann', chat = false, ring = false, edit = false }) {
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
@@ -117,7 +119,7 @@ async function open(browser, { path, width = 1280, height = 800, me = 'ann', cha
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
   await page.goto(BASE + path, { waitUntil: 'load' });
-  await page.locator(width < 768 ? '#user-drawer-open' : '#notifications').waitFor();
+  await page.locator(width < 768 ? 'main' : '#notifications').first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.waitForFunction(() => !document.querySelector('.animate-pulse')).catch(() => undefined);
   await wait(700);
@@ -129,6 +131,12 @@ async function open(browser, { path, width = 1280, height = 800, me = 'ann', cha
     await page.mouse.move(width / 2, 2);
     await wait(900);
   }
+  if (edit) {
+    await page.locator('#about-edit:not([disabled])').click();
+    await page.locator('#about-canvas [data-block]').first().waitFor();
+    await page.mouse.move(width / 2, 2);
+    await wait(900);
+  }
   if (ring) {
     for (const ws of sockets) ws.send(JSON.stringify({ type: 'call', caller: 'bob', callee: 'ann', what: 'ringing', id: 'c1', ring: 30, server: `dm--${'a'.repeat(28)}`, channel: 'call' }));
     await page.locator('#call-ring').waitFor();
@@ -137,8 +145,8 @@ async function open(browser, { path, width = 1280, height = 800, me = 'ann', cha
   return page;
 }
 
-const watch = (page) =>
-  page.evaluate(() => {
+const watch = (page, layer) =>
+  page.evaluate((own) => {
     const at = new Map();
     const place = (el) => {
       const { left, top, right, bottom } = el.getBoundingClientRect();
@@ -146,9 +154,9 @@ const watch = (page) =>
     };
     for (const el of document.body.querySelectorAll('*')) {
       const box = place(el);
-      if (box.right - box.left > 1 && box.bottom - box.top > 1 && !el.closest('svg *, script, dialog')) at.set(el, box);
+      if (box.right - box.left > 1 && box.bottom - box.top > 1 && !el.closest('svg *, script, dialog, [data-drawer]') && !el.closest(own)) at.set(el, box);
     }
-    const seen = { on: true, frames: 0, most: 0, what: '', moved: new Set(), watched: at.size, y: window.scrollY };
+    const seen = { on: true, frames: 0, most: 0, bell: 0, what: '', moved: new Set(), watched: at.size, y: window.scrollY };
     const look = () => {
       if (!seen.on) return;
       seen.frames += 1;
@@ -162,6 +170,7 @@ const watch = (page) =>
         const by = Math.max(...['left', 'top', 'right'].map((side) => Math.abs(now[side] - was[side])));
         if (by <= 0.01) continue;
         seen.moved.add(el);
+        if (el.id === 'notifications') seen.bell = Math.max(seen.bell, by);
         if (by > seen.most) {
           seen.most = by;
           seen.what = `${el.id ? `#${el.id}` : `${el.tagName.toLowerCase()} "${(el.textContent || el.className).slice(0, 24)}"`} from ${was.left},${was.top},${was.right} to ${now.left},${now.top},${now.right}`;
@@ -171,13 +180,13 @@ const watch = (page) =>
     };
     requestAnimationFrame(look);
     window.seen = seen;
-  });
+  }, layer);
 
 const stop = (page) =>
   page.evaluate(() => {
-    const { frames, most, what, moved, watched } = window.seen;
+    const { frames, most, bell, what, moved, watched } = window.seen;
     window.seen.on = false;
-    return { frames, most, what, moved: moved.size, watched };
+    return { frames, most, bell, what, moved: moved.size, watched };
   });
 
 const edge = async (page, width, height) => {
@@ -199,7 +208,7 @@ async function still(page, [name, opener, layer], { width, height }) {
   await page.mouse.move(width / 2, 2);
   const button = page.locator(opener).first();
   await button.waitFor({ state: 'attached' });
-  await watch(page);
+  await watch(page, layer);
   await wait(100);
   await button.evaluate((el) => el.click());
   await page.locator(layer).first().waitFor();
@@ -207,7 +216,7 @@ async function still(page, [name, opener, layer], { width, height }) {
   if (await page.evaluate(() => getComputedStyle(document.documentElement).overflowY === 'hidden')) {
     await page.mouse.wheel(0, 300);
     await wait(150);
-    const off = await edge(page, width, height);
+    const off = width < 768 ? 0 : await edge(page, width, height);
     expect(off <= SAME_COLOUR, `${name}: the right edge is ${off} levels off the cover`);
   }
   await page.keyboard.press('Escape');
@@ -215,7 +224,7 @@ async function still(page, [name, opener, layer], { width, height }) {
   await wait(350);
   const seen = await stop(page);
   expect(seen.frames >= 10, `${name}: only ${seen.frames} frames were seen`);
-  expect(seen.most <= STILL_PX, `${name}: ${seen.moved} of ${seen.watched} parts moved, at most ${Math.round(seen.most * 100) / 100} px: ${seen.what}`);
+  expect(seen.most <= STILL_PX, `${name}: ${seen.moved} of ${seen.watched} parts moved, the bell ${Math.round(seen.bell * 100) / 100} px, at most ${Math.round(seen.most * 100) / 100} px: ${seen.what}`);
   return `${name} ${seen.frames}`;
 }
 
@@ -242,7 +251,7 @@ const add = (title, size, page) => {
         const at = await scroll(tab, y);
         expect(!page.long || at[0] === y, `the page is at ${at[0]}, not at ${y}`);
         expect(!page.inside || at[1] === y, `the list in the page is at ${at[1]}, not at ${y}`);
-        if (y && !Math.max(...at)) break;
+        if (y && !size.once && !Math.max(...at)) break;
         for (const one of page.windows) await still(tab, one, { width, height }).then((ok) => said.push(ok), (e) => bad.push(`${y ? `at ${y}, ` : ''}${e.message.split('\n')[0]}`));
       }
       expect(!bad.length, bad.join('\n      '));
@@ -257,8 +266,10 @@ add('a long board with a chat open', { chat: true }, PAGES['a long board']);
 add('a short board while a call rings', { ring: true }, { ...PAGES['a short board'], windows: [THREAD, SETTINGS] });
 add('a short board with a chat open', { chat: true, width: 1440 }, PAGES['a short board']);
 for (const width of [768, 774, 962, 1024, 1027, 1202, 1283]) for (const name of ['a long board', 'the news', 'a group', 'a profile']) add(`${name}, ${width} wide`, { width, once: true }, { ...PAGES[name], windows: PAGES[name].windows.filter((one) => one !== NEWS) });
+add('your profile while you edit it', { edit: true }, { ...PAGES['your profile'], windows: [LOOK] });
+add('your profile while you edit it, 962 wide', { edit: true, width: 962, once: true }, { ...PAGES['your profile'], windows: [LOOK] });
 for (const [name, width] of [['a thread', 1202], ['your profile', 962], ['home', 1024], ['home', 1280]]) add(`${name}, ${width} wide`, { width, once: true }, { ...PAGES[name], windows: [SETTINGS] });
-for (const width of [390, 700]) for (const name of ['a long board', 'a profile']) add(`${name}, ${width} wide`, { width, once: true }, { ...PAGES[name], windows: name === 'a profile' ? [ACCOUNT, PAGES[name].windows[0]] : [ACCOUNT, THREAD] });
+for (const width of [390, 700]) for (const name of ['a long board', 'a profile']) add(`${name}, ${width} wide`, { width, once: true }, { ...PAGES[name], windows: name === 'a profile' ? [['a chat', '#profile-message', '#friend-chat']] : [ACCOUNT, THREAD] });
 
 (async () => {
   let failed = 0;

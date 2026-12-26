@@ -10,13 +10,19 @@ the header comment of each file in `frontend/src/shared-components` and the doc 
 
 the page's scrollbar takes 6px on a computer. a window stops the page with `overflow: hidden`, which takes the bar and
 its room away. `scrollbar-gutter: stable` does not keep that room on a Mac: the system's own bars lie over the page, so
-Chrome and Safari keep 0px for them and do not count the bar drawn by `::-webkit-scrollbar`. so `bar-room.ts`
-measures the bar while no window is open and writes `--bar-room` on `html`, and the one rule in `globals.css` that stops
-the page gives that room back as a right margin, on `html` and on every `.fixed` part that is not in the window itself.
-the dark cover is drawn over the whole window, so no strip is left. a phone's bar takes no room and gets no margin.
+Chrome and Safari keep 0px for them and do not count the bar drawn by `::-webkit-scrollbar`. so `bar-room.ts` measures
+the page while no window is open and writes its width as `--page-width` on `html`. the one rule in `globals.css` that
+stops the page holds `html` at that width, and gives every `.fixed` part that is not in the window itself the rest as a
+right margin. it is a width and not a margin on `html`, because Safari lays the page out once more before the bar is
+gone, and a page that is too narrow for that moment can lose its place. the dark cover is drawn over the whole window,
+so no strip is left. a phone's bar takes no room, so nothing is held there.
+
+Safari counts the page's width without the bar in `@media`, Chrome with it. so in Safari a window that opens could also
+change the layout. there the bar takes only the room left over at the widths where a layout begins: 768, 1024, 1200 and
+1280px, and up to 5px above each. a new breakpoint of a page goes in that rule too.
 
 a new fixed part needs nothing as long as it has the class `fixed`. one that is centred uses `left-1/2`.
-`test/windows-keep-page.js` measures it.
+`test/windows-keep-page.js` measures all of it.
 
 ## `frontend/src/shared-components/AuthDialog.tsx`
 

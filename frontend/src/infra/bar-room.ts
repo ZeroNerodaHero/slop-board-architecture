@@ -3,15 +3,22 @@ const COARSE = '(pointer: coarse)';
 export function installBarRoom() {
   const root = document.documentElement;
   const touch = window.matchMedia(COARSE);
-  let kept = 0;
+  let room = 0;
+  let kept = '';
+  const locked = () => getComputedStyle(root).overflowY === 'hidden';
+  const keep = (width: number) => {
+    const next = room > 0 ? `${width}px` : '';
+    if (next === kept) return;
+    kept = next;
+    if (next) root.style.setProperty('--page-width', next);
+    else root.style.removeProperty('--page-width');
+  };
   const measure = () => {
-    if (getComputedStyle(root).overflowY === 'hidden') return;
-    const room = touch.matches ? 0 : Math.max(0, window.innerWidth - root.clientWidth);
-    if (room === kept) return;
-    kept = room;
-    root.style.setProperty('--bar-room', `${room}px`);
+    if (locked()) return;
+    room = touch.matches ? 0 : window.innerWidth - root.clientWidth;
+    keep(root.getBoundingClientRect().width);
   };
   measure();
   new ResizeObserver(measure).observe(root);
-  window.addEventListener('resize', measure);
+  window.addEventListener('resize', () => (locked() ? keep(window.innerWidth - room) : measure()));
 }

@@ -9,7 +9,7 @@ const rule = css.match(/@supports \(font: -apple-system-body\) \{\s*@media \(poi
 const phone = Number(MOBILE_QUERY.match(/[\d.]+/)?.[0]);
 const bar = (width: number) => Math.floor(new Function('min', 'max', 'vw', `return ${rule.replace(/100vw/g, 'vw').replace(/px/g, '')}`)(Math.min, Math.max, width));
 
-const LAYOUTS = [768, 1024, 1280];
+const LAYOUTS = [768, 1024, 1200, 1280];
 
 test('the page scrollbar never moves a safari window across a width where the layout changes', () => {
   assert.ok(rule);
