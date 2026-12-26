@@ -70,7 +70,7 @@ export function BoardStage() {
   const allowed = useCallback((card: ThreadCard) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`), [filters])
   const allowedCards = useMemo(() => (mobile || !ready ? [] : source.filter((card) => card.slug === thread || allowed(card))), [mobile, ready, source, thread, allowed])
   const list = useBoardCards({ board: slug, archive, unloaded: archived.unloaded, query: mobile ? '' : query, cards: allowedCards, prefs, keep: thread, allowed })
-  const { drawn, grow } = useDrawnCards(list, slug, searchPlace)
+  const { drawn, grow } = useDrawnCards(list, slug, searchPlace, prefs.view === 'list' && !archive ? Math.ceil(window.innerHeight / 90) : Math.ceil(window.innerHeight / 200) * 6)
   const [gallery, setGallery] = useState<{ place: string; start: number } | null>(null)
   if (gallery && gallery.place !== place) setGallery(null)
   const shots = threadMedia(posts.thread?.posts ?? [])

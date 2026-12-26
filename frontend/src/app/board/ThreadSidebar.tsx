@@ -3,7 +3,7 @@ import { memo, type MouseEvent, type PointerEvent, type ReactNode, type RefObjec
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { type BoardCards, type DrawnCard, useDrawnCards, useMarkWords } from '@/app/board/board-search'
+import { type BoardCards, type DrawnCard, useDrawnCards } from '@/app/board/board-search'
 import { BoardHead, BoardSearchBox, CatalogGrid, NoThreads, OpText, opLines } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
@@ -168,7 +168,6 @@ const ThreadRow = memo(function ThreadRow({
   active: boolean
   variant: ListVariant
   now: number
-  words: string
   onPick?: () => void
 }) {
   const [params] = useSearchParams()
@@ -321,7 +320,6 @@ function ThreadSidebarList({
   onPick?: () => void
 }) {
   const now = useNow()
-  const wordsFor = useMarkWords(list.words, 36)
   return (
     <div className="flex flex-col gap-2">
       {list.cards.length === 0 && <NoThreads id="thread-list-empty" total={total} search={list} className="py-8 text-xs" />}
@@ -334,9 +332,9 @@ function ThreadSidebarList({
           (variant === 'a' || variant === 'c') && 'gap-0.5'
         )}
       >
-        {drawn.map(({ card, hidden }) => (
+        {drawn.map(({ card, hidden, words }) => (
           <li key={card.slug} hidden={hidden} className={variant === 'd' ? 'border-b border-primaryStroke last:border-b-0' : undefined}>
-            <ThreadRow board={board} card={card} hidden={hidden} active={card.slug === currentSlug} variant={variant} now={now} words={wordsFor({ card, hidden })} onPick={onPick} />
+            <ThreadRow board={board} card={card} hidden={hidden} active={card.slug === currentSlug} variant={variant} now={now} words={words} onPick={onPick} />
           </li>
         ))}
       </ul>
@@ -345,13 +343,14 @@ function ThreadSidebarList({
 }
 
 const MORE_PX = 600
+const ROW_LEAST = 36
 
 function nearEnd(nav: HTMLElement | null, grow: (() => void) | null) {
   if (nav && grow && nav.clientHeight > 0 && nav.scrollHeight - nav.scrollTop - nav.clientHeight < MORE_PX) grow()
 }
 
 function useSideCards(list: BoardCards, board: string, currentSlug: string, navRef: RefObject<HTMLElement | null>) {
-  const { drawn, grow } = useDrawnCards(list, board, board, currentSlug)
+  const { drawn, grow } = useDrawnCards(list, board, board, Math.ceil(window.innerHeight / ROW_LEAST), currentSlug)
   useLayoutEffect(() => nearEnd(navRef.current, grow), [grow])
   return { drawn, near: () => nearEnd(navRef.current, grow) }
 }

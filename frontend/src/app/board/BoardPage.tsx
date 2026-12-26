@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { type BoardCards, type DrawnCard, useMarkWords } from '@/app/board/board-search'
+import type { BoardCards, DrawnCard } from '@/app/board/board-search'
 import { BoardHead, NoThreads } from '@/app/board/catalog'
 import { boardColor, useArchive } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
@@ -16,16 +16,15 @@ import { counted } from '@/utils/count'
 const MORE_PX = 600
 
 function BoardList({ list, drawn, color, total }: { list: BoardCards; drawn: DrawnCard[]; color: string; total: number | null }) {
-  const wordsFor = useMarkWords(list.words, 16)
   const [shot, setShot] = useState<string | null>(null)
   return (
     <>
       {list.cards.length === 0 && <NoThreads id="board-list-empty" total={total} search={list} className="mt-1" />}
       {drawn.length > 0 && (
         <ul id="board-list" className="flex min-h-0 flex-1 flex-col gap-2 pb-6 max-md:gap-1.5">
-          {drawn.map(({ card, hidden }) => (
+          {drawn.map(({ card, hidden, words }) => (
             <li key={card.slug} hidden={hidden}>
-              <ThreadRow card={card} hidden={hidden} color={color} words={wordsFor({ card, hidden })} onOpen={setShot} />
+              <ThreadRow card={card} hidden={hidden} color={color} words={words} onOpen={setShot} />
             </li>
           ))}
         </ul>

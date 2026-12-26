@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import { FEED_CHARS } from '@/app/board/patch'
 import { flatPost, plainSnippet } from '@/app/board/post-format'
@@ -183,18 +183,41 @@ export function useBoardCards({
 export interface DrawnCard {
   card: ThreadCard
   hidden: boolean
+  words: string
 }
 
-export function useMarkWords(words: string, most: number): (card: DrawnCard) => string {
-  const late = useDeferredValue(words)
-  let near = 0
-  return ({ hidden }) => (words === late || (!hidden && near++ < most) ? words : late)
+export interface FirstPaint {
+  most: number
+  late: string
 }
 
-export function drawnOf({ all, cards, words }: BoardCards, rest: number, found: number): DrawnCard[] {
-  if (!words) return all.slice(0, rest).map((card) => ({ card, hidden: false }))
-  const shown = new Set(cards.slice(0, found))
-  return all.map((card) => ({ card, hidden: !shown.has(card) })).filter(({ hidden }, i) => !hidden || i < rest)
+export function drawnOf({ all, cards, words }: BoardCards, rest: number, found: number, first?: FirstPaint): DrawnCard[] {
+  if (!words) return all.slice(0, rest).map((card) => ({ card, hidden: false, words }))
+  const asked = cards.slice(0, found)
+  const near = new Set(first ? asked.slice(0, first.most) : asked)
+  const before = first && new Set(first.late ? all.filter((card) => cardHolds(card, first.late)).slice(0, STEP) : all.slice(0, rest))
+  const shown = before ? new Set(asked.filter((card) => near.has(card) || before.has(card))) : near
+  return all
+    .map((card) => ({ card, hidden: !shown.has(card), words: first && !near.has(card) ? first.late : words }))
+    .filter(({ hidden }, i) => !hidden || i < rest)
+}
+
+function usePainted(place: string, words: string) {
+  const [was, setWas] = useState({ place, words })
+  if (was.place !== place || (!words && was.words)) setWas({ place, words })
+  const painted = was.words === words
+  useEffect(() => {
+    if (painted) return
+    let then: ReturnType<typeof setTimeout> | undefined
+    const frame = requestAnimationFrame(() => {
+      then = setTimeout(() => startTransition(() => setWas({ place, words })))
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(then)
+    }
+  }, [painted, place, words])
+  return { painted, late: was.words }
 }
 
 export function reach(cards: ThreadCard[], slug: string): number {
@@ -202,7 +225,9 @@ export function reach(cards: ThreadCard[], slug: string): number {
   return at < 0 ? STEP : Math.ceil((at + 1 + AROUND) / STEP) * STEP
 }
 
-export function useDrawnCards(list: BoardCards, owner: string, place: string, keep = '') {
+const WAIT = () => undefined
+
+export function useDrawnCards(list: BoardCards, owner: string, place: string, most: number, keep = '') {
   const [made, setMade] = useState({ owner, rest: {} as Record<string, number>, found: {} as Record<string, { words: string; count: number }> })
   if (made.owner !== owner) setMade({ owner, rest: {}, found: {} })
   const kept = made.found[place]
@@ -212,6 +237,7 @@ export function useDrawnCards(list: BoardCards, owner: string, place: string, ke
   const grow = useCallback(() => {
     setMade((was) => (words ? { ...was, found: { ...was.found, [place]: { words, count: found + STEP } } } : { ...was, rest: { ...was.rest, [place]: rest + STEP } }))
   }, [place, words, rest, found])
-  const drawn = useMemo(() => drawnOf(list, rest, found), [list.all, list.cards, words, rest, found])
-  return { drawn, grow: list.cards.length > (words ? found : rest) ? grow : null }
+  const { painted, late } = usePainted(place, words)
+  const drawn = useMemo(() => drawnOf(list, rest, found, painted ? undefined : { most, late }), [list.all, list.cards, words, rest, found, painted, late, most])
+  return { drawn, grow: painted ? (list.cards.length > (words ? found : rest) ? grow : null) : WAIT }
 }

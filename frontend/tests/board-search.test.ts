@@ -70,6 +70,17 @@ test('the drawn threads of the board stay in the page while a search hides them'
   assert.equal(most.length, 200)
 })
 
+test('the first paint of a letter has what fits in the window and what was there, and the rest follows', () => {
+  const all = Array.from({ length: 300 }, (_, i) => card(`${i}`, { subject: i % 2 === 0 ? 'cab' : 'can' }))
+  const cards = all.filter((_, i) => i % 2 === 0)
+  const first = drawnOf(list(all, cards, 'cab'), 100, 100, { most: 20, late: 'ca' }).filter((one) => !one.hidden)
+  assert.deepEqual(first.map((one) => one.card), cards.slice(0, 50), 'none is built below the window')
+  assert.deepEqual(first.map((one) => one.words), [...Array(20).fill('cab'), ...Array(30).fill('ca')])
+  const then = drawnOf(list(all, cards, 'cab'), 100, 100).filter((one) => !one.hidden)
+  assert.deepEqual(then.map((one) => one.card), cards.slice(0, 100))
+  assert.ok(then.every((one) => one.words === 'cab'))
+})
+
 test('the list of an open thread is drawn past that thread', () => {
   const all = Array.from({ length: 300 }, (_, i) => card(`${i}`))
   assert.deepEqual([reach(all, ''), reach(all, 'gone'), reach(all, '10'), reach(all, '49'), reach(all, '50'), reach(all, '299')], [100, 100, 100, 100, 200, 400])

@@ -10,7 +10,7 @@ test('opening a thread drops the catalog height and scroll so the sidebar top sh
 })
 
 test('a catalog padded only so its first line can be at the top hides its scrollbar', () => {
-  assert.match(board, /body\.style\.minHeight = ''\s+const short = body\.offsetHeight < need/)
-  assert.match(board, /if \(!words\) restShort\.current = \{ place, short \}\s+if \(restShort\.current\?\.place === place \? restShort\.current\.short : short\) box\.dataset\.short = ''\s+else delete box\.dataset\.short/)
+  assert.match(board, /const short = height < box\.clientHeight\s+if \(body\.style\.minHeight !== least\) body\.style\.minHeight = least/)
+  assert.match(board, /if \(!words\) restShort\.current = \{ place, short \}\s+const bare = restShort\.current\?\.place === place \? restShort\.current\.short : short\s+if \(bare !== 'short' in box\.dataset\) box\.toggleAttribute\('data-short', bare\)/)
   assert.match(board, /data-\[short\]:\[scrollbar-width:none\] data-\[short\]:\[&::-webkit-scrollbar\]:hidden/)
 })

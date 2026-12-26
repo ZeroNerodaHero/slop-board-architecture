@@ -166,7 +166,7 @@ const LastReplies = memo(function LastReplies({ card, onOpen }: { card: ThreadCa
   )
 })
 
-function DrawnRow({ card, color, words, onOpen }: DrawnCard & { color: string; words: string; onOpen: (src: string) => void }) {
+function DrawnRow({ card, color, words, onOpen }: DrawnCard & { color: string; onOpen: (src: string) => void }) {
   const whole = card.opText ?? card.excerpt
   const text = useMemo(() => (words && lineOf(card, words, plainSnippet(whole, SEEN_LETTERS).split('\n').slice(0, SEEN_LINES).join('\n'))) || whole, [card, whole, words])
   return (

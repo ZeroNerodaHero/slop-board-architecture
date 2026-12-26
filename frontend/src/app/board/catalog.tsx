@@ -3,7 +3,7 @@ import { memo, type ReactNode, type RefObject, useCallback, useEffect, useMemo, 
 import { Link } from 'react-router-dom'
 
 import { afterPictures, inSight } from '@/app/board/banner-wait'
-import { type BoardCards, type DrawnCard, lineOf, setBoardQuery, useBoardQuery, useMarkWords } from '@/app/board/board-search'
+import { type BoardCards, type DrawnCard, lineOf, setBoardQuery, useBoardQuery } from '@/app/board/board-search'
 import { LastPost } from '@/app/board/clock'
 import { boardColor, useThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
@@ -66,7 +66,7 @@ export const CATALOG_GRID = 'grid grid-cols-2 gap-x-1 gap-y-3 min-[420px]:grid-c
 const TILE_LETTERS = 100
 
 const BoardTile = memo(
-  function BoardTile({ card, color, words, line }: DrawnCard & { color: string; words: string; line?: string | null }) {
+  function BoardTile({ card, color, words, line }: DrawnCard & { color: string; line?: string | null }) {
     const further = useMemo(() => (words ? (line ?? lineOf(card, words, opLines(card.excerpt).slice(0, 4).join('\n').slice(0, TILE_LETTERS))) : null), [card, words, line])
     if (!words) return <CatalogTile card={card} color={color} />
     const draw = (text: string, signs: Signs) => <FoundText text={text} signs={signs} words={words} mark={CARD_MARK} anywhere />
@@ -87,15 +87,14 @@ const BoardTile = memo(
 )
 
 export function CatalogGrid({ id, list, drawn, color, total }: { id: string; list: BoardCards; drawn: DrawnCard[]; color: string; total: number | null }) {
-  const wordsFor = useMarkWords(list.words, 36)
   return (
     <>
       {list.cards.length === 0 && <NoThreads id={`${id}-empty`} total={total} search={list} />}
       {drawn.length > 0 && (
         <ul id={id} className={CATALOG_GRID}>
-          {drawn.map(({ card, hidden }) => (
+          {drawn.map(({ card, hidden, words }) => (
             <li key={card.slug} hidden={hidden} className="min-w-0">
-              <BoardTile card={card} hidden={hidden} color={color} words={wordsFor({ card, hidden })} line={list.lines.get(card.slug)} />
+              <BoardTile card={card} hidden={hidden} color={color} words={words} line={list.lines.get(card.slug)} />
             </li>
           ))}
         </ul>
