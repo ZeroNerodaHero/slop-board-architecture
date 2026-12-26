@@ -34,6 +34,10 @@ function readTick(): number {
   return tick
 }
 
+export function useTick(): number {
+  return useSyncExternalStore(subscribeTick, readTick, readTick)
+}
+
 export function useNow(stepMs = 30000): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -44,7 +48,7 @@ export function useNow(stepMs = 30000): number {
 }
 
 export function Ago({ at, className, short = false, brief = false }: { at: string | number | Date; className?: string; short?: boolean; brief?: boolean }) {
-  const now = useSyncExternalStore(subscribeTick, readTick, readTick)
+  const now = useTick()
   const iso = new Date(at).toISOString()
   return (
     <time dateTime={iso} className={className}>
@@ -59,7 +63,7 @@ export function useAgoBrief(at: number): string {
 }
 
 export function LastPost({ card, className }: { card: ThreadCard; className?: string }) {
-  const now = useSyncExternalStore(subscribeTick, readTick, readTick)
+  const now = useTick()
   const at = lastPostAt(card)
   const when = new Date(at)
   const parts = postedParts(at, now)

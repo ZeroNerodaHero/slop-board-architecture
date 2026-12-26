@@ -85,6 +85,9 @@ export interface Thread {
   closed: boolean
   posts: Post[]
   hasMoreAfter: boolean
+  replies: number
+  images: number
+  lastPostAt?: number
 }
 
 export interface ThreadCard {

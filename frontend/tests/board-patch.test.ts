@@ -39,7 +39,7 @@ function post(id: number, images = 0): Post {
 }
 
 function page(ids: number[], hasMoreAfter = false): Page {
-  return { board: BOARD, thread: { subject: 's', archived: false, closed: false, posts: ids.map((id) => post(id)), hasMoreAfter } }
+  return { board: BOARD, thread: { subject: 's', archived: false, closed: false, posts: ids.map((id) => post(id)), hasMoreAfter, replies: ids.filter((id) => id !== 1).length, images: 0 } }
 }
 
 function pages(...list: Page[]): ThreadPages {

@@ -32,6 +32,22 @@ export function agoBrief(iso: string, now: number): string {
   return agoShort(iso, now).replace('just now', 'now');
 }
 
+export function agoLine(iso: string, now: number): string {
+  const short = agoShort(iso, now);
+  return short === 'just now' ? short : `${short} ago`;
+}
+
+const SPOKEN = new Intl.RelativeTimeFormat('en');
+
+export function agoSpoken(iso: string, now: number): string {
+  const mins = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return 'just now';
+  if (mins < 60) return SPOKEN.format(-mins, 'minute');
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return SPOKEN.format(-hours, 'hour');
+  return SPOKEN.format(-Math.floor(hours / 24), 'day');
+}
+
 const DAY_MS = 86400000;
 
 function two(n: number): string {

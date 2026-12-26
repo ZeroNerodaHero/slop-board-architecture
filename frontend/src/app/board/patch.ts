@@ -15,8 +15,20 @@ function byId(a: Post, b: Post): number {
   return a.id - b.id
 }
 
+function weigh(posts: readonly Post[]): { replies: number; images: number } {
+  return { replies: posts.filter((post) => !post.op).length, images: posts.reduce((sum, post) => sum + post.images.length, 0) }
+}
+
+function shift(page: GetThreadResponse, by: { replies: number; images: number }): GetThreadResponse {
+  const { thread } = page
+  return { ...page, thread: { ...thread, replies: Math.max(0, thread.replies + by.replies), images: Math.max(0, thread.images + by.images) } }
+}
+
 function withPosts(page: GetThreadResponse, posts: Post[]): GetThreadResponse {
-  return { ...page, thread: { ...page.thread, posts } }
+  const was = weigh(page.thread.posts)
+  const now = weigh(posts)
+  const { thread } = shift(page, { replies: now.replies - was.replies, images: now.images - was.images })
+  return { ...page, thread: { ...thread, posts } }
 }
 
 export function tailOpen(data: ThreadPages | undefined): data is ThreadPages {
@@ -49,7 +61,26 @@ export function markThread(data: ThreadPages | undefined, state: Partial<Pick<Th
 }
 
 export function dropPost(data: ThreadPages | undefined, postId: number): ThreadPages | undefined {
-  return data && { ...data, pages: data.pages.map((page) => withPosts(page, page.thread.posts.filter((post) => post.id !== postId))) }
+  const post = findPost(data, postId)
+  if (!data || !post) return data
+  const held = weigh([post])
+  const without = (page: GetThreadResponse) => ({ ...page, thread: { ...page.thread, posts: page.thread.posts.filter((item) => item.id !== postId) } })
+  return { ...data, pages: data.pages.map((page) => shift(without(page), { replies: -held.replies, images: -held.images })) }
+}
+
+export function withoutPosts(page: GetThreadResponse, gone: { has: (postId: number) => boolean }): GetThreadResponse {
+  const left = page.thread.posts.filter((post) => !gone.has(post.id))
+  return left.length === page.thread.posts.length ? page : withPosts(page, left)
+}
+
+function withLastAt(page: GetThreadResponse, lastPostAt: number | undefined): GetThreadResponse {
+  return { ...page, thread: { ...page.thread, lastPostAt } }
+}
+
+export function countUnloaded(data: ThreadPages | undefined, post: Post): ThreadPages | undefined {
+  const last = data?.pages.at(-1)?.thread
+  if (!data || !last?.hasMoreAfter || last.lastPostAt === undefined || post.at <= last.lastPostAt) return data
+  return { ...data, pages: data.pages.map((page) => withLastAt(shift(page, weigh([post])), post.at)) }
 }
 
 export function findPost(data: ThreadPages | undefined, postId: number): Post | undefined {
@@ -168,6 +199,13 @@ export function unpostCards(cards: ThreadCard[] | undefined, postId: number, rem
 
 export function leaveRemoved(cards: ThreadCard[], removals: Removals): ThreadCard[] {
   return cards.map((card) => (card.last ?? []).flatMap((item) => removals.get(item.no) ?? []).reduce((now, removal) => unpost(now, removal, removals), card))
+}
+
+export function unpostThread(data: ThreadPages | undefined, { frame, images }: Removal): ThreadPages | undefined {
+  if (findPost(data, frame.postId)) return dropPost(data, frame.postId)
+  const last = data?.pages.at(-1)?.thread
+  if (!data || !last?.hasMoreAfter || frame.postId <= (last.posts.at(-1)?.id ?? 0)) return data
+  return { ...data, pages: data.pages.map((page) => withLastAt(shift(page, { replies: -1, images: -images }), frame.last?.at(-1)?.at ?? last.lastPostAt)) }
 }
 
 export function pruneCards(cards: ThreadCard[], slots: number): ThreadCard[] {

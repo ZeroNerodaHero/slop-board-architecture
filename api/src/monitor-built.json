@@ -650,6 +650,28 @@
       ]
     },
     {
+      "id": "thread-header-counts",
+      "group": "boards",
+      "name": "counts in the thread header",
+      "what": "Shows the images, the replies and the age of the last post of the open thread.",
+      "where": "any thread on a computer, the top row, left of the pictures button",
+      "date": "2026-12-26",
+      "pr": 2163,
+      "how": [
+        "It is one line of text, like 29i / 50r / 20m ago.",
+        "A new or a deleted reply changes it without a reload.",
+        "Rest the mouse on the time to read the full date.",
+        "On a narrow window it goes away, so the subject keeps its room."
+      ],
+      "also": [
+        "image count",
+        "reply count",
+        "last updated",
+        "thread stats",
+        "last reply"
+      ]
+    },
+    {
       "id": "view-counts",
       "group": "boards",
       "name": "thread view counts",

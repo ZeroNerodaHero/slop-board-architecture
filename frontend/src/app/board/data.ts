@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
 import { asking, fellBehind, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
-import { appendPosts, bumpCards, dropFeedPost, dropPost, feedPostOf, findPost, framedSince, keepHeld, lacksCard, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards } from '@/app/board/patch'
+import { appendPosts, bumpCards, countUnloaded, dropFeedPost, dropPost, feedPostOf, findPost, framedSince, keepHeld, lacksCard, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards, unpostThread, withoutPosts } from '@/app/board/patch'
 import { askEarly, dropEarly, everyThread, freshRound, sharedThreads } from '@/app/board/lists'
 import { ASKS_KEY, type GetAsksResponse } from '@/contracts/ask'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
@@ -336,6 +336,7 @@ export function takePost(board: string, slug: string, post: Post) {
   const key = aheadKey(board, slug)
   arrivals.set(post.id, ++frames)
   ahead.set(key, [...(ahead.get(key) ?? []), post])
+  queryClient.setQueryData<ThreadPages>(boardKeys.thread(board, slug), (data) => countUnloaded(data, post))
   placeAhead(board, slug)
 }
 
@@ -393,10 +394,11 @@ export function useThreadPosts(board: string, slug: string) {
   }
   return {
     board: last?.board ?? null,
-    thread: last ? { ...last.thread, posts: pages.flatMap((page) => page.thread.posts).filter((post) => !removedIds.has(post.id)) } : null,
+    thread: last ? { ...withoutPosts(last, removedIds).thread, posts: pages.flatMap((page) => page.thread.posts).filter((post) => !removedIds.has(post.id)) } : null,
     missing: isMissing(query.error),
     failure,
     retry,
+    fresh: query.isFetchedAfterMount && !query.isFetching,
     more: hasNextPage && !query.isFetching && !query.isFetchNextPageError,
     rest: hasNextPage,
     loadMore,
@@ -506,7 +508,9 @@ function picturesOf(frame: BoardPostRemoved): number {
 export function removedFrame(frame: ServerFrame): number | null {
   if (frame.type !== 'board_post_removed') return null
   if (!removedIds.has(frame.postId)) {
-    removedIds.set(frame.postId, { frame, images: picturesOf(frame) })
+    const removal = { frame, images: picturesOf(frame) }
+    removedIds.set(frame.postId, removal)
+    queryClient.setQueryData<ThreadPages>(boardKeys.thread(frame.board, frame.slug), (data) => unpostThread(data, removal))
     queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), (cards) => unpostCards(cards, frame.postId, removedIds))
   }
   queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => dropFeedPost(data, frame.postId))

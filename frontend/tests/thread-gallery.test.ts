@@ -56,5 +56,6 @@ test('both headers get the button, only on a thread with pictures', () => {
   const stage = read('app/board/stage.tsx')
   assert.match(stage, /const pictures = shots\.length > 0 && <PicturesButton/)
   assert.match(stage, /<PhoneThreadBar board=\{board\} place=\{place\}>\{pictures\}<\/PhoneThreadBar>/)
-  assert.match(stage, /aside=\{pictures \|\| undefined\}/)
+  assert.match(stage, /<ThreadCounts [^\n]+\n\s*\{pictures \|\| picturesPlace\}/)
+  assert.match(stage, /aside=\{aside \|\| undefined\}/)
 })
