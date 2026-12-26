@@ -1797,10 +1797,13 @@ const CASES = {
     await page.locator('#friend-chat-peek-pal1').waitFor();
     tell(net, { type: 'dm', ...live });
     await page.locator('#friend-chat-older-failed').waitFor();
-    await page.locator('#friend-chat-peek-pal1').waitFor({ state: 'detached' });
+    await page.locator('#friend-chat-tab-pal2').hover();
+    await page.locator('#friend-chat-tab-pal1').hover();
+    await wait(800);
     await page.locator('#friend-chat-tab-pal1').focus();
+    same(await page.locator('#friend-chat-peek-pal1').count(), 0, 'the friend cards open');
     await page.keyboard.press('Escape');
-    await page.locator('#friend-chat').waitFor({ state: 'detached' });
+    await page.locator('#friend-chat').waitFor({ state: 'detached', timeout: 3000 });
   },
   'a message that comes while its chat is on its way counts under the bell': async (start) => {
     const { page, files, net, box } = await withUnread(start);

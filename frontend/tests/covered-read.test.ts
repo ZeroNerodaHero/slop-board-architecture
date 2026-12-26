@@ -259,6 +259,7 @@ const relink = async () => {
 }
 
 test('a private message in a page asked for before the link was lost stays unread behind open search results until they close', async () => {
+  await relink()
   await showDm()
   await pass(4000)
   puts = []
