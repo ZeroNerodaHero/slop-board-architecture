@@ -1,5 +1,6 @@
 export const WINDOW_LINES = 200;
 export const MOST_LINES = 300;
+export const HAND_LINES = 600;
 export const LEFT_LINES = 50;
 export const NEAR_LINES = 50;
 

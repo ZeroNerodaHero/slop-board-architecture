@@ -6,6 +6,9 @@ const PAGE = 50;
 const FIRST = 100;
 const MOST = 300;
 const KEPT = 200;
+const UNDER_HAND = 600;
+const SWIPE_REST_MS = 200;
+const STUCK_SWIPES = 8;
 const LEFT = 50;
 const STILL_PX = 1;
 const OLDER_STILL_PX = 20;
@@ -77,7 +80,7 @@ async function open(browser, { count = 1200, phone = false, media = false, delay
     }
     const all = said[channel];
     const id = around ? decodeURIComponent(around) : url.searchParams.get('id');
-    const at = id && numberOf(id);
+    const at = id && numberOf(id) + (id.endsWith('-0') ? 0 : 0.5);
     const ask = id ? `${act} ${at}` : 'newest';
     net.asked.push(`${channel} ${ask}`);
     const ids = act === 'around' ? all.filter((n) => n > at - 26 && n < at + 25) : act === 'after' ? all.filter((n) => n > at).slice(0, PAGE) : all.filter((n) => !id || n < at).slice(-PAGE);
@@ -254,6 +257,58 @@ const finger = (at, down) =>
     else window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
   }, [LIST, down]);
 
+async function swipes(at) {
+  const { x, y, high } = await at.page.evaluate((list) => {
+    const box = document.querySelector(list).getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y, high: box.height };
+  }, LIST);
+  if (at.engine === 'webkit') {
+    return (down) =>
+      at.page.evaluate(
+        async ([list, by]) => {
+          const el = document.querySelector(list);
+          el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+          for (let i = 0; i < 8; i++) {
+            el.scrollTop += by / 8;
+            await new Promise(requestAnimationFrame);
+          }
+          window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+        },
+        [LIST, high * (down ? 0.7 : -0.7)]
+      );
+  }
+  const cdp = await at.context.newCDPSession(at.page);
+  const touch = (type, share) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: share === undefined ? [] : [{ x, y: y + high * share }] });
+  return async (down) => {
+    const [from, to] = down ? [0.85, 0.15] : [0.15, 0.85];
+    await touch('touchStart', from);
+    for (let i = 1; i <= 8; i++) {
+      await touch('touchMove', from + ((to - from) * i) / 8);
+      await wait(8);
+    }
+    await touch('touchEnd');
+  };
+}
+
+async function swipeOn(at, down, done) {
+  const swipe = await swipes(at);
+  let [edge, stuck, most] = [null, 0, 0];
+  for (let i = 0; i < 300; i++) {
+    await swipe(down);
+    await wait(SWIPE_REST_MS);
+    const { ids, away } = await at.store();
+    expect(inOrder(ids), `a line is missing or twice after ${ids.find((id, i) => ids[i + 1] !== id + 1)}`);
+    most = Math.max(most, ids.length);
+    const { seen, gap } = await at.look();
+    if (done({ ids, away, seen, gap })) return most;
+    const now = (down ? seen.at(-1) : seen[0])?.id;
+    stuck = now === edge ? stuck + 1 : 0;
+    edge = now;
+    expect(stuck < STUCK_SWIPES, `${stuck} swipes in a row did nothing at line ${edge}`);
+  }
+  throw new Error(`300 swipes ended at line ${edge}`);
+}
+
 const CASES = {
   'at the newest line a channel holds the newest 200': async (at) => {
     await at.open();
@@ -394,6 +449,21 @@ for (const phone of [false, true]) {
   }];
 }
 
+PLACES['swiping without a pause goes on, down to the newest line and up to the first'] = [true, async (at) => {
+  await at.open();
+  await readUp(at, 501);
+  await wait(700);
+  const most = await swipeOn(at, true, ({ away, gap }) => !away && gap <= 1);
+  expect(most > MOST && most <= UNDER_HAND, `${most} lines were held, ${UNDER_HAND} at most`);
+  await until(async () => (await at.store()).ids.length === KEPT, async () => `the older lines go, ${(await at.store()).ids.length} held`);
+  await readUp(at, 201);
+  await wait(700);
+  const from = (await at.store()).ids.at(-1);
+  await swipeOn(at, true, ({ ids }) => ids.at(-1) >= from + 2 * PAGE && ids.length > MOST - PAGE);
+  await swipeOn(at, false, ({ ids }) => ids[0] === 1);
+  at.info = `${most} lines at most`;
+}];
+
 async function main() {
   const jobs = [];
   for (const engine of ENGINES) {
@@ -408,6 +478,7 @@ async function main() {
             let at;
             try {
               at = await open(browser, { phone });
+              at.engine = engine;
               await run(at);
               results.push(true);
               console.log(`PASS  ${engine.padEnd(8)} ${name}  ${Date.now() - t0} ms  ${at.info ?? ''}`);

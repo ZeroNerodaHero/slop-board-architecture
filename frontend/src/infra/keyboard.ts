@@ -307,15 +307,16 @@ export function keepFocus(e: ReactPointerEvent) {
   if (e.pointerType !== 'mouse' && typedIn(document.activeElement)) e.preventDefault();
 }
 
-const handled = new WeakMap<HTMLElement, { touching: boolean; finger: boolean; at: number; moved: number; follows: () => boolean }>();
+const handled = new WeakMap<HTMLElement, { touching: boolean; finger: boolean; at: number; moved: number; scrolled: number; follows: () => boolean }>();
 const HAND_MS = 600;
+const STILL_MS = 200;
 const END_PX = 1;
 const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 
 export const MEDIA_SIZED = 'chat-media-sized';
 
 export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () => void {
-  const hand = { touching: false, finger: false, at: -HAND_MS, moved: -HAND_MS, follows: () => follows() && !left() };
+  const hand = { touching: false, finger: false, at: -HAND_MS, moved: -HAND_MS, scrolled: -STILL_MS, follows: () => follows() && !left() };
   handled.set(el, hand);
   let byHand = false;
   let last = el.scrollTop;
@@ -330,6 +331,7 @@ export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () =
     hand.moved = performance.now();
   };
   const glides = () => {
+    hand.scrolled = performance.now();
     if (!follows() && performance.now() - hand.moved < HAND_MS) moves();
   };
   const down = () => {
@@ -397,6 +399,11 @@ export function userScrolling(el: HTMLElement): boolean {
 export function handOn(el: HTMLElement): boolean {
   const hand = handled.get(el);
   return !!hand && (hand.touching || hand.finger || performance.now() - hand.moved < HAND_MS);
+}
+
+export function glidesOn(el: HTMLElement): boolean {
+  const hand = handled.get(el);
+  return !!hand && performance.now() - hand.scrolled < STILL_MS;
 }
 
 export function pressing(el: HTMLElement): boolean {

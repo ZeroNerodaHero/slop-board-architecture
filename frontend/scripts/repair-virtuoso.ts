@@ -19,14 +19,20 @@ const REPAIRS = [
         })), x),`
   ],
   ['N(e, !0), N(s, a + yn(a, p));', 'moved = (et(e) ? moved : 0) + a + yn(a, p), N(e, !0), moving = !0, N(s, a + yn(a, p)), moving = !1;'],
-  ['        k((S) => ({ top: -S }))\n', '        k((S) => ({ top: -S, cut: !0 }))\n'],
+  [
+    '        k((S) => ({ top: -S }))\n',
+    `        D(t, i),
+        M(([S, w, L]) => !L || !cr() || !navigator.maxTouchPoints || (cutWaits = !0, N(t, w + S), !1)),
+        k(([S]) => ({ top: -S, cut: !0 }))
+`
+  ],
   ['v(Re(v(n, vt(!0)), v(n, vt(!1), xn(200))), ot()),', 'v(Re(v(n, M((c) => !c.cut), vt(!0)), v(n, M((c) => !c.cut), vt(!1), xn(200))), ot()),'],
-  ['  const g = y(re);\n', '  const g = y(re);\n  const glide = y(!1);\n  z(v(glide, M((c) => c), calm(100)), glide);\n  let away = 0, own = 0, seat = 0, onlyCut = !1;\n  X(n, (c) => {\n    c.cut ? away += c.top : own = Math.max(own + c.top, -seat - away);\n  });\n'],
+  ['  const g = y(re);\n', '  const g = y(re);\n  const glide = y(!1);\n  z(v(glide, M((c) => c), calm(100, (still) => cutWaits && (fingers > 0 || still < 400))), glide);\n  let away = 0, own = 0, seat = 0, onlyCut = !1;\n  X(n, (c) => {\n    c.cut ? away += c.top : own = Math.max(own + c.top, -seat - away);\n  });\n'],
   [
     '(c, C) => et(m) ? { direction: c.direction, prevScrollTop: C } : { direction: C < c.prevScrollTop ? de : re, prevScrollTop: C },',
     `(c, C) => {
-          const by = C - c.prevScrollTop - away - own, mine = Math.abs(by) < 1.01;
-          onlyCut = away !== 0 && own === 0 && mine, away = own = 0, seat = C, mine || N(glide, !0);
+          const by = C - c.prevScrollTop - away - own, mine = Math.abs(by) < 1.01, creeps = cutWaits && by !== 0 && !away && !own;
+          onlyCut = away !== 0 && own === 0 && mine, away = own = 0, seat = C, mine && !creeps || N(glide, !0);
           return { direction: onlyCut ? et(g) : et(m) || mine ? c.direction : by < 0 ? de : re, prevScrollTop: C };
         },`
   ],
@@ -46,11 +52,23 @@ const REPAIRS = [
   ['    isScrolling: h,\n', '    isScrolling: h,\n    glides: glide,\n'],
   [
     'function xn(t) {',
-    `function calm(t) {
+    `let fingers = 0, cutWaits = !1, wasAt = 0;
+function nearsCut(at, waits) {
+  const rose = at < wasAt;
+  return wasAt = at, rose && cutWaits && fingers === 0 && at - waits < 3000;
+}
+if (typeof window < "u" && window.addEventListener)
+  for (const type of ["touchstart", "touchend", "touchcancel"]) window.addEventListener(type, (e) => fingers = e.touches.length, { capture: !0, passive: !0 });
+function firmly(el, by) {
+  const { overflowY } = el.style;
+  el.style.overflowY = "hidden", el.scrollTop += by, void el.offsetHeight, el.style.overflowY = overflowY;
+  el.dispatchEvent(Object.assign(new Event("scroll"), { suppressFlushSync: !0 }));
+}
+function calm(t, held = () => !1) {
   return (e) => {
     let since = 0, left = 0, frame = 0;
     const look = () => {
-      left -= 1, frame = left > 0 || performance.now() - since < t ? requestAnimationFrame(look) : 0, frame || e(!1);
+      left -= 1, frame = left > 0 || performance.now() - since < t || held(performance.now() - since) ? requestAnimationFrame(look) : 0, frame || e(!1);
     };
     return () => {
       since = performance.now(), left = 4, frame ||= requestAnimationFrame(look);
@@ -60,7 +78,7 @@ const REPAIRS = [
 function xn(t) {`
   ],
   ['/iP(ad|od|hone)/i.test(navigator.userAgent) && /WebKit/i.test(navigator.userAgent)', '/WebKit/i.test(navigator.userAgent) && !/Chrom|Android/i.test(navigator.userAgent)'],
-  ['    let c = null;\n    function C() {', '    let c = null, kept = 0, owed = 0, busy = !1, turn = 0;\n    function C() {'],
+  ['    let c = null;\n    function C() {', '    let c = null, kept = 0, owed = 0, busy = !1, turn = 0;\n    cutWaits = !1;\n    function C() {'],
   ['const { offset: S } = c;', 'const { by: S } = c, end = ++turn;'],
   ['c = null, N(n, { top: S }), requestAnimationFrame(() => {\n        N(t, 0), N(b, !1);', 'c = null, N(n, { top: S }), N(i, !1), requestAnimationFrame(() => {\n        c !== null || end !== turn || (busy = !1, N(t, kept), N(b, !1));'],
   [
@@ -72,9 +90,17 @@ function xn(t) {`
   ['L && cr() ? N(t, w - S) : x(-S);', 'L && cr() ? N(t, w - S) : x(w - S);'],
   [
     'dt(pt(i, !1), t, b),\n        M(([S, w, L]) => !S && !L && w !== 0),',
-    'dt(pt(i, !1), t, b, V(r)),\n        M(([S, w, L, W]) => (!S || !/iP(ad|od|hone)/i.test(navigator.userAgent) && Math.min(W, W - w) < 300) && !L && w !== 0),'
+    'dt(pt(i, !1), t, b, V(r)),\n        M(([S, w, L, W]) => (!S || !/iP(ad|od|hone)/i.test(navigator.userAgent) && Math.min(W, W - w) < 300 || nearsCut(W, w)) && !L && w !== 0),'
   ],
-  ['        Mt(1)\n      ),\n      x\n', '        Mt(1)\n      ),\n      () => et(t) === 0 || et(b) || x(et(t))\n']
+  ['      S > 0 ? (N(n, { behavior: "auto", top: -S }), N(t, 0))', '      S > 0 ? (N(n, { behavior: "auto", top: -S, firm: cutWaits }), N(t, 0))'],
+  ['      }), i.current.scrollBy(h);', '      }), h.firm ? firmly(i.current, h.top) : i.current.scrollBy(h);'],
+  ['        Mt(1)\n      ),\n      x\n', `        Mt(1)
+      ),
+      () => {
+        const settle = () => et(t) === 0 || et(b) || (x(et(t)), cutWaits = !1);
+        cutWaits && et(i) ? requestAnimationFrame(settle) : settle();
+      }
+`]
 ] as const;
 
 export const repairVirtuoso = (source: string): string =>

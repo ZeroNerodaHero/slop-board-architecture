@@ -11,7 +11,7 @@ import { writerChanged } from '@/infra/page-account';
 import { anyAttached, attachedKeys, type Attached, attachError, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, refusedPictures, releaseAttached, type Sealing, settledAttached, sizesOfPictures, wordsOf } from '@/infra/chat-attach';
 import type { ChatAudio } from '@/infra/chat-audio';
 import { saidAs } from '@/infra/chat-said';
-import { LEFT_LINES, linesToKeep, MOST_LINES, olderToDrop, type Seen, WINDOW_LINES } from '@/infra/chat-window';
+import { HAND_LINES, LEFT_LINES, linesToKeep, MOST_LINES, olderToDrop, type Seen, WINDOW_LINES } from '@/infra/chat-window';
 import { trimBlankLines } from '@/infra/code-text';
 import type { ChatVideo } from '@/infra/chat-video';
 import { acquireTopic, listenTopic, onRtFrame, onRtPhase, onRtResume, pressTopic, rtAsk, rtFill, rtFresh, rtHolds, rtIdentify } from '@/infra/rt/client';
@@ -240,11 +240,13 @@ interface RtHold {
 
 export interface ShownList {
   handOn: () => boolean;
+  held: () => boolean;
+  glides: () => boolean;
   seen: () => Seen | null;
   touch: boolean;
 }
 
-const NO_LIST: ShownList = { handOn: () => false, seen: () => null, touch: false };
+const NO_LIST: ShownList = { handOn: () => false, held: () => false, glides: () => false, seen: () => null, touch: false };
 
 const EVICTED_WORDS = 'too many chats open. close one';
 
@@ -1269,19 +1271,37 @@ export class ChatRoom {
     }, FIT_MS);
   }
 
-  private full(): boolean {
-    const many = () => store.get(this.linesAtom).length;
-    if (many() + OLDER_PAGE > MOST_LINES) this.fit();
-    return many() + OLDER_PAGE > MOST_LINES;
+  private hasRoom(most: number): boolean {
+    return store.get(this.linesAtom).length + OLDER_PAGE <= most;
+  }
+
+  private inHand(): boolean {
+    return this.list.handOn() || (this.list.touch && this.list.glides());
+  }
+
+  private mostUnderHand(): number {
+    return this.list.touch && this.inHand() ? HAND_LINES : MOST_LINES;
+  }
+
+  private roomAbove(): boolean {
+    if (!this.hasRoom(MOST_LINES)) this.fit();
+    if (!this.hasRoom(MOST_LINES)) this.dropNewest();
+    return this.hasRoom(MOST_LINES);
+  }
+
+  private roomBelow(): boolean {
+    if (!this.hasRoom(MOST_LINES)) this.fit();
+    return this.hasRoom(this.mostUnderHand());
   }
 
   private fit() {
     const many = () => store.get(this.linesAtom).length;
-    const hand = this.list.handOn();
-    const waits = hand && (this.list.touch || many() + OLDER_PAGE <= MOST_LINES);
+    const hand = this.inHand();
+    const most = this.mostUnderHand();
+    const waits = hand && (this.hasRoom(most) || (this.list.touch && this.list.held()));
     if (this.grew === 'older') this.dropNewest();
     if (!waits && (this.grew === 'newer' || this.following || many() > MOST_LINES)) this.dropOldest();
-    if (many() > MOST_LINES) this.dropNewest();
+    if (many() > most) this.dropNewest();
     if (hand) this.fitSoon();
   }
 
@@ -2373,7 +2393,7 @@ export class ChatRoom {
     const name = this.httpRoom();
     const all = store.get(this.linesAtom);
     if (!name || all.length === 0 || this.olderBusy || this.newerBusy || this.noMoreOlder || Date.now() < this.olderRetryAt) return;
-    if (this.unheld.has(this.channel) || this.full()) return;
+    if (this.unheld.has(this.channel) || !this.roomAbove()) return;
     const cursor = this.sealNext.get(this.channel);
     this.olderBusy = true;
     const edge = (this.olderEdge = { id: oldestOf(all) });
@@ -2423,7 +2443,7 @@ export class ChatRoom {
       this.goesDown = true;
       return this.loadNewest(channel);
     }
-    if (this.full()) return false;
+    if (!this.roomBelow()) return false;
     this.newerBusy = true;
     const end = store.get(this.linesAtom).at(-1)!;
     const edge = (this.newerEdge = { id: end.id });
@@ -2668,7 +2688,7 @@ export class ChatRoom {
       return;
     }
     const all = [...lines, line];
-    const next = this.following ? this.trim(this.channel, all, this.list.handOn() ? MOST_LINES : WINDOW_LINES) : all;
+    const next = this.following ? this.trim(this.channel, all, this.list.handOn() ? Math.max(MOST_LINES, lines.length) : WINDOW_LINES) : all;
     if (next.length <= lines.length) this.noMoreOlder = false;
     store.set(this.linesAtom, next);
     if (this.following) return this.fitSoon();
