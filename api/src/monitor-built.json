@@ -173,7 +173,7 @@
       "where": "home page on a computer, left side, \"recent\", between the boards and the trending groups",
       "link": "https://nodentity.xyz/",
       "date": "2026-12-26",
-      "pr": 9999,
+      "pr": 2153,
       "how": [
         "The newest is first, in two rows of five. One to five threads take one row, and so does a low window. With none the part is not there.",
         "Each picture has the name of its board. A thread without a picture shows the start of its text.",
@@ -7013,7 +7013,7 @@
       "name": "site stats table on the home page",
       "what": "Five rows under the boards that counted posts, boards, threads, images and archived threads. The threads you were on last are there now.",
       "date": "2026-12-26",
-      "pr": 9999
+      "pr": 2153
     },
     {
       "id": "phone-profile-facts",
