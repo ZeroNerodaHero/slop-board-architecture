@@ -3,12 +3,12 @@ import { memo, type ReactNode, type RefObject, useCallback, useEffect, useMemo, 
 import { Link } from 'react-router-dom'
 
 import { afterPictures, inSight } from '@/app/board/banner-wait'
-import { type BoardCards, type DrawnCard, lineOf, setBoardQuery, useBoardQuery } from '@/app/board/board-search'
+import { type BoardCards, type DrawnCard, drawnLine, setBoardQuery, useBoardQuery } from '@/app/board/board-search'
 import { LastPost } from '@/app/board/clock'
 import { boardColor, useThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { useLostPicture } from '@/app/board/lost-picture'
-import { greenLine, plainSnippet } from '@/app/board/post-format'
+import { greenLine, opLines } from '@/app/board/post-format'
 import { CARD_MARK, FoundText } from '@/app/search/Marked'
 import { TOP_VIEW } from '@/infra/page-snap'
 import { SEARCH_LETTERS } from '@/infra/site-search'
@@ -21,20 +21,7 @@ import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 import { counted } from '@/utils/count'
 
-const URLS = /(?:https?:\/\/|www\.)\S+/gi
-
-function stripUrls(text: string): string {
-  return text.replace(URLS, '').replace(/[ \t]{2,}/g, ' ').trim()
-}
-
-export { greenLine }
-
-export function opLines(text: string): string[] {
-  return stripUrls(plainSnippet(text, 140))
-    .split(/\n+/)
-    .map((line) => line.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-}
+export { greenLine, opLines }
 
 export function OpText({ text, draw }: { text: string; draw?: (line: string, signs: Signs) => ReactNode }) {
   const bound = useMemo(() => previewBound(text), [text])
@@ -63,11 +50,9 @@ export function NoThreads({ id, total, search, className }: { id: string; total:
 
 export const CATALOG_GRID = 'grid grid-cols-2 gap-x-1 gap-y-3 min-[420px]:grid-cols-3 lg:grid-cols-6'
 
-const TILE_LETTERS = 100
-
 const BoardTile = memo(
   function BoardTile({ card, color, words, line }: DrawnCard & { color: string; line?: string | null }) {
-    const further = useMemo(() => (words ? (line ?? lineOf(card, words, opLines(card.excerpt).slice(0, 4).join('\n').slice(0, TILE_LETTERS))) : null), [card, words, line])
+    const further = useMemo(() => (words ? (line ?? drawnLine(card, words, 'catalog')) : null), [card, words, line])
     if (!words) return <CatalogTile card={card} color={color} />
     const draw = (text: string, signs: Signs) => <FoundText text={text} signs={signs} words={words} mark={CARD_MARK} anywhere />
     return (

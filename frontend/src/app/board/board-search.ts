@@ -1,8 +1,10 @@
 import { startTransition, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import { FEED_CHARS } from '@/app/board/patch'
-import { flatPost, plainSnippet } from '@/app/board/post-format'
-import { arrange, type ViewPrefs } from '@/app/board/view-prefs'
+import { flatPost, opLines, plainSnippet } from '@/app/board/post-format'
+import { arrange, type BoardView, type ViewPrefs } from '@/app/board/view-prefs'
+import { allowed } from '@/app/search/found-text'
+import { allows, type BoardFilters } from '@/contracts/board-filters'
 import type { ThreadCard } from '@/contracts/model'
 import { onAccountLeft } from '@/infra/atoms/auth-atoms'
 import { type FoundThread, type SiteAnswer, useSiteSearch } from '@/infra/site-search'
@@ -69,17 +71,37 @@ export function cardHolds(card: ThreadCard, query: string): boolean {
   return wordsOf(query.toLowerCase()).every((word) => text.includes(word))
 }
 
+const flats = new WeakMap<ThreadCard, string>()
+
+function flatOf(card: ThreadCard): string {
+  const flat = flats.get(card) ?? flatPost(card.opText ?? card.excerpt)
+  flats.set(card, flat)
+  return flat
+}
+
 export const isCut = ({ opText }: ThreadCard) => opText === undefined || (opText.length >= FEED_CHARS && [...opText].length === FEED_CHARS)
 
 export function lineOf(card: ThreadCard, query: string, seen: string): string | null {
   const shown = `${card.subject}\n${seen}`.toLowerCase()
   const missing = wordsOf(query).filter((word) => !shown.includes(word.toLowerCase()))
   if (missing.length === 0) return null
-  const whole = flatPost(card.opText ?? card.excerpt)
+  const whole = flatOf(card)
   const low = whole.toLowerCase()
   const further = missing.filter((word) => low.includes(word.toLowerCase()))
   return further.length > 0 ? foundLine(whole, further.join(' '), undefined, true) : null
 }
+
+const SEEN: Record<BoardView, (card: ThreadCard) => string> = {
+  catalog: ({ excerpt }) => opLines(excerpt).slice(0, 4).join('\n').slice(0, 100),
+  list: ({ opText, excerpt }) => plainSnippet(opText ?? excerpt, 300).split('\n').slice(0, 4).join('\n')
+}
+
+export const drawnLine = (card: ThreadCard, query: string, view: BoardView) => lineOf(card, query, SEEN[view](card))
+
+export const listAllows = (card: ThreadCard, filters: BoardFilters) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`)
+
+export const cleanFor = (filters: BoardFilters, view: BoardView, lines: BoardCards['lines']) => (card: ThreadCard, query: string) =>
+  filters.words.length === 0 || allowed({ subject: card.subject, line: lines.get(card.slug) ?? drawnLine(card, query, view), text: card.opText ?? card.excerpt, excerpt: card.excerpt }, filters)
 
 export const cardOf = ({ board, slug, subject, no, at, replies = 0, images = 0, lastPostAt, archivedAt, excerpt, text, thumb = null, video }: FoundThread): ThreadCard => ({
   board,
@@ -104,6 +126,7 @@ export interface BoardCards {
   cards: ThreadCard[]
   words: string
   lines: ReadonlyMap<string, string | null>
+  clean: (card: ThreadCard, query: string) => boolean
   waiting: boolean
   growing: boolean
   broken: boolean
@@ -115,7 +138,7 @@ export interface BoardCards {
 
 const NO_CARDS: ThreadCard[] = []
 const NO_LINES: ReadonlyMap<string, string | null> = new Map()
-export const NOTHING: BoardCards = { all: NO_CARDS, cards: NO_CARDS, words: '', lines: NO_LINES, waiting: false, growing: false, broken: false, failure: null, retry: () => undefined, more: false, next: () => undefined }
+export const NOTHING: BoardCards = { all: NO_CARDS, cards: NO_CARDS, words: '', lines: NO_LINES, clean: () => true, waiting: false, growing: false, broken: false, failure: null, retry: () => undefined, more: false, next: () => undefined }
 
 const related = (a: string, b: string) => a.startsWith(b) || b.startsWith(a)
 
@@ -123,10 +146,10 @@ type Answer = Pick<SiteAnswer, 'words' | 'threads'>
 
 const isExact = (answer: Answer | null, words: string, earlier: boolean) => answer?.words === words && !earlier
 
-export function foundCards({ all, words, keep, lines, answer, earlier }: Pick<BoardCards, 'all' | 'words' | 'lines'> & { keep: string; answer: Answer | null; earlier: boolean }): ThreadCard[] {
+export function foundCards({ all, words, keep, lines, clean, answer, earlier }: Pick<BoardCards, 'all' | 'words' | 'lines' | 'clean'> & { keep: string; answer: Answer | null; earlier: boolean }): ThreadCard[] {
   if (!words) return all
   const slugs = new Set(isExact(answer, words, earlier) ? answer?.threads.items.map((hit) => hit.slug) : [])
-  return all.filter((card) => card.slug === keep || cardHolds(card, words) || (slugs.has(card.slug) && (lines.has(card.slug) || isCut(card))))
+  return all.filter((card) => card.slug === keep || ((cardHolds(card, words) || (slugs.has(card.slug) && (lines.has(card.slug) || isCut(card)))) && clean(card, words)))
 }
 
 export function useBoardCards({
@@ -137,7 +160,7 @@ export function useBoardCards({
   cards,
   prefs,
   keep,
-  allowed
+  filters
 }: {
   board: string
   archive: boolean
@@ -146,17 +169,18 @@ export function useBoardCards({
   cards: ThreadCard[]
   prefs: ViewPrefs
   keep: string
-  allowed: (card: ThreadCard) => boolean
+  filters: BoardFilters
 }): BoardCards {
   const words = tidy(query)
   const lowest = useMemo(() => (archive ? null : cards.reduce<number | null>((low, card) => (isCut(card) ? Math.min(low ?? card.opNum, card.opNum) : low), null)), [archive, cards])
   const asks = enoughToSearch(words) && (archive ? unloaded : lowest !== null)
   const server = useSiteSearch(asks ? words : '', board, archive)
-  const answer = asks && server.found && server.found.board === board && related(server.found.words.toLowerCase(), words.toLowerCase()) ? server.found : null
+  const given = asks && server.found && server.found.board === board && related(server.found.words.toLowerCase(), words.toLowerCase()) ? server.found : null
+  const answer = useMemo(() => given && { ...given, threads: { ...given.threads, items: given.threads.items.filter((hit) => allowed(hit, filters)) } }, [given, filters])
   const hits = answer?.threads.items
   const { more, broken, next, earlier } = server
   const exact = isExact(answer, words, earlier)
-  const last = hits?.at(-1)?.no ?? 0
+  const last = given?.threads.items.at(-1)?.no ?? 0
   const further = !archive && exact && more && !broken && lowest !== null && last > lowest
   useEffect(() => {
     if (further) next()
@@ -165,17 +189,19 @@ export function useBoardCards({
     if (!archive || !hits) return null
     const held = new Set(cards.map((card) => card.slug))
     const found = hits.filter((hit) => hit.archived && !held.has(hit.slug)).map((hit) => ({ card: cardOf(hit), line: hit.line }))
-    const shown = found.filter(({ card }) => allowed(card))
+    const shown = found.filter(({ card }) => listAllows(card, filters))
     return shown.length > 0 ? shown : null
-  }, [archive, hits, cards, allowed])
+  }, [archive, hits, cards, filters])
   const all = useMemo(() => (others ? arrange([...cards, ...others.map(({ card }) => card)].sort((a, b) => b.bumpedAt - a.bumpedAt), prefs) : arrange(cards, prefs)), [cards, others, prefs])
   const lines = useMemo(() => (others ? new Map(others.map(({ card, line }) => [card.slug, line])) : NO_LINES), [others])
-  const found = useMemo(() => foundCards({ all, words, keep, lines, answer, earlier }), [all, words, keep, lines, answer, earlier])
+  const clean = useMemo(() => cleanFor(filters, archive ? 'catalog' : prefs.view, lines), [filters, archive, prefs.view, lines])
+  const found = useMemo(() => foundCards({ all, words, keep, lines, clean, answer, earlier }), [all, words, keep, lines, clean, answer, earlier])
   return {
     all,
     cards: found,
     words,
     lines,
+    clean,
     waiting: asks && !server.failure && (!exact || further),
     growing: archive && asks && !!answer?.threads.more,
     broken,
@@ -197,11 +223,11 @@ export interface FirstPaint {
   late: string
 }
 
-export function drawnOf({ all, cards, words }: BoardCards, rest: number, found: number, first?: FirstPaint): DrawnCard[] {
+export function drawnOf({ all, cards, words, clean }: BoardCards, rest: number, found: number, first?: FirstPaint): DrawnCard[] {
   if (!words) return all.slice(0, rest).map((card) => ({ card, hidden: false, words }))
   const asked = cards.slice(0, found)
   const near = new Set(first ? asked.slice(0, first.most) : asked)
-  const before = first && new Set(first.late ? all.filter((card) => cardHolds(card, first.late)).slice(0, STEP) : all.slice(0, rest))
+  const before = first && new Set(first.late ? all.filter((card) => cardHolds(card, first.late) && clean(card, first.late)).slice(0, STEP) : all.slice(0, rest))
   const shown = before ? new Set(asked.filter((card) => near.has(card) || before.has(card))) : near
   return all
     .map((card) => ({ card, hidden: !shown.has(card), words: first && !near.has(card) ? first.late : words }))
