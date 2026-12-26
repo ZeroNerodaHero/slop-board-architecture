@@ -85,6 +85,10 @@ const tell = async (frame: object) => {
   port.onmessage?.({ data: { kind: 'frame', frame } })
   await settle()
 }
+const relink = async () => {
+  for (const phase of ['closed', 'open']) port.onmessage?.({ data: { kind: 'phase', phase } })
+  await settle()
+}
 const mention = (id: number, kind = 'mention') => tell({ type: 'notification', ...row(id, kind) })
 const write = async (id: number) => {
   thread = [...thread, said(id)]
@@ -237,6 +241,7 @@ for (const [what, go, back] of [
   ['its chat is closed and opened again', hideDms, () => openDmWith('bob')]
 ] as const)
   test(`a private message behind open search results stays unread when ${what}, until they close`, async () => {
+    await relink()
     await showDm()
     await pass(4000)
     puts = []
@@ -252,11 +257,6 @@ for (const [what, go, back] of [
     await pass(1000)
     assert.deepEqual([count(), puts], [0, ['/api/dm/bob/read 3']])
   })
-
-const relink = async () => {
-  for (const phase of ['closed', 'open']) port.onmessage?.({ data: { kind: 'phase', phase } })
-  await settle()
-}
 
 test('a private message in a page asked for before the link was lost stays unread behind open search results until they close', async () => {
   await relink()
@@ -279,6 +279,7 @@ test('a private message in a page asked for before the link was lost stays unrea
 })
 
 test('search results of another chat hide nothing of this one', async () => {
+  await relink()
   await showDm()
   await pass(4000)
   puts = []
@@ -288,6 +289,7 @@ test('search results of another chat hide nothing of this one', async () => {
 })
 
 test('a private message under a cover stays unread, and is read once when the cover goes', async () => {
+  await relink()
   await showDm()
   await pass(4000)
   puts = []
@@ -320,6 +322,7 @@ test('a private chat opened under a cover is read once when the cover goes, also
 })
 
 test('a private chat closed under the cover stays unread', async () => {
+  await relink()
   await showDm()
   await pass(2000)
   puts = []
