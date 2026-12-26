@@ -94,7 +94,7 @@ function FeedRow({ post, hue, near, slides = false }: { post: FeedPost; hue: num
         style={boardHue(hue)}
       >
         <span aria-hidden className={cn(THUMB, thread ? 'bg-[color:var(--board-picture)]' : 'bg-[color:var(--board-fill)] text-[color:var(--board-ink)]')}>
-          {thread ? near && (lead.thumb || lead.video) && <LeadThumb src={lead.thumb} video={lead.video} side={160} mark={null} /> : <RiReplyFill size={16} />}
+          {thread ? near && (lead.thumb || lead.video) && <LeadThumb src={lead.thumb} video={lead.video} side={160} mark={null} home /> : <RiReplyFill size={16} />}
         </span>
         <span className="min-w-0 flex-1">
           <span className={cn('block truncate text-[13px] leading-[17px]', thread && 'font-semibold')}>

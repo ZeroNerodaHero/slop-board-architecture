@@ -27,8 +27,10 @@ import { forgetScroll, pressing, userScrolling, watchScrollIntent } from '@/infr
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
 import { mediaKey, stepIn } from '@/infra/media-gallery'
 import { isWriterChanged } from '@/infra/page-account'
+import { warmPicture } from '@/infra/kept-pictures'
 import { keepOpened, useKeepOpened } from '@/infra/my-threads'
 import { queryClient } from '@/infra/query-client'
+import { thumbSrc } from '@/infra/thumb'
 import { Badge } from '@/shared-components/Badge'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
@@ -272,6 +274,8 @@ export function ThreadPage({
   useThreadView(board, slug)
   const opened = found && openedThread(spec, slug, found)
   useKeepOpened(opened, missing ? { board, slug } : null)
+  const thumb = opened?.first?.thumb ?? null
+  useEffect(() => (thumb && !phone ? warmPicture(thumbSrc(thumb, 160)) : undefined), [thumb, phone])
   const asked = askedPosts(useAsks().data, board, slug)
   const closed = !!found && (found.closed || found.archived)
   const covered = useThreadCovered(`${board}/${slug}`) && phone

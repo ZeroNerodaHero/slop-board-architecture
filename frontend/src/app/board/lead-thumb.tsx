@@ -2,7 +2,9 @@ import { RiFilmLine, RiPlayFill } from '@remixicon/react'
 
 import { useLostPicture } from '@/app/board/lost-picture'
 import { StillImage } from '@/app/board/still-image'
+import { forgetPicture } from '@/infra/kept-pictures'
 import { type ThumbSide, thumbSrc } from '@/infra/thumb'
+import { KeptImage } from '@/shared-components/KeptImage'
 import { cn } from '@/utils/cn'
 
 const MARK = { sm: 'h-6 w-6', md: 'h-9 w-9' } as const
@@ -24,18 +26,11 @@ export function PlayMark({ mark }: { mark: LeadMark }) {
 
 export function RowThumb({ src, className }: { src: string; className?: string }) {
   const { asks, lost, drawn } = useLostPicture(src, true)
-  return (
-    <img
-      key={asks}
-      src={thumbSrc(src, 160)}
-      alt=""
-      loading="lazy"
-      decoding="async"
-      onLoad={drawn}
-      onError={lost}
-      className={cn('h-full w-full object-cover', className)}
-    />
-  )
+  const refused = () => {
+    lost()
+    forgetPicture(src)
+  }
+  return <KeptImage key={asks} src={thumbSrc(src, 160)} onLoad={drawn} onError={refused} className={className} />
 }
 
 export function LeadThumb({
@@ -44,6 +39,7 @@ export function LeadThumb({
   side,
   mark = 'md',
   eager = false,
+  home = false,
   onBroken,
   onDrawn,
   still = false,
@@ -54,6 +50,7 @@ export function LeadThumb({
   side?: ThumbSide
   mark?: LeadMark | null
   eager?: boolean
+  home?: boolean
   onBroken?: (src: string) => void
   onDrawn?: (src: string) => void
   still?: boolean
@@ -64,7 +61,9 @@ export function LeadThumb({
   if (!shown && !video) return null
   const lost = () => {
     picture.lost()
-    if (shown) onBroken?.(shown)
+    if (!shown) return
+    forgetPicture(shown)
+    onBroken?.(shown)
   }
   const drawn = () => {
     picture.drawn()
@@ -80,18 +79,9 @@ export function LeadThumb({
         </span>
       )}
       {from && still ? (
-        <StillImage key={`${picture.asks} ${from}`} src={from} eager={eager} onLoad={drawn} onError={lost} />
+        <StillImage key={`${picture.asks} ${from}`} src={from} eager={eager} home={home} onLoad={drawn} onError={lost} />
       ) : from ? (
-        <img
-          key={picture.asks}
-          src={from}
-          alt=""
-          loading={eager ? 'eager' : 'lazy'}
-          decoding="async"
-          onLoad={drawn}
-          onError={lost}
-          className={cn('h-full w-full object-cover', tile && 'absolute inset-0', className)}
-        />
+        <KeptImage key={picture.asks} src={from} eager={eager} home={home} onLoad={drawn} onError={lost} className={cn(tile && 'absolute inset-0', className)} />
       ) : null}
       {video && shown && !again && mark && <PlayMark mark={mark} />}
     </>

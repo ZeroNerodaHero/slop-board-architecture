@@ -1,4 +1,5 @@
 import { isVideoFile } from './file-drop.ts';
+import { pictureGone } from './kept-pictures.ts';
 import { isBlobUrl, sealedUrl } from './sealed-urls.ts';
 
 export { isVideoFile };
@@ -52,6 +53,12 @@ const CLOSED_WHY: Record<string, MediaGone> = {
 
 export async function whyGone(src: string): Promise<MediaGone | MediaSensitive | null> {
   if (isBlobUrl(src)) return null;
+  const why = await askWhyGone(src);
+  if (why) pictureGone(src, why);
+  return why;
+}
+
+async function askWhyGone(src: string): Promise<MediaGone | MediaSensitive | null> {
   try {
     const res = await fetch(src, { method: 'HEAD', credentials: 'same-origin' });
     if (res.status === 409) return 'sensitive';

@@ -1,4 +1,6 @@
-import { useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+
+import { drawKept, isKept, keepPicture } from '@/infra/kept-pictures'
 
 const LONGEST = 640
 
@@ -12,17 +14,22 @@ function draw(img: HTMLImageElement, canvas: HTMLCanvasElement) {
   pen.drawImage(img, 0, 0, canvas.width, canvas.height)
 }
 
-export function StillImage({ src, eager, onLoad, onError }: { src: string; eager: boolean; onLoad: () => void; onError: () => void }) {
+export function StillImage({ src, eager, home, onLoad, onError }: { src: string; eager: boolean; home: boolean; onLoad: () => void; onError: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const [kept] = useState(() => isKept(src))
+  useLayoutEffect(() => {
+    if (canvas.current && drawKept(src, canvas.current)) onLoad()
+  }, [src])
   return (
     <span className="relative block h-full w-full">
       <img
         src={src}
         alt=""
-        loading={eager ? 'eager' : 'lazy'}
+        loading={eager || kept ? 'eager' : 'lazy'}
         decoding="async"
         onLoad={(e) => {
           if (canvas.current) draw(e.currentTarget, canvas.current)
+          keepPicture(src, e.currentTarget, home ? 'home' : 'board')
           onLoad()
         }}
         onError={onError}

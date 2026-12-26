@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
 import { request } from '@/infra/api'
 import { accountAtom, meAtom, myIdAtom, onAccountLeft, viewerIs } from '@/infra/atoms/auth-atoms'
+import { forgetPicture } from '@/infra/kept-pictures'
 import { dropOnSignChange } from '@/infra/private-read'
 import { store } from '@/infra/store'
 
@@ -200,6 +201,7 @@ function join({ opened, posted }: Answer, asked: MyThread[], key: string) {
   const still = now.flatMap((one) => {
     if (!wasAsked.has(placeOf(one))) return one
     const fact = facts.get(placeOf(one))
+    if (one.thumb && fact?.thumb !== one.thumb) forgetPicture(one.thumb)
     return fact ? { ...one, ...fact, at: one.at } : []
   })
   write(key, { posted, opened: still })

@@ -2,7 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router-dom';
 
-import { askOnReturn, loadMe } from '@/infra/atoms/auth-atoms';
+import { askOnReturn, loadMe, onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { followLogin } from '@/infra/atoms/profile-atoms';
 import { applyStoredShape, applyStoredTextSize, applyStoredTheme } from '@/infra/atoms/settings-atoms';
 import { installBarRoom } from '@/infra/bar-room';
@@ -11,6 +11,7 @@ import { installDesktopLogin } from '@/infra/desktop/login';
 import { startEvents } from '@/infra/events';
 import { restUnseen } from '@/infra/endless';
 import { installDropGuard } from '@/infra/file-drop';
+import { forgetEveryPicture } from '@/infra/kept-pictures';
 import { installMobileKeyboard } from '@/infra/keyboard';
 import { installPrefetch, loadFirstPage, warmOverlays } from '@/infra/prefetch';
 import { queryClient } from '@/infra/query-client';
@@ -43,6 +44,8 @@ followLogin();
 void loadMe();
 
 askOnReturn();
+
+onAccountLeft(forgetEveryPicture);
 
 startEvents();
 

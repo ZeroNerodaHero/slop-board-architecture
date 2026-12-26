@@ -70,9 +70,10 @@ function Head({ item }: { item: BulletinItem }) {
 }
 
 function Frame({ pic, lead = false, video = false }: { pic: string; lead?: boolean; video?: boolean }) {
+  const phone = useIsMobile()
   return (
     <span className="relative block h-full w-full overflow-hidden rounded-card border border-primaryStroke">
-      <LeadThumb src={pic} video={video} eager={lead} />
+      <LeadThumb src={pic} video={video} eager={lead || !phone} home />
     </span>
   )
 }

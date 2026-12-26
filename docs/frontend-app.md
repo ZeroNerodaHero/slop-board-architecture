@@ -452,6 +452,26 @@ starred what, and there is no count of it. `src/infra/favorites.ts` holds the li
 - A number on a favorite's tile counts the posts of others since it was last opened, 99+ at most. `useSeenFavorite` tells the api
   when the thread is open in a visible tab, and again for newer posts.
 
+## Pictures that are there at once when you come back
+
+`src/infra/kept-pictures.ts` keeps the pictures that were drawn, small and decoded, in the memory of the tab. A page that is opened
+again draws them before its first paint, and the real picture takes their place when it has loaded. Nothing is written to disk.
+
+- `StillImage` (recent, the phone boards) draws the kept picture into its canvas. `KeptImage` (`src/shared-components/KeptImage.tsx`:
+  both bulletins, new posts, the catalog, the thread lists, the group banners on the home) lays it over the picture until the real one is
+  decoded.
+- The real picture is always asked for as before, so the browser's own cache decides whether that costs a request, and the final look is
+  the real picture's. Site admins and the uploader get pictures with `no-store`, so for them each return asks again, behind the kept one.
+- A picture up to 200 KB decoded is kept in its own size (a 160px one is about 140 KB), a bigger one is made smaller. The home keeps 60
+  pictures and 5 MB at most, all other pages together 40 and 2 MB. The one not seen for longest goes first.
+- A kept picture lives one hour from when it was taken. It goes at once, in every size, when it fails to load, when `whyGone` gets a
+  refusal (409 sensitive, 410 removed), when a `board_post_removed` frame names its post and when the recent list comes back without it.
+  All of them go when the account leaves.
+- The reason of a refusal is kept for the same hour, so the `sensitive` cover of a recent tile is also there in the first frame.
+- While a thread is open on a computer, `warmPicture` asks for its 160px picture once the browser is idle, because the thread moves to the
+  first recent tile and the thread page shows other sizes.
+- On a computer the pictures of the bulletin, of the recent tiles and of the first eight new posts are not lazy.
+
 ## The home page on a phone
 
 Under the phone breakpoint `HomePage` draws `PhoneHome` (`src/app/home/PhoneHome.tsx`) instead of the desktop columns. It is

@@ -11,6 +11,7 @@ import { useKeptWords } from '@/infra/kept-words';
 import { useIsMobile } from '@/infra/mobile';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { GroupMark } from '@/shared-components/GroupMark';
+import { KeptImage } from '@/shared-components/KeptImage';
 import { trendingQuery } from '@/infra/atoms/home-atoms';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section';
@@ -132,15 +133,7 @@ function GroupRow({ server, eager, tight }: { server: TrendingGroup; eager: bool
           style={{ backgroundColor: server.color }}
         >
           {banner && (
-            <img
-              src={banner.src}
-              srcSet={banner.srcSet}
-              sizes="(max-width: 767.98px) 100vw, 34vw"
-              alt=""
-              loading={eager ? 'eager' : 'lazy'}
-              decoding="async"
-              className="h-full w-full object-cover object-center"
-            />
+            <KeptImage src={banner.src} srcSet={banner.srcSet} sizes="(max-width: 767.98px) 100vw, 34vw" eager={eager} home className="object-center" />
           )}
         </span>
         <span aria-hidden className="absolute inset-0 bg-gradient-to-r from-backgroundSecondary/85 via-backgroundSecondary/75 to-backgroundSecondary/30" />

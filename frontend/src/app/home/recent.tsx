@@ -16,6 +16,7 @@ import { useFavoriteThreads, useRecentThreads } from '@/app/search/SearchResults
 import { textOf } from '@/app/search/ThreadCards'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { whyGone } from '@/infra/chat-video'
+import { whyPictureGone } from '@/infra/kept-pictures'
 import { type MyThread, placeOf, useThreadsAsked } from '@/infra/my-threads'
 import { storedAtom } from '@/infra/stored-atom'
 import { unreadLabel } from '@/infra/unread'
@@ -48,7 +49,7 @@ function useRecentList(): MyThread[] | null {
 }
 
 function LostPicture({ src, children }: { src: string; children: ReactNode }) {
-  const [sensitive, setSensitive] = useState(false)
+  const [sensitive, setSensitive] = useState(() => whyPictureGone(src) === 'sensitive')
   useEffect(() => {
     let left = false
     void whyGone(src).then((why) => {
