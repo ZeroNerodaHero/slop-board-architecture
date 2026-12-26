@@ -3,7 +3,7 @@ import { type ReactNode, useState } from 'react';
 
 import type { DmLine } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { type Dm, dmsAtom, dmThreadsAtom, newestLine, openDm } from '@/infra/atoms/dm-atoms';
+import { type Dm, dmsAtom, dmThreadsAtom, lastLine, openDm } from '@/infra/atoms/dm-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
 import { type Presence, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { shieldOptinAtom } from '@/infra/atoms/shield-state';
@@ -94,7 +94,7 @@ export function useChats(): Chat[] {
   return dms
     .map((d) => {
       const now = following?.find((f) => f.name === d.name);
-      return { ...d, ...(now ? { avatar: now.avatar, verified: now.verified, bio: now.bio, presence: now.presence } : {}), line: newestLine(threads[d.name]) ?? d.last };
+      return { ...d, ...(now ? { avatar: now.avatar, verified: now.verified, bio: now.bio, presence: now.presence } : {}), line: lastLine(d, threads[d.name]) };
     })
     .sort((a, b) => (b.line?.at ?? 0) - (a.line?.at ?? 0));
 }

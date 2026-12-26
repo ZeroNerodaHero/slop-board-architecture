@@ -44,6 +44,7 @@ export interface Dm {
   presence: Presence;
   unread: number;
   last?: DmLine;
+  listed?: number;
   shieldOn?: boolean;
   has_page?: boolean;
 }
@@ -375,7 +376,12 @@ function newestOf(name: string, last: DmLine | undefined, came: Missed | undefin
   return store.get(dmThreadsAtom)[name]?.lines.find((l) => l.id === came.id) ?? (known && known.id > (last?.id ?? 0) ? known : last);
 }
 
-export const newestLine = (thread: Thread | undefined): DmLine | undefined => (thread?.missed ? undefined : thread?.lines.at(-1));
+const newestLine = (thread: Thread | undefined): DmLine | undefined => (thread?.missed ? undefined : thread?.lines.at(-1));
+
+export function lastLine({ last, listed = 0 }: Dm, thread: Thread | undefined): DmLine | undefined {
+  const held = newestLine(thread);
+  return held && (!last || held.id === last.id || held.id > Math.max(last.id, listed)) ? held : last;
+}
 
 function unreadOf({ name, unread, last }: DmThread, ask: number, before: Record<string, Thread>): number {
   const newest = last?.id ?? 0;
@@ -445,6 +451,7 @@ export async function loadDms(): Promise<void> {
       bio: t.bio,
       presence: t.presence,
       unread: lost ? (here?.unread ?? 0) : unreadOf(t, ask, before),
+      listed: lost ? here?.listed : heldIn(before[t.name]).at(-1)?.id,
       last: lost ? here?.last : newestOf(t.name, last, cameSince(t.name, last?.id ?? 0, before).at(-1)),
       shieldOn: t.shield_on,
       has_page: t.has_page
