@@ -232,12 +232,22 @@ function pickSpots(root: HTMLElement, from: [number, number], to: [number, numbe
 
 type Over = Parameters<typeof pickOver>[1];
 
-function writeOver(root: HTMLElement, picks: Pick[], at: Range, over: Over, html: string, place: (line: HTMLElement) => void): HTMLElement | null {
+function writeOver(
+  root: HTMLElement,
+  picks: Pick[],
+  at: Range,
+  over: Over,
+  html: string,
+  place: (line: HTMLElement) => void,
+  spare: HTMLElement[] = []
+): HTMLElement | null {
   const was = root.innerHTML;
   const from = spotOf(root, at.startContainer, at.startOffset);
   const to = spotOf(root, at.endContainer, at.endOffset);
+  for (const br of spare) br.hidden = true;
   window.getSelection()?.setBaseAndExtent(over.startContainer, over.startOffset, over.endContainer, over.endOffset);
   document.execCommand('insertHTML', false, html);
+  for (const br of spare) br.hidden = false;
   const now = spotIn(root);
   const joined = now && lineAt(root, now.startContainer);
   if (joined) place(joined);
@@ -249,10 +259,10 @@ function writeOver(root: HTMLElement, picks: Pick[], at: Range, over: Over, html
 function writeLine(root: HTMLElement, picks: Pick[], at: Range, first: HTMLElement, last: HTMLElement, html: string, after: number) {
   const own = [...first.childNodes].findIndex((node) => node.nodeName !== 'BR');
   const breaks = /^(?:<br>)*/.exec(html)?.[0].length ?? 0;
-  const kept = wordsOf(first) && own > 0 ? Math.min(own, breaks / 4) : 0;
-  return writeOver(root, picks, at, { startContainer: first, startOffset: kept, endContainer: last, endOffset: last.childNodes.length }, html.slice(kept * 4), (line) =>
-    placeCaret(line, Math.max(0, lineSpot(line) - after))
-  );
+  const kept = Math.max(0, Math.min(own, breaks / 4));
+  const spare = own < 0 ? [...first.querySelectorAll('br')].slice(2) : [];
+  const over = { startContainer: first, startOffset: kept, endContainer: last, endOffset: last.childNodes.length };
+  return writeOver(root, picks, at, over, html.slice(kept * 4), (line) => placeCaret(line, Math.max(0, lineSpot(line) - after)), spare);
 }
 
 function joinLines(root: HTMLElement, splits: Split[], picks: Pick[], back: boolean): boolean {

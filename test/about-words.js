@@ -460,14 +460,25 @@ if (ENGINE === 'chromium')
     ['tea\n\n**green**', 'p', ['q', 'Enter', 'ArrowLeft', 'Delete'], 'tea\n\n**qxgreen**'],
     ['> green', 'blockquote', ['Shift+Enter', 'q', 'Enter', 'Backspace'], '> qxgreen'],
     ['> green', 'blockquote', ['q', 'Enter', 'Backspace', UNDO, REDO], '> qxgreen'],
-    ['> green', 'blockquote', ['Enter', 'Backspace'], '> xgreen']
+    ['> green', 'blockquote', ['Enter', 'Backspace'], '> xgreen'],
+    ['> green', 'blockquote', ['Shift+Enter', 'Enter', 'Backspace'], '> xgreen'],
+    ['> green', 'blockquote', ['Space', 'Enter', 'Backspace'], '> xgreen'],
+    ['- tea\n- green', 'li', ['Shift+Enter', 'Enter', 'Backspace'], '- tea\n- xgreen'],
+    ['- tea\n- green', 'li', ['Space', 'Enter', 'Backspace'], '- tea\n- xgreen'],
+    ['> green', 'blockquote', ['Shift+Enter', 'Enter', 'Backspace', UNDO, REDO], '> xgreen'],
+    ['> green', 'blockquote', ['Space', 'Enter', 'Backspace', UNDO, REDO], '> xgreen']
   ])
     CASES.push([
       `shift enter, ${keys.join(', ')} at the start of green leave one line in ${JSON.stringify(md)}`,
       async (browser, user) => {
         await edit(browser, user, false, md, async ({ page, caret }) => {
           await caret('green', 0);
-          for (const key of ['Shift+Enter', ...keys]) await page.keyboard.press(key);
+          const steps = [];
+          for (const key of ['Shift+Enter', ...keys]) {
+            await page.keyboard.press(key);
+            steps.push(await page.locator(INK).innerHTML());
+            if (key === UNDO || key === REDO) expect(steps.at(-1) === steps.at(-3), `${key} leaves ${steps.at(-1)}, not ${steps.at(-3)}`);
+          }
           const last = await page.locator(INK).evaluate((el, line) => [...el.querySelectorAll(line)].at(-1).textContent, tag);
           expect(last.endsWith('green'), `the last line holds ${JSON.stringify(last)}`);
           await page.keyboard.type('x');
