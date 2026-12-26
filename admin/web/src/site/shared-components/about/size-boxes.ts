@@ -73,19 +73,29 @@ function box(root: Element, joins: (node: Node) => boolean): void {
     }
 }
 
-function raise(root: Node, line: HTMLElement | null, size: number): number {
-  let most = size;
-  for (let node = root.firstChild; node; node = node.nextSibling) {
-    if (loose(node)) continue;
-    const own = node.nodeName.toLowerCase() in LINES;
-    const inner = raise(node, own ? (node as HTMLElement) : line, own ? 1 : size * (sizeOf(node) ?? 1));
-    if (!own) most = Math.max(most, inner);
-  }
-  if (root === line && most > 1) line.style.lineHeight = `calc(min(${most}em, ${CEILING}rem) * ${LINE})`;
-  return most;
+function tallest(box: Element, marks: number, whole: boolean): [Element, number][] {
+  const one = whole && box.nodeName.toLowerCase() in LINES;
+  const inner: [Element, number][] = [];
+  let most = 1;
+  const read = (el: Node, size: number, deep: number) => {
+    for (const node of el.childNodes) {
+      const grows = sizeOf(node);
+      if (node.nodeType === Node.TEXT_NODE) most = Math.max(most, size);
+      else if (loose(node)) continue;
+      else if (!(node.nodeName.toLowerCase() in LINES) && (one || (grows !== undefined && deep >= BOXES_MOST))) read(node, size * (grows ?? 1), deep + 1);
+      else inner.push(...tallest(node as Element, grows === undefined ? deep : deep + 1, whole));
+    }
+  };
+  read(box, 1, marks);
+  return most > 1 ? [[box, most], ...inner] : inner;
+}
+
+function raise(root: Element): void {
+  const each = tallest(root, 0, false);
+  for (const [box, most] of each.length > BOXED_MOST ? tallest(root, 0, true) : each) (box as HTMLElement).style.lineHeight = `calc(min(${most}em, ${CEILING}rem) * ${LINE})`;
 }
 
 export function boxWords(root: Element, way: Way): void {
-  if (way === 'lines') raise(root, null, 1);
+  if (way === 'lines') raise(root);
   else box(root, way === 'words' ? loose : unsized);
 }
