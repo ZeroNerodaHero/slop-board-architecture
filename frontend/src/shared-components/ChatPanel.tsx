@@ -76,6 +76,7 @@ import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { backTo, type LineSpot, lineSpotIn, type Place, placeIn, showLineSpot } from '@/infra/keep-place';
+import { seenRows } from '@/infra/chat-window';
 import { forgetScroll, handOn, keepFocus, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf } from '@/infra/rt/wire';
 import { shouldIgnore } from '@/infra/save-shortcut';
@@ -536,6 +537,8 @@ const ChatRow = memo(function ChatRow({
 
 const FIRST_INDEX = 1_000_000;
 const OLDER_PX = 900;
+const NEWER_PX = 1500;
+const NEWER_AGAIN_MS = 3100;
 const AIM_MS = 1300;
 const STALL_MS = 100;
 const CUT_FRAMES = 6;
@@ -682,7 +685,9 @@ const ChatLog = memo(function ChatLog({
     const index = spot ? lines.findIndex((l) => l.id === spot.id) : -1;
     return spot && index >= 0 ? { index, spot } : null;
   });
-  const following = useRef(!back);
+  const away = useAtomValue(room.pinnedAtom);
+  const isAway = useCallback(() => store.get(room.pinnedAtom), [room]);
+  const following = useRef(!back && !away);
   const shown = useRef(lines);
   const wide = useRef(0);
   const settled = useRef<number | null>(null);
@@ -700,6 +705,7 @@ const ChatLog = memo(function ChatLog({
   const kept = useRef<Place | null>(null);
   const lastTop = useRef(0);
   const snapFrame = useRef(0);
+  const restTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const glideFrame = useRef(0);
   const glideStart = useRef(-GLIDE_MS);
   const touch = useTouchChat();
@@ -743,6 +749,11 @@ const ChatLog = memo(function ChatLog({
       else if (el && el.scrollHeight - el.scrollTop - el.clientHeight > 1) el.scrollTop = el.scrollHeight;
     };
     snapFrame.current = requestAnimationFrame(() => pass(4));
+    if (restTimer.current) clearTimeout(restTimer.current);
+    restTimer.current = setTimeout(() => {
+      const el = scroller.current;
+      if (el && following.current && !gliding.current && !userScrolling(el) && el.scrollHeight - el.scrollTop - el.clientHeight > 1) toBottom();
+    }, REST_MS);
   }, [toBottom]);
 
   const endGlide = useCallback(() => {
@@ -762,17 +773,37 @@ const ChatLog = memo(function ChatLog({
 
   const settle = useCallback(() => {
     const el = scroller.current;
-    if (!touch || !el || following.current || gliding.current || landing.current) return;
+    if (!touch || !el || following.current || gliding.current || landing.current || isAway()) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX) return;
     following.current = true;
     room.keepSpot(null);
     room.setFollowing(true);
     toBottom();
-  }, [touch, room, toBottom]);
+  }, [touch, room, toBottom, isAway]);
 
   const loadOlder = useCallback(() => {
-    if (!aim.current && !landing.current) void room.loadOlder();
+    const el = scroller.current;
+    const full = !!el && el.scrollHeight - el.clientHeight > el.clientHeight / 2;
+    if (!aim.current && !landing.current && !(following.current && full)) void room.loadOlder();
   }, [room]);
+
+  const newerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const again = useRef<() => void>(() => undefined);
+  const loadNewer = useCallback(() => {
+    const el = scroller.current;
+    if (newerTimer.current) clearTimeout(newerTimer.current);
+    newerTimer.current = null;
+    if (!el || !isAway() || aim.current || landing.current || el.scrollHeight - el.scrollTop - el.clientHeight > NEWER_PX) return;
+    void room.loadNewer().then((came) => {
+      if (!came && isAway() && scroller.current === el) newerTimer.current = setTimeout(() => again.current(), NEWER_AGAIN_MS);
+    });
+  }, [room, isAway]);
+  useEffect(() => {
+    again.current = loadNewer;
+    return () => {
+      if (newerTimer.current) clearTimeout(newerTimer.current);
+    };
+  }, [loadNewer]);
 
   const stopLanding = useCallback(() => {
     cancelAnimationFrame(landing.current);
@@ -821,16 +852,17 @@ const ChatLog = memo(function ChatLog({
           return;
         }
         stopLanding();
-        const near = el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX;
+        const near = !isAway() && el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX;
         following.current = near;
         room.setFollowing(near);
         if (near) toBottom();
         else if (el.scrollTop < OLDER_PX) loadOlder();
+        loadNewer();
         settled.current = el.scrollTop;
       };
       landing.current = requestAnimationFrame(look);
     },
-    [room, stopLanding, stopGlide, toBottom, loadOlder]
+    [room, stopLanding, stopGlide, toBottom, loadOlder, loadNewer, isAway]
   );
 
   useEffect(() => {
@@ -964,18 +996,20 @@ const ChatLog = memo(function ChatLog({
       aimTimer.current = setTimeout(() => {
         aim.current = null;
         if (scroller.current && scroller.current.scrollTop < OLDER_PX) loadOlder();
+        loadNewer();
       }, AIM_MS);
     },
-    [loadOlder]
+    [loadOlder, loadNewer]
   );
 
   const reachEnd = useCallback(() => {
+    if (isAway()) return loadNewer();
     if (gliding.current) endGlide();
     stopGlide();
     if (!following.current) room.keepSpot(null);
     following.current = true;
     room.setFollowing(true);
-  }, [room, stopGlide, endGlide]);
+  }, [room, stopGlide, endGlide, isAway, loadNewer]);
 
   const land = useCallback(
     (id: string) => {
@@ -1008,7 +1042,7 @@ const ChatLog = memo(function ChatLog({
         const growing = !!el && (held || hand.current) && firm < CALM_FRAMES && now - (firstSeen || start) < AIM_MS;
         if (!found && !growing && (row || late || hand.current || !el)) {
           found = true;
-          const near = !el || (row && !hand.current ? row.gap : el.scrollHeight - el.scrollTop - el.clientHeight) <= FOLLOW_PX;
+          const near = !el || (!isAway() && (row && !hand.current ? row.gap : el.scrollHeight - el.scrollTop - el.clientHeight) <= FOLLOW_PX);
           landing.current = 0;
           if (near) {
             aim.current = null;
@@ -1053,13 +1087,12 @@ const ChatLog = memo(function ChatLog({
       };
       look();
     },
-    [room, stopLanding, noteSpot, repin, reachEnd, aimAgain, letGo]
+    [room, stopLanding, noteSpot, repin, reachEnd, aimAgain, letGo, isAway]
   );
 
   const onScroll = useCallback(
     (e: SyntheticEvent<HTMLElement>) => {
       const el = e.currentTarget;
-      if (el.scrollTop < OLDER_PX) loadOlder();
       const rose = el.scrollTop < lastTop.current - 1;
       lastTop.current = el.scrollTop;
       if (following.current && !gliding.current && rose && userScrolling(el) && el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX) {
@@ -1067,9 +1100,11 @@ const ChatLog = memo(function ChatLog({
         room.setFollowing(false);
         if (performance.now() - endAimed.current < AIM_MS) dropListAim();
       }
+      if (el.scrollTop < OLDER_PX) loadOlder();
+      loadNewer();
       noteSpot();
     },
-    [room, loadOlder, noteSpot, dropListAim]
+    [room, loadOlder, loadNewer, noteSpot, dropListAim]
   );
 
   useLayoutEffect(() => {
@@ -1189,9 +1224,22 @@ const ChatLog = memo(function ChatLog({
     };
   }, [pre]);
 
+  const wasAway = useRef(away);
+  useEffect(() => {
+    const joined = wasAway.current && !away;
+    wasAway.current = away;
+    if (!away && !joined) return;
+    const frame = requestAnimationFrame(() => {
+      const el = scroller.current;
+      if (away) loadNewer();
+      else if (el && !following.current && !landing.current && !aim.current && el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX && !heldAway(el)) reachEnd();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [away, lines, loadNewer, reachEnd]);
+
   useEffect(() => stopLanding, [room, stopLanding]);
 
-  useEffect(() => room.watchHand(() => !!scroller.current && handOn(scroller.current)), [room]);
+  useEffect(() => room.watchList({ handOn: () => !!scroller.current && handOn(scroller.current), seen: () => seenRows(scroller.current), touch }), [room, touch]);
 
   useEffect(() => {
     const plan = room.takeScrollPlan();
@@ -1246,6 +1294,7 @@ const ChatLog = memo(function ChatLog({
       stopGlide();
       stopLanding();
       cancelAnimationFrame(snapFrame.current);
+      if (restTimer.current) clearTimeout(restTimer.current);
       cancelAnimationFrame(glideFrame.current);
       if (aimTimer.current) clearTimeout(aimTimer.current);
     },

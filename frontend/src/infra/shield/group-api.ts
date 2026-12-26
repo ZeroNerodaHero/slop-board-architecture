@@ -88,9 +88,10 @@ export const groupApi = {
   cancel: (group: string) => request<null>('DELETE', `${g(group)}/join-requests/mine`),
   send: (group: string, channel: string, body: { sealed: GroupWire; blobs: string[]; mentions: string[]; as: string }, key: string) =>
     request<SealedLine>('POST', `${c(group, channel)}/sealed`, body, { ...quiet, ...keyed(key) }),
-  lines: (group: string, channel: string, query: { before?: string; around?: string; limit: number }) => {
+  lines: (group: string, channel: string, query: { before?: string; after?: string; around?: string; limit: number }) => {
     const q = new URLSearchParams({ limit: String(query.limit) });
     if (query.before) q.set('before', query.before);
+    if (query.after) q.set('after', query.after);
     if (query.around) q.set('around', query.around);
     return linesInTime((wait) => request<{ lines: SealedLine[]; next: string | null }>('GET', `${c(group, channel)}/sealed?${q}`, undefined, { ...quiet, ...wait }));
   },

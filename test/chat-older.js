@@ -2,6 +2,9 @@ const { chromium, webkit } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const NAME = 'older';
 const PAGE = 50;
+const FIRST = 100;
+const NEWEST = 200;
+const MOST = 300;
 const STILL_PX = 20;
 const PULL_LINES = 10;
 const WHEEL_PULL_LINES = 3;
@@ -38,7 +41,7 @@ async function open(browser, view, mobile, count, hasty, far) {
   const host = new URL(BASE).host;
   const all = Array.from({ length: count }, (_, n) => (far && n % 3 === 0 ? { ...lineOf(n), text: LONG_WORD } : lineOf(n)));
   if (count > 200) all.at(-1).reply = { id: all[100].id, from: all[100].from, text: all[100].text, verified: false };
-  const net = { older: [], fail: false, delay: 60, gate: null };
+  const net = { older: [], newer: [], all, fail: false, delay: 60, gate: null };
   const context = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: 1280, height: 800 } });
   await context.addInitScript((view) => {
     delete window.SharedWorker;
@@ -60,7 +63,7 @@ async function open(browser, view, mobile, count, hasty, far) {
   const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   await context.route(/^https?:\/\/[^/]+\/(api|chat|avatars?|media|u|events)\//, (route) => json(route, null, route.request().method() === 'GET' ? 404 : 403));
   await context.route(new RegExp(`^https?://[^/]+/api/groups/${NAME}(\\?.*)?$`), (route) => json(route, ROOM));
-  await context.route(new RegExp(`^https?://[^/]+/api/groups/${NAME}/messages(\\?.*)?$`), (route) => json(route, { general: all.slice(-PAGE), small: SMALL }));
+  await context.route(new RegExp(`^https?://[^/]+/api/groups/${NAME}/messages(\\?.*)?$`), (route) => json(route, { general: all.slice(-FIRST), small: SMALL }));
   await context.route(new RegExp(`^https?://[^/]+/chat/${NAME}/general/`), async (route) => {
     const url = new URL(route.request().url());
     const [, act, id] = /general\/(\w+)\/?([^/]*)$/.exec(url.pathname) ?? [];
@@ -70,7 +73,14 @@ async function open(browser, view, mobile, count, hasty, far) {
       await new Promise((done) => setTimeout(done, net.delay));
       await net.gate;
       if (net.fail) return json(route, { error: 'database error' }, 500);
-      return json(route, { lines: all.slice(Math.max(0, at - PAGE), at) });
+      return json(route, { lines: all.slice(Math.max(0, at - (url.searchParams.has('id') ? PAGE : NEWEST)), at) });
+    }
+    if (act === 'after') {
+      const at = all.findIndex((l) => l.id === url.searchParams.get('id'));
+      net.newer.push(at);
+      await new Promise((done) => setTimeout(done, net.delay));
+      if (net.fail) return json(route, { error: 'database error' }, 500);
+      return json(route, { lines: all.slice(at + 1, at + 1 + PAGE) });
     }
     if (act === 'around') {
       const at = all.findIndex((l) => l.id === decodeURIComponent(id));
@@ -84,6 +94,8 @@ async function open(browser, view, mobile, count, hasty, far) {
     return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#888"/></svg>' });
   });
   const page = await context.newPage();
+  page.saves = (lines) => all.push(...lines.filter((line) => !all.some((have) => have.id === line.id)));
+  page.touch = mobile;
   await page.goto(`${BASE}/groups/${NAME}`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#chat-lines', { timeout: 30000, state: 'attached' });
   if (mobile) {
@@ -168,28 +180,38 @@ async function readsOn(page, net, dy) {
   const asked = net.older.length;
   expect(await wheelUntil(page, () => net.older.length > asked, dy), `no older page was asked for after ${asked}, at line ${await firstSeen(page)}, ${(await look(page)).top}px down`);
   await page.waitForTimeout(120);
-  const before = (await look(page)).height;
+  const before = (await heldBy(page)).first;
   const watch = watchPaint(page);
   await page.waitForTimeout(300);
   open();
   const tops = await watch;
   net.gate = null;
-  expect((await look(page)).height > before + 500, 'the older page did not arrive');
+  expect(numberOf((await heldBy(page)).first) < numberOf(before), 'the older page did not arrive');
   const moved = Math.max(...tops.map((top) => (top === null ? Infinity : Math.abs(top - tops[0]))));
   expect(moved < STILL_PX, `the line being read moved ${moved}px`);
   return moved;
 }
 
-const hear = (page, from, count) =>
-  page.evaluate(
+const hear = (page, from, count) => {
+  page.saves(run(from, count));
+  return page.evaluate(
     async ([name, lines]) => {
       const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
       const { store } = await import('/src/infra/store.ts');
       for (const line of lines) room.onWire({ ...line, type: 'message' }, 'general');
       return store.get(room.linesAtom)[0].id;
     },
-    [NAME, Array.from({ length: count }, (_, i) => lineOf(from + i))]
+    [NAME, run(from, count)]
   );
+};
+
+const heldBy = (page) =>
+  page.evaluate(async (name) => {
+    const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+    const { store } = await import('/src/infra/store.ts');
+    const lines = store.get(room.linesAtom);
+    return { first: lines[0].id, count: lines.length };
+  }, NAME);
 
 const topOf = (page, id) =>
   page.evaluate((id) => {
@@ -215,22 +237,24 @@ async function wheelsFull(page, dy, ticks, each, slack = 16, rest = 400) {
   return off;
 }
 
-async function heardPastTheCut(page, net) {
+async function heardUpToTheCut(page, net) {
   await readsOn(page, net, -200);
   await page.waitForTimeout(400);
-  const first = await hear(page, 812, 2010);
-  await tell(page, [{ jump: lineOf(1900).id }]);
+  let next = 812;
+  const more = async (count) => {
+    await hear(page, (next += count) - count, count);
+    return heldBy(page);
+  };
+  const fill = async (past = 0) => more(MOST - (await heldBy(page)).count + past);
+  await fill();
+  await tell(page, [{ jump: lineOf(next - 90).id }]);
   await page.waitForTimeout(3300);
   for (const dy of [-400, 400, 400, -400]) {
     await wheel(page, dy);
     await page.waitForTimeout(300);
   }
   await page.waitForTimeout(800);
-  let next = 2822;
-  const more = async (count) => hear(page, (next += count) - count, count);
-  expect(numberOf(await more(5)) === numberOf(first) + 5, 'no lines were cut');
-  await page.waitForTimeout(800);
-  return more;
+  return { more, fill };
 }
 
 const deleteOldestAsItLands = (page) =>
@@ -250,8 +274,9 @@ const deleteOldestAsItLands = (page) =>
 
 const quoting = (n, quoted) => ({ ...lineOf(n), reply: { id: lineOf(quoted).id, from: lineOf(quoted).from, text: lineOf(quoted).text, verified: false } });
 
-const tell = (page, steps) =>
-  page.evaluate(
+const tell = (page, steps) => {
+  page.saves(steps.flatMap(({ lines }) => lines ?? []));
+  return page.evaluate(
     async ([name, steps]) => {
       const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
       const { store } = await import('/src/infra/store.ts');
@@ -268,6 +293,7 @@ const tell = (page, steps) =>
     },
     [NAME, steps]
   );
+};
 
 const run = (from, count) => Array.from({ length: count }, (_, i) => lineOf(from + i));
 
@@ -428,62 +454,61 @@ const LONG = {
     return `moved ${Math.max(...moved).toFixed(1)}px at most`;
   },
   'lines cut far above do not move the text': async ({ page, net }) => {
-    await readsOn(page, net, -200);
-    await page.waitForTimeout(400);
-    const first = numberOf((await look(page)).seen[0].id);
-    const top = await hear(page, 812, 2010);
-    await page.waitForTimeout(400);
-    expect(numberOf((await look(page)).seen[0].id) === first, `was at line ${first}, now at ${await firstSeen(page)}`);
+    const { more } = await heardUpToTheCut(page, net);
+    const { first } = await heldBy(page);
+    const line = numberOf((await look(page)).seen[0].id);
     const watch = watchPaint(page);
-    let after = top;
+    let now;
     for (let i = 0; i < 10; i++) {
-      after = await hear(page, 2822 + i, 1);
+      now = await more(1);
       await page.waitForTimeout(60);
     }
     const tops = await watch;
-    expect(numberOf(after) === numberOf(top) + 10, `the first line went from ${numberOf(top)} to ${numberOf(after)}`);
+    const cut = numberOf(now.first) - numberOf(first);
+    expect(cut >= 50, `only ${cut} lines were cut`);
+    expect(numberOf((await look(page)).seen[0].id) === line, `was at line ${line}, now at ${await firstSeen(page)}`);
     const moved = Math.max(...tops.map((one) => (one === null ? Infinity : Math.abs(one - tops[0]))));
     expect(moved < 2, `the line being read moved ${moved}px`);
-    return `moved ${moved.toFixed(1)}px, 20 lines cut`;
+    return `moved ${moved.toFixed(1)}px, ${cut} lines cut`;
   },
   'a wheel after lines were cut far above goes its full way': async ({ page, net }) => {
-    const more = await heardPastTheCut(page, net);
+    const { fill } = await heardUpToTheCut(page, net);
     const off = [];
-    for (const [count, wait] of [
-      [40, 700],
-      [1, 60],
-      [3, 100]
-    ])
+    for (const wait of [700, 60, 100]) {
+      const was = await heldBy(page);
+      const now = await fill(1);
+      expect(numberOf(now.first) > numberOf(was.first), 'no lines were cut');
+      await page.waitForTimeout(wait);
       for (const dy of [-200, 200]) {
-        await more(count);
-        await page.waitForTimeout(wait);
         off.push(await wheelsFull(page, dy, 1));
         await page.waitForTimeout(400);
       }
+      await tell(page, [{ jump: (await look(page)).rows.at(-20).id }]);
+      await page.waitForTimeout(3300);
+    }
     return `off by ${Math.max(...off).toFixed(1)}px at most`;
   },
   'a wheel while lines are cut far above goes its full way': async ({ page, net }) => {
-    const more = await heardPastTheCut(page, net);
+    const { more } = await heardUpToTheCut(page, net);
+    const { first } = await heldBy(page);
     const off = [];
     for (const dy of [-300, 300, 300, -300]) off.push(await wheelsFull(page, dy, 10, () => more(1)));
-    const kept = numberOf(await more(0));
-    await page.waitForTimeout(800);
     const id = (await look(page)).seen[0].id;
     const from = await topOf(page, id);
-    expect(numberOf(await more(1)) > kept, 'the lines that waited for the hand were not cut');
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(800);
     const moved = Math.abs((await topOf(page, id)) - from);
+    const now = await heldBy(page);
     expect(moved < 2, `the late cut moved the text ${moved}px`);
+    expect(now.count <= MOST && (page.touch || numberOf(now.first) > numberOf(first)), `${now.count} lines are held, from ${numberOf(now.first)}, before from ${numberOf(first)}`);
     return `off by ${Math.max(...off).toFixed(1)}px at most, ${moved.toFixed(1)}px at the late cut`;
   },
   'a hand that never rests still lets lines be cut': async ({ page, net }) => {
-    const more = await heardPastTheCut(page, net);
-    const first = numberOf(await more(0));
+    const { more } = await heardUpToTheCut(page, net);
     const off = [];
-    for (const dy of [-300, 300, -300, 300]) off.push(await wheelsFull(page, dy, 10, () => more(20), 40));
-    const last = numberOf(await more(0));
-    expect(last >= first + 300, `the first line went from ${first} to ${last}`);
-    return `off by ${Math.max(...off).toFixed(1)}px at most, ${last - first} lines cut`;
+    let most = 0;
+    for (const dy of [-300, 300, -300, 300]) off.push(await wheelsFull(page, dy, 10, async () => (most = Math.max(most, (await more(20)).count)), 40));
+    expect(most <= MOST, `${most} lines are held`);
+    return `off by ${Math.max(...off).toFixed(1)}px at most, ${most} lines held`;
   }
 };
 
@@ -677,27 +702,17 @@ const QUOTES = {
 };
 
 async function loadMany(page) {
-  const top = await hear(page, 812, 450);
-  expect(numberOf(top) === 762, `the first line is ${numberOf(top)}`);
+  const start = numberOf(await hear(page, 812, 450));
+  expect(start === 1062, `the first line is ${start}`);
   await page.waitForTimeout(500);
-  for (let i = 0; i < 9; i++) await page.evaluate(async (name) => {
-    const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
-    room.setFollowing(false);
-    await room.loadOlder();
-    room.setFollowing(true);
-  }, NAME);
-  await page.waitForTimeout(500);
-  const start = numberOf(await hear(page, 1262, 0));
-  expect(start <= 412, `only ${1262 - start} lines are loaded`);
   return start;
 }
 
 const LOADED = {
-  'a jump past 500 loaded lines stays on its line': async ({ page }) => {
+  'a jump far up the loaded lines stays on its line': async ({ page }) => {
     const start = await loadMany(page);
-    await tell(page, [{ jump: lineOf(start + 200).id, frames: 60 }]);
-    await staysOn(page, 1262, start + 200);
-    return `${1262 - start} lines loaded`;
+    await tell(page, [{ jump: lineOf(start + 60).id, frames: 60 }]);
+    await staysOn(page, 1262, start + 60);
   }
 };
 
@@ -719,7 +734,7 @@ const UNDRAWN = {
     const start = await loadMany(page);
     await holdFrames(page);
     const off = [];
-    for (const [n, ticks] of [[130, 1], [240, 1], [350, 10]]) {
+    for (const [n, ticks] of [[60, 1], [100, 1], [140, 10]]) {
       await tell(page, [{ jump: lineOf(start + n).id }]);
       await page.waitForTimeout(3300);
       off.push(await wheelsFull(page, -200, ticks, null, TICK_LOST, 1500));
@@ -755,7 +770,7 @@ const HASTY = {
     const start = await loadMany(page);
     const short = [];
     for (let i = 0; i < 8; i++) {
-      const n = start + 20 + ((i * 137) % 700);
+      const n = start + 20 + ((i * 137) % 150);
       await tell(page, [{ jump: lineOf(n).id }]);
       await page.waitForTimeout(1600);
       for (let tries = 0; tries < 10 && (await state(page, n)).top === null; tries++) await page.waitForTimeout(200);
@@ -770,7 +785,7 @@ const HASTY = {
     const drifts = [];
     for (let i = 0; i < 4; i++) {
       await page.locator('#chat-lines').hover();
-      await tell(page, [{ jump: lineOf(start + 157 + i * 137).id, frames: i * 2 }]);
+      await tell(page, [{ jump: lineOf(start + 100 + i * 20).id, frames: i * 2 }]);
       const watch = watchPull(page, 1700);
       for (let turn = 0; turn < 5; turn++) {
         await page.mouse.wheel(0, -200);
@@ -829,7 +844,7 @@ const AWAY = {
     const pulls = [];
     for (const [i, wait] of [0, 100, 250, 400, 600].entries()) {
       await page.locator('#chat-lines').hover();
-      await tell(page, [{ jump: lineOf(start + 320 + i * 100).id, frames: 1 }]);
+      await tell(page, [{ jump: lineOf(start + 120 + i * 15).id, frames: 1 }]);
       await page.waitForTimeout(wait);
       const watch = watchPull(page, 2000);
       for (let turn = 0; turn < 4; turn++) {

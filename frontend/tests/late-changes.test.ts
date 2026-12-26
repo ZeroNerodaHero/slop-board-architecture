@@ -308,7 +308,8 @@ test('group: a full page of older lines with one deleted is not taken for the st
 test('group: a jump leaves out the lines deleted on the way', async () => {
   const chat = await enter(range(1, 180))
   const around = rooms.get(`late${made}/talk`)!
-  rooms.set(`late${made}/talk`, around.slice(0, 40))
+  const shortly = () => rooms.set(`late${made}/talk`, around.slice(0, 40))
+  shortly()
   let opened: boolean | undefined
   await during(
     async () => (opened = await chat.openLine('20-0')),
@@ -316,14 +317,17 @@ test('group: a jump leaves out the lines deleted on the way', async () => {
   )
   assert.equal(opened, true)
   assert.deepEqual(shown(chat), ids(1, 40).filter((id) => id !== 21))
+  rooms.set(`late${made}/talk`, around)
   chat.backToLatest()
+  await until(() => shown(chat).at(-1) === 180)
+  shortly()
   await during(
     async () => (opened = await chat.openLine('22-0', undefined, 'that line is not here any more')),
     () => unsay(22)
   )
   assert.equal(opened, false)
   assert.equal(store.get(chat.noticeAtom)?.words, 'that line is not here any more')
-  assert.deepEqual(shown(chat), ids(81, 180))
+  assert.deepEqual(shown(chat), ids(131, 180))
 })
 
 test('group: a line deleted while a search runs is not among the hits', async () => {

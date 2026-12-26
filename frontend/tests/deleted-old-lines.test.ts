@@ -80,6 +80,7 @@ const pastTo = (path: string, query: URLSearchParams): [string, ResponseInit] =>
     const at = all.findIndex((line) => line.id === Number.parseInt(around!))
     return [JSON.stringify({ lines: all.slice(Math.max(0, at - 40), at + 41).map(lineOf) }), {}]
   }
+  if (!query.has('id')) return [JSON.stringify({ lines: all.slice(-50).map(lineOf) }), {}]
   const [ms, seq] = query.get('id')!.split('-').map(Number)
   return [JSON.stringify({ lines: all.filter(({ id }) => id < ms! || (id === ms && seq! > 0)).slice(-50).map(lineOf), ...(keptFrom === null ? {} : { kept_from: `${keptFrom}-0` }) }), {}]
 }
@@ -220,7 +221,8 @@ for (const when of ['before the connection', 'while it was down'])
     await link()
     assert.deepEqual(shown(), ids(1, 60).filter((id) => id !== 20 && id !== 3))
     chat().backToLatest()
-    assert.equal(shown().at(-1), 260)
+    await settle()
+    assert.deepEqual(shown(), ids(211, 260))
   })
 
 test('older lines read by scrolling up: the deleted ones go after a drop, every other one stays', async () => {
@@ -261,7 +263,7 @@ test('lines that fell out of what the server keeps stay under a reader, and a de
   keptFrom = 121
   asks = []
   await link()
-  assert.deepEqual(shown().filter((id) => id <= 500), ids(28, 500).filter((id) => id !== 130))
+  assert.deepEqual(shown(), ids(28, 327).filter((id) => id !== 130))
   await pass(60_000)
   assert.ok(pastAsks().length <= 9, `${pastAsks().length} asks`)
 })
@@ -278,7 +280,7 @@ test('once nothing the server keeps is left to check, no older line is asked abo
   asks = []
   await link()
   await pass(60_000)
-  assert.deepEqual(shown(), ids(28, 300))
+  assert.deepEqual(shown(), ids(28, 227))
   assert.equal(pastAsks().length, 1)
 })
 
@@ -294,9 +296,10 @@ for (const said of [0, 1])
     await link()
     await pass(60_000)
     assert.deepEqual(shown(), ids(1, 30))
-    chat().backToLatest()
-    assert.equal(shown().at(-1), said ? 900 : 30)
     assert.equal(pastAsks().length, 1)
+    chat().backToLatest()
+    await settle()
+    assert.equal(shown().at(-1), said ? 900 : 30)
   })
 
 test('an answer that does not say what is kept takes off only a line with an older one beside it', async () => {
@@ -324,7 +327,7 @@ test('without word of what is kept, a deleted line further back than one answer 
   for (const id of [90, 180]) without(id)
   await link()
   await pass(60_000)
-  assert.deepEqual(shown(), ids(28, 300).filter((id) => id !== 90 && id !== 180))
+  assert.deepEqual(shown(), ids(28, 229).filter((id) => id !== 90 && id !== 180))
 })
 
 for (const up of [false, true])

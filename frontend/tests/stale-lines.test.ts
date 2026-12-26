@@ -78,7 +78,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   if (path === '/api/me') return Response.json({ name: store.get(meAtom) })
   const older = /^\/chat\/(.+)\/before$/.exec(path)
   if (older) {
-    const [ms, seq] = (url.searchParams.get('id') ?? '').split('-').map(Number)
+    const [ms, seq] = (url.searchParams.get('id') ?? 'Infinity-0').split('-').map(Number)
     return Response.json({ lines: (rooms.get(older[1]!) ?? []).filter((n) => n < ms! || (n === ms && seq! > 0)).slice(-50).map(lineOf), kept_from: '0-0' })
   }
   const group = /^\/api\/groups\/([^/]+)\/messages$/.exec(path)
@@ -158,10 +158,14 @@ async function enter(lines: number[]) {
     for (const one of [name, `${server}/side`]) rooms.set(one, rooms.get(one)!.filter((n) => !gone.includes(n)))
   }
   const top = async () => {
-    for (let had = -1; had !== shown().length; ) {
-      had = shown().length
+    room.setFollowing(false)
+    const all = new Set(shown())
+    for (let had = -1; had !== shown()[0]; ) {
+      had = shown()[0]!
       await room.loadOlder()
+      for (const n of shown()) all.add(n)
     }
+    return [...all].sort((one, other) => one - other)
   }
   return { room, server, name, shown, say, unsay, top, leave }
 }
@@ -210,8 +214,7 @@ for (const drop of ['short', 'long', 'page cache'] as const) {
     await cut(() => rooms.get(name)!.push(...range(11, 270)), drop)
     say(271)
     assert.equal(shown().at(-1), 271)
-    await top()
-    assert.deepEqual(shown(), range(1, 271))
+    assert.deepEqual(await top(), range(1, 271))
     leave()
   })
 
@@ -232,8 +235,7 @@ test('group: a live line heard before the missed ones does not hide the hole', a
     first = { type: 'message', topic: `chat:${name}`, ...lineOf(270) }
   }, 'page cache')
   assert.equal(shown().at(-1), 270)
-  await top()
-  assert.deepEqual(shown(), range(1, 270))
+  assert.deepEqual(await top(), range(1, 270))
   leave()
 })
 
@@ -250,9 +252,8 @@ test('group: someone reading old lines keeps all but the deleted one, and gets t
   assert.deepEqual(left, range(1, left.length + 1).filter((n) => n !== 7))
   assert.equal(store.get(room.pinnedAtom), true)
   room.resume(false)
-  assert.equal(shown().at(-1), 401)
-  await top()
-  assert.deepEqual(shown(), range(1, 401).filter((n) => n !== 7))
+  await until(() => shown().at(-1) === 401)
+  assert.deepEqual(await top(), range(1, 401).filter((n) => n !== 7))
   leave()
 })
 
@@ -274,8 +275,7 @@ test('group: nothing is dropped when the answer fails, and the next one still cl
   assert.deepEqual(shown().slice(0, 10), range(1, 10))
   broken = false
   await cut(() => undefined)
-  await top()
-  assert.deepEqual(shown(), range(1, 270).filter((n) => n !== 2))
+  assert.deepEqual(await top(), range(1, 270).filter((n) => n !== 2))
   leave()
 })
 

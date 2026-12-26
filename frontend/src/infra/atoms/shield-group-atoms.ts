@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { type GroupRoom, type GroupShield, messageOf } from '@/infra/api';
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
-import { type ChatLine, type ChatRoom, type SealHooks, serverChat } from '@/infra/atoms/chat-atoms';
+import { type ChatLine, type ChatRoom, type SealedPage, type SealHooks, serverChat } from '@/infra/atoms/chat-atoms';
 import { reloadRoom, roomAtom } from '@/infra/atoms/room-atoms';
 import { askUnlockOnOpen, forgetUnlockAsk, shieldConfigAtom, shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { type GroupHold, sealHoldOf } from '@/infra/composer-state';
@@ -122,6 +122,8 @@ function mediaPlace(group: string) {
   return `group:${group}`;
 }
 
+const pageOf = ({ lines, next }: { lines: SealedLine[]; next: string | null }): SealedPage => ({ lines: lines.filter(isSealedLine).map(lineOf), next });
+
 function hooksFor(group: string): SealHooks {
   const chat = serverChat(group);
   return {
@@ -130,11 +132,14 @@ function hooksFor(group: string): SealHooks {
         .then((m) => m.send(group, channel, text, reply, taken, key, as))
         .catch((err: unknown) => messageOf(err)),
     older: async (channel, before) => {
-      const page = await groupApi.lines(group, channel, { before, limit: PAGE });
-      const lines = page.lines.filter(isSealedLine).map(lineOf);
-      void openLines(group, lines, true);
-      return { lines, next: page.next };
+      const page = pageOf(await groupApi.lines(group, channel, { before, limit: PAGE }));
+      void openLines(group, page.lines, true);
+      return page;
     },
+    newest: (channel) => groupApi.lines(group, channel, { limit: PAGE }).then(pageOf),
+    newer: (channel, after) => groupApi.lines(group, channel, { after, limit: PAGE }).then((page) => pageOf(page).lines),
+    around: (channel, id) => groupApi.lines(group, channel, { around: id, limit: PAGE }).then(pageOf),
+    open: (lines) => void openLines(group, lines, true),
     react: (channel, line, emoji, on, as) => {
       const same = sameAccount();
       groupApi
