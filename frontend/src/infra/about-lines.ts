@@ -36,6 +36,14 @@ export function joinedLine(before: string, after: string): string {
   return words + closed.slice(0, closed.length - same).join('') + tail.slice(next.slice(0, same).join('').length);
 }
 
+export type Split = { first: string; second: string; whole: string; after: number };
+
+export function keepSplit(splits: Split[], made: Split) {
+  const known = splits.findIndex((s) => s.first === made.first && s.second === made.second && s.whole === made.whole && s.after === made.after);
+  if (known >= 0) splits.splice(known, 1);
+  splits.push(made);
+}
+
 const unspaced = (run: string) => run.replace(/(<[^>]*>)|[ \n]/g, '$1');
 
 function lastRun(html: string): number {
