@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
 import { asking, fellBehind, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
-import { appendPosts, bumpCards, dropFeedPost, dropPost, findPost, framedSince, keepHeld, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards } from '@/app/board/patch'
+import { appendPosts, bumpCards, dropFeedPost, dropPost, feedPostOf, findPost, framedSince, keepHeld, lacksCard, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards } from '@/app/board/patch'
 import { askEarly, dropEarly, everyThread, freshRound, sharedThreads } from '@/app/board/lists'
 import { ASKS_KEY, type GetAsksResponse } from '@/contracts/ask'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
@@ -116,8 +116,22 @@ function threadMark(board: string, slug: string): string {
 function fillGap(mark: string, queryKey: QueryKey) {
   const query = queryClient.getQueryCache().find({ queryKey, type: 'active' })
   if (!query || query.state.data === undefined || query.state.fetchStatus !== 'idle' || !takeGap(mark)) return
+  readAgain(mark, queryKey)
+}
+
+function readAgain(mark: string, queryKey: QueryKey) {
   filling.add(mark)
-  void queryClient.refetchQueries({ queryKey, exact: true, type: 'active' }).finally(() => filling.delete(mark))
+  void queryClient.refetchQueries({ queryKey, exact: true, type: 'active' }, { cancelRefetch: false }).finally(() => filling.delete(mark))
+}
+
+function askOnReturn() {
+  freshRound()
+  for (const { queryKey, state } of queryClient.getQueryCache().findAll({ queryKey: boardKeys.board, type: 'active' })) {
+    if (state.data === undefined) continue
+    const [, board, list] = queryKey
+    if (list === 'threads') readAgain(listMark(String(board)), queryKey)
+    else if (list === undefined) readAgain(FEED_MARK, queryKey)
+  }
 }
 
 function fillAfter(mark: string, queryKey: QueryKey) {
@@ -145,10 +159,31 @@ async function withFrames<T>(mark: string, queryKey: QueryKey, ask: (seen: numbe
   }
 }
 
-function arrived(mark: string, queryKey: QueryKey, post: FeedPost) {
-  const frames = arriving.get(mark)
+function toFeed(post: FeedPost) {
+  queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, (data) => prependFeed(data, [post], FEED_MAX))
+}
+
+function landInFeed(post: FeedPost, put: (post: FeedPost) => void): boolean {
+  const frames = arriving.get(FEED_MARK)
   frames?.push(post)
-  framed(mark, post.postId, !!frames || queryClient.getQueryData(queryKey) !== undefined)
+  put(post)
+  return !!frames || queryClient.getQueryData(boardKeys.feed) !== undefined
+}
+
+function landInList(post: FeedPost): boolean {
+  const queryKey = boardKeys.threads(post.board)
+  const frames = arriving.get(listMark(post.board))
+  const cards = queryClient.getQueryData<ThreadCard[]>(queryKey)
+  frames?.push(post)
+  if (cards) queryClient.setQueryData<ThreadCard[]>(queryKey, landCard(cards, post))
+  return !!frames || (!!cards && !lacksCard(cards, post))
+}
+
+export function takeOwn(board: string, slug: string, subject: string, post: Post, state = { closed: false, sunk: false }) {
+  if (removedIds.has(post.id)) return
+  const own = feedPostOf(post, { board, slug, subject }, state)
+  landInFeed(own, toFeed)
+  landInList(own)
 }
 
 function landCard(cards: ThreadCard[], post: FeedPost): ThreadCard[] {
@@ -446,12 +481,12 @@ function onBoardFrames(take: (frame: ServerFrame) => void, board = '', slug = ''
   }
 }
 
-function feedFrame(frame: ServerFrame): FeedPost | null {
-  if (frame.type !== 'board_feed') return null
-  arrived(listMark(frame.board), boardKeys.threads(frame.board), frame)
-  arrived(FEED_MARK, boardKeys.feed, frame)
-  queryClient.setQueryData<ThreadCard[]>(boardKeys.threads(frame.board), (cards) => cards && landCard(cards, frame))
-  return frame
+function feedFrame(frame: ServerFrame, put = toFeed) {
+  if (frame.type !== 'board_feed') return
+  const list = listMark(frame.board)
+  framed(list, frame.postId, landInList(frame))
+  framed(FEED_MARK, frame.postId, landInFeed(frame, put))
+  fillAfter(list, boardKeys.threads(frame.board))
 }
 
 function picturesOf(frame: BoardPostRemoved): number {
@@ -502,8 +537,7 @@ export function useFeedEvents(take: (post: FeedPost) => void, drop: (postId: num
   useEffect(
     () =>
       onBoardFrames((frame) => {
-        const post = feedFrame(frame)
-        if (post) latest.current.take(post)
+        feedFrame(frame, latest.current.take)
         stateFrame(frame)
         countsFrame(frame)
         const removed = removedFrame(frame)
@@ -511,6 +545,7 @@ export function useFeedEvents(take: (post: FeedPost) => void, drop: (postId: num
       }),
     []
   )
+  useEffect(askOnReturn, [])
 }
 
 export function useFeedFrames() {
@@ -524,6 +559,7 @@ export function useFeedFrames() {
       }),
     []
   )
+  useEffect(askOnReturn, [])
 }
 
 export function useBoardEvents(board: string, slug: string) {

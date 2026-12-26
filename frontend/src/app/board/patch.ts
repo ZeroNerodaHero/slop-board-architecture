@@ -9,6 +9,7 @@ export type ThreadPages = InfiniteData<GetThreadResponse, number>
 
 const EXCERPT_CHARS = 140
 const LAST_REPLIES = 3
+const FEED_CHARS = 280
 
 function byId(a: Post, b: Post): number {
   return a.id - b.id
@@ -59,7 +60,12 @@ export function prependFeed(data: GetFeedResponse | undefined, posts: readonly F
   if (!data) return data
   const seen = new Set<number>()
   const merged = [...posts, ...data.posts].filter((post) => !seen.has(post.postId) && !!seen.add(post.postId))
-  return { ...data, posts: merged.slice(0, max) }
+  return { ...data, posts: merged.sort((a, b) => b.postId - a.postId).slice(0, max) }
+}
+
+export function feedPostOf(post: Post, at: Pick<FeedPost, 'board' | 'slug' | 'subject'>, state: Pick<FeedPost, 'closed' | 'sunk'>): FeedPost {
+  const { id, text, op, ...rest } = post
+  return { ...rest, ...at, ...state, postId: id, kind: op ? 'thread' : 'reply', text: [...text].slice(0, FEED_CHARS).join('') }
 }
 
 export function dropFeedPost(data: GetFeedResponse | undefined, postId: number): GetFeedResponse | undefined {
@@ -101,6 +107,15 @@ function lastOf(card: ThreadCard, post: FeedPost): LastReply[] | undefined {
   return [...card.last.filter((item) => item.no !== post.postId), reply].slice(-LAST_REPLIES)
 }
 
+function counted(card: ThreadCard, postId: number): boolean {
+  const last = card.last ?? []
+  return last.some((item) => item.no === postId) || (last.length === LAST_REPLIES && postId < last[0]!.no)
+}
+
+export function lacksCard(cards: readonly ThreadCard[], post: FeedPost): boolean {
+  return post.kind === 'reply' && !post.closed && !cards.some((card) => card.slug === post.slug)
+}
+
 function placed(cards: ThreadCard[], card: ThreadCard): ThreadCard[] {
   return [...cards.filter((item) => item.slug !== card.slug), card].sort(cardOrder)
 }
@@ -111,6 +126,7 @@ export function bumpCards(cards: ThreadCard[] | undefined, post: FeedPost): Thre
   if (post.kind === 'thread') return card ? cards : placed(cards, cardOf(post))
   if (!card) return cards
   if (post.closed) return cards.filter((item) => item !== card)
+  if (counted(card, post.postId)) return cards
   return placed(cards, {
     ...card,
     replies: card.replies + 1,
