@@ -190,7 +190,13 @@ export function SiteNews() {
   const { posts: headlines, loading, failed, retrying, retry } = useSiteNews()
   const show = newsSlot({ loading, failed, count: headlines.length })
   return (
-    <div className="grid shrink-0 gap-6 md:grid-cols-[minmax(0,4fr)_minmax(0,7fr)]">
+    <div className="grid shrink-0 gap-6 md:grid-cols-[minmax(0,7fr)_minmax(0,4fr)]">
+      <section aria-labelledby="new-title" data-title="new posts" className={PANE}>
+        <h2 className="flex min-h-9 items-center">
+          <NewPill />
+        </h2>
+        <NewPosts />
+      </section>
       <section aria-labelledby="home-news-title" data-title="site news" className={PANE}>
         <h2 className="flex min-h-9 items-center">
           <Link id="home-news-title" to="/news" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm', NEWS_LINK)}>
@@ -243,12 +249,6 @@ export function SiteNews() {
             </div>
           </div>
         </div>
-      </section>
-      <section aria-labelledby="new-title" data-title="new posts" className={PANE}>
-        <h2 className="flex min-h-9 items-center">
-          <NewPill />
-        </h2>
-        <NewPosts />
       </section>
     </div>
   )
