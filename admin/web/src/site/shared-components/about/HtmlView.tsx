@@ -50,6 +50,8 @@ function render(node: Node, key: string, look: Look): ReactNode {
   const kids = Array.from(node.childNodes, (child, i) => render(child, `${key}.${i}`, look));
   if (tag === 'br') return <br key={key} />;
   if (tag === 'wbr') return <wbr key={key} />;
+  const { lineHeight = '' } = (node as HTMLElement).style ?? {};
+  const style = lineHeight ? { lineHeight } : undefined;
   if (tag === 'a') {
     const raw = node.getAttribute('href') ?? '';
     const path = look.site ? sitePath(raw) : null;
@@ -57,18 +59,18 @@ function render(node: Node, key: string, look: Look): ReactNode {
     if (!href) return <span key={key}>{kids}</span>;
     if (look.plain)
       return (
-        <span data-link key={key} className="text-primaryBlue">
+        <span data-link key={key} className="text-primaryBlue" style={style}>
           {kids}
         </span>
       );
     if (path)
       return (
-        <SiteLink data-link key={key} href={path} className={LINK}>
+        <SiteLink data-link key={key} href={path} className={LINK} style={style}>
           {kids}
         </SiteLink>
       );
     return (
-      <ExternalLink data-link key={key} href={href} from={look.from} className={LINK}>
+      <ExternalLink data-link key={key} href={href} from={look.from} className={LINK} style={style}>
         {kids}
       </ExternalLink>
     );
@@ -76,7 +78,7 @@ function render(node: Node, key: string, look: Look): ReactNode {
   const size = tag === 'span' ? textSize(node.getAttribute('data-size')) : null;
   if (size)
     return (
-      <span key={key} data-size={size}>
+      <span key={key} data-size={size} style={style}>
         {kids}
       </span>
     );
@@ -92,9 +94,8 @@ function render(node: Node, key: string, look: Look): ReactNode {
   const cls = TAGS[tag];
   if (cls === undefined) return <span key={key}>{kids}</span>;
   const Tag = tag as 'p';
-  const { lineHeight = '' } = (node as HTMLElement).style ?? {};
   return (
-    <Tag key={key} className={cls || undefined} style={lineHeight ? { lineHeight } : undefined}>
+    <Tag key={key} className={cls || undefined} style={style}>
       {kids}
     </Tag>
   );
