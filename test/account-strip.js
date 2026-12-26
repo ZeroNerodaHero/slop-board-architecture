@@ -17,9 +17,9 @@ const SIZES = [
   [740, 360]
 ];
 const ROOM = [
-  { width: 320, height: 568, text: 100, counts: 11, bar: 9 },
+  { width: 320, height: 568, text: 100, counts: 10, bar: 9 },
   { width: 360, height: 740, text: 100, counts: 15, bar: 11.5 },
-  { width: 320, height: 568, text: 125, counts: 9, bar: 8 },
+  { width: 320, height: 568, text: 125, counts: 10, bar: 8 },
   { width: 360, height: 740, text: 125, counts: 6, bar: 10.5 },
   { width: 390, height: 844, text: 125, counts: 8, bar: 14 }
 ];

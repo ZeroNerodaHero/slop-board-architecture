@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { type Followed, groupWords, type Server } from '@/infra/api';
 import { openOverAccount } from '@/infra/atoms/account-over';
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { openDmWith } from '@/infra/atoms/dm-atoms';
+import { openDmWith, shieldedDmsAtom } from '@/infra/atoms/dm-atoms';
 import { followingAtom, followingFailedAtom, followNoteAtom, loadFollowing, retryFollowing, searchQueryAtom } from '@/infra/atoms/follow-atoms';
 import { loadMyServers, loadServers, myServersAtom, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms';
 import { PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
@@ -15,6 +15,7 @@ import { dmUnreadAtom, groupUnreadAtom } from '@/infra/atoms/unread-atoms';
 import { groupPath } from '@/infra/group-slugs';
 import { unreadLabel } from '@/infra/unread';
 import { Button } from '@/shared-components/Button';
+import { ChatMark } from '@/shared-components/ChatMark';
 import { Face } from '@/shared-components/Face';
 import { Results } from '@/shared-components/Friends';
 import { FollowingSkeleton } from '@/shared-components/FriendsSkeleton';
@@ -27,7 +28,7 @@ import { compactCount } from '@/utils/count';
 
 const RESULTS_GAP = 4;
 
-const ROW = cn(PHONE_ROW, 'gap-3 px-[13px]');
+const ROW = cn(PHONE_ROW, 'group/row gap-3 px-[13px]');
 
 function AccountSection({ id, word, note, folded, onFold, children }: { id: string; word: string; note: string; folded: boolean; onFold: () => void; children: ReactNode }) {
   return (
@@ -63,11 +64,17 @@ function RowFace({ person }: { person: Followed }) {
 }
 
 function RowEnd({ unread, children }: { unread: number; children?: ReactNode }) {
-  return <span className={cn('shrink-0 font-code text-[11px]', unread > 0 ? 'text-primaryBlue' : 'text-textTertiary')}>{unread > 0 ? `${compactCount(unread)} new` : children}</span>;
+  return (
+    <span className="flex shrink-0 items-center gap-2.5 text-textTertiary">
+      {unread > 0 && <span className="font-code text-[11px] text-primaryBlue">{compactCount(unread)} new</span>}
+      {children}
+    </span>
+  );
 }
 
 function FriendRow({ person }: { person: Followed }) {
   const unread = useAtomValue(dmUnreadAtom).get(person.name) ?? 0;
+  const shielded = useAtomValue(shieldedDmsAtom).some((d) => d.name === person.name);
   const word = PRESENCE_WORD[person.presence];
   return (
     <li>
@@ -75,13 +82,15 @@ function FriendRow({ person }: { person: Followed }) {
         id={`friend-${person.name}`}
         type="button"
         data-presence={person.presence}
-        aria-label={`chat with ${person.name} · ${word}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}`}
+        aria-label={`message ${person.name}${shielded ? ', shielded' : ''} · ${word}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}`}
         onClick={() => openOverAccount(() => openDmWith(person.name))}
         className={ROW}
       >
         <RowFace person={person} />
         <PhoneWords name={person.name} note={word} />
-        <RowEnd unread={unread}>dm</RowEnd>
+        <RowEnd unread={unread}>
+          <ChatMark shielded={shielded} />
+        </RowEnd>
       </button>
     </li>
   );
@@ -181,7 +190,7 @@ export function PhoneFriends({ open, onPick }: { open: boolean; onPick: () => vo
   const empty = !(on.has('friends') && friends.length > 0) && shown.every((s) => !s);
 
   let body: ReactNode;
-  if (searching) body = <Results side="left" open={open} onPick={onPick} gap={RESULTS_GAP} className="overflow-visible" />;
+  if (searching) body = <Results phone side="left" open={open} onPick={onPick} gap={RESULTS_GAP} className="overflow-visible" />;
   else if (all === undefined && failed)
     body = (
       <div id="friends-failed" className="flex flex-col items-center justify-center gap-3 px-3 py-12 text-center">
