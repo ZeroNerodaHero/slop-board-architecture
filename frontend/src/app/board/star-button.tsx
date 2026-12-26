@@ -48,7 +48,7 @@ export function ThreadStar({ phone, thread, newest }: { phone: boolean; thread: 
 
 const TILE_STAR =
   'absolute inline-flex items-center justify-center rounded-control border border-primaryStroke bg-background/85 text-textPrimary outline-none hover:border-primaryBlue focus-visible:border-primaryBlue'
-const TILE_STAR_OFF = 'opacity-0 focus-visible:opacity-100 group-focus-within/tile:opacity-100 group-hover/tile:opacity-100'
+const TILE_STAR_OFF = 'opacity-0 group-has-[:focus-visible]/tile:opacity-100 group-hover/tile:opacity-100'
 
 interface TileStarProps {
   thread: Starred
@@ -69,6 +69,7 @@ export function TileStar({ thread, on, plain, low, onPress }: TileStarProps) {
         aria-label="favorite"
         aria-pressed={on}
         onClick={(e) => {
+          if (e.detail > 0) e.currentTarget.blur()
           onPress?.(e)
           setFavorite(thread, !on)
         }}

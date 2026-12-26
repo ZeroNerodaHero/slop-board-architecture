@@ -321,6 +321,55 @@ const TESTS = {
     await page.keyboard.press('Enter');
     await until(page, ({ none, focus }) => none === 'star a thread to keep it here' && focus === 'home-favorites-title', 'none is left');
   },
+  async noStarLeft(browser, engine) {
+    const state = world({ kept: opened(6), watches: starred(20, 4) });
+    const page = await visit(await start(browser, state));
+    await until(page, ({ tiles }) => tiles.length === 6, 'tiles');
+    const star = (i) => page.locator('#home-threads [data-star]').nth(i);
+    const away = async (what) => {
+      await page.mouse.move(1000, 6);
+      await wait(250);
+      const now = await look(page);
+      expect(now.tiles.every(({ seen }) => seen === 0), `${what}: a star stays on ${now.tiles.filter(({ seen }) => seen).map(({ slug }) => slug)}`);
+      expect(!now.tiles.some(({ slug }) => slug === now.focus), `${what}: the focus is on ${now.focus}`);
+    };
+    await page.locator('#home-recent-list a').nth(1).hover();
+    await star(1).click();
+    await until(page, ({ tiles }) => tiles[1].on, 'on with the mouse');
+    await star(1).click();
+    await until(page, ({ tiles }) => !tiles[1].on, 'off with the mouse');
+    await away('recent, on and off');
+    await page.locator('#home-favorites-title').click();
+    await until(page, ({ tiles }) => tiles.length === 4, 'the favorites');
+    await page.locator('#home-favorites-list a').nth(1).hover();
+    await star(1).click();
+    await until(page, (now) => slugs(now) === 't20 t22 t23', 'one taken off with the mouse');
+    await away('favorites, one taken off');
+    await page.locator('#home-favorites-list a').nth(0).hover();
+    await star(0).hover();
+    await page.mouse.down();
+    await page.mouse.move(1000, 6);
+    await page.mouse.up();
+    await wait(250);
+    const dropped = await look(page);
+    expect(slugs(dropped) === 't20 t22 t23' && dropped.tiles.every(({ seen }) => seen === 0), `a press let go elsewhere: ${JSON.stringify(dropped.tiles)}`);
+    await star(0).focus();
+    await page.keyboard.press('Space');
+    await until(page, (now) => slugs(now) === 't22 t23' && now.focus === 't22' && now.tiles[0].seen === 1, 'the keyboard goes on to the next star');
+    await star(0).evaluate((el) => el.click());
+    await until(page, (now) => slugs(now) === 't23' && now.focus === 't23' && now.tiles[0].seen === 1, 'a screen reader too');
+    await page.keyboard.press('Enter');
+    await until(page, ({ none, focus }) => none !== null && focus === 'home-favorites-title', 'none is left');
+    await page.context().close();
+    const { defaultBrowserType, ...tablet } = playwright.devices['iPad Pro 11 landscape'];
+    const touched = world({ kept: opened(3) });
+    const context = await start({ newContext: (options) => browser.newContext({ ...options, ...tablet }) }, touched);
+    const touch = await visit(context);
+    await until(touch, ({ tiles }) => tiles.length === 3, 'tiles on a touch screen');
+    await touch.locator('#home-threads [data-star]').nth(0).tap();
+    const tapped = await until(touch, ({ tiles }) => tiles[0].on, 'on with a finger');
+    expect(!tapped.tiles.some(({ slug }) => slug === tapped.focus), `the focus after a finger is on ${tapped.focus}`);
+  },
   async emptyAndFailed(browser, engine) {
     const state = world({ kept: opened(3) });
     const page = await visit(await start(browser, state, { tab: 'favorites' }));
