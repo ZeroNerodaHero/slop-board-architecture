@@ -7,6 +7,7 @@ interface NoticeDialogProps {
   title: string;
   message?: string;
   icon?: RemixiconComponentType;
+  keeps?: (by: 'press' | 'back') => boolean;
   onClose: () => void;
 }
 
@@ -27,7 +28,7 @@ export function noticeParts(text: string): { title: string; message?: string } {
   return { title: text.slice(0, at), message: text.slice(at + 2) || undefined };
 }
 
-export function NoticeDialog({ id, title, message, icon, onClose }: NoticeDialogProps) {
+export function NoticeDialog({ id, title, message, icon, keeps, onClose }: NoticeDialogProps) {
   const hero = icon ?? noticeIcon(title, message);
   return (
     <ConfirmDialog
@@ -39,14 +40,15 @@ export function NoticeDialog({ id, title, message, icon, onClose }: NoticeDialog
       alone
       message={message}
       yes="ok"
+      keeps={keeps}
       onYes={onClose}
       onNo={onClose}
     />
   );
 }
 
-export function TextNotice({ id, text, onClose }: { id: string; text: string; onClose: () => void }) {
+export function TextNotice({ id, text, keeps, onClose }: Pick<NoticeDialogProps, 'id' | 'keeps' | 'onClose'> & { text: string }) {
   if (!text) return null;
   const { title, message } = noticeParts(text);
-  return <NoticeDialog id={id} title={title} message={message} onClose={onClose} />;
+  return <NoticeDialog id={id} title={title} message={message} keeps={keeps} onClose={onClose} />;
 }

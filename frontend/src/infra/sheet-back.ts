@@ -33,6 +33,7 @@ let leaving = false;
 let closing = false;
 let at = 0;
 let fromBelow = false;
+let backAt = Number.NEGATIVE_INFINITY;
 let onSheet = false;
 let page: { state: Exclude<State, null>; url: string } | null = null;
 
@@ -41,6 +42,7 @@ const change = (more: object) => window.history.replaceState({ ...stateNow(), ..
 
 export const marked = () => Boolean(stateNow()?.[KEY]);
 export const openedOnSheet = () => onSheet;
+export const sinceBack = () => performance.now() - backAt;
 
 function note() {
   at = Number(stateNow()?.idx ?? 0);
@@ -86,6 +88,7 @@ function onPop() {
   const top = stack.pop();
   if (!top) return;
   if (top.dismiss() === false) stack.push(top);
+  backAt = performance.now();
   if (stack.length > 0) mark();
 }
 
