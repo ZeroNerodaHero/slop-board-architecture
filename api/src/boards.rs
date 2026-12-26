@@ -45,6 +45,7 @@ const CARD_DEFAULT: i64 = 50;
 const CARD_ALL_MAX: i64 = 300;
 const POST_PAGE: i64 = 200;
 const WATCH_CAP: i64 = 100;
+const WATCH_LOCK: i32 = 7_314;
 const BLOG_FRESH: Duration = Duration::from_secs(60);
 const BLOG_STALE: Duration = Duration::from_secs(3600);
 const BLOG_FALLBACK: &str = "https://blog.nodentity.xyz";
@@ -2139,8 +2140,10 @@ struct SeenBody {
 async fn watch_put(State(s): State<AppState>, Path((board, slug)): Path<(String, String)>, Me(me): Me, body: Option<Json<SeenBody>>) -> Result<Response, ApiError> {
     let me = require_account(me).await?;
     let found = find_thread(&s, &board, &slug).await?;
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM board_watches WHERE user_id = $1").bind(me.id).fetch_one(&s.db).await?;
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM board_watches WHERE user_id = $1 AND thread_id = $2)").bind(me.id).bind(found.id).fetch_one(&s.db).await?;
+    let mut tx = s.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))").bind(WATCH_LOCK).bind(me.id).execute(&mut *tx).await?;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM board_watches WHERE user_id = $1").bind(me.id).fetch_one(&mut *tx).await?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM board_watches WHERE user_id = $1 AND thread_id = $2)").bind(me.id).bind(found.id).fetch_one(&mut *tx).await?;
     if count >= WATCH_CAP && !exists {
         return Err(coded(StatusCode::CONFLICT, "100 favorites at most", "watch_limit"));
     }
@@ -2153,8 +2156,9 @@ async fn watch_put(State(s): State<AppState>, Path((board, slug)): Path<(String,
     .bind(me.id)
     .bind(found.id)
     .bind(seen)
-    .execute(&s.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
@@ -5485,6 +5489,67 @@ mod tests {
         assert_eq!((kept, status, fits), (StatusCode::NO_CONTENT, StatusCode::CONFLICT, StatusCode::NO_CONTENT));
         assert_eq!((said["error"].clone(), said["code"].clone()), (json!(format!("{WATCH_CAP} favorites at most")), json!("watch_limit")));
         assert_eq!(count as i64, WATCH_CAP);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_two_favorites_at_once_stop_at_the_cap() {
+        let mut at = Starred::new("two", 1000).await;
+        at.s.db = crate::db_pool::options().max_connections(4).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+        sqlx::query(
+            "WITH made AS (INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) SELECT $1, 'more' || n, 'more', '\x01', 10, true FROM generate_series(1, $3) n RETURNING id)
+             INSERT INTO board_watches (user_id, thread_id) SELECT $2, id FROM made",
+        )
+        .bind(at.board)
+        .bind(at.me.id)
+        .bind(WATCH_CAP as i32 - 2)
+        .execute(&at.s.db)
+        .await
+        .unwrap();
+        for new in ["left", "right"] {
+            card_thread(&at.s.db, at.board, new, false, false, 1.0).await;
+        }
+        let stored = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM board_watches WHERE user_id = $1").bind(at.me.id).fetch_one(&at.s.db);
+        let before = stored().await.unwrap();
+        let mut hold = at.s.db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(at.me.id).execute(&mut *hold).await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+        let release = async {
+            let mut waiting = 0;
+            for _ in 0..200 {
+                waiting = sqlx::query_scalar::<_, i64>(
+                    "WITH RECURSIVE behind AS (
+                         SELECT $1 AS pid UNION SELECT a.pid FROM pg_stat_activity a JOIN behind b ON b.pid = ANY(pg_blocking_pids(a.pid))
+                     ) SELECT count(*) - 1 FROM behind",
+                )
+                .bind(holder)
+                .fetch_one(&at.s.db)
+                .await
+                .unwrap();
+                if waiting >= 2 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            hold.rollback().await.unwrap();
+            waiting
+        };
+        let (left, right, waiting) = tokio::join!(at.star("left"), at.star("right"), release);
+        let after = stored().await.unwrap();
+        let (saved, refused): (Vec<_>, Vec<_>) = [left, right].into_iter().partition(Result::is_ok);
+        let saved: Vec<StatusCode> = saved.into_iter().map(|r| r.unwrap().status()).collect();
+        let mut said = Vec::new();
+        for no in refused {
+            let no = no.unwrap_err().into_response();
+            let status = no.status();
+            let body: Value = serde_json::from_slice(&axum::body::to_bytes(no.into_body(), usize::MAX).await.unwrap()).unwrap();
+            said.push((status, body["error"].clone(), body["code"].clone()));
+        }
+        at.clear().await;
+        assert_eq!(waiting, 2, "both saves were under way together");
+        assert_eq!((before, after), (WATCH_CAP - 1, WATCH_CAP));
+        assert_eq!(saved, [StatusCode::NO_CONTENT]);
+        assert_eq!(said, [(StatusCode::CONFLICT, json!("100 favorites at most"), json!("watch_limit"))]);
     }
 
     #[tokio::test]
