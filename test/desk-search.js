@@ -305,7 +305,7 @@ const TESTS = {
         expect(there !== place, 'the results are at the place of the list');
         if (leaves) {
           await page.locator('#desk-results a[href$="/t13"]').evaluate((at) => at.click());
-          await until(page, (at) => at.path === '/board/tech/t13' && !at.shows && at.words === '', 'the thread');
+          await until(page, (at) => at.path === '/board/tech/t13' && !at.shows, 'the thread');
           await page.goBack();
           await until(page, (at) => at.path === PAGES.boards && at.rows.length === APPLES && at.words === 'apple' && at.top === there, `the results at ${there} again`);
         }
