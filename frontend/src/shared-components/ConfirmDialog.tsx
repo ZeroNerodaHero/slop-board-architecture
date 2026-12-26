@@ -37,6 +37,7 @@ interface ConfirmDialogProps {
   error?: string;
   onSave?: () => void | Promise<unknown>;
   dirty?: boolean;
+  keeps?: (by: 'press' | 'back') => boolean;
   onYes: () => void;
   onNo: () => void;
 }
@@ -79,6 +80,7 @@ function ConfirmBox({
   error,
   onSave,
   dirty = true,
+  keeps,
   onYes,
   onNo
 }: ConfirmDialogProps) {
@@ -121,6 +123,9 @@ function ConfirmBox({
   const close = () => {
     if (!held) dialogRef.current?.close();
   };
+  const pressed = () => {
+    if (!keeps?.('press')) close();
+  };
   const sayYes = () => {
     saidYes.current = true;
     close();
@@ -139,14 +144,14 @@ function ConfirmBox({
     setRefused((n) => n + 1);
   };
   const onCancel = (e: SyntheticEvent<HTMLDialogElement>) => {
-    if (held) e.preventDefault();
+    if (held || keeps?.('back')) e.preventDefault();
   };
-  useSheetBack(() => !held && close());
+  useSheetBack(() => !held && !keeps?.('back') && close());
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget;
   };
   const onClick = (e: MouseEvent<HTMLDialogElement>) => {
-    if (pressedBackdrop.current && e.target === e.currentTarget) close();
+    if (pressedBackdrop.current && e.target === e.currentTarget) pressed();
   };
 
   return (
@@ -186,7 +191,7 @@ function ConfirmBox({
         {title}
       </h2>
       {closable && (
-        <button id={`${id}-close`} type="button" aria-label="close" disabled={held} onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
+        <button id={`${id}-close`} type="button" aria-label="close" disabled={held} onClick={pressed} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
           <RiCloseLine size={14} aria-hidden />
         </button>
       )}
@@ -214,7 +219,7 @@ function ConfirmBox({
       {error && error !== closedError && <TextNotice id={`${id}-error-dialog`} text={error} onClose={() => setClosedError(error)} />}
       {alone ? (
         <div className={cn(FOOT, (HeroIcon || message || children) && 'mt-5')}>
-          <Button id={`${id}-ok`} size="sm" variant={yesVariant === 'secondary' ? 'secondary' : 'primary'} onClick={close}>
+          <Button id={`${id}-ok`} size="sm" variant={yesVariant === 'secondary' ? 'secondary' : 'primary'} onClick={pressed}>
             {yes}
           </Button>
         </div>

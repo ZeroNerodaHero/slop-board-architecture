@@ -1067,6 +1067,93 @@ const refusedOver = (sheet) => async (at) => {
   await okay(page);
   same([await told(page), sheet ? await page.locator(sheet[1]).count() : 1], [{ sheet: '', strip: '', bar: 'draft' }, 1], 'after ok');
 };
+const middleOf = async (page, at) => {
+  const box = await page.locator(at).boundingBox();
+  return [box.x + box.width / 2, box.y + box.height / 2];
+};
+const tapsAt = async (page, at, gaps) => {
+  const [x, y] = await middleOf(page, at);
+  await page.touchscreen.tap(x, y);
+  for (const gap of gaps) {
+    await wait(gap);
+    await page.touchscreen.tap(x, y);
+  }
+};
+const holds = async (page, key, ms) => {
+  await page.keyboard.down(key);
+  await wait(300);
+  for (const end = Date.now() + ms; Date.now() < end; await wait(40)) await page.keyboard.down(key);
+  await page.keyboard.up(key);
+};
+const LEAVES = {
+  ok: (page) => page.locator('#about-status-notice-ok').tap(),
+  x: (page) => page.locator('#about-status-notice-close').tap(),
+  outside: (page) => page.touchscreen.tap(190, 90),
+  escape: (page) => page.keyboard.press('Escape'),
+  back: (page) => page.goBack()
+};
+const staysThenLeaves = async (at, page, leave) => {
+  await isTold(page, true, 'after the first press');
+  await wait(700);
+  await isTold(page, true, 'a second later');
+  await LEAVES[leave](page);
+  await page.locator('#about-status-notice').waitFor({ state: 'detached', timeout: 3000 });
+  await wait(500);
+  same([await told(page), await page.locator('#about-editor').count(), at.api.published.length, at.api.live], [{ sheet: '', strip: '', bar: 'draft' }, 1, 1, 'start'], `after ${leave}`);
+};
+const blockLeftBy = (press, leave) => async (at) => {
+  const { page, answer } = await pressThen(at, REFUSALS['a server that is down']);
+  await type(page, ' ab');
+  answer();
+  await until(async () => (await told(page)).strip === 'not published', 'the strip');
+  await wait(300);
+  await press(page);
+  await page.locator('#about-block-modal').waitFor({ state: 'detached' });
+  await staysThenLeaves(at, page, leave);
+};
+const publishPressed = (press, leave, refusal) => async (at) => {
+  const { api, open } = at;
+  const page = await open();
+  await type(page, ' mine');
+  await until(() => api.md === 'start mine', 'the words saved');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !history.state?.mobileSheet);
+  await wait(300);
+  [api.refuses, api.why] = REFUSALS[refusal];
+  await press(page);
+  await staysThenLeaves(at, page, leave);
+};
+const quickOk = async (at) => {
+  const { page, answer } = await pressThen(at, REFUSALS['a server that is down']);
+  await type(page, ' ab');
+  answer();
+  await until(async () => (await told(page)).strip === 'not published', 'the strip');
+  await page.locator('#about-modal-close').tap();
+  await page.locator('#about-status-notice-ok').waitFor();
+  await page.locator('#about-status-notice-ok').tap();
+  await page.locator('#about-status-notice').waitFor({ state: 'detached', timeout: 3000 });
+  await wait(300);
+  same(await told(page), { sheet: '', strip: '', bar: 'draft' }, 'after ok');
+};
+const twice = (page) => page.evaluate(async () => {
+  history.back();
+  await new Promise((done) => setTimeout(done, 200));
+  history.back();
+});
+const UNREAD = {
+  'two taps on the x of the block, 150 ms apart': blockLeftBy((page) => tapsAt(page, '#about-modal-close', [150]), 'ok'),
+  'two taps on the x of the block, 300 ms apart': blockLeftBy((page) => tapsAt(page, '#about-modal-close', [300]), 'outside'),
+  'two taps on the x of the block, 420 ms apart': blockLeftBy((page) => tapsAt(page, '#about-modal-close', [420]), 'x'),
+  'four taps on the x of the block': blockLeftBy((page) => tapsAt(page, '#about-modal-close', [200, 200, 200]), 'escape'),
+  'escape pressed twice': blockLeftBy((page) => page.keyboard.press('Escape').then(() => wait(200)).then(() => page.keyboard.press('Escape')), 'escape'),
+  'escape held': blockLeftBy((page) => holds(page, 'Escape', 700), 'back'),
+  'back pressed twice': blockLeftBy(twice, 'back'),
+  'enter held on the x of the block': blockLeftBy((page) => page.locator('#about-modal-close').focus().then(() => holds(page, 'Enter', 700)), 'ok'),
+  'two taps on publish, 200 ms apart': publishPressed((page) => tapsAt(page, '#about-done', [200]), 'outside', 'a server that is down'),
+  'two taps on publish, 320 ms apart': publishPressed((page) => tapsAt(page, '#about-done', [320]), 'ok', 'a cut connection'),
+  'enter held on publish': publishPressed((page) => page.locator('#about-done').focus().then(() => holds(page, 'Enter', 900)), 'ok', 'a server that is down')
+};
 const typingGoesOn = failedPress(async ({ api, page, cut, says, shut }) => {
   await type(page, ' and');
   await cut(false);
@@ -1401,6 +1488,8 @@ const CASES = {
   ...Object.fromEntries(Object.entries(REFUSALS).map(([what, refusal], i) => [`a publish refused while a block is typed in is told after the block, ${what}`, waitsForBlock(refusal, ['x', 'escape', 'back'][i % 3])])),
   'a refusal that waits for the open block stands in the bar while the screen is turned': Object.assign(waitsWhileTurned, { views: ['phone'] }),
   'a refusal that waits for the open block is dropped when the page turns out to be public': Object.assign(landsBehindBlock, { views: ['phone'] }),
+  ...Object.fromEntries(Object.entries(UNREAD).map(([what, run]) => [`the reason sheet stands after ${what}`, Object.assign(run, { views: ['phone'] })])),
+  'an ok right after the block is closed closes the reason sheet': Object.assign(quickOk, { views: ['phone'] }),
   'a publish refused with a picked block opens its sheet at once': Object.assign(refusedOver(null), { views: ['phone'] }),
   'a publish refused over the size sheet opens its sheet at once': Object.assign(refusedOver(['#about-settings', '#about-settings-dialog']), { views: ['phone'] }),
   'a publish refused over the remove all sheet opens its sheet at once': Object.assign(refusedOver(['#about-remove-all', '#about-remove-all-confirm']), { views: ['phone'] }),

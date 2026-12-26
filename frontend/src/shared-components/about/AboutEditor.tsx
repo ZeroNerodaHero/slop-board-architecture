@@ -88,6 +88,7 @@ import { PHONE_SEG_TOOL, SEG_TOOL, TOOL } from './tool';
 import { useSteadyWidth } from './useBarShift';
 import { TYPING, useFocusAcross } from './useFocusAcross';
 import { usePressGuard } from './usePressGuard';
+import { useUnreadSheet } from './useUnreadSheet';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
 import { DESIGN_WIDTH } from './drawing-cost';
@@ -1771,6 +1772,7 @@ export function AboutEditor({
   const told = (status !== NOT_SAVED && status) || refusal || status;
   const wordOnly = compact && refusal !== '' && (refusal === NOT_PUBLISHED || modalBlock !== undefined);
   const sheetSays = !compact || told === NOT_SAVED || (told === refusal && wordOnly) ? '' : told;
+  const keepsReason = useUnreadSheet('about-status-notice', compact, sheetSays !== '');
   const unpublished = told !== '' && told === refusal;
   const sayNow = unsaved && !unpublished ? NOT_SAVED : told || (cut ? TOO_LONG : changed ? 'draft' : '');
   const retryButton = unsaved && (
@@ -2048,6 +2050,7 @@ export function AboutEditor({
         <TextNotice
           id="about-status-notice"
           text={sheetSays}
+          keeps={keepsReason}
           onClose={() => {
             if (!window.matchMedia(MOBILE_QUERY).matches) return;
             setStatus('');
