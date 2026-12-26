@@ -498,3 +498,20 @@ test('a composed word chromium takes back in two steps goes back in one', () => 
   undo([1, 0]);
   assert.equal(html(), was);
 });
+
+test('a break taken back is written by the editor only when it is alone and beside a space', () => {
+  put('<p>we<br> summer</p>', 'we<br> summer', 1, 2);
+  assert.equal(press('deleteContentBackward'), false);
+  assert.equal(text(), 'we summer');
+  put('<p>we <br>\u200b<br>summer</p>', 'we <br>\u200b<br>summer', 1, 4);
+  assert.equal(press('deleteContentBackward'), true);
+  put('<p>we <br>summer</p>', 'we <br>summer', 0, 2);
+  assert.equal(press('deleteContentBackward'), true);
+});
+
+test('enter over a pick that ends in the second row of a quote leaves the third row in the quote', () => {
+  open('one\n\n> aa\n> **six ten**\n> end');
+  pick([0, 3], [1, 6]);
+  assert.equal(press('insertParagraph'), false);
+  assert.equal(text(), 'one\n\n**ten**\n\n> end');
+});
