@@ -413,6 +413,11 @@ export class ChatRoom {
     () => store.get(this.phaseAtom) === 'open' && store.get(this.loadedAtom)
   );
 
+  private readonly newestAgain = askAgain(
+    () => void this.loadNewest(this.channel),
+    () => store.get(this.phaseAtom) === 'open' && this.unheld.has(this.channel)
+  );
+
   private followed = false;
   private followCheck: ReturnType<typeof setTimeout> | null = null;
 
@@ -443,7 +448,7 @@ export class ChatRoom {
   private goesDown = false;
   private saidAway: ChatLine[] = [];
   private hears = new Set<{ channel: string; lines: ChatLine[] }>();
-  private newestAsks = new Map<string, Promise<boolean>>();
+  private newestAsks = new Map<string, { work: Promise<boolean> }>();
   private unheld = new Set<string>();
   private life = {};
   private unread = new Set<string>();
@@ -574,6 +579,7 @@ export class ChatRoom {
       if (pinned) this.seams.delete(channel);
       this.life = {};
       this.newestAsks.clear();
+      this.newestAgain.stop();
       this.resetHistory();
       if (pinned && this.seal) {
         this.swapLines([]);
@@ -1312,7 +1318,10 @@ export class ChatRoom {
   }
 
   private roomBelow(): boolean {
-    if (!this.hasRoom(MOST_LINES)) this.fit();
+    if (!this.hasRoom(MOST_LINES)) {
+      this.grew = 'newer';
+      this.fit();
+    }
     return this.hasRoom(this.mostUnderHand());
   }
 
@@ -2022,6 +2031,7 @@ export class ChatRoom {
     const left = this.channel;
     const away = this.pinned;
     if (left) this.leaveLines();
+    this.newestAgain.stop();
     this.channel = next;
     store.set(this.channelAtom, next);
     this.newVisit();
@@ -2065,7 +2075,7 @@ export class ChatRoom {
     if (named.length > 0) this.lands(order);
     else this.knownSince(order);
     for (const [name, raw] of named) {
-      if (this.filedAfter(name, order)) continue;
+      if (this.filedAfter(name, order) || this.sealedUnheld(name)) continue;
       const fresh = Array.isArray(raw) && !this.sealNext.get(name) ? raw.map(fromWire) : [];
       const tail = this.tailOf(name);
       const shown = asked ? asked.late.redo(fresh, name) : fresh;
@@ -2156,6 +2166,7 @@ export class ChatRoom {
     this.tails.delete(name);
     this.unheld.delete(name);
     this.newestAsks.delete(name);
+    if (name === this.channel) this.goesDown = false;
     this.seams.delete(name);
     this.doubts.delete(name);
     this.filed.set(name, ++asks);
@@ -2257,6 +2268,8 @@ export class ChatRoom {
       store.set(this.channelAtom, to);
       if (shownServer === this.key) store.set(chatChannelAtom, to);
     }
+    const asked = [from, to].filter((name) => this.newestAsks.delete(name)).length > 0;
+    if (asked && (this.unheld.has(to) || (this.channel === to && this.goesDown))) void this.loadNewest(to);
   }
 
   private tailOf(channel: string): ChatLine[] {
@@ -2287,6 +2300,12 @@ export class ChatRoom {
     }
     if (!loaded || Object.keys(unheard).length > 0) this.seedChannels(unheard, asked);
     else this.startDoubts();
+  }
+
+  private sealedUnheld(channel: string): boolean {
+    if (!this.seal || !this.unheld.has(channel)) return false;
+    if (channel === this.channel) void this.loadNewest(channel);
+    return true;
   }
 
   private wearReactions(channel: string, page: ChatLine[], late: Late<ChatLine>) {
@@ -2556,28 +2575,32 @@ export class ChatRoom {
 
   private loadNewest(channel: string): Promise<boolean> {
     const going = this.newestAsks.get(channel);
-    if (going) return going;
-    const work = this.askNewest(channel).finally(() => {
-      if (this.newestAsks.get(channel) === work) this.newestAsks.delete(channel);
+    if (going) return going.work;
+    const ask = { work: Promise.resolve(false) };
+    const latest = () => this.newestAsks.get(channel) === ask;
+    this.newestAsks.set(channel, ask);
+    ask.work = this.askNewest(channel, latest).finally(() => {
+      if (latest()) this.newestAsks.delete(channel);
     });
-    this.newestAsks.set(channel, work);
-    return work;
+    return ask.work;
   }
 
-  private async askNewest(channel: string): Promise<boolean> {
+  private async askNewest(channel: string, latest: () => boolean): Promise<boolean> {
     const { life, checks } = this;
     const same = this.accountStays();
-    const wanted = () => same() && this.life === life && (channel === this.channel ? this.goesDown || (!this.pinned && this.unheld.has(channel)) : this.unheld.has(channel));
+    const wanted = () => same() && this.life === life && latest() && (channel === this.channel ? this.goesDown || (!this.pinned && this.unheld.has(channel)) : this.unheld.has(channel));
     const late = this.late.open();
     const heard = this.hearLines(channel);
     const order = ++asks;
+    if (channel === this.channel) this.newestAgain.asking();
     try {
       const { lines, plain, next } = await this.newestPage(channel);
       if (!wanted()) return false;
-      if (this.filedAfter(channel, order) || this.checks !== checks) return await this.askNewest(channel);
+      if (this.filedAfter(channel, order) || this.checks !== checks) return await this.askNewest(channel, latest);
       const page = late.redo(mergeLines(lines, heard.lines), channel);
       if (this.seal) this.sealNext.set(channel, next);
       this.unheld.delete(channel);
+      if (channel === this.channel) this.newestAgain.stop();
       this.landNewest(channel, page);
       this.renameAwaited(channel, null);
       this.files(channel, plain, order);
@@ -2592,7 +2615,10 @@ export class ChatRoom {
       this.goesDown = false;
       if (goesDown) this.showNotice(err instanceof Error ? err.message : 'could not load the newest lines');
       else if (!this.seal) void this.fillGap();
-      else this.renameAwaited(channel, null);
+      else {
+        this.renameAwaited(channel, null);
+        if (!this.newestAgain.missed(err)) this.newestAgain.stop();
+      }
       return false;
     } finally {
       late.close();
