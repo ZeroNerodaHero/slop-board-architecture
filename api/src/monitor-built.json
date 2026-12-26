@@ -1360,7 +1360,7 @@
       "how": [
         "In a DM only the person who sent a message can delete it.",
         "In a group, owners and roles with the kick power can delete other people's messages too, but a role cannot delete an owner's message.",
-        "Its pictures, video and voice message are deleted for good, unless something else still uses them. A pinned one is also unpinned.",
+        "Its pictures, video and voice message are deleted for good, unless something else still uses them. If the server is too busy to check, it tries again within minutes. A pinned one is also unpinned.",
         "There is no way to edit a sent message."
       ],
       "also": [

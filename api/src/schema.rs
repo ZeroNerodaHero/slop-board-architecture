@@ -20,6 +20,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0016-deleted-channels", include_str!("../migrations/0016-deleted-channels.sql")),
     ("0017-hidden-channels", include_str!("../migrations/0017-hidden-channels.sql")),
     ("0018-notification-since", include_str!("../migrations/0018-notification-since.sql")),
+    ("0019-files-to-let-go", include_str!("../migrations/0019-files-to-let-go.sql")),
 ];
 
 const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[

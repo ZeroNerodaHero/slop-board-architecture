@@ -496,8 +496,10 @@ async fn keep_line(s: &AppState, (room, key): (&str, &str), id: &str, embed: &Em
     let mut tx = s.db.begin().await?;
     crate::reactions::lock_line(&mut tx, &format!("{key} {id}")).await?;
     if crate::history::line_at(&mut *tx, &mut r, room, id).await?.is_none() {
-        tx.rollback().await?;
-        crate::let_go::of_a_group_line(s, picture_of(embed).map(|id| (Kind::Image, id)).into_iter().collect()).await;
+        let picture: Vec<(Kind, Uuid)> = picture_of(embed).map(|id| (Kind::Image, id)).into_iter().collect();
+        let noted = crate::let_go::note_a_group_lines(&mut tx, &picture).await?;
+        tx.commit().await?;
+        crate::let_go::of_a_group_line(s, noted).await;
         return Ok(Card::Settled);
     }
     if crate::let_go::card_picture_gone(&mut tx, picture_of(embed)).await? {
@@ -754,7 +756,7 @@ mod tests {
         let raw = format!("http://127.0.0.1/{group}/old.png");
         remember(&mut r, &picture_key(&raw, &place), card(old).image.as_ref()).await;
         assert!(!was_closed(&db, &old.to_string(), &place).await);
-        crate::let_go::of_a_group_line(&s, vec![(Kind::Image, old)]).await;
+        crate::let_go::files_now(&s, &[(Kind::Image, old)]).await;
         assert!(!bucket.holds(old));
         assert!(was_closed(&db, &old.to_string(), &place).await, "the kept copy of the link is not used again");
         assert_eq!(keep_line(&s, (&channel, &channel), line, &card(old)).await.ok().unwrap(), Card::PictureGone);
@@ -762,7 +764,7 @@ mod tests {
 
         let shown = picture().await;
         assert_eq!(keep_line(&s, (&channel, &channel), line, &card(shown)).await.ok().unwrap(), Card::Settled);
-        crate::let_go::of_a_group_line(&s, vec![(Kind::Image, shown)]).await;
+        crate::let_go::files_now(&s, &[(Kind::Image, shown)]).await;
         assert!(bucket.holds(shown) && cards().await == 1, "a card keeps its picture");
 
         let late = picture().await;

@@ -6710,6 +6710,8 @@ mod tests {
         use crate::s3::tests::Bucket;
         use serde_json::json;
 
+        static ONE_SWEEP_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
         struct Shelf {
             desk: Desk,
             state: crate::AppState,
@@ -6861,7 +6863,36 @@ mod tests {
             }
 
             async fn let_go(&self, files: &[(Kind, Uuid)]) {
-                crate::let_go::of_a_group_line(&self.state, files.to_vec()).await;
+                crate::let_go::files_now(&self.state, files).await;
+            }
+
+            async fn sweep(&self, files: &[(Kind, Uuid)]) {
+                let store = &self.state.s3;
+                let mine = |key: String| async move {
+                    if files.iter().any(|(_, id)| key.contains(&id.to_string())) {
+                        crate::s3::delete(store, &key).await
+                    } else {
+                        Err("not this test's".to_owned())
+                    }
+                };
+                sqlx::query("UPDATE files_to_let_go SET asked_at = 'epoch' WHERE file = ANY($1)").bind(files.iter().map(|(_, id)| *id).collect::<Vec<_>>()).execute(self.pool()).await.unwrap();
+                if let Err(e) = crate::let_go::ask_again(self.pool(), &self.state.redis, mine).await {
+                    println!("the sweep could not say: {}", e.why());
+                }
+                crate::chat_media_sweep::sweep_once(self.pool(), crate::chat_media_sweep::UNPOSTED_SECS, mine).await.unwrap();
+            }
+
+            async fn waiting(&self, files: &[(Kind, Uuid)]) -> usize {
+                let ids: Vec<Uuid> = files.iter().map(|(_, id)| *id).collect();
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM files_to_let_go WHERE file = ANY($1)").bind(ids).fetch_one(self.pool()).await.unwrap() as usize
+            }
+
+            async fn delete_unchecked(&self, line: &str, image: Uuid, files: &[(Kind, Uuid)]) {
+                let held = Lock::on(&format!("chat_images WHERE id = '{image}' FOR KEY SHARE")).await;
+                self.delete("general", line).await;
+                held.let_go().await;
+                assert!(self.desk.stream("general").await.is_empty(), "the message is gone");
+                self.kept("nobody could say", files).await;
             }
 
             async fn done(self) {
@@ -7177,6 +7208,91 @@ mod tests {
             }
             s.gone("after the sweep", &files).await;
             s.done().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        #[ignore]
+        async fn files_nobody_could_check_go_with_the_sweep() {
+            let _alone = ONE_SWEEP_AT_A_TIME.lock().await;
+            let s = Shelf::open("fag").await;
+            let (image, (clip, poster), voice) = (s.image().await, s.clip().await, s.voice().await);
+            let files = [(Image, image), (Clip, clip), (Image, poster), (Voice, voice)];
+            let line = s.saved("general", json!({ "images": [image], "video": clip, "audio": voice })).await;
+            s.delete_unchecked(&line, image, &files).await;
+            assert_eq!(s.waiting(&files).await, files.len());
+            let held = Lock::on(&format!("chat_images WHERE id = '{image}' FOR KEY SHARE")).await;
+            s.sweep(&files).await;
+            held.let_go().await;
+            s.kept("the sweep could not say either", &files).await;
+            assert_eq!(s.waiting(&files).await, files.len());
+            s.sweep(&files).await;
+            s.gone("after the sweep", &files).await;
+            assert_eq!(s.waiting(&files).await, 0);
+            s.done().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        #[ignore]
+        async fn a_private_messages_unchecked_files_go_with_the_sweep_and_name_who_deleted_it() {
+            let _alone = ONE_SWEEP_AT_A_TIME.lock().await;
+            let s = Shelf::open("fpm").await;
+            let (clip, poster) = s.clip().await;
+            let files = [(Clip, clip), (Image, poster)];
+            for (kind, id) in files {
+                crate::media::mark_posted(s.pool(), kind, &[&id.to_string()], &crate::media::Place::dm(s.desk.user, s.member.0)).await.unwrap();
+            }
+            let line: i64 = sqlx::query_scalar("INSERT INTO dms (from_id, to_id, text, video) SELECT $1, $2, '', $3 || ',' || $4 || ',1000' RETURNING id")
+                .bind(s.desk.user)
+                .bind(s.member.0)
+                .bind(clip.to_string())
+                .bind(poster.to_string())
+                .fetch_one(s.pool())
+                .await
+                .unwrap();
+            let friend: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(s.member.0).fetch_one(s.pool()).await.unwrap();
+            let held = Lock::on(&format!("chat_videos WHERE id = '{clip}' FOR KEY SHARE")).await;
+            let said = reqwest::Client::new().post(format!("{}/api/dm/{friend}/delete", s.site)).header("cookie", &s.desk.cookie).json(&json!({ "id": line })).send().await.unwrap();
+            assert_eq!(said.status().as_u16(), 204);
+            held.let_go().await;
+            s.kept("nobody could say", &files).await;
+            s.sweep(&files).await;
+            let by: Vec<Option<Uuid>> = sqlx::query_scalar("SELECT removed_by FROM media_removed WHERE id = ANY($1)").bind(files.map(|(_, id)| id).to_vec()).fetch_all(s.pool()).await.unwrap();
+            assert_eq!(by, [Some(s.desk.user); 2]);
+            for (kind, id) in files {
+                assert!(s.no_row(kind, id).await && !s.bucket.holds(id), "{kind:?} is left");
+            }
+            assert_eq!(s.waiting(&files).await, 0);
+            s.run("DELETE FROM media_removed WHERE id = $1 AND $2 <> ''", clip).await;
+            s.run("DELETE FROM media_removed WHERE id = $1 AND $2 <> ''", poster).await;
+            s.done().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        #[ignore]
+        async fn a_file_named_again_before_the_sweep_is_kept() {
+            let _alone = ONE_SWEEP_AT_A_TIME.lock().await;
+            for persist in [true, false] {
+                let s = Shelf::with("fna", persist).await;
+                assert_eq!(s.desk.add("other", "text").await, 201);
+                let (image, (clip, poster), voice) = (s.image().await, s.clip().await, s.voice().await);
+                let files = [(Image, image), (Clip, clip), (Image, poster), (Voice, voice)];
+                let what = json!({ "images": [image], "video": clip, "audio": voice });
+                let first = s.say("general", what.clone()).await;
+                if persist {
+                    s.desk.until_saved(&first).await;
+                }
+                s.delete_unchecked(&first, image, &files).await;
+                let second = s.say("other", what).await;
+                if persist {
+                    s.desk.until_saved(&second).await;
+                }
+                s.sweep(&files).await;
+                s.kept("another message names them", &files).await;
+                assert_eq!(s.waiting(&files).await, 0, "the last message takes them along");
+                s.delete("other", &second).await;
+                s.gone("with the last message", &files).await;
+                s.done().await;
+            }
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

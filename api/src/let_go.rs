@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::future::Future;
 
+use chrono::{DateTime, Utc};
 use redis::streams::StreamRangeReply;
 use redis::AsyncCommands;
 use sqlx::{PgConnection, PgPool};
@@ -14,6 +15,8 @@ use crate::timings::Redis;
 use crate::{s3, slots, AppState};
 
 const AT_ONCE: usize = 50;
+const ASKED_AGAIN_AFTER_SECS: f64 = 60.0;
+const DELETES_A_SWEEP: usize = 25;
 const LIMITS: &str = "SELECT set_config('lock_timeout', '2s', true), set_config('statement_timeout', '5s', true)";
 const LOCK_ORDER: [Kind; 3] = [Kind::Audio, Kind::Image, Kind::Video];
 
@@ -53,6 +56,47 @@ pub(crate) fn files_of(images: &[String], video: Option<&Video>, audio: Option<&
 
 pub(crate) fn parsed<'a>(files: impl Iterator<Item = (Kind, &'a str)>) -> Vec<(Kind, Uuid)> {
     files.filter_map(|(kind, id)| Some((kind, Uuid::parse_str(id.trim()).ok()?))).collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Noted {
+    row: i64,
+    file: (Kind, Uuid),
+}
+
+type NotedRow = (i64, String, Uuid);
+
+fn noted((row, kind, id): NotedRow) -> Option<Noted> {
+    Some(Noted { row, file: (Kind::of_word(&kind)?, id) })
+}
+
+async fn note(tx: &mut PgConnection, files: &[(Kind, Uuid)], recorded_by: Option<Uuid>) -> Result<Vec<Noted>, sqlx::Error> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (kinds, ids): (Vec<&str>, Vec<Uuid>) = files.iter().map(|(kind, id)| (kind.word(), *id)).unzip();
+    let rows: Vec<NotedRow> = sqlx::query_as("INSERT INTO files_to_let_go (kind, file, removed_by) SELECT DISTINCT kind, file, $3::uuid FROM unnest($1::text[], $2::uuid[]) AS f (kind, file) RETURNING id, kind, file")
+        .bind(kinds)
+        .bind(ids)
+        .bind(recorded_by)
+        .fetch_all(tx)
+        .await?;
+    Ok(rows.into_iter().filter_map(noted).collect())
+}
+
+pub(crate) async fn note_a_group_lines(tx: &mut PgConnection, files: &[(Kind, Uuid)]) -> Result<Vec<Noted>, sqlx::Error> {
+    if slots::is_preview() {
+        return Ok(Vec::new());
+    }
+    note(tx, files, None).await
+}
+
+pub(crate) async fn note_a_dms(tx: &mut PgConnection, files: &[(Kind, Uuid)], by: Uuid) -> Result<Vec<Noted>, sqlx::Error> {
+    note(tx, files, Some(by)).await
+}
+
+async fn forget(tx: &mut PgConnection, rows: &[i64]) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM files_to_let_go WHERE id = ANY($1)").bind(rows).execute(tx).await.map(|_| ())
 }
 
 fn of(files: &[(Kind, Uuid)], want: Kind) -> Vec<Uuid> {
@@ -155,7 +199,7 @@ async fn lock(tx: &mut PgConnection, kind: Kind, ids: &[Uuid]) -> Result<Vec<Fil
     sqlx::query_as(&sql).bind(ids).fetch_all(tx).await
 }
 
-async fn take(db: &PgPool, redis: &Redis, files: &[(Kind, Uuid)], recorded_by: Option<Uuid>) -> Result<Taken, Fail> {
+async fn take(db: &PgPool, redis: &Redis, files: &[(Kind, Uuid)], rows_noted: &[i64], recorded_by: Option<Uuid>) -> Result<Taken, Fail> {
     let mut tx = db.begin().await?;
     sqlx::query(LIMITS).execute(&mut *tx).await?;
     let mut rows: Vec<(Kind, FileRow)> = Vec::new();
@@ -164,6 +208,8 @@ async fn take(db: &PgPool, redis: &Redis, files: &[(Kind, Uuid)], recorded_by: O
     }
     let ids: Vec<Uuid> = rows.iter().map(|(_, row)| row.0).collect();
     if ids.is_empty() {
+        forget(&mut tx, rows_noted).await?;
+        tx.commit().await?;
         return Ok(Taken::default());
     }
     let mut used = in_rooms(&mut tx, redis, &ids).await?;
@@ -195,6 +241,7 @@ async fn take(db: &PgPool, redis: &Redis, files: &[(Kind, Uuid)], recorded_by: O
             media::remember_removed(&mut *tx, kind, id, Some(by)).await?;
         }
     }
+    forget(&mut tx, rows_noted).await?;
     tx.commit().await?;
     Ok(taken)
 }
@@ -208,44 +255,82 @@ async fn with_posters(db: &PgPool, mut files: Vec<(Kind, Uuid)>) -> Result<Vec<(
     Ok([Kind::Video, Kind::Audio, Kind::Image].into_iter().flat_map(|kind| of(&files, kind).into_iter().map(move |id| (kind, id))).collect())
 }
 
-pub(crate) async fn let_go<D, F>(db: &PgPool, redis: &Redis, files: Vec<(Kind, Uuid)>, recorded_by: Option<Uuid>, delete: D)
+async fn settle<D, F>(db: &PgPool, redis: &Redis, noted: &[Noted], recorded_by: Option<Uuid>, delete: &D) -> Result<(), Fail>
 where
     D: Fn(String) -> F,
     F: Future<Output = Result<(), String>>,
 {
-    if files.is_empty() {
-        return;
+    let files = with_posters(db, noted.iter().map(|n| n.file).collect()).await?;
+    let rows: Vec<i64> = noted.iter().map(|n| n.row).collect();
+    let taken = take(db, redis, &files, &rows, recorded_by).await?;
+    if let Err(e) = finish(db, &taken.files, delete).await {
+        log::warn!("files of a deleted line wait for the sweep: {e}");
     }
-    let files = match with_posters(db, files).await {
-        Ok(files) => files,
-        Err(e) => return log::warn!("files of a deleted line are kept: {e}"),
-    };
-    for some in files.chunks(AT_ONCE) {
-        let taken = match take(db, redis, some, recorded_by).await {
-            Ok(taken) => taken,
-            Err(e) => {
-                log::warn!("{} files of a deleted line are kept: {}", some.len(), e.why());
-                continue;
-            }
-        };
-        if let Err(e) = finish(db, &taken.files, &delete).await {
-            log::warn!("files of a deleted line wait for the sweep: {e}");
-        }
-        for (kind, id) in taken.public {
-            media::purge(kind, id);
+    for (kind, id) in taken.public {
+        media::purge(kind, id);
+    }
+    Ok(())
+}
+
+async fn let_go<D, F>(db: &PgPool, redis: &Redis, noted: Vec<Noted>, recorded_by: Option<Uuid>, delete: D)
+where
+    D: Fn(String) -> F,
+    F: Future<Output = Result<(), String>>,
+{
+    for some in noted.chunks(AT_ONCE) {
+        if let Err(e) = settle(db, redis, some, recorded_by, &delete).await {
+            log::warn!("{} files of a deleted line are kept until the sweep asks again: {}", some.len(), e.why());
         }
     }
 }
 
-pub(crate) async fn of_a_group_line(s: &AppState, files: Vec<(Kind, Uuid)>) {
+pub(crate) async fn of_a_group_line(s: &AppState, noted: Vec<Noted>) {
+    let store = &s.s3;
+    let_go(&s.db, &s.redis, noted, None, |key: String| async move { s3::delete(store, &key).await }).await;
+}
+
+pub(crate) async fn of_a_dm(s: &AppState, by: Uuid, noted: Vec<Noted>) {
+    let store = &s.s3;
+    let_go(&s.db, &s.redis, noted, Some(by), |key: String| async move { s3::delete(store, &key).await }).await;
+}
+
+const LONGEST_WAITING: &str = "WITH first AS (SELECT noted_at, removed_by FROM files_to_let_go WHERE asked_at < $1 ORDER BY asked_at, id LIMIT 1)
+     SELECT f.id, f.kind, f.file, u.id FROM files_to_let_go f
+       JOIN first ON f.noted_at = first.noted_at AND f.removed_by IS NOT DISTINCT FROM first.removed_by
+       LEFT JOIN users u ON u.id = f.removed_by
+      WHERE f.asked_at < $1 ORDER BY f.id LIMIT $2";
+
+pub(crate) async fn ask_again<D, F>(db: &PgPool, redis: &Redis, delete: D) -> Result<(), Fail>
+where
+    D: Fn(String) -> F,
+    F: Future<Output = Result<(), String>>,
+{
+    let before: DateTime<Utc> = sqlx::query_scalar("SELECT now() - make_interval(secs => $1)").bind(ASKED_AGAIN_AFTER_SECS).fetch_one(db).await?;
+    for _ in 0..DELETES_A_SWEEP {
+        let waiting: Vec<(i64, String, Uuid, Option<Uuid>)> = sqlx::query_as(LONGEST_WAITING).bind(before).bind(AT_ONCE as i64).fetch_all(db).await?;
+        let Some(recorded_by) = waiting.first().map(|(_, _, _, by)| *by) else { break };
+        let some: Vec<Noted> = waiting.into_iter().filter_map(|(row, kind, id, _)| noted((row, kind, id))).collect();
+        if let Err(e) = settle(db, redis, &some, recorded_by, &delete).await {
+            let rows: Vec<i64> = some.iter().map(|n| n.row).collect();
+            sqlx::query("UPDATE files_to_let_go SET asked_at = now() WHERE id = ANY($1)").bind(rows).execute(db).await?;
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn sweep(s: &AppState) {
     if slots::is_preview() {
         return;
     }
     let store = &s.s3;
-    let_go(&s.db, &s.redis, files, None, |key: String| async move { s3::delete(store, &key).await }).await;
+    if let Err(e) = ask_again(&s.db, &s.redis, |key: String| async move { s3::delete(store, &key).await }).await {
+        log::warn!("files of a deleted line are kept until the next sweep: {}", e.why());
+    }
 }
 
-pub(crate) async fn of_a_dm(s: &AppState, by: Uuid, files: Vec<(Kind, Uuid)>) {
-    let store = &s.s3;
-    let_go(&s.db, &s.redis, files, Some(by), |key: String| async move { s3::delete(store, &key).await }).await;
+#[cfg(test)]
+pub(crate) async fn files_now(s: &AppState, files: &[(Kind, Uuid)]) {
+    let noted = note_a_group_lines(&mut s.db.acquire().await.unwrap(), files).await.unwrap();
+    of_a_group_line(s, noted).await;
 }

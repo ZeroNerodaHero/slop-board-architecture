@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::auth::{self, Account, Me};
 use crate::chat::{audio_id, audio_of, clean_lines, picture_ids, split_pictures, video_id, Audio, AudioRefusal, Video, MAX_TEXT_CHARS, NOT_YOUR_PICTURE, NOT_YOUR_VIDEO, NO_SUCH_LINE};
+use crate::let_go::Noted;
 use crate::media::{self, Kind, Place, Refusal};
 use crate::history::{self, Bind, Search};
 use crate::presence::{self, Presence};
@@ -805,7 +806,7 @@ pub(crate) const NOT_YOUR_LINE: &str = "only who sent it deletes it";
 
 #[derive(Debug, Default, PartialEq)]
 struct Unsaid {
-    files: Vec<(Kind, Uuid)>,
+    files: Vec<Noted>,
     blobs: Vec<Uuid>,
 }
 
@@ -838,10 +839,11 @@ async fn unsay(db: &PgPool, r: &mut crate::timings::Redis, me: &Account, other: 
             .await?;
         return Err(if theirs { ApiError::new(StatusCode::FORBIDDEN, NOT_YOUR_LINE) } else { ApiError::new(StatusCode::NOT_FOUND, NO_SUCH_LINE) });
     };
+    let files = crate::let_go::note_a_dms(&mut tx, &files_in(image, video.as_deref(), audio.as_deref()), me.id).await?;
     tx.commit().await?;
     notify::tell_dropped_dms(db, r, (other.id, me.id), &told).await;
     presence::publish_dm_delete(r, &me.name, &other.name, id).await;
-    Ok(Unsaid { files: files_in(image, video.as_deref(), audio.as_deref()), blobs })
+    Ok(Unsaid { files, blobs })
 }
 
 async fn let_go(s: &AppState, me: &Account, unsaid: Unsaid) {
@@ -882,17 +884,18 @@ async fn unsay_plaintext(db: &PgPool, r: &mut crate::timings::Redis, me: &Accoun
     let told = notify::drop_dms(&mut tx, other.id, me.id, &picked).await?;
     let gone: Vec<(i64, Option<String>, Option<String>, Option<String>)> =
         sqlx::query_as("DELETE FROM dms WHERE id = ANY($1) RETURNING id, image, video, audio").bind(&picked).fetch_all(&mut *tx).await?;
-    tx.commit().await?;
     let mut ids = Vec::with_capacity(gone.len());
-    let mut unsaid = Unsaid::default();
+    let mut files = Vec::new();
     for (id, image, video, audio) in gone {
         ids.push(id);
-        unsaid.files.extend(files_in(image, video.as_deref(), audio.as_deref()));
+        files.extend(files_in(image, video.as_deref(), audio.as_deref()));
     }
     ids.sort_unstable();
+    let files = crate::let_go::note_a_dms(&mut tx, &files, me.id).await?;
+    tx.commit().await?;
     notify::tell_dropped_dms(db, r, (other.id, me.id), &told).await;
     presence::publish_dm_delete_many(r, &me.name, &other.name, &ids).await;
-    Ok((ids, unsaid))
+    Ok((ids, Unsaid { files, blobs: Vec::new() }))
 }
 
 async fn delete_plaintext(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> ApiResult {
