@@ -127,7 +127,7 @@ test('remove all blocks lives in the toolbar and asks first', () => {
   assert.match(button, /id="about-remove-all"/);
   assert.match(button, /aria-label="remove all blocks"/);
   assert.match(button, /disabled=\{blocks\.length === 0\}/);
-  assert.match(button, /onClick=\{\(\) => setWiping\(true\)\}/);
+  assert.match(button, /onClick=\{\(\) => setWiping\(desk\.turns\)\}/);
   assert.match(button, /<RiDeleteBinLine size=\{14\} aria-hidden \/>/);
   assert.match(button, /enabled:hover:text-decrease/);
   assert.doesNotMatch(button, /title=|shadow|ring-|z-\[|z-\d/);
@@ -135,7 +135,7 @@ test('remove all blocks lives in the toolbar and asks first', () => {
   assert.ok(ed.indexOf('id="about-remove-all"') < ed.indexOf('id="about-undo"'));
   assert.match(
     ed,
-    /\{wiping && \(\s*<ConfirmDialog\s*id="about-remove-all-confirm"\s*title="remove all blocks\?"\s*heroIcon=\{RiDeleteBinLine\}\s*heroDanger\s*yes="remove all"\s*no="cancel"\s*onYes=\{\(\) => \{\s*setWiping\(false\);\s*removeAll\(\);/
+    /\{wiping !== null && \(\s*<ConfirmDialog\s*id="about-remove-all-confirm"\s*title="remove all blocks\?"\s*heroIcon=\{RiDeleteBinLine\}\s*heroDanger\s*yes="remove all"\s*no="cancel"\s*onYes=\{\(\) => \{\s*setWiping\(null\);\s*if \(desk\.turns === wiping\) removeAll\(\);/
   );
   const settings = src('shared-components/about/AboutSettings.tsx');
   assert.doesNotMatch(settings, />\s*reset\s*<\/h3>|about-remove-all|remove all|onRemoveAll|ConfirmDialog|setAsking/);

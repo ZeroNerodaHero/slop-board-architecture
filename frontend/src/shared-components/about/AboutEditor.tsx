@@ -179,14 +179,14 @@ export function AboutEditor({
   const [sending, setSending] = useState(desk.sending);
   const finger = usePressGuard();
   const { setFailed: failedPress, free: freePress } = finger;
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<number | null>(null);
   const failed = useRef(desk.unsaved);
   const differed = useRef(desk.changed);
   const wish = useRef<{ desk: AboutDesk; login: string } | null>(null);
   const [unread, setUnread] = useState('');
   const [newer, setNewer] = useState<Newer>(desk.tells ? 'yours kept' : null);
   const typing = useRef<HTMLElement | null>(null);
-  const [wiping, setWiping] = useState(false);
+  const [wiping, setWiping] = useState<number | null>(null);
   const [resizing, setResizing] = useState(false);
   const [steps, setSteps] = useState({ back: desk.past.length, ahead: desk.future.length });
   const [presets, setPresets] = useState<PresetSlots>(EMPTY_PRESETS);
@@ -395,6 +395,8 @@ export function AboutEditor({
       if (typed) typing.current?.blur();
     };
     replaced.current = () => {
+      setAsking(null);
+      setWiping(null);
       mine.current.clear();
       lastKey.current = null;
       keepSel(latest.current);
@@ -539,9 +541,11 @@ export function AboutEditor({
     Object.keys(uploads.states).forEach(uploads.clear);
   };
   const discard = async (wanted: () => boolean) => {
+    const { turns } = desk;
     setUnread('');
     const now = await desk.readLive(true).catch(() => null);
     if (!wanted()) return false;
+    if (desk.turns !== turns) return true;
     if (!now) {
       setUnread(NOT_LOADED);
       return false;
@@ -566,7 +570,7 @@ export function AboutEditor({
   };
   const keep = () => {
     setUnread('');
-    setAsking(false);
+    setAsking(null);
   };
   const pickDensity = (p: GridPreset) => {
     const to = GRID_PRESETS[p];
@@ -1718,7 +1722,7 @@ export function AboutEditor({
           aria-label="remove all blocks"
           aria-haspopup="dialog"
           disabled={blocks.length === 0}
-          onClick={() => setWiping(true)}
+          onClick={() => setWiping(desk.turns)}
           className={cn(tool, 'rounded-control enabled:hover:border-decrease enabled:hover:text-decrease active:scale-[0.97] motion-reduce:active:scale-100')}
         >
           <RiDeleteBinLine size={14} aria-hidden />
@@ -1788,7 +1792,7 @@ export function AboutEditor({
     </Button>
   );
   const discardButton = changed && (
-    <Button id="about-discard" size="sm" variant="outline-danger" className={act} disabled={publishing} onClick={() => setAsking(true)}>
+    <Button id="about-discard" size="sm" variant="outline-danger" className={act} disabled={publishing} onClick={() => setAsking(desk.turns)}>
       discard
     </Button>
   );
@@ -1811,7 +1815,7 @@ export function AboutEditor({
       }
       items={
         inBar && changed && !publishing
-          ? [{ key: 'discard', id: 'about-discard', label: 'discard draft', danger: true, divider: true, onPick: () => setAsking(true) }]
+          ? [{ key: 'discard', id: 'about-discard', label: 'discard draft', danger: true, divider: true, onPick: () => setAsking(desk.turns) }]
           : undefined
       }
     >
@@ -1878,7 +1882,7 @@ export function AboutEditor({
       danger: true,
       divider: true,
       disabled: !changed || publishing,
-      onPick: () => setAsking(true)
+      onPick: () => setAsking(desk.turns)
     }
   ];
   const long = sayNow === TOO_LONG;
@@ -1981,7 +1985,7 @@ export function AboutEditor({
           publishWord={publishWord}
           presets={presets}
           onSavePreset={savePreset}
-          onDiscard={() => setAsking(true)}
+          onDiscard={() => setAsking(desk.turns)}
           press={finger.on}
           onPublish={(e) => {
             const means = finger.take(e, 1);
@@ -2009,9 +2013,9 @@ export function AboutEditor({
           )}
         </div>
       )}
-      {!preview && !sheetSays && !asking && !wiping && !presetError && !newer && dock}
+      {!preview && !sheetSays && asking === null && wiping === null && !presetError && !newer && dock}
       {modalNode}
-      {asking && (
+      {asking !== null && (
         <ConfirmDialog
           id="about-discard-confirm"
           title="discard changes?"
@@ -2019,13 +2023,13 @@ export function AboutEditor({
           heroDanger
           yes="discard"
           no="keep"
-          waits={discard}
+          waits={async (wanted) => desk.turns !== asking || discard(wanted)}
           error={unread}
-          onYes={() => setAsking(false)}
+          onYes={() => setAsking(null)}
           onNo={keep}
         />
       )}
-      {wiping && (
+      {wiping !== null && (
         <ConfirmDialog
           id="about-remove-all-confirm"
           title="remove all blocks?"
@@ -2034,10 +2038,10 @@ export function AboutEditor({
           yes="remove all"
           no="cancel"
           onYes={() => {
-            setWiping(false);
-            removeAll();
+            setWiping(null);
+            if (desk.turns === wiping) removeAll();
           }}
-          onNo={() => setWiping(false)}
+          onNo={() => setWiping(null)}
         />
       )}
       {compact && told !== NOT_SAVED && (
