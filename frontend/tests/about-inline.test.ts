@@ -84,6 +84,28 @@ test('a link stays a link when its address has no room for the longer brackets',
   assert.equal(htmlToMarkdown(`<p>${linked(fits)}</p>`), `[w](${fits.slice(0, -1)}%28)`);
 });
 
+test('a space at the edge of the words of a link is saved beside the link', () => {
+  const to = 'https://x.example/a';
+  const link = (words: string) => `<a href="${to}">${words}</a>`;
+  for (const [box, md] of [
+    [`see our page${link(' sale prices')} here`, `see our page [sale prices](${to}) here`],
+    [`see our page${link('&nbsp;sale prices')} here`, `see our page [sale prices](${to}) here`],
+    [`we like ${link(' sale ')} here`, `we like [sale](${to}) here`],
+    [`${link('summer sale ')}here`, `[summer sale](${to}) here`],
+    [`one${link(' <strong> two </strong> ')}three`, `one [**two**](${to}) three`],
+    [`one<strong>${link(' two ')}</strong>three`, `one **[two](${to})** three`],
+    [`${link('the')}${link(' shop ')}${link('now')}`, `[the](${to}) [shop](${to}) [now](${to})`],
+    [`one${link(' ')}two`, 'one two'],
+    [`one${link('')}two`, 'onetwo'],
+    [`${link(' sale ')}`, `[sale](${to})`],
+    [`one${link('two')}three`, `one[two](${to})three`],
+    [`see ${link('<div>shop</div>')}, then`, `see [shop](${to}), then`]
+  ] as const) {
+    assert.equal(htmlToMarkdown(`<p>${box}</p>`), md);
+    assert.equal(htmlToMarkdown(markdownToHtml(md)), md);
+  }
+});
+
 function withoutPartner(address: string): string {
   let paired = address;
   for (let was = ''; was !== paired; ) {

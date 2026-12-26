@@ -1026,6 +1026,8 @@ function boldMd(n: HEl, sized: boolean, bold: Bold): string {
   return wrapMark(BOLD_ON, markedMd(n.kids, sized, n.head < 0 ? 'mark' : 'done'), BOLD_OFF);
 }
 
+const holdsBlock = (n: HEl): boolean => n.kids.some((k) => typeof k !== 'string' && (BLOCK_TAGS.has(k.tag) || holdsBlock(k)));
+
 function pairedAddress(href: string): string {
   const open: number[] = [];
   const lone = new Set<number>();
@@ -1066,7 +1068,8 @@ function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
     else if (n.tag === 'span' && n.size) out += wrapMark(`{${n.size}|`, inner, '}');
     else if (n.tag === 'a') {
       const href = httpUrl(n.href);
-      out += href && inner.trim() ? `[${inner.trim()}](${pairedAddress(href)})` : inner;
+      const words = inner.trim();
+      out += href && words ? wrapMark('[', holdsBlock(n) ? words : inner, `](${pairedAddress(href)})`) : inner;
     } else if (BLOCK_TAGS.has(n.tag)) out += ` ${inner} `;
     else out += inner;
   }
