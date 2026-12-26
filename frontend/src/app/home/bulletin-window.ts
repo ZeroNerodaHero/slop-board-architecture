@@ -1,10 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
 import { boardColor } from '@/app/board/data'
+import { useEarlyFilters } from '@/app/board/prefs'
 import { bulletinSeed, newestThread, useKeptBulletin } from '@/app/home/bulletin-kept'
-import { type BulletinItem, type BulletinLayout, bulletinFrame, type BulletinShow, bulletinView, classifiedThreads, composeBulletin, FRAME, liveLayout, settleHeld } from '@/app/home/bulletin-service'
+import { allowedPosts, type BulletinItem, type BulletinLayout, bulletinFrame, type BulletinShow, bulletinView, classifiedThreads, composeBulletin, FRAME, hiddenThreads, itemAllowed, liveLayout, NONE_HIDDEN, settleHeld } from '@/app/home/bulletin-service'
 import { useFeedPosts } from '@/app/home/feed-hold'
 import { useHomeLists } from '@/app/home/home-lists'
+import type { BoardFilters } from '@/contracts/board-filters'
 import { useIsMobile } from '@/infra/mobile'
 
 const SETTLE_MS = 1500
@@ -56,23 +58,48 @@ function useWaited(ms: number, start: boolean, round: number): boolean {
   return fired === round
 }
 
+function useShownWords(): BoardFilters | null {
+  const { filters, ready } = useEarlyFilters()
+  const [known, setKnown] = useState<string | null>(null)
+  const now = ready ? filters.words.join(' ') : known
+  if (now !== known) setKnown(now)
+  return useMemo(() => (now === null ? null : { words: now.split(' ').filter(Boolean) }), [now])
+}
+
+const NO_POOL: BulletinItem[] = []
+
 export function useBulletinSource(): BulletinSource {
   const { boards, boardsFailure, retryBoards, ...threads } = useHomeLists()
   const feed = useFeedPosts()
+  const words = useShownWords()
+  const hides = useMemo(
+    () =>
+      words
+        ? hiddenThreads(
+            threads.lists.flatMap(({ cards }) => cards),
+            words
+          )
+        : NONE_HIDDEN,
+    [threads.lists, words]
+  )
   const pool = useMemo(
     () =>
-      classifiedThreads(
-        threads.lists.map(({ board, cards }) => ({ color: boardColor(board.hue), cards })),
-        feed
-      ),
-    [threads.lists, feed]
+      words
+        ? classifiedThreads(
+            threads.lists.map(({ board, cards }) => ({ color: boardColor(board.hue), cards })),
+            allowedPosts(feed, words),
+            hides
+          )
+        : NO_POOL,
+    [threads.lists, feed, words, hides]
   )
   const failed = boards ? threads.settled && !!threads.failure && threads.lists.every((list) => list.cards.length === 0) : !!boardsFailure
-  const [{ held, newest }, setKept] = useKeptBulletin()
+  const [{ held, newest, hidden }, setKept] = useKeptBulletin()
   const [round, setRound] = useState(0)
-  const waited = useWaited(SETTLE_MS, !!boards && !failed && (held === null || held.length === 0), round)
-  const view = bulletinView({ held, pool, listed: !!boards, settled: threads.settled, waited, failed })
-  if (view.held !== held) setKept({ held: view.held, newest: newestThread(view.held ?? []) })
+  const waited = useWaited(SETTLE_MS, !!boards && !!words && !failed && (held === null || held.length === 0), round)
+  const view = bulletinView({ held, pool, listed: !!boards && !!words, settled: threads.settled, waited, failed })
+  const show = words || view.show === 'failed' ? view.show : 'outline'
+  if (view.held !== held) setKept({ held: view.held, newest: newestThread(view.held ?? []), hidden: hides })
   const { retry: retryThreads, failure } = threads
   const retry = useCallback(() => {
     setRound((was) => was + 1)
@@ -86,7 +113,7 @@ export function useBulletinSource(): BulletinSource {
   }, [asking])
   const settle = useCallback(
     (shown: string[], room: boolean, most: number | null) => {
-      if (!held || !boards) return
+      if (!held || !boards || !words) return
       const here = new Set(pool.map((item) => item.id))
       const unknown = new Set(lists.filter((list) => !list.known).map((list) => list.board.slug))
       const returned = door.current === 'return'
@@ -95,16 +122,17 @@ export function useBulletinSource(): BulletinSource {
       const next = settleHeld(held, {
         shown,
         pool,
-        gone: (item) => !here.has(item.id) && !unknown.has(item.board),
+        gone: (item) => !here.has(item.id) && (!unknown.has(item.board) || !itemAllowed(item, words)),
         since: lets && (returned || !room) ? newest : Infinity,
+        back: hidden,
         most,
         grows: room
       })
-      if (next !== held) setKept({ held: next, newest: lets ? Math.max(newest, newestThread(pool)) : newest })
+      if (next !== held || hides !== hidden) setKept({ held: next, newest: next !== held && lets ? Math.max(newest, newestThread(pool)) : newest, hidden: hides })
     },
-    [held, newest, pool, lists, boards, answered, setKept]
+    [held, newest, hidden, hides, words, pool, lists, boards, answered, setKept]
   )
-  return useMemo(() => ({ pool, held: view.held, show: view.show, failure, retry, settle }), [pool, view.held, view.show, failure, retry, settle])
+  return useMemo(() => ({ pool, held: view.held, show, failure, retry, settle }), [pool, view.held, show, failure, retry, settle])
 }
 
 interface BulletinView {

@@ -1,14 +1,15 @@
 import { useLayoutEffect, useState } from 'react'
 
-import type { BulletinItem } from '@/app/home/bulletin-service'
+import { type BulletinItem, NONE_HIDDEN } from '@/app/home/bulletin-service'
 
 export interface KeptBulletin {
   held: BulletinItem[] | null
   newest: number
+  hidden: ReadonlySet<string>
 }
 
 let seed: number | null = null
-let kept: KeptBulletin = { held: null, newest: 0 }
+let kept: KeptBulletin = { held: null, newest: 0, hidden: NONE_HIDDEN }
 
 export const bulletinSeed = (): number => (seed ??= Math.floor(Math.random() * 2 ** 32) >>> 0)
 

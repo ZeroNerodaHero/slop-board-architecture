@@ -286,15 +286,19 @@ const CHECKS = {
     expect(!(await stories(page)).some((tile) => tile.includes(`/${card.slug} `)), 'the removed thread is back');
   },
   'hidden words and boards never show, also before the account is known': async (one, page) => {
-    const { boards, posts } = one.given;
+    const { boards, cards, posts } = one.given;
+    const [title, body] = (await stories(page)).map((tile) => cards.find((card) => tile.includes(`/${card.board}/${card.slug} `)));
+    title.subject = 'a rotten title';
+    body.opText = body.excerpt = `rotten ${WORDS}`;
     posts[2].text = 'rotten words here';
+    for (const post of posts.slice(3)) if (post.kind === 'reply') post.text = `rotten reply ${post.postId}`;
     one.given.words = ['rotten'];
     one.given.hiddenBoards = ['tech'];
     one.given.recent.push({ ...one.given.recent[0], board: 'games', slug: 'games-1', subject: 'kept board' });
     await one.context.addInitScript(() => {
       window.__rotten = 0;
       const look = () => {
-        if (document.querySelector('#home-feed, #home-pages')?.textContent.includes('rotten')) window.__rotten++;
+        if (document.querySelector('#home-top, #home-pages')?.textContent.includes('rotten')) window.__rotten++;
         if (document.querySelector('#home-recent-list a[href^="/board/tech/"]')) window.__rotten++;
         requestAnimationFrame(look);
       };
@@ -307,7 +311,37 @@ const CHECKS = {
     everyPart((await first(page)).look, ['recent']);
     await wait(HELD_MS * 2 + 800);
     expect((await page.evaluate(() => window.__rotten)) === 0, 'a hidden word or board was on the screen');
-    expect(boards.length > 0 && !(await page.evaluate(() => document.querySelector('#home-feed, #home-pages').textContent)).includes('rotten'), 'the hidden word shows');
+    expect(boards.length > 0 && !(await page.evaluate(() => document.querySelector('#home-top, #home-pages').textContent)).includes('rotten'), 'the hidden word shows');
+  },
+  'a word hidden while the home is open goes at once and changes only its own tiles': async (one, page) => {
+    const { cards } = one.given;
+    const bulletin = () => page.evaluate(() => [...document.querySelectorAll('[data-title="bulletin"], #front-page')].map((el) => el.textContent).join(' '));
+    cards.forEach((card, i) => {
+      card.subject += ` title${100 + i}`;
+      card.opText = `body${100 + i} ${card.opText}`;
+      card.excerpt = card.opText.slice(0, 140);
+    });
+    one.given.held = 0;
+    await page.reload();
+    await settled(page);
+    const was = await stories(page);
+    const before = await bulletin();
+    const at = (tile) => cards.findIndex((card) => tile.includes(`/${card.board}/${card.slug} `));
+    const title = at(was[1]);
+    const body = was.map(at).find((i) => i !== title && before.includes(`body${100 + i}`)) ?? at(was[3]);
+    const reply = /post (\d+) /.exec(before)?.[1];
+    expect(before.includes(`title${100 + title}`), 'the title never showed');
+    expect(one.width < 768 || (reply && before.includes(`body${100 + body}`)), 'no text or no reply line on the bulletin');
+    one.given.words = [`title${100 + title}`, `body${100 + body}`, ...(reply ? [reply] : [])];
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForFunction((words) => words.every((word) => !document.querySelector('#home-top, #home-pages').textContent.includes(word)), one.given.words);
+    const now = await stories(page);
+    expect(now.length === was.length, `${was.length} tiles became ${now.length}`);
+    const spot = (tile) => (one.width < 768 ? tile.split(' ')[1].split(',')[0] : tile.split(' ')[1]);
+    const moved = now.findIndex((tile, i) => spot(tile) !== spot(was[i]));
+    expect(moved < 0, `a tile moved: ${was[moved]} became ${now[moved]}`);
+    const changed = now.flatMap((tile, i) => (at(tile) === at(was[i]) ? [] : [at(was[i])]));
+    expect(JSON.stringify(changed.sort()) === JSON.stringify([title, body].sort()), `the tiles of ${changed} changed, not of ${title} and ${body}`);
   },
   'after a log out nothing of the account is left, also in another tab': async (one, page) => {
     const kept = () => page.evaluate(() => localStorage.getItem('last:who'));

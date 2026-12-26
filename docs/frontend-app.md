@@ -433,6 +433,10 @@ What this browser has seen before is on the screen in the first paint; the fetch
   the copy if there is one. `settleHeld` changes single tiles only: a thread that is gone gives its tile to a spare one, and
   up to three threads that are newer than the mix take the tiles with the fewest replies, on a return and once with the first
   answer after it. No other tile moves. When there are fewer threads than tiles, new ones wait for the next return.
+- The bulletin follows the hidden words (`useEarlyFilters`), on the computer and the phone. A thread with the word in its title or
+  text counts as gone, so only its tile changes. A reply line with the word is left out and its card stays. Until the words are
+  known the bulletin shows its outline, so a hidden word never flashes. A thread that comes back because its word was removed
+  takes a place at once when the wall has room, otherwise it waits as a spare.
 - The boards map keeps its places while it is open, on the computer too, and only its numbers change (`keptTiles`).
 - The profile page of the phone home shows your page as you left it on a return in the same tab (`infra/about-held.ts`). After a reload it
   loads as before.
