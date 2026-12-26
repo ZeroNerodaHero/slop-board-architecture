@@ -6,6 +6,7 @@ export const SHARED = [
   'app/home/news-text.tsx',
   'infra/about-letters.ts',
   'infra/markdown.ts',
+  'infra/signed-fonts.ts',
   'shared-components/about/HtmlView.tsx',
   'shared-components/about/directions.ts',
   'shared-components/about/cheap-drawing.ts',

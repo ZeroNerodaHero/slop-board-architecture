@@ -522,9 +522,11 @@ sign, or a part of an emoji on its own. Hearts, tones on hands, whole flags, fam
 number of them is drawn as ever.
 
 `export function signsIn`: What a text needs. `as ever` up to `SIGNS_MOST` plain signs. `named`: the whole text is drawn with `SIGN_FACE`, the
-fonts of the site with `Signs` behind them, a name (`@font-face` in `globals.css`, and in the admin's `index.css`) for the
+font it stands in, whichever that is, with `Signs` behind it (`--signed`, which every `font-…` class sets beside its font, `infra/signed-fonts.ts`), a name (`@font-face` in `globals.css`, and in the admin's `index.css`) for the
 emoji font of the computer, for coloured emoji only. The system's own font comes first, so a sign it draws itself stays that one, and a
-computer without that font draws the text as it did. No sign is put in a box of its own, so no word moves. `late`: naming would change a
+computer without that font draws the text as it did. No sign is put in a box of its own, so no word moves. `named in sans`: the text has an arrow, a heart or
+another such sign that Geist or the system's font draws itself and the other fonts do not, so only a text in `font-sans` is named
+(`--signed-sans`). `late`: naming would change a
 pixel or not help, so the text is drawn as ever: a heart or a sun without its colour sign, or a tone that is not right
 after another sign, unless the text has no other plain sign and it is the first,
 or letters whose font the browser picks by what stands beside them: rare scripts, and korean with east asian punctuation. In Safari only marks on a wide space count, and only for the about pages.

@@ -2,6 +2,7 @@ import type { Config } from 'tailwindcss';
 import plugin from 'tailwindcss/plugin';
 
 import { EASE_MOVE, EASE_OUT } from './src/infra/motion';
+import { signedFonts } from './src/infra/signed-fonts';
 
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
@@ -103,6 +104,7 @@ export default {
     }
   },
   plugins: [
+    signedFonts,
     plugin(({ addVariant }) => {
       addVariant('soft', ':root[data-shape="soft"] &');
       addVariant('bubble', ':root[data-shape="bubble"] &');

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import './alias.ts';
 
-const { lateSigns, SIGN_FACE, SIGNS_MOST, signFace, signsIn } = await import('../src/shared-components/about/sign-font.ts');
+const { lateSigns, SANS_SIGN_FACE, SIGN_FACE, SIGNS_MOST, signFace, signsIn } = await import('../src/shared-components/about/sign-font.ts');
 const { markedPieces, signPieces } = await import('../src/shared-components/direction-marks.ts');
 const { cardBound, previewBound, textBound, wordsBound } = await import('../src/shared-components/text-bound.ts');
 const { costOf, NO_LIMITS, plainWeight, roomOf, tooDear, waitOf } = await import('../src/shared-components/about/drawing-cost.ts');
@@ -17,6 +17,8 @@ const DOVE = 0x1f54a;
 const HEART = 0x2764;
 const NAMED = rows([[DOVE, 0x1f385], [0x1f1e6, 0x7d5], [0x1f336, 0x20], [0x200d, 0x1f1f0], [0x1f3fb], [0x1f34b, 0x1f3ff]]);
 const LATE = rows([[0x1f3fb, 0x20], [0x1f171, 0x1f3fd], [0x1f3ff, DOVE], [DOVE, 0xb298, 0x3002], [DOVE, 0xa7c0], [DOVE, 0xfe0e], [DOVE, 0x301], [0x1f1f7, 0x1f1eb], [0x1f1eb, 0x1f1f7, 0x200d], [DOVE, HEART], [DOVE, 0x20, 0x2600]]);
+const BESIDE = rows([[0x2197], [0x2665], [0x25b6], [0x2611], [0x1f170], [0x1f17f]]);
+const ODD = rows([[0x2187], [0x2b4d], [0x2bc6], [0x2ed5], [0x31e0], [0x33ff]]);
 const ORDINARY = ['😂', '❤️', '❤', '👍🏻', '👋🏽', '🇫🇷', '🇯🇵🇧🇷', '👨‍👩‍👧', '👩🏽‍🚀', '🏳️‍🌈', '🏴󠁧󠁢󠁥󠁮󠁧󠁿', '❤️‍🔥', '1️⃣', '#️⃣', '☀️', '☀', '✌️', '✌🏽', '🕊️', '🌶️', '🕵️‍♂️', '🧑‍🤝‍🧑', '👁️‍🗨️', '™', '→', '★'];
 const words = (node: unknown): string => {
   if (typeof node === 'string') return node;
@@ -65,6 +67,17 @@ test('a text that a name would change is drawn as ever and only waits until it i
   }
 });
 
+test('a sign that only the font of the site has itself is named in that font alone', () => {
+  const row = of(DOVE).repeat(40);
+  for (const sign of BESIDE) {
+    const text = `${sign} ${row}`;
+    assert.equal(signsIn(text), 'named in sans', sign);
+    assert.equal(signFace(signsIn(text)), SANS_SIGN_FACE);
+    assert.equal(signsIn(`${sign}\ufe0f ${row}`), 'named', sign);
+  }
+  for (const sign of ODD) assert.equal(signsIn(`${sign} ${row}`), 'late', sign);
+});
+
 test('rows and previews keep their layout', () => {
   for (const row of [...NAMED, ...LATE].filter((row) => !/\p{Script=Nko}/u.test(row))) {
     const text = row.repeat(40);
@@ -85,5 +98,33 @@ test('an about page lets such a block wait, and never draws it another way', () 
 
 test('the site and the admin pages know the font by its name', () => {
   for (const file of ['src/app/globals.css', '../admin/web/src/index.css']) assert.match(src(file), /@font-face \{\s*font-family: Signs;\s*src: local\('Apple Color Emoji'\)/, file);
-  assert.match(SIGN_FACE, /'Geist_Variable',system-ui,Signs/);
+});
+
+test('every font of a page has a list of its own with the signs in it', async () => {
+  const { default: postcss } = await import('postcss');
+  const { default: tailwindcss } = await import('tailwindcss');
+  const { default: resolveConfig } = await import('tailwindcss/resolveConfig.js');
+  const { signedFonts } = await import('../src/infra/signed-fonts.ts');
+  for (const file of ['tailwind.config.ts', '../admin/web/tailwind.config.ts']) {
+    assert.match(src(file), /plugins: \[\s*signedFonts\b/, file);
+    const [, sans = '', code = ''] = /sans: \[(.+)\],\s*code: \[(.+)\]/.exec(src(file)) ?? [];
+    const own = { sans: sans.split(', ').map((font) => font.slice(1, -1)), code: code.split(', ').map((font) => font.slice(1, -1)) };
+    const config = { theme: { extend: { fontFamily: own } }, plugins: [signedFonts] };
+    const fonts = resolveConfig({ ...config, content: [] }).theme.fontFamily as Record<string, string[]>;
+    const names = Object.keys(fonts);
+    assert.deepEqual(names.sort(), ['code', 'mono', 'sans', 'serif']);
+    const { css } = await postcss([
+      tailwindcss({ ...config, content: [{ raw: `${names.map((name) => `font-${name}`).join(' ')} font-[650] ${SIGN_FACE} ${SANS_SIGN_FACE}` }] })
+    ]).process('@tailwind base; @tailwind utilities;', { from: undefined });
+    const listed = (rule: string) => new RegExp(`${rule} ?\\{\\s*--signed: ([^;}]+);\\s*--signed-sans: ([^;}]+)`).exec(css)?.slice(1);
+    const both = (name: string) => {
+      const plain = fonts[name] ?? [];
+      const signed = plain.toSpliced(-1, 0, 'Signs').join(', ');
+      return [signed, name === 'sans' ? signed : plain.join(', ')];
+    };
+    for (const name of names) assert.deepEqual(listed(`\\.font-${name}`), both(name), `${file} ${name}`);
+    assert.deepEqual(listed('code, kbd, samp, pre'), both('mono'), file);
+    assert.doesNotMatch(css, /--signed: \d/, file);
+    assert.equal(css.match(/font-family: var\(--signed(-sans)?\)/g)?.length, 3, file);
+  }
 });

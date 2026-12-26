@@ -10,6 +10,7 @@
     "monitor": "the stats page only lets in a real GitHub sign-in (since #1143), which needs a person's account; its page checks run in monitor-mock"
   },
   "runs": [
+    { "script": "about-block-fonts", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": 30 },
     { "script": "about-close-box", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
     { "script": "about-drawn-boxes", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": 95 },
     { "script": "about-kept", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45, "env": { "LANES": "4" } },
