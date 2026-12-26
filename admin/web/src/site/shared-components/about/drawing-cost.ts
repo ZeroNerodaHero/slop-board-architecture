@@ -13,6 +13,13 @@ const GAP = /[\t\n\r\f \u00ad\u0f0b\u1361\u1680\u2000-\u2006\u2008-\u200b\u205f\
 const MARK = /[\p{M}\p{EMod}]/u;
 const JOINS = /[\u00a0\u2007\u200c\u2011\u202f\u2060\ufeff]|\u034f|\u200d/;
 const JOINT = /[\u00a0\u2007\u200c\u2011\u202f]/;
+const APART = /(?![\p{L}\p{M}\p{Z}\p{Cc}\u00ad\u200b\u200d])[^\0-\u00a0]/u;
+const NO_JOINER = /[\ua800-\uabff\u{11000}-\u{11fff}\u{1e800}-\u{1efff}]/u;
+const UNSHAPED = /[\u0530-\u058f\u10a0-\u10ff\u1200-\u16ff\u2c00-\u2dff\ua000-\ua7ff\u{10000}-\u{109ff}\u{10b00}-\u{10fff}\u{12000}-\u{16aff}\u{1b000}-\u{1e7ff}]/u;
+const FONTLESS_SIGN = /[\u180e\u{e0000}-\u{e007f}]/u;
+const JAMO = /[\u1100-\u11ff\ua960-\ua97c\ud7b0-\ud7fb]/;
+const MONGOLIAN = /[\u1800-\u18af]/;
+const ROWED = /[\u{11180}-\u{111df}\u{11480}-\u{114df}\u{11800}-\u{119ff}\u{11a00}-\u{11a4f}]/u;
 const TILE = /[\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Emoji_Presentation}\p{RI}]/u;
 const STAYS =
   /[\u1100-\u11ff\u23e9-\u23f3\u25fd\u25fe\u2600-\u27bf\u2b1b\u2b1c\u2b50\u2b55\u3164\ua960-\ua97c\ud7b0-\ud7fb\uffa0\u{18b00}-\u{18cff}\u{1aff0}-\u{1affe}\u{1f18e}\u{1f191}-\u{1f19a}\u{1f3b5}\u{1f3b6}\u{1f3bc}\u{1f4a0}\u{1f4a2}\u{1f4a4}\u{1f4af}\u{1f4b1}\u{1f4b2}\u{1f500}-\u{1f506}\u{1f517}-\u{1f524}\u{1f532}-\u{1f53d}]/u;
@@ -78,6 +85,8 @@ const STRANGER_NS = 16_000;
 const STRANGER_WIDE = 1.5;
 const JOINT_NS = 5_000;
 const JOINT_LEAST = 3;
+const MONGOLIAN_NS = 26;
+const ROWED_NS = 10;
 const STRANGER_MS = 0.06;
 const FONTLESS_TIMES = 4;
 const STACK_NS = 90;
@@ -109,6 +118,11 @@ interface Letter {
   picture: boolean;
   dressed: boolean;
   fontless: boolean;
+  apart: boolean;
+  unknown: boolean;
+  shaped: boolean;
+  lacksJoiner: boolean;
+  rowed: number;
   bare: boolean;
   gap: boolean;
   space: boolean;
@@ -143,6 +157,7 @@ interface Run {
   broad: number;
   joints: number;
   parted: number;
+  rowed: number;
   stacked: number;
   hops: number;
   signs: number;
@@ -192,11 +207,12 @@ function homeOf(c: string): number {
 }
 
 export function strange(c: string, letter: Letter, base: Letter): boolean {
+  if (letter.unknown) return !base.picture && base.rowed !== MONGOLIAN_NS;
   if (!letter.mark) return false;
   if (letter.fontless) return true;
   if (base.tile || base.picture) return false;
   if (letter.varies) return !(c === '\ufe0f' && base.dressed);
-  if (letter.home === 0) return base.face > 0 && base.face !== LATIN_FACE;
+  if (letter.home === 0) return base.face !== LATIN_FACE;
   return letter.home !== base.home;
 }
 const family = (home: number): number => (home === 0xd ? 0xc : home);
@@ -265,6 +281,11 @@ export function letterOf(c: string): Letter {
     picture: c > '\u25ff' && DRESSED.test(c),
     dressed: DRESSED.test(c),
     fontless: FONTLESS.test(c),
+    apart: JOINT.test(c) || APART.test(c),
+    unknown: FONTLESS_SIGN.test(c),
+    shaped: (kind !== 'plain' || JAMO.test(c)) && LETTER.test(c) && !UNSHAPED.test(c),
+    lacksJoiner: NO_JOINER.test(c),
+    rowed: MONGOLIAN.test(c) ? MONGOLIAN_NS : ROWED.test(c) ? ROWED_NS : 0,
     bare: BARE.test(c),
     gap: GAP.test(c),
     space: /[ \t\n\r\f]/.test(c),
@@ -325,7 +346,7 @@ export function lineBreaks(): (next: Letter) => boolean {
   };
 }
 
-const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, burmese: 0, turns: 0, from: 0, reach: 0, strangers: 0, broad: 0, joints: 0, parted: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
+const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, burmese: 0, turns: 0, from: 0, reach: 0, strangers: 0, broad: 0, joints: 0, parted: 0, rowed: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
 const matters = (run: Run) => run.letters > (run.kind === 'plain' ? 8 : 1) || run.boxes > 2;
 
 export function weigh(html: string): Weight {
@@ -439,18 +460,21 @@ export function weigh(html: string): Weight {
       if (!letter.mark) inkBefore = c;
       if (run.letters === 0) run.from = nth - c.length;
       run.letters += c === DOUBLE ? 2 : 1;
-      if (letter.joins && base.kind !== 'plain' && !base.tile && !base.picture && JOINT.test(c)) {
+      if (base.shaped && ((letter.apart && letter.home !== base.home) || (c === '\u200d' && base.lacksJoiner))) {
         run.joints += 1;
         run.parted += size;
       }
-      if (letter.mark) {
-        if (looseMark(c, letter, base.home, before, stack)) run.stacked += 1;
-        stack = withMark(stack, c);
+      if (letter.mark || letter.unknown) {
+        if (letter.mark) {
+          if (looseMark(c, letter, base.home, before, stack)) run.stacked += 1;
+          stack = withMark(stack, c);
+        }
         if (strange(c, letter, base) && !KEYCAP.test(before + c)) {
           const times = letter.fontless ? FONTLESS_TIMES : 1;
           run.strangers += times;
           if (letter.home > 0 || letter.varies) strangers += times;
           if (letter.home > 0) run.broad += STRANGER_WIDE * size;
+          else if (base.kind === 'joined') run.broad += size;
         }
       } else {
         stack = [];
@@ -468,6 +492,7 @@ export function weigh(html: string): Weight {
       }
       if (letter.kind !== 'plain') odd += 1;
       run.ems += letter.ems * size;
+      run.rowed = Math.max(run.rowed, letter.rowed);
       if (letter.bare && last?.bare) run.bare += 1;
       if (letter.home === BURMESE) run.burmese += 1;
       if (KINDS.indexOf(letter.kind) > KINDS.indexOf(run.kind)) run.kind = letter.kind;
@@ -479,7 +504,7 @@ export function weigh(html: string): Weight {
   return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, strangers, late: lateSigns(words), face: signsIn(words), rare };
 }
 
-function runMs({ letters, ems, boxes, bare, burmese, turns, strangers, broad, joints, parted, stacked, hops, signs, kind }: Run, wide: number): number {
+function runMs({ letters, ems, boxes, bare, burmese, turns, strangers, broad, joints, parted, rowed, stacked, hops, signs, kind }: Run, wide: number): number {
   const lines = Math.min(letters, (ems * FONT) / wide);
   const drawn = kind === 'joined' ? Math.min(letters, lines * JOINED_WIDER) : lines;
   const loose = stacked > STACK_LEAST ? 3 * stacked : 0;
@@ -491,7 +516,7 @@ function runMs({ letters, ems, boxes, bare, burmese, turns, strangers, broad, jo
   const fits = letters / lines;
   const blink = LINE_NS[kind] * drawn + (LETTER_NS[kind] + Math.max(BARE_NS * bare, BURMESE_NS * burmese) / letters) * letters * drawn;
   const hopped = kind === 'plain' ? 0 : HOP_NS * hops * (wide / HOP_WIDE) ** 4;
-  const webkit = kind === 'joined' || kind === 'lao' ? 2 * letters * fits ** 2 : kind === 'other' ? 100 * letters * fits : 0;
+  const webkit = rowed * letters * fits ** 2 + (kind === 'joined' || kind === 'lao' ? 2 * letters * fits ** 2 : kind === 'other' ? 100 * letters * fits : 0);
   return (Math.max(blink, webkit + hopped + TURN_NS * turns * letters * lines + foreign) + marks + SIGN_NS * signs ** 2 * lines + BOX_NS * boxes * lines) / 1e6;
 }
 

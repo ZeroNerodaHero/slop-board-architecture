@@ -380,6 +380,8 @@ const HEAVY = {
   'thai and hebrew letters': [fill('กא '), 60],
   'glued hebrew and latin lists with spaces': [fill(`${glued(60, (i) => PAIRS[i % 5])} `), 6, 2500],
   'glued arabic and latin runs with spaces': [fill(`${'سa'.repeat(100)} `), 6, 2500],
+  'hindi letters with separators': [fill(`${'क\u180e'.repeat(200)} `), 6],
+  'arabic letters with stars': [fill(`${'★ب'.repeat(200)} `), 12],
   'tibetan dots': [fill('\u0f0b'), 40, 2500]
 };
 
