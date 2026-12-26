@@ -241,9 +241,20 @@ function stopReadAgain() {
   readAgain.stop();
 }
 
+const readLostHeard = new Set<() => void>();
+
+export function onDmReadLost(heard: () => void) {
+  readLostHeard.add(heard);
+}
+
+function newAgain(name: string) {
+  listSoon.unsure(name);
+  for (const heard of readLostHeard) heard();
+}
+
 function readsLeft() {
   readTurns.flush();
-  if (readLost) listSoon.unsure(readLost);
+  if (readLost) newAgain(readLost);
   stopReadAgain();
 }
 store.sub(accountAtom, stopReadAgain);
@@ -1519,7 +1530,7 @@ function sendRead(name: string, read: Read): Promise<void> {
       readTurns.hold(name, refusedForMs(err));
       const newest = reads.get(name) === read;
       if (newest) reads.delete(name);
-      if (newest && !onScreen(name)) listSoon.unsure(name);
+      if (newest && !onScreen(name)) newAgain(name);
       if (readGoing !== read) return;
       if (newest && onScreen(name) && readAgain.missed(err)) readLost = name;
       else stopReadAgain();

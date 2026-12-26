@@ -6,7 +6,7 @@ import { askSoon } from '@/infra/ask-soon';
 import { asksChanged, asksChangedSoon, asksStale, asksWait, receivedAsksChangedSoon, sentAsksChangedSoon } from '@/infra/atoms/ask-atoms';
 import { accountAtom, idOfThisLogin, meAtom, onViewerChange, refusedForMs, sameAccount, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { chatChannelAtom, chatCovered, chatShownAtom } from '@/infra/atoms/chat-atoms';
-import { dmSheetAtom, newestFrom, readsAll, viewingDm } from '@/infra/atoms/dm-atoms';
+import { dmSheetAtom, newestFrom, onDmReadLost, readsAll, viewingDm } from '@/infra/atoms/dm-atoms';
 import { awaitsLostPress, catchUpFollowing } from '@/infra/atoms/follow-atoms';
 import { roomAtom, roomOwedAtom } from '@/infra/atoms/room-atoms';
 import { linkTookOver, onEvents } from '@/infra/events';
@@ -64,6 +64,7 @@ const newestAtNotice = new Map<string, number>();
 const WHOLE_LIST = '/';
 
 const bellSoon = askSoon(askAfresh);
+onDmReadLost(() => bellSoon.unsure(WHOLE_LIST));
 
 const listAgain = askAgain(
   () => void askNotifications(),
