@@ -48,17 +48,8 @@ function Unsent({ name, own }: { name: string; own: boolean }) {
   const [unsent, setUnsent] = useAtom(unsentAtom);
   const id = useAtomValue(myIdAtom);
   const shows = unsent?.owner === undefined ? unsent?.name === name : own && isUnsentOf(unsent, id) && id === idOfThisLogin();
-  const left = useRef(false);
-  useLayoutEffect(() => {
-    left.current = false;
-    return () => {
-      left.current = true;
-    };
-  }, []);
-  const close = () => {
-    if (!left.current || unsent?.owner === undefined) setUnsent(null);
-  };
-  return <TextNotice id="about-unsent-notice" text={shows ? unsent!.why : ''} onClose={close} />;
+  const gone = () => setUnsent((now) => (now?.owner === undefined && now?.name === name ? null : now));
+  return <TextNotice id="about-unsent-notice" text={shows ? unsent!.why : ''} onGone={gone} onClose={() => setUnsent(null)} />;
 }
 
 function AboutDraft({ name, id, doc, empty }: { name: string; id?: string; doc: AboutDocValue; empty?: AboutProps['empty'] }) {

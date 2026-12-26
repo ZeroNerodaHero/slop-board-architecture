@@ -100,6 +100,12 @@ runAll({
     await saysNothing(at, 'on the tab beside it');
     await at.press('#home-tab-3');
     await saysWhy(at, /down for a moment/);
+    const flip = (id) => at.tab.evaluate((to) => document.querySelector(to).click(), id);
+    await flip('#home-tab-2');
+    await notice(at).waitFor({ state: 'detached' });
+    await saysNothing(at, 'on the tab beside it again');
+    await flip('#home-tab-3');
+    await saysWhy(at, /down for a moment/);
     await at.press('#about-unsent-notice-ok');
     await notice(at).waitFor({ state: 'detached' });
   },

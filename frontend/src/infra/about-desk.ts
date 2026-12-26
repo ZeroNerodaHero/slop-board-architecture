@@ -1378,7 +1378,7 @@ export class AboutDesk {
       queueMicrotask(() => {
         if (this.watch) return;
         this.again.stop();
-        this.believe();
+        if (!this.left) this.believe();
         this.leave();
         this.listen();
       });

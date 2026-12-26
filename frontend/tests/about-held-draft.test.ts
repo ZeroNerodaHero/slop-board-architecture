@@ -143,7 +143,8 @@ async function visit() {
     assert.ok(desk, 'the editor opens at once');
     return show(desk);
   };
-  return { desks, auth, held, unsent, show, hold, press, open: async () => show(await desks.openDesk('ann')) };
+  const publish = (screen: Doc, turn: Turn) => api.publishAbout('ann', screen.blocks, screen.cols, undefined, turn);
+  return { desks, auth, held, unsent, show, hold, press, publish, open: async () => show(await desks.openDesk('ann')) };
 }
 
 const shut: (() => void)[] = [];
@@ -487,6 +488,80 @@ test('nobody could say at first: the reason goes once the publish turns out to b
   for (let i = 0; i < 80 && tab.unsent(); i++) await settle(100);
   assert.deepEqual([tab.unsent(), idsOf(tab.held.heldPage('ann'))], [null, 'a,mine']);
 });
+
+const lostInTheEditor = async () => {
+  const tab = await visit();
+  const e = await tab.open();
+  e.set('a', 'mine');
+  await settle(5);
+  tab.held.holdLive('ann', pageOf(doc('a')));
+  publishes = [];
+  const list = publishes;
+  e.desk.finish(true);
+  assert.equal(await e.desk.flush(true), true);
+  const refused = assert.rejects(e.desk.goLive((screen, turn) => tab.publish(screen, turn)));
+  await settle();
+  reads = 'down';
+  shut.push(() => e.desk.finish());
+  return { tab, e, answer: () => release(list).then(() => refused) };
+};
+const looksFor = async (over: () => boolean) => {
+  for (let i = 0; i < 80 && !over(); i++) await settle(100);
+};
+
+test('the editor closes on a lost publish: it is still looked for, and the live page takes the reason away', async (t) => {
+  t.mock.method(Math, 'random', () => 0);
+  const { tab, e, answer } = await lostInTheEditor();
+  onPublish = 'answer lost';
+  await answer();
+  e.close();
+  e.desk.stop('not published: could not reach the server');
+  await settle();
+  assert.deepEqual([tab.unsent()?.owner, idsOf(tab.held.heldPage('ann'))], ['id-ann', 'a']);
+  calls = [];
+  reads = 'ok';
+  await looksFor(() => tab.unsent() === null);
+  assert.deepEqual([tab.unsent(), idsOf(tab.held.heldPage('ann')), calls.filter((call) => call.startsWith('publish'))], [null, 'a,mine', []]);
+});
+
+test('the reason was said in the editor before it closed: the page that went live is still shown', async (t) => {
+  t.mock.method(Math, 'random', () => 0);
+  const { tab, e, answer } = await lostInTheEditor();
+  onPublish = 'answer lost';
+  await answer();
+  e.desk.stop('not published: could not reach the server');
+  await settle();
+  e.close();
+  await settle();
+  assert.deepEqual([e.said, tab.unsent(), idsOf(tab.held.heldPage('ann'))], [['not published: could not reach the server'], null, 'a']);
+  reads = 'ok';
+  await looksFor(() => idsOf(tab.held.heldPage('ann')) === 'a,mine');
+  assert.equal(idsOf(tab.held.heldPage('ann')), 'a,mine');
+});
+
+for (const now of ['the draft as it was', 'a newer draft'] as const)
+  test(`a lost publish that never went live is not shown as the page, the server has ${now}`, async (t) => {
+    t.mock.method(Math, 'random', () => 0);
+    const { tab, e, answer } = await lostInTheEditor();
+    onPublish = 'down';
+    await answer();
+    e.close();
+    e.desk.stop('not published: down for a moment');
+    if (now === 'a newer draft') elsewhere('a', 'mine');
+    await settle();
+    let asked = 0;
+    const real = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', (url: string, init?: RequestInit) => {
+      if (url.endsWith('/draft')) asked += 1;
+      return real(url, init);
+    });
+    calls = [];
+    reads = 'ok';
+    await looksFor(() => asked > 0);
+    await settle(300);
+    assert.equal(asked, 1);
+    assert.deepEqual([idsOf(draft), idsOf(live), idsOf(tab.held.heldPage('ann')), tab.unsent()?.owner, calls], ['a,mine', 'a', 'a', 'id-ann', []]);
+  });
 
 test('while it is out nothing is claimed, and the editor opens on the same publish', async () => {
   const { tab, e, answer } = await leftWhilePublishing('a', 'mine');

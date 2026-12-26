@@ -3493,7 +3493,7 @@
       "how": [
         "It publishes what was on your screen when you pressed.",
         "The button says \"done\" when there is nothing new. A double tap on \"edit about\" never publishes, and one on \"done\" does not open the editor again.",
-        "If it fails it says \"not published\" and why, or \"retry\", which saves and then publishes. Point at the reason to read all of it. If you left the page meanwhile, it says so when you are back.",
+        "If it fails it says \"not published\" and why, or \"retry\", which saves and then publishes. Point at the reason to read all of it. If you left the page meanwhile, your own profile says so until you press ok.",
         "A page too long to show whole says \"too long\" by the button, and can still be published."
       ],
       "also": [

@@ -38,6 +38,7 @@ interface ConfirmDialogProps {
   onSave?: () => void | Promise<unknown>;
   dirty?: boolean;
   keeps?: (by: 'press' | 'back') => boolean;
+  onGone?: () => void;
   onYes: () => void;
   onNo: () => void;
 }
@@ -81,6 +82,7 @@ function ConfirmBox({
   onSave,
   dirty = true,
   keeps,
+  onGone,
   onYes,
   onNo
 }: ConfirmDialogProps) {
@@ -89,6 +91,7 @@ function ConfirmBox({
   const held = useWindowHold(busy);
   useEscapeHold(dialogRef, held);
   const saidYes = useRef(false);
+  const gone = useRef(false);
   const yesButton = useRef<HTMLButtonElement | null>(null);
   const working = useRef(false);
   const swiped = useRef(false);
@@ -101,12 +104,14 @@ function ConfirmBox({
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog || dialog.open) return;
+    gone.current = false;
     dialog.showModal();
     (dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-${alone ? 'ok' : 'no'}`) ?? dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-yes`))?.focus();
     return () => {
       if (!dialog.open) return;
+      gone.current = true;
       dialog.close();
-      onNo();
+      (onGone ?? onNo)();
     };
   }, []);
 
@@ -166,6 +171,7 @@ function ConfirmBox({
       onCancel={onCancel}
       onClose={(event) => {
         event.stopPropagation();
+        if (gone.current) return;
         if (saidYes.current) onYes();
         else onNo();
       }}
