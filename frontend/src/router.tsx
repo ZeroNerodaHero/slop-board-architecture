@@ -5,7 +5,7 @@ import { type Location, Navigate, Outlet, createBrowserRouter, useLocation, useM
 import { CrashPage } from '@/app/CrashPage';
 import { NotFoundPage } from '@/app/NotFoundPage';
 import { type AccountOver, overArrived } from '@/infra/atoms/account-over';
-import { authDialogAtom, closeAuthDialog } from '@/infra/atoms/auth-atoms';
+import { authDialogAtom, closeAuthDialog, onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { cropRequestAtom, dropCrop } from '@/infra/atoms/crop-atoms';
 import { dmOpenAtom, hideDms } from '@/infra/atoms/dm-atoms';
 import { dmCallAtom, dmRingAtom } from '@/infra/atoms/dm-call-atoms';
@@ -23,7 +23,7 @@ import { onBackOnline, pageBusy, pageShown, pageWaits, retryPages, stepsBackTo, 
 import { cleanName } from '@/infra/names';
 import { loadHomePage, loadServerPage } from '@/infra/prefetch';
 import { pressOnce } from '@/infra/press-once';
-import { trackBackTrails } from '@/infra/back-trail';
+import { leaveTrails, trackBackTrails } from '@/infra/back-trail';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
 import { movesAfterSheets, trackSheetPages, watchSheetPages } from '@/infra/sheet-back';
 import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
@@ -374,6 +374,7 @@ export const router = createBrowserRouter([
 trackSheetPages(router);
 movesAfterSheets(router);
 trackBackTrails(router);
+onAccountLeft(leaveTrails);
 trackScroll(router);
 trackHeldPages(router);
 let arrival = router.state;

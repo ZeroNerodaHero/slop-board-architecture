@@ -1,9 +1,9 @@
-import { RiArrowLeftLine, RiArrowLeftSLine, RiHome5Line } from '@remixicon/react';
+import { RiArrowLeftLine, RiArrowLeftSLine } from '@remixicon/react';
 import { type MouseEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { callBarSlotAtom } from '@/infra/atoms/voice-pip-atoms';
-import { useBackTarget } from '@/infra/back-trail';
+import { backWords, useBackTarget, usePhoneBack } from '@/infra/back-trail';
 import { useIsMobile } from '@/infra/mobile';
 import { store } from '@/infra/store';
 import { buttonClassName } from '@/shared-components/Button';
@@ -88,19 +88,20 @@ function HomeAnchor({
   );
 }
 
-function MobileHomeLink({ caret = false, to, viewTransition }: { caret?: boolean; to?: string; viewTransition?: boolean }) {
-  const back = useBackTarget();
+function MobileHomeLink({ to, viewTransition }: { to?: string; viewTransition?: boolean }) {
+  const back = usePhoneBack();
   return (
     <Link
       id="home"
       to={to ?? back.to}
-      aria-label={to ? 'back' : back.label}
+      replace={to ? undefined : back.replace}
+      aria-label={to ? 'back' : backWords(back.label)}
       viewTransition={viewTransition || undefined}
       preventScrollReset={viewTransition || undefined}
       onClick={to ? undefined : back.onClick}
       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary focus-visible:border-primaryBlue focus-visible:outline-none"
     >
-      {to || caret ? <RiArrowLeftSLine aria-hidden size={24} /> : <RiHome5Line aria-hidden size={22} />}
+      <RiArrowLeftSLine aria-hidden size={24} />
     </Link>
   );
 }
@@ -111,15 +112,29 @@ const CRUMB_HOME =
   "relative flex shrink-0 items-center gap-1.5 rounded-l-control pl-2.5 pr-3 text-lg font-semibold leading-tight text-textSecondary transition-[background-color,color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] focus-visible:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue motion-reduce:active:scale-100 bubble:hover:bg-secondaryStroke max-md:w-8 max-md:justify-center max-md:px-0 max-md:after:absolute max-md:after:-inset-x-1.5 max-md:after:-inset-y-[7px] max-md:after:content-['']";
 const CRUMB_DIVIDER = 'my-1.5 w-px shrink-0 bg-primaryStroke transition-opacity duration-100 group-has-[#home:hover]/crumb:opacity-0 bubble:bg-secondaryStroke';
 
+function PhoneCrumbBack() {
+  const back = usePhoneBack();
+  return (
+    <Link id="home" to={back.to} replace={back.replace} onClick={back.onClick} aria-label={backWords(back.label)} className={CRUMB_HOME}>
+      <RiArrowLeftLine aria-hidden size={RAIL_ICON} className="shrink-0" />
+    </Link>
+  );
+}
+
 function SectionCrumb({ titleId, title, className }: { titleId?: string; title: ReactNode; className?: string }) {
+  const phone = useIsMobile();
   return (
     <nav aria-label="breadcrumb" className={cn(CRUMB, className)}>
-      <Tooltip content="back to home">
-        <Link id="home" to="/" aria-label="back to home" className={CRUMB_HOME}>
-          <RiArrowLeftLine aria-hidden size={RAIL_ICON} className="shrink-0" />
-          <span className="max-md:hidden">home</span>
-        </Link>
-      </Tooltip>
+      {phone ? (
+        <PhoneCrumbBack />
+      ) : (
+        <Tooltip content="back to home">
+          <Link id="home" to="/" aria-label="back to home" className={CRUMB_HOME}>
+            <RiArrowLeftLine aria-hidden size={RAIL_ICON} className="shrink-0" />
+            <span className="max-md:hidden">home</span>
+          </Link>
+        </Tooltip>
+      )}
       <span aria-hidden className={CRUMB_DIVIDER} />
       <h1 id={titleId} aria-current="page" className="flex items-center whitespace-nowrap pl-3 pr-3.5 text-lg font-semibold leading-tight">
         {title}
@@ -350,7 +365,7 @@ export function PageFrame({
             {aside && <div className="shrink-0">{aside}</div>}
             {mobileEnd !== undefined ? (
               <div className="ml-auto flex shrink-0 items-center gap-1">
-                {homeByEnd && <MobileHomeLink caret />}
+                {homeByEnd && <MobileHomeLink />}
                 {mobileEnd}
               </div>
             ) : (

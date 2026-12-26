@@ -2,7 +2,7 @@ import { RiArrowLeftSLine } from '@remixicon/react';
 import { memo, type ReactNode, useRef } from 'react';
 import { Link } from 'react-router-dom';
 
-import type { PhoneBack } from '@/infra/back-trail';
+import { backWords, type PhoneBack } from '@/infra/back-trail';
 import { PhoneYou } from '@/shared-components/PhoneYou';
 import { SearchTurnContext, useSearchTurn } from '@/shared-components/search-turn';
 import { Bone } from '@/shared-components/Skeleton';
@@ -13,7 +13,7 @@ const LastRow = memo(({ row }: { row: ReactNode }) => row, (_, next) => !next.ro
 
 export function PhoneBar({ back, name, color, titleId, tag, search, children }: { back: PhoneBack; name: string | null; color?: string; titleId?: string; tag?: string; search?: ReactNode; children?: ReactNode }) {
   const Name = titleId ? 'h1' : 'span';
-  const goesTo = `back to ${back.label === 'back' ? 'last page' : back.label}`;
+  const goesTo = backWords(back.label);
   const bar = useRef<HTMLDivElement>(null);
   const turn = useSearchTurn(bar, !!search);
   return (

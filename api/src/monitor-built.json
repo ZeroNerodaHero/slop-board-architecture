@@ -4287,6 +4287,27 @@
       ]
     },
     {
+      "id": "phone-back-arrow",
+      "group": "phone",
+      "name": "phone back arrow",
+      "what": "Takes you back to the page you came from, like a board, a thread or the groups tab.",
+      "where": "the arrow at the top of a group, groups, news, people and other pages on a phone",
+      "date": "2026-12-26",
+      "pr": 0,
+      "how": [
+        "The page is as you left it: the same tab, the same place and the same search.",
+        "Changing channels or groups does not count. The arrow still goes to the page before the first group.",
+        "It still knows after a reload. A group opened from a link goes to the groups tab.",
+        "After you log out it no longer goes to pages from before."
+      ],
+      "also": [
+        "back from a group",
+        "go back",
+        "arrow",
+        "previous page"
+      ]
+    },
+    {
       "id": "phone-settings-tabs",
       "group": "phone",
       "name": "phone settings tabs",
@@ -4354,7 +4375,7 @@
       "pr": 1197,
       "how": [
         "The header has back, the board name and your pfp.",
-        "Going back goes to the board and never to the thread you just left.",
+        "Going back goes to the board, or to the group you opened it in, and never to the thread you just left.",
         "Turning the phone keeps your half written comment and your place."
       ],
       "also": [

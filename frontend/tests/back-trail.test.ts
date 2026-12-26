@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { phoneBackLabel, trailFor } from '../src/infra/back-trail.ts';
+import { backWords, pageTrailFor, phoneBackLabel, trailFor } from '../src/infra/back-trail.ts';
 
 const at = (pathname: string, key: string) => ({ pathname, search: '', hash: '', state: null, key });
 
@@ -39,4 +39,27 @@ test('a profile goes back to the page it was opened from, a thread included', ()
 test('the phone back control names the page it goes to', () => {
   const words = { '/': 'bulletin', '/?view=boards': 'boards', '/?view=groups': 'groups', '/?view=profile': 'profile', '/board/tech': '/tech/', '/board/tech/archive': 'archive', '/board/tech/hello': 'thread', '/groups/slop': 'group', '/profile/ann': 'ann' };
   for (const [path, word] of Object.entries(words)) assert.equal(phoneBackLabel(path), word, path);
+});
+
+test('a group keeps the page before the first group and counts the steps', () => {
+  const known = (key: string) => (key === 'b' ? { origin: '/board/meta', depth: 1 } : undefined);
+  const none = () => undefined;
+  assert.deepEqual(pageTrailFor(at('/board/meta', 'a'), at('/groups/club', 'b'), 'PUSH', none), { origin: '/board/meta', depth: 1 });
+  assert.deepEqual(pageTrailFor(at('/groups/club', 'b'), at('/groups/club/side', 'c'), 'PUSH', known), { origin: '/board/meta', depth: 2 });
+  assert.deepEqual(pageTrailFor(at('/groups/club', 'b'), at('/groups/other', 'c'), 'PUSH', known, true), { origin: '/board/meta', depth: 3 });
+  assert.deepEqual(pageTrailFor(at('/groups/club', 'b'), at('/groups/new', 'c'), 'REPLACE', known), { origin: '/board/meta', depth: 1 });
+  assert.deepEqual(pageTrailFor(at('/groups', 'b'), at('/groups/club', 'c'), 'PUSH', known), { origin: '/groups', depth: 1 });
+  assert.equal(pageTrailFor(at('/groups/club', 'a'), at('/groups/club/side', 'c'), 'PUSH', known), null);
+  assert.equal(pageTrailFor(at('/board/meta', 'a'), at('/groups/club', 'b'), 'POP', none), null);
+  assert.equal(pageTrailFor(null, at('/groups/club', 'b'), 'PUSH', none), null);
+});
+
+test('the home, threads, boards and profiles are not given a second trail', () => {
+  for (const path of ['/', '/board/meta', '/board/meta/hello', '/board/meta/archive', '/profile/ann']) assert.equal(pageTrailFor(at('/groups/club', 'a'), at(path, 'b'), 'PUSH', () => undefined), null, path);
+});
+
+test('the words of the arrow say where it goes', () => {
+  assert.equal(backWords(phoneBackLabel('/board/tech')), 'back to /tech/');
+  assert.equal(backWords(phoneBackLabel('/groups/slop/side')), 'back to group');
+  assert.equal(backWords(phoneBackLabel('/link')), 'back to last page');
 });

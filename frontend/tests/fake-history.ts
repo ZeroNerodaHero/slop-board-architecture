@@ -58,5 +58,5 @@ export function tab(entries: State[], at = entries.length - 1) {
       await new Promise((done) => setTimeout(done, 1));
     }
   };
-  return { window, history, settle, where: () => index, list, path: () => window.location.pathname + window.location.search };
+  return { window, history, settle, unload: () => void pops.splice(0), where: () => index, list, path: () => window.location.pathname + window.location.search };
 }

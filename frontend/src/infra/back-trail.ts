@@ -1,23 +1,19 @@
 import type { MouseEvent } from 'react';
 import { type Location, useLocation, useNavigate } from 'react-router-dom';
 
+import { readKept, writeKept } from './session-kept.ts';
 import { openedOnSheet } from './sheet-back.ts';
 
 type Action = 'POP' | 'PUSH' | 'REPLACE';
-type Trail = { origin: string; depth: number };
+type Trail = { origin: string; depth: number; left?: boolean };
 type Watched = { state: { location: Location; historyAction: Action }; subscribe: (fn: (state: { location: Location; historyAction: Action }) => void) => unknown };
 
 const KEY = 'back-trails';
 const KEEP = 50;
 
 function load(): Map<string, Trail> {
-  try {
-    const raw = sessionStorage.getItem(KEY);
-    const list: unknown = raw ? JSON.parse(raw) : [];
-    return new Map(Array.isArray(list) ? (list as [string, Trail][]) : []);
-  } catch {
-    return new Map();
-  }
+  const { list, left } = readKept<[string, Trail]>(KEY);
+  return new Map(left ? list.map(([key, trail]) => [key, { ...trail, left }]) : list);
 }
 
 const trails = load();
@@ -25,11 +21,12 @@ const walked = new Set<string>();
 let last: Location | null = null;
 
 function save(): void {
-  try {
-    sessionStorage.setItem(KEY, JSON.stringify([...trails].slice(-KEEP)));
-  } catch {
-    return;
-  }
+  writeKept(KEY, [...trails].slice(-KEEP));
+}
+
+export function leaveTrails(): void {
+  for (const [key, trail] of trails) trails.set(key, { ...trail, left: true });
+  save();
 }
 
 export function boardOfThread(path: string): string | null {
@@ -46,7 +43,7 @@ export function trailFor(prev: Location | null, next: Location, action: Action, 
   if (!prev || action === 'POP' || (boardOfThread(next.pathname) === null && !isProfile(next.pathname))) return null;
   const before = known(prev.key);
   if (action === 'REPLACE') return before ?? null;
-  if (boardOfThread(prev.pathname) !== null && !isProfile(next.pathname)) return before ? { origin: before.origin, depth: before.depth + (onSheet ? 2 : 1) } : null;
+  if (boardOfThread(prev.pathname) !== null && !isProfile(next.pathname)) return before ? { ...before, depth: before.depth + (onSheet ? 2 : 1) } : null;
   return { origin: prev.pathname + prev.search + prev.hash, depth: 1 };
 }
 
@@ -66,9 +63,28 @@ export function boardTrailFor(prev: Location | null, next: Location, action: Act
   return { origin: prev.pathname + prev.search + prev.hash, depth: 1 };
 }
 
+export function groupOfPage(path: string): string | null {
+  const parts = path.split('/').filter(Boolean);
+  return parts[0] === 'groups' ? (parts[1] ?? null) : null;
+}
+
+function isNewsPost(path: string): boolean {
+  return /^\/news\/[^/]/.test(path);
+}
+
+export function pageTrailFor(prev: Location | null, next: Location, action: Action, known: (key: string) => Trail | undefined, onSheet = false): Trail | null {
+  const path = next.pathname;
+  if (!prev || action === 'POP' || path === '/' || isProfile(path) || boardOfThread(path) !== null || boardOfPage(path) !== null) return null;
+  const before = known(prev.key);
+  if (action === 'REPLACE') return before ?? null;
+  const sameKind = groupOfPage(path) !== null ? groupOfPage(prev.pathname) !== null : isNewsPost(path) && isNewsPost(prev.pathname);
+  if (sameKind) return before ? { ...before, depth: before.depth + (onSheet ? 2 : 1) } : null;
+  return { origin: prev.pathname + prev.search + prev.hash, depth: 1 };
+}
+
 function noteLocation(next: Location, action: Action): void {
   const known = (key: string) => trails.get(key);
-  const trail = trailFor(last, next, action, known, openedOnSheet()) ?? boardTrailFor(last, next, action, known);
+  const trail = trailFor(last, next, action, known, openedOnSheet()) ?? boardTrailFor(last, next, action, known) ?? pageTrailFor(last, next, action, known, openedOnSheet());
   last = next;
   if (!trail) return;
   trails.delete(next.key);
@@ -120,10 +136,13 @@ export interface PhoneBack {
 }
 
 const PHONE_BOARDS = '/?view=boards';
+const PHONE_GROUPS = '/?view=groups';
+
+const pathOf = (origin: string): string => origin.split(/[?#]/)[0] ?? '';
 
 export function phoneBackLabel(origin: string): string {
   if (homeOrigin(origin)) return /[?&]view=(boards|groups|profile)\b/.exec(origin)?.[1] ?? 'bulletin';
-  const path = origin.split(/[?#]/)[0] ?? '';
+  const path = pathOf(origin);
   if (path === '/board') return 'boards';
   if (boardOfThread(path) !== null) return 'thread';
   const [head, name] = path.split('/').filter(Boolean);
@@ -134,33 +153,43 @@ export function phoneBackLabel(origin: string): string {
   return board === null ? 'back' : path.endsWith('/archive') ? 'archive' : `/${board}/`;
 }
 
+export const backWords = (label: string): string => `back to ${label === 'back' ? 'last page' : label}`;
+
 export function leadsToBoard(origin: string, board: string): boolean {
-  return boardOfPage(origin.split(/[?#]/)[0] ?? '') === board;
+  return boardOfPage(pathOf(origin)) === board;
+}
+
+export function phoneParent(path: string): PhoneBack {
+  const thread = boardOfThread(path);
+  const board = boardOfPage(path);
+  const archive = board !== null && path.replace(/\/$/, '').endsWith('/archive');
+  const above = thread !== null ? `/board/${thread}` : archive ? `/board/${board}` : isNewsPost(path) ? '/news' : null;
+  if (above !== null) return { to: above, label: phoneBackLabel(above), replace: true };
+  const to = groupOfPage(path) !== null ? PHONE_GROUPS : board !== null ? PHONE_BOARDS : '/';
+  return { to, label: phoneBackLabel(to), replace: board === null && !isProfile(path) };
+}
+
+function stepsBack(path: string, trail: Trail, walked: boolean): boolean {
+  const thread = boardOfThread(path);
+  if (thread !== null && leadsToBoard(trail.origin, thread)) return true;
+  if (trail.left) return false;
+  if (thread !== null) return groupOfPage(pathOf(trail.origin)) !== null;
+  if (isNewsPost(path)) return pathOf(trail.origin) === '/news';
+  return boardOfPage(path) === null || walked;
 }
 
 export function usePhoneBack(): PhoneBack {
-  const location = useLocation();
+  const { key, pathname } = useLocation();
   const navigate = useNavigate();
-  const thread = boardOfThread(location.pathname);
-  const board = boardOfPage(location.pathname);
-  const kept = trails.get(location.key);
-  const trail = kept && (walked.has(location.key) || (thread !== null && leadsToBoard(kept.origin, thread))) ? kept : undefined;
-  if (trail && thread !== null && !leadsToBoard(trail.origin, thread)) {
-    const to = `/board/${thread}`;
-    return { to, label: phoneBackLabel(to), replace: true };
-  }
-  if (trail) {
-    return {
-      to: trail.origin,
-      label: phoneBackLabel(trail.origin),
-      onClick: (e) => {
-        if (!plainClick(e)) return;
-        e.preventDefault();
-        void navigate(-trail.depth);
-      }
-    };
-  }
-  const archive = board !== null && location.pathname.replace(/\/$/, '').endsWith('/archive');
-  const to = thread !== null ? `/board/${thread}` : archive ? `/board/${board}` : isProfile(location.pathname) ? '/' : PHONE_BOARDS;
-  return { to, label: phoneBackLabel(to), replace: thread !== null || archive };
+  const trail = trails.get(key);
+  if (!trail || !stepsBack(pathname, trail, walked.has(key))) return phoneParent(pathname);
+  return {
+    to: trail.origin,
+    label: phoneBackLabel(trail.origin),
+    onClick: (e) => {
+      if (!plainClick(e)) return;
+      e.preventDefault();
+      void navigate(-trail.depth);
+    }
+  };
 }
