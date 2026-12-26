@@ -2,16 +2,15 @@ import { type ReactNode, useCallback, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
 import { boardColor } from '@/app/board/data'
-import { plainSnippet } from '@/app/board/post-format'
 import { useEarlyFilters, useFilters } from '@/app/board/prefs'
+import { allowed } from '@/app/search/found-text'
 import { Marked } from '@/app/search/Marked'
-import { HEADING, textOf, ThreadCards } from '@/app/search/ThreadCards'
-import { allows, type BoardFilters } from '@/contracts/board-filters'
+import { HEADING, ThreadCards } from '@/app/search/ThreadCards'
 import { groupWords } from '@/infra/api'
 import { type Favorite, useFavorites } from '@/infra/favorites'
 import { groupPath } from '@/infra/group-slugs'
 import { type MyThread, useMyThreads } from '@/infra/my-threads'
-import type { FoundKind, FoundThread, SiteAnswer } from '@/infra/site-search'
+import type { FoundKind, SiteAnswer } from '@/infra/site-search'
 import { Face } from '@/shared-components/Face'
 import { GroupMark } from '@/shared-components/GroupMark'
 import { OAuthMark } from '@/shared-components/OAuthMark'
@@ -42,8 +41,6 @@ function Kind<T>({ name, kind, children }: { name: string; kind: FoundKind<T>; c
     </section>
   )
 }
-
-export const allowed = (post: FoundThread, filters: BoardFilters) => allows(filters, `${post.subject} ${textOf(post)} ${plainSnippet(post.excerpt ?? '', 140)}`)
 
 export const allowedThread = (one: MyThread, words: string[]) => allowed({ ...one, line: null }, { words })
 

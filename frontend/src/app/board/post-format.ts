@@ -527,6 +527,19 @@ export function plainSnippet(text: string, max: number): string {
   return plainPost(text, length >= max)
 }
 
+const URLS = /(?:https?:\/\/|www\.)\S+/gi
+
+function stripUrls(text: string): string {
+  return text.replace(URLS, '').replace(/[ \t]{2,}/g, ' ').trim()
+}
+
+export function opLines(text: string): string[] {
+  return stripUrls(plainSnippet(text, 140))
+    .split(/\n+/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+}
+
 const QUOTE_CACHE_MAX = 4000
 const quoteCache = new Map<string, number[]>()
 

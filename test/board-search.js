@@ -220,6 +220,37 @@ const TESTS = {
     const now = await seen(page);
     expect(same(now.rows, ['t7', 't107', 't207']) && now.marks === 3 && now.text.includes('here is the needle'), JSON.stringify(now.rows));
   },
+  'a thread whose found line has a hidden word is left out, in both views and in the archive': async (open) => {
+    const far = (what) => ({ opText: `${FAR}here is a ${what} walnut at last` });
+    const older = many(OLD, (i) => ({ ...old(i), ...(i % 60 === 2 && far('rotten')), ...(i % 60 === 3 && far('fresh')) }));
+    const page = await open({
+      cards: [card(0), card(1, far('rotten')), card(2, far('fresh')), card(3)],
+      archive: older,
+      on: (p, asks) => {
+        if (p !== '/api/search/all' || !asks.get('archived')) return undefined;
+        const found = ['rotten', 'fresh'].map((what, i) => hit(older[62 + i], `\u2026here is a ${what} walnut at last`));
+        return { boards: none, replies: none, groups: none, people: none, threads: { items: found, more: false } };
+      }
+    });
+    await visit(page);
+    expect((await seen(page)).rows.length === 4, 'the board itself has all four');
+    await page.locator(FIELD).fill('walnut');
+    const now = await until(page, (at) => at.told === '1 thread', 'one thread is told');
+    expect(same(now.rows, ['t2']) && now.text.includes('fresh walnut') && !now.text.includes('rotten'), JSON.stringify(now.rows));
+    await shoot(page, 'hidden-word');
+    await page.locator(FIELD).fill('rotten walnut');
+    await until(page, (at) => at.empty === 'no threads found' && at.rows.length === 0, 'nothing');
+    await page.locator(FIELD).fill('walnut');
+    await page.locator('#board-view').click();
+    await page.locator('#board-view-list').click();
+    await page.keyboard.press('Escape');
+    await page.locator('#board-list').waitFor();
+    await until(page, (at) => same(at.rows, ['t2']) && at.marks > 0, 'the list');
+    await visit(page, ARCHIVE);
+    await page.locator(FIELD).fill('walnut');
+    const past = await until(page, (at) => at.told === '2 threads', 'two archived threads are told');
+    expect(same(past.rows, ['t1003', 't1063']) && !past.text.includes('rotten'), JSON.stringify(past.rows));
+  },
   'the sort and the view work during a search': async (open) => {
     const page = await open();
     await visit(page);

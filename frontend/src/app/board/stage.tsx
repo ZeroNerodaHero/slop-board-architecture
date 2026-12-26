@@ -1,17 +1,16 @@
 import { RiArrowDownSLine } from '@remixicon/react'
-import { memo, type ReactNode, useCallback, useMemo, useState } from 'react'
+import { memo, type ReactNode, useMemo, useState } from 'react'
 import { Navigate, useLocation, useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
 import { useBoardDrop } from '@/app/board/board-drop'
-import { archivePlace, useBoardCards, useBoardQuery, useDrawnCards, useForgetBoardSearch } from '@/app/board/board-search'
+import { archivePlace, listAllows, useBoardCards, useBoardQuery, useDrawnCards, useForgetBoardSearch } from '@/app/board/board-search'
 import { BoardTitle } from '@/app/board/catalog'
 import { NewThreadDialog } from '@/app/board/compose'
 import { useArchive, useBoardEvents, useListedBoard, useListOnReturn, useThreadPosts, useThreads } from '@/app/board/data'
 import { resumeWaiting } from '@/app/board/drafts'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { NewThreadButton } from '@/app/board/new-thread-button'
-import { plainSnippet } from '@/app/board/post-format'
 import { useFilters } from '@/app/board/prefs'
 import { threadCounts } from '@/app/board/last-post'
 import { PhoneBoard, PhoneBoardBar, PhoneBoardBones } from '@/app/board/phone-board'
@@ -29,8 +28,6 @@ import { ViewMenu } from '@/app/board/view-menu'
 import { useViewPrefs } from '@/app/board/view-prefs'
 import { BoardField } from '@/app/search/desk-search'
 import { PhoneBoardUnder } from '@/app/search/phone-search'
-import { allows } from '@/contracts/board-filters'
-import type { ThreadCard } from '@/contracts/model'
 import { starredOf } from '@/infra/favorites'
 import { useIsMobile } from '@/infra/mobile'
 import { useTabTitle } from '@/infra/use-tab-title'
@@ -67,9 +64,8 @@ export function BoardStage() {
   const query = useBoardQuery(searchPlace)
   useForgetBoardSearch(slug)
   const source = archive ? archived.cards : active.cards
-  const allowed = useCallback((card: ThreadCard) => allows(filters, `${card.subject} ${plainSnippet(card.excerpt, 140)}`), [filters])
-  const allowedCards = useMemo(() => (mobile || !ready ? [] : source.filter((card) => card.slug === thread || allowed(card))), [mobile, ready, source, thread, allowed])
-  const list = useBoardCards({ board: slug, archive, unloaded: archived.unloaded, query: mobile ? '' : query, cards: allowedCards, prefs, keep: thread, allowed })
+  const allowedCards = useMemo(() => (mobile || !ready ? [] : source.filter((card) => card.slug === thread || listAllows(card, filters))), [mobile, ready, source, thread, filters])
+  const list = useBoardCards({ board: slug, archive, unloaded: archived.unloaded, query: mobile ? '' : query, cards: allowedCards, prefs, keep: thread, filters })
   const { drawn, grow } = useDrawnCards(list, slug, searchPlace, prefs.view === 'list' && !archive ? Math.ceil(window.innerHeight / 90) : Math.ceil(window.innerHeight / 200) * 6)
   const [gallery, setGallery] = useState<{ place: string; start: number } | null>(null)
   if (gallery && gallery.place !== place) setGallery(null)
