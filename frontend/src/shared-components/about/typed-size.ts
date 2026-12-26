@@ -3,6 +3,7 @@ import { SIZES } from './drawing-cost.ts';
 const DEPTH = 3;
 const BASES = '[data-size],p,div,li,h2,h3,blockquote';
 const INNER = '[data-inner]';
+const STYLED = ['span', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'del', 'a'].map((tag) => `${tag}[style]`).join();
 const BIG_FIRST = Object.entries(SIZES).reverse();
 
 export function sizesBetween(from: number, to: number, cap: number): string[] | null {
@@ -19,8 +20,8 @@ const pxOf = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
 
 type Named = { el: HTMLElement; base: HTMLElement; sizes: string[] };
 
-function typedSpans(root: HTMLElement): Named[] {
-  const els = [...root.querySelectorAll<HTMLElement>('span[style]')].filter((el) => !el.dataset.size && el.style.fontSize && el.textContent);
+function typedSizes(root: HTMLElement, marks: boolean): Named[] {
+  const els = [...root.querySelectorAll<HTMLElement>(marks ? STYLED : 'span[style]')].filter((el) => !el.dataset.size && el.style.fontSize && el.textContent);
   if (!els.length) return [];
   const cap = 8 * pxOf(document.documentElement);
   const known = new Map<Element, number>();
@@ -30,24 +31,33 @@ function typedSpans(root: HTMLElement): Named[] {
     return size;
   };
   const found = new Map<Element, Named>();
+  const named: Named[] = [];
   for (const el of els) {
     let base = el.parentElement ?? root;
     while (base !== root && !found.has(base) && !base.matches(BASES)) base = base.parentElement ?? root;
-    found.set(el, { el, base, sizes: sizesBetween(px(base), px(el), cap) ?? [] });
+    const sizes = sizesBetween(px(base), px(el), cap);
+    const one = { el, base, sizes: sizes ?? [] };
+    found.set(el, one);
+    if (el.matches('span') || !sizes || sizes.length) named.push(one);
   }
-  return [...found.values()];
+  return named;
 }
 
-function dropFont({ el, base }: Named) {
-  for (const font of base.querySelectorAll('font[size]')) if (font.contains(el)) font.removeAttribute('size');
+function dropStyle(el: HTMLElement) {
   el.style.removeProperty('font-size');
   if (!el.getAttribute('style')) el.removeAttribute('style');
 }
 
-function wrapIn(el: HTMLElement, [outer = '', ...inner]: string[]) {
-  el.dataset.size = outer;
+function dropFont({ el, base }: Named) {
+  for (const font of base.querySelectorAll('font[size]')) if (font.contains(el)) font.removeAttribute('size');
+  dropStyle(el);
+}
+
+function wrapIn(el: HTMLElement, sizes: string[]) {
+  const named = el.matches('span') ? 1 : 0;
+  if (named) el.dataset.size = sizes[0];
   let last = el;
-  for (const size of inner) {
+  for (const size of sizes.slice(named)) {
     const span = document.createElement('span');
     span.dataset.size = size;
     span.dataset.inner = '';
@@ -64,8 +74,8 @@ function unwrap(el: HTMLElement) {
   delete el.dataset.size;
 }
 
-export function nameSizes(root: HTMLElement, spansLeft: () => number, fits: () => boolean): boolean {
-  const typed = typedSpans(root);
+export function nameSizes(root: HTMLElement, spansLeft: () => number, fits: () => boolean, marks: boolean): boolean {
+  const typed = typedSizes(root, marks);
   if (!typed.length) return false;
   let left = spansLeft();
   const named: HTMLElement[] = [];
@@ -90,5 +100,6 @@ export function refillSizes(root: HTMLElement): boolean {
     deep.append(...[...(top.parentElement?.childNodes ?? [])].filter((node) => node !== top));
     filled = true;
   }
+  for (const el of root.querySelectorAll<HTMLElement>(STYLED)) if (el.style.fontSize && !el.dataset.size && el.firstElementChild?.matches(INNER)) dropStyle(el);
   return filled;
 }

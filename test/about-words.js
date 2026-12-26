@@ -1387,6 +1387,62 @@ CASES.push([
     }))
 ]);
 
+const LARGE = '{lg|one two}\n\n{lg|six ten}\n\nend';
+const JOINED = ENGINE === 'chromium' ? '}{lg|' : '';
+for (const [md, [from, start, to, end], text, want] of [
+  [LARGE, ['two', 1, 'six', 2], 'pp', `{lg|one tpp${JOINED}x ten}\n\nend`],
+  [LARGE, ['two', 3, 'six', 0], 'pp', `{lg|one twopp${JOINED}six ten}\n\nend`],
+  [LARGE, ['two', 1, 'six', 2], 'a\nb', '{lg|one ta}\n\n{lg|bx ten}\n\nend'],
+  [LARGE, ['two', 3, 'six', 0], 'a\nb', '{lg|one twoa}\n\n{lg|bsix ten}\n\nend'],
+  ['one two\n\n{lg|six ten}', ['two', 3, 'six', 0], 'pp', 'one twopp{lg|six ten}'],
+  ['one two\n\n{lg|six ten}', ['two', 3, 'six', 0], 'a\nb', 'one twoa\n\n{lg|bsix ten}'],
+  ['> {lg|one two}\n\n> {lg|six ten}', ['two', 1, 'six', 2], 'a\nb', '> {lg|one ta}\n\n> {lg|bx ten}'],
+  ['**one two**\n**six ten**', ['two', 1, 'six', 2], 'a\nb', '**one ta**\n\n**bx ten**'],
+  ['one two\n\n{lg|**six ten**}', ['two', 1, 'six', 2], 'a\nb', 'one ta\n\n**{lg|bx ten}**'],
+  ['one two\n\n{lg|**six ten**}', ['two', 1, 'six', 2], 'pp', ENGINE === 'chromium' ? 'one tpp**{lg|x ten}**' : 'one tpp{lg|**x ten**}']
+])
+  for (const [how, keys] of [
+    ['', []],
+    [', undo and redo', [UNDO, REDO]],
+    [' and undo', [UNDO]]
+  ])
+    CASES.push([
+      `${JSON.stringify(text)} pasted over a pick from ${from} ${start} to ${to} ${end}${how} in ${JSON.stringify(md)}`,
+      async (browser, user) =>
+        void (await edit(browser, user, false, md, async ({ page }) => {
+          const looks = () =>
+            page.evaluate((where) => {
+              const walk = document.createTreeWalker(document.querySelector(where), NodeFilter.SHOW_TEXT);
+              const found = [];
+              for (let t = walk.nextNode(); t; t = walk.nextNode()) for (const letter of t.data.replace(/[\s\u200b]/g, '')) found.push(letter + parseFloat(getComputedStyle(t.parentElement).fontSize));
+              return found;
+            }, INK);
+          const before = await looks();
+          await page.evaluate(
+            ([where, first, i, last, j, words]) => {
+              const el = document.querySelector(where);
+              el.focus();
+              const spot = (word, at) => {
+                const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                for (let t = walk.nextNode(); t; t = walk.nextNode()) if (t.data.includes(word)) return [t, t.data.indexOf(word) + at];
+                throw new Error(`no ${word}`);
+              };
+              getSelection().setBaseAndExtent(...spot(first, i), ...spot(last, j));
+              const clipboardData = new DataTransfer();
+              clipboardData.setData('text/plain', words);
+              el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+            },
+            [INK, from, start, to, end, text]
+          );
+          const pasted = await looks();
+          expect(`${pasted.slice(-4)}` === `${before.slice(-4)}`, `the paste leaves ${pasted}, not ${before}`);
+          await presses(page, ...keys);
+          const now = await looks();
+          expect(`${now}` === `${keys.length === 1 ? before : pasted}`, `the box shows ${now}`);
+          return keys.length === 1 ? md : want;
+        }))
+    ]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
   const todo = CASES.filter(([name]) => ONLY.test(name));
