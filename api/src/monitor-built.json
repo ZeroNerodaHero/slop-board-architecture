@@ -579,7 +579,7 @@
       "how": [
         "A word can be 1 to 32 letters or numbers, with no spaces.",
         "It looks for the word anywhere in the subject and text.",
-        "It works on every board and in the new posts list.",
+        "It works on every board, in every search and in the new posts list.",
         "Signed in, the words are saved to your account; signed out, to this browser."
       ],
       "also": [

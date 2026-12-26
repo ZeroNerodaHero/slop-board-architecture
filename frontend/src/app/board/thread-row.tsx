@@ -2,10 +2,10 @@ import { RiArrowRightLine, RiChat3Line, RiImageLine, RiLockLine, RiPushpinLine }
 import { Fragment, memo, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
-import { type DrawnCard, lineOf } from '@/app/board/board-search'
+import { type DrawnCard, drawnLine } from '@/app/board/board-search'
 import { LastPost } from '@/app/board/clock'
 import { LeadThumb, RowThumb } from '@/app/board/lead-thumb'
-import { lineClass, parsePost, plainSnippet, renderInline } from '@/app/board/post-format'
+import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
 import { FoundText } from '@/app/search/Marked'
 import type { LastReply, ThreadCard } from '@/contracts/model'
 import { signsIn } from '@/shared-components/about/sign-font'
@@ -16,8 +16,6 @@ import { cn } from '@/utils/cn'
 import { counted } from '@/utils/count'
 
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
-const SEEN_LETTERS = 300
-const SEEN_LINES = 4
 const META = 'text-xs text-textTertiary max-md:hidden'
 const THUMB =
   'relative flex shrink-0 items-center justify-center overflow-hidden rounded-card border border-primaryStroke bg-background outline-none hover:border-secondaryStroke focus-visible:border-primaryBlue'
@@ -168,7 +166,7 @@ const LastReplies = memo(function LastReplies({ card, onOpen }: { card: ThreadCa
 
 function DrawnRow({ card, color, words, onOpen }: DrawnCard & { color: string; onOpen: (src: string) => void }) {
   const whole = card.opText ?? card.excerpt
-  const text = useMemo(() => (words && lineOf(card, words, plainSnippet(whole, SEEN_LETTERS).split('\n').slice(0, SEEN_LINES).join('\n'))) || whole, [card, whole, words])
+  const text = useMemo(() => (words && drawnLine(card, words, 'list')) || whole, [card, whole, words])
   return (
     <article
       className={cn(

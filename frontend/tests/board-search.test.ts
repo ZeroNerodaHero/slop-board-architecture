@@ -12,7 +12,7 @@ registerHooks({
 })
 await import('./alias.ts')
 
-const { cardHolds, cardOf, drawnOf, foundCards, isCut, lineOf, NOTHING, reach, tidy } = await import('../src/app/board/board-search.ts')
+const { cardHolds, cardOf, cleanFor, drawnOf, foundCards, isCut, lineOf, NOTHING, reach, tidy } = await import('../src/app/board/board-search.ts')
 const { foundPieces } = await import('../src/utils/found-words.ts')
 
 const card = (slug: string, more: Partial<ThreadCard> = {}): ThreadCard => ({
@@ -81,6 +81,15 @@ test('the first paint of a letter has what fits in the window and what was there
   assert.ok(then.every((one) => one.words === 'cab'))
 })
 
+test('the first paint of a letter does not draw a line that the words before it had hidden', () => {
+  const start = 'some plain words '.repeat(25)
+  const all = [card('a', { opText: `${start}a rotten pear ${start}${start}and a peach` }), card('b', { opText: `${start}a pear and a peach` })]
+  const clean = cleanFor({ words: ['rotten'] }, 'catalog', new Map())
+  assert.deepEqual(all.map((one) => [clean(one, 'pea'), clean(one, 'peac')]), [[false, true], [true, true]])
+  const first = drawnOf({ ...list(all, all, 'peac'), clean }, 100, 100, { most: 0, late: 'pea' })
+  assert.deepEqual(first.map((one) => one.hidden), [true, false])
+})
+
 test('the list of an open thread is drawn past that thread', () => {
   const all = Array.from({ length: 300 }, (_, i) => card(`${i}`))
   assert.deepEqual([reach(all, ''), reach(all, 'gone'), reach(all, '10'), reach(all, '49'), reach(all, '50'), reach(all, '299')], [100, 100, 100, 100, 200, 400])
@@ -97,7 +106,7 @@ test('an answer for other words keeps no thread the words are not in, and the ex
   const all = [card('open'), cut, deep, rotten, card('other')]
   const lines = new Map([['deep', 'far down'], ['rotten', null]])
   const slugs = (answered: string, words: string, earlier = false) =>
-    foundCards({ all, words, keep: 'open', lines, answer: { words: answered, threads: { items: hits, more: false } }, earlier }).map((one) => one.slug)
+    foundCards({ all, words, keep: 'open', lines, clean: () => true, answer: { words: answered, threads: { items: hits, more: false } }, earlier }).map((one) => one.slug)
   assert.deepEqual(slugs('ro', 'rot'), ['open', 'rotten'], 'a shorter answer')
   assert.deepEqual(slugs('rott', 'rot'), ['open', 'rotten'], 'a longer answer')
   assert.deepEqual(slugs('rot', 'rot', true), ['open', 'rotten'], 'an answer that stands in for the next one')
