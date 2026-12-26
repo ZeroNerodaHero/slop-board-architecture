@@ -229,10 +229,9 @@ export function BoardStage() {
   const picturesPlace = !posts.thread && !!listedCard && (listedCard.images > 0 || listedCard.video) && <span aria-hidden className={RAIL_BUTTON} />
   const aside = open && (
     <div className="flex items-center gap-3">
-      {late && pictures}
-      {star}
       <ThreadCounts counts={threadCounts(posts.thread, listedCard, posts.fresh)} />
-      {!late && (pictures || picturesPlace)}
+      {star || <span aria-hidden className={RAIL_BUTTON} />}
+      {pictures || picturesPlace}
     </div>
   )
   const total = listFailure ? null : source.length

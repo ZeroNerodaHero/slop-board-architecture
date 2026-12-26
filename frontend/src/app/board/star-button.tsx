@@ -32,10 +32,7 @@ export function ThreadStar({ phone, thread, newest }: { phone: boolean; thread: 
           size={phone ? 'sm' : 'md'}
           aria-label="favorite"
           aria-pressed={on}
-          onClick={(e) => {
-            e.currentTarget.focus({ preventScroll: true })
-            setFavorite(thread, !on)
-          }}
+          onClick={() => setFavorite(thread, !on)}
           className={cn(phone ? BAR_BUTTON : cn('flex', RAIL_BUTTON), on && LIT)}
         >
           <Icon aria-hidden size={phone ? 18 : RAIL_ICON} />
@@ -48,17 +45,19 @@ export function ThreadStar({ phone, thread, newest }: { phone: boolean; thread: 
 
 const TILE_STAR =
   'absolute inline-flex items-center justify-center rounded-control border border-primaryStroke bg-background/85 text-textPrimary outline-none hover:border-primaryBlue focus-visible:border-primaryBlue'
-const TILE_STAR_OFF = 'opacity-0 focus-visible:opacity-100 group-focus-within/tile:opacity-100 group-hover/tile:opacity-100 [@media(hover:none)]:opacity-100'
+const TILE_STAR_OFF = 'opacity-0 focus-visible:opacity-100 group-focus-within/tile:opacity-100 group-hover/tile:opacity-100'
 
 interface TileStarProps {
   thread: Starred
   on: boolean
+  plain: boolean
   low: boolean
   onPress?: (e: MouseEvent<HTMLButtonElement>) => void
 }
 
-export function TileStar({ thread, on, low, onPress }: TileStarProps) {
-  const Icon = on ? RiStarFill : RiStarLine
+export function TileStar({ thread, on, plain, low, onPress }: TileStarProps) {
+  const lit = on && !plain
+  const Icon = lit ? RiStarFill : RiStarLine
   return (
     <Tooltip content={starName(on)} hideOnPress>
       <button
@@ -70,7 +69,7 @@ export function TileStar({ thread, on, low, onPress }: TileStarProps) {
           onPress?.(e)
           setFavorite(thread, !on)
         }}
-        className={cn(TILE_STAR, low ? 'right-0 top-0 h-[1.125rem] w-[1.125rem]' : 'right-1 top-1 h-6 w-6', on ? LIT : TILE_STAR_OFF)}
+        className={cn(TILE_STAR, low ? 'right-0 top-0 h-[1.125rem] w-[1.125rem]' : 'right-1 top-1 h-6 w-6', lit ? LIT : TILE_STAR_OFF, !lit && (plain ? '[@media(hover:none)]:hidden' : '[@media(hover:none)]:opacity-100'))}
       >
         <Icon aria-hidden size={low ? 12 : 14} />
       </button>

@@ -14,7 +14,7 @@ import { GroupMark } from '@/shared-components/GroupMark';
 import { KeptImage } from '@/shared-components/KeptImage';
 import { useTrending } from '@/infra/atoms/home-atoms';
 import { PageFrame } from '@/shared-components/PageFrame';
-import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section';
+import { NEW_LINE, SECTION_TITLE } from '@/shared-components/section';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { WindowKeeper } from '@/shared-components/WindowKeeper';
@@ -178,7 +178,7 @@ function Groups({ rows: fit, tight }: { rows: number; tight: boolean }) {
     <Part
       id="home-groups"
       title="trending groups"
-      line={OFFLINE_LINE}
+      line={NEW_LINE}
       heading="trending groups"
       to="/groups"
       label="all groups"
@@ -236,7 +236,7 @@ function Groups({ rows: fit, tight }: { rows: number; tight: boolean }) {
 
 function Recent() {
   return (
-    <Part id="home-recent" title="recent" named="your threads" wide line={OFFLINE_LINE} heading={null} titleControl={<ThreadTabs />} className="shrink-0" bodyClassName="pb-3">
+    <Part id="home-recent" title="recent" named="your threads" wide line={NEW_LINE} heading={null} titleControl={<ThreadTabs />} className="shrink-0" bodyClassName="pb-3">
       <ThreadTiles />
     </Part>
   );
@@ -275,10 +275,10 @@ function WideHome() {
             <Part
               id="home-boards"
               title="boards"
-              line={OFFLINE_LINE}
+              line={NEW_LINE}
               heading="boards"
               titleControl={
-                <Link id="home-boards-title" to="/board" className={cn(SECTION_TITLE, OFFLINE_LINE, 'rounded-control text-sm outline-none hover:border-textPrimary focus-visible:border-textPrimary')}>
+                <Link id="home-boards-title" to="/board" className={cn(SECTION_TITLE, NEW_LINE, 'rounded-control text-sm outline-none hover:border-textPrimary focus-visible:border-textPrimary')}>
                   boards
                 </Link>
               }

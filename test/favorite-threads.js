@@ -129,6 +129,16 @@ const look = (page) =>
       part: box(get('#home-threads')),
       recent: box(get('#home-recent-title')),
       favorites: box(get('#home-favorites-title')),
+      titles: Object.fromEntries(
+        ['#home-boards-title', '#home-recent-title', '#home-favorites-title', '#home-groups-more', '#home-news-title', '#home-bulletin-title', '#new-title'].map((id) => {
+          const el = get(id);
+          if (!el) return [id, null];
+          const own = getComputedStyle(el);
+          const dot = getComputedStyle(el, '::before');
+          const dotted = dot.content !== 'none' && dot.display !== 'none';
+          return [id, { mark: dotted ? dot.backgroundColor : own.borderBottomColor, dotted, fill: own.backgroundColor, ink: own.color }];
+        })
+      ),
       picked: [...document.querySelectorAll('[role=tab][aria-selected=true]')].map((one) => one.id).join(' '),
       groups: box(get('#home-groups')),
       none: get('#home-favorites-none, #home-recent-none')?.textContent ?? null,
@@ -139,6 +149,7 @@ const look = (page) =>
         return { slug: tile.querySelector('a').getAttribute('href').split('/').at(-1), box: box(tile.querySelector('a')), star: box(own), on: own.getAttribute('aria-pressed') === 'true', seen: Number(getComputedStyle(own).opacity), unread: tile.querySelector('[data-unread]')?.dataset.unread ?? null, badge: box(tile.querySelector('[data-unread]')) };
       }),
       star: box(star),
+      ring: star && getComputedStyle(star).outlineStyle !== 'none',
       on: star?.getAttribute('aria-pressed') ?? null,
       pictures: box(get('#thread-pictures')),
       counts: box(get('#thread-counts')),
@@ -178,10 +189,19 @@ const TESTS = {
       const before = await look(page);
       expect(before.picked === 'home-recent-title', `open first: ${before.picked}`);
       expect(near(before.recent.left, before.part.left) && near(before.favorites.right, before.part.right) && near(before.recent.top, before.favorites.top), `${shape}: at both ends of the row: ${JSON.stringify([before.recent, before.favorites, before.part])}`);
+      const { '#home-boards-title': boardsTitle, '#home-groups-more': groupsTitle, '#home-recent-title': on, '#home-favorites-title': off, '#home-news-title': news } = before.titles;
+      const green = before.titles['#new-title'].mark;
+      expect(boardsTitle.dotted === (shape === 'bubble') && on.dotted === boardsTitle.dotted && off.dotted === boardsTitle.dotted, `${shape}: a dot, or a line: ${JSON.stringify(before.titles)}`);
+      expect([boardsTitle, groupsTitle, on].every(({ mark }) => mark === green) && off.mark === news.mark && news.mark !== green, `${shape}: green for the boards, the groups and the open tab: ${JSON.stringify(before.titles)}`);
+      expect([on, off].every(({ fill }) => fill === boardsTitle.fill) && on.ink !== off.ink, `${shape}: one background, two inks: ${JSON.stringify([on, off])}`);
       await shoot(page, `${engine}-home-recent-${shape}`);
       await page.locator('#home-favorites-title').click();
       const after = await until(page, ({ tiles }) => tiles.length === 12, 'the favorites');
       expect(after.picked === 'home-favorites-title', after.picked);
+      await page.mouse.move(1000, 6);
+      await page.waitForTimeout(250);
+      const { titles } = await look(page);
+      expect(JSON.stringify([titles['#home-favorites-title'], titles['#home-recent-title']]) === JSON.stringify([on, off]), `${shape}: the tabs did not swap their looks: ${JSON.stringify(titles)}`);
       for (const what of ['recent', 'favorites', 'part', 'groups']) expect(JSON.stringify(before[what]) === JSON.stringify(after[what]), `${shape}: ${what} moved: ${JSON.stringify([before[what], after[what]])}`);
       expect(before.tiles.every(({ box }, i) => near(box.left, after.tiles[i].box.left, 0.5) && near(box.top, after.tiles[i].box.top, 0.5) && near(box.width, after.tiles[i].box.width, 0.5)), `${shape}: the tiles have other places`);
       expect(slugs(after) === many(12, (i) => `t${20 + i}`).join(' '), `last starred first: ${slugs(after)}`);
@@ -232,7 +252,19 @@ const TESTS = {
     await until(page, ({ tiles }) => tiles[5].on, 'the keyboard stars');
     expect(writes(state) === `PUT ${placeOf(state.kept[2])}, PUT ${placeOf(state.kept[5])}`, writes(state));
     await page.locator('#home-favorites-title').click();
-    const kept = await until(page, ({ tiles }) => tiles.length === 2, 'both are favorites');
+    await page.mouse.move(1000, 6);
+    const kept = await until(page, ({ tiles }) => tiles.length === 2 && tiles.every(({ seen }) => seen === 0), 'both are favorites, with no star at rest');
+    await page.locator('#home-favorites-list a').nth(1).hover();
+    await until(page, ({ tiles }) => tiles[1].seen === 1 && tiles[0].seen === 0, 'a star under the pointer in the favorites');
+    const [plain, blue] = await page.evaluate(() => {
+      const probe = document.body.appendChild(Object.assign(document.createElement('i'), { className: 'border border-primaryBlue' }));
+      const found = [document.querySelectorAll('#home-favorites-list [data-star]')[1], probe].map((el) => getComputedStyle(el).borderTopColor);
+      probe.remove();
+      return found;
+    });
+    await shoot(page, `${engine}-favorites-hover`);
+    expect(plain !== blue, 'a blue circle in the favorites');
+    await page.mouse.move(1000, 6);
     expect(slugs(kept) === 't5 t2' && kept.empty === 8, `${slugs(kept)} and ${kept.empty} empty tiles`);
     await star(0).focus();
     await page.keyboard.press('Enter');
@@ -267,7 +299,7 @@ const TESTS = {
     const page = await visit(context, '/board/random/t2');
     const now = await until(page, ({ star, pictures }) => star && pictures, 'the star');
     expect(now.on === 'false', 'not a favorite yet');
-    expect(now.star.right < now.counts.left && now.counts.right < now.pictures.left && near(now.star.top, now.pictures.top) && near(now.star.width, now.pictures.width) && near(now.star.height, now.pictures.height) && now.pictures.right < now.bell.left, `star, counts, pictures, bell: ${JSON.stringify([now.star, now.counts, now.pictures, now.bell])}`);
+    expect(now.counts.right < now.star.left && now.star.right < now.pictures.left && near(now.star.top, now.pictures.top) && near(now.star.width, now.pictures.width) && near(now.star.height, now.pictures.height) && now.pictures.right < now.bell.left, `counts, star, pictures, bell: ${JSON.stringify([now.counts, now.star, now.pictures, now.bell])}`);
     await page.locator('#thread-star').click();
     const lit = await until(page, ({ on }) => on === 'true', 'it is a favorite');
     expect(JSON.stringify(lit.star) === JSON.stringify(now.star), 'the star moved');
@@ -279,11 +311,11 @@ const TESTS = {
     expect((await tip.textContent()) === 'unfavorite', await tip.textContent());
     await page.goto(`${BASE}/board/random/bare`);
     const bare = await until(page, ({ star }) => star, 'a thread without pictures');
-    expect(!bare.pictures && near(bare.counts.right, now.pictures.right) && near(bare.star.right - bare.counts.left, now.star.right - now.counts.left), `the star and the counts are beside the search: ${JSON.stringify([bare.star, bare.counts, now.pictures])}`);
+    expect(!bare.pictures && near(bare.star.right, now.pictures.right) && near(bare.star.left - bare.counts.right, now.star.left - now.counts.right), `the counts and the star are beside the bell: ${JSON.stringify([bare.counts, bare.star, now.pictures])}`);
     await page.setViewportSize({ width: 900, height: 800 });
     await page.goto(`${BASE}/board/random/t2`);
     const narrow = await until(page, ({ star, pictures }) => star && pictures, 'a narrow window');
-    expect(narrow.star.right < narrow.counts.left && narrow.counts.right < narrow.pictures.left && narrow.pictures.right < narrow.bell.left, `star, counts, pictures, bell in a narrow window: ${JSON.stringify([narrow.star, narrow.counts, narrow.pictures])}`);
+    expect(narrow.counts.right < narrow.star.left && narrow.star.right < narrow.pictures.left && narrow.pictures.right < narrow.bell.left, `counts, star, pictures, bell in a narrow window: ${JSON.stringify([narrow.counts, narrow.star, narrow.pictures])}`);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${BASE}/board/${placeOf(state.watches.find(({ slug }) => slug === 't3'))}`);
     await until(page, ({ on }) => on === 'true', 'a favorite from the account');
@@ -317,6 +349,45 @@ const TESTS = {
       expect(places.length === 1 && places[0].endsWith('true'), `${width}: the star was at ${places.join(' | ')}`);
       await context.close();
     }
+  },
+  async ringForKeyboard(browser, engine) {
+    const page = await visit(await start(browser, world(), { scale: SHOTS ? 2 : 1 }), '/board/random/t2');
+    await until(page, ({ star }) => star, 'the star');
+    await page.locator('#thread-star').click();
+    await page.mouse.move(1000, 500);
+    const pressed = await until(page, ({ on }) => on === 'true', 'it is a favorite');
+    expect(!pressed.ring, 'a ring after a press with the mouse');
+    await page.locator('#thread-pictures').focus();
+    await page.keyboard.press(engine === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab');
+    const reached = await look(page);
+    expect(reached.focus === 'thread-star' && reached.ring, `the keyboard reaches it with a ring: ${reached.focus} ${reached.ring}`);
+    await page.keyboard.press('Enter');
+    const after = await until(page, ({ on }) => on === 'false', 'the keyboard takes it off');
+    expect(after.focus === 'thread-star' && after.ring, `the focus stays: ${after.focus} ${after.ring}`);
+  },
+  async headerHolds(browser) {
+    let open;
+    const held = new Promise((done) => (open = done));
+    const state = world({ on: async (p) => (p === '/api/boards/random/threads/t4' ? (await held, undefined) : undefined) });
+    const page = await visit(await start(browser, state), '/board/random/t2');
+    await until(page, ({ star, pictures }) => star && pictures, 'the first thread');
+    await page.locator('a[href="/board/random/t4"]').first().click();
+    const waits = await until(page, ({ star, counts }) => !star && counts, 'the counts of a thread that loads');
+    open();
+    const there = await until(page, ({ star, pictures }) => star && pictures, 'the thread');
+    expect(near(waits.counts.right, there.counts.right, 0.5) && there.counts.right < there.star.left && there.star.right < there.pictures.left, `the counts moved: ${JSON.stringify([waits.counts, there.counts, there.star, there.pictures])}`);
+  },
+  async firstPictureLate(browser) {
+    let pictured = false;
+    const page = await visit(await start(browser, world({ pictured: () => pictured })), '/board/random/t2');
+    const bare = await until(page, ({ star, pictures }) => star && !pictures, 'no pictures yet');
+    await page.locator('a[href="/board/random/t4"]').first().click();
+    await page.waitForURL('**/t4');
+    pictured = true;
+    await page.locator('a[href="/board/random/t2"]').first().click();
+    await page.waitForURL('**/t2');
+    const now = await until(page, ({ star, pictures }) => star && pictures, 'the first picture');
+    expect(now.counts.right < now.star.left && now.star.right < now.pictures.left && near(now.pictures.right, bare.star.right), `counts, star, pictures: ${JSON.stringify([now.counts, now.star, now.pictures])}`);
   },
   async onThePhone(browser, engine) {
     for (const [width, board] of [[360, 'random'], [390, 'tech'], [320, 'ai']]) {
