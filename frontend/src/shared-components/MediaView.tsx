@@ -1,4 +1,4 @@
-import { RiArrowLeftSLine, RiArrowRightSLine, RiCloseLine, RiDownloadLine, RiPauseFill, RiPlayFill, RiVolumeMuteFill, RiVolumeUpFill } from '@remixicon/react';
+import { RiCloseLine, RiDownloadLine, RiPauseFill, RiPlayFill, RiVolumeMuteFill, RiVolumeUpFill } from '@remixicon/react';
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { clockOf } from '@/infra/chat-audio';
@@ -8,11 +8,12 @@ import { DOWNLOAD_FORMATS, type DownloadFormat } from '@/infra/media-download';
 import { type MediaItem, mediaKey } from '@/infra/media-gallery';
 import { listenSteps } from '@/infra/media-steps';
 import { downloadMedia } from '@/infra/media-save';
-import type { Turn } from '@/infra/media-strip';
+import { thumbSrc } from '@/infra/thumb';
+import { wasLoaded } from '@/infra/media-cache';
 import { Button } from '@/shared-components/Button';
 import { clock } from '@/shared-components/ChatLine';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
-import { MediaStrip, STRIP_ROOM } from '@/shared-components/MediaStrip';
+import { MediaStrip, STRIP_ROOM, type TileSrc } from '@/shared-components/MediaStrip';
 import { Face } from '@/shared-components/Face';
 import { useLineInUse } from '@/shared-components/line-in-use';
 import { MenuButton } from '@/shared-components/MenuButton';
@@ -29,6 +30,7 @@ interface MediaViewProps {
   shown?: readonly string[];
   loop?: boolean;
   more?: boolean;
+  thumbs?: boolean;
   onStep?: (by: number) => void;
   onClose: () => void;
 }
@@ -41,12 +43,12 @@ const HIGH = `${SPAN}cqh`;
 const HIGH_OVER_STRIP = `(${100 - EDGE}cqh - var(--strip))`;
 const PRESS = 'active:scale-[0.97] motion-reduce:active:scale-100';
 const TOP_BUTTON = cn(CHIP_BUTTON, 'h-10 w-10 justify-center', PRESS);
-const AT_END = 'opacity-40 hover:border-white/10 hover:bg-black/70 hover:text-white active:scale-100';
+const OPEN_FIRST_MS = 1000;
 
 const shownKey = (item: MediaItem) => (item.kind === 'picture' ? item.id : item.video.poster);
 const isSealedSensitive = (item: MediaItem) => sealedSensitive(shownKey(item)) || (item.kind === 'video' && sealedSensitive(item.video.id));
 
-export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, more = false, onStep, onClose }: MediaViewProps) {
+export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, more = false, thumbs = false, onStep, onClose }: MediaViewProps) {
   useLineInUse(true);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBeside = useRef(false);
@@ -61,14 +63,15 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
   );
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set(shownAtFirst));
   const [note, setNote] = useState<string | null>(null);
-  const [turn, setTurn] = useState<Turn>(0);
+  const [loaded, setLoaded] = useState<ReadonlySet<string>>(() => new Set());
+  const [noThumb, setNoThumb] = useState<ReadonlySet<string>>(() => new Set());
+  const [late, setLate] = useState(false);
+  const [turn, setTurn] = useState(0);
   const many = (items.length > 1 || more) && !!onStep;
   const [roomy, setRoomy] = useState(many);
   if (many && !roomy) setRoomy(true);
   const high = roomy ? HIGH_OVER_STRIP : HIGH;
   const count = `${at + 1} / ${items.length}${more ? '+' : ''}`;
-  const first = !loop && at === 0;
-  const last = !loop && !more && at === items.length - 1;
   const item = items[at];
   const key = item === undefined ? undefined : mediaKey(item);
   const ratio = key === undefined ? undefined : ratios[key];
@@ -99,6 +102,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
   const measured = (k: string, w: number, h: number) => {
     if (w && h) setRatios((all) => (all[k] === w / h ? all : { ...all, [k]: w / h }));
   };
+  const load = (src: string) => setLoaded((all) => (all.has(src) ? all : new Set(all).add(src)));
   const mark = (k: string, s: Status) => setStatus((all) => (all[k] === s ? all : { ...all, [k]: s }));
   const failed = (k: string, src: string) =>
     void whyGone(src).then((why) => {
@@ -119,7 +123,22 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
 
   const stillUrl = (i: MediaItem) => (i.kind === 'picture' ? pictureUrl(i.id) : i.video.poster ? posterUrl(i.video.poster) : null);
 
-  const step = (by: -1 | 1) => {
+  const settled = late || state !== undefined || loaded.size > 0;
+  if (settled && !late) setLate(true);
+  useEffect(() => {
+    if (late) return;
+    const t = setTimeout(() => setLate(true), OPEN_FIRST_MS);
+    return () => clearTimeout(t);
+  }, [late]);
+
+  const tileUrl = (i: MediaItem): TileSrc => {
+    const src = stillUrl(i);
+    if (!src || isBlobUrl(src)) return src;
+    if (thumbs && !noThumb.has(shownKey(i))) return settled ? thumbSrc(i.kind === 'picture' ? pictureSrc(i.id) : posterSrc(i.video.poster), 160) : 'soon';
+    return loaded.has(src) || wasLoaded(src) ? src : null;
+  };
+
+  const step = (by: number) => {
     setTurn(by);
     onStep?.(by);
   };
@@ -130,6 +149,23 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
   useEffect(() => {
     if (many && dialogRef.current) return listenSteps(dialogRef.current, (by) => latestStep.current(by));
   }, [many]);
+
+  const beyond = many && settled ? [-1, 1].flatMap((by) => items[loop ? (at + by + items.length) % items.length : at + by] ?? []) : [];
+  useEffect(() => {
+    for (const near of beyond) {
+      const k = mediaKey(near);
+      const src = stillUrl(near);
+      if (k === key || !src || (status[k] !== undefined && status[k] !== 'ok')) continue;
+      const img = new Image();
+      img.onload = () => {
+        load(src);
+        if (near.kind === 'picture') measured(k, img.naturalWidth, img.naturalHeight);
+        else mark(k, 'ok');
+      };
+      img.onerror = () => failed(k, src);
+      img.src = src;
+    }
+  }, [beyond.map(mediaKey).join()]);
 
   const download = async (format: DownloadFormat) => {
     if (!item) return;
@@ -192,7 +228,10 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
             alt=""
             data-media-picture=""
             draggable={false}
-            onLoad={(e) => measured(key, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+            onLoad={(e) => {
+              load(pictureUrl(item.id));
+              measured(key, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
+            }}
             onError={() => failed(key, pictureUrl(item.id))}
             style={ratio === undefined ? undefined : { width: `min(${SPAN}cqw, calc(${high} * ${ratio}))` }}
             className={cn('shrink-0 self-center', ratio === undefined && 'invisible')}
@@ -206,7 +245,10 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
                 alt=""
                 aria-hidden
                 className="hidden"
-                onLoad={() => mark(key, 'ok')}
+                onLoad={() => {
+                  load(posterUrl(item.video.poster));
+                  mark(key, 'ok');
+                }}
                 onError={() => failed(key, posterUrl(item.video.poster))}
               />
             )}
@@ -266,50 +308,25 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
         </span>
       )}
       {many && (
-        <>
-          <MediaStrip
-            items={items}
-            at={at}
-            loop={loop}
-            turn={turn}
-            count={count}
-            lookOf={(i) => {
-              const s = status[mediaKey(i)];
-              return s === undefined || s === 'ok' ? 'picture' : s === 'sensitive' ? s : 'gone';
-            }}
-            srcOf={stillUrl}
-            onLoad={(i, img) => {
-              if (i.kind === 'picture') measured(mediaKey(i), img.naturalWidth, img.naturalHeight);
-              else mark(mediaKey(i), 'ok');
-            }}
-            onError={(i, src) => {
-              if (mediaKey(i) !== key) failed(mediaKey(i), src);
-            }}
-            onStep={step}
-          />
-          <button
-            type="button"
-            id="chat-picture-prev"
-            aria-label="previous"
-            aria-disabled={first || undefined}
-            className={cn(CHIP_BUTTON, 'group/control absolute left-3 top-[calc((100%-var(--strip))/2)] h-12 w-12 -translate-y-1/2 justify-center', PRESS, first && AT_END)}
-            onClick={() => step(-1)}
-          >
-            <RiArrowLeftSLine aria-hidden size={32} />
-            <ControlTip at="above-left">previous</ControlTip>
-          </button>
-          <button
-            type="button"
-            id="chat-picture-next"
-            aria-label="next"
-            aria-disabled={last || undefined}
-            className={cn(CHIP_BUTTON, 'group/control absolute right-3 top-[calc((100%-var(--strip))/2)] h-12 w-12 -translate-y-1/2 justify-center', PRESS, last && AT_END)}
-            onClick={() => step(1)}
-          >
-            <RiArrowRightSLine aria-hidden size={32} />
-            <ControlTip at="above-right">next</ControlTip>
-          </button>
-        </>
+        <MediaStrip
+          items={items}
+          at={at}
+          loop={loop}
+          more={more}
+          turn={turn}
+          count={count}
+          lookOf={(i) => {
+            const s = status[mediaKey(i)];
+            return s === undefined || s === 'ok' ? 'picture' : s === 'sensitive' ? s : 'gone';
+          }}
+          srcOf={tileUrl}
+          onError={(i) => {
+            const src = stillUrl(i);
+            setNoThumb((all) => new Set(all).add(shownKey(i)));
+            if (src && mediaKey(i) !== key) failed(mediaKey(i), src);
+          }}
+          onStep={step}
+        />
       )}
     </dialog>
   );

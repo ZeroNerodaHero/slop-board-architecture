@@ -10,7 +10,7 @@ import { BAR_BUTTON } from '@/shared-components/PhoneBar'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
-const AHEAD = 5
+const AHEAD = 12
 
 export function firstInView(shots: readonly ThreadShot[]): number {
   const top = document.getElementById('thread')?.getBoundingClientRect().top ?? 0
@@ -89,6 +89,7 @@ export function ThreadGallery({
         items={shots.map((shot) => shot.item)}
         at={at}
         loop={false}
+        thumbs
         more={rest}
         onStep={(by) => {
           const to = shots[at + by]
