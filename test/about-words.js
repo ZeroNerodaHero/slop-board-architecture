@@ -1626,6 +1626,9 @@ for (const [what, md, at, keys, want, html] of [
   ['delete after an italic line over a star', '*summer sale*\n*without tax', ['sale'], ['Delete'], '*summer sale*\\*without tax', '<p><em>summer sale</em>*without tax</p>'],
   ['a star and a letter typed after italic words', '*5 euro*', ['euro'], ['ControlOrMeta+i', '*', 'a'], '*5 euro*\\*a', '<p><em>5 euro</em>*a</p>'],
   ['a letter typed after stars kept with a backslash', 'my \\*star\\* here', ['here'], ['s'], 'my \\*star\\* heres', '<p>my *star* heres</p>'],
+  ['a letter typed and deleted after a bold link with a star in its address', '**[5*](https://x.example/a*b)*one***', ['one'], ['x', 'Backspace'], '**[5\\*](https://x.example/a%2Ab)*one***', '<p><strong><a href="https://x.example/a%2Ab">5*</a><em>one</em></strong></p>'],
+  ['backspace between a bold link with a star in its address and italic words', '**[five](https://x.example/a*b)** *one*', ['one', 0], ['Backspace'], '**[five](https://x.example/a%2Ab)***one*', '<p><strong><a href="https://x.example/a%2Ab">five</a></strong><em>one</em></p>'],
+  ['a letter typed after a link that reads right', '**[five](https://x.example/a*b)** and *one*', ['and'], ['s'], '**[five](https://x.example/a*b)** ands *one*', '<p><strong><a href="https://x.example/a*b">five</a></strong> ands <em>one</em></p>'],
   ['a letter typed after stars that read right', '5 euro * and 6 *', ['euro'], ['s'], '5 euros * and 6 *', '<p>5 euros * and 6 *</p>']
 ])
   CASES.push([

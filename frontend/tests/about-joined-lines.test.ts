@@ -223,6 +223,22 @@ test('a full text of typed underscores is written in a moment', () => {
   assert.ok(performance.now() - before < 3000, `${performance.now() - before} ms`);
 });
 
+test('a star in the address of a link is written as %2A only where it would be read as a mark', () => {
+  const to = (address: string, words: string) => `<a href="https://x.example/${address}">${words}</a>`;
+  for (const [html, md] of [
+    [`<strong>${to('a*b', '5*')}<em>one</em></strong>`, '**[5\\*](https://x.example/a%2Ab)*one***'],
+    [`<strong>${to('a*b', 'five')}</strong><em>one</em>`, '**[five](https://x.example/a%2Ab)***one*'],
+    [`<strong>${to('a**b', 'five')}</strong> one`, '**[five](https://x.example/a%2A%2Ab)** one'],
+    [`<strong>${to('a*b', '5*')}</strong> and <em>one</em>`, '**[5*](https://x.example/a*b)** and *one*'],
+    [to('a**b', 'five'), '[five](https://x.example/a**b)'],
+    [`<em>${to('((a*b))', 'five')}</em>`, '*[five](https://x.example/((a%2Ab)))*'],
+    [`<strong>${to('a*b', 'https://x.example/a*b')}</strong><em>one</em>`, '**[https://x.example/a*b](https://x.example/a*b)***one*']
+  ])
+    assert.equal(htmlToMarkdown(`<p>${html}</p>`), md);
+  const long = `${'*'.repeat(200)}${'a'.repeat(200)}`;
+  assert.ok(htmlToMarkdown(`<p><strong>${to(long, 'five')}</strong></p>`).includes(long));
+});
+
 test('a line grows only by the stars that would be marks', () => {
   for (const html of [`*${'5* '.repeat(3000)}`, `${'5* '.repeat(3000)}*a* b`]) {
     const md = line(html);
