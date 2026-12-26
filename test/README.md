@@ -39,6 +39,7 @@ these run against the whole stack (`./scripts/test.sh <name>`):
 
 these need no server stack, only `frontend/` at `BASE_URL` (default http://localhost:5173), and mock the api:
 
+- `about-double-tap.js`: a second quick press where `edit about` or `done` just stood never publishes a waiting draft, opens the menu beside publish or opens the editor again, by finger, mouse and a held enter, on a tablet, a phone and a computer, and a press after that works (`ENGINE`, `ONLY`, `LANES`, `GAPS`, `TRIES` to count, `ANSWER_MS`).
 - `about-kept.js`: a text kept on the device never covers a newer one, also after a sleep, a press on retry without network still holds after a reload, and a log out saves the last words first (`ENGINE`, `ONLY`, `LANES`).
 - `about-retry.js`: retry and publish in the about editor take one press for one press, by mouse, touch, key and double tap, at four widths (`ENGINE`, `ONLY`, `SHAPES`, `LANES`). its failed save is a refusal, which the editor does not make again on its own.
 - `about-tap-add.js`: on a phone at 320, 390 and 430, a tap and a held drag on the empty dots of the about editor open the picker with every kind: on an empty page, on each row under the last block, in the very last row, zoomed in and out, and a tap right under a block does not open that block (`ENGINE`, `ONLY`, `LANES`, `SHOTS=<folder>`). in webkit the drag is made of pointer events, the taps are real in both.

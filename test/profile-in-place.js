@@ -192,6 +192,7 @@ const CASES = {
     await opened(at);
     await at.press('#about-edit');
     await at.page.locator('#about-done').waitFor();
+    await wait(700);
     await drop(at);
     const back = await at.turn('publish to page', () => at.press('#about-done'), 'profile');
     expect(at.api.live.blocks.length === PAGE.length - 1, 'the change is not published');

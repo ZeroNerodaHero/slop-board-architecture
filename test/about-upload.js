@@ -77,6 +77,7 @@ async function open(browser, phone) {
   await page.goto(`${BASE}/profile/billy`, { waitUntil: 'domcontentloaded' });
   await page.locator('#about-edit').click();
   await page.locator(`#about-canvas [data-block="${PIC}"]`).waitFor();
+  await wait(700);
   return { context, page, api, phone };
 }
 

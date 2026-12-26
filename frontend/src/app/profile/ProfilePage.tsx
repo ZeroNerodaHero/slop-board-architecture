@@ -6,6 +6,7 @@ import { KeepPlace } from '@/app/profile/KeepPlace';
 import { PhoneProfile, PhoneProfileLoading, ProfileEmpty } from '@/app/profile/PhoneProfile';
 import { PhoneProfileBar } from '@/app/profile/PhoneProfileBar';
 import { ProfileHeader } from '@/app/profile/ProfileHeader';
+import { useSwapGuard } from '@/app/profile/useSwapGuard';
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
 import { deskHold, type DeskHold, heldDesk, heldWaits, openDesk } from '@/infra/about-desk';
 import { dropPage, heldPage, onLive, readPage } from '@/infra/about-held';
@@ -202,6 +203,7 @@ function Body({ name, tab = false, seen = true, onDraft }: { name: string; tab?:
   const [from] = useState(() => (asked as Asked)?.spot ?? null);
   const { held, editing: ready, opening, stuck, edit, leave } = useEditor(name, mine, !tab && wantsEditor(asked));
   const editing = ready && load.kind === 'page';
+  useSwapGuard(editing);
   const setEditing = (on: boolean) => {
     if (!on) leave();
   };

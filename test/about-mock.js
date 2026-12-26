@@ -98,6 +98,7 @@ async function open(browser, engine, phone, shot) {
   const edit = async () => {
     await press('#about-edit');
     await tab.locator('#about-undo').waitFor({ timeout: 2500 });
+    await wait(700);
   };
   const write = async (words) => {
     await press('[data-block="held1"] > [role=button]');

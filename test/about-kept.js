@@ -118,6 +118,7 @@ async function browserOf(browser, { width, height, phone }, scale = 1) {
   const edit = async (page) => {
     await page.locator('#about-edit').click();
     await page.locator('#about-undo').waitFor();
+    await wait(700);
   };
   const open = async () => {
     const page = await context.newPage();
