@@ -1095,14 +1095,59 @@ const middleOf = async (page, at) => {
   const box = await page.locator(at).boundingBox();
   return [box.x + box.width / 2, box.y + box.height / 2];
 };
+const SAME_PRESS_MS = 500;
+const PRESS_TRIES = 5;
+class LatePress extends Error {}
+const hearPresses = () => {
+  window.heardPresses = [];
+  for (const type of ['pointerdown', 'keydown', 'popstate']) window.addEventListener(type, () => window.heardPresses.push({ type, from: performance.now() }), true);
+};
+const inTime = async (page, type, count, press) => {
+  await page.evaluate((heard) => {
+    window.heardPresses = [];
+    window.addEventListener(heard, () => (window.heardPresses.at(-1).to = performance.now()), true);
+  }, type);
+  await press();
+  let heard;
+  await until(async () => {
+    heard = await page.evaluate((of) => window.heardPresses.filter((one) => one.type === of && one.to), type);
+    return heard.length >= count;
+  }, `the page heard ${count} of ${type}`);
+  const gap = Math.max(...heard.slice(1).map((one, i) => one.to - heard[i].from));
+  if (gap >= SAME_PRESS_MS) throw Object.assign(new LatePress('late'), { gap: Math.round(gap) });
+};
+const triedAgain = (run) => async (at) => {
+  const gaps = [];
+  while (gaps.length < PRESS_TRIES) {
+    const on = gaps.length ? await browserOf(at.context.browser(), VIEWS.phone) : at;
+    try {
+      await on.context.addInitScript(hearPresses);
+      return await run(on);
+    } catch (err) {
+      if (!(err instanceof LatePress)) throw err;
+      gaps.push(err.gap);
+    } finally {
+      if (on !== at) await on.context.close();
+    }
+  }
+  throw new Error(`the press was late in all ${PRESS_TRIES} tries, so the sheet was not checked: ${gaps.join(', ')} ms after the one before, not under ${SAME_PRESS_MS}`);
+};
 const tapsAt = async (page, at, gaps) => {
   const [x, y] = await middleOf(page, at);
-  await page.touchscreen.tap(x, y);
-  for (const gap of gaps) {
-    await wait(gap);
+  await inTime(page, 'pointerdown', gaps.length + 1, async () => {
     await page.touchscreen.tap(x, y);
-  }
+    for (const gap of gaps) {
+      await wait(gap);
+      await page.touchscreen.tap(x, y);
+    }
+  });
 };
+const escapeTwice = (page) =>
+  inTime(page, 'keydown', 2, async () => {
+    await page.keyboard.press('Escape');
+    await wait(200);
+    await page.keyboard.press('Escape');
+  });
 const holds = async (page, key, ms) => {
   await page.keyboard.down(key);
   await wait(300);
@@ -1160,19 +1205,22 @@ const quickOk = async (at) => {
   await wait(300);
   same(await told(page), { sheet: '', strip: '', bar: 'draft' }, 'after ok');
 };
-const twice = (page) => page.evaluate(async () => {
-  history.back();
-  await new Promise((done) => setTimeout(done, 200));
-  history.back();
-});
+const backTwice = (page) =>
+  inTime(page, 'popstate', 2, () =>
+    page.evaluate(async () => {
+      history.back();
+      await new Promise((done) => setTimeout(done, 200));
+      history.back();
+    })
+  );
 const UNREAD = {
   'two taps on the x of the block, 150 ms apart': blockLeftBy((page) => tapsAt(page, '#about-modal-close', [150]), 'ok'),
   'two taps on the x of the block, 300 ms apart': blockLeftBy((page) => tapsAt(page, '#about-modal-close', [300]), 'outside'),
   'two taps on the x of the block, 420 ms apart': blockLeftBy((page) => tapsAt(page, '#about-modal-close', [420]), 'x'),
   'four taps on the x of the block': blockLeftBy((page) => tapsAt(page, '#about-modal-close', [200, 200, 200]), 'escape'),
-  'escape pressed twice': blockLeftBy((page) => page.keyboard.press('Escape').then(() => wait(200)).then(() => page.keyboard.press('Escape')), 'escape'),
+  'escape pressed twice': blockLeftBy(escapeTwice, 'escape'),
   'escape held': blockLeftBy((page) => holds(page, 'Escape', 700), 'back'),
-  'back pressed twice': blockLeftBy(twice, 'back'),
+  'back pressed twice': blockLeftBy(backTwice, 'back'),
   'enter held on the x of the block': blockLeftBy((page) => page.locator('#about-modal-close').focus().then(() => holds(page, 'Enter', 700)), 'ok'),
   'two taps on publish, 200 ms apart': publishPressed((page) => tapsAt(page, '#about-done', [200]), 'outside', 'a server that is down'),
   'two taps on publish, 320 ms apart': publishPressed((page) => tapsAt(page, '#about-done', [320]), 'ok', 'a cut connection'),
@@ -1512,7 +1560,7 @@ const CASES = {
   ...Object.fromEntries(Object.entries(REFUSALS).map(([what, refusal], i) => [`a publish refused while a block is typed in is told after the block, ${what}`, waitsForBlock(refusal, ['x', 'escape', 'back'][i % 3])])),
   'a refusal that waits for the open block stands in the bar while the screen is turned': Object.assign(waitsWhileTurned, { views: ['phone'] }),
   'a refusal that waits for the open block is dropped when the page turns out to be public': Object.assign(landsBehindBlock, { views: ['phone'] }),
-  ...Object.fromEntries(Object.entries(UNREAD).map(([what, run]) => [`the reason sheet stands after ${what}`, Object.assign(run, { views: ['phone'] })])),
+  ...Object.fromEntries(Object.entries(UNREAD).map(([what, run]) => [`the reason sheet stands after ${what}`, Object.assign(triedAgain(run), { views: ['phone'] })])),
   'the notice of a full page leaves not published in the strip': Object.assign((at) => fullPage(Object.assign(at, { api: Object.assign(at.api, { full: true }) })), { views: ['phone'] }),
   'an ok right after the block is closed closes the reason sheet': Object.assign(quickOk, { views: ['phone'] }),
   'a publish refused with a picked block opens its sheet at once': Object.assign(refusedOver(null), { views: ['phone'] }),
