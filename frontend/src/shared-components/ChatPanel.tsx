@@ -1271,14 +1271,18 @@ const ChatLog = memo(function ChatLog({
     let was = at();
     let last = was;
     let top = el.scrollTop;
+    const spaceAbove = () => (parseFloat(list.style.paddingTop) || 0) + (parseFloat(list.style.marginTop) || 0);
+    let above = spaceAbove();
     const head = list.firstElementChild;
     const follow = () => {
       if (!row.isConnected || list.firstElementChild !== head) return;
       const now = at();
-      const by = el.scrollTop - top;
+      const space = spaceAbove();
+      const by = el.scrollTop - top - (space - above);
       if (handOn(el) && Math.abs(now - last + by) < Math.abs(by) / 2) was += now - last;
       last = now;
-      top += by;
+      top = el.scrollTop;
+      above = space;
     };
     let frame = 0;
     const seen = new ResizeObserver(() => {
