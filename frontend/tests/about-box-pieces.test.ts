@@ -126,6 +126,24 @@ test('a break deleted beside a space leaves the space', () => {
   }
 });
 
+test('a break made at the end of a link or a mark puts the caret before the space behind it', () => {
+  for (const [md, behind] of [
+    ['we [summer](https://x.example/a) now', '\u00a0now'],
+    ['{lg|we [summer](https://x.example/a) now}', '\u00a0now'],
+    ['we **summer** now', '\u00a0now'],
+    ['we **summer** **now**', '\u00a0'],
+    ['we [summer](https://x.example/a) **now**', '\u00a0']
+  ] as const) {
+    open(md);
+    pick([0, 'we summer'.length]);
+    press('insertLineBreak');
+    const at = window.getSelection()!;
+    assert.equal(at.anchorNode?.nodeName, '#text', html());
+    assert.equal(at.anchorNode?.textContent, behind);
+    assert.equal(at.anchorOffset, 0);
+  }
+});
+
 test('undo right after a split leaves no picked break behind', () => {
   open('onetwo');
   pick([0, 3]);

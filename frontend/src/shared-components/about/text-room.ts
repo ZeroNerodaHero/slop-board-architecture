@@ -81,6 +81,16 @@ export function caretToEnd(root: HTMLElement) {
   placeCaret(line, lineSpot(line));
 }
 
+export function caretPastBreak(root: HTMLElement) {
+  const at = spotIn(root);
+  const line = at?.collapsed && !(at.startContainer instanceof Text) ? lineAt(root, at.startContainer) : null;
+  if (!at || !line) return;
+  const [node, offset] = nodeAt(line, lineSpot(line, at));
+  if (!(node instanceof Text) || offset > 0 || !/^[ \u00a0]/.test(node.data)) return;
+  if (node.data === ' ') node.data = '\u00a0';
+  window.getSelection()?.collapse(node, 0);
+}
+
 export function breakBefore(root: HTMLElement): Spot | null {
   const at = spotIn(root);
   const line = at?.collapsed ? lineAt(root, at.startContainer) : null;

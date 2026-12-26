@@ -636,6 +636,16 @@ function breakLine() {
   selection.collapse(second.textContent ? second.all.find((node) => node instanceof FakeText)! : second, 0);
 }
 
+function breakInside() {
+  const { startContainer: node } = clear();
+  const mark = node.parentElement!;
+  const end = mark.nodeName === 'A' ? mark : node;
+  const next = end.nextSibling ?? mark.nextSibling;
+  end.after(new FakeElement('br'));
+  if (next instanceof FakeText) next.data = next.data.replace(/^ (?=.)/, '\u00a0');
+  selection.collapse(end.parentNode!, end.spot + 2);
+}
+
 function step(back: boolean) {
   const one = (back ? past : ahead).pop();
   if (!one) return;
@@ -650,6 +660,7 @@ function command(name: string, value: string) {
   else if (name === 'insertHTML') edit(() => put(value));
   else if (name === 'insertText') edit(() => put(escaped(value, /[&<>]/g)));
   else if (name === 'insertParagraph') edit(breakLine);
+  else if (name === 'insertLineBreak') edit(breakInside);
   else return false;
   if (!['undo', 'redo'].includes(name)) input(name);
   return true;

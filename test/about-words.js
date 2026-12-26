@@ -432,6 +432,15 @@ for (const [what, md, at, keys, want] of [
   ['shift enter before a word, the break picked and backspace keep the space', 'we **summer** now', ['summer', 0], ['Shift+Enter', 'Shift+ArrowLeft', 'Backspace'], 'we x**summer** now'],
   ['shift enter before a word, backspace, undo and redo keep the space', 'we **summer** now', ['summer', 0], ['Shift+Enter', 'Backspace', UNDO, REDO], 'we x**summer** now'],
   ['shift enter after a word and backspace keep the space', `{lg|we [summer]${LINK} now}`, ['summer'], ['Shift+Enter', 'Backspace'], `{lg|we [summer]${LINK}x now}`],
+  ['shift enter after a word and backspace keep the space', 'we **summer** now', ['summer'], ['Shift+Enter', 'Backspace'], 'we **summerx** now'],
+  ['shift enter after a word, backspace, undo and redo keep the space', `we [summer]${LINK} now`, ['summer'], ['Shift+Enter', 'Backspace', UNDO, REDO], `we [summer]${LINK}x now`],
+  ...(ENGINE === 'webkit' && process.platform === 'darwin'
+    ? []
+    : [
+        ['shift enter after a word and a letter keep the space', 'we **summer** now', ['summer'], ['Shift+Enter'], 'we **summer**\nx now'],
+        ['shift enter after a word and a letter keep the space', `{lg|we [summer]${LINK} now}`, ['summer'], ['Shift+Enter'], `{lg|we [summer]${LINK}}\n{lg|x now}`],
+        ...(ENGINE === 'webkit' ? [['shift enter between two bold words and a letter keep the space', 'we **summer** **now**', ['summer'], ['Shift+Enter'], 'we **summer**\nx **now**']] : [])
+      ]),
   ['backspace inside the second line takes one letter', '{lg|one}\n\n**two**', ['two', 1], ['Backspace'], '{lg|one}\n\n**xwo**'],
   ['delete inside the first line takes one letter', '{lg|one}\n\n**two**', ['one', 2], ['Delete'], '{lg|onx}\n\n**two**'],
   ['backspace on a quote after a line', '**one**\n\n> two', ['two', 0], ['Backspace'], '**onex**two'],
