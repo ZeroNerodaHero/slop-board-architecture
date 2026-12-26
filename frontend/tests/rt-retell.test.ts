@@ -42,6 +42,7 @@ test('a second tab in a room another tab holds gets its count, and a wildcard ge
     b.frames('count').map((f) => [f.topic, f.count]),
     [['chat:cats', 4]]
   );
+  assert.deepEqual([a, b].map((one) => one.frames('count').map((f) => !!f.kept)), [[false, false, false], [true]], 'a count told from memory says so');
   b.send({ kind: 'set', topics: ['chat:cats', 'chat:g/*'] });
   assert.deepEqual(
     b

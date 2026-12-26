@@ -336,6 +336,18 @@ same; otherwise its answer or failure changes nothing and its next piece ends th
 answer asked for since then is in. Same shape as the other atom
 modules: atoms for what renders, module handles, action functions.
 
+In a hidden tab the room and its lines are not asked for when the connection comes back: both are put
+off (`while-hidden.ts`) and asked for once when the tab is shown, however many drops there were. The
+rest of the catching up (notifications, private chats, the groups lists, follows) goes on as in a shown tab, since
+the bell and the unread numbers come from it, and new lines still arrive over the socket. The groups
+list also carries the room's mutes and its name, which are put on the room meanwhile (`hearOwedRoom`). The first
+connection of a visit, a fact that asks for the room and a room you are in a call in are not put off.
+While something is put off (`owedAtom` in `chat-atoms.ts`, `roomOwedAtom`) no notification is marked
+read, and the lines of a channel are out of sight on return until the answers are in, unless the server
+sent that channel's `count` since the connection came back, which it does only for a channel this
+login may read. A count the worker repeats to a tab from memory is marked `kept` and proves nothing. An answer
+that crosses a sign in or out is asked for again.
+
 ## `atoms/settings-atoms.ts`
 
 The preferences this browser keeps (localstorage, like the nick): which side the you panel
@@ -732,3 +744,8 @@ shell's vpn modal). Always `true` for a vpn answer.
 `export function takeVpn`: one place takes the notice instead of the modal and gets back a
 release. Only the new thread box does, from the press of start thread until that send settles; it shows `VPN_SHORT`
 (`turn off vpn to post`) in its footer. A release only clears its own taker.
+
+## `while-hidden.ts`
+
+`whileHidden(run)`: `putOff()` answers false in a shown tab; in a hidden one it answers true and `run` goes once when the
+tab is shown, however often it was called. `drop()` takes it back.

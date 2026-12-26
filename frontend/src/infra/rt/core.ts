@@ -539,7 +539,7 @@ export class RtCore {
         if (said) tab.port.post({ kind: 'frame', frame: said });
       }
       const one = new Set([topic]);
-      for (const [counted, frame] of this.counts) if (covers(one, counted)) tab.port.post({ kind: 'frame', frame });
+      for (const [counted, frame] of this.counts) if (covers(one, counted)) tab.port.post({ kind: 'frame', frame: { ...frame, kept: true } });
     }
   }
 

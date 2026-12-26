@@ -8,7 +8,7 @@ import { accountAtom, idOfThisLogin, meAtom, onViewerChange, refusedForMs, sameA
 import { chatChannelAtom, chatCovered, chatShownAtom } from '@/infra/atoms/chat-atoms';
 import { dmSheetAtom, newestFrom, readsAll, viewingDm } from '@/infra/atoms/dm-atoms';
 import { awaitsLostPress, catchUpFollowing } from '@/infra/atoms/follow-atoms';
-import { roomAtom } from '@/infra/atoms/room-atoms';
+import { roomAtom, roomOwedAtom } from '@/infra/atoms/room-atoms';
 import { linkTookOver, onEvents } from '@/infra/events';
 import type { GroupChange, NotificationKind, NotificationWords } from '@/infra/frames';
 import { lookAgain } from '@/infra/lines-covered';
@@ -307,7 +307,7 @@ export function clearNotifySettingsNote() {
 function viewedRoom(): { server: string; channel: string } | null {
   const room = store.get(roomAtom);
   const channel = store.get(chatChannelAtom);
-  if (!room || !channel || store.get(chatShownAtom) !== room.name || store.get(dmSheetAtom) || document.visibilityState !== 'visible') return null;
+  if (!room || !channel || store.get(chatShownAtom) !== room.name || store.get(dmSheetAtom) || document.visibilityState !== 'visible' || store.get(roomOwedAtom)) return null;
   return { server: room.name, channel };
 }
 
@@ -511,6 +511,7 @@ for (const changed of [chatChannelAtom, chatShownAtom, dmSheetAtom]) {
   store.sub(changed, readViewed);
 }
 store.sub(roomAtom, roomChanged);
+store.sub(roomOwedAtom, readViewed);
 
 let entered = '';
 store.sub(roomAtom, () => {
