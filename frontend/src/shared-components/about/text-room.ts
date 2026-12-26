@@ -297,6 +297,16 @@ export function spotIn(root: HTMLElement): Range | null {
   return r && root.contains(r.commonAncestorContainer) ? r : null;
 }
 
+export const roomIn = (node: Node) => (node instanceof Text ? node.length : node.childNodes.length);
+
+export function keepInText() {
+  const s = window.getSelection();
+  if (!s?.anchorNode || !s.focusNode) return;
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = s;
+  const [from, to] = [Math.min(anchorOffset, roomIn(anchorNode)), Math.min(focusOffset, roomIn(focusNode))];
+  if (from !== anchorOffset || to !== focusOffset) s.setBaseAndExtent(anchorNode, from, focusNode, to);
+}
+
 export function keepLook(root: HTMLElement) {
   const at = spotIn(root)?.cloneRange();
   if (!at?.collapsed) return;

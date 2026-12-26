@@ -559,6 +559,8 @@ export function pick(from: Spot, to = from) {
 
 export const picked = () => [spotOf(selection.range!.from), spotOf(selection.range!.to)];
 
+export const beyond = () => [selection.range!.from, selection.range!.to].map(([node, offset]) => Math.max(0, offset - node.size));
+
 export function fire(type: string, about: object): boolean {
   let stopped = false;
   let prevented = false;
@@ -644,7 +646,7 @@ function breakLine() {
   selection.collapse(second.textContent ? second.all.find((node) => node instanceof FakeText)! : second, 0);
 }
 
-export const engine = { chrome: false };
+export const engine = { chrome: false, past: [0, 0] };
 
 function breakInside() {
   const { startContainer: node } = clear();
@@ -667,6 +669,8 @@ function step(back: boolean) {
   box().innerHTML = back ? one.was : one.now;
   if (after.length) pick(after[0]!, after[1]);
   else selection.collapse(one.path.slice(0, -1).reduce<FakeNode>((node, i) => node.childNodes[i]!, page.body), one.path.at(-1)!);
+  const { from, to } = selection.range!;
+  selection.setBaseAndExtent(from[0], from[1] + engine.past[0]!, to[0], to[1] + engine.past[1]!);
   input(back ? 'historyUndo' : 'historyRedo');
 }
 

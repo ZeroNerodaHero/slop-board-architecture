@@ -23,6 +23,7 @@ import {
   enterAtLink,
   GAP,
   gapAt,
+  keepInText,
   keepLook,
   keptSpot,
   lineAt,
@@ -35,6 +36,7 @@ import {
   type Picked,
   pickOver,
   placeCaret,
+  roomIn,
   spacedBreak,
   spotIn,
   spotsAfter
@@ -249,8 +251,6 @@ type Pick = { was: string; joined: string; tip: string; split: string; composed?
 const DELETES = /^delete(Content|Word|SoftLine|HardLine)(Back|For)ward$|^deleteByCut$/;
 
 const SIZE_INPUTS = new Set(['insertText', 'insertReplacementText', 'insertFromDrop', 'historyRedo']);
-
-const roomIn = (node: Node) => (node instanceof Text ? node.length : node.childNodes.length);
 
 const KINDS = 'li,blockquote';
 
@@ -752,7 +752,10 @@ export function RichText({
         onFocus={() => document.execCommand('defaultParagraphSeparator', false, 'p')}
         onInput={(e) => {
           const native = e.nativeEvent as InputEvent;
-          if (native.inputType.startsWith('history')) putSizesOn();
+          if (native.inputType.startsWith('history')) {
+            keepInText();
+            putSizesOn();
+          }
           if (SIZE_INPUTS.has(native.inputType)) keepSizes(e.currentTarget, { again: native.inputType === 'historyRedo' });
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
