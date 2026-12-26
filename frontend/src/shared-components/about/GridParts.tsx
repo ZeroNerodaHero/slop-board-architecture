@@ -516,6 +516,7 @@ export function Resizer({
   onSize,
   onPreview,
   onHeld,
+  onTap,
   big = false
 }: {
   edge: Edge;
@@ -528,6 +529,7 @@ export function Resizer({
   onSize: (r: Rect) => void;
   onPreview: (r: Rect) => void;
   onHeld: (stop: (() => void) | null) => void;
+  onTap: (x: number, y: number) => void;
   big?: boolean;
 }) {
   const grab = useRef<{ x: number; y: number; pitch: number; from: Rect; shown: Rect; button: HTMLButtonElement; off: () => void } | null>(null);
@@ -568,6 +570,11 @@ export function Resizer({
     setHeld(false);
     onHeld(null);
   };
+  const onPointerUp = (e: PointerEvent<HTMLButtonElement>) => {
+    const g = grab.current;
+    end(true);
+    if (g && e.pointerType === 'touch' && same(g.shown, g.from) && Math.hypot(e.clientX - g.x, e.clientY - g.y) <= 8) onTap(g.x, g.y);
+  };
   const ending = useRef(end);
   useLayoutEffect(() => {
     ending.current = end;
@@ -595,7 +602,7 @@ export function Resizer({
             tabIndex={-1}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
-            onPointerUp={() => end(true)}
+            onPointerUp={onPointerUp}
             onPointerCancel={() => end(false)}
             onLostPointerCapture={() => end(false)}
             className={cn(
@@ -617,7 +624,7 @@ export function Resizer({
             aria-valuenow={across ? rect.w : rect.h}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
-            onPointerUp={() => end(true)}
+            onPointerUp={onPointerUp}
             onPointerCancel={() => end(false)}
             onLostPointerCapture={() => end(false)}
             onKeyDown={onKeyDown}

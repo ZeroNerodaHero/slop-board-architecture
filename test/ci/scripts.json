@@ -20,6 +20,7 @@
     { "script": "about-retry", "on": "build", "engines": ["chromium", "webkit"], "seconds": 265, "variant": "bubble", "env": { "SHAPES": "bubble", "LANES": "4", "ONLY": "^(?!.*save words)" } },
     { "script": "about-retry", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": 20, "variant": "save words", "env": { "ONLY": "save words" } },
     { "script": "about-size-ceiling", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
+    { "script": "about-tap-add", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "about-text-limit", "on": "build", "engines": ["chromium", "webkit"], "seconds": 80 },
     { "script": "about-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 100 },
     { "script": "about-upload", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40, "env": { "HELD": "4000", "LANES": "4" } },

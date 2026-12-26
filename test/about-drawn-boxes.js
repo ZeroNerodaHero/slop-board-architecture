@@ -444,17 +444,17 @@ const CASES = {
       await at.unsaved('after adding on cells the words grew over');
     }
   },
-  'add at the bottom': {
+  'add under the last words on a phone': {
     on: 'phone',
     blocks: [TALL, SIDE],
     run: async (at) => {
       await at.taller('tall', 'side');
       const end = Math.max(...(await at.look()).map((b) => b.row + b.h));
-      await at.page.locator('#about-add').click();
-      await at.page.locator('#about-add-sheet #about-pick-text').click();
-      await until(async () => (await at.look()).length === 3, 'add and text put a block on the page');
-      await at.whole('after adding at the bottom');
-      const [added] = await at.saved('after adding at the bottom');
+      await at.page.touchscreen.tap(...(await at.cell(2, end)));
+      await at.page.locator('#about-cell-picker #about-pick-text').click();
+      await until(async () => (await at.look()).length === 3, 'a tap under the words and on text put a block on the page');
+      await at.whole('after adding under the words');
+      const [added] = await at.saved('after adding under the words');
       expect(added.row === end, `the new block is at row ${added.row}, not right under the words at ${end}`);
     }
   },

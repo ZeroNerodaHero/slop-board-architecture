@@ -36,7 +36,6 @@ import {
   occupancy,
   occupant,
   freeRun,
-  addSpot,
   freeSpot,
   gapFor,
   gridded,
@@ -427,16 +426,6 @@ test('resizing stops at a neighbour, and spare rows follow the last row', () => 
   );
 });
 
-test('a block is added under the page, and in the widest free place once nothing fits under it', () => {
-  const stack = (w: number, rows: number) => Array.from({ length: Math.ceil(rows / 32) }, (_, i) => at(`s${i}`, 1, 1 + i * 32, w, Math.min(32, rows - i * 32)));
-  assert.deepEqual(addSpot([], 3, 16), { col: 1, row: 1, w: 16, h: 3 });
-  assert.deepEqual(addSpot(stack(6, 157), 3, 16), { col: 1, row: 158, w: 16, h: 3 });
-  assert.deepEqual(addSpot(stack(6, 158), 3, 16), { col: 7, row: 1, w: 10, h: 3 });
-  assert.deepEqual(addSpot([...stack(6, 160), at('top', 7, 1, 8, 32)], 3, 16), { col: 7, row: 33, w: 10, h: 3 });
-  assert.deepEqual(addSpot(stack(16, 158), 3, 16), { col: 1, row: 159, w: 16, h: 2 });
-  assert.equal(fits(stack(16, 160), addSpot(stack(16, 160), 3, 16), 16), false);
-});
-
 test('the occupancy map answers like covering and fits', () => {
   const list = [at('a', 1, 1, 3, 2), at('b', 5, 2, 2, 4), at('c', 9, 9, 2, 1)];
   const occ = occupancy(list, L);
@@ -542,7 +531,6 @@ const aboutSrc = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '
 
 test('pickers list kinds from ADD_KINDS', () => {
   assert.match(aboutSrc('GridParts.tsx'), /ADD_KINDS\.map/);
-  assert.match(aboutSrc('AboutEditor.tsx'), /ADD_KINDS\.map/);
   assert.doesNotMatch(aboutSrc('GridParts.tsx'), /BLOCK_KINDS\.map/);
 });
 
@@ -632,7 +620,6 @@ test('picker arrow keys step by the rendered column count', () => {
   assert.doesNotMatch(src, /const PICK_COLS =/);
   assert.equal(PICK_COLS, 3);
   assert.equal(Math.ceil(ADD_KINDS.length / PICK_COLS), 1);
-  assert.match(aboutSrc('AboutEditor.tsx'), /cn\('grid gap-2 pb-2', PICK_GRID\[PICK_COLS\]\)\}>\s*\{ADD_KINDS\.map/);
 });
 
 test('image blocks play a video when the file is one', () => {

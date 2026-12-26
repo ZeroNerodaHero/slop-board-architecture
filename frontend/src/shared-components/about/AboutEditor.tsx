@@ -1,4 +1,4 @@
-import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiCloseLine, RiDeleteBinLine, RiEyeLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
+import { RiArrowGoBackLine, RiArrowGoForwardLine, RiCloseLine, RiDeleteBinLine, RiEyeLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type ChangeEvent,
@@ -19,10 +19,6 @@ import { createPortal, flushSync } from 'react-dom';
 import {
   type AboutBlock,
   type AboutPage,
-  ADD_KINDS,
-  addSpot,
-  PICK_COLS,
-  PICK_GRID,
   BLOCKS_MAX,
   type BlockKind,
   type FileKind,
@@ -45,7 +41,6 @@ import {
   isVideo,
   gridded,
   hMax,
-  kindWord,
   type Occupancy,
   newId,
   occupancy,
@@ -85,7 +80,6 @@ import { GridFrame, PHONE_AT, useWidth } from './AboutGrid';
 import { useAboutBar } from './AboutBar';
 import { AboutPreview } from './AboutPreview';
 import { AboutSettings } from './AboutSettings';
-import { AboutSheet } from './AboutSheet';
 import { BlockActions } from './BlockActions';
 import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
@@ -99,7 +93,7 @@ import { DESIGN_WIDTH } from './drawing-cost';
 import { editorLimits } from './editor-room';
 import { tapOpens, whileHeld } from './gesture';
 import { SplitPublish, splitSide } from './PresetParts';
-import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, KIND_ICON, MarkerLayer } from './GridParts';
+import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, MarkerLayer } from './GridParts';
 
 type Moving = { id: string; rect: Rect; bad: boolean; keys: boolean };
 type Press = { id: string; x: number; y: number; pointer: number; live: boolean; end: (commit: boolean) => void };
@@ -189,7 +183,6 @@ export function AboutEditor({
   const wish = useRef<{ desk: AboutDesk; login: string } | null>(null);
   const [unread, setUnread] = useState('');
   const [wiping, setWiping] = useState(false);
-  const [sheet, setSheet] = useState(false);
   const [resizing, setResizing] = useState(false);
   const [steps, setSteps] = useState({ back: desk.past.length, ahead: desk.future.length });
   const [presets, setPresets] = useState<PresetSlots>(EMPTY_PRESETS);
@@ -413,7 +406,7 @@ export function AboutEditor({
     if (want !== null) {
       const el =
         want === ''
-          ? (grid?.querySelector<HTMLElement>('[data-cell]') ?? document.getElementById('about-add'))
+          ? grid?.querySelector<HTMLElement>('[data-cell]')
           : grid?.querySelector<HTMLElement>(`[data-block="${CSS.escape(want)}"] > [role=button]`);
       el?.focus();
     }
@@ -479,10 +472,6 @@ export function AboutEditor({
     setBorn(block.id);
     reveal.current = block.id;
     return block;
-  };
-  const addBottom = (kind: BlockKind) => {
-    const at = latestCols.current;
-    return addAt(kind, addSpot(drawn(), startRows(kind, at), at));
   };
   const copy = (id: string) => {
     const src = blocks.find((b) => b.id === id);
@@ -999,10 +988,14 @@ export function AboutEditor({
     hoverFrame.current = 0;
     hideHover();
   };
-  const strayAt = (e: PointerEvent<HTMLElement>) => {
-    if (!scaled || e.pointerType !== 'touch') return null;
-    const at = cellAt(e.clientX, e.clientY);
+  const freeAt = (x: number, y: number) => {
+    const at = cellAt(x, y);
     return at && at.row <= rowsRef.current && occupant(occOf(), at.col, at.row) === null ? at : null;
+  };
+  const strayAt = (e: PointerEvent<HTMLElement>) => (scaled && e.pointerType === 'touch' ? freeAt(e.clientX, e.clientY) : null);
+  const tapAt = (x: number, y: number) => {
+    const at = scaled ? freeAt(x, y) : null;
+    if (at) openPick(at.col, at.row, null);
   };
   const onGridDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.target instanceof Element && e.target.closest('#about-cell-actions')) return;
@@ -1011,6 +1004,7 @@ export function AboutEditor({
     if (onBlock) stray.current = e.timeStamp;
     const at = cellAt(e.clientX, e.clientY);
     if (!at || at.row > rowsRef.current || occupant(occOf(), at.col, at.row) !== null) return;
+    if (e.pointerType === 'touch') stray.current = e.timeStamp;
     if (e.pointerType === 'mouse') {
       e.preventDefault();
       const active = document.activeElement;
@@ -1117,6 +1111,7 @@ export function AboutEditor({
     if (press.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (strayAt(e)) return;
+    stray.current = Number.NEGATIVE_INFINITY;
     const sole = scaled && e.pointerType === 'touch' && id === sel;
     if (e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)) return;
     const grid = gridRef.current;
@@ -1395,7 +1390,7 @@ export function AboutEditor({
       gripKey(e, b);
       return;
     }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !modal && !sheet && !pick) {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !modal && !pick) {
       e.preventDefault();
       remove(b.id);
       return;
@@ -1466,7 +1461,8 @@ export function AboutEditor({
     pitch,
     sizeTo,
     sizeFits,
-    sizeHeld
+    sizeHeld,
+    tapAt
   };
   const latestHandlers = useRef<CellHandlers | null>(null);
   useLayoutEffect(() => {
@@ -1486,7 +1482,8 @@ export function AboutEditor({
       pitch: () => at().pitch(),
       sizeTo: (...a) => at().sizeTo(...a),
       sizeFits: (...a) => at().sizeFits(...a),
-      sizeHeld: (...a) => at().sizeHeld(...a)
+      sizeHeld: (...a) => at().sizeHeld(...a),
+      tapAt: (...a) => at().tapAt(...a)
     };
   });
 
@@ -1534,7 +1531,7 @@ export function AboutEditor({
       onRemove={() => trash(actBlock.id)}
     />
   );
-  const dock = selBlock && !moving && !lifted && !pick && !sheet && !modal && (
+  const dock = selBlock && !moving && !lifted && !pick && !modal && (
     <BlockDock b={selBlock} onDuplicate={() => h.duplicate(selBlock.id)} onRemove={() => trash(selBlock.id)} />
   );
   const modalBlock = modal ? blocks.find((b) => b.id === modal) : undefined;
@@ -1585,12 +1582,13 @@ export function AboutEditor({
       onKeyDown={(e) => onCellKey(e, homeAt.col, homeAt.row)}
       onFocus={() => {
         setHome(`${homeAt.col}:${homeAt.row}`);
-        setCursorOn(true);
+        setCursorOn(cursorRef.current?.matches(':focus-visible') === true);
       }}
       onBlur={() => setCursorOn(false)}
     />
   );
 
+  const shape = useAtomValue(shapeAtom);
   const canvasProps = { id: 'about-canvas' };
 
   const touchMin = { '--grid-min': `${cols * TOUCH_CELL + (cols - 1) * gapFor(cols)}px` } as CSSProperties;
@@ -1634,6 +1632,11 @@ export function AboutEditor({
           </div>
         </div>
       )}
+      {scaled && blocks.length === 0 && !foot && (
+        <p id="about-first-tap" className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span className="rounded-control bg-background px-3 py-1.5 text-[13px] text-textSecondary">{shape === 'bubble' ? 'tap a dot to add' : 'tap a square to add'}</span>
+        </p>
+      )}
       <span role="status" aria-live="polite" className="sr-only">
         {say}
       </span>
@@ -1643,17 +1646,9 @@ export function AboutEditor({
     </div>
   );
 
-  const addButton = scaled && (
-    <Button id="about-add" size="sm" variant="outline" className="h-11 w-full gap-1.5" aria-haspopup="dialog" onClick={() => setSheet(true)}>
-      <RiAddLine size={16} aria-hidden />
-      add
-    </Button>
-  );
-
   const publishWord = publishing ? 'publishing…' : word;
   const compact = bar?.compact === true;
   const inBar = bar !== null && !compact;
-  const shape = useAtomValue(shapeAtom);
   const tight = useAtomValue(textSizeAtom) > 100 && inBar;
   const tool = !bar ? TOOL : compact ? PHONE_SEG_TOOL : cn(SEG_TOOL, tight && 'max-[960px]:w-[36px]');
   const segLine = inBar && <span aria-hidden className="w-px shrink-0 self-stretch bg-secondaryStroke" />;
@@ -1927,10 +1922,7 @@ export function AboutEditor({
           {doneButton}
         </div>
       )}
-      <div className="flex flex-col gap-3">
-        {addButton}
-        {canvas}
-      </div>
+      {canvas}
       {preview && (
         <AboutPreview
           name={name}
@@ -1976,28 +1968,6 @@ export function AboutEditor({
       )}
       {!preview && !sheetSays && !asking && !wiping && !presetError && dock}
       {modalNode}
-      {sheet && (
-        <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>
-          <div className={cn('grid gap-2 pb-2', PICK_GRID[PICK_COLS])}>
-            {ADD_KINDS.map((kind) => (
-              <Button
-                key={kind}
-                id={`about-pick-${kind}`}
-                size="sm"
-                className="h-16 flex-col gap-1 px-1 text-xs font-normal"
-                onClick={() => {
-                  setSheet(false);
-                  const block = addBottom(kind);
-                  if (block && kind === 'image') pickPicture(block.id);
-                }}
-              >
-                <span className="text-textTertiary">{KIND_ICON[kind]}</span>
-                {kindWord(kind)}
-              </Button>
-            ))}
-          </div>
-        </AboutSheet>
-      )}
       {asking && (
         <ConfirmDialog
           id="about-discard-confirm"

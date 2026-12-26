@@ -52,7 +52,7 @@ async function run(browser, shape, phone, nth) {
     const seen = () => note.evaluateAll((all) => all.some((e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && e.getBoundingClientRect().width > 40 && e.scrollWidth <= e.clientWidth + 1));
     const boxes = () =>
       tab.evaluate(() =>
-        ['#phone-back', '#profile-picture', '#profile-title', '#notifications', '#about-undo', '#about-redo', '#about-preview', '#about-more', '#about-done', '#about-save-preset', '#about-add', '#phone-profile-bar', '#about-canvas', ...Array.from({ length: 9 }, (_, n) => `#about-canvas [data-block="b${n}"]`)]
+        ['#phone-back', '#profile-picture', '#profile-title', '#notifications', '#about-undo', '#about-redo', '#about-preview', '#about-more', '#about-done', '#about-save-preset', '#phone-profile-bar', '#about-canvas', ...Array.from({ length: 9 }, (_, n) => `#about-canvas [data-block="b${n}"]`)]
           .map((s) => {
             const r = document.querySelector(s)?.getBoundingClientRect();
             return r ? [s, r.x, r.y, r.width, r.height].join(' ') : `${s} none`;

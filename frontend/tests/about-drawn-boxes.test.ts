@@ -15,9 +15,8 @@ const STUBS: Record<string, string> = {
   'about/EditorCell.tsx': 'export const EditorCell = ({ b, on, h }) => { globalThis.seen.cells.set(b.id, { b, on }); globalThis.seen.hand = h; return null };',
   'about/AboutGrid.tsx':
     'import { createElement, useEffect, useReducer } from "react"; export const PHONE_AT = 560; export const useWidth = () => { const [, again] = useReducer((n) => n + 1, 0); useEffect(() => { const watch = new ResizeObserver(again); watch.observe(); return () => watch.disconnect() }, []); return globalThis.seen.wide }; export const GridFrame = ({ gridRef, onPointerDown, children }) => { globalThis.seen.gridDown = onPointerDown; return createElement("grid", { ref: gridRef }, children) };',
-  'about/GridParts.tsx': `export const KIND_ICON = {}; export const buzz = () => undefined; export const drawFoot = buzz; export const drawHoverKnock = buzz; export const drawKnock = buzz; export const geoOf = (width, cols, rows) => ({ pitch: width / cols, cell: width / cols, gap: 0, cols, rows }); export const CellCursor = ${NOTHING}; export const Footprint = ({ bad }) => { globalThis.seen.footBad = bad; return null }; export const HoverMark = ${NOTHING}; export const MarkerLayer = ${NOTHING}; export const CellPicker = ({ onPick }) => { globalThis.seen.pick = onPick; return null };`,
+  'about/GridParts.tsx': `export const buzz = () => undefined; export const drawFoot = buzz; export const drawHoverKnock = buzz; export const drawKnock = buzz; export const geoOf = (width, cols, rows) => ({ pitch: width / cols, cell: width / cols, gap: 0, cols, rows }); export const CellCursor = ${NOTHING}; export const Footprint = ({ bad }) => { globalThis.seen.footBad = bad; return null }; export const HoverMark = ${NOTHING}; export const MarkerLayer = ${NOTHING}; export const CellPicker = ({ onPick }) => { globalThis.seen.pick = onPick; return null };`,
   'about/AboutPreview.tsx': 'export const AboutPreview = ({ blocks }) => { globalThis.seen.preview = blocks; return null };',
-  'about/AboutSheet.tsx': 'export const AboutSheet = ({ children }) => children;',
   'about/AboutSettings.tsx': 'export const AboutSettings = ({ onDensity }) => { globalThis.seen.grid = onDensity; return null };',
   'about/BlockActions.tsx': 'export const BlockActions = ({ onDuplicate }) => { globalThis.seen.duplicate = onDuplicate; return null };',
   'about/BlockDock.tsx': 'export const BlockDock = ({ onDuplicate }) => { globalThis.seen.duplicate = onDuplicate; return null };',
@@ -389,21 +388,21 @@ test('a block is not added on a place that words grew over while the kinds were 
   assert.equal(added().length, 0);
 });
 
-test('a block added at the bottom on a phone lands under the last words', async () => {
+test('a block added under the last words on a phone lands right there', async () => {
   await opened([tall()], PHONE);
   startsTaller();
-  await act(() => seen.buttons.get('about-add')!());
-  await act(() => seen.buttons.get('about-pick-text')!());
-  assert.equal(added().length, 1, 'add and text put no block on the page');
+  await pressedCell([2, drawnAt('tall').h + 1]);
+  await act(() => seen.pick!('text'));
+  assert.equal(added().length, 1, 'a tap under the words and on text put no block on the page');
   assert.deepEqual([added()[0]!.row, added()[0]!.h], [drawnAt('tall').h + 1, startRows('text', COLS)]);
-  wholeWords('after adding at the bottom');
+  wholeWords('after adding under the words');
 });
 
 test('a block added on a phone lands beside the blocks when the page reaches its last row', async () => {
   await opened([1, 33, 65, 97, 129].map((row, i) => text(i === 0 ? 'small' : `part${i}`, { col: 1, row, w: 6, h: 32 }, 'one')), PHONE);
-  await act(() => seen.buttons.get('about-add')!());
-  await act(() => seen.buttons.get('about-pick-text')!());
-  assert.equal(desk.latest.current.length, 6, 'add and text put no block on the page');
+  await pressedCell([9, 1]);
+  await act(() => seen.pick!('text'));
+  assert.equal(desk.latest.current.length, 6, 'a tap beside the blocks and on text put no block on the page');
   const { col, row, w, h } = desk.latest.current.at(-1)!;
   assert.deepEqual({ col, row, w, h }, { col: 7, row: 1, w: 10, h: startRows('text', COLS) });
   wholeWords('after adding beside the blocks');

@@ -728,7 +728,7 @@ const staysWhole = async (page) => {
 const noSheet = async (page) => same(await page.locator('#about-status-notice').count(), 0, 'sheets');
 const places = (page) =>
   page.evaluate(() =>
-    ['#phone-profile-bar', '#phone-back', '#about-undo', '#about-more', '#about-done, #about-retry-save', '#about-save-preset', '#about-add', '#about-canvas', '#about-canvas [data-block]'].map((what) => {
+    ['#phone-profile-bar', '#phone-back', '#about-undo', '#about-more', '#about-done, #about-retry-save', '#about-save-preset', '#about-canvas', '#about-canvas [data-block]'].map((what) => {
       const r = document.querySelector(what).getBoundingClientRect();
       return [what, r.x, r.y, r.width, r.height].join(' ');
     })
@@ -739,8 +739,8 @@ const strip = (page) =>
     if (!el) return null;
     const r = el.getBoundingClientRect();
     const bar = document.querySelector('#phone-profile-bar').getBoundingClientRect();
-    const add = document.querySelector('#about-add').getBoundingClientRect();
-    return { text: el.textContent, near: r.top - bar.bottom <= 2, whole: el.checkVisibility() && r.left >= 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1, free: el.parentElement.getBoundingClientRect().bottom <= add.top };
+    const grid = document.querySelector('#about-canvas').getBoundingClientRect();
+    return { text: el.textContent, near: r.top - bar.bottom <= 2, whole: el.checkVisibility() && r.left >= 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1, free: el.parentElement.getBoundingClientRect().bottom <= grid.top };
   });
 const landsAlone = failedPress(async ({ api, page, cut, says, phone }) => {
   const before = phone && (await places(page));

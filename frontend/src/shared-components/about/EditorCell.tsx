@@ -26,6 +26,7 @@ export type CellHandlers = {
   sizeTo: (id: string, r: Rect) => void;
   sizeFits: (id: string, r: Rect) => boolean;
   sizeHeld: (id: string, stop: (() => void) | null) => void;
+  tapAt: (x: number, y: number) => void;
 };
 
 const NO_PATCH = () => undefined;
@@ -134,6 +135,7 @@ export const EditorCell = memo(function EditorCell({
                 onSize={(r) => h.patch(b.id, { col: r.col, row: r.row, w: r.w, h: r.h })}
                 onPreview={(r) => h.sizeTo(b.id, r)}
                 onHeld={onHeld}
+                onTap={h.tapAt}
                 big={docked}
               />
             ))}
