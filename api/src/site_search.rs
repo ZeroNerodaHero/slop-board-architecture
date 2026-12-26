@@ -126,6 +126,13 @@ fn page<T>(mut rows: Vec<T>, most: i64, show: impl Fn(T) -> Value) -> Value {
     json!({ "items": rows.into_iter().map(show).collect::<Vec<_>>(), "more": more })
 }
 
+fn counted(mut found: Value, total: Option<i64>) -> Value {
+    if let Some(total) = total.filter(|_| found["more"] == json!(true)) {
+        found["total"] = json!(total);
+    }
+    found
+}
+
 type BoardHit = (String, String, i16);
 
 async fn boards(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Error> {
@@ -322,13 +329,16 @@ struct GroupHit {
     icon: Option<i64>,
     about: String,
     mine: bool,
+    members: i64,
+    total: i64,
 }
 
 async fn groups(tx: &mut PgConnection, asked: &Asked, me: Option<Uuid>) -> Result<Value, sqlx::Error> {
     let viewer = asked.words.len() + 3;
     let mine = format!("EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = ${viewer})");
     let sql = format!(
-        "SELECT g.name, COALESCE(g.slug, g.name) AS slug, g.title, g.tag, g.color, (EXTRACT(EPOCH FROM g.icon_at))::bigint AS icon, g.about, {mine} AS mine
+        "SELECT g.name, COALESCE(g.slug, g.name) AS slug, g.title, g.tag, g.color, (EXTRACT(EPOCH FROM g.icon_at))::bigint AS icon, g.about, {mine} AS mine,
+                (SELECT count(*) FROM memberships m WHERE m.group_name = g.name) AS members, count(*) OVER () AS total
          FROM groups g
          WHERE {} AND ((g.public AND NOT g.adult_content) OR {mine})
          ORDER BY (COALESCE(g.title, g.name) ILIKE $1) DESC, {} DESC, g.created_at DESC, g.name
@@ -337,20 +347,24 @@ async fn groups(tx: &mut PgConnection, asked: &Asked, me: Option<Uuid>) -> Resul
         asked.held_in(GROUP_NAMED, 3)
     );
     let rows = ask!(GroupHit, &sql, asked, EACH + 1).bind(me).fetch_all(tx).await?;
-    Ok(page(rows, EACH, |row| {
+    let total = rows.first().map(|row| row.total);
+    let found = page(rows, EACH, |row| {
         json!({
             "name": row.name, "slug": row.slug, "title": row.title, "tag": row.tag, "color": row.color, "icon": row.icon, "mine": row.mine,
-            "line": asked.line(&row.about),
+            "members": row.members, "line": asked.line(&row.about),
         })
-    }))
+    });
+    Ok(counted(found, total))
 }
 
 async fn people(tx: &mut PgConnection, raw: &str, me: Option<Uuid>) -> Result<Value, sqlx::Error> {
     let q = clean_query(raw);
     let rows = if q.len() < LETTERS_FROM { Vec::new() } else { search_rows(tx, &q, me, EACH + 1).await? };
-    Ok(page(rows, EACH, |(name, verified, avatar, _, following, _, oauth_verified, _)| {
-        json!({ "name": name, "verified": verified, "oauth_verified": oauth_verified, "avatar": avatar, "following": following })
-    }))
+    let total = rows.first().map(|row| row.total);
+    let found = page(rows, EACH, |row| {
+        json!({ "name": row.name, "verified": row.verified, "oauth_verified": row.oauth_verified, "avatar": row.avatar, "following": row.following, "added_you": row.added_you })
+    });
+    Ok(counted(found, total))
 }
 
 async fn within(tx: &mut PgConnection, until: Instant) -> Result<(), sqlx::Error> {
@@ -646,6 +660,62 @@ mod tests {
         assert_eq!(all(&signed_out, "people", "name"), [format!("{mark}ann"), format!("{mark}ben")]);
         assert!(!signed_out.to_string().contains("secretanon"));
         assert_eq!(lines, nothing(), "no chat line and no private message");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_person_comes_with_both_halves_of_a_friendship() {
+        let at = Shelf::new().await;
+        let mark = at.mark.clone();
+        let me = row(&at.db, &format!("{mark}me"), Some("h")).await;
+        for (end, added, added_you) in [("a", true, true), ("b", true, false), ("c", false, true), ("d", false, false)] {
+            let them = row(&at.db, &format!("{mark}{end}"), Some("h")).await;
+            for (from, to) in [added.then_some((me, them)), added_you.then_some((them, me))].into_iter().flatten() {
+                sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2)").bind(from).bind(to).execute(&at.db).await.unwrap();
+            }
+        }
+        let signed_in = at.find(&mark, Some(me)).await;
+        let signed_out = at.find(&mark, None).await;
+        at.clear().await;
+        assert_eq!(all(&signed_in, "people", "name"), ["a", "b", "c", "d", "me"].map(|end| format!("{mark}{end}")));
+        assert_eq!(all(&signed_in, "people", "following"), ["true", "true", "false", "false", "false"]);
+        assert_eq!(all(&signed_in, "people", "added_you"), ["true", "false", "true", "false", "false"]);
+        for half in ["following", "added_you"] {
+            assert_eq!(all(&signed_out, "people", half), ["false"; 5], "nobody signed in has no friends");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn people_and_groups_say_how_many_there_are_only_when_some_are_left_out() {
+        let at = Shelf::new().await;
+        let mark = at.mark.clone();
+        let mut people = Vec::new();
+        for n in 0..5 {
+            people.push(row(&at.db, &format!("{mark}p{n}"), Some("h")).await);
+            at.group(&format!("g{n}"), true, false).await;
+        }
+        for (n, who) in people.iter().take(3).enumerate() {
+            at.join(&format!("{mark}g0"), *who, &format!("{mark}p{n}")).await;
+        }
+        let five = at.find(&mark, None).await;
+        for n in 5..8 {
+            row(&at.db, &format!("{mark}p{n}"), Some("h")).await;
+        }
+        at.group("g5", true, false).await;
+        at.group("hidden", false, false).await;
+        let many = at.find(&mark, None).await;
+        at.clear().await;
+        for kind in ["people", "groups"] {
+            assert_eq!((&five[kind]["more"], &five[kind]["total"]), (&json!(false), &Value::Null), "{kind}");
+        }
+        assert_eq!((&many["people"]["more"], &many["people"]["total"]), (&json!(true), &json!(8)));
+        assert_eq!((&many["groups"]["more"], &many["groups"]["total"]), (&json!(true), &json!(6)), "a private group is not counted");
+        let first = five["groups"]["items"].as_array().unwrap().iter().find(|g| g["name"] == json!(format!("{mark}g0"))).unwrap();
+        assert_eq!(first["members"], json!(3));
+        let mut members = all(&five, "groups", "members");
+        members.sort();
+        assert_eq!(members, ["0", "0", "0", "0", "3"]);
     }
 
     #[tokio::test]

@@ -16,17 +16,17 @@ const boards = ['tech', LONG].map(board);
 const post = (i) => ({ id: i + 1, text: `post ${i} with a few words`, at: NOW - 9e6 + i * 60000, op: i === 0, images: [], audio: null, file: null, reply: null });
 const thread = (i) => ({ board: i % 2 ? LONG : 'tech', hue: 120 + (i % 2) * 90, slug: i ? `t${i}` : 'one', subject: i % 2 ? 'an apple title that goes on and on until it does not fit on any phone' : 'apple pie', archived: i === 2, at: NOW - i * 9e7, line: i === 3 ? 'words before the apple in the text' : null, text: 'words before the apple in the text', thumb: i % 2 ? null : `/api/chat-images/${i}`, video: i === 4, no: i + 1 });
 const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-const kind = (items, more = false) => ({ items, more });
+const kind = (items, more = false, total) => ({ items, more, ...(total && { total }) });
 const none = { boards: kind([]), threads: kind([]), replies: kind([]), groups: kind([]), people: kind([]) };
 const everything = {
   boards: kind([{ slug: 'apples', title: 'all about apples', hue: 10 }, { slug: 'tech', title: 'tech', hue: 120 }]),
   threads: kind(many(5, thread), true),
   replies: kind(many(5, (i) => ({ ...thread(i), id: 30 + i, line: `reply ${i} says **apple** is good` })), true),
-  groups: kind(many(3, (i) => ({ name: `orchard${i}`, slug: `orchard${i}-0042`, title: i ? 'the apple orchard with a long name' : 'apples', tag: 42, color: '#5865f2', icon: null, mine: false, line: 'we grow an apple and talk about it all day long' }))),
-  people: kind(many(5, (i) => ({ name: `apple${i}`, verified: true, oauth_verified: i === 0, avatar: null, following: false })), true)
+  groups: kind(many(3, (i) => ({ name: `orchard${i}`, slug: `orchard${i}-0042`, title: i ? 'the apple orchard with a long name' : 'apples', tag: 42, color: '#5865f2', icon: null, mine: i === 1, members: i + 1, line: 'we grow an apple and talk about it all day long' }))),
+  people: kind(many(5, (i) => ({ name: `apple${i}`, verified: true, oauth_verified: i === 0, avatar: null, following: i < 2, added_you: i === 0 || i === 2 })), true, 8)
 };
 
-function answer(p, me) {
+function answer(p, me, friends) {
   if (p === '/api/me') return me ? { id: `00000000-0000-0000-0000-00000000000${me.startsWith('ann') ? 1 : 2}`, name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true } : null;
   if (p === '/api/boards') return { boards, totals: { threads: 60, posts: 50, images: 0, archived: 6 }, at: NOW };
   if (p === '/api/board-threads') return { boards: boards.map(({ slug }) => ({ slug, threads: [], next: null })) };
@@ -42,7 +42,8 @@ function answer(p, me) {
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
   if (p === '/api/oauth/providers') return { providers: [] };
   if (p.startsWith('/api/users/')) return { name: p.split('/')[3], bio: '', verified: true, avatar: null, presence: 'online', followers: 0, joined_at: '2026-01-01T00:00:00Z', badge: null, socials: { layout: 'row', size: 'medium', links: [] } };
-  if (['/api/groups', '/api/following', '/api/dms', '/api/people'].includes(p)) return [];
+  if (p === '/api/following') return friends.map((name) => ({ name, mutual: name === 'apple0', verified: true, oauth_verified: false, avatar: null, bio: '', presence: 'offline', followed_at: '2026-01-01T00:00:00Z', has_page: false }));
+  if (['/api/groups', '/api/dms', '/api/people'].includes(p)) return [];
   return undefined;
 }
 
@@ -61,7 +62,7 @@ async function open(browser, me, { width = 390, height = 760, scheme = 'dark', m
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   const asked = [];
-  const server = { me, meDown: false, yours, yoursAsked: [] };
+  const server = { me, friends: ['apple0', 'apple1'], refuses: '', posts: [], meDown: false, yours, yoursAsked: [] };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const url = new URL(route.request().url());
     const p = url.pathname;
@@ -80,7 +81,14 @@ async function open(browser, me, { width = 390, height = 760, scheme = 'dark', m
     } else if (p === '/api/logout') body = { ok: !(server.me = null) };
     else if (p === '/api/login') body = { name: (server.me = route.request().postDataJSON().name) };
     else if (p === '/api/me' && server.meDown) return route.abort('internetdisconnected').catch(() => undefined);
-    else body = answer(p, server.me);
+    else if (/\/(follow|unfollow|join)$/.test(p)) {
+      server.posts.push(p);
+      if (server.refuses) return route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: server.refuses }) }).catch(() => undefined);
+      const name = p.split('/')[3];
+      if (p.endsWith('/unfollow')) server.friends = server.friends.filter((one) => one !== name);
+      else if (p.endsWith('/follow')) server.friends = [...server.friends, name];
+      return route.fulfill({ status: 204, body: '' }).catch(() => undefined);
+    } else body = answer(p, server.me, server.friends);
     const status = p === '/api/me' && !server.me ? 401 : body === undefined ? 404 : 200;
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
   });
@@ -135,7 +143,10 @@ const seen = (page) =>
       heads: [...document.querySelectorAll('[data-found] h2')].map((head) => head.textContent).join(' '),
       marks: document.querySelectorAll('#search-results mark').length,
       rows: [...document.querySelectorAll('#search-results li a')].map((row) => row.getAttribute('href')),
-      high: [...new Set([...document.querySelectorAll('#search-results li a:not([data-card])')].map((row) => row.getBoundingClientRect().height))],
+      low: Math.min(...[...document.querySelectorAll('#search-results li :is(a, button):not([data-card])')].map((row) => row.getBoundingClientRect().height)),
+      nested: document.querySelectorAll('#search-results a button, #search-results button a').length,
+      order: [...document.querySelectorAll('#search-results :is([data-card], [data-found]:not([data-found=threads]))')].map((part) => part.dataset.card ?? part.dataset.found).join(' '),
+      states: [...document.querySelectorAll('[data-friend]')].map((act) => act.dataset.friend).join(' '),
       text: list?.textContent,
       wide: Math.max(document.documentElement.scrollWidth - innerWidth, list ? list.scrollWidth - list.clientWidth : 0),
       path: location.pathname + location.hash,
@@ -157,7 +168,7 @@ const start = async (page, words) => {
   await until(page, (now) => now.on === 'home-search', 'the field has no focus');
   if (words) await page.keyboard.insertText(words);
 };
-const ALL = 'threads boards groups people';
+const ALL = 'threads people groups boards';
 const results = (now) => now.words === 'apple' && now.kinds === ALL;
 const plain = (now) => !now.field && now.on === 'home-search-open' && now.path === '/';
 const shot = async (page, name) => {
@@ -299,7 +310,7 @@ const TESTS = {
           await page.keyboard.type('apple');
           const full = await until(page, results, 'the results');
           await shot(page, `${width}-${scheme}-results`);
-          expect(full.high.join() === '44' && full.wide <= 0 && full.marks >= 15 && full.heads === 'boards groups people' && full.cards === 'wide half half mini mini', `${full.heads}, ${full.cards}, rows ${full.high}, ${full.wide} too wide, ${full.marks} marks`);
+          expect(full.low >= 44 && full.nested === 0 && full.wide <= 0 && full.marks >= 15 && full.heads === '' && full.order === 'wide people half half groups mini mini boards', `${full.heads}, ${full.order}, the lowest is ${full.low}, ${full.nested} nested, ${full.wide} too wide, ${full.marks} marks`);
           expect(full.text.includes('archive') && full.text.includes('before the apple') && !full.text.includes('says'), 'the archive mark or the plain line');
           await page.locator(FIELD).fill('zzz');
           await until(page, (at) => at.text === 'nothing found', 'nothing found');
@@ -651,6 +662,102 @@ const TESTS = {
       expect(now.cards === cards, `${count} threads are ${now.cards}`);
       await page.context().close();
     }
+  },
+  'people, groups and boards stand after threads 1, 3 and 5, or after the last one': async (open) => {
+    const rest = { people: everything.people, groups: everything.groups, boards: everything.boards };
+    for (const [count, order] of [[1, 'lone people groups boards'], [2, 'wide people wide groups boards'], [4, 'wide people half half groups wide boards'], [6, 'wide people half half groups mini mini boards wide']]) {
+      const page = await open('ann', { found: () => ({ ...none, ...rest, threads: kind(many(count, thread)) }) });
+      await visit(page);
+      await start(page, 'apple');
+      const now = await until(page, (at) => at.order.includes('boards'), `${count} threads`);
+      expect(now.order === order, `${count} threads: ${now.order}`);
+      await page.context().close();
+    }
+  },
+  'the strips are cut at the edge, swipe inside themselves and leave the left edge to the page': async (open) => {
+    const page = await open('ann');
+    await visit(page);
+    await start(page, 'apple');
+    await until(page, results, 'the results');
+    const strips = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-strip]')].slice(0, 2).map((strip) => {
+        strip.scrollLeft = 60;
+        const { top, height } = strip.getBoundingClientRect();
+        strip.closest('section').scrollIntoView({ block: 'center' });
+        const middle = strip.getBoundingClientRect().top + height / 2;
+        return {
+          cut: [...strip.children].some((item) => item.getBoundingClientRect().left < innerWidth && item.getBoundingClientRect().right > innerWidth),
+          moved: strip.scrollLeft,
+          over: getComputedStyle(strip).overscrollBehaviorX,
+          edge: [2, 15].map((x) => document.elementFromPoint(x, middle)?.hasAttribute('data-strip-edge')).join(),
+          inside: strip.contains(document.elementFromPoint(40, middle)),
+          top
+        };
+      })
+    );
+    for (const { cut, moved, over, edge, inside } of strips) expect(cut && moved === 60 && over === 'contain' && edge === 'true,true' && inside, JSON.stringify(strips));
+    expect((await page.locator('[data-found=people]').textContent()).endsWith('+3') && !(await page.locator('[data-found=groups]').textContent()).includes('+'), 'how many more');
+  },
+  'a friend is added, taken back and accepted in place, and nothing moves': async (open) => {
+    const page = await open('ann');
+    await visit(page);
+    await start(page, 'apple');
+    await until(page, (now) => results(now) && now.states === 'friends sent asked none none', 'the four states');
+    const boxes = () =>
+      page.evaluate(() => [...document.querySelectorAll('[data-found=people] li')].slice(0, 4).map((one) => [one, one.querySelector('a'), one.querySelector('[data-friend]'), one.querySelector('[data-friend] > span')].map((el) => { const { left, top, width, height } = el.getBoundingClientRect(); return [left, top, width, height].join(); }).join('|')).join(' '));
+    const before = await boxes();
+    const tap = (at) => page.locator('[data-found=people] li').nth(at).locator('button').evaluate((button) => button.click());
+    await tap(3);
+    await until(page, (now) => now.states === 'friends sent asked sent none', 'the request is sent');
+    await tap(1);
+    await until(page, (now) => now.states === 'friends none asked sent none', 'the request is taken back');
+    await tap(2);
+    await until(page, (now) => now.states === 'friends none friends sent none', 'accepted');
+    expect((await boxes()) === before, 'a box moved');
+    expect(page.server.posts.join(' ') === '/api/users/apple3/follow /api/users/apple1/unfollow /api/users/apple2/follow', `sent ${page.server.posts}`);
+    expect(!/follow/i.test((await seen(page)).text), 'the word follow is shown');
+    page.server.refuses = 'too many changes. wait an hour';
+    await tap(4);
+    await page.locator('dialog:modal').waitFor();
+    expect((await page.locator('dialog:modal').count()) === 1 && (await page.locator('dialog:modal').textContent()).includes('wait an hour'), 'the refusal is not shown once');
+    expect((await seen(page)).states === 'friends none friends sent none', 'a refused press changed the state');
+  },
+  'a visitor who adds a friend or joins gets the log in': async (open) => {
+    for (const [kinds, button] of [[{ people: kind(everything.people.items.slice(3, 4)) }, '[data-friend=none]'], [{ groups: kind(everything.groups.items.slice(0, 1)) }, '[data-join=join]']]) {
+      const page = await open(null, { found: () => ({ ...none, ...kinds }) });
+      await visit(page);
+      await start(page, 'apple');
+      await page.locator(button).tap();
+      await page.locator('#auth-dialog').waitFor();
+      expect(page.server.posts.length === 0, `sent ${page.server.posts}`);
+      await page.context().close();
+    }
+  },
+  'without threads one person or group is a wide box, more are rows, and joining keeps the box': async (open) => {
+    const wide = (page, kinds) => page.evaluate((name) => [...document.querySelectorAll(`[data-found=${name}] li`)].map((row) => row.getBoundingClientRect().width), kinds);
+    const lone = await open('ann', { found: () => ({ ...none, groups: kind(everything.groups.items.slice(0, 1)) }) });
+    await visit(lone);
+    await start(lone, 'apple');
+    await until(lone, (now) => now.order === 'groups', 'the group');
+    expect((await wide(lone, 'groups')).join() === '366', 'the group is not as wide as the page');
+    const box = () => lone.locator('[data-found=groups] li').evaluate((row) => [row, row.querySelector('a'), row.querySelector('[data-join]')].map((el) => JSON.stringify(el.getBoundingClientRect())).join());
+    const before = await box();
+    lone.server.refuses = 'you are banned from here';
+    await lone.locator('[data-join=join]').tap();
+    await lone.locator('dialog:modal').waitFor();
+    expect((await lone.locator('dialog:modal').count()) === 1 && (await lone.locator('dialog:modal').textContent()).includes('banned'), 'the refusal is not shown once');
+    await lone.locator('dialog:modal button', { hasText: 'ok' }).tap();
+    await lone.locator('dialog:modal').waitFor({ state: 'detached' });
+    lone.server.refuses = '';
+    await lone.locator('[data-join=join]').tap();
+    await lone.locator('[data-join=in]').waitFor();
+    expect((await box()) === before, 'the box changed');
+    expect((await lone.locator('[data-found=groups] [data-in]').count()) === 1, 'no mark of a member');
+    const rows = await open('ann', { found: () => ({ ...none, people: everything.people, groups: everything.groups }) });
+    await visit(rows);
+    await start(rows, 'apple');
+    const now = await until(rows, (at) => at.order === 'people groups', 'the rows');
+    expect((await wide(rows, 'people')).slice(0, 5).every((width) => width === 366) && now.wide <= 0 && now.low >= 44 && (await rows.locator('[data-strip]').count()) === 0, JSON.stringify(now));
   },
   'every row leads to its page': async (open) => {
     const page = await open(null);

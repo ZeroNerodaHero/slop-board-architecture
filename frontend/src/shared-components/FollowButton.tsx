@@ -1,12 +1,10 @@
 import { type RemixiconComponentType, RiUserAddLine, RiUserFollowLine, RiUserUnfollowLine } from '@remixicon/react';
-import { useAtomValue } from 'jotai';
 import { useState } from 'react';
 
-import { meAtom } from '@/infra/atoms/auth-atoms';
-import { follow, followingAtom, followingNamesAtom, unfollow } from '@/infra/atoms/follow-atoms';
-import { FRIEND_WORDS, friendState } from '@/infra/friend-words';
+import { FRIEND_WORDS } from '@/infra/friend-words';
 import { Button } from '@/shared-components/Button';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { useFriendship } from '@/shared-components/useFriendship';
 import { cn } from '@/utils/cn';
 
 interface FollowButtonProps {
@@ -49,22 +47,13 @@ function Label({ word, glyph: Glyph, size, tight, gap, className }: LabelProps) 
 }
 
 export function FollowButton({ id, name, added, addedYou, asks, small, compact, icon, className, onChange }: FollowButtonProps) {
-  const me = useAtomValue(meAtom);
-  const list = useAtomValue(followingAtom);
-  const listed = useAtomValue(followingNamesAtom).has(name);
-  const following = listed || (!!me && !list && !!added);
-  const mutual = list?.find((f) => f.name === name)?.mutual;
-  const [busy, setBusy] = useState(false);
+  const { me, guest, following, state, busy, toggle: change } = useFriendship({ name, added, addedYou });
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
   const mine = me === name;
 
   async function toggle() {
-    if (me === undefined || busy) return;
-    setBusy(true);
-    const ok = following ? await unfollow(name) : await follow(name);
-    setBusy(false);
-    if (!ok) return;
+    if (!(await change())) return;
     setHover(false);
     if (me) onChange?.(!following);
   }
@@ -72,9 +61,8 @@ export function FollowButton({ id, name, added, addedYou, asks, small, compact, 
   if (mine) return null;
   const size = compact ? 12 : small ? 14 : 16;
   const gap = compact ? 'gap-1' : 'gap-1.5';
-  const guest = me === null;
   const unfollowing = following && (hover || focus);
-  const words = FRIEND_WORDS[friendState({ guest, added: following, addedYou: following ? addedYou || (mutual ?? addedYou) : addedYou })];
+  const words = FRIEND_WORDS[state];
   const Glyph = unfollowing ? RiUserUnfollowLine : following ? RiUserFollowLine : RiUserAddLine;
   const tight = !!small && !guest;
   if (icon) {
