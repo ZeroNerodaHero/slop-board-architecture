@@ -5,11 +5,10 @@ import { down, event, FAILURES, hold, leave, link, openPage, pass, release, says
 
 await setStage(
   [
-    [/\/Tooltip\.tsx$/, `export const Tooltip = ({ content }) => shows('button: ' + content)`],
-    [/\/Button\.tsx$/, `export const Button = ({ id, children }) => shows(id === 'profile-friend' ? 'phone: ' + children : '')`]
+    [/\/Tooltip\.tsx$/, `export const Tooltip = ({ content, hideOnPress }) => shows((hideOnPress ? 'phone: ' : 'button: ') + content)`]
   ],
   '/',
-  /\/(FollowButton|PhoneProfile)\.tsx$/
+  /\/(FollowButton|PhoneProfileActions)\.tsx$/
 )
 
 const { createElement, useLayoutEffect } = await import('react')
@@ -25,7 +24,7 @@ const { store } = await import('../src/infra/store.ts')
 const { incomingAsks, outgoingAsks } = await import('../src/contracts/ask.ts')
 const { useAsks } = await import('../src/infra/use-asks.ts')
 const { FollowButton } = await import('../src/shared-components/FollowButton.tsx')
-const { PhoneProfile } = await import('../src/app/profile/PhoneProfile.tsx')
+const { PhoneProfileActions } = await import('../src/app/profile/PhoneProfileActions.tsx')
 
 const FOLLOWING = '/api/following'
 const ASKS = '/api/anon-requests'
@@ -70,14 +69,14 @@ const Page = () => {
     manage = asks && incomingAsks(asks).length
     waits = asks && outgoingAsks(asks).length
   }, [asks])
-  const phone = { name: 'bob', mine: false, editing: false, peek: { card: { name: 'bob', follows_you: accepted } } as never, children: null }
-  return [createElement(FollowButton, { key: 'button', id: 'b', name: 'bob' }), createElement(PhoneProfile, { key: 'phone', ...phone })]
+  const phone = { name: 'bob', ready: true, peek: { card: { name: 'bob', follows_you: accepted } } as never }
+  return [createElement(FollowButton, { key: 'button', id: 'b', name: 'bob' }), createElement(PhoneProfileActions, { key: 'phone', ...phone })]
 }
 const count = (path: string) => stage.asks.filter((ask) => ask.path === path).length
 const names = () => store.get(followingAtom)?.map((f) => `${f.name} ${f.mutual}`)
 const shown = () => stage.shown.filter((what) => /^(button|phone): /.test(what)).sort()
-const SENT = ['button: cancel friend request to bob', 'phone: request sent']
-const FRIENDS = ['button: unfriend bob', 'phone: friends ✓']
+const SENT = ['button: cancel friend request to bob', 'phone: cancel request']
+const FRIENDS = ['button: unfriend bob', 'phone: message', 'phone: unfriend']
 let id = 0
 const notice = (kind = 'follow', name = 'bob') => event({ kind: 'frame', frame: { type: 'notification', id: ++id, kind, name, actor: `id-${name}`, verified: true, avatar: null, at: Date.now(), text: '', session: null } })
 const changed = (to = 'ann', to_id?: string, by?: number) => event({ kind: 'frame', frame: { type: 'follows_changed', to, ...(to_id && { to_id }), ...(by !== undefined && { by }) } })

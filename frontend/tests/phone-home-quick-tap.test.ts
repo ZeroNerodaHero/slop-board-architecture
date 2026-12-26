@@ -15,9 +15,11 @@ const PROBES: Record<string, string> = {
   '/phone-boards.tsx': link('PhoneBoards', 'board', '/board/random'),
   '/phone-bulletin.tsx': link('PhoneBulletin', 'story', '/board/random/first'),
   '/phone-groups.tsx': `${link('PhoneGroups', 'group', '/groups/cats')}; export const usePhoneGroups = () => ({})`,
-  '/phone-profile-tab.tsx': `import { createElement } from 'react'; import { Link } from 'react-router-dom'; export const PhoneProfileTab = ({ near }) => createElement(Link, { id: 'mine', to: '/board/random', 'data-near': String(near) })`,
-  '/PhoneSearch.tsx': 'export const PhoneSearchButton = () => null',
-  '/phone-search.tsx': "const none = () => null; export const PhoneHomeFound = none; export const PhoneHomeSearch = none; export const usePhoneSearch = () => ({ on: false, open: none })"
+  '/phone-profile-tab.tsx': `import { createElement } from 'react'; import { Link } from 'react-router-dom'; export const PhoneProfileTab = ({ near, onDraft }) => createElement(Link, { id: 'mine', to: '/board/random', 'data-near': String(near), onDraft })`,
+  '/PhoneSearch.tsx': `import { createElement } from 'react'; export const PhoneSearchButton = ({ id }) => createElement('button', { id })`,
+  '/PhoneBar.tsx': "export const BAR_BUTTON = ''",
+  '/EditAboutIcon.tsx': `import { createElement } from 'react'; export const EditAboutIcon = ({ id, pending, onClick }) => createElement('button', { id, 'data-pending': String(pending), onClick })`,
+  '/phone-search.tsx': "const none = () => null; export const PhoneHomeFound = none; export const PhoneHomeSearch = none; export const usePhoneSearch = ({ opener }) => ((globalThis.opener = opener), { on: false, open: none })"
 }
 
 registerHooks({
@@ -144,15 +146,21 @@ Object.defineProperty(globalThis, 'location', { get: () => entries[index]?.url, 
 put(0, null, '/')
 startClock()
 
+const { Provider } = await import('jotai')
 const { createElement, lazy, Suspense } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { createBrowserRouter, Outlet, RouterProvider } = await import('react-router-dom')
 const { PhoneHome } = await import('../src/app/home/PhoneHome.tsx')
+const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { store } = await import('../src/infra/store.ts')
 
 const SETTLED_MS = 1000
 let leave = nothing
 
-afterEach(() => leave())
+afterEach(() => {
+  leave()
+  store.set(meAtom, undefined)
+})
 
 async function openHome() {
   put(0, null, '/')
@@ -165,13 +173,14 @@ async function openHome() {
       children: [
         { path: '/', element: createElement(PhoneHome) },
         { path: '/board/random', element: createElement(next('board-page')) },
-        { path: '/groups/cats', element: createElement(next('group-page')) }
+        { path: '/groups/cats', element: createElement(next('group-page')) },
+        { path: '/profile/:name', element: createElement('div', { id: 'profile-page' }) }
       ]
     }
   ])
   const box = new FakeElement('div')
   const root = createRoot(box as unknown as Element)
-  root.render(createElement(RouterProvider, { router }))
+  root.render(createElement(Provider, { store }, createElement(RouterProvider, { router })))
   await pass(50)
   leave = () => {
     root.unmount()
@@ -277,4 +286,59 @@ test('the profile is asked for from the groups page on, and stays', async () => 
   await home.click('home-tab-0')
   await pass(SETTLED_MS)
   assert.equal(near(), 'true')
+})
+
+const corner = (home: Awaited<ReturnType<typeof openHome>>) => ['home-search-open', 'home-profile-edit'].filter((id) => !('inert' in home.find(id)!.parentElement!.attributes))
+
+for (const [who, me, last] of [
+  ['you', 'ann', ['home-profile-edit']],
+  ['a visitor', null, ['home-search-open']],
+  ['an account with no name yet', 'No Name', ['home-search-open']],
+  ['nobody known yet', undefined, []]
+] as const) {
+  test(`the corner has one button to press on every page: ${who}`, async () => {
+    store.set(meAtom, me)
+    const home = await openHome()
+    for (const [tab, wants] of [[0, ['home-search-open']], [1, ['home-search-open']], [2, ['home-search-open']], [3, last], [2, ['home-search-open']]] as const) {
+      await home.click(`home-tab-${tab}`)
+      await pass(SETTLED_MS)
+      assert.deepEqual(corner(home), wants, `page ${tab}`)
+      assert.equal((globalThis as { opener?: string }).opener, wants[0] ?? 'home-search-open')
+    }
+  })
+}
+
+test('the pencil opens the editor, and back returns to the profile page however fast it was pressed', async () => {
+  store.set(meAtom, 'ann')
+  const home = await openHome()
+  await home.click('home-tab-3')
+  await pass(30)
+  assert.equal(address(), '/')
+  await home.click('home-profile-edit')
+  await pass(SETTLED_MS)
+  assert.equal(address(), '/profile/ann')
+  assert.deepEqual((entries[index]!.state as { usr: unknown }).usr, { edit: true })
+  await home.back()
+  assert.equal(address(), '/?view=profile')
+  assert.equal(home.shown(), 3)
+})
+
+test('the mark of a waiting draft is only for the account that has it', async () => {
+  store.set(meAtom, 'ann')
+  const home = await openHome()
+  const pending = () => home.find('home-profile-edit')!.attributes['data-pending']
+  const onDraft = () => home.find('mine')!.props!.onDraft as (waits: boolean) => void
+  assert.equal(pending(), 'false')
+  onDraft()(true)
+  await pass(20)
+  assert.equal(pending(), 'true')
+  store.set(meAtom, 'bob')
+  await pass(20)
+  assert.equal(pending(), 'false')
+  onDraft()(true)
+  await pass(20)
+  assert.equal(pending(), 'true')
+  onDraft()(false)
+  await pass(20)
+  assert.equal(pending(), 'false')
 })

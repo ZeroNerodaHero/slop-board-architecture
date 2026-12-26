@@ -12,17 +12,7 @@ const ProfileTab = lazyPart(() => import('@/app/profile/ProfilePage').then((m) =
 function ProfileBones() {
   return (
     <Skeleton label="loading profile">
-      <div className="flex h-16 items-center pl-2 pr-3">
-        <span className="flex size-11 shrink-0 items-center justify-center">
-          <Bone className="size-9 rounded-avatar" />
-        </span>
-        <div className="ml-0.5 mr-2.5 min-w-0 flex-1">
-          <Bone className="mb-1.5 h-3 w-28 max-w-full" />
-          <Bone className="h-2.5 w-40 max-w-full" />
-        </div>
-        <Bone className="size-11 shrink-0" />
-      </div>
-      <div className="flex flex-col gap-3 px-3 pb-3 pt-0.5">
+      <div className="flex flex-col gap-3 p-3">
         <Bone className="h-24 rounded-card" />
         <Bone className="h-32 rounded-card" />
         <Bone className="h-32 rounded-card" />
@@ -56,14 +46,14 @@ function SignIn() {
   )
 }
 
-export function PhoneProfileTab({ near }: { near: boolean }) {
+export function PhoneProfileTab({ near, onDraft }: { near: boolean; onDraft: (waits: boolean) => void }) {
   const me = useAtomValue(meAtom)
   if (me === null) return <SignIn />
   if (!me || !near) return <ProfileBones />
   if (!isValidName(me)) return <PickName />
   return (
     <PartGate fallback={<ProfileBones />}>
-      <ProfileTab name={me} />
+      <ProfileTab name={me} onDraft={onDraft} />
     </PartGate>
   )
 }

@@ -1,13 +1,10 @@
 import { RiArrowLeftLine } from '@remixicon/react';
 
-import { ACTION, ACTIONS } from '@/app/profile/PhoneProfile';
+import { ACTIONS, FriendIconSample } from '@/app/profile/PhoneProfileActions';
 import { BIO, NAME, WORDS } from '@/app/profile/PhoneProfileBar';
 import { PhonePicture } from '@/app/profile/ProfileHeader';
-import { FRIEND_WORDS } from '@/infra/friend-words';
-import { buttonClassName } from '@/shared-components/Button';
 import type { ProfilePeek } from '@/shared-components/ProfilePopup';
 import { signPieces } from '@/shared-components/direction-marks';
-import { cn } from '@/utils/cn';
 
 export function PhoneBarSample({ name, avatar, peek }: { name: string; avatar: number | null; peek: ProfilePeek }) {
   const { card, presence } = peek;
@@ -24,16 +21,10 @@ export function PhoneBarSample({ name, avatar, peek }: { name: string; avatar: n
           <p className={NAME}>{name}</p>
           {card?.bio && <p dir="auto" className={BIO}>{signPieces(card.bio)}</p>}
         </div>
+        <span aria-hidden className={ACTIONS}>
+          <FriendIconSample />
+        </span>
       </div>
-    </div>
-  );
-}
-
-export function PhoneActionsSample() {
-  return (
-    <div id="about-preview-phone-actions" aria-hidden className={cn('pointer-events-none', ACTIONS)}>
-      <span className={buttonClassName('primary', ACTION, 'sm')}>{FRIEND_WORDS.none.word}</span>
-      <span className={buttonClassName('secondary', cn(ACTION, 'opacity-50'), 'sm')}>message</span>
     </div>
   );
 }

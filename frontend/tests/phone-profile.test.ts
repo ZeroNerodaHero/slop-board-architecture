@@ -48,7 +48,7 @@ test('the phone bar keeps one height and holds the slots of the editor', () => {
 
 test('the draft mark ends where the phone screen ends', () => {
   assert.match(bar, /items-center bg-backgroundSecondary pl-0\.5 pr-0\.5/);
-  assert.match(bar, /id="about-edit-draft"\s+aria-hidden\s+className="absolute -right-\[calc\(0\.125rem\+1px\)\]/);
+  assert.match(bar, /id="about-edit"[^>]*dotClassName="-right-\[calc\(0\.125rem\+1px\)\]/s);
 });
 
 test('the phone bar follows the text size', () => {
@@ -84,7 +84,7 @@ test('the mobile preview draws the phone profile without tabs or socials', () =>
   const sample = read('app/profile/PhoneProfileSample.tsx');
   assert.doesNotMatch(preview, /PHONE_TAB|'socials'/);
   assert.match(preview, /<PhoneBarSample /);
-  assert.match(preview, /<PhoneActionsSample \/>/);
+  assert.match(sample, /<span aria-hidden className=\{ACTIONS\}>\s*<FriendIconSample \/>/);
   assert.match(preview, /meta: withoutSocials\(doc\.meta\)/);
-  for (const part of ['WORDS', 'NAME', 'BIO', 'ACTIONS', 'ACTION', '<PhonePicture ']) assert.ok(sample.includes(part), part);
+  for (const part of ['WORDS', 'NAME', 'BIO', 'ACTIONS', '<PhonePicture ']) assert.ok(sample.includes(part), part);
 });

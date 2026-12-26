@@ -1,4 +1,5 @@
-import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useAtomValue } from 'jotai'
+import { type KeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 
 import { HOME_VIEWS, homePath, type RailMark, railAt, rowAt, viewAt, wordShows } from '@/app/home/front-page'
@@ -8,9 +9,14 @@ import { PhoneBulletin } from '@/app/home/phone-bulletin'
 import { PhoneGroups, usePhoneGroups } from '@/app/home/phone-groups'
 import { PhoneProfileTab } from '@/app/home/phone-profile-tab'
 import { PhoneHomeFound, PhoneHomeSearch, usePhoneSearch } from '@/app/search/phone-search'
+import { meAtom } from '@/infra/atoms/auth-atoms'
 import { PHONE_SHELL } from '@/infra/mobile'
+import { isValidName } from '@/infra/names'
+import { EditAboutIcon } from '@/shared-components/EditAboutIcon'
+import { BAR_BUTTON } from '@/shared-components/PhoneBar'
 import { PhoneSearchButton } from '@/shared-components/PhoneSearch'
 import { PhoneTop } from '@/shared-components/PhoneTop'
+import { profilePath } from '@/shared-components/ProfileLink'
 import { SearchTurnContext, useSearchTurn } from '@/shared-components/search-turn'
 import { cn } from '@/utils/cn'
 import { HIDE_BARS } from '@/utils/hide-bars'
@@ -18,6 +24,7 @@ import { HIDE_BARS } from '@/utils/hide-bars'
 const SETTLE_MS = 140
 const WORD_PAD = 5
 const SEARCH = { place: '', field: 'home-search', opener: 'home-search-open' }
+const PENCIL = 'home-profile-edit'
 const PROFILE = HOME_VIEWS.indexOf('profile')
 const WORD_SIZES = '[--word:clamp(13px,calc(4.71cqw+3.2px),17px)] [--gap:clamp(6px,calc(12cqw-18.9px),16px)]'
 const RING_KEYS = ['Tab', 'ArrowLeft', 'ArrowRight', 'Enter', ' ']
@@ -37,6 +44,7 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
   const [at, setAt] = useState(asked)
   const here = useRef(asked)
   const settled = useRef(asked)
+  const settleNow = useRef(() => {})
 
   useLayoutEffect(() => {
     const el = pages.current
@@ -78,6 +86,7 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
       settled.current = here.current
       void navigate(homePath(here.current), { replace: true, preventScrollReset: true })
     }
+    settleNow.current = settle
     const onScroll = () => {
       if (width === el.clientWidth) draw()
       else measure()
@@ -121,7 +130,7 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
     if (asked !== here.current) slide(pages.current, asked)
   }, [asked, pages])
 
-  return { at, named: params.has('view') }
+  return { at, named: params.has('view'), settleNow }
 }
 
 function Page({ at, name, restore, className, children }: { at: number; name: string; restore: boolean; className?: string; children: ReactNode }) {
@@ -140,12 +149,20 @@ function Page({ at, name, restore, className, children }: { at: number; name: st
   )
 }
 
+function Swap({ shown, children }: { shown: boolean; children: ReactNode }) {
+  return (
+    <span inert={!shown} className={cn('flex transition-opacity duration-150 [grid-area:1/1] motion-reduce:transition-none', !shown && 'opacity-0')}>
+      {children}
+    </span>
+  )
+}
+
 export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string; onGroupSearch: (text: string) => void }) {
   const pages = useRef<HTMLDivElement>(null)
   const tabs = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLSpanElement>(null)
   const fill = useRef<HTMLSpanElement>(null)
-  const { at, named } = usePager(pages, tabs, bar, fill)
+  const { at, named, settleNow } = usePager(pages, tabs, bar, fill)
   const [near, setNear] = useState(at >= PROFILE - 1)
   if (!near && at >= PROFILE - 1) setNear(true)
   const go = (to: number) => {
@@ -155,13 +172,25 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
   const ring = (on: boolean) => {
     if (tabs.current) tabs.current.dataset.ring = on ? 'on' : 'off'
   }
+  const navigate = useNavigate()
   const arrived = useNavigationType()
   const [restore] = useState(arrived === 'POP' || named)
   const groups = usePhoneGroups()
-  const search = usePhoneSearch(SEARCH)
+  const me = useAtomValue(meAtom)
+  const [draftOf, setDraftOf] = useState<string | null>(null)
+  const onDraft = useCallback((waits: boolean) => setDraftOf(waits ? (me ?? null) : null), [me])
+  const mine = me && isValidName(me) ? me : null
+  const pencil = at === PROFILE && mine !== null
+  const search = usePhoneSearch({ ...SEARCH, opener: pencil ? PENCIL : SEARCH.opener })
   const main = useRef<HTMLElement>(null)
   const turn = useSearchTurn(main, search.on)
   const covered = turn.on && !turn.turning
+
+  const edit = () => {
+    if (!mine || window.location.pathname !== '/') return
+    settleNow.current()
+    void navigate(profilePath(mine), { state: { edit: true } })
+  }
 
   const onKey = (e: KeyboardEvent) => {
     if (RING_KEYS.includes(e.key)) ring(true)
@@ -213,8 +242,19 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
               ))}
             </div>
           </div>
-          <div className={cn('flex h-14 shrink-0 items-center', search.on && 'invisible')}>
-            <PhoneSearchButton id={SEARCH.opener} onClick={search.open} />
+          <div className={cn('grid h-14 shrink-0 items-center', search.on && 'invisible')}>
+            <Swap shown={at !== PROFILE || (me !== undefined && !mine)}>
+              <PhoneSearchButton id={SEARCH.opener} onClick={search.open} />
+            </Swap>
+            <Swap shown={pencil}>
+              <EditAboutIcon
+                id={PENCIL}
+                pending={draftOf !== null && draftOf === mine}
+                className={cn(BAR_BUTTON, turn.turning && 'opacity-0')}
+                dotClassName="-right-[4px] -top-[4px] border-background bubble:-right-[2px] bubble:-top-[2px]"
+                onClick={edit}
+              />
+            </Swap>
           </div>
           <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1.5">
             <span className="absolute inset-x-0 bottom-0 h-px bg-secondaryStroke" />
@@ -235,7 +275,7 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
               <PhoneGroups {...groups} text={groupSearch} onText={onGroupSearch} />
             </Page>
             <Page at={PROFILE} name="profile" restore={restore} className="flex min-h-full flex-col px-0 [&_.overflow-x-auto]:overscroll-x-contain">
-              <PhoneProfileTab near={near} />
+              <PhoneProfileTab near={near} onDraft={onDraft} />
             </Page>
           </div>
           {(turn.on || turn.turning) && <PhoneHomeFound {...search} />}

@@ -127,7 +127,7 @@ const { closeAllDms, dmActiveAtom, dmOpenAtom } = await import('../src/infra/ato
 const { tellLogin } = await import('../src/infra/login-mark.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
-const { PhoneProfile } = await import('../src/app/profile/PhoneProfile.tsx')
+const { PhoneProfileActions } = await import('../src/app/profile/PhoneProfileActions.tsx')
 const { FollowButton } = await import('../src/shared-components/FollowButton.tsx')
 const { Results } = await import('../src/shared-components/Friends.tsx')
 
@@ -165,8 +165,8 @@ const gaps = () => asks.slice(1).map((ask, i) => ask.at - asks[i]!.at)
 
 const drawn = (part: Parameters<typeof createElement>[0], props: object) =>
   createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, createElement(MemoryRouter, null, createElement(part, props))))
-const PROFILE = { name: 'cat', mine: false, editing: false, peek: { card: undefined, presence: undefined, failed: false, gone: false, retry: nothing }, children: null }
-const profile = () => renderToStaticMarkup(drawn(PhoneProfile as never, PROFILE))
+const PROFILE = { name: 'cat', ready: true, peek: { card: undefined, presence: undefined, failed: false, gone: false, retry: nothing } }
+const profile = () => renderToStaticMarkup(drawn(PhoneProfileActions as never, PROFILE))
 const results = () => renderToStaticMarkup(drawn(Results as never, { side: 'left', open: true, onPick: nothing, gap: 4 }))
 const pressed = (name: string) => /data-following="true"/.test(renderToStaticMarkup(drawn(FollowButton as never, { id: 'press', name })))
 const buttonOf = (html: string, id: string) => html.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`))?.[0]
@@ -208,13 +208,13 @@ for (const [what, fails] of FAILURES) {
     failure = fails
     await loadFollowing()
     assert.equal(store.get(followingFailedAtom), true)
-    assert.doesNotMatch(profile(), /add friend|message/)
+    assert.doesNotMatch(profile(), /<button/)
     failure = null
     await pass(3_000)
     assert.deepEqual(friends(), ['cat'])
     assert.equal(store.get(followingFailedAtom), false)
-    assert.match(profile(), /friends ✓/)
-    assert.doesNotMatch(buttonOf(profile(), 'profile-message')!, /disabled=""/)
+    assert.match(profile(), /unfriend cat/)
+    assert.match(buttonOf(profile(), 'profile-message')!, /aria-label="message cat"/)
     assert.equal(asks.length, 2)
   })
 
@@ -236,25 +236,25 @@ test('a slow list of friends does not say "add friend" either', async () => {
   const held = hold()
   void loadFollowing()
   await settle()
-  assert.doesNotMatch(profile(), /add friend/)
+  assert.doesNotMatch(profile(), /add cat/)
   await release(held)
-  assert.match(profile(), /friends ✓/)
+  assert.match(profile(), /unfriend cat/)
 })
 
 test('a real answer still says "add friend" and "nothing called that"', async () => {
   who = 'bob'
   await loadFollowing()
-  assert.match(profile(), /add friend/)
-  assert.match(buttonOf(profile(), 'profile-message')!, /disabled=""/)
+  assert.match(profile(), /add cat as a friend/)
+  assert.equal(buttonOf(profile(), 'profile-message'), undefined)
   setSearchQuery('zed')
   await pass(300)
   assert.match(results(), /nothing called that/)
 })
 
-test('nobody logged in still gets "add friend" at once', () => {
+test('nobody logged in gets "follow" at once', () => {
   store.set(meAtom, null)
   forgetFollowing()
-  assert.match(profile(), /add friend/)
+  assert.match(profile(), /follow cat/)
 })
 
 for (const [what, start] of [
@@ -372,7 +372,7 @@ test('a phone profile opened after the tries ran out asks again', async () => {
   await pass(20_000)
   failure = null
   const root = createRoot(nodeOf('div') as unknown as Element)
-  flushSync(() => root.render(drawn(PhoneProfile as never, PROFILE)))
+  flushSync(() => root.render(drawn(PhoneProfileActions as never, PROFILE)))
   await pass(100)
   assert.equal(asks.length, 6)
   assert.deepEqual(friends(), ['cat'])
@@ -421,7 +421,7 @@ for (const [what, next, sees] of [
     become(next)
     await pass(20_000)
     assert.deepEqual(friends(), next ? undefined : [])
-    if (next) assert.doesNotMatch(profile(), /friends ✓|add friend/)
+    if (next) assert.doesNotMatch(profile(), /unfriend cat|add cat/)
   })
 }
 
@@ -498,19 +498,19 @@ for (const [what, start] of [
     assert.equal(friends(), undefined)
     assert.equal(pressed('eve'), true)
     assert.equal(pressed('cat'), false)
-    assert.doesNotMatch(profile(), /add friend/)
+    assert.doesNotMatch(profile(), /add cat/)
     assert.equal(await unfollow('eve'), true)
     await settle()
     assert.equal(friends(), undefined)
     assert.equal(pressed('eve'), false)
-    assert.doesNotMatch(profile(), /add friend/)
+    assert.doesNotMatch(profile(), /add cat/)
     await follow('eve')
     failure = null
     line = null
     await pass(21_000)
     assert.deepEqual(friends(), ['cat', 'eve'])
     assert.equal(pressed('eve'), true)
-    assert.match(profile(), /friends ✓/)
+    assert.match(profile(), /unfriend cat/)
   })
 }
 
@@ -595,7 +595,7 @@ test('a list of friends that never answers is asked for again beside the first a
   await pass(12_000)
   assert.equal(asks.length, 2)
   assert.deepEqual(friends(), ['cat'])
-  assert.match(profile(), /friends ✓/)
+  assert.match(profile(), /unfriend cat/)
 })
 
 test('a search that never answers is asked again beside the first ask', async () => {
