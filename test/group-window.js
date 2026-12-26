@@ -19,6 +19,24 @@ const CHANNELS = ['general', 'side', 'memes', 'clips'];
 const PERMS = { appearance: false, roles: false, channels: false, kick: false, ban: false };
 const ROOM = { name: NAME, badge: 'big', color: '#f2cc60', about: '', members: 1, mine: true, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: CHANNELS.map((name) => ({ name, about: '', home: name === 'general', can_delete: false })), roster: [], roster_next: null };
 const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="#557"/></svg>';
+const wav = (() => {
+  const rate = 8000;
+  const size = rate * 60;
+  const out = Buffer.alloc(44 + size, 128);
+  out.write('RIFF', 0);
+  out.writeUInt32LE(36 + size, 4);
+  out.write('WAVEfmt ', 8);
+  out.writeUInt32LE(16, 16);
+  out.writeUInt16LE(1, 20);
+  out.writeUInt16LE(1, 22);
+  out.writeUInt32LE(rate, 24);
+  out.writeUInt32LE(rate, 28);
+  out.writeUInt16LE(1, 32);
+  out.writeUInt16LE(8, 34);
+  out.write('data', 36);
+  out.writeUInt32LE(size, 40);
+  return out;
+})();
 const results = [];
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
@@ -35,6 +53,7 @@ const numberOf = (id) => (Number(id.split('-')[0]) - T0) / 60000;
 function lineOf(n, channel = 'general', media = false) {
   const line = { id: idOf(n), from: n % 5 < 2 ? 'ann' : `user${(n >> 1) % 5}`, channel, text: `${WORDS[n % 8]} ${n}`, verified: true, groups: [], avatar: null, at: T0 + n * 60000, images: [] };
   if (media && n % 10 === 0) return { ...line, images: [`${channel}${n}`], sizes: { [`${channel}${n}`]: [320, 240] } };
+  if (media && n % 25 === 1) return { ...line, text: '', audio: { id: `${channel}${n}`, duration_ms: 60000 } };
   return line;
 }
 
@@ -73,6 +92,7 @@ async function open(browser, { count = 1200, phone = false, media = false, delay
     const url = new URL(route.request().url());
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
     if (url.pathname.startsWith('/api/chat-images/')) return route.fulfill({ status: 200, contentType: 'image/svg+xml', headers: { 'cache-control': 'max-age=600' }, body: PICTURE }).catch(() => undefined);
+    if (url.pathname.startsWith('/api/chat-audio')) return route.fulfill({ status: 200, contentType: 'audio/wav', headers: { 'accept-ranges': 'bytes' }, body: wav }).catch(() => undefined);
     const [, channel, act, around] = new RegExp(`^/chat/${NAME}/(\\w+)/(\\w+)/?([^/]*)$`).exec(url.pathname) ?? [];
     if (!channel) {
       const body = answer(url.pathname);
@@ -411,7 +431,59 @@ const CASES = {
     expect(ids[0] < 400 && ids.at(-1) > 400, `${ids[0]} to ${ids.at(-1)} are held`);
     await readUp(at, 200);
     await readDown(at);
-  }
+  },
+  'a voice message keeps playing when its line is let go': [async (at) => {
+    await at.open();
+    const id = 1176;
+    await until(async () => {
+      if (await at.page.evaluate((id) => !!document.querySelector(`#chat-lines [data-id="${id}"] audio`), idOf(id))) return true;
+      await at.page.evaluate((list) => (document.querySelector(list).scrollTop -= 200), LIST);
+      return false;
+    }, 'the last voice is drawn');
+    const press = (row) => at.page.evaluate((id) => document.querySelector(`#chat-lines [data-id="${id}"] [data-chat-audio] button`).click(), idOf(row));
+    const sound = () =>
+      at.page.evaluate((id) => {
+        const row = document.querySelector(`#chat-lines [data-id="${id}"]`);
+        return {
+          paused: window.heard.paused,
+          there: window.heard.isConnected,
+          hosts: document.querySelectorAll('[data-put-away]').length,
+          hosted: !!window.heard.closest('[data-put-away]'),
+          tall: [...document.querySelectorAll('[data-put-away]')].reduce((sum, host) => sum + host.getBoundingClientRect().height, 0),
+          inList: !!document.querySelector('#chat-lines [data-put-away]'),
+          inRow: !!row?.contains(window.heard),
+          sounds: row?.querySelectorAll('audio').length ?? 0,
+          lit: !!row?.querySelector('[data-playing]'),
+          stops: window.stops
+        };
+      }, idOf(id));
+    await at.page.evaluate((id) => {
+      window.heard = document.querySelector(`#chat-lines [data-id="${id}"] audio`);
+      window.stops = 0;
+      window.heard.addEventListener('pause', () => (window.stops += 1));
+    }, idOf(id));
+    const plays = async (inRow, when) => {
+      const now = await sound();
+      expect(!now.paused && now.there && now.stops === 0, `${when}: ${JSON.stringify(now)}`);
+      expect(inRow ? now.inRow && now.lit && now.sounds === 1 && now.hosts === 0 : now.hosted && now.hosts === 1 && now.tall === 0 && !now.inList, `${when}: ${JSON.stringify(now)}`);
+    };
+    await press(id);
+    await until(async () => (await sound()).lit, 'the voice plays');
+    await plays(true, 'on screen');
+    await at.scroll(0);
+    await until(async () => (await sound()).hosted, async () => `off screen: ${JSON.stringify(await sound())}`);
+    expect((await at.store()).ids.includes(id), 'the line is still held');
+    await plays(false, 'off screen');
+    await at.toEnd();
+    await until(async () => (await sound()).inRow, async () => `on screen again: ${JSON.stringify(await sound())}`);
+    await plays(true, 'on screen again');
+    await readUp(at, 801);
+    expect(!(await at.store()).ids.includes(id), 'the line was let go');
+    await plays(false, 'let go');
+    await at.page.evaluate(() => window.heard.pause());
+    await until(async () => (await sound()).hosts === 0, 'the host goes once it is quiet');
+    expect(!(await sound()).there, 'the quiet sound is let go');
+  }, { media: true }]
 };
 
 const PLACES = {};
@@ -470,14 +542,14 @@ async function main() {
     const browser = await { chromium, webkit }[engine].launch({});
     jobs.push(
       (async () => {
-        const left = [...Object.entries(CASES).map(([name, run]) => [name, false, run]), ...Object.entries(PLACES).map(([name, [phone, run]]) => [name, phone, run])].filter(([name]) => name.includes(process.env.ONLY || ''));
+        const left = [...Object.entries(CASES).map(([name, one]) => (Array.isArray(one) ? [name, one[1], one[0]] : [name, {}, one])), ...Object.entries(PLACES).map(([name, [phone, run]]) => [name, { phone }, run])].filter(([name]) => name.includes(process.env.ONLY || ''));
         const lane = async () => {
           for (let next = left.shift(); next; next = left.shift()) {
-            const [name, phone, run] = next;
+            const [name, options, run] = next;
             const t0 = Date.now();
             let at;
             try {
-              at = await open(browser, { phone });
+              at = await open(browser, options);
               at.engine = engine;
               await run(at);
               results.push(true);

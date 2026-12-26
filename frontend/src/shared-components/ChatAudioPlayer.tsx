@@ -1,15 +1,14 @@
 import { RiPauseFill, RiPlayFill } from '@remixicon/react';
-import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type PointerEvent, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 
 import { audioSrc, barsOf, type ChatAudio, clockOf, markPlayed, PEAK_COUNT, wasPlayed } from '@/infra/chat-audio';
 import { type MediaGone, whyGone } from '@/infra/chat-video';
 import { goneNow, useMediaAccess } from '@/infra/media-access';
+import { claimSound, freeSound, sounding } from '@/infra/one-sound';
 import { useLineInUse } from '@/shared-components/line-in-use';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
-
-let playing: HTMLAudioElement | null = null;
 
 export const AUDIO_BUTTON =
   'flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textPrimary transition-colors duration-100 hover:border-primaryBlue hover:bg-backgroundTertiary focus-visible:border-primaryBlue focus-visible:outline-none max-md:h-11 max-md:w-11';
@@ -21,6 +20,11 @@ const STEP_MS = 1000;
 const PAGE_MS = 5000;
 
 export type StripSize = 'sent' | 'bar';
+
+export interface VoiceKeep {
+  take: (id: string) => HTMLAudioElement | null;
+  leave: (audio: HTMLAudioElement) => void;
+}
 
 const SIZES: Record<StripSize, { strip: string; button: string; icon: number; tall: number }> = {
   sent: { strip: 'h-9 w-64 pl-1 pr-2 max-md:h-11', button: 'h-[22px] w-[22px] max-md:h-8 max-md:w-8', icon: 13, tall: 18 },
@@ -52,6 +56,16 @@ export function StripFill({ part, tone = 'blue' }: { part: number; tone?: 'blue'
   );
 }
 
+const SOUND_EVENTS = ['play', 'pause', 'ended', 'timeupdate', 'loadedmetadata', 'durationchange', 'error'] as const;
+
+function newAudio(doc: Document, src: string): HTMLAudioElement {
+  const audio = doc.createElement('audio');
+  audio.preload = 'metadata';
+  audio.className = 'hidden';
+  audio.src = src;
+  return audio;
+}
+
 export function AudioPlayer({
   src,
   durationMs,
@@ -61,6 +75,7 @@ export function AudioPlayer({
   size = 'sent',
   bars: count = PEAK_COUNT,
   className,
+  keep,
   onFailed
 }: {
   src: string;
@@ -71,6 +86,7 @@ export function AudioPlayer({
   size?: StripSize;
   bars?: number;
   className?: string;
+  keep?: VoiceKeep;
   onFailed?: () => void;
 }) {
   const el = useRef<HTMLAudioElement | null>(null);
@@ -88,12 +104,65 @@ export function AudioPlayer({
   const look = SIZES[size];
   useLineInUse(on);
 
-  useEffect(
-    () => () => {
-      if (playing === el.current) playing = null;
-    },
-    []
-  );
+  const keeping = useRef(keep);
+  useLayoutEffect(() => {
+    keeping.current = keep;
+  }, [keep]);
+
+  function heard() {
+    if (played) return;
+    setPlayed(true);
+    if (id) markPlayed(id);
+  }
+
+  function learn() {
+    const seconds = el.current?.duration;
+    if (seconds !== undefined && Number.isFinite(seconds) && seconds > 0) setLearned(Math.round(seconds * 1000));
+  }
+
+  const onSound = useEffectEvent((name: string) => {
+    if (name === 'play') {
+      setOn(true);
+      heard();
+    } else if (name === 'pause') setOn(false);
+    else if (name === 'ended') {
+      setOn(false);
+      setAt(0);
+      if (el.current) el.current.currentTime = 0;
+    } else if (name === 'timeupdate') {
+      if (!dragging.current) setAt(Math.round((el.current?.currentTime ?? 0) * 1000));
+    } else if (name === 'error') onFailed?.();
+    else learn();
+  });
+
+  useLayoutEffect(() => {
+    const box = strip.current;
+    if (!box) return;
+    const kept = id ? keeping.current?.take(id) : null;
+    const audio = kept ?? newAudio(box.ownerDocument, src);
+    el.current = audio;
+    box.appendChild(audio);
+    if (kept) {
+      claimSound(kept);
+      setOn(true);
+      setAt(Math.round(kept.currentTime * 1000));
+      learn();
+    }
+    const off = new AbortController();
+    for (const name of SOUND_EVENTS) audio.addEventListener(name, () => onSound(name), { signal: off.signal });
+    return () => {
+      off.abort();
+      freeSound(audio);
+      if (sounding(audio)) keeping.current?.leave(audio);
+    };
+  }, []);
+
+  const drawnSrc = useRef(src);
+  useLayoutEffect(() => {
+    if (drawnSrc.current === src) return;
+    drawnSrc.current = src;
+    if (el.current) el.current.src = src;
+  }, [src]);
 
   useEffect(() => {
     if (!on) return;
@@ -107,12 +176,6 @@ export function AudioPlayer({
     return () => cancelAnimationFrame(frame);
   }, [on]);
 
-  function heard() {
-    if (played) return;
-    setPlayed(true);
-    if (id) markPlayed(id);
-  }
-
   function toggle() {
     const audio = el.current;
     if (!audio) return;
@@ -120,8 +183,7 @@ export function AudioPlayer({
       audio.pause();
       return;
     }
-    if (playing && playing !== audio) playing.pause();
-    playing = audio;
+    claimSound(audio);
     void audio.play().catch(() => setOn(false));
   }
 
@@ -179,11 +241,6 @@ export function AudioPlayer({
     }
   }
 
-  function learn() {
-    const seconds = el.current?.duration;
-    if (seconds !== undefined && Number.isFinite(seconds) && seconds > 0) setLearned(Math.round(seconds * 1000));
-  }
-
   const fresh = !played;
   return (
     <span
@@ -224,33 +281,11 @@ export function AudioPlayer({
           {clockOf(on || at > 0 ? at : total)}
         </span>
       </span>
-      <audio
-        ref={el}
-        src={src}
-        preload="metadata"
-        onPlay={() => {
-          setOn(true);
-          heard();
-        }}
-        onPause={() => setOn(false)}
-        onEnded={() => {
-          setOn(false);
-          setAt(0);
-          if (el.current) el.current.currentTime = 0;
-        }}
-        onTimeUpdate={() => {
-          if (!dragging.current) setAt(Math.round((el.current?.currentTime ?? 0) * 1000));
-        }}
-        onLoadedMetadata={learn}
-        onDurationChange={learn}
-        onError={onFailed}
-        className="hidden"
-      />
     </span>
   );
 }
 
-export function ChatAudioPlayer({ audio, small = false }: { audio: ChatAudio; small?: boolean }) {
+export function ChatAudioPlayer({ audio, small = false, keep }: { audio: ChatAudio; small?: boolean; keep?: VoiceKeep }) {
   const access = useMediaAccess();
   const [gone, setGone] = useState<{ id: string; why: MediaGone; access: string } | null>(null);
   const src = audioSrc(audio.id);
@@ -264,6 +299,7 @@ export function ChatAudioPlayer({ audio, small = false }: { audio: ChatAudio; sm
       peaks={audio.peaks}
       id={audio.id}
       className={small ? 'w-52' : undefined}
+      keep={keep}
       onFailed={() =>
         void whyGone(src).then((why) => {
           if (why && why !== 'sensitive') setGone({ id: audio.id, why, access });
