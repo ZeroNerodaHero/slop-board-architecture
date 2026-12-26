@@ -53,7 +53,8 @@ function dropFont({ el, base }: Named) {
   dropStyle(el);
 }
 
-function wrapIn(el: HTMLElement, sizes: string[]) {
+function wrapIn(el: HTMLElement, sizes: string[]): HTMLElement[] {
+  const spans: HTMLElement[] = [];
   const named = el.matches('span') ? 1 : 0;
   if (named) el.dataset.size = sizes[0];
   let last = el;
@@ -64,7 +65,9 @@ function wrapIn(el: HTMLElement, sizes: string[]) {
     span.append(...last.childNodes);
     last.append(span);
     last = span;
+    spans.push(span);
   }
+  return spans;
 }
 
 function unwrap(el: HTMLElement) {
@@ -74,19 +77,69 @@ function unwrap(el: HTMLElement) {
   delete el.dataset.size;
 }
 
-export function nameSizes(root: HTMLElement, spansLeft: () => number, fits: () => boolean, marks: boolean): boolean {
-  const typed = typedSizes(root, marks);
+type Wrap = { el: HTMLElement; px: string; spans: HTMLElement[] };
+
+const PASTES_KEPT = 50;
+
+const shapeOf = (root: HTMLElement) => Array.from(root.querySelectorAll('*'), (el) => `${el.tagName}${el.childElementCount}`).join(' ');
+
+function takeOff({ el, px, spans }: Wrap) {
+  const [first] = spans;
+  if (!first || first.parentNode !== el) return;
+  first.replaceWith(...(spans.at(-1)?.childNodes ?? []));
+  el.style.fontSize = px;
+}
+
+function putOn({ el, spans }: Wrap) {
+  const [first] = spans;
+  if (!first) return;
+  if (first.parentNode !== el) {
+    spans.at(-1)?.replaceChildren(...el.childNodes);
+    el.append(first);
+  }
+  dropStyle(el);
+}
+
+export function pastedSizes() {
+  let pastes: { shape: string; wraps: Wrap[] }[] = [];
+  return {
+    note(root: HTMLElement, wraps: Wrap[]) {
+      pastes = [...pastes.slice(1 - PASTES_KEPT), { shape: shapeOf(root), wraps }];
+    },
+    takeOff(root: HTMLElement): boolean {
+      const shape = pastes.length ? shapeOf(root) : '';
+      const paste = pastes.findLast((one) => one.shape === shape && one.wraps.every(({ el }) => root.contains(el)));
+      paste?.wraps.forEach(takeOff);
+      return paste !== undefined;
+    },
+    putOn(root: HTMLElement): boolean {
+      const bare = pastes.flatMap(({ wraps }) => wraps).filter(({ el }) => el.style.fontSize && root.contains(el));
+      bare.forEach(putOn);
+      return bare.length > 0;
+    },
+    forget() {
+      pastes = [];
+    }
+  };
+}
+
+export function nameSizes(root: HTMLElement, spansLeft: () => number, fits: () => boolean, pastes?: ReturnType<typeof pastedSizes>): boolean {
+  const typed = typedSizes(root, pastes !== undefined);
   if (!typed.length) return false;
   let left = spansLeft();
   const named: HTMLElement[] = [];
+  const wraps: Wrap[] = [];
   for (const one of typed) {
+    const px = one.el.style.fontSize;
     dropFont(one);
     if (!one.sizes.length || one.sizes.length > left) continue;
     left -= one.sizes.length;
-    wrapIn(one.el, one.sizes);
+    const spans = wrapIn(one.el, one.sizes);
+    if (spans.length) wraps.push({ el: one.el, px, spans });
     named.push(one.el);
   }
   if (named.length && !fits()) named.forEach(unwrap);
+  else if (wraps.length) pastes?.note(root, wraps);
   return true;
 }
 

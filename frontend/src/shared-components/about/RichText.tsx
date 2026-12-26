@@ -36,7 +36,7 @@ import {
   spotIn,
   spotsAfter
 } from './text-room';
-import { nameSizes, refillSizes } from './typed-size.ts';
+import { nameSizes, pastedSizes, refillSizes } from './typed-size.ts';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
 
@@ -403,6 +403,12 @@ function stepPick(root: HTMLElement, picks: readonly Pick[], old: string, back: 
   return 'whole';
 }
 
+function sameSpot(root: HTMLElement, change: () => boolean) {
+  const picked = spotIn(root) && window.getSelection();
+  const { anchorNode, anchorOffset = 0, focusNode, focusOffset = 0 } = picked || {};
+  if (change() && picked && anchorNode && focusNode) picked.setBaseAndExtent(anchorNode, Math.min(anchorOffset, roomIn(anchorNode)), focusNode, Math.min(focusOffset, roomIn(focusNode)));
+}
+
 type Spot = { x: number; y: number; min: number; max: number };
 
 function FormatBar({ spot, state, link, onChange, kit }: { spot: Spot; state: ToolState; link: ReturnType<typeof useLinkEdit>; onChange: () => void; kit: Kit }) {
@@ -468,6 +474,7 @@ export function RichText({
   const inserting = useRef(false);
   const half = useRef<{ html: string; back: boolean } | null>(null);
   const steps = useRef<ReturnType<typeof ownSteps> | null>(null);
+  const [pastes] = useState(pastedSizes);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
   const tooLong = (next: string) => next.length > Math.max(MD_MAX, htmlToMarkdown(good.current).length);
@@ -500,11 +507,11 @@ export function RichText({
   };
   const keepSizes = (el: HTMLElement, { again = false, pasted = false } = {}) => {
     if (kit !== 'marks' || composing.current || inserting.current) return;
-    const at = spotIn(el);
-    const { startContainer: from, startOffset, endContainer: to, endOffset } = at ?? document.createRange();
-    const left = () => SPANS_MAX - sizedCount(el);
-    const fits = () => !tooLong(htmlToMarkdown(el.innerHTML));
-    if ((again ? refillSizes(el) : nameSizes(el, left, fits, pasted)) && at) window.getSelection()?.setBaseAndExtent(from, Math.min(startOffset, roomIn(from)), to, Math.min(endOffset, roomIn(to)));
+    sameSpot(el, () => {
+      const left = () => SPANS_MAX - sizedCount(el);
+      const fits = () => !tooLong(htmlToMarkdown(el.innerHTML));
+      return again ? refillSizes(el) : nameSizes(el, left, fits, pasted ? pastes : undefined);
+    });
   };
   const insert = (text: string, later = false) => {
     const nested = inserting.current;
@@ -531,7 +538,15 @@ export function RichText({
     halves.current.push(seenHtml(html));
     return true;
   };
-  const ownStep = (el: HTMLElement, change: () => boolean) => (steps.current ??= ownSteps(el, () => latest.current())).press(change);
+  const putSizesOn = () => {
+    const el = ref.current;
+    if (el) sameSpot(el, () => pastes.putOn(el));
+  };
+  const ownStep = (el: HTMLElement, change: () => boolean) =>
+    (steps.current ??= ownSteps(el, () => {
+      putSizesOn();
+      latest.current();
+    })).press(change);
   const sizeTo = (el: HTMLElement, level: number) => {
     if (ownStep(el, () => resize(el, level))) emit();
   };
@@ -582,6 +597,7 @@ export function RichText({
     composed.current = [];
     halves.current = [];
     steps.current?.forget();
+    pastes.forget();
     el.innerHTML = html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
     if (deep) boxWords(el, wayOf(html));
@@ -593,6 +609,7 @@ export function RichText({
     if (!el || !editable) return;
     const cap = (e: InputEvent) => {
       if (joining.current) return;
+      if (e.inputType === 'historyUndo' && pastes.takeOff(el)) setTimeout(putSizesOn);
       if ((e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') && !composing.current) keepLook(el);
       split.current = e.inputType === 'insertParagraph' ? splitAt(el) : null;
       const range = e.getTargetRanges()[0];
@@ -689,6 +706,7 @@ export function RichText({
         onFocus={() => document.execCommand('defaultParagraphSeparator', false, 'p')}
         onInput={(e) => {
           const native = e.nativeEvent as InputEvent;
+          if (native.inputType.startsWith('history')) putSizesOn();
           if (SIZE_INPUTS.has(native.inputType)) keepSizes(e.currentTarget, { again: native.inputType === 'historyRedo' });
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
