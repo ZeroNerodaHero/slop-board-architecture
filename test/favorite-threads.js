@@ -357,6 +357,10 @@ const TESTS = {
     await page.mouse.move(1000, 500);
     const pressed = await until(page, ({ on }) => on === 'true', 'it is a favorite');
     expect(!pressed.ring, 'a ring after a press with the mouse');
+    await page.keyboard.press('Shift');
+    await wait(200);
+    await shoot(page, `${engine}-ring`);
+    expect(!(await look(page)).ring, 'a ring when a key is pressed after the mouse');
     await page.locator('#thread-pictures').focus();
     await page.keyboard.press(engine === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab');
     const reached = await look(page);

@@ -32,7 +32,10 @@ export function ThreadStar({ phone, thread, newest }: { phone: boolean; thread: 
           size={phone ? 'sm' : 'md'}
           aria-label="favorite"
           aria-pressed={on}
-          onClick={() => setFavorite(thread, !on)}
+          onClick={(e) => {
+            if (e.detail > 0) e.currentTarget.blur()
+            setFavorite(thread, !on)
+          }}
           className={cn(phone ? BAR_BUTTON : cn('flex', RAIL_BUTTON), on && LIT)}
         >
           <Icon aria-hidden size={phone ? 18 : RAIL_ICON} />
