@@ -27,14 +27,63 @@ export function movedBy(el: HTMLElement, { rows }: Held): number | null {
   return null;
 }
 
+type Corrected = HTMLElement & { corrected?: number };
+
+const corrected = (el: Corrected): number => el.corrected ?? 0;
+
+const liftOf = (list: Element): number => new DOMMatrixReadOnly(getComputedStyle(list).transform).m42;
+
+export function correct(el: Corrected, by: number): void {
+  const was = el.scrollTop;
+  el.scrollTop += by;
+  el.corrected = corrected(el) + el.scrollTop - was;
+}
+
 export function backTo(el: HTMLElement, place: Place): void {
   for (const { id, top } of place) {
     const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
     if (!row) continue;
     const off = row.getBoundingClientRect().top - el.getBoundingClientRect().top - top;
-    if (Math.abs(off) > 0.5) el.scrollTop += off;
+    if (Math.abs(off) > 0.5) correct(el, off);
     return;
   }
+}
+
+export type Resized = { place: Place; scroll: number; at: number };
+
+const byReader = (el: HTMLElement): number => el.scrollTop - corrected(el);
+
+export const resizedNow = (el: HTMLElement): Resized => ({ place: placeIn(el), scroll: byReader(el), at: performance.now() });
+
+const RESIZED_FRAMES = 6;
+
+export function keepResized(el: HTMLElement, list: HTMLElement, { place, scroll }: Resized, done: () => void): () => void {
+  let frame = 0;
+  let left = RESIZED_FRAMES;
+  const slip = () => {
+    for (const { id, top } of place) {
+      const row = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
+      if (row) return row.getBoundingClientRect().top - el.getBoundingClientRect().top - liftOf(list) - top + byReader(el) - scroll;
+    }
+    return 0;
+  };
+  const beforePaint = new ResizeObserver(() => {
+    beforePaint.disconnect();
+    const by = slip();
+    list.style.transform = Math.abs(by) > 0.5 ? `translateY(${-by}px)` : '';
+    frame = requestAnimationFrame(() => {
+      const off = slip();
+      list.style.transform = '';
+      if (Math.abs(off) > 0.5) correct(el, off);
+      if (--left > 0) beforePaint.observe(list);
+      else done();
+    });
+  });
+  beforePaint.observe(list);
+  return () => {
+    beforePaint.disconnect();
+    cancelAnimationFrame(frame);
+  };
 }
 
 export type Spot = { id: number; into: number; below: number };

@@ -79,7 +79,7 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
-import { backTo, type LineSpot, lineSpotIn, type Place, placeIn, showLineSpot } from '@/infra/keep-place';
+import { backTo, correct, keepResized, type LineSpot, lineSpotIn, type Place, placeIn, type Resized, resizedNow, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
 import { forgetScroll, glidesOn, handOn, keepFocus, noteScrollUp, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf, compareIds } from '@/infra/rt/wire';
@@ -559,6 +559,7 @@ const NEWER_AGAIN_MS = 3100;
 const AIM_MS = 1300;
 const OVERWRITES_TURNS = /WebKit/i.test(navigator.userAgent) && !/Chrom|Android/i.test(navigator.userAgent);
 const STALL_MS = 100;
+const RESIZE_MS = 250;
 const CUT_FRAMES = 6;
 const CALM_FRAMES = 6;
 const REST_MS = 200;
@@ -738,6 +739,9 @@ const ChatLog = memo(function ChatLog({
   const unplace = useRef<(() => void) | null>(null);
   const cameDown = useRef(false);
   const kept = useRef<Place | null>(null);
+  const resized = useRef<Resized | null>(null);
+  const holding = useRef<{ was: Resized; stop: () => void } | null>(null);
+  const unshift = useRef<(() => void) | null>(null);
   const lastTop = useRef(0);
   const justJoined = useRef(false);
   const snapFrame = useRef(0);
@@ -1240,10 +1244,26 @@ const ChatLog = memo(function ChatLog({
     shown.current = lines;
   }, [lines, room]);
 
+  const holdResized = useCallback((was: Resized) => {
+    const el = scroller.current;
+    const list = el?.querySelector<HTMLElement>(ROWS);
+    if (!el || !list) return;
+    unshift.current?.();
+    holding.current?.stop();
+    holding.current = { was, stop: keepResized(el, list, was, () => (holding.current = null)) };
+  }, []);
+
+  useLayoutEffect(() => {
+    const was = resized.current;
+    resized.current = null;
+    if (was && performance.now() - was.at <= RESIZE_MS) holdResized(was);
+  }, [lines, holdResized]);
+
   useLayoutEffect(() => {
     const el = scroller.current;
     const list = el?.querySelector<HTMLElement>(ROWS);
     if (!pre.restore || !el || !list || following.current || aim.current || landing.current) return;
+    if (holding.current) return holdResized(holding.current.was);
     const edge = el.getBoundingClientRect().top;
     const row = [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top >= edge);
     if (!row) return;
@@ -1270,7 +1290,7 @@ const ChatLog = memo(function ChatLog({
       list.style.transform = `translateY(${-slip}px)`;
       frame = requestAnimationFrame(() => {
         list.style.transform = '';
-        if (!parseFloat(list.style.marginTop) && Math.abs(slip) > 1 && Math.abs((at() - was - slip) / slip) < 0.5) el.scrollTop += slip;
+        if (!parseFloat(list.style.marginTop) && Math.abs(slip) > 1 && Math.abs((at() - was - slip) / slip) < 0.5) correct(el, slip);
       });
     });
     seen.observe(list);
@@ -1290,20 +1310,36 @@ const ChatLog = memo(function ChatLog({
     };
     giveUp(5);
     el.addEventListener('scroll', follow, { capture: true, passive: true });
-    return () => {
+    const stop = () => {
+      unshift.current = null;
       el.removeEventListener('scroll', follow, { capture: true });
       drawn.disconnect();
       seen.disconnect();
       cancelAnimationFrame(frame);
       list.style.transform = '';
     };
-  }, [pre]);
+    unshift.current = stop;
+    return () => {
+      if (unshift.current === stop) stop();
+    };
+  }, [pre, holdResized]);
 
   useEffect(
     () =>
       store.sub(room.droppedAtom, () => {
         const el = scroller.current;
         kept.current = el && !following.current && !aim.current ? placeIn(el) : null;
+      }),
+    [room]
+  );
+
+  useEffect(() => () => holding.current?.stop(), []);
+
+  useEffect(
+    () =>
+      store.sub(room.resizedAtom, () => {
+        const el = scroller.current;
+        resized.current = el && !following.current && !aim.current ? resizedNow(el) : null;
       }),
     [room]
   );
