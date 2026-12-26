@@ -1443,6 +1443,25 @@ for (const [md, [from, start, to, end], text, want] of [
         }))
     ]);
 
+for (const [what, md, at, keys, want, html] of [
+  ['backspace before a star under an italic line', '*summer sale*\n\n*without tax', ['*without', 0], ['Backspace'], '*summer sale*\\*without tax', '<p><em>summer sale</em>*without tax</p>'],
+  ['delete after an italic line over a star', '*summer sale*\n*without tax', ['sale'], ['Delete'], '*summer sale*\\*without tax', '<p><em>summer sale</em>*without tax</p>'],
+  ['a star and a letter typed after italic words', '*5 euro*', ['euro'], ['ControlOrMeta+i', '*', 'a'], '*5 euro*\\*a', '<p><em>5 euro</em>*a</p>'],
+  ['a letter typed after stars kept with a backslash', 'my \\*star\\* here', ['here'], ['s'], 'my \\*star\\* heres', '<p>my *star* heres</p>'],
+  ['a letter typed after stars that read right', '5 euro * and 6 *', ['euro'], ['s'], '5 euros * and 6 *', '<p>5 euros * and 6 *</p>']
+])
+  CASES.push([
+    `${what} in ${JSON.stringify(md)} leaves the star a star`,
+    async (browser, user) => {
+      const page = await edit(browser, user, false, md, async (box) => {
+        await box.caret(...at);
+        await presses(box.page, ...keys);
+        return want;
+      });
+      expect(page === html, `the page has ${page}`);
+    }
+  ]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
   const todo = CASES.filter(([name]) => ONLY.test(name));
