@@ -19,6 +19,7 @@ import {
   atEdge,
   breakBefore,
   breakOver,
+  caretPastBreak,
   GAP,
   gapAt,
   keptSpot,
@@ -661,6 +662,7 @@ export function RichText({
           if (SIZE_INPUTS.has(native.inputType)) keepSizes(e.currentTarget, native.inputType === 'historyRedo');
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
+          if (native.inputType === 'insertLineBreak') caretPastBreak(e.currentTarget);
           const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
           if (made) splits.current.push(made);
           const back = native.inputType === 'historyUndo';
