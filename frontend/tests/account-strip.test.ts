@@ -33,6 +33,13 @@ test('a drawer with a strip leaves 12% of the page, at least 32px, blurred and n
   assert.match(html, /background-color:rgb\(0 0 0 \/ 0\)/);
 });
 
+test('an open drawer with a strip covers the whole page, so nothing under it counts as read', () => {
+  const page = /^<div data-drawer="right" data-drawer-open="true" data-covers="" class="fixed inset-0 z-50 /;
+  assert.match(draw({ strip: true }), page);
+  assert.doesNotMatch(draw({ strip: true, open: false }), /data-covers/);
+  assert.doesNotMatch(draw({}), /data-covers/);
+});
+
 test('the drawer itself is not see-through', () => {
   for (const strip of [true, false]) {
     const box = draw({ strip }).match(/role="dialog"[^>]*? class="([^"]*)"/)?.[1]?.split(' ') ?? [];
