@@ -14,6 +14,14 @@ export function hides(cover: Box, lines: Box, blocks = false): boolean {
   return beyond <= (blocks ? (lines.bottom - lines.top) * STRIP : 0) && beside <= (lines.right - lines.left) * STRIP + HAIR;
 }
 
+const wraps = (cover: Box, row: Box) =>
+  cover.left <= row.left + HAIR && cover.top <= row.top + HAIR && cover.right >= row.right - HAIR && cover.bottom >= row.bottom - HAIR;
+
+function belowPage(el: HTMLElement): boolean {
+  const { left, top, right, bottom } = el.getBoundingClientRect();
+  return right > left && bottom > top && top >= window.innerHeight - HAIR;
+}
+
 function onScreen(el: HTMLElement): { -readonly [side in keyof Box]: number } | null {
   const { left, top, right, bottom } = el.getBoundingClientRect();
   const seen = { left: Math.max(0, left), top: Math.max(0, top), right: Math.min(window.innerWidth, right), bottom: Math.min(window.innerHeight, bottom) };
@@ -45,14 +53,24 @@ function above(cover: Element, lines: Element): boolean {
 
 export function linesCovered(lines: Lines): boolean {
   const el = lines();
-  const box = el && onScreen(el);
+  if (!el) return false;
+  if (belowPage(el)) return true;
+  const box = onScreen(el);
   if (!box) return false;
   const full = document.fullscreenElement;
   if (hidden(el) || (full && !full.contains(el))) return true;
   const newest = newestRow(el);
   if (newest && newest.top >= window.innerHeight - HAIR) return true;
-  if (newest && newest.bottom > box.top) box.bottom = Math.min(box.bottom, newest.bottom);
-  return [...document.querySelectorAll(COVERS)].some((cover) => hides(cover.getBoundingClientRect(), box, blocksPage(cover)) && !hidden(cover) && above(cover, el));
+  let last: Box | null = null;
+  if (newest && newest.bottom > box.top) {
+    box.bottom = Math.min(box.bottom, newest.bottom);
+    last = { left: Math.max(box.left, newest.left), top: Math.max(box.top, newest.top), right: Math.min(box.right, newest.right), bottom: box.bottom };
+  }
+  return [...document.querySelectorAll(COVERS)].some((cover) => {
+    const over = cover.getBoundingClientRect();
+    const blocks = blocksPage(cover);
+    return (hides(over, box, blocks) || (blocks && last !== null && wraps(over, last))) && !hidden(cover) && above(cover, el);
+  });
 }
 
 export function lookAgain(look: () => void): () => void {
