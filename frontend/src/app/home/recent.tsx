@@ -23,7 +23,7 @@ import { storedAtom } from '@/infra/stored-atom'
 import { unreadLabel } from '@/infra/unread'
 import { Button } from '@/shared-components/Button'
 import { signPieces } from '@/shared-components/direction-marks'
-import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
+import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { UnreadBadge } from '@/shared-components/UnreadBadge'
@@ -83,16 +83,17 @@ interface TileProps {
   round: number
   tile: number
   starred: boolean
+  kept: boolean
   unread?: number
   onStar?: (e: MouseEvent<HTMLButtonElement>) => void
 }
 
-function ThreadTile({ thread, round, tile, starred, unread = 0, onStar }: TileProps) {
+function ThreadTile({ thread, round, tile, starred, kept, unread = 0, onStar }: TileProps) {
   const { board, hue, subject, archived, thumb = null, video = false, no } = thread
   const low = tile < TILE_REM
   const name = subject || (no ? `no.${no}` : '')
   const words = (
-    <span data-quote="" className={cn('absolute left-1.5 text-[0.6875rem] leading-[0.875rem] text-textSecondary', low ? 'top-0.5' : 'top-1', starred ? 'right-8' : 'right-1.5')}>
+    <span data-quote="" className={cn('absolute left-1.5 text-[0.6875rem] leading-[0.875rem] text-textSecondary', low ? 'top-0.5' : 'top-1', starred && !kept ? 'right-8' : 'right-1.5')}>
       <Marked text={textOf({ ...thread, line: null }) || name} words="" className={cn('[overflow-wrap:anywhere]', QUOTE[quoteLines(tile)])} />
     </span>
   )
@@ -115,7 +116,7 @@ function ThreadTile({ thread, round, tile, starred, unread = 0, onStar }: TilePr
           <UnreadBadge count={unread} className={cn('right-1 top-auto', low ? 'bottom-0.5' : 'bottom-1')} />
         </Link>
       </Tooltip>
-      <TileStar thread={thread} on={starred} low={low} onPress={onStar} />
+      <TileStar thread={thread} on={starred} plain={kept} low={low} onPress={onStar} />
     </li>
   )
 }
@@ -141,9 +142,6 @@ function useTileRem(box: RefObject<HTMLElement | null>): number {
   return tile
 }
 
-const TITLE_OFF =
-  'border-transparent text-textTertiary hover:text-textPrimary bubble:bg-transparent bubble:before:bg-transparent bubble:hover:bg-backgroundTertiary'
-
 export function ThreadTabs() {
   const [now, pick] = useAtom(shownTabAtom)
   return (
@@ -161,7 +159,7 @@ export function ThreadTabs() {
           className={cn(
             SECTION_TITLE,
             'rounded-control text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
-            now === tab ? OFFLINE_LINE : TITLE_OFF
+            now === tab ? NEW_LINE : cn(OFFLINE_LINE, 'text-textTertiary hover:text-textPrimary')
           )}
         >
           {tab}
@@ -217,6 +215,7 @@ export function ThreadTiles() {
                 round={round}
                 tile={tile}
                 starred={favorites.has(placeOf(thread))}
+                kept={kept}
                 unread={kept ? thread.unread : 0}
                 onStar={kept ? pressed(at) : undefined}
               />
