@@ -1200,7 +1200,8 @@
       "pr": 1165,
       "how": [
         "What does not fit in the first row goes on in a second one. When two rows are not enough, both scroll sideways together.",
-        "Voice clips play in place, and other files open when you press them."
+        "Voice clips play in place, and other files open when you press them.",
+        "With the keyboard, the picture you are on is always shown whole."
       ],
       "also": [
         "image row",
