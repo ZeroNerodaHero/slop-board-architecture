@@ -2,6 +2,7 @@ import { DOUBLE_MS } from './press-guard.ts';
 
 export const SWAP_MS = 600;
 export const NEAR_PX = 64;
+export const FRAME_MS = 100;
 
 export type Spot = { x: number; y: number } | null;
 type Press = { spot: Spot; at: number; clicked: boolean };
@@ -13,14 +14,22 @@ export class SwapGuard {
   private opener: Press | null = null;
   private keyAt = Infinity;
   private until = -Infinity;
+  private swappedAt: number | null = null;
 
   swap(now: number) {
     this.opener = this.last;
+    this.swappedAt = now;
     this.until = now + SWAP_MS;
   }
 
   drawn(now: number) {
+    if (this.swappedAt === null || now - this.swappedAt > FRAME_MS) return;
     this.until = Math.max(this.until, now + SWAP_MS);
+  }
+
+  end(now: number) {
+    this.swappedAt = null;
+    this.until = Math.min(this.until, now);
   }
 
   point(spot: Spot, at: number) {
@@ -42,7 +51,7 @@ export class SwapGuard {
 
   private stale(press: Press): boolean {
     if (!this.opener || press.at >= this.until || !near(press.spot, this.opener.spot)) return false;
-    this.until = Math.max(this.until, press.at + DOUBLE_MS);
+    if (this.swappedAt !== null) this.until = Math.max(this.until, press.at + DOUBLE_MS);
     return true;
   }
 }
