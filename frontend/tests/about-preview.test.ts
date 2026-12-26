@@ -51,3 +51,18 @@ test('preview shows the draft through the real about and profile parts', () => {
   const about = src('shared-components/About.tsx');
   assert.match(about, /const doc = useAboutDoc\(\);/);
 });
+
+for (const [file, id] of [
+  ['BlockModal.tsx', 'about-modal-backdrop'],
+  ['AboutPreview.tsx', 'about-preview-backdrop']
+] as const) {
+  const [, shade = '', next = ''] = src(`shared-components/about/${file}`).match(new RegExp(`(<div [^\\n]*id="${id}"[^\\n]*/>)\\n\\s*([^\\n]*)`)) ?? [];
+
+  test(`a press on #${id} cannot put the caret on it`, () => {
+    assert.match(shade, /className="[^"]*\bselect-none\b/);
+  });
+
+  test(`between #${id} and its window lies a layer no press reaches, where safari stops looking for a word`, () => {
+    assert.match(next, /^<div aria-hidden className="pointer-events-none absolute inset-0" \/>$/);
+  });
+}

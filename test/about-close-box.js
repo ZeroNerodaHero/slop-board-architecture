@@ -3,6 +3,7 @@ const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, ''
 const ENGINE = process.env.ENGINE || 'chromium';
 const NAME = 'ann';
 const FREEZE_MOST = 1000;
+const FIRST_MOST = 300;
 const COUNT = 60;
 const RUN = 'Wewalkedalongtheriveruntiltheraincameandthenweranhome'.repeat(200).slice(0, 9900);
 const box = (i) => ({
@@ -80,6 +81,62 @@ async function close(page, how) {
   return page.evaluate((where) => ({ ms: Math.round(window.frozen), back: document.activeElement === document.querySelector(where), caret: getSelection().rangeCount }), BOX);
 }
 
+const OPENED = {
+  box: {
+    modal: '#about-block-modal',
+    title: '#about-modal-title',
+    x: '#about-modal-close',
+    open: async (page) => {
+      await page.locator(BOX).focus();
+      await page.keyboard.press('Enter');
+      await page.locator(WORDS).waitFor();
+    }
+  },
+  preview: {
+    modal: '#about-preview-modal',
+    title: '#about-preview-title',
+    x: '#about-preview-close',
+    open: async (page) => {
+      if (!(await page.locator('#about-preview').isVisible())) await page.locator('#about-more').click();
+      await page.locator('#about-preview').click();
+      await page.locator('#about-preview-modal .about-md').first().waitFor();
+    }
+  }
+};
+
+async function press(page, x, y) {
+  await page.mouse.move(x, y);
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    window.frozen = 0;
+  });
+  await page.mouse.click(x, y, { delay: 100 });
+  await page.waitForTimeout(600);
+  return page.evaluate(() => Math.round(window.frozen));
+}
+
+async function pressTitle(page, { modal, title, x: close, open }) {
+  const waits = [];
+  for (let i = 0; i < 2; i += 1) {
+    await open(page);
+    await page.waitForTimeout(1500);
+    const { x, y, height } = await page.locator(title).boundingBox();
+    waits.push(await press(page, x + 15, y + height / 2));
+    await page.locator(close).click();
+    await page.locator(modal).waitFor({ state: 'detached' });
+    await page.waitForTimeout(600);
+  }
+  return Math.min(...waits);
+}
+
+async function pressBesidePreview(page) {
+  await OPENED.preview.open(page);
+  await page.waitForTimeout(1500);
+  const ms = await press(page, 5, 5);
+  await page.locator(OPENED.preview.modal).waitFor({ state: 'detached' });
+  return ms;
+}
+
 (async () => {
   const browser = await playwright[ENGINE].launch();
   let failed = 0;
@@ -96,6 +153,19 @@ async function close(page, how) {
         expect(caret === 0, 'the closed window left its caret on the page');
         await page.waitForTimeout(900);
         expect((saves.at(-1)?.match(/Q/g) ?? []).length === typed, `the save has ${saves.at(-1)?.match(/Q/g)?.length ?? 0} of ${typed} typed letters`);
+        console.log(`ok   ${name} (${ms} ms)`);
+      } catch (err) {
+        failed += 1;
+        console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+      }
+    }
+    const presses = Object.entries(OPENED).map(([what, how]) => [`the first press on the title of an open ${what} does not wait`, FIRST_MOST, () => pressTitle(page, how)]);
+    if (!phone) presses.push(['a page of heavy boxes does not freeze when the preview is closed with a press beside it', FREEZE_MOST, () => pressBesidePreview(page)]);
+    for (const [what, most, run] of presses) {
+      const name = `${ENGINE} ${phone ? 'phone' : 'desktop'}: ${what}`;
+      try {
+        const ms = await run();
+        expect(ms < most, `it froze for ${ms} ms`);
         console.log(`ok   ${name} (${ms} ms)`);
       } catch (err) {
         failed += 1;
