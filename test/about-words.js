@@ -1564,6 +1564,76 @@ if (ENGINE === 'chromium')
       async (browser, user) => void (await edit(browser, user, false, softLines(mark('one two'), mark('six ten')), async (box) => (await composeOver(box, 7), want)))
     ]);
 
+const composeBreak = async (box, steps, end = steps.at(-1)) => {
+  const session = await compose(box.page, steps);
+  if (end) await commit(session, end);
+};
+const pickRight = (from, count) => async ({ page, caret }) => {
+  await caret(from);
+  await presses(page, ...Array(count).fill('Shift+ArrowRight'));
+};
+const unsized = (html) => plain(html).replaceAll(' style="font-size: 0.875rem;"', '');
+const onlyBreak = pickRight('two', 1);
+const afterKeys =
+  (...keys) =>
+  async ({ page, caret }) => {
+    await caret('two');
+    await presses(page, ...keys);
+  };
+if (ENGINE === 'chromium') {
+  const GIVEN_UP = [...JAPANESE, ''];
+  const OVER_BREAK = [
+    ['two plain lines', lines('one two', 'six ten'), onlyBreak, (w) => `one two${w}six ten`],
+    ['two bold lines', lines(bold('one two'), bold('six ten')), onlyBreak, (w) => bold(`one two${w}`) + bold('six ten')],
+    ['two sized lines', lines('{lg|one two}', '{lg|six ten}'), onlyBreak, (w) => `{lg|one two${w}six ten}`],
+    ['a list line and a line', lines('- one two', 'six ten'), onlyBreak, (w) => `- one two${w}six ten`],
+    ['a line and a list line', lines('one two', '- six ten\n- end'), onlyBreak, (w) => `one two${w}six ten\n\n- end`],
+    ['two list lines', '- one two\n- six ten\n- end', onlyBreak, (w) => `- one two${w}six ten\n- end`],
+    ['two quotes', '> one two\n\n> six ten', onlyBreak, (w) => `> one two${w}six ten`],
+    ['a break and the letter before it', lines('one two', 'six ten'), pickRight('one tw', 2), (w) => `one tw${w}six ten`],
+    ['a break and the letter after it', lines('one two', 'six ten'), pickRight('two', 2), (w) => `one two${w}ix ten`],
+    ['an empty line and its break', lines('one two', 'six ten'), afterKeys('Enter', 'Shift+ArrowRight'), (w) => `one two\n\n${w}six ten`],
+    ['a break after a space', lines('one two', 'six ten'), afterKeys('Space', 'Shift+ArrowRight'), (w) => `one two ${w}six ten`]
+  ];
+  for (const [i, [what, md, take, want]] of OVER_BREAK.entries())
+    for (const phone of i === 0 ? [false, true] : [false])
+      for (const steps of i < 4 ? [JAPANESE, CHINESE, KOREAN, GIVEN_UP] : [[JAPANESE, CHINESE, KOREAN][i % 3], GIVEN_UP])
+        CASES.push([
+          `${phone ? 'phone' : 'desktop'}: composing ${steps.at(-1) || 'and giving up'} over ${what} in ${JSON.stringify(md)} joins the lines, one undo parts them`,
+          async (browser, user) =>
+            void (await edit(browser, user, phone, md, async (box) => {
+              await take(box);
+              const [was, picked] = [await wordsIn(box.page), await selected(box.page)];
+              await composeBreak(box, steps);
+              const now = await wordsIn(box.page);
+              for (const time of ['first', 'second']) {
+                await box.page.keyboard.press(UNDO);
+                expect((await wordsIn(box.page)) === was, `the ${time} undo leaves ${await wordsIn(box.page)}`);
+                expect((await selected(box.page)) === picked, `the ${time} undo picks ${JSON.stringify(await selected(box.page))}`);
+                await box.page.keyboard.press(REDO);
+                expect(unsized(await wordsIn(box.page)) === unsized(now), `the ${time} redo leaves ${await wordsIn(box.page)}`);
+              }
+              await box.page.keyboard.type('s');
+              return want(`${steps.at(-1)}s`);
+            }))
+        ]);
+  CASES.push([
+    'an accent made with the option key over a picked break joins the lines',
+    async (browser, user) => void (await edit(browser, user, false, lines('one two', 'six ten'), async (box) => (await onlyBreak(box), await composeBreak(box, ['´'], 'é'), 'one twoésix ten')))
+  ]);
+  CASES.push([
+    'a word composed over a break that was joined, parted and picked again joins the lines again',
+    async (browser, user) =>
+      void (await edit(browser, user, false, lines('one two', 'six ten'), async (box) => {
+        await onlyBreak(box);
+        await composeBreak(box, JAPANESE);
+        await box.page.keyboard.press(UNDO);
+        await composeBreak(box, KOREAN);
+        return 'one two한six ten';
+      }))
+  ]);
+}
+
 const looks = (root) =>
   root.evaluate((el) => {
     const seen = [];

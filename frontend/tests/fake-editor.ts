@@ -680,6 +680,7 @@ function command(name: string, value: string) {
   else if (name === 'insertText') edit(() => put(escaped(value, /[&<>]/g)));
   else if (name === 'insertParagraph') edit(breakLine);
   else if (name === 'insertLineBreak') edit(breakInside);
+  else if (name === 'delete') edit(clear);
   else return false;
   if (!['undo', 'redo'].includes(name)) input(name);
   return true;
@@ -759,6 +760,23 @@ export function composeInTwo(...steps: [...[words: string, left: string][], Spot
 }
 
 export const compose = (words: string, left: string, caret: Spot) => composeInTwo([words, left], caret);
+
+export function composeHere(...steps: string[]) {
+  fire('compositionstart', { data: '' });
+  const word = new FakeText('');
+  edit(() => {
+    selection.range!.deleteContents();
+    selection.range!.insertNode(word);
+  });
+  for (const data of steps) {
+    word.data = data;
+    selection.collapse(word, data.length);
+    past.at(-1)!.now = html();
+    input('insertCompositionText', data);
+  }
+  fire('compositionend', { data: steps.at(-1) });
+  show(text());
+}
 
 export function resize(level: number) {
   for (const one of box().heard) if (one.type === SIZE_EVENT) one.run(new CustomEvent(SIZE_EVENT, { detail: level }));
