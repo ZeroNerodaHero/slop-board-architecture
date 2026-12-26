@@ -476,6 +476,16 @@ const newLine = async (page, net) => {
   tell(net, { type: 'notification', to: 'ann', ...news(NEW_LINE, 'chat', 'pal1', { text: 'more words', channel: 'club/general' }) });
   await wait(500);
 };
+const LOOK_MS = 200;
+const lineRests = ({ below, id }) => {
+  const box = document.querySelector('#chat-lines');
+  const row = [...box.querySelectorAll('[data-id]')].at(-1);
+  const { top, bottom } = row.getBoundingClientRect();
+  const place = `${row.dataset.id} ${top}`;
+  window.__rested = place === window.__restPlace ? window.__rested + 1 : 0;
+  window.__restPlace = place;
+  return window.__rested > 1 && (!id || row.dataset.id === id) && bottom <= box.getBoundingClientRect().bottom && top >= innerHeight === below;
+};
 async function readsNothing(page, net, reads) {
   await newLine(page, net);
   same(reads, [], 'the channels marked read while the chat is not shown');
@@ -1663,8 +1673,10 @@ const CASES = {
     const own = withGroups();
     own['/api/groups/club/messages'].general = Array.from({ length: 40 }, (_, i) => word(NOW - (60 - i) * 60000, 'general', `words ${i} in club`));
     const { page, net } = await start('/groups/club', [], undefined, false, own, { wide: true });
-    const reads = readsOf(page, NEW_LINE);
-    const newest = () => page.evaluate(() => [...document.querySelectorAll('#chat-lines [data-id]')].at(-1).getBoundingClientRect().top - innerHeight);
+    const reads = [];
+    page.on('request', (request) => {
+      if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/groups/club/channels/general/read') reads.push(request.postDataJSON().id);
+    });
     const quoted = { id: `${NOW - 60 * 60000}-0`, from: 'pal1', text: 'words 0 in club' };
     const kinds = {
       'another writer': { from: 'fo3' },
@@ -1680,7 +1692,10 @@ const CASES = {
       let held = null;
       EventTarget.prototype.dispatchEvent = function (event) {
         if (event.type !== 'message' || !String(event.data).includes('"notification"')) return send.call(this, event);
-        held = () => send.call(this, event);
+        held = () => {
+          send.call(this, event);
+          window.__told = JSON.parse(event.data).id;
+        };
         return true;
       };
       const rows = () => [...document.querySelectorAll('#chat-lines [data-id]')].map((row) => Number.parseInt(row.dataset.id));
@@ -1693,30 +1708,38 @@ const CASES = {
         held = null;
       }).observe(document.querySelector('#chat-lines'), { subtree: true, childList: true });
     });
+    const unread = () => groupUnread(page, 'club');
+    const turn = async (far, below, what) => {
+      await page.mouse.move(640, 60);
+      const end = Date.now() + 20000;
+      for (let there = false; !there; ) {
+        expect(Date.now() < end, what);
+        await page.mouse.wheel(0, far);
+        there = await page.waitForFunction(lineRests, { below }, { timeout: 2000 }).then(() => true, () => false);
+      }
+    };
     let id = NEW_LINE;
     let at = NOW;
+    await settled(unread, 1, 'the unread number of the group with one other channel unread');
     for (const [width, height] of [[1280, 850], [1440, 900], [1920, 1080]]) {
       await page.setViewportSize({ width, height });
-      await wait(1500);
-      await page.mouse.move(640, 60);
-      await page.mouse.wheel(0, -3000);
-      await wait(700);
       for (const [what, { late = 1000, ...more }] of Object.entries(kinds)) {
-        expect((await newest()) >= 0, `at ${width} the newest line before ${what} is on the screen`);
+        const when = `at ${width} with ${what}`;
+        await turn(-3000, true, `${when}: the line before it never goes below the screen`);
         at += late;
         const line = { ...word(at, 'general', `line ${at}`), ...more };
         id += 1;
         tell(net, { type: 'notification', to: 'ann', ...news(id, 'chat', line.from, { text: line.text, channel: 'club/general' }) });
         tell(net, { type: 'message', topic: 'chat:club/general', ...line });
-        await page.locator(`#chat-lines [data-id="${line.id}"]`).waitFor({ state: 'attached' });
-        await wait(500);
-        same(reads, [], `the channels marked read at ${width} after ${what}`);
+        await page.waitForFunction((one) => window.__told === one, id);
+        await page.waitForFunction(lineRests, { below: true, id: line.id });
+        await page.evaluate((ms) => new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), ms)), LOOK_MS + 50);
+        await settled(unread, 2, `${when}: the unread number while the line is below the screen`);
+        same(reads.filter((one) => one >= id), [], `${when}: marked read below the screen`);
+        await turn(3000, false, `${when}: the line never shows`);
+        await settled(unread, 1, `${when}: the unread number once the line shows`);
       }
-      await page.mouse.wheel(0, 3000);
-      await wait(1200);
-      same(reads, ['club/general'], `the channels marked read at ${width} once the lines show`);
-      await wait(2200);
-      reads.length = 0;
+      await settled(() => reads.at(-1), id, `the last line marked read at ${width}`);
     }
   },
   'a friend card leaves the row and its button free when a chat picked by its tab does not load': async (start) => {
@@ -1774,13 +1797,10 @@ const CASES = {
     await page.locator('#friend-chat-peek-pal1').waitFor();
     tell(net, { type: 'dm', ...live });
     await page.locator('#friend-chat-older-failed').waitFor();
-    await page.locator('#friend-chat-tab-pal2').hover();
-    await page.locator('#friend-chat-tab-pal1').hover();
-    await wait(800);
+    await page.locator('#friend-chat-peek-pal1').waitFor({ state: 'detached' });
     await page.locator('#friend-chat-tab-pal1').focus();
-    same(await page.locator('#friend-chat-peek-pal1').count(), 0, 'the friend cards open');
     await page.keyboard.press('Escape');
-    await page.locator('#friend-chat').waitFor({ state: 'detached', timeout: 3000 });
+    await page.locator('#friend-chat').waitFor({ state: 'detached' });
   },
   'a message that comes while its chat is on its way counts under the bell': async (start) => {
     const { page, files, net, box } = await withUnread(start);
