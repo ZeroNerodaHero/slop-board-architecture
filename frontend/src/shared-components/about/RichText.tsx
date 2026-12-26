@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
-import { composedLine, drawnLine, joinedLine, keepSplit, pickedLine, seenHtml, type Split } from '@/infra/about-lines';
+import { type Composed, composedLine, drawnLine, isHalfComposed, joinedLine, keepSplit, pickedLine, seenHtml, type Split } from '@/infra/about-lines';
 import { mendMarks } from '@/infra/about-mend';
 import { fitInsert } from '@/infra/composer-text';
 import { cn } from '@/utils/cn';
@@ -375,6 +375,11 @@ function splitAgain(root: HTMLElement, picks: Pick[], old: string) {
   picks.push({ was: before, joined: now, tip: now, split: '', from: join, to: join, at });
 }
 
+function followTip(picks: readonly Pick[], old: string, html: string) {
+  const pick = picks.at(-1);
+  if (pick && pick.was !== pick.joined && pick.tip === seenHtml(old)) pick.tip = seenHtml(html);
+}
+
 function stepPick(root: HTMLElement, picks: readonly Pick[], old: string, back: boolean): 'whole' | 'half' | null {
   if (!picks.length) return null;
   const before = seenHtml(old);
@@ -457,6 +462,9 @@ export function RichText({
   const picks = useRef<Pick[]>([]);
   const joining = useRef(false);
   const held = useRef<Held | null>(null);
+  const first = useRef('');
+  const composed = useRef<Composed[]>([]);
+  const halves = useRef<string[]>([]);
   const inserting = useRef(false);
   const half = useRef<{ html: string; back: boolean } | null>(null);
   const steps = useRef<ReturnType<typeof ownSteps> | null>(null);
@@ -517,6 +525,12 @@ export function RichText({
     if (el.innerHTML === step.html) document.execCommand(step.back ? 'undo' : 'redo');
     if (!half.current) emit();
   };
+  const stepComposed = (html: string, back: boolean) => {
+    if (!back) return halves.current.includes(seenHtml(html));
+    if (!isHalfComposed(good.current, html, composed.current)) return false;
+    halves.current.push(seenHtml(html));
+    return true;
+  };
   const ownStep = (el: HTMLElement, change: () => boolean) => (steps.current ??= ownSteps(el, () => latest.current())).press(change);
   const sizeTo = (el: HTMLElement, level: number) => {
     if (ownStep(el, () => resize(el, level))) emit();
@@ -565,6 +579,8 @@ export function RichText({
     composing.current = false;
     held.current = null;
     half.current = null;
+    composed.current = [];
+    halves.current = [];
     steps.current?.forget();
     el.innerHTML = html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
@@ -680,23 +696,26 @@ export function RichText({
           const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
           if (made) keepSplit(splits.current, made);
           const back = native.inputType === 'historyUndo';
+          if (!native.inputType.startsWith('history')) halves.current = [];
           if (!native.inputType.startsWith('history')) picks.current.splice(0, Infinity, ...picks.current.filter((p) => !p.undone));
           if (native.inputType === 'insertParagraph') splitAgain(e.currentTarget, picks.current, good.current);
           const stepped = (back || native.inputType === 'historyRedo') && stepPick(e.currentTarget, picks.current, good.current, back);
-          if (stepped === 'half') {
+          const raw = native.inputType.startsWith('history') && stepComposed(e.currentTarget.innerHTML, back);
+          if (stepped === 'half' || raw) {
             half.current = { html: e.currentTarget.innerHTML, back };
-            if (back) good.current = half.current.html;
+            if (back || raw) good.current = half.current.html;
             requestAnimationFrame(finishStep);
             return;
           }
           if (back && !stepped) dropPick(e.currentTarget, splits.current);
           if (native.inputType === 'historyRedo' && !stepped) caretPastRedo(e.currentTarget, good.current);
-          const pick = picks.current.at(-1);
-          if (pick && native.inputType === 'insertText' && pick.was !== pick.joined && pick.tip === seenHtml(good.current)) pick.tip = seenHtml(e.currentTarget.innerHTML);
+          if (native.inputType === 'insertText') followTip(picks.current, good.current, e.currentTarget.innerHTML);
+          if (native.inputType === 'insertCompositionText' && composing.current) first.current ||= native.data ?? '';
           emit(true, native.inputType === 'historyUndo');
         }}
         onCompositionStart={(e) => {
           composing.current = true;
+          first.current = '';
           held.current = heldPick(e.currentTarget);
         }}
         onCompositionEnd={(e) => {
@@ -710,6 +729,9 @@ export function RichText({
             composing.current = false;
           }
           keepSizes(el);
+          followTip(picks.current, good.current, el.innerHTML);
+          const { current: letter } = first;
+          if (letter && letter !== e.data && e.data && !composed.current.some((c) => c.first === letter && c.words === e.data)) composed.current.push({ first: letter, words: e.data });
           emit(true);
         }}
         onBlur={finishStep}

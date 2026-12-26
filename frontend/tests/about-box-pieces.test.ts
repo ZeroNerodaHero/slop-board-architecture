@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { box, compose, engine, html, joinSteps, open, pick, picked, press, redo, resize, rewrite, show, text, undo } from './fake-editor.ts';
+import { box, compose, composeInTwo, engine, html, joinSteps, open, pick, picked, press, redo, resize, rewrite, show, text, undo } from './fake-editor.ts';
 
 const { mendMarks } = await import('../src/infra/about-mend.ts');
 const { MD_MAX } = await import('../src/infra/about-blocks.ts');
@@ -426,4 +426,35 @@ test('undo of an enter over a break holds when a left over size is cleaned up af
   undo([0, 5]);
   assert.equal(linesOf().join('|'), 'house|wet roadummer days|the end');
   assert.equal(text(), 'house\n\n{lg|wet road}ummer days\n\nthe end');
+});
+
+test('undo of a word composed after enter over a break leaves two lines', () => {
+  open('summer days\n\n{lg|winter nights}');
+  const was = html();
+  pick([0, 11], [1, 0]);
+  press('insertParagraph');
+  const left = html().replace('winter', '日本winter');
+  compose('日本', left, [1, 2]);
+  joinSteps();
+  undo([0, 0]);
+  assert.equal(html(), was);
+  assert.equal(text(), 'summer days\n\n{lg|winter nights}');
+  redo([0, 0]);
+  assert.equal(html(), left);
+});
+
+test('a composed word chromium takes back in two steps goes back in one', () => {
+  open('{lg|summer days}\n\nwinter nights');
+  const was = html();
+  const [half = '', left = ''] = ['n', '日本'].map((words) => was.replace('winter', `<span data-size="lg">${words}</span>winter`));
+  pick([1, 0]);
+  composeInTwo(['n', half], ['日本', left], [1, 2]);
+  assert.equal(html(), left);
+  undo([1, 0]);
+  assert.equal(html(), was);
+  assert.equal(text(), '{lg|summer days}\n\nwinter nights');
+  redo([1, 0]);
+  assert.equal(html(), left);
+  undo([1, 0]);
+  assert.equal(html(), was);
 });

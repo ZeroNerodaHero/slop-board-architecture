@@ -126,3 +126,25 @@ export function seenHtml(html: string): string {
       return tag === '<span>' || (tag === '</span>' && open.pop()) ? '' : tag;
     });
 }
+
+const rowsOf = (html: string) =>
+  textOf(html.replace(/<br\b[^>]*>|<\/(?:p|div|li|h[1-6]|blockquote)>/g, '\n'))
+    .replaceAll('&nbsp;', ' ')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&');
+
+export type Composed = { first: string; words: string };
+
+export function isHalfComposed(done: string, now: string, composed: readonly Composed[]): boolean {
+  if (!composed.length) return false;
+  const [whole, left] = [rowsOf(done), rowsOf(now)];
+  let same = 0;
+  while (same < whole.length && whole[same] === left[same]) same += 1;
+  return composed.some(({ first, words }) => {
+    if (left.length - whole.length !== first.length - words.length) return false;
+    for (let at = same; at >= Math.max(0, same - words.length); at -= 1)
+      if (whole.startsWith(words, at) && left.startsWith(first, at) && whole.slice(at + words.length) === left.slice(at + first.length)) return true;
+    return false;
+  });
+}
