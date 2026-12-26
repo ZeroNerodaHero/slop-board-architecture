@@ -53,6 +53,7 @@ export interface FoundPerson {
 export interface FoundKind<T> {
   items: T[];
   more: boolean;
+  next?: string;
 }
 
 export interface SiteFound {
@@ -78,13 +79,13 @@ const keyOf = ({ words, board, archived }: Asked) => [KEY, board, words, ...(arc
 
 dropOnSignChange({ queryKey: [KEY] });
 
-async function ask({ words, board, archived }: Asked, before: number | null, signal: AbortSignal): Promise<SiteAnswer> {
+async function ask({ words, board, archived }: Asked, from: string | null, signal: AbortSignal): Promise<SiteAnswer> {
   const cut = new AbortController();
   const stop = () => cut.abort();
   signal.addEventListener('abort', stop);
   const limit = window.setTimeout(stop, LONGEST_MS);
   try {
-    const which = new URLSearchParams({ q: words, ...(board !== null && { board }), ...(archived && { archived: 'true' }), ...(before !== null && { before: `${before}` }) });
+    const which = new URLSearchParams({ q: words, ...(board !== null && { board }), ...(archived && { archived: 'true' }), ...(from !== null && { [archived ? 'cursor' : 'before']: from }) });
     const found = await request<SiteFound>('GET', `/api/search/all?${which}`, undefined, { signal: cut.signal });
     learnSlugs(found.groups.items);
     return { words, board, ...found };
@@ -111,8 +112,8 @@ export function useSiteSearch(typed: string, board: string | null, archived = fa
   const query = useInfiniteQuery({
     queryKey: keyOf(asked),
     queryFn: ({ pageParam, signal }) => ask(asked, pageParam, signal),
-    initialPageParam: null as number | null,
-    getNextPageParam: ({ board: only, threads }) => (only !== null && threads.more ? (threads.items.at(-1)?.no ?? undefined) : undefined),
+    initialPageParam: null as string | null,
+    getNextPageParam: ({ board: only, threads }) => (only !== null && threads.more ? (archived ? threads.next : threads.items.at(-1)?.no?.toString()) : undefined),
     select: joined,
     enabled: asked.words !== '',
     placeholderData: keepPreviousData,

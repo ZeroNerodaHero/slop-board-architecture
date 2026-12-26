@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::auth::{counted_ip, Me};
-use crate::boards::private_json;
+use crate::boards::{decode_archive, encode_pair, private_json};
 use crate::db_pool::Cut;
 use crate::follows::{clean_query, search_rows, SEARCH_PER_MINUTE, SEARCH_WINDOW_SECS};
 use crate::{ApiError, AppState};
@@ -225,8 +225,18 @@ async fn threads(tx: &mut PgConnection, asked: &Asked) -> Result<Value, sqlx::Er
 struct OnBoardHit {
     #[sqlx(flatten)]
     thread: ThreadHit,
+    id: Uuid,
     titled: bool,
     archived_at: Option<DateTime<Utc>>,
+}
+
+type ArchivePlace = (DateTime<Utc>, Uuid);
+
+#[derive(Clone, Copy)]
+enum Start {
+    Op(i64),
+    Archive(Option<ArchivePlace>),
+    ArchivedOp(i64),
 }
 
 async fn open_board(tx: &mut PgConnection, slug: &str, me: Option<Uuid>) -> Result<Option<Uuid>, sqlx::Error> {
@@ -240,36 +250,66 @@ async fn open_board(tx: &mut PgConnection, slug: &str, me: Option<Uuid>) -> Resu
     .await
 }
 
+async fn archive_place(tx: &mut PgConnection, board: Uuid, no: i64) -> Result<Option<ArchivePlace>, sqlx::Error> {
+    sqlx::query_as("SELECT t.archived_at, t.id FROM board_posts p JOIN board_threads t ON t.id = p.thread_id WHERE p.public_id = $1 AND p.is_op AND t.board_id = $2 AND t.archived_at IS NOT NULL")
+        .bind(no)
+        .bind(board)
+        .fetch_optional(tx)
+        .await
+}
+
 fn on_board_sql(asked: &Asked, archived: bool) -> String {
-    let (board, before) = (asked.words.len() + 3, asked.words.len() + 4);
+    let (board, from, from_id) = (asked.words.len() + 3, asked.words.len() + 4, asked.words.len() + 5);
     let titled = asked.held_in("t.subject", 3);
-    let only = if archived { "AND t.archived_at IS NOT NULL" } else { "" };
+    let (only, order) = if archived {
+        (format!("t.archived_at IS NOT NULL AND (${from}::timestamptz IS NULL OR (t.archived_at, t.id) < (${from}, ${from_id}::uuid))"), "t.archived_at DESC, t.id DESC")
+    } else {
+        (format!("op.public_id < ${from}"), "op.public_id DESC")
+    };
     let newest = |held: &str| {
         format!(
-            "(SELECT p.public_id FROM board_threads t JOIN board_posts p ON p.thread_id = t.id AND p.is_op
-              WHERE t.board_id = ${board} AND p.public_id < ${before} {only} AND {held}
-              ORDER BY p.public_id DESC LIMIT $2)"
+            "(SELECT op.public_id FROM board_threads t JOIN board_posts op ON op.thread_id = t.id AND op.is_op
+              WHERE t.board_id = ${board} AND {only} AND {held}
+              ORDER BY {order} LIMIT $2)"
         )
     };
     format!(
-        "SELECT {PLACE_COLS}, t.created_at AS at, op.body, {titled} AS titled, t.archived_at
+        "SELECT {PLACE_COLS}, t.created_at AS at, op.body, t.id, {titled} AS titled, t.archived_at
          FROM ({} UNION {}) hit JOIN board_posts op ON op.public_id = hit.public_id JOIN board_threads t ON t.id = op.thread_id JOIN boards b ON b.id = t.board_id
          WHERE $1::text IS NOT NULL
-         ORDER BY op.public_id DESC
+         ORDER BY {order}
          LIMIT $2",
         newest(&titled),
-        newest(&asked.held_in("p.body", 3))
+        newest(&asked.held_in("op.body", 3))
     )
 }
 
-async fn on_board(tx: &mut PgConnection, asked: &Asked, board: Uuid, before: i64, archived: bool) -> Result<Value, sqlx::Error> {
-    let sql = on_board_sql(asked, archived);
-    let rows = ask!(OnBoardHit, &sql, asked, EACH_THREADS + 1).bind(board).bind(before).fetch_all(tx).await?;
-    Ok(page(rows, EACH_THREADS, |row| {
+async fn on_board(tx: &mut PgConnection, asked: &Asked, board: Uuid, from: Start) -> Result<Value, sqlx::Error> {
+    let from = match from {
+        Start::ArchivedOp(no) => match archive_place(tx, board, no).await? {
+            Some(place) => Start::Archive(Some(place)),
+            None => return Ok(json!({ "items": [], "more": false })),
+        },
+        from => from,
+    };
+    let sql = on_board_sql(asked, !matches!(from, Start::Op(_)));
+    let query = ask!(OnBoardHit, &sql, asked, EACH_THREADS + 1).bind(board);
+    let query = match from {
+        Start::Op(no) | Start::ArchivedOp(no) => query.bind(no),
+        Start::Archive(place) => query.bind(place.map(|p| p.0)).bind(place.map(|p| p.1)),
+    };
+    let rows = query.fetch_all(tx).await?;
+    let last = rows.get(EACH_THREADS as usize - 1).filter(|_| rows.len() as i64 > EACH_THREADS && matches!(from, Start::Archive(_)));
+    let next = last.and_then(|row| row.archived_at.map(|at| encode_pair(at, row.id)));
+    let mut found = page(rows, EACH_THREADS, |row| {
         let mut shown = row.thread.shown(asked, row.titled);
         shown["archivedAt"] = json!(row.archived_at.map(|at| at.timestamp_millis()));
         shown
-    }))
+    });
+    if let Some(next) = next {
+        found["next"] = json!(next);
+    }
+    Ok(found)
 }
 
 #[derive(sqlx::FromRow)]
@@ -341,13 +381,13 @@ async fn find(db: &PgPool, raw: &str, me: Option<Uuid>) -> Result<Value, sqlx::E
     Ok(found)
 }
 
-async fn find_on(db: &PgPool, raw: &str, me: Option<Uuid>, board: &str, before: Option<i64>, archived: bool) -> Result<Value, sqlx::Error> {
+async fn find_on(db: &PgPool, raw: &str, me: Option<Uuid>, board: &str, from: Start) -> Result<Value, sqlx::Error> {
     let mut found = nothing();
     let Some(asked) = asked(raw) else { return Ok(found) };
     let left = LONGEST.as_millis();
     let mut tx = db.begin_with(format!("BEGIN; SET LOCAL statement_timeout = {left}")).await?;
     if let Some(board) = open_board(&mut tx, board, me).await? {
-        found["threads"] = on_board(&mut tx, &asked, board, before.unwrap_or(i64::MAX), archived).await?;
+        found["threads"] = on_board(&mut tx, &asked, board, from).await?;
     }
     tx.commit().await?;
     Ok(found)
@@ -359,8 +399,20 @@ struct SearchQuery {
     q: String,
     board: Option<String>,
     before: Option<i64>,
+    cursor: Option<String>,
     #[serde(default)]
     archived: bool,
+}
+
+impl SearchQuery {
+    fn from(&self) -> Result<Start, ApiError> {
+        Ok(match (self.archived, &self.cursor, self.before) {
+            (false, _, before) => Start::Op(before.unwrap_or(i64::MAX)),
+            (true, Some(cursor), _) => Start::Archive(Some(decode_archive(cursor)?)),
+            (true, None, Some(no)) => Start::ArchivedOp(no),
+            (true, None, None) => Start::Archive(None),
+        })
+    }
 }
 
 async fn search(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Result<Query<SearchQuery>, QueryRejection>) -> Result<Response, ApiError> {
@@ -368,10 +420,11 @@ async fn search(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, q: Re
     if asked(&q.q).is_none() {
         return Ok(private_json(StatusCode::OK, nothing(), None));
     }
+    let from = q.from()?;
     crate::auth::limit(&s, &format!("rl:search-all:ip:{}", counted_ip(&headers)), SEARCH_WINDOW_SECS, SEARCH_PER_MINUTE, "too many searches. wait a minute").await?;
     let me = me.map(|a| a.id);
     let found = match &q.board {
-        Some(board) => find_on(&s.db, &q.q, me, board, q.before, q.archived).await,
+        Some(board) => find_on(&s.db, &q.q, me, board, from).await,
         None => find(&s.db, &q.q, me).await,
     };
     let found = found.map_err(|e| {
@@ -512,11 +565,11 @@ mod tests {
         }
 
         async fn find_on(&self, raw: &str, me: Option<Uuid>, end: &str, before: Option<i64>) -> Value {
-            find_on(&self.db, raw, me, &format!("{}{end}", self.mark), before, false).await.unwrap()
+            find_on(&self.db, raw, me, &format!("{}{end}", self.mark), Start::Op(before.unwrap_or(i64::MAX))).await.unwrap()
         }
 
-        async fn find_archived(&self, raw: &str, before: Option<i64>) -> Value {
-            find_on(&self.db, raw, None, &format!("{}on", self.mark), before, true).await.unwrap()
+        async fn find_archived(&self, raw: &str, from: Start) -> Value {
+            find_on(&self.db, raw, None, &format!("{}on", self.mark), from).await.unwrap()
         }
 
         async fn clear(&self) {
@@ -746,24 +799,47 @@ mod tests {
         let at = Shelf::new().await;
         let mark = at.mark.clone();
         let mut old = Vec::new();
-        for n in 0..23 {
+        for n in 0..45_i64 {
             let (subject, body) = if n % 2 == 0 { (format!("{mark} title"), "words".to_owned()) } else { ("nothing".to_owned(), format!("text {mark}")) };
-            old.insert(0, at.thread(at.shelf, &subject, &body, true).await);
+            let (id, slug) = at.thread(at.shelf, &subject, &body, true).await;
+            let when: DateTime<Utc> = sqlx::query_scalar("UPDATE board_threads SET archived_at = date_trunc('day', now()) - $2 * interval '1 microsecond' WHERE id = $1 RETURNING archived_at")
+                .bind(id)
+                .bind((n * 7 % 45) / 10)
+                .fetch_one(&at.db)
+                .await
+                .unwrap();
+            old.push((when, id, slug));
         }
         for n in 0..25 {
             at.thread(at.shelf, &format!("{mark} open {n}"), &mark, false).await;
         }
-        let when: DateTime<Utc> = sqlx::query_scalar("UPDATE board_threads SET archived_at = now() - interval '3 days' WHERE id = $1 RETURNING archived_at").bind(old[0].0).fetch_one(&at.db).await.unwrap();
-        let first = at.find_archived(&mark, None).await;
-        let last = first["threads"]["items"].as_array().unwrap().last().unwrap()["no"].as_i64();
-        let rest = at.find_archived(&mark, last).await;
+        old.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+        let mut pages = Vec::new();
+        let mut from = Start::Archive(None);
+        loop {
+            let page = at.find_archived(&mark, from).await;
+            let next = page["threads"]["next"].as_str().map(|next| decode_archive(next).unwrap());
+            assert_eq!(page["threads"]["more"], json!(next.is_some()));
+            pages.push(page);
+            assert!(pages.len() <= 3, "the pages go on");
+            let Some(next) = next else { break };
+            from = Start::Archive(Some(next));
+        }
+        let no = pages[0]["threads"]["items"][19]["no"].as_i64().unwrap();
+        let by_number = at.find_archived(&mark, Start::ArchivedOp(no)).await;
+        let gone = at.find_archived(&mark, Start::ArchivedOp(0)).await;
+        let nowhere = at.find_archived("zzqqxxnowhere", Start::Archive(None)).await;
+        let taken_down = find_on(&at.db, &mark, None, &format!("{mark}off"), Start::Archive(None)).await.unwrap();
         let mixed = at.find_on(&mark, None, "on", None).await;
         at.clear().await;
-        let slugs: Vec<String> = old.into_iter().map(|(_, slug)| slug).collect();
-        assert_eq!([all(&first, "threads", "slug"), all(&rest, "threads", "slug")].concat(), slugs);
-        assert_eq!((&first["threads"]["more"], &rest["threads"]["more"]), (&json!(true), &json!(false)));
-        assert_eq!(first["threads"]["items"][0]["archivedAt"], json!(when.timestamp_millis()));
+        let slugs: Vec<String> = old.iter().map(|(_, _, slug)| slug.clone()).collect();
+        assert_eq!(pages.iter().map(|page| all(page, "threads", "slug").len()).collect::<Vec<_>>(), [20, 20, 5]);
+        assert_eq!(pages.iter().flat_map(|page| all(page, "threads", "slug")).collect::<Vec<_>>(), slugs);
+        assert_eq!(pages[0]["threads"]["items"][0]["archivedAt"], json!(old[0].0.timestamp_millis()));
+        assert_eq!(by_number, pages[1], "a page from before the cursor sends the number");
+        assert_eq!((gone, nowhere, taken_down), (nothing(), nothing(), nothing()));
         assert_eq!(mixed["threads"]["items"][0]["archivedAt"], Value::Null, "an open thread");
+        assert_eq!(mixed["threads"]["next"], Value::Null, "the open search goes by number");
     }
 
     #[tokio::test]

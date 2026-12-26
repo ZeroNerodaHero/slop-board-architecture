@@ -3963,7 +3963,7 @@
       "pr": 914,
       "how": [
         "On a computer the board's own list gets shorter with every letter. The order and the cards stay, and clearing the words brings every thread back where you were.",
-        "It looks at titles and whole first posts, not at replies. On a computer the archive has its own search. On a phone archived threads are in the results too.",
+        "It looks at titles and whole first posts, not at replies. On a computer the archive has its own search, newest archived first. On a phone archived threads are in the results too.",
         "The words stay while you open a thread and come back. They are gone when you leave the board.",
         "On a phone it shows the last 10 threads you were on before you type. Press the x on the board's name to search every board."
       ],

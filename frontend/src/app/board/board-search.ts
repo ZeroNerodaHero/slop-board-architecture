@@ -5,7 +5,7 @@ import { flatPost, plainSnippet } from '@/app/board/post-format'
 import { arrange, type ViewPrefs } from '@/app/board/view-prefs'
 import type { ThreadCard } from '@/contracts/model'
 import { onAccountLeft } from '@/infra/atoms/auth-atoms'
-import { type FoundThread, useSiteSearch } from '@/infra/site-search'
+import { type FoundThread, type SiteAnswer, useSiteSearch } from '@/infra/site-search'
 import { enoughToSearch, foundLine, wordsOf } from '@/utils/found-words'
 
 export const STEP = 100
@@ -119,6 +119,16 @@ export const NOTHING: BoardCards = { all: NO_CARDS, cards: NO_CARDS, words: '', 
 
 const related = (a: string, b: string) => a.startsWith(b) || b.startsWith(a)
 
+type Answer = Pick<SiteAnswer, 'words' | 'threads'>
+
+const isExact = (answer: Answer | null, words: string, earlier: boolean) => answer?.words === words && !earlier
+
+export function foundCards({ all, words, keep, lines, answer, earlier }: Pick<BoardCards, 'all' | 'words' | 'lines'> & { keep: string; answer: Answer | null; earlier: boolean }): ThreadCard[] {
+  if (!words) return all
+  const slugs = new Set(isExact(answer, words, earlier) ? answer?.threads.items.map((hit) => hit.slug) : [])
+  return all.filter((card) => card.slug === keep || cardHolds(card, words) || (slugs.has(card.slug) && (lines.has(card.slug) || isCut(card))))
+}
+
 export function useBoardCards({
   board,
   archive,
@@ -144,9 +154,9 @@ export function useBoardCards({
   const server = useSiteSearch(asks ? words : '', board, archive)
   const answer = asks && server.found && server.found.board === board && related(server.found.words.toLowerCase(), words.toLowerCase()) ? server.found : null
   const hits = answer?.threads.items
-  const exact = answer?.words === words && !server.earlier
+  const { more, broken, next, earlier } = server
+  const exact = isExact(answer, words, earlier)
   const last = hits?.at(-1)?.no ?? 0
-  const { more, broken, next } = server
   const further = !archive && exact && more && !broken && lowest !== null && last > lowest
   useEffect(() => {
     if (further) next()
@@ -160,11 +170,7 @@ export function useBoardCards({
   }, [archive, hits, cards, allowed])
   const all = useMemo(() => (others ? arrange([...cards, ...others.map(({ card }) => card)].sort((a, b) => b.bumpedAt - a.bumpedAt), prefs) : arrange(cards, prefs)), [cards, others, prefs])
   const lines = useMemo(() => (others ? new Map(others.map(({ card, line }) => [card.slug, line])) : NO_LINES), [others])
-  const found = useMemo(() => {
-    if (!words) return all
-    const slugs = new Set(hits?.map((hit) => hit.slug))
-    return all.filter((card) => card.slug === keep || lines.has(card.slug) || cardHolds(card, words) || (isCut(card) && slugs.has(card.slug)))
-  }, [all, words, keep, lines, hits])
+  const found = useMemo(() => foundCards({ all, words, keep, lines, answer, earlier }), [all, words, keep, lines, answer, earlier])
   return {
     all,
     cards: found,
