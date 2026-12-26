@@ -21,7 +21,7 @@ const block = (n, md) => ({
 const page = (...words) => ({ cols: 16, blocks: words.map((md, n) => block(n + 1, md)) });
 const wordsOf = (doc) => doc && doc.blocks.map((b) => b.md).join('|');
 
-async function open(browser, engine, phone) {
+async function open(browser, engine, phone, shot) {
   const { defaultBrowserType, ...device } = phone ? playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'] : {};
   const viewport = phone ? { width: 390, height: 844 } : { width: 1280, height: 860 };
   const context = await browser.newContext({ ...device, viewport, screen: viewport, serviceWorkers: 'block', colorScheme: 'dark' });
@@ -106,6 +106,7 @@ async function open(browser, engine, phone) {
   const undo = async () => {
     await notice.waitFor();
     expect((await notice.textContent()).includes('undo brings yours back'), 'the notice does not name undo');
+    if (SHOTS) await wait(400).then(() => shot(tab, 'notice'));
     await press('#about-newer-draft-ok');
     await notice.waitFor({ state: 'detached' });
     if (await tab.locator('#about-block-modal').count()) await press('#about-modal-close');
@@ -239,18 +240,17 @@ const CASES = {
 };
 
 async function run(browser, engine, name, phone) {
-  const at = await open(browser, engine, phone);
-  const shot = async (what) => {
+  const shot = async (tab, what) => {
     if (!SHOTS) return;
     mkdirSync(SHOTS, { recursive: true });
-    await at.tab.screenshot({ path: `${SHOTS}/${engine}-${phone ? 'phone' : 'computer'}-${name.replace(/\W+/g, '-')}-${what}.png` }).catch(() => undefined);
+    await tab.screenshot({ path: `${SHOTS}/${engine}-${phone ? 'phone' : 'computer'}-${name.replace(/\W+/g, '-')}-${what}.png` }).catch(() => undefined);
   };
-  if (SHOTS) at.notice.waitFor({ timeout: 20000 }).then(() => wait(400)).then(() => shot('notice')).catch(() => undefined);
+  const at = await open(browser, engine, phone, shot);
   try {
     await CASES[name](at);
     expect(at.errors.length === 0, `the page threw ${at.errors[0]}`);
   } finally {
-    await shot('end');
+    await shot(at.tab, 'end');
     await at.context.close();
   }
 }

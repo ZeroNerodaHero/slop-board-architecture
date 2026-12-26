@@ -1,4 +1,4 @@
-import { RiArrowGoBackLine, RiArrowGoForwardLine, RiCloseLine, RiDeleteBinLine, RiEyeLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
+import { RiArrowGoBackLine, RiArrowGoForwardLine, RiCloseLine, RiDeleteBinLine, RiDeviceLine, RiEyeLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type ChangeEvent,
@@ -111,8 +111,7 @@ const TOUCH_CELL = 28;
 const COALESCE_MS = 1000;
 const EDGE = 64;
 const CELL = '[data-block] > [role=button]';
-const NEWER = 'newer draft saved elsewhere';
-const NEWER_KEPT = 'undo brings yours back';
+type Newer = 'alone' | 'yours kept' | null;
 const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -185,7 +184,7 @@ export function AboutEditor({
   const differed = useRef(desk.changed);
   const wish = useRef<{ desk: AboutDesk; login: string } | null>(null);
   const [unread, setUnread] = useState('');
-  const [newer, setNewer] = useState(() => (desk.tells ? `${NEWER}: ${NEWER_KEPT}` : ''));
+  const [newer, setNewer] = useState<Newer>(desk.tells ? 'yours kept' : null);
   const typing = useRef<HTMLElement | null>(null);
   const [wiping, setWiping] = useState(false);
   const [resizing, setResizing] = useState(false);
@@ -400,7 +399,7 @@ export function AboutEditor({
       lastKey.current = null;
       keepSel(latest.current);
       setStatus((s) => (s === NOT_SAVED ? '' : s));
-      if (desk.tells) setNewer(`${NEWER}: ${NEWER_KEPT}`);
+      if (desk.tells) setNewer('yours kept');
       if (wish.current === null) return;
       wish.current = null;
       setRefusal(desk.tells ? NOT_PUBLISHED : notPublished(new Error(CHANGED_SINCE)));
@@ -548,7 +547,7 @@ export function AboutEditor({
       return false;
     }
     if (desk.givesWayTo(now)) {
-      setNewer((text) => text || NEWER);
+      setNewer((kind) => kind ?? 'alone');
       return true;
     }
     letGo();
@@ -2053,12 +2052,14 @@ export function AboutEditor({
         />
       )}
       {newer && (
-        <TextNotice
+        <NoticeDialog
           id="about-newer-draft"
-          text={newer}
+          icon={RiDeviceLine}
+          title="newer draft saved elsewhere"
+          message={newer === 'yours kept' ? 'undo brings yours back' : undefined}
           onClose={() => {
             desk.told();
-            setNewer('');
+            setNewer(null);
           }}
         />
       )}
