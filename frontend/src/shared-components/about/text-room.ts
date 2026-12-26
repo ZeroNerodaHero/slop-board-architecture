@@ -91,6 +91,12 @@ export function caretPastBreak(root: HTMLElement) {
   window.getSelection()?.collapse(node, 0);
 }
 
+export function caretPastRedo(root: HTMLElement, before: string) {
+  const at = spotIn(root);
+  const line = at && lineAt(root, at.startContainer);
+  if (line && lineSpot(line, at) > 0 && root.querySelectorAll('br').length >= before.split('<br').length) caretPastBreak(root);
+}
+
 export function breakBefore(root: HTMLElement): Spot | null {
   const at = spotIn(root);
   const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
