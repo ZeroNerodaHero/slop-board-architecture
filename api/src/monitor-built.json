@@ -2051,7 +2051,8 @@
       "date": "2026-10-27",
       "how": [
         "Only friends can message each other.",
-        "It has the same messages, pictures, videos, voice messages, replies and reactions as group chat."
+        "It has the same messages, pictures, videos, voice messages, replies and reactions as group chat.",
+        "If a chat does not load, it tries again by itself while you have it open."
       ],
       "also": [
         "dm",

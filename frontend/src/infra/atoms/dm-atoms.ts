@@ -137,6 +137,7 @@ interface Load {
   late: boolean;
   reads: Reads;
   latest: boolean;
+  again: boolean;
   live: DmLine[];
   cut: boolean;
   error?: unknown;
@@ -179,7 +180,7 @@ function startLoad(name: string, reads: Reads): Load {
   let end!: Load['end'];
   const heard = new Promise<Heard>((tell) => (hear = tell));
   const done = new Promise<void>((tell) => (end = tell));
-  const load: Load = { heard, hear, done, end, late: false, reads, latest: false, live: [], cut: false };
+  const load: Load = { heard, hear, done, end, late: false, reads, latest: false, again: false, live: [], cut: false };
   loading.set(name, load);
   return load;
 }
@@ -270,6 +271,7 @@ export function dmsShown(lines: Lines = () => null): () => void {
   const owed = readOwed === store.get(accountAtom);
   readOwed = null;
   if (owed && active && drawn(active)) markRead(active);
+  openAgain.returned();
   return () => {
     shown = false;
     readsLeft();
@@ -590,6 +592,14 @@ export function patchShield(name: string, patch: Partial<DmShield>) {
 const shownDm = () => (store.get(dmOpenAtom) ? store.get(dmActiveAtom) : null);
 let showing = shownDm();
 let leaves = 0;
+const openAgain = askAgain(
+  () => void fetchThread(showing!, false, false, true),
+  () => showing !== null && onScreen(showing) && viewerSure()
+);
+store.sub(accountAtom, openAgain.stop);
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) openAgain.returned();
+});
 
 const readsBack = (name: string): boolean => name === showing && (store.get(dmReadingAtom) === name || !!store.get(dmThreadsAtom)[name]?.missed);
 
@@ -678,6 +688,7 @@ function noteLeft() {
   showing = shownDm();
   if (left === null || left === showing) return;
   leaves++;
+  openAgain.stop();
   leaveThread(left);
 }
 for (const changed of [dmOpenAtom, dmActiveAtom]) store.sub(changed, noteLeft);
@@ -763,8 +774,16 @@ function knownOn(name: string): boolean | null {
 }
 
 export async function loadThread(name: string): Promise<void> {
-  if (store.get(dmThreadsAtom)[name]?.loaded || reading(name)) return;
+  if (store.get(dmThreadsAtom)[name]?.loaded) return;
+  if (reading(name)) return showLoading(name);
   await fetchThread(name);
+}
+
+function showLoading(name: string) {
+  const load = loading.get(name)!;
+  if (!load.again) return;
+  load.again = false;
+  patchThread(name, { failed: false });
 }
 
 export function askAhead(name: string) {
@@ -794,7 +813,7 @@ function newerShield(prev: DmShield | undefined, was: DmShield | undefined, answ
   return prev && prev !== was && (prev.at ?? 0) > (answer.at ?? 0) ? { ...answer, on: prev.on, by: prev.by, at: prev.at, ...(prev.on ? { pending: null } : {}) } : answer;
 }
 
-async function fetchThread(name: string, quiet = false, latest = false): Promise<void> {
+async function fetchThread(name: string, quiet = false, latest = false, again = false): Promise<void> {
   if (reading(name) && !loading.get(name)!.late) return;
   const me = store.get(meAtom);
   const account = store.get(accountAtom);
@@ -804,11 +823,13 @@ async function fetchThread(name: string, quiet = false, latest = false): Promise
   const was = store.get(dmThreadsAtom)[name]?.shield;
   const load = startLoad(name, 'newest');
   load.latest = latest;
+  load.again = again;
+  if (name === showing) openAgain.asking();
   const passed = () => store.get(accountAtom) !== account || loading.get(name) !== load;
   const late = lateDms.open();
-  if (store.get(dmThreadsAtom)[name]?.failed) patchThread(name, { failed: false });
+  if (!again && store.get(dmThreadsAtom)[name]?.failed) patchThread(name, { failed: false });
   try {
-    const answer = await api.dmThread(name);
+    const answer = await api.dmThread(name, undefined, again);
     if (passed()) return;
     const stateOf = (prev: Thread | undefined): Partial<Thread> => ({
       asked,
@@ -825,7 +846,7 @@ async function fetchThread(name: string, quiet = false, latest = false): Promise
       patchThread(name, stateOf(store.get(dmThreadsAtom)[name]));
       if (answer.keys) void checkPeerKey(name, answer.keys.them);
       load.hear('state');
-      page = (await api.dmThread(name, page[0]!.id)).lines.map(lineOf);
+      page = (await api.dmThread(name, page[0]!.id, again)).lines.map(lineOf);
       if (passed()) return;
       start = page.length < PAGE;
       for (const l of page) there.set(l.id, l.from);
@@ -862,6 +883,7 @@ async function fetchThread(name: string, quiet = false, latest = false): Promise
         ...stateOf(prev)
       };
     });
+    if (name === showing) openAgain.stop();
     load.hear('state');
     for (const id of held) if (!there.has(id) && (start || id >= first)) hearGone(name, id);
     if (answer.keys) void checkPeerKey(name, answer.keys.them);
@@ -875,13 +897,14 @@ async function fetchThread(name: string, quiet = false, latest = false): Promise
   } catch (err) {
     if (passed()) return;
     load.error = err;
+    if (name === showing && (whole(store.get(dmThreadsAtom)[name]) || !openAgain.missed(err))) openAgain.stop();
     if (whole(store.get(dmThreadsAtom)[name])) {
       if (load.latest) showDmNotice(`${NOT_LOADED}: ${messageOf(err)}`);
       if (quiet || load.latest) return;
     }
     setThread(name, (prev) => ({ ...prev, lines: prev?.lines ?? [], loaded: whole(prev), start: prev?.start ?? false, failed: true }));
     const failed = store.get(dmThreadsAtom)[name];
-    if (failed?.loaded || (failed?.lines.length && failed.drawn)) showDmNotice(`${NOT_LOADED}: ${messageOf(err)}`);
+    if ((!load.again || load.latest) && (failed?.loaded || (failed?.lines.length && failed.drawn))) showDmNotice(`${NOT_LOADED}: ${messageOf(err)}`);
   } finally {
     late.close();
     load.hear('failed');
