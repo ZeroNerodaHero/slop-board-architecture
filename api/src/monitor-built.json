@@ -3138,7 +3138,8 @@
       "how": [
         "Move the box, drag its corners, or zoom with the slider, the wheel or two fingers, up to 4 times.",
         "There are buttons to turn it a quarter, reset it, pick another picture, cancel or use it.",
-        "The arrow keys move the box too."
+        "The arrow keys move the box too.",
+        "Leaving the page closes it, and no picture is changed."
       ],
       "also": [
         "cropper",

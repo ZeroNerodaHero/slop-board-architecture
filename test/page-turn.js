@@ -191,6 +191,27 @@ const CLOSERS = {
   cancel: (page) => page.locator('#groups-make button', { hasText: 'cancel' }).click(),
   back: (page) => page.evaluate(() => history.back())
 };
+const ASKERS = {
+  'your profile': { path: '/profile/ann', link: '#you', dialog: '#avatar-dialog', open: openPicture, file: '#avatar-dialog-file' },
+  'the create group window': { path: '/groups', link: 'a[href="/groups"]:visible', dialog: '#groups-make', open: openForm, file: '#groups-make-icon-pick' }
+};
+const pressTo = async (page, link, path) => {
+  await page.locator(link).first().click();
+  await page.waitForFunction((path) => location.pathname === path, path);
+};
+const STEPS = {
+  back: async (page, { link, path }) => {
+    await pressTo(page, link, path);
+    return () => page.evaluate(() => history.back());
+  },
+  forward: async (page, { link, path }) => {
+    await pressTo(page, link, path);
+    await pressTo(page, 'a[href="/"]:visible', '/');
+    await page.evaluate(() => history.back());
+    await page.waitForFunction((path) => location.pathname === path, path);
+    return () => page.evaluate(() => history.forward());
+  }
+};
 const PICTURE_CLOSERS = { ...CLOSERS, cancel: (page) => page.locator('#avatar-dialog-cancel').click() };
 
 const CASES = {
@@ -344,6 +365,33 @@ const CASES = {
         }
       }
     ])
+  ),
+  ...Object.fromEntries(
+    Object.entries(ASKERS).flatMap(([where, asker]) =>
+      Object.entries(STEPS).map(([way, start]) => [
+        `${where}: the crop step leaves with its page by ${way}`,
+        {
+          path: '/',
+          only: 'window narrowed',
+          run: async ({ page, sent }) => {
+            const step = await start(page, asker);
+            await wait(300);
+            const before = await heldUrls(page);
+            await asker.open(page);
+            await page.locator(asker.file).setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: PNG });
+            await page.locator('#crop-use:not([disabled])').waitFor();
+            await step();
+            await page.waitForFunction(() => location.pathname === '/');
+            await page.waitForFunction((dialog) => !document.querySelector(dialog), asker.dialog);
+            await wait(300);
+            same(await page.evaluate(() => [...document.querySelectorAll('dialog[open]')].map((at) => at.id)), [], 'windows over the next page');
+            same(await heldUrls(page), before, 'object urls still held');
+            same(sent.filter((one) => one.includes('/avatar') || one.includes('/groups')), [], 'pictures sent');
+            await pressTo(page, asker.link, asker.path);
+          }
+        }
+      ])
+    )
   ),
   'link this phone keeps the code': {
     path: '/link',

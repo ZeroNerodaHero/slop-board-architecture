@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 import { type ComponentType, Suspense, use, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { type Location, Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { type Location, Navigate, Outlet, createBrowserRouter, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 
 import { CrashPage } from '@/app/CrashPage';
 import { NotFoundPage } from '@/app/NotFoundPage';
@@ -124,6 +124,11 @@ function ProfilePopupWhenUsed() {
 
 function CropDialogWhenUsed() {
   const request = useAtomValue(cropRequestAtom);
+  const { pathname } = useLocation();
+  const slugs = useAtomValue(groupSlugsAtom);
+  const group = useMatch('/groups/:server/:channel?')?.params.server;
+  const page = group ? `/groups/${keyIn(slugs, cleanName(group))}` : pathname;
+  useLayoutEffect(() => dropCrop, [page]);
   return (
     <WhenUsed on={request !== null}>
       <CropDialog />

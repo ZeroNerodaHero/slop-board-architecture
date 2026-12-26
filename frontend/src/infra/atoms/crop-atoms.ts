@@ -22,14 +22,21 @@ export interface CropRequest {
 
 export const cropRequestAtom = atom<CropRequest | null>(null);
 let count = 0;
+let drops = 0;
 
 const keepsAnimation = async (file: File, spec: PictureSpec) => spec.animates === true && (await isAnimatedFile(file));
+
+export function cropWanted(): () => boolean {
+  const then = drops;
+  return () => drops === then;
+}
 
 export async function cropPicture(file: File, spec: PictureSpec): Promise<Blob | null> {
   store.get(cropRequestAtom)?.resolve(null);
   const same = sameAccount();
+  const wanted = cropWanted();
   const animated = await keepsAnimation(file, spec);
-  if (!same()) return null;
+  if (!same() || !wanted()) return null;
   if (animated) {
     store.set(cropRequestAtom, null);
     return file;
@@ -60,6 +67,7 @@ export function answerCrop(id: number, picture: Blob | null) {
 }
 
 export function dropCrop() {
+  drops += 1;
   const request = store.get(cropRequestAtom);
   if (request) answerCrop(request.id, null);
 }
