@@ -264,7 +264,10 @@ export function keepLook(root: HTMLElement) {
   toText(at);
   const word = at.startContainer;
   if (!(word instanceof Text) || !word.length || at.startOffset !== 0) return;
-  if (ARMED.some(([command, , tags, style]) => closest(word, `${tags},[style*="${style}"]`, root) && !document.queryCommandState(command))) window.getSelection()?.collapse(word, 0);
+  const looks = ARMED.filter(([, , tags, style]) => closest(word, `${tags},[style*="${style}"]`, root));
+  const line = lineAt(root, word);
+  const broken = line !== null && partOf(line, at, true).querySelector('br') !== null;
+  if (looks.some(([command]) => broken || !document.queryCommandState(command))) window.getSelection()?.collapse(word, 0);
 }
 
 function placeAt(root: HTMLElement, offset: number): [Node, number] {

@@ -58,7 +58,12 @@ for (const [style, command] of [
 test('a caret beside a marked link after two breaks is put into the link', () => {
   const drawn = '<p><br><br><a href="https://x.example/a" style="font-weight: bold;">green</a></p>';
   assert.equal(resets('green', [], 0, 0, drawn, true), 1);
-  assert.equal(resets('green', ['bold'], 0, 0, drawn, true), 0);
 });
 
 test('a caret beside a break is left alone', () => assert.equal(resets('green', [], 0, 0, '<p><br><a href="https://x.example/a"><b>green</b></a><br><br></p>', true), 0));
+
+test('a break before the word makes the next one a step of its own', () => {
+  assert.equal(resets('green', ['bold'], 0, 0, '<p>day<br><b>green</b></p>'), 1);
+  assert.equal(resets('green', ['italic'], 0, 0, '<p>day<br>green</p>'), 0);
+  assert.equal(resets('green', ['bold'], 0, 0, '<p>day<br></p><p><b>green</b></p>'), 0);
+});
