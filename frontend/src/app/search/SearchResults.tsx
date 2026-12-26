@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 
 import { boardColor } from '@/app/board/data'
@@ -9,7 +9,7 @@ import { textOf, ThreadCards } from '@/app/search/ThreadCards'
 import { allows, type BoardFilters } from '@/contracts/board-filters'
 import { groupWords } from '@/infra/api'
 import { groupPath } from '@/infra/group-slugs'
-import type { MyThread } from '@/infra/my-threads'
+import { type MyThread, useMyThreads } from '@/infra/my-threads'
 import type { FoundKind, FoundThread, SiteAnswer } from '@/infra/site-search'
 import { Face } from '@/shared-components/Face'
 import { GroupMark } from '@/shared-components/GroupMark'
@@ -42,30 +42,28 @@ function Kind<T>({ name, kind, children }: { name: string; kind: FoundKind<T>; c
   )
 }
 
-function allowed(threads: FoundThread[], filters: BoardFilters): FoundThread[] {
-  return threads.filter((post) => allows(filters, `${post.subject} ${textOf(post)} ${plainSnippet(post.excerpt ?? '', 140)}`))
+const allowed = (post: FoundThread, filters: BoardFilters) => allows(filters, `${post.subject} ${textOf(post)} ${plainSnippet(post.excerpt ?? '', 140)}`)
+
+export function useRecentThreads(on = true): MyThread[] {
+  const {
+    filters: { words },
+    hiddenBoards
+  } = useFilters()
+  const shown = useCallback((one: MyThread) => !hiddenBoards?.includes(one.board) && allowed({ ...one, line: null }, { words }), [words, hiddenBoards])
+  return useMyThreads(shown, on)
 }
 
 export function YourThreads({ threads }: { threads: MyThread[] }) {
-  const { filters, ready } = useFilters()
+  const { ready } = useFilters()
   if (!ready) return null
-  return (
-    <ThreadCards
-      name="yours"
-      title="your threads"
-      threads={allowed(
-        threads.map((one) => ({ ...one, line: null })),
-        filters
-      )}
-    />
-  )
+  return <ThreadCards name="yours" title="your threads" threads={threads.map((one) => ({ ...one, line: null }))} />
 }
 
 export function SearchResults({ found }: { found: SiteAnswer }) {
   const { filters, ready } = useFilters()
   if (!ready) return null
   const { words, board: only, boards, groups, people } = found
-  const threads = allowed(found.threads.items, filters)
+  const threads = found.threads.items.filter((post) => allowed(post, filters))
   const growing = only !== null && found.threads.more
   if (threads.length === 0 && [boards, groups, people].every((kind) => kind.items.length === 0)) {
     if (growing) return null

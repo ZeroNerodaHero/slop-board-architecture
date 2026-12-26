@@ -105,7 +105,8 @@ the field can hold one board as a chip (`chip` of `SearchBox`), and then only th
   backspace in an empty field. deleting it is what takes the chip out. the caret is kept behind it, and it is never part of the
   words.
 - a chip is only drawn for a board of the board list that the login does not hide. without one the whole site is searched.
-- on a phone, with a chip and nothing typed, the board's own list stays under the bar. without one it is "your threads".
+- with nothing typed it is "your threads", with and without a chip, so on a board the last threads of every board are there. on a
+  phone, a board whose visitor has been on no thread yet keeps its own list under the chip (see "your threads").
 - a card has no board name while there is a chip. the next 20 threads come near the end of the list. when they do not load, a
   button in the same row asks again.
 - each page keeps its own search (`searchesAtom`, by place: the home, a board, an archive) while a thread is open, with the
@@ -113,8 +114,16 @@ the field can hold one board as a chip (`chip` of `SearchBox`), and then only th
 
 ## your threads
 
-with nothing to search yet and no chip, the open search shows the threads this person was in, as the same cards as
-found threads.
+with nothing to search yet, the open search shows the last 10 threads this person was on, from all boards, as the same cards as
+found threads. each card has the name of its board, also under the chip of a board.
+
+- the rule is `recentOf` in `frontend/src/infra/my-threads.ts`: the opened threads, the newest visit first and each once. opening
+  one puts it first and the 11th falls out. threads only posted in fill the places that are free, below the opened ones and the
+  newest own post first, so a new browser is not empty and an answer never moves the opened ones.
+- `useRecentThreads` (`SearchResults.tsx`) leaves out hidden words and hidden boards before it counts to 10.
+- on a phone board and its archive the threads lie over the board's list, which stays as it is under them. with no thread to show
+  the board's own list stays and can be used. an answer that finds some within 300 ms still puts them there, a later one waits for
+  the next press on search or the next time the words are deleted, so the list never goes away under a finger.
 
 - `GET /api/me/threads?opened=tech/one,random/two` (`api/src/my_threads.rs`) answers
   `{ "posted": [thread], "opened": [thread] }`, a thread being `board`, `hue`, `slug`, `subject`, `archived`, `excerpt`,
@@ -125,11 +134,12 @@ found threads.
 - `opened` says which of the asked threads (20 at most) are still there. `at` is null: the time is on the device.
 - a thread of a board that was taken down, a board or thread the login hides, and a deleted thread are in neither. hidden
   words are checked in the page, as for the results.
-- the page keeps the opened threads and the last `posted` answer under `threads:mine:<account id or guest>`
+- the page keeps the last 10 opened threads and the last `posted` answer under `threads:mine:<account id or guest>`
   (`frontend/src/infra/my-threads.ts`). leaving an account drops its list, another login drops every other one, and a visitor
   who logs in keeps what they opened.
-- the kept rows show at once. an answer within 300 ms, before a touch, sorts the list; a later one leaves the rows on
-  screen in their order and adds the new ones below, and it waits while a finger is on the list. the next opening sorts all.
+- the kept rows show at once. an answer within 300 ms, before a touch, may still put a posted thread in its place; a later one
+  leaves the rows on screen in their order and adds the new ones below, and it waits while a finger is on the list. the next
+  opening sorts all.
 - opening a thread from the list and coming back finds the search open with the same list at the same place.
 
 ## on a computer

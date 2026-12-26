@@ -17,7 +17,7 @@ export interface Search {
 }
 
 export const CLOSED: Search = { on: false, words: '', board: null, opening: 0 }
-const EMPTY = { found: '', top: 0, left: false, yours: null as MyThread[] | null, yoursTop: 0 }
+const EMPTY = { found: '', top: 0, left: false, yours: null as MyThread[] | null, yoursTop: 0, ownList: false }
 
 export const searchesAtom = atom<Record<string, Search>>({})
 const places = new Map<string, typeof EMPTY>()
@@ -42,6 +42,8 @@ export function forget(place: string) {
 export const dropPlace = (place: string) => void places.delete(place)
 
 export const wasLeft = (place: string) => places.get(place)?.left ?? false
+
+export const keptOwnList = (place: string) => places.get(place)?.ownList ?? false
 
 onAccountLeft(() => {
   places.clear()

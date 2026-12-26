@@ -32,7 +32,7 @@ const news = [{ id: 'hello', slug: 'hello', title: 'hello', body: 'words', publi
 function answer(p, me, search) {
   const asks = new URLSearchParams(search);
   if (p === '/api/search/all') return found(asks.get('q'), asks.get('board'), asks.get('before'));
-  if (p === '/api/me/threads') return { posted: [hit('random', 5, { subject: 'my own thread' })], opened: [] };
+  if (p === '/api/me/threads') return { posted: [], opened: [] };
   if (p === '/api/me') return me ? { id: '00000000-0000-0000-0000-000000000001', name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true } : null;
   if (p === '/api/boards') return { boards, totals: { threads: 60, posts: 50, images: 0, archived: 6 }, at: NOW };
   const [, slug, rest] = p.match(/^\/api\/boards\/([^/]+)\/(.+)$/) || [];
@@ -63,10 +63,10 @@ async function open(browser, me, width = 390, { height = 760, hides = [], scheme
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   const asked = [];
-  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const { pathname: p, search } = new URL(route.request().url());
     if (p === '/api/search/all') asked.push(decodeURIComponent(search));
-    const own = on(p, search);
+    const own = await on(p, search);
     if (own === 'offline') return route.abort('internetdisconnected').catch(() => undefined);
     const body = p === '/api/me/board-filters' ? { hiddenBoards: hides, words: ['rotten'], hiddenThreads: [] } : (own ?? answer(p, me, search));
     const status = p === '/api/me' && !me ? 401 : body === undefined ? 404 : 200;
@@ -120,6 +120,7 @@ const seen = (page) =>
       kinds: [...document.querySelectorAll('[data-found]')].map((part) => part.dataset.found).join(' '),
       hits: [...document.querySelectorAll('[data-found=threads] li a')].map((row) => [...row.lastElementChild.children].map((part) => part.textContent).join('|')),
       yours: document.querySelectorAll('[data-search-yours] li a').length,
+      named: [...document.querySelectorAll('[data-search-yours] [data-line]')].filter((line) => /^\/[\w-]+\//.test(line.textContent)).length,
       nothing: document.querySelector('#search-nothing')?.textContent,
       place: document.querySelector('[data-search-found], [data-search-yours]')?.scrollTop,
       on: document.activeElement?.id,
@@ -154,6 +155,16 @@ const drops = (page) =>
     const at = x.getBoundingClientRect();
     return [-21, 0, 21].every((dy) => x.contains(document.elementFromPoint((at.left + at.right) / 2, (at.top + at.bottom) / 2 + dy)));
   });
+const own = { posted: [hit('random', 5, { subject: 'my own thread', at: NOW })], opened: [] };
+const posts = { on: (p) => (p === '/api/me/threads' ? own : undefined) };
+const still = (search, gone = []) => new URLSearchParams(search).get('opened').split(',').filter((place) => place && !gone.includes(place)).map((place) => place.split('/')).map(([board, slug]) => hit(board, 0, { slug, subject: `subject of ${slug}`, at: null }));
+const been = (gone) => ({ on: (p, search) => (p === '/api/me/threads' ? { posted: [], opened: still(search, gone) } : undefined) });
+const readThread = async (page, place) => {
+  await page.goto(`${BASE}/board/${place}`);
+  await page.locator('[data-post]').first().waitFor();
+  await page.waitForFunction((slug) => Object.keys(localStorage).some((key) => key.startsWith('threads:mine:') && localStorage.getItem(key).includes(`"slug":"${slug}"`)), place.split('/')[1]);
+};
+const recent = (page) => page.evaluate(() => [...document.querySelectorAll('[data-search-yours] li a')].map((row) => row.getAttribute('href').replace('/board/', '')).join(' '));
 const start = async (page, words) => {
   await page.locator(OPENER).tap();
   await until(page, (now) => now.on === 'phone-board-search', 'the field has no focus');
@@ -375,7 +386,7 @@ const TESTS = {
     await until(page, (now) => now.hits.length === 39, 'the next rows');
   },
   'the x of the chip widens the search to the whole site and the keyboard stays': async (open) => {
-    const page = await open('ann');
+    const page = await open('ann', 390, posts);
     await visit(page);
     await start(page, 'APPLE');
     await until(page, apples, 'the results');
@@ -400,7 +411,7 @@ const TESTS = {
     expect((await seen(page)).chip === '/tech/', 'the chip is not back');
   },
   'backspace takes the chip only before the first letter, and the words stay': async (open) => {
-    const page = await open('ann');
+    const page = await open('ann', 390, posts);
     await visit(page);
     await start(page, 'APPLES');
     await page.keyboard.press('Backspace');
@@ -457,6 +468,75 @@ const TESTS = {
     await page.waitForFunction(() => history.state?.mobileSheet);
     await back(page);
     await until(page, (now) => plain(now, 0), 'one back closes it');
+  },
+  ...Object.fromEntries(
+    ['/board/tech', '/board/tech/archive'].map((path) => [
+      `${path}: the last threads of all boards are there with the press, and the list comes back where it was`,
+      async (open) => {
+        const page = await open('ann', 390, been());
+        for (const place of ['tech/t3', 'random/t2', 'tech/t1']) await readThread(page, place);
+        await visit(page, path);
+        await scrollTo(page, 420);
+        await page.evaluate((opener) => {
+          window.shows = null;
+          new MutationObserver(() => (window.shows ??= document.querySelectorAll('[data-search-yours] li a').length)).observe(document.body, { childList: true, subtree: true });
+          document.querySelector(opener).click();
+        }, OPENER);
+        const now = await until(page, (at) => at.yours === 3 && at.on === 'phone-board-search', 'the last threads');
+        expect((await page.evaluate(() => window.shows)) === 3, 'they are not there with the press');
+        expect((await recent(page)) === 'tech/t1 random/t2 tech/t3' && now.named === 3 && now.chip === '/tech/' && now.wide <= 0, `${await recent(page)}, ${now.named} named, ${now.chip}`);
+        expect(await page.locator('#phone-board').evaluate((list) => !!list.closest('[inert]')), 'the list under it can be pressed');
+        await page.keyboard.type('APPLE');
+        const found = await until(page, apples, 'the results');
+        expect(found.yours === 0 && page.asked.every((search) => search.includes('board=tech')), `asked ${page.asked}`);
+        await page.locator(`${FIELD}-clear`).tap();
+        await until(page, (at) => at.yours === 3 && at.chip === '/tech/', 'the last threads after the x');
+        await page.locator('[data-search-yours] a[href$="/random/t2"]').tap();
+        await page.waitForFunction(() => location.pathname === '/board/random/t2');
+        await wait(300);
+        await back(page);
+        await until(page, (at) => at.yours === 3 && at.chip === '/tech/' && at.on !== 'phone-board-search', 'the last threads after back');
+        expect((await recent(page)) === 'tech/t1 random/t2 tech/t3', `moved: ${await recent(page)}`);
+        await page.waitForFunction(() => history.state?.mobileSheet);
+        await back(page);
+        await until(page, (at) => !at.field && !at.shows && at.top === 420 && at.path === path, 'the list where it was');
+        await page.waitForFunction(() => !history.state?.mobileSheet);
+        await start(page);
+        await until(page, (at) => at.yours === 3, 'the last threads again');
+        expect((await recent(page)) === 'random/t2 tech/t1 tech/t3', `the opened thread is not first: ${await recent(page)}`);
+      }
+    ])
+  ),
+  'nothing kept yet and a slow answer: the list stays under the finger, the next press shows the threads': async (open) => {
+    let letGo;
+    const held = new Promise((done) => (letGo = done));
+    const page = await open('ann', 390, { on: (p) => (p === '/api/me/threads' ? held.then(() => own) : undefined) });
+    await visit(page);
+    await scrollTo(page, 420);
+    await start(page);
+    await wait(500);
+    letGo();
+    await page.waitForFunction(() => Object.keys(localStorage).some((key) => key.startsWith('threads:mine:') && localStorage.getItem(key).includes('my own thread')));
+    await wait(300);
+    const now = await seen(page);
+    expect(!now.shows && now.top === 420, 'the list went away by itself');
+    await page.keyboard.type('zzz');
+    await until(page, (at) => at.nothing === 'nothing found', 'nothing found');
+    await page.locator(`${FIELD}-clear`).tap();
+    await until(page, (at) => at.yours === 1 && at.chip === '/tech/', 'the thread after the x');
+    await page.locator('#board-search-close').tap();
+    await until(page, (at) => plain(at, 420), 'closed');
+    await page.waitForFunction(() => !history.state?.mobileSheet);
+    await start(page);
+    await until(page, (at) => at.yours === 1, 'the thread with the next press');
+  },
+  'the only thread is gone: the list of the board is there again': async (open) => {
+    const page = await open('ann', 390, been(['tech/t1']));
+    await readThread(page, 'tech/t1');
+    await visit(page);
+    await start(page);
+    await until(page, (now) => !now.shows && now.chip === '/tech/' && now.rows.length === 60, 'the list');
+    expect(await page.locator('#phone-board').evaluate((list) => !list.closest('[inert]')), 'the list can not be pressed');
   },
   'no chip for a board this account hides': async (open) => {
     const page = await open('ann', 390, { hides: ['tech'] });

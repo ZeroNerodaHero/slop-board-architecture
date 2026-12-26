@@ -1,9 +1,10 @@
-import { type ReactNode, useEffect } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 
 import { SearchField } from '@/app/search/search-field'
-import { Found, isLink, Yours } from '@/app/search/search-lists'
-import { type Chip, dropPlace, forget, keptAt, put, searchesAtom, typed, useSearch, wasLeft } from '@/app/search/search-state'
+import { Found, isLink, JOIN_MS, Yours } from '@/app/search/search-lists'
+import { type Chip, dropPlace, forget, keptAt, keptOwnList, put, searchesAtom, typed, useSearch, wasLeft } from '@/app/search/search-state'
+import { useRecentThreads } from '@/app/search/SearchResults'
 import { store } from '@/infra/store'
 import { UNDER_SHEETS, useSheetBack } from '@/shared-components/MobileSheet'
 import { PhoneSearchRow } from '@/shared-components/PhoneSearch'
@@ -63,15 +64,31 @@ export function PhoneHomeFound(search: PhoneSearch) {
   )
 }
 
+function useOwnList(place: string, resting: boolean): boolean {
+  const none = useRecentThreads(resting).length === 0
+  const [stays, setStays] = useState(() => keptOwnList(place))
+  if (stays && !resting) setStays(false)
+  useEffect(() => {
+    if (!resting || !none) return
+    const timer = window.setTimeout(() => setStays(true), JOIN_MS)
+    return () => window.clearTimeout(timer)
+  }, [resting, none])
+  useEffect(() => {
+    if (resting) keptAt(place).ownList = stays
+  }, [place, resting, stays])
+  return resting && (none || stays)
+}
+
 export function PhoneBoardUnder({ place, page, children }: { place: string; page: Chip; children: ReactNode }) {
   const search = useSearch(place, page)
-  const covered = search.on && (search.chip === null || enoughToSearch(search.words))
+  const ownList = useOwnList(place, search.on && search.chip !== null && !enoughToSearch(search.words))
+  const covered = search.on && !ownList
   return (
     <>
       <div
         inert={covered}
         onClick={(e) => {
-          if (search.on && isLink(e)) keptAt(place).left = true
+          if (search.on && isLink(e)) Object.assign(keptAt(place), { left: true, ownList: true })
         }}
         className="h-full"
       >

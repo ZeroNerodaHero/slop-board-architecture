@@ -33,7 +33,7 @@ interface Answer {
 
 const PREFIX = 'threads:mine:'
 const GUEST = 'guest'
-const MOST = 20
+const MOST = 10
 const EXCERPT = 140
 const TEXT = 300
 const QUERY = 'my-threads'
@@ -114,7 +114,13 @@ const newestFirst = (list: MyThread[]) => {
   return [...byPlace.values()].toSorted((a, b) => b.at - a.at)
 }
 
-export const threadsOf = ({ opened, posted }: Kept) => newestFirst([...opened, ...posted])
+const anyone = () => true
+
+export function recentOf({ opened, posted }: Kept, shown: (one: MyThread) => boolean = anyone): MyThread[] {
+  const visits = newestFirst(opened)
+  const visited = new Set(visits.map(placeOf))
+  return [...visits, ...newestFirst(posted).filter((one) => !visited.has(placeOf(one)))].filter(shown).slice(0, MOST)
+}
 
 function takeOver() {
   const key = keyNow()
@@ -148,7 +154,7 @@ export function keepOpened(thread: Opened) {
   if (!key) return
   const { first, board, hue, slug, subject, archived } = thread
   const kept = keptAt(key)
-  const { text, thumb, video, no } = first ?? threadsOf(kept).find((one) => placeOf(one) === placeOf(thread)) ?? {}
+  const { text, thumb, video, no } = first ?? [...kept.opened, ...kept.posted].find((one) => placeOf(one) === placeOf(thread)) ?? {}
   const excerpt = archived ? null : startOf(text ?? '', EXCERPT)
   write(key, {
     ...kept,
@@ -218,15 +224,15 @@ function subscribe(run: () => void) {
   }
 }
 
-export function useMyThreads(): MyThread[] {
+export function useMyThreads(shown: (one: MyThread) => boolean = anyone, on = true): MyThread[] {
   const me = useAtomValue(meAtom)
   const kept = useSyncExternalStore(subscribe, () => keptAt(keyNow()))
   useQuery({
     queryKey: [QUERY, me ?? ''],
     queryFn: ({ signal }) => ask(signal),
-    enabled: () => viewerIs(me) && (me !== null || kept.opened.length > 0),
+    enabled: () => on && viewerIs(me) && (me !== null || kept.opened.length > 0),
     refetchOnMount: 'always',
     refetchOnReconnect: 'always'
   })
-  return useMemo(() => threadsOf(kept), [kept])
+  return useMemo(() => recentOf(kept, shown), [kept, shown])
 }
