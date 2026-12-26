@@ -136,8 +136,12 @@ async function open(browser, { count = 1200, phone = false, media = false, delay
     }, [LIST, to]);
   at.toEnd = () =>
     until(async () => {
-      await at.scroll('end');
-      await wait(400);
+      await page.evaluate((list) => {
+        const el = document.querySelector(list);
+        el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 1 }));
+        el.scrollTop += 500;
+      }, LIST);
+      await wait(60);
       return (await at.look()).gap <= 1;
     }, 'the end is reached');
   at.press = () => page.evaluate(() => document.querySelector('#chat-latest').click());
@@ -256,7 +260,10 @@ const CASES = {
     await readUp(at, 901);
     await readDown(at);
     await at.toEnd();
-    await until(async () => (await at.store()).ids.length === KEPT && (await at.look()).gap <= 1, async () => `the older lines go, ${(await at.store()).ids.length} held, ${(await at.look()).gap}px to go`);
+    await until(async () => {
+      const { gap, paused } = await at.look();
+      return (await at.store()).ids.length === KEPT && gap <= 1 && !paused;
+    }, async () => `the older lines go, ${(await at.store()).ids.length} held, ${(await at.look()).gap}px to go`);
     const asked = at.net.asked.length;
     for (let i = 0; i < 6; i++) {
       at.arrives(5);
@@ -264,9 +271,11 @@ const CASES = {
       await until(async () => (await at.store()).ids.at(-1) === newest, 'new lines come in');
     }
     await wait(300);
+    await holds(at, MOST, 'as 30 new lines come');
+    await until(async () => (await at.store()).ids.length <= KEPT, async () => `the oldest lines go, ${(await at.store()).ids.length} held`, 3000);
     const ids = await holds(at, KEPT, 'after 30 new lines');
     expect(ids[0] === 1031 && ids.at(-1) === 1230, `${ids[0]} to ${ids.at(-1)} are held`);
-    expect((await at.look()).gap <= 1, 'the newest line is on screen');
+    await until(async () => (await at.look()).gap <= 1, 'the newest line is on screen', 3000);
     expect(at.net.asked.length === asked, `asked for ${at.net.asked.slice(asked)}`);
   },
   'reading back to the first line and down again never holds more': async (at) => {

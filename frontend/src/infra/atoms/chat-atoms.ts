@@ -2671,7 +2671,7 @@ export class ChatRoom {
     const next = this.following ? this.trim(this.channel, all, this.list.handOn() ? MOST_LINES : WINDOW_LINES) : all;
     if (next.length <= lines.length) this.noMoreOlder = false;
     store.set(this.linesAtom, next);
-    if (this.following) return;
+    if (this.following) return this.fitSoon();
     this.count([line]);
     if (next.length <= MOST_LINES) return;
     this.grew = 'newer';
