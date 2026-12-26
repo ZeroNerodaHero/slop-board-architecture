@@ -1,5 +1,7 @@
 import type { Config } from 'tailwindcss';
 
+import { signedFonts } from './src/site/infra/signed-fonts';
+
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   future: {
@@ -34,5 +36,6 @@ export default {
         code: ['"Geist Mono Variable"', 'ui-monospace', 'monospace']
       }
     }
-  }
+  },
+  plugins: [signedFonts]
 } satisfies Config;

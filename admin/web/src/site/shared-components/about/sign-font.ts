@@ -15,16 +15,17 @@ const LONE_TONE = /^\p{EMod}/u;
 const BESIDE_SIGN = /(?!\ud83c[\udd70\udd71\udd7e\udd7f])[\ud83c-\ud83e][\udc00-\udfff]\ufe0f?$/;
 const IN_TEXT_FONT = '\\u2122\\u2194\\u2196-\\u2199\\u23cf\\u24c2\\u25b6\\u25c0\\u2611\\u2660\\u2663\\u2665\\u2666\\u26a0\\u2708\\u2934\\u2935';
 const PLAIN = new RegExp(`(?=\\p{Emoji})(?![\\p{Emoji_Presentation}${IN_TEXT_FONT}])[\\u2000-\\u3fff\\u{1f202}\\u{1f237}](?!\\ufe0f|${TONE})`, 'u');
-const RARE = /[\p{Cn}\p{Co}\u1100-\u11ff\u3004\u3018-\u3020\u303c-\u3040\u30a0\ua640-\uabff\ud7b0-\ud7ff\uf900-\ufaff\ufbc0-\ufbd2\ufd40-\ufdcf\ufdfe\ufdff\u{10000}-\u{1efff}]/u;
+const IN_SANS = new RegExp(`[${IN_TEXT_FONT}\\u{1f170}\\u{1f171}\\u{1f17e}\\u{1f17f}](?!\\ufe0f|${TONE})`, 'u');
+const RARE = /[\p{Cn}\p{Co}\u1100-\u11ff\u20c0-\u20ff\u2180-\u218f\u2427-\u243f\u275f\u2b4d-\u2b4f\u2b51-\u2b54\u2b56-\u2fff\u3004\u3018-\u3020\u302a-\u302f\u303c-\u3040\u30a0\u31c0-\u31ff\u32cc-\u32cf\u3377-\u337a\u33de\u33df\u33ff\ua640-\uabff\ud7b0-\ud7ff\uf900-\ufaff\ufbc0-\ufbd2\ufd40-\ufdcf\ufdfe\ufdff\u{10000}-\u{1efff}]/u;
 const HANGUL = /\p{Script=Hangul}/u;
 const EAST_MARK = /[\u3000-\u303f\u30fb\u3200-\u33ff\uff00-\uffef]/;
 
 export const SIGNS_MOST = 30;
 export const SIGN_MS = 0.7;
-export const SIGN_FACE =
-  "[font-family:'Geist_Variable',system-ui,Signs,sans-serif] [&_code]:[font-family:'Geist_Mono_Variable',ui-monospace,Signs,monospace] [.font-code_&]:[font-family:'Geist_Mono_Variable',ui-monospace,Signs,monospace]";
+export const SIGN_FACE = '[font-family:var(--signed)] [&_.font-code]:[font-family:var(--signed)]';
+export const SANS_SIGN_FACE = '[font-family:var(--signed-sans)]';
 
-export type Signs = 'as ever' | 'named' | 'late';
+export type Signs = 'as ever' | 'named' | 'named in sans' | 'late';
 
 function flagTest(): (pair: string) => boolean {
   try {
@@ -73,7 +74,11 @@ export function signsIn(text: string): Signs {
   if (WEBKIT) return onSpace(text) > SIGNS_MOST ? 'late' : 'as ever';
   const { found, stubborn, led } = count(text);
   if (found + stubborn <= SIGNS_MOST) return 'as ever';
-  return found > SIGNS_MOST && !led ? 'named' : 'late';
+  if (found <= SIGNS_MOST || led) return 'late';
+  return IN_SANS.test(text) ? 'named in sans' : 'named';
 }
 
-export const signFace = (signs: Signs): string => (signs === 'named' ? SIGN_FACE : '');
+export function signFace(signs: Signs): string {
+  if (signs === 'named') return SIGN_FACE;
+  return signs === 'named in sans' ? SANS_SIGN_FACE : '';
+}
