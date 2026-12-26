@@ -565,7 +565,7 @@ export function RichText({
     if (!el || !editable) return;
     const cap = (e: InputEvent) => {
       if (joining.current) return;
-      if (e.inputType === 'insertParagraph' && !composing.current) keepLook(el);
+      if ((e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') && !composing.current) keepLook(el);
       split.current = e.inputType === 'insertParagraph' ? splitAt(el) : null;
       const range = e.getTargetRanges()[0];
       const bare = e.inputType === 'deleteSoftLineBackward' && range?.collapsed ? breakBefore(el) : null;
