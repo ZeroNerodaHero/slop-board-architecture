@@ -1642,7 +1642,7 @@ CASES.push([
         const middle = (box) => box.top + box.height / 2;
         return [
           [(spots.see.left + spots.see.right) / 2, middle(spots.see)],
-          [spots.two.right - 2, middle(spots.two)]
+          [spots.two.right + 4, middle(spots.two)]
         ];
       }, INK);
       await page.mouse.move(...from);
