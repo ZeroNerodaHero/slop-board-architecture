@@ -10005,7 +10005,8 @@ mod tests {
         *app.targets.write().unwrap() = Arc::new(vec![node]);
         let base = serve(push_router(app.clone())).await;
         let c = quick(false);
-        let at = |i: i64| Utc::now() - TimeDelta::seconds(30 - i);
+        let start = Utc::now() - TimeDelta::seconds(30);
+        let at = |i: i64| start + TimeDelta::seconds(i);
         let body = json!({
             "sent_at": Utc::now(),
             "link": { "rtt_ms": 36.0, "server_ms": 2.5, "offset_ms": 0.0 },
