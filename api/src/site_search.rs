@@ -598,7 +598,7 @@ mod tests {
         let mark = at.mark.clone();
         let (still, _) = at.thread(at.shelf, &format!("{mark} picture"), &"long ".repeat(100), true).await;
         let (film, _) = at.thread(at.shelf, &format!("{mark} video"), "a clip", false).await;
-        let (_, _) = at.thread(at.shelf, "no picture", &format!("only {mark} words"), false).await;
+        let (_, _) = at.thread(at.shelf, "plain words", &format!("only {mark} words"), false).await;
         for thread in [still, film] {
             sqlx::query("UPDATE board_threads SET thumb_image_id = (SELECT image_id FROM board_posts WHERE thread_id = $1 AND is_op) WHERE id = $1").bind(thread).execute(&at.db).await.unwrap();
         }
@@ -620,7 +620,7 @@ mod tests {
         at.clear().await;
         for found in found {
             let of = |subject: &str| found["threads"]["items"].as_array().unwrap().iter().find(|t| t["subject"].as_str().unwrap().ends_with(subject)).unwrap().clone();
-            let (a, b, c) = (of(" picture"), of(" video"), of("no picture"));
+            let (a, b, c) = (of(" picture"), of(" video"), of("plain words"));
             assert_eq!((&a["thumb"], &a["video"], a["text"].as_str().unwrap().len()), (&json!(still), &json!(false), 300));
             assert_eq!((&b["thumb"], &b["video"], &b["text"]), (&json!(film), &json!(true), &json!("a clip")));
             assert_eq!((&c["thumb"], &c["video"], &c["text"]), (&Value::Null, &json!(false), &json!(format!("only {mark} words"))));
