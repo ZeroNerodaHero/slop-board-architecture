@@ -675,6 +675,11 @@ export function press(inputType: string, data: string | null = null): boolean {
   return own;
 }
 
+export function joinSteps() {
+  const [first, last] = past.splice(-2);
+  if (first && last) past.push({ ...last, was: first.was });
+}
+
 export function undo(...left: Spot[]) {
   after = left;
   step(true);

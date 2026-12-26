@@ -22,6 +22,10 @@ async function join(browser, lane) {
   return user;
 }
 
+const pressAll = async (page, keys) => {
+  for (const key of keys) await page.keyboard.press(key);
+};
+
 async function edit(browser, { name, state }, phone, md, act) {
   const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce', ignoreHTTPSErrors: true, storageState: state });
   context.setDefaultTimeout(30000);
@@ -537,6 +541,42 @@ if (ENGINE === 'chromium')
           await page.keyboard.press(REDO);
           expect(JSON.stringify(await lines()) === JSON.stringify(steps.at(-1)), `redo shows ${JSON.stringify(await lines())}`);
           return want;
+        });
+      }
+    ]);
+
+if (ENGINE === 'chromium')
+  for (const [md, what, make, back] of [
+    ['summer days\n\n{lg|winter nights}\n\nspring rain\n\nthe end', 'one letter at the end', ({ page, caret }) => caret('the end').then(() => page.keyboard.type('k')), 2],
+    ['summer days\n\n{lg|winter nights}\n\nspring rain\n\nthe end', 'one letter over spring', ({ page, caret }) => caret('spring', 0).then(() => pressAll(page, ['Shift+Alt+ArrowRight', 'k'])), 2],
+    ['{lg|summer days}\n\n{lg|winter nights}\n\nspring rain\n\nthe end', 'one letter at the end', ({ page, caret }) => caret('the end').then(() => page.keyboard.type('k')), 2],
+    ['summer days\n\n{lg|winter nights}\n\nthe end', 'one letter there', ({ page }) => page.keyboard.type('k'), 1],
+    ['summer days\n\n{lg|winter nights}\n\nthe end', 'a word there', ({ page }) => page.keyboard.type('kite'), 4]
+  ])
+    CASES.push([
+      `undo after enter over a break and ${what} keeps two lines in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        await edit(browser, user, false, md, async ({ page, caret }) => {
+          const lines = () => page.locator(INK).evaluate((el) => [...el.children].map((line) => line.textContent).join('|'));
+          const was = await lines();
+          await caret('days');
+          await pressAll(page, ['Shift+ArrowRight', 'Enter']);
+          expect((await lines()) === was, `enter shows ${await lines()}`);
+          await make({ page, caret });
+          const typed = await lines();
+          for (let i = 0; i < back; i += 1) {
+            await page.keyboard.press(UNDO);
+            await page.waitForTimeout(100);
+            expect(!(await lines()).includes('dayswinter'), `undo ${i + 1} shows ${await lines()}`);
+          }
+          expect((await lines()) === was, `${back} undos show ${await lines()}`);
+          for (let i = 0; i < back; i += 1) {
+            await page.keyboard.press(REDO);
+            await page.waitForTimeout(100);
+          }
+          expect((await lines()) === typed, `redo shows ${await lines()}`);
+          await pressAll(page, Array(back).fill(UNDO));
+          return md;
         });
       }
     ]);

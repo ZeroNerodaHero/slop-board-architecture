@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { box, compose, html, open, pick, picked, press, redo, resize, show, text, undo } from './fake-editor.ts';
+import { box, compose, html, joinSteps, open, pick, picked, press, redo, resize, show, text, undo } from './fake-editor.ts';
 
 const { mendMarks } = await import('../src/infra/about-mend.ts');
 const { MD_MAX } = await import('../src/infra/about-blocks.ts');
@@ -348,4 +348,54 @@ test('a letter over a break inside a paragraph is written by the editor and keep
   pick([0, 2], [0, 4]);
   assert.equal(press('insertText', 'q'), false);
   assert.equal(html(), lines('<strong>onq</strong><strong>en</strong>'));
+});
+
+test('undo of one letter after enter over a break in front of a large line leaves two lines', () => {
+  for (const [from, to] of [
+    [[2, 7], [2, 7]],
+    [[2, 0], [2, 3]]
+  ] as const) {
+    open('summer days\n\n{lg|winter nights}\n\nthe end');
+    const was = html();
+    pick([0, 11], [1, 0]);
+    const words = picked();
+    assert.equal(press('insertParagraph'), false);
+    assert.equal(html(), was);
+    pick([...from], [...to]);
+    press('insertText', 'k');
+    const typed = html();
+    undo([2, 0]);
+    assert.equal(html(), was);
+    undo([0, 0]);
+    assert.equal(html(), was);
+    assert.equal(text(), 'summer days\n\n{lg|winter nights}\n\nthe end');
+    assert.deepEqual(picked(), words);
+    redo([0, 0]);
+    assert.equal(html(), was);
+    redo([0, 0]);
+    assert.equal(html(), typed);
+  }
+});
+
+test('undo of a word typed after enter over a break takes the enter back with its first letter', () => {
+  open('summer days\n\n{lg|winter nights}');
+  const was = html();
+  pick([0, 11], [1, 0]);
+  press('insertParagraph');
+  for (const [i, letter] of ['k', 'i', 't'].entries()) {
+    pick([1, i]);
+    press('insertText', letter);
+  }
+  const typed = html();
+  undo([1, 2]);
+  undo([1, 1]);
+  joinSteps();
+  undo([0, 0]);
+  assert.equal(html(), was);
+  assert.equal(text(), 'summer days\n\n{lg|winter nights}');
+  redo([0, 0]);
+  assert.match(html(), /k(<[^>]*>)*winter/);
+  redo([1, 2]);
+  redo([1, 3]);
+  assert.equal(html(), typed);
 });
