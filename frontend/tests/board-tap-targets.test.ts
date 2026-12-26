@@ -25,14 +25,15 @@ test('banner archive keeps a 28px look with a 44px reach on phones, search left 
   assert.match(head, /absolute bottom-2 right-2 flex max-md:bottom-3 max-md:right-3/)
 })
 
-test('the board row is search, view, new thread, all one height', () => {
+test('the board row is view and new thread, one height, with no search', () => {
   assert.match(catalog, /export const ROW_HEIGHT = 'h-\[34px\] max-md:h-11'/)
   const box = between(catalog, 'export function BoardSearchBox', 'export function BoardHead')
   assert.match(box, /<SearchBox .*className=\{ROW_HEIGHT\}/)
   const shared = read('shared-components/SearchBox.tsx')
   assert.match(shared, /'relative min-w-0 flex-1', className/)
   assert.match(shared, /placeholder="search"/)
-  assert.match(page, /<BoardSearchBox board=\{slug\} \/>\n\s*\{tools\}\n\s*<NewThreadButton dropping=\{drop\.over\} /)
+  assert.match(page, /\{tools\}\n\s*<NewThreadButton dropping=\{drop\.over\} /)
+  assert.doesNotMatch(page, /SearchBox|threadMatches/)
   assert.match(page, /'w-\[34px\] max-md:w-11', ROW_HEIGHT/)
   assert.match(viewMenu, /'h-\[34px\] max-md:h-11 max-md:w-11'/)
 })
@@ -53,7 +54,7 @@ test('the view menu is 44px on phones, its rows and sort too', () => {
   assert.match(viewMenu, /RAIL_BUTTON, 'h-\[34px\] max-md:h-11 max-md:w-11'/)
   assert.match(viewMenu, /max-md:h-11 max-md:text-base'/)
   assert.match(viewMenu, /max-md:h-10 max-md:text-sm/)
-  assert.match(page, /id="board-toolbar" className="sticky top-0 z-30 flex items-center gap-2 bg-background pb-2 max-md:gap-2\.5 max-md:py-2\.5"/)
+  assert.match(page, /id="board-toolbar" className="sticky top-0 z-30 flex items-center justify-end gap-2 bg-background pb-2"/)
 })
 
 test('thread page quote number reaches only inside its own post on phones', () => {

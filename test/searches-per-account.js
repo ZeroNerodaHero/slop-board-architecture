@@ -145,7 +145,8 @@ const chat = (...steps) => (page) => panel(page).then(() => presses(CHAT, ...ste
 const CHAT = '[aria-label="chat with fo3"]';
 
 const FAULTY = {
-  'a board': { size: DESK, path: '/board/tech', field: '#board-search' },
+  'a board': { size: DESK, path: '/board/tech', field: '#desk-search' },
+  'the boards page': { size: DESK, path: '/board', field: '#desk-search' },
   'the thread list beside a thread': { size: DESK, path: '/board/tech/t1', field: '#board-search-side-bar', reach: presses('#board-side [aria-label="search"], nav [aria-label="search"]') },
   'the groups page': { size: DESK, path: '/groups', field: '#groups-search' },
   'a board on a phone': { size: PHONE, path: '/board/tech', field: '#phone-board-search', reach: presses('#board-search-open') },

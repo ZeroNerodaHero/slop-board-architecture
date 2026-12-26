@@ -39,6 +39,7 @@ interface PageFrameProps {
   phoneBar?: ReactNode;
   phoneYou?: boolean;
   deskBar?: ReactNode;
+  search?: ReactNode;
   children: ReactNode;
 }
 
@@ -149,13 +150,27 @@ function ShellRow({
   headerRef,
   className,
   start,
-  end
+  end,
+  search
 }: {
   headerRef: RefObject<HTMLElement | null>;
   className?: string;
   start?: ReactNode;
   end?: ReactNode;
+  search?: ReactNode;
 }) {
+  if (search) {
+    return (
+      <header ref={headerRef} className={cn(SHELL_ROW, className)}>
+        {start}
+        {end && <div className="-mr-2 ml-auto flex shrink-0">{end}</div>}
+        <div className={cn('-mr-2 flex w-[300px] min-w-44 shrink-[999] xl:min-w-[280px]', !end && 'ml-auto')}>{search}</div>
+        <div className="flex shrink-0">
+          <TopActions />
+        </div>
+      </header>
+    );
+  }
   return (
     <header ref={headerRef} className={cn(SHELL_ROW, className)}>
       {start}
@@ -242,6 +257,7 @@ export function PageFrame({
   phoneBar,
   phoneYou = false,
   deskBar,
+  search,
   children
 }: PageFrameProps) {
   const titled = Boolean(title || aside);
@@ -426,6 +442,7 @@ export function PageFrame({
             )
           }
           end={aside && <div className="max-w-full shrink-0">{aside}</div>}
+          search={search}
         />
         {fit ? <div className="md:min-h-0 md:flex-1">{children}</div> : children}
       </main>

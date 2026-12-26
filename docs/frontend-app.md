@@ -397,7 +397,7 @@ and bulletin, reply quotes, the replying-to strip, the quote hover and sheet) ta
 unfinished at the very end of its last line: a link whose address is still `http`-shaped (its
 label stays) and a star run cut in half with its opener (`**bold*`). Anything that would be
 plain text on the thread page, such as `*nix`, `[aside` or `handlers[name](han`, stays.
-Board search (`matchesQuery`) and the hide-words filter read that same text without marks.
+The filter of the thread list (`matchesQuery`) and the hide-words filter read that same text without marks.
 Reply counts (`backlinkCounts`) use `quoteIdsOf`, kept per post text, so a `>>123` inside a link
 label does not count and a render does not parse the thread again. The reply box keeps the
 replied-to words per reply, not per keystroke.
@@ -509,7 +509,7 @@ post page the rail, `newer` and `older` come from the same list, asked for once 
 
 ## `frontend/src/app/board/thread-gallery.tsx`
 
-The pictures button (`#thread-pictures`) is left of the bell on a desktop and left of the search button on a phone. It is there
+The pictures button (`#thread-pictures`) is left of the search field and the bell on a desktop and left of the search button on a phone. It is there
 once a loaded post of the thread has a picture or a video, and takes no space before that. It opens `MediaView` with
 every picture and video of the thread in order (`threadMedia` in `post-media.ts`), from the first one that is on screen
 or below it (`firstInView`), else the first of the thread. A press on a picture inside a post still opens only that post's.
@@ -547,7 +547,7 @@ board's name are one link, with a rule in the board's colour under the row.
   opened from another keeps that one's way out and counts the steps back to it, two when it was opened from a sheet:
   the sheet's own history entry stays below the new page (`openedOnSheet` in `infra/sheet-back.ts`).
 - `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row and a fresh visit starts
-  at the top. It always sorts by bump and ignores the desktop search and sort; hidden words still apply.
+  at the top. It always sorts by bump and ignores the desktop's sort; hidden words still apply.
 - `PhoneBar` ends with `PhoneYou`, the picture of the home header. A long board name is cut before it reaches the buttons.
   The arrow, the name and the + sit on the picture's centre line, 25.5px from the top of the row.
 - `PhoneBoardBar` adds the only new-thread button on a phone, a + left of the search button. The archive has none, and has the small word `archive` behind the name.
@@ -555,7 +555,7 @@ board's name are one link, with a rule in the board's colour under the row.
   with this board as a chip in it (`site-search.md`), with an arrow that closes it; the picture stays. The field holds a step in the
   history like a sheet (`useSheetBack`), so phone back closes it first. Closing takes the words out. The results lie over the list
   (`PhoneBoardUnder`), which stays as it is under them (`inert`, with its scroll), and back from a thread opens the results
-  again. The desktop's search (`BoardSearchBox`, `useBoardQuery`, `threadMatches`) filters the loaded threads and has no part in this.
+  again. The filter of the thread list beside a thread (`BoardSearch`, `BoardSearchBox`, `useBoardQuery`, `threadMatches`) only looks at the loaded threads and has no part in this.
 - `PhoneThreadBar` has the name, the pictures button, the search button and the picture. A thread's counts are on its row in the board list.
 - The search of a thread is `thread-search.tsx`. Its place and words are one atom, so a letter draws the field and the results
   again and not the thread. From one word of two letters on, `ThreadFound` lies over the thread, which stays as it is under it

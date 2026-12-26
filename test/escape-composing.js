@@ -126,7 +126,7 @@ const CASES = {
     },
     async (page) => (await has('#user-panel[data-open=true]')(page)) && typed('#friends-search')(page)
   ],
-  'board search keeps its words': ['/board/g', fill('#board-search'), typed('#board-search')]
+  'board search keeps its words': ['/board/g', fill('#desk-search'), typed('#desk-search')]
 };
 
 const KEYS = {
