@@ -39,7 +39,7 @@ const PAGE = 50;
 const STUCK_MS = 10_000;
 
 let current: string | null = null;
-let loaded = new Set<string>();
+let loaded = new Map<string, object>();
 let unsubs: (() => void)[] = [];
 let stuckTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -183,16 +183,17 @@ export function openShown(group: string) {
 
 async function loadChannel(group: string, channel: string) {
   if (!channel || loaded.has(channel)) return;
-  loaded.add(channel);
+  const ask = {};
+  loaded.set(channel, ask);
   const late = serverChat(group).late.open();
   try {
     const page = await groupApi.lines(group, channel, { limit: PAGE });
-    if (current !== group) return;
+    if (current !== group || loaded.get(channel) !== ask) return;
     const lines = late.redo(page.lines.filter(isSealedLine).map(lineOf), channel);
     serverChat(group).putSealed(channel, lines, page.next);
     void openLines(group, lines, true);
   } catch {
-    loaded.delete(channel);
+    if (loaded.get(channel) === ask) loaded.delete(channel);
   } finally {
     late.close();
   }
@@ -201,7 +202,7 @@ async function loadChannel(group: string, channel: string) {
 function enter(room: GroupRoom) {
   const group = room.name;
   current = group;
-  loaded = new Set();
+  loaded = new Map();
   const chat = serverChat(group);
   chat.seal = hooksFor(group);
   store.set(chat.sealedAtom, true);

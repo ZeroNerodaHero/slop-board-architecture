@@ -74,7 +74,7 @@ function reply(url: URL): Response {
     })
   if (path.endsWith('/sealed')) return respond({ lines: channels.find((one) => one.name === path.split('/')[5])?.lines ?? [], next: null })
   if (path.endsWith('/messages')) {
-    return respond(Object.fromEntries(seen().map((one) => [one.name, one.lines])))
+    return respond(Object.fromEntries(seen().map((one) => [one.name, one.lines.filter((line) => !line.sealed)])))
   }
   const found = /^\/chat\/\w+\/(\w+)\/(around|search|before)/.exec(path)
   const lines = channels.find((one) => one.name === found?.[1])?.lines ?? []
@@ -409,4 +409,68 @@ test('a visit to a channel ends when it is left, deleted or made again, and goes
   ends('it is deleted')
   await remade('jokes')
   ends('it is made again')
+})
+
+const renamed = async (from: string, to: string) => {
+  channels.find((one) => one.name === from)!.name = to
+  await tell({ what: 'channel_renamed', channel: from, name: to })
+}
+const encrypted = async () => {
+  leaveRoom()
+  await settle(130)
+  const sealed = (n: number) => ({ id: `s${n}`, from: 'bob', from_id: null, at: n, channel: 'any', sealed: { v: 1 } })
+  shield = { id: 'g', epoch: 1, rotate_since: null, keeper: false, keepers: [], pending_count: 0 }
+  channels = []
+  add('general')
+  add('memes').lines = [sealed(1), sealed(2)]
+  add('clips').lines = [sealed(7), sealed(8)]
+  server = `club${++rooms}`
+  enterRoom(server)
+  link(true)
+  await settle(60)
+}
+const ids = () => store.get(chat().linesAtom).map((line) => line.id)
+
+test('an encrypted channel that takes the old name of another one shows its messages', async () => {
+  await encrypted()
+  chat().showChannel('memes')
+  await settle()
+  assert.deepEqual(ids(), ['s1', 's2'])
+  await renamed('memes', 'jokes')
+  await renamed('clips', 'memes')
+  chat().showChannel('memes')
+  await settle()
+  assert.deepEqual(ids(), ['s7', 's8'])
+  chat().showChannel('jokes')
+  await settle()
+  assert.deepEqual(ids(), ['s1', 's2'])
+})
+
+test('an encrypted channel renamed before its messages are there does not leave them to the next one with its name', async () => {
+  await encrypted()
+  await onTheWay(
+    () => chat().showChannel('memes'),
+    async () => {
+      await renamed('memes', 'jokes')
+      await renamed('clips', 'memes')
+    }
+  )
+  chat().showChannel('memes')
+  await settle()
+  assert.deepEqual(ids(), ['s7', 's8'])
+  chat().showChannel('jokes')
+  await settle()
+  assert.deepEqual(ids(), ['s1', 's2'])
+})
+
+test('an encrypted channel renamed there and back before its messages are there shows them', async () => {
+  await encrypted()
+  await onTheWay(
+    () => chat().showChannel('memes'),
+    async () => {
+      await renamed('memes', 'jokes')
+      await renamed('jokes', 'memes')
+    }
+  )
+  assert.deepEqual(ids(), ['s1', 's2'])
 })

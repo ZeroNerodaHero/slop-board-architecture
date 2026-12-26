@@ -736,3 +736,34 @@ for (const [what, turns] of [
     await settle()
     assert.equal(store.get(chat().linesAtom).some((line) => line.id.startsWith('s')), false)
   })
+
+for (const [what, plain, open] of [
+  ['with old plain messages', true, true],
+  ['with none', false, true],
+  ['that is not open', true, false]
+] as const)
+  test(`an encrypted channel ${what} is renamed and its first load under the new name fails: scrolling up reads on`, async () => {
+    if (!plain) chans.general = []
+    await enter()
+    const page = (to: number) => ({ lines: Array.from({ length: 50 }, (_, i) => sealedOf(to - 49 + i)) as never[], next: `s${to - 49}` })
+    chat().seal = { older: async (_: string, before: string) => page(Number(before.slice(1)) - 1), open: () => undefined, renew: () => undefined } as never
+    const { lines, next } = page(5000)
+    chat().putSealed('general', lines, next)
+    if (!open) chat().showChannel('other')
+    renames('general', 'talk')
+    if (!open) chat().showChannel('talk')
+    await readsUp(3)
+    assert.deepEqual(store.get(chat().linesAtom).map((line) => line.id), Array.from({ length: 200 }, (_, i) => `s${4801 + i}`))
+  })
+
+test('an encrypted channel renamed to the name of a dropped one does not go on from the place of that one', async () => {
+  await enter()
+  const asked: string[] = []
+  chat().seal = { older: async (_: string, before: string) => (asked.push(before), { lines: [], next: null }), open: () => undefined, renew: () => undefined } as never
+  chat().putSealed('talk', [sealedOf(3000)] as never[], 's3000')
+  chat().dropChannel('talk')
+  renames('general', 'talk')
+  await readsUp(1)
+  assert.deepEqual(asked, [])
+  noHole()
+})
