@@ -22,7 +22,7 @@ const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
 
-async function open(browser, phone) {
+async function open(browser, phone, count = COUNT) {
   const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 850 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
@@ -39,14 +39,14 @@ async function open(browser, phone) {
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   const saves = [];
-  const doc = { cols: 16, pcols: 3, blocks: Array.from({ length: COUNT }, (_, i) => box(i)), changed: false, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] } };
+  const doc = { cols: 16, pcols: 3, blocks: Array.from({ length: count }, (_, i) => ({ ...box(i), ...(count < COUNT && { md: 'words' }) })), changed: false, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] } };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
     if (p === '/api/me') return json({ id: '00000000-0000-0000-0000-000000000001', name: NAME, renamed_at: null, has_password: true, held: [], oauth_verified: true });
     if (p === `/api/users/${NAME}`) return json({ name: NAME, bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
-    if (p === `/api/users/${NAME}/about-blocks/presets`) return json([null, null, null]);
+    if (p === `/api/users/${NAME}/about-blocks/presets`) return json({ slots: [{ blocks: [box(0)], cols: 16, pcols: 3 }, null, null] });
     if (p === `/api/users/${NAME}/about-blocks` && req.method() === 'PUT') {
       const { blocks } = req.postDataJSON();
       saves.push(blocks.find((b) => b.id === id).md);
@@ -61,7 +61,7 @@ async function open(browser, phone) {
   page.setDefaultTimeout(30000);
   await page.goto(`${BASE}/profile/${NAME}`, { waitUntil: 'domcontentloaded' });
   await page.locator('#about-edit').click();
-  await page.locator(`#about-canvas [data-block="${box(COUNT - 1).id}"]`).waitFor({ state: 'attached' });
+  await page.locator(`#about-canvas [data-block="${box(count - 1).id}"]`).waitFor({ state: 'attached' });
   return { context, page, saves };
 }
 
@@ -137,6 +137,64 @@ async function pressBesidePreview(page) {
   return ms;
 }
 
+const HOLDS = {
+  box: { 'its title': ['#about-modal-title', 0.5, 0.5], 'the room at its edge': ['#about-block-modal header', 5, 3], 'the room beside a button': ['#about-block-actions', 0.5, 0.5], 'a name of a row': ['#about-set-size-row', 3, 0.5] },
+  preview: { 'its title': ['#about-preview-title', 0.5, 0.5], 'the room at its edge': ['#about-preview-body', 4, 4], 'the room in its footer': ['#about-preview-footer', 2, 3], 'its copy button': ['#about-preview-copy', 0.5, 0.5] }
+};
+const COLOR = '#about-set-color-ink-chip';
+const PICKER = '#about-set-color-pop';
+const MENU = '#about-preview-save-preset-menu';
+const focused = (page) => page.evaluate(() => (document.activeElement === document.body ? 'nowhere' : document.activeElement.id || document.activeElement.closest('[data-block]')?.dataset.block || document.activeElement.tagName));
+const gone = (page, what) => page.locator(what).waitFor({ state: 'detached', timeout: 5000 });
+
+async function pressAt(page, [what, x, y]) {
+  const spot = page.locator(what).first();
+  await spot.scrollIntoViewIfNeeded();
+  const at = await spot.boundingBox();
+  await page.mouse.click(at.x + (x < 1 ? at.width * x : x), at.y + (y < 1 ? at.height * y : y));
+}
+
+async function escapes(page, { modal, x: close, open }, spots) {
+  await open(page);
+  await page.keyboard.press('Escape');
+  await gone(page, modal);
+  const back = await focused(page);
+  const stuck = [];
+  for (const [what, spot] of Object.entries(spots)) {
+    await open(page);
+    await pressAt(page, spot);
+    const on = await focused(page);
+    await page.keyboard.press('Escape');
+    try {
+      await gone(page, modal);
+    } catch {
+      stuck.push(`after a press on ${what} (focus ${on}) it stays open`);
+      await page.locator(close).click();
+      await gone(page, modal);
+      continue;
+    }
+    const now = await focused(page);
+    if (now !== back) stuck.push(`after a press on ${what} the focus goes to ${now}, not ${back}`);
+    expect(await page.locator('#about-canvas').isVisible(), 'the editor closed too');
+  }
+  expect(stuck.length === 0, stuck.join('; '));
+}
+
+async function overFirst(page, { modal, open }, opener, over, spot, loose = false, then = '') {
+  await open(page);
+  await page.locator(opener).click();
+  if (then) await page.locator(then).click();
+  await page.locator(over).waitFor();
+  await pressAt(page, spot);
+  expect(await page.locator(over).isVisible(), `the press closed ${over}`);
+  if (loose) expect((await focused(page)) === 'nowhere', 'the press left the focus somewhere');
+  await page.keyboard.press('Escape');
+  await gone(page, over);
+  expect(await page.locator(modal).isVisible(), `one escape closed ${over} and the window`);
+  await page.keyboard.press('Escape');
+  await gone(page, modal);
+}
+
 (async () => {
   const browser = await playwright[ENGINE].launch();
   let failed = 0;
@@ -173,6 +231,27 @@ async function pressBesidePreview(page) {
       }
     }
     await context.close();
+    let light = await open(browser, phone, 5);
+    const keys = [
+      ...Object.entries(HOLDS).map(([what, spots]) => [`escape closes the ${what} wherever the last press in it was`, () => escapes(light.page, OPENED[what], spots)]),
+      ['escape after a press beside the colors closes them, then the box', () => overFirst(light.page, OPENED.box, COLOR, PICKER, [PICKER, 0.5, 3], true)],
+      ['escape after a press on a color closes the colors, then the box', () => overFirst(light.page, OPENED.box, COLOR, PICKER, [`${PICKER} [data-preset]`, 0.5, 0.5])],
+      ['escape after a press in the save menu closes the menu, then the preview', () => overFirst(light.page, OPENED.preview, '#about-preview-save-preset', MENU, [MENU, 0.5, 3])],
+      ['escape on the question over the preview closes the question, then the preview', () => overFirst(light.page, OPENED.preview, '#about-preview-save-preset', '#about-preview-replace-preset', ['#about-preview-replace-preset', 0.5, 0.5], false, '#about-preview-save-preset-1')]
+    ];
+    for (const [what, run] of keys) {
+      const name = `${ENGINE} ${phone ? 'phone' : 'desktop'}: ${what}`;
+      try {
+        await run();
+        console.log(`ok   ${name}`);
+      } catch (err) {
+        failed += 1;
+        console.log(`FAIL ${name}: ${err.message.split('\n')[0]}`);
+        await light.context.close();
+        light = await open(browser, phone, 5);
+      }
+    }
+    await light.context.close();
   }
   await browser.close();
   process.exit(failed ? 1 : 0);

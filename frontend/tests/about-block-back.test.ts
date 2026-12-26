@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 import type { AboutBlock } from '../src/infra/about-blocks.ts';
+import { dropWindow, raiseWindow } from '../src/infra/window-stack.ts';
 
 const STUBS: Record<string, string> = {
   'about/BlockView.tsx': 'export const BlockView = () => null;',
@@ -38,16 +39,18 @@ await import('./alias.ts');
 type State = Record<string, unknown> | null;
 const seen = { color: false, press: () => undefined as void };
 const nothing = () => undefined;
-const heard = new Map<string, Set<() => void>>();
-const listen = (what: string, run: () => void) => void heard.set(what, (heard.get(what) ?? new Set()).add(run));
-const deaf = (what: string, run: () => void) => void heard.get(what)?.delete(run);
-const tell = (what: string) => [...(heard.get(what) ?? [])].forEach((run) => run());
+type Run = (e?: unknown) => void;
+const heard = new Map<string, Set<Run>>();
+const listen = (what: string, run: Run) => void heard.set(what, (heard.get(what) ?? new Set()).add(run));
+const deaf = (what: string, run: Run) => void heard.get(what)?.delete(run);
+const tell = (what: string, e?: unknown) => [...(heard.get(what) ?? [])].forEach((run) => run(e));
 let entries: State[] = [];
 let index = 1;
 let steps = 0;
 let phone = true;
 class Box {}
 const caret = { inside: false, on: true };
+const inner = { open: false };
 const nodeOf = (name: string): Record<string, unknown> =>
   Object.assign(new Box(), {
     nodeType: 1,
@@ -58,7 +61,7 @@ const nodeOf = (name: string): Record<string, unknown> =>
     style: { setProperty: nothing, removeProperty: nothing },
     textContent: '',
     ...Object.fromEntries(['focus', 'addEventListener', 'removeEventListener', 'setAttribute', 'removeAttribute', 'appendChild', 'insertBefore', 'removeChild'].map((what) => [what, nothing])),
-    querySelector: () => null,
+    querySelector: (what: string) => (inner.open && what === '[aria-expanded="true"]' ? nodeOf('button') : null),
     querySelectorAll: () => [],
     contains: () => caret.inside
   });
@@ -202,4 +205,44 @@ test('a closed block takes its caret off the page, a caret elsewhere stays', asy
     assert.equal(caret.on, !inside);
   }
   caret.inside = false;
+});
+
+const escape = async (more: object = {}) => {
+  tell('keydown', { key: 'Escape', preventDefault: nothing, ...more });
+  await settle();
+};
+
+for (const onPhone of [false, true])
+  test(`escape closes an open block when the focus is nowhere, ${onPhone ? 'phone' : 'computer'}`, async () => {
+    await start(onPhone);
+    page.activeElement = page.body;
+    await escape({ key: 'a' });
+    await escape({ isComposing: true });
+    await escape({ defaultPrevented: true });
+    assert.equal(closed, 0);
+    await escape();
+    assert.equal(closed, 1);
+    await escape();
+    assert.equal(closed, 1);
+    page.activeElement = null;
+  });
+
+test('escape stays with what lies over an open block, or has the focus', async () => {
+  await start(false);
+  page.activeElement = nodeOf('input');
+  await escape();
+  page.activeElement = page.body;
+  page.querySelector = (what: string) => (what.includes('dialog:modal') ? nodeOf('dialog') : null);
+  await escape();
+  page.querySelector = () => null;
+  inner.open = true;
+  await escape();
+  inner.open = false;
+  raiseWindow('dm');
+  await escape();
+  assert.equal(closed, 0);
+  dropWindow('dm');
+  await escape();
+  assert.equal(closed, 1);
+  page.activeElement = null;
 });
