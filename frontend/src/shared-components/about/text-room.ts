@@ -282,6 +282,35 @@ export function keepLook(root: HTMLElement) {
   if (looks.some(([command]) => broken || !document.queryCommandState(command))) window.getSelection()?.collapse(word, 0);
 }
 
+export function markedLink(root: HTMLElement): HTMLElement | null {
+  const at = spotIn(root)?.cloneRange();
+  if (!at?.collapsed) return null;
+  toText(at);
+  const word = at.startContainer;
+  const link = closest(word, 'a[href]', root);
+  const line = lineAt(root, word);
+  if (!(word instanceof Text) || !link || !line || partOf(link, at, true).textContent) return null;
+  if (!ARMED.some(([, , tags, style]) => closest(word, `${tags},[style*="${style}"]`, link))) return null;
+  return /\r[ \n\u200b]*$/.test(rowsOf(boxed(partOf(line, at, true)), '\r')) ? link : null;
+}
+
+export function enterAtLink(root: HTMLElement, link: HTMLElement): boolean {
+  const address = link.getAttribute('href') ?? '';
+  const put = () => {
+    const at = spotIn(root);
+    const moved = at && !link.textContent ? closest(at.startContainer, 'a', root) : null;
+    (moved ?? link).setAttribute('href', address);
+  };
+  root.addEventListener('input', put, { capture: true, once: true });
+  link.removeAttribute('href');
+  try {
+    return document.execCommand('insertParagraph');
+  } finally {
+    root.removeEventListener('input', put, { capture: true });
+    put();
+  }
+}
+
 function placeAt(root: HTMLElement, offset: number): [Node, number] {
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let left = Math.max(0, offset);
