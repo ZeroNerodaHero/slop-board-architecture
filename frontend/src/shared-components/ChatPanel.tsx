@@ -568,6 +568,7 @@ const CALM_FRAMES = 6;
 const REST_MS = 200;
 const CENTRE_PX = 40;
 const CHASE_MS = 3000;
+const CHASE_LOOKS = 60;
 const MOSTLY = 0.9;
 const HANDS = ['wheel', 'touchstart', 'pointerdown'] as const;
 const TYPING = ['keydown', 'input'] as const;
@@ -672,8 +673,12 @@ function rowAim(el: HTMLElement, id: string): { off: number; gap: number; seen: 
   return { off, gap: Math.min(most, most - el.scrollTop - off), seen: shown >= Math.min(at.bottom - at.top, box.bottom - box.top) * MOSTLY };
 }
 
+function atEnd(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX;
+}
+
 function heldAway(el: HTMLElement | null): boolean {
-  return !!el && pressing(el) && el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX;
+  return !!el && pressing(el) && !atEnd(el);
 }
 
 function offCentre(el: HTMLElement, id: string): number {
@@ -1181,6 +1186,7 @@ const ChatLog = memo(function ChatLog({
       let tall = 0;
       let firm = 0;
       let firstSeen = 0;
+      let looks = 0;
       hand.current = false;
       const look = () => {
         const el = scroller.current;
@@ -1188,7 +1194,9 @@ const ChatLog = memo(function ChatLog({
         const held = !!el && pressing(el);
         if (held && row?.seen) letGo();
         const now = performance.now();
+        looks += 1;
         const late = now - start >= AIM_MS;
+        const undrawn = !!el && !row && !held && !hand.current && shown.current.some((l) => l.id === id);
         const still = row && was !== null ? Math.abs(row.off - was) < 1 : !row && was === null;
         calm = still ? calm + 1 : 0;
         if (!still) rested = now;
@@ -1199,7 +1207,7 @@ const ChatLog = memo(function ChatLog({
         const growing = !!el && (held || hand.current) && firm < CALM_FRAMES && now - (firstSeen || start) < AIM_MS;
         if (!found && !growing && (row || late || hand.current || !el)) {
           found = true;
-          const near = !el || (!isAway() && (row && !hand.current ? row.gap : el.scrollHeight - el.scrollTop - el.clientHeight) <= FOLLOW_PX);
+          const near = !el || (!undrawn && !isAway() && (row && !hand.current ? row.gap <= FOLLOW_PX : atEnd(el)));
           landing.current = 0;
           if (near) {
             aim.current = null;
@@ -1229,9 +1237,9 @@ const ChatLog = memo(function ChatLog({
             calm = 0;
           }
         }
-        if (!el || (found && (hand.current || (row?.seen ? late || calm >= CALM_FRAMES : now - start >= CHASE_MS)))) {
+        if (!el || (found && (hand.current || (row?.seen ? late || calm >= CALM_FRAMES : now - start >= CHASE_MS && (!undrawn || looks >= CHASE_LOOKS))))) {
           stopLanding();
-          if (cameDown.current && !heldAway(el)) reachEnd();
+          if (el && cameDown.current && atEnd(el)) reachEnd();
           else noteSpot();
           return;
         }

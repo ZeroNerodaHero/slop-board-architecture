@@ -1405,6 +1405,25 @@ const UNDRAWN = {
   }
 };
 
+const jumpsPastTheEnd = (page, n, atEndMs, lateMs) =>
+  page.evaluate(
+    async ([name, id, atEndMs, lateMs]) => {
+      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+      const list = () => document.querySelector('#chat-lines [data-virtuoso-scroller]');
+      const frame = () => new Promise(requestAnimationFrame);
+      void room.jumpToReply(id);
+      const left = () => list().scrollHeight - list().scrollTop - list().clientHeight > 1000;
+      for (let i = 0; i < 60 && !left(); i++) await frame();
+      if (!left()) throw new Error('the jump never left the end');
+      for (const until = performance.now() + atEndMs; performance.now() < until; await frame()) list().scrollTop = list().scrollHeight;
+      if (!lateMs) return;
+      const real = window.setTimeout;
+      window.setTimeout = (run, ms, ...rest) => real(run, ms === 50 ? lateMs : ms, ...rest);
+      real(() => (window.setTimeout = real), lateMs);
+    },
+    [NAME, lineOf(n).id, atEndMs, lateMs]
+  );
+
 const HASTY = {
   'a jump the list gives up on early still lands': async ({ page }) => {
     const start = await loadMany(page);
@@ -1419,6 +1438,24 @@ const HASTY = {
       if (i % 2) await tell(page, [{ resume: true, frames: 60 }]);
     }
     expect(short.length === 0, `${short.length} of 8 jumps stopped short: ${short.join(', ')}`);
+  },
+  'a jump whose list first runs to its end still lands': async ({ page }) => {
+    const start = await loadMany(page);
+    for (const n of [60, 100, 140]) {
+      await jumpsPastTheEnd(page, start + n, 1500, 0);
+      await page.waitForTimeout(2000);
+      waits(await state(page, start + n), 0, 'a list at its end for 1.5 seconds');
+      await tell(page, [{ resume: true, frames: 90 }]);
+    }
+  },
+  'a jump that landed is not pulled down by late news of the end': async ({ page }) => {
+    const start = await loadMany(page);
+    for (const n of [60, 100, 140]) {
+      await jumpsPastTheEnd(page, start + n, 300, 2000);
+      await page.waitForTimeout(3000);
+      waits(await state(page, start + n), 0, 'a list that heard late that it left its end');
+      await tell(page, [{ resume: true, frames: 90 }]);
+    }
   },
   'a wheel in the middle of a jump is not fought': async ({ page }) => {
     const start = await loadMany(page);
