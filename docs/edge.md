@@ -567,7 +567,7 @@ else
 fi
 ```
 
-8. Read pictures back from the storage itself. `/api/health` says `s3: true` even when every picture is gone, and a page can
+8. Read pictures back from the storage itself. `/api/health` can say `s3: true` when every picture is gone, and a page can
    show a picture from a cache.
 
 ```

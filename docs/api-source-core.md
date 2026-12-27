@@ -745,8 +745,17 @@ wants virtual-hosted. Profile pictures are `avatars/<name>.jpg`.
 says `s3: false`, and picks storage up when it comes, with no restart.
 A real endpoint is checked once: a miss is logged and the api still starts.
 
-`pub`: 2xx from a HEAD of the bucket inside 1.25s (`HEALTH_PROBE`), less than fleet's 1.5s for a
-whole health answer, so storage that hangs does not take the api out of rotation.
+`pub`: 2xx from a HEAD of the bucket and a file that can be read, inside 1.25s (`HEALTH_PROBE`), less than fleet's 1.5s
+for a whole health answer, so storage that hangs does not take the api out of rotation.
+
+`struct Reads`: Files health can ask for: the last `FILES_KEPT` small ones that were read (`good`) and the last ones
+that failed since a read worked (`bad`). A seaweedfs that lost its volumes still answers the bucket with 200 and a
+missing key with 404, so only a file that is there shows it. `good` ones are asked first, `bad` ones fill up to 4.
+
+`async fn files_answer`: True when a file was read or this said true in the last 5s (`READ_COUNTS_FOR`). Otherwise the
+next file in turn, and the others with `NO_FILE` once that one fails or takes `NEXT_FILES_AFTER`. One good read is true
+at once. Without one it takes 4 broken files to say false while the missing one is still a 404, so a damaged or hanging
+file never says that the storage is gone. A failure is not kept, the next question asks again.
 
 `async fn no_key`: A 404 means a missing key only once the bucket was seen. Before that it is
 an error, so a picture is not called missing, and a sweep does not forget it, because the
