@@ -5,6 +5,8 @@ import { test } from 'node:test';
 
 import { createBrowserRouter } from 'react-router-dom';
 
+import { dropWindow, raiseWindow, stackOrder } from '../src/infra/window-stack.ts';
+import type { Low } from '../src/infra/sheet-back.ts';
 import { tab } from './fake-history.ts';
 
 let boots = 0;
@@ -136,7 +138,7 @@ test('the site installs it at the start, and every sheet goes through it', () =>
 
 test('back closes the about preview through the same code', () => {
   const preview = readFileSync(join(import.meta.dirname, '../src/shared-components/about/AboutPreview.tsx'), 'utf8');
-  assert.match(preview, /^  useSheetBack\(onClose, true, true\);$/m);
+  assert.match(preview, /^  useSheetBack\(onClose, true, 'about-preview'\);$/m);
   assert.doesNotMatch(preview, /history|popstate|holdBack/);
 });
 
@@ -423,25 +425,74 @@ test('a window that will not close yet stays the first that back closes, and the
   assert.equal(on.where(), 0);
 });
 
-const turned: [string, (under: { search: number; account: number; chat: number }) => [string, number, boolean][]][] = [
-  ['the search of a page under the account page and a chat', (under) => [['chat', under.chat, true], ['account', under.account, true], ['search', under.search, true]]],
-  ['the notifications opened sideways over a chat', (under) => [['notifications', 7, true], ['chat', under.chat, true]]]
-];
-for (const [what, windows] of turned)
-  for (const upside of [false, true])
-    test(`${what} close from the front after a turn: held ${upside ? 'from the back' : 'from the front'}`, async () => {
-      const on = tab([page('people'), page('group')]);
-      const { holdBack, UNDER } = await boot(on);
-      const order = windows(UNDER);
-      const closed: string[] = [];
-      for (const [name, nth, low] of upside ? [...order].reverse() : order) holdBack({ dismiss: () => void closed.push(name), nth, low, turned: name !== 'search' });
-      for (let i = 1; i <= order.length; i += 1) {
-        on.history.back();
-        await on.settle();
-        assert.deepEqual(closed, order.slice(0, i).map(([name]) => name));
-      }
-      assert.equal(on.where(), 1);
+const WINDOWS: Record<string, { low?: Low; nth?: number }> = {
+  search: { low: true, nth: 0 },
+  pins: { low: true },
+  account: { low: true },
+  group: { low: true },
+  chat: { low: 'dm' },
+  bell: { low: 'notifications' },
+  block: { low: 'about-block' },
+  preview: { low: 'about-preview' },
+  call: { low: 'voice' },
+  dialog: {}
+};
+const closesAfter = async (names: string[], turns: number, builtLast: string[] = []) => {
+  const on = tab([page('people'), page('group')]);
+  const { holdBack, nextSheet } = await boot(on);
+  const closed: string[] = [];
+  const held = names.map((name) => {
+    const { low, nth = nextSheet() } = WINDOWS[name]!;
+    if (typeof low === 'string') raiseWindow(low);
+    const entry = { low, nth, turned: false, dismiss: () => void closed.push(name) };
+    return { name, entry, letGo: holdBack(entry) };
+  });
+  await on.settle();
+  for (let i = 0; i < turns; i += 1) {
+    for (const one of held) one.letGo(true);
+    await new Promise((done) => setTimeout(done, 1));
+    await on.settle();
+    for (const one of [...held].reverse()) {
+      if (builtLast.includes(one.name)) one.entry.nth = nextSheet();
+      one.entry.turned = !builtLast.includes(one.name);
+      one.letGo = holdBack(one.entry);
+    }
+    await on.settle();
+  }
+  for (let i = 1; i <= names.length; i += 1) {
+    on.history.back();
+    await on.settle();
+    assert.equal(closed.length, i, 'one back closes one window');
+  }
+  assert.equal(on.where(), 1);
+  for (const id of stackOrder()) dropWindow(id);
+  return closed.join(' ');
+};
+
+for (const turns of [0, 1, 3]) {
+  for (const [opened, closes] of [
+    ['pins chat bell', 'bell chat pins'],
+    ['group chat bell', 'bell chat group'],
+    ['account chat bell', 'bell chat account'],
+    ['pins account chat bell', 'bell chat account pins'],
+    ['search account chat', 'chat account search'],
+    ['chat pins bell', 'bell chat pins'],
+    ['pins block chat preview', 'preview chat block pins']
+  ] as const)
+    test(`${opened} close from the front after ${turns} turns`, async () => {
+      assert.equal(await closesAfter(opened.split(' '), turns, ['account']), closes);
     });
+
+  test(`of any two windows the one in front closes first after ${turns} turns`, async () => {
+    const under: Record<string, string[]> = { chat: ['pins', 'account', 'group'] };
+    for (const first of Object.keys(WINDOWS))
+      for (const then of Object.keys(WINDOWS)) {
+        if (first === then || then === 'search' || first === 'dialog') continue;
+        const order = under[first]?.includes(then) ? [first, then] : [then, first];
+        assert.equal(await closesAfter([first, then], turns), order.join(' '), `${first}, then ${then}`);
+      }
+  });
+}
 
 const presses = async (on: ReturnType<typeof tab>, times = 1) => {
   for (let i = 0; i < times; i += 1) {

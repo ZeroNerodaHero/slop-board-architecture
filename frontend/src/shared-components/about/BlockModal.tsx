@@ -67,7 +67,7 @@ export function BlockModal({
   const [fit, setFit] = useState<Fit | null>(null);
   useStackedWindow(root, 'about-block');
   useLooseEscape(root, 'about-block', onClose);
-  useSheetBack(onClose, true, true);
+  useSheetBack(onClose, true, 'about-block');
 
   useLayoutEffect(() => {
     const el = root.current;

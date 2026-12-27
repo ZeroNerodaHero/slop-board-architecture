@@ -95,6 +95,13 @@ async function open(browser, engine, { path, out = false, windows = '', size }) 
     const now = await at.now();
     if (now !== want) throw new Error(`${why}: "${want}" became "${now}"`);
   };
+  at.front = (name) =>
+    page.evaluate((sel) => {
+      const box = document.querySelector(sel);
+      const r = box.getBoundingClientRect();
+      const [left, right, top, bottom] = [Math.max(0, r.left), Math.min(innerWidth, r.right), Math.max(0, r.top), Math.min(innerHeight, r.bottom)];
+      return box.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+    }, LAYERS[name]);
   at.tap = (sel) => page.locator(sel).last().tap();
   at.size = async (wide) => {
     const to = wide ? { width: upright.height, height: upright.width } : upright;
@@ -116,7 +123,9 @@ async function open(browser, engine, { path, out = false, windows = '', size }) 
   at.closes = async (...names) => {
     for (let i = 0; i <= names.length; i += 1) {
       await at.shows(names.slice(i), i ? `back press ${i}` : 'before back');
-      if (i < names.length) await at.back();
+      if (i === names.length) break;
+      await until(() => at.front(names[i]), `${names[i]} is drawn in front before back press ${i + 1}`);
+      await at.back();
     }
     const left = await page.evaluate(() => ({ path: location.pathname, sheet: !!history.state?.mobileSheet, steps: history.length }));
     if (left.path !== path || left.sheet || left.steps !== at.steps + 1) throw new Error(`the page after the last sheet: ${JSON.stringify(left)}, ${at.steps} steps at the start`);
@@ -276,6 +285,49 @@ const CASES = {
       await at.shows(['pins'], 'the pins open');
       await at.turn(400, () => bellSideways(at));
       await at.closes('bell', 'pins');
+    }
+  },
+  ...Object.fromEntries(
+    ['pins', 'group'].flatMap((under) => [1, 3].map((turns) => [
+      `the ${under} under a chat under notifications: ${turns} turns`,
+      {
+        ...CLUB,
+        run: async (at) => {
+          await steps[under](at);
+          await at.shows([under], 'the sheet opens');
+          await (under === 'group' ? member(at) : spoke(at));
+          await at.shows([under, 'person'], 'the person opens');
+          await at.tap('#profile-popup-message');
+          await at.shows([under, 'chat'], 'the chat opens');
+          await at.turn(400, () => bellSideways(at));
+          for (let i = 1; i < turns; i += 1) await at.turn(400);
+          await at.closes('bell', 'chat', under);
+        }
+      }
+    ]))
+  ),
+  'the account page under a chat under notifications': {
+    path: '/news',
+    run: async (at) => {
+      await steps.account(at);
+      await at.shows(['account'], 'the account page opens');
+      await steps.chat(at);
+      await at.shows(['account', 'chat'], 'the chat opens');
+      await at.turn(400, () => bellSideways(at));
+      await at.closes('bell', 'chat', 'account');
+    }
+  },
+  'a debug window pressed sideways over a chat': {
+    path: '/news',
+    windows: 'messages',
+    run: async (at) => {
+      await at.shows(['window'], 'the window is there');
+      await steps.account(at);
+      await at.shows(['window', 'account'], 'the account page opens');
+      await steps.chat(at);
+      await at.shows(['window', 'account', 'chat'], 'the chat opens');
+      await at.turn(400, () => at.tap('#inspector-panel header span'));
+      await at.closes('window', 'chat', 'account');
     }
   },
   'notifications opened sideways over a chat': {

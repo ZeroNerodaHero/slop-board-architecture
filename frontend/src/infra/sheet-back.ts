@@ -1,5 +1,7 @@
 import type { createBrowserRouter } from 'react-router-dom';
 
+import { type StackId, stackOrder } from './window-stack.ts';
+
 type Router = ReturnType<typeof createBrowserRouter>;
 type Move = (to: unknown, how?: { replace?: boolean }) => Promise<void>;
 type State = Record<string, unknown> | null;
@@ -20,11 +22,11 @@ export interface SheetPlace {
   turned: boolean;
 }
 
-export const UNDER = { search: 0, account: 0.25, chat: 0.5 } as const;
+export type Low = boolean | StackId;
 
 interface Hold extends Partial<SheetPlace> {
   dismiss: () => void | false;
-  low?: boolean;
+  low?: Low;
 }
 
 const stack: Hold[] = [];
@@ -205,8 +207,15 @@ export function movesAfterSheets(router: Pick<Router, 'navigate'>): void {
 
 export const nextSheet = () => ++opened;
 
+function chatLayer({ low }: Hold): number {
+  const order = stackOrder();
+  const chat = order.indexOf('dm');
+  return typeof low === 'string' && chat >= 0 ? Math.max(0, order.indexOf(low) - chat + 1) : 0;
+}
+
 function isOver(one: Hold, other: Hold): boolean {
-  if (one.low !== other.low && (one.low ? other : one).turned) return !one.low;
+  if (!one.low !== !other.low && (one.low ? other : one).turned) return !one.low;
+  if (one.low && other.low && chatLayer(one) !== chatLayer(other)) return chatLayer(one) > chatLayer(other);
   return (one.nth ?? 0) > (other.nth ?? 0);
 }
 

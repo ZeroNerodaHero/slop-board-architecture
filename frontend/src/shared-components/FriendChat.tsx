@@ -150,7 +150,7 @@ import { ComposerSlot } from '@/shared-components/ComposerSlot';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { type RetryFocus, useRetryFocus } from '@/shared-components/useRetryFocus';
-import { behindBox, closesFirst, closesLast, useLooseEscape } from '@/shared-components/useLooseEscape';
+import { behindBox, closesFirst, useLooseEscape } from '@/shared-components/useLooseEscape';
 import { useStackLayer, useStackPlace } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
@@ -166,7 +166,6 @@ import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle
 import { type Held, heldPlace, movedBy, showSpot, type Spot, spotIn } from '@/infra/keep-place';
 import { cantGrab } from '@/infra/modal-guard';
 import { shouldIgnore } from '@/infra/save-shortcut';
-import { nextSheet, UNDER } from '@/infra/sheet-back';
 import { signPieces } from '@/shared-components/direction-marks';
 
 type DmFailed = FailedLine<DmLine>;
@@ -489,11 +488,6 @@ function sheetHeight(full: boolean, drag: number): string {
   return `min(${SHEET_FULL}, ${SHEET_HALF} + ${Math.max(0, -drag)}px)`;
 }
 
-const backPlace = (nth: number) => {
-  if (!closesFirst('dm')) return nextSheet();
-  return closesLast('dm') ? UNDER.chat : nth;
-};
-
 function useSheet(place: ReturnType<typeof useSheetPlace>, active: boolean, full: boolean, onDismiss: () => void, onFull: () => void) {
   const [entered, setEntered] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -536,7 +530,7 @@ function useSheet(place: ReturnType<typeof useSheetPlace>, active: boolean, full
     return () => window.clearTimeout(done);
   }, [sizing]);
 
-  useSheetBack(() => setLeaving(true), active, true, place);
+  useSheetBack(() => setLeaving(true), active, 'dm', place);
 
   useEffect(() => {
     if (!active) return;
@@ -1001,7 +995,7 @@ export function FriendChat() {
   const chats = useChats();
   const newest = chats[0];
   useStackPlace('dm', open);
-  const place = useSheetPlace(open, backPlace);
+  const place = useSheetPlace(open);
   const sheet = useSheet(
     place,
     mobile && open,
@@ -1014,7 +1008,7 @@ export function FriendChat() {
   const [listed, setListed] = useState(false);
   if (listed && !open) setListed(false);
   if (!listed && open && active === null) setListed(true);
-  useSheetBack(pickDm, mobile && open && listed && active !== null, true, place);
+  useSheetBack(pickDm, mobile && open && listed && active !== null, 'dm', place);
   const { pathname } = useLocation();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [searching, setSearching] = useState(false);

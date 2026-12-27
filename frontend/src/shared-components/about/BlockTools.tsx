@@ -197,7 +197,7 @@ export function BlockSettings({
     setOpen(false);
     if (back && target) document.getElementById(chipId(target))?.focus();
   };
-  useSheetBack(() => shut(true), picking !== null, true);
+  useSheetBack(() => shut(true), picking !== null, 'about-block');
   const onTargetKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!picking) return;
     if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
