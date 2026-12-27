@@ -47,8 +47,10 @@ export function ThreadStar({ phone, thread, newest }: { phone: boolean; thread: 
 }
 
 const TILE_STAR =
-  'absolute inline-flex items-center justify-center rounded-control border border-primaryStroke bg-background/85 text-textPrimary outline-none hover:border-primaryBlue focus-visible:border-primaryBlue'
-const TILE_STAR_OFF = 'opacity-0 group-has-[:focus-visible]/tile:opacity-100 group-hover/tile:opacity-100'
+  'absolute inline-flex items-center justify-center rounded-control border-2 border-transparent outline-none focus-visible:border-primaryBlue'
+const TILE_STAR_EDGE = 'overflow-visible stroke-black/80 [paint-order:stroke] [stroke-linejoin:round] [stroke-width:4]'
+const TILE_STAR_LIT = 'text-primaryBlue hover:brightness-125'
+const TILE_STAR_OFF = 'text-white opacity-0 hover:text-primaryBlue group-has-[:focus-visible]/tile:opacity-100 group-hover/tile:opacity-100'
 
 interface TileStarProps {
   thread: Starred
@@ -73,9 +75,9 @@ export function TileStar({ thread, on, plain, low, onPress }: TileStarProps) {
           onPress?.(e)
           setFavorite(thread, !on)
         }}
-        className={cn(TILE_STAR, low ? 'right-0 top-0 h-[1.125rem] w-[1.125rem]' : 'right-1 top-1 h-6 w-6', lit ? LIT : TILE_STAR_OFF, !lit && (plain ? '[@media(hover:none)]:hidden' : '[@media(hover:none)]:opacity-100'))}
+        className={cn(TILE_STAR, low ? 'right-0 top-0 h-[1.125rem] w-[1.125rem]' : 'right-1 top-1 h-6 w-6', lit ? TILE_STAR_LIT : TILE_STAR_OFF, !lit && (plain ? '[@media(hover:none)]:hidden' : '[@media(hover:none)]:opacity-100'))}
       >
-        <Icon aria-hidden size={low ? 12 : 14} />
+        <Icon aria-hidden size={low ? 12 : 14} className={TILE_STAR_EDGE} />
       </button>
     </Tooltip>
   )

@@ -314,14 +314,7 @@ const TESTS = {
     const kept = await until(page, ({ tiles }) => tiles.length === 2 && tiles.every(({ seen }) => seen === 0), 'both are favorites, with no star at rest');
     await page.locator('#home-favorites-list a').nth(1).hover();
     await until(page, ({ tiles }) => tiles[1].seen === 1 && tiles[0].seen === 0, 'a star under the pointer in the favorites');
-    const [plain, blue] = await page.evaluate(() => {
-      const probe = document.body.appendChild(Object.assign(document.createElement('i'), { className: 'border border-primaryBlue' }));
-      const found = [document.querySelectorAll('#home-favorites-list [data-star]')[1], probe].map((el) => getComputedStyle(el).borderTopColor);
-      probe.remove();
-      return found;
-    });
     await shoot(page, `${engine}-favorites-hover`);
-    expect(plain !== blue, 'a blue circle in the favorites');
     await page.mouse.move(1000, 6);
     expect(slugs(kept) === 't5 t2' && kept.empty === 8, `${slugs(kept)} and ${kept.empty} empty tiles`);
     await star(0).focus();
@@ -329,6 +322,50 @@ const TESTS = {
     await until(page, (now) => slugs(now) === 't2' && now.focus === 't2', 'the focus goes to the next star');
     await page.keyboard.press('Enter');
     await until(page, ({ none, focus }) => none === 'star a thread to keep it here' && focus === 'home-favorites-title', 'none is left');
+  },
+  async onlyTheStar(browser, engine) {
+    for (const [shape, scheme, height] of [['block', 'dark', 900], ['bubble', 'light', 900], ['soft', 'dark', 640]]) {
+      const state = world({ kept: opened(8) });
+      state.watches = [{ ...state.kept[1], at: NOW, unread: 0 }];
+      const page = await visit(await start(browser, state, { shape, scheme, height, scale: SHOTS ? 2 : 1 }));
+      await until(page, ({ tiles }) => tiles.length === 8 && tiles[1].on, 'one favorite among the recent threads');
+      const star = (i) => page.locator('#home-threads [data-star]').nth(i);
+      const drawn = async (i) => {
+        await wait(250);
+        return star(i).evaluate((el) => {
+          const clear = (color) => color === 'transparent' || /[,/] ?0\)$/.test(color);
+          const own = getComputedStyle(el);
+          const icon = getComputedStyle(el.querySelector('svg'));
+          const at = el.getBoundingClientRect();
+          return {
+            around: !clear(own.backgroundColor) || !clear(own.borderTopColor) || own.outlineStyle !== 'none' || own.boxShadow !== 'none',
+            look: `${own.color} ${own.filter}`,
+            edge: icon.stroke !== 'none' && !clear(icon.stroke),
+            seen: own.opacity === '1',
+            at: [at.left, at.top, at.width, at.height].join()
+          };
+        });
+      };
+      for (const i of [1, 2]) {
+        const rest = await drawn(i);
+        expect(rest.seen === (i === 1) && !rest.around && rest.edge, `${shape}: star ${i} at rest: ${JSON.stringify(rest)}`);
+        const { box } = (await look(page)).tiles[i];
+        await page.mouse.move(box.left + 10, box.bottom - 8);
+        const tile = await drawn(i);
+        expect(tile.seen && !tile.around && tile.at === rest.at, `${shape}: star ${i} with the mouse on the tile: ${JSON.stringify([rest, tile])}`);
+        await star(i).hover();
+        const own = await drawn(i);
+        expect(own.seen && !own.around && own.at === rest.at && own.look !== tile.look, `${shape}: star ${i} with the mouse on it: ${JSON.stringify([tile, own])}`);
+        await shoot(page, `${engine}-star-${i}-${shape}`);
+        await park(page);
+      }
+      await star(1).focus();
+      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+      const reached = await drawn(2);
+      expect(reached.seen && reached.around && (await star(2).evaluate((el) => el === document.activeElement)), `${shape}: a ring for the keyboard: ${JSON.stringify(reached)}`);
+      await page.context().close();
+    }
   },
   async noStarLeft(browser, engine) {
     const state = world({ kept: opened(6), watches: starred(20, 4) });
