@@ -82,13 +82,15 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
   });
   const [shown, setShown] = useState(() => (lead ? pictures.filter(({ src }, at) => at === 0 || (!whyPictureGone(src) && pictures.findIndex((one) => one.src === src) === at)).slice(0, PICTURES_MOST) : []));
   const [count] = useState(shown.length);
+  const there = shown.filter(({ src }) => pictures.some((one) => one.src === src));
+  const bare = there.length === 0;
   const card = useRef<HTMLSpanElement>(null);
   const [height] = useState(() => (lead ? pictureHeight(shown.length, { width: lead.naturalWidth, height: lead.naturalHeight }, room.width - 18) : 0));
   const bound = useMemo(() => previewBound(text), [text]);
   const lines = opLines(bound.text, most).slice(0, LINES + 1);
   useLayoutEffect(() => {
-    if (card.current) fitParts(card.current, room.maxHeight, height, count);
-  }, [room, height, count, title, quote, text]);
+    if (card.current) fitParts(card.current, room.maxHeight, bare ? 0 : height, count);
+  }, [room, height, count, bare, title, quote, text]);
   return (
     <span ref={card} data-preview="" data-line-menu={action ? '' : undefined} className={cn(POST_BOX, 'text-xs font-normal')} style={room}>
       <Head item={facts} />
@@ -97,15 +99,15 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
           {signPieces(title)}
         </span>
       )}
-      {shown.length > 0 && (
+      {!bare && (
         <span data-part="pictures" className={cn('block shrink-0 overflow-hidden motion-safe:transition-opacity motion-safe:duration-150', dim && 'opacity-30')} style={{ height }}>
-          <PictureRow count={shown.length} className="h-full">
-            {shown.map((picture, at) => (
+          <PictureRow count={there.length} className="h-full">
+            {there.map((picture) => (
               <PreviewPicture
                 key={picture.src}
                 {...picture}
-                small={at === 0 ? lead : null}
-                mark={shown.length > 2 ? 'sm' : 'md'}
+                small={picture === shown[0] ? lead : null}
+                mark={there.length > 2 ? 'sm' : 'md'}
                 onLost={(src) => setShown((was) => was.filter((one) => one.src !== src))}
               />
             ))}

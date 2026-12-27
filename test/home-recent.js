@@ -567,6 +567,54 @@ const TESTS = {
     await page.locator('#home-recent-list a').nth(2).hover();
     await cardWhen(page, ({ words }) => words?.includes('I only wrote in this one'), 'a thread that was only posted in');
   },
+  async removedPicture(browser) {
+    for (const [width, height, text] of [[1440, 900, 'new words'], [1280, 620, COMMENT]]) {
+      const at = `${width}x${height}`;
+      const kept = [been(0, { text: COMMENT }), been(1)];
+      let answer;
+      const held = new Promise((done) => (answer = done));
+      const page = await open(browser, { kept, width, height, on: (p) => (p === '/api/me/threads' ? held : undefined) });
+      const over = (i) => page.locator('#home-recent-list a').nth(i).hover();
+      await until(page, ({ tiles }) => tiles.length === 2 && tiles.every(({ drawn }) => drawn), `${at}: tiles`);
+      await over(0);
+      const full = await cardWhen(page, ({ pictures }) => pictures.length === 1 && pictures[0].drawn, `${at}: the kept picture`);
+      answer({ posted: [], opened: kept.map((one, i) => ({ ...one, at: null, replies: 7, text: i ? one.text : text, thumb: i ? one.thumb : null })) });
+      await until(page, ({ tiles }) => !tiles[0].src && tiles[1].src, `${at}: the tile without its picture`);
+      const left = await cardWhen(page, ({ pictures }) => pictures.length === 0, `${at}: the removed picture leaves the open card`);
+      expect(left.count === 1 && left.title === kept[0].subject && left.text.startsWith(text.slice(0, 20)), `${at}: the words stay: ${JSON.stringify(left)}`);
+      expect(left.box.bottom - left.box.top < full.box.bottom - full.box.top && within(left.box, left.window), `${at}: no empty place is left: ${JSON.stringify([full.box, left.box])}`);
+      await wait(100);
+      const now = await cardOf(page);
+      await park(page);
+      await cardWhen(page, ({ count }) => count === 0, `${at}: no card with the mouse away`);
+      await over(0);
+      await cardWhen(page, ({ count }) => count === 1, `${at}: the card again`);
+      await wait(100);
+      const again = await cardOf(page);
+      const looks = ({ box, rows, wordsBox, pictures }) => JSON.stringify([box, rows, wordsBox, pictures]);
+      expect(looks(now) === looks(again), `${at}: it looks unlike the card opened again: ${looks(now)} ${looks(again)}`);
+      await over(1);
+      await cardWhen(page, ({ title, pictures }) => title === kept[1].subject && pictures.length === 1 && pictures[0].drawn, `${at}: the other thread keeps its picture`);
+    }
+  },
+  async removedOfSeveral(browser) {
+    const src = (i) => `/api/chat-images/many${i}land`;
+    const post = (images) => ({ postId: 900, board: 'anime', slug: 'c900', subject: 'three pictures', text: COMMENT, kind: 'thread', at: NOW - 6e4, images: images.map((i) => ({ id: `many${i}`, src: src(i), aspect: 1.5 })), audio: null, file: null, reply: null });
+    const last = `1 ${NOW} ${JSON.stringify({ posts: [post([0, 1, 2])] })}`;
+    for (const [gone, rest] of [['the first', [1, 2]], ['the last', [0, 1]], ['none', [0, 1, 2]], ['all', []]]) {
+      let answer;
+      const feed = new Promise((done) => (answer = done));
+      const page = await open(browser, { on: (p) => (p === '/api/feed' ? feed : undefined), before: { content: `localStorage.setItem('last:feed', ${JSON.stringify(last)})` } });
+      const row = page.locator('a[href="/board/anime/c900#p900"]');
+      await page.waitForFunction(() => document.querySelector('a[href="/board/anime/c900#p900"] img')?.naturalWidth > 0);
+      await row.hover({ position: { x: 200, y: 10 } });
+      const was = await cardWhen(page, ({ pictures }) => pictures.length === 3 && pictures.every(({ drawn }) => drawn), `${gone}: three pictures`);
+      answer({ posts: [{ ...post(rest), text: 'new words' }] });
+      const now = await cardWhen(page, ({ text }) => text === 'new words', `${gone}: the new words`);
+      expect(now.pictures.map((one) => one.src).join() === rest.map(src).join(), `${gone}: the card shows ${now.pictures.map((one) => one.src)}`);
+      expect(now.pictures.every(({ drawn, box }) => drawn && near(box.bottom - box.top, was.pictures[0].box.bottom - was.pictures[0].box.top)), `${gone}: the others stay drawn and as high: ${JSON.stringify([was.pictures, now.pictures])}`);
+    }
+  },
   async steady(browser) {
     const kept = mixed(10);
     const page = await open(browser, { kept });
