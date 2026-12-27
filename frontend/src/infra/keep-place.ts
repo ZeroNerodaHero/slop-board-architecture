@@ -1,8 +1,8 @@
 export type Place = { id: string; top: number }[];
 
-export function placeIn(el: HTMLElement, off = 0): Place {
+export function placeIn(el: HTMLElement): Place {
   const box = el.getBoundingClientRect();
-  const rows = [...el.querySelectorAll<HTMLElement>('[data-id]')].map((row) => ({ id: row.dataset.id ?? '', top: row.getBoundingClientRect().top - box.top - off }));
+  const rows = [...el.querySelectorAll<HTMLElement>('[data-id]')].map((row) => ({ id: row.dataset.id ?? '', top: row.getBoundingClientRect().top - box.top }));
   return rows.filter((row) => row.top >= 0 && row.top < box.height);
 }
 
@@ -50,19 +50,39 @@ export function backTo(el: HTMLElement, place: Place): void {
   }
 }
 
-export type Resized = { place: Place; scroll: number };
+type Edge = 'top' | 'bottom';
+
+export type Resized = { place: { id: string; at: number }[]; scroll: number; edge: Edge };
 
 const byReader = (el: HTMLElement): number => el.scrollTop - corrected(el);
 
-export function offPlace(el: HTMLElement, { place, scroll }: Resized): number | null {
-  for (const { id, top } of place) {
+export function offPlace(el: HTMLElement, { place, scroll, edge }: Resized): number | null {
+  for (const { id, at } of place) {
     const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
-    if (row) return row.getBoundingClientRect().top - el.getBoundingClientRect().top - top + byReader(el) - scroll;
+    if (row) return row.getBoundingClientRect()[edge] - el.getBoundingClientRect().top - at + byReader(el) - scroll;
   }
   return null;
 }
 
-export const resizedNow = (el: HTMLElement, off = 0): Resized => ({ place: placeIn(el, off), scroll: byReader(el) });
+export function resizedNow(el: HTMLElement, off = 0, edge: Edge = 'top'): Resized {
+  const from = el.getBoundingClientRect().top + off;
+  const place = [...el.querySelectorAll<HTMLElement>('[data-id]')].flatMap((row) => {
+    const box = row.getBoundingClientRect();
+    return box.top >= from ? [{ id: row.dataset.id ?? '', at: box[edge] - from }] : [];
+  });
+  return { place, scroll: byReader(el), edge };
+}
+
+export function shiftToStay(was: readonly { id: string }[], now: readonly { id: string }[], from: string | undefined): number | null {
+  const at = was.findIndex(({ id }) => id === from);
+  if (at < 0) return null;
+  const places = new Map(now.map(({ id }, i) => [id, i]));
+  for (let i = at; i < was.length; i++) {
+    const to = places.get(was[i]!.id);
+    if (to !== undefined) return i - to;
+  }
+  return null;
+}
 
 const RESIZED_FRAMES = 6;
 const MOST_RESIZED_FRAMES = 30;

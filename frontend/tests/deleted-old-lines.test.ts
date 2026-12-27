@@ -1028,7 +1028,9 @@ for (const [what, next] of [['switching accounts', 'cat'], ['signing out', null]
 test('the panel is told to keep its place once for an answer that changes held lines, and not for one that changes none', async () => {
   lines = many(1, 300)
   await readTwoPagesUp()
-  const told = () => store.get(chat().resizedAtom)
+  let times = 0
+  store.sub(chat().resizedAtom, () => times++)
+  const told = () => times
   const start = told()
   await drop()
   await link()
@@ -1049,7 +1051,9 @@ test('the panel is told to keep its place once for an answer that changes held l
 test('the panel is told to keep its place for a reaction that takes or frees room on a held line, and not for one more of the same', async () => {
   lines = many(1, 300)
   await readTwoPagesUp()
-  const told = () => store.get(chat().resizedAtom)
+  let times = 0
+  store.sub(chat().resizedAtom, () => times++)
+  const told = () => times
   const start = told()
   const names = Array.from({ length: 10 }, (_, i) => `u${i}`)
   hearReact(150, 'up', names[0]!, true)
@@ -1138,3 +1142,57 @@ for (const [what, first, next] of [['switching accounts', 'ann', 'cat'], ['signi
       assert.deepEqual(seenOn(280), [{ fire: ['bob', ...(next ? [next] : [])] }, 'mine'])
       assert.equal(lineAt(280)?.reactions?.[0]?.me, next ? true : undefined)
     })
+
+const placesNoted = () => {
+  const noted: { edge: string; lines: number[] }[] = []
+  const off = store.sub(chat().resizedAtom, () => noted.push({ edge: store.get(chat().resizedAtom).edge, lines: shown() }))
+  return { noted, off }
+}
+
+test('a deleted line has the place noted while the line is still there, by the lower edge', async () => {
+  await enter()
+  await link()
+  const { noted, off } = placesNoted()
+  chat().removeLine('2-0', 'general')
+  off()
+  assert.deepEqual(noted, [{ edge: 'bottom', lines: [1, 2, 3] }])
+  assert.deepEqual(shown(), [1, 3])
+})
+
+test('a line that is not in the open channel leaves the place alone', async () => {
+  others = { games: many(11, 13) }
+  await enter()
+  await link()
+  const { noted, off } = placesNoted()
+  chat().removeLine('12-0', 'games')
+  chat().removeLine('99-0', 'general')
+  off()
+  assert.deepEqual(noted, [])
+  assert.deepEqual(shown(), [1, 2, 3])
+})
+
+test('an own deletion that is refused has the place noted when the line goes and when it comes back', async () => {
+  await enter()
+  await link()
+  refuse = true
+  const { noted, off } = placesNoted()
+  chat().deleteOwn(store.get(chat().linesAtom).find((line) => line.id === '2-0')!)
+  await settle()
+  off()
+  assert.deepEqual(noted, [{ edge: 'bottom', lines: [1, 2, 3] }, { edge: 'bottom', lines: [1, 3] }])
+  assert.deepEqual(shown(), [1, 2, 3])
+})
+
+test('lines found deleted after a lost connection have the place noted before each goes', async () => {
+  await enter()
+  await link()
+  await drop()
+  without(1)
+  without(2)
+  const { noted, off } = placesNoted()
+  await link()
+  off()
+  assert.deepEqual(noted.map(({ edge }) => edge), noted.map(() => 'bottom'))
+  assert.deepEqual(noted[0]?.lines, [1, 2, 3])
+  assert.deepEqual(shown(), [3])
+})

@@ -2,10 +2,16 @@ import type { Plugin } from 'vite';
 
 const REPAIRS = [
   ['return _o(a, [p, ...R]);', 'return _o(et(c), [p, ...R]);'],
-  ['(a -= yn(-a, R)), N(i, a);', '(a -= yn(-a, R)), N(e, !0), late = [], N(i, a), N(e, !1);'],
+  [
+    '(a -= yn(-a, R)), N(i, a);',
+    `(a -= yn(-a, R));
+          const lands = et(e);
+          lands ? (moved += a, late = shifted(late, a)) : (late = [], N(e, !0)), N(i, a), lands || N(e, !1);`
+  ],
   [
     'const n = j(), o = j(), r = pt(o, 0), s = j(), i = j(), l = y(0), u = y([]),',
     `let late = [], moved = 0, moving = !1;
+    const shifted = (ranges, by) => ranges.filter((a) => a.endIndex + by >= 0).map((a) => ({ ...a, endIndex: a.endIndex + by, startIndex: Math.max(0, a.startIndex + by) }));
     X(e, (a) => {
       a || late.length === 0 || queueMicrotask(() => N(n, late.splice(0)));
     });
@@ -15,14 +21,22 @@ const REPAIRS = [
     'Re(n, x),',
     `Re(v(n, M((a) => {
           if (moving || !et(e)) return !0;
-          return late.push(...a.map((p) => ({ ...p, endIndex: p.endIndex + moved, startIndex: p.startIndex + moved }))), !1;
+          return late.push(...shifted(a, moved)), !1;
         })), x),`
   ],
   ['N(e, !0), N(s, a + yn(a, p));', 'moved = (et(e) ? moved : 0) + a + yn(a, p), N(e, !0), moving = !0, N(s, a + yn(a, p)), moving = !1;'],
   [
     '        k((S) => ({ top: -S }))\n',
     `        D(t, i),
-        M(([S, w, L]) => !L || !cr() || !navigator.maxTouchPoints || (cutWaits = !0, N(t, w + S), !1)),
+        M(([S, w, L]) => {
+          const waits = L && cr() && navigator.maxTouchPoints > 0;
+          waits && (cutWaits = !0);
+          if (!busy) return !waits || (N(t, w + S), !1);
+          owed -= S;
+          if (waits) return kept += S, !1;
+          const page = c;
+          return page && (page.by -= S, page.offset = kept + owed), N(t, kept + owed), page === null;
+        }),
         k(([S]) => ({ top: -S, cut: !0 }))
 `
   ],

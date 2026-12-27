@@ -214,7 +214,9 @@ test('a reply in an encrypted channel says deleted when its line is deleted, and
 })
 
 test('the panel is told to keep its place when an encrypted line opens and when its link preview is hidden, once each', async () => {
-  const told = () => store.get(chat.resizedAtom)
+  let times = 0
+  store.sub(chat.resizedAtom, () => times++)
+  const told = () => times
   const line = () => store.get(chat.linesAtom).find((l) => l.id === 's301')
   const start = told()
   hear({ type: 'group', group: 'club', what: 'sealed', channel: 'clips', line: await sealedBy(301, 'see this', CLIPS, 'clips', null, { url: 'https://a.example/', title: 'a page' }) })

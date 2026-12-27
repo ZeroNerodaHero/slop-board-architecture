@@ -79,7 +79,7 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
-import { backTo, correct, keepResized, type LineSpot, lineSpotIn, offPlace, type Place, placeIn, type Resized, resizedNow, showLineSpot } from '@/infra/keep-place';
+import { backTo, correct, keepResized, type LineSpot, lineSpotIn, offPlace, placeIn, type Resized, resizedNow, shiftToStay, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
 import { forgetScroll, glidesOn, handOn, keepFocus, noteScrollUp, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf, compareIds } from '@/infra/rt/wire';
@@ -737,7 +737,6 @@ const ChatLog = memo(function ChatLog({
   const landing = useRef(back ? -1 : 0);
   const unplace = useRef<(() => void) | null>(null);
   const cameDown = useRef(false);
-  const kept = useRef<Place | null>(null);
   const resized = useRef<Resized | null>(null);
   const holding = useRef<{ was: Resized; stop: () => void } | null>(null);
   const unshift = useRef<{ off: () => number; stop: () => void } | null>(null);
@@ -753,8 +752,15 @@ const ChatLog = memo(function ChatLog({
   const [pre, setPre] = useState({ firstId, restore: false, cut: false, index: FIRST_INDEX });
   const paused = useAtomValue(room.pausedAtom);
   const [drawn, setDrawn] = useState(lines);
-  if (lines !== drawn) setDrawn(lines);
-  if (firstId !== pre.firstId) {
+  const [stays, setStays] = useState<string | undefined>(undefined);
+  const shift = lines === drawn ? null : shiftToStay(drawn, lines, stays);
+  if (lines !== drawn) {
+    setDrawn(lines);
+    setStays(undefined);
+  }
+  if (shift !== null) {
+    if (shift !== 0 || firstId !== pre.firstId) setPre({ firstId, restore: shift < 0, cut: false, index: pre.index + shift });
+  } else if (firstId !== pre.firstId) {
     const firstAt = pre.firstId !== undefined ? lines.findIndex((l) => l.id === pre.firstId) : -1;
     const have = new Set(firstAt < 0 && paused ? lines.map((l) => l.id) : []);
     const gone = Math.max(0, drawn.findIndex((l) => have.has(l.id)));
@@ -1341,15 +1347,6 @@ const ChatLog = memo(function ChatLog({
     };
   }, [pre, holdResized]);
 
-  useEffect(
-    () =>
-      store.sub(room.droppedAtom, () => {
-        const el = scroller.current;
-        kept.current = el && !following.current && !aim.current ? placeIn(el) : null;
-      }),
-    [room]
-  );
-
   useEffect(() => dropHeld, [dropHeld]);
 
   useEffect(
@@ -1358,30 +1355,11 @@ const ChatLog = memo(function ChatLog({
         const el = scroller.current;
         if (following.current || aim.current) dropHeld();
         const off = () => (el && holding.current ? offPlace(el, holding.current.was) : unshift.current?.off()) ?? 0;
-        resized.current = el && !following.current && !aim.current ? resizedNow(el, off()) : null;
+        resized.current = el && !following.current && !aim.current ? resizedNow(el, off(), store.get(room.resizedAtom).edge) : null;
+        setStays(resized.current?.place[0]?.id);
       }),
     [room, dropHeld]
   );
-
-  useLayoutEffect(() => {
-    const place = kept.current;
-    const el = scroller.current;
-    kept.current = null;
-    if (!place || !el) return;
-    let frame = 0;
-    const moved = new MutationObserver(() => backTo(el, place));
-    const fix = (passes: number) => {
-      backTo(el, place);
-      if (passes > 0) frame = requestAnimationFrame(() => fix(passes - 1));
-      else moved.disconnect();
-    };
-    moved.observe(el, { attributes: true, childList: true, subtree: true });
-    fix(4);
-    return () => {
-      cancelAnimationFrame(frame);
-      moved.disconnect();
-    };
-  }, [lines]);
 
   useInsertionEffect(() => {
     const el = scroller.current;
@@ -1517,7 +1495,8 @@ const ChatLog = memo(function ChatLog({
       computeItemKey={(_, line) => line.id}
       increaseViewportBy={{ top: OLDER_PX, bottom: 900 }}
       itemContent={(index, kept) => {
-        const i = index - pre.index;
+        const near = index - pre.index;
+        const i = lines[near]?.id === kept.id ? near : lines.findIndex(({ id }) => id === kept.id);
         if (!lines[i]) return <div className="invisible">{rowNode([kept], 0, ctx)}</div>;
         return <div style={{ paddingTop: rowTopPad(lines, i, ctx.shape) }}>{rowNode(lines, i, ctx)}</div>;
       }}

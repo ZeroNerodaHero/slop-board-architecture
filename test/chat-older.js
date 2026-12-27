@@ -229,6 +229,7 @@ async function open(browser, view, mobile, count, hasty, far) {
   });
   const page = await context.newPage();
   page.saves = (lines) => all.push(...lines.filter((line) => !all.some((have) => have.id === line.id)));
+  page.loses = (ids) => all.splice(0, all.length, ...all.filter((line) => !ids.includes(line.id)));
   page.touch = mobile;
   await page.goto(`${BASE}/groups/${NAME}`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#chat-lines', { timeout: 30000, state: 'attached' });
@@ -321,6 +322,7 @@ async function lands(page, read, steps, rest = 30, end = rest, grows = 0) {
   return page.evaluate(
     async ([name, read, steps, rest, end, limit, grows]) => {
       const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+      const { store } = await import('/src/infra/store.ts');
       const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
       const row = () => list.querySelector(`[data-id="${read}"]`);
       const ids = steps.flat().flatMap(({ id }) => id ?? []);
@@ -331,6 +333,8 @@ async function lands(page, read, steps, rest = 30, end = rest, grows = 0) {
       const act = (frame) => {
         if (frame.type === 'group') window.hears(frame);
         else if (frame.type === 'busy') for (const until = performance.now() + frame.ms; performance.now() < until; );
+        else if (frame.type === 'own') room.deleteOwn(store.get(room.linesAtom).find(({ id }) => id === frame.id));
+        else if (frame.missed) room.dropLines('general', [frame.id]);
         else room.onWire(frame, 'general');
       };
       const tops = [];
@@ -413,6 +417,67 @@ async function landsInTurn(page, change) {
   expect(most < 4, `the line being read moved ${most}px`);
   return `${most.toFixed(1)}px`;
 }
+
+const gone = (ids) => ids.map((id) => ({ type: 'delete', id }));
+
+async function lineInView(page) {
+  const { rows } = await look(page);
+  const read = rows.filter(({ top }) => top >= EDGE_PX)[1].id;
+  return { read, above: rows.filter(({ bottom }) => bottom <= 0).map(({ id }) => id), at: await topOf(page, read) };
+}
+
+async function atRest(page) {
+  await wheelUntil(page, atLine(page, 150));
+  await settled(page);
+  return lineInView(page);
+}
+
+async function linesGo(page, read, steps, rest = 30) {
+  const at = await topOf(page, read);
+  const ids = steps.flat().flatMap(({ type, id }) => (type === 'delete' ? [id] : []));
+  page.loses(ids);
+  const { tops } = await lands(page, read, steps, rest, 30);
+  const left = (await look(page)).rows.filter(({ id }) => ids.includes(id));
+  expect(left.length === 0, `${left.length} deleted lines are still there`);
+  expect(tops.length > 30, `only ${tops.length} frames were seen`);
+  return Math.max(mostMoved(tops, at), Math.abs((await topOf(page, read)) - at));
+}
+
+const stood = (most) => {
+  expect(most < 4, `the line being read moved ${most}px`);
+  return `${most.toFixed(1)}px`;
+};
+
+const drawnAbove = async (page) => (await lineInView(page)).above;
+
+const goAsPageLands = (page, ids, late) =>
+  page.evaluate(
+    async ([name, ids, late]) => {
+      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+      const { store } = await import('/src/infra/store.ts');
+      const had = store.get(room.linesAtom)[0].id;
+      const go = () => ids.forEach((id) => room.onWire({ type: 'delete', id }, 'general'));
+      const say = (left) => (left ? requestAnimationFrame(() => say(left - 1)) : go());
+      if (late < 0) return requestAnimationFrame(go);
+      if (late === 'put') {
+        const list = document.querySelector('#chat-lines [data-testid=virtuoso-item-list]');
+        const put = new MutationObserver(() => {
+          if (!parseFloat(list.style.marginTop)) return;
+          put.disconnect();
+          go();
+        });
+        return put.observe(list, { attributes: true, attributeFilter: ['style'] });
+      }
+      const stop = store.sub(room.linesAtom, () => {
+        if (store.get(room.linesAtom)[0].id === had) return;
+        stop();
+        queueMicrotask(() => say(late));
+      });
+    },
+    [NAME, ids, late]
+  );
+
+const isHead = (id) => numberOf(id) % 2 === 0;
 
 async function readsOn(page, net, dy, late = 0, still = STILL_PX) {
   let open;
@@ -530,7 +595,8 @@ const tell = (page, steps) => {
         window.pauses = [];
         store.sub(room.pausedAtom, () => window.pauses.push(store.get(room.pausedAtom)));
       }
-      for (const { lines, jump, resume, frames } of steps) {
+      for (const { lines, jump, resume, frames, gone } of steps) {
+        if (gone) room.onWire({ type: 'delete', id: gone }, 'general');
         for (const line of lines ?? []) room.onWire({ ...line, type: 'message' }, 'general');
         if (jump) void room.jumpToReply(jump);
         if (resume) room.resume(true);
@@ -722,6 +788,134 @@ const CASES = {
     expect(most < STILL_PX, `the line being read moved ${most}px`);
     return `${most.toFixed(1)}px`;
   },
+  'a deleted line above the line being read does not move it': async ({ page }) => {
+    const { read } = await atRest(page);
+    let most = 0;
+    for (const nth of [-1, -3, -8]) most = Math.max(most, await linesGo(page, read, [gone([(await drawnAbove(page)).at(nth)])]));
+    return stood(most);
+  },
+  'the first line of a group deleted above the line being read does not move it': async ({ page }) => {
+    await atRest(page);
+    const next = (await look(page)).seen.find(({ id, top }) => !isHead(id) && top > 0);
+    await wheel(page, Math.floor(next.top));
+    await settled(page);
+    const { read, above } = await lineInView(page);
+    expect(above.at(-1) === lineOf(numberOf(next.id) - 1).id, `line ${numberOf(above.at(-1))} is the last above the screen, not the head of line ${numberOf(next.id)}`);
+    const tall = async () => (await look(page)).rows.filter(({ id }) => id === next.id).map(({ top, bottom }) => bottom - top)[0];
+    const bare = await tall();
+    const most = await linesGo(page, read, [gone([above.at(-1)])]);
+    const named = await tall();
+    const names = await page.evaluate(() => localStorage.getItem('settings.chatStyle') !== '"log"');
+    expect(!names || named - bare > 10, `the next line is ${bare}, then ${named}px tall`);
+    return `${stood(most)}, the next line grew ${named - bare}px`;
+  },
+  'several lines deleted at once above the line being read do not move it': async ({ page }) => {
+    const { read } = await atRest(page);
+    let most = 0;
+    for (const count of [3, 10]) most = Math.max(most, await linesGo(page, read, [gone((await drawnAbove(page)).slice(-count))]));
+    return stood(most);
+  },
+  'lines deleted in frames right after each other above the line being read do not move it': async ({ page }) => {
+    const { read } = await atRest(page);
+    let most = 0;
+    for (const rest of [1, 2]) most = Math.max(most, await linesGo(page, read, (await drawnAbove(page)).slice(-5).map((id) => gone([id])), rest));
+    return stood(most);
+  },
+  'a line deleted far above the drawn ones does not move the line being read': async ({ page }) => {
+    const { read } = await atRest(page);
+    const { first } = await heldBy(page);
+    const drawn = numberOf((await look(page)).rows[0].id);
+    expect(drawn > numberOf(first) + 1, `line ${numberOf(first)} is the first, line ${drawn} the first drawn`);
+    let most = 0;
+    for (const n of [numberOf(first) + 1, numberOf(first)]) most = Math.max(most, await linesGo(page, read, [gone([lineOf(n).id])]));
+    return stood(most);
+  },
+  'a long run of lines deleted above the line being read does not move it': async ({ page }) => {
+    const { read } = await atRest(page);
+    const n = numberOf(read);
+    return stood(await linesGo(page, read, [gone(Array.from({ length: 45 }, (_, i) => lineOf(n - 47 + i).id))]));
+  },
+  'a deleted line drawn long after it went does not move the line being read': async ({ page }) => {
+    const { read, above } = await atRest(page);
+    return stood(await linesGo(page, read, [[...gone([above.at(-1)]), { type: 'busy', ms: BUSY_MS }]]));
+  },
+  'a deleted line with a picture above the line being read does not move it': async ({ page }) => {
+    const { above } = await atRest(page);
+    const id = above.at(-2);
+    await page.evaluate(async ([name, id]) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).patchLine('general', id, (line) => ({ ...line, images: ['p1'], image: 'p1' })), [NAME, id]);
+    await page.waitForTimeout(PICTURE_MS);
+    await settled(page);
+    const { rows } = await look(page);
+    const { top, bottom } = rows.find((row) => row.id === id);
+    await wheel(page, bottom + 60);
+    await settled(page);
+    const { read } = await lineInView(page);
+    expect(bottom - top > 100 && (await drawnAbove(page)).includes(id), `the line with the picture is ${bottom - top}px tall`);
+    return `${stood(await linesGo(page, read, [gone([id])]))}, the line was ${Math.round(bottom - top)}px tall`;
+  },
+  'a run of lines deleted with the whole screen shows the lines beside it': async ({ page }) => {
+    await atRest(page);
+    const { seen } = await look(page);
+    const [from, to] = [numberOf(seen[0].id) - 25, numberOf(seen.at(-1).id) + 5];
+    const ids = Array.from({ length: to - from + 1 }, (_, i) => lineOf(from + i).id);
+    page.loses(ids);
+    await lands(page, seen[0].id, [gone(ids)]);
+    const now = (await look(page)).seen.map(({ id }) => numberOf(id));
+    expect(now.some((n) => n >= from - 6 && n <= to + 1), `lines ${from} to ${to} went, lines ${now[0]} to ${now.at(-1)} are on screen`);
+    return `lines ${from} to ${to} went, lines ${now[0]} to ${now.at(-1)} are on screen`;
+  },
+  'a deleted line that comes back above the line being read does not move it': async ({ page }) => {
+    const { read, above, at } = await atRest(page);
+    let refuse;
+    const refused = new Promise((done) => (refuse = done));
+    await page.context().route(/\/channels\/general\/messages\//, async (route) => {
+      await refused;
+      return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"database error"}' });
+    });
+    await page.exposeFunction('landsToo', async () => {
+      await page.waitForFunction((id) => !document.querySelector(`#chat-lines [data-id="${id}"]`), above.at(-1));
+      await page.waitForTimeout(300);
+      refuse();
+    });
+    const { tops } = await lands(page, read, [[{ type: 'own', id: above.at(-1) }]], 30, 60);
+    expect((await drawnAbove(page)).at(-1) === above.at(-1), 'the line did not come back');
+    return stood(Math.max(mostMoved(tops, at), Math.abs((await topOf(page, read)) - at)));
+  },
+  'lines found deleted after a lost connection do not move the line being read': async ({ page }) => {
+    const { read } = await atRest(page);
+    let most = 0;
+    for (const count of [1, 12]) most = Math.max(most, await linesGo(page, read, [(await drawnAbove(page)).slice(-count).map((id) => ({ type: 'delete', id, missed: true }))]));
+    return stood(most);
+  },
+  'a wheel while lines above are deleted goes its full way': async ({ page }) => {
+    await atRest(page);
+    const above = await drawnAbove(page);
+    const off = await wheelsFull(page, -200, 5, (i) => tell(page, [{ gone: above.at(-14 - i) }]));
+    return `${off.toFixed(1)}px off`;
+  },
+  'lines deleted above the newest line leave the chat at its end': async ({ page }) => {
+    const rows = (await look(page)).rows.map(({ id }) => id);
+    for (const ids of [[rows.at(-30)], rows.slice(-12, -4), [rows.at(-1)]]) {
+      page.loses(ids);
+      await tell(page, ids.map((id) => ({ gone: id })));
+      await page.waitForTimeout(500);
+      follows(await state(page, 261), `after ${ids.length} deleted lines`);
+    }
+    await tell(page, [{ lines: run(262, 2) }]);
+    await page.waitForTimeout(500);
+    const now = await state(page, 263);
+    follows(now, 'after a new line');
+    expect(now.top !== null, 'the new line is not on screen');
+  },
+  'a line deleted at the top edge or below leaves the lines on screen': async ({ page }) => {
+    const { read } = await atRest(page);
+    const { rows, client } = await look(page);
+    const below = rows.find(({ top }) => top > client).id;
+    const here = rows[rows.findIndex(({ id }) => id === read) + 2].id;
+    const first = rows.find(({ top }) => top >= 0).id;
+    const after = rows[rows.findIndex(({ id }) => id === read) + 4].id;
+    return stood(Math.max(await linesGo(page, read, [gone([below])]), await linesGo(page, read, [gone([here])]), await linesGo(page, after, [gone([first])])));
+  },
   'search results close back to the same place': async ({ page }) => {
     await wheelUntil(page, atLine(page, 150));
     await comeToRest(page);
@@ -809,6 +1003,29 @@ const LONG = {
     }
     expect(most < 4, `the line being read is ${most}px off`);
     return `${most.toFixed(1)}px`;
+  },
+  'lines deleted as an older page lands do not move the line being read': async ({ page, net }) => {
+    let most = 0;
+    for (const [late, count] of [[0, 1], [1, 1], ['put', 1], [0, 8], [2, 8], [-1, 8]]) {
+      let open;
+      net.gate = new Promise((done) => (open = done));
+      const asked = net.older.length;
+      expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
+      await settled(page);
+      const { read, at, above } = await lineInView(page);
+      const ids = above.slice(-count);
+      const { first } = await heldBy(page);
+      await goAsPageLands(page, ids, late);
+      const watch = lands(page, read, [[{ type: 'none' }]], 60);
+      open();
+      const { tops } = await watch;
+      net.gate = null;
+      page.loses(ids);
+      expect(numberOf((await heldBy(page)).first) < numberOf(first), 'the older page did not arrive');
+      expect(!(await look(page)).rows.some(({ id }) => ids.includes(id)), 'a deleted line is still there');
+      most = Math.max(most, Math.abs((await topOf(page, read)) - at), mostMoved(tops.slice(-30), at));
+    }
+    return stood(most);
   },
   'the line being read stays put': async ({ page, net }) => {
     const moved = [];
