@@ -718,6 +718,12 @@ words is drawn beside it (`ExplorePage`, `ServerPage`, `BoardStage`), and a page
 (`LinkPage`, `AdminPage`), which carries it over. A window opened from a button in the bar goes through `WindowKeeper`.
 `test/page-turn.js` checks all three.
 
+The swap happens in the `resize` event. Chromium has listed the pictures with a width based `srcset` by then, tells them the new size a
+moment later, and a picture that has just left the page goes back on that list for good and holds its whole old page. So one step after a
+turn `forgetLeftPictures` (`frontend/src/infra/left-pictures.ts`) puts what left into an empty fragment and takes it out again, which drops
+it from the list. The swap itself may not wait for that step: a listener of the old page that hears the new size first would save it, as the
+messages window does with its box. `test/turn-keeps-nothing.js` counts what stays behind.
+
 `export function HomeLink`: Back (where the back trail says, or home), to the left of a page's title: a caret alone, named for
 screen readers and for nobody else. The one icon without a tooltip (tooltips.mdc): the row
 is pinned to the window's top edge, so above the caret there is no room for one, and under
