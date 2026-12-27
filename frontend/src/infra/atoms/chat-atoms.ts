@@ -385,8 +385,7 @@ export class ChatRoom {
   readonly deletedAtom: PrimitiveAtom<ReadonlySet<string>> = atom<ReadonlySet<string>>(new Set<string>());
   private readonly deleting = new Map<string, string>();
   readonly flashAtom: PrimitiveAtom<string | null> = atom<string | null>(null);
-  readonly droppedAtom: PrimitiveAtom<number> = atom(0);
-  readonly resizedAtom: PrimitiveAtom<number> = atom(0);
+  readonly resizedAtom: PrimitiveAtom<{ edge: 'top' | 'bottom' }> = atom<{ edge: 'top' | 'bottom' }>({ edge: 'top' });
   readonly late = new LateChanges<ChatLine>();
 
   readonly visibleLinesAtom: Atom<ChatLine[]>;
@@ -780,7 +779,11 @@ export class ChatRoom {
 
   private resizes(channel: string | null, changes: (line: ChatLine) => boolean) {
     const drawn = (line: ChatLine) => this.list.draws?.(line.id) ?? true;
-    if ((channel === null || channel === this.channel) && store.get(this.linesAtom).some((line) => changes(line) && drawn(line))) store.set(this.resizedAtom, store.get(this.resizedAtom) + 1);
+    if ((channel === null || channel === this.channel) && store.get(this.linesAtom).some((line) => changes(line) && drawn(line))) this.notePlace('top');
+  }
+
+  private notePlace(edge: 'top' | 'bottom') {
+    store.set(this.resizedAtom, { edge });
   }
 
   setEmbed(id: string, embed: LinkEmbed | null, channel: string | null = null) {
@@ -860,8 +863,10 @@ export class ChatRoom {
     const to = newer < 0 ? now.length : newer;
     const back = this.openNow(line.channel === undefined ? line : { ...line, channel });
     const next = [...now.slice(0, to), back, ...now.slice(to)];
-    if (here) store.set(this.linesAtom, next);
-    else this.tails.set(channel, this.trim(channel, next, LEFT_LINES));
+    if (here) {
+      this.notePlace('bottom');
+      store.set(this.linesAtom, next);
+    } else this.tails.set(channel, this.trim(channel, next, LEFT_LINES));
   }
 
   removeLine(id: string, channel: string | null = null) {
@@ -899,7 +904,10 @@ export class ChatRoom {
       const next = drop(lines);
       if (this.olderEdge.id === id && oldestOf(lines) === id) this.olderEdge.id = oldestOf(next);
       if (this.newerEdge.id === id && lines.at(-1)?.id === id) this.newerEdge.id = next.at(-1)?.id;
-      if (next !== lines) store.set(this.linesAtom, next);
+      if (next !== lines) {
+        this.notePlace('bottom');
+        store.set(this.linesAtom, next);
+      }
     }
     const results = store.get(this.resultsAtom);
     if (results?.some((l) => l.id === id && (channel === null || l.channel === undefined || l.channel === channel))) {
@@ -1769,7 +1777,6 @@ export class ChatRoom {
   }
 
   private dropLines(channel: string, gone: string[]) {
-    if (channel === this.channel && store.get(this.linesAtom).some((line) => gone.includes(line.id))) store.set(this.droppedAtom, store.get(this.droppedAtom) + 1);
     for (const id of gone) this.loseLine(id, channel);
   }
 
