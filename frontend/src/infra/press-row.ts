@@ -29,11 +29,15 @@ export class PressRow {
   tap(now: number, x: number, y: number, outside: boolean): boolean {
     const again = this.goesOn(now) && this.last?.key === undefined && Math.hypot(x - this.last!.x, y - this.last!.y) <= SAME_PLACE_PX;
     const unseen = outside && this.shownAt !== null && now - this.shownAt < SAME_PRESS_MS;
-    return this.note({ at: now, x, y, before: again || unseen });
+    return this.note({ at: now, x, y, before: again || unseen || this.tooEarly(now) });
   }
 
   key(now: number, key: string, repeat: boolean): boolean {
-    return this.note({ at: now, key, x: 0, y: 0, before: repeat || (this.goesOn(now) && this.last?.key === key) });
+    return this.note({ at: now, key, x: 0, y: 0, before: repeat || this.tooEarly(now) || (this.goesOn(now) && this.last?.key === key) });
+  }
+
+  private tooEarly(now: number): boolean {
+    return this.shownAt !== null && now < this.shownAt;
   }
 
   private goesOn(now: number): boolean {

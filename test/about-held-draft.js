@@ -60,7 +60,7 @@ const gaveWay = ({ other, pressed, reload }) => async (at) => {
   Object.assign(api, { save: null, publish: null, log: [] });
   await go(tab, new URL(at.home).pathname);
   await tab.locator('#about-edit:not([disabled])').waitFor();
-  if (reload) await tab.reload();
+  if (reload) await at.reload();
   await tab.locator('#about-edit:not([disabled])').waitFor();
   await wait(400);
   await at.edit();
@@ -68,7 +68,7 @@ const gaveWay = ({ other, pressed, reload }) => async (at) => {
   expect((await at.shows()).includes('THEIRS'), 'the newer draft is not on the grid');
   expect(!api.log.length, `the editor sent ${api.log}`);
   if (reload) {
-    await tab.reload();
+    await at.reload();
     await at.edit();
     await wait(800);
     expect(!(await at.notice.count()), 'the same words are told twice');
@@ -77,7 +77,7 @@ const gaveWay = ({ other, pressed, reload }) => async (at) => {
     await until(() => wordsOf(api.draft)?.includes('mine'), 'undo saves the words after a reload');
   } else await at.undo();
   expect(other !== 'publishes' || theirs().includes('THEIRS'), 'something went public');
-  await tab.reload();
+  await at.reload();
   await at.edit();
   await wait(500);
   expect(!(await at.notice.count()), 'saved words are told again');

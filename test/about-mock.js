@@ -84,6 +84,29 @@ async function open(browser, engine, phone, shot) {
   tab.setDefaultTimeout(15000);
   const errors = [];
   tab.on('pageerror', (err) => errors.push(err.message));
+  const out = new Set();
+  const stopped = new Set();
+  let leaving = false;
+  tab.on('request', (req) => {
+    out.add(req);
+    if (leaving && !req.isNavigationRequest()) stopped.add(req);
+  });
+  tab.on('requestfinished', (req) => {
+    out.delete(req);
+    stopped.delete(req);
+  });
+  tab.on('requestfailed', (req) => out.delete(req));
+  tab.on('framenavigated', () => (leaving = false));
+  const reload = async () => {
+    for (const req of out) stopped.add(req);
+    leaving = true;
+    await tab.reload();
+  };
+  const threw = () =>
+    errors.filter((message) => {
+      const req = [...stopped].find((one) => message.endsWith(`${one.url().split('//')[1]} due to access control checks.`));
+      return !stopped.delete(req);
+    });
   const press = (selector) => (phone ? tab.locator(selector).first().tap() : tab.locator(selector).first().click());
   const shows = () => tab.locator('#about-canvas').innerText();
   const elsewhere = (...words) => {
@@ -132,7 +155,7 @@ async function open(browser, engine, phone, shot) {
   await tab.waitForLoadState('networkidle');
   await tab.waitForFunction(() => performance.getEntriesByType('resource').some((r) => /AboutEditor/.test(r.name)));
   await wait(400);
-  return { context, tab, api, press, shows, elsewhere, hold, holdRead, edit, write, says, undo, notice, errors, phone, home: `${BASE}/profile/${NAME}` };
+  return { context, tab, api, press, shows, elsewhere, hold, holdRead, edit, write, says, undo, notice, reload, threw, phone, home: `${BASE}/profile/${NAME}` };
 }
 
 async function run(cases, browser, engine, name, phone) {
@@ -145,7 +168,8 @@ async function run(cases, browser, engine, name, phone) {
   const at = Object.assign(await open(browser, engine, phone, shot), { shot });
   try {
     await cases[name](at);
-    expect(at.errors.length === 0, `the page threw ${at.errors[0]}`);
+    const [error] = at.threw();
+    expect(!error, `the page threw ${error}`);
   } finally {
     await shot(at.tab, 'end');
     await at.context.close();
