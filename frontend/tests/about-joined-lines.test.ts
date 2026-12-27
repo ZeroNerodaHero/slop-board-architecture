@@ -299,6 +299,28 @@ test('a star in the address of a link is written as %2A only where it would be r
   assert.ok(htmlToMarkdown(`<p><strong>${to(long, 'five')}</strong></p>`).includes(long));
 });
 
+test('two tildes or underscores in the address of a link are written as %7E or %5F only where they would be read as a mark', () => {
+  const to = (address: string, words: string) => `<a href="https://x.example/${address}">${words}</a>`;
+  for (const [html, md] of [
+    [`<s>see ${to('a~~b~~c', 'my page')} now</s>`, '~~see [my page](https://x.example/a%7E%7Eb%7E%7Ec) now~~'],
+    [`<s>see ${to('a~~b', 'my page')} now</s>`, '~~see [my page](https://x.example/a%7E%7Eb) now~~'],
+    [`see <s>${to('a~~b', 'my page')}</s> now`, 'see ~~[my page](https://x.example/a%7E%7Eb)~~ now'],
+    [`<u>see ${to('__init__.py', 'my page')} now</u>`, '__see [my page](https://x.example/%5F%5Finit%5F%5F.py) now__'],
+    [`<s><u><b>${to('a~~b__c*d', 'my page')}</b></u></s>`, '~~__**[my page](https://x.example/a%7E%7Eb%5F%5Fc%2Ad)**__~~']
+  ] as const) {
+    assert.equal(line(html), md);
+    assert.equal(inline(md).replace(/%7E/g, '~').replace(/%5F/g, '_').replace(/%2A/g, '*').replace(/strong>/g, 'b>'), html);
+    assert.equal(line(inline(md)), md);
+  }
+  for (const [html, md] of [
+    [`see ${to('a~~b~~c', '<s>my page</s>')} now`, 'see [~~my page~~](https://x.example/a~~b~~c) now'],
+    [`${to('a~~b', 'my page')} and <s>no</s>`, '[my page](https://x.example/a~~b) and ~~no~~'],
+    [`<s>${to('~me/a_b', 'my page')}</s>`, '~~[my page](https://x.example/~me/a_b)~~'],
+    [to('__init__.py', 'my page'), '[my page](https://x.example/__init__.py)']
+  ] as const)
+    assert.equal(line(html), md);
+});
+
 test('a line grows only by the stars that would be marks', () => {
   for (const html of [`*${'5* '.repeat(3000)}`, `${'5* '.repeat(3000)}*a* b`]) {
     const md = line(html);
