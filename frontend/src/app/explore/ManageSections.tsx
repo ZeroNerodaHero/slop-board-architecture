@@ -949,7 +949,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`remove ${member.name} as owner`}
                           className={MEMBER_ACT}
-                          onClick={() => void run(() => api.revokeOwner(server, member.name))}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => api.revokeOwner(server, member.name))}
                         >
                           <RiUserUnfollowLine aria-hidden size={16} />
                         </button>
