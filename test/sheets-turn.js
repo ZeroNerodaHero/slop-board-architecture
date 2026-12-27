@@ -278,7 +278,7 @@ const CASES = {
       await at.closes('bell', 'pins');
     }
   },
-  'notifications opened sideways under a chat': {
+  'notifications opened sideways over a chat': {
     ...CLUB,
     run: async (at) => {
       await spoke(at);
@@ -286,7 +286,7 @@ const CASES = {
       await at.tap('#profile-popup-message');
       await at.shows(['chat'], 'the chat opens');
       await at.turn(400, () => bellSideways(at));
-      await at.closes('chat', 'bell');
+      await at.closes('bell', 'chat');
     }
   },
   ...Object.fromEntries(

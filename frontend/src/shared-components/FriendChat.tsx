@@ -166,7 +166,7 @@ import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle
 import { type Held, heldPlace, movedBy, showSpot, type Spot, spotIn } from '@/infra/keep-place';
 import { cantGrab } from '@/infra/modal-guard';
 import { shouldIgnore } from '@/infra/save-shortcut';
-import { nextSheet } from '@/infra/sheet-back';
+import { nextSheet, UNDER } from '@/infra/sheet-back';
 import { signPieces } from '@/shared-components/direction-marks';
 
 type DmFailed = FailedLine<DmLine>;
@@ -489,10 +489,9 @@ function sheetHeight(full: boolean, drag: number): string {
   return `min(${SHEET_FULL}, ${SHEET_HALF} + ${Math.max(0, -drag)}px)`;
 }
 
-const OVER_DRAWER = 0.5;
 const backPlace = (nth: number) => {
   if (!closesFirst('dm')) return nextSheet();
-  return closesLast('dm') ? OVER_DRAWER : nth;
+  return closesLast('dm') ? UNDER.chat : nth;
 };
 
 function useSheet(place: ReturnType<typeof useSheetPlace>, active: boolean, full: boolean, onDismiss: () => void, onFull: () => void) {

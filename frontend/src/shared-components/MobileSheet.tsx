@@ -2,7 +2,7 @@ import { type PointerEvent as ReactPointerEvent, type RefObject, useEffect, useL
 
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
-import { holdBack, nextSheet, type SheetPlace } from '@/infra/sheet-back';
+import { holdBack, nextSheet, type SheetPlace, UNDER } from '@/infra/sheet-back';
 import { cn } from '@/utils/cn';
 
 export const SHEET_SNAP = 0.3;
@@ -159,7 +159,7 @@ export function useSheetPlace(open: boolean, onPhone?: (nth: number) => number):
   return place;
 }
 
-export const UNDER_SHEETS: RefObject<SheetPlace> = { current: { nth: 0, turned: false } };
+export const UNDER_SHEETS: RefObject<SheetPlace> = { current: { nth: UNDER.search, turned: false } };
 
 export function useSheetBack(dismiss: () => void | false, up = true, low = false, held?: RefObject<SheetPlace>) {
   const mobile = useIsMobile();

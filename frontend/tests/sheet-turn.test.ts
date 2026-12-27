@@ -282,6 +282,8 @@ const written: [string, string, string[]][] = [
   ['the group page keeps the place of its pins through a turn', 'app/explore/ServerRoom.tsx', ['const pinPlace = useSheetPlace(pinSheet);', 'place={pinPlace}']],
   ['notifications are low, but not over the account page', 'shared-components/Notifications.tsx', ['useSheetBack(closeNotifications, true, !over);']],
   ['the search of the phone home and of a phone board lies under every sheet', 'app/search/phone-search.tsx', ['useSheetBack(close, on, true, UNDER_SHEETS)']],
+  ['the account page lies over that search and under an open chat', 'shared-components/UserPanel.tsx', ['const drawerPlace = (nth: number) => (store.get(dmOpenAtom) ? UNDER.account : nth);', 'backPlace={drawerPlace}']],
+  ['a chat with a window opened over it lies over the account page', 'shared-components/FriendChat.tsx', ["return closesLast('dm') ? UNDER.chat : nth;", 'const place = useSheetPlace(open, backPlace);']],
   ['the phone home has that search', 'app/home/PhoneHome.tsx', ['const search = usePhoneSearch({ ...SEARCH, opener: pencil ? PENCIL : SEARCH.opener })']],
   ['a phone board has that search', 'app/board/phone-board.tsx', ['const search = usePhoneSearch({ place, field: FIELD, opener: OPENER, page: board })']],
   ['a debug window is low', 'shared-components/debug/DebugPanel.tsx', ['useSheetBack(onClose, true, true);']]

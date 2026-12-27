@@ -20,6 +20,8 @@ export interface SheetPlace {
   turned: boolean;
 }
 
+export const UNDER = { search: 0, account: 0.25, chat: 0.5 } as const;
+
 interface Hold extends Partial<SheetPlace> {
   dismiss: () => void | false;
   low?: boolean;
