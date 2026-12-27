@@ -7,6 +7,8 @@ export const NOT_SAVED = "not saved";
 export const NOT_PUBLISHED = "not published";
 export const TOO_LONG = "too long";
 export const TOO_LONG_WHY = "visitors see part of it";
+export const BOX_FULL = "box is full";
+export const END_LEFT_OUT = `${BOX_FULL}, the end was left out`;
 export const NOT_LOADED = "could not load this page";
 
 export type Finished =

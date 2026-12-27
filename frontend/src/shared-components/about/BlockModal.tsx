@@ -3,6 +3,7 @@ import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { type AboutBlock, kindWord } from '@/infra/about-blocks';
+import { BOX_FULL, END_LEFT_OUT } from '@/infra/about-finish';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { useSheetBack } from '@/shared-components/MobileSheet';
 import { closesFirst, useLooseEscape } from '@/shared-components/useLooseEscape';
@@ -14,6 +15,7 @@ import { TOOL } from './tool';
 import { BlockView, type PageMeta } from './BlockView';
 import { MarkRow } from './FormatTools';
 import { KIND_ICON } from './GridParts';
+import type { Full } from './RichText';
 import { caretToEnd } from './text-room';
 
 type Fit = { w: number; h: number; k: number };
@@ -65,6 +67,7 @@ export function BlockModal({
   const shade = useRef<HTMLDivElement>(null);
   const played = useRef(false);
   const [fit, setFit] = useState<Fit | null>(null);
+  const [full, setFull] = useState<{ what: Full | null; nth: number }>({ what: null, nth: 0 });
   useStackedWindow(root, 'about-block');
   useLooseEscape(root, 'about-block', onClose);
   useSheetBack(onClose, true, 'about-block');
@@ -147,6 +150,7 @@ export function BlockModal({
   };
 
   const word = kindWord(b.kind);
+  const onFull = (what: Full | null) => setFull(({ nth }) => ({ what, nth: nth + 1 }));
 
   return createPortal(
     <div
@@ -169,12 +173,15 @@ export function BlockModal({
         )}
       >
         <header className="flex shrink-0 items-center gap-2 border-b border-primaryStroke px-3 py-2">
-          <h2 id="about-modal-title" className="flex min-w-0 flex-1 items-center gap-1.5 border-l-4 border-primaryBlue pl-3 text-sm font-semibold">
+          <h2 id="about-modal-title" className="flex shrink-0 items-center gap-1.5 border-l-4 border-primaryBlue pl-3 text-sm font-semibold">
             <span id="about-modal-kind" className="flex size-5 shrink-0 items-center justify-center">
               {KIND_ICON[b.kind]}
             </span>
-            <span className="min-w-0 truncate">{word}</span>
+            <span>{word}</span>
           </h2>
+          <span id="about-box-full" role="status" className="min-w-0 flex-1 text-right font-code text-[0.6875rem] leading-tight text-decrease">
+            {full.what && <span key={full.nth}>{full.what === 'words' ? END_LEFT_OUT : BOX_FULL}</span>}
+          </span>
           <button id="about-modal-close" type="button" aria-label="close" onClick={onClose} className={TOOL}>
             <RiCloseLine size={16} aria-hidden />
           </button>
@@ -200,7 +207,7 @@ export function BlockModal({
                   style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left' }}
                   className="overflow-hidden"
                 >
-                  <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch }} />
+                  <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch, onFull }} />
                 </div>
               </div>
             )}

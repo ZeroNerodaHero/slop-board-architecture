@@ -164,6 +164,49 @@ async function kept(at, id, changed = true) {
 const words = (n) => 'abcd efgh '.repeat(Math.ceil(n / 10)).slice(0, n - 1) + 'z';
 const near = (n, least = 12) => expect(n <= MAX && n > MAX - least, `saved ${n} characters`);
 
+const CUT = 'box is full, the end was left out';
+const FULL = 'box is full';
+const notice = '#about-box-full';
+
+const paths = (n) => 'C:\\Users\\ann\\notes\\'.repeat(Math.ceil(n / 19)).slice(0, n);
+
+const listen = ({ page }) =>
+  page.evaluate((what) => {
+    const line = document.querySelector(what);
+    if (!line) throw new Error('there is no place for a notice');
+    window.said = [];
+    new MutationObserver((all) => {
+      for (const one of all) for (const node of one.addedNodes) window.said.push(node.textContent);
+    }).observe(line, { childList: true, subtree: true, characterData: true });
+  }, notice);
+
+const says = async (at, text, times = 1) => {
+  await until(async () => (await at.page.locator(notice).textContent()) === text, `the notice says ${JSON.stringify(text)}`);
+  const seen = await at.page.evaluate(([what, id]) => {
+    const line = document.querySelector(what);
+    const r = line.getBoundingClientRect();
+    const head = line.closest('header').getBoundingClientRect();
+    const inside = r.top >= head.top && r.bottom <= head.bottom && r.left >= 0 && r.right <= innerWidth;
+    const top = document.elementFromPoint(r.right - 4, r.top + r.height / 2);
+    return {
+      heard: line.getAttribute('role') === 'status' && !line.closest('[aria-hidden]') && line.closest('[role=dialog][aria-modal=true]') !== null,
+      shows: !line.textContent || (inside && r.top >= 0 && line.contains(top) && line.scrollWidth <= line.clientWidth + 1),
+      typing: document.activeElement === document.querySelector(id),
+      said: window.said
+    };
+  }, [notice, box(FIRST)]);
+  expect(seen.heard, 'a screen reader does not hear the notice');
+  expect(seen.shows, 'the notice is not in sight');
+  expect(seen.typing, 'the box lost the focus');
+  expect(seen.said.length === times, `it was said ${seen.said.length} times, not ${times}`);
+};
+
+const places = ({ page }) =>
+  page.evaluate(() => JSON.stringify([...document.querySelectorAll('#about-block-modal :is(section,header,h2,button,aside,#about-modal-block,#about-modal-face)')].map((e) => {
+    const { x, y, width, height } = e.getBoundingClientRect();
+    return [e.id, x, y, width, height];
+  })));
+
 const LETTERS = ['n', 'ni', 'nih', 'niha', 'nihao', 'nihaom', 'nihaoma'];
 
 async function compose(at, letters, text) {
@@ -239,6 +282,122 @@ const ordered = (order) => ({
 });
 
 const tests = {
+  'notice: a paste over the limit is told, and undo takes it back': ['odd', async (at) => {
+    await edit(at, FIRST);
+    await listen(at);
+    await says(at, '', 0);
+    await paste(at, FIRST, paths(12000));
+    await says(at, CUT);
+    await until(() => at.api.saves > 0, 'the paste was saved');
+    near(md(at, FIRST).length, 3);
+    await at.page.keyboard.press(`${mod}+z`);
+    await says(at, '');
+    await until(() => md(at, FIRST) === 'odd', 'the undo was saved');
+  }],
+  'notice: a paste that fits says nothing': ['odd', async (at) => {
+    await edit(at, FIRST);
+    await listen(at);
+    await paste(at, FIRST, words(MAX - 3));
+    await until(() => md(at, FIRST).length === MAX, 'the paste was saved');
+    await says(at, '', 0);
+  }],
+  'notice: a paste over picked words and the next one are both told': [words(MAX), async (at) => {
+    await edit(at, FIRST, 5, 9);
+    await listen(at);
+    await paste(at, FIRST, 'WXYZ!');
+    await says(at, CUT);
+    await paste(at, FIRST, 'more');
+    await says(at, CUT, 2);
+    await kept(at, FIRST);
+    expect(md(at, FIRST) === words(MAX).replace('efgh', 'WXYZ'), `saved ${md(at, FIRST).slice(0, 30)}`);
+  }],
+  'notice: a drop over the limit is told': [words(MAX - 5), async (at) => {
+    await edit(at, FIRST);
+    await listen(at);
+    await reads(at, FIRST, 'drop', 'ghijklm');
+    await says(at, CUT);
+    await saves(at, `${words(MAX - 5)}ghijk`);
+  }],
+  'notice: typing on at the limit is told once': [words(MAX - 2), async (at) => {
+    await edit(at, FIRST);
+    await listen(at);
+    await at.page.keyboard.type('gh');
+    await says(at, '', 0);
+    await wait(500);
+    const before = await places(at);
+    await at.page.keyboard.type('ijklm');
+    await at.page.keyboard.press('Enter');
+    await says(at, CUT);
+    expect((await places(at)) === before, 'something moved when the notice came');
+    await at.page.keyboard.press('Backspace');
+    await says(at, '');
+    await at.page.keyboard.type('xyz');
+    await says(at, CUT, 2);
+    await saves(at, `${words(MAX - 2)}gx`);
+  }],
+  'notice: a typed star that needs protecting is told': [words(MAX - 2), async (at) => {
+    await edit(at, FIRST);
+    await listen(at);
+    await at.page.keyboard.type('\\*');
+    await says(at, CUT);
+  }],
+  'notice: bold that does not fit is told': [words(MAX - 3), async (at) => {
+    await edit(at, FIRST, 5, 9);
+    await listen(at);
+    await at.page.keyboard.press(`${mod}+b`);
+    await says(at, FULL);
+    await at.page.keyboard.type('EF');
+    await says(at, '');
+  }],
+  'notice: a text size that does not fit is told': [words(MAX - 3), async (at) => {
+    await edit(at, FIRST, 5, 9);
+    await listen(at);
+    await at.page.keyboard.press(`${mod}+Shift+Period`);
+    await wait(300);
+    await says(at, FULL);
+    await kept(at, FIRST, false);
+    expect(md(at, FIRST) === words(MAX - 3), 'the text changed');
+  }],
+  'cdp: notice: a composed emoji that has no room is told once': [words(MAX - 6), async (at) => {
+    await edit(at, FIRST);
+    await listen(at);
+    await compose(at, LETTERS.slice(0, 6), '好好好🎉🎉');
+    await wait(300);
+    await says(at, CUT);
+    await saves(at, `${words(MAX - 6)}好好好🎉`);
+  }],
+  'notice: a cut paste that leaves the text shorter is told again': [words(MAX - 2), async (at) => {
+    await edit(at, FIRST);
+    await listen(at);
+    await paste(at, FIRST, 'ghij');
+    await says(at, CUT);
+    await edit(at, FIRST, 5, 7);
+    await paste(at, FIRST, 'b🎉');
+    await says(at, CUT, 2);
+    await saves(at, `${words(MAX - 2)}gh`.replace('efgh', 'bgh'));
+  }],
+  'cdp: notice: a composed word over two lines is told once': [`${words(5000)}\n\n${words(MAX - 5002)}`, async (at) => {
+    await edit(at, FIRST, 4999, 5001);
+    await listen(at);
+    await compose(at, LETTERS.slice(0, 2), '你好吗朋友们');
+    await says(at, CUT);
+    await kept(at, FIRST);
+    expect(md(at, FIRST).length === MAX, `saved ${md(at, FIRST).length}`);
+  }],
+  'cdp: notice: a composed word over the limit is told once': [words(MAX - 5), async (at) => {
+    await edit(at, FIRST);
+    await listen(at);
+    await compose(at, LETTERS, '你好吗朋友们');
+    await says(at, CUT);
+    await saves(at, `${words(MAX - 5)}你好吗朋友`);
+  }],
+  'notice: a word composed as in safari is told once': [words(MAX - 5), async (at) => {
+    await edit(at, FIRST);
+    await listen(at);
+    await composeEvents(at, FIRST, 'safari', LETTERS, '你好吗朋友们');
+    await says(at, CUT);
+    await saves(at, `${words(MAX - 5)}你好吗朋友`);
+  }],
   'a long paste of many paragraphs is cut and saved': ['twelve chars', async (at) => {
     await edit(at, FIRST);
     await paste(at, FIRST, Array.from({ length: 120 }, (_, i) => `${i} `.padEnd(82, 'word ').slice(0, 81) + 'x').join('\n'));
