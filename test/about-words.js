@@ -2547,6 +2547,27 @@ for (const phone of [false, true])
       }
     ]);
 
+for (const phone of [false, true])
+  for (const [look, mark, open, close, ...keys] of [
+    ['bold', '**', '<strong>', '</strong>', 'b'],
+    ['italic', '*', '<em>', '</em>', 'i'],
+    ['bold and italic', '***', '<strong><em>', '</em></strong>', 'b', 'i']
+  ])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: a word made ${look} right behind an address in round brackets shows no signs`,
+      async (browser, user) => {
+        const site = 'https://x.example/ab';
+        const page = await edit(browser, user, phone, 'see', async (box) => {
+          await box.caret('see');
+          await box.page.keyboard.type(` (${site})`, { delay: 25 });
+          await presses(box.page, ...keys.map((key) => `ControlOrMeta+${key}`));
+          await box.page.keyboard.type('word', { delay: 25 });
+          return `see ([${site})](${site}%29)${mark}word${mark}`;
+        });
+        expect(page === `<p>see (<a href="${site}%29">${site})</a>${open}word${close}</p>`, `the page has ${page}`);
+      }
+    ]);
+
 const UNDONE = ENGINE === 'chromium' ? [UNDO, 'ArrowRight'] : [UNDO];
 const FIXED = ['Backspace', 'q', 'Space', 'Backspace', ...UNDONE];
 const shownIn = (page, field) =>
