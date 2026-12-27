@@ -438,6 +438,7 @@ impl<'a> Scan<'a> {
         }
         let rest = &self.s[i..];
         let stop = rest.find(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '"').unwrap_or(rest.len());
+        let stop = rest[..stop].find("](").unwrap_or(stop);
         let end = rest[..stop].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'', '*', '_', '~']).len();
         *self.word.insert((i + stop, i + end))
     }

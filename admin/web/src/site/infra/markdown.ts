@@ -296,7 +296,7 @@ function bracketLink(scan: Scan, i: number): [string, number] | null {
 function wordEnd(scan: Scan, i: number): number {
   if (i < scan.word[0]) return scan.word[1];
   const rest = scan.s.slice(i);
-  let end = rest.search(/[\s<>"]/u);
+  let end = rest.search(scan.site ? /[\s<>"]/u : /[\s<>"]|\]\(/u);
   if (end < 0) end = rest.length;
   const stop = i + end;
   while (end > 0 && ".,;:!?)'*_~".includes(rest[end - 1] ?? '')) end -= 1;

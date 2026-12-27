@@ -50,6 +50,12 @@ test('a link may end in a bracket', () => {
   assert.equal(newsLine(`[mercury](${planet}) now`), 'mercury now')
 })
 
+test('a bare news address runs on over a bracket pair', () => {
+  const words = 'https://x.example/ab](x2)'
+  assert.equal(siteMarkdownToHtml(words), `<p><a href="${words}">${words}</a></p>`)
+  assert.equal(siteMarkdownToHtml(`[${words}`), '<p>https://x.example/ab</p>')
+})
+
 test('about pages keep their own marks', () => {
   assert.equal(markdownToHtml('3. a'), '<ol><li>a</li></ol>')
   assert.equal(markdownToHtml('`x` [here](/board/tech)'), '<p>`x` here</p>')
