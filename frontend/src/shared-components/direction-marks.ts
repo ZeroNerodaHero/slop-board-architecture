@@ -1,6 +1,6 @@
 import { createElement, type ReactElement } from 'react';
 
-import { signFace, type Signs, signsIn } from './about/sign-font.ts';
+import { PARTS, signFace, signParts, type Signs, signsIn } from './about/sign-font.ts';
 import { shortPieces } from './short-pieces.ts';
 
 const MARKS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
@@ -19,7 +19,12 @@ export function signPieces(text: string, signs: Signs = signsIn(text)): Pieces {
 
 function named(pieces: string | string[], signs: Signs): Pieces {
   const face = signFace(signs);
-  return face ? createElement('span', { className: face }, ...[pieces].flat()) : pieces;
+  if (!face) return pieces;
+  return createElement('span', { className: face }, ...(signs === 'parts' ? parted([pieces].flat().join('')) : [pieces].flat()));
+}
+
+function parted(text: string): (string | ReactElement)[] {
+  return signParts(text).map(({ text, face }) => (face ? createElement('span', { className: PARTS[face] }, text) : text));
 }
 
 function plainPieces(text: string): string | string[] {

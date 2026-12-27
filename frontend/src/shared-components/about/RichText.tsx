@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
 import { type Composed, composedLine, drawnLine, isHalfComposed, joinedLine, keepSplit, pickedLine, seenHtml, type Split } from '@/infra/about-lines';
@@ -13,7 +13,7 @@ import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
 import { ownSteps } from './own-steps';
 import { useRoom } from './room';
-import { signFace, signsIn } from './sign-font.ts';
+import { signFace, signsIn, wrapSigns } from './sign-font.ts';
 import { boxWords, deepSizes, wayOf } from './size-boxes.ts';
 import {
   atEdge,
@@ -538,6 +538,7 @@ export function RichText({
   const ref = useRef<HTMLDivElement>(null);
   const last = useRef<string | null>(null);
   const room = useRoom();
+  const face = useMemo(() => (editable ? 'as ever' : signsIn(md)), [editable, md]);
   const drawn = useRef('');
   const good = useRef('');
   const composing = useRef(false);
@@ -670,7 +671,7 @@ export function RichText({
     const html = kit === 'marks' ? boldHeadsHtml(editable ? mended : md) : markdownToHtml(md);
     const cheap = !editable && tooDear(weightOf(html), room);
     const deep = !editable && deepSizes(html);
-    const how = cheap ? `${room.wide} ${room.share} ${room.parts} ${room.rare}` : deep ? 'deep' : editable || mended === md ? '' : 'raw';
+    const how = cheap ? `${room.wide} ${room.share} ${room.parts} ${room.rare}` : deep ? 'deep' : face === 'parts' ? 'signs' : editable || mended === md ? '' : 'raw';
     if (last.current === md && drawn.current === how) return;
     last.current = md;
     drawn.current = how;
@@ -687,8 +688,9 @@ export function RichText({
     el.innerHTML = html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
     if (deep) boxWords(el, wayOf(html));
+    if (face === 'parts') wrapSigns(el);
     good.current = el.innerHTML;
-  }, [md, kit, editable, room]);
+  }, [md, kit, editable, room, face]);
 
   useEffect(() => {
     const el = ref.current;
@@ -914,7 +916,7 @@ export function RichText({
             emit();
           }
         }}
-        className={cn(RICH, EMPTY_HINT, editable ? 'pointer-events-auto cursor-text select-text' : signFace(signsIn(md)), className)}
+        className={cn(RICH, EMPTY_HINT, editable ? 'pointer-events-auto cursor-text select-text' : signFace(face), className)}
       />
       {editable && bar && (spot || link.linking) && (
         <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={() => emit()} kit={kit} />

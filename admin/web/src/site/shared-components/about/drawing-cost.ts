@@ -1,7 +1,7 @@
 import { NEVER_FIRST, plainLetter } from '@/infra/about-letters.ts';
 
 import { mixes, turnReader } from './directions.ts';
-import { lateSigns, SIGN_MS as LATE_MS, type Signs, signsIn } from './sign-font.ts';
+import { lateSigns, mayTurn, SIGN_MS as LATE_MS, type Signs, signsIn } from './sign-font.ts';
 
 const PARTS = /<(\/?)([a-z0-9]+)([^>]*)>|[^<]+/gi;
 const SIGN = /&(?:lt|gt|quot|#39|amp);/g;
@@ -179,6 +179,7 @@ export interface Weight {
   strangers: number;
   late: number;
   face: Signs;
+  words: string;
   rare: ReadonlySet<string>;
 }
 
@@ -511,7 +512,8 @@ export function weigh(html: string): Weight {
   }
   endLine();
   const words = texts.join('');
-  return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, strangers, late: lateSigns(words), face: signsIn(words), rare };
+  const look = signsIn(words, false);
+  return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, strangers, late: lateSigns(words), face: look, words: mayTurn(words, look) ? words : '', rare };
 }
 
 function runMs({ letters, ems, boxes, bare, burmese, turns, strangers, accents, broad, joints, parted, rowed, stacked, hops, signs, kind }: Run, wide: number): number {
@@ -580,6 +582,8 @@ export function tallOf(weight: Weight, wide: number): number {
   const room = Math.max(8, wide);
   return Math.round(weight.rows.reduce((px, { ems, size }) => px + Math.max(1, Math.ceil((ems * 14) / room)) * ROW * size + 3, 0));
 }
+
+export const drawnSigns = ({ face, words }: Weight): Signs => (words ? signsIn(words) : face);
 
 const weights = new Map<string, Weight>();
 export function weightOf(html: string): Weight {
