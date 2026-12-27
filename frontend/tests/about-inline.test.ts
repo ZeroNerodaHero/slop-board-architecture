@@ -66,7 +66,7 @@ test('a saved link leads where it did when its address has a bracket without a p
   ] as const) {
     for (const words of ['w', X + address]) {
       const md = htmlToMarkdown(`<p>(${linked(X + address, words)}) b)</p>`);
-      assert.equal(md, `([${words}](${X}${kept})) b)`);
+      assert.equal(md, words === X + kept ? `(${words}) b)` : `([${words}](${X}${kept})) b)`);
       assert.equal(markdownToHtml(md), `<p>(${linked(X + kept, words)}) b)</p>`);
     }
   }

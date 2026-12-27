@@ -165,6 +165,8 @@ function resize(root: HTMLElement, level: number, full: () => void): boolean {
 
 export type Full = 'words' | 'look';
 
+const keepable = (md: string) => md.length <= MD_MAX || [...md].length <= MD_MAX;
+
 const leavesOut = (words: string, cut: string) => words !== cut && (!cut || words.slice(cut.length).trim() !== '');
 
 function takeBack(root: HTMLElement, html: string, further: boolean) {
@@ -526,6 +528,7 @@ export function RichText({
   const face = useMemo(() => (editable ? 'as ever' : signsIn(md)), [editable, md]);
   const drawn = useRef('');
   const good = useRef('');
+  const opened = useRef('');
   const composing = useRef(false);
   const undoing = useRef(false);
   const splits = useRef<Split[]>([]);
@@ -547,7 +550,7 @@ export function RichText({
   const [pastes] = useState(pastedSizes);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
-  const tooLong = (next: string) => next.length > Math.max(MD_MAX, htmlToMarkdown(good.current).length);
+  const tooLong = (next: string) => next.length > MD_MAX && next.length > htmlToMarkdown(good.current).length;
   const told = useRef<{ what: Full; size: number } | null>(null);
   const tellFull = (what: Full, again = false) => {
     if (!again && told.current?.what === what) return;
@@ -564,10 +567,11 @@ export function RichText({
     if (!el || undoing.current || inserting.current) return;
     let html = read ?? el.innerHTML;
     let next = htmlToMarkdown(html);
+    const refused = tooLong(next);
     if (composing.current) {
-      if (next.length > MD_MAX) return;
+      if (refused) return;
     } else {
-      if (tooLong(next)) {
+      if (refused) {
         if (later) {
           setTimeout(() => emit(false, further, what));
           return;
@@ -582,11 +586,14 @@ export function RichText({
         next = htmlToMarkdown(html);
         tellFull(what);
         if (told.current) told.current.size = next.length;
-      } else if (told.current && (told.current.what === 'look' ? next !== last.current : next.length < told.current.size)) hasRoom();
+      } else if (keepable(next) && told.current && (told.current.what === 'look' ? next !== last.current : next.length < told.current.size)) hasRoom();
       good.current = html;
-      if (next.length > MD_MAX) return;
     }
     if (next === last.current) return;
+    if (!keepable(next)) {
+      if (!composing.current && !refused && next !== htmlToMarkdown(opened.current)) tellFull('look');
+      return;
+    }
     last.current = next;
     onChange(next);
   };
@@ -697,6 +704,7 @@ export function RichText({
     if (deep) boxWords(el, wayOf(html));
     if (face === 'parts') wrapSigns(el);
     good.current = el.innerHTML;
+    opened.current = good.current;
   }, [md, kit, editable, room, face]);
 
   useEffect(() => {
