@@ -268,7 +268,7 @@ for (const [who, stays] of [['ann', true], ['bob', false], [null, false]] as con
       let land = nothing as () => void
       joining = late ? new Promise((done) => (land = done)) : null
       const { box, cards, tap, close } = mount()
-      const button = () => part(cardsOf(box).find((card) => /^open /.test(part(card, 'A')!.marks['aria-label']!)) ?? nodeOf('li'), 'BUTTON')
+      const button = () => part(cardsOf(box).find((card) => part(card, 'A')!.marks['aria-label']!.startsWith('open ')) ?? nodeOf('li'), 'BUTTON')
       const join = part(cards[1]!, 'BUTTON')!
       tap(join)
       if (late) await settle()
