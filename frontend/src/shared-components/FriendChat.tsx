@@ -205,6 +205,8 @@ function takeRoom(el: HTMLElement) {
   el.scrollTop = Math.max(0, at - room);
 }
 
+const shifted = ({ scroll, rows }: Held, by: number): Held => ({ scroll: scroll - by, rows: rows.map(({ id, top }) => ({ id, top: top - by })) });
+
 function holdStill(el: HTMLElement, held: Held): boolean {
   const moved = movedBy(el, held);
   if (moved === null) return false;
@@ -1059,6 +1061,7 @@ export function FriendChat() {
   const [paused, setPaused] = useState(false);
   const [fresh, setFresh] = useState(0);
   const anchor = useRef<Held | null>(null);
+  const emotesHeld = useRef<Held | null>(null);
   const lastThread = useRef<unknown>(undefined);
   const away = useRef(false);
   const wantEnd = useRef(false);
@@ -1364,6 +1367,7 @@ export function FriendChat() {
     setPaused(!stuck.current);
     landed.current = el.scrollTop;
     anchor.current = null;
+    emotesHeld.current = null;
   }, []);
 
   useLayoutEffect(() => {
@@ -1385,6 +1389,7 @@ export function FriendChat() {
     const el = log.current;
     const was = anchor.current;
     anchor.current = null;
+    if (was || shownThread.current !== name) emotesHeld.current = null;
     if (el && was) {
       el.style.overflowAnchor = 'none';
       if (freed.current) clearTimeout(freed.current);
@@ -1483,7 +1488,7 @@ export function FriendChat() {
         const now = store.get(dmThreadsAtom)[store.get(dmActiveAtom) ?? ''];
         if (now === lastThread.current) return;
         lastThread.current = now;
-        anchor.current = el && !stuck.current ? heldPlace(el) : null;
+        anchor.current = el && !stuck.current ? (emotesHeld.current ?? heldPlace(el)) : null;
         if (!el || !anchor.current) return;
         el.style.overflowAnchor = 'none';
         restSoon();
@@ -1495,12 +1500,16 @@ export function FriendChat() {
     () =>
       beforeEmotesGo(() => {
         const el = log.current;
-        if (!el || stuck.current || anchor.current) return;
-        const was = heldPlace(el);
+        if (!el || stuck.current || emotesHeld.current) return;
+        emotesHeld.current = heldPlace(el);
         el.style.overflowAnchor = 'none';
         restSoon();
         requestAnimationFrame(() => {
-          if (log.current === el && !stuck.current) holdStill(el, was);
+          const place = emotesHeld.current;
+          emotesHeld.current = null;
+          if (!place || log.current !== el || stuck.current) return;
+          holdStill(el, place);
+          if (anchor.current) anchor.current = heldPlace(el);
         });
       }),
     []
@@ -1837,8 +1846,10 @@ export function FriendChat() {
   }
 
   function noRoom(el: HTMLElement) {
+    const room = roomIn(el);
     takeRoom(el);
-    if (anchor.current) anchor.current = heldPlace(el);
+    if (anchor.current) anchor.current = shifted(anchor.current, room);
+    if (emotesHeld.current) emotesHeld.current = shifted(emotesHeld.current, room);
   }
 
   function restSoon() {

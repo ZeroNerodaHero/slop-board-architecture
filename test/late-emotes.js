@@ -18,6 +18,7 @@ const textOf = (i) => (i === COUNT - 1 ? `see <:live:${LIVE}>` : i % 4 === 0 ? `
 const lineOf = (i) => ({ from: 'bob', text: textOf(i), at: NOW + i, images: [], reactions: i % 7 === 0 ? [reactionOf(LIVE), reactionOf(goneOf(i))] : [] });
 const privateLine = (i) => ({ ...lineOf(i), id: i, to: 'ann', reply: null });
 const all = (make) => Array.from({ length: COUNT }, (_, i) => make(i + 1));
+const OLDER = Array.from({ length: 50 }, (_, i) => ({ ...privateLine(i - 49), text: `older ${i}`, reactions: [] }));
 const ROOM = {
   name: 'club', slug: 'club', title: 'club', tag: 100, badge: 'clb', color: '#4f8bff', text_color: null, about: '', icon: null, banner: null, public: true, members: 2, mine: true, made_by: 'bob', created_at: 1, score: 1, muted: [],
   owner: false, owner_role: 'owner', perms: { appearance: false, roles: false, channels: false, kick: false, ban: false }, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null,
@@ -38,7 +39,7 @@ const ANSWERS = {
   '/api/rt/ticket': { ticket: 'a'.repeat(32), ttl: 30 }
 };
 
-async function open(browser, where, anchored) {
+async function open(browser, where, anchored, keeping) {
   const context = await browser.newContext({ viewport: where === 'phone' ? { width: 390, height: 844 } : { width: 1280, height: 800 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
@@ -52,7 +53,42 @@ async function open(browser, where, anchored) {
       if (frame.type === 'sub') ws.send(JSON.stringify({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] }));
     })
   );
-  const net = { down: true, asks: [] };
+  await context.addInitScript((keeping) => {
+    window.keeping = keeping;
+    const [real, Socket] = [window.fetch, window.WebSocket];
+    const held = [];
+    window.live = [];
+    window.kept = [];
+    window.WebSocket = new Proxy(Socket, {
+      construct(from, args) {
+        const socket = new from(...args);
+        window.live.push(socket);
+        return socket;
+      }
+    });
+    window.fetch = async (...args) => {
+      const answer = await real(...args);
+      const url = String(args[0]?.url ?? args[0]);
+      const kind = /\/api\/emotes\?/.test(url) ? 'emotes' : /\/api\/dm\/bob\?.*before=/.test(url) ? 'older' : '';
+      if (!window.keeping || !answer.ok || !kind) return answer;
+      const text = await answer.text();
+      await new Promise((go) => {
+        held.push(go);
+        window.kept.push(kind);
+      });
+      return new Response(text, { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    window.letGo = (kind) => {
+      const at = window.kept.indexOf(kind);
+      if (at < 0) throw new Error(`no ${kind} answer is waiting`);
+      window.kept.splice(at, 1);
+      held.splice(at, 1)[0]();
+    };
+    window.hear = (frame) => {
+      for (const socket of window.live) if (socket.readyState === 1) socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(frame) }));
+    };
+  }, keeping);
+  const net = { down: !keeping, asks: [] };
   await context.route((url) => url.host !== new URL(BASE).host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|events)\//, async (route) => {
     const url = new URL(route.request().url());
@@ -65,6 +101,7 @@ async function open(browser, where, anchored) {
       return say(200, { emotes: ids.includes(LIVE) ? [{ id: LIVE, name: 'live', group: 'band', by: 'bob', badge: null }] : [] });
     }
     if (path === `/api/emotes/${LIVE}`) return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: PICTURE }).catch(() => undefined);
+    if (path === '/api/dm/bob' && url.searchParams.get('before')) return say(200, { name: 'bob', friends: true, lines: net.older ? OLDER : [] });
     return say(ANSWERS[path] ? 200 : 404, ANSWERS[path] ?? null);
   });
   const page = await context.newPage();
@@ -147,6 +184,99 @@ const stays = async ({ page, net, root }) => {
   return `${most.toFixed(1)}px, ${above} deleted emotes above`;
 };
 
+const together = (...steps) => async ({ page, net, root }) => {
+  await readBack(page, root);
+  net.older = steps.includes('older');
+  if (net.older) {
+    await page.evaluate((root) => {
+      const list = document.querySelector(root);
+      list.scrollTop = 0;
+      list.dispatchEvent(new Event('scroll'));
+    }, root);
+    await page.waitForFunction(() => window.kept.includes('older'));
+    await page.evaluate((root) => (document.querySelector(root).scrollTop = 2000), root);
+  }
+  const waiting = await page.evaluate(() => window.kept.filter((kind) => kind === 'emotes').length);
+  expect(waiting === 2, `${waiting} lookups are waiting, not 2`);
+  if (steps.includes('scroll')) {
+    await page.evaluate((root) => {
+      document.querySelector(root).scrollTop = 370;
+      const hand = () => document.querySelector(root).dispatchEvent(new WheelEvent('wheel', { deltaY: 0 }));
+      hand();
+      window.hand = setInterval(hand, 30);
+    }, root);
+    await wait(300);
+    await page.evaluate(() => {
+      for (const id of [1, 2, 3, 5, 6, 7]) window.hear({ type: 'dm_delete', id, from: 'bob', to: 'ann' });
+    });
+  }
+  if (steps.filter((step) => step === 'emotes').length === 1) await page.evaluate(() => window.letGo('emotes'));
+  await wait(800);
+  await watch(page, root);
+  await wait(200);
+  const { above, gone } = await page.evaluate((root) => {
+    const list = document.querySelector(root);
+    const edge = list.getBoundingClientRect().top;
+    const ids = [...list.querySelectorAll('[data-id]')].filter((row) => row.getBoundingClientRect().bottom < edge).map((row) => Number(row.dataset.id));
+    return { above: window.above, gone: ids.slice(-6, -3) };
+  }, root);
+  expect(above > (steps.includes('scroll') ? 1 : 2), `only ${above} deleted emotes above the text`);
+  const scrolled = await page.evaluate(
+    async ({ root, steps, frames }) => {
+      const list = document.querySelector(root);
+      const real = window.requestAnimationFrame;
+      const later = [];
+      const pass = () =>
+        new Promise((go) => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = go;
+          port2.postMessage(null);
+        });
+      const broken = () => list.querySelectorAll('[data-media-broken]').length;
+      let scrolled = 0;
+      window.requestAnimationFrame = (run) => later.push(run);
+      for (const step of steps) {
+        const was = broken();
+        if (frames[step]) for (const frame of frames[step]) window.hear(frame);
+        else if (step === 'scroll') {
+          const at = list.scrollTop;
+          const room = Number(list.dataset.room ?? 0);
+          if (room === 0) throw new Error('no room was given above the text');
+          if (at - 8 >= room + list.clientHeight / 2) throw new Error(`${at}px is not near the top, with ${room}px of room`);
+          list.scrollTop = at - 8;
+          scrolled += at - list.scrollTop;
+          list.dispatchEvent(new Event('scroll'));
+        } else window.letGo(step);
+        const end = performance.now() + 2000;
+        while (step === 'emotes' && broken() === was && performance.now() < end) await pass();
+      }
+      window.requestAnimationFrame = real;
+      for (const run of later) real(run);
+      return scrolled;
+    },
+    {
+      root,
+      steps,
+      frames: {
+        deletion: gone.map((id) => ({ type: 'dm_delete', id, from: 'bob', to: 'ann' })),
+        message: [{ type: 'dm', from_id: 'd-bob', ...privateLine(COUNT + 1), text: 'a new line', reactions: [] }],
+        reaction: gone.map((id) => ({ type: 'dm_react', id, from: 'bob', to: 'ann', emoji: '\u{1F44D}', on: true }))
+      }
+    }
+  );
+  await page.evaluate(() => clearInterval(window.hand));
+  await wait(1200);
+  const { tops, ids, broken } = await page.evaluate((root) => ({ tops: window.tops, ids: [...document.querySelectorAll(`${root} [data-id]`)].map((row) => Number(row.dataset.id)), broken: document.querySelectorAll(`${root} [data-media-broken]`).length }), root);
+  expect(broken === 0, `${broken} emotes are still broken`);
+  if (steps.includes('deletion')) expect(!gone.some((id) => ids.includes(id)), 'the deleted lines are still there');
+  if (net.older) expect(ids.includes(OLDER[0].id), 'the older page did not come');
+  expect(tops.length > 30 && !tops.includes(null), `${tops.length} frames were seen`);
+  const off = tops.map((top) => Math.min(Math.abs(top - tops[0]), Math.abs(top - tops[0] - scrolled)));
+  const last = tops.at(-1) - tops[0] - scrolled;
+  expect(Math.max(...off, Math.abs(last)) < 4, `the line being read moved ${Math.max(...off).toFixed(1)}px, at last ${last.toFixed(1)}px`);
+  return `${Math.max(...off).toFixed(1)}px, ${above} deleted emotes above`;
+};
+
 const UNANCHORED = 'the line being read stays in a browser that does not hold it itself';
 const CASES = {
   'the names come back once the server is well': async ({ page, net, root }) => {
@@ -174,6 +304,19 @@ const CASES = {
     return `${gap}px`;
   }
 };
+const PRIVATE_CASES = {
+  'two answers in one frame keep the line being read': together('emotes', 'emotes'),
+  'an answer and then an older page keep the line being read': together('emotes', 'older'),
+  'an older page and then an answer keep the line being read': together('older', 'emotes'),
+  'an answer and then a deletion keep the line being read': together('emotes', 'deletion'),
+  'a deletion and then an answer keep the line being read': together('deletion', 'emotes'),
+  'an answer and then a new message keep the line being read': together('emotes', 'message'),
+  'a new message and then an answer keep the line being read': together('message', 'emotes'),
+  'an answer and then a reaction keep the line being read': together('emotes', 'reaction'),
+  'two answers around a new message keep the line being read': together('emotes', 'message', 'emotes'),
+  'an answer while the reader scrolls near the top keeps the line being read': together('emotes', 'scroll'),
+  'an answer, a new message and a scroll near the top keep the line being read': together('emotes', 'message', 'scroll')
+};
 
 (async () => {
   const runs = [];
@@ -183,13 +326,13 @@ const CASES = {
     const browser = await playwright[engine].launch();
     browsers.push(browser);
     for (const where of Object.keys(ROOTS))
-      for (const [name, run] of Object.entries(CASES)) {
+      for (const [name, run] of Object.entries(where === 'private' ? { ...CASES, ...PRIVATE_CASES } : CASES)) {
         const title = `${engine} ${where}: ${name}`;
         if (!title.includes(ONLY)) continue;
         runs.push(async () => {
           let opened;
           try {
-            opened = await open(browser, where, name !== UNANCHORED);
+            opened = await open(browser, where, name !== UNANCHORED, where === 'private' && name in PRIVATE_CASES);
             console.log(`ok   ${title} (${await run({ ...opened, root: ROOTS[where] })})`);
             results.push(true);
           } catch (e) {
