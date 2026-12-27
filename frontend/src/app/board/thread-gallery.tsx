@@ -27,7 +27,7 @@ export function PicturesButton({ phone, onOpen }: { phone: boolean; onOpen: () =
         aria-label="pictures"
         aria-haspopup="dialog"
         onClick={(e) => {
-          e.currentTarget.focus({ preventScroll: true })
+          if (e.detail > 0) e.currentTarget.blur()
           onOpen()
         }}
         className={phone ? BAR_BUTTON : cn('flex', RAIL_BUTTON)}

@@ -418,7 +418,7 @@ const TESTS = {
   ...Object.fromEntries(
     [390, 1280].flatMap((width) =>
       Object.entries(CLOSES).map(([name, close]) => [
-        `${width} wide: ${name} closes it, back on the button, the thread in its place`,
+        `${width} wide: ${name} closes it, no focus left on the button, the thread in its place`,
         async (open) => {
           const page = await open({ width });
           await visit(page);
@@ -430,7 +430,7 @@ const TESTS = {
           await until(page, (now) => now.count?.startsWith('6 /'), 'not at 6');
           await close(page);
           const now = await until(page, (one) => !one.open, 'still open');
-          expect(now.on === 'thread-pictures', `focus is on ${now.on}`);
+          expect(now.on !== 'thread-pictures', `focus is on ${now.on}`);
           expect(now.top === before.top, `the thread went from ${before.top} to ${now.top}`);
         }
       ])
@@ -444,7 +444,7 @@ const TESTS = {
     await start(page, '1 /');
     await page.evaluate(() => history.back());
     const now = await until(page, (one) => !one.open, 'still open');
-    expect(now.path === '/board/tech/many' && now.on === 'thread-pictures', `at ${now.path}, focus on ${now.on}`);
+    expect(now.path === '/board/tech/many' && now.on !== 'thread-pictures', `at ${now.path}, focus on ${now.on}`);
     await wait(300);
     await page.evaluate(() => history.back());
     await until(page, (one) => one.path === '/board/tech', 'still in the thread');
