@@ -49,7 +49,8 @@ const page: Record<string, unknown> = {
   createElement: nodeOf,
   createElementNS: (_: string, name: string) => nodeOf(name),
   createTextNode: () => ({ nodeType: 3, ownerDocument: page }),
-  querySelector: () => null
+  querySelector: () => null,
+  querySelectorAll: () => []
 };
 Object.assign(page, { documentElement: nodeOf('html'), body: nodeOf('body') });
 Object.assign(globalThis, {

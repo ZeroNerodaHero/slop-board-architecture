@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
+import { forgetLeftPictures } from './left-pictures.ts';
+
 export const MOBILE_QUERY = '(max-width: 767.98px)';
 
 const watchers = new Set<() => void>();
@@ -13,7 +15,10 @@ const turning = new Set<() => void>();
 function tellAll() {
   const was = told;
   told = isNarrow();
-  if (told !== was) for (const run of turning) run();
+  if (told !== was) {
+    forgetLeftPictures();
+    for (const run of turning) run();
+  }
   for (const changed of watchers) changed();
 }
 
