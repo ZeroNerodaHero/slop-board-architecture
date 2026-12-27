@@ -15,7 +15,7 @@ export interface AskAgain {
   stop: () => void;
 }
 
-export function askAgain(ask: () => void, wanted: () => boolean, tries = Infinity): AskAgain {
+export function askAgain(ask: () => void, wanted: () => boolean, tries = Infinity, givenBack = 0): AskAgain {
   let misses = 0;
   let notBefore = 0;
   let busy = false;
@@ -36,7 +36,7 @@ export function askAgain(ask: () => void, wanted: () => boolean, tries = Infinit
   };
   const returned = () => {
     if (misses === 0 || busy || document.visibilityState !== 'visible') return;
-    if (misses < tries) misses = Math.min(misses, MISSES_ON_RETURN);
+    misses = Math.min(misses, misses < tries ? MISSES_ON_RETURN : tries - givenBack);
     askAt(Math.max(Date.now(), notBefore));
   };
   const listen = () => {

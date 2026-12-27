@@ -21,8 +21,8 @@ const { askAgain } = await import('../src/infra/ask-again.ts');
 const TRIES = 5;
 let asks = 0;
 let answers: 'down' | 'refused' | 'ok' = 'down';
-const asker = (tries?: number) => {
-  const again = askAgain(ask, () => true, tries);
+const asker = (tries?: number, givenBack?: number) => {
+  const again = askAgain(ask, () => true, tries, givenBack);
   function ask() {
     asks += 1;
     again.asking();
@@ -71,6 +71,32 @@ test('a return while a refusal still holds waits for its end and asks once', () 
   comeBack();
   assert.equal(pass(10), 0);
   comeBack();
+  assert.equal(pass(600), 1);
+  again.stop();
+});
+
+test('an asker that gets two tries back asks twice on every return, however many events it brings', () => {
+  const { again, ask } = asker(TRIES, 2);
+  ask();
+  pass(600);
+  assert.equal(asks, TRIES);
+  for (let i = 0; i < 3; i++) {
+    comeBack();
+    comeBack();
+    assert.equal(pass(1), 1);
+    assert.equal(pass(600), 1);
+  }
+  again.stop();
+});
+
+test('the second ask of a return waits until the refusal of the first is over', () => {
+  const { again, ask } = asker(TRIES, 2);
+  ask();
+  pass(600);
+  answers = 'refused';
+  comeBack();
+  assert.equal(pass(1), 1);
+  assert.equal(pass(19), 0);
   assert.equal(pass(600), 1);
   again.stop();
 });
