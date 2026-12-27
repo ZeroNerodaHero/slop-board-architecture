@@ -210,6 +210,11 @@ const WAYS = {
   },
   escape: (page) => page.keyboard.press('Escape')
 };
+const lostUnder = (page) =>
+  page
+    .waitForFunction(() => (document.querySelector('[data-drawer-open]') ? !!history.state?.mobileSheet && 'nothing' : 'the account sheet'), null, { timeout: 3000 })
+    .then((lost) => lost.jsonValue())
+    .catch((e) => (e.name === 'TimeoutError' ? 'the step back of the account sheet' : Promise.reject(e)));
 const BUTTONS = ['drawer-notifications', 'notifications-new'];
 const leaves = async (page, path = '/news') => {
   const now = await page.evaluate(() => ({ path: location.pathname, held: !!history.state?.mobileSheet }));
@@ -749,7 +754,7 @@ const CASES = {
           await page.locator('#notifications-panel').waitFor();
           await close(page, engine);
           await page.waitForFunction(() => !document.querySelector('#notifications-panel'));
-          expect(await page.evaluate(() => !!document.querySelector('[data-drawer-open]') && history.state?.mobileSheet), `the account sheet went too, time ${i + 1}`);
+          same(await lostUnder(page), 'nothing', `what is lost with notifications, time ${i + 1}`);
           if (way === 'back') await back(page);
           else if (way === 'the close button') await page.locator('#user-drawer-back').tap();
           else await page.touchscreen.tap(8, 400);
