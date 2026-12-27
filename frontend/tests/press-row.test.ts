@@ -58,3 +58,14 @@ test('nothing is held back while no sheet is up', () => {
   assert.equal(row.tap(1100, ...X, true), false);
   assert.equal(row.key(1150, 'Enter', true), false);
 });
+
+test('a row made with the sheet knows the press that brought it', () => {
+  const after = (gap: number, x: number, y: number) => {
+    const row = new PressRow({ at: 1000, before: true, x: OK[0], y: OK[1] });
+    row.show(1100);
+    return row.tap(1000 + gap, x, y, false);
+  };
+  assert.equal(after(250, ...OK), true);
+  assert.equal(after(250, ...X), false);
+  assert.equal(after(SAME_PRESS_MS, ...OK), false);
+});

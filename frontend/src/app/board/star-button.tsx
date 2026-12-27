@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react'
 
 import { clearFavoriteFailure, setFavorite, type Starred, useFavoriteFailure, useFavorites, useSeenFavorite } from '@/infra/favorites'
 import { placeOf } from '@/infra/my-threads'
+import { useUnreadSheet } from '@/shared-components/about/useUnreadSheet'
 import { Button } from '@/shared-components/Button'
 import { RAIL_BUTTON, RAIL_ICON } from '@/shared-components/FriendsSkeleton'
 import { NoticeDialog } from '@/shared-components/NoticeDialog'
@@ -12,7 +13,8 @@ import { cn } from '@/utils/cn'
 
 export function FavoriteFailed() {
   const words = useFavoriteFailure()
-  return words && <NoticeDialog id="favorite-failed" title={words} onClose={clearFavoriteFailure} />
+  const keeps = useUnreadSheet('favorite-failed', true, Boolean(words))
+  return words && <NoticeDialog id="favorite-failed" title={words} keeps={keeps} onClose={clearFavoriteFailure} />
 }
 
 const LIT = 'border-primaryBlue text-primaryBlue'

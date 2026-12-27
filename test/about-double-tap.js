@@ -12,6 +12,7 @@ const UID = '00000000-0000-0000-0000-000000000001';
 const NAME = 'ann';
 const WAITING = 'words nobody may see yet';
 const LATER_MS = 900;
+const CELL = '[data-block="ttttttttt01"] > [role=button]';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -176,6 +177,17 @@ const CASES = [
     await wait(LATER_MS - (Date.now() - start));
     await at.press(spot);
     await staysShut(at, 1);
+  }],
+  ['edit about, a box and its cross pressed in a row', ['phone', 'computer'], true, async (at) => {
+    if (at.shape === 'phone') await at.page.setViewportSize({ width: 390, height: 664 });
+    await wait(300);
+    await at.press(await at.spot('#about-edit'));
+    await at.page.locator(CELL).waitFor();
+    await at.press(await at.spot(CELL));
+    await at.page.locator('#about-modal-close').waitFor();
+    await at.press(await at.spot('#about-modal-close'));
+    await staysOpen(at);
+    await publishes(at);
   }],
   ['enter held on publish', ['computer', 'tablet'], true, async (at) => {
     await at.editor();

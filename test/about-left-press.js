@@ -67,6 +67,43 @@ const refusedAway = (how, why) => async (at) => {
   await saysNothing(at, 'after it was closed');
 };
 
+const wayBack = ({ phone }) => (phone ? '#home-tab-3' : '#you');
+const spotOf = async ({ tab }, selector) => {
+  const { x, y, width, height } = await tab.locator(selector).first().boundingBox();
+  return [x + width / 2, y + height / 2];
+};
+const pressAt = async ({ tab, phone }, spot, clickCount = 1) => {
+  if (phone) return tab.touchscreen.tap(...spot);
+  await tab.mouse.move(...spot);
+  await tab.mouse.down({ clickCount });
+  await tab.mouse.up({ clickCount });
+};
+const isUp = ({ tab }, ms) =>
+  tab.evaluate((later) => new Promise((done) => {
+    const look = () => (document.querySelector('#about-unsent-notice[open]') ? setTimeout(done, later) : requestAnimationFrame(look));
+    look();
+  }), ms);
+const staysUp = async (at, when) => {
+  await wait(700);
+  expect(await notice(at).count(), `${when}: the notice is gone`);
+  await saysWhy(at, /down for a moment/);
+};
+const closesByOk = async (at) => {
+  await at.press('#about-unsent-notice-ok');
+  await notice(at).waitFor({ state: 'detached', timeout: 1000 });
+};
+const refusedOnWayBack = async (at) => {
+  if (!(await at.tab.locator('#about-edit').count())) await back(at);
+  at.api.sent = 0;
+  at.api.publish = 'down';
+  const answer = await pressAndLeave(at);
+  answer();
+  await wait(700);
+  if (at.phone) await go(at.tab, '/');
+  await at.tab.locator(wayBack(at)).waitFor();
+  await wait(700);
+};
+
 const loginAs = async (at, who, path) => {
   at.api.who = who;
   await at.tab.evaluate(() => {
@@ -143,6 +180,58 @@ runAll({
     await leave(at);
     await back(at);
     await saysNothing(at, 'after it was closed');
+  },
+  'refused while away: the second press of a double press on the way back leaves the notice up': async (at) => {
+    for (const gap of [120, 250, 400]) {
+      await refusedOnWayBack(at);
+      const spot = await spotOf(at, wayBack(at));
+      const start = Date.now();
+      await pressAt(at, spot);
+      await wait(gap - (Date.now() - start));
+      await pressAt(at, spot, 2);
+      await staysUp(at, `pressed twice, ${gap} ms`);
+      await closesByOk(at);
+    }
+  },
+  'refused while away: a press beside the notice as it comes up leaves it up, ok closes it at once': async (at) => {
+    for (const ms of [0, 120, 300]) {
+      await refusedOnWayBack(at);
+      await pressAt(at, await spotOf(at, wayBack(at)));
+      await isUp(at, ms);
+      await pressAt(at, [at.phone ? 200 : 1000, 60]);
+      await staysUp(at, `pressed beside it after ${ms} ms`);
+      await closesByOk(at);
+    }
+    await refusedOnWayBack(at);
+    await pressAt(at, await spotOf(at, wayBack(at)));
+    await isUp(at, at.phone ? 500 : 0);
+    await closesByOk(at);
+    if (at.phone) return;
+    await refusedOnWayBack(at);
+    await pressAt(at, await spotOf(at, wayBack(at)));
+    await isUp(at, 0);
+    await at.tab.keyboard.press('Escape');
+    await notice(at).waitFor({ state: 'detached', timeout: 1000 });
+  },
+  'phone only: a finger that was down before the notice came does not press its ok': async (at) => {
+    const fingers = await at.tab.context().newCDPSession(at.tab).catch(() => null);
+    if (!fingers) return;
+    await refusedOnWayBack(at);
+    await pressAt(at, await spotOf(at, wayBack(at)));
+    await isUp(at, 500);
+    const [x, y] = await spotOf(at, '#about-unsent-notice-ok');
+    const flip = (id) => at.tab.evaluate((to) => document.querySelector(to).click(), id);
+    await flip('#home-tab-2');
+    await notice(at).waitFor({ state: 'detached' });
+    await wait(700);
+    const touch = (type, touchPoints) => fingers.send('Input.dispatchTouchEvent', { type, touchPoints });
+    const began = touch('touchStart', [{ x, y }]);
+    await wait(60);
+    await flip('#home-tab-3');
+    await isUp(at, 250);
+    await Promise.all([began, touch('touchEnd', [])]);
+    await staysUp(at, 'let go on ok');
+    await closesByOk(at);
   },
   'phone only: refused while away, the home page is silent and its profile tab says why': async (at) => {
     at.api.publish = 'down';
