@@ -1780,6 +1780,7 @@ export function AboutEditor({
   const wordOnly = compact && refusal !== '' && (refusal === NOT_PUBLISHED || modalBlock !== undefined);
   const sheetSays = !compact || newer !== null || told === NOT_SAVED || (told === refusal && wordOnly) ? '' : told;
   const keepsReason = useUnreadSheet('about-status-notice', compact, sheetSays !== '');
+  const keepsNewer = useUnreadSheet('about-newer-draft', true, newer !== null);
   const unpublished = told !== '' && told === refusal;
   const sayNow = unsaved && !unpublished ? NOT_SAVED : told || (cut ? TOO_LONG : changed ? 'draft' : '');
   const retryButton = unsaved && (
@@ -2071,6 +2072,7 @@ export function AboutEditor({
           icon={RiDeviceLine}
           title="newer draft saved elsewhere"
           message={newer === 'yours kept' ? 'undo brings yours back' : undefined}
+          keeps={keepsNewer}
           onClose={() => {
             desk.told();
             setNewer(null);
