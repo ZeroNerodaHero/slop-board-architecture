@@ -52,7 +52,7 @@ import {
 import { AltChip } from '@/shared-components/FlagChip';
 import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
-import { deleteChannel, loadMoreMembers, editChannel, roomAtom, rosterMoreAtom, setChannelOrder, timeoutsTickAtom } from '@/infra/atoms/room-atoms';
+import { deleteChannel, loadMoreMembers, editChannel, roomAtom, rosterMoreAtom, setChannelOrder, setChannelRoles, timeoutsTickAtom } from '@/infra/atoms/room-atoms';
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
@@ -1349,6 +1349,7 @@ function BansSection({ server, run }: ManageProps) {
 
 interface ChannelDraft {
   from: string;
+  uid?: string;
   name: string;
   roles: string[];
   opened?: boolean;
@@ -1446,7 +1447,8 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const textFull = textNames.length >= CHANNEL_CAP;
   const voiceFull = voiceNames.length >= VOICE_CHANNEL_CAP;
   const voiceCount = voiceNames.length;
-  const open = draft !== null && byName.has(draft.from) ? draft : null;
+  const draftItem = draft === null ? undefined : byName.get(draft.from);
+  const open = draftItem && draftItem.uid === draft?.uid ? draft : null;
   const textReorder = useReorder({
     keys: textNames,
     name: (name) => `#${name}`,
@@ -1459,7 +1461,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   });
 
   function draftOf(item: Channel): ChannelDraft {
-    return { from: item.name, name: item.name, roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0 };
+    return { from: item.name, uid: item.uid, name: item.name, roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0 };
   }
 
   useLayoutEffect(() => {
@@ -1489,7 +1491,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
       await run(async () => {
         const made = await api.createChannel(server, freshChannelName(channels, kind), '', kind);
         if (openNow.current !== draft) return;
-        setDraft({ from: made.name, name: made.name, roles: [], cooldown: made.cooldown ?? 0 });
+        setDraft({ from: made.name, uid: made.uid, name: made.name, roles: [], cooldown: made.cooldown ?? 0 });
       }, 'added');
     } finally {
       setAdding(false);
@@ -1507,7 +1509,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     try {
       await run(async () => {
         if (orders && seersChanged(open, was.roles, item)) {
-          const done = await api.setChannelRoles(server, open.from, open.roles);
+          const done = await setChannelRoles(server, open.from, open.roles, open.uid);
           if (!same()) return;
           patchRoom(server, (now) => ({
             ...now,

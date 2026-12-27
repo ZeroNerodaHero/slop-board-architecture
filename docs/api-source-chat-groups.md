@@ -950,7 +950,7 @@ transaction under `hold_keeps`. An `unrole` fact. 204.
 
 `fn changed_roles`: The roles in one list and not the other: the ones a channel's save keeps it to, or lets go.
 
-`async fn set_channel_roles`: `PUT /api/groups/:group/channels/:channel/roles` `{ roles: [id, …] }`: who sees the channel
+`async fn set_channel_roles`: `PUT /api/groups/:group/channels/:channel/roles` `{ roles: [id, …], uid? }`: who sees the channel
 (docs/groups.md), from the channel's side. The channel is kept to exactly these roles, in
 one transaction under `hold_keeps`; an empty list is everyone's (no `channel_roles` rows). A hidden channel is hidden no more, whatever the list. The channels power,
 and a member. Each role kept or let go must be within the caller's reach, as with a role's
@@ -959,7 +959,7 @@ hold. → `{ channel, roles }`, and a `role` fact for each role whose channels c
 open room asks again who sees what; a `seers` fact when no role's did and the channel was hidden. 400 for the home channel (everyone's), 404 for no such channel
 or a role not of this group, 403 without the power or out of reach. Whether it is the home channel and its
 uid are read from one row, and the uid is checked again under the lock, so a channel that takes the name in
-between is left alone.
+between is left alone. The page may send the `uid` of the channel it opened: another one is 409 `channel_changed` and nothing changes.
 
 `async fn transfer_ownership`: `POST /api/groups/:group/transfer` `{ name }`: the group is `name`'s from now on, and not
 this login's (docs/groups.md): they are made an owner and the caller stops being one, in one

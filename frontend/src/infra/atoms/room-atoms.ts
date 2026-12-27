@@ -372,13 +372,21 @@ export function channelUid(server: string, channel: string): string | undefined 
   return room?.name === server ? room.channels?.find((c) => c.name === channel)?.uid : undefined;
 }
 
-export async function deleteChannel(server: string, channel: string, uid?: string): Promise<void> {
+async function inTheMeant<T>(server: string, ask: Promise<T>): Promise<T> {
   try {
-    await api.deleteChannel(server, channel, uid);
+    return await ask;
   } catch (err) {
     if (err instanceof ApiError && channelChanged(err.data) && open === server) void loadRoom();
     throw err;
   }
+}
+
+export async function deleteChannel(server: string, channel: string, uid?: string): Promise<void> {
+  await inTheMeant(server, api.deleteChannel(server, channel, uid));
+}
+
+export function setChannelRoles(server: string, channel: string, roles: string[], uid?: string): Promise<{ roles: string[] }> {
+  return inTheMeant(server, api.setChannelRoles(server, channel, roles, uid));
 }
 
 async function channelsAgain(server: string): Promise<Channel[]> {
