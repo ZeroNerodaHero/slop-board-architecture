@@ -774,6 +774,56 @@ for (const [md, want] of [
     }
   ]);
 
+const LETTERS = [
+  ['we **love** summer days', 'we **lovex** summer days'],
+  ['we *love* summer days', 'we *lovex* summer days'],
+  ['we ~~love~~ summer days', 'we ~~lovex~~ summer days'],
+  [`we [love]${LINK} summer days`, `we [love]${LINK}x summer days`],
+  ['we {lg|love} summer days', 'we {lg|lovex} summer days'],
+  ['we **love** **summer** days', 'we **lovex** **summer** days'],
+  [`we [love]${LINK} **summer** days`, `we [love]${LINK}x **summer** days`],
+  ['- we **love** summer days\n- tea', '- we **lovex** summer days\n- tea'],
+  ['we love summer days', 'we lovex summer days']
+];
+for (const phone of [false, true])
+  for (const [md, want] of phone ? [LETTERS[0], LETTERS[3], LETTERS[5]] : LETTERS)
+    for (const keys of [
+      ['k', 'Backspace', 'Backspace'],
+      ['k', 'i', 'Backspace', 'Backspace', 'Backspace'],
+      ...(process.platform === 'darwin' ? [['k', 'i', 'Meta+Backspace', 'Meta+Backspace']] : []),
+      ['k', 'Backspace', 'Backspace', ...Array(4).fill(UNDO), ...Array(4).fill(REDO)]
+    ])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: enter, ${keys.join(', ')} keep the space in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          const page = await edit(browser, user, phone, md, async ({ page, caret, seen }) => {
+            await caret('love');
+            await pressAll(page, ['Enter', ...keys]);
+            const now = await page.locator(INK).innerText();
+            expect(now.trimEnd() === seen.trimEnd(), `the box shows ${JSON.stringify(now)}`);
+            await page.keyboard.type('x');
+            return want;
+          });
+          expect(page.replace(/<[^>]*>/g, '').startsWith('we lovex summer days'), `the page has ${page}`);
+        }
+      ]);
+for (const key of ['Backspace', 'Delete'])
+  CASES.push([
+    `enter, a letter and ${key.toLowerCase()} over the break keep the space behind the letter`,
+    async (browser, user) => {
+      await edit(browser, user, false, 'we **love** summer days', async ({ page, caret }) => {
+        await caret('love');
+        await pressAll(page, ['Enter', 'k']);
+        await caret(...(key === 'Delete' ? ['love'] : ['k', 0]));
+        const rows = await page.locator(INK).innerText();
+        await pressAll(page, [key, UNDO]);
+        if (ENGINE === 'chromium') expect((await page.locator(INK).innerText()) === rows, 'undo does not bring the break back');
+        await page.keyboard.press(REDO);
+        return 'we **love**k summer days';
+      });
+    }
+  ]);
+
 const BREAKS = [
   ['one two\n\n**six ten**', 'one two\n\n**xsix ten**'],
   ['one two\n\n*six ten*', 'one two\n\n*xsix ten*'],
