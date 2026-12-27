@@ -117,7 +117,7 @@ const attachReply = async (page, count) => {
 const removeAll = async (page) => {
   const buttons = page.locator('#reply-tray button[aria-label="remove"]');
   for (let n = await buttons.count(); n > 0; n--) {
-    await buttons.first().click();
+    await buttons.first().evaluate((button) => button.click());
     await waitIn(page, (want) => document.querySelectorAll('#reply-tray button[aria-label="remove"]').length === want, n - 1);
   }
 };
