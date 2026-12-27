@@ -360,15 +360,19 @@ const twice = async (page, { file, tray }, size) => {
   await page.setInputFiles(file, pictures(4));
   await page.waitForFunction((s) => document.querySelectorAll(`${s} img`).length === 4, tray);
   await calm(page);
-  const was = await shown();
-  const first = await middle(crosses.first());
-  await press(first);
-  await press(first);
-  await wait(700);
-  const now = await shown();
-  expect(now.join() === was.slice(1).join(), `a double click on the first × left ${now.length} of 4 images`);
-  await press(await middle(crosses.first()));
-  await page.waitForFunction((s) => document.querySelectorAll(`${s} img`).length === 2, tray);
+  for (const left of [3, 1]) {
+    const was = await shown();
+    const first = await middle(crosses.first());
+    await press(first);
+    await press(first);
+    await wait(700);
+    const now = await shown();
+    expect(now.join() === was.slice(1).join(), `a double click on the first × left ${now.length} of ${was.length} images`);
+    if (left === 1) return;
+    await press(await middle(crosses.first()));
+    await page.waitForFunction((s) => document.querySelectorAll(`${s} img`).length === 2, tray);
+    await wait(700);
+  }
 };
 
 const inThread = {

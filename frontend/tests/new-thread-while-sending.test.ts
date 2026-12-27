@@ -207,6 +207,7 @@ const live = (id: string): Props => {
   assert.ok(props, id)
   return props
 }
+const KEY_PRESS = { nativeEvent: { detail: 0 } }
 const press = (id: string) => flushSync(() => (live(id).onClick as () => void)())
 const type = (id: string, value: string) => flushSync(() => (live(id).onChange as (e: unknown) => void)({ target: { value } }))
 const pick = async (name: string) => {
@@ -1018,7 +1019,7 @@ test('a picture taken out while it hangs does not come back', async () => {
   const remove = made.findLast((node) => String(propsOf(node)?.['aria-label']).startsWith('remove'))
   const onClick = remove && propsOf(remove)?.onClick
   assert.ok(typeof onClick === 'function')
-  flushSync(() => onClick())
+  flushSync(() => onClick(KEY_PRESS))
   await pass(185)
   await landLate()
   await passUntil(() => !sending() && readDrafts()[0]!.media.length === 0)
@@ -1353,7 +1354,7 @@ const inTileOf = (id: string) => {
   assert.ok(hit, id)
   return propsOf(hit)!
 }
-const takeOut = (key: string) => flushSync(() => (inTile(key, (props) => props['aria-label'] === 'remove').onClick as () => void)())
+const takeOut = (key: string) => flushSync(() => (inTile(key, (props) => props['aria-label'] === 'remove').onClick as (e: object) => void)(KEY_PRESS))
 const lead = (key: string) => flushSync(() => (live(`thread-primary-${key}`).onClick as (() => void) | undefined)?.())
 const toFront = (key: string) => {
   for (const name of [' ', 'ArrowLeft', 'ArrowLeft', ' ']) flushSync(() => (live(`thread-drag-${key}`).onKeyDown as (e: unknown) => void)({ key: name, preventDefault: nothing, stopPropagation: nothing }))
@@ -1616,7 +1617,7 @@ for (const ok of [true, false]) {
   test(`a clip taken out while a thread sends is not in the post and does not come back when it ${ok ? 'lands' : 'fails'}`, async () => {
     await record('a')
     const { land } = await sendThree('a.png')
-    flushSync(() => (inTileOf('thread-voice-clip').onClick as () => void)())
+    flushSync(() => (inTileOf('thread-voice-clip').onClick as (e: object) => void)(KEY_PRESS))
     assert.equal(hasVoice(), false)
     land('a.png')
     await until(() => posted.length === 1)
@@ -1632,12 +1633,12 @@ test('a clip stays on screen while the post with it is on its way', async () => 
   await record('a')
   await sendThree()
   await until(() => posted.length === 1)
-  flushSync(() => (inTileOf('thread-voice-clip').onClick as () => void)())
+  flushSync(() => (inTileOf('thread-voice-clip').onClick as (e: object) => void)(KEY_PRESS))
   assert.equal(hasVoice(), true)
   assert.equal(posted[0]?.audioId, 'voice-a')
   answer(false)
   await idle()
-  flushSync(() => (inTileOf('thread-voice-clip').onClick as () => void)())
+  flushSync(() => (inTileOf('thread-voice-clip').onClick as (e: object) => void)(KEY_PRESS))
   assert.equal(hasVoice(), false)
 })
 
