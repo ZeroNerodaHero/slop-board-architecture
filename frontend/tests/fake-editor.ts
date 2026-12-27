@@ -182,6 +182,9 @@ const styleOf = ({ names }: FakeElement) => ({
   get fontSize() {
     return (engine.styles && FONT_SIZE.exec(names.get('style') ?? '')?.[1]) || '';
   },
+  set fontSize(size: string) {
+    names.set('style', `font-size: ${size};`);
+  },
   setProperty: () => undefined,
   removeProperty: (name: string) => {
     if (name === 'font-size' && names.has('style')) names.set('style', names.get('style')!.replace(FONT_SIZE, '').trim());
@@ -205,6 +208,9 @@ class FakeElement extends FakeNode {
   }
   get children() {
     return this.childNodes.filter((kid) => kid instanceof FakeElement);
+  }
+  get firstElementChild() {
+    return this.children[0] ?? null;
   }
   get previousElementSibling(): FakeElement | null {
     return this.parentNode?.childNodes.slice(0, this.spot).findLast((kid) => kid instanceof FakeElement) ?? null;
@@ -470,6 +476,7 @@ const selection = {
 const page = Object.assign(new FakeElement('#document'), {
   nodeType: 9,
   activeElement: null,
+  documentElement: new FakeElement('html'),
   body: new FakeElement('body'),
   createElement: (name: string) => new FakeElement(name),
   createTextNode: (text: string) => new FakeText(text),
@@ -488,12 +495,22 @@ const page = Object.assign(new FakeElement('#document'), {
   },
   queryCommandState: () => false,
   execCommand(name: string, _?: boolean, value = '') {
+    const left = name === 'insertText' && pastes.shift();
+    if (left) {
+      edit(() => (box().innerHTML = left));
+      pick([0, 0]);
+      return input('insertText');
+    }
     if (name !== 'insertText' || !selection.range || box().contains(selection.range.startContainer)) return command(name, value);
     put(value);
     return true;
   }
 });
 
+const pixelsOf = (el: FakeElement | null): number =>
+  el ? parseFloat(el.style.fontSize) || pixelsOf(el.parentElement) * (el.dataset.size === 'lg' ? 1.25 : 1) : 14;
+
+const pastes: string[] = [];
 const frames: (() => void)[] = [];
 Object.assign(globalThis, {
   window: globalThis,
@@ -510,6 +527,7 @@ Object.assign(globalThis, {
     parseFromString = (html: string) => ({ body: pageOf(html) });
   },
   getSelection: () => selection,
+  getComputedStyle: (el: FakeElement) => ({ fontSize: `${pixelsOf(el)}px` }),
   requestAnimationFrame: (run: () => void) => frames.push(run),
   addEventListener: () => undefined,
   removeEventListener: () => undefined
@@ -714,6 +732,12 @@ export function press(inputType: string, data: string | null = null, over?: [Spo
   if (own && inputType.startsWith('insert')) command(inputType, data ?? '');
   show(text());
   return own;
+}
+
+export function pasteAs(words: string, left: string) {
+  pastes.push(left);
+  fire('paste', { clipboardData: { getData: (type: string) => (type === 'text/plain' ? words : '') } });
+  show(text());
 }
 
 export function takeOut(inputType: string, from: Spot, to: Spot) {
