@@ -15,6 +15,7 @@
     { "script": "about-close-box", "on": "build", "engines": ["chromium", "webkit"], "seconds": 75 },
     { "script": "about-double-tap", "on": "build", "engines": ["chromium", "webkit"], "seconds": 90 },
     { "script": "about-drawn-boxes", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": 180 },
+    { "script": "about-first-line", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "about-held-draft", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
     { "script": "about-kept", "on": "build", "engines": ["chromium", "webkit"], "seconds": 250, "env": { "LANES": "4" } },
     { "script": "about-left-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": 75, "env": { "LANES": "4" } },

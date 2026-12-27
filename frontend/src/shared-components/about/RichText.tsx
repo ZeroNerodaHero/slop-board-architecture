@@ -58,6 +58,9 @@ export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text
 
 export const EMPTY_HINT = 'data-[empty]:before:pointer-events-none data-[empty]:before:opacity-50 data-[empty]:before:content-[attr(data-placeholder)]';
 
+const FIRST_LINE = '<p><br></p>';
+const HINT_ON_LINE = 'has-[>p]:data-[empty]:before:-mb-1.5 has-[>p]:data-[empty]:before:h-0';
+
 const LINE_MARKS: readonly [string, string, string?][] = [
   ['### ', 'formatBlock', '<h3>'],
   ['- ', 'insertUnorderedList'],
@@ -265,6 +268,14 @@ function dropPick(root: HTMLElement, splits: readonly Split[], taken: readonly T
   const second = first?.nextElementSibling;
   if (!first || !(second instanceof HTMLElement) || lineAt(root, at.endContainer) !== second) return;
   if (splits.some((s) => s.first === first.innerHTML && s.second === second.innerHTML)) placeCaret(second, 0);
+}
+
+function keepsLine(root: HTMLElement): boolean {
+  const [line, ...more] = root.childNodes;
+  if (more.length || !line || !['P', 'BLOCKQUOTE'].includes(line.nodeName) || line.textContent || line.childNodes.length > 1) return false;
+  if (line.firstChild && line.firstChild.nodeName !== 'BR') return false;
+  if (line.nodeName === 'BLOCKQUOTE') document.execCommand('formatBlock', false, '<p>');
+  return true;
 }
 
 const DELETES = /^delete(Content|Word|SoftLine|HardLine)(Back|For)ward$|^deleteByCut$/;
@@ -699,7 +710,7 @@ export function RichText({
     steps.current?.forget();
     pastes.forget();
     hasRoom();
-    el.innerHTML = html;
+    el.innerHTML = editable ? html || FIRST_LINE : html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
     if (deep) boxWords(el, wayOf(html));
     if (face === 'parts') wrapSigns(el);
@@ -717,6 +728,7 @@ export function RichText({
       if ((e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') && !composing.current) keepLook(el);
       split.current = e.inputType === 'insertParagraph' ? splitAt(el) : null;
       entered.current = e.inputType === 'insertParagraph' && !composing.current ? spotInLine(el, true) : null;
+      if (DELETES.test(e.inputType) && !composing.current && keepsLine(el)) return e.preventDefault();
       const range = e.getTargetRanges()[0];
       const bare = range && /^delete(Soft|Hard)LineBackward$/.test(e.inputType) ? lineBack(el, range) : null;
       const back = e.inputType === 'deleteContentBackward' || bare !== null;
@@ -901,6 +913,10 @@ export function RichText({
           finishStep();
           const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
           const k = e.key.toLowerCase();
+          if ((k === 'backspace' || k === 'delete') && !composing.current && keepsLine(e.currentTarget)) {
+            e.preventDefault();
+            return;
+          }
           if (mod && k === 'b') {
             e.preventDefault();
             document.execCommand('bold');
@@ -962,7 +978,7 @@ export function RichText({
             emit();
           }
         }}
-        className={cn(RICH, EMPTY_HINT, editable ? 'pointer-events-auto cursor-text select-text' : signFace(face), className)}
+        className={cn(RICH, EMPTY_HINT, editable ? `${HINT_ON_LINE} pointer-events-auto cursor-text select-text` : signFace(face), className)}
       />
       {editable && bar && (spot || link.linking) && (
         <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={() => emit()} kit={kit} />
