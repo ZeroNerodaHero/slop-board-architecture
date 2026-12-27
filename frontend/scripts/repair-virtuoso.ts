@@ -89,7 +89,7 @@ function firmly(el, by) {
 }
 function lifted(el, by) {
   const { style } = el.querySelector("[data-testid=virtuoso-item-list]");
-  by < 0 && (el.scrollTop += by), style.marginTop = "0px", by > 0 && (el.scrollTop += by);
+  by < 0 && el.scrollBy(0, by), style.marginTop = "0px", by > 0 && el.scrollBy(0, by);
   told(el);
 }
 function calm(t, held = () => !1) {

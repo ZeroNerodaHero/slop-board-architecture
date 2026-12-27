@@ -1050,9 +1050,11 @@ const LONG = {
     const now = await look(page);
     expect(now.top > OLDER_AT_PX && now.rows[0].id === first, `the list is at ${now.top}px and line ${numberOf(now.rows[0].id)} is the first drawn`);
     const { read, at } = await lineInView(page);
-    const watch = lands(page, read, [[{ type: 'none' }]], 90);
-    open();
-    const { tops } = await watch;
+    await page.exposeFunction('landsToo', () => {
+      open();
+      return olderThan(page, first);
+    });
+    const { tops } = await lands(page, read, [[{ type: 'none' }]], 30, 60);
     net.gate = null;
     expect(numberOf((await heldBy(page)).first) < numberOf(first), 'the older page did not arrive');
     return stood(mostMoved(tops, at));
