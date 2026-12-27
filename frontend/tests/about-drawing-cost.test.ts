@@ -832,3 +832,55 @@ test('mongolian letters with a joiner stay whole in a narrow column, where few o
   const eighth = roomOf(1_000, 1 / 8, 12);
   assert.equal(dear(spaced(cycle('ᠮᠣᠩ', '\u200d', 60), 1), eighth), false);
 });
+
+const TILES: Record<string, string> = { chinese: '字天文', japanese: 'かなカ', korean: '한국말', pictures: '😀🎉🔥', tangut: '𗀀𗀁𗀂' };
+const HOLDING = ['\u035c', '\u0361', '\u0362', '\u1aeb', '\u1dcd', '\u1dfc', '\ufe20', '\ufe22', '\ufe24', '\ufe26', '\ufe27', '\ufe29', '\ufe2b', '\ufe2d', '\ufe2e', '\u{1107f}', '\u{16fe4}'];
+const PARTING = ['\u0301', '\u0332', '\u0336', '\u0483', '\u20dd', '\u302a', '\u3099', '\ufe21', '\ufe23', '\ufe25', '\ufe28', '\ufe2a', '\ufe2c', '\ufe2f'];
+
+test('signs whose mark lets no line break after it are one long stretch and drawn the cheap way', () => {
+  for (const [name, letters] of Object.entries(TILES))
+    for (const mark of HOLDING) {
+      const words = fill(cycle(letters, mark), 9_600);
+      const what = `${name} ${mark.codePointAt(0)!.toString(16)}`;
+      assert.equal(dear(words, DESK), true, what);
+      assert.equal(dear(words.slice(0, 3_330).toWellFormed(), DESK), true, `${what} on a full page`);
+      assert.ok(cheapPieces(words, DESK).length > 50, what);
+    }
+  for (const letters of ['字ⴰ天ⴱ文ⴳ', 'ሀ字ለ天']) assert.equal(dear(fill(cycle(letters, '\ufe20'), 9_600), DESK), true, letters);
+});
+
+test('signs whose mark leaves the line free to break after each of them are drawn as they are', () => {
+  for (const [name, letters] of Object.entries(TILES))
+    for (const mark of PARTING) {
+      for (const room of [DESK, PHONE]) assert.equal(dear(fill(cycle(letters, mark), 9_600), room), false, `${name} ${mark.codePointAt(0)!.toString(16)} ${room.wide}`);
+    }
+});
+
+test('flags with such a mark are one long stretch, whole or in halves, and halves are parted without an element', () => {
+  for (const unit of ['🇫\ufe20🇷\ufe20', '🇫🇷\ufe20🇯🇵\ufe20', '🇫\u0361🇷\u0361']) assert.equal(dear(fill(unit, 9_600), DESK), true, unit);
+  for (const room of [DESK, PHONE]) for (const unit of ['🇫🇷🇯🇵', '🇫\u0301🇷\u0301', '🇫🇷\u0301']) assert.equal(dear(fill(unit, 9_600), room), false, `${unit} ${room.wide}`);
+});
+
+test('a mark from another font counts on every sign that no line may start with', () => {
+  for (const unit of ['ァ\u0301ッ\u0301', 'ッ\ufe0f', '々\u302a〻\u302a', '。\u302a、\u302a']) assert.equal(dear(fill(unit, 9_600), { ...DESK, calm: true }), true, unit);
+  for (const unit of ['ァ\u3099ッ\u3099', 'ー\u3099']) assert.equal(dear(fill(unit, 9_600), { ...DESK, calm: true }), false, unit);
+});
+
+test('flags in brackets and old korean with tone marks cost what they did', () => {
+  const narrow = { ...roomOf(941, 1 / 16, 4), calm: true };
+  for (const unit of ['(🇫🇷)', '“🇫🇷”', '🇫🇷+', '🇫\u200d🇷']) assert.equal(dear(fill(unit, 5_000), narrow), false, unit);
+  const korean = '나랏〮말〯ᄊᆞ미〮듀ᇰ귁〮에〮달아〮문ᄍᆞᆼ와〮로〮서르ᄉᆞᄆᆞᆺ디〮아니〮ᄒᆞᆯᄊᆡ〮'.normalize('NFD');
+  assert.equal(dear(fill(korean, 1_000), roomOf(941, 1, 12)), false);
+});
+
+test('ordinary words with tied letters are drawn as they are', () => {
+  const words: Record<string, string> = {
+    'sounds of speech': 't͡ʃɛt͡ʃnʲ d͡ʒʌd͡ʒ k͡pɛlɛ ɡ͡b t͡sʊk ',
+    'russian in latin letters': 'I͡Uriĭ poekhal v t͡sirk i kupil i͡abloki dli͡a sestry. ',
+    'old church words': 'х\ufe2eр\ufe2fтосъ бж\ufe24е\ufe25ственный ',
+    'one tied pair in chinese': '這個音讀作t͡s，不是字\ufe20天，請再聽一次。',
+    'japanese with voiced marks apart': 'がぎぐげご、ざじずぜぞ。パーティーでピザ。'.normalize('NFD')
+  };
+  for (const [name, line] of Object.entries(words))
+    for (const room of [DESK, PHONE, QUARTER]) assert.equal(dear(fill(line), room), false, `${name} ${room.wide}`);
+});

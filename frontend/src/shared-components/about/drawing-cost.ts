@@ -11,7 +11,7 @@ export const LINES: Record<string, number> = { p: 1, li: 2, h2: 1, h3: 1, blockq
 
 const GAP = /[\t\n\r\f \u00ad\u0f0b\u1361\u1680\u2000-\u2006\u2008-\u200b\u205f\u3000]/;
 const MARK = /[\p{M}\p{EMod}]/u;
-const JOINS = /[\u00a0\u2007\u200c\u2011\u202f\u2060\ufeff]|\u034f|\u200d/;
+const JOINS = /[\u00a0\u2007\u200c\u2011\u202f\u2060\ufeff]|\u200d|[\u034f\u035c-\u0362\u1aeb\u1dcd\u1dfc]|[\ufe20\ufe22\ufe24\ufe26\ufe27\ufe29\ufe2b\ufe2d\ufe2e]|\u{1107f}|\u{16fe4}/u;
 const JOINT = /[\u00a0\u2007\u200c\u2011\u202f]/;
 const APART = /(?![\p{L}\p{M}\p{Z}\p{Cc}\u00ad\u200b\u200d])[^\0-\u00a0]/u;
 const NO_JOINER = /[\ua800-\uabff\u{11000}-\u{11fff}\u{1e800}-\u{1efff}]/u;
@@ -24,6 +24,7 @@ const MONGOLIAN_SPACE = '\u180e';
 const MONGOLIAN = /[\u1800-\u18af]/;
 const ROWED = /[\ua900-\ua95f\u{11180}-\u{111df}\u{11400}-\u{114df}\u{11800}-\u{119ff}\u{11a00}-\u{11a4f}]/u;
 const TILE = /[\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Emoji_Presentation}\p{RI}]/u;
+const FLAG = /\p{RI}/u;
 const STAYS =
   /[\u1100-\u11ff\u23e9-\u23f3\u25fd\u25fe\u2600-\u27bf\u2b1b\u2b1c\u2b50\u2b55\u3164\ua960-\ua97c\ud7b0-\ud7fb\uffa0\u{18b00}-\u{18cff}\u{1aff0}-\u{1affe}\u{1f18e}\u{1f191}-\u{1f19a}\u{1f3b5}\u{1f3b6}\u{1f3bc}\u{1f4a0}\u{1f4a2}\u{1f4a4}\u{1f4af}\u{1f4b1}\u{1f4b2}\u{1f500}-\u{1f506}\u{1f517}-\u{1f524}\u{1f532}-\u{1f53d}]/u;
 const QUOTE = /["'\p{Pi}\p{Pf}\u275b-\u2760\u{1f676}-\u{1f678}]/u;
@@ -147,6 +148,7 @@ interface Letter {
   mark: boolean;
   joins: boolean;
   tile: boolean;
+  flag: boolean;
   opens: boolean;
   closes: boolean;
   quote: boolean;
@@ -228,7 +230,10 @@ const LACKING = -3;
 const VIETNAMESE = /[\u0102\u0103\u0110\u0111\u0128\u0129\u0168\u0169\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ef9\u20ab]/;
 const EXTENDED = /[\u0100-\u02ba\u02bd-\u02c5\u02c7-\u02d9\u02db\u02dd-\u02ff\u1d00-\u1dbf\u1e00-\u1eff\u2c60-\u2c7f\ua720-\ua7ff]/;
 const LACKED = /[\u2071\u207f\u2090-\u209c\ua7d0-\ua7ff\uab30-\uab6f\ufb00-\ufb06\uff21-\uff5a]/;
+const TONES = -4;
+const TONE = /[\u302a-\u302f]/;
 function fontOf(c: string): number {
+  if (TONE.test(c)) return TONES;
   if (LACKED.test(c)) return LACKING;
   if (VIETNAMESE.test(c)) return -1;
   if (EXTENDED.test(c)) return -2;
@@ -339,6 +344,7 @@ export function letterOf(c: string): Letter {
     mark,
     joins,
     tile: !mark && !joins && TILE.test(c) && !STAYS.test(c),
+    flag: FLAG.test(c),
     opens: OPENS.test(c),
     closes: CLOSES.test(c) || NEVER_FIRST.test(c),
     quote: QUOTE.test(c),
@@ -367,6 +373,7 @@ export function lineBreaks(): (next: Letter) => boolean {
   let glued = false;
   let gap = false;
   let space = false;
+  let half = false;
   return (next) => {
     if (next.gap) {
       gap = true;
@@ -384,11 +391,13 @@ export function lineBreaks(): (next: Letter) => boolean {
     marked = next.mark;
     const held = glued;
     glued = false;
+    const paired = half && next.flag && !spaced;
+    half = next.flag && held;
     const hyphened = word;
     word = before?.word === true && bare && !spaced;
     last = next;
     gap = false;
-    if (!before || before.opens || next.closes) return false;
+    if (!before || before.opens || next.closes || paired) return false;
     if (next.hyphen && !(spaced && space)) return false;
     if (spaced) return !(before.quote && next.opens);
     if (held || before.holds || next.holds || before.joins || next.joins) return false;
@@ -556,7 +565,7 @@ export function weigh(html: string): Weight {
       if (letter.joins) run.glue += 1;
       if (letter.lost) run.lost += 1;
       if (c.length > 1) run.twins += 1;
-      if (letter.mark && !letter.varies && letter.font !== base.font && (base.picture || (base.tile && letter.joins))) run.changes += 2;
+      if (letter.mark && letter.font !== base.font && (base.tile || (letter.font === TONES && base.home === letter.home) || (base.picture && !letter.varies))) run.changes += 2;
       if (letter.home === BURMESE) run.burmese += 1;
       if (KINDS.indexOf(letter.kind) > KINDS.indexOf(run.kind)) run.kind = letter.kind;
       last = letter;
