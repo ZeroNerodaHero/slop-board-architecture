@@ -56,6 +56,7 @@ import { loadMoreMembers, editChannel, roomAtom, rosterMoreAtom, setChannelOrder
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
+import { rowPressedTwice } from '@/infra/double-press';
 import { cleanInk } from '@/infra/group-ink';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
@@ -924,7 +925,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`kick ${member.name}`}
                           className={MEMBER_ACT}
-                          onClick={() => void run(() => api.kickMember(server, member.name), 'kicked')}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => api.kickMember(server, member.name), 'kicked')}
                         >
                           <RiLogoutBoxRLine aria-hidden size={16} />
                         </button>
@@ -936,7 +937,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`ban ${member.name}`}
                           className={cn(MEMBER_ACT, 'text-decrease hover:border-decrease hover:text-decrease')}
-                          onClick={() => void run(() => api.banMember(server, member.name, ''), 'banned')}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => api.banMember(server, member.name, ''), 'banned')}
                         >
                           <RiForbidLine aria-hidden size={16} />
                         </button>
@@ -987,7 +988,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                             data-icon14
                             className="-mr-1 inline-flex h-4 w-4 slim:relative slim:after:absolute slim:after:-inset-x-1 slim:after:-inset-y-3 shrink-0 items-center justify-center rounded-control text-textTertiary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                             aria-label={`take ${role.name} from ${member.name}`}
-                            onClick={() => void run(() => api.takeRole(server, role.id, member.name))}
+                            onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => api.takeRole(server, role.id, member.name))}
                           >
                             <RiCloseLine aria-hidden size={12} />
                           </button>
@@ -1166,7 +1167,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
                   size="sm"
                   variant="secondary"
                   aria-label={`lift ${item.name}`}
-                  onClick={() => void lift(item)}
+                  onClick={(e) => !rowPressedTwice(e.nativeEvent) && void lift(item)}
                   className={CARD_ACTION}
                 >
                   lift

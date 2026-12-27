@@ -1,7 +1,8 @@
 import { useAtomValue } from 'jotai';
-import { useEffect, useState } from 'react';
+import { type MouseEvent, useEffect, useState } from 'react';
 
 import { approveJoin, joinTickAtom } from '@/infra/atoms/shield-group-atoms';
+import { rowPressedTwice } from '@/infra/double-press';
 import { groupApi, type JoinRequest } from '@/infra/shield/group-api';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
@@ -24,7 +25,8 @@ export function JoinRequests({ server, sealed = true, run }: { server: string; s
     };
   }, [server, tick]);
 
-  const handle = (name: string, doing: string, work: () => Promise<void>) => {
+  const handle = (e: MouseEvent, name: string, doing: string, work: () => Promise<void>) => {
+    if (rowPressedTwice(e.nativeEvent)) return;
     setBusy(name);
     void run(async () => {
       try {
@@ -56,8 +58,8 @@ export function JoinRequests({ server, sealed = true, run }: { server: string; s
                   size="sm"
                   variant="outline"
                   disabled={busy !== null}
-                  onClick={() =>
-                    handle(ask.name, 'approved', async () => {
+                  onClick={(e) =>
+                    handle(e, ask.name, 'approved', async () => {
                       if (!sealed) {
                         await groupApi.approve(server, ask.name, []);
                         return;
@@ -74,8 +76,8 @@ export function JoinRequests({ server, sealed = true, run }: { server: string; s
                   size="sm"
                   variant="outline-danger"
                   disabled={busy !== null}
-                  onClick={() =>
-                    handle(ask.name, 'denied', async () => {
+                  onClick={(e) =>
+                    handle(e, ask.name, 'denied', async () => {
                       await groupApi.deny(server, ask.name);
                     })
                   }

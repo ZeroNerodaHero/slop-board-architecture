@@ -1,11 +1,12 @@
 import { RiAtLine, RiChat3Line, RiCloseLine, RiHashtag, RiNotification3Line, RiSettings3Line, RiShieldLine, RiUserAddLine, RiUserFollowLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type CSSProperties, type MouseEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { messageOf, type Notification, roomOf } from '@/infra/api';
 import { openFriendManager } from '@/infra/atoms/ask-atoms';
 import { incomingAsks } from '@/contracts/ask';
+import { rowPressedTwice } from '@/infra/double-press';
 import { acceptRequest, declineRequest } from '@/infra/friend-asks';
 import { useFirstLoad } from '@/infra/first-load';
 import { addedYouWords } from '@/infra/friend-words';
@@ -282,7 +283,8 @@ function FriendAskRow({ n, fresh, now, className, onPick }: { n: Notification; f
   const open = !!ask || (asks.isPending && !failure);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
-  const act = (run: (id: string) => Promise<void>) => {
+  const act = (e: MouseEvent, run: (id: string) => Promise<void>) => {
+    if (rowPressedTwice(e.nativeEvent)) return;
     setBusy(true);
     setFailed('');
     run(n.text)
@@ -312,10 +314,10 @@ function FriendAskRow({ n, fresh, now, className, onPick }: { n: Notification; f
         <span className="truncate text-xs text-textTertiary">{ask ? `on your post ${postWords(ask)}` : ago(new Date(n.at).toISOString(), now)}</span>
         {open && (
           <span className="flex gap-2">
-            <Button id={`notification-${n.id}-no`} size="sm" variant="secondary" disabled={busy || !ask} onClick={() => act(declineRequest)}>
+            <Button id={`notification-${n.id}-no`} size="sm" variant="secondary" disabled={busy || !ask} onClick={(e) => act(e, declineRequest)}>
               decline
             </Button>
-            <Button id={`notification-${n.id}-yes`} size="sm" variant="primary" disabled={busy || !ask} onClick={() => act(acceptRequest)}>
+            <Button id={`notification-${n.id}-yes`} size="sm" variant="primary" disabled={busy || !ask} onClick={(e) => act(e, acceptRequest)}>
               accept
             </Button>
           </span>

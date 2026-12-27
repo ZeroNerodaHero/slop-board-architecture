@@ -3,6 +3,7 @@ import { type FormEvent, Fragment, useLayoutEffect, useState } from 'react';
 
 import { type ClientError, type Health, api, messageOf, statusOf } from '@/infra/api';
 import { onAccountLeft, sameAccount, viewerSure } from '@/infra/atoms/auth-atoms';
+import { rowPressedTwice } from '@/infra/double-press';
 import { resetOnSignChange } from '@/infra/private-read';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
@@ -205,7 +206,7 @@ function SiteJannies() {
           {(list.data ?? []).map((j) => (
             <li key={j.name} className="flex items-center gap-3 border-b border-primaryStroke py-1.5 last:border-b-0">
               <span className="min-w-0 flex-1 truncate font-semibold">{j.name}</span>
-              <Button size="sm" variant="outline-danger" onClick={() => void run(() => api.removeSiteJanny(j.name))}>
+              <Button size="sm" variant="outline-danger" onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => api.removeSiteJanny(j.name))}>
                 remove
               </Button>
             </li>
