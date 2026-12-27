@@ -825,11 +825,28 @@ const landsInPreview = async ({ api, open, phone }) => {
   same([api.published, api.live], [['start mine'], 'start mine'], 'published and public after the next press');
 };
 const clearOfBar = async (page, clip) => {
-  const drawn = await page.screenshot({ clip });
-  const bar = await page.addStyleTag({ content: '#about-block-dock { visibility: hidden !important; }' });
-  const free = await page.screenshot({ clip });
-  await bar.evaluate((el) => el.remove());
-  return drawn.equals(free);
+  const drawnWith = async (content) => {
+    const style = await page.addStyleTag({ content });
+    const picture = await page.screenshot({ clip });
+    await style.evaluate((el) => el.remove());
+    return picture.toString('base64');
+  };
+  const loud = await drawnWith('#about-block-dock, #about-block-dock * { background: #f0f !important; color: #f0f !important; }');
+  const free = await drawnWith('#about-block-dock { visibility: hidden !important; }');
+  return page.evaluate(async (pictures) => {
+    const [a, b] = await Promise.all(
+      pictures.map(async (picture) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${picture}`;
+        await image.decode();
+        const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+        const pen = canvas.getContext('2d');
+        pen.drawImage(image, 0, 0);
+        return pen.getImageData(0, 0, image.width, image.height).data;
+      })
+    );
+    return a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) <= 2);
+  }, [loud, free]);
 };
 const turnedAfterRefusal = async ({ api, open, phone }) => {
   const page = await open();
