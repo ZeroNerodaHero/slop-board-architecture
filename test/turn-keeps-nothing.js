@@ -1,7 +1,7 @@
 const playwright = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ONLY = new RegExp(process.env.ONLY || '');
-const TURNS = Number(process.env.TURNS || 6);
+const TURNS = Number(process.env.TURNS || 14);
 const NOW = Date.now();
 const SPARE = { parts: 60, listeners: 12 };
 const SIZES = {
