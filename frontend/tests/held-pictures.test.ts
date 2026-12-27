@@ -77,6 +77,38 @@ test('a look that was cut short is not remembered', async () => {
   assert.equal(await movesAt('/api/cut', () => Promise.resolve(false)), true);
 });
 
+test('a look cut short leaves the others who wait to look again, one at a time', async () => {
+  let looks = 0;
+  let most = 0;
+  let asked = 0;
+  const look = (says: boolean | null) => async () => {
+    asked += 1;
+    looks += 1;
+    most = Math.max(most, looks);
+    await new Promise((done) => setImmediate(done));
+    looks -= 1;
+    return says;
+  };
+  const says = [null, null, true, true];
+  assert.deepEqual(await Promise.all(says.map((one) => movesAt('/api/shared', look(one)))), [false, false, true, true]);
+  assert.equal(asked, 3);
+  assert.equal(most, 1);
+  assert.equal(await movesAt('/api/shared', look(false)), true);
+  assert.equal(asked, 3);
+});
+
+test('when all who wait for a look have left it ends, and nothing is remembered', async () => {
+  let asked = 0;
+  const cut = async () => {
+    asked += 1;
+    await new Promise((done) => setImmediate(done));
+    return null;
+  };
+  assert.deepEqual(await Promise.all([1, 2, 3].map(() => movesAt('/api/all-left', cut))), [false, false, false]);
+  assert.equal(asked, 3);
+  assert.equal(await movesAt('/api/all-left', () => Promise.resolve(true)), true);
+});
+
 test('a first frame of one colour or without any is told from a picture', () => {
   assert.equal(isPlain('0,0,0,0,0,0,0,0,0,0,0,0'), true);
   assert.equal(isPlain('12,0,7,255,12,0,7,255'), true);
@@ -98,7 +130,7 @@ const settle = async () => {
 
 function pageWithBackground(t: TestContext, address: string, holds: Hold = holdCopy) {
   const cacheOnly = { cache: 'only-if-cached', mode: 'same-origin' };
-  const seen = { files: new Map<string, Uint8Array>(), asked: [] as unknown[][], images: [] as string[], watched: 0, blobs: new Set<string>(), shown: new Set<string>(), eager: 0, colour: 0, step: 0, worn: [] as string[], bitmaps: 0, canvases: [] as { width: number; height: number }[] };
+  const seen = { files: new Map<string, Uint8Array>(), asked: [] as unknown[][], images: [] as string[], watched: 0, blobs: new Set<string>(), shown: new Set<string>(), eager: 0, leaves: false, colour: 0, step: 0, worn: [] as string[], bitmaps: 0, canvases: [] as { width: number; height: number }[] };
   const events = new Map<string, (e: unknown) => void>();
   const style = new Map([['background-image', `url("${address}")`]]);
   const el = {
@@ -144,7 +176,11 @@ function pageWithBackground(t: TestContext, address: string, holds: Hold = holdC
     }
     observe(target: unknown) {
       seen.watched += 1;
-      const tells = () => this.tell([{ target, isIntersecting: el.isConnected }]);
+      const tells = () => {
+        const isIntersecting = el.isConnected;
+        if (seen.leaves) el.isConnected = false;
+        this.tell([{ target, isIntersecting }]);
+      };
       if (!el.isConnected) waits.set(target, tells);
       tells();
     }
@@ -316,6 +352,24 @@ test('a picture put back on the page a turn later is held again', async (t) => {
   await page.turn(false);
   assert.equal(page.background(), `url("${address}")`);
   assert.equal(page.seen.blobs.size, 0);
+  await page.turn(true);
+  assert.match(page.background() ?? '', /^url\("blob:/);
+  assert.equal(page.seen.blobs.size, 1);
+  await page.close();
+  assert.equal(page.background(), `url("${address}")`);
+  assert.equal(page.seen.blobs.size, 0);
+});
+
+test('a picture that leaves just before it is reported in sight is held once it is back', async (t) => {
+  const address = 'https://x/bg-unlucky';
+  const page = pageWithBackground(t, address);
+  page.seen.files.set(address, gif(2));
+  page.seen.leaves = true;
+  await page.open();
+  page.seen.leaves = false;
+  await page.turn();
+  assert.equal(page.background(), `url("${address}")`);
+  assert.deepEqual(page.seen.asked, []);
   await page.turn(true);
   assert.match(page.background() ?? '', /^url\("blob:/);
   assert.equal(page.seen.blobs.size, 1);

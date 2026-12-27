@@ -38,9 +38,11 @@ export const isKnownStill = (src: string): boolean => known.get(src) === false;
 export async function movesAt(src: string, look: () => Promise<boolean | null>): Promise<boolean> {
   const said = known.get(src);
   if (said !== undefined) return said;
-  const asked = asking.get(src) ?? look();
+  const others = asking.get(src);
+  if (others) return (await others) ?? movesAt(src, look);
+  const asked = look().finally(() => asking.delete(src));
   asking.set(src, asked);
-  const found = await asked.finally(() => asking.delete(src));
+  const found = await asked;
   if (found === null) return false;
   known.set(src, found);
   const [oldest] = known.keys();
