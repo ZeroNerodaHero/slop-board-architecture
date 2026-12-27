@@ -31,7 +31,7 @@ function world() {
   const groups = many(12, (i) => ({ name: `g${i}`, slug: `g${i}`, title: ['late_night_radio', 'paper_boats', 'tea', 'map_makers', 'quiet_club'][i % 5], tag: 2000 + i, badge: 'club', color: ['#2f6b4f', '#35508f', '#7a3b3b', '#5a4a7a'][i % 4], text_color: null, about: 'a group', icon: null, banner: null, public: true, members: 90 - i, mine: i === 1, created_at: 1765000000, score: 1 }));
   const recent = many(7, (i) => ({ board: 'tech', hue: 205, slug: `tech-${i}`, subject: SUBJECTS[i % 9], archived: false, excerpt: 'first words', text: 'first words', thumb: i % 2 ? `/api/chat-images/tech${i}` : null, video: false, no: 120 + i, at: NOW - i * 60_000 }));
   const watches = many(14, (i) => ({ ...recent[0], board: 'games', hue: 265, slug: `games-${i}`, subject: SUBJECTS[i % 9], no: 300 + i, unread: i % 3, at: NOW - i * 60_000 }));
-  return { me: 'ann', words: [], watches, hiddenBoards: [], boards: LISTED.map(([slug, threads, hue, category]) => ({ slug, title: slug, hue, slots: 100, threads, posts: threads * 9, images: threads, archived: 1, category, postMax: 2000 })), cards, posts, news, groups, recent, held: 0, down: false, asked: [], sockets: [], at: NOW };
+  return { me: 'ann', words: [], watches, hiddenBoards: [], boards: LISTED.map(([slug, threads, hue, category]) => ({ slug, title: slug, hue, slots: 100, threads, posts: threads * 9, images: threads, archived: 1, category, postMax: 2000 })), cards, posts, news, groups, recent, held: 0, wordsHeld: 0, down: false, up: '', asked: [], sockets: [], at: NOW };
 }
 
 async function visitor(browser, { width = 1440, height = 900, shape = 'bubble', scheme = 'dark', fast = false, before } = {}, given = world()) {
@@ -85,11 +85,12 @@ async function visitor(browser, { width = 1440, height = 900, shape = 'bubble', 
     if (p.startsWith('/api/chat-images/')) return route.fulfill({ contentType: 'image/svg+xml', body: scene(p) }).catch(() => undefined);
     given.asked.push(p + search);
     if (given.held) await wait(given.held);
-    if (given.down) return json({ error: 'down' }, 503);
+    if (given.down && p !== given.up) return json({ error: 'down' }, 503);
     const { me, boards, cards, posts, news, groups, recent, at } = given;
     if (p === '/api/me') return me ? json({ id: `id-${me}`, name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true }) : json({ id: null, name: null, renamed_at: null, has_password: null, held: [], oauth_verified: null });
     if (p === '/api/me/threads') return json({ posted: [], opened: decodeURIComponent(new URLSearchParams(search).get('opened')).split(',').flatMap((place) => [...recent, ...cards.map((card) => ({ board: card.board, hue: 205, slug: card.slug, subject: card.slug, archived: false, excerpt: 'hello', text: 'hello', thumb: null, video: false, no: card.opNum }))].filter((one) => `${one.board}/${one.slug}` === place).slice(0, 1)) });
     if (p === '/api/me/watches') return json({ watches: given.watches, away: [] });
+    if (p === '/api/me/board-filters') await wait(given.wordsHeld);
     if (p === '/api/me/board-filters') return json({ hiddenBoards: given.hiddenBoards, words: given.words, hiddenThreads: [] });
     if (p === '/api/boards') return json({ boards, totals: { threads: 285, posts: 3701, images: 260, archived: 9 }, at });
     if (p === '/api/board-threads') return json({ boards: boards.map(({ slug }) => ({ slug, threads: cards.filter((one) => one.board === slug), next: null })) });
@@ -313,6 +314,34 @@ const CHECKS = {
     await wait(HELD_MS * 2 + 800);
     expect((await page.evaluate(() => window.__rotten)) === 0, 'a hidden word or board was on the screen');
     expect(boards.length > 0 && !(await page.evaluate(() => document.querySelector('#home-top, #home-pages').textContent)).includes('rotten'), 'the hidden word shows');
+  },
+  'with no copy the threads wait for the hidden words, on a first visit and after an outage': async (one, page) => {
+    const { given } = one;
+    for (const row of [...given.cards.filter((_, i) => i % 2), ...given.posts.filter((_, i) => i % 2)]) row.subject = `rotten ${row.subject}`;
+    given.words = ['rotten'];
+    given.wordsHeld = 1200;
+    given.up = '/api/me';
+    given.held = 0;
+    await one.context.addInitScript(() => {
+      for (const name of Object.keys(localStorage)) if (name.startsWith('last:') || name === 'boards:filters:seen') localStorage.removeItem(name);
+      window.__rotten = 0;
+      const look = () => {
+        if (document.querySelector('#root')?.textContent.includes('rotten')) window.__rotten++;
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    for (const path of ['/', '/board/tech'])
+      for (const out of [0, 4000]) {
+        given.down = out > 0;
+        await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
+        await wait(out);
+        given.down = false;
+        await page.waitForFunction((home) => document.querySelector(home ? '#home-feed a, a[data-post]' : '#root a[href^="/board/tech/tech-"]'), path === '/', { timeout: 40_000 });
+        await wait(1800);
+        const seen = await page.evaluate(() => window.__rotten);
+        expect(seen === 0, `${path} ${out ? 'after an outage' : 'first visit'}: a hidden word stood there for ${seen} frames`);
+      }
   },
   'a word hidden while the home is open goes at once and changes only its own tiles': async (one, page) => {
     const { cards, posts } = one.given;

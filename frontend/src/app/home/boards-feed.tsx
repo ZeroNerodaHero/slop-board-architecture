@@ -60,7 +60,7 @@ export function useArrivals(ids: number[]): Set<number> {
   if (seen.key !== key) {
     const known = seen.known
     const landed = known ? new Set(ids.filter((id) => !known.has(id))) : new Set<number>()
-    setSeen({ key, known: known || ids.length > 0 ? new Set([...(known ?? []), ...ids]) : null, landed })
+    setSeen({ key, known: ids.length > 0 ? new Set([...(known ?? []), ...ids]) : null, landed })
   }
   return seen.landed
 }
@@ -116,8 +116,8 @@ function NewRow({ post, eager }: { post: FeedPost; eager: boolean }) {
 
 function NewPosts() {
   const { filters, ready } = useEarlyFilters()
-  const posts = useFeedPosts(ready)
-  const shown = posts.filter((post) => allows(filters, `${post.subject} ${plainSnippet(post.text, 280)} ${quoteOf(post) ?? ''}`))
+  const posts = useFeedPosts()
+  const shown = posts.filter((post) => ready && allows(filters, `${post.subject} ${plainSnippet(post.text, 280)} ${quoteOf(post) ?? ''}`))
   const arrived = useArrivals(shown.map((post) => post.postId))
   const still = useReducedMotion()
   const box = useRef<HTMLDivElement>(null)
