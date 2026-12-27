@@ -69,7 +69,9 @@ test('rows go when the list got shorter or its rows smaller', async () => {
   }
 });
 
-const landing = async (source: string) => {
+type Paid = { top: number; lifts?: boolean };
+
+const landing = async (source: string, hears: (scroll: Paid) => void = () => undefined) => {
   const parts = 'export { Lo as assemble, Y as part, N as say, et as now, X as hear, Yt as rows, It as place, Pt as sizes, At as started, ur as upward, Ze as pauses };';
   const text = `${source}\n${parts}`.replace(/from "(react[^"]*)"/g, (_, name) => `from "${import.meta.resolve(name)}"`);
   const list = await import(`data:text/javascript;base64,${Buffer.from(text).toString('base64')}`);
@@ -82,7 +84,10 @@ const landing = async (source: string) => {
   say('viewportHeight', 600);
   list.say(didMount, true);
   say('scrollTop', 800);
-  list.hear(place.scrollBy, ({ top }: { top: number }) => scrolls.push(top));
+  list.hear(place.scrollBy, (scroll: Paid) => {
+    scrolls.push(scroll.top);
+    hears(scroll);
+  });
   return {
     say,
     scrolls,
@@ -111,4 +116,46 @@ for (const [when, scrolled] of [['after the list went down by its height', true]
     assert.equal(scrolls.reduce((sum, by) => sum + by, 0), 1960);
     while (frames.length > 0) frames.shift()!();
     assert.deepEqual([paused(), space()], [false, 0]);
+  });
+
+for (const [browser, userAgent, waits] of [
+  ['safari', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15', true],
+  ['chrome', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36', false]
+] as const)
+  test(`a line that goes while the wheel turns ${waits ? 'waits for the wheel to rest' : 'is taken off at once'} in ${browser}`, async (t) => {
+    const heard: Record<string, (e: object) => void> = {};
+    let frames: (() => void)[] = [];
+    let now = 5000;
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!;
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent, maxTouchPoints: 0 } });
+    Object.assign(globalThis, {
+      window: { addEventListener: (type: string, run: (e: object) => void) => (heard[type] ??= run) },
+      requestAnimationFrame: (run: () => void) => frames.push(run)
+    });
+    t.mock.method(performance, 'now', () => now);
+    t.after(() => {
+      Object.defineProperty(globalThis, 'navigator', had);
+      Reflect.deleteProperty(globalThis, 'window');
+    });
+    const paid: Paid[] = [];
+    const { say, space } = await landing(`${repairVirtuoso(list)}\nconst testedIn = '${browser}';`, (scroll) => paid.push(scroll));
+    const pass = (ms: number) => {
+      for (const until = now + ms; now < until; ) {
+        now += 16;
+        const due = frames;
+        frames = [];
+        for (const run of due) run();
+      }
+    };
+    heard.wheel!({ deltaY: -40 });
+    say('totalCount', 149);
+    say('firstItemIndex', 1001);
+    assert.deepEqual([space(), paid.map(({ top }) => top)], waits ? [40, []] : [0, [-40]]);
+    pass(300);
+    await new Promise((done) => setTimeout(done, 5));
+    pass(80);
+    assert.equal(paid.length, waits ? 0 : 1, 'paid while the wheel may still turn');
+    pass(200);
+    assert.deepEqual([space(), paid.map(({ top }) => top)], [0, [-40]]);
+    if (waits) assert.equal(paid[0]!.lifts, true);
   });
