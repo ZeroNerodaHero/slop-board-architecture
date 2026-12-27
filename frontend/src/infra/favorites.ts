@@ -2,12 +2,14 @@ import { useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
-import { ApiError, request } from '@/infra/api'
+import { ApiError, quietly, request, statusOf } from '@/infra/api'
+import { askAgain } from '@/infra/ask-again'
 import { authDialogAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount, viewerIs } from '@/infra/atoms/auth-atoms'
+import { onEvents } from '@/infra/events'
 import { lastWho, tellWho } from '@/infra/last-who'
 import { type MyThread, type Opened, placeOf, startOf } from '@/infra/my-threads'
 import { dropOnSignChange, PRIVATE_READ } from '@/infra/private-read'
-import { queryClient, TAB_LONG } from '@/infra/query-client'
+import { onceMore, queryClient, TAB_LONG } from '@/infra/query-client'
 import { store } from '@/infra/store'
 
 export interface Favorite extends MyThread {
@@ -39,6 +41,9 @@ const OFFLINE = 'could not reach the server'
 const BROKE = 'the server hit an error'
 const LIVE_MS = 2000
 const SAVE_MS = 15_000
+const CATCH_UP_MS = 1_000
+const TRIES = 8
+const TRIES_ON_RETURN = 2
 
 const listeners = new Set<() => void>()
 let wishes: Wishes = new Map()
@@ -84,9 +89,45 @@ function wordsOf(err: unknown): string {
   return err.status >= 500 && err.status !== 502 && err.status !== 504 ? BROKE : OFFLINE
 }
 
+const keyNow = () => [KEY, store.get(meAtom) ?? '']
+
+let outOfDate = false
+let catchUp: ReturnType<typeof setTimeout> | undefined
+const again = askAgain(
+  () => void askAfresh(),
+  () => outOfDate,
+  TRIES,
+  TRIES_ON_RETURN
+)
+
+async function askAfresh() {
+  const queryKey = keyNow()
+  outOfDate = true
+  await queryClient.cancelQueries({ queryKey })
+  await queryClient.invalidateQueries({ queryKey })
+}
+
+function upToDate() {
+  outOfDate = false
+  again.stop()
+}
+
+function answerLost(err: unknown) {
+  const status = statusOf(err) ?? 0
+  if (status >= 400 && status < 500) return
+  clearTimeout(catchUp)
+  catchUp = setTimeout(() => void askAfresh(), CATCH_UP_MS)
+}
+
+onEvents((event) => {
+  if (event.type !== 'link' || event.phase !== 'open' || !outOfDate) return
+  if (queryClient.isFetching({ queryKey: keyNow() }) > 0) void askAfresh()
+  else again.returned()
+})
+
 async function land(change: (list: Favorites) => Favorites) {
-  const queryKey = [KEY, store.get(meAtom) ?? '']
-  const asking = queryClient.isFetching({ queryKey }) > 0
+  const queryKey = keyNow()
+  const asking = outOfDate || queryClient.isFetching({ queryKey }) > 0
   await queryClient.cancelQueries({ queryKey })
   queryClient.setQueryData<Favorites>(queryKey, (list) => list && change(list))
   if (asking || queryClient.getQueryData(queryKey) === undefined) await queryClient.invalidateQueries({ queryKey })
@@ -112,6 +153,7 @@ async function save(place: string) {
     if (!same()) return
     failure = wordsOf(err)
     wish(place, null)
+    answerLost(err)
   } finally {
     mine.delete(place)
   }
@@ -148,14 +190,23 @@ onAccountLeft(() => {
   saving = new Set()
   failure = null
   asked = null
+  clearTimeout(catchUp)
+  upToDate()
   tell()
 })
 
 dropOnSignChange({ queryKey: [KEY] })
 
 queryClient.getQueryCache().subscribe((event) => {
-  if (event.type !== 'updated' || event.action.type !== 'success' || event.query.queryKey[0] !== KEY) return
+  if (event.type !== 'updated' || event.query.queryKey[0] !== KEY) return
+  const { action } = event
   const me = store.get(meAtom)
+  if (outOfDate && event.query.queryKey[1] === me) {
+    if (action.type === 'fetch') again.asking()
+    else if (action.type === 'success' && !action.manual) upToDate()
+    else if (action.type === 'error' && !again.missed(action.error)) upToDate()
+  }
+  if (action.type !== 'success') return
   const stars = event.query.state.data as Favorites | undefined
   if (stars && typeof me === 'string' && event.query.queryKey[1] === me) tellWho({ stars })
 })
@@ -172,7 +223,8 @@ export function useFavorites({ on = true, fresh = false, last = false }: { on?: 
   const wanted = useSyncExternalStore(subscribe, () => wishes)
   const { data: own, isError, isFetching, refetch } = useQuery({
     queryKey: [KEY, me ?? ''],
-    queryFn: ({ signal }) => request<Favorites>('GET', '/api/me/watches', undefined, { signal }),
+    queryFn: ({ signal }) => request<Favorites>('GET', '/api/me/watches', undefined, { signal, ...quietly(outOfDate) }),
+    retry: (count, err) => !outOfDate && onceMore(count, err),
     enabled: () => on && typeof me === 'string' && viewerIs(me),
     ...PRIVATE_READ,
     ...TAB_LONG,
