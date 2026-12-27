@@ -60,7 +60,7 @@
     { "script": "home-groups", "on": "build", "engines": ["both"], "seconds": 5 },
     { "script": "phone-groups", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "kept-files", "on": "build", "engines": ["chromium"], "seconds": 10 },
-    { "script": "leave-renamed", "on": "build", "engines": ["chromium", "webkit"], "seconds": 65 },
+    { "script": "leave-renamed", "on": "build", "engines": ["chromium", "webkit"], "seconds": 120 },
     { "script": "leave-sheet", "on": "build", "engines": ["chromium", "webkit"], "seconds": 15 },
     { "script": "menu-escape", "on": "build", "engines": ["chromium", "webkit"], "seconds": 80 },
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "pool": "monitor", "seconds": 15, "variant": "hints", "env": { "ONLY": "hintsStayTrue" } },

@@ -102,6 +102,7 @@ import { roomMembersOpenAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, useIsMobile } from '@/infra/mobile';
 import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap';
+import { RENAMED } from '@/infra/page-turns';
 import { usesRow } from '@/infra/media-row';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
@@ -722,7 +723,7 @@ export function ServerPage({ server }: { server: string }) {
     const next = new URLSearchParams(text === channel ? search : undefined);
     if (call) next.set('voice', call);
     if (text === channel) setSearch(next, { replace: true });
-    else navigate({ pathname: text === home ? groupPath(server) : groupPath(server, text), search: next.toString() }, { replace: true });
+    else navigate({ pathname: text === home ? groupPath(server) : groupPath(server, text), search: next.toString() }, { replace: true, state: RENAMED });
   }, [renames, channel, search, stillHere, visit]);
 
   const [manageUp, setManageUp] = useState(false);
