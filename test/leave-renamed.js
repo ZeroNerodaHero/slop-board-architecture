@@ -46,6 +46,7 @@ async function open(browser, wide, from) {
     delete window.RTCPeerConnection;
   });
   await context.routeWebSocket(/.*/, (ws) => {
+    if (net.shut) return ws.close();
     net.sockets.push(ws);
     ws.onMessage((raw) => {
       const frame = JSON.parse(String(raw));
@@ -81,6 +82,21 @@ async function open(browser, wide, from) {
     });
     for (const frame of frames) net.sockets.at(-1).send(frame);
     await wait(600);
+  };
+  at.missed = async (...pairs) => {
+    const links = net.sockets.length;
+    net.shut = true;
+    await net.sockets.at(-1).close();
+    const heard = pairs.map(([channel, name]) => {
+      const { uid } = net.club.channels.find((one) => one.name === channel);
+      net.club = { ...net.club, channels: net.club.channels.map((one) => (one.name === channel ? { ...one, name } : one)) };
+      return { type: 'group', group: 'club', what: 'channel_renamed', channel, name, uid };
+    });
+    await wait(200);
+    net.shut = false;
+    for (const end = Date.now() + 15000; net.sockets.length === links; await wait(50)) if (Date.now() > end) throw new Error('the page did not connect again');
+    await wait(1500);
+    return heard;
   };
   at.renameGroup = (slug) => {
     net.club = { ...net.club, slug, title: slug };
@@ -157,6 +173,12 @@ const atOnce = (...pairs) => (at) => at.renames(...pairs);
 const TWO = [['old', 'fresh'], ['general', 'lobby']];
 const SWAP = [['old', 'tmp'], ['general', 'old'], ['tmp', 'general2']];
 const CALLS = [['talk', 'tmp'], ['den', 'talk'], ['tmp', 'den2']];
+const away = (...pairs) => (at) => at.missed(...pairs);
+const awayThenHeard = (...pairs) => async (at) => {
+  for (const frame of await at.missed(...pairs)) at.net.sockets.at(-1).send(JSON.stringify(frame));
+  await wait(800);
+};
+const TAKEN = [['old', 'fresh'], ['side', 'old']];
 const DEN = '/groups/club/old?voice=talk';
 const inVoice = (want, heard, leaves) => async (at) => {
   if (leaves) await at.leave();
@@ -283,6 +305,38 @@ const CASES = {
   'a swap of voice names at once while you stay': { from: '/groups/club?voice=talk', run: inVoice('/groups/club?voice=den2', atOnce(...CALLS)) },
   'a voice channel and the one behind it renamed at once': { from: DEN, run: inVoice('/groups/club/fresh?voice=loud', atOnce(['talk', 'loud'], ['old', 'fresh'])) },
   'the channel behind an open voice channel is renamed': { from: DEN, run: inVoice('/groups/club/fresh?voice=talk', once) },
+  'a rename while the connection is gone': { run: both(stays(FRESH, away(['old', 'fresh'])), saysOnly('old')) },
+  'a rename while the connection is gone on a phone': { wide: false, run: both(stays(FRESH, away(['old', 'fresh'])), saysOnly('old')) },
+  'three renames while the connection is gone': { run: both(stays(FRESH, away(['old', 'a'], ['a', 'b'], ['b', 'fresh'])), saysOnly('old')) },
+  'a swap of names while the connection is gone': { run: both(stays('/groups/club/general2', away(...SWAP)), saysOnly('old')) },
+  'two channels swap names while the connection is gone': { run: both(stays('/groups/club/side', away(['old', 'tmp'], ['side', 'old'], ['tmp', 'side'])), saysOnly('old')) },
+  'the old name is taken while the connection is gone': { run: both(stays(FRESH, away(...TAKEN)), saysOnly('old')) },
+  'the old name is taken while the connection is gone on a phone': { wide: false, run: both(stays(FRESH, away(...TAKEN)), saysOnly('old')) },
+  'your channel takes a name while the connection is gone': { from: '/groups/club/side', run: both(stays(OLD, away(...TAKEN)), saysOnly('side')) },
+  'a rename while the connection is gone, heard after all': { run: both(stays(FRESH, awayThenHeard(...TAKEN)), saysOnly('old')) },
+  'a swap while the connection is gone, heard after all': { run: both(stays('/groups/club/side', awayThenHeard(['old', 'tmp'], ['side', 'old'], ['tmp', 'side'])), saysOnly('old')) },
+  'voice channels swap names while the connection is gone': { from: '/groups/club?voice=talk', run: inVoice('/groups/club?voice=den2', away(...CALLS)) },
+  'home pressed, then a rename while the connection is gone': { run: left(HOME, '/', away(['old', 'fresh'])) },
+  'back in the channel after a rename while the connection is gone': { run: returned(FRESH, away(['old', 'fresh'])) },
+  'a rename while the connection is gone, with half a message written': {
+    run: async (at) => {
+      const box = at.page.locator('#chat-text');
+      await box.click();
+      await at.page.keyboard.type('half a message');
+      const said = () => box.evaluate((one) => one.value ?? one.textContent);
+      const before = await said();
+      same(before.includes('half a message'), true, 'the message before');
+      await stays(FRESH, away(...TAKEN))(at);
+      same(await said(), before, 'the message after');
+    }
+  },
+  'a channel hidden from you while the connection is gone': {
+    run: async (at) => {
+      at.net.club = { ...at.net.club, channels: at.net.club.channels.map((one) => (one.name === 'old' ? { ...one, name: 'secret' } : one)).filter((one) => one.name !== 'secret') };
+      await at.missed();
+      same([await at.path(), await at.lines(), (await at.page.locator('body').innerText()).includes('secret')], [OLD, 0, false], 'the hidden channel');
+    }
+  },
   'a group rename while you stay': { run: stays('/groups/crew/old', group) },
   'a group and a channel rename while you stay': {
     run: stays('/groups/crew/fresh', async (at) => {

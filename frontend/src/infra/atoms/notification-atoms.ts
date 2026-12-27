@@ -8,7 +8,7 @@ import { accountAtom, idOfThisLogin, meAtom, onViewerChange, refusedForMs, sameA
 import { chatChannelAtom, chatCovered, chatShownAtom } from '@/infra/atoms/chat-atoms';
 import { dmSheetAtom, newestFrom, onDmReadLost, readsAll, viewingDm } from '@/infra/atoms/dm-atoms';
 import { awaitsLostPress, catchUpFollowing } from '@/infra/atoms/follow-atoms';
-import { roomAtom, roomOwedAtom } from '@/infra/atoms/room-atoms';
+import { onMissedRename, roomAtom, roomOwedAtom } from '@/infra/atoms/room-atoms';
 import { linkTookOver, onEvents } from '@/infra/events';
 import type { GroupChange, NotificationKind, NotificationWords } from '@/infra/frames';
 import { lookAgain } from '@/infra/lines-covered';
@@ -472,15 +472,18 @@ function withRenamed(list: Notification[], from: string, to: string): Notificati
   });
 }
 
-function channelRenamed(from: string, to: string) {
-  if (asking) asking.crossed = true;
+function moveRoomReads(from: string, to: string) {
   roomReads.move(from, to);
   const going = roomGoing.get(from);
-  if (going) {
-    roomGoing.delete(from);
-    going.room = to;
-    roomGoing.set(to, going);
-  }
+  if (!going) return;
+  roomGoing.delete(from);
+  going.room = to;
+  roomGoing.set(to, going);
+}
+
+function channelRenamed(from: string, to: string) {
+  if (asking) asking.crossed = true;
+  moveRoomReads(from, to);
   pending = withRenamed(pending, from, to);
   const list = store.get(notificationsAtom);
   if (list) store.set(notificationsAtom, withRenamed(list, from, to));
@@ -520,6 +523,7 @@ for (const changed of [chatChannelAtom, chatShownAtom, dmSheetAtom]) {
   store.sub(changed, readViewed);
 }
 store.sub(roomAtom, roomChanged);
+onMissedRename((server, from, to) => moveRoomReads(`${server}/${from}`, `${server}/${to}`));
 store.sub(roomOwedAtom, readViewed);
 
 let entered = '';

@@ -1039,3 +1039,28 @@ test('lines read ahead of a rename are not used once the group is entered', asyn
   assert.deepEqual(await shown('old'), [])
   location.href = 'http://local/groups/club'
 })
+
+test('what was read before a rename the link missed is marked in that channel, never in the one that took its name', async () => {
+  club = marked(['old', 'c-1'], ['side', 'c-2'])
+  items.ann = []
+  await loadNotifications()
+  await enter()
+  await open('old')
+  await hear({ type: 'notification', ...row(9, 'club/old') })
+  await hear({ type: 'notification', ...row(10, 'club/old', 'mention') })
+  assert.equal(asks('PUT /api/groups/club/channels/old/read'), 1)
+  assert.equal(unread(), 0)
+  asked = []
+  await reconnect(() => {
+    club = marked(['fresh', 'c-1'], ['old', 'c-2'])
+    items.ann = [row(10, 'club/fresh', 'mention'), row(8, 'club/old')]
+  })
+  await settle()
+  assert.equal(store.get(chatChannelAtom), 'fresh')
+  assert.deepEqual(asked.filter((one) => one.startsWith('PUT')).map((one) => one.split('/')[5]), [])
+  assert.deepEqual(list(), [['club/fresh', true], ['club/old', false]])
+  assert.equal(unread(), 1)
+  await new Promise((done) => setTimeout(done, 2_100))
+  assert.deepEqual(asked.filter((one) => one.startsWith('PUT')), ['PUT /api/groups/club/channels/fresh/read'])
+  assert.equal(unread(), 1)
+})

@@ -159,6 +159,7 @@ const { groupPath } = await import('../src/infra/group-slugs.ts')
 const { store } = await import('../src/infra/store.ts')
 const { IDLE, voiceCallAtom } = await import('../src/infra/atoms/voice-state.ts')
 const { callRoomAtom } = await import('../src/infra/atoms/call-room-atoms.ts')
+const { channelAfter } = await import('../src/infra/room-changes.ts')
 
 const shown = () => store.get(roomAtom) as unknown as Room | null
 const chat = () => serverChat(server)
@@ -1829,11 +1830,11 @@ for (const [what, frees] of Object.entries(swaps)) {
     const { freed } = readable()
     await reloadRoom()
     await settle()
-    assert.deepEqual(shown()?.muted, [])
+    assert.deepEqual(shown()?.muted, what === 'rename' ? ['calm'] : [])
     await tell(freed)
     await clicks[0]!.says()
     assert.deepEqual(uids(), spots())
-    assert.deepEqual(shown()?.muted, [])
+    assert.deepEqual(shown()?.muted, what === 'rename' ? ['calm'] : [])
   })
 
   test(`a mute of the new channel stays with it when the ${what} that freed its name is heard late`, async () => {
@@ -1891,3 +1892,209 @@ for (const [what, frees, at] of [['deleted', () => removes('talk'), 'talk'], ['r
     assert.equal(store.get(voiceCallAtom).channel, at)
     store.set(voiceCallAtom, IDLE)
   })
+
+const away = async (missed: () => unknown) => {
+  port.onmessage?.({ data: { kind: 'phase', phase: 'closed' } })
+  await settle()
+  missed()
+  link()
+  await settle(3_000)
+}
+const nameNow = (name: string) => channelAfter(name, store.get(channelRenamesAtom)?.renames ?? [])
+const threeText = () => {
+  truth.channels = [...truth.channels, channel('plans')]
+  lineIn('side', 'said on the side')
+  lineIn('plans', 'said in plans')
+}
+const swap = () => [moves('side', 'spare'), moves('plans', 'side'), moves('spare', 'plans')]
+const missedMoves = {
+  'one rename': { all: () => [moves('side', 'calm')], side: 'calm', plans: 'plans' },
+  'three in a row': { all: () => [moves('side', 'a'), moves('a', 'b'), moves('b', 'calm')], side: 'calm', plans: 'plans' },
+  'two channels renamed': { all: () => [moves('side', 'calm'), moves('plans', 'quiet')], side: 'calm', plans: 'quiet' },
+  'a swap': { all: swap, side: 'plans', plans: 'side' },
+  'three names passed round': {
+    all: () => [moves('general', 'spare'), moves('plans', 'general'), moves('side', 'plans'), moves('spare', 'side')],
+    side: 'plans',
+    plans: 'general'
+  },
+  'the old name taken by another channel': { all: () => [moves('side', 'calm'), moves('plans', 'side')], side: 'calm', plans: 'side' },
+  'the old name taken by a new channel': { all: () => [moves('side', 'calm'), makes('side'), lineIn('side', 'said in the new one')], side: 'calm', plans: 'plans' },
+  'the name of a deleted channel taken': { all: () => [removes('plans'), moves('side', 'plans')], side: 'plans', plans: 'plans' }
+}
+
+for (const [what, { all, side, plans }] of Object.entries(missedMoves)) {
+  test(`${what} while the link is away: whoever is in the channel stays in it, with its lines`, async () => {
+    threeText()
+    await arrive(false)
+    chat().showChannel('side')
+    chat().setDraft('half written')
+    await away(all)
+    assert.deepEqual(uids(), spots())
+    assert.equal(nameNow('side'), side)
+    assert.equal(store.get(chat().channelAtom), side)
+    assert.deepEqual(texts(), ['said on the side'])
+    assert.equal(store.get(chat().draftAtom), 'half written')
+    assert.equal(nameNow('plans'), plans)
+    if (what !== 'the name of a deleted channel taken') assert.deepEqual(sees(plans), ['said in plans'])
+    for (const name of names()!) if (name !== 'talk') assert.deepEqual(sees(name), (lines[name] ?? []).map((line) => line.text), name)
+  })
+
+  test(`${what} missed and then heard after all changes nothing more`, async () => {
+    threeText()
+    await arrive(false)
+    chat().showChannel('side')
+    let late: Frame[] = []
+    await away(() => (late = all().filter((change): change is ReturnType<typeof moves> => typeof change === 'object' && 'what' in change)))
+    const told = store.get(channelRenamesAtom)
+    for (const change of late) await tell(change)
+    assert.deepEqual(uids(), spots())
+    assert.deepEqual(store.get(channelRenamesAtom), told)
+    assert.equal(store.get(chat().channelAtom), side)
+    assert.deepEqual(texts(), ['said on the side'])
+  })
+}
+
+for (const cut of [1, 2])
+  test(`a swap whose first ${cut} renames were missed and the rest heard ends in the right channel`, async () => {
+    for (const from of ['side', 'plans'] as const) {
+      truth = fullRoom(server)
+      threeText()
+      await arrive(false)
+      chat().showChannel(from)
+      let late: Frame[] = []
+      port.onmessage?.({ data: { kind: 'phase', phase: 'closed' } })
+      holds = true
+      asks = []
+      late = swap().slice(cut)
+      link()
+      await settle()
+      for (const change of late) await tell(change)
+      holds = false
+      for (const ask of asks) await ask.answer()
+      await settle(3_000)
+      assert.deepEqual(uids(), spots())
+      assert.equal(nameNow(from), from === 'side' ? 'plans' : 'side')
+      assert.equal(store.get(chat().channelAtom), from === 'side' ? 'plans' : 'side')
+      assert.deepEqual(texts(), [from === 'side' ? 'said on the side' : 'said in plans'])
+      leaveRoom()
+      await settle(500)
+      server = `club${++rooms}`
+    }
+  })
+
+test('a channel deleted and made again while the link is away is not the same channel', async () => {
+  threeText()
+  await arrive(false)
+  chat().showChannel('side')
+  await away(() => {
+    removes('side')
+    makes('side')
+    lineIn('side', 'said in the new one')
+  })
+  assert.equal(store.get(channelRenamesAtom), null)
+  assert.deepEqual(texts(), ['said in the new one'])
+})
+
+test('a channel renamed and then hidden while the link is away is neither shown nor named', async () => {
+  threeText()
+  await arrive(false)
+  chat().showChannel('side')
+  await away(() => {
+    moves('side', 'secret')
+    removes('secret')
+  })
+  assert.equal(store.get(channelRenamesAtom), null)
+  assert.deepEqual(names(), ['general', 'talk', 'plans'])
+  assert.equal(store.get(chat().channelAtom), 'side')
+  assert.ok(!JSON.stringify([shown(), store.get(channelRenamesAtom)]).includes('secret'))
+})
+
+test('whoever was in a deleted channel whose name was taken sees only the lines of the one that took it', async () => {
+  threeText()
+  await arrive(false)
+  chat().showChannel('plans')
+  await away(missedMoves['the name of a deleted channel taken'].all)
+  assert.equal(nameNow('plans'), 'plans')
+  assert.equal(store.get(chat().channelAtom), 'plans')
+  assert.deepEqual(texts(), ['said on the side'])
+})
+
+test('a missed rename asks for the group once and for its lines again', async () => {
+  threeText()
+  await arrive(false)
+  chat().showChannel('side')
+  asks = []
+  await away(swap)
+  assert.equal(asks.length, 1)
+})
+
+test('a missed rename seen by one account tells the next account nothing', async () => {
+  for (const next of ['bob', null]) {
+    threeText()
+    await arrive(false)
+    chat().showChannel('side')
+    holds = true
+    asks = []
+    await away(() => moves('side', 'calm'))
+    account = next
+    store.set(meAtom, next)
+    leaveRoom()
+    holds = false
+    enterRoom(server)
+    await settle()
+    for (const ask of asks) await ask.answer()
+    await settle(3_000)
+    assert.equal(store.get(channelRenamesAtom), null)
+    assert.deepEqual(uids(), spots())
+    leaveRoom()
+    await settle(500)
+    account = 'ann'
+    store.set(meAtom, 'ann')
+    server = `club${++rooms}`
+    truth = fullRoom(server)
+  }
+})
+
+test('the group cannot be read after the link returns: the rename is followed once it can', async () => {
+  threeText()
+  await arrive(false)
+  chat().showChannel('side')
+  holds = true
+  asks = []
+  await away(() => moves('side', 'calm'))
+  await asks[0]!.fail(503)
+  assert.equal(store.get(channelRenamesAtom), null)
+  holds = false
+  await settle(60_000)
+  assert.equal(nameNow('side'), 'calm')
+  assert.deepEqual(texts(), ['said on the side'])
+})
+
+test('a mute on its way when a rename is missed stays with its channel, not with the one that took the name', async () => {
+  threeText()
+  await arrive(false)
+  void setChannelMuted(server, 'side', true)
+  await settle()
+  await away(() => {
+    moves('side', 'calm')
+    moves('plans', 'side')
+  })
+  assert.deepEqual(shown()?.muted, ['calm'])
+  await clicks[0]!.says()
+  assert.deepEqual(shown()?.muted, ['calm'])
+})
+
+test('a call follows its own channel through a missed swap', async () => {
+  truth.channels = [...truth.channels, channel('den', { kind: 'voice' })]
+  await arrive(false)
+  store.set(voiceCallAtom, { ...IDLE, phase: 'connected', server, channel: 'talk' })
+  await settle()
+  await away(() => {
+    moves('talk', 'spare')
+    moves('den', 'talk')
+    moves('spare', 'den')
+  })
+  assert.equal(store.get(voiceCallAtom).channel, 'den')
+  assert.equal(nameNow('talk'), 'den')
+  store.set(voiceCallAtom, IDLE)
+})
