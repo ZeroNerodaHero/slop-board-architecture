@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, request } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
+import { FOUND_KEY, markFoundGroup } from '@/infra/found-marks';
 import { learnSlugs } from '@/infra/group-slugs';
 import { dropOnSignChange } from '@/infra/private-read';
 import { queryClient } from '@/infra/query-client';
@@ -79,29 +80,12 @@ export interface SiteAnswer extends SiteFound {
 export const SEARCH_LETTERS = 64;
 const WAIT_MS = 200;
 const LONGEST_MS = 10_000;
-const KEY = 'search-all';
 
 type Asked = Pick<SiteAnswer, 'words' | 'board'> & { archived: boolean };
 
-const keyOf = ({ words, board, archived }: Asked) => [KEY, board, words, ...(archived ? ['archived'] : [])];
+const keyOf = ({ words, board, archived }: Asked) => [FOUND_KEY, board, words, ...(archived ? ['archived'] : [])];
 
-dropOnSignChange({ queryKey: [KEY] });
-
-const changed = <T extends { name: string }>(found: FoundKind<T>, name: string, change: (one: T) => Partial<T>): FoundKind<T> => ({
-  ...found,
-  items: found.items.map((one) => (one.name === name ? { ...one, ...change(one) } : one))
-});
-
-function markFound(mark: (page: SiteAnswer) => SiteAnswer) {
-  queryClient.setQueriesData<InfiniteData<SiteAnswer>>({ queryKey: [KEY] }, (old) => old && { ...old, pages: old.pages.map(mark) });
-}
-
-const recounted = (one: FoundGroup, mine: boolean, members?: number) =>
-  one.mine === mine || typeof one.members !== 'number' ? {} : { members: members ?? Math.max(0, one.members + (mine ? 1 : -1)) };
-
-export const markFoundPerson = (name: string, following: boolean) => markFound((page) => ({ ...page, people: changed(page.people, name, () => ({ following })) }));
-export const markFoundGroup = (name: string, mine: boolean, members?: number) =>
-  markFound((page) => ({ ...page, groups: changed(page.groups, name, (one) => ({ mine, ...recounted(one, mine, members) })) }));
+dropOnSignChange({ queryKey: [FOUND_KEY] });
 
 let groupsHeard = 0;
 const groupsNow = () => `${groupsHeard} ${groupsMark()}`;

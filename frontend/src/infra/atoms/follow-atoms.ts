@@ -6,9 +6,9 @@ import { NoAnswer, Stay } from '@/infra/ask-beside';
 import { accountAtom, loadMe, meAtom, onOwnRename, onViewerChange, refusedForMs, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { PRESENCE_RANK } from '@/infra/atoms/presence-atoms';
 import { onEvents } from '@/infra/events';
+import { markFoundPerson } from '@/infra/found-marks';
 import { lastLogin } from '@/infra/login-mark';
 import { isValidName } from '@/infra/names';
-import { markFoundPerson } from '@/infra/site-search';
 import { store } from '@/infra/store';
 import { storedAtom } from '@/infra/stored-atom';
 
