@@ -34,7 +34,7 @@ async function open(browser, engine, phone, shot) {
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const api = { live: page('public'), draft: page('old words', 'second'), version: 'startversion-1', at: Date.now(), read: null, save: null, publish: null, publishes: null, lives: null, sent: 0, who: { id: UID, name: NAME }, log: [], made: 0 };
+  const api = { live: page('public'), draft: page('old words', 'second'), version: 'startversion-1', at: Date.now(), read: null, save: null, publish: null, publishes: null, answers: null, lives: null, sent: 0, who: { id: UID, name: NAME }, log: [], made: 0 };
   const mark = (version) => Object.assign(api, { version, at: Date.now() });
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|media)\//, async (route) => {
     const req = route.request();
@@ -61,8 +61,11 @@ async function open(browser, engine, phone, shot) {
       if (!passes) return json({ error: 'the draft changed since', code: 'draft_moved', version: api.version, age: Date.now() - api.at, now: Date.now() }, 409);
       Object.assign(api, what === 'save' ? { draft: { cols, blocks } } : { live: { cols, blocks }, draft: null });
       mark(stamp);
-      if (what === 'publish' && api.publish === 'answer lost') return route.abort().catch(() => undefined);
-      return json(own());
+      const answer = own();
+      const lost = api.publish === 'answer lost';
+      if (what === 'publish' && api.answers) await api.answers;
+      if (what === 'publish' && lost) return route.abort().catch(() => undefined);
+      return json(answer);
     }
     if (p.endsWith('/draft')) {
       if (api.read === 'down') return down();

@@ -237,6 +237,8 @@ export class AboutDesk {
   private refused = false;
   barred: Error | null = null;
   unread = false;
+  private returned = false;
+  private closes = false;
   turns = 0;
   tells = false;
   private newer: DraftRead | null = null;
@@ -387,7 +389,7 @@ export class AboutDesk {
   async check(): Promise<void> {
     if (!this.unread) return;
     const read = await this.ask();
-    if (!this.unread || !this.watch) return;
+    if (!this.unread || !this.isShown()) return;
     const { draft } = read;
     if (draft.version !== this.base && !isSeen(this.known(), draft)) {
       this.newer = read;
@@ -408,22 +410,28 @@ export class AboutDesk {
     return true;
   }
 
+  private isShown(): boolean {
+    return this.watch !== null && !this.closes;
+  }
+
   private giveWay(): void {
-    if (this.newer && this.unread && this.watch && !this.finishing && !this.dirty && !lines.has(this.name) && this.mine()) this.take(this.newer.draft);
+    if (this.newer && this.unread && this.isShown() && !this.finishing && !this.dirty && !lines.has(this.name) && this.mine()) this.take(this.newer.draft);
   }
 
   private take(draft: AboutPage): void {
-    const isTyped = () => PRINT + printOf(this.now()) !== this.opened;
+    const isTyped = () => this.returned || PRINT + printOf(this.now()) !== this.opened;
     this.watch?.letGo?.(isTyped());
     const words = this.now();
     const typed = isTyped();
     const id = this.keeper();
-    const own = id === null ? undefined : keptOf(id, this.name).find((edit) => edit.by === this.by);
+    const copy = () => (id === null ? undefined : keptOf(id, this.name).find((edit) => edit.by === this.by));
+    if (this.returned && !copy()) this.keep(false);
+    const own = copy();
     if (typed && id !== null && own) keepLost(id, own);
     else if (!typed) this.unkeep();
     this.stopTimer();
     this.again.stop();
-    this.unread = this.dirty = this.sending = this.unsaved = this.careful = this.stored = this.copied = false;
+    this.unread = this.returned = this.dirty = this.sending = this.unsaved = this.careful = this.stored = this.copied = false;
     this.newer = this.onPress = this.chosen = this.reset = null;
     this.sent = [];
     this.whole = [];
@@ -593,6 +601,7 @@ export class AboutDesk {
   close(live: AboutPage | null, waits: boolean): void {
     this.pressEnds();
     if (this.watch) {
+      this.closes = true;
       if (this.goes) lastLive.set(this.name, this.nthPress);
       this.watch.closed?.(live, waits);
     } else if (live && this.goes) this.isLive(live);
@@ -638,6 +647,11 @@ export class AboutDesk {
 
   isOutAlone(): boolean {
     return this.isOut() && this.left && !this.watch && viewerSure() && newest.get(this.name) === this;
+  }
+
+  comeBack(): void {
+    this.unread = true;
+    this.returned = true;
   }
 
   whenPressEnds(): Promise<void> {
@@ -960,7 +974,7 @@ export class AboutDesk {
       return;
     }
     this.newer = read;
-    if (!this.watch || !this.mine()) throw movedOn();
+    if (!this.isShown() || !this.mine()) throw movedOn();
     if (!this.dirty || this.finishing) this.take(draft);
     throw new GaveWay();
   }
@@ -1055,7 +1069,7 @@ export class AboutDesk {
   private took(page: AboutPage, stamp: string, whole: boolean): void {
     this.heard(page, stamp);
     this.changed = !whole || (page.changed ?? true);
-    this.unread = false;
+    this.unread = this.returned = false;
     this.newer = null;
     this.unsaved = false;
     this.careful = false;
@@ -1330,6 +1344,7 @@ export class AboutDesk {
   private join(sent: Promise<unknown>): void {
     const line = Promise.all([lines.get(this.name), sent.catch(() => null)]).then(() => {
       if (lines.get(this.name) === line) lines.delete(this.name);
+      this.giveWay();
       return true;
     });
     lines.set(this.name, line);
@@ -1362,6 +1377,7 @@ export class AboutDesk {
 
   open(watch: DeskWatch): () => void {
     this.watch = watch;
+    this.closes = false;
     this.left = false;
     const id = this.tells ? this.keeper() : null;
     if (id !== null) noteTold(id);
@@ -1466,7 +1482,9 @@ export async function draftWaits(name: string): Promise<boolean> {
 
 const outAlone = (name: string): AboutDesk | null => {
   const desk = out.get(name);
-  return desk?.isOutAlone() ? desk : null;
+  if (!desk?.isOutAlone()) return null;
+  desk.comeBack();
+  return desk;
 };
 
 export function heldDesk(name: string): AboutDesk | null {

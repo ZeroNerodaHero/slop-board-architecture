@@ -41,6 +41,7 @@ let at: number;
 let reads: 'ok' | 'down' | (() => void)[];
 let saves: 'ok' | 'down' | (() => void)[];
 let publishes: 'ok' | 'down' | (() => void)[];
+let answers: 'ok' | (() => void)[];
 let onPublish: 'ok' | 'down' | 'cut' | 'answer lost';
 let who: { id: string | null; name: string | null };
 let whoDown = false;
@@ -89,8 +90,10 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
     draft = null;
   }
   mark(stamp!);
+  const answer = draftSays();
+  if (what === 'publish' && Array.isArray(answers)) await new Promise<void>((go) => (answers as (() => void)[]).push(go));
   if (what === 'publish' && onPublish === 'answer lost') throw new TypeError('Failed to fetch');
-  return draftSays();
+  return answer;
 }) as typeof fetch;
 
 const settle = async (ms = 0) => {
@@ -178,6 +181,7 @@ beforeEach(() => {
   reads = 'ok';
   saves = 'ok';
   publishes = 'ok';
+  answers = 'ok';
   onPublish = 'ok';
   who = { id: 'id-ann', name: 'ann' };
   whoDown = false;
@@ -1013,3 +1017,197 @@ test('an older publish that ends after a newer one says and shows nothing', asyn
     await settle();
   }
 });
+
+const ENDS = { 'answer lost': 'its answer is lost', down: 'it is refused', second: 'it comes after the other save', ok: 'it goes through late' } as const;
+type End = keyof typeof ENDS;
+const EVERY_END = Object.keys(ENDS) as End[];
+const backOnThePublish = async (how: End, read: typeof reads = 'ok', other: (...ids: string[]) => void = elsewhere) => {
+  const { tab, e, answer } = await leftWhilePublishing('a', 'mine');
+  onPublish = how === 'second' ? 'ok' : how;
+  answers = [];
+  const isTaken = how === 'ok' || how === 'answer lost';
+  let ended = isTaken ? answer() : null;
+  await settle();
+  if (isTaken) assert.equal(idsOf(live), 'a,mine');
+  other('a', 'theirs');
+  reads = read;
+  const desk = tab.desks.heldDesk('ann');
+  assert.equal(desk, e.desk, 'the editor opens at once on the same publish');
+  const back = tab.show(desk!);
+  shut.push(back.close);
+  assert.deepEqual([back.shows(), back.said], ['a,mine', []]);
+  const checked = desk!.check().catch(() => undefined);
+  await settle();
+  assert.deepEqual([back.shows(), back.said], ['a,mine', []]);
+  const end = async () => {
+    ended ??= answer();
+    await settle();
+    const list = answers;
+    answers = 'ok';
+    await release(list as typeof reads);
+    if (how === 'answer lost' && Array.isArray(reads)) await release(reads);
+    const went = await ended;
+    onPublish = 'ok';
+    await settle(5);
+    return went;
+  };
+  return { tab, back, checked, end };
+};
+
+for (const [saved, other] of [['saved', elsewhere], ['published', publishedElsewhere]] as const)
+  for (const how of EVERY_END)
+    for (const read of ['at once', 'late'] as const)
+      test(`back on a publish that is out, ${ENDS[how]}, another device ${saved} meanwhile, the read answers ${read}: publish again never goes over it unseen`, async () => {
+        const { tab, back, checked, end } = await backOnThePublish(how, read === 'late' ? [] : 'ok', other);
+        const own = how === 'ok' || how === 'answer lost' ? 'a,mine' : 'a';
+        const page = saved === 'published' ? 'a,theirs' : own;
+        const held = reads;
+        const isHeld = read === 'late' && how !== 'answer lost';
+        assert.equal(await end(), how === 'ok');
+        if (how === 'ok') {
+          if (isHeld) await release(held);
+          await checked;
+          assert.deepEqual([back.said, idsOf(live), idsOf(draft ?? live)], [['closed on a,mine'], page, 'a,theirs']);
+          back.close();
+          await settle();
+          reads = 'ok';
+          assert.equal((await tab.open()).shows(), 'a,theirs');
+          return;
+        }
+        if (isHeld) {
+          assert.equal(back.shows(), 'a,mine');
+          const pressed = back.publish();
+          await settle();
+          assert.equal(idsOf(live), page);
+          reads = 'ok';
+          await release(held);
+          assert.equal(await pressed, false);
+        }
+        await checked;
+        assert.deepEqual([back.shows(), back.desk.tells, idsOf(live), idsOf(draft ?? live)], ['a,theirs', true, page, 'a,theirs']);
+        assert.ok(back.said.includes('newer, yours kept'));
+        undoTo(back);
+        await settle(5);
+        assert.deepEqual([back.shows(), idsOf(draft), idsOf(live)], ['a,mine', 'a,mine', page]);
+        assert.equal(await back.publish(), true);
+        assert.equal(idsOf(live), 'a,mine');
+      });
+
+for (const how of EVERY_END)
+  for (const read of ['at once', 'late', 'down'] as const)
+    test(`back on a publish that is out, ${ENDS[how]}, another device saved meanwhile, the read ${read === 'down' ? 'fails' : `answers ${read}`}: a typed word never goes over it unseen and is not lost`, async () => {
+      const { tab, back, checked, end } = await backOnThePublish(how, read === 'late' ? [] : read === 'down' ? 'down' : 'ok');
+      const page = how === 'ok' || how === 'answer lost' ? 'a,mine' : 'a';
+      back.set('a', 'mine', 'more');
+      await settle(5);
+      const held = reads;
+      const isHeld = read === 'late' && how !== 'answer lost';
+      assert.equal(await end(), how === 'ok');
+      if (how === 'ok') back.close();
+      await settle(800);
+      assert.deepEqual([idsOf(draft), idsOf(live)], ['a,theirs', page]);
+      if (how !== 'ok') assert.equal(back.shows(), isHeld || read === 'down' ? 'a,mine,more' : 'a,theirs');
+      reads = 'ok';
+      if (isHeld) await release(held);
+      if (read === 'down' && how !== 'ok') assert.equal(await back.publish(), false);
+      await checked;
+      await settle(5);
+      const shown = how === 'ok' ? tab.show(await tab.desks.openDesk('ann')) : back;
+      assert.deepEqual([shown.shows(), shown.desk.tells, idsOf(draft), idsOf(live)], ['a,theirs', true, 'a,theirs', page]);
+      undoTo(shown);
+      await settle(5);
+      assert.deepEqual([shown.shows(), idsOf(draft)], ['a,mine,more', 'a,mine,more']);
+      shown.close();
+    });
+
+for (const how of EVERY_END)
+  for (const typed of [false, true])
+    test(`back on a publish that is out, ${ENDS[how]}, nothing happened elsewhere${typed ? ', words typed' : ''}: all goes on as ever`, async () => {
+      const { tab, back, checked, end } = await backOnThePublish(how, 'ok', () => undefined);
+      if (typed) back.set('a', 'mine', 'more');
+      const went = await end();
+      assert.equal(went, how !== 'down');
+      if (went) back.close();
+      await checked;
+      await settle(800);
+      const words = typed ? 'a,mine,more' : 'a,mine';
+      assert.deepEqual([idsOf(draft ?? live), idsOf(live), back.shows(), back.desk.tells, back.said.filter((one) => one.startsWith('newer'))], [words, went ? 'a,mine' : 'a', words, false, []]);
+      if (went) return assert.deepEqual([(await tab.open()).shows(), copies()], [words, []]);
+      assert.equal(await back.publish(), true);
+      assert.equal(idsOf(live), words);
+    });
+
+for (const next of ['this page', 'another visit'])
+  test(`back on a publish that is out, refused, the words gave way and the page is left: ${next} still has them one undo away and says nothing twice`, async () => {
+    const { tab, back, end } = await backOnThePublish('down');
+    assert.equal(await end(), false);
+    assert.deepEqual([back.shows(), back.desk.tells], ['a,theirs', true]);
+    back.close();
+    await settle();
+    const again = await (next === 'this page' ? tab : await visit()).open();
+    assert.deepEqual([again.shows(), again.desk.tells, again.desk.past.length], ['a,theirs', false, 1]);
+    undoTo(again);
+    await settle(5);
+    assert.deepEqual([again.shows(), idsOf(draft)], ['a,mine', 'a,mine']);
+    again.close();
+  });
+
+test('back on a publish that is out twice, words typed in between: another device keeps its draft and the words are told', async () => {
+  const { tab, back, end } = await backOnThePublish('down');
+  back.set('a', 'mine', 'more');
+  back.close();
+  await settle(5);
+  assert.equal(tab.desks.heldDesk('ann'), back.desk);
+  const again = tab.show(back.desk);
+  assert.equal(await end(), false);
+  await settle(800);
+  assert.deepEqual([again.shows(), again.desk.tells, idsOf(draft), idsOf(live)], ['a,theirs', true, 'a,theirs', 'a']);
+  undoTo(again);
+  await settle(5);
+  assert.equal(idsOf(draft), 'a,mine,more');
+  again.close();
+});
+
+test('back on a publish that is out, words typed and the tab is closed: the next visit tells them', async () => {
+  const { back } = await backOnThePublish('down');
+  back.set('a', 'mine', 'more');
+  await settle(5);
+  const again = await (await visit()).open();
+  assert.deepEqual([again.shows(), again.desk.tells, idsOf(draft)], ['a,theirs', true, 'a,theirs']);
+  undoTo(again);
+  await settle(5);
+  assert.equal(idsOf(draft), 'a,mine,more');
+  again.close();
+});
+
+for (const what of ['words', 'a discard'] as const)
+  for (const when of ['before', 'after'] as const)
+    test(`back on a publish whose save of ${what} is still out, another device saved ${when} the press: its draft stays and is shown`, async () => {
+      const tab = await visit();
+      const e = await tab.open();
+      e.set('a', 'mine');
+      await settle(5);
+      const read = await e.desk.readLive(true);
+      saves = [];
+      if (what === 'words') e.set('a', 'mine', 'more');
+      else e.desk.edit(doc('a').blocks, 16, true, read);
+      await settle(20);
+      if (when === 'before') elsewhere('a', 'theirs');
+      await settle(20);
+      const pressed = e.publish();
+      await settle();
+      e.close();
+      await settle(20);
+      if (when === 'after') elsewhere('a', 'theirs');
+      const desk = tab.desks.heldDesk('ann');
+      assert.equal(desk, e.desk);
+      const back = tab.show(desk!);
+      shut.push(back.close);
+      await desk!.check();
+      const list = saves;
+      saves = 'ok';
+      await release(list);
+      assert.equal(await pressed, false);
+      await settle(5);
+      assert.deepEqual([idsOf(draft), back.shows(), idsOf(live), back.desk.unsaved], ['a,theirs', 'a,theirs', 'a', false]);
+    });
