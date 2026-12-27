@@ -18,7 +18,7 @@ import { ApiError, type RequestOptions } from '@/infra/api'
 import { NoAnswer } from '@/infra/ask-beside'
 import { meAtom, viewerIs } from '@/infra/atoms/auth-atoms'
 import { eventsPhaseAtom, holdTopic, onEvents } from '@/infra/events'
-import { loadOptions, askNow, comesBack, heldFailure, useFirstLoad, useHeldFailures } from '@/infra/first-load'
+import { loadOptions, askNow, comesBack, heldFailure, quietAgain, useFirstLoad, useHeldFailures } from '@/infra/first-load'
 import type { ServerFrame } from '@/infra/frames'
 import { forgetPicture } from '@/infra/kept-pictures'
 import { dropOnSignChange } from '@/infra/private-read'
@@ -435,7 +435,8 @@ dropOnSignChange({ predicate: ({ queryKey }) => queryKey[0] === 'board' && query
 
 export function useMine(board: string, slug: string): Set<number> {
   const me = useAtomValue(meAtom)
-  const query = useQuery({ queryKey: [...boardKeys.mine(board, slug), me ?? ''], queryFn: () => getMine(board, slug), enabled: () => !!board && !!slug && viewerIs(me) })
+  const queryKey = [...boardKeys.mine(board, slug), me ?? '']
+  const query = useQuery({ queryKey, queryFn: () => getMine(board, slug, quietAgain(queryKey)), enabled: () => !!board && !!slug && viewerIs(me), meta: me ? comesBack() : undefined })
   return new Set(query.data?.postIds ?? [])
 }
 

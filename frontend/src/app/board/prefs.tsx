@@ -4,7 +4,7 @@ import { useAtomValue } from 'jotai'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import { SMALL_SQUARE } from '@/app/board/catalog'
-import { boardKeys } from '@/app/board/data'
+import { boardKeys, COMES_BACK } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
 import {
   type BoardFilters,
@@ -22,6 +22,7 @@ import {
   writeSeenFilters
 } from '@/contracts/board-filters'
 import { meAtom, sameAccount, viewerIs } from '@/infra/atoms/auth-atoms'
+import { quietAgain, useFirstLoad } from '@/infra/first-load'
 import { useLastWho } from '@/infra/last-who'
 import { dropOnSignChange, PRIVATE_READ } from '@/infra/private-read'
 import { queryClient } from '@/infra/query-client'
@@ -37,14 +38,16 @@ export function useFilters(asks = true) {
   const me = useAtomValue(meAtom)
   const signedIn = typeof me === 'string'
   const local = useSyncExternalStore(subscribeLocalFilters, readLocalFilters, () => NO_FILTERS)
-  const remote = useQuery({ queryKey: [...boardKeys.filters, me ?? ''], queryFn: getFilters, enabled: () => asks && signedIn && viewerIs(me), ...PRIVATE_READ })
+  const queryKey = [...boardKeys.filters, me ?? '']
+  const remote = useQuery({ queryKey, queryFn: () => getFilters(quietAgain(queryKey)), enabled: () => asks && signedIn && viewerIs(me), ...PRIVATE_READ, meta: COMES_BACK })
+  const { failure } = useFirstLoad(queryKey, remote.refetch)
   const seen = useMemo(() => readSeenFilters(), [me])
   const [gaveUp, setGaveUp] = useState<{ me: string | null | undefined } | null>(null)
   useEffect(() => {
     if (me === null) writeSeenFilters({ me: null, words: [] })
     else if (me && remote.data) writeSeenFilters({ me, words: remote.data.words, hiddenBoards: remote.data.hiddenBoards })
   }, [me, remote.data])
-  const known = knownFilters(me, local, remote, seen, gaveUp !== null && gaveUp.me === me)
+  const known = knownFilters(me, local, { data: remote.data, isError: remote.isError || !!failure }, seen, gaveUp !== null && gaveUp.me === me)
   const waiting = known === null
   useEffect(() => {
     if (!waiting) return

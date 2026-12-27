@@ -1,4 +1,4 @@
-import { request } from '@/infra/api'
+import { request, type RequestOptions } from '@/infra/api'
 
 export interface BoardFilters {
   words: string[]
@@ -12,8 +12,8 @@ export function wordOk(word: string): boolean {
   return WORD.test(word)
 }
 
-export function getFilters(): Promise<BoardFilters & { hiddenBoards: string[] }> {
-  return request('GET', '/api/me/board-filters')
+export function getFilters(options?: RequestOptions): Promise<BoardFilters & { hiddenBoards: string[] }> {
+  return request('GET', '/api/me/board-filters', undefined, options)
 }
 
 export function hideWord(word: string): Promise<null> {

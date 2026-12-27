@@ -80,8 +80,12 @@ Used by `/news`, the news on home, a news post, and everything `app/board/data.t
 the boards, thread lists, archives, threads and the new posts on home, which wait together. A round
 for the lists of all boards is one ask to `/api/board-threads` and, if that fails, one board's own
 list to tell an outage from a broken shared answer, so it costs two asks and not one per board.
-Your friend requests (`use-asks.ts`) come back the same way while you are signed in. A visitor's do
-not, so an outage costs a signed out page nothing more; they are asked for on the next return to the tab.
+Your friend requests (`use-asks.ts`), favorites (`favorites.ts`) and the posts of a thread that are yours
+(`useMine`) come back the same way while you are signed in, and your hidden words and boards
+(`useFilters`) in the round of the boards, so the threads are not back long before the words that hide
+some of them. A visitor's do not, so an outage costs a signed out page nothing more; they are asked for
+on the next return to the tab. All but the friend requests pass `quietAgain(key)` or `quietly()` on
+instead of `loadOptions(key)`: a repeat is quiet, and a silent first ask gets no second one beside it.
 
 ## `last-copy.ts`
 

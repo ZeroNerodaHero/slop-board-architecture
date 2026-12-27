@@ -18,8 +18,8 @@ export function getThread(board: string, slug: string, after: number, seen = aft
   return request<GetThreadResponse>('GET', `${threadPath(board, slug)}?after=${after}${seen > after ? `&seen=${seen}` : ''}`, undefined, options)
 }
 
-export function getMine(board: string, slug: string): Promise<MineResponse> {
-  return request<MineResponse>('GET', `${threadPath(board, slug)}/mine`)
+export function getMine(board: string, slug: string, options?: RequestOptions): Promise<MineResponse> {
+  return request<MineResponse>('GET', `${threadPath(board, slug)}/mine`, undefined, options)
 }
 
 export function viewThread(board: string, slug: string): Promise<null> {
