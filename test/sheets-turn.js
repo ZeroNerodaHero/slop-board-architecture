@@ -25,6 +25,8 @@ const line = (i) => ({ id: `m${10 + i}`, from: ['fo3', 'pal1'][i % 2], text: `wo
 const tech = { slug: 'tech', title: 'tech', hue: 120, slots: 100, threads: 0, posts: 0, images: 0, archived: 0, category: 'main' };
 const dm = (id, from, to, text) => ({ id, from, to, text, at: NOW + id, images: [] });
 
+const WORDS = { id: 'tttttttt101', kind: 'text', col: 1, row: 1, w: 8, h: 3, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md: 'words here', file: 0, bg: 0 };
+
 function answer(p, me) {
   if (p === '/api/me') return me ? { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true } : { id: null, name: null, renamed_at: null };
   if (p === '/api/groups/club') return room;
@@ -48,11 +50,12 @@ function answer(p, me) {
   if (p === '/api/me/board-filters') return { words: [] };
   const user = p.match(/^\/api\/users\/(\w+)$/);
   if (user) return { ...person(user[1]), followers: 3, joined_at: '2026-12-02T00:00:00Z', badge: null, socials: { layout: 'row', size: 'medium', links: [] } };
-  if (p.endsWith('/about-blocks')) return { cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, blocks: [] };
+  if (p.endsWith('/presets')) return { slots: [null, null, null] };
+  if (p.endsWith('/about-blocks') || p.endsWith('/about-blocks/draft')) return { cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, changed: false, socials: { layout: 'row', size: 'medium', links: [] }, blocks: [WORDS] };
   return undefined;
 }
 
-const LAYERS = { search: '#home-search, #phone-board-search', login: '#auth-dialog', person: '#profile-popup', settings: '#user-modal', note: '#friends-note', bell: '#notifications-panel', chat: '#friend-chat', account: '#user-drawer', group: '#group-drawer', pins: '#pin-sheet', channel: '#channel-make', window: '#inspector-panel', timings: '#timings-panel' };
+const LAYERS = { search: '#home-search, #phone-board-search', login: '#auth-dialog', person: '#profile-popup', settings: '#user-modal', note: '#friends-note', bell: '#notifications-panel', chat: '#friend-chat', account: '#user-drawer', group: '#group-drawer', pins: '#pin-sheet', channel: '#channel-make', window: '#inspector-panel', timings: '#timings-panel', block: '#about-block-modal', preview: '#about-preview-modal' };
 
 async function open(browser, engine, { path, out = false, windows = '', size }) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
@@ -120,6 +123,13 @@ async function open(browser, engine, { path, out = false, windows = '', size }) 
     await page.evaluate(() => history.back());
     await wait(200);
   };
+  at.escapes = async (...names) => {
+    for (let i = 0; i <= names.length; i += 1) {
+      await at.shows(names.slice(i), i ? `escape ${i}` : 'before escape');
+      await wait(300);
+      if (i < names.length) await page.keyboard.press('Escape');
+    }
+  };
   at.closes = async (...names) => {
     for (let i = 0; i <= names.length; i += 1) {
       await at.shows(names.slice(i), i ? `back press ${i}` : 'before back');
@@ -136,7 +146,7 @@ async function open(browser, engine, { path, out = false, windows = '', size }) 
   await page.goto(`${BASE}${BEFORE}`);
   at.steps = (await page.evaluate(() => history.length)) + 1;
   await page.goto(`${BASE}${path}`);
-  await page.locator('#user-drawer-open').waitFor();
+  await page.locator(path.startsWith('/profile') ? '#about-edit' : '#user-drawer-open').first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await wait(500);
   return at;
@@ -170,6 +180,35 @@ const bellSideways = async (at) => {
   await at.tap('#notifications');
   await at.page.locator('#notifications-panel').waitFor();
   await wait(200);
+};
+const sideways = {
+  bell: bellSideways,
+  block: async (at) => {
+    await at.page.locator('#about-canvas [data-block] > [role=button]').first().click();
+    await at.page.locator('#about-block-modal').waitFor();
+  },
+  preview: async (at) => {
+    await at.page.locator('#about-preview').click();
+    await at.page.locator('#about-preview-modal').waitFor();
+  }
+};
+const chatSideways = async (at) => {
+  const { page } = at;
+  const panel = () =>
+    until(async () => {
+      await page.evaluate(() => document.activeElement?.blur());
+      await wait(150);
+      await page.locator('#you').focus();
+      await wait(150);
+      return page.evaluate(() => document.querySelector('#user-panel').dataset.open === 'true');
+    }, 'the side panel opens');
+  await page.mouse.move(200, 5);
+  await page.keyboard.press('Tab');
+  await panel();
+  await page.locator('#friend-chat-fo3').last().focus();
+  await page.keyboard.press('Enter');
+  await until(() => page.evaluate(() => !!document.activeElement?.closest('#friend-chat')), 'the chat has the focus');
+  await panel();
 };
 const NEWS = { path: '/news', out: true };
 const CLUB = { path: '/groups/club' };
@@ -339,6 +378,79 @@ const CASES = {
       await at.shows(['chat'], 'the chat opens');
       await at.turn(400, () => bellSideways(at));
       await at.closes('bell', 'chat');
+    }
+  },
+  ...Object.fromEntries(
+    ['closes', 'escapes'].flatMap((how) => [
+      ...['account', 'group', 'pins'].map((under) => [
+        `notifications opened sideways over ${under}: ${how}`,
+        {
+          ...CLUB,
+          run: async (at) => {
+            await steps[under](at);
+            await at.shows([under], `${under} opens`);
+            await at.turn(400, () => bellSideways(at));
+            await at[how]('bell', under);
+          }
+        }
+      ]),
+      ...['account', 'group'].map((over) => [
+        `${over} over the pins: ${how}`,
+        {
+          ...CLUB,
+          run: async (at) => {
+            await steps.pins(at);
+            await at.shows(['pins'], 'the pins open');
+            await steps[over](at);
+            await at.shows([over, 'pins'], `${over} opens`);
+            await at[how](over, 'pins');
+          }
+        }
+      ]),
+      ...[0, 1, 3].map((turns) => [
+        `the pins under account and chat: ${turns} turns, ${how}`,
+        {
+          ...CLUB,
+          run: async (at) => {
+            await steps.pins(at);
+            await at.shows(['pins'], 'the pins open');
+            await steps.account(at);
+            await at.shows(['account', 'pins'], 'the account page opens');
+            await steps.chat(at);
+            await at.shows(['account', 'chat', 'pins'], 'the chat opens');
+            for (let i = 0; i < turns; i += 1) await at.turn(400);
+            await at[how]('chat', 'account', 'pins');
+          }
+        }
+      ]),
+      ...['bell', 'block', 'preview'].map((under) => [
+        `a chat of the side panel over the ${under}: ${how}`,
+        {
+          path: '/profile/ann',
+          run: async (at) => {
+            if (under !== 'bell') {
+              await at.tap('#about-edit');
+              await at.page.locator('#about-canvas [data-block]').first().waitFor();
+            }
+            await at.turn(400, async () => {
+              await sideways[under](at);
+              await chatSideways(at);
+            });
+            await at.shows(['account', 'chat', under], 'all are open');
+            await at[how]('chat', 'account', under);
+          }
+        }
+      ])
+    ])
+  ),
+  'escape closes the account page, then the search': {
+    path: '/',
+    run: async (at) => {
+      await at.tap('#home-search-open');
+      await at.shows(['search'], 'the search opens');
+      await steps.account(at);
+      await at.shows(['search', 'account'], 'the account page opens');
+      await at.escapes('account', 'search');
     }
   },
   ...Object.fromEntries(

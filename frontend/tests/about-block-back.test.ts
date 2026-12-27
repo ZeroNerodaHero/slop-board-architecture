@@ -275,7 +275,10 @@ test('a chat sheet under an open block leaves the escape to the block, one over 
   assert.equal(closed, 1);
   await start(true);
   page.activeElement = page.body;
-  lying('[data-drawer-open]', '');
+  lying('[data-drawer-open]', '51');
+  await escape();
+  assert.equal(closed, 1);
+  lying('[data-drawer-open]', '49');
   await escape();
   assert.equal(closed, 2);
   page.querySelectorAll = () => [];
@@ -313,6 +316,29 @@ test('a window waits for the ones over it that escape closes', () => {
   raiseWindow('dm');
   assert.deepEqual((['dm', 'notifications'] as const).map(closesFirst), [false, true]);
   for (const id of ['dm', 'voice', 'notifications', 'perf'] as const) dropWindow(id);
+});
+
+test('a drawer over a window holds its escape only while it is drawn', () => {
+  for (const id of ['notifications', 'account', 'dm'] as const) raiseWindow(id);
+  const holds = () => (['notifications', 'account', 'dm'] as const).map(closesFirst);
+  dropWindow('dm');
+  assert.deepEqual(holds().slice(0, 2), [false, false]);
+  page.querySelector = (what: string) => (what === '[data-drawer-open]' ? nodeOf('div') : null);
+  assert.deepEqual(holds().slice(0, 2), [true, false]);
+  raiseWindow('notifications');
+  assert.deepEqual(holds().slice(0, 2), [false, true]);
+  page.querySelector = () => null;
+  for (const id of ['notifications', 'account'] as const) dropWindow(id);
+});
+
+test('the open side panel of a computer does not hold the escape of a block', async () => {
+  await start(false);
+  page.activeElement = page.body;
+  raiseWindow('account');
+  await escape();
+  assert.equal(closed, 1);
+  dropWindow('account');
+  page.activeElement = null;
 });
 
 test('escape stays with what lies over an open block, or has the focus', async () => {

@@ -207,6 +207,8 @@ export function movesAfterSheets(router: Pick<Router, 'navigate'>): void {
 
 export const nextSheet = () => ++opened;
 
+const placeOf = ({ low }: Hold) => (typeof low === 'string' ? stackOrder().indexOf(low) : -1);
+
 function chatLayer({ low }: Hold): number {
   const order = stackOrder();
   const chat = order.indexOf('dm');
@@ -215,6 +217,8 @@ function chatLayer({ low }: Hold): number {
 
 function isOver(one: Hold, other: Hold): boolean {
   if (!one.low !== !other.low && (one.low ? other : one).turned) return !one.low;
+  const [place, below] = [placeOf(one), placeOf(other)];
+  if (place >= 0 && below >= 0 && place !== below) return place > below;
   if (one.low && other.low && chatLayer(one) !== chatLayer(other)) return chatLayer(one) > chatLayer(other);
   return (one.nth ?? 0) > (other.nth ?? 0);
 }

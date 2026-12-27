@@ -16,6 +16,8 @@ Every one of them:
 
 A new window kind adds its id to `STACK_IDS`. The order holds each id once, so it never grows past the number of kinds, and each window drops out when it unmounts.
 
+The stack is the one answer to which window is in front: what a person sees, Escape (`closesFirst`) and the phone's back (`useSheetBack(close, up, id)`) all read it. The account and group drawers (`DRAWERS`) hold a place too, also while the phone lies on its side and they are not drawn. They lie directly under the chat, and they shift no other window's z until one of `CLOSES` or a debug window is open with them.
+
 The z scheme:
 
 - the page and its sticky bars: below 50

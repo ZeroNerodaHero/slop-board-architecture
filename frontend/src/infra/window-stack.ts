@@ -3,6 +3,7 @@ import { WINDOW_IDS } from './debug/window-open.ts';
 export const STACK_IDS = [
   ...WINDOW_IDS,
   'account',
+  'group',
   'dm',
   'notifications',
   'voice',
@@ -26,9 +27,20 @@ export const STACK_CEILING = 70;
 
 export type Stack = readonly StackId[];
 
+export const DRAWERS: Stack = ['account', 'group'];
+export const CLOSES: Stack = ['dm', 'notifications', 'about-block', 'about-preview'];
+
+const BESIDE_DRAWERS: Stack = [...CLOSES, ...WINDOW_IDS];
+const DRAWERS_AND_CHAT: Stack = [...DRAWERS, 'dm'];
+const isDrawer = (id: StackId) => DRAWERS.includes(id);
+
 export function raise(order: Stack, id: StackId): Stack {
-  if (order[order.length - 1] === id) return order;
-  return [...order.filter((x) => x !== id), id];
+  const under = id === 'dm' ? DRAWERS.filter((x) => order.includes(x)) : [];
+  const rest = order.filter((x) => x !== id && !under.includes(x));
+  const over = isDrawer(id) ? rest.findIndex((x) => DRAWERS_AND_CHAT.indexOf(x) > DRAWERS_AND_CHAT.indexOf(id)) : -1;
+  const at = over < 0 ? rest.length : over;
+  const next = [...rest.slice(0, at), ...under, id, ...rest.slice(at)];
+  return next.length === order.length && next.every((x, i) => x === order[i]) ? order : next;
 }
 
 export function drop(order: Stack, id: StackId): Stack {
@@ -36,8 +48,10 @@ export function drop(order: Stack, id: StackId): Stack {
 }
 
 export function zFor(order: Stack, id: StackId): number {
-  const i = order.indexOf(id);
-  return STACK_BASE + (i < 0 ? order.length : i);
+  const drawn = order.some((x) => BESIDE_DRAWERS.includes(x)) ? order : order.filter((x) => !isDrawer(x));
+  const i = drawn.indexOf(id);
+  if (i < 0 && isDrawer(id)) return STACK_BASE;
+  return STACK_BASE + (i < 0 ? drawn.length : i);
 }
 
 let order: Stack = [];

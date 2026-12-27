@@ -7,7 +7,7 @@ import { accountAtom, loadMe, loadOAuthProviders, meAtom, openAuthDialog } from 
 import { closeAllDms, dmOpenAtom, dmSheetAtom, loadDms } from '@/infra/atoms/dm-atoms';
 import { forgetFollowing, friendsOpenAtom, loadFollowing } from '@/infra/atoms/follow-atoms';
 import { forgetMyServers, loadGroups, loadMyServers, myGroupsAtom, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms';
-import { forgetNotifications, loadNotifications, notificationsOverAtom, notificationsSheetAtom } from '@/infra/atoms/notification-atoms';
+import { forgetNotifications, loadNotifications, notificationsOpenAtom, notificationsSheetAtom } from '@/infra/atoms/notification-atoms';
 import { myPresenceAtom, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { loadMyProfile, myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
 import { panelSideAtom } from '@/infra/atoms/settings-atoms';
@@ -26,6 +26,7 @@ import { loadPhoneFriends, PhoneAccount } from '@/shared-components/PhoneAccount
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
+import { useStackPlace } from '@/shared-components/useStackedWindow';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useLogout } from '@/shared-components/useLogout';
 import { cn } from '@/utils/cn';
@@ -137,8 +138,9 @@ export function UserPanel() {
   const friendsOpen = useAtomValue(friendsOpenAtom);
   const chatting = useAtomValue(dmOpenAtom);
   const sheetUp = useAtomValue(dmSheetAtom);
-  const newsOver = useAtomValue(notificationsOverAtom) !== null;
+  const newsOpen = useAtomValue(notificationsOpenAtom);
   const newsUp = useAtomValue(notificationsSheetAtom);
+  useStackPlace('account', friendsOpen);
   const leaving = useRef<number | null>(null);
   const hovered = useRef(false);
   const parked = useRef(false);
@@ -379,9 +381,9 @@ export function UserPanel() {
       <SwipeDrawer
         id="user-drawer"
         side="right"
+        stack="account"
         open={friendsOpen}
-        covered={(chatting && sheetUp) || (newsOver && newsUp)}
-        stacked={newsOver}
+        covered={(chatting && sheetUp) || (newsOpen && newsUp)}
         onOpenChange={(to) => store.set(friendsOpenAtom, to)}
         label="your account"
         strip

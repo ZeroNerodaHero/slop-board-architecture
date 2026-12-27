@@ -32,6 +32,30 @@ test('raising the top window returns the same array', () => {
   assert.equal(raise(order, 'dm'), order);
 });
 
+test('a drawer lies directly under the chat, over what lies under both', () => {
+  assert.deepEqual(raise(['notifications', 'account'], 'dm'), ['notifications', 'account', 'dm']);
+  assert.deepEqual(raise(['account', 'notifications'], 'dm'), ['notifications', 'account', 'dm']);
+  assert.deepEqual(raise(['about-block', 'dm'], 'account'), ['about-block', 'account', 'dm']);
+  assert.deepEqual(raise(['dm', 'about-block'], 'account'), ['account', 'dm', 'about-block']);
+  assert.deepEqual(raise(['group', 'about-block', 'account'], 'dm'), ['about-block', 'account', 'group', 'dm']);
+  const order = ['notifications', 'account', 'dm'] as const;
+  assert.equal(raise(order, 'dm'), order);
+  assert.equal(raise(order, 'account'), order);
+});
+
+test('without a chat the window opened last lies over a drawer, and the group drawer over the account page', () => {
+  assert.deepEqual(raise(['account'], 'notifications'), ['account', 'notifications']);
+  assert.deepEqual(raise(['notifications'], 'account'), ['notifications', 'account']);
+  assert.deepEqual(raise(['group'], 'account'), ['account', 'group']);
+});
+
+test('a drawer moves no other window until one that closes shares the screen with it', () => {
+  assert.deepEqual((['ring', 'account'] as const).map((id) => zFor(['ring', 'account'], id)), [STACK_BASE, STACK_BASE]);
+  assert.deepEqual((['account', 'shield-toast'] as const).map((id) => zFor(['account', 'shield-toast'], id)), [STACK_BASE, STACK_BASE]);
+  assert.deepEqual((['account', 'notifications'] as const).map((id) => zFor(['account', 'notifications'], id)), [STACK_BASE, STACK_BASE + 1]);
+  assert.deepEqual((['messages', 'timings', 'account'] as const).map((id) => zFor(['messages', 'timings', 'account'], id)), [STACK_BASE, STACK_BASE + 1, STACK_BASE + 2]);
+});
+
 test('drop removes a window and is a no-op when absent', () => {
   assert.deepEqual(drop(['messages', 'dm', 'voice'], 'dm'), ['messages', 'voice']);
   const order = ['messages'] as const;
