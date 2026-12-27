@@ -338,7 +338,7 @@ const TESTS = {
           const icon = getComputedStyle(el.querySelector('svg'));
           const at = el.getBoundingClientRect();
           return {
-            around: !clear(own.backgroundColor) || !clear(own.borderTopColor) || own.outlineStyle !== 'none' || own.boxShadow !== 'none',
+            around: !clear(own.backgroundColor) || !clear(own.borderTopColor) || (own.outlineStyle !== 'none' && !clear(own.outlineColor)) || own.boxShadow !== 'none',
             look: `${own.color} ${own.filter}`,
             edge: icon.stroke !== 'none' && !clear(icon.stroke),
             seen: own.opacity === '1',
