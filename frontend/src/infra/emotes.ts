@@ -2,7 +2,10 @@ import { atom, useAtomValue } from 'jotai';
 import { useEffect, useSyncExternalStore } from 'react';
 
 import { api } from '@/infra/api';
-import { meAtom, onViewerChange } from '@/infra/atoms/auth-atoms';
+import { type AskAgain, askAgain } from '@/infra/ask-again';
+import { meAtom, onViewerChange, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { onEvents } from '@/infra/events';
+import { lastLogin } from '@/infra/login-mark';
 import { store } from '@/infra/store';
 
 import {
@@ -10,6 +13,7 @@ import {
   emoteIdsByName,
   encodeEmotesBy,
   type EmotePart,
+  type MineAnswer,
   type MineSection,
   mineSections,
   onlyEmotesBy,
@@ -128,77 +132,117 @@ export function useEmotes(ids: readonly string[]): Map<string, Emote | null> {
 export const myEmotesAtom = atom<Emote[]>([]);
 export const myEmoteGroupAtom = atom<string | null>(null);
 const sectionsAtom = atom<Readonly<Record<string, MineSection[]>>>({});
-let mineFor: string | null | undefined;
-const groupAsked = new Set<string>();
+
+interface Ask {
+  readers: number;
+  due: boolean;
+  turn: number;
+  again: AskAgain;
+}
+const asks = new Map<string, Ask>();
+let linksOpened = 0;
+
+function returned() {
+  for (const ask of asks.values()) ask.again.returned();
+}
 
 onViewerChange(() => {
-  mineFor = undefined;
-  groupAsked.clear();
+  for (const ask of asks.values()) ask.again.stop();
+  asks.clear();
   store.set(sectionsAtom, {});
   store.set(myEmotesAtom, []);
   store.set(myEmoteGroupAtom, null);
 });
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) returned();
+});
+onEvents((event) => {
+  if (event.type !== 'link' || event.phase !== 'open') return;
+  linksOpened += 1;
+  returned();
+});
 
-function keep(group: string, sections: MineSection[]) {
-  store.set(sectionsAtom, (was) => ({ ...was, [group]: sections }));
+function askOf(group: string): Ask {
+  const had = asks.get(group);
+  if (had) return had;
+  const ask: Ask = {
+    readers: 0,
+    due: true,
+    turn: 0,
+    again: askAgain(
+      () => void load(group),
+      () => ask.readers > 0 && viewerSure()
+    )
+  };
+  asks.set(group, ask);
+  return ask;
 }
 
-async function loadGroupEmotes(group: string): Promise<void> {
-  const me = store.get(meAtom);
-  try {
-    const answer = await api.myEmotes(group);
-    if (store.get(meAtom) !== me) return;
-    const sections = mineSections(answer);
-    learn(sectionEmotes(sections));
-    keep(group, sections);
-    changed();
-  } catch {
-    if (store.get(meAtom) === me) groupAsked.delete(group);
-  }
-}
-
-export async function loadMyEmotes(): Promise<void> {
-  const me = store.get(meAtom);
-  mineFor = me;
-  if (!me) return;
-  const groups = Object.keys(store.get(sectionsAtom)).filter(Boolean);
-  try {
-    const [answer] = await Promise.all([api.myEmotes(), ...groups.map(loadGroupEmotes)]);
-    if (store.get(meAtom) !== me) return;
-    const sections = mineSections(answer);
-    learn(sectionEmotes(sections));
+function keep(group: string, answer: MineAnswer) {
+  const sections = mineSections(answer);
+  learn(sectionEmotes(sections));
+  if (!group) {
     store.set(myEmoteGroupAtom, answer.group ?? null);
     store.set(
       myEmotesAtom,
       answer.emotes.map((e) => ({ ...e, id: e.id.toLowerCase() }))
     );
-    keep('', sections);
-    changed();
-  } catch {}
+  }
+  store.set(sectionsAtom, (was) => ({ ...was, [group]: sections }));
+  changed();
+}
+
+async function load(group: string): Promise<void> {
+  const ask = askOf(group);
+  const turn = ++ask.turn;
+  const login = lastLogin();
+  const link = linksOpened;
+  const wanted = () => asks.get(group) === ask && ask.turn === turn;
+  const again = ask.again.missing();
+  ask.due = false;
+  ask.again.asking();
+  try {
+    const answer = await api.myEmotes(group, again);
+    if (!wanted()) return;
+    if (login !== lastLogin() || !viewerSure()) throw new Error('login changed');
+    ask.again.stop();
+    keep(group, answer);
+  } catch (err) {
+    if (!wanted()) return;
+    ask.due = !ask.again.missed(err);
+    if (ask.due) ask.again.stop();
+    else if (link !== linksOpened) ask.again.returned();
+  }
+}
+
+function read(group: string): () => void {
+  const ask = askOf(group);
+  ask.readers += 1;
+  if (ask.readers === 1) {
+    if (ask.due) void load(group);
+    else ask.again.returned();
+  }
+  return () => {
+    ask.readers -= 1;
+  };
+}
+
+export async function loadMyEmotes(): Promise<void> {
+  if (!store.get(meAtom)) return;
+  const groups = Object.keys(store.get(sectionsAtom)).filter(Boolean);
+  await Promise.all(['', ...groups].map(load));
 }
 
 export function useMyEmoteGroup(): string | null {
   return useAtomValue(myEmoteGroupAtom);
 }
 
-export function useMyEmotes(): Emote[] {
-  const me = useAtomValue(meAtom);
-  useEffect(() => {
-    if (me !== undefined && me !== mineFor) void loadMyEmotes();
-  }, [me]);
-  return useAtomValue(myEmotesAtom);
-}
-
 export function useEmoteSections(group?: string | null): MineSection[] | null {
   const me = useAtomValue(meAtom);
-  useMyEmotes();
   const key = group ?? '';
   const all = useAtomValue(sectionsAtom);
-  useEffect(() => {
-    if (!key || !me || groupAsked.has(key)) return;
-    groupAsked.add(key);
-    void loadGroupEmotes(key);
-  }, [key, me]);
+  useEffect(() => (me ? read('') : undefined), [me]);
+  useEffect(() => (me && key ? read(key) : undefined), [key, me]);
   if (me === null) return [];
   return all[key] ?? null;
 }
