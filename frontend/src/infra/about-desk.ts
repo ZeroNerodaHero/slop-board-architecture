@@ -19,7 +19,7 @@ export const unsentAtom = atom<Unsent | null>(null);
 
 export type Snap = { blocks: AboutBlock[]; cols: number };
 export type FilePart = Pick<AboutBlock, 'file' | 'video'>;
-export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void; stopped: (why: string) => void; landed?: (page: AboutPage) => void; letGo?: (typed: boolean) => void; replaced?: () => void; writing?: () => boolean; unfinished?: (press: Unfinished) => void; closed?: (live: AboutPage | null, left: boolean) => void };
+export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void; stopped: (why: string) => void; landed?: (page: AboutPage) => void; letGo?: (typed: boolean) => void; replaced?: () => void; writing?: () => boolean; unfinished?: (press: Unfinished) => void; closed?: (live: AboutPage | null, left: boolean) => void; busy?: () => boolean };
 export type Unfinished = { login: string; moved: boolean };
 export type Carry = <T>(send: (seen: () => void) => Promise<T>) => Promise<T>;
 type Carried = { from: Edited; desk: AboutDesk; id: string; was: number | undefined; seen: number; failed: boolean; dropped: boolean; ended: boolean; part: FilePart | null; quit: () => void; done: Promise<void> };
@@ -253,6 +253,7 @@ export class AboutDesk {
   private goes = false;
   private left = false;
   private nthPress = 0;
+  private givenAtPress = 0;
   private failure: unknown = null;
   private pressOver: Promise<void> = Promise.resolve();
   private endPress: () => void = () => undefined;
@@ -625,6 +626,7 @@ export class AboutDesk {
     this.endPress();
     this.goes = goes;
     this.nthPress = ++presses;
+    this.givenAtPress = given = Math.max(given, this.edited.nth);
     if (goes) {
       lastPress.set(this.name, this.nthPress);
       out.set(this.name, this);
@@ -653,12 +655,26 @@ export class AboutDesk {
 
   close(live: AboutPage | null, waits: boolean): void {
     this.pressEnds();
-    if (this.watch) {
+    if (live && this.staysOpen()) this.goesOn(live);
+    else if (this.watch) {
       this.closes = true;
       if (this.goes) lastLive.set(this.name, this.nthPress);
       this.watch.closed?.(live, waits);
     } else if (live && this.goes) this.isLive(live);
     else if (live) holdLive(this.name, live);
+  }
+
+  private staysOpen(): boolean {
+    if (!this.watch || !this.goes) return false;
+    return this.edited.nth > this.givenAtPress || this.carrying().length > 0 || this.watch.busy?.() === true;
+  }
+
+  private goesOn(page: AboutPage): void {
+    if (!this.dirty && !this.sending && !this.unsaved) this.changed = Boolean(page.changed);
+    this.isLive(page);
+    this.watch?.landed?.(page);
+    this.tell();
+    this.giveWay();
   }
 
   private isLive(page: AboutPage): void {

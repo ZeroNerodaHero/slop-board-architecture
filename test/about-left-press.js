@@ -207,7 +207,7 @@ const savedElsewhere = (how, next) => async (at) => {
   await wait(1000);
   isSafe('while it is out');
   answer();
-  if (how === 'late') {
+  if (how === 'late' && !typed) {
     await tab.locator('#about-editor').waitFor({ state: 'detached' });
     read();
     await wait(1500);
@@ -216,8 +216,9 @@ const savedElsewhere = (how, next) => async (at) => {
     await at.edit();
     await until(async () => (await at.shows()).includes('THEIRS'), 'the newer draft is on the grid');
     isSafe('in the next editor');
-    if (!typed) return expect(!(await at.notice.count()), 'a notice although nothing was lost');
-  } else if (!typed) {
+    return expect(!(await at.notice.count()), 'a notice although nothing was lost');
+  }
+  if (!typed) {
     await until(async () => (await at.says()).includes('not published'), 'the reason');
     if (at.phone) await wait(1200);
     if (at.phone) await at.press('#about-status-notice-ok');

@@ -218,6 +218,7 @@ export function AboutEditor({
   const inBlock = useRef(false);
   const unfinished = useRef<(press: Unfinished) => void>(() => undefined);
   const closed = useRef(onClose);
+  const busy = useRef<() => boolean>(() => false);
   const pictureFor = useRef<string | null>(null);
   const pictureInput = useRef<HTMLInputElement | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
@@ -354,7 +355,8 @@ export function AboutEditor({
         replaced: () => replaced.current(),
         writing: () => inBlock.current,
         unfinished: (press) => unfinished.current(press),
-        closed: (live, left) => closed.current(live, left)
+        closed: (live, left) => closed.current(live, left),
+        busy: () => busy.current()
       }),
     [desk, keepNotice, freePress]
   );
@@ -398,6 +400,7 @@ export function AboutEditor({
   };
   useLayoutEffect(() => {
     closed.current = onClose;
+    busy.current = () => [modal, pick, paint, press.current, movingRef.current, sizing.current].some((held) => held !== null);
     unfinished.current = ({ login, moved }) => {
       if (desk.unsaved || desk.sending) {
         wish.current = { desk, login };

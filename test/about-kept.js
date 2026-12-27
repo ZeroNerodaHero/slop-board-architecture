@@ -366,10 +366,10 @@ const typedAfterPublish = async ({ api, open }) => {
   await wait(200);
   api.held = null;
   answer();
-  await page.locator('#about-undo').waitFor({ state: 'detached' });
   await until(() => api.md === 'start mine later' && api.sent.at(-1) === api.md, 'the later words saved');
   await wait(300);
   same([api.published, api.live, api.md], [['start mine'], 'start mine', 'start mine later'], 'published, public and draft');
+  same([(await seen(page)).text, await page.locator('#about-block-modal').count()], ['start mine later', 1], 'the open block');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.locator('#about-edit').click();
   await page.locator('#about-undo').waitFor();
@@ -504,9 +504,9 @@ const stuckThenPublish = async ({ api, open }) => {
   await wait(800);
   same([await answers(page), api.published], [true, []], 'the page answers while a save is stuck, published');
   stuck();
-  await page.locator('#about-undo').waitFor({ state: 'detached' });
-  await until(() => api.md === 'start one two three', 'the later words saved');
+  await until(() => api.md === 'start one two three' && api.published.length === 1, 'the later words saved');
   await wait(300);
+  same((await seen(page)).text, 'start one two three', 'the open block');
   same([api.published, api.live], [['start one two'], 'start one two'], 'published and public');
 };
 
@@ -620,9 +620,9 @@ const retryPublishes = failedPress(async ({ api, page, shut, retry, phone }) => 
   await type(page, ' later');
   api.held = null;
   answer();
-  await closed(page);
   await until(() => api.md === 'start mine edited later', 'the later words saved');
   await wait(300);
+  same((await seen(page)).text, 'start mine edited later', 'the open block');
   same([api.published, api.live], [['start mine edited'], 'start mine edited'], 'published and public');
 });
 const retryTwice = failedPress(async ({ api, page, retry }) => {
@@ -1228,6 +1228,102 @@ const typesElsewhere = (refusal, stays) => async (at) => {
   same([await search.inputValue(), await focusAt(page)], [SENTENCE.join(''), 'friends-search'], 'the search and the focus');
   same([await page.locator('#about-editor').count(), api.md, api.published.length], [stays ? 1 : 0, 'start mine', 1], 'the editor, the draft and the publishes');
 };
+const LINE = ' we go to the sea at ten or so if that is ok';
+const keepsFrames = (page) =>
+  page.evaluate(() => {
+    window.framesSeen = [];
+    const look = () => {
+      const now = [document.querySelector('#about-editor') ? 'editor' : 'profile', document.querySelector('#about-block-modal') ? 'block' : 'no block', document.activeElement?.isContentEditable ? 'text' : (document.activeElement?.id ?? '')].join(' ');
+      if (window.framesSeen.at(-1) !== now) window.framesSeen.push(now);
+      window.framing = requestAnimationFrame(look);
+    };
+    look();
+  });
+const framesOf = (page) => page.evaluate(() => (cancelAnimationFrame(window.framing), window.framesSeen));
+const wordOf = (page) => page.locator('#about-done').evaluate((el) => el.textContent);
+const freed = (page) => page.waitForFunction(() => document.querySelector('#about-done')?.disabled === false);
+const typesThrough = (at) => pressThen(at, [false, '']).then(async ({ page, answer }) => {
+  const { api } = at;
+  await type(page, LINE.slice(0, 6));
+  await keepsFrames(page);
+  await page.keyboard.type(LINE.slice(6, 14), { delay: 40 });
+  same(await page.locator('#about-done').isDisabled(), true, 'the publish is still out');
+  answer();
+  await page.keyboard.type(LINE.slice(14), { delay: 40 });
+  await freed(page);
+  await until(() => api.md === `start mine${LINE}`, 'every letter saved');
+  await wait(1200);
+  same(await framesOf(page), ['editor block text'], 'what was on the screen in every frame');
+  same([(await seen(page)).text, api.live, api.published, await wordOf(page), await told(page).then(({ sheet, strip }) => [sheet, strip])], [`start mine${LINE}`, 'start mine', ['start mine'], 'publish', ['', '']], 'the block, public, publishes, the button and notices');
+  api.refusing = null;
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  await page.locator('#about-done').click();
+  await closed(page);
+  same([api.live, api.published], [`start mine${LINE}`, ['start mine', `start mine${LINE}`]], 'public after the next press');
+});
+const picksInBlock = async (at) => {
+  const { api } = at;
+  const { page, answer } = await pressThen(at, [false, '']);
+  await type(page, '');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  const pick = () => page.evaluate(() => [getSelection().toString(), document.activeElement.isContentEditable]);
+  const before = await pick();
+  answer();
+  await freed(page);
+  await wait(500);
+  same([await pick(), before[0], await wordOf(page), api.live], [before, 'ne', 'done', 'start mine'], 'the pick, its letters, the button and public');
+  await page.keyboard.type('nd');
+  await until(() => api.md === 'start mind', 'the letters over the pick saved');
+  same([api.live, api.published.length], ['start mine', 1], 'public and publishes');
+};
+const composesThrough = async (at) => {
+  const { api } = at;
+  const { page, answer } = await pressThen(at, [false, '']);
+  await type(page, ' ');
+  const keys = await page.context().newCDPSession(page);
+  const composes = (text) => keys.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  await composes('k');
+  await composes('か');
+  answer();
+  await freed(page);
+  await wait(400);
+  await composes('かい');
+  await keys.send('Input.insertText', { text: '海' });
+  await until(() => api.md === 'start mine 海', 'the word saved');
+  same([(await seen(page)).text, api.live, api.published], ['start mine 海', 'start mine', ['start mine']], 'the block, public and publishes');
+};
+const shutsBlock = (typed) => async (at) => {
+  const { api } = at;
+  const { page, answer } = await pressThen(at, [false, '']);
+  await type(page, typed);
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'hidden' });
+  answer();
+  if (!typed) {
+    await closed(page);
+    return until(async () => (await focusAt(page)) === 'about-edit', 'the focus on edit about');
+  }
+  await freed(page);
+  await until(() => api.md === `start mine${typed}`, 'the later words saved');
+  await wait(500);
+  same([await page.locator('#about-editor').count(), (await seen(page)).text, await wordOf(page), api.live], [1, `start mine${typed}`, 'publish', 'start mine'], 'the editor, the block, the button and public');
+};
+const turnsThrough = async (at) => {
+  const { api } = at;
+  const { page, answer } = await pressThen(at, [false, '']);
+  await type(page, ' one');
+  await page.setViewportSize(WIDE);
+  await page.keyboard.type(' two', { delay: 30 });
+  answer();
+  await page.keyboard.type(' three', { delay: 30 });
+  await page.setViewportSize(VIEWS.phone);
+  await page.keyboard.type(' four', { delay: 30 });
+  await until(() => api.md === 'start mine one two three four', 'every letter saved');
+  await wait(500);
+  same([(await seen(page)).text, (await focusAt(page)) !== 'about-edit', api.live, api.published], ['start mine one two three four', true, 'start mine', ['start mine']], 'the block, the focus, public and publishes');
+};
 const restsElsewhere = (field) => async (at) => {
   const { page, answer } = await pressThen(at, [false, '']);
   await page.locator(field).focus();
@@ -1698,6 +1794,12 @@ const CASES = {
   'a sentence typed in the friends search while a publish lands is whole': typesElsewhere([false, '']),
   'a sentence typed in the friends search while a publish is refused is whole': typesElsewhere([503, 'down'], true),
   'a sentence typed in the friends search while a publish is cut is whole': typesElsewhere(['cut', ''], true),
+  'a sentence typed in an open block while a publish lands is whole, and the editor stays': typesThrough,
+  'letters picked in an open block stay picked while a publish lands': picksInBlock,
+  ...(ENGINE === 'chromium' ? { 'a word being composed while a publish lands is whole': composesThrough } : {}),
+  'a block changed and closed before a publish lands keeps the editor': shutsBlock(' later'),
+  'a block opened and closed unchanged before a publish lands closes the editor': shutsBlock(''),
+  'a sentence typed on a phone turned while a publish lands is whole': Object.assign(turnsThrough, { views: ['phone'] }),
   'a publish that lands leaves the focus on the link back': Object.assign(restsElsewhere('#phone-back'), { views: ['phone'] }),
   'a publish that lands leaves the focus on the bell': Object.assign(restsElsewhere('#notifications'), { views: ['computer'] }),
   'enter on the bell right after a publish lands opens it': Object.assign(bellRings, { views: ['computer'] }),

@@ -420,7 +420,7 @@ for (const [way, phone] of [
   });
 
   for (const turned of [false, true]) {
-    test(`${way}: an edit made while publish runs ${turned ? 'after a turn ' : ''}stays a draft and the profile says so`, async () => {
+    test(`${way}: an edit made while publish runs ${turned ? 'after a turn ' : ''}stays a draft in the open editor, and the next press publishes it`, async () => {
       await publishing(phone);
       if (turned) await turn();
       desk.remember(true);
@@ -429,18 +429,21 @@ for (const [way, phone] of [
       await settle();
       const line: (() => void)[] = [];
       saves = line;
+      seen.page = '';
       await answer(true);
-      await shows('new');
-      assert.equal(seen.pending, true);
       await until(() => line.length === 1, 'the edit is sent');
-      assert.equal(seen.pending, true);
+      assert.deepEqual([seen.page, idsOf(live), desk.finishing, desk.changed], ['', 'new', false, true]);
       saves = null;
       line[0]!();
       await settle();
-      assert.deepEqual([seen.page, seen.pending], ['new', true]);
-      assert.deepEqual(draft?.blocks.map((b) => b.id), ['new', 'more']);
-      await edit();
+      await becomes(false);
+      assert.deepEqual([seen.page, idsOf(draft!), idsOf(live), publishes.length], ['', 'new,more', 'new', 0]);
       assert.deepEqual(desk.latest.current.map((b) => b.id), ['new', 'more']);
+      press();
+      await until(() => publishes.length === 1, 'the next press goes out');
+      await answer(true);
+      await shows('new,more');
+      assert.deepEqual([idsOf(live), seen.pending], ['new,more', false]);
     });
   }
 

@@ -132,7 +132,8 @@ async function visit() {
       writes = on;
       if (!on) desk.wordsEnd();
     };
-    const close = desk.open({ writing: () => writes, changed: () => undefined, saved: () => undefined, place: () => undefined, stopped: (why) => void said.push(why), replaced: () => void said.push(desk.tells ? 'newer, yours kept' : 'newer'), landed: () => void said.push('landed'), closed: (page) => void said.push(`closed on ${idsOf(page)}`) });
+    const hands = { busy: false };
+    const close = desk.open({ writing: () => writes, busy: () => writes || hands.busy, changed: () => undefined, saved: () => undefined, place: () => undefined, stopped: (why) => void said.push(why), replaced: () => void said.push(desk.tells ? 'newer, yours kept' : 'newer'), landed: () => void said.push('landed'), closed: (page) => void said.push(`closed on ${idsOf(page)}`) });
     const set = (...ids: string[]) => {
       desk.remember(true);
       desk.edit(doc(...ids).blocks, 16, true);
@@ -152,7 +153,7 @@ async function visit() {
       else desk.stop(out.status);
       return out.close;
     };
-    return { desk, close, inBlock, set, publish, said, shows: () => idsOf({ blocks: desk.latest.current, cols: 16 }) };
+    return { desk, close, inBlock, set, publish, said, hands, shows: () => idsOf({ blocks: desk.latest.current, cols: 16 }) };
   };
   const hold = async () => {
     await desks.openDesk('ann');
@@ -1602,3 +1603,155 @@ test('an open block nobody typed in takes the newer draft at once', async () => 
   await e.desk.check();
   assert.deepEqual([e.shows(), e.said], ['a,theirs', ['newer']]);
 });
+
+const publishIsOut = async (...words: string[]) => {
+  const tab = await visit();
+  const e = await tab.open();
+  shut.push(e.close);
+  e.set(...words);
+  await settle(5);
+  publishes = [];
+  const held = publishes;
+  const pressed = e.publish();
+  await settle();
+  assert.equal(held.length, 1, 'the publish is out');
+  const answer = async () => {
+    publishes = 'ok';
+    await release(held);
+    return pressed;
+  };
+  return { tab, e, answer };
+};
+const closedOn = (said: string[]) => said.filter((one) => one.startsWith('closed'));
+
+for (const wait of ['the save waits', 'the save was due'] as const)
+  test(`typed while a publish is out, ${wait}: the editor stays, the words are a draft, and only the next press publishes them`, async () => {
+    const { tab, e, answer } = await publishIsOut('a', 'mine');
+    e.desk.remember(true);
+    e.desk.edit(doc('a', 'mine', 'more').blocks, 16, wait === 'the save was due');
+    await settle(5);
+    assert.equal(await answer(), true);
+    assert.deepEqual([closedOn(e.said), e.said.at(-1), e.shows(), e.desk.finishing, idsOf(tab.held.heldPage('ann'))], [[], 'landed', 'a,mine,more', false, 'a,mine']);
+    await settle(20);
+    assert.deepEqual([idsOf(live), idsOf(draft), e.desk.changed, e.desk.sending, e.desk.unsaved], ['a,mine', 'a,mine,more', true, false, false]);
+    assert.deepEqual(calls.filter((call) => call.startsWith('publish')), ['publish a,mine']);
+    undoTo(e);
+    await settle(5);
+    assert.deepEqual([e.shows(), idsOf(draft)], ['a,mine', 'a,mine']);
+    e.set('a', 'mine', 'more');
+    assert.equal(await e.publish(), true);
+    assert.deepEqual([closedOn(e.said), idsOf(live), idsOf(draft)], [['closed on a,mine,more'], 'a,mine,more', null]);
+  });
+
+test('a block is open when a publish lands and nothing was typed: the editor stays with nothing to publish', async () => {
+  const { e, answer } = await publishIsOut('a', 'mine');
+  e.inBlock(true);
+  assert.equal(await answer(), true);
+  assert.deepEqual([closedOn(e.said), e.said.at(-1), e.desk.changed, e.desk.finishing, e.desk.waits(), idsOf(live), idsOf(draft)], [[], 'landed', false, false, false, 'a,mine', null]);
+  await typedOn(e, 'a', 'mine', 'more');
+  assert.deepEqual([idsOf(live), idsOf(draft), e.desk.changed], ['a,mine', 'a,mine,more', true]);
+});
+
+test('nothing is open and nothing was typed: the editor closes on the publish', async () => {
+  const { e, answer } = await publishIsOut('a', 'mine');
+  assert.equal(await answer(), true);
+  assert.deepEqual([closedOn(e.said), idsOf(draft)], [['closed on a,mine'], null]);
+});
+
+test('a picture picked while a publish is out: the editor stays and the picture goes into the draft', async () => {
+  const { e, answer } = await publishIsOut('a', 'mine');
+  let arrives: (part: { file: number; video: boolean }) => void = () => undefined;
+  const carried = e.desk.carry('mine', () => new Promise((done) => (arrives = done)));
+  assert.equal(await answer(), true);
+  assert.deepEqual(closedOn(e.said), []);
+  arrives({ file: 77, video: false });
+  await carried;
+  assert.deepEqual(closedOn(e.said), []);
+});
+
+for (const next of ['a retry', 'a typed word'] as const)
+  test(`typed while a publish is out, another device saves as it lands: nothing goes over it, ${next} shows it with the notice, and undo has every word`, async () => {
+    const { e, answer } = await publishIsOut('a', 'mine');
+    e.desk.remember(true);
+    e.desk.edit(doc('a', 'mine', 'more').blocks, 16, false);
+    answers = [];
+    const late = answers;
+    const landed = answer();
+    await settle(5);
+    assert.equal(late.length, 1);
+    elsewhere('a', 'theirs');
+    answers = 'ok';
+    await release(late);
+    assert.equal(await landed, true);
+    await settle(20);
+    assert.deepEqual([closedOn(e.said), e.shows(), e.desk.unsaved, e.desk.finishing, idsOf(draft), idsOf(live)], [[], 'a,mine,more', true, false, 'a,theirs', 'a,mine']);
+    if (next === 'a retry') assert.equal(await e.desk.flush(true), false);
+    else await typedOn(e, 'a', 'mine', 'more', 'still');
+    await settle(20);
+    assert.deepEqual([closedOn(e.said), e.shows(), e.desk.tells, idsOf(draft), idsOf(live)], [[], 'a,theirs', true, 'a,theirs', 'a,mine']);
+    undoTo(e);
+    await settle(5);
+    const own = next === 'a retry' ? 'a,mine,more' : 'a,mine,more,still';
+    assert.deepEqual([e.shows(), idsOf(draft), idsOf(live)], [own, own, 'a,mine']);
+  });
+
+test('back in the editor while a publish is out, and typed: it stays', async () => {
+  const { tab, e, answer } = await leftWhilePublishing('a', 'mine');
+  const back = tab.show(tab.desks.heldDesk('ann')!);
+  shut.push(back.close);
+  back.set('a', 'mine', 'more');
+  assert.equal(await answer(), true);
+  await settle(20);
+  assert.deepEqual([closedOn(back.said), back.shows(), e.desk.finishing, idsOf(live), idsOf(draft)], [[], 'a,mine,more', false, 'a,mine', 'a,mine,more']);
+});
+
+test('the words of a reload are published and nothing is touched: the editor closes', async () => {
+  mark(`start-page-${++made}`);
+  const first = await (await visit()).open();
+  saves = 'down';
+  first.set('a', 'mine');
+  await settle(5);
+  first.close();
+  await settle(5);
+  saves = 'ok';
+  const e = await (await visit()).open();
+  shut.push(e.close);
+  await settle(5);
+  assert.deepEqual([e.shows(), idsOf(draft)], ['a,mine', 'a,mine'], 'the kept words are back');
+  assert.equal(await e.publish(), true);
+  assert.deepEqual([closedOn(e.said), idsOf(live)], [['closed on a,mine'], 'a,mine']);
+});
+
+for (const hands of ['a block', 'the block picker'] as const)
+  test(`back in the editor with ${hands} open, another device saves before the late answer: its draft is shown with the notice`, async () => {
+    const tab = await visit();
+    const e = await tab.open();
+    e.set('a', 'mine');
+    await settle(5);
+    answers = [];
+    const late = answers;
+    const pressed = e.publish();
+    await settle(5);
+    assert.equal(late.length, 1);
+    e.close();
+    elsewhere('a', 'theirs');
+    const back = tab.show(tab.desks.heldDesk('ann')!);
+    shut.push(back.close);
+    if (hands === 'a block') back.inBlock(true);
+    else back.hands.busy = true;
+    await back.desk.check();
+    assert.equal(back.shows(), 'a,mine');
+    answers = 'ok';
+    await release(late);
+    assert.equal(await pressed, true);
+    await settle(20);
+    if (hands === 'a block') {
+      assert.deepEqual([closedOn(back.said), back.shows(), back.desk.holdsBack()], [[], 'a,mine', true]);
+      back.inBlock(false);
+      await settle(20);
+    }
+    assert.deepEqual([closedOn(back.said), back.shows(), back.desk.tells, idsOf(draft), idsOf(live)], [[], 'a,theirs', true, 'a,theirs', 'a,mine']);
+    undoTo(back);
+    await settle(5);
+    assert.deepEqual([idsOf(draft), idsOf(live)], ['a,mine', 'a,mine']);
+  });
