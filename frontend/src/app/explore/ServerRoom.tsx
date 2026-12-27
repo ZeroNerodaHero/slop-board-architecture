@@ -342,11 +342,14 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
   useEffect(() => {
     if (!open) return;
     const inDialog = (target: EventTarget | null) => target instanceof Element && target.closest('dialog[open]') !== null;
+    const inChat = (target: EventTarget | null) => target instanceof Element && target.closest('#friend-chat') !== null;
     const away = (e: globalThis.PointerEvent) => {
       if (e.target instanceof Node && !boxRef.current?.contains(e.target) && !inDialog(e.target)) setOpen(false);
     };
     const key = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && !shouldIgnore(e) && !inDialog(e.target)) setOpen(false);
+      if (e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e) || inDialog(e.target) || inChat(e.target)) return;
+      e.preventDefault();
+      setOpen(false);
     };
     document.addEventListener('pointerdown', away);
     document.addEventListener('keydown', key);

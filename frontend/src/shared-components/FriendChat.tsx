@@ -2437,7 +2437,10 @@ export function FriendChat() {
       aria-label={name ? `chat with ${name}` : 'chat'}
       data-with={name}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent) && !e.defaultPrevented && !tipShown() && !picked && !closesFirst('dm') && !document.querySelector('dialog:modal')) hideDms();
+        if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent) && !e.defaultPrevented && !tipShown() && !picked && !closesFirst('dm') && !document.querySelector('dialog:modal')) {
+          e.preventDefault();
+          hideDms();
+        }
       }}
       style={style}
       className={panelClassName(
