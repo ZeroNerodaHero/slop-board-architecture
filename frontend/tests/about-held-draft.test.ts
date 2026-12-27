@@ -1602,6 +1602,7 @@ test('an open block nobody typed in takes the newer draft at once', async () => 
   e.inBlock(true);
   await e.desk.check();
   assert.deepEqual([e.shows(), e.said], ['a,theirs', ['newer']]);
+});
 
 const publishIsOut = async (...words: string[]) => {
   const tab = await visit();
@@ -1644,7 +1645,7 @@ for (const wait of ['the save waits', 'the save was due'] as const)
 
 test('a block is open when a publish lands and nothing was typed: the editor stays with nothing to publish', async () => {
   const { e, answer } = await publishIsOut('a', 'mine');
-  e.hands.busy = true;
+  e.inBlock(true);
   assert.equal(await answer(), true);
   assert.deepEqual([closedOn(e.said), e.said.at(-1), e.desk.changed, e.desk.finishing, e.desk.waits(), idsOf(live), idsOf(draft)], [[], 'landed', false, false, false, 'a,mine', null]);
   await typedOn(e, 'a', 'mine', 'more');
@@ -1721,29 +1722,36 @@ test('the words of a reload are published and nothing is touched: the editor clo
   assert.deepEqual([closedOn(e.said), idsOf(live)], [['closed on a,mine'], 'a,mine']);
 });
 
-test('back in the editor with a block open, another device saves before the late answer: its draft is shown with the notice', async () => {
-  const tab = await visit();
-  const e = await tab.open();
-  e.set('a', 'mine');
-  await settle(5);
-  answers = [];
-  const late = answers;
-  const pressed = e.publish();
-  await settle(5);
-  assert.equal(late.length, 1);
-  e.close();
-  elsewhere('a', 'theirs');
-  const back = tab.show(tab.desks.heldDesk('ann')!);
-  shut.push(back.close);
-  back.hands.busy = true;
-  await back.desk.check();
-  assert.equal(back.shows(), 'a,mine');
-  answers = 'ok';
-  await release(late);
-  assert.equal(await pressed, true);
-  await settle(20);
-  assert.deepEqual([closedOn(back.said), back.shows(), back.desk.tells, idsOf(draft), idsOf(live)], [[], 'a,theirs', true, 'a,theirs', 'a,mine']);
-  undoTo(back);
-  await settle(5);
-  assert.deepEqual([idsOf(draft), idsOf(live)], ['a,mine', 'a,mine']);
-});
+for (const hands of ['a block', 'the block picker'] as const)
+  test(`back in the editor with ${hands} open, another device saves before the late answer: its draft is shown with the notice`, async () => {
+    const tab = await visit();
+    const e = await tab.open();
+    e.set('a', 'mine');
+    await settle(5);
+    answers = [];
+    const late = answers;
+    const pressed = e.publish();
+    await settle(5);
+    assert.equal(late.length, 1);
+    e.close();
+    elsewhere('a', 'theirs');
+    const back = tab.show(tab.desks.heldDesk('ann')!);
+    shut.push(back.close);
+    if (hands === 'a block') back.inBlock(true);
+    else back.hands.busy = true;
+    await back.desk.check();
+    assert.equal(back.shows(), 'a,mine');
+    answers = 'ok';
+    await release(late);
+    assert.equal(await pressed, true);
+    await settle(20);
+    if (hands === 'a block') {
+      assert.deepEqual([closedOn(back.said), back.shows(), back.desk.holdsBack()], [[], 'a,mine', true]);
+      back.inBlock(false);
+      await settle(20);
+    }
+    assert.deepEqual([closedOn(back.said), back.shows(), back.desk.tells, idsOf(draft), idsOf(live)], [[], 'a,theirs', true, 'a,theirs', 'a,mine']);
+    undoTo(back);
+    await settle(5);
+    assert.deepEqual([idsOf(draft), idsOf(live)], ['a,mine', 'a,mine']);
+  });
