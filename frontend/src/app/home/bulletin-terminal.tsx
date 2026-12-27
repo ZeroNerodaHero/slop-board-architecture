@@ -1,43 +1,25 @@
-import { RiChat3Line, RiEyeLine } from '@remixicon/react'
 import { memo, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
-import { greenLine } from '@/app/board/catalog'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { BulletinGrid, BulletinOutline, placeStyle } from '@/app/home/bulletin-frame'
+import { Head, LINE, PictureFrame, PictureRow, POST_BOX, POST_TITLE, POST_TITLE_SMALL, Words } from '@/app/home/bulletin-parts'
 import { ReplyText } from '@/app/home/bulletin-replies'
 import { bodyOf, type BulletinItem, gallery, isStill, type Placement, posterHeight, replyGap } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import type { Signs } from '@/shared-components/about/sign-font'
-import { markedPieces, signPieces } from '@/shared-components/direction-marks'
+import { signPieces } from '@/shared-components/direction-marks'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
-import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
-import { compactCount, counted } from '@/utils/count'
 
 const GAP = 6
-const LINE = 17
 const BIG_LINE = 21
 
-const TILE =
-  'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary font-code outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
-
-function Words({ lines, breaks, signs }: { lines: string[]; breaks?: string; signs?: Signs }) {
-  return lines.map((line, i) => (
-    <span key={i} className={cn('block', greenLine(line) && 'text-increase', breaks)} style={{ minHeight: LINE }}>
-      {line.split(/(>>\d+)/g).map((part, j) =>
-        /^>>\d+$/.test(part) ? (
-          <span key={j} className="text-primaryBlue">
-            {part}
-          </span>
-        ) : (
-          <span key={j}>{markedPieces(part, signs) || '\u00a0'}</span>
-        )
-      )}
-    </span>
-  ))
-}
+const TILE = cn(
+  POST_BOX,
+  'h-full outline-none hover:border-secondaryStroke focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
+)
 
 function Lines({ lines, clamp, signs, className }: { lines: string[]; clamp: number; signs?: Signs; className?: string }) {
   if (clamp <= 0 || lines.length === 0) return null
@@ -48,33 +30,12 @@ function Lines({ lines, clamp, signs, className }: { lines: string[]; clamp: num
   )
 }
 
-function Head({ item }: { item: BulletinItem }) {
-  return (
-    <span className="flex min-w-0 shrink-0 items-baseline gap-x-2 overflow-hidden whitespace-nowrap text-[11px] leading-4 text-textTertiary">
-      <span className="text-textSecondary">{'0x' + item.opNum.toString(16).padStart(8, '0')}</span>
-      <span style={{ color: item.color }}>/{item.board}/</span>
-      <Tooltip content={counted(item.replies, 'reply', 'replies')}>
-        <span role="img" aria-label={counted(item.replies, 'reply', 'replies')} className="ml-auto inline-flex items-center gap-1 self-center tabular-nums">
-          <RiChat3Line aria-hidden size={11} />
-          {compactCount(item.replies)}
-        </span>
-      </Tooltip>
-      <Tooltip content={counted(item.views, 'view', 'views')}>
-        <span role="img" aria-label={counted(item.views, 'view', 'views')} className="inline-flex items-center gap-1 self-center tabular-nums">
-          <RiEyeLine aria-hidden size={11} />
-          {compactCount(item.views)}
-        </span>
-      </Tooltip>
-    </span>
-  )
-}
-
 function Frame({ pic, lead = false, video = false }: { pic: string; lead?: boolean; video?: boolean }) {
   const phone = useIsMobile()
   return (
-    <span className="relative block h-full w-full overflow-hidden rounded-card border border-primaryStroke">
+    <PictureFrame>
       <LeadThumb src={pic} video={video} eager={lead || !phone} home />
-    </span>
+    </PictureFrame>
   )
 }
 
@@ -121,19 +82,19 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
   const lead = pics[0]
   const textClass = cn('text-textSecondary', big ? 'text-[12.5px]' : 'text-xs')
   return (
-    <Link to={'/board/' + item.board + '/' + item.slug} className={cn(TILE, 'gap-1 px-2 py-2')} data-size={place.size}>
+    <Link to={'/board/' + item.board + '/' + item.slug} className={TILE} data-size={place.size}>
       <Head item={item} />
       {item.subject ? (
-        <span className={cn('min-w-0 shrink-0 break-words font-semibold text-textPrimary', big ? 'line-clamp-2 text-[15px] leading-[22px]' : 'line-clamp-2 text-[13px] leading-[18px]')}>
+        <span className={cn(POST_TITLE, big ? 'text-[15px] leading-[22px]' : POST_TITLE_SMALL)}>
           {signPieces(item.subject)}
         </span>
       ) : null}
       {mode === 'grid' ? (
-        <span className="grid min-h-0 flex-1 gap-1.5 overflow-hidden" style={{ gridTemplateColumns: 'repeat(' + gridPics.length + ', minmax(0, 1fr))' }}>
+        <PictureRow count={gridPics.length} className="min-h-0 flex-1 overflow-hidden">
           {gridPics.map((pic, i) => (
             <Frame key={pic} pic={pic} lead={i === 0} video={isStill(item, pic)} />
           ))}
-        </span>
+        </PictureRow>
       ) : (
         <span className={cn('flex min-h-0 flex-1 gap-2 overflow-hidden', mode === 'side' ? 'flex-row' : 'flex-col', body.replies.length > 0 && '-mx-1 px-1')}>
           {mode === 'stack' && lead ? (
@@ -163,11 +124,11 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
           {mode === 'poster' ? (
             <span className="block w-full shrink-0 overflow-hidden" style={{ height: posterH }}>
               {pics.length >= 2 && posterH < innerW * 0.55 ? (
-                <span className="grid h-full gap-1.5" style={{ gridTemplateColumns: 'repeat(' + Math.min(pics.length, wide ? 3 : 2) + ', minmax(0, 1fr))' }}>
+                <PictureRow count={Math.min(pics.length, wide ? 3 : 2)} className="h-full">
                   {pics.slice(0, wide ? 3 : 2).map((pic, i) => (
                     <Frame key={pic} pic={pic} lead={i === 0} video={isStill(item, pic)} />
                   ))}
-                </span>
+                </PictureRow>
               ) : lead ? (
                 <Frame pic={lead} lead video={isStill(item, lead)} />
               ) : null}

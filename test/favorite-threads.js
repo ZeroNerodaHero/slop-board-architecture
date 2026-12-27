@@ -20,12 +20,14 @@ const thread = (i, more = {}) => {
 const placeOf = ({ board, slug }) => `${board}/${slug}`;
 const opened = (count) => many(count, (i) => ({ ...thread(i), at: NOW - i * 60000 }));
 const starred = (from, count, unread = () => 0) => many(count, (i) => ({ ...thread(from + i), at: NOW - i * 60000, unread: unread(i) }));
-const scene = (name) => {
+const scene = (name, thumb) => {
   const seed = [...name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
   const at = (i, most) => (seed * (i + 3) * 37) % most;
   const sky = at(1, 360);
   const light = [92, 55, 14][seed % 3];
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="${seed % 2 ? 440 : 800}" viewBox="0 0 320 220" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${sky} 60% ${light}%)"/><stop offset="1" stop-color="hsl(${(sky + 50) % 360} 70% ${Math.min(95, light + 20)}%)"/></linearGradient></defs><rect width="320" height="220" fill="url(#s)"/><circle cx="${60 + at(2, 200)}" cy="${40 + at(3, 50)}" r="${18 + at(4, 20)}" fill="hsl(45 90% 75%)"/>${many(6, (i) => `<path d="M${i * 60 - 40} 220 L${i * 60 + 20} ${90 + at(i + 5, 70)} L${i * 60 + 90} 220Z" fill="hsl(${(sky + 120 + i * 9) % 360} 35% ${20 + ((i * 11 + seed) % 45)}%)"/>`).join('')}</svg>`;
+  const tall = seed % 2 ? 0.6875 : 1.25;
+  const scale = thumb ? thumb / Math.min(1200, 1200 * tall) : 1;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(1200 * scale)}" height="${Math.round(1200 * tall * scale)}" viewBox="0 0 320 220" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${sky} 60% ${light}%)"/><stop offset="1" stop-color="hsl(${(sky + 50) % 360} 70% ${Math.min(95, light + 20)}%)"/></linearGradient></defs><rect width="320" height="220" fill="url(#s)"/><circle cx="${60 + at(2, 200)}" cy="${40 + at(3, 50)}" r="${18 + at(4, 20)}" fill="hsl(45 90% 75%)"/>${many(6, (i) => `<path d="M${i * 60 - 40} 220 L${i * 60 + 20} ${90 + at(i + 5, 70)} L${i * 60 + 90} 220Z" fill="hsl(${(sky + 120 + i * 9) % 360} 35% ${20 + ((i * 11 + seed) % 45)}%)"/>`).join('')}</svg>`;
 };
 const card = (board, i) => ({ slug: `t${i}`, board, subject: SUBJECTS[i % 10], opNum: i + 1, opName: null, createdAt: NOW - i * 36e5, bumpedAt: NOW - i * 6e5, lastPostAt: NOW - i * 6e5, replies: 4 + i, images: 1, views: 9, sticky: false, sunk: false, archived: false, closed: false, excerpt: 'a few words', opText: 'a few words', thumb: `/api/chat-images/${board}${i}`, video: false, last: [] });
 const post = (id, pictured) => ({ id, text: `post ${id} with a few words`, at: NOW - 9e6 + id * 60000, op: id === 1, images: pictured ? [{ id: `pic${id}`, src: `/api/chat-images/pic${id}`, aspect: 1.45 }] : [], audio: null, file: null, reply: null });
@@ -58,12 +60,12 @@ async function start(browser, state, { width = 1440, height = 900, shape = 'bloc
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const { pathname: p, searchParams } = new URL(route.request().url());
     const method = route.request().method();
-    state.asked.push(`${method} ${p}`);
+    state.asked.push(`${method} ${p}${p.startsWith('/api/chat-images/') ? `?${searchParams}` : ''}`);
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
     const own = await state.on(p, method);
     if (own === 'offline') return route.abort('internetdisconnected').catch(() => undefined);
     if (own) return json(own.body, own.status);
-    if (p.startsWith('/api/chat-images/')) return route.fulfill({ contentType: 'image/svg+xml', body: scene(p) }).catch(() => undefined);
+    if (p.startsWith('/api/chat-images/')) return route.fulfill({ contentType: 'image/svg+xml', body: scene(p, Number(searchParams.get('thumb'))) }).catch(() => undefined);
     if (p === '/api/login') {
       state.me = JSON.parse(route.request().postData()).name;
       return json({ id: `id-${state.me}`, name: state.me });
@@ -243,7 +245,7 @@ const TESTS = {
     const now = await until(page, ({ tiles }) => tiles.length === 14, 'the favorites');
     await wait(500);
     const before = state.asked.length;
-    const tips = () => page.evaluate(() => [...document.querySelectorAll('[role=tooltip]')].filter((tip) => getComputedStyle(tip).visibility === 'visible').map((tip) => ({ words: tip.textContent, box: tip.getBoundingClientRect().toJSON() })));
+    const tips = () => page.evaluate(() => [...document.querySelectorAll('[role=tooltip]')].filter((tip) => getComputedStyle(tip).visibility === 'visible').map((tip) => ({ words: tip.querySelector('[data-preview]') ? [...tip.querySelectorAll('[data-part]')].map((part) => part.textContent).join('') : tip.textContent, pictures: tip.querySelectorAll('[data-picture]').length, box: tip.getBoundingClientRect().toJSON() })));
     const one = async (good, what) => {
       let seen;
       for (const end = Date.now() + 6000; Date.now() < end; await wait(40)) {
@@ -258,6 +260,7 @@ const TESTS = {
       await page.mouse.move(box.left + 10, box.bottom - 8);
       const text = i === 1 ? 'no title here' : `${state.watches[i].subject}${words.trim()}`;
       const card = await one((seen) => seen.length === 1 && seen[0].words === text, `the card of favorite ${i}`);
+      expect(card.pictures === 1, `the picture of favorite ${i}`);
       expect([box, now.recent, now.favorites].every((other) => apart(card.box, other)), `card ${i} covers its tile or a tab: ${JSON.stringify([card.box, box])}`);
       if (i === 0) await shoot(page, `${engine}-home-favorites-preview`);
     }
@@ -265,7 +268,7 @@ const TESTS = {
     await page.mouse.move((star.left + star.right) / 2, (star.top + star.bottom) / 2);
     await one((seen) => seen.length === 1 && seen[0].words === 'unfavorite', 'only the word of the star');
     const asked = state.asked.slice(before).filter((ask) => !/ \/api\/(groups\/trending|anon-requests)$/.test(ask));
-    expect(asked.length === 0, `a hover asked for ${asked}`);
+    expect(asked.every((ask) => /^GET \/api\/chat-images\/pic\d+\?thumb=320$/.test(ask)) && new Set(asked).size === asked.length, `a hover asked for ${asked}`);
     await page.mouse.move(now.tiles[0].box.left + 10, now.tiles[0].box.bottom - 8);
     await one((seen) => seen.length === 1 && seen[0].words.startsWith(state.watches[0].subject), 'the first card again');
     await page.mouse.wheel(0, 400);

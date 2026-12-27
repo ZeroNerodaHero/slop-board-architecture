@@ -98,7 +98,17 @@ function ThreadTile({ thread, round, tile, starred, kept, unread = 0, onStar }: 
   )
   return (
     <li className="group/tile relative min-w-0 snap-start">
-      <ThreadPreviewCard title={subject} text={thread.text ?? ''} most={KEPT_TEXT} place="below">
+      <ThreadPreviewCard
+        thread={thread}
+        no={no ?? null}
+        hue={hue}
+        replies={thread.replies}
+        title={subject}
+        text={thread.text ?? ''}
+        most={KEPT_TEXT}
+        pictures={thumb === null ? [] : [{ src: thumb, video }]}
+        place="below"
+      >
         <Link to={`/board/${placeOf(thread)}`} aria-label={`/${board}/ ${name}${unread > 0 ? `, ${unreadLabel(unread)}` : ''}`} className={TILE} style={boardHue(hue)}>
           <span className={cn('absolute inset-0', archived && 'opacity-55', low && LOW_MARK)}>
             {thumb !== null ? (

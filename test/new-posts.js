@@ -8,6 +8,13 @@ const SETTLE_MS = Number(process.env.SETTLE_MS || USUAL_MS);
 const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 1, posts: HELD, images: 0, archived: 0, postMax: 2000 };
 const postOf = (id) => ({ postId: id, board: 'random', slug: 'hello', subject: 'hello', kind: 'reply', text: `post ${id}`, images: [], audio: null, file: null, reply: null, at: 1765000000000 + id, closed: false, sunk: false });
 const newestFirst = (count) => Array.from({ length: count }, (_, i) => postOf(count - i));
+const HELLO = { slug: 'hello', board: 'random', subject: 'hello', opNum: 1, opName: null, createdAt: 1765000000000, bumpedAt: 1765000000000, lastPostAt: 1765000000000, replies: 7, images: 0, views: 1234, sticky: false, sunk: false, archived: false, closed: false, excerpt: 'hello', opText: 'hello', thumb: null, video: false, last: [] };
+const picture = (name) => ({ id: name, src: `/api/chat-images/${name}` });
+const drawing = (name, thumb) => {
+  const [w, h] = name.includes('tall') ? [900, 1600] : [1200, 800];
+  const scale = thumb ? thumb / Math.min(w, h) : 1;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w * scale)}" height="${Math.round(h * scale)}"><rect width="100%" height="100%" fill="hsl(${(name.length * 47) % 360} 50% 45%)"/><circle cx="50%" cy="40%" r="20%" fill="#fc6"/></svg>`;
+};
 let failed = 0;
 const check = (name, ok, info = '') => {
   if (!ok) failed += 1;
@@ -30,15 +37,19 @@ async function open(browser, count, width = 1440, height = 900) {
   const asked = new Promise((resolve) => (answer = resolve));
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
-    const p = new URL(route.request().url()).pathname;
-    page.asked.push(p);
+    const { pathname: p, search } = new URL(route.request().url());
+    page.asked.push(p + search);
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => {});
     if (p === '/api/feed') {
       await asked;
       return json({ posts: newestFirst(count) });
     }
     if (p === '/api/boards') return json({ boards: [BOARD], totals: BOARD, at: 1 });
-    if (p === '/api/board-threads') return json({ boards: [{ slug: 'random', threads: [], next: null }] });
+    if (p === '/api/board-threads') return json({ boards: [{ slug: 'random', threads: [HELLO], next: null }] });
+    if (p.startsWith('/api/chat-images/')) {
+      if (p.includes('held')) return json({ error: 'sensitive' }, 409);
+      return route.fulfill({ contentType: 'image/svg+xml', body: drawing(p, Number(search.split('thumb=')[1])) }).catch(() => {});
+    }
     if (p === '/api/news') return json({ posts: [] });
     if (p === '/api/config/turnstile') return json({ enabled: false, siteKey: null });
     if (p === '/api/me') return json({ error: 'not logged in' }, 401);
@@ -209,7 +220,7 @@ async function noBar(browser, engine, width) {
   await context.close();
 }
 const LINE = `its made for people who like it and it is pretty cool ${'and more words follow '.repeat(12)}`;
-async function preview(browser, engine, width, height, side) {
+async function preview(browser, engine, width, height) {
   const at = `${engine} at ${width}x${height}`;
   const { context, page, answer, live } = await open(browser, 12, width, height);
   answer();
@@ -223,7 +234,7 @@ async function preview(browser, engine, width, height, side) {
   const shown = () =>
     page.evaluate(() => {
       const tips = [...document.querySelectorAll('[role=tooltip]')].filter((tip) => getComputedStyle(tip).visibility === 'visible');
-      return { words: tips.map((tip) => (tip.querySelector('[data-preview]') ? [...tip.querySelectorAll('[data-preview] > *')].map((part) => part.textContent).filter(Boolean) : tip.textContent)), box: tips[0]?.getBoundingClientRect().toJSON(), title: document.querySelector('#new-title').textContent };
+      return { words: tips.map((tip) => (tip.querySelector('[data-preview]') ? [...tip.querySelectorAll('[data-part]')].map((part) => part.textContent).filter(Boolean) : tip.textContent)), box: tips[0]?.getBoundingClientRect().toJSON(), title: document.querySelector('#new-title').textContent };
     });
   const when = async (good) => {
     let now;
@@ -245,8 +256,7 @@ async function preview(browser, engine, width, height, side) {
   const long = await when(({ words }) => words.length === 1);
   check(`${at}: the card has the subject and the start of the text`, !long.late && long.words[0][0] === 'I love it' && long.words[0][1].startsWith('its made for people') && long.words[0].length === 2, JSON.stringify(long.words));
   const beside = long.box && long.box.left >= list.x + list.width - 0.5 && Math.abs(long.box.top - box.y) < 1;
-  const apart = long.box && (long.box.top >= box.y + box.height - 0.5 || long.box.bottom <= box.y + 0.5);
-  check(`${at}: the card is ${side} the row`, !!long.box && (side === 'beside' ? beside : apart) && long.box.left >= 0 && long.box.right <= width && long.box.top >= 0 && long.box.bottom <= height, JSON.stringify([long.box, box, list]));
+  check(`${at}: the card is beside the row`, !!long.box && beside && long.box.left >= 0 && long.box.right <= width && long.box.top >= 0 && long.box.bottom <= height, JSON.stringify([long.box, box, list]));
   check(`${at}: the list is held`, long.title === 'paused', long.title);
   await over(14);
   const reply = await when(({ words }) => words.length === 1 && words[0][0] === 'a talk');
@@ -294,12 +304,80 @@ async function preview(browser, engine, width, height, side) {
   check(`${at}: escape closes it`, !(await when(({ words }) => words.length === 0)).late);
   await context.close();
 }
+async function pictures(browser, engine, width, height) {
+  const at = `${engine} pictures at ${width}x${height}`;
+  const { context, page, answer, live } = await open(browser, 3, width, height);
+  answer();
+  await landed(page, 3);
+  live(20, { subject: 'one', text: LINE, images: [picture('land-one')] });
+  live(21, { subject: 'tall', text: LINE, images: [picture('tall-one')], reply: { postId: 1, text: 'what was said before' } });
+  live(22, { subject: 'four', text: LINE, images: ['land-a', 'tall-b', 'land-c', 'land-d'].map(picture) });
+  live(23, { subject: 'one of two is held back', text: 'words', images: ['land-e', 'held-a'].map(picture) });
+  live(24, { subject: 'held back', text: 'words', images: ['held-b', 'land-f'].map(picture) });
+  live(25, { kind: 'thread', subject: 'a clip', text: 'words', file: { kind: 'video', name: 'a.mp4', size: 9, src: '/api/board-files/a', poster: '/api/chat-images/land-g' } });
+  live(26, { subject: '', text: '', images: [picture('land-h')] });
+  live(27, { subject: 'words only', text: 'words' });
+  await landed(page, 27);
+  await page.waitForFunction(() => [20, 21, 22, 23, 25, 26].every((id) => document.querySelector(`#home-feed a[href$="#p${id}"] img`)?.naturalWidth > 0));
+  const list = await page.locator('#home-feed').boundingBox();
+  const card = () =>
+    page.evaluate(() => {
+      const cards = [...document.querySelectorAll('[data-preview]')];
+      const [card] = cards;
+      const words = card?.querySelector('[data-part="words"]');
+      return {
+        count: cards.length,
+        title: card?.querySelector('[data-part="title"]')?.textContent ?? '',
+        head: card?.firstElementChild.textContent,
+        box: card?.getBoundingClientRect().toJSON(),
+        words: words?.getBoundingClientRect().toJSON(),
+        rows: words ? Math.round(words.clientHeight / parseFloat(getComputedStyle(words).lineHeight)) : 0,
+        play: !!card?.querySelector('[data-play-mark]'),
+        height: card?.querySelector('[data-part="pictures"]')?.getBoundingClientRect().height ?? 0,
+        pictures: [...(card?.querySelectorAll('[data-picture]') ?? [])].map((canvas) => ({ src: canvas.dataset.picture.split('/').at(-1), side: Math.min(canvas.width, canvas.height), drawn: canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data[3] === 255 }))
+      };
+    });
+  const seen = {};
+  const sizes = {};
+  for (const [id, title, shown] of [
+    [20, 'one', ['land-one']],
+    [21, 'tall', ['tall-one']],
+    [22, 'four', ['land-a', 'tall-b', 'land-c']],
+    [23, 'one of two is held back', ['land-e']],
+    [24, 'held back', []],
+    [25, 'a clip', ['land-g']],
+    [26, '', ['land-h']],
+    [27, 'words only', []]
+  ]) {
+    const row = await page.locator(`#home-feed a[href$="#p${id}"]`).boundingBox();
+    await page.mouse.move(row.x + 150, row.y + row.height / 2);
+    let now;
+    for (const end = Date.now() + 8000; Date.now() < end; await page.waitForTimeout(30)) {
+      now = await card();
+      if (now.count !== 1 || now.title !== title || !now.head.startsWith(`0x${id.toString(16).padStart(8, '0')}`)) continue;
+      sizes[id] = [...new Set([...(sizes[id] ?? []), `${now.box.width}x${now.box.height}`])];
+      if (now.pictures.map(({ src }) => src).join() === shown.join() && now.pictures.every(({ side, drawn }) => side === 320 && drawn)) break;
+    }
+    seen[id] = now;
+    check(`${at}: "${title}" shows ${shown.join() || 'no picture'}`, now.pictures.map(({ src }) => src).join() === shown.join() && now.pictures.every(({ side, drawn }) => side === 320 && drawn), JSON.stringify(now));
+    check(`${at}: "${title}" is beside the list, level with its row or moved up`, now.box.left >= list.x + list.width - 0.5 && now.box.right <= width && now.box.top >= 0 && now.box.bottom <= height && (Math.abs(now.box.top - row.y) < 1 || (now.box.top < row.y && Math.abs(now.box.bottom - height) < 5)), JSON.stringify([now.box, row, list]));
+    check(`${at}: "${title}" keeps its size`, sizes[id].length === 1, sizes[id].join());
+  }
+  check(`${at}: five whole lines under a picture`, [20, 21, 22].every((id) => seen[id].rows === 5 && seen[id].words.bottom <= seen[id].box.bottom), JSON.stringify([20, 21, 22].map((id) => [seen[id].rows, seen[id].words, seen[id].box])));
+  check(`${at}: at most 200px of picture, none without one`, Math.abs(seen[21].height - 200) < 1 && seen[20].height > 150 && seen[20].height < 200 && seen[24].height === 0 && seen[27].height === 0, JSON.stringify([20, 21, 24, 27].map((id) => seen[id].height)));
+  check(`${at}: only the video has a play mark`, Object.entries(seen).every(([id, { play }]) => play === (id === '25')));
+  check(`${at}: the number, the board and the counts`, seen[27].head === '0x0000001b/random/71.2k', seen[27].head);
+  const asked = page.asked.filter((p) => p.startsWith('/api/chat-images/'));
+  const sharp = asked.filter((p) => p.endsWith('?thumb=320'));
+  check(`${at}: one sharper picture each, never the original`, new Set(sharp).size === sharp.length && sharp.length === 9 && asked.every((p) => p.includes('?thumb=') || p.includes('held')), asked.join());
+  await context.close();
+}
 (async () => {
   await Promise.all(
     [chromium, webkit].map(async (type) => {
       const browser = await type.launch(type.name() === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
       try {
-        await Promise.all([full(browser, type.name()), few(browser, type.name()), mixed(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280), preview(browser, type.name(), 1440, 900, 'beside'), preview(browser, type.name(), 800, 640, 'over or under')]);
+        await Promise.all([full(browser, type.name()), few(browser, type.name()), mixed(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280), preview(browser, type.name(), 1440, 900), preview(browser, type.name(), 800, 640), pictures(browser, type.name(), 1440, 900), pictures(browser, type.name(), 1280, 620)]);
       } catch (e) {
         check(`${type.name()}: ran to the end`, false, e.message);
       }
