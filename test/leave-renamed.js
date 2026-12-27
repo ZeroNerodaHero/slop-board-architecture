@@ -341,7 +341,7 @@ const shows = (at, box) =>
   at.page.evaluate((one) => {
     const el = document.querySelector(one);
     const { top, bottom, left, right } = el?.getBoundingClientRect() ?? { bottom: 0 };
-    return bottom - top > 0 && bottom > 0 && right > 0 && left < innerWidth && top < innerHeight;
+    return bottom - top > 0 && bottom > 0 && right > 0 && left < innerWidth && top < innerHeight && getComputedStyle(el).visibility !== 'hidden';
   }, box);
 const opens = async (at, { box, open }) => {
   await open(at);
@@ -593,7 +593,7 @@ const CASES = {
   'a group rename while the drawer is open on a phone': {
     wide: false,
     run: async (at) => {
-      const seen = () => at.page.locator('#group-drawer').evaluate((one) => one.getBoundingClientRect().x < innerWidth);
+      const seen = () => shows(at, '#group-drawer');
       await at.page.locator('#group-drawer-open').click();
       await wait(600);
       same(await seen(), true, 'the drawer at the start');
