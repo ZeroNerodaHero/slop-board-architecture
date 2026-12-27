@@ -2517,6 +2517,26 @@ for (const [what, md, act, box, want, html] of [
     ];
   }),
   ['a link typed', 'see', [' [my page](https://x.example/ab) now'], 'see [my page](https://x.example/ab) now', 'see [my page](https://x.example/ab) now', '<p>see <a href="https://x.example/ab">my page</a> now</p>'],
+  ...[
+    ['struck', '~~', 's', 'Shift+x', 'a~~b', 'a%7E%7Eb', 'a\\~\\~b'],
+    ['italic', '*', 'em', 'i', 'a*b', 'a%2Ab', 'a\\*b'],
+    ['bold', '**', 'strong', 'b', 'a**b', 'a%2A%2Ab', 'a\\*\\*b']
+  ].flatMap(([look, mark, tag, key, end, coded, plainEnd]) => {
+    const site = 'https://x.example/';
+    const all = ['ControlOrMeta+a', `ControlOrMeta+${key}`];
+    const code = ` [my page](${site}${end}) now`;
+    const bare = ` ${site}${end} now`;
+    const page = (words) => `<p><${tag}>see <a href="${site}${coded}">${words}</a> now</${tag}></p>`;
+    const linked = [`see${code}`, `${mark}see [my page](${site}${coded}) now${mark}`, page('my page')];
+    const plainly = [`see${bare}`, `${mark}see [${site}${plainEnd}](${site}${coded}) now${mark}`, page(site + end)];
+    return [
+      [`a link typed and made ${look} before the box closed`, 'see', [code, ...all], ...linked],
+      [`a link pasted and made ${look} before the box closed`, 'see', [{ paste: code }, ...all], ...linked],
+      [`a link pasted in ${look} words`, `${mark}see${mark}`, [{ paste: code }], ...linked],
+      [`a web address typed and made ${look} before the box closed`, 'see', [bare, ...all], ...plainly],
+      [`a web address pasted in ${look} words`, `${mark}see${mark}`, [{ paste: bare }], ...plainly]
+    ];
+  }),
   ['a file name typed', 'see', [' my_file_name here'], 'see my_file_name here', 'see my_file_name here', '<p>see my_file_name here</p>'],
   ['_ok_ typed and kept', 'see', [' _ok_'], 'see ok', 'see *ok*', '<p>see <em>ok</em></p>']
 ])
@@ -2526,7 +2546,7 @@ for (const [what, md, act, box, want, html] of [
       const page = await edit(browser, user, false, md, async ({ page, caret }) => {
         await caret('see');
         for (const step of act) {
-          if (step === UNDO) await presses(page, step);
+          if (String(step).startsWith('ControlOrMeta+')) await presses(page, step);
           else if (step.paste) await pasteWords(page, step.paste);
           else await page.keyboard.type(step, { delay: 25 });
         }

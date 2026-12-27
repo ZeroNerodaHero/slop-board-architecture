@@ -211,8 +211,10 @@ test('an underscore or tilde that reads as a plain sign is saved as before', () 
   assert.equal(line(inline('_ok_ __so__ ~~no~~')), '*ok* __so__ ~~no~~');
 });
 
-test('an underscore that no backslash can help leaves the stars beside it right', () => {
-  assert.equal(line('<u><strong>_*</strong> https://x.example/_a_</u> one'), '__**_\\*** https://x.example/_a___ one');
+test('an underscore behind a web address at the end of underlined words stays', () => {
+  const md = line('<u><strong>_*</strong> https://x.example/_a_</u> one');
+  assert.equal(md, '__**\\_\\*** [https://x.example/\\_a](https://x.example/_a)\\___ one');
+  assert.equal(inline(md), '<u><strong>_*</strong> <a href="https://x.example/_a">https://x.example/_a</a>_</u> one');
 });
 
 test('a lone tilde beside the marks of struck words is a tilde', () => {
@@ -221,10 +223,101 @@ test('a lone tilde beside the marks of struck words is a tilde', () => {
   assert.equal(inline(line('see <s>a~</s> b')), 'see <s>a~</s> b');
 });
 
-test('a line that no backslash makes right keeps the ones of its stars', () => {
+test('a web address between typed stars and tildes is a link and the signs stay', () => {
   const md = line('*~~<strong>https://x.example/a~~b*</strong>');
-  assert.equal(md, '\\*~~**https://x.example/a~~b***');
-  assert.ok(inline(md).startsWith('*') && !inline(md).includes('<em>'), inline(md));
+  assert.equal(md, '\\*\\~\\~**[https://x.example/a\\~\\~b](https://x.example/a~~b)\\***');
+  assert.equal(inline(md), '*~~<strong><a href="https://x.example/a~~b">https://x.example/a~~b</a>*</strong>');
+});
+
+test('a typed link or web address in styled words is one link with its look', () => {
+  const site = 'https://x.example/';
+  const coded = (html: string) => html.replace(/%2A/g, '*').replace(/%7E/g, '~').replace(/%5F/g, '_');
+  for (const end of ['a~~b', 'a*b', 'a**b', 'a__b', 'a~~b~~c', 'a*b_c__d', '_a_b', 'ab'])
+    for (const [open, close] of [
+      ['<p>', '</p>'],
+      ['<p><s>', '</s></p>'],
+      ['<p><em>', '</em></p>'],
+      ['<p><strong>', '</strong></p>'],
+      ['<p><u>', '</u></p>'],
+      ['<h2><s>', '</s></h2>'],
+      ['<ul><li><s>', '</s></li></ul>'],
+      ['<blockquote><em>', '</em></blockquote>'],
+      ['<p><span data-size="lg"><s>', '</s></span></p>'],
+      ['<p>k <s><strong>', '</strong></s> k</p>']
+    ] as const)
+      for (const [typed, words] of [
+        [`[my page](${site}${end})`, 'my page'],
+        [`${site}${end}`, `${site}${end}`]
+      ] as const) {
+        const saved = htmlToMarkdown(`${open}see ${typed} now${close}`);
+        assert.equal(coded(markdownToHtml(saved)), `${open}see <a href="${site}${end}">${words}</a> now${close}`);
+        const again = htmlToMarkdown(markdownToHtml(saved));
+        assert.equal(markdownToHtml(again), markdownToHtml(saved));
+        assert.equal(htmlToMarkdown(markdownToHtml(again)), again);
+      }
+});
+
+test('typed link code whose marks end in the middle of it keeps the look', () => {
+  const html = inline(line('[<em>](https://x.example/ab5*)\\</em>)'));
+  assert.ok(html.startsWith('[<em>](') && html.endsWith('</em>)'), html);
+});
+
+test('two tildes behind a web address do not end the struck words', () => {
+  assert.equal(line('<s>see https://x.example/a~~ now</s>'), '~~see [https://x.example/a](https://x.example/a)\\~\\~ now~~');
+});
+
+test('typed brackets before a link whose words are an address with a bracket stay', () => {
+  const words = inline('[my page](https://x.example/ab)\\[my page](https://x.example/ab)# - **');
+  assert.equal(inline(line(words)).replace('%29', ')'), words);
+});
+
+test('a typed link or web address with a mark beside other signs reads as typed', () => {
+  const site = 'https://x.example/';
+  const link = (end: string, words: string) => `<a href="${site}${end}">${words}</a>`;
+  const bare = (end: string) => link(end, site + end);
+  for (const [typed, html] of [
+    [`<em>[${site}a*b](${site}ab)</em>`, `<em>${link('ab', `${site}a*b`)}</em>`],
+    [`[ ](${site}ab) <s>${site}a~~b</s>`, `${link('ab', ' ')} <s>${bare('a~~b')}</s>`],
+    [`<s>[k](${site}ab)${site}a~~b</s>`, `<s>${link('ab', 'k')}${bare('a~~b')}</s>`],
+    [`<s>${site}a~~b<strong>k</strong></s>`, `<s>${bare('a~~b')}<strong>k</strong></s>`],
+    [`<s>${site}a(b~~</s>`, `<s>${bare('a(b')}~~</s>`],
+    [`<s>[ [k](${site}a~~b)</s>`, `<s>[ ${link('a~~b', 'k')}</s>`],
+    [`<s>\\${site}a~~b</s>`, `<s>\\${bare('a~~b')}</s>`],
+    [`<s>${site}ab ${site}a~~b</s>`, `<s>${bare('ab')} ${bare('a~~b')}</s>`],
+    [`<s>[k](${site}a~~b)${site}ab</s>`, `<s>${link('a~~b', 'k')}${bare('ab')}</s>`],
+    [`<s>\\[k](${site}a~~b)</s>`, `<s>\\${link('a~~b', 'k')}</s>`]
+  ] as const)
+    assert.equal(inline(line(typed)).replace(/%2A/g, '*').replace(/%7E/g, '~').replace(/%28/g, '('), html);
+});
+
+test('a line that reads right without help keeps its bytes', () => {
+  const site = 'https://x.example/';
+  for (const [typed, md] of [
+    [`\\[5*](${site}ab)<s>k*</s>`, `\\\\[5\\*](${site}ab)~~k*~~`],
+    [`\\[5*](${site}ab)5*3`, `\\\\[5\\*](${site}ab)5*3`],
+    [`[a\\](${site}a*b)[5*](${site}ab)`, `[a\\\\](${site}a*b)[5*](${site}ab)`],
+    [`<strong>[k](${site}a*b) 5* ${site}a*c<em>__</em></strong>`, `**[k](${site}a*b) 5\\* ${site}a*c*__***`],
+    [`\\[k](${site}ab)`, `\\\\\\[k](${site}ab)`],
+    [`<em>${site}ab</em>[k](${site}a*b)`, `*${site}ab*[k](${site}a*b)`],
+    [`${site}ab\\${site}a*b`, `${site}ab\\${site}a*b`],
+    [`[](${site}ab)*`, `[](${site}ab)*`],
+    [`one 5*[k](${site}ab )`, `one 5*[k](${site}ab )`],
+    [`5*[*\\[k](${site}ab)`, `5\\*\\[\\*\\\\\\[k](${site}ab)`],
+    [`<em>${site}a*b\\ [ ~~</em>`, `*${site}a*b\\ [ ~~*`],
+    [`[1]]( ${site}ab* <a href="${site}q">k</a>`, `\\[1]]( ${site}ab* [k](${site}q)`],
+    [`[a] [x] ]( ${site}a*b (x2)`, `[a] [x] ]( ${site}a*b (x2)`],
+    [`<s>[k](${site}a~~b y)</s>`, `~~\\[k]([${site}a\\~\\~b](${site}a%7E%7Eb) y)~~`],
+    [`<strong>${site}ab</strong>[k](${site}a*b)`, `**${site}ab**[k](${site}a*b)`],
+    [`<s>${site}ab</s>[k](${site}a*b)`, `~~${site}ab~~[k](${site}a*b)`],
+    [`[ <em>${site}ab</em>[k](${site}ab)`, `\\[ *${site}ab*[k](${site}ab)`],
+    [`*\\[k](${site}ab)`, `\\*\\\\\\[k](${site}ab)`],
+    [`<strong>[k](${site}ab</strong>)a~~b`, `**[k](${site}ab**)a~~b`]
+  ] as const)
+    assert.equal(line(typed), md);
+});
+
+test('a line with a link that is stored right keeps its bytes when a mark is in the address', () => {
+  for (const md of ['see [my page](https://x.example/a~~b) now', '*see* [k](https://x.example/a*b) now', '~~see [my page](https://x.example/a%7E%7Eb) now~~']) assert.equal(line(inline(md)), md);
 });
 
 test('a typed backslash before a sign is a backslash for visitors', () => {
