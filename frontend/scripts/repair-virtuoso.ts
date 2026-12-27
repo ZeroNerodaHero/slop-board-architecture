@@ -1,6 +1,7 @@
 import type { Plugin } from 'vite';
 
 const REPAIRS = [
+  ['return [{ data: n?.[0], index: t, offset: 0, size: 0 }];', 'return [{ data: n?.[t], index: t, offset: 0, size: 0 }];'],
   ['return _o(a, [p, ...R]);', 'return _o(et(c), [p, ...R]);'],
   [
     '(a -= yn(-a, R)), N(i, a);',

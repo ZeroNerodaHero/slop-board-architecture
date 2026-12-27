@@ -69,6 +69,35 @@ test('rows go when the list got shorter or its rows smaller', async () => {
   }
 });
 
+const opensAt = async (source: string, { data, count = data?.length ?? 0, first }: { data?: string[]; count?: number; first: unknown }) => {
+  const parts = 'export { Lo as assemble, Y as part, N as say, et as now, Yt as rows, It as place, Pt as sizes, At as started, ge as opening };';
+  const text = `${source}\n${parts}`.replace(/from "(react[^"]*)"/g, (_, name) => `from "${import.meta.resolve(name)}"`);
+  const list = await import(`data:text/javascript;base64,${Buffer.from(text).toString('base64')}`);
+  const [{ listState }, place, sizes, { didMount }, { initialTopMostItemIndex }] = list.assemble(list.part((all: unknown) => all, [list.rows, list.place, list.sizes, list.started, list.opening]));
+  list.say(initialTopMostItemIndex, first);
+  list.say(sizes.firstItemIndex, 1000);
+  list.say(sizes.data, data);
+  list.say(sizes.totalCount, count);
+  list.say(place.viewportHeight, 600);
+  list.say(place.scrollTop, 0);
+  list.say(didMount, true);
+  return list.now(listState).items.map(({ index, data }: { index: number; data: unknown }) => [index, data]) as [number, unknown][];
+};
+
+const names = Array.from({ length: 100 }, (_, i) => `line ${i}`);
+for (const [what, opens, measured] of [
+  ['at its end', { data: names, first: { index: 99, align: 'end' } }, [[1099, 'line 99']]],
+  ['past its end', { data: names, first: { index: 'LAST' } }, [[1099, 'line 99']]],
+  ['in the middle', { data: names, first: { index: 40, align: 'start' } }, [[1040, 'line 40']]],
+  ['at its start', { data: names, first: 0 }, [[1000, 'line 0']]],
+  ['with one line', { data: ['only'], first: { index: 0, align: 'end' } }, [[1000, 'only']]],
+  ['with no lines', { data: [], first: { index: 0, align: 'end' } }, []],
+  ['without data', { count: 100, first: { index: 99, align: 'end' } }, [[1099, undefined]]]
+] as const)
+  test(`a list that opens ${what} measures the line it opens at`, async () => {
+    assert.deepEqual(await opensAt(repairVirtuoso(list), opens as never), measured);
+  });
+
 const landing = async (source: string) => {
   const parts = 'export { Lo as assemble, Y as part, N as say, et as now, X as hear, Yt as rows, It as place, Pt as sizes, At as started, ur as upward, Ze as pauses };';
   const text = `${source}\n${parts}`.replace(/from "(react[^"]*)"/g, (_, name) => `from "${import.meta.resolve(name)}"`);

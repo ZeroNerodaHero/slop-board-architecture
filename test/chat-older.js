@@ -968,6 +968,23 @@ const CASES = {
 };
 
 const LONG = {
+  'a chat that opens guesses its heights from its newest line': async ({ page }) => {
+    await page.addInitScript(() => {
+      window.firstRow = null;
+      const seen = new MutationObserver(() => {
+        const row = document.querySelector('#chat-lines [data-virtuoso-scroller] [data-item-index]');
+        if (!row) return;
+        seen.disconnect();
+        window.firstRow = row.querySelector('[data-id]').getAttribute('data-id');
+      });
+      seen.observe(document, { childList: true, subtree: true });
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.firstRow, null, { timeout: 30000 });
+    const measured = numberOf(await page.evaluate(() => window.firstRow));
+    expect(measured === 811, `line ${measured} was measured first, the newest is line 811`);
+    return `line ${measured}`;
+  },
   'a reaction right after an older page lands does not move the line being read': async ({ page, net }) => {
     let most = 0;
     for (const late of [0, 1, 0, 1, 1]) {
