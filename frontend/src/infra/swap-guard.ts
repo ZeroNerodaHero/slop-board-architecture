@@ -16,8 +16,9 @@ export class SwapGuard {
   private until = -Infinity;
   private swappedAt: number | null = null;
 
-  swap(now: number) {
-    this.opener = this.last;
+  swap(now: number, elsewhere = false) {
+    this.opener = elsewhere && !this.last?.spot ? null : this.last;
+    if (elsewhere) this.keyAt = Infinity;
     this.swappedAt = now;
     this.until = now + SWAP_MS;
   }
