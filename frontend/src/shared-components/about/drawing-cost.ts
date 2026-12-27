@@ -17,9 +17,12 @@ const APART = /(?![\p{L}\p{M}\p{Z}\p{Cc}\u00ad\u200b\u200d])[^\0-\u00a0]/u;
 const NO_JOINER = /[\ua800-\uabff\u{11000}-\u{11fff}\u{1e800}-\u{1efff}]/u;
 const UNSHAPED = /[\u0530-\u058f\u10a0-\u10ff\u1200-\u16ff\u2c00-\u2dff\ua000-\ua7ff\u{10000}-\u{109ff}\u{10b00}-\u{10fff}\u{12000}-\u{16aff}\u{1b000}-\u{1e7ff}]/u;
 const FONTLESS_SIGN = /[\u180e\u{e0000}-\u{e007f}]/u;
-const JAMO = /[\u1100-\u11ff\ua960-\ua97c\ud7b0-\ud7fb]/;
+const SHAPES =
+  /[\u02e5-\u02e9]|[\u0300-\u036f\u0591-\u05bd\u05bf-\u05cf\u0600-\u109f\u1100-\u11ff\u135d-\u135f\u1700-\u18af\u1900-\u194f\u1980-\u19df\u1a00-\u1cff]|[\u1dc0-\u1dff\u20d0-\u20ff\u302a-\u302f\ua67c\ua67d\ua6f0\ua6f1\ua800-\uabff\ud7b0-\ud7ff]|[\ufe00-\ufe0f\ufe20-\ufe2f]|[\u{10a00}-\u{10a5f}\u{11000}-\u{11fff}\u{1e800}-\u{1e95f}]|[\u{16b00}-\u{16b8f}]|[\u{e0100}-\u{e01ef}]/u;
+const STACKED = /[\u1e00-\u1fff]/;
+const MONGOLIAN_SPACE = '\u180e';
 const MONGOLIAN = /[\u1800-\u18af]/;
-const ROWED = /[\u{11180}-\u{111df}\u{11480}-\u{114df}\u{11800}-\u{119ff}\u{11a00}-\u{11a4f}]/u;
+const ROWED = /[\ua900-\ua95f\u{11180}-\u{111df}\u{11400}-\u{114df}\u{11800}-\u{119ff}\u{11a00}-\u{11a4f}]/u;
 const TILE = /[\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Emoji_Presentation}\p{RI}]/u;
 const STAYS =
   /[\u1100-\u11ff\u23e9-\u23f3\u25fd\u25fe\u2600-\u27bf\u2b1b\u2b1c\u2b50\u2b55\u3164\ua960-\ua97c\ud7b0-\ud7fb\uffa0\u{18b00}-\u{18cff}\u{1aff0}-\u{1affe}\u{1f18e}\u{1f191}-\u{1f19a}\u{1f3b5}\u{1f3b6}\u{1f3bc}\u{1f4a0}\u{1f4a2}\u{1f4a4}\u{1f4af}\u{1f4b1}\u{1f4b2}\u{1f500}-\u{1f506}\u{1f517}-\u{1f524}\u{1f532}-\u{1f53d}]/u;
@@ -34,7 +37,7 @@ const SCRIPTS = ['Latin', 'Cyrillic', 'Greek', 'Ethiopic', 'Tibetan', 'Myanmar',
   (name) => new RegExp(`\\p{Script=${name}}`, 'u')
 );
 const WORDED = /[\p{Script=Thai}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-const LAO = /\p{Script=Lao}/u;
+const LAO = /(?![\u0e86\u0e89\u0e8c\u0e8e-\u0e93\u0e98\u0ea0\u0ea8\u0ea9\u0eac])\p{Script=Lao}/u;
 const BARE = /(?!\p{M})\p{Script=Myanmar}/u;
 const JOINED = /[\u0600-\u07bf\u0860-\u08ff\ufb50-\ufdff\ufe70-\ufefc]/;
 const SIMPLE = /[\u00a1-\u02af\u0370-\u052f\u05be\u05d0-\u05ea\u2000-\u206f\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
@@ -52,7 +55,7 @@ const SPACED = /[\u1361\u1680\u2000-\u2006\u2008-\u200a\u205f\u3000]/;
 const WIDE_SPACE = /[\u2000-\u2006\u2008-\u200a\u205f]/;
 export const KEYCAP = /^[0-9#*]\ufe0f?\u20e3$/;
 const DOUBLE = '\u0620';
-const GIANT = /[\ufdfa\ufdfb\ufdfd\u{12000}-\u{1254f}\u{13000}-\u{1345f}]/u;
+const GIANT = /[\ufdfa\ufdfb\ufdfd\u{12000}-\u{1254f}\u{13000}-\u{1342f}\u{13440}-\u{1345f}]/u;
 
 export const DESIGN_WIDTH = 800;
 export const FONT = 15.5;
@@ -60,6 +63,7 @@ const TALLEST = 8.5;
 const ROW = 23;
 const NARROW = 0.27;
 export const JOINED_WIDER = 2.2;
+const JOINED_WIDEST = 3;
 const GRID_GAP = 8;
 const WIDE = 12;
 
@@ -86,8 +90,17 @@ const STRANGER_WIDE = 1.5;
 const JOINT_NS = 5_000;
 const JOINT_LEAST = 3;
 const MONGOLIAN_NS = 26;
-const ROWED_NS = 10;
+const ROWED_NS = 20;
 const ACCENT_LEAST = 3;
+const CHANGE_NS = 2_800;
+const GLUE_LEAST = 8;
+const LACK_NS = 4_500;
+const CHANGE_SHARE = 0.25;
+const CHEAP_LETTERS = 36;
+const LONG_WORD = 40;
+const LETTERS_LEAST = 20;
+const LOST_NS = 250;
+const ROW_NS = 350;
 const STRANGER_MS = 0.06;
 const FONTLESS_TIMES = 4;
 const STACK_NS = 90;
@@ -102,6 +115,7 @@ export const BLOCK_MOST = 250;
 export const ROW_MOST = 500;
 export const RARE_MOST = 400;
 export const REACH_MOST = 200;
+export const CHANGES_MOST = 300;
 const WHOLE_SHARE = 0.25;
 export const PAGE_MOST = 700;
 
@@ -122,6 +136,9 @@ interface Letter {
   apart: boolean;
   unknown: boolean;
   shaped: boolean;
+  shapes: boolean;
+  lost: boolean;
+  font: number;
   lacksJoiner: boolean;
   rowed: number;
   bare: boolean;
@@ -159,6 +176,12 @@ interface Run {
   broad: number;
   joints: number;
   parted: number;
+  changes: number;
+  formed: number;
+  glue: number;
+  lost: number;
+  twins: number;
+  shapes: boolean;
   rowed: number;
   stacked: number;
   hops: number;
@@ -200,6 +223,18 @@ function faceOf(c: string): number {
   return 3 + (script < 0 ? SCRIPTS.length + (code >> 7) : script);
 }
 
+const LOST = /[\p{Co}\p{Cn}\u0345\u061c\u200e\u200f\u2060-\u206f\ufeff\ufff9-\ufffb\u{1d173}-\u{1d17a}]/u;
+const LACKING = -3;
+const VIETNAMESE = /[\u0102\u0103\u0110\u0111\u0128\u0129\u0168\u0169\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ef9\u20ab]/;
+const EXTENDED = /[\u0100-\u02ba\u02bd-\u02c5\u02c7-\u02d9\u02db\u02dd-\u02ff\u1d00-\u1dbf\u1e00-\u1eff\u2c60-\u2c7f\ua720-\ua7ff]/;
+const LACKED = /[\u2071\u207f\u2090-\u209c\ua7d0-\ua7ff\uab30-\uab6f\ufb00-\ufb06\uff21-\uff5a]/;
+function fontOf(c: string): number {
+  if (LACKED.test(c)) return LACKING;
+  if (VIETNAMESE.test(c)) return -1;
+  if (EXTENDED.test(c)) return -2;
+  return faceOf(c) || -5 - ((c.codePointAt(0) ?? 0) >> 7);
+}
+
 const BURMESE = 0x20;
 function homeOf(c: string): number {
   const code = c.codePointAt(0) ?? 0;
@@ -210,12 +245,12 @@ function homeOf(c: string): number {
 }
 
 export function strange(c: string, letter: Letter, base: Letter): boolean {
-  if (letter.unknown) return !base.picture && base.rowed !== MONGOLIAN_NS;
+  if (letter.unknown) return !base.picture && (base.rowed !== MONGOLIAN_NS || c !== MONGOLIAN_SPACE);
   if (!letter.mark) return false;
   if (letter.fontless) return true;
   if (base.tile || base.picture) return false;
   if (letter.varies) return !(c === '\ufe0f' && base.dressed);
-  if (letter.home === 0) return base.face !== LATIN_FACE;
+  if (letter.home === 0) return base.face !== LATIN_FACE || base.font === LACKING;
   return letter.home !== base.home;
 }
 const CYRILLIC: readonly number[] = [0x8, 0x9, 0xa];
@@ -282,7 +317,7 @@ export function letterOf(c: string): Letter {
   const joins = JOINS.test(c);
   const kind: Kind = c < '\u00a1' ? 'plain' : JOINED.test(c) ? 'joined' : LAO.test(c) ? 'lao' : WORDED.test(c) ? 'worded' : SIMPLE.test(c) ? 'plain' : 'other';
   const letter: Letter = {
-    ems: GIANT.test(c) ? WIDE : kind === 'joined' && !mark ? NARROW : plainLetter(MONGOLIAN_FORM.test(c) ? '\u182e' : c, 'geist'),
+    ems: GIANT.test(c) && !/\p{Cn}/u.test(c) ? WIDE : kind === 'joined' && !mark ? NARROW : plainLetter(MONGOLIAN_FORM.test(c) ? '\u182e' : c, 'geist'),
     kind,
     face: faceOf(c),
     home: homeOf(c),
@@ -292,7 +327,10 @@ export function letterOf(c: string): Letter {
     fontless: FONTLESS.test(c),
     apart: JOINT.test(c) || APART.test(c),
     unknown: FONTLESS_SIGN.test(c),
-    shaped: (kind !== 'plain' || JAMO.test(c)) && LETTER.test(c) && !UNSHAPED.test(c),
+    shaped: kind !== 'plain' && LETTER.test(c) && !UNSHAPED.test(c),
+    shapes: SHAPES.test(c),
+    lost: LOST.test(c),
+    font: fontOf(c),
     lacksJoiner: NO_JOINER.test(c),
     rowed: MONGOLIAN.test(c) ? MONGOLIAN_NS : ROWED.test(c) ? ROWED_NS : 0,
     bare: BARE.test(c),
@@ -326,6 +364,7 @@ export function lineBreaks(): (next: Letter) => boolean {
   let last: Letter | undefined;
   let word = false;
   let marked = false;
+  let glued = false;
   let gap = false;
   let space = false;
   return (next) => {
@@ -338,10 +377,13 @@ export function lineBreaks(): (next: Letter) => boolean {
     const spaced = gap;
     if (next.mark && !spaced) {
       marked = true;
+      glued ||= next.joins;
       return false;
     }
     const bare = !marked;
     marked = next.mark;
+    const held = glued;
+    glued = false;
     const hyphened = word;
     word = before?.word === true && bare && !spaced;
     last = next;
@@ -349,13 +391,13 @@ export function lineBreaks(): (next: Letter) => boolean {
     if (!before || before.opens || next.closes) return false;
     if (next.hyphen && !(spaced && space)) return false;
     if (spaced) return !(before.quote && next.opens);
-    if (before.holds || next.holds || before.joins || next.joins) return false;
+    if (held || before.holds || next.holds || before.joins || next.joins) return false;
     if (before.hyphen && next.word) return hyphened && bare;
     return next.tile || before.tile || before.stop || (before.wide && before.closes && next.wide && next.opens);
   };
 }
 
-const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, burmese: 0, turns: 0, from: 0, reach: 0, strangers: 0, accents: 0, broad: 0, joints: 0, parted: 0, rowed: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
+const emptyRun = (nth = 0): Run => ({ nth, letters: 0, ems: 0, boxes: 0, bare: 0, burmese: 0, turns: 0, from: 0, reach: 0, strangers: 0, accents: 0, broad: 0, joints: 0, parted: 0, changes: 0, formed: 0, glue: 0, lost: 0, twins: 0, shapes: false, rowed: 0, stacked: 0, hops: 0, signs: 0, kind: 'plain' });
 const matters = (run: Run) => run.letters > (run.kind === 'plain' ? 8 : 1) || run.boxes > 2;
 
 export function weigh(html: string): Weight {
@@ -380,6 +422,7 @@ export function weigh(html: string): Weight {
   let apart = 0;
   let inkBefore: string | undefined;
   let face = 0;
+  let font = 0;
   let open = 0;
   let deep = 0;
   let parts = 0;
@@ -397,6 +440,7 @@ export function weigh(html: string): Weight {
   const endRun = () => {
     if (matters(run)) runs.push(run);
     if (run.letters > 0) run = emptyRun(run.nth + 1);
+    font = 0;
     reader?.end();
   };
   const endLine = () => {
@@ -470,7 +514,7 @@ export function weigh(html: string): Weight {
       if (run.letters === 0) run.from = nth - c.length;
       run.letters += c === DOUBLE ? 2 : 1;
       if (base.shaped && ((letter.apart && letter.home !== base.home) || (c === '\u200d' && base.lacksJoiner))) {
-        run.joints += 1;
+        run.joints += letter.ems === WIDE ? 2 : 1;
         run.parted += size;
       }
       if (letter.mark || letter.unknown) {
@@ -490,6 +534,8 @@ export function weigh(html: string): Weight {
       } else {
         stack = [];
         base = letter;
+        if (font !== 0 && !letter.picture && letter.font !== font) run.changes += 1;
+        font = letter.picture ? 0 : letter.font;
       }
       before = letter.mark && before.length < 4 ? before + c : c;
       if (reader) {
@@ -505,6 +551,12 @@ export function weigh(html: string): Weight {
       run.ems += letter.ems * size;
       run.rowed = Math.max(run.rowed, letter.rowed);
       if (letter.bare && last?.bare) run.bare += 1;
+      run.shapes ||= letter.shapes;
+      if ((letter.shapes && letter.shaped) || STACKED.test(c)) run.formed += 1;
+      if (letter.joins) run.glue += 1;
+      if (letter.lost) run.lost += 1;
+      if (c.length > 1) run.twins += 1;
+      if (letter.mark && !letter.varies && letter.font !== base.font && (base.picture || (base.tile && letter.joins))) run.changes += 2;
       if (letter.home === BURMESE) run.burmese += 1;
       if (KINDS.indexOf(letter.kind) > KINDS.indexOf(run.kind)) run.kind = letter.kind;
       last = letter;
@@ -516,20 +568,33 @@ export function weigh(html: string): Weight {
   return { runs, chains, rows, odd, swaps, parts, directions, reach, signs, dots, strangers, late: lateSigns(words), face: look, words: mayTurn(words, look) ? words : '', rare };
 }
 
-function runMs({ letters, ems, boxes, bare, burmese, turns, strangers, accents, broad, joints, parted, rowed, stacked, hops, signs, kind }: Run, wide: number): number {
-  const lines = Math.min(letters, (ems * FONT) / wide);
+const spreadOf = ({ ems, broad, joints, parted }: Run): number => ems + broad + (joints > JOINT_LEAST ? parted : 0);
+
+function changesNs(run: Run, wide: number): number {
+  const { letters, ems, turns, changes, lost, twins, shapes } = run;
+  const row = (letters + twins) / Math.max(1, Math.min(letters, (ems * FONT) / wide), turns);
+  if (!shapes || row <= LETTERS_LEAST || (spreadOf(run) * FONT) / wide <= 1) return 0;
+  return CHANGE_NS * changes * Math.max(CHANGE_SHARE * row, row - CHEAP_LETTERS) + LACK_NS * lost * row;
+}
+
+function runMs(run: Run, wide: number): number {
+  const { letters, ems, boxes, bare, burmese, turns, strangers, accents, joints, formed, glue, lost, rowed, stacked, hops, signs, kind } = run;
+  const paid = changesNs(run, wide);
+  const least = Math.min(letters, (ems * FONT) / wide);
+  const lines = least <= 1 && kind === 'joined' && letters > LONG_WORD ? least * JOINED_WIDEST : least;
   const drawn = kind === 'joined' ? Math.min(letters, lines * JOINED_WIDER) : lines;
   const loose = stacked > STACK_LEAST ? 3 * stacked : 0;
   const marks = STACK_NS * Math.min(letters, loose) * letters + (kind === 'other' && lines <= 1 ? letters ** 2 * 5 : 0);
+  const broadly = letters > LETTERS_LEAST * lines;
   const glued = joints > JOINT_LEAST;
-  const spread = ems + broad + (glued ? parted : 0);
-  const foreign = (spread * FONT) / wide > 1 ? ((STRANGER_NS * (accents > ACCENT_LEAST ? strangers : strangers - accents) + (glued ? JOINT_NS * joints : 0)) * letters) / Math.max(1, lines) : 0;
-  if (lines <= 1) return (marks + foreign) / 1e6;
+  const foreign = (spreadOf(run) * FONT) / wide > 1 ? ((STRANGER_NS * (accents > ACCENT_LEAST ? strangers : strangers - accents) + (glued ? JOINT_NS * joints : 0)) * letters) / Math.max(1, least) : 0;
+  if (lines <= 1) return (marks + foreign + paid) / 1e6;
   const fits = letters / lines;
   const blink = LINE_NS[kind] * drawn + (LETTER_NS[kind] + Math.max(BARE_NS * bare, BURMESE_NS * burmese) / letters) * letters * drawn;
   const hopped = kind === 'plain' ? 0 : HOP_NS * hops * (wide / HOP_WIDE) ** 4;
-  const webkit = rowed * letters * fits ** 2 + (kind === 'joined' || kind === 'lao' ? 2 * letters * fits ** 2 : kind === 'other' ? 100 * letters * fits : 0);
-  return (Math.max(blink, webkit + hopped + TURN_NS * turns * letters * lines + foreign) + marks + SIGN_NS * signs ** 2 * lines + BOX_NS * boxes * lines) / 1e6;
+  const rows = kind === 'joined' || kind === 'lao' ? 2 * letters * fits ** 2 : kind === 'other' || glue > GLUE_LEAST ? (broadly && formed > LONG_WORD ? ROW_NS : 100) * letters * fits : 0;
+  const webkit = rowed * letters * fits ** 2 + Math.max(rows + hopped, paid);
+  return (Math.max(blink, webkit + (TURN_NS * turns + LOST_NS * Math.min(lost, turns)) * letters * lines + foreign) + marks + SIGN_NS * signs ** 2 * lines + BOX_NS * boxes * lines) / 1e6;
 }
 
 export const accentedRuns = ({ runs }: Weight): ReadonlySet<number> => new Set(runs.filter(({ accents }) => accents > ACCENT_LEAST).map(({ nth }) => nth));
@@ -543,6 +608,8 @@ function reachMs({ runs, reach }: Weight, wide: number): number {
     return lines > 1 ? ms + run.reach * BEFORE_LINE * lines : ms;
   }, reach);
 }
+
+const changesMs = ({ runs }: Weight, wide: number): number => runs.reduce((ns, run) => ns + changesNs(run, Math.max(8, wide)), 0) / 1e6;
 
 const mostOf = ({ share }: Room): number => Math.min(BLOCK_MOST, ROW_MOST * share);
 
@@ -664,5 +731,5 @@ export function tooMuch(costs: readonly number[]): number[] {
 export const calm = (costs: readonly number[]): boolean => costs.reduce((sum, cost) => sum + cost, 0) <= PAGE_MOST;
 
 export function tooDear(weight: Weight, room: Room): boolean {
-  return weight.parts > room.parts || rareOf([weight]) > room.rare || reachMs(weight, room.wide) > REACH_MOST || (!room.calm && costOf(weight, room.wide) > mostOf(room));
+  return weight.parts > room.parts || rareOf([weight]) > room.rare || reachMs(weight, room.wide) > REACH_MOST || changesMs(weight, room.wide) > CHANGES_MOST || (!room.calm && costOf(weight, room.wide) > mostOf(room));
 }
