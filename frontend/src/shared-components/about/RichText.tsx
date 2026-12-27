@@ -22,6 +22,7 @@ import {
   caretPastBreak,
   caretPastRedo,
   enterAtLink,
+  followSpace,
   GAP,
   gapAt,
   keepInText,
@@ -32,13 +33,16 @@ import {
   lineSpot,
   linesOf,
   looksNew,
+  type Lost,
   markedLink,
   nodeAt,
+  noteSpace,
   onlyBreak,
   type Picked,
   pickOver,
   placeCaret,
   roomIn,
+  spaceBack,
   spacedBreak,
   spotIn,
   spotsAfter
@@ -307,17 +311,20 @@ function writeLine(root: HTMLElement, picks: Pick[], at: Range, first: HTMLEleme
   return writeOver(root, picks, at, over, html.slice(kept * 4), (line) => placeCaret(line, Math.max(0, lineSpot(line) - after)), spare);
 }
 
-function joinLines(root: HTMLElement, splits: Split[], picks: Pick[], back: boolean): boolean {
+function joinLines(root: HTMLElement, splits: Split[], picks: Pick[], lost: Lost, back: boolean): boolean {
   const at = spotIn(root);
   const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
   const other = back ? line?.previousElementSibling : line?.nextElementSibling;
   if (!at || !line || !(other instanceof HTMLElement) || other.tagName !== line.tagName || lineAt(root, other) !== other || !atEdge(line, at, back)) return false;
   const [first, second] = back ? [other, line] : [line, other];
   if (wordsOf(first) && !wordsOf(second)) return false;
-  const known = splits.findLast((s) => s.first === first.innerHTML && s.second === second.innerHTML);
-  const html = drawnLine(known?.whole ?? joinedLine(first.innerHTML, second.innerHTML));
+  const spaced = wordsOf(first) ? spaceBack(first, second, lost) : second;
+  const known = splits.findLast((s) => s.first === first.innerHTML && s.second === spaced.innerHTML);
+  const html = drawnLine(known?.whole ?? joinedLine(first.innerHTML, spaced.innerHTML));
   const moved = wordsOf(first) ? [] : splits.filter((s) => s.second === second.innerHTML);
-  const joined = writeLine(root, picks, at, first, second, html, known?.after ?? spotsAfter(second));
+  const space = wordsOf(first) ? undefined : lost.get(second);
+  const joined = writeLine(root, picks, at, first, second, html, known?.after ?? spotsAfter(spaced));
+  if (joined && space) lost.set(joined, { ...space, above: joined.previousElementSibling, over: joined.previousElementSibling?.textContent ?? '' });
   const now = joined?.innerHTML;
   if (now !== undefined) for (const s of moved) keepSplit(splits, { ...s, second: now });
   return true;
@@ -546,6 +553,7 @@ export function RichText({
   const splits = useRef<Split[]>([]);
   const split = useRef<ReturnType<typeof splitAt>>(null);
   const picks = useRef<Pick[]>([]);
+  const lost = useRef<Lost>(new Map());
   const taken = useRef<Taken[]>([]);
   const joining = useRef(false);
   const held = useRef<Held | null>(null);
@@ -683,6 +691,7 @@ export function RichText({
     half.current = null;
     composed.current = [];
     halves.current = [];
+    lost.current.clear();
     steps.current?.forget();
     pastes.forget();
     el.innerHTML = html;
@@ -705,7 +714,7 @@ export function RichText({
       const range = e.getTargetRanges()[0];
       const bare = range && /^delete(Soft|Hard)LineBackward$/.test(e.inputType) ? lineBack(el, range) : null;
       const back = e.inputType === 'deleteContentBackward' || bare !== null;
-      if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && whole(() => joinLines(el, splits.current, picks.current, back)))
+      if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && whole(() => joinLines(el, splits.current, picks.current, lost.current, back)))
         return e.preventDefault();
       const over = e.cancelable && !composing.current ? (bare ?? range) : undefined;
       if (over && DELETES.test(e.inputType) && whole(() => joinPicked(el, picks.current, over, '') || joinSpaced(el, picks.current, over))) return e.preventDefault();
@@ -813,6 +822,8 @@ export function RichText({
           if (native.inputType === 'insertLineBreak') caretPastBreak(e.currentTarget);
           const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
           if (made) keepSplit(splits.current, made);
+          followSpace(e.currentTarget, lost.current);
+          if (native.inputType === 'insertParagraph') noteSpace(e.currentTarget, lost.current);
           const back = native.inputType === 'historyUndo';
           if (!native.inputType.startsWith('history')) halves.current = [];
           if (!native.inputType.startsWith('history')) picks.current.splice(0, Infinity, ...picks.current.filter((p) => !p.undone));
