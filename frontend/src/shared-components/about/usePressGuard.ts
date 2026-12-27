@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { pressTime } from '@/infra/double-press';
 import { type PressBy, PressGuard, type PressMeans } from '@/infra/press-guard';
 
 const PRESS_KEYS = ['Enter', ' '];
@@ -20,21 +21,21 @@ export function usePressGuard() {
 
   useEffect(() => {
     const letGo = (e: globalThis.PointerEvent) => {
-      guard.end(byPointer(e), performance.now());
+      guard.end(byPointer(e), pressTime(e));
       sync();
     };
     const keyUp = (e: globalThis.KeyboardEvent) => {
       if (!PRESS_KEYS.includes(e.key) && e.key !== 'Meta') return;
-      guard.end('keys', performance.now());
+      guard.end('keys', pressTime(e));
       sync();
     };
     const keyDown = (e: globalThis.KeyboardEvent) => {
       if (!e.repeat || !PRESS_KEYS.includes(e.key)) return;
-      guard.repeat(performance.now());
+      guard.repeat(pressTime(e));
       sync();
     };
-    const away = () => {
-      guard.endAll(performance.now());
+    const away = (e: FocusEvent) => {
+      guard.endAll(pressTime(e));
       sync();
     };
     window.addEventListener('pointerup', letGo, true);
@@ -69,13 +70,13 @@ export function usePressGuard() {
       free,
       countNext,
       take: (e: MouseEvent, clicks: number): PressMeans => {
-        const means = guard.take(byClick(e), performance.now(), clicks);
+        const means = guard.take(byClick(e), pressTime(e), clicks);
         sync();
         return means;
       },
       on: {
         onPointerDown: (e: PointerEvent) => {
-          guard.start(byPointer(e), performance.now());
+          guard.start(byPointer(e), pressTime(e));
           sync();
         },
         onPointerLeave: (e: PointerEvent) => {
@@ -87,7 +88,7 @@ export function usePressGuard() {
             if (guard.wary) e.preventDefault();
             return;
           }
-          guard.start('keys', performance.now());
+          guard.start('keys', pressTime(e));
           sync();
         },
         onBlur: () => guard.leave('keys')

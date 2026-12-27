@@ -372,3 +372,68 @@ test('a tap on retry within half a second of the failed press on publish retries
   guard.setFailed(false, 500);
   assert.equal(press(guard, 'touch', 900), null, 'the lock stays');
 });
+
+const lifted = (by: PressBy): PressGuard => {
+  const guard = failed();
+  guard.start(by, 5000);
+  if (by === 'keys') guard.take(by, 5000);
+  guard.setFailed(false, 5300);
+  guard.end(by, 6000);
+  if (by !== 'keys') guard.take(by, 6000);
+  return guard;
+};
+
+for (const by of WAYS) {
+  test(`a press by ${by} made inside the clear second does nothing, also when a later timer ran first`, () => {
+    const guard = lifted(by);
+    assert.equal(guard.waitMs(7500), 0);
+    assert.equal(press(guard, by, 6200), null);
+  });
+
+  test(`a press by ${by} made past the clear second publishes, whether a later timer ran first or not`, () => {
+    for (const timer of [true, false]) {
+      const guard = lifted(by);
+      if (timer) assert.equal(guard.waitMs(9000), 0);
+      assert.equal(press(guard, by, 6000 + CLEAR_MS), 'go');
+    }
+  });
+}
+
+test('a lift the page hears after the save was good does not shorten the clear second', () => {
+  const guard = failed();
+  guard.start('touch', 5000);
+  guard.setFailed(false, 5300);
+  guard.end('touch', 5040);
+  assert.equal(guard.take('touch', 5040), null);
+  assert.equal(guard.waitMs(5300), CLEAR_MS);
+  assert.equal(press(guard, 'touch', 6200), null);
+});
+
+test('a key heard again after a later timer gave it up is still held', () => {
+  const guard = failed();
+  guard.start('keys', 5000);
+  assert.equal(guard.take('keys', 5000), 'retry');
+  guard.setFailed(false, 5300);
+  assert.equal(guard.waitMs(9500), 0);
+  guard.repeat(7900);
+  assert.equal(guard.waitMs(8000), KEY_LOST_MS - 100);
+  assert.equal(press(guard, 'mouse', 9200), null);
+});
+
+function doubledWithTimer(guard: PressGuard, now: number): PressMeans {
+  guard.start('touch', now);
+  guard.end('touch', now + 40);
+  guard.waitMs(now + 5000);
+  guard.start('touch', now + 80);
+  guard.end('touch', now + 120);
+  return guard.take('mouse', now + 121, 2);
+}
+
+test('a double tap stays one double when a much later timer runs between its taps', () => {
+  assert.equal(doubledWithTimer(new PressGuard(), 5000), 'go');
+  const guard = failed();
+  assert.equal(doubledWithTimer(guard, 5000), 'retry');
+  guard.setFailed(false, 5300);
+  assert.equal(doubledWithTimer(guard, 5700), null, 'inside the clear second');
+  assert.equal(doubledWithTimer(guard, 7000), 'go');
+});
