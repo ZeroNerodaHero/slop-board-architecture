@@ -140,6 +140,15 @@ async function openTab(who = ANN) {
     return {
       desk,
       close,
+      shows: () => idsOf({ cols: 16, blocks: desk.latest.current }),
+      undo: async () => {
+        world();
+        const back = desk.step('undo');
+        if (back) desk.edit(back.blocks, back.cols, true);
+        await wait(5);
+        await settle();
+        return idsOf(back);
+      },
       set: (now: boolean, ...ids: string[]) => {
         world();
         desk.remember(true);
@@ -349,11 +358,14 @@ test('a picture that lands in an open editor does not go over what was saved aft
     await later.done;
     await wait(800);
     await settle();
-    assert.deepEqual([idsOf(draft), e.desk.unsaved], [typed ? ['a:10', 'mine'] : ['a:10'], false]);
+    assert.deepEqual([idsOf(draft), e.shows(), e.desk.tells, e.desk.unsaved], [['a', 'phone'], ['a', 'phone'], true, false]);
+    const own = typed ? ['a:10', 'mine'] : ['a:10'];
+    assert.deepEqual(await e.undo(), own);
+    assert.deepEqual([idsOf(draft), e.shows(), e.desk.unsaved], [own, own, false]);
   }
 });
 
-test('a picture picked after another device saved is saved in an editor opened with a kept edit', { skip: !stamped }, async () => {
+test('a picture picked after another device saved never goes over its draft in an editor opened with a kept edit: one undo saves the picture', { skip: !stamped }, async () => {
   const first = await (await openTab()).edit();
   save = 'cut';
   first.set(true, 'a', 'mine');
@@ -373,7 +385,9 @@ test('a picture picked after another device saved is saved in an editor opened w
   await up.done;
   await wait(20);
   await settle();
-  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a:9', 'mine'], false]);
+  assert.deepEqual([idsOf(draft), e.shows(), e.desk.tells, e.desk.unsaved], [['a', 'phone'], ['a', 'phone'], true, false]);
+  assert.deepEqual(await e.undo(), ['a:9', 'mine']);
+  assert.deepEqual([idsOf(draft), e.shows(), e.desk.unsaved], [['a:9', 'mine'], ['a:9', 'mine'], false]);
 });
 
 test('a picture that lands leaves the newer kept edit of another tab on the device', { skip: !stamped }, async () => {

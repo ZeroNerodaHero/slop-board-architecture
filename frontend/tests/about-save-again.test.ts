@@ -173,6 +173,13 @@ async function openTab() {
       seen,
       open: () => void (close = open()),
       close: () => close(),
+      shows: () => desk.latest.current.map((b) => b.id),
+      undo: async () => {
+        const back = desk.step('undo');
+        if (back) desk.edit(back.blocks, back.cols, true);
+        await pass(50);
+        return back?.blocks.map((b) => b.id) ?? null;
+      },
       type: async (...ids: string[]) => {
         desk.remember(true);
         desk.edit(doc(...ids).blocks, 16, true);
@@ -369,7 +376,7 @@ test('a newer draft of another device stays, and the tries end', async () => {
   assert.deepEqual([idsOf(draft), saves.length], [['a', 'newer'], made]);
 });
 
-test('an older draft of another device gives way to what was typed after it', async () => {
+test('words typed after another device saved never go over its draft: it is shown, and one undo saves the words', async () => {
   const e = await (await openTab()).edit();
   await pass(10_000);
   elsewhere('a', 'older');
@@ -379,7 +386,9 @@ test('an older draft of another device gives way to what was typed after it', as
   await pass(10_000);
   failure = null;
   await pass(31_000);
-  assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'b'], false]);
+  assert.deepEqual([idsOf(draft), e.shows(), e.desk.tells, e.desk.unsaved], [['a', 'older'], ['a', 'older'], true, false]);
+  assert.deepEqual(await e.undo(), ['a', 'b']);
+  assert.deepEqual([idsOf(draft), e.shows(), e.desk.unsaved], [['a', 'b'], ['a', 'b'], false]);
 });
 
 for (const second of ['saved', 'failed'] as const)

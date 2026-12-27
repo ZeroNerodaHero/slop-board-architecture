@@ -456,7 +456,7 @@ test('the next press on publish takes the words of the failed one away', async (
   assert.equal(readable(), true);
 });
 
-test('a discard takes the words of a failed publish away', async () => {
+const discardingLater = async () => {
   await typed();
   await press('about-done');
   await asks[0]!.answer({ error: 'down' }, 500);
@@ -465,11 +465,29 @@ test('a discard takes the words of a failed publish away', async () => {
   asks = [];
   await press('about-discard');
   await press(`${DIALOG}-yes`);
-  await draftIs();
+};
+
+test('a discard takes the words of a failed publish away', async () => {
+  await discardingLater();
+  await asks[0]!.answer({ ...doc('later'), changed: true, version: lastSave });
   assert.match(spoken(), /^not published: /);
   await asks[1]!.answer(doc('old'));
   assert.equal(words(), 'old');
   assert.doesNotMatch(spoken(), /not published/);
+});
+
+test('a draft of another device that comes at a discard is shown, and the later words are one undo away', async () => {
+  await discardingLater();
+  saves = [];
+  await asks[0]!.answer({ ...doc('theirs'), changed: true, version: 'other-1' });
+  await asks[1]!.answer(doc('old'));
+  await until(() => !isOpen(), 'the discard dialog closed');
+  assert.deepEqual([words(), desk.past.at(-1)?.blocks[0]?.md, desk.unsaved, desk.changed], ['theirs', 'later', false, true]);
+  assert.match(at('about-newer-draft')!.textContent, /undo brings yours back/);
+  await new Promise((done) => setTimeout(done, 800));
+  await settle();
+  assert.deepEqual([saves, publishes()], [[], []]);
+  assert.equal(desk.step('undo')?.blocks[0]?.md, 'later');
 });
 
 test('a phone keeps the sheet of a failed publish while later words are saved, until ok', async () => {
