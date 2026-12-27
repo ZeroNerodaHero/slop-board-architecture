@@ -1,4 +1,3 @@
-import { RiArrowDownSLine } from '@remixicon/react'
 import { memo, type ReactNode, useMemo, useState } from 'react'
 import { Navigate, useLocation, useMatch, useParams } from 'react-router-dom'
 
@@ -48,7 +47,6 @@ export function BoardStage() {
   const open = thread.length > 0
   const mobile = useIsMobile()
   const location = useLocation()
-  const [listOpen, setListOpen] = useState(false)
   const [composing, setComposing] = useState<{ board: string; file: File | null } | null>(null)
   const drop = useBoardDrop(`${slug}/${threadSlug}/${archive}`, (file) => setComposing({ board: slug, file }))
   const listed = useListedBoard(slug)
@@ -95,27 +93,7 @@ export function BoardStage() {
   const gone = !board && !failure && listed.loaded && (open ? posts.missing : !archive || archived.missing)
   if (gone) return <Navigate to="/board" replace />
   const title = board && (
-    <BoardTitle
-      board={board}
-      subject={
-        open ? (
-          <>
-            <span className="hidden min-w-0 truncate text-lg font-semibold leading-none lg:block">{subject && signPieces(subject)}</span>
-            <button
-              type="button"
-              id="thread-list-open"
-              aria-haspopup="dialog"
-              aria-expanded={listOpen}
-              className="inline-flex min-h-11 min-w-0 max-w-full items-center gap-1 rounded-control border border-transparent text-left text-lg font-semibold leading-none outline-none focus-visible:border-primaryBlue lg:hidden"
-              onClick={() => setListOpen(true)}
-            >
-              <span className="min-w-0 truncate">{subject && signPieces(subject)}</span>
-              <RiArrowDownSLine aria-hidden size={16} className="shrink-0" />
-            </button>
-          </>
-        ) : undefined
-      }
-    />
+    <BoardTitle board={board} subject={open ? <span className="block min-w-0 truncate text-lg font-semibold leading-none">{subject && signPieces(subject)}</span> : undefined} />
   )
   const listError = listFailure ? failureOf(listFailure) : null
   const listErrorBox = listError && (
@@ -149,7 +127,7 @@ export function BoardStage() {
         <div className={PHONE_STAGE}>
           {open && board ? (
             <div key="thread" className="contents">
-              <Thread phone spec={board} total={null} loading={false} listOpen={false} onList={setListOpen} />
+              <Thread phone spec={board} />
             </div>
           ) : open ? (
             <PhoneThreadBones />
@@ -271,7 +249,7 @@ export function BoardStage() {
         </BoardColumn>
         {open && (
           <div key="thread" className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
-            <Thread spec={board} list={listOpen ? list : undefined} total={total} loading={listLoading} listOpen={listOpen} onList={setListOpen} />
+            <Thread spec={board} />
           </div>
         )}
       </div>

@@ -29,7 +29,7 @@ const PROBES: Record<string, string> = {
       return null
     }`,
   '/PersonCard.tsx': 'export const PersonCard = () => null',
-  '/ThreadSidebar.tsx': 'export const ThreadListSheet = () => null; export const SideBones = () => null; export const storedListWidth = () => 300',
+  '/ThreadSidebar.tsx': 'export const SideBones = () => null; export const storedListWidth = () => 300',
   '/Tooltip.tsx': 'export const TIP_CARD = ""; export const Tooltip = ({ children }) => children'
 }
 
@@ -159,7 +159,7 @@ function Way(): ReactNode {
 }
 store.set(meAtom, null)
 const root = createRoot(nodeOf('div') as unknown as Element)
-const thread = createElement(ThreadPage, { spec: board, cards: [], total: 2, loading: false, listOpen: false, onList: nothing })
+const thread = createElement(ThreadPage, { spec: board })
 const routes = createElement(Routes, null, createElement(Route, { path: '/board/:board/:slug', element: thread }))
 flushSync(() =>
   root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, createElement(MemoryRouter, { initialEntries: ['/board/tech/one'] }, createElement(Way), routes))))

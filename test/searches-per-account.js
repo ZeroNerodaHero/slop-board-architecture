@@ -7,7 +7,6 @@ const NOW = Date.now();
 const WORD = 'zebra';
 const GROUP = 'quokka';
 const PHONE = { width: 390, height: 844 };
-const TABLET = { width: 900, height: 860 };
 const DESK = { width: 1280, height: 860 };
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (good, what) => {
@@ -151,7 +150,6 @@ const FAULTY = {
   'the thread list beside a thread': { size: DESK, path: '/board/tech/t1', field: '#board-search-side-bar', reach: presses('#board-side [aria-label="search"], nav [aria-label="search"]') },
   'the groups page': { size: DESK, path: '/groups', field: '#groups-search' },
   'a board on a phone': { size: PHONE, path: '/board/tech', field: '#phone-board-search', reach: presses('#board-search-open') },
-  'the thread list on a tablet': { size: TABLET, path: '/board/tech/t1', field: '#thread-list-sheet-search', reach: presses('#thread-list-open') },
   'the groups of the phone home': { size: PHONE, path: '/?view=groups', field: '#home-groups-search' },
   'the groups page on a phone': { size: PHONE, path: '/groups', field: '#groups-search' }
 };

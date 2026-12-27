@@ -665,7 +665,7 @@
         "Drag its edge to make it 200 to 480 pixels wide; the width is remembered.",
         "Wider sidebars show picture cards, then two or three columns.",
         "Rest the mouse on a card to read more of its text. The search button above the list turns into a field that makes the list shorter as you type.",
-        "On a narrower window the thread subject is a button that opens the same list."
+        "On a narrower window there is no list. The board's name before the thread subject goes back to the board."
       ],
       "also": [
         "thread list",
@@ -4011,7 +4011,7 @@
       "pr": 914,
       "how": [
         "It only filters the list beside the thread. The search box next to the bell looks through the whole board.",
-        "On a narrower window the search is in the list that opens from the thread subject."
+        "On a narrower window there is no list beside the thread. Go back to the board to search it."
       ],
       "also": [
         "side search",
