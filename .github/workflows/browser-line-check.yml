@@ -8,6 +8,8 @@ on:
       - 'test/ci/passed-over.mjs'
       - 'test/ci/passed-over.test.mjs'
       - 'test/ci/browser-line.test.mjs'
+      - 'test/ci/browsers.sh'
+      - 'test/ci/browsers.test.mjs'
   push:
     branches: [main]
     paths: *paths
@@ -30,4 +32,4 @@ jobs:
         with:
           node-version: 24
 
-      - run: node --test test/ci/browser-line.test.mjs test/ci/passed-over.test.mjs
+      - run: node --test test/ci/browser-line.test.mjs test/ci/browsers.test.mjs test/ci/passed-over.test.mjs
