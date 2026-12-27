@@ -176,12 +176,30 @@ const listen = ({ page }) =>
     if (!line) throw new Error('there is no place for a notice');
     window.said = [];
     new MutationObserver((all) => {
-      for (const one of all) for (const node of one.addedNodes) window.said.push(node.textContent);
+      for (const one of all) for (const node of one.addedNodes) if (!node.ariaHidden) window.said.push(node.textContent);
     }).observe(line, { childList: true, subtree: true, characterData: true });
   }, notice);
 
+const heard = ({ page }) => page.locator(notice).evaluate((e) => [...e.children].filter((c) => !c.ariaHidden).map((c) => c.textContent).join(''));
+
+const drawn = ({ page }) =>
+  page.locator(notice).evaluate((e) => {
+    const shows = [...e.children].filter((c) => getComputedStyle(c).opacity === '1');
+    return { text: shows.map((c) => c.textContent).join(), lines: Math.round(shows[0].parentElement.offsetHeight / parseFloat(getComputedStyle(e).lineHeight)) };
+  });
+
+const draws = async (at, text, most) => {
+  const now = await drawn(at);
+  expect(now.text === text && now.lines <= most, `it draws ${JSON.stringify(now)}`);
+};
+
+const textSize = async (at, size) => {
+  await at.page.evaluate((n) => localStorage.setItem('settings.textSize', String(n)), size);
+  await enter(at);
+};
+
 const says = async (at, text, times = 1) => {
-  await until(async () => (await at.page.locator(notice).textContent()) === text, `the notice says ${JSON.stringify(text)}`);
+  await until(async () => (await heard(at)) === text, `the notice says ${JSON.stringify(text)}`);
   const seen = await at.page.evaluate(([what, id]) => {
     const line = document.querySelector(what);
     const r = line.getBoundingClientRect();
@@ -293,6 +311,44 @@ const tests = {
     await at.page.keyboard.press(`${mod}+z`);
     await says(at, '');
     await until(() => md(at, FIRST) === 'odd', 'the undo was saved');
+  }],
+  'notice: large text on a narrow phone shows the short words and keeps the sentence for a screen reader': ['odd', async (at) => {
+    await at.page.setViewportSize({ width: 320, height: 640 });
+    await textSize(at, 125);
+    await edit(at, FIRST);
+    await listen(at);
+    await paste(at, FIRST, paths(12000));
+    await says(at, CUT);
+    await draws(at, FULL, 1);
+    await at.page.evaluate((what) => {
+      window.turns = 0;
+      new MutationObserver((all) => {
+        window.turns += all.filter((one) => one.type === 'attributes').length;
+      }).observe(document.querySelector(what), { subtree: true, attributeFilter: ['class'] });
+    }, notice);
+    const sweep = async (from, to) => {
+      for (let w = from; w !== to; w += Math.sign(to - from) * 5) await at.page.setViewportSize({ width: w, height: 640 });
+      await at.page.setViewportSize({ width: to, height: 640 });
+      await wait(200);
+      return at.page.evaluate(() => window.turns);
+    };
+    expect((await sweep(320, 480)) === 1, 'the words went back and forth as the window grew');
+    await draws(at, CUT, 2);
+    expect((await sweep(480, 320)) === 2, 'the words went back and forth as the window shrank');
+    await draws(at, FULL, 1);
+    await at.page.setViewportSize({ width: 640, height: 320 });
+    await wait(200);
+    await draws(at, CUT, 2);
+    await says(at, CUT);
+  }],
+  'notice: two lines are enough for the full words': ['odd', async (at) => {
+    await at.page.setViewportSize({ width: 320, height: 640 });
+    await edit(at, FIRST);
+    await listen(at);
+    await paste(at, FIRST, paths(12000));
+    await says(at, CUT);
+    await draws(at, CUT, 2);
+    expect((await drawn(at)).lines === 2, 'the words do not take two lines');
   }],
   'notice: a paste that fits says nothing': ['odd', async (at) => {
     await edit(at, FIRST);

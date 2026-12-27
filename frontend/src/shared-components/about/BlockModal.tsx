@@ -1,6 +1,6 @@
 import { RiCloseLine } from '@remixicon/react';
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 
 import { type AboutBlock, kindWord } from '@/infra/about-blocks';
 import { BOX_FULL, END_LEFT_OUT } from '@/infra/about-finish';
@@ -33,6 +33,28 @@ function typeIn(host: HTMLElement | null): boolean {
   editable.focus({ preventScroll: true });
   caretToEnd(editable);
   return true;
+}
+
+function FullNote({ what }: { what: Full }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [short, setShort] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const tall = () => el.offsetHeight > 2.5 * parseFloat(getComputedStyle(el).lineHeight);
+    setShort(tall());
+    const watch = new ResizeObserver(() => flushSync(() => setShort(tall())));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  return (
+    <>
+      <span ref={ref} className={cn('block', short && 'pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 opacity-0')}>
+        {what === 'words' ? END_LEFT_OUT : BOX_FULL}
+      </span>
+      {short && <span aria-hidden>{BOX_FULL}</span>}
+    </>
+  );
 }
 
 export function BlockModal({
@@ -179,8 +201,8 @@ export function BlockModal({
             </span>
             <span>{word}</span>
           </h2>
-          <span id="about-box-full" role="status" className="min-w-0 flex-1 text-right font-code text-[0.6875rem] leading-tight text-decrease">
-            {full.what && <span key={full.nth}>{full.what === 'words' ? END_LEFT_OUT : BOX_FULL}</span>}
+          <span id="about-box-full" role="status" className="relative min-w-0 flex-1 text-right font-code text-[0.6875rem] leading-tight text-decrease">
+            {full.what && <FullNote key={full.nth} what={full.what} />}
           </span>
           <button id="about-modal-close" type="button" aria-label="close" onClick={onClose} className={TOOL}>
             <RiCloseLine size={16} aria-hidden />
