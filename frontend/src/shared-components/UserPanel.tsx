@@ -144,6 +144,7 @@ export function UserPanel() {
   const parked = useRef(false);
   const pointed = useRef(false);
   const givenBack = useRef(false);
+  const inside = useRef(-1);
 
   useEffect(() => {
     const press = () => {
@@ -197,6 +198,23 @@ export function UserPanel() {
     if (active instanceof HTMLElement && active !== panel.current && panel.current?.contains(active)) active.blur();
   }, [friendsOpen]);
 
+  useEffect(() => {
+    if (!friendsOpen || mobile) return;
+    const missed = (e: PointerEvent) => {
+      if (hovered.current && e.pointerType === 'mouse' && inside.current !== e.timeStamp) leave();
+    };
+    const gone = () => {
+      if (hovered.current) leave();
+    };
+    const root = document.documentElement;
+    window.addEventListener('pointermove', missed);
+    root.addEventListener('mouseleave', gone);
+    return () => {
+      window.removeEventListener('pointermove', missed);
+      root.removeEventListener('mouseleave', gone);
+    };
+  }, [friendsOpen, mobile]);
+
   function stayOpen() {
     if (parked.current) return;
     if (leaving.current !== null) {
@@ -218,6 +236,10 @@ export function UserPanel() {
       leaving.current = null;
       if (!window.matchMedia(MOBILE_QUERY).matches) store.set(friendsOpenAtom, false);
     }, LEAVE_GRACE_MS);
+  }
+  function leave() {
+    hovered.current = false;
+    leaveSoon();
   }
   function closeFriends() {
     store.set(friendsOpenAtom, false);
@@ -381,10 +403,10 @@ export function UserPanel() {
         if (hovered.current || e.pointerType !== 'mouse' || (e.movementX === 0 && e.movementY === 0)) return;
         if (e.currentTarget.contains(e.target as Node)) enter();
       }}
-      onMouseLeave={() => {
-        hovered.current = false;
-        leaveSoon();
+      onPointerMoveCapture={(e) => {
+        inside.current = e.nativeEvent.timeStamp;
       }}
+      onMouseLeave={leave}
       onFocusCapture={(e) => {
         givenBack.current = !hovered.current && (pointed.current || !e.target.matches(':focus-visible'));
         if (!givenBack.current) stayOpen();

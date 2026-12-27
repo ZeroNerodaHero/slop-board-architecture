@@ -28,8 +28,9 @@ const ANSWERS = {
 const STRIP = [24, 400];
 const NUDGED = [27, 406];
 const AWAY = [700, 300];
+const OUTSIDE = [-5, 300];
 
-async function open(browser, { guest = false, touch = false }) {
+async function open(browser, { guest = false, touch = false, list }) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: touch, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
@@ -51,11 +52,15 @@ async function open(browser, { guest = false, touch = false }) {
     const body = path === '/api/me' || path === '/api/login' ? live.me : ANSWERS[path];
     return route.fulfill({ status: body || path === '/api/me' ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body ?? null) }).catch(() => undefined);
   });
+  if (list) await context.route(/\/Friends-[^/]*\.js$/, async (route) => {
+    await list.held;
+    return route.continue();
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
-  await page.goto(`${BASE}/`, { waitUntil: 'load' });
+  await page.goto(`${BASE}/`, { waitUntil: list ? 'domcontentloaded' : 'load' });
   await page.locator('#user-panel').waitFor();
-  await page.locator(guest ? '#login-link' : '#friends li[data-presence]').waitFor({ state: 'attached' });
+  if (!list) await page.locator(guest ? '#login-link' : '#friends li[data-presence]').waitFor({ state: 'attached' });
   await page.mouse.move(...AWAY);
   await wait(300);
   return { context, page };
@@ -138,6 +143,34 @@ async function staysForKeys(page) {
 }
 
 const CASES = {
+  ...Object.fromEntries(
+    [['over the page', AWAY], ['out of the window', OUTSIDE, 'chromium']].map(([where, to, only]) => [
+      `the mouse leaves ${where} as the list comes in`,
+      [
+        { list: true, only },
+        async (page, engine, list) => {
+          await page.mouse.move(...STRIP);
+          await opens(page, 'before its list came');
+          await wait(300);
+          await page.evaluate(([x, y]) => {
+            const under = document.elementFromPoint(x, y);
+            new MutationObserver((seen, watch) => {
+              if (under.isConnected) return;
+              watch.disconnect();
+              console.log('the list is in');
+              for (const end = performance.now() + 400; performance.now() < end; );
+            }).observe(document.querySelector('#user-panel'), { subtree: true, childList: true });
+          }, STRIP);
+          const swapped = page.waitForEvent('console', (said) => said.text() === 'the list is in');
+          list.comes();
+          await swapped;
+          await page.mouse.move(...to);
+          await shuts(page, 'after the mouse left as its list came in');
+          await moves(page);
+        }
+      ]
+    ])
+  ),
   'settings closed by escape': [
     {},
     async (page, engine) => {
@@ -272,16 +305,18 @@ const CASES = {
   await Promise.all(
     ENGINES.map(async (engine) => {
       const browser = await playwright[engine].launch();
-      const jobs = Object.entries(CASES).filter(([name]) => ONLY.test(`${engine}: ${name}`));
+      const jobs = Object.entries(CASES).filter(([name, [{ only }]]) => (!only || only === engine) && ONLY.test(`${engine}: ${name}`));
       await Promise.all(
         Array.from({ length: LANES }, async () => {
           for (let job = jobs.shift(); job; job = jobs.shift()) {
             const [name, [how, run]] = job;
             let context;
+            const list = {};
+            list.held = new Promise((done) => (list.comes = done));
             try {
-              const opened = await open(browser, how);
+              const opened = await open(browser, { ...how, list: how.list && list });
               context = opened.context;
-              await run(opened.page, engine);
+              await run(opened.page, engine, list);
               console.log(`PASS  ${engine}: ${name}`);
             } catch (e) {
               failed += 1;
