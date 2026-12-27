@@ -31,6 +31,7 @@ import {
   lineBack,
   lineSpot,
   linesOf,
+  looksNew,
   markedLink,
   nodeAt,
   onlyBreak,
@@ -418,10 +419,10 @@ function cutBreak(root: HTMLElement, picks: Pick[]): Pick | null {
 
 const IN_LINE_MAX = 300;
 
-function spotInLine(root: HTMLElement): Omit<Pick, 'joined' | 'tip' | 'at'> | null {
+function spotInLine(root: HTMLElement, atEnd: boolean): Omit<Pick, 'joined' | 'tip' | 'at'> | null {
   const at = spotIn(root);
   const line = at && lineAt(root, at.startContainer);
-  if (!line || line !== lineAt(root, at.endContainer) || (at.collapsed ? atEdge(line, at, false) : pickOver(root, at))) return null;
+  if (!line || !lineAt(root, at.endContainer) || (at.collapsed && !atEnd && atEdge(line, at, false))) return null;
   return { was: seenHtml(root.innerHTML), split: '', inLine: true, from: spotOf(root, at.startContainer, at.startOffset), to: spotOf(root, at.endContainer, at.endOffset) };
 }
 
@@ -434,16 +435,17 @@ function noteInLine(root: HTMLElement, picks: Pick[], spot: ReturnType<typeof sp
   if (old[IN_LINE_MAX] && old[0]) picks.splice(picks.indexOf(old[0]), 1);
 }
 
-function splitAgain(root: HTMLElement, picks: Pick[], old: string) {
-  if (!picks.length) return;
+function splitAgain(root: HTMLElement, picks: Pick[], old: string): boolean {
+  if (!picks.length) return false;
   const before = seenHtml(old);
-  if (!picks.some((p) => p.joined === before)) return;
+  if (!picks.some((p) => p.joined === before)) return false;
   const now = seenHtml(root.innerHTML);
   const caret = spotIn(root);
-  if (!caret || !picks.some((p) => p.joined === before && p.split === now)) return;
+  if (!caret || !picks.some((p) => p.joined === before && p.split === now)) return false;
   const at = spotOf(root, caret.startContainer, caret.startOffset);
   const join = picks.findLast((p) => p.joined === before)?.at ?? at;
   picks.push({ was: before, joined: now, tip: now, split: '', from: join, to: join, at });
+  return true;
 }
 
 function followTip(picks: readonly Pick[], old: string, root: HTMLElement) {
@@ -456,6 +458,11 @@ function stepPick(root: HTMLElement, picks: readonly Pick[], old: string, back: 
   const before = seenHtml(old);
   const now = seenHtml(root.innerHTML);
   const forth = (p: Pick) => (p.was === before && p.joined === now) || (p.composed && p.split === now && [p.was, p.joined].includes(before));
+  const again = back ? undefined : picks.find((p) => p.undone && p.inLine && p.was === before && p.tip === now && p.joined !== now);
+  if (again) {
+    again.undone = false;
+    return null;
+  }
   const pick = back
     ? picks.findLast((p) => {
         const after = [p.tip, p.split].includes(before);
@@ -543,6 +550,7 @@ export function RichText({
   const held = useRef<Held | null>(null);
   const cut = useRef<Pick | null>(null);
   const inLine = useRef<ReturnType<typeof spotInLine>>(null);
+  const entered = useRef<ReturnType<typeof spotInLine>>(null);
   const first = useRef('');
   const composed = useRef<Composed[]>([]);
   const halves = useRef<string[]>([]);
@@ -670,6 +678,7 @@ export function RichText({
     held.current = null;
     cut.current = null;
     inLine.current = null;
+    entered.current = null;
     half.current = null;
     composed.current = [];
     halves.current = [];
@@ -690,6 +699,7 @@ export function RichText({
       if (!e.inputType.startsWith('history')) forgetBare(el, taken.current);
       if ((e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') && !composing.current) keepLook(el);
       split.current = e.inputType === 'insertParagraph' ? splitAt(el) : null;
+      entered.current = e.inputType === 'insertParagraph' && !composing.current ? spotInLine(el, true) : null;
       const range = e.getTargetRanges()[0];
       const bare = range && /^delete(Soft|Hard)LineBackward$/.test(e.inputType) ? lineBack(el, range) : null;
       const back = e.inputType === 'deleteContentBackward' || bare !== null;
@@ -804,7 +814,10 @@ export function RichText({
           const back = native.inputType === 'historyUndo';
           if (!native.inputType.startsWith('history')) halves.current = [];
           if (!native.inputType.startsWith('history')) picks.current.splice(0, Infinity, ...picks.current.filter((p) => !p.undone));
-          if (native.inputType === 'insertParagraph') splitAgain(e.currentTarget, picks.current, good.current);
+          if (native.inputType === 'insertParagraph') {
+            if (!splitAgain(e.currentTarget, picks.current, good.current)) noteInLine(e.currentTarget, picks.current, entered.current);
+            entered.current = null;
+          }
           const stepped = (back || native.inputType === 'historyRedo') && stepPick(e.currentTarget, picks.current, good.current, back);
           const raw = native.inputType.startsWith('history') && stepComposed(e.currentTarget.innerHTML, back);
           if (stepped === 'half' || raw) {
@@ -826,14 +839,14 @@ export function RichText({
           composing.current = true;
           first.current = '';
           held.current = heldPick(el);
-          inLine.current = cut.current ? null : spotInLine(el);
+          inLine.current = cut.current ? null : spotInLine(el, looksNew(el));
         }}
         onCompositionEnd={(e) => {
           const el = e.currentTarget;
           const pick = held.current;
           held.current = null;
           try {
-            if (pick) whole(() => joinComposed(el, picks.current, pick, e.data, tooLong));
+            if (pick && whole(() => joinComposed(el, picks.current, pick, e.data, tooLong))) inLine.current = null;
             if (tooLong(htmlToMarkdown(el.innerHTML))) cutCommit(el, e.data);
           } finally {
             composing.current = false;

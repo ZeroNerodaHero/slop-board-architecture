@@ -186,3 +186,50 @@ test('a caret the undo gives back is left alone after composing at the end of a 
     assert.deepEqual(picked(), [[0, 1], [0, 2]]);
   }
 });
+
+for (const [what, steps] of [
+  ['composed', JAPANESE],
+  ['given up', ['n', 'に', '']]
+] as const) {
+  for (const [name, md] of [
+    ['a plain line', 'one two'],
+    ['the first of two lines', 'one two\n\nend'],
+    ['a list line', '- one two']
+  ])
+    test(`undo of a word ${what} with another look at the end of ${name} picks no letters`, () => {
+      const real = document.queryCommandState;
+      open(md!);
+      pick([0, 7]);
+      try {
+        document.queryCommandState = (name) => name === 'bold';
+        composeHere(...steps);
+      } finally {
+        document.queryCommandState = real;
+      }
+      undo([0, 0], [0, 2]);
+      assert.equal(text(), md);
+      assert.deepEqual(picked(), [
+        [0, 7],
+        [0, 7]
+      ]);
+    });
+
+  for (const [name, md, from, to] of [
+    ['two plain lines', 'one\n\ntwo', [0, 1], [1, 1]],
+    ['two list lines', '- one\n- two', [0, 1], [1, 1]],
+    ['three lines', 'one\n\nmid\n\ntwo', [0, 1], [2, 1]],
+    ['a soft new line', 'one\ntwo six', [0, 1], [0, 5]],
+    ['a soft new line in a sized line', '{lg|one}\n{lg|two six}', [0, 1], [0, 5]]
+  ] as [string, string, Spot, Spot][])
+    test(`undo of a word ${what} over ${name} with letters on both sides picks what was picked before`, () => {
+      open(md);
+      const was = html();
+      pick(from, to);
+      composeHere(...steps);
+      assert.notEqual(html(), was);
+      undo(from, [0, 3]);
+      if (html() !== was) undo(from, [0, 3]);
+      assert.equal(html(), was);
+      assert.deepEqual(picked(), [from, to]);
+    });
+}

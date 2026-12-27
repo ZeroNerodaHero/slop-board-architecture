@@ -1691,6 +1691,106 @@ if (ENGINE === 'chromium') {
           return want;
         }))
     ]);
+  const caretIn = (page) =>
+    page.locator(INK).evaluate((el) => {
+      const at = getSelection().getRangeAt(0);
+      const spots = [[at.startContainer, at.startOffset], [at.endContainer, at.endOffset]].map(([node, offset]) => {
+        const before = document.createRange();
+        before.setStart(el, 0);
+        before.setEnd(node, offset);
+        const part = before.cloneContents();
+        return el === node ? 'no line' : part.textContent.length + part.querySelectorAll('br,p,li,blockquote').length;
+      });
+      return spots.join(' to ');
+    });
+  const picks = async (box) => [await wordsIn(box.page), await selected(box.page), await caretIn(box.page)];
+  const backTo = async (box, [words, picked, at]) => {
+    const now = await picks(box);
+    expect(now[0] === words, `the undo leaves ${now[0]}`);
+    expect(now[1] === picked, `the undo picks ${JSON.stringify(now[1])}`);
+    expect(now[2] === at, `the undo puts the caret at ${now[2]}, not ${at}`);
+  };
+  const wordHere = (box) => composeBreak(box, JAPANESE);
+  const givenUp = (box) => composeBreak(box, GIVEN_UP);
+  const INSIDE = [
+    ['a line', 'one two six', pickRight('one tw', 0), 'one twWo six'],
+    ['a bold line', bold('one two six'), pickRight('one', 0), bold('oneW two six')],
+    ['a list line', '- one two six\n- end', pickRight('one', 0), '- oneW two six\n- end'],
+    ['a sized line', '{lg|one two six}', pickRight('one', 0), '{lg|oneW two six}'],
+    ['a line with letters picked', 'one two six', pickRight('one ', 3), 'one W six']
+  ];
+  for (const [what, md, take, want] of INSIDE)
+    for (const [how, write] of [
+      ['a letter', (box) => box.page.keyboard.type('x')],
+      ['a composed word', wordHere],
+      ['a word given up', givenUp]
+    ])
+      CASES.push([
+        `undo of enter and ${how} inside ${what} in ${JSON.stringify(md)} goes back to where enter was pressed`,
+        async (browser, user) =>
+          void (await edit(browser, user, false, md, async (box) => {
+            await take(box);
+            const was = await picks(box);
+            await box.page.keyboard.press('Enter');
+            await write(box);
+            for (let i = 0; i < 3 && (i === 0 || (await wordsIn(box.page)) !== was[0]); i += 1) await box.page.keyboard.press(UNDO);
+            await backTo(box, was);
+            await box.page.keyboard.type('W');
+            return want;
+          }))
+      ]);
+  for (const [key, name, sign] of [
+    ['ControlOrMeta+b', 'bold', '**'],
+    ['ControlOrMeta+i', 'italic', '*'],
+    ['ControlOrMeta+Shift+x', 'struck', '~~']
+  ])
+    for (const md of ['one two', lines('one two', 'end'), `one ${sign}two${sign}`])
+      for (const [how, write] of [
+        ['composed', wordHere],
+        ['given up', givenUp]
+      ])
+        CASES.push([
+          `undo of a word ${how} after ${name} was pressed at the end of a line in ${JSON.stringify(md)} picks no letters`,
+          async (browser, user) =>
+            void (await edit(browser, user, false, md, async (box) => {
+              await box.caret('two');
+              const was = await picks(box);
+              await box.page.keyboard.press(key);
+              await write(box);
+              await box.page.keyboard.press(UNDO);
+              await backTo(box, was);
+              return md;
+            }))
+        ]);
+  const sides = (count) => pickRight('one t', count);
+  for (const [what, md, take] of [
+    ['two plain lines', lines('one two', 'six ten'), sides(4)],
+    ['three lines', lines('one two', 'mid', 'six ten'), sides(8)],
+    ['two list lines', '- one two\n- six ten', sides(4)],
+    ['two quotes', '> one two\n\n> six ten', sides(4)],
+    ['two sized lines', lines('{lg|one two}', '{lg|six ten}'), sides(4)],
+    ['a soft new line', 'one two\nsix ten', sides(4)],
+    ['a soft new line alone', 'one two\nsix ten', onlyBreak],
+    ['a soft new line in a sized line', '{lg|one two}\n{lg|six ten}', sides(4)]
+  ])
+    for (const [how, write] of [
+      ['composed', wordHere],
+      ['given up', givenUp]
+    ])
+      CASES.push([
+        `undo of a word ${how} over ${what} in ${JSON.stringify(md)} picks what was picked before`,
+        async (browser, user) =>
+          void (await edit(browser, user, false, md, async (box) => {
+            await take(box);
+            const was = await picks(box);
+            await write(box);
+            for (const keys of [[UNDO], [REDO, UNDO]]) {
+              await presses(box.page, ...keys);
+              await backTo(box, was);
+            }
+            return md;
+          }))
+      ]);
   CASES.push([
     'an accent made with the option key over a picked break joins the lines',
     async (browser, user) => void (await edit(browser, user, false, lines('one two', 'six ten'), async (box) => (await onlyBreak(box), await composeBreak(box, ['´'], 'é'), 'one twoésix ten')))
