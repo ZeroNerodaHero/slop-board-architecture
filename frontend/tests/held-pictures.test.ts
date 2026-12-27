@@ -130,7 +130,7 @@ const settle = async () => {
 
 function pageWithBackground(t: TestContext, address: string, holds: Hold = holdCopy) {
   const cacheOnly = { cache: 'only-if-cached', mode: 'same-origin' };
-  const seen = { files: new Map<string, Uint8Array>(), asked: [] as unknown[][], images: [] as string[], watched: 0, blobs: new Set<string>(), shown: new Set<string>(), eager: 0, leaves: false, colour: 0, step: 0, worn: [] as string[], bitmaps: 0, canvases: [] as { width: number; height: number }[] };
+  const seen = { files: new Map<string, Uint8Array>(), asked: [] as unknown[][], images: [] as string[], watched: 0, blobs: new Set<string>(), shown: new Set<string>(), eager: 0, leaves: false, colour: 0, step: 0, worn: [] as string[], side: 64, takes: 0, atOnce: 0, mostAtOnce: 0, bitmaps: 0, canvases: [] as { width: number; height: number }[] };
   const events = new Map<string, (e: unknown) => void>();
   const style = new Map([['background-image', `url("${address}")`]]);
   const el = {
@@ -155,7 +155,7 @@ function pageWithBackground(t: TestContext, address: string, holds: Hold = holdC
       return seen.shown.has(this.src);
     }
     get naturalWidth() {
-      return this.complete ? 64 : 0;
+      return this.complete ? seen.side : 0;
     }
     get naturalHeight() {
       return this.naturalWidth;
@@ -232,6 +232,10 @@ function pageWithBackground(t: TestContext, address: string, holds: Hold = holdC
   put('getComputedStyle', () => ({ backgroundImage: style.get('background-image'), width: '10px', height: '10px' }));
   put('createImageBitmap', () => {
     seen.bitmaps += 1;
+    seen.takes += 1;
+    seen.atOnce += 1;
+    seen.mostAtOnce = Math.max(seen.mostAtOnce, seen.atOnce);
+    setTimeout(() => (seen.atOnce = 0), 1);
     seen.colour += seen.step;
     return Promise.resolve({ width: 4000, height: 3000, close: () => (seen.bitmaps -= 1) });
   });
@@ -446,4 +450,75 @@ test('webkit changes a copy that came late for the frame the picture rests on', 
   assert.equal(page.background(), `url("${address}")`);
   assert.equal(page.seen.blobs.size, 0);
   assert.equal(page.seen.bitmaps, 0);
+});
+
+test('webkit takes a very large picture as seldom as it can, and never twice without a pause', async (t) => {
+  const address = 'https://x/bg-large';
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pass = async (ms: number) => {
+    for (let at = 0; at < ms; at += 10) {
+      t.mock.timers.tick(10);
+      await settle();
+    }
+  };
+  const page = pageWithBackground(t, address, await holdInWebKit());
+  page.seen.shown.add(address);
+  page.seen.side = 4000;
+  page.seen.step = 20;
+  await page.open();
+  await pass(1000);
+  assert.equal(page.seen.worn.length, 2);
+  assert.equal(page.background(), page.seen.worn[1]);
+  assert.deepEqual({ takes: page.seen.takes, atOnce: page.seen.mostAtOnce, copies: page.seen.canvases.length }, { takes: 3, atOnce: 1, copies: 2 });
+  await page.close();
+  assert.equal(page.background(), `url("${address}")`);
+  assert.equal(page.seen.blobs.size, 0);
+  assert.equal(page.seen.bitmaps, 0);
+  await pass(1000);
+  await page.open();
+  await pass(1000);
+  assert.deepEqual({ takes: page.seen.takes, atOnce: page.seen.mostAtOnce, copies: page.seen.canvases.length }, { takes: 5, atOnce: 1, copies: 4 });
+  await page.close();
+  await pass(1000);
+});
+
+test('webkit leaves a very large picture that stands still alone after three looks', async (t) => {
+  const address = 'https://x/bg-large-still';
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = pageWithBackground(t, address, await holdInWebKit());
+  page.seen.shown.add(address);
+  page.seen.side = 4000;
+  await page.open();
+  for (let at = 0; at < 1000; at += 10) {
+    t.mock.timers.tick(10);
+    await settle();
+  }
+  assert.deepEqual({ takes: page.seen.takes, atOnce: page.seen.mostAtOnce, copies: page.seen.canvases.length, worn: page.seen.worn }, { takes: 3, atOnce: 1, copies: 0, worn: [] });
+  await page.close();
+});
+
+test('webkit does not take a very large picture for a still one when the window closes before the last look', async (t) => {
+  const address = 'https://x/bg-large-cut';
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pass = async (ms: number) => {
+    for (let at = 0; at < ms; at += 10) {
+      t.mock.timers.tick(10);
+      await settle();
+    }
+  };
+  const page = pageWithBackground(t, address, await holdInWebKit());
+  page.seen.shown.add(address);
+  page.seen.side = 4000;
+  await page.open();
+  while (page.seen.takes < 2) await pass(10);
+  await pass(450);
+  assert.equal(page.seen.takes, 2);
+  await page.close();
+  await pass(1000);
+  page.seen.step = 20;
+  await page.open();
+  await pass(1000);
+  assert.match(page.background() ?? '', /^url\("blob:/);
+  await page.close();
+  await pass(1000);
 });
