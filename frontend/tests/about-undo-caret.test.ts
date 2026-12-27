@@ -272,3 +272,27 @@ test('undo of a letter typed over picked letters after enter over a break leaves
     Object.defineProperty(globalThis, 'navigator', real);
   }
 });
+
+for (const [agent, md, ...left] of [
+  ['Chrome', 'one two\n\nsix ten', [0, 7]],
+  ['Safari', 'one two\n\n**six ten**', [1, 0], [1, 3]]
+] as [string, string, ...Spot[]][])
+  test(`${agent}: the enter over a break and the letter after it, one step there, pick the break again at undo, redo, undo`, (t) => {
+    const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!;
+    t.after(() => Object.defineProperty(globalThis, 'navigator', real));
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: agent } });
+    open(md);
+    const was = html();
+    pick([0, 7], [1, 0]);
+    press('insertParagraph');
+    press('insertText', 'q');
+    joinSteps();
+    undo(...left);
+    redo([1, 1]);
+    undo(...left);
+    assert.equal(html(), was);
+    assert.deepEqual(picked(), [
+      [0, 7],
+      [1, 0]
+    ]);
+  });

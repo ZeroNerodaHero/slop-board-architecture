@@ -149,3 +149,15 @@ test('backspace right after that enter keeps the address, also when the engine a
   press('deleteContentBackward');
   assert.equal(text(), `day\n[**green**](${LINK}) now`);
 });
+
+for (const chrome of [true, false])
+  test(`enter over the first letter of a link with a bold word is ${chrome ? 'made by the editor in chrome' : 'left to safari'}`, (t) => {
+    const own = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!;
+    t.after(() => Object.defineProperty(globalThis, 'navigator', own));
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: chrome ? 'Chrome' : 'Safari' } });
+    open(`day\n[so **green**](${LINK}) now`);
+    const [word] = texts(box().querySelector('a')! as unknown as Node);
+    window.getSelection()!.setBaseAndExtent(word!, 0, word!, 1);
+    assert.equal(press('insertParagraph'), !chrome);
+    assert.equal(text(), `day\n\n[o **green**](${LINK}) now`);
+  });
