@@ -497,6 +497,7 @@ function pickUpLines(server: string): void {
 }
 
 function startClean(room: GroupRoom): void {
+  findServerChat(room.name)?.putKept(room.channels ?? []);
   findServerChat(room.name)?.keepOnly(reads(room) ? (room.channels ?? []).map((c) => c.name) : []);
 }
 

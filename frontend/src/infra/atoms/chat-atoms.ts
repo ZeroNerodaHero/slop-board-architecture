@@ -29,7 +29,7 @@ import { type Lines, linesCovered } from '@/infra/lines-covered';
 import { lastLogin } from '@/infra/login-mark';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
-import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, leftVoicesAtom, markEdit, type Marked, moveFailed, nextTurn, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
+import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, leftVoicesAtom, markEdit, type Marked, moveFailed, nextTurn, placeKept, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
 import { boxCloses, boxOpens, closedWordsSent, readBoxes, type TypedWords } from '@/infra/reload-words';
 import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, type ServerWaits, settledWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
@@ -1086,7 +1086,7 @@ export class ChatRoom {
   private setAside(out: Pressed) {
     const box = this.pressedBox(out);
     if (!out.held) this.liftPressed(out);
-    keepFailed({ ...box, ...settledAttached(box), who: out.who, place: this.placeOf(out.channel), turn: out.turn, key: out.key ?? crypto.randomUUID(), after: out.key ? out.after : null });
+    keepFailed({ ...box, ...settledAttached(box), who: out.who, place: this.placeOf(out.channel), uid: out.uid, turn: out.turn, key: out.key ?? crypto.randomUUID(), after: out.key ? out.after : null });
   }
 
   private liftPressed(out: Pressed) {
@@ -1121,7 +1121,7 @@ export class ChatRoom {
     out.topic = null;
     out.replaced = false;
     this.pressed = out;
-    if (out.key && !out.edited) this.back = { turn: out.turn, who: out.who, place: this.placeOf(out.channel), key: out.key, after: out.after };
+    if (out.key && !out.edited) this.back = { turn: out.turn, who: out.who, place: this.placeOf(out.channel), uid: out.uid, key: out.key, after: out.after };
     if (out.uploading) store.set(this.sendingAtom, true);
   }
 
@@ -1241,7 +1241,7 @@ export class ChatRoom {
     const me = store.get(meAtom);
     if (!by || !me || this.me !== me || this.openToAll === false || this.seal) return [];
     const typed = [...this.parked, { who: me, channel: this.channel, text: store.get(this.draftAtom) }];
-    const now = typed.filter((one) => one.who === me && one.channel && one.text.trim()).map((one) => ({ by, place: this.placeOf(one.channel), text: one.text }));
+    const now = typed.filter((one) => one.who === me && one.channel && one.text.trim()).map((one) => ({ by, place: this.placeOf(one.channel), text: one.text, uid: this.uids.get(one.channel) }));
     const waiting = store.get(failedLinesAtom).filter((line) => line.who === me);
     const kept = (from: Pick<TypedWords, 'place' | 'text'>[]) => this.wasTyped.filter((was) => was.by === by && from.some((one) => one.place === was.place && one.text === was.text));
     return [...kept(waiting), ...(this.openToAll ? now : kept(now))];
@@ -1259,7 +1259,7 @@ export class ChatRoom {
     const place = this.placeOf(out.channel);
     const last = this.lastHeard(out.channel);
     const sign = signOf(who, place, box);
-    const sent = { ...box, text: trimBlankLines(box.text), key, who, place, turn: out.turn, after: store.get(this.loadedAtom) ? (last ?? '0-0') : null, sending: out.key ? ownKey(out.key) : newKey(this.key, sign) };
+    const sent = { ...box, text: trimBlankLines(box.text), key, who, place, uid: out.uid, turn: out.turn, after: store.get(this.loadedAtom) ? (last ?? '0-0') : null, sending: out.key ? ownKey(out.key) : newKey(this.key, sign) };
     if (out.held) closedWordsSent(this.key, place, out.text);
     else this.liftPressed(out);
     return sent;
@@ -2027,7 +2027,7 @@ export class ChatRoom {
     if (this.pressed) this.carry(this.pressed);
     const place = this.placeOf(this.channel);
     const left = typeof this.me === 'string' && this.me !== store.get(meAtom) && !store.get(this.emptyAtom);
-    const back = this.back ?? (left ? { turn: this.since, who: this.me ?? '', place, after: null } : null);
+    const back = this.back ?? (left ? { turn: this.since, who: this.me ?? '', place, uid: this.uids.get(this.channel), after: null } : null);
     if (!back) return;
     const box = this.box();
     const key = takeKey(this.key, signOf(back.who, back.place, box));
@@ -2085,7 +2085,7 @@ export class ChatRoom {
     for (const { who, channel, turn, text, reply, held } of this.parked.splice(0)) {
       this.attach.landed(held);
       if (who === dropFor) releaseAttached(held);
-      else keepFailed({ text, reply, ...settledAttached(held), who, place: this.placeOf(channel), turn, key: crypto.randomUUID(), after: null });
+      else keepFailed({ text, reply, ...settledAttached(held), who, place: this.placeOf(channel), uid: this.uids.get(channel), turn, key: crypto.randomUUID(), after: null });
     }
   }
 
@@ -2264,6 +2264,15 @@ export class ChatRoom {
       this.putAway.add(name);
       this.emptyChannel(name);
     }
+  }
+
+  putKept(channels: { name: string; uid?: string }[]) {
+    const nameOf = (uid?: string) => channels.find((one) => uid && one.uid === uid)?.name;
+    for (const out of this.carried) out.channel = nameOf(out.uid) ?? out.channel;
+    placeKept((uid) => {
+      const name = nameOf(uid);
+      return name && this.placeOf(name);
+    });
   }
 
   emptyChannel(name: string, uid?: string) {

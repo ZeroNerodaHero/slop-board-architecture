@@ -12,6 +12,7 @@ export interface FailedLine<Reply = unknown> extends Attached {
   turn: number;
   who: string;
   place: string;
+  uid?: string;
   key: string;
   text: string;
   reply: Reply | null;
@@ -19,7 +20,7 @@ export interface FailedLine<Reply = unknown> extends Attached {
   way?: Way;
 }
 
-export type BoxedLine = Pick<FailedLine, 'turn' | 'who' | 'place' | 'key' | 'after' | 'way'>;
+export type BoxedLine = Pick<FailedLine, 'turn' | 'who' | 'place' | 'uid' | 'key' | 'after' | 'way'>;
 
 export const BOX_REST_MS = 700;
 
@@ -28,6 +29,7 @@ export const failedLinesAtom = atom<FailedLine[]>([]);
 export interface Seat {
   who: string;
   place: string;
+  uid?: string;
   turn: number;
 }
 
@@ -107,7 +109,7 @@ export const nameNow = (name: string, turn: number): string => followed(name, tu
 export const placeNow = (place: string, turn: number): string => followed(place, turn, moves);
 export const firstName = (name: string): string => renames.reduceRight((now, one) => (one.to === now ? one.from : now), name);
 
-export const takeSeat = (who: string, place: string): Seat => ({ who, place, turn: nextTurn() });
+export const takeSeat = (who: string, place: string, uid?: string): Seat => ({ who, place, uid, turn: nextTurn() });
 
 export const seatIs = (seat: Seat, who: string, place: string): boolean => followed(seat.who, seat.turn, renames) === who && followed(seat.place, seat.turn, moves) === place;
 
@@ -118,7 +120,7 @@ export function leaveVoice(seat: Seat): (clip: LeftVoice | null) => void {
     const voice = clip && { blob: clip.blob, durationMs: clip.durationMs, peaks: clip.peaks };
     store.set(
       leftVoicesAtom,
-      store.get(leftVoicesAtom).flatMap((one) => (one !== waiting ? [one] : voice ? [{ ...seat, voice }] : []))
+      store.get(leftVoicesAtom).flatMap((one) => (one !== waiting ? [one] : voice ? [{ ...one, voice }] : []))
     );
   };
 }
@@ -167,6 +169,20 @@ export function moveFailed(from: string, to: string) {
       failedLinesAtom,
       lines.map((line) => (line.place === from ? { ...line, place: to } : line))
     );
+}
+
+export function placeKept(placeOf: (uid: string) => string | undefined) {
+  const moved = <Kept extends { place: string; uid?: string }>(one: Kept): string | undefined => {
+    const place = one.uid && placeOf(one.uid);
+    return place && place !== one.place ? place : undefined;
+  };
+  for (const seat of store.get(leftVoicesAtom)) {
+    const place = moved(seat);
+    if (place) Object.assign(seat, { place, turn: nextTurn() });
+  }
+  lookAgain();
+  const lines = store.get(failedLinesAtom);
+  if (lines.some(moved)) store.set(failedLinesAtom, lines.map((line) => ({ ...line, place: moved(line) ?? line.place })));
 }
 
 export function renameFailed(from: string, to: string) {

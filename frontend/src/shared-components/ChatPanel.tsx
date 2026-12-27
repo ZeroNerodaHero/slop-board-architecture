@@ -23,7 +23,7 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { accountAtom, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { CHAT_TIER, type ChatLine, type ChatReply, type ChatRoom, chars, chatShown, lineKey, MAX_CHAT_CHARS, MAX_CHAT_IMAGES, serverChat } from '@/infra/atoms/chat-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
-import { roleColorsAtom, roomNameAtom } from '@/infra/atoms/room-atoms';
+import { channelUid, roleColorsAtom, roomNameAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { openShieldSetup, openUnlockSheet, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
@@ -1617,7 +1617,7 @@ export function ChatPanel({
     const [first, last] = [said[0], said.at(-1)];
     return !first || !last || compareIds(line.id, first.id) < 0 || compareIds(line.id, last.id) > 0;
   });
-  const recorder = useChatRecorder(me, shown ? chatTopicOf(`${room.server}/${shown}`) : null, showAttachError, voice !== null);
+  const recorder = useChatRecorder(me, shown ? chatTopicOf(`${room.server}/${shown}`) : null, showAttachError, voice !== null, channelUid(room.server, shown));
   const recording = recorder.phase !== 'idle';
   useEffect(() => {
     room.setRecording(recording || recorder.busy());
