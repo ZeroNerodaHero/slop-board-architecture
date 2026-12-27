@@ -19,6 +19,7 @@ import { api, type GroupMember, type GroupRoom, type MemberLine, messageOf } fro
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, lineKey, serverChat } from '@/infra/atoms/chat-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
+import { rowPressedTwice } from '@/infra/double-press';
 import { memberRoles, type Pending, settled } from '@/infra/member-roles';
 import { type ModPowers, modPowers, NONE, readsLog } from '@/infra/mod-powers';
 import { plainEmotes } from '@/infra/emotes';
@@ -442,7 +443,7 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
                           type="button"
                           aria-label={`take ${role.name} from ${name}`}
                           disabled={inflight.includes(role.id) || !shown}
-                          onClick={() => void toggle(role.id, false)}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void toggle(role.id, false)}
                           className="-mr-1 flex h-4 w-4 items-center justify-center rounded-control text-textTertiary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:text-textPrimary focus-visible:outline-none active:scale-[0.97] motion-reduce:active:scale-100 disabled:opacity-50"
                         >
                           <RiCloseLine aria-hidden size={12} />
