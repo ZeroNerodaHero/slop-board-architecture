@@ -215,6 +215,7 @@ export function AboutEditor({
   const placed = useRef<DeskWatch['place'] | null>(null);
   const leaves = useRef<(typed: boolean) => void>(() => undefined);
   const replaced = useRef<() => void>(() => undefined);
+  const inBlock = useRef(false);
   const unfinished = useRef<(press: Unfinished) => void>(() => undefined);
   const closed = useRef(onClose);
   const pictureFor = useRef<string | null>(null);
@@ -333,7 +334,7 @@ export function AboutEditor({
             if (desk.changed) setRefusal((why) => why || NOT_PUBLISHED);
             if (keepNotice) freePress();
           }
-          setSending(desk.sending);
+          setSending(desk.sending || desk.holdsBack());
           setPublishing(desk.finishing);
         },
         saved: () => {
@@ -351,6 +352,7 @@ export function AboutEditor({
         },
         letGo: (typed) => leaves.current(typed),
         replaced: () => replaced.current(),
+        writing: () => inBlock.current,
         unfinished: (press) => unfinished.current(press),
         closed: (live, left) => closed.current(live, left)
       }),
@@ -1591,6 +1593,11 @@ export function AboutEditor({
     <BlockDock b={selBlock} onDuplicate={() => h.duplicate(selBlock.id)} onRemove={() => trash(selBlock.id)} />
   );
   const modalBlock = modal ? blocks.find((b) => b.id === modal) : undefined;
+  const blockOpen = modalBlock !== undefined;
+  useLayoutEffect(() => {
+    inBlock.current = blockOpen;
+    if (!blockOpen) desk.wordsEnd();
+  }, [blockOpen, desk]);
   const modalRoom = modalBlock ? biggest(blocks, modalBlock, cols) : null;
   const modalNode = modalBlock && (
     <BlockModal

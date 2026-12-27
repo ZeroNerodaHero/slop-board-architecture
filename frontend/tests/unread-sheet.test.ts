@@ -28,6 +28,9 @@ Object.assign(globalThis, {
   Element: Box,
   HTMLElement: Box,
   HTMLIFrameElement: class {},
+  HTMLTextAreaElement: class {},
+  CSS: { escape: (text: string) => text },
+  HTMLInputElement: class {},
   matchMedia: () => ({ matches: true, addEventListener: nothing, removeEventListener: nothing }),
   addEventListener: heard.addEventListener.bind(heard),
   removeEventListener: (type: string, listener: () => void, how?: boolean) => removeHeard(type, listener, how ? { capture: true } : undefined)
@@ -130,4 +133,15 @@ test('a press made before the sheet stood does not count, however late the page 
   assert.equal(enter(pressed), true);
   down(pressed + 10);
   assert.equal(keeps('press'), true);
+});
+
+test('a letter typed twice in a field as the sheet comes is written twice', () => {
+  const typed = (key: string) => {
+    const e = Object.assign(new Event('keydown', { cancelable: true }), { key, repeat: true });
+    Object.defineProperty(e, 'timeStamp', { value: now });
+    Object.defineProperty(e, 'target', { value: Object.assign(new Box(), { isContentEditable: true, closest: () => null }) });
+    heard.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  assert.deepEqual([typed('l'), typed('l'), enter()], [false, false, false]);
 });

@@ -49,8 +49,9 @@ export class Box {
   }
   addEventListener = nothing;
   removeEventListener = nothing;
-  setAttribute = nothing;
-  removeAttribute = nothing;
+  setAttribute = (name: string) => void (name === 'open' && (this.open = true));
+  removeAttribute = (name: string) => void (name === 'open' && (this.open = false));
+  showPopover = nothing;
   setPointerCapture = nothing;
   getContext = () => null;
   focus = nothing;
@@ -90,7 +91,13 @@ Object.assign(page, {
 Object.assign(globalThis, {
   window: globalThis,
   document: page,
+  MutationObserver: class {
+    observe = nothing;
+    disconnect = nothing;
+  },
   HTMLIFrameElement: class {},
+  HTMLTextAreaElement: class {},
+  HTMLInputElement: class {},
   HTMLElement: Box,
   CSS: { escape: (text: string) => text },
   matchMedia: (query: string) => ({ matches: query.includes('767.98') || query.includes('reduce'), addEventListener: nothing, removeEventListener: nothing }),

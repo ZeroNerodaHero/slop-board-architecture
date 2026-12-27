@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 
 import type { AboutPage } from '../src/infra/about-blocks.ts';
-import { body, createElement, find, mount, press } from './fake-dialog.ts';
+import { body, Box, createElement, find, mount, page as doc, press } from './fake-dialog.ts';
 
 const { store } = await import('../src/infra/store.ts');
 const { unsentAtom } = await import('../src/infra/about-desk.ts');
@@ -100,4 +100,22 @@ test('a reason with no owner still goes with the page', async () => {
   assert.equal(said(), 'not logged in');
   await leave();
   assert.equal(store.get(unsentAtom), null);
+});
+
+test('somebody types as the notice comes: it is told and takes no focus, leaving the page keeps it, ok closes it', async () => {
+  const modals = mock.method(Box.prototype, 'showModal');
+  Object.assign(doc, { activeElement: Object.assign(new Box('div', doc), { isContentEditable: true, closest: () => null }) });
+  try {
+    await show();
+    assert.deepEqual([modals.mock.callCount(), said(), find('about-unsent-notice')?.open, Boolean(find('about-unsent-notice-said')?.props.children)], [0, 'down for a moment', true, true]);
+    await leave();
+    assert.deepEqual(store.get(unsentAtom), owned);
+    stage = mount();
+    await show();
+    await press('about-unsent-notice-ok');
+    assert.deepEqual([said(), store.get(unsentAtom), modals.mock.callCount()], [undefined, null, 0]);
+  } finally {
+    Object.assign(doc, { activeElement: null });
+    modals.mock.restore();
+  }
 });

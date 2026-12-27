@@ -20,8 +20,17 @@ const block = (n, md) => ({
 });
 const page = (...words) => ({ cols: 16, blocks: words.map((md, n) => block(n + 1, md)) });
 const wordsOf = (doc) => doc && doc.blocks.map((b) => b.md).join('|');
+const PAL = { name: 'pal', bio: '', verified: true, oauth_verified: false, avatar: null, presence: 'online' };
+const PAL_LINE = { id: 1, from: 'pal', to: NAME, text: 'hello', at: Date.UTC(2026, 11, 7, 9), images: [], reply: null };
+const FRIENDS = {
+  '/api/following': [{ ...PAL, following: true, followed_at: '2026-12-02T00:00:00Z', mutual: true }],
+  '/api/dms': [{ ...PAL, id: 'd-pal', last: PAL_LINE, unread: 0 }],
+  '/api/dm/pal': { name: 'pal', friends: true, lines: [PAL_LINE] },
+  '/api/users/pal': { ...PAL, followers: 3, following: true }
+};
+const newApi = () => ({ live: page('public'), draft: page('old words', 'second'), version: 'startversion-1', at: Date.now(), read: null, save: null, publish: null, publishes: null, answers: null, lives: null, sent: 0, who: { id: UID, name: NAME }, log: [], made: 0 });
 
-async function open(browser, engine, phone, shot) {
+async function open(browser, engine, phone, shot, { friends = false, api = newApi() } = {}) {
   const { defaultBrowserType, ...device } = phone ? playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'] : {};
   const viewport = phone ? { width: 390, height: 844 } : { width: 1280, height: 860 };
   const context = await browser.newContext({ ...device, viewport, screen: viewport, serviceWorkers: 'block', colorScheme: 'dark' });
@@ -34,7 +43,6 @@ async function open(browser, engine, phone, shot) {
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const api = { live: page('public'), draft: page('old words', 'second'), version: 'startversion-1', at: Date.now(), read: null, save: null, publish: null, publishes: null, answers: null, lives: null, sent: 0, who: { id: UID, name: NAME }, log: [], made: 0 };
   const mark = (version) => Object.assign(api, { version, at: Date.now() });
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|media)\//, async (route) => {
     const req = route.request();
@@ -45,6 +53,7 @@ async function open(browser, engine, phone, shot) {
     const drawn = (doc) => ({ ...doc, blocks: doc.blocks.map((b) => ({ ...b, html: `<p>${b.md}</p>` })) });
     const whole = (doc) => ({ pcols: 3, followers: 3, joined: '2026-10-01T00:00:00Z', avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, ...drawn(doc) });
     const own = () => ({ ...whole(api.draft || api.live), cut: false, changed: api.draft !== null, version: api.version, age: Date.now() - api.at, now: Date.now(), owner: api.who.id });
+    if (friends && FRIENDS[p]) return json(FRIENDS[p]);
     if (p === '/api/me') return json({ ...api.who, renamed_at: null, has_password: true, held: [], oauth_verified: true });
     if (/^\/api\/users\/\w+$/.test(p)) return json({ name: NAME, bio: '', verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true });
     if (p.endsWith('/presets')) return json({ slots: [null, null, null] });
@@ -159,36 +168,43 @@ async function open(browser, engine, phone, shot) {
   return { context, tab, api, press, shows, elsewhere, hold, holdRead, edit, write, says, undo, notice, reload, threw, phone, home: `${BASE}/profile/${NAME}` };
 }
 
-async function run(cases, browser, engine, name, phone) {
+async function run(cases, browser, engine, name, phone, options) {
   const shot = async (tab, what) => {
     if (!SHOTS) return;
     mkdirSync(SHOTS, { recursive: true });
     await wait(700);
     await tab.screenshot({ path: `${SHOTS}/${engine}-${phone ? 'phone' : 'computer'}-${name.replace(/\W+/g, '-')}-${what}.png` }).catch(() => undefined);
   };
-  const at = Object.assign(await open(browser, engine, phone, shot), { shot });
+  const at = Object.assign(await open(browser, engine, phone, shot, options), { shot, engine });
+  const others = [];
+  at.device = async () => {
+    others.push(await open(browser, engine, false, shot, { ...options, api: at.api }));
+    return others.at(-1);
+  };
   try {
     await cases[name](at);
     const [error] = at.threw();
     expect(!error, `the page threw ${error}`);
   } finally {
     await shot(at.tab, 'end');
-    await at.context.close();
+    for (const one of [at, ...others]) await one.context.close();
   }
 }
 
-async function runAll(cases) {
+async function runAll(cases, options) {
   let failed = 0;
   let ran = 0;
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
-    const jobs = Object.keys(cases).flatMap((name) => (name.startsWith('phone only') ? [true] : [true, false]).map((phone) => [name, phone])).filter(([name, phone]) => ONLY.test(`${engine} ${phone ? 'phone' : 'computer'}: ${name}`));
+    const jobs = Object.keys(cases).flatMap((name) => (name.startsWith('phone only') ? [true] : name.startsWith('computer only') ? [false] : [true, false]).map((phone) => [name, phone]))
+      .filter(([name]) => engine === 'chromium' || !name.includes('composed'))
+      .filter(([name, phone]) => ONLY.test(`${engine} ${phone ? 'phone' : 'computer'}: ${name}`));
     await Promise.all(Array.from({ length: LANES }, async () => {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
         const what = `${engine} ${job[1] ? 'phone' : 'computer'}: ${job[0]}`;
         ran += 1;
         try {
-          await run(cases, browser, engine, ...job);
+          await run(cases, browser, engine, ...job, options);
           console.log(`ok   ${what}`);
         } catch (err) {
           failed += 1;

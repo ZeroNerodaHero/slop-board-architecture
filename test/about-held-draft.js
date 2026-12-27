@@ -4,6 +4,10 @@ const isSafe = ({ api }, what) => {
   expect(wordsOf(api.draft)?.includes('THEIRS'), `${what}: the newer draft is lost, the draft is ${wordsOf(api.draft)}`);
   expect(wordsOf(api.live) === 'public', `${what}: ${wordsOf(api.live)} is public`);
 };
+const shut = async (at) => {
+  if (await at.tab.locator('#about-block-modal').count()) await at.press('#about-modal-close');
+  await at.tab.locator('#about-block-modal').waitFor({ state: 'detached' });
+};
 const both = async (at) => {
   await until(async () => (await at.shows()).includes('THEIRS'), 'the newer draft is on the grid');
   isSafe(at, 'after the read');
@@ -84,10 +88,6 @@ const gaveWay = ({ other, pressed, reload }) => async (at) => {
   expect((await at.shows()).includes('mine'), 'the words are gone again');
 };
 
-const shut = async (at) => {
-  if (await at.tab.locator('#about-block-modal').count()) await at.press('#about-modal-close');
-  await at.tab.locator('#about-block-modal').waitFor({ state: 'detached' });
-};
 const neverClosed = ({ other, next, read }) => async (at) => {
   const { api, tab } = at;
   const typed = next === 'types';
@@ -108,6 +108,12 @@ const neverClosed = ({ other, next, read }) => async (at) => {
     isKept('while the read fails');
     expect(!(await at.notice.count()) && (await at.shows()).includes('mine'), 'the own words left the grid before the read');
     api.read = null;
+  }
+  if (typed) {
+    await until(() => api.log.includes('save 409'), 'the save is refused');
+    await wait(1200);
+    expect(!(await at.notice.count()) && (await at.shows()).includes('mine more'), 'the own words left the open block');
+    await shut(at);
   }
   await at.notice.waitFor();
   expect((await at.shows()).includes('THEIRS'), 'the newer draft is not on the grid');
@@ -220,6 +226,9 @@ const CASES = {
     await wait(1200);
     isSafe(at, 'before the read');
     go();
+    await wait(600);
+    expect((await at.shows()).includes('mine') && !(await at.notice.count()), 'the own words left the open block');
+    await shut(at);
     await both(at);
   },
   'typed while the read fails, a newer draft elsewhere': async (at) => {
@@ -230,6 +239,7 @@ const CASES = {
     await until(() => at.tab.locator('#about-retry-save').count(), 'retry');
     isSafe(at, 'while the read fails');
     at.api.read = null;
+    await shut(at);
     await both(at);
   },
   'publish without typing while the read is held, a newer draft elsewhere': async (at) => {

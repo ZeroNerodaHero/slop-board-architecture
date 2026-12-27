@@ -233,6 +233,12 @@ to the button that asked. Every way out goes through the element's `close`, whic
 which answer it was. It is portalled onto the page's body,
 and not inside another dialog: a modal inside a modal closes the outer one with it. "no"
 has focus to begin with: a stray enter changes nothing.
+A notice that comes by itself has `keeps` (`useUnreadSheet`) and never takes the focus from somebody who types
+(`infra/notice-focus.ts`, the one rule for all of them). While a field has the focus the notice looks the same but is not
+modal: its room (`data-notice-room`) is a popover in the top layer, a screen reader hears its words (`role="alert"`),
+every key goes to the field, and a press in or beside it closes it with the cursor left where it is. Escape closes it a
+second after the last key; sooner it only gives the notice the focus. When the field is left or goes away, the notice becomes
+modal and takes the focus. It lies in the modal window the field is in, since anything outside that is dead to a press.
 While `busy` it refuses back, the drag, escape, a press outside, the cross and "no", for at most ten
 seconds (`useWindowHold`). After that they work again and the yes stays off until the answer comes. Leaving does not
 cancel the request, so what runs after the answer must check the window is still up (`useWindowUp`, or a compare with
