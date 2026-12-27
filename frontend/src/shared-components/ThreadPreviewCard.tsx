@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { opLines } from '@/app/board/catalog';
 import { boardColor } from '@/app/board/data';
@@ -9,7 +9,7 @@ import { whyPictureGone } from '@/infra/kept-pictures';
 import { thumbSrc } from '@/infra/thumb';
 import { ClosedText } from '@/shared-components/ClosedText';
 import { signPieces } from '@/shared-components/direction-marks';
-import { CARD_W, cardWidth, heightUnder, pictureHeight, PICTURES_MOST } from '@/shared-components/preview-size';
+import { CARD_W, cardWidth, clearHeight, fitCard, heightUnder, pictureHeight, PICTURES_MOST, type Shown } from '@/shared-components/preview-size';
 import { PreviewPicture } from '@/shared-components/PreviewPicture';
 import { previewBound } from '@/shared-components/text-bound';
 import { Tooltip, TIP_EDGE, TIP_GAP, type TooltipAt } from '@/shared-components/Tooltip';
@@ -47,6 +47,30 @@ function roomAt(tile: HTMLElement, place: Place): { width: number; maxHeight: nu
   return { width: CARD_W, maxHeight: heightUnder(top, clientHeight, TIP_EDGE, rem) };
 }
 
+function clampLines(el: HTMLElement | null, lines: number) {
+  if (!el) return;
+  el.style.display = lines === 0 ? 'none' : '';
+  el.style.webkitLineClamp = String(lines);
+}
+
+function fitParts(el: HTMLElement, room: number, height: number, count: number) {
+  const part = (name: string) => el.querySelector<HTMLElement>(`[data-part="${name}"]`);
+  const [pictures, quote, words] = [part('pictures'), part('quote'), part('words')];
+  const show = (shown: Shown) => {
+    clampLines(words, shown.words);
+    clampLines(quote, shown.quote);
+  };
+  if (pictures) pictures.style.height = '0px';
+  el.style.maxHeight = 'none';
+  const fit = fitCard(room, { height, clear: clearHeight(count, height) }, (shown) => {
+    show(shown);
+    return el.getBoundingClientRect().height;
+  });
+  show(fit);
+  if (pictures) pictures.style.height = `${fit.height}px`;
+  el.style.maxHeight = `${room}px`;
+}
+
 function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictures, lead, tile, place }: Preview & { lead: HTMLImageElement | null; tile: HTMLElement; place: Place }) {
   const [room] = useState(() => roomAt(tile, place));
   const [facts] = useState(() => {
@@ -55,11 +79,16 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
     return { opNum: no, board: thread.board, color: ink === undefined ? undefined : boardColor(ink), replies: card?.replies ?? replies, views: card?.views };
   });
   const [shown, setShown] = useState(() => (lead ? pictures.filter(({ src }, at) => at === 0 || (!whyPictureGone(src) && pictures.findIndex((one) => one.src === src) === at)).slice(0, PICTURES_MOST) : []));
+  const [count] = useState(shown.length);
+  const card = useRef<HTMLSpanElement>(null);
   const [height] = useState(() => (lead ? pictureHeight(shown.length, { width: lead.naturalWidth, height: lead.naturalHeight }, room.width - 18) : 0));
   const bound = useMemo(() => previewBound(text), [text]);
   const lines = opLines(bound.text, most).slice(0, LINES + 1);
+  useLayoutEffect(() => {
+    if (card.current) fitParts(card.current, room.maxHeight, height, count);
+  }, [room, height, count, title, quote, text]);
   return (
-    <span data-preview="" className={cn(POST_BOX, 'text-xs font-normal')} style={room}>
+    <span ref={card} data-preview="" className={cn(POST_BOX, 'text-xs font-normal')} style={room}>
       <Head item={facts} />
       {title && (
         <span data-part="title" className={cn(POST_TITLE, POST_TITLE_SMALL)}>
@@ -67,7 +96,7 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
         </span>
       )}
       {shown.length > 0 && (
-        <span data-part="pictures" className="block min-h-0 shrink overflow-hidden" style={{ height }}>
+        <span data-part="pictures" className="block shrink-0 overflow-hidden" style={{ height }}>
           <PictureRow count={shown.length} className="h-full">
             {shown.map((picture, at) => (
               <PreviewPicture
