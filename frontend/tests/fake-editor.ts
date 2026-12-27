@@ -176,11 +176,23 @@ class FakeComment extends FakeText {
   }
 }
 
+const FONT_SIZE = /(?:^|;)\s*font-size\s*:\s*([^;]*[^;\s]);?/;
+
+const styleOf = ({ names }: FakeElement) => ({
+  get fontSize() {
+    return (engine.styles && FONT_SIZE.exec(names.get('style') ?? '')?.[1]) || '';
+  },
+  setProperty: () => undefined,
+  removeProperty: (name: string) => {
+    if (name === 'font-size' && names.has('style')) names.set('style', names.get('style')!.replace(FONT_SIZE, '').trim());
+  }
+});
+
 class FakeElement extends FakeNode {
   namespaceURI = 'http://www.w3.org/1999/xhtml';
   names = new Map<string, string>();
   heard: Heard[] = [];
-  style = { setProperty: () => undefined };
+  style = styleOf(this);
   dataset = new Proxy({} as Record<string, string>, {
     get: (_, name: string) => this.names.get(`data-${name}`),
     set: (_, name: string, value: string) => Boolean(this.names.set(`data-${name}`, value))
@@ -224,6 +236,9 @@ class FakeElement extends FakeNode {
   }
   removeAttribute(name: string) {
     this.names.delete(name);
+  }
+  hasAttributes() {
+    return this.names.size > 0;
   }
   matches(what: string): boolean {
     return what.split(',').some((one) => {
@@ -649,7 +664,7 @@ function breakLine() {
   selection.collapse(second.textContent ? second.all.find((node) => node instanceof FakeText)! : second, 0);
 }
 
-export const engine = { chrome: false, past: [0, 0] };
+export const engine = { chrome: false, past: [0, 0], styles: false };
 
 function breakInside() {
   const { startContainer: node } = clear();
