@@ -481,7 +481,8 @@ const newLine = async (page, net) => {
 const LOOK_MS = 200;
 const lineRests = ({ below, id }) => {
   const box = document.querySelector('#chat-lines');
-  const row = [...box.querySelectorAll('[data-id]')].at(-1);
+  const row = [...(box?.querySelectorAll('[data-id]') ?? [])].at(-1);
+  if (!row) return false;
   const { top, bottom } = row.getBoundingClientRect();
   const place = `${row.dataset.id} ${top}`;
   window.__rested = place === window.__restPlace ? window.__rested + 1 : 0;
@@ -566,11 +567,18 @@ const longGroups = (memes = []) => {
   own['/api/groups/club/messages'] = { general: Array.from({ length: LONG_CHAT }, (_, i) => word(NOW - (60 - i) * 60000, 'general', `words ${i} in club`)), memes };
   return own;
 };
-const pageUp = async (page) => {
+const wheelUntil = async (page, far, there, arg) => {
   await page.mouse.move(640, 60);
+  const end = Date.now() + 20000;
+  for (let done = false; !done; ) {
+    expect(Date.now() < end, 'the page does not scroll');
+    await page.mouse.wheel(0, far);
+    done = await page.waitForFunction(there, arg, { timeout: 2000 }).then(() => true, () => false);
+  }
+};
+const pageUp = async (page) => {
   await page.waitForFunction(() => document.documentElement.scrollHeight > innerHeight);
-  await page.mouse.wheel(0, -3000);
-  await page.waitForFunction(() => scrollY === 0);
+  await wheelUntil(page, -3000, () => scrollY === 0);
 };
 const toFriend = async (page) => {
   await page.locator('#friend-pal2').click();
@@ -659,9 +667,7 @@ const CASES = {
         await wait(3 * LOOK_MS);
         same(reads.filter((one) => one === 'club/general'), [], 'marked read below the screen');
         same(await groupUnread(page, 'club'), before, 'the unread number while the line is below the screen');
-        await page.mouse.move(640, 60);
-        await page.mouse.wheel(0, 3000);
-        await page.waitForFunction(lineRests, { below: false, id: line.id });
+        await wheelUntil(page, 3000, lineRests, { below: false, id: line.id });
         await settled(() => reads.filter((one) => one === 'club/general').length, 1, 'the times marked read once the line shows');
       }
     ])
