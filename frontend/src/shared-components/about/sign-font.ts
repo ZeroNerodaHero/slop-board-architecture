@@ -81,6 +81,12 @@ const FRAME = /\u200d|\ufe0e|[\u20dd-\u20e4]/;
 const OFF_SIGN = /^[\p{L}\p{M}\s]?$/u;
 const OWN_MARK = /(?![\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe00-\ufe0f\ufe20-\ufe2f])\p{M}/u;
 const OWN_MARKS = new RegExp(OWN_MARK.source, 'gu');
+const NO_FONT = /(?=\p{M})[\u1ab0-\u1aff\u1dd0-\u1dd2\u1dda\u1de7-\u1df4\u1df6-\u1dfa\u1dfc\u1dfd\u0897-\u089f\u08ca-\u08d4\u08da-\u08df\u09fe\u0cf3\u0d81\u0eba\u0ece\u1cd1\u1cd4-\u1cd6\u1cd8\u1cdb\u1cde\u1cdf\u1ce1-\u1ced\u1cf7\ua69e\ua8e0-\ua8f1\u{101fd}\u{10d69}-\u{10d6d}\u{10efa}-\u{10f85}\u{110c2}\u{111ce}\u{111cf}\u{11241}\u{113b8}-\u{113e2}\u{1182c}-\u{11b67}\u{11ef3}-\u{1612f}\u{16fe4}-\u{16ff1}\u{1cf00}-\u{1daaf}\u{1e08f}\u{1e2ae}\u{1e5ee}-\u{1e6f5}]/u;
+const MARKED_SQUARE = /^[\u{1f170}\u{1f171}\u{1f17e}\u{1f17f}\u{1f202}\u{1f237}]\ufe0f?(?![\u0300-\u036f\ufe0e\ufe0f])[\p{M}\u200d]/u;
+const OWN_ALPHABET =
+  /^(?:[\u1d00-\u1da2\u1da4-\u1fff\u2071-\u2184\u2c60-\u2c7f\ua640-\ua697\ua720-\ua78e\ufb00-\ufb05][\u0300-\u036f]+|[\u3041-\u309f\u31f0-\u31ff\uff66-\uff9d][\u3099\u309a]+|[\u0f00-\u0fff]+|[\u1000-\u109f\ua9e0-\ua9ff\uaa60-\uaa7f]+|[\u1200-\u139f\u2d80-\u2ddf\uab01-\uab2f]+|[\u1800-\u18af]+|[\ufb1d-\ufb4f][\u0591-\u05c7]+|[\u0750-\u077f\ufb50-\ufdff\ufe70-\ufefc][\u0610-\u06ed]+)$/;
+const TEXT_AFTER_TEXT = /(?<=[\u{1f000}-\u{1faff}]\ufe0e)(?:(?=\p{Emoji})[\0-\u3fff\u{1f202}\u{1f237}]\ufe0e)+(?![\u{1f170}\u{1f171}\u{1f17e}\u{1f17f}](?!\ufe0e))/gu;
+const ONE_CODE = /^\P{RI}$/u;
 const HANGUL = /\p{Script=Hangul}/u;
 const EAST_MARK = /[\u3000-\u303f\u30fb\u3200-\u33ff\uff00-\uffef]/;
 
@@ -211,7 +217,7 @@ const pagesOf = (marks: string): number => new Set(Array.from(marks, (mark) => p
 const sitsOnSign = (sign: string, run: string): boolean => (run === JOINER ? sign !== '' : SOME.test(sign) && !FRAME.test(run) && pagesOf(run) === 1);
 
 function oddlyJoined(text: string): boolean {
-  if (text.includes(KEYCAP_MARK) || LOOSE_TONE.test(text.replace(HAND_TONES, '\n')) || (text.match(LETTER_MARKS) ?? []).some(looseMark)) return true;
+  if (text.includes(KEYCAP_MARK) || LOOSE_TONE.test(text.replace(HAND_TONES, '\n')) || (text.match(LETTER_MARKS) ?? []).some((marked) => looseMark(marked) && !OWN_ALPHABET.test(marked))) return true;
   const runs = Array.from(text.replace(LETTER_MARKS, 'a').matchAll(MARK_RUN), ({ groups: { sign = '', run = '' } = {} }) => ({ sign, run })).filter(({ run }) => !ALL_AS_TEXT.test(run));
   if (!runs.length) return false;
   const loose = runs.map(({ run }) => run.replace(JOINER, '')).join('');
@@ -240,6 +246,7 @@ function slowStretches(text: string): number {
   };
   const marked = ([first]: string, onSign: boolean) => {
     if (!first) return;
+    const skips = !own && NO_FONT.test(first);
     const next = alphabetOf(first);
     if (next && alphabet && next !== alphabet) close();
     else if (onSign && OWN_MARK.test(first)) {
@@ -247,21 +254,23 @@ function slowStretches(text: string): number {
       own = 0;
       quick = true;
     }
+    quick ||= skips;
     alphabet = next || alphabet;
   };
-  for (const { 0: found, index, groups = {} } of text.matchAll(STRETCH)) {
+  for (const { 0: found, index, input, groups = {} } of text.replace(TEXT_AFTER_TEXT, '').matchAll(STRETCH)) {
     const { sign = '', marks = '', plain: heart = '', sans, letter } = groups;
     const beside = index === end;
     end = index + found.length;
     if (open === 'text' && (!beside || !sign || LONE_TONE.test(sign))) close();
-    if (letter) marked(letter, !OFF_SIGN.test(text[index - 1] ?? ''));
+    if (letter) marked(letter, !OFF_SIGN.test(input[index - 1] ?? ''));
+    quick ||= !own && MARKED_SQUARE.test(input.slice(index, end + 2));
     if (sans || letter || (heart && !HANDS.test(heart))) continue;
     const tone = LONE_TONE.test(sign);
     if (SQUARE.test(sign) || (PAIR.test(sign) && !isFlag(sign)) || (tone && index !== start && !(tones && beside))) {
       marked(marks, true);
       continue;
     }
-    const kind = sign && !tone && marks.startsWith(AS_TEXT) && !HALF.test(sign) ? 'text' : !sign || HANDS.test(sign) || (isWhole(sign) && (PAIR.test(sign) || !HALF.test(sign))) ? '' : 'plain';
+    const kind = sign && !tone && marks.startsWith(AS_TEXT) && ONE_CODE.test(sign) ? 'text' : !sign || HANDS.test(sign) || (isWhole(sign) && (PAIR.test(sign) || !HALF.test(sign))) ? '' : 'plain';
     if (!kind || (kind !== open && (open || kind === 'text'))) close();
     if (kind && kind !== open) {
       add(kind === 'text' ? TEXT_LOOK : 1);
