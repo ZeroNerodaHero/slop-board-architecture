@@ -50,6 +50,8 @@ export async function movesAt(src: string, look: () => Promise<boolean | null>):
 
 const asBackground = (src: string) => `background ${src}`;
 
-export const backgroundMoves = (src: string): Promise<boolean> => movesAt(asBackground(src), () => firstBytes(src).then(isAnimated));
+export const movingBytes = (src: string): Promise<boolean> => firstBytes(src).then(isAnimated);
+
+export const backgroundMoves = (src: string, look: () => Promise<boolean | null>): Promise<boolean> => movesAt(asBackground(src), look);
 
 export const isStillBackground = (src: string): boolean => isKnownStill(asBackground(src));

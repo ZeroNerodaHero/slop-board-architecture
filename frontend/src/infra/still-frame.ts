@@ -1,4 +1,4 @@
-import { backgroundMoves, fileInCache, movesAt, movesInCache } from './moving-pictures.ts';
+import { backgroundMoves, fileInCache, movesAt, movesInCache, movingBytes } from './moving-pictures.ts';
 
 type Styles = Record<string, string>;
 export type Undo = () => void;
@@ -10,7 +10,11 @@ const MOST_PIXELS = 1_500_000;
 const SMALL = 24;
 const NEAR = 8;
 const LOOKS_MS = [0, 150, 450];
-const TRIES = 3;
+const TRIES = 2;
+const ROOM = 2_000_000;
+const LEAST_ROOM = 330_000;
+const BACK_ON_PAGE_MS = 1000;
+const ARRIVES_MS = [0, 300, 1000, 3000, 10_000];
 const LAST_URL = /(?:, )?url\("([^"]+)"\)$/;
 
 export function backgroundOf(image: string): { src: string; over: string } | null {
@@ -75,7 +79,9 @@ async function leftFirstFrame(img: HTMLImageElement, wanted: () => boolean): Pro
   return false;
 }
 
-async function copyOf(img: HTMLImageElement): Promise<{ url: string; seen: string; smaller: boolean }> {
+type Copy = { url: string; seen: string; smaller: boolean };
+
+async function copyOf(img: HTMLImageElement): Promise<Copy> {
   const now = await createImageBitmap(img);
   const scale = Math.min(1, Math.sqrt(MOST_PIXELS / (now.width * now.height)));
   const canvas = drawn(now, Math.round(now.width * scale), Math.round(now.height * scale));
@@ -98,38 +104,103 @@ async function withCachedFile<T>(src: string, use: (img: HTMLImageElement) => Pr
   }
 }
 
-let lane: Promise<unknown> = Promise.resolve();
+function onPage(src: string): HTMLImageElement | null {
+  const img = new Image();
+  img.loading = 'lazy';
+  img.src = src;
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+async function onceOnPage(src: string, wanted: () => boolean): Promise<HTMLImageElement | null> {
+  for (const ms of ARRIVES_MS) {
+    if (ms) await wait(ms);
+    const img = wanted() ? onPage(src) : null;
+    if (img || !wanted()) return img;
+  }
+  return null;
+}
+
+let taken = 0;
+let waiting: (() => void)[] = [];
+
+async function inTurn<T>(pixels: number, work: () => Promise<T>): Promise<T> {
+  const room = Math.min(ROOM, Math.max(pixels, LEAST_ROOM));
+  while (taken + room > ROOM) await new Promise<void>((go) => waiting.push(go));
+  taken += room;
+  try {
+    return await work();
+  } finally {
+    taken -= room;
+    const next = waiting;
+    waiting = [];
+    for (const go of next) go();
+  }
+}
+
+const pixels = (img: HTMLImageElement) => img.naturalWidth * img.naturalHeight;
+
+const drop = ({ url }: Copy) => URL.revokeObjectURL(url);
+
+function put(el: HTMLElement, copy: Copy): Undo {
+  const { width, height, backgroundImage } = getComputedStyle(el);
+  const over = backgroundOf(backgroundImage)?.over ?? 'none';
+  const undo = wear(el, isPicture(el) ? { content: `url("${copy.url}")`, ...(copy.smaller && { width, height }) } : { 'background-image': `${over === 'none' ? '' : `${over}, `}url("${copy.url}")` });
+  return () => {
+    undo();
+    drop(copy);
+  };
+}
 
 async function wearCopy(el: HTMLElement, img: HTMLImageElement, wanted: () => boolean): Promise<Undo | null> {
   for (let left = TRIES; left > 0 && wanted(); left -= 1) {
-    const { url, seen, smaller } = await copyOf(img);
-    const empty = (!WEBKIT || img !== el) && isPlain(seen);
-    if (empty || !wanted() || (WEBKIT && left > 1 && (await marksNow(img)) !== seen)) {
-      URL.revokeObjectURL(url);
+    const copy = await copyOf(img);
+    const empty = !WEBKIT && isPlain(copy.seen);
+    const late = WEBKIT && !empty && wanted() && (await marksNow(img)) !== copy.seen;
+    if (empty || !wanted() || (late && left > 1)) {
+      drop(copy);
       if (empty) return null;
       continue;
     }
-    const css = getComputedStyle(el);
-    const { width, height } = css;
-    const over = backgroundOf(css.backgroundImage)?.over ?? 'none';
-    const undo = wear(el, isPicture(el) ? { content: `url("${url}")`, ...(smaller && { width, height }) } : { 'background-image': `${over === 'none' ? '' : `${over}, `}url("${url}")` });
+    const worn = [put(el, copy)];
+    let on = true;
+    const catchUp = async () => {
+      const rested = on ? await copyOf(img) : null;
+      if (!rested) return;
+      if (on && rested.seen !== copy.seen) worn.unshift(put(el, rested));
+      else drop(rested);
+    };
+    if (late) inTurn(pixels(img), catchUp).catch(() => undefined);
     return () => {
-      undo();
-      URL.revokeObjectURL(url);
+      on = false;
+      for (const undo of worn) undo();
     };
   }
   return null;
 }
 
-export const holdCopy: Hold = async (el, src, wanted) => {
-  const moves = isPicture(el) ? movesAt(src, () => (WEBKIT ? leftFirstFrame(el, wanted) : movesInCache(src))) : backgroundMoves(src);
-  if (!(await moves)) return null;
-  const turn = lane.then(() => {
-    if (!wanted()) return null;
-    return isPicture(el) ? wearCopy(el, el, wanted) : withCachedFile(src, (img) => wearCopy(el, img, wanted));
-  });
-  lane = turn.catch(() => undefined);
-  return turn;
-};
+async function holdPicture(img: HTMLImageElement, src: string, wanted: () => boolean): Promise<Undo | null> {
+  if (!(await movesAt(src, () => (WEBKIT ? leftFirstFrame(img, wanted) : movesInCache(src))))) return null;
+  return inTurn(pixels(img), () => wearCopy(img, img, wanted));
+}
+
+async function holdShownBackground(el: HTMLElement, src: string, wanted: () => boolean): Promise<Undo | null> {
+  const img = await onceOnPage(src, wanted);
+  if (!img || !(await backgroundMoves(src, () => leftFirstFrame(img, wanted)))) return null;
+  const undo = await inTurn(pixels(img), () => wearCopy(el, img, wanted));
+  return (
+    undo &&
+    (() => {
+      undo();
+      setTimeout(() => img.removeAttribute('src'), BACK_ON_PAGE_MS);
+    })
+  );
+}
+
+async function holdCachedBackground(el: HTMLElement, src: string, wanted: () => boolean): Promise<Undo | null> {
+  if (!(await backgroundMoves(src, () => movingBytes(src)))) return null;
+  return inTurn(ROOM, async () => (wanted() ? withCachedFile(src, (img) => wearCopy(el, img, wanted)) : null));
+}
+
+export const holdCopy: Hold = (el, src, wanted) => (isPicture(el) ? holdPicture : WEBKIT ? holdShownBackground : holdCachedBackground)(el as HTMLImageElement, src, wanted);
 
 export const holdFrame: Hold | null = WEBKIT || BLINK ? holdCopy : null;
