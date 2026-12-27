@@ -8,7 +8,7 @@ import { accountAtom, idOfThisLogin, meAtom, onViewerChange, refusedForMs, sameA
 import { chatChannelAtom, chatCovered, chatShownAtom } from '@/infra/atoms/chat-atoms';
 import { dmSheetAtom, newestFrom, onDmReadLost, readsAll, viewingDm } from '@/infra/atoms/dm-atoms';
 import { awaitsLostPress, catchUpFollowing } from '@/infra/atoms/follow-atoms';
-import { onMissedRename, roomAtom, roomOwedAtom } from '@/infra/atoms/room-atoms';
+import { onMissedRename, roomAtom, roomInDoubtAtom, roomOwedAtom } from '@/infra/atoms/room-atoms';
 import { linkTookOver, onEvents } from '@/infra/events';
 import type { GroupChange, NotificationKind, NotificationWords } from '@/infra/frames';
 import { lookAgain } from '@/infra/lines-covered';
@@ -361,7 +361,22 @@ function shownRoom(): string | null {
   return viewed && `${viewed.server}/${viewed.channel}`;
 }
 
+let doubted: { room: string; ids: number[] }[] = [];
+let namesMoved = false;
+store.sub(accountAtom, () => {
+  doubted = [];
+});
+
+function endDoubt() {
+  const held = doubted;
+  doubted = [];
+  if (!namesMoved) return held.forEach(({ room, ids }) => markRoomRead(room, ids));
+  unreadAgain(new Set(held.flatMap(({ ids }) => ids)));
+  readViewed();
+}
+
 function markRoomRead(room: string, ids: number[]) {
+  if (store.get(roomInDoubtAtom)) return void doubted.push({ room, ids });
   roomReads.mark(room, { upTo: Math.max(...ids), ids: new Set(ids) });
 }
 
@@ -473,6 +488,7 @@ function withRenamed(list: Notification[], from: string, to: string): Notificati
 }
 
 function moveRoomReads(from: string, to: string) {
+  doubted = doubted.map((one) => (one.room === from ? { ...one, room: to } : one));
   roomReads.move(from, to);
   const going = roomGoing.get(from);
   if (!going) return;
@@ -523,7 +539,14 @@ for (const changed of [chatChannelAtom, chatShownAtom, dmSheetAtom]) {
   store.sub(changed, readViewed);
 }
 store.sub(roomAtom, roomChanged);
-onMissedRename((server, from, to) => moveRoomReads(`${server}/${from}`, `${server}/${to}`));
+onMissedRename((server, from, to) => {
+  namesMoved = true;
+  moveRoomReads(`${server}/${from}`, `${server}/${to}`);
+});
+store.sub(roomInDoubtAtom, () => {
+  if (store.get(roomInDoubtAtom)) namesMoved = false;
+  else endDoubt();
+});
 store.sub(roomOwedAtom, readViewed);
 
 let entered = '';

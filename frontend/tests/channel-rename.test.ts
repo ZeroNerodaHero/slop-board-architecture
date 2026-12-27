@@ -1064,3 +1064,76 @@ test('what was read before a rename the link missed is marked in that channel, n
   assert.deepEqual(asked.filter((one) => one.startsWith('PUT')), ['PUT /api/groups/club/channels/fresh/read'])
   assert.equal(unread(), 1)
 })
+
+for (const [what, next] of [['taken', ['fresh', 'c-1', 'old', 'c-2']], ['swapped', ['side', 'c-1', 'old', 'c-2']]] as const)
+  test(`the bell answers before the group after the link was away and the name was ${what}: the other channel stays unread`, async () => {
+    club = marked(['old', 'c-1'], ['side', 'c-2'])
+    items.ann = []
+    await loadNotifications()
+    await enter()
+    await open('old')
+    asked = []
+    shut.add(CLUB)
+    await reconnect(() => {
+      club = marked([next[0], next[1]], [next[2], next[3]])
+      items.ann = [row(12, `club/${next[0]}`), row(11, 'club/old')]
+    })
+    assert.equal(asked.filter((one) => one.startsWith('PUT')).length, 0)
+    await land()
+    assert.equal(store.get(chatChannelAtom), next[0])
+    assert.deepEqual(list(), [[`club/${next[0]}`, true], ['club/old', false]])
+    assert.equal(unread(), 1)
+    assert.deepEqual(asked.filter((one) => one.startsWith('PUT')), [`PUT /api/groups/club/channels/${next[0]}/read`])
+  })
+
+test('the bell answers before the group and nothing was renamed: the open channel reads as read at once, and is told once the group is there', async () => {
+  for (const status of [200, 503]) {
+    club = marked(['old', 'c-1'])
+    items.ann = []
+    await signIn('ann')
+    await loadNotifications()
+    await enter()
+    await open('old')
+    asked = []
+    shut.add(CLUB)
+    await reconnect(() => (items.ann = [row(12, 'club/old')]))
+    assert.equal(unread(), 0)
+    assert.equal(asks('PUT /api/groups/club/channels/old/read'), 0)
+    shut.clear()
+    await release(CLUB, status)
+    assert.equal(unread(), 0)
+    assert.equal(asks('PUT /api/groups/club/channels/old/read'), 1, `the group answers ${status}`)
+    leaveRoom()
+  }
+})
+
+test('what was read while the group was in doubt is told for no other account', async () => {
+  club = marked(['old', 'c-1'])
+  items = { ann: [], bea: [row(20, 'club/old')] }
+  await loadNotifications()
+  await enter()
+  await open('old')
+  shut.add(CLUB)
+  await reconnect(() => (items.ann = [row(12, 'club/old')]))
+  asked = []
+  await signIn('bea')
+  leaveRoom()
+  await land()
+  assert.deepEqual(asked.filter((one) => one.startsWith('PUT')), [])
+})
+
+test('a rename heard while the group is in doubt takes what was read along', async () => {
+  club = marked(['old', 'c-1'])
+  items.ann = []
+  await loadNotifications()
+  await enter()
+  await open('old')
+  asked = []
+  shut.add(CLUB)
+  await reconnect(() => (items.ann = [row(12, 'club/old')]))
+  await rename()
+  shut.clear()
+  while (held.length) await release(CLUB)
+  assert.equal(unread(), 0)
+  assert.deepEqual(asked.filter((one) => one.startsWith('PUT')), ['PUT /api/groups/club/channels/fresh/read'])
+})
