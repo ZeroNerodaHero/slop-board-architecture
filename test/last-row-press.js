@@ -20,7 +20,7 @@ const GROUP = {
   name: 'club', slug: 'club', title: 'club', tag: 100, badge: 'club', color: '#4f8bff', text_color: null, about: 'words', icon: null, banner: null, public: true, members: 4, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [],
   channels: [{ name: 'general', about: 'talk', home: true, can_delete: false, can_edit: true }]
 };
-const SHIELD = { shield_id: 's1', epoch: 1, keeper: true, on: true, state: 'on' };
+const SHIELD = { id: 's1', epoch: 1, rotate_since: null, keeper: true, keepers: ['ann'], pending_count: 0 };
 const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 1, posts: 40, images: 0, archived: 0, category: 'main', postMax: 2000 };
 const threadOf = (n) => ({ slug: `t${n}`, board: 'random', subject: `thread ${n}`, opNum: 1, opName: null, createdAt: NOW - n * 60000, bumpedAt: NOW - n * 60000, lastPostAt: NOW - n * 60000, replies: 7, images: 0, views: 12, sticky: false, sunk: false, archived: false, closed: false, excerpt: `words ${n}`, opText: `words ${n}`, thumb: null, video: false, last: [] });
 
