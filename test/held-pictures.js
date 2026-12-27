@@ -9,6 +9,7 @@ const FRAMES = 32;
 const FRAME_MS = 100;
 const SLOW = Number(process.env.SLOW || 0);
 const HELD_MS = 1500 + SLOW * 10;
+const LARGE_HELD_MS = 8000 + SLOW * 40;
 const BLUR = 12;
 const GOES_MS = 1500 + SLOW * 10;
 const REST_MS = 300 + SLOW * 4;
@@ -52,6 +53,50 @@ function gif(frames) {
 const MOVING = gif(FRAMES);
 const STILL = gif(1);
 
+const LONGEST_RUN = 1000;
+function largeGif([w, h], frames) {
+  const parts = [Buffer.from([...Buffer.from('GIF89a'), ...word(w), ...word(h), 0xf4, 0, 0, ...many(32, (i) => [i * 8, 128, 255 - i * 8]).flat(), 0x21, 0xff, 11, ...Buffer.from('NETSCAPE2.0'), 3, 1, 0, 0, 0])];
+  for (let frame = 0; frame < frames; frame += 1) {
+    const data = [];
+    let held = 0;
+    let bits = 0;
+    let size = 6;
+    let next = 34;
+    const put = (code) => {
+      held |= code << bits;
+      bits += size;
+      while (bits >= 8) {
+        data.push(held & 255);
+        held >>= 8;
+        bits -= 8;
+      }
+    };
+    for (const [colour, length] of [[(frame + 16) % 32, w * (h / 10)], [frame % 32, w * (h - h / 10)]]) {
+      let left = length;
+      for (let run = 1; left > 0; run = run < LONGEST_RUN ? run + 1 : 1) {
+        if (run === 1) {
+          put(32);
+          size = 6;
+          next = 34;
+        }
+        const takes = Math.min(run, left);
+        put(takes === 1 ? colour : 32 + takes);
+        left -= takes;
+        next += 1;
+        if (next > 1 << size && size < 12) size += 1;
+      }
+    }
+    put(33);
+    if (bits) data.push(held & 255);
+    parts.push(Buffer.from([0x21, 0xf9, 4, 4, ...word(FRAME_MS / 10), 0, 0, 0x2c, 0, 0, 0, 0, ...word(w), ...word(h), 0, 5]));
+    for (let at = 0; at < data.length; at += 255) parts.push(Buffer.from([Math.min(255, data.length - at), ...data.slice(at, at + 255)]));
+    parts.push(Buffer.from([0]));
+  }
+  return Buffer.concat([...parts, Buffer.from([0x3b])]);
+}
+const LARGE_SIZE = [1600, 1200];
+const LARGE = largeGif(LARGE_SIZE, FRAMES);
+
 const SOCIALS = { layout: 'row', size: 'medium', links: [] };
 const boards = ['tech'].map((slug) => ({ slug, title: slug, hue: 120, slots: 100, threads: 90, posts: 50, images: 9, archived: 3, category: 'main' }));
 const card = (i) => ({
@@ -66,6 +111,7 @@ const block = (n, kind, more) => ({
   font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md: '', html: '', file: 0, bg: 0, ...more
 });
 const about = { cols: 16, blocks: [block(0, 'image', { file: 1 }), block(1, 'text', { fill: 'image', bg: 2, md: 'words', html: '<p>words</p>' })], avatar: 1, socials: SOCIALS, followers: 3, joined: '2026-10-01T00:00:00Z' };
+const large = { ...about, blocks: many(6, (i) => ({ ...block(i, 'image', { file: 11 + i, w: 5, h: 5 }), col: [1, 6, 12][i % 3], row: 1 + Math.floor(i / 3) * 5 })) };
 
 function answer(p) {
   if (p === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true, avatar: 1 };
@@ -88,7 +134,7 @@ function answer(p) {
   if (p === '/api/oauth/providers') return { providers: [] };
   if (p.endsWith('/presets')) return [null, null, null];
   const [, name, part] = p.match(/^\/api\/users\/([^/]+)\/?(.*)$/) || [];
-  if (part === 'about-blocks') return about;
+  if (part === 'about-blocks') return name === 'large' ? large : about;
   if (part === 'about-blocks/draft') return { ...about, changed: false };
   if (name && !part) return { ...person(name), followers: 3, joined_at: '2026-10-01T00:00:00Z', badge: null, socials: SOCIALS };
   return undefined;
@@ -99,7 +145,7 @@ const serve = (asked, plain) => http.createServer(async (req, res) => {
   const still = plain || p.includes('/still') || p.endsWith('/avatar');
   if (/^\/api\/(chat-images\/|users\/[^/]+\/(avatar|about-file))/.test(p)) {
     asked.push(req.url);
-    return res.writeHead(200, { 'content-type': 'image/gif', 'cache-control': 'public, max-age=3600' }).end(still ? STILL : MOVING);
+    return res.writeHead(200, { 'content-type': 'image/gif', 'cache-control': 'public, max-age=3600' }).end(still ? STILL : /about-file\/1\d$/.test(p) ? LARGE : MOVING);
   }
   if (/^\/(api|chat|rt|events)(\/|$)/.test(p)) {
     const body = answer(p);
@@ -215,7 +261,7 @@ async function stands(page, spots, over) {
   return shots;
 }
 
-async function heldAfter(page, scope) {
+async function heldAfter(page, scope, within = HELD_MS) {
   const from = Date.now();
   const look = () =>
     page.evaluate((within) => {
@@ -224,14 +270,14 @@ async function heldAfter(page, scope) {
     }, scope);
   let seen = await look();
   let changed = Date.now();
-  while (seen.left ? Date.now() - from < HELD_MS : Date.now() - changed < REST_MS) {
+  while (seen.left ? Date.now() - from < within : Date.now() - changed < REST_MS) {
     await wait(20);
     const now = await look();
     if (now.worn !== seen.worn) changed = Date.now();
     seen = now;
   }
   const took = changed - from;
-  expect(!seen.left && took <= HELD_MS, `${seen.left} pictures are not held, the last change came after ${took} ms`);
+  expect(!seen.left && took <= within, `${seen.left} pictures are not held, the last change came after ${took} ms`);
   return took;
 }
 
@@ -250,7 +296,7 @@ async function goes(page, spots, what, within = GOES_MS) {
   expect(moved > 0, `${what}: no picture can be seen`);
 }
 
-async function heldUnder(page, window, scope = 'main') {
+async function heldUnder(page, window, scope = 'main', within = HELD_MS) {
   const found = await places(page, scope);
   const shown = await frames(page, found);
   const spots = found.filter((_, i) => shown[i] !== null);
@@ -261,7 +307,7 @@ async function heldUnder(page, window, scope = 'main') {
   const started = Date.now();
   const before = await frames(page, spots);
   await press(page, window);
-  const took = await heldAfter(page, scope);
+  const took = await heldAfter(page, scope, within);
   const most = Math.ceil((Date.now() - started) / FRAME_MS) + 2;
   const [held] = await stands(page, spots, window[1]);
   const first = await page.evaluate(() => !CSS.supports('-webkit-nbsp-mode', 'space'));
@@ -275,7 +321,7 @@ async function heldUnder(page, window, scope = 'main') {
   const since = Math.ceil((Date.now() - closing) / FRAME_MS) + 2;
   if (!first) held.forEach((frame, i) => expect(frame === null || on[i] === null || ahead(frame, on[i]) <= since, `a picture went on at ${on[i]}, not at ${frame}, ${since} frames after`));
   await wait(200);
-  await goes(page, spots, 'after');
+  await goes(page, spots, 'after', Math.max(GOES_MS, within));
   expect(JSON.stringify(await places(page, scope, true)) === boxes, 'a picture has another place or size after');
   const again = page.asked.slice(loads).filter((url) => /move|card|about-file/.test(url) && page.asked.indexOf(url) < loads);
   expect(again.length === 0, `asked again for ${again.join(' ')}`);
@@ -289,6 +335,30 @@ const CASES = {
   'a board under the settings': [COMPUTER, '/board/tech', (page) => heldUnder(page, SETTINGS)],
   'a board under a new thread, phone': [PHONE, '/board/tech', (page) => heldUnder(page, WRITE)],
   'an about page under the settings': [{ width: 1900, height: 1000 }, '/profile/bob', (page) => heldUnder(page, SETTINGS)],
+  'very large pictures under the settings': [
+    { width: 1900, height: 1000 },
+    '/profile/large',
+    async (page) => {
+      await page.evaluate(([w]) => {
+        window.takes = { all: 0, atOnce: 0, most: 0 };
+        const take = window.createImageBitmap;
+        window.createImageBitmap = async (from, ...rest) => {
+          if (from instanceof HTMLImageElement && from.naturalWidth === w) {
+            window.takes.all += 1;
+            window.takes.atOnce += 1;
+            window.takes.most = Math.max(window.takes.most, window.takes.atOnce);
+            setTimeout(() => (window.takes.atOnce = 0));
+          }
+          return take.call(window, from, ...rest);
+        };
+      }, LARGE_SIZE);
+      const said = await heldUnder(page, SETTINGS, 'main', LARGE_HELD_MS);
+      const { all, most } = await page.evaluate(() => window.takes);
+      expect(most <= 1, `${most} full takes in one go, ${all} in all`);
+      return `${said}, ${all} takes`;
+    },
+    'webkit'
+  ],
   'the picture viewer keeps moving': [
     COMPUTER,
     '/board/tech/t0',
@@ -355,7 +425,7 @@ const CASES = {
   const results = await Promise.all(
     ENGINES.map(async (engine) => {
       const browser = await playwright[engine].launch({ args: engine === 'chromium' ? (process.env.ARGS || '').split(' ').filter(Boolean) : [] });
-      const jobs = Object.entries(CASES).filter(([name]) => ONLY.test(name));
+      const jobs = Object.entries(CASES).filter(([name, [, , , only = engine]]) => ONLY.test(name) && only === engine);
       let failed = 0;
       await Promise.all(
         many(LANES, async () => {
