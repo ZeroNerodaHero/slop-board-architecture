@@ -300,3 +300,73 @@ test('a late older answer does not replace a newer one', async () => {
   await pass(50)
   assert.equal(names(usableEmotes(null)), 'ann2')
 })
+
+for (const [what, misses] of [['first', 0], ['repeated', 2]] as const)
+  for (const reads of [true, false])
+    test(`emotes changed while a group's ${what} ask is out are there, ${reads ? 'read' : 'left'}`, async () => {
+      if (misses) fail(down, misses)
+      const held = hold()
+      if (misses) stage.line = null
+      await open('/club')
+      if (misses) {
+        stage.line = held
+        await pass(3_000)
+      }
+      assert.equal(count(CLUB), misses ? 2 : 1)
+      assert.equal(held.length, 2)
+      if (!reads) go('/away')
+      stage.line = null
+      made = '2'
+      await loadMyEmotes()
+      await release(held)
+      await pass(50)
+      if (!reads) go('/club')
+      await pass(60_000)
+      assert.equal(names(usableEmotes('club')), 'annclub2,ann2')
+      assert.equal(drawn.offered, 'annclub2,ann2')
+      assert.equal(count(CLUB), misses ? 3 : 2)
+    })
+
+test('emotes changed while a group waits to be asked again are asked for at once', async () => {
+  fail(down, 2)
+  await open('/club')
+  made = '2'
+  await loadMyEmotes()
+  await pass(50)
+  assert.equal(drawn.offered, 'annclub2,ann2')
+  await pass(60_000)
+  assert.equal(count(CLUB), 2)
+})
+
+test('changed emotes do not ask for a refused group or one nobody asked for', async () => {
+  for (const status of [403, 404]) {
+    fail(() => says(status, { error: 'no' }))
+    await open('/club')
+    const before = count(CLUB)
+    up()
+    await loadMyEmotes()
+    await pass(60_000)
+    assert.equal(count(CLUB), before, `${status}`)
+    leave()
+    await become(null)
+    await become('ann')
+  }
+  await open('/dm')
+  const before = count(CLUB)
+  await loadMyEmotes()
+  await pass(60_000)
+  assert.equal(count(CLUB), before)
+})
+
+test('changed emotes do not ask for a failing group nobody reads', async () => {
+  fail()
+  await open('/club')
+  go('/away')
+  for (const wait of [50, 60_000]) {
+    await pass(wait)
+    const before = count(CLUB)
+    await loadMyEmotes()
+    await pass(1_000)
+    assert.equal(count(CLUB), before)
+  }
+})

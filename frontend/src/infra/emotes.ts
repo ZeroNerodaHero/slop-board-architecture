@@ -136,6 +136,7 @@ const sectionsAtom = atom<Readonly<Record<string, MineSection[]>>>({});
 interface Ask {
   readers: number;
   due: boolean;
+  out: boolean;
   turn: number;
   again: AskAgain;
 }
@@ -168,6 +169,7 @@ function askOf(group: string): Ask {
   const ask: Ask = {
     readers: 0,
     due: true,
+    out: false,
     turn: 0,
     again: askAgain(
       () => void load(group),
@@ -200,6 +202,7 @@ async function load(group: string): Promise<void> {
   const wanted = () => asks.get(group) === ask && ask.turn === turn;
   const again = ask.again.missing();
   ask.due = false;
+  ask.out = true;
   ask.again.asking();
   try {
     const answer = await api.myEmotes(group, again);
@@ -212,6 +215,8 @@ async function load(group: string): Promise<void> {
     ask.due = !ask.again.missed(err);
     if (ask.due) ask.again.stop();
     else if (link !== linksOpened) ask.again.returned();
+  } finally {
+    if (ask.turn === turn) ask.out = false;
   }
 }
 
@@ -229,7 +234,9 @@ function read(group: string): () => void {
 
 export async function loadMyEmotes(): Promise<void> {
   if (!store.get(meAtom)) return;
-  const groups = Object.keys(store.get(sectionsAtom)).filter(Boolean);
+  const kept = store.get(sectionsAtom);
+  const stale = ([group, ask]: [string, Ask]) => group && (kept[group] || ask.out || (ask.readers > 0 && ask.again.missing()));
+  const groups = [...asks].filter(stale).map(([group]) => group);
   await Promise.all(['', ...groups].map(load));
 }
 
