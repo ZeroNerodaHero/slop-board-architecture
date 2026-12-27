@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { box, compose, composeInTwo, engine, html, joinSteps, open, pick, picked, press, redo, resize, rewrite, show, text, undo } from './fake-editor.ts';
+import { box, compose, composeInTwo, engine, happen, html, joinSteps, open, pick, picked, press, redo, resize, rewrite, show, text, undo } from './fake-editor.ts';
 
 const { mendMarks } = await import('../src/infra/about-mend.ts');
 const { MD_MAX } = await import('../src/infra/about-blocks.ts');
@@ -497,6 +497,54 @@ test('a composed word chromium takes back in two steps goes back in one', () => 
   assert.equal(html(), left);
   undo([1, 0]);
   assert.equal(html(), was);
+});
+
+test('one undo takes back the later of two equal words composed with other keys', () => {
+  open('tea\n\nlove');
+  const was = html();
+  const typed = (words: string): [string, string] => [words, was.replace('love', `${words}love`)];
+  pick([1, 0]);
+  composeInTwo(typed('k'), typed('日本'), [1, 2]);
+  box().innerHTML = was;
+  pick([1, 0]);
+  happen('input', { inputType: 'deleteContentBackward', data: null });
+  composeInTwo(typed('n'), typed('日本'), [1, 2]);
+  undo([1, 0]);
+  assert.equal(html(), was);
+});
+
+test('two composed words go back with one undo each', () => {
+  open('tea\n\nlove');
+  const was = html();
+  const typed = (from: string, at: string, words: string): [string, string] => [words, from.replace(at, `${words}${at}`)];
+  pick([1, 0]);
+  composeInTwo(typed(was, 'love', 'n'), typed(was, 'love', '日本'), [1, 2]);
+  const one = html();
+  pick([0, 0]);
+  composeInTwo(typed(one, 'tea', 'k'), typed(one, 'tea', '今日'), [0, 2]);
+  undo([0, 0]);
+  assert.equal(html(), one);
+  undo([1, 0]);
+  assert.equal(html(), was);
+});
+
+test('a composed word that was undone does not count once its letter is typed and pasted over', () => {
+  open('tea\n\nlove');
+  const was = html();
+  const typed = (words: string): [string, string] => [words, was.replace('love', `${words}love`)];
+  pick([1, 0]);
+  composeInTwo(typed('n'), typed('日本'), [1, 2]);
+  undo([1, 0]);
+  pick([1, 0]);
+  press('insertText', 'n');
+  const letter = html();
+  pick([1, 0], [1, 1]);
+  press('insertText', '日本');
+  pick([1, 2]);
+  press('insertText', 'x');
+  undo([1, 2]);
+  undo([1, 0], [1, 1]);
+  assert.equal(html(), letter);
 });
 
 test('a break taken back is written by the editor only when it is alone and beside a space', () => {

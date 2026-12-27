@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { beyond, box, compose, engine, happen, html, open, pageOf, paste, pick, picked, press, redo, rewrite, type Spot, takeOut, text, told, undo } from './fake-editor.ts';
+import { beyond, box, compose, engine, happen, html, open, pageOf, paste, pick, picked, press, redo, rewrite, show, type Spot, takeOut, text, told, undo } from './fake-editor.ts';
 
 const { MD_MAX } = await import('../src/infra/about-blocks.ts');
 const { dropsSpace, keepSplit } = await import('../src/infra/about-lines.ts');
@@ -113,6 +113,48 @@ test('two enters, a letter and three backspaces keep the space', () => {
     assert.equal(press('deleteContentBackward'), false);
   }
   assert.equal(text(), LOVE);
+});
+
+for (const back of [true, false])
+  test(`the space follows its line over an empty line taken away with ${back ? 'backspace' : 'delete'}`, () => {
+    enter(LOVE);
+    turn(1, 'ksummer days', 1);
+    turn(1, 'summer days', 0, 'deleteContentBackward');
+    pick([0, 7]);
+    press('insertParagraph');
+    pick([back ? 2 : 1, 0]);
+    assert.equal(press(back ? 'deleteContentBackward' : 'deleteContentForward'), false);
+    join(back);
+    assert.equal(text(), LOVE);
+  });
+
+test('a join puts no second space beside one that is there', () => {
+  enter(LOVE);
+  turn(1, 'nsummer days', 1);
+  turn(1, 'n summer days', 2);
+  join();
+  assert.equal(html(), '<p>we <strong>love</strong>n summer days</p>');
+  enter(LOVE);
+  turn(1, 'ksummer days', 1);
+  turn(1, 'summer days', 0, 'deleteContentBackward');
+  box().children[0]!.innerHTML = 'we <strong>love&nbsp;</strong>';
+  pick([0, 8]);
+  happen('input', { inputType: 'insertText', data: ' ' });
+  pick([1, 0]);
+  press('deleteContentBackward');
+  assert.equal(html(), '<p>we <strong>love&nbsp;</strong>summer days</p>');
+});
+
+test('a new text with the same two lines knows nothing of a space from the text before', () => {
+  enter(LOVE);
+  show('tea');
+  show('we **love**\n\nsummer days');
+  pick([1, 11]);
+  press('insertText', 'x');
+  undo([1, 11]);
+  pick([1, 0]);
+  press('deleteContentBackward');
+  assert.equal(text(), 'we **love**summer days');
 });
 
 test('a line put between the two takes no space', () => {
