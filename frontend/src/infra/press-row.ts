@@ -1,7 +1,7 @@
 export const SAME_PRESS_MS = 500;
 export const SAME_PLACE_PX = 48;
 
-interface Made {
+export interface Made {
   at: number;
   before: boolean;
   key?: string;
@@ -11,7 +11,11 @@ interface Made {
 
 export class PressRow {
   private shownAt: number | null = null;
-  private last: Made | null = null;
+  private last: Made | null;
+
+  constructor(last: Made | null = null) {
+    this.last = last;
+  }
 
   show(now: number): void {
     this.shownAt = now;

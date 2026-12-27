@@ -51,7 +51,11 @@ export class SwapGuard {
   }
 
   private stale(press: Press): boolean {
-    if (!this.opener || press.at >= this.until || !near(press.spot, this.opener.spot)) return false;
+    if (!this.opener || press.at >= this.until) return false;
+    if (!near(press.spot, this.opener.spot)) {
+      if (press.at > this.opener.at) this.opener = null;
+      return false;
+    }
     if (this.swappedAt !== null) this.until = Math.max(this.until, press.at + DOUBLE_MS);
     return true;
   }

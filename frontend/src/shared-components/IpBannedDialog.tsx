@@ -6,6 +6,7 @@ import { api, messageOf } from '@/infra/api';
 import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { closeIpBan, ipBannedAtom } from '@/infra/atoms/ip-ban-atoms';
 import { store } from '@/infra/store';
+import { useUnreadSheet } from '@/shared-components/about/useUnreadSheet';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 
@@ -13,6 +14,7 @@ export function IpBannedDialog() {
   const group = useAtomValue(ipBannedAtom);
   const [asking, setAsking] = useState<readonly string[]>([]);
   const [error, setError] = useState('');
+  const keeps = useUnreadSheet('ip-banned-late-error', true, group === null && error !== '');
   useLayoutEffect(() => onAccountLeft(() => setError('')), []);
 
   async function ask(group: string) {
@@ -34,7 +36,7 @@ export function IpBannedDialog() {
     setError('');
   }
 
-  if (group === null && error) return <TextNotice id="ip-banned-late-error" text={error} onClose={() => setError('')} />;
+  if (group === null && error) return <TextNotice id="ip-banned-late-error" text={error} keeps={keeps} onClose={() => setError('')} />;
   if (group === null) return null;
   return (
     <ConfirmDialog

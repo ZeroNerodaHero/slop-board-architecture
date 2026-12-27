@@ -176,3 +176,55 @@ test('a second press by finger or mouse does nothing also when the focus stayed 
     assert.equal(press(guard, by, PENCIL, 1200), false);
   }
 });
+
+const BLOCK = { x: 195, y: 330 };
+for (const by of WAYS.filter((way) => way !== 'keyboard')) {
+  test(`a press by ${by} elsewhere ends the quiet time where the bar was swapped`, () => {
+    const guard = swapped(by);
+    assert.equal(press(guard, by, BLOCK, 1150), true);
+    assert.equal(press(guard, by, PUBLISH, 1300), true);
+  });
+
+  test(`the first of two presses by ${by} elsewhere and back ends it also when the frame came late`, () => {
+    const guard = new SwapGuard();
+    press(guard, by, PENCIL, 1000);
+    guard.swap(1035);
+    assert.equal(press(guard, by, BLOCK, 1080, 5), true);
+    guard.drawn(1035 + FRAME_MS);
+    assert.equal(press(guard, by, PUBLISH, 1300), true);
+  });
+}
+
+test('a press elsewhere that only began, or began before the one that swapped, ends nothing', () => {
+  const open = swapped('finger');
+  open.point(BLOCK, 1100);
+  assert.equal(press(open, 'finger', PUBLISH, 1200), false);
+  const early = new SwapGuard();
+  early.point(BLOCK, 900);
+  early.swap(1035);
+  assert.equal(press(early, 'finger', BLOCK, 1200), false);
+});
+
+test('after a press elsewhere the next swap has a quiet time of its own', () => {
+  const guard = swapped('finger');
+  press(guard, 'finger', BLOCK, 1150);
+  assert.equal(press(guard, 'finger', PUBLISH, 1300), true);
+  guard.swap(1335);
+  assert.equal(press(guard, 'finger', PENCIL, 1500), false);
+});
+
+test('a key held over the swap stays held after a press elsewhere', () => {
+  const guard = swapped('keyboard');
+  assert.equal(press(guard, 'mouse', BLOCK, 1200), true);
+  assert.equal(guard.key(true, 1300), true);
+});
+
+test('keys in another field work after a publish by mouse landed, and after a press elsewhere', () => {
+  for (const between of [false, true]) {
+    const guard = new SwapGuard();
+    assert.equal(press(guard, 'mouse', PUBLISH, 1000), true);
+    guard.swap(1035, true);
+    if (between) assert.equal(press(guard, 'mouse', BLOCK, 1100), true);
+    for (let at = 1150; at < 2000; at += 120) assert.equal(press(guard, 'keyboard', null, at), true, `at ${at}`);
+  }
+});
