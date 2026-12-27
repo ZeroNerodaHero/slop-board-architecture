@@ -136,6 +136,7 @@ function pageWithBackground(t: TestContext, address: string, holds: Hold = holdC
       return Promise.resolve();
     }
   }
+  const waits = new Map<unknown, () => void>();
   class FakeWatch {
     tell: (entries: unknown[]) => void;
     constructor(tell: (entries: unknown[]) => void) {
@@ -143,10 +144,16 @@ function pageWithBackground(t: TestContext, address: string, holds: Hold = holdC
     }
     observe(target: unknown) {
       seen.watched += 1;
-      this.tell([{ target, isIntersecting: true }]);
+      const tells = () => this.tell([{ target, isIntersecting: el.isConnected }]);
+      if (!el.isConnected) waits.set(target, tells);
+      tells();
     }
-    unobserve() {}
-    disconnect() {}
+    unobserve(target: unknown) {
+      waits.delete(target);
+    }
+    disconnect() {
+      waits.clear();
+    }
   }
   const doc = {
     images: [],
@@ -172,7 +179,16 @@ function pageWithBackground(t: TestContext, address: string, holds: Hold = holdC
   put('HTMLImageElement', class {});
   put('Image', FakeImage);
   put('IntersectionObserver', FakeWatch);
-  put('MutationObserver', FakeWatch);
+  let changed = () => undefined as void;
+  put(
+    'MutationObserver',
+    class extends FakeWatch {
+      constructor(look: () => void) {
+        super(look);
+        changed = look;
+      }
+    }
+  );
   put('innerWidth', 1280);
   put('innerHeight', 800);
   put('addEventListener', () => undefined);
@@ -200,7 +216,13 @@ function pageWithBackground(t: TestContext, address: string, holds: Hold = holdC
     events.get(name)?.({ animationName: 'page-covered' });
     await settle();
   };
-  return { seen, cacheOnly, background: () => style.get('background-image'), open: () => animation('animationstart'), close: () => animation('animationcancel') };
+  const turn = async (...steps: boolean[]) => {
+    for (const on of steps) el.isConnected = on;
+    changed();
+    for (const tells of waits.values()) tells();
+    await settle();
+  };
+  return { seen, cacheOnly, turn, background: () => style.get('background-image'), open: () => animation('animationstart'), close: () => animation('animationcancel') };
 }
 
 test('a background that is not in the cache is only looked for there, and again under the next window', async (t) => {
@@ -247,6 +269,56 @@ test('a moving background stands on a copy made from the cached file, and nothin
   assert.ok(page.seen.images.length > 0 && page.seen.images.every((src) => src.startsWith('blob:')));
   assert.equal(page.seen.bitmaps, 0);
   assert.ok(page.seen.canvases.length > 0 && page.seen.canvases.every(({ width }) => width === 0));
+  await page.close();
+  assert.equal(page.background(), `url("${address}")`);
+  assert.equal(page.seen.blobs.size, 0);
+});
+
+test('a picture that leaves the page behind a window gives its still copy back at once', async (t) => {
+  const address = 'https://x/bg-leaves';
+  let undone = 0;
+  const page = pageWithBackground(t, address, () => Promise.resolve(() => void (undone += 1)));
+  await page.open();
+  await page.turn();
+  assert.equal(undone, 0);
+  await page.turn(false);
+  assert.equal(undone, 1);
+  await page.turn();
+  await page.close();
+  assert.equal(undone, 1);
+});
+
+test('a picture taken off the page and put back in one turn keeps its still copy', async (t) => {
+  const address = 'https://x/bg-moved';
+  const page = pageWithBackground(t, address);
+  page.seen.files.set(address, gif(2));
+  await page.open();
+  const still = page.background();
+  const { watched, asked } = page.seen;
+  const times = asked.length;
+  assert.match(still ?? '', /^url\("blob:/);
+  await page.turn(false, true);
+  assert.equal(page.background(), still);
+  assert.equal(page.seen.worn.length, 1);
+  assert.equal(page.seen.blobs.size, 1);
+  assert.equal(page.seen.watched, watched);
+  assert.equal(asked.length, times);
+  await page.close();
+  assert.equal(page.background(), `url("${address}")`);
+  assert.equal(page.seen.blobs.size, 0);
+});
+
+test('a picture put back on the page a turn later is held again', async (t) => {
+  const address = 'https://x/bg-returns';
+  const page = pageWithBackground(t, address);
+  page.seen.files.set(address, gif(2));
+  await page.open();
+  await page.turn(false);
+  assert.equal(page.background(), `url("${address}")`);
+  assert.equal(page.seen.blobs.size, 0);
+  await page.turn(true);
+  assert.match(page.background() ?? '', /^url\("blob:/);
+  assert.equal(page.seen.blobs.size, 1);
   await page.close();
   assert.equal(page.background(), `url("${address}")`);
   assert.equal(page.seen.blobs.size, 0);
