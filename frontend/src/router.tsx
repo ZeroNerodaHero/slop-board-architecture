@@ -26,6 +26,7 @@ import { loadHomePage, loadServerPage } from '@/infra/prefetch';
 import { pressOnce } from '@/infra/press-once';
 import { leaveTrails, trackBackTrails } from '@/infra/back-trail';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
+import { RENAMED } from '@/infra/page-turns';
 import { isAt } from '@/infra/same-page';
 import { movesAfterSheets, trackSheetPages, watchSheetPages } from '@/infra/sheet-back';
 import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
@@ -320,7 +321,7 @@ function ServerRoute() {
   const moved = canonical !== asked && isAt(pathname) && told?.server !== key;
   return (
     <>
-      {moved && <Navigate to={`${pathIn(slugs, key, channel)}${search}${hash}`} replace />}
+      {moved && <Navigate to={`${pathIn(slugs, key, channel)}${search}${hash}`} state={RENAMED} replace />}
       <ServerPage key={key} server={key} />
     </>
   );

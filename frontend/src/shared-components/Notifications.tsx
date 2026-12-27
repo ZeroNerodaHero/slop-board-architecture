@@ -1,7 +1,7 @@
 import { RiAtLine, RiChat3Line, RiCloseLine, RiHashtag, RiNotification3Line, RiSettings3Line, RiShieldLine, RiUserAddLine, RiUserFollowLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type CSSProperties, type MouseEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 
 import { messageOf, type Notification, roomOf } from '@/infra/api';
 import { openFriendManager } from '@/infra/atoms/ask-atoms';
@@ -31,6 +31,7 @@ import { openUserModal, openUserModalOver } from '@/infra/atoms/user-modal-atoms
 import type { NotificationKind } from '@/infra/frames';
 import { QUIET } from '@/infra/focus-trap';
 import { useIsMobile } from '@/infra/mobile';
+import { usePageTurns } from '@/infra/page-turns';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
 import { CLOSES, DRAWERS, stackOrder, stackZ, subscribeStack } from '@/infra/window-stack';
@@ -357,13 +358,12 @@ function NotificationsList({ opener, stacked }: { opener: string | null; stacked
   const me = useAtomValue(meAtom);
   const list = useAtomValue(notificationsAtom);
   const failed = useAtomValue(notificationsFailedAtom);
-  const { pathname } = useLocation();
+  const turns = usePageTurns();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [style, setStyle] = useState<CSSProperties | undefined>(undefined);
   const [now, setNow] = useState(() => Date.now());
   const known = useRef<Set<number> | null>(null);
   const [fresh, setFresh] = useState<ReadonlySet<number>>(() => new Set());
-  const openedAt = useRef(pathname);
   const mobile = useIsMobile();
   const over = opener !== null;
   useStackedWindow(dialogRef, 'notifications', stacked);
@@ -427,8 +427,8 @@ function NotificationsList({ opener, stacked }: { opener: string | null; stacked
   }, [over]);
 
   useEffect(() => {
-    if (pathname !== openedAt.current) closeNotifications();
-  }, [pathname]);
+    if (turns > 0) closeNotifications();
+  }, [turns]);
 
   useEffect(() => {
     if (!list || !store.get(notificationsOpenAtom)) return;

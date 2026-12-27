@@ -1,7 +1,7 @@
 import { RiLoginBoxLine, RiLogoutBoxRLine, RiMenuLine, RiSettings3Line, RiUserAddLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useEffect, useRef } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 
 import { accountAtom, loadMe, loadOAuthProviders, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { closeAllDms, dmOpenAtom, dmSheetAtom, loadDms } from '@/infra/atoms/dm-atoms';
@@ -15,6 +15,7 @@ import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { useLastWho } from '@/infra/last-who';
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { isValidName } from '@/infra/names';
+import { usePageTurns } from '@/infra/page-turns';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
@@ -133,7 +134,7 @@ export function UserPanel() {
   const side = useAtomValue(panelSideAtom);
   const myBadge = useAtomValue(myGroupsAtom).find((g) => g.primary) ?? null;
   const mobile = useIsMobile();
-  const { pathname } = useLocation();
+  const turns = usePageTurns();
   const panel = useRef<HTMLElement | null>(null);
   const friendsOpen = useAtomValue(friendsOpenAtom);
   const chatting = useAtomValue(dmOpenAtom);
@@ -187,7 +188,7 @@ export function UserPanel() {
 
   useEffect(() => {
     store.set(friendsOpenAtom, false);
-  }, [pathname]);
+  }, [turns]);
 
   useEffect(() => {
     if (friendsOpen) return;

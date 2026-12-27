@@ -21,6 +21,7 @@ const roomOf = () => ({
   channels: [channelOf('general'), channelOf('old'), channelOf('side'), channelOf('talk', { kind: 'voice' }), channelOf('den', { kind: 'voice' })]
 });
 const lineOf = (channel, uid, i) => ({ id: `${NOW + i}-0`, from: 'bob', text: `[the people](${BASE}/people) ${uid} ${i}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: NOW + i, images: [], channel, reactions: [] });
+const dmOf = (id) => ({ id, from: id % 2 ? 'bob' : 'ann', to: id % 2 ? 'ann' : 'bob', text: `private ${id}`, at: NOW + id, images: [], reply: null });
 
 const saidLine = (channel, uid, text, i) => ({ ...lineOf(channel, uid, 1001 + i), from: 'ann', text });
 
@@ -32,7 +33,12 @@ function answer(path, club, said = [], count = 2) {
   if (path === '/api/groups/band') return { ...roomOf(), name: 'band', slug: 'band', title: 'band', tag: 200 };
   if (path === '/api/groups/band/messages') return answer('/api/groups/club/messages', roomOf());
   if (path === '/api/groups/club/messages') return Object.fromEntries(texts.map(({ name, uid }) => [name, [...Array.from({ length: count }, (_, i) => lineOf(name, uid, i + 1)), ...said.flatMap(([to, text], i) => (to === uid ? [saidLine(name, uid, text, i)] : []))]]));
-  if (path === '/api/groups' || path === '/api/following' || path === '/api/dms') return [];
+  if (path === '/api/groups' || path === '/api/following') return [];
+  if (path === '/api/dms') return [{ id: 'd-bob', name: 'bob', verified: true, avatar: null, bio: '', presence: 'online', last: dmOf(3), unread: 0 }];
+  if (path === '/api/dm/bob') return { name: 'bob', friends: true, lines: [1, 2, 3].map(dmOf) };
+  if (path === '/api/dm/bob/call') return { id: 'c1', peer: 'bob', server: `dm--${'0a'.repeat(14)}`, channel: 'call', state: 'ringing' };
+  if (path === '/api/users/bob') return { name: 'bob', bio: 'hello', verified: true, oauth_verified: false, avatar: null, presence: 'online', following: false };
+  if (path === '/api/notifications') return { settings: { follow: true, dm: true, chat: true, mention: true }, items: [] };
   if (path === '/api/notifications') return { settings: { follow: true, dm: true, chat: true, mention: true }, items: [] };
   if (path === '/api/news') return { posts: [] };
   if (path === '/api/config/turnstile') return { enabled: false, siteKey: null };
@@ -67,6 +73,7 @@ async function open(browser, { wide = true, from = OLD, count, club }) {
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|events)\//, async (route) => {
     const path = new URL(route.request().url()).pathname;
     net.asked.push(path);
+    if (path.endsWith('/join')) return;
     if (net.unread && path === '/api/groups/club') await new Promise((go) => net.unread.push(go));
     const body = answer(path, net.club, net.said, count);
     return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
@@ -263,8 +270,140 @@ const keeps = (want, heard, opens) => async (at) => {
 const both = (...runs) => async (at) => {
   for (const run of runs) await run(at);
 };
+const press = async (at, link) => {
+  await at.page.locator(link).first().evaluate((a) => a.click());
+  await wait(600);
+};
+const toAccount = async (at) => {
+  await at.page.locator('#user-drawer-open').first().click();
+  await wait(600);
+};
+const toChat = async (at) => {
+  await toAccount(at);
+  await at.page.locator('#dms-open').click();
+  await at.page.locator('#friend-chat').getByText('bob').first().click();
+  await at.page.locator('#friend-chat-text').click();
+  await wait(600);
+};
+const showCall = async (at) => {
+  await at.page.locator('#voice-bar-grab').click();
+  await wait(600);
+};
+const WINDOWS = {
+  'the bell panel': { wide: true, more: true, box: '#notifications-panel', open: (at) => at.page.locator('#notifications').first().click() },
+  'the bell panel on a phone': {
+    box: '#notifications-panel',
+    under: '#user-drawer',
+    open: async (at) => {
+      await toAccount(at);
+      await at.page.locator('#drawer-notifications').click();
+    }
+  },
+  'the account page on a phone': { box: '#user-drawer', open: toAccount },
+  'a private chat on a phone': {
+    more: true,
+    box: '#friend-chat-text',
+    under: '#friend-chat',
+    open: async (at) => {
+      await toChat(at);
+      await at.page.keyboard.type('half a');
+    },
+    after: async (at) => {
+      await at.page.keyboard.type(' word');
+      same((await at.page.locator('#friend-chat-text').innerText()).trim(), 'half a word', 'the typed words');
+    }
+  },
+  'the profile window': { wide: true, box: '#profile-popup', open: (at) => press(at, '#chat-lines [data-from="bob"]') },
+  'the profile window on a phone': { box: '#profile-popup', open: (at) => press(at, '#chat-lines [data-from="bob"]') },
+  'the call on a phone': {
+    from: DEN,
+    box: '#voice-sheet',
+    beside: '#voice-bar',
+    open: async (at) => {
+      await at.page.locator('#voice-room-join').click();
+      await press(at, '#group-channel-old');
+      await showCall(at);
+    }
+  },
+  'a private call on a phone': {
+    box: '#voice-sheet',
+    beside: '#voice-bar',
+    open: async (at) => {
+      await toChat(at);
+      await at.page.locator('#friend-chat-call').click();
+      await wait(300);
+      while (await shows(at, '#user-drawer')) await at.back();
+      await showCall(at);
+    }
+  }
+};
+const shows = (at, box) =>
+  at.page.evaluate((one) => {
+    const el = document.querySelector(one);
+    const { top, bottom, left, right } = el?.getBoundingClientRect() ?? { bottom: 0 };
+    return bottom - top > 0 && bottom > 0 && right > 0 && left < innerWidth && top < innerHeight;
+  }, box);
+const opens = async (at, { box, open }) => {
+  await open(at);
+  await wait(600);
+  same(await shows(at, box), true, 'the window at the start');
+};
+const windowStays = (one, want, heard) => async (at) => {
+  const { page } = at;
+  await opens(at, one);
+  const entries = await at.entries();
+  await page.evaluate((parts) => {
+    window.held = [document.activeElement, ...parts.filter(Boolean).map((part) => document.querySelector(part))];
+  }, [one.box, one.beside]);
+  await heard(at);
+  await wait(600);
+  same([await at.path(), await at.entries()], [want, entries], 'the new address');
+  same([await shows(at, one.box), await page.evaluate(() => [window.held[0] === document.activeElement, window.held.every((el) => el.isConnected)])], [true, [true, true]], 'the window, the cursor');
+  if (one.after) await one.after(at);
+  if (at.wide) return;
+  await at.back();
+  same([await at.path(), await shows(at, one.box), one.under ? await shows(at, one.under) : true], [want, false, true], 'one back');
+};
+const windowLeaves = (one, heard, link, want) => async (at) => {
+  await opens(at, one);
+  await heard(at);
+  await press(at, link);
+  await wait(600);
+  same([await at.path(), await shows(at, one.box)], [want, false], 'after the press');
+};
+const openWindows = Object.fromEntries(
+  Object.entries(WINDOWS).flatMap(([name, one]) => {
+    const { wide = false, from } = one;
+    const given = (run) => ({ wide, from, run });
+    const all = [
+      [`a group rename while ${name} is open`, given(windowStays(one, '/groups/crew/old', group))],
+      [`a channel rename while ${name} is open`, given(windowStays(one, FRESH, once))],
+      [`the channel that took the old name pressed while ${name} is open`, given(windowLeaves(one, inTurn(...TAKEN), '#group-channel-old', OLD))]
+    ];
+    if (!one.more) return all;
+    return [
+      ...all,
+      [`a group and a channel renamed at once while ${name} is open`, given(windowStays(one, '/groups/crew/fresh', atOnce(['old', 'fresh'], CREW)))],
+      [`renames missed while ${name} is open`, given(windowStays(one, '/groups/crew/fresh', away(CREW, ...TAKEN)))],
+      [`another channel pressed while ${name} is open`, given(windowLeaves(one, () => wait(0), '#group-channel-side', '/groups/club/side'))],
+      [`another channel pressed right after a rename while ${name} is open`, given(windowLeaves(one, once, '#group-channel-side', '/groups/club/side'))]
+    ];
+  })
+);
 
 const CASES = {
+  ...openWindows,
+  'back pressed right after a rename while the bell panel is open': {
+    from: '/groups/club/side',
+    run: async (at) => {
+      await press(at, '#group-channel-old');
+      await opens(at, WINDOWS['the bell panel']);
+      await once(at);
+      same([await at.path(), await shows(at, '#notifications-panel')], [FRESH, true], 'after the rename');
+      await at.back();
+      same([await at.path(), await shows(at, '#notifications-panel')], ['/groups/club/side', false], 'one back');
+    }
+  },
   'home pressed, then the channel is renamed': { run: left(HOME, '/', once) },
   'home pressed on a phone, then the channel is renamed': { wide: false, run: left(HOME, '/?view=groups', once) },
   'people pressed, then the channel is renamed': { run: left(PEOPLE, '/people', once) },

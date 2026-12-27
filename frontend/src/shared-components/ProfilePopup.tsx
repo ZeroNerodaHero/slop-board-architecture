@@ -13,6 +13,7 @@ import { onEvents, wantsPresence } from '@/infra/events';
 import { worthAsking } from '@/infra/first-load';
 import { knownPage } from '@/infra/known-page';
 import { useIsMobile } from '@/infra/mobile';
+import { usePageTurns } from '@/infra/page-turns';
 import { store } from '@/infra/store';
 import { useTopic } from '@/infra/use-topic';
 import { Badge } from '@/shared-components/Badge';
@@ -109,6 +110,7 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
   const pressedBackdrop = useRef(false);
   const { pathname } = useLocation();
   const [openedOn] = useState(pathname);
+  const turns = usePageTurns();
   const peek = useProfileCard(name, true, true);
   const heard = useHeardUid(name) !== null;
   const [short] = useState(() => knownPage(target) === false);
@@ -125,8 +127,8 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
   }, []);
 
   useEffect(() => {
-    if (pathname !== openedOn) closeProfilePopup();
-  }, [pathname, openedOn]);
+    if (turns > 0) closeProfilePopup();
+  }, [turns]);
 
   const close = () => dialogRef.current?.close();
   useSheetBack(close);

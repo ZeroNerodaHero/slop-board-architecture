@@ -2,7 +2,7 @@ import { RiArrowDownSLine, RiArrowUpSLine, RiCloseLine, RiPhoneLine, RiUserLine 
 import { useAtom, useAtomValue } from 'jotai';
 import { type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation, useMatch, useNavigate } from 'react-router-dom';
+import { useMatch, useNavigate } from 'react-router-dom';
 
 import { VoiceFailDialog } from '@/app/explore/VoiceFailDialog';
 import { CallControls, ControlBar, Tile, type TileOf, useCallTiles, useScreenAwake, useVoiceView } from '@/app/explore/VoiceRoom';
@@ -22,6 +22,7 @@ import { watchKeyboard } from '@/infra/keyboard';
 import { useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
 import { cleanName } from '@/infra/names';
+import { usePageTurns } from '@/infra/page-turns';
 import { callBarShown, callWaitWord, failUnseen, sheetShuts, watchingTiles } from '@/infra/voice-call';
 import { voiceAvatar } from '@/infra/voice-facts';
 import {
@@ -75,7 +76,7 @@ export function VoicePip() {
   const mobile = useIsMobile();
   const navigate = useNavigate();
   const match = useMatch('/groups/:server/*');
-  const { pathname } = useLocation();
+  const turns = usePageTurns();
   const page = !!match && groupKey(cleanName(match.params.server)) === call.server;
   const view = useVoiceView(page ? room : null);
   const dm = useAtomValue(dmCallAtom);
@@ -85,7 +86,7 @@ export function VoicePip() {
   if (dm && (briefPhase(dm.phase) ? call.phase === 'idle' || call.server === dm.server : live && call.server === dm.server)) {
     const dmRoom = dmCallRoom(dm, me, myAvatar);
     const chat = () => openDmWith(dm.peer);
-    if (mobile) return <CallBar key={pathname} room={dmRoom} channel={dm.channel} open={chat} dm={dm} />;
+    if (mobile) return <CallBar key={turns} room={dmRoom} channel={dm.channel} open={chat} dm={dm} />;
     return createPortal(<PipWindow room={dmRoom} channel={dm.channel} page={false} open={chat} dm={dm} />, document.body);
   }
   if (failUnseen(call) && !page && !isDmRoom(call.server))
@@ -94,7 +95,7 @@ export function VoicePip() {
     );
   if (!live || !room || room.name !== call.server || !(room.channels ?? []).some((c) => isVoice(c) && c.name === call.channel)) return null;
   const open = () => (page ? view.open(call.channel) : navigate(`${groupPath(room.name)}?voice=${encodeURIComponent(call.channel)}`));
-  if (mobile) return callBarShown(page, view.view, call.channel) ? <CallBar key={pathname} room={room} channel={call.channel} open={open} /> : null;
+  if (mobile) return callBarShown(page, view.view, call.channel) ? <CallBar key={turns} room={room} channel={call.channel} open={open} /> : null;
   if ((page && hidden === pipCallKey(call)) || view.view === call.channel) return null;
   return createPortal(<PipWindow room={room} channel={call.channel} page={page} open={open} />, document.body);
 }

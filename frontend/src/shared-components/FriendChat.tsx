@@ -29,7 +29,7 @@ import {
   useState
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 
 import { type DmLine } from '@/infra/api';
 import { accountAtom, meAtom } from '@/infra/atoms/auth-atoms';
@@ -106,6 +106,7 @@ import { briefPhase } from '@/infra/dm-call';
 import { beforeTurn, COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
+import { usePageTurns } from '@/infra/page-turns';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { eventsPhaseAtom } from '@/infra/events';
 import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, markEdit, type Marked, nameNow, nextTurn, placeNow, takeFailed, typedSince, type Way } from '@/infra/failed-lines';
@@ -1009,7 +1010,7 @@ export function FriendChat() {
   if (listed && !open) setListed(false);
   if (!listed && open && active === null) setListed(true);
   useSheetBack(pickDm, mobile && open && listed && active !== null, 'dm', place);
-  const { pathname } = useLocation();
+  const turns = usePageTurns();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [searching, setSearching] = useState(false);
   const [replies, setReplies] = useState<Record<string, DmLine | null>>({});
@@ -1328,12 +1329,12 @@ export function FriendChat() {
     return () => window.removeEventListener('resize', fit);
   }, [open, mobile]);
 
-  const lastPath = useRef(pathname);
+  const lastTurns = useRef(turns);
   useEffect(() => {
-    if (pathname === lastPath.current) return;
-    lastPath.current = pathname;
+    if (turns === lastTurns.current) return;
+    lastTurns.current = turns;
     if (mobile && open) hideDms();
-  }, [pathname, mobile, open]);
+  }, [turns, mobile, open]);
 
   useEffect(() => {
     if (!name || !open || mobile) return;
